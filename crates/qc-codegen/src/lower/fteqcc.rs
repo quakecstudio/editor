@@ -5207,9 +5207,11 @@ impl<'t> Fteqcc<'t, '_> {
     fn through_pointer(&self, node: &Node) -> Lowered<bool> {
         let base = match node.kind {
             Kind::Expr(Expr::Unary(Some(UnaryOp::Deref))) => return Ok(true),
-            // An array of pointers is indexed as an array.
+            // An array of pointers is indexed as an array; FTEF-6.49: a member array of a struct
+            // reached through a pointer is indexed through it.
             Kind::Expr(Expr::Index) => match node.children.first() {
-                Some(&base) => match self.node(base)? {
+                Some(&base) => match self.unparenthesised(self.node(base)?)? {
+                    base if self.whole_member_array(base)? => return self.through_pointer(base),
                     base if base
                         .typed
                         .def
@@ -5328,6 +5330,19 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Internal::Unlowered.into());
         };
         let gap = Gap::Expr(expr);
+        // FTEF-31.32, FTEF-6.49: a member array through a pointer read whole is its address,
+        // `OP_ADD_PIW` of the pointer and the member's index; at no words the pointer itself.
+        if self.whole_member_array(node)? {
+            let (pointer, index) = self.pointer_index(node, gap)?;
+            let (at, word) = index.ok_or(gap)?;
+            if at.1.and_then(Constant::eval_int) == Some(0) {
+                return Ok(pointer);
+            }
+            let at = self.index_integer(node, (at, word), gap)?;
+            return Ok(self
+                .emit(node, None, Op::AddPiw, (pointer, None), Some(at), gap)?
+                .0);
+        }
         let etype = node.typed.etype.ok_or(gap)?;
         if matches!(etype, Etype::Struct | Etype::Union) {
             return self.pointer_block(node, gap);
@@ -5445,7 +5460,10 @@ impl<'t> Fteqcc<'t, '_> {
                 let [base, at] = node.children.as_slice() else {
                     return Err(gap.into());
                 };
-                let (base, at) = (self.node(*base)?, self.node(*at)?);
+                let (base, at) = (self.unparenthesised(self.node(*base)?)?, self.node(*at)?);
+                if self.whole_member_array(base)? {
+                    return self.member_array_index(node, base, at, gap);
+                }
                 let words = self.element_words(node.typed.ty.as_ref()).ok_or(gap)?;
                 let word = IndexWord::of(at.typed.ty.as_ref()).ok_or(gap)?;
                 let pointer = self.value(base)?;
@@ -5490,7 +5508,7 @@ impl<'t> Fteqcc<'t, '_> {
                 let member = shape
                     .members
                     .iter()
-                    .find(|member| member.name == name && member.elements.is_none())
+                    .find(|member| member.name == name)
                     .ok_or(gap)?
                     .word;
                 let (pointer, index) = if element {
@@ -5501,6 +5519,96 @@ impl<'t> Fteqcc<'t, '_> {
                 Ok((pointer, Some(self.member_index(node, index, member, gap)?)))
             }
             _ => Err(gap.into()),
+        }
+    }
+
+    /// FTEF-6.49, FTEF-31.24: `p->a[i]` or `p[j].a[i]`, an element of the member array `base`
+    /// of a struct reached through a pointer: the pointer and the member's index, then the
+    /// element's index, checked by `OP_BOUNDCHECK` against the member's length when it is no
+    /// constant and the target checks, and scaled by the element's words, added to it: by
+    /// `OP_ADD_F` where both are floats, else by `OP_ADD_I` of both made integers. An element of
+    /// bits of its own (FTEF-6.53) is not covered yet.
+    fn member_array_index(
+        &mut self,
+        node: &Node,
+        base: &Node,
+        at: &Node,
+        gap: Gap,
+    ) -> Lowered<(Name, Option<(Val, IndexWord)>)> {
+        let name = base.typed.member.as_deref().ok_or(gap)?;
+        let count = self
+            .element_type(self.only_child(base)?)
+            .map(|ty| match ty {
+                Type::Pointer(pointee) => pointee.as_ref(),
+                ty => ty,
+            })
+            .and_then(|ty| self.shape_of(ty))
+            .and_then(|shape| shape.members.iter().find(|member| member.name == name))
+            .and_then(|member| member.elements)
+            .ok_or(gap)?;
+        let words = self.element_words(node.typed.ty.as_ref()).ok_or(gap)?;
+        let (pointer, start) = self.pointer_index(base, gap)?;
+        let (start, start_word) = start.ok_or(gap)?;
+        let read = self.body.statements.len();
+        let mut word = IndexWord::of(at.typed.ty.as_ref()).ok_or(gap)?;
+        let mut index = (self.value(at)?, at.typed.constant);
+        if at.typed.constant.is_none() && self.checks_bounds(node) {
+            index = self.index_integer(node, (index, word), gap)?;
+            word = IndexWord::Integer;
+            self.push(BodyStatement {
+                a: Some(index.0),
+                b: Some(Name::Count(count)),
+                ..BodyStatement::bare(Op::Boundcheck)
+            });
+        }
+        if words > 1 {
+            index = match word {
+                IndexWord::Float => {
+                    let size = Constant::float(f32::from(u16::try_from(words).map_err(|_| gap)?));
+                    let size = (Name::Immediate(size.immediate().ok_or(gap)?), Some(size));
+                    self.emit(node, None, Op::MulF, index, Some(size), gap)?
+                }
+                IndexWord::Integer => {
+                    let size = Constant::int(i32::try_from(words).map_err(|_| gap)?);
+                    let size = (Name::Immediate(size.immediate().ok_or(gap)?), Some(size));
+                    self.emit(node, None, Op::MulI, index, Some(size), gap)?
+                }
+            };
+        }
+        // FTEF-31.34: a pointer read by statements of its own is read after the index's, which
+        // moves them, not covered yet.
+        if matches!(pointer, Name::Made(_) | Name::MadeWord(..))
+            && self.body.statements.len() != read
+        {
+            return Err(gap.into());
+        }
+        let sum = if (start_word, word) == (IndexWord::Float, IndexWord::Float) {
+            (
+                self.emit(node, None, Op::AddF, start, Some(index), gap)?,
+                IndexWord::Float,
+            )
+        } else {
+            let start = self.index_integer(node, (start, start_word), gap)?;
+            let index = self.index_integer(node, (index, word), gap)?;
+            (
+                self.emit(node, None, Op::AddI, start, Some(index), gap)?,
+                IndexWord::Integer,
+            )
+        };
+        Ok((pointer, Some(sum)))
+    }
+
+    /// FTEF-31.19: the index `at`, held as `word` says, made an integer by `OP_CONV_FTOI`
+    /// when it is a float, a constant folded.
+    fn index_integer(
+        &mut self,
+        node: &Node,
+        (at, word): (Val, IndexWord),
+        gap: Gap,
+    ) -> Lowered<Val> {
+        match word {
+            IndexWord::Integer => Ok(at),
+            IndexWord::Float => self.convert(node, at, Etype::Float, Etype::Integer, gap),
         }
     }
 
@@ -5653,6 +5761,10 @@ impl<'t> Fteqcc<'t, '_> {
         let element = self.only_child(node)?;
         Ok(self
             .element_type(element)
+            .map(|ty| match ty {
+                Type::Pointer(pointee) => pointee.as_ref(),
+                ty => ty,
+            })
             .and_then(|ty| self.shape_of(ty))
             .and_then(|shape| {
                 shape

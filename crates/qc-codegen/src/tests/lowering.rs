@@ -994,11 +994,13 @@ fn pointer_reads_lower() {
          void() t11 = { f = pfg()[i]; k = pp[i][i]; };\n\
          void() t12 = { k = ps[1][i].b; };\n\
          typedef struct { float arr[2]; float c; } a_t; a_t *pa;\n\
-         void() t13 = { f = *pa.arr; }; void() t14 = { if (pa.arr) f = 1; };\n";
-    // The id target has no `OP_MUL_I` to scale an integer index by. An 8-bit integer, a
-    // pointer read by statements before an index's, and a member array through a pointer are
-    // not covered yet.
-    for (pragma, lowered) in [("#pragma target fte", 9), ("#pragma target id", 7)] {
+         void() t13 = { f = *pa.arr; }; void() t14 = { if (pa.arr) f = 1; };\n\
+         typedef struct { float a; string m[4]; } m_t; m_t *pm;\n\
+         void() t15 = { g = pm->m[2]; g = pm[1].m[f]; pm->m[i] = g; g = pm[f].m[2]; \
+         g = pm[i].m[i]; };\n";
+    // The id target has no `OP_MUL_I` to scale an integer index by. An 8-bit integer and a
+    // pointer read by statements before an index's are not covered yet.
+    for (pragma, lowered) in [("#pragma target fte", 12), ("#pragma target id", 9)] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
         assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
