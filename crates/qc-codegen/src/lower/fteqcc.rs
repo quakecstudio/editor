@@ -2742,17 +2742,7 @@ impl<'t> Fteqcc<'t, '_> {
             // function is passed as it is.
             let from = arg.typed.etype.ok_or(gap)?;
             let to = match function.params.get(at) {
-                Some(param) => {
-                    let to = index.etype(param).ok_or(gap)?;
-                    // A field or a pointer of another type, as a `.__variant` of three words, is
-                    // passed by its parameter's size, which is not covered yet.
-                    let boolean = param.fteqcc_scalar().is_some_and(CScalar::is_boolean);
-                    let reference = matches!(to, Etype::Field | Etype::Pointer);
-                    if (boolean || reference) && arg.typed.ty.as_ref() != Some(param) {
-                        return Err(gap.into());
-                    }
-                    to
-                }
+                Some(param) => index.etype(param).ok_or(gap)?,
                 None => from,
             };
             let store = match to {
@@ -2786,6 +2776,8 @@ impl<'t> Fteqcc<'t, '_> {
                         }
                     }
                 }
+                // FTE-18.9: a variant or a field of one takes three words, whatever is passed.
+                _ if function.is_variant_parameter(at) => Op::StoreV,
                 _ => slot_store(to).ok_or(gap)?,
             };
             let register = (slot < operands).then_some(slot);
@@ -3847,7 +3839,11 @@ fn defaults(
             (false, Some(value)) => Name::Immediate(value),
             (false, None) => return None,
         };
-        let store = slot_store(index.etype(function.params.get(at)?)?)?;
+        let store = if function.is_variant_parameter(at) {
+            Op::StoreV
+        } else {
+            slot_store(index.etype(function.params.get(at)?)?)?
+        };
         defaults.push((default, slot, store));
     }
     Some(defaults)

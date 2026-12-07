@@ -849,6 +849,26 @@ fn integer_nots_lower() {
     }
 }
 
+// spec FTEF-29.21: a pointer or a field passed for a parameter of another pointer or field type,
+// a `__variant *` among them, is stored to its slot as it is.
+// spec FTE-18.9: an argument or a default for a variant parameter, or a field of one, is stored by
+// three words, whatever its type.
+#[test]
+fn reference_arguments_of_other_types_lower() {
+    let source = "typedef struct { float a, b; } st; st *sp; int *ip; .float fl2; .vector vf;\n\
+         .__variant xv; float f;\n\
+         void(void *p) mf = #1; void(.__variant f) fv = #2; void(__variant *p) pv = #3;\n\
+         void(float n, .__variant b = fl2) cd = #4; void(__variant x) va = #5;\n\
+         void() t1 = { mf(sp); }; void() t2 = { mf(ip); }; void() t3 = { fv(fl2); };\n\
+         void() t4 = { fv(vf); }; void() t5 = { pv(ip); }; void() t6 = { pv(sp); };\n\
+         void() t7 = { fv(xv); }; void() t8 = { cd(1); }; void() t9 = { va(f); };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 9, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTE-18.6: a variadic function first stores each parameter slot after its named ones to
 // its element of the function's `__va_list`.
 #[test]

@@ -1907,7 +1907,8 @@ impl FunctionType {
 
     /// FTE-18.9: whether the function type's parameter `slot` is a variant or a field of one,
     /// which an argument is stored to by three words, its `size`.
-    fn is_variant_parameter(&self, slot: usize) -> bool {
+    #[must_use]
+    pub fn is_variant_parameter(&self, slot: usize) -> bool {
         self.params.get(slot).is_some_and(|param| {
             let held = match param {
                 Type::Field(inner) => inner.as_ref(),
