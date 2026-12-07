@@ -1777,16 +1777,7 @@ impl<'t> Fteqcc<'t, '_> {
         let (lhs, rhs) = (self.node(*lhs)?, self.node(*rhs)?);
         let op = node.typed.opcode.ok_or(gap)?;
         if LOGIC.contains(&op) {
-            let op = self.logic(node, op, lhs, rhs).ok_or(gap)?;
-            if !Operand::Word.admits(lhs) || !Operand::Word.admits(rhs) {
-                return Err(gap.into());
-            }
-            let lhs_value = self.value(lhs)?;
-            let mark = self.copies.len();
-            let rhs_value = self.value(rhs)?;
-            let lhs = (self.renamed(lhs_value, mark), lhs.typed.constant);
-            let rhs = Some((rhs_value, rhs.typed.constant));
-            return Ok(self.emit(node, node.typed.constant, op, lhs, rhs, gap)?.0);
+            return self.logic(node, op, [lhs, rhs], gap);
         }
         let [a, b] = Opcode::of(op).ok_or(gap)?.operand_etypes();
         let lhs_value = self.value(lhs)?;
@@ -1800,38 +1791,78 @@ impl<'t> Fteqcc<'t, '_> {
             .0)
     }
 
-    /// FTE-19.10, FTEF-27.6: the opcode `&&` or `||` is, `op` the check chose of its operands:
-    /// `op` on a target that has it, else the integer one, `OP_AND_IF` or `OP_AND_FI` where the
-    /// target has it by which operands are floats, a truth value being none, else the float
-    /// one. `None` for an operand of more words than one, or a string under `ifstring`, which
-    /// are tested first and are not covered yet.
-    fn logic(&self, node: &Node, op: Op, lhs: &Node, rhs: &Node) -> Option<Op> {
+    /// FTE-19.10, FTEF-27.6, FTEF-27.22: `&&` or `||`, `op` the check chose of its operands, as
+    /// `QCC_PR_StatementFlags` writes it: `op` on a target that has it; else a vector under
+    /// `vectorlogic` is first its dot product with itself, the left operand's first, and the
+    /// opcode is the integer one, `OP_AND_IF` or `OP_AND_FI` where the target has it by which
+    /// operands are floats, a truth value being none, else the float one. A string under
+    /// `ifstring` is compared with `""` before. A vector's or a string's `op` is `OP_AND_ANY` or
+    /// `OP_OR_ANY`, which no target has. Two strings under `ifstring` are not covered yet.
+    fn logic(&mut self, node: &Node, op: Op, operands: [&Node; 2], gap: Gap) -> Lowered<Name> {
         let context = self.tree.context();
         let target = context.target_at(node.span.start);
-        if target.valid(op) {
-            return Some(op);
-        }
-        let ifstring = context.flags_at(node.span.start).has(FteFlag::Ifstring);
-        let string = Type::Simple(SimpleType::String);
-        for operand in [lhs, rhs] {
-            let ty = operand.typed.ty.as_ref()?;
-            if !Operand::Word.admits(operand) || (ifstring && *ty == string) {
-                return None;
+        let flags = context.flags_at(node.span.start);
+        let valid = target.valid(op);
+        let ifstring = flags.has(FteFlag::Ifstring);
+        let vectorlogic = flags.has(FteFlag::Vectorlogic);
+        let string = operands.map(|operand| ifstring && operand.typed.etype == Some(Etype::String));
+        for operand in operands {
+            let vector = operand.typed.etype == Some(Etype::Vector);
+            if !(Operand::Word.admits(operand) || vector) {
+                return Err(gap.into());
             }
         }
-        let float = |node: &Node| node.typed.ty == Some(Type::Simple(SimpleType::Float));
+        if string == [true, true] {
+            return Err(gap.into());
+        }
+        let [lhs, rhs] = operands;
+        let lhs_value = self.value(lhs)?;
+        let mark = self.copies.len();
+        let rhs_value = self.value(rhs)?;
+        let mut read = [
+            (self.renamed(lhs_value, mark), lhs.typed.constant),
+            (rhs_value, rhs.typed.constant),
+        ];
+        // `var_a.cast->type != ev_float`: a truth value is `ev_boolean`.
+        let mut float =
+            operands.map(|operand| operand.typed.ty == Some(Type::Simple(SimpleType::Float)));
+        for ((value, float), operand) in read.iter_mut().zip(&mut float).zip(operands) {
+            if vectorlogic && operand.typed.etype == Some(Etype::Vector) {
+                *value = self.emit(node, None, Op::MulV, *value, Some(*value), gap)?;
+                *float = true;
+            }
+        }
+        // A string under `ifstring` is compared with `""` (`QCC_MakeStringConst("")`), the left
+        // operand's first, the right one's on the right.
+        if string.contains(&true) {
+            let index = u32::try_from(self.body.strings.len()).map_err(|_| Internal::TooLarge)?;
+            self.body.strings.push(Vec::new());
+            let empty = (Name::String(StringIndex::new(index)), None);
+            let [lhs, rhs] = &mut read;
+            if string[0] {
+                *lhs = self.emit(node, None, Op::NeS, *lhs, Some(empty), gap)?;
+            }
+            if string[1] {
+                *rhs = self.emit(node, None, Op::NeS, empty, Some(*rhs), gap)?;
+            }
+        }
         let and = matches!(op, Op::AndI | Op::AndFi | Op::AndIf | Op::AndAny);
         let [integer, integer_float, float_integer, floats] = if and {
             [Op::AndI, Op::AndIf, Op::AndFi, Op::AndF]
         } else {
             [Op::OrI, Op::OrIf, Op::OrFi, Op::OrF]
         };
-        Some(match (float(lhs), float(rhs)) {
-            (false, false) if target.valid(integer) => integer,
-            (false, true) if target.valid(integer_float) => integer_float,
-            (true, false) if target.valid(float_integer) => float_integer,
-            _ => floats,
-        })
+        let chosen = match (valid, float) {
+            (true, _) => op,
+            (false, [false, false]) if target.valid(integer) => integer,
+            (false, [false, true]) if target.valid(integer_float) => integer_float,
+            (false, [true, false]) if target.valid(float_integer) => float_integer,
+            (false, _) => floats,
+        };
+        let [lhs, rhs] = read;
+        Ok(self
+            .emit(node, node.typed.constant, chosen, lhs, Some(rhs), gap)?
+            .0)
     }
 
     /// FTEF-30.3: `c ? a : b`, the jump the check chose past `a` when `c` does not hold, `a`

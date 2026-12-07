@@ -792,6 +792,48 @@ fn integer_logic_lowers() {
     }
 }
 
+// spec FTEF-27.22: on a target with no logic opcode but the float ones, a vector in `&&` or `||`
+// under `vectorlogic` is first its dot product with itself, and then a float; without the flag
+// it is read as it is.
+#[test]
+fn vector_logic_lowers() {
+    let source = "float g, f; vector v; entity self; .vector angles, mangle, pos2, velocity;\n\
+         vector VEC_ORIGIN = '0 0 0';\n\
+         void() t1 = { if (self.angles && self.mangle == VEC_ORIGIN) g = 1; };\n\
+         void() t2 = { if (self.pos2 && !self.velocity) g = 1; };\n\
+         void() t3 = { g = f && v; }; void() t4 = { if (f || v) g = 2; };\n";
+    for pragma in [
+        "#pragma target standard",
+        "#pragma target standard\n#pragma flag disable vectorlogic",
+        "#pragma target fte",
+    ] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 4, "{pragma}: {report:?}");
+        assert!(report.gaps.is_empty(), "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
+// spec FTEF-27.22: under `ifstring` a string in `&&` or `||` is first compared with `\"\"`, the
+// left operand's first, and two strings are not lowered yet; without it a string is read as it
+// is.
+#[test]
+fn string_logic_lowers() {
+    let source = "float g, f; string s; vector v;\n\
+         void() t1 = { if (s && f) g = 1; }; void() t2 = { if (f || s) g = 1; };\n\
+         void() t3 = { if (s || v) g = 1; }; void() t4 = { if (s && s) g = 1; };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        for (flag, lowered, gaps) in [("enable", 3, &["t4"][..]), ("disable", 4, &[])] {
+            let source = format!("{pragma}\n#pragma flag {flag} ifstring\n{source}");
+            let report = fteqcc_report(source.as_bytes());
+            assert_eq!(report.lowered, lowered, "{pragma} {flag}: {report:?}");
+            let found: Vec<&str> = report.gaps.values().flatten().map(String::as_str).collect();
+            assert_eq!(found, gaps, "{pragma} {flag}: {report:?}");
+            assert!(report.diverged.is_empty(), "{pragma} {flag}: {report:?}");
+        }
+    }
+}
+
 // spec FTE-18.6: a variadic function first stores each parameter slot after its named ones to
 // its element of the function's `__va_list`.
 #[test]
