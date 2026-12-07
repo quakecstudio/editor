@@ -12,7 +12,7 @@
 mod accessor;
 mod assign;
 pub(crate) use assign::joined_string;
-mod call;
+pub(crate) mod call;
 mod compare;
 pub(crate) mod constant;
 pub(crate) mod convert;

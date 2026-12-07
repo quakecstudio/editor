@@ -292,7 +292,7 @@ impl Checker<'_> {
             ) && !self.global
                 && self.generated.len() > mark
                 && let Some(load) = self.generated.last().copied()
-                && Loada::of(load.op).is_some()
+                && held_load(load.op)
                 && value.made.is_some()
                 && load.c == value.made.map(ir::Name::Made)
             {
@@ -677,11 +677,7 @@ impl Checker<'_> {
                 .map(|&s| ir::BodyStatement {
                     // A register's is the field's own load, `QCC_RefToDef` (FTEF-32.19); a
                     // slot's is by its size, on any target (FTE-18.11).
-                    op: match Loada::of(s.op) {
-                        _ if in_register || s.op == Op::LoadV => s.op,
-                        Some(loada) => loada.by_size(),
-                        None => Op::LoadF,
-                    },
+                    op: if in_register { s.op } else { slot_load(s.op) },
                     a: renamed(self.copied(s.a, field.entity_call)),
                     c: slot,
                     ..s
@@ -1980,6 +1976,26 @@ impl Loada {
             Self::Address => Op::Globaladdress,
             Self::Character => Op::LoadpC,
         }
+    }
+}
+
+/// FTEF-32.29: whether `op` is a load an argument's value is held back by until every argument
+/// is read: an array's element's, what a pointer points at, an array's address or a string's
+/// character.
+#[must_use]
+pub const fn held_load(op: Op) -> bool {
+    Loada::of(op).is_some()
+}
+
+/// FTE-18.11, FTEF-32.29: the load that reads a held argument into its parameter's slot, by its
+/// size whatever its type (`copyop[2] = OP_LOAD_V; copyop[0] = OP_LOAD_F;`, `OP_LOADA_*` and
+/// `OP_LOADP_*` alike), for `op`, the argument's own load.
+#[must_use]
+pub const fn slot_load(op: Op) -> Op {
+    match Loada::of(op) {
+        Some(loada) => loada.by_size(),
+        None if matches!(op, Op::LoadV) => Op::LoadV,
+        None => Op::LoadF,
     }
 }
 

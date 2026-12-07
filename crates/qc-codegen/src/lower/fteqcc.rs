@@ -22,7 +22,7 @@ use qc_sema::tree::{
 use qc_sema::ty::{Passing, VarargFloats};
 use qc_sema::{
     DefId, DefKind, Emulation, Etype, Folded, FunctionType, ModuleIndex, Opcode, SimpleType,
-    StructShape, Type, conversion_opcodes, emulation, fold,
+    StructShape, Type, conversion_opcodes, emulation, fold, held_load, slot_load,
 };
 use qc_syntax::c_scalar::CScalar;
 
@@ -1581,9 +1581,20 @@ impl<'t> Fteqcc<'t, '_> {
             Op::BitclrF => return Err(gap.into()),
             op => (op, None),
         };
+        // FTEF-29.5: an integer's or a string's `++` or `--` of a definition adds 1 or -1 of
+        // the definition's type, made in the definition.
+        let decrement = node.kind == Kind::Expr(Expr::Postfix(PostfixStep::Decrement));
+        if matches!(op, Op::AddI | Op::AddU) && value.is_none() {
+            let place = self.place(target).map_err(|_| gap)?;
+            let step = Constant::int(if decrement { -1 } else { 1 });
+            let by = Name::Immediate(step.immediate().ok_or(gap)?);
+            let made = self.emit(node, None, op, (place, None), Some((by, Some(step))), gap)?;
+            let made = self.made_last(made.0).ok_or(gap)?;
+            made.c = Some(place);
+            return Ok(());
+        }
         let (a, b) = Operand::of(op).ok_or(gap)?;
         // `a--` as an `ADD` adds -1.
-        let decrement = node.kind == Kind::Expr(Expr::Postfix(PostfixStep::Decrement));
         let step: f32 = if decrement && matches!(op, Op::AddF) {
             -1.0
         } else {
@@ -2533,15 +2544,32 @@ impl<'t> Fteqcc<'t, '_> {
             if field {
                 let (entity, field) = self.field_of(arg, Gap::Expr(Expr::Member))?;
                 let entity = self.value(entity)?;
-                let load = match register {
-                    Some(_) => own_load(arg.typed.etype).ok_or(gap)?,
-                    None if store == Op::StoreV => Op::LoadV,
-                    None => Op::LoadF,
+                let load = BodyStatement {
+                    a: Some(entity),
+                    b: Some(Name::Def(field, 0)),
+                    ..BodyStatement::bare(own_load(arg.typed.etype).ok_or(gap)?)
                 };
-                loads.push((entity, self.copies.len(), field, (slot, register), load));
+                loads.push((load, self.copies.len(), (slot, register)));
                 continue;
             }
             let value = self.value(arg)?;
+            // FTEF-32.29: an element's is loaded as a field is: the load its reading made last,
+            // into a temporary.
+            let referenced = matches!(arg.kind, Kind::Expr(Expr::Index | Expr::Member));
+            let held = self.body.statements.last().copied().filter(|last| {
+                referenced
+                    && held_load(last.op)
+                    && matches!(value, Name::Made(_))
+                    && last.c == Some(value)
+            });
+            if let Some(load) = held {
+                if from != to {
+                    return Err(gap.into());
+                }
+                self.body.statements.pop();
+                loads.push((load, self.copies.len(), (slot, register)));
+                continue;
+            }
             let value = self.converted(arg, arg, value, to, gap)?.0;
             match register.and_then(|register| registers.get_mut(register)) {
                 Some(operand) => *operand = Some((value, self.copies.len())),
@@ -2569,21 +2597,22 @@ impl<'t> Fteqcc<'t, '_> {
             _ => name,
         };
         let mut operand = [None; 2];
-        for (entity, mark, field, (slot, register), load) in loads.iter().copied() {
-            let entity = unswapped(self.renamed(entity, mark));
-            let to = match register.and_then(|register| operand.get_mut(register)) {
+        // FTE-18.11: a register's is the argument's own load, a slot's by its size.
+        for (load, mark, (slot, register)) in loads.iter().copied() {
+            let from = load.a.map(|from| unswapped(self.renamed(from, mark)));
+            let (op, to) = match register.and_then(|register| operand.get_mut(register)) {
                 Some(operand) => {
                     let made = Name::Made(self.next());
                     *operand = Some(made);
-                    made
+                    (load.op, made)
                 }
-                None => Name::Parameter(slot),
+                None => (slot_load(load.op), Name::Parameter(slot)),
             };
             self.push(BodyStatement {
-                a: Some(entity),
-                b: Some(Name::Def(field, 0)),
+                op,
+                a: from,
                 c: Some(to),
-                ..BodyStatement::bare(load)
+                ..load
             });
         }
         // FTE-18.12: only the first store can fold, into the statement that made its value,

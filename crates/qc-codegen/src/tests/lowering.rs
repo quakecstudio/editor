@@ -690,3 +690,51 @@ fn word_field_stores_lower() {
         assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
+
+// spec FTEF-29.5: a definition's integer, unsigned or string `++` and `--` add 1 and -1 of
+// its type by the opcode the check chose, made in the definition.
+#[test]
+fn integer_steps_lower() {
+    let source = "int i; __uint u; string s; float f;\n\
+         void() t = { i++; i--; u++; u--; s++; f++; };\n";
+    for pragma in [
+        "#pragma target fte",
+        "#pragma target fte_5529",
+        "#pragma target dp",
+    ] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+    // A field's or an element's integer step is not covered yet.
+    let source = "#pragma target fte\n.int fi; entity e; int ia[2];\n\
+         void() t = { e.fi++; };\nvoid() u = { ia[1]++; };\n";
+    let report = fteqcc_report(source.as_bytes());
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTEF-32.29: an array's element at an index no constant, read as an argument, is loaded
+// once every argument is read, as a field is: into its parameter's slot by its size, or by its
+// own load where the call reads it as an operand.
+#[test]
+fn element_arguments_load_late() {
+    let source = "string sa[4]; float fa[4]; vector va[4]; int i; float k;\n\
+         string(string f, ...) sprintf = #1; void(string s) print = #2;\n\
+         void(float a, float b, float c, vector d) f4 = #3;\n\
+         void() t = { print(sprintf(\"%i %s\", i, sa[i])); f4(fa[k], fa[k + 1], fa[i], va[i]); };\n";
+    for pragma in ["#pragma target fte", "#pragma target fte_5529"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+    // A load an earlier statement made, or an arm of a ternary made, is no argument's own, and
+    // an element converted is not covered yet.
+    let source = "#pragma target fte\nfloat fa[4]; int ia[4]; float x, k; int i;\n\
+         void(float a, float b, float c) f3 = #1;\n\
+         void() t = { x = fa[k]; f3(x, x, x); };\nvoid() u = { f3(1, 2, ia[i]); };\n\
+         void() v = { f3(1, 2, x ? fa[k] : fa[i]); };\n\
+         void() w = { fa[1] = fa[k]; f3(1, 2, fa[1]); };\n";
+    let report = fteqcc_report(source.as_bytes());
+    assert_eq!(report.lowered, 3, "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}

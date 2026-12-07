@@ -1057,33 +1057,14 @@ impl Checker<'_> {
         } else {
             etype
         };
-        let by = |constant: Constant| Value::constant(constant);
-        let updated = match etype {
-            Etype::Float => {
+        let updated = match (etype, etype.step(step)) {
+            (Etype::Pointer, _) => self.pointer_step(&old, step, value_use, span)?,
+            (_, Some((op, by))) => {
                 // The step's opcode, which the code generator reads.
-                self.opcodes.insert((span.start, span.end), Op::AddF);
-                self.emit(Op::AddF, &old, &by(Constant::float(step.into())), span)?
+                self.opcodes.insert((span.start, span.end), op);
+                self.emit(op, &old, &Value::constant(by), span)?
             }
-            Etype::Double => self.emit(Op::AddD, &old, &by(Constant::double(step.into())), span)?,
-            Etype::String | Etype::Integer => {
-                self.emit(Op::AddI, &old, &by(Constant::int(step.into())), span)?
-            }
-            Etype::Uint => self.emit(Op::AddU, &old, &by(Constant::int(step.into())), span)?,
-            Etype::Int64 => self.emit(Op::AddI64, &old, &by(Constant::int64(step.into())), span)?,
-            Etype::Uint64 => {
-                self.emit(Op::AddU64, &old, &by(Constant::int64(step.into())), span)?
-            }
-            Etype::Pointer => self.pointer_step(&old, step, value_use, span)?,
-            Etype::Void
-            | Etype::Vector
-            | Etype::Entity
-            | Etype::Field
-            | Etype::Function
-            | Etype::Variant
-            | Etype::Struct
-            | Etype::Union
-            | Etype::Enum
-            | Etype::Boolean => {
+            (_, None) => {
                 let message = "post increment operator not supported with this type".to_owned();
                 return self.fatal(Code::E0322, span, message).map(|_| None);
             }

@@ -4,6 +4,8 @@
 
 use qc_progs::{Op, OpcodeTarget};
 
+use super::constant::Constant;
+
 /// FTEQCC's `etype_t`: what a type is at bottom, the operand types of its opcodes are written
 /// in (`progslib.h`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -157,6 +159,32 @@ impl Etype {
             | Self::Enum
             | Self::Boolean => None,
         }
+    }
+
+    /// FTEF-29.5: the `+` a postfix `++` or `--` of this basic type steps by `step` with, and
+    /// the constant of this type it adds; `None` for a type no postfix steps, a pointer's
+    /// included, which steps by its target's size.
+    #[must_use]
+    pub fn step(self, step: i8) -> Option<(Op, Constant)> {
+        Some(match self {
+            Self::Float => (Op::AddF, Constant::float(step.into())),
+            Self::Double => (Op::AddD, Constant::double(step.into())),
+            Self::String | Self::Integer => (Op::AddI, Constant::int(step.into())),
+            Self::Uint => (Op::AddU, Constant::int(step.into())),
+            Self::Int64 => (Op::AddI64, Constant::int64(step.into())),
+            Self::Uint64 => (Op::AddU64, Constant::int64(step.into())),
+            Self::Void
+            | Self::Vector
+            | Self::Entity
+            | Self::Field
+            | Self::Function
+            | Self::Pointer
+            | Self::Variant
+            | Self::Struct
+            | Self::Union
+            | Self::Enum
+            | Self::Boolean => return None,
+        })
     }
 
     /// FTEF-6.18: `QCC_StoreToPointer`'s opcode for a value of this basic type on `target`: an
