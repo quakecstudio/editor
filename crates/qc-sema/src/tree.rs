@@ -389,6 +389,22 @@ pub struct Typed {
     pub helper: Option<DefId>,
     /// The bitfield a struct's member is, read and stored by its bits in its word (FTEF-6.15).
     pub bitfield: Option<crate::Bitfield>,
+    /// The accessor member it is, read and stored by calling its functions (FTEF-10.7).
+    pub accessor: Option<Accessor>,
+}
+
+/// An accessor member as a read or a store of it calls its functions (FTEF-10.7, FTEF-10.14).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Accessor {
+    /// The function a read calls, `getset_func[0]`, when the model knows it.
+    pub getter: Option<DefId>,
+    /// The function a store calls, `getset_func[1]`, when the model knows it.
+    pub setter: Option<DefId>,
+    /// The type its index is made, when it takes one; a member that takes one with none given
+    /// passes an integer 0.
+    pub indexer: Option<Type>,
+    /// The type a stored value is cast to, its `set` member's.
+    pub set_ty: Type,
 }
 
 /// A statement or an expression of a body.

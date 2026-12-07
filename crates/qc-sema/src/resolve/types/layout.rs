@@ -260,6 +260,13 @@ impl Resolver<'_> {
         }
         let named: Vec<Type> = self.index.defs.iter().map(|d| d.ty.clone()).collect();
         let mut written = named.clone();
+        // FTEF-10.7: an accessor member's type, the type its setter stores and its index's,
+        // which a compiler makes a value of to call its functions.
+        written.extend(self.accessors.values().flat_map(|facts| {
+            [facts.ty.clone(), facts.set_ty.clone()]
+                .into_iter()
+                .chain(facts.indexer.clone())
+        }));
         // The scalars an immediate a statement names may be of, whatever the program defines.
         written.extend(
             [

@@ -295,6 +295,21 @@ impl<'e> Checker<'e> {
             etype: value.and_then(|value| self.etype_of(&value.ty)),
             helper: tree::recorded_at(expr, &self.helpers),
             bitfield: value.and_then(|value| value.bitfield),
+            accessor: match value.map(|value| &value.reference) {
+                Some(Reference::Accessor(accessor)) => {
+                    let facts = &accessor.facts;
+                    let def = |name: &Option<String>| {
+                        name.as_deref().and_then(|name| self.env.helper(name))
+                    };
+                    Some(tree::Accessor {
+                        getter: def(&facts.getter),
+                        setter: def(&facts.setter),
+                        indexer: facts.indexer.clone(),
+                        set_ty: facts.set_ty.clone(),
+                    })
+                }
+                _ => None,
+            },
         };
         self.tree.close(
             open,
