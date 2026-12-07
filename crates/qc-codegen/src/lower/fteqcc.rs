@@ -3252,6 +3252,19 @@ impl<'t> Fteqcc<'t, '_> {
         if flags.has(FteFlag::Qccx) {
             return Err(gap.into());
         }
+        // FTEF-31.48: of an element at an index that is no constant, or a member of one, the
+        // array's address at the index.
+        let chained = operand.kind == Kind::Expr(Expr::Index)
+            || (operand.kind == Kind::Expr(Expr::Member) && self.of_struct(operand)?);
+        if chained
+            && self.indexed_by_value(operand)?
+            && !self.through_pointer(operand)?
+            && self.character(operand)?.is_none()
+        {
+            let (def, at, mut word) = self.indexed(operand, gap)?;
+            let at = self.integer(at, &mut word);
+            return Ok(self.made(Op::Globaladdress, Name::Def(def, 0), at));
+        }
         // FTEF-31.32: of a struct's member, or an element of a member array, the definition's
         // address at its words.
         if operand.kind == Kind::Expr(Expr::Member) && self.of_struct(operand)? {
