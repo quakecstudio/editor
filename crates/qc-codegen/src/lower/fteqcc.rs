@@ -299,6 +299,39 @@ impl IndexWord {
     }
 }
 
+/// What an update stores its value to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Updated {
+    /// A definition, or a word of one.
+    Place(Name),
+    /// The field of the entity.
+    Field(Name, DefId),
+}
+
+/// FTEF-29.17: the opcodes that update what an address points at in place, each a compound
+/// assignment's (`opcodes_addstorep` and the others).
+const IN_PLACE: [Op; 19] = [
+    Op::AddstorepF,
+    Op::AddstorepV,
+    Op::AddstorepI,
+    Op::AddstorepIf,
+    Op::AddstorepFi,
+    Op::SubstorepF,
+    Op::SubstorepV,
+    Op::SubstorepI,
+    Op::SubstorepIf,
+    Op::SubstorepFi,
+    Op::MulstorepF,
+    Op::MulstorepVf,
+    Op::MulstorepVi,
+    Op::MulstorepI,
+    Op::MulstorepIf,
+    Op::MulstorepFi,
+    Op::DivstorepF,
+    Op::BitsetstorepF,
+    Op::BitclrstorepF,
+];
+
 /// Which outcome of its condition a conditional jump is taken on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Taken {
@@ -1590,10 +1623,17 @@ impl<'t> Fteqcc<'t, '_> {
         });
     }
 
-    /// FTEF-29.5, FTEF-29.13: `a OP= b`, and `a++` or `a--` (`b` none, the update of 1),
-    /// whose value is discarded: the operator the check chose of the target's value and `b`,
-    /// made in a definition, or stored through a field's address after its load. An operator
-    /// the target emulates is not covered yet.
+    /// FTEF-29.2, FTEF-29.5: `a OP= b`, and `a++` or `a--` (`b` none, the step of 1 of the
+    /// operator's type, -1 for `a--` added), whose value is discarded. FTEF-29.17: an entity's
+    /// field the check updates in place is `OP_ADDRESS` of the field, then the in-place opcode
+    /// of the value through it, which has a result unless it is right-associative
+    /// (FTEF-29.18). Else the target is read, its entity first and its field after the value
+    /// (FTE-6.4); the operator the check chose is emitted on what was read and the value
+    /// converted to the operator's right operand, folded or emulated as a binary operator is;
+    /// its result converted to the target's type; and stored back as an assignment stores
+    /// (FTEF-29.13), into the statement that made it where it can be. A pointer's target, an
+    /// element at an index that is no constant, and a field of 8 or 16 bits or of an integer,
+    /// are not covered yet.
     fn update(
         &mut self,
         node: &Node,
@@ -1601,122 +1641,131 @@ impl<'t> Fteqcc<'t, '_> {
         value: Option<&Node>,
         gap: Gap,
     ) -> Lowered<()> {
-        // FTEF-27.9: a bit clear on a target with no `OP_BITCLRSTORE_F` is `a - (a & b)`.
-        let (op, mask) = match node.typed.opcode.ok_or(gap)? {
-            Op::BitclrF if !self.context_target(node).valid(Op::BitclrstoreF) => {
-                (Op::SubF, Some(Op::BitandF))
-            }
-            Op::BitclrF => return Err(gap.into()),
-            op => (op, None),
-        };
-        // FTEF-29.5: an integer's or a string's `++` or `--` of a definition adds 1 or -1 of
-        // the definition's type, made in the definition.
-        let decrement = node.kind == Kind::Expr(Expr::Postfix(PostfixStep::Decrement));
-        if matches!(op, Op::AddI | Op::AddU) && value.is_none() {
-            let place = self.place(target).map_err(|_| gap)?;
-            let step = Constant::int(if decrement { -1 } else { 1 });
-            let by = Name::Immediate(step.immediate().ok_or(gap)?);
-            let made = self.emit(node, None, op, (place, None), Some((by, Some(step))), gap)?;
-            let made = self.made_last(made.0).ok_or(gap)?;
-            made.c = Some(place);
-            return Ok(());
-        }
-        let (a, b) = Operand::of(op).ok_or(gap)?;
-        // `a--` as an `ADD` adds -1.
-        let step: f32 = if decrement && matches!(op, Op::AddF) {
-            -1.0
+        let op = node.typed.opcode.ok_or(gap)?;
+        let etype = target.typed.etype.ok_or(gap)?;
+        let field = target.kind == Kind::Expr(Expr::Member) && !self.of_struct(target)?;
+        let place = if field {
+            let (base, field) = self.field_of(target, gap)?;
+            Updated::Field(self.value(base)?, field)
         } else {
-            1.0
+            Updated::Place(self.update_place(target, gap)?)
         };
-        let one = Name::Immediate(Immediate {
-            kind: ImmediateKind::Float,
-            words: [step.to_bits(), 0, 0],
-        });
-        if !a.admits(target) || value.is_some_and(|value| !b.admits(value)) {
-            return Err(gap.into());
-        }
-        if value.is_none() && b != Operand::Simple(Etype::Float) {
-            return Err(gap.into());
-        }
-        // FTEF-26.4: an update by a constant the operator leaves the target unchanged by is the
-        // target's value stored back, with no operator.
-        let constant =
-            value.map_or_else(|| Some(Constant::float(step)), |value| value.typed.constant);
-        let folded = fold(
-            mask.unwrap_or(op),
-            target.typed.constant,
-            constant,
-            &mut Vec::new(),
-        );
-        let unchanged = match (folded, mask) {
-            (None, _) => false,
-            (Some(Folded::Left), None) => true,
-            (Some(_), _) => return Err(gap.into()),
-        };
-        if target.kind == Kind::Expr(Expr::Member) {
-            let (base, field) = self.field_of(target, Gap::Expr(Expr::Member))?;
-            if base.kind != Kind::Expr(Expr::Name) {
-                return Err(gap.into());
-            }
-            let (load, through) = match a {
-                Operand::Simple(Etype::Float) => (Op::LoadF, Op::StorepF),
-                Operand::Simple(Etype::Vector) => (Op::LoadV, Op::StorepV),
-                Operand::Simple(_) | Operand::Function | Operand::Word => {
-                    return Err(gap.into());
-                }
-            };
-            // FTE-6.4: the right side is read before the field.
-            let operand = match value {
-                Some(value) => self.value(value)?,
-                None => one,
-            };
-            let entity = self.operand(base)?;
-            let loaded = self.made(load, entity, Name::Def(field, 0));
-            let updated = if unchanged {
-                loaded
-            } else {
-                let operand = self.masked(mask, loaded, operand);
-                self.made(op, loaded, operand)
-            };
-            self.write_field(target, (entity, field), updated, through);
-            return Ok(());
-        }
-        let place = self.place(target).map_err(|_| gap)?;
+        let mark = self.copies.len();
+        let [_, by] = Opcode::of(op).ok_or(gap)?.operand_etypes();
         let operand = match value {
-            Some(value) => self.value(value)?,
-            None => one,
+            Some(value) => {
+                let read = self.value(value)?;
+                self.converted(node, value, read, by, gap)?
+            }
+            None => {
+                let decrement = node.kind == Kind::Expr(Expr::Postfix(PostfixStep::Decrement));
+                let step = if decrement { -1 } else { 1 };
+                let step = match by {
+                    Etype::Float => {
+                        Constant::float(f32::from(i8::try_from(step).map_err(|_| gap)?))
+                    }
+                    Etype::Integer | Etype::Uint => Constant::int(step),
+                    _ => return Err(gap.into()),
+                };
+                (Name::Immediate(step.immediate().ok_or(gap)?), Some(step))
+            }
         };
-        if unchanged {
-            let store = match a {
-                Operand::Simple(Etype::Float) => Op::StoreF,
-                Operand::Simple(Etype::Vector) => Op::StoreV,
-                Operand::Simple(_) | Operand::Function | Operand::Word => {
-                    return Err(gap.into());
+        let current = match place {
+            Updated::Field(entity, field) => {
+                let entity = self.renamed(entity, mark);
+                if IN_PLACE.contains(&op) {
+                    let address = self.made(Op::Address, entity, Name::Def(field, 0));
+                    let makes = Opcode::of(op).is_some_and(Opcode::makes_value);
+                    let made = makes.then(|| Name::Made(self.next()));
+                    self.push(BodyStatement {
+                        a: Some(operand.0),
+                        b: Some(address),
+                        c: made,
+                        ..BodyStatement::bare(op)
+                    });
+                    return Ok(());
                 }
-            };
-            self.push(BodyStatement {
-                a: Some(place),
-                b: Some(place),
-                ..BodyStatement::bare(store)
-            });
-            return Ok(());
+                let load = own_load(Some(etype)).ok_or(gap)?;
+                let loaded = self.made(load, entity, Name::Def(field, 0));
+                (Updated::Field(entity, field), loaded)
+            }
+            Updated::Place(place) => (Updated::Place(place), place),
+        };
+        let (place, current) = current;
+        let updated = self.emit(
+            node,
+            None,
+            op,
+            (current, target.typed.constant),
+            Some(operand),
+            gap,
+        )?;
+        // FTEF-29.2: a compound assignment's result is converted to the target's type; a
+        // step's is stored as it is (FTEF-29.5).
+        let updated = match value {
+            Some(_) => {
+                let result = self.result_etype(node, op).ok_or(gap)?;
+                self.convert(node, updated, result, etype, gap)?.0
+            }
+            None => updated.0,
+        };
+        match place {
+            Updated::Field(entity, field) => {
+                let through = etype.storep(&self.context_target(target));
+                self.write_field(target, (entity, field), updated, through);
+            }
+            Updated::Place(place) => {
+                // `opt_assignments`: a value the statement before made is made in the target.
+                if let Some(made) = self.made_last(updated) {
+                    made.c = Some(place);
+                    return Ok(());
+                }
+                let store = match etype {
+                    Etype::Float => Op::StoreF,
+                    Etype::Vector => Op::StoreV,
+                    Etype::String => Op::StoreS,
+                    Etype::Entity => Op::StoreEnt,
+                    Etype::Field => Op::StoreFld,
+                    Etype::Function => Op::StoreFnc,
+                    _ => return Err(gap.into()),
+                };
+                self.push(BodyStatement {
+                    a: Some(updated),
+                    b: Some(place),
+                    ..BodyStatement::bare(store)
+                });
+            }
         }
-        let operand = self.masked(mask, place, operand);
-        self.push(BodyStatement {
-            a: Some(place),
-            b: Some(operand),
-            c: Some(place),
-            ..BodyStatement::bare(op)
-        });
         Ok(())
     }
 
-    /// The operand of a bit clear's subtraction, `current & operand` by `mask`; for any other
-    /// update `operand` itself.
-    fn masked(&mut self, mask: Option<Op>, current: Name, operand: Name) -> Name {
-        match mask {
-            Some(and) => self.made(and, current, operand),
-            None => operand,
+    /// The definition, or the word of one, an update's `target` names: a definition, an
+    /// element at a constant index, or a struct's member of either (FTEF-31.42).
+    fn update_place(&mut self, target: &Node, gap: Gap) -> Lowered<Name> {
+        let element = match target.kind {
+            Kind::Expr(Expr::Member) => {
+                Some(self.only_child(target)?).filter(|of| of.kind == Kind::Expr(Expr::Index))
+            }
+            Kind::Expr(Expr::Index) => Some(target),
+            _ => None,
+        };
+        let Some(element) = element else {
+            return match target.kind {
+                Kind::Expr(Expr::Member) => self.struct_member(target, gap),
+                _ => self.place(target).map_err(|_| gap.into()),
+            };
+        };
+        let [base, index] = element.children.as_slice() else {
+            return Err(Internal::Unlowered.into());
+        };
+        let base = self.node(*base)?;
+        let field = base.kind == Kind::Expr(Expr::Member) && !self.of_struct(base)?;
+        if self.node(*index)?.typed.constant.is_none() || field {
+            return Err(gap.into());
+        }
+        match target.kind {
+            Kind::Expr(Expr::Member) => self.struct_member(target, gap),
+            _ => self.element(target),
         }
     }
 
@@ -1829,9 +1878,24 @@ impl<'t> Fteqcc<'t, '_> {
         let ifstring = flags.has(FteFlag::Ifstring);
         let vectorlogic = flags.has(FteFlag::Vectorlogic);
         let string = operands.map(|operand| ifstring && operand.typed.etype == Some(Etype::String));
+        // Each operand a value of one word, whatever its type, or a vector.
         for operand in operands {
-            let vector = operand.typed.etype == Some(Etype::Vector);
-            if !(Operand::Word.admits(operand) || vector) {
+            let read = operand.typed.ty.is_some()
+                && matches!(
+                    operand.typed.etype,
+                    Some(
+                        Etype::Float
+                            | Etype::Entity
+                            | Etype::String
+                            | Etype::Function
+                            | Etype::Field
+                            | Etype::Integer
+                            | Etype::Uint
+                            | Etype::Pointer
+                            | Etype::Vector
+                    )
+                );
+            if !read {
                 return Err(gap.into());
             }
         }
@@ -2059,6 +2123,21 @@ impl<'t> Fteqcc<'t, '_> {
         self.emulate(at, op, lhs, rhs, gap)
     }
 
+    /// The basic type of the value `op` gives at `at`: its own where the target has it, else
+    /// that of the opcode its emulation ends with (FTEF-27.2).
+    fn result_etype(&self, at: &Node, op: Op) -> Option<Etype> {
+        if !self.context_target(at).valid(op) {
+            match emulation(op) {
+                Emulation::ConvertRight(_, then)
+                | Emulation::ConvertLeft(_, then)
+                | Emulation::Instead(then)
+                | Emulation::Swapped(then) => return self.result_etype(at, then),
+                _ => {}
+            }
+        }
+        Opcode::of(op).map(Opcode::result_etype)
+    }
+
     /// FTEF-27.2: `op`, which the target at `at` lacks, as its emulation writes it.
     fn emulate(&mut self, at: &Node, op: Op, lhs: Val, rhs: Option<Val>, gap: Gap) -> Lowered<Val> {
         match emulation(op) {
@@ -2106,6 +2185,16 @@ impl<'t> Fteqcc<'t, '_> {
                 let minus_one = self.make(minus_one, gap)?;
                 self.emit(at, None, sub, minus_one, Some(lhs), gap)
             }
+            // FTEF-27.9: a bit clear as `a - (a & b)`, where the target has no opcode of its own
+            // that clears in place; one that has, whose statement the check does not hold yet,
+            // is not covered.
+            Emulation::Clear { and, sub, store } => {
+                if store.is_some_and(|store| self.context_target(at).valid(store)) {
+                    return Err(gap.into());
+                }
+                let masked = self.emit(at, None, and, lhs, rhs, gap)?;
+                Ok((self.made(sub, lhs.0, masked.0), None))
+            }
             // FTE-19.9: `v / f` as `v * (1 / f)`.
             Emulation::Reciprocal(div, then) => {
                 let one = self.make(Constant::float(1.0), gap)?;
@@ -2151,7 +2240,11 @@ impl<'t> Fteqcc<'t, '_> {
         gap: Gap,
     ) -> Lowered<Val> {
         let from = node.typed.etype.ok_or(gap)?;
-        let value = (value, node.typed.constant);
+        self.convert(at, (value, node.typed.constant), from, to, gap)
+    }
+
+    /// `value`, of basic type `from`, converted to `to` as [`Self::converted`] says.
+    fn convert(&mut self, at: &Node, value: Val, from: Etype, to: Etype, gap: Gap) -> Lowered<Val> {
         if from == to {
             return Ok(value);
         }
@@ -4000,74 +4093,6 @@ fn as_stored(from: &Type, to: &Type) -> bool {
         || matches!((from, to), (Type::Function(_), Type::Function(_)))
         || (matches!(from.fteqcc_scalar(), Some(CScalar::BFloat))
             && *to == Type::Simple(SimpleType::Float))
-}
-
-/// The type of an operand of an operator the lowering covers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Operand {
-    /// A value of the basic type.
-    Simple(Etype),
-    /// A function, of any signature.
-    Function,
-    /// A value of one word that is no vector, whatever its type, as `&&` and `||` read it.
-    Word,
-}
-
-impl Operand {
-    /// The operand types of the binary operator `op`, where the lowering covers it.
-    const fn of(op: Op) -> Option<(Self, Self)> {
-        use Etype::{Entity, Float, String, Vector};
-        let (a, b) = match op {
-            Op::AddF
-            | Op::SubF
-            | Op::MulF
-            | Op::DivF
-            | Op::BitandF
-            | Op::BitorF
-            | Op::EqF
-            | Op::NeF
-            | Op::LeF
-            | Op::GeF
-            | Op::LtF
-            | Op::GtF
-            | Op::AndF
-            | Op::OrF => (Float, Float),
-            Op::AddV | Op::SubV | Op::MulV | Op::EqV | Op::NeV => (Vector, Vector),
-            Op::MulFv => (Float, Vector),
-            Op::MulVf => (Vector, Float),
-            Op::EqS | Op::NeS => (String, String),
-            Op::EqE | Op::NeE => (Entity, Entity),
-            Op::EqFnc | Op::NeFnc => return Some((Self::Function, Self::Function)),
-            _ => return None,
-        };
-        Some((Self::Simple(a), Self::Simple(b)))
-    }
-
-    /// Whether the value of `node` is read as this operand as it is, with no conversion.
-    fn admits(self, node: &Node) -> bool {
-        match (self, &node.typed.ty) {
-            (Self::Simple(etype), Some(from)) => {
-                node.typed.etype == Some(etype)
-                    || (etype == Etype::Float
-                        && matches!(from.fteqcc_scalar(), Some(CScalar::BFloat)))
-            }
-            (Self::Function, Some(Type::Function(_))) => true,
-            (Self::Word, Some(_)) => matches!(
-                node.typed.etype,
-                Some(
-                    Etype::Float
-                        | Etype::Entity
-                        | Etype::String
-                        | Etype::Function
-                        | Etype::Field
-                        | Etype::Integer
-                        | Etype::Uint
-                        | Etype::Pointer
-                )
-            ),
-            (Self::Function | Self::Word, _) | (Self::Simple(_), None) => false,
-        }
-    }
 }
 
 /// Whether `op` is a store of one value to a definition of its type, with no conversion.

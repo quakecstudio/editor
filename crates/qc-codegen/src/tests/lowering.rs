@@ -1136,6 +1136,35 @@ fn word_field_stores_lower() {
     }
 }
 
+// spec FTEF-29.2: a compound assignment emits the operator the check chose on the target's
+// value and the value converted to its right operand, converts the result to the target's
+// type and stores it back; FTEF-29.17: an entity's field is updated in place through
+// `OP_ADDRESS` where the target has the opcode; FTEF-27.9: a bit clear is `a - (a & b)` on a
+// target with no opcode of its own.
+#[test]
+fn compound_assignments_lower() {
+    let source = "entity e; .entity owner; .float fl; .vector fv; float f; int k; float va[3]; \
+         vector v; entity(float x) r = #9;\n\
+         void() t1 = { e.fl += f; e.fl *= f; e.fl |= f; e.fl &~= f; };\n\
+         void() t2 = { e.owner.fl += f; e.owner.fl += e.fl; e.owner.fv += e.fv; };\n\
+         void() t3 = { e.owner.fl++; r(2).fl += 1; };\n\
+         void() t4 = { k += 1; k += f; f += k; k |= 4; f -= k; k -= 1; k *= 2; k /= 2; };\n\
+         void() t5 = { va[1] -= 2; f += 0; v *= 2; v += v; };\n\
+         void() t6 = { f &~= 3; };\n\
+         void() t7 = { f ^= 3; };\n\
+         float(float x) rf = #10; typedef struct { float a, b; } st; st sa[2]; st s;\n\
+         void() t8 = { r(2).fl += rf(1); }; void() t9 = { e.fv[1] += 2; };\n\
+         void() t10 = { sa[1].b += 2; s.b += 2; v += '0 0 0'; };\n";
+    // The fte target clears in place by a statement the check does not hold yet; `^=` is
+    // emulated by steps not covered yet; an entity's vector field's component is updated
+    // through its address, not covered yet.
+    for (pragma, lowered) in [("#pragma target fte", 7), ("#pragma target standard", 8)] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTEF-29.5: a definition's integer, unsigned or string `++` and `--` add 1 and -1 of
 // its type by the opcode the check chose, made in the definition.
 #[test]

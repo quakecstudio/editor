@@ -646,6 +646,8 @@ impl Checker<'_> {
             },
             _ => return Ok(None),
         };
+        // The in-place opcode, which the code generator reads.
+        self.opcodes.insert((span.start, span.end), op);
         // FTEF-29.18: an `ASSOC_RIGHT` opcode, `|=` and `&~=` of floats, has no result: the
         // assignment's value is the value it was given.
         if row(op).is_some_and(|r| r.assoc == opcodes::Assoc::Right) {
