@@ -219,6 +219,9 @@ pub struct RecordShape {
 pub struct StructShape {
     /// The words a value takes, `type->size`.
     pub words: u32,
+    /// Its bits, `type->bits`, when it is narrower than its words or not word-aligned, as a
+    /// struct of 8- and 16-bit integers is (FTEF-6.53); 0 for one of whole words.
+    pub bits: u32,
     /// What it is.
     pub kind: ShapeKind,
     /// The members that start at a word, in order; a bitfield or a narrow integer is left out.

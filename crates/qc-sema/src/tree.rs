@@ -345,6 +345,9 @@ pub struct Typed {
     pub opcode: Option<Op>,
     /// A string literal's bytes, as the lexer reads them.
     pub string: Option<Vec<u8>>,
+    /// The name a `.` selects a member by: a struct's or union's member, or an entity's
+    /// field, which [`Typed::def`] then also is.
+    pub member: Option<String>,
 }
 
 /// A statement or an expression of a body.

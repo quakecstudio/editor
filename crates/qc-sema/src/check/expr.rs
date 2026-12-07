@@ -263,6 +263,14 @@ impl<'e> Checker<'e> {
                 .and_then(|value| value.string)
                 .and_then(|at| usize::try_from(at).ok())
                 .and_then(|at| self.strings.get(at).cloned()),
+            member: match expr {
+                ast::Expr::Field(field) => field
+                    .field()
+                    .as_ref()
+                    .and_then(super::member::selector_name),
+                _ => None,
+            }
+            .map(|(name, _)| name),
         };
         self.tree.close(
             open,

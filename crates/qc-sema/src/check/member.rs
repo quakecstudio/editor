@@ -1340,7 +1340,7 @@ impl Checker<'_> {
 }
 
 /// The name a member access selects, and its span.
-fn selector_name(selector: &ast::Expr) -> Option<(String, Span)> {
+pub(super) fn selector_name(selector: &ast::Expr) -> Option<(String, Span)> {
     let ast::Expr::Name(name) = selector else {
         return None;
     };

@@ -88,6 +88,7 @@ impl Checker<'_> {
                     def,
                     opcode: None,
                     string: None,
+                    member: None,
                 };
                 let kind = tree::Kind::Expr(tree::Expr::Name);
                 self.tree.leaf(kind, token.span(), typed);

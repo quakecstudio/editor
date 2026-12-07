@@ -444,7 +444,7 @@ impl Resolver<'_> {
         let def = self
             .struct_defs
             .get(&self.type_key(self.struct_type_name(name)?))?;
-        let words = self.layout(&resolved)?.words;
+        let layout = self.layout(&resolved)?;
         let mut members = match &def.parent {
             Some(parent) => {
                 self.struct_shape(&Type::Named(parent.as_str().into()), depth)?
@@ -483,7 +483,8 @@ impl Resolver<'_> {
             (StructOrigin::Written, false) => ShapeKind::Struct,
         };
         Some(StructShape {
-            words,
+            words: layout.words,
+            bits: layout.bits,
             kind,
             members,
         })

@@ -314,6 +314,80 @@ fn intrinsics_lower() {
     }
 }
 
+// spec FTEF-31.24: on a target with `OP_BOUNDCHECK` an index that is no constant is made an
+// integer and checked against the array's length.
+// spec FTEF-31.7: the index is scaled by the element's words, a struct's as it is laid out.
+// spec FTEF-31.19: an element is read by `OP_LOADA_*` of its type at the integer index.
+// spec FTEF-31.20: an element is stored by `OP_STOREP_*` through `OP_GLOBALADDRESS` of the
+// array at the index.
+// spec FTEF-6.19: a struct's member is the definition's or the element's word plus its own, a
+// union's every member at its start.
+// spec FTE-13.12: without `OP_LOADA_*` a member of an element is read and stored by the
+// array's accessor at the element's word plus the member's.
+// spec FTEF-6.53: a struct of 8- and 16-bit members has bits of its own, read and stored by
+// them.
+// spec FTEF-27.24: `OP_MUL_I` by 4 then `OP_ADD_I` is `OP_ADD_PIW`, unless the word's size is
+// undefined.
+#[test]
+fn struct_members_and_indexed_elements_lower() {
+    let source = "typedef struct { string name; string bsp; float n; } sm_t;\n\
+         typedef struct { float x; sm_t in; } out_t;\n\
+         typedef struct { float a; float b; } two_t;\n\
+         typedef struct { float a; float b; float c; float d; float e; } five_t;\n\
+         typedef struct { float n; vector vec; } vm_t;\n\
+         typedef union { float a; string s; } u_t;\n\
+         typedef struct { float n; float ma[2]; } ma_t;\n\
+         typedef struct { __int8 a; __int8 b; } n_t;\n\
+         sm_t arr[8]; sm_t one; out_t o; float farr[4]; vector varr[4]; vector v; string s;\n\
+         float g; int k; two_t tw; two_t tarr[4]; five_t f5; five_t farr5[3]; vm_t marr[4];\n\
+         u_t un; u_t uarr[4]; ma_t mo; n_t ng; n_t narr[4];\n\
+         float(string a, string b) eq; float(float x) r = #9;\n\
+         void() t = { s = arr[g].bsp; arr[g].bsp = s; g = arr[g].n + 1; s = arr[g].name; \
+         s = arr[2].bsp; arr[2].n = g; arr[g + 1].n = g * 2; one.bsp = s; g = one.n; \
+         one.n = one.n + 1; g = eq(arr[g].name, s); g = eq(s, one.name); };\n\
+         void() un_t = { g = un.a; un.s = s; g = uarr[g].a; uarr[g].s = s; };\n\
+         void() u = { g = farr[g]; farr[g] = g + 1; v = varr[g]; varr[g] = v; \
+         g = farr[g] = g; farr[3] = farr[g]; g = farr[g + 1] + 2; g = farr[k]; \
+         farr[k] = g; s = arr[k].bsp; };\n\
+         void() w = { g = o.in.n; };\n\
+         void() x = { arr[g] = one; };\n\
+         void() y = { tarr[g] = tw; };\n\
+         void() f = { farr5[g] = f5; };\n\
+         void() vm = { v = marr[g].vec; };\n\
+         void() mh = { if (mo.ma) g = 1; };\n\
+         void() nw = { narr[k] = ng; };\n\
+         #pragma flag disable boundchecks\n\
+         void() z = { farr[r(1)] = r(2); g = farr[r(g)]; };\n\
+         #pragma flag enable boundchecks\n\
+         #pragma flag enable undefwordsize\n\
+         void() vw = { v = marr[g].vec; };\n";
+    // On the standard target an assignment's value read and a member of more words than one
+    // are not covered yet; on FTE's a struct of three words is stored as a vector is. A target
+    // whose stores through a pointer take no offset stores an element by its address alone;
+    // that, a member array read whole and a struct of narrow members are not covered yet.
+    for (pragma, gapped) in [
+        (
+            "#pragma target standard",
+            &["f", "mh", "nw", "u", "vm", "vw", "w", "x", "y"][..],
+        ),
+        ("#pragma target fte", &["f", "mh", "nw", "w", "y"][..]),
+        (
+            "#pragma target fte_5529",
+            &["f", "mh", "nw", "t", "u", "un_t", "w", "x", "y", "z"][..],
+        ),
+    ] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        let mut gaps: Vec<&str> = report
+            .gaps
+            .keys()
+            .filter_map(|gap| gap.rsplit(' ').next())
+            .collect();
+        gaps.sort_unstable();
+        assert_eq!(gaps, gapped, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 /// The lowering report of `source`, one file under the FTEQCC dialect.
 fn fteqcc_report(source: &[u8]) -> crate::LoweringReport {
     let mut db = Db::new();
