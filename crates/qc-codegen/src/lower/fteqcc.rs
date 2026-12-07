@@ -571,6 +571,17 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(node)
     }
 
+    /// Whether a value of type `ty` is of type `param` as `typecmp` reads it (FTEF-30.3): the
+    /// same type once a typedef is read as its base, a class or struct by its name; a type the
+    /// tree does not give is any.
+    fn same_type(&self, ty: Option<&Type>, param: &Type) -> bool {
+        let Some(ty) = ty else {
+            return true;
+        };
+        let base = |ty| self.function.index.alias(ty).unwrap_or(ty);
+        matches!((ty, param), (Type::Unknown, _) | (_, Type::Unknown)) || base(ty) == base(param)
+    }
+
     /// The index the next statement takes.
     fn next(&self) -> u32 {
         u32::try_from(self.body.statements.len()).unwrap_or(u32::MAX)
@@ -3662,12 +3673,13 @@ impl<'t> Fteqcc<'t, '_> {
             // every argument is read: to its slot by its size, or as the field's own load to
             // a value an operand names.
             let arg = self.unparenthesised(arg)?;
-            let field = self.is_field(arg)?;
-            // FTEF-32.20: a field converted is loaded where it is read, which is not covered yet.
-            if field && from != to {
-                return Err(gap.into());
-            }
-            if field {
+            // FTEF-32.20, FTEF-32.28: one whose type is not the parameter's is loaded where it
+            // is read, by its own type's load, and its value converted.
+            let same = function
+                .params
+                .get(at)
+                .is_none_or(|param| from == to && self.same_type(arg.typed.ty.as_ref(), param));
+            if same && self.is_field(arg)? {
                 let (entity, field) = self.field_of(arg, Gap::Expr(Expr::Member))?;
                 let entity = self.entity(entity)?;
                 let load = BodyStatement {
