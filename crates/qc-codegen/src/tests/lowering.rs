@@ -915,10 +915,9 @@ fn vector_field_components_lower() {
          float mv_y; class C : entity { vector mv; }; C c; void() t5 = { g = c.mv[1]; };\n\
          void() t6 = { self.movedir[1] = 2; };\n";
     let report = fteqcc_report(format!("#pragma target fte\n{source}").as_bytes());
-    assert_eq!(report.lowered, 6, "{report:?}");
-    // A store to a component is through its address, not lowered yet.
-    let gaps: Vec<&str> = report.gaps.values().flatten().map(String::as_str).collect();
-    assert_eq!(gaps, ["t6"], "{report:?}");
+    // FTE-13.18: a store to a bare component is a store to its own field.
+    assert_eq!(report.lowered, 7, "{report:?}");
+    assert!(report.gaps.is_empty(), "{report:?}");
     assert!(report.diverged.is_empty(), "{report:?}");
 }
 
@@ -1236,9 +1235,8 @@ fn compound_assignments_lower() {
          void() t8 = { r(2).fl += rf(1); }; void() t9 = { e.fv[1] += 2; };\n\
          void() t10 = { sa[1].b += 2; s.b += 2; v += '0 0 0'; };\n";
     // The fte target clears in place by a statement the check does not hold yet; `^=` is
-    // emulated by steps not covered yet; an entity's vector field's component is updated
-    // through its address, not covered yet.
-    for (pragma, lowered) in [("#pragma target fte", 7), ("#pragma target standard", 8)] {
+    // emulated by steps not covered yet.
+    for (pragma, lowered) in [("#pragma target fte", 8), ("#pragma target standard", 9)] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
         assert!(report.diverged.is_empty(), "{pragma}: {report:?}");

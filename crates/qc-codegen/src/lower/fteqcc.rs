@@ -1485,11 +1485,14 @@ impl<'t> Fteqcc<'t, '_> {
             }
             return Ok(value);
         }
+        let component = self.component_field(target)?.is_some();
         let place = matches!(
             target.kind,
             Kind::Expr(Expr::Name | Expr::Paren | Expr::Index)
-        ) && !self.by_address(target)?;
-        let field = target.kind == Kind::Expr(Expr::Member) && !self.of_struct(target)?;
+        ) && !component
+            && !self.by_address(target)?;
+        let field =
+            component || target.kind == Kind::Expr(Expr::Member) && !self.of_struct(target)?;
         let word = matches!(store, Op::StoreI | Op::StoreP);
         if !plain_store(store) && !((place || field) && word) {
             return Err(Gap::Store.into());
@@ -1506,7 +1509,7 @@ impl<'t> Fteqcc<'t, '_> {
             }
             return Ok(value);
         }
-        if target.kind == Kind::Expr(Expr::Member) && !self.of_struct(target)? {
+        if field {
             let to = target_etype.filter(|_| converts);
             let value = self.field_store(node, (target, value), to)?;
             if value == Name::Return && used == ValueUse::Read {
@@ -1765,7 +1768,8 @@ impl<'t> Fteqcc<'t, '_> {
     ) -> Lowered<Name> {
         let op = node.typed.opcode.ok_or(gap)?;
         let etype = target.typed.etype.ok_or(gap)?;
-        let field = target.kind == Kind::Expr(Expr::Member) && !self.of_struct(target)?;
+        let field = self.component_field(target)?.is_some()
+            || target.kind == Kind::Expr(Expr::Member) && !self.of_struct(target)?;
         let place = if field {
             let (base, field) = self.field_of(target, gap)?;
             Updated::Field(self.value(base)?, field)
@@ -3158,6 +3162,9 @@ impl<'t> Fteqcc<'t, '_> {
     /// The entity and the field of `e.f`, a field of the member's own type of an entity; `gap`
     /// for any other member, and for a field an expression selects, `e.(f)`.
     fn field_of(&self, node: &Node, gap: Gap) -> Lowered<(&'t Node, DefId)> {
+        if let Some(component) = self.component_field(node)? {
+            return Ok(component);
+        }
         let [base] = node.children.as_slice() else {
             return Err(gap.into());
         };
@@ -3175,6 +3182,53 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(gap.into());
         }
         Ok((base, def))
+    }
+
+    /// FTE-13.18: the entity and the field of `e.fv.y` or `e.fv[k]`, a component of a vector
+    /// field named bare at a constant index: the component's own field, `fv_y`; `None` for any
+    /// other node.
+    fn component_field(&self, node: &Node) -> Lowered<Option<(&'t Node, DefId)>> {
+        let (base, word) = match (node.kind, node.children.as_slice()) {
+            (Kind::Expr(Expr::Member), &[base]) => {
+                let word = match node.typed.member.as_deref() {
+                    Some("x" | "r") => 0,
+                    Some("y" | "g") => 1,
+                    Some("z" | "b") => 2,
+                    _ => return Ok(None),
+                };
+                (base, word)
+            }
+            (Kind::Expr(Expr::Index), &[base, index]) => {
+                let word = self
+                    .node(index)?
+                    .typed
+                    .constant
+                    .and_then(|constant| element_index(constant, VECTOR_WORDS));
+                let Some(word) = word else {
+                    return Ok(None);
+                };
+                (base, word)
+            }
+            _ => return Ok(None),
+        };
+        let base = self.node(base)?;
+        if base.kind != Kind::Expr(Expr::Member) || base.typed.etype != Some(Etype::Vector) {
+            return Ok(None);
+        }
+        let [entity] = base.children.as_slice() else {
+            return Ok(None);
+        };
+        let entity = self.node(*entity)?;
+        if entity.typed.etype != Some(Etype::Entity) {
+            return Ok(None);
+        }
+        let index = self.function.index;
+        let component = base
+            .typed
+            .def
+            .filter(|&def| index.def(def).is_some_and(|def| def.kind == DefKind::Field))
+            .and_then(|def| index.component(def, word));
+        Ok(component.map(|component| (entity, component)))
     }
 
     /// Emits `op` of `a` and `b` into a temporary, which it names.
