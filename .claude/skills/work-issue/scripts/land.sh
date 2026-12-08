@@ -95,9 +95,10 @@ macos_checks='["Unit Tests (macos)","Test Assets (macos)","Build (macos-universa
 starved_seconds=$((14 * 60))
 
 # Prints the names of the starved macOS checks, one per line, once every check has finished,
-# when those are the only checks that did not pass; prints nothing otherwise.
+# when those are the only checks that did not pass and every other check main's rules require
+# reported and passed; prints nothing otherwise.
 starved_macos_checks() {
-  local checks job verdict
+  local checks job verdict required starved
   while :; do
     checks=$(gh pr checks "$pr" --json name,bucket,link)
     if ! jq -e 'any(.bucket == "pending")' <<<"$checks" >/dev/null; then
@@ -125,15 +126,27 @@ starved_macos_checks() {
     names+=("$name")
   done < <(jq -r '.[] | select(.bucket != "pass" and .bucket != "skipping")
     | [.name, .link] | @tsv' <<<"$checks")
+  # --admin bypasses every rule, so each check the rules require must have reported and passed,
+  # but the starved ones: a required check that never reported blocks the merge as before.
+  required=$(gh api "repos/$repo/rules/branches/main" --jq \
+    '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context]')
+  starved=$(printf '%s\n' "${names[@]}" | jq -R . | jq -s .)
+  if ! jq -e --argjson required "$required" --argjson starved "$starved" '
+      . as $checks | all($required[]; . as $r | ($starved | index($r)) != null
+        or any($checks[]; .name == $r and (.bucket == "pass" or .bucket == "skipping")))' \
+    <<<"$checks" >/dev/null; then
+    return
+  fi
   printf '%s\n' "${names[@]}"
 }
 
 # Runs the starved macOS checks on this Mac, comments the result on the PR and merges it with
 # --admin if every step passed; exits otherwise.
 land_with_local_macos() {
-  local head report name status=0 jobs=()
+  local head name status=0 jobs=()
   head=$(gh pr view "$pr" --json headRefOid --jq .headRefOid)
   report=$(mktemp)
+  trap 'rm -f "$report"' EXIT
   while IFS= read -r name; do
     jobs+=(--job "$name")
   done <<<"$1"
