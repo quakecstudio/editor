@@ -33,8 +33,11 @@ use crate::Internal;
 use crate::pools::{Made, Pool, Pools, Slot};
 
 mod merge;
+mod store;
 
 pub(crate) use merge::Assumed;
+use store::Held;
+pub(crate) use store::Store;
 
 /// The first global offset a definition may take: 0 is null, 1 to 3 the return value and 4 to
 /// 27 the eight parameter slots (QC-21.1, `RESERVED_OFS` in `qcc/qcc.h`).
@@ -322,14 +325,11 @@ struct PendingBlock {
 /// The program as compiled so far.
 #[derive(Debug)]
 pub(crate) struct Program {
-    /// The definition list, in the order the compiler made them (QC-12.2, QC-25.3).
-    pub(crate) defs: Vec<Def>,
+    /// The definitions, the global area and the string table, with what each definition
+    /// holds for a literal's search.
+    store: Store,
     /// Where in [`Program::defs`] each definition of the semantic model is, once made.
     places: HashMap<DefId, usize>,
-    /// The global area, a word per global offset: its length is `numpr_globals`.
-    pub(crate) globals: Vec<u32>,
-    /// The string table, without the padding [`crate::write`] adds.
-    pub(crate) strings: Vec<u8>,
     /// The statements; statement 0 is the placeholder (QC-25.1).
     pub(crate) statements: Vec<Statement>,
     /// Where in the compiled text each statement was emitted from, for the `.lno`'s lines
@@ -403,10 +403,8 @@ impl Program {
     /// (QC-21.1, QC-25.1).
     pub(crate) fn new() -> Self {
         Self {
-            defs: Vec::new(),
+            store: Store::new(RESERVED_OFS),
             places: HashMap::new(),
-            globals: vec![0; RESERVED_OFS],
-            strings: vec![0],
             statements: vec![Statement::default()],
             origins: vec![None],
             origin: None,
@@ -513,7 +511,7 @@ impl Program {
         self.block = Some(Block {
             next: BLOCK_BASE,
             locked_next: LOCKED_BASE,
-            defs_from: self.defs.len(),
+            defs_from: self.store.defs().len(),
             statements_from: self.statements.len(),
             inits: Vec::new(),
         });
@@ -581,7 +579,7 @@ impl Program {
         let locals = if addressed { Locals::Private } else { locals };
         let mut pending = PendingBlock {
             record,
-            defs: block.defs_from..self.defs.len(),
+            defs: block.defs_from..self.store.defs().len(),
             statements,
             len,
             inits: block.inits,
@@ -609,12 +607,10 @@ impl Program {
                 .and_then(|o| o.checked_add(to))
                 .ok_or(Internal::TooLarge)
         };
-        for def in self
-            .defs
-            .get_mut(block.defs.clone())
-            .ok_or(Internal::NoDefinition)?
-        {
-            def.ofs = relocate(def.ofs)?;
+        for place in block.defs.clone() {
+            let ofs = self.store.def(place).ok_or(Internal::NoDefinition)?.ofs;
+            let moved = relocate(ofs)?;
+            self.store.update(place, |def| def.ofs = moved);
         }
         // A jump's operand is an offset among the statements, not a global (QC-22).
         let relocate_operand = |operand: i32| -> Result<i32, Internal> {
@@ -674,17 +670,15 @@ impl Program {
             let to = from.checked_add(block.len).ok_or(Internal::TooLarge)?;
             for place in block.defs.clone() {
                 if self
-                    .defs
-                    .get(place)
+                    .store
+                    .def(place)
                     .is_some_and(|def| (from..to).contains(&def.ofs))
                 {
                     self.unrecorded.insert(place);
                 }
             }
             let words = usize::try_from(end).map_err(|_| Internal::TooLarge)?;
-            if self.globals.len() < words {
-                self.globals.resize(words, 0);
-            }
+            self.store.grow_globals(words);
             self.place_block(block, base)?;
         }
         self.laid_locals = Some(LaidLocals {
@@ -713,7 +707,7 @@ impl Program {
 
     /// `numpr_globals`: the next free global offset.
     pub(crate) fn next_global(&self) -> Result<u32, Internal> {
-        u32::try_from(self.globals.len()).map_err(|_| Internal::TooLarge)
+        u32::try_from(self.store.globals().len()).map_err(|_| Internal::TooLarge)
     }
 
     /// Takes the next `words` offsets (QC-21.2), of the open block for a local, a parameter or
@@ -750,21 +744,18 @@ impl Program {
         }
         let words = usize::try_from(words).map_err(|_| Internal::TooLarge)?;
         let len = self
-            .globals
+            .store
+            .globals()
             .len()
             .checked_add(words)
             .ok_or(Internal::TooLarge)?;
-        self.globals.resize(len, 0);
+        self.store.grow_globals(len);
         Ok(ofs)
     }
 
     /// The word at global offset `ofs`, 0 past the end of the area.
     pub(crate) fn word(&self, ofs: u32) -> u32 {
-        usize::try_from(ofs)
-            .ok()
-            .and_then(|i| self.globals.get(i))
-            .copied()
-            .unwrap_or(0)
+        self.store.word(ofs)
     }
 
     /// Writes `words` from global offset `ofs`.
@@ -775,29 +766,40 @@ impl Program {
             block.inits.push((ofs, words.to_vec()));
             return Ok(());
         }
-        let start = usize::try_from(ofs).map_err(|_| Internal::TooLarge)?;
-        let end = start.checked_add(words.len()).ok_or(Internal::TooLarge)?;
-        let slots = self.globals.get_mut(start..end).ok_or(Internal::TooLarge)?;
-        slots.copy_from_slice(words);
-        Ok(())
+        self.store.set_words(ofs, words)
     }
 
     /// `CopyString`: appends `text` and a NUL to the string table, never shared (QC-25.4), and
     /// returns its offset.
     pub(crate) fn copy_string(&mut self, text: &[u8]) -> Result<i32, Internal> {
-        let ofs = i32::try_from(self.strings.len()).map_err(|_| Internal::TooLarge)?;
-        self.strings.extend_from_slice(text);
-        self.strings.push(0);
-        Ok(ofs)
+        self.store.copy_string(text)
     }
 
     /// The NUL-terminated string at string table offset `ofs`, `G_STRING`; `None` when `ofs` is
     /// outside the table.
     pub(crate) fn string_at(&self, ofs: u32) -> Option<&[u8]> {
-        let start = usize::try_from(ofs).ok()?;
-        let rest = self.strings.get(start..)?;
-        let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
-        rest.get(..end)
+        self.store.string_at(ofs)
+    }
+
+    /// Every definition, in the order the compiler made them (QC-12.2, QC-25.3).
+    pub(crate) fn defs(&self) -> &[Def] {
+        self.store.defs()
+    }
+
+    /// The definitions, taken for the writer.
+    pub(crate) fn take_defs(&mut self) -> Vec<Def> {
+        self.store.take_defs()
+    }
+
+    /// The global area and the string table, taken for the writer once it has written every
+    /// record's name.
+    pub(crate) fn take_words_and_strings(&mut self) -> (Vec<u32>, Vec<u8>) {
+        std::mem::take(&mut self.store).into_words_and_strings()
+    }
+
+    /// The global area, a word per global offset: its length is `numpr_globals`.
+    pub(crate) fn globals(&self) -> &[u32] {
+        self.store.globals()
     }
 
     /// Where definition `id` is in the list, once the compiler has made it.
@@ -807,7 +809,7 @@ impl Program {
 
     /// The definition at `place` in the list.
     pub(crate) fn def(&self, place: usize) -> Option<&Def> {
-        self.defs.get(place)
+        self.store.def(place)
     }
 
     /// The allocating half of `PR_GetDef` (QC-21.2, QC-21.3, QC-11.7): makes definition `id` of
@@ -875,14 +877,14 @@ impl Program {
         } else {
             self.next_global()?
         };
-        let place = self.defs.len();
+        let place = self.store.defs().len();
         let count = index.array_len(id);
         // FTEF-9.29: a nonvirtual or static member is the global `CLASS::NAME`.
         let name = match definition.member_of.and_then(|class| index.def(class)) {
             Some(class) => format!("{}::{}", class.name, definition.name),
             None => definition.name.clone(),
         };
-        self.defs.push(Def {
+        self.store.push(Def {
             name,
             ty: ty.clone(),
             ofs,
@@ -998,7 +1000,7 @@ impl Program {
             // with the entity field as `d`: the member is the field's own global.
             Slot::EntityField(field) => {
                 let place = self.get_def(index, field)?;
-                self.defs.get(place).ok_or(Internal::NoDefinition)?.ofs
+                self.store.def(place).ok_or(Internal::NoDefinition)?.ofs
             }
             Slot::Unsupported => return Err(Internal::Unsupported),
             Slot::Pooled { pool, word, grown } => {
@@ -1012,7 +1014,7 @@ impl Program {
                         .checked_mul(made.element_words)
                         .and_then(|words| words.checked_add(base))
                         .ok_or(Internal::TooLarge)?;
-                    self.defs.push(Def {
+                    self.store.push(Def {
                         name: format!("::{}[{element}]", made.name),
                         ty: ValueType::Of(Type::Field(made.element.clone().into())),
                         ofs,
@@ -1034,8 +1036,8 @@ impl Program {
             .and_then(|function| index.def(function))
             .is_some_and(|function| function.initialized);
         let null = definition.initialized && !bodied;
-        let place = self.defs.len();
-        self.defs.push(Def {
+        let place = self.store.defs().len();
+        self.store.push(Def {
             name,
             ty: ValueType::Of(Type::Field(held.into())),
             ofs,
@@ -1085,21 +1087,21 @@ impl Program {
             Some(Slot::EntityField(field)) => {
                 let component = component(index, field, suffix).ok_or(Internal::NoDefinition)?;
                 let place = self.get_def(index, component)?;
-                self.defs.get(place).ok_or(Internal::NoDefinition)?.ofs
+                self.store.def(place).ok_or(Internal::NoDefinition)?.ofs
             }
             Some(Slot::Unsupported) => return Err(Internal::Unsupported),
             Some(Slot::Pooled { .. }) | None => {
                 let place = self.get_def(index, vector)?;
-                self.defs
-                    .get(place)
+                self.store
+                    .def(place)
                     .ok_or(Internal::NoDefinition)?
                     .ofs
                     .checked_add(word)
                     .ok_or(Internal::TooLarge)?
             }
         };
-        let place = self.defs.len();
-        self.defs.push(Def {
+        let place = self.store.defs().len();
+        self.store.push(Def {
             name,
             ty: ValueType::FloatField,
             ofs,
@@ -1227,10 +1229,10 @@ impl Program {
         place: usize,
         other: usize,
     ) -> Result<(), Internal> {
-        let def = self.defs.get(place).ok_or(Internal::NoDefinition)?;
+        let def = self.store.def(place).ok_or(Internal::NoDefinition)?;
         let inner = def.ty.field_inner().ok_or(Internal::Unsupported)?;
         let (own, id) = (self.word(def.ofs), def.id);
-        let source = self.defs.get(other).ok_or(Internal::NoDefinition)?;
+        let source = self.store.def(other).ok_or(Internal::NoDefinition)?;
         if source.ty != def.ty {
             return Err(Internal::Unsupported);
         }
@@ -1263,9 +1265,9 @@ impl Program {
     /// FTE-15.9: the `IMMEDIATE` definition FTEQCC's `QCC_PR_ParseImmediate` makes for a
     /// literal that an initialised constant at `place` holds, a second record at its offset.
     pub(crate) fn alias_immediate(&mut self, place: usize) -> Result<(), Internal> {
-        let def = self.defs.get(place).ok_or(Internal::NoDefinition)?;
+        let def = self.store.def(place).ok_or(Internal::NoDefinition)?;
         let (ty, ofs) = (def.ty.clone(), def.ofs);
-        self.defs.push(Def {
+        self.store.push(Def {
             name: "IMMEDIATE".to_owned(),
             ty,
             ofs,
@@ -1291,10 +1293,10 @@ impl Program {
             return Ok(place);
         }
         let definition = index.def(id).ok_or(Internal::NoDefinition)?;
-        let shared = self.defs.get(at).ok_or(Internal::NoDefinition)?;
+        let shared = self.store.def(at).ok_or(Internal::NoDefinition)?;
         let (ty, ofs) = (shared.ty.clone(), shared.ofs);
-        let place = self.defs.len();
-        self.defs.push(Def {
+        let place = self.store.defs().len();
+        self.store.push(Def {
             name: definition.name.clone(),
             ty,
             ofs,
@@ -1318,8 +1320,8 @@ impl Program {
         words: u32,
     ) -> Result<usize, Internal> {
         let ofs = self.allocate_global(words)?;
-        let place = self.defs.len();
-        self.defs.push(Def {
+        let place = self.store.defs().len();
+        self.store.push(Def {
             name: name.to_owned(),
             ty,
             ofs,
@@ -1342,18 +1344,21 @@ impl Program {
     ) -> Result<usize, Internal> {
         let words = ty.words().checked_mul(count).ok_or(Internal::TooLarge)?;
         let place = self.generated(name, ty, words)?;
-        self.defs
-            .get_mut(place)
-            .ok_or(Internal::NoDefinition)?
-            .count = Some(count);
+        self.store
+            .update(place, |def| def.count = Some(count))
+            .ok_or(Internal::NoDefinition)?;
         Ok(place)
     }
 
     /// Initialises definition `place` with `words`, the value its initialiser folded to.
     pub(crate) fn initialise_words(&mut self, place: usize, words: &[u32]) -> Result<(), Internal> {
-        let def = self.defs.get_mut(place).ok_or(Internal::NoDefinition)?;
-        def.initialized = true;
-        let ofs = def.ofs;
+        let ofs = self
+            .store
+            .update(place, |def| {
+                def.initialized = true;
+                def.ofs
+            })
+            .ok_or(Internal::NoDefinition)?;
         // FTEF-32.23: a word that names a function not yet defined is filled in at the end.
         for (word, function) in std::mem::take(&mut self.named_functions) {
             let at = ofs.checked_add(word).ok_or(Internal::TooLarge)?;
@@ -1386,7 +1391,7 @@ impl Program {
     /// function's number, now that each has one.
     pub(crate) fn resolve_function_relocs(&mut self) -> Result<(), Internal> {
         for (at, function) in std::mem::take(&mut self.function_relocs) {
-            let ofs = self.defs.get(function).ok_or(Internal::NoDefinition)?.ofs;
+            let ofs = self.store.def(function).ok_or(Internal::NoDefinition)?.ofs;
             let number = self.word(ofs);
             self.set_words(at, &[number])?;
         }
@@ -1413,7 +1418,7 @@ impl Program {
         }
         let ty = match reloc {
             Reloc::Address => {
-                let pointee = match &self.defs.get(target).ok_or(Internal::NoDefinition)?.ty {
+                let pointee = match &self.store.def(target).ok_or(Internal::NoDefinition)?.ty {
                     ValueType::Of(ty) => ty.clone(),
                     ValueType::FloatField => Type::Simple(SimpleType::Float),
                 };
@@ -1422,8 +1427,8 @@ impl Program {
             Reloc::GlobalNumber => Type::Named(merge::INTEGER.into()),
         };
         let ofs = self.allocate_global(1)?;
-        let place = self.defs.len();
-        self.defs.push(Def {
+        let place = self.store.defs().len();
+        self.store.push(Def {
             name: "IMMEDIATE".to_owned(),
             ty: ValueType::Of(ty),
             ofs,
@@ -1460,7 +1465,7 @@ impl Program {
     /// (FTEF-31.44).
     pub(crate) fn resolve_relocs(&mut self) -> Result<(), Internal> {
         for (at, target, reloc) in std::mem::take(&mut self.relocs) {
-            let ofs = self.defs.get(target).ok_or(Internal::NoDefinition)?.ofs;
+            let ofs = self.store.def(target).ok_or(Internal::NoDefinition)?.ofs;
             let word = match reloc {
                 Reloc::Address => ofs
                     .checked_mul(WORD_BYTES)
@@ -1494,9 +1499,10 @@ impl Program {
     pub(crate) fn immediate(&mut self, literal: &Literal) -> Result<usize, Internal> {
         let ty = literal.ty();
         // The value is compared before the type: it rules out nearly every definition with a
-        // word or two, where comparing types walks them (#966). Both are pure, so the first
-        // match is the one id's scan finds.
-        let found = self.defs.iter().position(|d| {
+        // word or two, where comparing types walks them (#966). Both are pure, and a
+        // definition that holds the literal holds one of `self.held(literal)`, so the first
+        // match is the one id's scan of every definition finds.
+        let found = self.store.first_holding(&self.held(literal), |d| {
             d.initialized
                 && (d.constant || self.literal_sharing == LiteralSharing::Initialised)
                 && d.count.is_none()
@@ -1514,8 +1520,8 @@ impl Program {
             return Ok(place);
         }
         let ofs = self.allocate_global(ty.words())?;
-        let place = self.defs.len();
-        self.defs.push(Def {
+        let place = self.store.defs().len();
+        self.store.push(Def {
             name: "IMMEDIATE".to_owned(),
             ty,
             ofs,
@@ -1544,11 +1550,11 @@ impl Program {
         place: usize,
         at: (FileId, usize),
     ) -> Result<(), Internal> {
-        let def = self.defs.get(place).ok_or(Internal::NoDefinition)?;
+        let def = self.store.def(place).ok_or(Internal::NoDefinition)?;
         let (ty, ofs) = (def.ty.clone(), def.ofs);
         let name = self.next_translation()?;
-        self.translation_places.insert(self.defs.len(), at);
-        self.defs.push(Def {
+        self.translation_places.insert(self.store.defs().len(), at);
+        self.store.push(Def {
             name,
             ty,
             ofs,
@@ -1574,10 +1580,10 @@ impl Program {
         }
         let literal = Literal::String(text.to_vec());
         let ofs = self.allocate_global(literal.ty().words())?;
-        let place = self.defs.len();
+        let place = self.store.defs().len();
         let name = self.next_translation()?;
         self.translation_places.insert(place, at);
-        self.defs.push(Def {
+        self.store.push(Def {
             name,
             ty: literal.ty(),
             ofs,
@@ -1600,7 +1606,8 @@ impl Program {
     fn shared_immediate(&self, words: &[u32]) -> Option<usize> {
         let one_word = [CScalar::Integer, CScalar::Uint];
         let two_words = [CScalar::Int64, CScalar::Uint64, CScalar::Double];
-        self.defs.iter().position(|d| {
+        let first = Held::Word(*words.first()?);
+        self.store.first_holding(&[first], |d| {
             // The cheap tests first: most definitions are no constant, and of those that are
             // few hold the words.
             if !(d.initialized && d.constant && d.count.is_none()) {
@@ -1634,8 +1641,8 @@ impl Program {
             return Ok(place);
         }
         let ofs = self.allocate_global(1)?;
-        let place = self.defs.len();
-        self.defs.push(Def {
+        let place = self.store.defs().len();
+        self.store.push(Def {
             name: "IMMEDIATE".to_owned(),
             ty,
             ofs,
@@ -1660,8 +1667,8 @@ impl Program {
             return Ok(place);
         }
         let ofs = self.allocate_global(2)?;
-        let place = self.defs.len();
-        self.defs.push(Def {
+        let place = self.store.defs().len();
+        self.store.push(Def {
             name: "IMMEDIATE".to_owned(),
             ty,
             ofs,
@@ -1673,6 +1680,28 @@ impl Program {
         });
         self.set_words(ofs, &words)?;
         Ok(place)
+    }
+
+    /// What a definition that holds `literal` holds as [`Store`] indexes it: the text of a
+    /// string; else its first word, or under [`LiteralSharing::Initialised`], which compares
+    /// floats, for a zero either zero's word, as `0 == -0`.
+    fn held(&self, literal: &Literal) -> Vec<Held> {
+        let first = match literal {
+            Literal::String(text) => return vec![Held::Text(text.clone())],
+            Literal::NullString => return vec![Held::Text(Vec::new())],
+            Literal::Float(value) => *value,
+            Literal::Vector([x, _, _]) => *x,
+        };
+        if self.literal_sharing == LiteralSharing::Initialised
+            && first.classify() == std::num::FpCategory::Zero
+        {
+            vec![
+                Held::Word(0.0_f32.to_bits()),
+                Held::Word((-0.0_f32).to_bits()),
+            ]
+        } else {
+            vec![Held::Word(first.to_bits())]
+        }
     }
 
     /// Whether the words from `ofs` hold `literal`'s value, compared as `PR_ParseImmediate`
@@ -1792,7 +1821,7 @@ mod tests {
     fn shared_temporaries_are_laid_out_after_the_globals() {
         let mut program = Program::new();
         program.resolve_shared_temps().unwrap();
-        let globals = program.globals.len();
+        let globals = program.globals().len();
         assert_eq!(program.shared_temp(1).unwrap(), SHARED_BASE);
         assert_eq!(program.shared_temp(3).unwrap(), SHARED_BASE + 1);
         let shared = i32::try_from(SHARED_BASE).unwrap();
@@ -1812,7 +1841,7 @@ mod tests {
             (base + 1, shared, base),
             "only the operands marked"
         );
-        assert_eq!(program.globals.len(), globals + 4);
+        assert_eq!(program.globals().len(), globals + 4);
         assert!(program.shared_temps().is_empty());
     }
 
@@ -1851,7 +1880,7 @@ mod tests {
         let mut program = Program::new();
         program.shared_temp(BLOCK_BASE - SHARED_BASE).unwrap();
         assert_eq!(program.shared_temp(1), Err(Internal::TooLarge));
-        let room = SHARED_BASE - u32::try_from(program.globals.len()).unwrap();
+        let room = SHARED_BASE - u32::try_from(program.globals().len()).unwrap();
         assert_eq!(program.allocate_global(room + 1), Err(Internal::TooLarge));
         assert!(program.allocate_global(room).is_ok());
     }

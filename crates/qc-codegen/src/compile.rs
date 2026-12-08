@@ -1292,7 +1292,7 @@ impl<'a> Compiler<'a> {
     fn is_definition_word(&self, value: &Value) -> bool {
         match value.kind {
             ValueKind::Def(_) => true,
-            ValueKind::Temp(_) => self.program.defs.iter().any(|def| {
+            ValueKind::Temp(_) => self.program.defs().iter().any(|def| {
                 let words = def
                     .ty
                     .type_words(self.index)

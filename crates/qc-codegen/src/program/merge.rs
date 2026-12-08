@@ -47,19 +47,20 @@ impl Program {
     /// [`Internal::TooLarge`] when the fields' count is negative.
     pub(crate) fn merge(&mut self, merged: &Rc<MergedProgs>) -> Result<(), Internal> {
         let progs = &merged.progs;
-        self.strings.clone_from(&progs.strings);
         self.functions.clone_from(&progs.functions);
         self.size_fields = u32::try_from(progs.entityfields).map_err(|_| Internal::TooLarge)?;
         self.statements.clone_from(&progs.statements);
         self.statements.push(Statement::default());
         self.origins = vec![None; self.statements.len()];
-        self.globals = progs.globals.iter().map(|slot| slot.bits()).collect();
+        self.store.replace(
+            progs.globals.iter().map(|slot| slot.bits()).collect(),
+            progs.strings.clone(),
+        );
         for (at, def) in merged.defs.iter().enumerate() {
             let MergedPlace::At(ofs) = def.place else {
                 continue;
             };
-            let place = self.defs.len();
-            self.defs.push(Def {
+            let place = self.store.push(Def {
                 name: def.name.clone(),
                 ty: ValueType::Of(def.ty.assumed_type()),
                 ofs,
@@ -112,20 +113,21 @@ impl Program {
                     self.unrecorded.insert(place);
                 }
                 let constant = index.is_constant(id);
-                let claimed = self.defs.get_mut(place).ok_or(Internal::NoDefinition)?;
-                claimed.ty = ValueType::Of(definition.ty.clone());
-                claimed.constant = constant;
-                claimed.id = Some(id);
+                self.store
+                    .update(place, |claimed| {
+                        claimed.ty = ValueType::Of(definition.ty.clone());
+                        claimed.constant = constant;
+                        claimed.id = Some(id);
+                    })
+                    .ok_or(Internal::NoDefinition)?;
                 self.places.insert(id, place);
                 Ok(Some(place))
             }
             MergedPlace::Function(number) => {
                 let place = self.make_def(index, id, None)?;
-                let ofs = self.defs.get(place).ok_or(Internal::NoDefinition)?.ofs;
+                let ofs = self.store.def(place).ok_or(Internal::NoDefinition)?.ofs;
                 self.set_words(ofs, &[number])?;
-                if let Some(made) = self.defs.get_mut(place) {
-                    made.initialized = true;
-                }
+                self.store.update(place, |made| made.initialized = true);
                 Ok(Some(place))
             }
         }

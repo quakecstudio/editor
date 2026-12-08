@@ -521,13 +521,13 @@ fn compile_lowered(
     };
     // QCD-6.12: where each statement came from, to place one the format cannot hold.
     let origins = compiler.program.origins.clone();
-    let asm_defs = AsmDefs::of(&compiler.program.defs, compiler.program.globals.len());
+    let asm_defs = AsmDefs::of(compiler.program.defs(), compiler.program.globals().len());
     let laid_locals = compiler.program.laid_locals;
     // FTEF-21.41: the dumps `WriteData` writes once the progs's tables are, at the flags and the
     // target the last file ends at.
     let mut dumps = Vec::new();
     if DumpFile::Symbols.written(end_flags) {
-        dumps.push(Dump::symbols(&compiler.program.defs, &index));
+        dumps.push(Dump::symbols(compiler.program.defs(), &index));
     }
     let chain = if DumpFile::Tags.written(end_flags) || DumpFile::Localisation.written(end_flags) {
         ChainDef::of(&compiler.program)
@@ -538,7 +538,7 @@ fn compile_lowered(
     // takes.
     let annotate_defs = end_flags
         .has(qc_preproc::FteFlag::Guiannotate)
-        .then(|| compiler.program.defs.clone());
+        .then(|| compiler.program.defs().to_vec());
     let mut progs = write::progs(compiler.program, crc, &index, (records, reflection))
         .map_err(CompileError::unlocated)?;
     let annotated = annotate_defs.map_or_else(String::new, |defs| {

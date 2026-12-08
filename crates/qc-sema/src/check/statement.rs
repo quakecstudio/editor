@@ -19,7 +19,6 @@ use crate::check::constant::Constant;
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::flow::{Finding, Mark, PendingReturn, Returns, Step};
-use crate::check::member;
 use crate::check::truth::{Jump, Test, is_truth};
 use crate::check::{Constness, Reference, SizeReader, Value};
 use crate::tree;
@@ -596,7 +595,7 @@ impl Checker<'_> {
         self.uncovered_items(&value, &cases, span);
         // FTEF-22.9: the cases are converted once the body is read, where FTEQCC's lexer is at
         // the token after it.
-        let after = member::next_token(s.syntax()).map_or(span, |token| token.span());
+        let after = s.syntax().next_token().map_or(span, |token| token.span());
         let mut default = None;
         for case in cases {
             let Some(min) = case.value else {
