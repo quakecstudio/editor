@@ -50,7 +50,8 @@ pub fn lowering_report(index: &ModuleIndex, dialect: Dialect) -> LoweringReport 
         else {
             continue;
         };
-        match Body::lowered(typed, dialect, &Function { ty, def: id, index }) {
+        let function = Function { ty, def: id, index };
+        match Body::lowered(typed, dialect, &function, Recovery::Refuse) {
             Ok(_) => report.lowered = report.lowered.saturating_add(1),
             Err(Internal::Uncovered(gap)) => {
                 report.gaps.entry(gap).or_default().push(def.name.clone());
@@ -66,13 +67,14 @@ pub fn lowering_report(index: &ModuleIndex, dialect: Dialect) -> LoweringReport 
 /// writes for each, which other crates read as the code as generated (`qc-entities`).
 #[derive(Clone, Debug, Default)]
 pub struct Code {
-    /// Each body the lowering covers, by its function; a class's spawn function too.
+    /// Each body lowered, by its function; a class's spawn function too.
     bodies: HashMap<DefId, Body>,
 }
 
 impl Code {
-    /// The bodies of `index`, read in `dialect`: each written from source that the lowering
-    /// covers, and each class's spawn function (FTEF-9.27).
+    /// The bodies of `index`, read in `dialect`: each written from source, a body with an error
+    /// included, with each statement the lowering cannot lower left out
+    /// ([`Recovery::LeaveOut`]), and each class's spawn function (FTEF-9.27).
     #[must_use]
     pub fn of(index: &ModuleIndex, dialect: Dialect) -> Self {
         let mut bodies = HashMap::new();
@@ -81,7 +83,7 @@ impl Code {
                 continue;
             };
             let function = Function { ty, def: id, index };
-            if let Ok(body) = Body::lowered(typed, dialect, &function) {
+            if let Ok(body) = Body::lowered(typed, dialect, &function, Recovery::LeaveOut) {
                 bodies.insert(id, body);
             }
         }
@@ -91,11 +93,32 @@ impl Code {
         Self { bodies }
     }
 
-    /// The body of `function`, when it has one the lowering covers.
+    /// The body of `function`, when it has one.
     #[must_use]
     pub fn body(&self, function: DefId) -> Option<&Body> {
         self.bodies.get(&function)
     }
+}
+
+/// What a lowering does with a statement it cannot lower.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Recovery {
+    /// The body is refused: the compile writes every statement of a body or none.
+    Refuse,
+    /// The statement is left out and the next one lowered, as the checker reads on after a
+    /// fatal error (FTEF-23.6): the code of a body with an error, for its readers
+    /// (`qc-entities`).
+    LeaveOut,
+}
+
+/// How far a body's lowering has got: the length of each of its lists.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BodyMark {
+    statements: usize,
+    effects: usize,
+    strings: usize,
+    translated: usize,
+    origins: usize,
 }
 
 /// The statements of a body, with what it makes between them.
@@ -154,22 +177,47 @@ impl Body {
         body
     }
 
-    /// The statements of `typed`, of `function`, in `dialect`, lowered from its tree;
-    /// [`Internal::Uncovered`] for a body with a construct the lowering does not cover yet.
+    /// The statements of `typed`, of `function`, in `dialect`, lowered from its tree, each
+    /// statement it cannot lower dealt with as `recovery` says. Refused, the body is
+    /// [`Internal::Incomplete`] for a tree the checker left incomplete and
+    /// [`Internal::Uncovered`] for a construct the lowering does not cover yet.
     pub(crate) fn lowered(
         typed: &TypedBody,
         dialect: Dialect,
         function: &Function<'_>,
+        recovery: Recovery,
     ) -> Result<Self, Internal> {
         match dialect {
-            Dialect::Vanilla => vanilla(typed.tree()),
+            Dialect::Vanilla => vanilla(typed.tree(), recovery),
             Dialect::Fteqcc | Dialect::Gmqcc => {
-                if let Some(omission) = typed.omitted() {
+                if let Some(omission) = typed.omitted().filter(|_| recovery == Recovery::Refuse) {
                     return Err(Internal::Incomplete(omission));
                 }
-                function.fteqcc(typed.tree())?.map_err(Internal::Uncovered)
+                function
+                    .fteqcc(typed.tree(), recovery)?
+                    .map_err(Internal::Uncovered)
             }
         }
+    }
+
+    /// How far its lowering has got, to rewind to.
+    pub(crate) fn mark(&self) -> BodyMark {
+        BodyMark {
+            statements: self.statements.len(),
+            effects: self.effects.len(),
+            strings: self.strings.len(),
+            translated: self.translated.len(),
+            origins: self.origins.len(),
+        }
+    }
+
+    /// Drops what its lowering made after `mark`.
+    pub(crate) fn rewind(&mut self, mark: BodyMark) {
+        self.statements.truncate(mark.statements);
+        self.effects.truncate(mark.effects);
+        self.strings.truncate(mark.strings);
+        self.translated.truncate(mark.translated);
+        self.origins.truncate(mark.origins);
     }
 
     /// Its statements, in order.

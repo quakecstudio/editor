@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use qc_sema::{Db, FileId, ModuleIndex, ModuleInput, Type};
 
+use crate::ir::Name;
 use crate::lower::{self, Body};
 
 /// The directory of each test's expected lowering, a file per call of [`expect_lowered`].
@@ -72,7 +73,10 @@ fn lowered(source: &str) -> Vec<(String, Body)> {
         let Some(typed) = index.body(id) else {
             continue;
         };
-        bodies.push((def.name.clone(), lower::vanilla(typed.tree()).unwrap()));
+        bodies.push((
+            def.name.clone(),
+            lower::vanilla(typed.tree(), lower::Recovery::Refuse).unwrap(),
+        ));
     }
     bodies
 }
@@ -162,7 +166,7 @@ fn a_construct_qcc_has_no_statements_of_is_unwritable() {
         .find_map(|(id, _)| index.body(id))
         .unwrap();
     assert_eq!(
-        lower::vanilla(typed.tree()),
+        lower::vanilla(typed.tree(), lower::Recovery::Refuse),
         Err(crate::Internal::Unwritable)
     );
 }
@@ -429,7 +433,12 @@ fn fteqcc_report(source: &[u8]) -> crate::LoweringReport {
             continue;
         };
         let function = lower::Function { ty, def: id, index };
-        let lowered = Body::lowered(typed, qc_syntax::Dialect::Fteqcc, &function);
+        let lowered = Body::lowered(
+            typed,
+            qc_syntax::Dialect::Fteqcc,
+            &function,
+            lower::Recovery::Refuse,
+        );
         bodies.push((def.name.clone(), lowered));
     }
     expect_lowered(&bodies);
@@ -1519,7 +1528,7 @@ fn fteqcc_outcome(source: &str, name: &str) -> Outcome {
     };
     let function = lower::Function { ty, def: id, index };
     function
-        .fteqcc(index.body(id).unwrap().tree())
+        .fteqcc(index.body(id).unwrap().tree(), lower::Recovery::Refuse)
         .unwrap()
         .map_or_else(Outcome::Refused, |_| Outcome::Lowered)
 }
@@ -1572,4 +1581,82 @@ fn a_statement_the_target_lacks_refuses_the_body() {
         fteqcc_outcome(&format!("#pragma target fte\n{source}"), "t"),
         Outcome::Lowered
     );
+}
+
+/// The module index of `source`, one file in `dialect`, and its code as its readers take it
+/// ([`crate::Code::of`]).
+fn code_of(source: &str, dialect: qc_syntax::Dialect) -> (ModuleIndex, crate::Code) {
+    let mut db = Db::new();
+    db.set_dialect(dialect);
+    db.set_file(
+        FileId::new(0),
+        PathBuf::from("t.qc"),
+        source.as_bytes().to_vec(),
+    );
+    let input = ModuleInput {
+        compiled: vec![FileId::new(0)],
+        ..ModuleInput::default()
+    };
+    let index = db.analyze_module(&input).index.clone();
+    let code = crate::Code::of(&index, dialect);
+    (index, code)
+}
+
+/// The definition of `index` named `name`.
+fn def_named(index: &ModuleIndex, name: &str) -> qc_sema::DefId {
+    index
+        .definitions()
+        .find(|(_, def)| def.name == name)
+        .map(|(id, _)| id)
+        .unwrap()
+}
+
+// spec FTEF-23.6: the code a body with an error has for its readers leaves out each statement
+// it cannot lower and keeps the rest, as the checker reads on to the next statement; under
+// either dialect
+#[test]
+fn a_body_with_an_error_keeps_the_statements_it_can_lower() {
+    let source = "float a, b;\nvoid() t = { a = 1; b = nosuch; a = 2; };\n";
+    for dialect in [qc_syntax::Dialect::Vanilla, qc_syntax::Dialect::Fteqcc] {
+        let (index, code) = code_of(source, dialect);
+        let a = def_named(&index, "a");
+        let body = code.body(def_named(&index, "t")).unwrap();
+        let stores_to_a = body
+            .statements()
+            .iter()
+            .filter(|statement| statement.b == Some(Name::Def(a, 0)))
+            .count();
+        assert_eq!(stores_to_a, 2, "{dialect:?}: {:?}", body.statements());
+        let b = def_named(&index, "b");
+        assert!(
+            body.statements()
+                .iter()
+                .all(|statement| statement.b != Some(Name::Def(b, 0))),
+            "{dialect:?}"
+        );
+    }
+}
+
+// spec FTEF-23.6: a statement left out after its parts were lowered takes them all with it: a
+// `do` whose condition has an error drops its body, its `break` and its loop, and the next
+// statement lowers as it would alone
+#[test]
+fn a_statement_left_out_takes_what_it_made() {
+    let alone = code_of(
+        "float a;\nvoid() t = { a = 2; };\n",
+        qc_syntax::Dialect::Fteqcc,
+    );
+    let (index, code) = code_of(
+        "float a;\nvoid() t = { do { a = 1; break; } while (nosuch); a = 2; };\n",
+        qc_syntax::Dialect::Fteqcc,
+    );
+    let statements = |index: &ModuleIndex, code: &crate::Code| {
+        code.body(def_named(index, "t"))
+            .unwrap()
+            .statements()
+            .iter()
+            .map(|statement| statement.op)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(statements(&index, &code), statements(&alone.0, &alone.1));
 }

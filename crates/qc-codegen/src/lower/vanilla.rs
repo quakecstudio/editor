@@ -13,15 +13,17 @@ use qc_progs::Op;
 use qc_sema::tree::{BinaryOp, ConstType, Expr, Init, Kind, Node, NodeId, Stmt, Tree};
 use qc_sema::{SimpleType, Type};
 
-use super::Body;
+use super::{Body, Recovery};
 use crate::Internal;
 
-/// QC-13 to QC-18: the statements id's `qcc` emits for the body whose typed tree is `tree`;
+/// QC-13 to QC-18: the statements id's `qcc` emits for the body whose typed tree is `tree`,
+/// each statement it cannot lower dealt with as `recovery` says; refused,
 /// [`Internal::Unwritable`] for a construct `qcc` has no statements of.
-pub(crate) fn vanilla(tree: &Tree) -> Result<Body, Internal> {
+pub(crate) fn vanilla(tree: &Tree, recovery: Recovery) -> Result<Body, Internal> {
     let mut lowering = Vanilla {
         tree,
         body: Body::default(),
+        recovery,
     };
     for &id in tree.statements() {
         let node = lowering.node(id)?;
@@ -40,6 +42,8 @@ pub(crate) fn vanilla(tree: &Tree) -> Result<Body, Internal> {
 struct Vanilla<'t> {
     tree: &'t Tree,
     body: Body,
+    /// What it does with a statement it cannot lower.
+    recovery: Recovery,
 }
 
 impl<'t> Vanilla<'t> {
@@ -105,10 +109,23 @@ impl<'t> Vanilla<'t> {
         Ok(())
     }
 
+    /// [`Self::statement_of`] `node`; one it cannot lower is left out when its recovery says
+    /// so, what it made of it dropped.
+    fn statement(&mut self, node: &Node) -> Result<(), Internal> {
+        let mark = self.body.mark();
+        match self.statement_of(node) {
+            Err(_) if self.recovery == Recovery::LeaveOut => {
+                self.body.rewind(mark);
+                Ok(())
+            }
+            lowered => lowered,
+        }
+    }
+
     /// `PR_ParseStatement`: an `if`'s `IFNOT` past its branch, and a `GOTO` past an `else`; a
     /// `while`'s test, `IFNOT` past the loop and `GOTO` back; a `do`'s `IF` back; a `return`'s
     /// `RETURN` (QC-14.3 to QC-14.6).
-    fn statement(&mut self, node: &Node) -> Result<(), Internal> {
+    fn statement_of(&mut self, node: &Node) -> Result<(), Internal> {
         let at = self.next();
         self.body.origins.push((at, node.span.start));
         let Kind::Stmt(stmt) = node.kind else {

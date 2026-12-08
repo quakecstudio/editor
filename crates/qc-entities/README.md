@@ -20,8 +20,9 @@ code `qc-codegen` generates for it:
 
 - **Layer:** L4 bridges. It depends on `qc-sema` for the module it reads, on `qc-codegen` for
   each function's lowered code (`Code`, ADR-0032), on `qc-progs` for the opcodes of the
-  intermediate layer and on `qs-map` for the map. A body with an error has no code, so it
-  defines no class until it compiles.
+  intermediate layer and on `qs-map` for the map. A body with an error keeps the statements
+  its lowering can lower and leaves out the rest (FTEF-23.6), so a class reads as it would
+  when the error is fixed, short of what the broken statement does.
 - **Spec sections:** MAP-8 in [`map.md`](../../docs/spec/map.md), read with EDICT-8 in
   [`edicts.md`](../../docs/spec/edicts.md).
 - **Shipped:** yes.

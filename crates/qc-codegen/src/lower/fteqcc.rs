@@ -27,8 +27,8 @@ use qc_sema::{
 };
 use qc_syntax::c_scalar::CScalar;
 
-use super::Body;
 use super::zeroes::Zeroes;
+use super::{Body, BodyMark, Recovery};
 use crate::Internal;
 
 /// The parameter slots the engine copies a call's arguments to (FTEF-32.26); a parameter past
@@ -167,9 +167,14 @@ enum ValueUse {
 type Lowered<T> = Result<T, Stop>;
 
 impl Function<'_> {
-    /// The statements FTEQCC emits for the function's body whose typed tree is `tree`, or the
-    /// [`Gap`] of the first construct the lowering does not cover yet.
-    pub(crate) fn fteqcc(&self, tree: &Tree) -> Result<Result<Body, Gap>, Internal> {
+    /// The statements FTEQCC emits for the function's body whose typed tree is `tree`, each
+    /// statement it cannot lower dealt with as `recovery` says; refused, the [`Gap`] of the
+    /// first construct the lowering does not cover yet, or of an opcode the target lacks.
+    pub(crate) fn fteqcc(
+        &self,
+        tree: &Tree,
+        recovery: Recovery,
+    ) -> Result<Result<Body, Gap>, Internal> {
         let mut lowering = Fteqcc {
             tree,
             function: self,
@@ -182,10 +187,12 @@ impl Function<'_> {
             loops: Vec::new(),
             ret_local: RetLocal::Unused,
             this: self.this(),
+            recovery,
         };
         match lowering.body() {
             Ok(()) => Ok(lowering
                 .invalid_opcode()
+                .filter(|_| recovery == Recovery::Refuse)
                 .map_or(Ok(lowering.body), |op| Err(Gap::Target(op)))),
             Err(Stop::Gap(gap)) => Ok(Err(gap)),
             Err(Stop::Internal(internal)) => Err(internal),
@@ -236,6 +243,23 @@ struct Fteqcc<'t, 'f> {
     switches: Vec<Vec<Case>>,
     /// Whether a bare `return` returned the `ret*` local, which the body returns once more
     /// before its `DONE` (FTE-18.10).
+    ret_local: RetLocal,
+    /// What it does with a statement it cannot lower.
+    recovery: Recovery,
+}
+
+/// How far a body's lowering has got, to go back to when a statement is left out: the body's
+/// lists and the lowering's own state.
+struct Mark {
+    body: BodyMark,
+    copies: usize,
+    live: Option<u32>,
+    unfreed: Option<u32>,
+    not_of_return: Option<u32>,
+    /// The loops' `break`s and `continue`s, each loop's.
+    loops: Vec<(usize, usize)>,
+    /// The `case`s of each `switch`.
+    switches: Vec<usize>,
     ret_local: RetLocal,
 }
 
@@ -994,8 +1018,56 @@ impl<'t> Fteqcc<'t, '_> {
         }
     }
 
-    /// `QCC_PR_ParseStatement`: the statements of `node`, each recorded at its start.
+    /// [`Self::statement_of`] `node`; one it cannot lower is left out when its recovery says
+    /// so, what it made of it dropped.
     fn statement(&mut self, node: &Node) -> Lowered<()> {
+        let mark = (self.recovery == Recovery::LeaveOut).then(|| self.mark());
+        match (self.statement_of(node), mark) {
+            (Err(_), Some(mark)) => {
+                self.rewind(mark);
+                Ok(())
+            }
+            (lowered, _) => lowered,
+        }
+    }
+
+    /// How far the lowering has got.
+    fn mark(&self) -> Mark {
+        Mark {
+            body: self.body.mark(),
+            copies: self.copies.len(),
+            live: self.live,
+            unfreed: self.unfreed,
+            not_of_return: self.not_of_return,
+            loops: (self.loops.iter())
+                .map(|l| (l.breaks.len(), l.continues.len()))
+                .collect(),
+            switches: self.switches.iter().map(Vec::len).collect(),
+            ret_local: self.ret_local,
+        }
+    }
+
+    /// Drops what the lowering made after `mark`.
+    fn rewind(&mut self, mark: Mark) {
+        self.body.rewind(mark.body);
+        self.copies.truncate(mark.copies);
+        self.live = mark.live;
+        self.unfreed = mark.unfreed;
+        self.not_of_return = mark.not_of_return;
+        self.loops.truncate(mark.loops.len());
+        for (each, (breaks, continues)) in self.loops.iter_mut().zip(mark.loops) {
+            each.breaks.truncate(breaks);
+            each.continues.truncate(continues);
+        }
+        self.switches.truncate(mark.switches.len());
+        for (cases, len) in self.switches.iter_mut().zip(mark.switches) {
+            cases.truncate(len);
+        }
+        self.ret_local = mark.ret_local;
+    }
+
+    /// `QCC_PR_ParseStatement`: the statements of `node`, each recorded at its start.
+    fn statement_of(&mut self, node: &Node) -> Lowered<()> {
         // A value the statement before left is discarded with it (FTE-18.13).
         self.live = None;
         let at = self.next();
