@@ -35,18 +35,32 @@ impl Theme {
         unmet: Option<Text>,
     ) -> bool {
         let before = *options;
-        // The options stay open while they are chosen; a click outside closes them.
-        let config = egui::containers::menu::MenuConfig::new()
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        let (response, _) = ui
+        let response = ui
             .add_enabled_ui(unmet.is_none(), |ui| {
-                egui::containers::menu::MenuButton::new(
-                    RichText::new(play_summary(*options)).small(),
-                )
-                .config(config)
-                .ui(ui, |ui| self.play_choices(ui, options))
+                ui.button(RichText::new(play_summary(*options)).small())
             })
             .inner;
+        // The options are a popup of their own, not an egui menu: egui keeps one popup open
+        // in its memory at a time, which a menu takes, so a list in it could never open; and
+        // a menu draws its buttons bare, so the lists would not look like lists. The options
+        // stay open while they are chosen; a click outside or Escape closes them. A click in
+        // an open list is outside the options to egui, so while one is open no click does.
+        let id = response.id.with(Text::PlayOptions);
+        let mut open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
+        if response.clicked() {
+            open = !open;
+        }
+        let close = if egui::Popup::is_any_open(ui.ctx()) {
+            egui::PopupCloseBehavior::IgnoreClicks
+        } else {
+            egui::PopupCloseBehavior::CloseOnClickOutside
+        };
+        egui::Popup::from_response(&response)
+            .id(id)
+            .open_bool(&mut open)
+            .close_behavior(close)
+            .show(|ui| self.play_choices(ui, options));
+        ui.data_mut(|data| data.insert_temp(id, open));
         let response = match unmet {
             Some(reason) => response.on_disabled_hover_text(reason.get()),
             None => response.on_hover_text(Text::PlayOptionsHint.get()),
