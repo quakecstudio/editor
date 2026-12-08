@@ -4331,3 +4331,30 @@ groups:
     verify:
     - shellcheck .claude/skills/work-issue/scripts/land.sh .claude/skills/work-issue/scripts/macos-ci.sh
     - shfmt -i 2 -d .claude/skills/work-issue/scripts/land.sh .claude/skills/work-issue/scripts/macos-ci.sh
+  - key: L-118
+    title: The nightly view and generated-program differentials pass again
+    labels:
+    - c-tools
+    - area:compiler
+    - type:bug
+    size: S
+    reqs:
+    - TEST-6
+    - COMP-10
+    - QA-4
+    environment: |
+      main at a9e7abda; the scheduled Differential workflow, runs 47599899287, 47738598127 and 48009415674 (ubuntu-latest and macos-latest); reproduced on macOS with `cargo xtask view-diff --map lq_e0m4` and `cargo xtask compiler-diff --generated 4394`
+    depends: []
+    summary: |
+      Justin, 2026-12-08: the scheduled Differential runs failed on 2026-12-06, 12-07 and 12-08. The view differential failed every night since #1216 on lq_e0m4 and lq_e0m5, the console's shot at brightness 0.647 and 0.675: the host's console now slides at QuakeSpasm's speed scaled to the frame's height (REND-13.13), 120 lines a second at 240 lines, and the route shot it half a second after `toggleconsole`, before it came down. The generated-program differential failed on 2026-12-08, the first night with #1230 and #1231, on generated-1-4393: `gf1 = !((!-616) & fn1(...));` dropped the call to `fn1`, as the lowering returned the constant the check folded `!`, a builtin call or a constant vector's component to without lowering the operands, where FTEQCC emits them before it folds (FTEF-26.3, FTEF-32.17).
+    deliverable:
+    - 'xtask/src/view_diff.rs and docs/spec/engine/view-diff.md: the route waits for both consoles to come down before the console''s shot (VIEWDIFF-5.7, replacing VIEWDIFF-5.6)'
+    - 'crates/qc-codegen/src/lower/fteqcc.rs: a fold of `!`, of a builtin call and of a constant vector''s component lowers its operands first'
+    acceptance:
+    - 'cargo xtask view-diff on the ten LibreQuake routes the nightly runs passes, the console''s shot within VIEWDIFF-5.5''s tolerances'
+    - 'A qc-codegen test finds `!(0 & g())`, `floor(0 & g())` and `[0 & g(), 0, 0].x` each calling `g`'
+    - 'cargo xtask compiler-diff --generated 4394 reports no divergence, generated-1-4393 included'
+    verify:
+    - cargo nextest run -p qc-codegen
+    - cargo xtask view-diff
+    - cargo xtask compiler-diff --generated 4394

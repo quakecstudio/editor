@@ -31,9 +31,9 @@ const ID1_MAPS: [&str; 38] = [
 
 /// The frames before the first shot: three seconds for the map to load and the client to
 /// settle, so its first sounds, heard before the player's view is the listener's, are over
-/// (VIEWDIFF-5.6).
+/// (VIEWDIFF-5.7).
 const SETTLE_FRAMES: u32 = 216;
-/// The frames after the shots, for the sound: three seconds (VIEWDIFF-5.6).
+/// The frames after the shots, for the sound: three seconds (VIEWDIFF-5.7).
 const SOUND_FRAMES: u32 = 216;
 /// The frames after each place: a quarter of a second, so the eye's step smoothing, 12 units
 /// behind at most and catching up at 80 a second, has settled (VIEWDIFF-2.4).
@@ -207,7 +207,7 @@ fn absolute(engine: &[String]) -> Result<Vec<String>, String> {
 }
 
 /// Each route's shots: the start's view, the view behind it, the main menu over the start's
-/// view and the console down over it (VIEWDIFF-5.6).
+/// view and the console down over it (VIEWDIFF-5.7).
 const SHOTS: [&str; 4] = ["ahead", "behind", "menu", "console"];
 
 /// The tolerances a shot is held to: the menu's and the console's own, the map's for the view
@@ -220,9 +220,11 @@ fn shot_tolerance(shot: &str, map: Tolerance) -> Tolerance {
     }
 }
 
-/// The frames the console takes to come down to half the 240-line frame: 120 lines at
-/// `scr_conspeed`'s 300 a second is 0.4 s, so half a second (CON-3.1).
-const CONSOLE_FRAMES: u32 = 36;
+/// The frames both consoles take to come down to half the 240-line frame, so the shot compares
+/// them at rest (VIEWDIFF-5.7): id's slides 120 lines at `scr_conspeed`'s 300 a second in
+/// 0.4 s (CON-3.1), the host's at QuakeSpasm's 300 times 240/600, 120 a second, in 1 s
+/// (REND-13.13); a second and a quarter.
+const CONSOLE_FRAMES: u32 = 90;
 /// The menu's shot's tolerances (VIEWDIFF-5.5): the host draws the menu in QuakeSpasm's look,
 /// the view behind it faded by black at 0.5 (REND-13.8), where id's software engine fades it
 /// darker; on LibreQuake's maps the shot measured differences of 20 to 28.5 and brightnesses of
@@ -243,7 +245,7 @@ const CONSOLE_TOLERANCE: Tolerance = Tolerance {
 };
 
 /// The frames after the menu and the console close and before the sound's frames, so that the
-/// menu's sounds are over: a second (VIEWDIFF-5.6).
+/// menu's sounds are over: a second (VIEWDIFF-5.7).
 const QUIET_FRAMES: u32 = 72;
 
 /// The engine a script is for: id's, through the view oracle, or the preview host. Its name
@@ -266,7 +268,7 @@ impl Side {
     }
 
     /// The line its script starts with after the map, to draw without the map's fog: the
-    /// host's `fog 0`, and nothing for id's engine, which has no fog (VIEWDIFF-5.6).
+    /// host's `fog 0`, and nothing for id's engine, which has no fog (VIEWDIFF-5.7).
     const fn fog_off(self) -> &'static str {
         match self {
             Self::Id => "",
@@ -301,10 +303,10 @@ fn host_protocol(host_args: &[String]) -> &'static [&'static str] {
 }
 
 /// The host's line that turns off the fog a map's worldspawn sets, which id's engine does not
-/// draw (VIEWDIFF-5.6, REND-10.5).
+/// draw (VIEWDIFF-5.7, REND-10.5).
 const NO_FOG: &str = "fog 0\n";
 
-/// The script of `map`'s route for `side` (VIEWDIFF-5.6): the host's fog off,
+/// The script of `map`'s route for `side` (VIEWDIFF-5.7): the host's fog off,
 /// settle, then a shot at the start's angle and one the other way, the main menu opened over
 /// the start's view and shot, the console brought down over it and shot, both closed, a second
 /// of quiet, then the frames for the sound. Each shot follows a `place`, after which alone the
@@ -326,7 +328,7 @@ fn route(map: &str, (origin, yaw): ([f32; 3], f32), side: Side) -> String {
 }
 
 /// The origin and yaw of `map`'s first `info_player_start`, read through the game the engine
-/// words name (VIEWDIFF-5.6), and whether a monster stands in earshot of it (VIEWDIFF-5.3).
+/// words name (VIEWDIFF-5.7), and whether a monster stands in earshot of it (VIEWDIFF-5.3).
 fn player_start(engine: &[String], map: &str) -> Result<(([f32; 3], f32), bool), String> {
     let vfs = Vfs::new(StdFs, engine, ".").map_err(|e| format!("{e:?}"))?;
     let name = format!("maps/{map}.bsp");
