@@ -6,29 +6,11 @@ use qc_diag::Code;
 use qc_syntax::Dialect;
 
 use crate::db::Db;
-use crate::resolve::ModuleIndex;
 use crate::symbol::{DefKind, FileId};
 use crate::tests::fixtures::dialect_resolution::{all_codes, error_codes};
 use crate::tests::fixtures::expansion::{analysis_codes, expansion_module};
 use crate::tests::fixtures::reviewer::fte_module_errors;
-use crate::tests::{fte_index_of, index_of};
-
-/// Resolves several files under the FTEQCC dialect, with or without autoprototyping.
-fn fte_module(files: &[&str], autoproto: bool) -> ModuleIndex {
-    let mut db = Db::new();
-    db.set_dialect(Dialect::Fteqcc);
-    db.set_autoproto(autoproto);
-    let ids: Vec<FileId> = files
-        .iter()
-        .enumerate()
-        .map(|(index, text)| {
-            let id = FileId::new(index);
-            db.set_file_text(id, text.as_bytes().to_vec());
-            id
-        })
-        .collect();
-    ModuleIndex::clone(&db.module_index(&ids))
-}
+use crate::tests::{ModuleSpec, fte_index_of, index_of, resolve};
 
 // spec FTE-22.1: a parameter or local shadows a global of the same name, whatever its type,
 // and a use in the body is the function's own.
@@ -104,9 +86,17 @@ fn autoprototyping_sees_later_declarations() {
         "float out;\nvoid() f = { out = CORPSE_FLAG_A; OrbCheckAttack(); };\n",
         "const float CORPSE_FLAG_A = 1;\nvoid() OrbCheckAttack = { };\n",
     ];
-    let index = fte_module(&files, true);
+    let index = resolve(&ModuleSpec {
+        files: &files,
+        dialect: Dialect::Fteqcc,
+        autoproto: true,
+    });
     assert_eq!(all_codes(&index), Vec::<Code>::new());
-    let without = fte_module(&files, false);
+    let without = resolve(&ModuleSpec {
+        files: &files,
+        dialect: Dialect::Fteqcc,
+        autoproto: false,
+    });
     assert_eq!(error_codes(&without), [Code::E0301, Code::E0301]);
     // Autoprototyping changes only the module index: switching it re-resolves.
     let mut db = Db::new();

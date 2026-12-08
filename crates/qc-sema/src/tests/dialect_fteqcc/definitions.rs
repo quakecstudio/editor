@@ -492,6 +492,7 @@ fn fte_module(files: &[&str]) -> Vec<Code> {
     index_codes(&resolve(&ModuleSpec {
         files,
         dialect: Dialect::Fteqcc,
+        ..ModuleSpec::default()
     }))
 }
 

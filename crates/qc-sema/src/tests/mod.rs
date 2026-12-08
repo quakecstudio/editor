@@ -51,13 +51,15 @@ use crate::resolve::ModuleIndex;
 use crate::symbol::FileId;
 use crate::ty::{SimpleType, Type};
 
-/// A module for [`resolve`] to resolve: its files' text in compilation order (QC-23.3) and the
-/// dialect it is read in. The default is the ordinary case, one empty file in the vanilla
-/// dialect, so a test spells out only the axis it is about.
+/// A module for [`resolve`] to resolve: its files' text in compilation order (QC-23.3), the
+/// dialect it is read in, and whether FTEQCC's autoprototyping pass runs
+/// ([`Db::set_autoproto`]). The default is the ordinary case, one empty file in the vanilla
+/// dialect with no autoprototyping, so a test spells out only the axis it is about.
 #[derive(Clone, Copy, Debug)]
 struct ModuleSpec<'a> {
     files: &'a [&'a str],
     dialect: qc_syntax::Dialect,
+    autoproto: bool,
 }
 
 impl Default for ModuleSpec<'_> {
@@ -65,6 +67,7 @@ impl Default for ModuleSpec<'_> {
         Self {
             files: &[""],
             dialect: qc_syntax::Dialect::default(),
+            autoproto: false,
         }
     }
 }
@@ -74,6 +77,7 @@ impl Default for ModuleSpec<'_> {
 fn resolve(spec: &ModuleSpec<'_>) -> ModuleIndex {
     let mut db = Db::new();
     db.set_dialect(spec.dialect);
+    db.set_autoproto(spec.autoproto);
     let ids: Vec<FileId> = spec
         .files
         .iter()
@@ -100,6 +104,7 @@ fn fte_index_of(source: &str) -> ModuleIndex {
     resolve(&ModuleSpec {
         files: &[source],
         dialect: qc_syntax::Dialect::Fteqcc,
+        ..ModuleSpec::default()
     })
 }
 
@@ -124,12 +129,14 @@ fn nth_offset(source: &str, needle: &str, n: usize) -> usize {
 const FILE: FileId = FileId::new(0);
 
 /// A program for [`analyze`]: one file, `t.qc`, read in the FTEQCC dialect with the command
-/// line `args`. The default is the ordinary case, no option, so a test spells out only the
-/// source.
+/// line `args`, and `autoproto` what a list-form `progs.src`'s `#pragma autoproto` asks for
+/// ([`ModuleInput::autoproto`]). The default is the ordinary case, no option and no such
+/// pragma, so a test spells out only the source.
 #[derive(Clone, Copy, Debug, Default)]
 struct ProgramSpec<'a> {
     source: &'a str,
     args: &'a [&'a str],
+    autoproto: Option<bool>,
 }
 
 /// The factory every diagnostics fixture comes from: each diagnostic of `spec`'s file analysed
@@ -141,6 +148,7 @@ fn analyze(spec: &ProgramSpec<'_>) -> Vec<(Code, String)> {
     let analysis = db.analyze_module(&ModuleInput {
         compiled: vec![FILE],
         command_line: CommandLine::new(spec.args),
+        autoproto: spec.autoproto,
         ..ModuleInput::default()
     });
     analysis
@@ -159,7 +167,11 @@ fn diags(source: &str) -> Vec<(Code, String)> {
 
 /// The diagnostics of the FTEQCC file `source` with the command line `args`.
 fn analysed(source: &str, args: &[&str]) -> Vec<(Code, String)> {
-    analyze(&ProgramSpec { source, args })
+    analyze(&ProgramSpec {
+        source,
+        args,
+        ..ProgramSpec::default()
+    })
 }
 
 /// The messages of [`diags`]: what FTEQCC prints for the file `source`.

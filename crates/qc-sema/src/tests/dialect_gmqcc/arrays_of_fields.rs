@@ -64,6 +64,7 @@ fn a_picked_field_has_no_type_when_its_index_failed() {
         files: &[".float fs[2]; entity e; float g, h;\n\
                   void() t = { g = e.(fs[0]); g = e.(fs[h(1)]); };\n"],
         dialect: qc_syntax::Dialect::Gmqcc,
+        ..ModuleSpec::default()
     });
     let tree = typed_body(&index, "t").tree();
     let selector = |i: usize| {

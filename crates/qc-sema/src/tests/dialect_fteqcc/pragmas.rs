@@ -5,7 +5,6 @@
 use std::path::PathBuf;
 
 use qc_diag::Code;
-use qc_preproc::CommandLine;
 use qc_project::FileGraph;
 use qc_syntax::Dialect;
 
@@ -17,7 +16,7 @@ use crate::tests::fixtures::expansion::{analysis_codes, expansion_module};
 use crate::tests::fixtures::passes::{
     errors_with, module_codes_with, passes_errors, passes_module,
 };
-use crate::tests::{FILE, d, errors, fte_index_of};
+use crate::tests::{ProgramSpec, analyze, d, diags, errors, fte_index_of};
 
 // spec FTEF-12.6: `#pragma noref 1` marks the definitions after it, across files, until
 // `#pragma noref 0`.
@@ -539,22 +538,15 @@ fn a_first_pass_lexical_error_is_kept() {
     );
 }
 
-fn autoproto_diags(source: &str, autoproto: bool) -> Vec<(Code, String)> {
-    let mut db = Db::new();
-    db.set_dialect(Dialect::Fteqcc);
-    db.set_file(FILE, PathBuf::from("t.qc"), source.as_bytes().to_vec());
-    let analysis = db.analyze_module(&ModuleInput {
-        compiled: vec![FILE],
-        command_line: CommandLine::new::<&str>(&[]),
-        autoproto: autoproto.then_some(true),
-        ..ModuleInput::default()
-    });
-    analysis
-        .diagnostics()
-        .map(|d| (d.diagnostic.code, d.diagnostic.message.clone()))
-        .collect()
+/// The diagnostics of the FTEQCC file `source` compiled from a list-form `progs.src` whose
+/// `#pragma autoproto` turns autoprototyping on (FTEF-12.18).
+fn autoprototyped(source: &str) -> Vec<(Code, String)> {
+    analyze(&ProgramSpec {
+        source,
+        autoproto: Some(true),
+        ..ProgramSpec::default()
+    })
 }
-
 // spec FTEF-12.22: autoprototyping's first pass gives a parameter no default that names a
 // definition, which that pass does not initialise; a literal default stays, and so does one
 // naming a field declared before, which the pass gives its offset
@@ -569,28 +561,22 @@ fn autoprototyping_drops_named_defaults() {
         "void() g = { f(1); }; const float K = 1; void(float x, float b = K) f = {};\n",
     ] {
         assert_eq!(
-            autoproto_diags(source, true),
+            autoprototyped(source),
             std::slice::from_ref(&too_few),
             "{source}"
         );
         assert_eq!(
-            autoproto_diags(source, false).len(),
+            diags(source).len(),
             usize::from(source.starts_with("void() g")),
             "{source}"
         );
     }
     assert_eq!(
-        autoproto_diags(
-            "void(float x, float b = 1) f = {}; void() g = { f(1); };\n",
-            true
-        ),
+        autoprototyped("void(float x, float b = 1) f = {}; void() g = { f(1); };\n"),
         []
     );
     assert_eq!(
-        autoproto_diags(
-            ".float fl; void(float x, .float b = fl) f = {}; void() g = { f(1); };\n",
-            true
-        ),
+        autoprototyped(".float fl; void(float x, .float b = fl) f = {}; void() g = { f(1); };\n"),
         []
     );
 }
