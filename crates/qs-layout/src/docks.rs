@@ -99,13 +99,14 @@ pub struct Docks {
 
 impl Default for Docks {
     /// Every panel in its home dock; the left dock showing the project, the right the
-    /// properties and the bottom the problems.
+    /// properties and the bottom the console: at first launch no project is open, so no
+    /// panel that needs one is shown (L-116).
     fn default() -> Self {
         Self {
             places: DockPanel::ALL.map(DockPanel::home),
             left: DockPanel::Project,
             right: DockPanel::Properties,
-            bottom: DockPanel::Problems,
+            bottom: DockPanel::Console,
         }
     }
 }
@@ -261,8 +262,9 @@ mod tests {
         Session::new(Layout::default(), registry)
     }
 
-    // No spec statement: P7-15: each panel starts in its home dock, each dock showing its
-    // first, as the play-loop mockup places them (UI-2)
+    // No spec statement: P7-15: each panel starts in its home dock, as the play-loop mockup
+    // places them (UI-2); the side docks show their first, the bottom the console, which
+    // needs no project (L-116)
     #[test]
     fn panels_start_in_their_home_docks() {
         let docks = Docks::default();
@@ -282,7 +284,7 @@ mod tests {
         assert_eq!(docks.panels(Panel::Bottom).count(), 5);
         assert_eq!(docks.shown(Panel::Left), Some(DockPanel::Project));
         assert_eq!(docks.shown(Panel::Right), Some(DockPanel::Properties));
-        assert_eq!(docks.shown(Panel::Bottom), Some(DockPanel::Problems));
+        assert_eq!(docks.shown(Panel::Bottom), Some(DockPanel::Console));
     }
 
     // No spec statement: P7-15: view.show_panel shows a panel and opens its dock; run again

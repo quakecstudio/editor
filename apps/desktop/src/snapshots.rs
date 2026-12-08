@@ -172,6 +172,7 @@ fn scripts() -> Vec<Script> {
                 Step::Key(Modifiers::NONE, Key::Enter),
             ],
         },
+        // The project's problems listed under the editor.
         Script {
             name: "project",
             steps: vec![
@@ -180,6 +181,7 @@ fn scripts() -> Vec<Script> {
                     "file.open",
                     json!({ "path": fixture().join("src/weapons.qc"), "offset": 269 }),
                 ),
+                Step::Run(qs_layout::SHOW_PANEL, json!({ "panel": "problems" })),
             ],
         },
         // P4-11, mockup 01: a field retyped where it is declared, and the next edit it

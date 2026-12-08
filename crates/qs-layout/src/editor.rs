@@ -11,7 +11,7 @@
 //! `go_to_line::Toggle`, `outline::Toggle`, `outline_panel::ToggleFocus` and
 //! `tab_switcher::Toggle`, each a command the palette lists and a key runs.
 
-use qs_commands::{Command, NoParams, Outcome, RegisterError, Registry};
+use qs_commands::{Command, NoParams, Outcome, Precondition, RegisterError, Registry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -181,6 +181,9 @@ trait Ask: Send + Sync + 'static {
     const ID: &'static str;
     const SUMMARY: &'static str;
     const REQUEST: EditorRequest;
+    /// What the request needs, as the command it leads to: the project search waits for a
+    /// project as `project.search` does (L-116).
+    const PRECONDITIONS: &'static [Precondition] = &[];
 }
 
 /// The command of an [`Ask`].
@@ -189,6 +192,7 @@ struct Asking<A>(std::marker::PhantomData<A>);
 impl<A: Ask, C: HasLayout + 'static> Command<C> for Asking<A> {
     const ID: &'static str = A::ID;
     const SUMMARY: &'static str = A::SUMMARY;
+    const PRECONDITIONS: &'static [Precondition] = A::PRECONDITIONS;
     type Params = NoParams;
     type Output = ();
     type Error = !;
@@ -201,7 +205,7 @@ impl<A: Ask, C: HasLayout + 'static> Command<C> for Asking<A> {
 
 /// Declares an [`Ask`] command.
 macro_rules! asking {
-    ($name:ident, $id:expr, $request:expr, $summary:expr) => {
+    ($name:ident, $id:expr, $request:expr, $summary:expr $(, needs $needs:expr)?) => {
         #[doc = concat!("`", stringify!($name), "`.")]
         struct $name;
 
@@ -209,6 +213,7 @@ macro_rules! asking {
             const ID: &'static str = $id;
             const SUMMARY: &'static str = $summary;
             const REQUEST: EditorRequest = $request;
+            $(const PRECONDITIONS: &'static [Precondition] = $needs;)?
         }
     };
 }
@@ -257,7 +262,8 @@ asking!(
     PROJECT_SEARCH_VIEW,
     EditorRequest::ProjectSearch,
     "Opens the project search: every match in the project's files as a multibuffer of \
-     editable excerpts, to edit or replace in place."
+     editable excerpts, to edit or replace in place.",
+    needs & [Precondition::Project]
 );
 
 asking!(
@@ -572,7 +578,6 @@ mod tests {
             (super::UNFOLD_ALL, EditorRequest::UnfoldAll),
             (super::GO_TO_SYMBOL, EditorRequest::GoToSymbol),
             (super::TAB_SWITCHER, EditorRequest::TabSwitcher),
-            (super::PROJECT_SEARCH_VIEW, EditorRequest::ProjectSearch),
             (super::ABOUT, EditorRequest::About),
             (super::USER_GUIDE, EditorRequest::UserGuide),
             (super::REPORT_ISSUE, EditorRequest::ReportIssue),
@@ -584,6 +589,17 @@ mod tests {
             assert_eq!(s.context().editor_request, Some(request), "{id}");
             assert_eq!(s.context().editor_requests, before.wrapping_add(1));
         }
+        // L-116: the project search waits for a project, as `project.search` does; the
+        // layout alone never has one, so the window is not asked.
+        let before = s.context().editor_request;
+        assert!(matches!(
+            s.execute(super::PROJECT_SEARCH_VIEW, json!({})),
+            Err(qs_commands::CommandError::PreconditionUnmet {
+                precondition: qs_commands::Precondition::Project,
+                ..
+            })
+        ));
+        assert_eq!(s.context().editor_request, before);
         s.execute(super::GO_TO_LINE, json!({ "line": 12 })).unwrap();
         assert_eq!(
             s.context().editor_request,

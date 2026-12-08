@@ -9,8 +9,11 @@
 use std::path::PathBuf;
 
 use eframe::egui::{self, Button, RichText, Ui};
-use qs_commands::{CommandError, Session};
+use qs_commands::{CommandError, Precondition, Session};
 use qs_map_edit::MapDocument;
+use qs_workbench::git::GIT_STATUS;
+use qs_workbench::tools::PROJECT_SYMBOLS;
+use qs_workbench::{CHECK_PROJECT, CONSOLE, SELECT, STEP_BY};
 use qs_workbench::{FsLoader, OpenFile, PlayState, Preview, Workbench};
 
 use crate::agent::AgentFeature;
@@ -96,6 +99,7 @@ impl Features {
             workspace,
             scope,
             map_shown,
+            unmet,
         } = dock;
         let take = focus == FocusNow::Take;
         let workbench = &workspace.workbench;
@@ -106,6 +110,15 @@ impl Features {
             LeftAction::Jump(to) => FeatureAction::Jump(to),
             asked => FeatureAction::Left(asked),
         };
+        if unmet == Some(Precondition::Project) {
+            let (title, topic) = panel_topic(shown);
+            let heading = topic.heading_with_help(ui, theme, title);
+            if take {
+                heading.request_focus();
+            }
+            theme.note(ui, Text::unmet(Precondition::Project));
+            return theme.project_buttons(ui).map(left).into_iter().collect();
+        }
         match shown {
             DockPanel::Project => {
                 let recent = (
@@ -137,8 +150,10 @@ impl Features {
                     .collect()
             }
             DockPanel::Entities => {
-                let heading = if preview.state() == PlayState::Stopped {
-                    Topic::Entities.section(ui, theme, Text::NotPlaying)
+                let heading = if unmet == Some(Precondition::Game) {
+                    let heading = Topic::Entities.heading_with_help(ui, theme, Text::Entities);
+                    theme.note(ui, Text::unmet(Precondition::Game));
+                    heading
                 } else {
                     let heading = Topic::Entities.heading_with_help(ui, theme, Text::Entities);
                     let asked = self.map.outliner.outliner(ui, theme, preview.entities());
@@ -199,7 +214,7 @@ impl Features {
             | DockPanel::Git => {
                 let asked = theme.bottom_panel(
                     ui,
-                    shown,
+                    (shown, unmet),
                     (workbench, preview, &mut self.debugger.input),
                     (&mut self.terminal.view, &mut self.git.view),
                     focus,
@@ -233,6 +248,10 @@ pub(crate) struct Dock<'a> {
     pub(crate) scope: &'a mut SymbolScope,
     /// Whether the centre shows the map.
     pub(crate) map_shown: MapShown,
+    /// What the shown panel's command needs and the workspace lacks, if anything (L-116):
+    /// a panel that needs a project says so in its body, one that needs the game says the
+    /// game must be playing.
+    pub(crate) unmet: Option<Precondition>,
 }
 
 /// What a dock region's panel asked for, carried out by the shell after the frame drew it.
@@ -371,6 +390,26 @@ pub(crate) const fn panel_icon(panel: DockPanel) -> Icon {
     }
 }
 
+/// The command a dock panel runs, whose preconditions are the panel's (L-114, L-116): its
+/// status-bar button waits for a project when the command needs one, and its body says what
+/// the command needs while it is missing. The Project, Map, Properties, Agent and Terminal
+/// panels need nothing.
+pub(crate) const fn panel_command(panel: DockPanel) -> Option<&'static str> {
+    match panel {
+        DockPanel::Symbols => Some(PROJECT_SYMBOLS),
+        DockPanel::Problems => Some(CHECK_PROJECT),
+        DockPanel::Git => Some(GIT_STATUS),
+        DockPanel::Entities => Some(SELECT),
+        DockPanel::Console => Some(CONSOLE),
+        DockPanel::Debugger => Some(STEP_BY),
+        DockPanel::Project
+        | DockPanel::Map
+        | DockPanel::Properties
+        | DockPanel::Agent
+        | DockPanel::Terminal => None,
+    }
+}
+
 /// What a dock panel is: its title and its help.
 pub(crate) const fn panel_topic(panel: DockPanel) -> (Text, Topic) {
     match panel {
@@ -463,16 +502,8 @@ impl Theme {
         recent: &[PathBuf],
         error: Option<&str>,
     ) -> Option<LeftAction> {
-        let mut action = None;
         self.note(ui, Text::NoProject);
-        ui.horizontal_wrapped(|ui| {
-            if ui.button(Text::OpenFolderButton.get()).clicked() {
-                action = Some(LeftAction::OpenFolder);
-            }
-            if ui.button(Text::NewProjectMenu.get()).clicked() {
-                action = Some(LeftAction::New);
-            }
-        });
+        let mut action = self.project_buttons(ui);
         if let Some(error) = error {
             ui.add(
                 egui::Label::new(RichText::new(error).color(self.color(Token::StatusError))).wrap(),
@@ -499,12 +530,26 @@ impl Theme {
         action
     }
 
+    /// Open Folder and New Project, side by side: the one clicked, if either.
+    pub(crate) fn project_buttons(&self, ui: &mut Ui) -> Option<LeftAction> {
+        ui.horizontal_wrapped(|ui| {
+            let open = ui.button(Text::OpenFolderButton.get()).clicked();
+            let new = ui.button(Text::NewProjectMenu.get()).clicked();
+            match (open, new) {
+                (true, _) => Some(LeftAction::OpenFolder),
+                (false, true) => Some(LeftAction::New),
+                (false, false) => None,
+            }
+        })
+        .inner
+    }
+
     /// A bottom panel, `shown`: the Problems list, the console, the Debugger, the terminals or Git,
     /// under its heading and help; what a click in it asked for, if anything.
     pub(crate) fn bottom_panel(
         &self,
         ui: &mut Ui,
-        shown: DockPanel,
+        (shown, unmet): (DockPanel, Option<Precondition>),
         (workbench, preview, input): (&Workbench<FsLoader>, &Preview, &mut DebugInput),
         (terminal_view, git_view): (&mut TerminalView, &mut GitView),
         focus: FocusNow,
@@ -524,16 +569,20 @@ impl Theme {
                 self.problems_ui(ui, problems, workbench.root())
                     .map(BottomAction::Jump)
             }
-            DockPanel::Console if preview.state() != PlayState::Stopped => {
-                input.console(ui, self, preview).map(BottomAction::Debug)
-            }
-            DockPanel::Console => {
-                self.note(ui, Text::ConsoleIdle);
+            DockPanel::Console if unmet == Some(Precondition::Game) => {
+                self.note(ui, Text::unmet(Precondition::Game));
                 None
             }
-            DockPanel::Debugger => input
-                .debugger_ui(ui, self, preview)
-                .map(BottomAction::Debug),
+            DockPanel::Console => input.console(ui, self, preview).map(BottomAction::Debug),
+            DockPanel::Debugger => {
+                // Breakpoints are set before the game runs, so the list stays under the note.
+                if unmet == Some(Precondition::Game) {
+                    self.note(ui, Text::unmet(Precondition::Game));
+                }
+                input
+                    .debugger_ui(ui, self, preview)
+                    .map(BottomAction::Debug)
+            }
             DockPanel::Terminal => terminal_view
                 .terminal_ui(ui, self, workbench.terminals())
                 .map(BottomAction::Terminal),
