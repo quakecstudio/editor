@@ -3469,6 +3469,35 @@ fn not_of_a_constant_folds() {
     assert_eq!(t[4].c, f);
 }
 
+// spec FTEF-26.3: `0 & b` is 0 once `b` is emitted, so `!` of it, a builtin of it and a
+// component of a vector of it fold to their constants and still call `f`
+#[test]
+fn a_fold_keeps_the_calls_of_its_operands() {
+    let p = fte_progs(
+        "float f; vector v; float() g = { return 1; }; float(float v) floor = #37;\n\
+         void() t = { f = !(0 & g()); f = floor(0 & g()); f = [0 & g(), 0, 0].x; };\n",
+    );
+    let (f, g) = (global(&p, "f"), global(&p, "g"));
+    let t = body(&p, "t");
+    let calls = t
+        .iter()
+        .filter(|s| s.op == u32::from(Opcode::Call0.number()) && s.a == g)
+        .count();
+    assert_eq!(calls, 3, "{t:?}");
+    let stores: Vec<_> = t
+        .iter()
+        .filter(|s| s.op == u32::from(StoreF.number()) && s.b == f)
+        .map(|s| s.a)
+        .collect();
+    // The vector's component is a word of the vector's constant.
+    assert_eq!(stores.len(), 3, "{t:?}");
+    assert_eq!(
+        stores[..2],
+        [immediate(&p, 1.0), immediate(&p, 0.0)],
+        "{t:?}"
+    );
+}
+
 // spec FTEF-32.32: `floor`, `ceil`, `sin`, `cos`, `log` and `sqrt` of a constant float fold to
 // the constant, a folded argument too; of a value, or by another name, they are called
 #[test]

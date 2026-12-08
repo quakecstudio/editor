@@ -4124,7 +4124,10 @@ impl<'t> Fteqcc<'t, '_> {
                         .filter(|c| c.const_type() == ConstType::Vector),
                     word,
                 ) {
+                    // FTEF-26.13: a constant vector's component is a constant word of it, once
+                    // the vector's own statements are emitted.
                     (Some(vector), Some(at)) => {
+                        self.value(base)?;
                         self.constant_word(vector, at, Gap::Expr(Expr::Member))
                     }
                     _ => self.member(node),
@@ -5910,11 +5913,12 @@ impl<'t> Fteqcc<'t, '_> {
                 _ => return Err(gap.into()),
             },
         };
-        // FTEF-26.3: `!` of a constant the check folded is the constant it folded to.
+        let read = (self.value(operand)?, operand.typed.constant);
+        // FTEF-26.3: `!` of a constant the check folded is the constant it folded to, once the
+        // operand's statements are emitted: `!(0 & f())` still calls `f`.
         if let Some(folded) = node.typed.constant {
             return Ok(self.make(folded, gap)?.0);
         }
-        let read = (self.value(operand)?, operand.typed.constant);
         // FTEF-27.17: one the target has not is emulated.
         if !self.context_target(node).valid(op) {
             return Ok(self.emit(node, None, op, read, None, gap)?.0);
@@ -7582,8 +7586,12 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Internal::Unlowered.into());
         };
         let callee = self.node(*callee)?;
-        // FTEF-17.22: a builtin of constants folds, its value a constant and no call.
+        // FTEF-32.32, FTEF-32.17: a builtin of constants folds, its value a constant and no
+        // call, once its arguments' statements are emitted: `floor(0 & f())` still calls `f`.
         if node.typed.opcode.is_none() && node.typed.constant.is_some() {
+            for &id in args {
+                self.value(self.node(id)?)?;
+            }
             return self.literal(node);
         }
         self.intrinsic(callee);
