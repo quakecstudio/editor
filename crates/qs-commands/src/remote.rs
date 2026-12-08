@@ -21,9 +21,10 @@ use interprocess::local_socket::{GenericFilePath, ListenerOptions, Stream, ToFsN
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Access, CommandInfo, Preconditions, Session};
+use crate::{Access, CommandInfo, Precondition, Preconditions, Session};
 
-/// A command as another process sees it: its id, its summary and its parameters' schema.
+/// A command as another process sees it: its id, its summary, its parameters' schema and what
+/// it needs to run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Described {
     id: String,
@@ -32,6 +33,9 @@ pub struct Described {
     /// Whether it only reads; an app that does not say is taken to mean it may write.
     #[serde(default)]
     access: Access,
+    /// The states it runs only in; an app that does not say is taken to need none.
+    #[serde(default)]
+    preconditions: Vec<Precondition>,
 }
 
 impl Described {
@@ -43,6 +47,7 @@ impl Described {
             summary: info.summary().to_owned(),
             params: info.params().clone(),
             access: info.access(),
+            preconditions: info.preconditions().to_vec(),
         }
     }
 
@@ -62,6 +67,12 @@ impl Described {
     #[must_use]
     pub const fn access(&self) -> Access {
         self.access
+    }
+
+    /// The states it runs only in.
+    #[must_use]
+    pub fn preconditions(&self) -> &[Precondition] {
+        &self.preconditions
     }
 
     /// The JSON Schema of the command's parameters.

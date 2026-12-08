@@ -235,12 +235,7 @@ impl<C: 'static> Registry<C> {
             let schema = serde_json::to_string_pretty(&info.params).unwrap_or_default();
             _ = write!(out, "\n## `{}`\n\n{}\n\n", info.id, info.summary);
             for precondition in info.preconditions {
-                _ = writeln!(
-                    out,
-                    "Needs {}: {}.\n",
-                    precondition.what(),
-                    precondition.how()
-                );
+                _ = writeln!(out, "{}\n", precondition.sentence());
             }
             _ = writeln!(out, "Parameters:\n\n```json\n{schema}\n```");
         }

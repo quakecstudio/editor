@@ -520,7 +520,8 @@ fn the_map_tools_are_listed_with_their_schemas() {
 // No spec statement: PRIN-3, P6-44: every command of the session is a tool, none chosen by
 // hand, each told to the client as reading only or not (MCP 2026-07-28,
 // `ToolAnnotations.readOnlyHint`: "If true, the tool does not modify its environment."), and
-// nothing claimed of `openWorldHint`, which the terminal and the tasks could not keep
+// nothing claimed of `openWorldHint`, which the terminal and the tasks could not keep; L-114:
+// each tool's description says its preconditions
 #[test]
 fn every_command_is_a_tool_with_its_access() {
     let (server, _) = map_server("every-tool", false);
@@ -550,7 +551,24 @@ fn every_command_is_a_tool_with_its_access() {
         let reads = command["access"] == "read";
         assert_eq!(annotations["readOnlyHint"], reads, "{id}");
         assert!(annotations.get("openWorldHint").is_none(), "{id}");
+        // L-114: the description says what the command needs before it is called.
+        let needs: Vec<qs_commands::Precondition> =
+            serde_json::from_value(command["preconditions"].clone()).unwrap();
+        let summary = command["summary"].as_str().unwrap();
+        assert_eq!(
+            tool.unwrap()["description"],
+            qs_commands::Precondition::describe(summary, &needs),
+            "{id}"
+        );
     }
+    let git_commit = tools.iter().find(|t| t["name"] == "git.commit").unwrap();
+    assert!(
+        git_commit["description"]
+            .as_str()
+            .unwrap()
+            .ends_with(" Needs an open project: open a folder or create a new project."),
+        "{git_commit}"
+    );
     let access = |id: &str| offered.iter().find(|tool| &*tool.id == id).unwrap().access;
     for id in [
         "map.list_entities",

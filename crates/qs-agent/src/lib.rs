@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use qs_paths::arguments::{absolute_paths, collect_paths};
 use qs_paths::{lexical, lies_under};
 
-use qs_commands::{Preconditions, Session};
+use qs_commands::{Precondition, Preconditions, Session};
 pub use qs_settings::{AgentProfile, Decision, ToolPermissions, ToolRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -750,7 +750,7 @@ pub fn tools<C: Preconditions + 'static>(session: &Session<C>) -> Vec<ToolSpec> 
         .filter(|info| allowed(info.id().as_str()))
         .map(|info| ToolSpec {
             name: info.id().as_str().to_owned(),
-            description: info.summary().to_owned(),
+            description: Precondition::describe(info.summary(), info.preconditions()),
             input_schema: info.params().clone(),
         })
         .collect()

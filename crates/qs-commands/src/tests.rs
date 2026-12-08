@@ -33,7 +33,11 @@ struct Doc {
     marks: usize,
 }
 
-impl crate::Preconditions for Doc {}
+impl crate::Preconditions for Doc {
+    fn is_met(&self, _: crate::Precondition) -> bool {
+        false
+    }
+}
 
 /// What the test session starts with.
 #[derive(Default)]

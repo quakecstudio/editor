@@ -68,20 +68,40 @@ impl Precondition {
             Self::PausedGame => "pause the game",
         }
     }
-}
 
-/// A context that says which [`Precondition`]s are met now. The default meets none, for a
-/// context, such as the settings', that has no project, map or game.
-pub trait Preconditions {
-    /// Whether `precondition` is met now.
-    fn is_met(&self, precondition: Precondition) -> bool {
-        _ = precondition;
-        false
+    /// The sentence every surface shows for it: "Needs {what}: {how}."
+    #[must_use]
+    pub fn sentence(self) -> String {
+        format!("Needs {}: {}.", self.what(), self.how())
+    }
+
+    /// A command's description for a caller that sees it as a tool, the agent's model or an
+    /// MCP client: `summary`, then the sentence of each of `preconditions`, so the caller
+    /// knows before calling what the command needs.
+    #[must_use]
+    pub fn describe(summary: &str, preconditions: &[Self]) -> String {
+        preconditions
+            .iter()
+            .fold(summary.to_owned(), |description, precondition| {
+                format!("{description} {}", precondition.sentence())
+            })
     }
 }
 
+/// A context that says which [`Precondition`]s are met now. Every context answers for itself,
+/// so one that holds a project cannot forget to say so; one with no project, map or game, such
+/// as the settings', meets none.
+pub trait Preconditions {
+    /// Whether `precondition` is met now.
+    fn is_met(&self, precondition: Precondition) -> bool;
+}
+
 /// A session with no state of its own, whose commands, such as the agent's reference, need none.
-impl Preconditions for () {}
+impl Preconditions for () {
+    fn is_met(&self, _: Precondition) -> bool {
+        false
+    }
+}
 
 /// One action a person, the CLI, the agent or MCP can run (PRIN-3).
 ///

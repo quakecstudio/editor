@@ -182,6 +182,9 @@ impl Palette {
         if up {
             self.selected = self.selected.saturating_sub(1);
         }
+        if up || down {
+            self.error = None;
+        }
         ui.horizontal(|ui| {
             ui.label(RichText::new(Icon::Search.char().to_string()));
             let field = TextEdit::singleline(&mut self.query)

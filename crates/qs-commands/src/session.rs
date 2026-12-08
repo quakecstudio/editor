@@ -105,8 +105,9 @@ impl<C: Preconditions + 'static> Session<C> {
     /// # Errors
     ///
     /// [`CommandError`] for an unknown id, a precondition not met
-    /// ([`CommandError::PreconditionUnmet`], before the arguments are read), arguments that do not match the schema, the
-    /// command's own failure, output that is not JSON, a panic, and for the built-ins
+    /// ([`CommandError::PreconditionUnmet`], before the arguments are read), arguments that do
+    /// not match the schema, the command's own failure, output that is not JSON, a panic, and
+    /// for the built-ins
     /// `edit.undo` and `edit.redo` the errors of [`Session::undo`] and [`Session::redo`], and
     /// for `edit.repeat` [`CommandError::NothingToRepeat`] or the repeated command's error.
     pub fn execute(&mut self, id: &str, params: Value) -> Result<Value, CommandError> {

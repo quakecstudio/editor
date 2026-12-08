@@ -18,7 +18,11 @@ use serde_json::json;
 /// What the commands work on: a count of runs.
 struct Count(u32);
 
-impl Preconditions for Count {}
+impl Preconditions for Count {
+    fn is_met(&self, _: qs_commands::Precondition) -> bool {
+        false
+    }
+}
 
 /// Panics, as a command with a bug would.
 struct Boom;

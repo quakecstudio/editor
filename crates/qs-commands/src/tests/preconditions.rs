@@ -21,11 +21,6 @@ impl Preconditions for Place {
     }
 }
 
-/// A context that leaves [`Preconditions::is_met`] to its default.
-struct Bare;
-
-impl Preconditions for Bare {}
-
 #[derive(Debug)]
 struct Never;
 
@@ -172,14 +167,24 @@ fn the_first_unmet_precondition_is_the_reason() {
     );
 }
 
-// No spec statement: L-114, UI-25: a context that does not say meets no precondition, nor does
-// the unit context
+// No spec statement: L-114, UI-25: the unit context meets no precondition
 #[test]
-fn the_default_meets_nothing() {
+fn the_unit_context_meets_nothing() {
     for precondition in ALL {
-        assert!(!Bare.is_met(precondition), "{precondition:?}");
         assert!(!().is_met(precondition), "{precondition:?}");
     }
+}
+
+// No spec statement: L-114, UI-25: a tool's description is the summary, then the sentence of
+// each precondition in order
+#[test]
+fn a_tool_description_says_the_preconditions() {
+    assert_eq!(Precondition::describe("Saves.", &[]), "Saves.");
+    assert_eq!(
+        Precondition::describe("Saves.", &[Precondition::Project, Precondition::Map]),
+        "Saves. Needs an open project: open a folder or create a new project. \
+         Needs an open map: open or create a map."
+    );
 }
 
 // No spec statement: L-114, UI-25: the refusal says what is needed and how to get it, for

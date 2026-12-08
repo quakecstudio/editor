@@ -1846,19 +1846,20 @@ fn as_strs(pairs: &[(String, String)]) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// What the map editor asks of the game (`HasMap`): the play loop's.
 impl Preconditions for Preview {
-    /// The game is met while a host runs, the paused game while it is paused; the preview has
-    /// no project or map of its own.
+    /// The game is met while a host runs, the paused game while it is paused, whether or not
+    /// the host is answering now, as [`Preview::set_field`] reads it; the preview has no
+    /// project or map of its own.
     fn is_met(&self, precondition: Precondition) -> bool {
         match precondition {
             Precondition::Game => self.live.is_some(),
-            Precondition::PausedGame => self.state() == PlayState::Paused,
+            Precondition::PausedGame => self.live.is_some() && self.state == PlayState::Paused,
             Precondition::Project | Precondition::Map => false,
         }
     }
 }
 
+/// What the map editor asks of the game (`HasMap`): the play loop's.
 impl LiveMap for Preview {
     fn plays_in_step(&self, map: &Path) -> bool {
         Self::plays_in_step(self, map)

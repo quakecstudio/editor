@@ -116,6 +116,12 @@ impl CommandLineView {
         (self.line.prompt(), &self.typed, self.note.is_some())
     }
 
+    /// The lines that named a command, oldest first.
+    #[cfg(test)]
+    pub(crate) fn history(&self) -> &[String] {
+        self.line.history()
+    }
+
     /// Draws the line above the status bar and returns the command to run, with its
     /// parameters, when one was completed with Enter.
     pub(crate) fn show<C: Preconditions + 'static>(
@@ -444,8 +450,10 @@ impl CommandLineView {
         None
     }
 
-    /// Enters what is typed. A command whose precondition is not met is given up with the
-    /// reason, before any parameter is asked for (UI-25).
+    /// Enters what is typed. A command whose precondition is not met is refused with the
+    /// reason (UI-25): when it is named, before any parameter is asked for or the line goes
+    /// into the history, keeping the name in the field; when it stops being met while its
+    /// parameters are asked for, by giving it up, keeping no value in the field.
     fn enter<C: Preconditions + 'static>(
         &mut self,
         session: &Session<C>,
@@ -453,6 +461,14 @@ impl CommandLineView {
         let typed = core::mem::take(&mut self.typed);
         self.recalled = None;
         self.note = None;
+        if self.line.prompt().is_none()
+            && let [info] = session.registry().named(&typed).as_slice()
+            && let Some(precondition) = session.unmet_precondition(info)
+        {
+            self.note = Some(Note::Problem(Text::unmet(precondition).get().to_owned()));
+            self.typed = typed;
+            return None;
+        }
         let entered = self.line.enter(session.registry(), &typed);
         let command = match &entered {
             Entered::Ask(prompt) => Some(prompt.command.as_str()),
@@ -465,7 +481,6 @@ impl CommandLineView {
         {
             self.line.cancel();
             self.note = Some(Note::Problem(Text::unmet(precondition).get().to_owned()));
-            self.typed = typed;
             return None;
         }
         match entered {

@@ -33,8 +33,10 @@ use qs_wad::write::WadBuilder;
 use qs_workbench::debug::Location;
 use qs_workbench::map_budget::{Engine, MapLimit, Used};
 use qs_workbench::map_playable::ExitReach;
+use qs_workbench::terminal::RunTaskParams;
 use serde_json::json;
 
+use crate::command_line::CommandLineView;
 use crate::debugger::place;
 use crate::display::Display;
 use crate::editor::Request;
@@ -5895,6 +5897,75 @@ fn the_command_line_and_keys_say_why_a_command_cannot_run() {
     let app = harness.state_mut().as_mut().unwrap();
     app.shell.run_chosen(qs_workbench::BUILD_PROJECT);
     assert_eq!(app.shell.toolbar_error(), Some(reason));
+}
+
+// No spec statement: L-114, UI-25: the app says each unmet precondition in the words the
+// session, the CLI, the agent and MCP use
+#[test]
+fn the_app_says_each_precondition_as_the_session_does() {
+    for precondition in [
+        Precondition::Project,
+        Precondition::Map,
+        Precondition::Game,
+        Precondition::PausedGame,
+    ] {
+        assert_eq!(Text::unmet(precondition).get(), precondition.sentence());
+    }
+}
+
+/// A context whose project comes and goes, for the command line's refusals.
+struct ProjectComes(std::cell::Cell<bool>);
+
+impl qs_commands::Preconditions for ProjectComes {
+    fn is_met(&self, precondition: Precondition) -> bool {
+        precondition == Precondition::Project && self.0.get()
+    }
+}
+
+/// The toy command's id.
+const SAY: &str = "toy.say";
+
+/// Says the name it is given, with `task.run`'s one parameter; needs a project.
+struct Say;
+
+impl qs_commands::Command<ProjectComes> for Say {
+    const ID: &'static str = SAY;
+    const SUMMARY: &'static str = "Says the name.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
+    type Params = RunTaskParams;
+    type Output = String;
+    type Error = std::io::Error;
+
+    fn run(
+        &self,
+        _: &mut ProjectComes,
+        params: RunTaskParams,
+    ) -> Result<qs_commands::Outcome<String, ProjectComes>, std::io::Error> {
+        Ok(qs_commands::Outcome::unchanged(params.name))
+    }
+}
+
+// No spec statement: L-114, UI-25: a command named while its precondition is unmet is refused
+// before it is asked for or goes into the history, keeping its name in the field; one whose
+// precondition stops being met while its parameter is asked for is given up, keeping no value
+#[test]
+fn the_command_line_refuses_before_the_history_and_drops_a_given_value() {
+    let mut registry = qs_commands::Registry::new();
+    registry.register(Say).unwrap();
+    let session = qs_commands::Session::new(ProjectComes(std::cell::Cell::new(false)), registry);
+    let mut line = CommandLineView::default();
+    assert_eq!(line.picked(&session, SAY.to_owned()), None);
+    let (asked, typed, noted) = line.state();
+    assert_eq!((asked.is_none(), typed, noted), (true, SAY, true));
+    assert!(line.history().is_empty());
+    session.context().0.set(true);
+    assert_eq!(line.picked(&session, SAY.to_owned()), None);
+    assert!(line.state().0.is_some());
+    assert_eq!(line.history(), [SAY]);
+    session.context().0.set(false);
+    assert_eq!(line.picked(&session, "god".to_owned()), None);
+    let (asked, typed, noted) = line.state();
+    assert_eq!((asked.is_none(), typed, noted), (true, "", true));
 }
 
 // UI-23, #971: the command line's key brings the keyboard to it; Tab completes a name, Enter
