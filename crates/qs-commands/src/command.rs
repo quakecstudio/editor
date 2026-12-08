@@ -27,6 +27,82 @@ pub enum Access {
     Write,
 }
 
+/// A state a command can run only in (UI-25), as the IntelliJ Platform's `AnAction.update()`
+/// disables an action while no project is open: the context says whether it is met now
+/// ([`Preconditions`]), and a command with an unmet precondition is shown disabled with the
+/// reason, and refused with it, never run to fail.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Precondition {
+    /// A project open.
+    Project,
+    /// A map open in the map editor.
+    Map,
+    /// The game running.
+    Game,
+    /// The game running and paused.
+    PausedGame,
+}
+
+impl Precondition {
+    /// What it asks for, as it reads after "needs".
+    #[must_use]
+    pub const fn what(self) -> &'static str {
+        match self {
+            Self::Project => "an open project",
+            Self::Map => "an open map",
+            Self::Game => "the game running",
+            Self::PausedGame => "the game paused",
+        }
+    }
+
+    /// How to meet it.
+    #[must_use]
+    pub const fn how(self) -> &'static str {
+        match self {
+            Self::Project => "open a folder or create a new project",
+            Self::Map => "open or create a map",
+            Self::Game => "press Play",
+            Self::PausedGame => "pause the game",
+        }
+    }
+
+    /// The sentence every surface shows for it: "Needs {what}: {how}."
+    #[must_use]
+    pub fn sentence(self) -> String {
+        format!("Needs {}: {}.", self.what(), self.how())
+    }
+
+    /// A command's description for a caller that sees it as a tool, the agent's model or an
+    /// MCP client: `summary`, then the sentence of each of `preconditions`, so the caller
+    /// knows before calling what the command needs.
+    #[must_use]
+    pub fn describe(summary: &str, preconditions: &[Self]) -> String {
+        preconditions
+            .iter()
+            .fold(summary.to_owned(), |description, precondition| {
+                format!("{description} {}", precondition.sentence())
+            })
+    }
+}
+
+/// A context that says which [`Precondition`]s are met now. Every context answers for itself,
+/// so one that holds a project cannot forget to say so; one with no project, map or game, such
+/// as the settings', meets none.
+pub trait Preconditions {
+    /// Whether `precondition` is met now.
+    fn is_met(&self, precondition: Precondition) -> bool;
+}
+
+/// A session with no state of its own, whose commands, such as the agent's reference, need none.
+impl Preconditions for () {
+    fn is_met(&self, _: Precondition) -> bool {
+        false
+    }
+}
+
 /// One action a person, the CLI, the agent or MCP can run (PRIN-3).
 ///
 /// A command works on a context `C`, the state the session owns: an editor workspace, the
@@ -55,6 +131,10 @@ pub trait Command<C>: Send + Sync + 'static {
     /// Whether the command only reads. A command that does not say may write, so that one
     /// nobody classified is never run where nothing may change.
     const ACCESS: Access = Access::Write;
+
+    /// The states it can run only in (UI-25), checked by the session before the command sees
+    /// its parameters. A command that runs anywhere has none.
+    const PRECONDITIONS: &'static [Precondition] = &[];
 
     /// The parameters. Doc comments on the type and its fields become the schema's
     /// descriptions.

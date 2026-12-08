@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use qs_commands::{Command, Outcome};
+use qs_commands::{Command, Outcome, Precondition};
 use qs_map::{BrushError, Face, Justify, TexAxis, TextureSize, UvEdit};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -253,6 +253,7 @@ impl<C: HasMap + 'static> Command<C> for FaceUv {
     const ID: &'static str = MAP_FACE_UV;
     const SUMMARY: &'static str = "Fits, justifies, flips, resets, snaps or adjusts the texture of faces \
         of the open map, at the size its WAD gives it (MAP-13).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = FaceUvParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -313,6 +314,7 @@ impl<C: HasMap + 'static> Command<C> for FaceAlign {
     const ID: &'static str = MAP_FACE_ALIGN;
     const SUMMARY: &'static str = "Carries one face's texture alignment onto other faces of the \
         open map, so the texture continues across the line their planes share (MAP-13.8).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = FaceAlignParams;
     type Output = MapEdited;
     type Error = MapEditError;

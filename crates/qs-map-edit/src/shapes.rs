@@ -4,7 +4,7 @@
 //! entity with undo, made through `qs_map::shapes`, which gives only valid brushes; a shape
 //! that would not be is refused and changes nothing.
 
-use qs_commands::{Command, Outcome};
+use qs_commands::{Command, Outcome, Precondition};
 use qs_map::Item;
 use qs_map::shapes::{
     CircleMode, CurveSides, Facing, SHAPE_STEP_DEPTH, SHAPE_STEP_HEIGHT, Shape, ShapeError,
@@ -352,6 +352,7 @@ impl<C: HasMap + 'static> Command<C> for BrushShape {
         the grid: a cylinder (solid or hollow), cone, arch, UV or icosahedron spheroid, rock, \
         scalable curve of 12, 24, 48 or 96 sides, or straight or spiral stairs whose default \
         step a player climbs; to the world or an entity of the open map, with a texture.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushShapeParams;
     type Output = BrushesEdited;
     type Error = MapEditError;

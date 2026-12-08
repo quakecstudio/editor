@@ -20,7 +20,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
 use qc_project::{ManifestError, PRJ_MANIFEST, Task};
-use qs_commands::{Command, Outcome, RegisterError, Registry};
+use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -435,6 +435,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ListTasks {
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str =
         "Lists the open project's tasks: the named command lines of its quakec.toml.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = NoParams;
     type Output = Vec<TaskInfo>;
     type Error = TerminalError;
@@ -458,6 +459,7 @@ impl<C: HasWorkbench + 'static> Command<C> for RunTask {
     const ID: &'static str = TASK_RUN;
     const SUMMARY: &'static str = "Runs one of the open project's tasks in a new terminal tab, \
         by the user's shell in the project directory.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = RunTaskParams;
     type Output = Opened;
     type Error = TerminalError;
@@ -486,6 +488,7 @@ impl<C: HasWorkbench + 'static> Command<C> for NewTerminal {
     const ID: &'static str = TERMINAL_NEW;
     const SUMMARY: &'static str =
         "Opens the user's shell in the project directory in a new terminal tab.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = NoParams;
     type Output = Opened;
     type Error = TerminalError;

@@ -17,6 +17,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+mod preconditions;
 mod remote;
 
 use crate::{
@@ -30,6 +31,12 @@ struct Doc {
     text: String,
     /// How many times `doc.mark` ran.
     marks: usize,
+}
+
+impl crate::Preconditions for Doc {
+    fn is_met(&self, _: crate::Precondition) -> bool {
+        false
+    }
 }
 
 /// What the test session starts with.

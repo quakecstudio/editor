@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use qs_commands::{Command, Outcome};
+use qs_commands::{Command, Outcome, Precondition};
 use qs_map::{EntityPlace, RoomKind};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -256,6 +256,7 @@ impl<C: HasMap + 'static> Command<C> for MapOutline {
     const SUMMARY: &'static str = "The open map's outline: the default layer and each layer, \
         their groups and linked groups, then their entities by classname and targetname, with \
         brush counts; with filter, only what holds the text and what is around it.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = OutlineParams;
     type Output = Vec<OutlineRow>;
     type Error = MapEditError;
@@ -279,6 +280,7 @@ impl<C: HasMap + 'static> Command<C> for MapMoveTo {
     const ID: &'static str = MAP_MOVE_TO;
     const SUMMARY: &'static str = "Moves an entity or a group of the open map into a layer or \
         a group, or into the default layer given the world, as TrenchBroom writes it.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = MoveToParams;
     type Output = MapEdited;
     type Error = MapEditError;

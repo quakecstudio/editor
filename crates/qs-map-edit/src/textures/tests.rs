@@ -10,7 +10,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use qs_commands::Session;
+use qs_commands::{CommandError, Precondition, Session};
 use qs_wad::WAD_TYP_MIPTEX;
 use qs_wad::texture::Palette;
 use qs_wad::write::WadBuilder;
@@ -19,7 +19,6 @@ use serde_json::json;
 use super::{
     Game, GameTextures, MAP_TEXTURES, MapTextures, TextureOrigin, TextureSources, WadState,
 };
-use crate::MapEditError;
 use crate::testing::{MapContext, TestGame, level_bsp};
 use crate::{GameFolders, MAP_NEW, MAP_OPEN, MAP_SET_KEY};
 
@@ -283,7 +282,13 @@ fn map_textures_needs_an_open_map() {
     let mut session = MapContext::session();
     let error = session.execute(MAP_TEXTURES, json!({})).unwrap_err();
     assert!(
-        error.to_string().contains(&MapEditError::NoMap.to_string()),
+        matches!(
+            error,
+            CommandError::PreconditionUnmet {
+                precondition: Precondition::Map,
+                ..
+            }
+        ),
         "{error}"
     );
 }

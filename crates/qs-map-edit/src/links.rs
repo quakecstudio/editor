@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use qs_commands::{Command, Outcome};
+use qs_commands::{Command, Outcome, Precondition};
 use qs_map::{Entity, MapFile};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -166,6 +166,7 @@ impl<C: HasMap + 'static> Command<C> for MapLink {
         fires entities by such as target or killtarget, at another entity: the key takes the \
         other's targetname, and the other its classname and the next free number as one when \
         it has none.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = LinkParams;
     type Output = MapEdited;
     type Error = MapEditError;

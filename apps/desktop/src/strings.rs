@@ -4,6 +4,7 @@
 //! wording is reviewed in one place and can be translated later. A test fails on a string
 //! literal in the UI modules.
 
+use qs_commands::Precondition;
 use qs_map_edit::textures::{WadFound, WadState};
 use qs_map_edit::uv::FaceRef;
 use qs_map_edit::{BrushIndex, EntityIndex, QuickFix};
@@ -227,6 +228,14 @@ pub enum Text {
     Game,
     /// The Project panel with no project open.
     NoProject,
+    /// Why a command that needs a project is disabled (UI-25).
+    UnmetProject,
+    /// Why a command that needs an open map is disabled (UI-25).
+    UnmetMap,
+    /// Why a command that needs the game running is disabled (UI-25).
+    UnmetGame,
+    /// Why a command that needs the game paused is disabled (UI-25).
+    UnmetPausedGame,
     /// The Entities and Properties panels while the game is not running.
     NotPlaying,
     /// The agent panel before an agent is set up.
@@ -1322,7 +1331,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 643] = [
+    pub const ALL: [Self; 647] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1364,6 +1373,10 @@ impl Text {
         Self::Editor,
         Self::Game,
         Self::NoProject,
+        Self::UnmetProject,
+        Self::UnmetMap,
+        Self::UnmetGame,
+        Self::UnmetPausedGame,
         Self::NotPlaying,
         Self::NoAgent,
         Self::InlineEditPrompt,
@@ -1975,6 +1988,17 @@ impl Text {
         format!("{} ", self.get())
     }
 
+    /// Why a command whose `precondition` is not met is disabled (UI-25).
+    #[must_use]
+    pub const fn unmet(precondition: Precondition) -> Self {
+        match precondition {
+            Precondition::Project => Self::UnmetProject,
+            Precondition::Map => Self::UnmetMap,
+            Precondition::Game => Self::UnmetGame,
+            Precondition::PausedGame => Self::UnmetPausedGame,
+        }
+    }
+
     /// The string, in English.
     #[must_use]
     #[expect(
@@ -2026,6 +2050,10 @@ impl Text {
             Self::Editor => "Editor",
             Self::Game => "Game",
             Self::NoProject => "No project open.",
+            Self::UnmetProject => "Needs an open project: open a folder or create a new project.",
+            Self::UnmetMap => "Needs an open map: open or create a map.",
+            Self::UnmetGame => "Needs the game running: press Play.",
+            Self::UnmetPausedGame => "Needs the game paused: pause the game.",
             Self::NotPlaying => "Entities appear here while the game runs.",
             Self::NoAgent => "The agent is not set up yet.",
             Self::InlineEditPrompt => "Change the selection to\u{2026}",

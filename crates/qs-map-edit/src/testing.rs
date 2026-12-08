@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use qs_commands::{Registry, Session};
+use qs_commands::{Precondition, Preconditions, Registry, Session};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_wad::write::WadBuilder;
 use serde_json::json;
@@ -67,6 +67,17 @@ impl MapContext {
     /// The open map.
     pub fn map(&self) -> Option<&MapDocument> {
         self.store.map()
+    }
+}
+
+impl Preconditions for MapContext {
+    fn is_met(&self, precondition: Precondition) -> bool {
+        match precondition {
+            Precondition::Project => self.project.root.is_some(),
+            Precondition::Map => self.store.map().is_some(),
+            Precondition::Game => self.game.is_some(),
+            Precondition::PausedGame => false,
+        }
     }
 }
 

@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use qs_commands::{Command, NoParams, Outcome};
+use qs_commands::{Command, NoParams, Outcome, Precondition};
 use qs_map::{Brush, Entity, Item, MapFile, TextureLock};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -299,6 +299,7 @@ impl<C: HasMap + 'static> Command<C> for ListPrefabs {
     const ID: &'static str = MAP_PREFABS;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Lists the .map files in the project's prefabs folder.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = NoParams;
     type Output = Prefabs;
     type Error = MapEditError;
@@ -335,6 +336,7 @@ impl<C: HasMap + 'static> Command<C> for PlacePrefab {
     const ID: &'static str = MAP_PLACE_PREFAB;
     const SUMMARY: &'static str = "Copies a prefab into the open map with its origin at a point \
         on the grid: its world's brushes into the world, its other entities after the map's.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = PlacePrefabParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -372,6 +374,7 @@ impl<C: HasMap + 'static> Command<C> for SavePrefab {
     const ID: &'static str = MAP_SAVE_PREFAB;
     const SUMMARY: &'static str = "Writes brushes of the world and whole entities of the open map \
         as a prefab in the project's prefabs folder, around the middle of their floor.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project, Precondition::Map];
     type Params = SavePrefabParams;
     type Output = PrefabSaved;
     type Error = MapEditError;
@@ -457,6 +460,7 @@ impl<C: HasMap + 'static> Command<C> for Copy {
     const ID: &'static str = MAP_COPY;
     const SUMMARY: &'static str = "Writes brushes of the world and whole entities of the open map \
         as a .map's text, where they are, for the clipboard; the map is unchanged.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = CopyParams;
     type Output = Copied;
     type Error = MapEditError;

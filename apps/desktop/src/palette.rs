@@ -4,7 +4,8 @@
 //! (`docs/design/mockups/04-command-palette.png`): a search over every command in the
 //! registry, best match first, each row its summary with the matched characters in the
 //! accent, its id and its shortcut; Enter runs the selected command, or first asks for its
-//! parameters in a form made from its schema.
+//! parameters in a form made from its schema. A command whose precondition is not met is listed
+//! greyed with the reason, and choosing it shows the reason instead of running it (UI-25).
 //!
 //! Every string comes from [`crate::strings`]; a test fails on a string literal here.
 
@@ -17,7 +18,7 @@ use eframe::egui::{
 };
 use qs_commands::palette::{PaletteMatch, search};
 use qs_commands::params::{self, Field, FieldKind, Input};
-use qs_commands::{CommandId, CommandInfo, Registry};
+use qs_commands::{CommandId, CommandInfo, Precondition, Preconditions, Session};
 use qs_workbench::TASK_RUN;
 use qs_workbench::terminal::{RunTaskParams, TaskInfo};
 use serde_json::Value;
@@ -107,12 +108,12 @@ impl Palette {
 
     /// Draws the palette over the window, if it is open, and returns the command to run with
     /// its parameters when one was chosen.
-    pub fn show<C: 'static>(
+    pub fn show<C: Preconditions + 'static>(
         &mut self,
         ui: &Ui,
         id: Id,
         theme: &Theme,
-        registry: &Registry<C>,
+        session: &Session<C>,
         keymap: &keymap::Keymap,
     ) -> Option<(CommandId, Value)> {
         if !self.open {
@@ -135,7 +136,7 @@ impl Palette {
                         ui.set_max_width(WIDTH);
                         chosen = match self.prompt.take() {
                             Some(prompt) => self.prompt_ui(ui, theme, prompt),
-                            None => self.list_ui(ui, theme, registry, keymap),
+                            None => self.list_ui(ui, theme, session, keymap),
                         };
                         if let Some(error) = &self.error {
                             ui.label(RichText::new(error).color(theme.color(Token::StatusError)));
@@ -146,13 +147,14 @@ impl Palette {
     }
 
     /// The search field and the matching commands.
-    fn list_ui<C: 'static>(
+    fn list_ui<C: Preconditions + 'static>(
         &mut self,
         ui: &mut Ui,
         theme: &Theme,
-        registry: &Registry<C>,
+        session: &Session<C>,
         keymap: &keymap::Keymap,
     ) -> Option<(CommandId, Value)> {
+        let registry = session.registry();
         let total = registry.commands().count();
         let found = search(registry.commands(), &self.query);
         let tasks: Vec<&TaskInfo> = self
@@ -179,6 +181,9 @@ impl Palette {
         }
         if up {
             self.selected = self.selected.saturating_sub(1);
+        }
+        if up || down {
+            self.error = None;
         }
         ui.horizontal(|ui| {
             ui.label(RichText::new(Icon::Search.char().to_string()));
@@ -235,7 +240,8 @@ impl Palette {
                     } else {
                         Selection::Unselected
                     };
-                    let response = theme.row(ui, item, selected, keymap);
+                    let unmet = session.unmet_precondition(item.info);
+                    let response = theme.row(ui, item, (selected, unmet), keymap);
                     if selected == Selection::Selected && (up || down) {
                         response.scroll_to_me(None);
                     }
@@ -257,6 +263,10 @@ impl Palette {
             ));
         }
         let info = found.get(pick.checked_sub(tasks.len())?)?.info;
+        if let Some(precondition) = session.unmet_precondition(info) {
+            self.error = Some(Text::unmet(precondition).get().to_owned());
+            return None;
+        }
         self.choose(info)
     }
 
@@ -332,23 +342,38 @@ impl Palette {
 
 impl Theme {
     /// One command's row: its summary with the matched characters in the accent, then its id and
-    /// its shortcut on the right.
+    /// its shortcut on the right. A command whose precondition is not met is greyed, says why
+    /// on hover, and is announced disabled with the reason (UI-25).
     fn row(
         &self,
         ui: &mut Ui,
         item: &PaletteMatch<'_>,
-        selection: Selection,
+        (selection, unmet): (Selection, Option<Precondition>),
         keymap: &keymap::Keymap,
     ) -> egui::Response {
         let selected = selection == Selection::Selected;
+        let reason = unmet.map(|precondition| Text::unmet(precondition).get());
         let height = self.size.row;
         let (rect, response) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
         // The row's name says the id, which tells commands with alike summaries apart.
         response.widget_info(|| {
-            let name = format!("{}: {}", item.info.id().as_str(), item.info.summary());
-            WidgetInfo::selected(Role::Button, true, selected, name)
+            let name = match reason {
+                Some(reason) => {
+                    format!(
+                        "{}: {} {reason}",
+                        item.info.id().as_str(),
+                        item.info.summary()
+                    )
+                }
+                None => format!("{}: {}", item.info.id().as_str(), item.info.summary()),
+            };
+            WidgetInfo::selected(Role::Button, reason.is_none(), selected, name)
         });
+        let response = match reason {
+            Some(reason) => response.on_hover_text(reason),
+            None => response,
+        };
         if selected || response.hovered() {
             let fill = if selected {
                 self.color(Token::SelectFocus)
@@ -362,8 +387,11 @@ impl Theme {
                 .max_rect(rect.shrink2(Vec2::new(self.space(1), 0.0)))
                 .layout(Layout::left_to_right(Align::Center)),
         );
-        let text = self.color(Token::Text);
-        let accent = self.color(Token::Accent);
+        let (text, accent) = if reason.is_some() {
+            (self.color(Token::TextFaint), self.color(Token::TextMuted))
+        } else {
+            (self.color(Token::Text), self.color(Token::Accent))
+        };
         // The id and the shortcut take their room on the right first; the summary is cut short
         // in what is left, so a long one never runs under them.
         child.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -383,6 +411,13 @@ impl Theme {
                 accent,
                 &FontId::monospace(self.type_scale.body.size),
             ));
+            if let Some(reason) = reason {
+                ui.label(
+                    RichText::new(reason)
+                        .italics()
+                        .color(self.color(Token::TextMuted)),
+                );
+            }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let summary = highlighted(
                     item.info.summary(),

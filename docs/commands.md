@@ -288,6 +288,8 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 
 Records every file of the open project, as it is on disk, as a checkpoint to restore, in a git store of its own.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -314,6 +316,8 @@ Parameters:
 
 Lists the open project's checkpoints, oldest first.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -329,6 +333,8 @@ Parameters:
 ## `checkpoint.restore`
 
 Puts every file of the open project back as a checkpoint holds it, removing the files made since and dropping unsaved edits, the open map's among them: the map is read again from its file, or closed when the file was made since.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -874,6 +880,8 @@ Parameters:
 
 Runs a command in the running game's console and answers the lines it printed.
 
+Needs the game running: press Play.
+
 Parameters:
 
 ```json
@@ -898,6 +906,8 @@ Parameters:
 ## `engine.inspect`
 
 Reads the running game: the edicts in use, one edict's fields, every named global, or the call stack while stopped in a frame.
+
+Needs the game running: press Play.
 
 Parameters:
 
@@ -968,6 +978,8 @@ Parameters:
 ## `engine.screenshot`
 
 Writes the frame the running game draws as a PNG, in the project's build/screenshots unless a path is given, and answers where and its size.
+
+Needs the game running: press Play.
 
 Parameters:
 
@@ -1167,6 +1179,8 @@ Parameters:
 
 Replaces every match of a search in a file and saves it, as one undoable change; matching case, whole words and regular expressions as project.search.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -1344,6 +1358,8 @@ Parameters:
 
 Brings a bot into the running game, which needs room for another player (the host started with -listen), and answers what the console printed.
 
+Needs the game running: press Play.
+
 Parameters:
 
 ```json
@@ -1409,6 +1425,8 @@ Parameters:
 
 Drops a bot from the running game, the one named or the last brought in, and answers what the console printed.
 
+Needs the game running: press Play.
+
 Parameters:
 
 ```json
@@ -1435,6 +1453,8 @@ Parameters:
 
 Says who last changed each line of a file, and in which commit.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -1460,6 +1480,8 @@ Parameters:
 
 Lists the repository's local branches, the checked-out one marked.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -1475,6 +1497,8 @@ Parameters:
 ## `git.commit`
 
 Commits what is staged with a message; the new commit's id.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -1501,6 +1525,8 @@ Parameters:
 
 Lists a file's merge conflicts: where each one's markers are.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -1526,6 +1552,8 @@ Parameters:
 
 Creates a branch at the current commit and checks it out, as git switch -c does.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -1550,6 +1578,8 @@ Parameters:
 ## `git.diff`
 
 Lists the hunks of a file's unstaged or staged changes.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -1598,6 +1628,8 @@ Parameters:
 
 Gives a file's text at HEAD, which the editor marks its changes against; none for a file HEAD does not have.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -1622,6 +1654,8 @@ Parameters:
 ## `git.log`
 
 Lists the commits that changed a file, the newest first, following renames.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -1657,6 +1691,8 @@ Parameters:
 ## `git.resolve`
 
 Resolves one of a file's merge conflicts by keeping our side, theirs or both, and saves the file.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -1721,6 +1757,8 @@ Parameters:
 
 Stages a file, or one hunk of its unstaged changes.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -1766,6 +1804,8 @@ Parameters:
 
 Lists the project repository's branch and changed files, staged and not, as git status does; none when the project is not in a git repository.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -1781,6 +1821,8 @@ Parameters:
 ## `git.switch`
 
 Checks out a branch, as git switch does, and reads the project's files again; refused while files have unsaved edits.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -1806,6 +1848,8 @@ Parameters:
 ## `git.unstage`
 
 Unstages a file, or one hunk of its staged changes.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -1916,6 +1960,8 @@ Parameters:
 
 Accepts hunks of the open map's review, every one when none are named: their change is kept and no longer waits.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -1950,6 +1996,8 @@ Parameters:
 
 Adds an empty layer to the open map, as TrenchBroom writes one.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -1975,6 +2023,8 @@ Parameters:
 
 Adds a WAD file to the open map's list in its world's `wad` or `_wad` key, by its path from the map's folder when it is under it, as TrenchBroom adds a WAD dropped on its window; one listed already is not listed again.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -1999,6 +2049,8 @@ Parameters:
 ## `map.apply_fix`
 
 Applies a quick fix `map.issues` gave, as one step with undo.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -2236,6 +2288,8 @@ Parameters:
 
 Writes the open map, as it is in the editor, saved or not, as its next backup in the autosave folder beside it, keeping the last 20.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -2252,6 +2306,8 @@ Parameters:
 
 Lists the open map's backups in the autosave folder beside it, the newest first.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -2267,6 +2323,10 @@ Parameters:
 ## `map.balance`
 
 A balance sheet of the open map for each skill, 0 to 3, in single player, coop and deathmatch, read by spawning the map with the project's program: the monsters by class with the health their spawn functions give them, counted as the program counts total_monsters; the pickups that give weapons; the ammunition by kind with the damage id's weapons do with it (none for a mod's own); the health and armour given, each what touching the pickup gives a player; the secrets; and the damage over the monsters' health. Each for the whole map, each layer and group, and the entities in selection when given, each line with its entities.
+
+Needs an open project: open a folder or create a new project.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -2301,6 +2361,8 @@ Parameters:
 ## `map.brush_chamfer`
 
 Chamfers an edge of a brush into one or more bevel faces, from a distance along each of its two faces (MAP-15.9).
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -2374,6 +2436,8 @@ Parameters:
 ## `map.brush_clip`
 
 Clips a brush of the open map by the plane through three points, keeping the part behind it, in front of it, or both as two brushes.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -2460,6 +2524,8 @@ Parameters:
 
 Adds a box brush from two corners, snapped to the grid (16 units unless given), to the world or an entity of the open map, with a texture.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -2539,6 +2605,8 @@ Parameters:
 
 Deletes a brush of an entity of the open map.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -2582,6 +2650,8 @@ Parameters:
 ## `map.brush_extrude`
 
 Moves a face of a brush along its normal by a distance snapped to the grid, out or in, its texture fixed in the world unless lock is free (MAP-15.3).
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -2717,6 +2787,8 @@ Parameters:
 
 Hollows a brush into walls of a thickness: the brush becomes itself with the brush its walls enclose taken out (MAP-15.5).
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -2766,6 +2838,8 @@ Parameters:
 ## `map.brush_hull`
 
 Adds to the world, or the entity given, the convex brush around points snapped to the grid, with a texture, as TrenchBroom's complex shape tool makes one.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -2838,6 +2912,8 @@ Parameters:
 
 Replaces two or more brushes of an entity with the solid all of them hold, which takes the first's place (MAP-15.6).
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -2885,6 +2961,8 @@ Parameters:
 
 Merges two or more brushes of an entity of the open map into their convex hull, which takes the first's place.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -2931,6 +3009,8 @@ Parameters:
 ## `map.brush_move`
 
 Moves brushes of an entity by an offset snapped to the grid (16 units unless given), their textures fixed in the world unless lock is free.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -3018,6 +3098,8 @@ Parameters:
 ## `map.brush_scale`
 
 Scales brushes of an entity by factors along x, y and z about a point, the middle of their bounds unless given, their textures fixed in the world unless lock is free (MAP-15.2).
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -3110,6 +3192,8 @@ Parameters:
 ## `map.brush_shape`
 
 Adds a shape of brushes filling a box, its corners snapped to the grid: a cylinder (solid or hollow), cone, arch, UV or icosahedron spheroid, rock, scalable curve of 12, 24, 48 or 96 sides, or straight or spiral stairs whose default step a player climbs; to the world or an entity of the open map, with a texture.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -3531,6 +3615,8 @@ Parameters:
 
 Shears brushes of an entity: each point moves along one axis by a factor times its distance from a point along another, their textures fixed in the world unless lock is free (MAP-15.2).
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -3647,6 +3733,8 @@ Parameters:
 ## `map.brush_split_edge`
 
 Splits an edge of a brush by a new vertex at a point snapped to the grid, or a distance out from the edge's middle (MAP-15.8).
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -3779,6 +3867,8 @@ Parameters:
 ## `map.brush_split_face`
 
 Splits a face of a brush by a new vertex in front of it, at a point snapped to the grid, or a distance out from the face's middle (MAP-15.8).
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -3921,6 +4011,8 @@ Parameters:
 
 Subtracts a brush of the open map from every other brush of its entity, then deletes it: the brushes it overlapped become the parts outside it.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -3964,6 +4056,8 @@ Parameters:
 ## `map.brush_sweep`
 
 Sweeps a brush along a path of points snapped to the grid: the brush becomes one brush for each step, the hull of it at the step's two ends (MAP-15.4).
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -4051,6 +4145,8 @@ Parameters:
 ## `map.brush_texture`
 
 Sets the texture, shift, rotation or scale of every face of brushes of an entity, keeping what is not given (MAP-12).
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -4144,6 +4240,8 @@ Parameters:
 
 Moves a vertex of a brush of the open map to a point snapped to the grid; the brush becomes the convex hull of its vertices so moved.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -4218,6 +4316,8 @@ Parameters:
 ## `map.brush_vertices`
 
 Moves several vertices of a brush at once, each to a point snapped to the grid; the brush becomes the hull of its vertices so moved (MAP-15.7).
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -4311,6 +4411,8 @@ Parameters:
 
 Lists the brushes of an entity of the open map, the world's when none is named: each brush's place, which the map.brush_* tools take, the box around it and its textures; all of them, or those touching a box. The brush tools answer the places of the brushes they make, so this is for brushes whose places are not known: a map someone else built, or after a tool that changed how many brushes the entity has.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -4368,6 +4470,8 @@ Parameters:
 
 How much of the target engine's limits the open map uses, and of id's: for each BSP lump, the face extent, edicts, precached models and sounds and light styles, what the map uses, the engine's limit with what the engine does past it, the share and whether it is past, near or within, worst first. The lumps come from the last compile while the map is unchanged; the edicts, precaches and light styles from the map spawned by the project's program on each skill. Limits past and near the target's join map.issues while the map, the target and the sources are the same. With answer "later" it answers null at once and spawns on its own thread; map.budget_found gives the answer.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -4423,6 +4527,8 @@ Parameters:
 ## `map.build_passage`
 
 Builds a passage between two doorways of the open map that face each other along x or along y, 112 wide and 128 high, with stairs where their floors differ, a light, and a door when one is asked for.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -4605,6 +4711,8 @@ Parameters:
 ## `map.build_room`
 
 Builds one room of a shape of id's levels into the open map, sealed but for the doorways asked for, with its lights: a pillared hall, an eight-sided domed chamber, a hall around a pit crossed by bridges, a room on two levels, a courtyard, a cross of two aisles, a vaulted room, or an atrium with a balcony. Answers its doorways, for map.build_passage, and where things may stand.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -4946,6 +5054,8 @@ Parameters:
 
 Checks a .map: what id's qbsp and ericw-tools read otherwise, and its entities against the project's server QuakeC as the engine reads them: unknown classnames and keys with the closest name, values their field cannot read, and targets and targetnames nothing matches. It reads the file alone, so it says a world that names no WAD is one as id's qbsp does; map.issues and map.find_leaks say whether a texture of the open map is missing.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -4997,6 +5107,8 @@ Parameters:
 
 How the open map's file, changed by another program, differs from the map being edited, entity by entity.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -5012,6 +5124,8 @@ Parameters:
 ## `map.compile`
 
 Compiles the open map, as it is in the editor, or only a region of it, sealed, to a BSP beside it, with its portal and leak files, and reports whether it leaks and the textures its WADs lack.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -5110,6 +5224,8 @@ Parameters:
 
 Writes brushes of the world and whole entities of the open map as a .map's text, where they are, for the clipboard; the map is unchanged.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -5168,6 +5284,8 @@ Parameters:
 
 Deletes an entity of the open map; the world stays.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -5201,6 +5319,8 @@ Parameters:
 
 Duplicates an entity of the open map, its keys and brushes, in place at the end of the map, and selects the copy; the world is not duplicated. A targetname ending in a number takes the next free number, and the keys the code fires entities by move on by as many.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -5233,6 +5353,10 @@ Parameters:
 ## `map.entities_removed_by_skill`
 
 The entities of the open map the game removes at a skill and in a kind of game (single, coop or deathmatch), found by spawning the map with the project's program: those the spawnflags rule out and those the QuakeC removes.
+
+Needs an open project: open a folder or create a new project.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -5309,6 +5433,8 @@ Parameters:
 
 Writes the open map to another .map without the layers marked to be left out of exports and the entities in them (TrenchBroom's Export).
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -5333,6 +5459,8 @@ Parameters:
 ## `map.extract_linked`
 
 Moves entities of a linked group, and the same entities of every group linked to it, into new groups linked to each other (TrenchBroom's Extract Linked Groups).
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -5374,6 +5502,8 @@ Parameters:
 ## `map.face_align`
 
 Carries one face's texture alignment onto other faces of the open map, so the texture continues across the line their planes share (MAP-13.8).
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -5451,6 +5581,8 @@ Parameters:
 ## `map.face_uv`
 
 Fits, justifies, flips, resets, snaps or adjusts the texture of faces of the open map, at the size its WAD gives it (MAP-13).
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -5707,6 +5839,8 @@ Parameters:
 
 Compiles the open map in memory and reports whether it leaks, with the trail from the entity the outside reaches out to the void, and the textures its WADs lack.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -5722,6 +5856,8 @@ Parameters:
 ## `map.fire`
 
 Fires an entity of the open map as the game would, its use or its touch run in the simulation with the project's program, and answers what the QuakeC did about it in order: each use, touch and think the firing reached, each entity looked up by its targetname, removed or spawned, each centerprint and sound, and the fields written. Changes nothing: not the map, not a game that is playing it.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -5844,6 +5980,8 @@ Parameters:
 ## `map.flip`
 
 Mirrors entities and brushes along an axis through the middle of their box: brushes and point entities' origins, and their facing, as TrenchBroom's Flip.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -6002,6 +6140,8 @@ Parameters:
 
 Makes a random playable level and opens it: rooms of several shapes on several floors joined by passages, stairs and doors, from a start to an exit, with loops, a balcony dropped from, locks (keys, a button, an arena), a secret room, lights, monsters and weapons, textured from the game's own levels, and no trap a player cannot leave: each level is compiled and checked as map.playability checks a map, with no jump, and a seed whose level fails gives way to the seeds after it. One seed gives one level.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -6065,6 +6205,8 @@ Parameters:
 
 Puts entities and brushes of the world in a new group, in the layer or group the first is in, as TrenchBroom writes a group.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -6120,6 +6262,8 @@ Parameters:
 
 Hides entities of the open map in the editor until map.show_all (TrenchBroom's Hide Selection); the map is not changed.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -6155,6 +6299,8 @@ Parameters:
 ## `map.isolate`
 
 Hides every entity of the open map but these in the editor until map.show_all (TrenchBroom's Isolate Selection); the map is not changed.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -6192,6 +6338,8 @@ Parameters:
 
 Lists every issue of the open map, each with the entity or brush it is about and a quick fix where one exists: its format's, brushes with no volume, a missing player start, missing textures and, with a project open, its entities' against the server QuakeC.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -6208,6 +6356,8 @@ Parameters:
 
 The open map's TrenchBroom layers: each one's name, whether it is hidden, locked or left out of exports, and how many entities are in it.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -6223,6 +6373,8 @@ Parameters:
 ## `map.link_duplicate`
 
 Copies a group and its entities as a new group linked to it, so an edit in one is made in the other (TrenchBroom's Create Linked Duplicate).
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -6256,6 +6408,8 @@ Parameters:
 ## `map.link_target`
 
 Points a key of an entity of the open map, one the code fires entities by such as target or killtarget, at another entity: the key takes the other's targetname, and the other its classname and the next free number as one when it has none.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -6300,6 +6454,8 @@ Parameters:
 
 The open map's rooms (TrenchBroom's named layers and groups, with their bounds) and its entities: each one's place, classname, origin, targetname and room, filtered by room or classname.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -6334,6 +6490,8 @@ Parameters:
 
 Lists the open map's textures: those of the WADs its world names, found in the project, beside the map or in the game, of the BSP it was opened from, and of the game's own levels, each once with where it comes from, its size and how many faces use it, and the names its faces use that nothing holds.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -6349,6 +6507,8 @@ Parameters:
 ## `map.lock`
 
 Locks entities of the open map against edits until map.unlock_all; the map is not changed.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -6385,6 +6545,8 @@ Parameters:
 ## `map.logic_issues`
 
 Fires every entity of the open map that has targets, each in a copy of the spawned map, and lists what only running shows: a target with no use function, a chain that removes what it then fires, a chain that comes back to the same entity or stops the game, and an entity that fires its targets only at a firing the map cannot reach, such as a counter with too high a count. The issues join map.issues until the map or the code changes.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -6461,6 +6623,8 @@ Parameters:
 
 Makes brushes of the world a new brush entity of a class, such as func_door (TrenchBroom's Create Brush Entity).
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -6502,6 +6666,8 @@ Parameters:
 
 Gives a brush entity's brushes back to the world, in the layer or group the entity was in, and removes the entity (TrenchBroom's Make Structural).
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -6534,6 +6700,8 @@ Parameters:
 ## `map.move_entity`
 
 Moves an entity of the open map: a point entity's origin, a brush entity's brushes.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -6578,6 +6746,8 @@ Parameters:
 ## `map.move_to_layer_or_group`
 
 Moves an entity or a group of the open map into a layer or a group, or into the default layer given the world, as TrenchBroom writes it.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -6685,6 +6855,8 @@ Parameters:
 
 The open map's outline: the default layer and each layer, their groups and linked groups, then their entities by classname and targetname, with brush counts; with filter, only what holds the text and what is around it.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -6759,6 +6931,8 @@ Parameters:
 
 Places a point entity of a classname at an origin in the open map, with the keys given, and selects it.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -6813,6 +6987,8 @@ Parameters:
 
 Copies a prefab into the open map with its origin at a point on the grid: its world's brushes into the world, its other entities after the map's.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -6857,6 +7033,8 @@ Parameters:
 ## `map.play_from_here`
 
 Compiles the open map fast, with no vis and fast light, into the project's build, starts the game on it and puts the player's eye at a point, facing a way: the map view's camera (MAP-13), or with no eye the map's own player start. It answers where the player was put, the light there and the entities that stand in the dark; with start paused the game waits there with its monsters not yet awake, for a screenshot of the map as it was built.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -7101,6 +7279,8 @@ Parameters:
 
 Checks that the open map can be finished, as a player moves through it compiled: walking, falling, swimming, riding lifts and teleporters, opening doors with keys, buttons and triggers, and jumping (or with moves "generator", no jump). Answers whether an exit is reached from the player start, each key, weapon, item and secret never reached, each place from which the exit can no longer be reached, with a point inside it, and each entity whose class the check does not follow. Its findings join map.issues until the map changes. With answer "later" it answers null at once and searches on its own thread; map.playability_found gives the answer.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -7207,6 +7387,8 @@ Parameters:
 
 Reads the portal file the open map's last compile wrote beside it, each portal's points, to show where the map's leaves meet.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -7222,6 +7404,8 @@ Parameters:
 ## `map.prefabs`
 
 Lists the .map files in the project's prefabs folder.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -7254,6 +7438,8 @@ Parameters:
 ## `map.read_entity`
 
 An entity of the open map: its pairs, the keys its class reads with their types and defaults, and the map's targetnames for its target keys.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -7288,6 +7474,8 @@ Parameters:
 
 Rejects hunks of the open map's review, every one when none are named: the parts they replaced are put back, as an edit undo takes back.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -7321,6 +7509,8 @@ Parameters:
 ## `map.remove_key`
 
 Removes every pair with a key from an entity of the open map.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -7390,6 +7580,8 @@ Parameters:
 
 Puts one texture in another's place on the faces of brushes, or of every brush of the map, keeping their alignment (TrenchBroom's Replace Material).
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -7451,6 +7643,8 @@ Parameters:
 ## `map.resolve_disk_change`
 
 After another program changed the open map's file while it had unsaved edits: keep disk to read the file again, or mine to keep the edits and save them over it.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -7519,6 +7713,8 @@ Parameters:
 
 Turns a point entity of the open map about the vertical: its angle, or its angles' yaw.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -7557,6 +7753,8 @@ Parameters:
 ## `map.rotate_objects`
 
 Turns entities and brushes by degrees about the vertical through the middle of their box, counter-clockwise seen from above: brushes and point entities' origins and facing, as TrenchBroom's Rotate.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -7644,6 +7842,8 @@ Parameters:
 
 Runs a compile profile on the open map, the one chosen when none is named: its tasks in order, each timed, stopping at the first that fails; reports each task's time and result.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -7669,6 +7869,8 @@ Parameters:
 ## `map.save`
 
 Saves the open map: a .map over itself; a BSP's entities as a .ent beside it (bsp: ent, the default) or into the BSP's entity lump (bsp: lump).
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -7709,6 +7911,10 @@ Parameters:
 ## `map.save_prefab`
 
 Writes brushes of the world and whole entities of the open map as a prefab in the project's prefabs folder, around the middle of their floor.
+
+Needs an open project: open a folder or create a new project.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -7784,6 +7990,8 @@ Parameters:
 
 Finds the open map's objects as TrenchBroom's search does: text found in names, classnames, keys, values, textures, smart tags and layer and group names, ignoring case, or a query in its query language, which finds entities, groups, brushes, the contents of layers, or faces.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -7808,6 +8016,8 @@ Parameters:
 ## `map.select`
 
 Selects an entity of the open map, or clears the selection.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -7845,6 +8055,8 @@ Parameters:
 ## `map.set_flag`
 
 Sets or clears one spawnflag of an entity of the open map, and of the entities in also, in one step, keeping each entity's other flags.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -7914,6 +8126,8 @@ Parameters:
 
 Sets a key of an entity of the open map, and of the entities in also with it in one step: its last occurrence keeps its place and formatting, a new key goes after the others.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -7964,6 +8178,8 @@ Parameters:
 ## `map.set_layer`
 
 Turns a layer of the open map hidden, locked or left out of exports on or off, written as TrenchBroom writes it.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -8043,6 +8259,8 @@ Parameters:
 
 Shows every entity of the open map hidden in the editor (TrenchBroom's Show All); a hidden layer stays hidden.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -8059,6 +8277,8 @@ Parameters:
 
 Begins review of the open map's edits: the map as it is now is kept, and each edit after it waits as a hunk to accept or reject. The agent's map edits begin it themselves; while it is open it is left as it is.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -8074,6 +8294,8 @@ Parameters:
 ## `map.staged_hunks`
 
 Lists the open map's hunks waiting for review: for each, the entities it is in, and the keys and brushes it adds, changes or removes.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -8127,6 +8349,8 @@ Parameters:
 
 Takes a group's entities and brushes out of it into the layer or group it is in, or the world's, and removes the group.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -8159,6 +8383,8 @@ Parameters:
 ## `map.unlink_group`
 
 Unlinks a group from the groups linked to it, which then change on their own (TrenchBroom's Separate Linked Groups).
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -8193,6 +8419,8 @@ Parameters:
 
 Unlocks every entity of the open map locked in the editor; a locked layer stays locked.
 
+Needs an open map: open or create a map.
+
 Parameters:
 
 ```json
@@ -8208,6 +8436,8 @@ Parameters:
 ## `map.unstage`
 
 Ends the open map's review when nothing waits in it, as after an agent's map command that changed nothing; a review with hunks is left open.
+
+Needs an open map: open or create a map.
 
 Parameters:
 
@@ -8288,6 +8518,8 @@ Parameters:
 
 Copies a model of the game, by its name there such as progs/soldier.mdl, into the project as a file of its own to change: a mod's file of the same name takes the game's place, and one of a new name is a new model.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -8354,6 +8586,8 @@ Parameters:
 ## `model.import`
 
 Makes a .mdl model in the project of a mesh in an .obj file (one pose), or an .iqe, .fbx, .md5mesh or .smd file (a frame for each frame of each animation, posed by its skeleton). A mesh with texture coordinates keeps them, on a PNG given as its skin or one colour; one without is laid out front and back, to export, paint and set.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -8818,6 +9052,8 @@ Parameters:
 
 Runs a command in the running game's console.
 
+Needs the game running: press Play.
+
 Parameters:
 
 ```json
@@ -8917,6 +9153,8 @@ Parameters:
 
 Pauses the running game between frames.
 
+Needs the game running: press Play.
+
 Parameters:
 
 ```json
@@ -8932,6 +9170,8 @@ Parameters:
 ## `preview.pick`
 
 Selects the edict under a point of the game's window. A point with no edict under it answers none and leaves the selection as it was.
+
+Needs the game running: press Play.
 
 Parameters:
 
@@ -8964,6 +9204,8 @@ Parameters:
 ## `preview.play`
 
 Builds the open project and starts the preview host on its program, stopping a game already running.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -9146,6 +9388,8 @@ Parameters:
 
 Starts the running game's map again.
 
+Needs the game running: press Play.
+
 Parameters:
 
 ```json
@@ -9162,6 +9406,8 @@ Parameters:
 
 Resumes the paused game.
 
+Needs the game running: press Play.
+
 Parameters:
 
 ```json
@@ -9177,6 +9423,8 @@ Parameters:
 ## `preview.select`
 
 Selects an edict of the running game and reads its fields for the Properties panel.
+
+Needs the game running: press Play.
 
 Parameters:
 
@@ -9210,6 +9458,8 @@ Parameters:
 ## `preview.set_field`
 
 Sets a field of the selected edict while the game is paused, the value read as the field's type. The game is given the value when it resumes, and reads the old one until then (`applied`: `on_resume`); each poll lists the fields waiting (`held`).
+
+Needs the game paused: pause the game.
 
 Parameters:
 
@@ -9353,6 +9603,8 @@ Parameters:
 
 Runs one server frame of the game, pausing it first, and leaves it paused.
 
+Needs the game running: press Play.
+
 Parameters:
 
 ```json
@@ -9368,6 +9620,8 @@ Parameters:
 ## `preview.step_by`
 
 Steps the game stopped in a frame by a statement, into a call, over one or out to the caller.
+
+Needs the game running: press Play.
 
 Parameters:
 
@@ -9511,6 +9765,8 @@ Parameters:
 
 Compiles each module of the open project, with the editor's text of each open file, and writes its progs.dat and .lno.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -9526,6 +9782,8 @@ Parameters:
 ## `project.check`
 
 Lists every error and warning in the open project, as the Problems panel does.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -9543,6 +9801,8 @@ Parameters:
 
 Compiles the open project and says whether it is clean, with its error counts.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -9558,6 +9818,8 @@ Parameters:
 ## `project.entities`
 
 Lists the entity classes the open project's server QuakeC defines, read from its spawn functions: each class's keys, defaults, spawnflags, comment, model and size; with fgd, also writes them as an FGD file for other map editors.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -9584,6 +9846,8 @@ Parameters:
 ## `project.export`
 
 Builds the open project and exports it as a zip players install: its programs, its own assets (optionally in pak0.pak), a README and its license notices, never id's game data.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -9624,6 +9888,8 @@ Parameters:
 
 Lists every source file the open project compiles, by path.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -9655,6 +9921,8 @@ Parameters:
 ## `project.info`
 
 Describes the open project: its directory and each module's kind, dialect, target engine and output.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -9861,6 +10129,8 @@ Parameters:
 
 Finds every match of a text in the open project's files, unsaved edits included, by file, line and byte range; matching case, whole words only or as a regular expression.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -9900,6 +10170,8 @@ Parameters:
 ## `project.symbols`
 
 Lists the open project's global definitions, functions, globals and fields, each with where its name is first written; a query keeps those whose name contains it.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -9942,6 +10214,8 @@ Parameters:
 ## `project.test`
 
 Builds the open project and runs its tests: each test_ function called alone in the VM over a mock engine, and each scenario under tests/ played in the server simulation, answering each test's verdict.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -10474,6 +10748,8 @@ Parameters:
 
 Lists the open project's tasks: the named command lines of its quakec.toml.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
@@ -10489,6 +10765,8 @@ Parameters:
 ## `task.run`
 
 Runs one of the open project's tasks in a new terminal tab, by the user's shell in the project directory.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -10547,6 +10825,8 @@ Parameters:
 ## `terminal.new`
 
 Opens the user's shell in the project directory in a new terminal tab.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -10617,6 +10897,8 @@ Parameters:
 ## `texture.import`
 
 Imports a PNG image as a texture: quantized to the game's palette with its mip levels, written into the project's own WAD in textures/, in place of a texture of the same name, and that WAD named in the open map's world.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 
@@ -12033,6 +12315,8 @@ Parameters:
 ## `vm.run`
 
 Builds the open project and calls one QuakeC function in the VM over a mock engine, with globals and the fields of a self edict set first, answering each global and field the call changed and any run error.
+
+Needs an open project: open a folder or create a new project.
 
 Parameters:
 

@@ -27,6 +27,12 @@ pub(crate) struct Context {
     preview: Preview,
 }
 
+impl qs_commands::Preconditions for Context {
+    fn is_met(&self, precondition: qs_commands::Precondition) -> bool {
+        self.workbench.is_met(precondition) || self.preview.is_met(precondition)
+    }
+}
+
 impl Context {
     /// A context of `workbench` and `preview`.
     pub(crate) const fn new(workbench: Workbench<FsLoader>, preview: Preview) -> Self {
@@ -293,7 +299,12 @@ fn only_an_open_map_source_compiles() {
     let mut session = Commands::new(context, registry);
     for id in [MAP_LEAKS, MAP_COMPILE] {
         let error = session.execute(id, json!({})).unwrap_err();
-        assert!(error.to_string().contains("no map"), "{id}: {error}");
+        assert!(
+            error
+                .to_string()
+                .ends_with("needs an open map: open or create a map"),
+            "{id}: {error}"
+        );
     }
 }
 

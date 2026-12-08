@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use qc_engines::{BuiltinKey, Engine};
 use qc_project::ModuleKind;
-use qs_commands::{Command, Outcome, RegisterError, Registry};
+use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -224,6 +224,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectFiles {
     const ID: &'static str = PROJECT_FILES;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Lists every source file the open project compiles, by path.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = qs_commands::NoParams;
     type Output = Vec<PathBuf>;
     type Error = WorkbenchError;
@@ -234,9 +235,6 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectFiles {
         _params: qs_commands::NoParams,
     ) -> Result<Outcome<Vec<PathBuf>, C>, WorkbenchError> {
         let workbench = context.workbench();
-        if workbench.root().is_none() {
-            return Err(WorkbenchError::NoProject);
-        }
         Ok(Outcome::unchanged(workbench.project_files()))
     }
 }
@@ -249,6 +247,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectInfoCommand {
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Describes the open project: its directory and each module's \
         kind, dialect, target engine and output.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = qs_commands::NoParams;
     type Output = ProjectInfo;
     type Error = WorkbenchError;
@@ -275,6 +274,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectSearch {
     const SUMMARY: &'static str = "Finds every match of a text in the open project's files, \
         unsaved edits included, by file, line and byte range; matching case, whole words only \
         or as a regular expression.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = ProjectSearchParams;
     type Output = SearchFound;
     type Error = WorkbenchError;
@@ -285,9 +285,6 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectSearch {
         params: ProjectSearchParams,
     ) -> Result<Outcome<SearchFound, C>, WorkbenchError> {
         let workbench = context.workbench();
-        if workbench.root().is_none() {
-            return Err(WorkbenchError::NoProject);
-        }
         let query = Query::of(&SearchOptions {
             text: params.text,
             case_sensitive: params.case_sensitive,
@@ -336,6 +333,7 @@ impl<C: HasWorkbench + 'static> Command<C> for CompileCommand {
     const ID: &'static str = COMPILE;
     const SUMMARY: &'static str =
         "Compiles the open project and says whether it is clean, with its error counts.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = qs_commands::NoParams;
     type Output = Compiled;
     type Error = WorkbenchError;
@@ -383,6 +381,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectSymbols {
     const SUMMARY: &'static str = "Lists the open project's global definitions, functions, \
         globals and fields, each with where its name is first written; a query keeps those \
         whose name contains it.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = ProjectSymbolsParams;
     type Output = Vec<SymbolFound>;
     type Error = WorkbenchError;
@@ -393,9 +392,6 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectSymbols {
         params: ProjectSymbolsParams,
     ) -> Result<Outcome<Vec<SymbolFound>, C>, WorkbenchError> {
         let workbench = context.workbench();
-        if workbench.root().is_none() {
-            return Err(WorkbenchError::NoProject);
-        }
         let query = params.query.map(|q| q.to_lowercase());
         // The symbols are copied out: reading each one's text borrows the workbench again.
         let mut symbols = Vec::new();

@@ -16,7 +16,9 @@ use std::io;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
-use qs_commands::{Command, NoParams, Outcome, RegisterError, Registry};
+use qs_commands::{
+    Command, NoParams, Outcome, Precondition, Preconditions, RegisterError, Registry,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -163,6 +165,13 @@ pub struct Layout {
     /// written to the file.
     #[serde(skip)]
     pub editor_requests: u64,
+}
+
+/// The layout holds no project, map or game, so it meets no precondition.
+impl Preconditions for Layout {
+    fn is_met(&self, _: Precondition) -> bool {
+        false
+    }
 }
 
 impl Default for Layout {

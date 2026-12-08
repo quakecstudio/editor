@@ -134,6 +134,12 @@ struct Context {
     preview: Preview,
 }
 
+impl qs_commands::Preconditions for Context {
+    fn is_met(&self, precondition: qs_commands::Precondition) -> bool {
+        self.workbench.is_met(precondition) || self.preview.is_met(precondition)
+    }
+}
+
 impl crate::HasMap for Context {
     type Project = Workbench<FsLoader>;
     type Live = Preview;

@@ -9,7 +9,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use qc_project::normalize;
-use qs_commands::{Access, Command, NoParams, Outcome, RegisterError, Registry};
+use qs_commands::{Access, Command, NoParams, Outcome, Precondition, RegisterError, Registry};
 use qs_git::{Change, DiffOf, GitError, Repo, Side};
 pub use qs_git::{ConflictIndex, HunkIndex};
 use schemars::JsonSchema;
@@ -346,8 +346,8 @@ fn repo<C: HasWorkbench>(context: &mut C) -> Result<Repo, GitCommandError> {
     context.workbench().repo()
 }
 
-/// Declares a command over the repository: its struct, id, access, summary, parameters, output and
-/// body, which has `context` and `params` and returns the output.
+/// Declares a command over the repository, which needs a project: its struct, id, access,
+/// summary, parameters, output and body, which has `context` and `params` and returns the output.
 macro_rules! git_command {
     (
         $name:ident, $id:expr, $access:expr, $summary:expr, $params:ty, $output:ty,
@@ -360,6 +360,7 @@ macro_rules! git_command {
             const ID: &'static str = $id;
             const ACCESS: Access = $access;
             const SUMMARY: &'static str = $summary;
+            const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
             type Params = $params;
             type Output = $output;
             type Error = GitCommandError;

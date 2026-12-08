@@ -8,10 +8,10 @@ use std::panic::{self, AssertUnwindSafe};
 use serde_json::Value;
 
 use crate::builtin::{Builtin, HistoryOutput, RepeatOutput};
-use crate::command::{Effect, NoParams, UndoStep};
+use crate::command::{Effect, NoParams, Precondition, Preconditions, UndoStep};
 use crate::error::CommandError;
 use crate::id::CommandId;
-use crate::registry::{Handler, Invoked, Registry};
+use crate::registry::{CommandInfo, Handler, Invoked, Registry};
 
 /// One change in the undo history: the command that made it and the step that undoes it.
 struct Change<C> {
@@ -48,7 +48,7 @@ pub struct Session<C> {
     last: Option<(CommandId, Value)>,
 }
 
-impl<C: 'static> Session<C> {
+impl<C: Preconditions + 'static> Session<C> {
     /// A session over `context` running the commands of `registry`, with an empty history.
     #[must_use]
     pub const fn new(context: C, registry: Registry<C>) -> Self {
@@ -73,6 +73,17 @@ impl<C: 'static> Session<C> {
         &self.registry
     }
 
+    /// The first precondition of `info`'s command not met now (UI-25), or `None` when it can
+    /// run: what the palette, the command line and a key show as the reason it is
+    /// disabled, and what [`Session::execute`] refuses it with.
+    #[must_use]
+    pub fn unmet_precondition(&self, info: &CommandInfo) -> Option<Precondition> {
+        info.preconditions()
+            .iter()
+            .copied()
+            .find(|precondition| !self.context.is_met(*precondition))
+    }
+
     /// How many changes [`Session::undo`] can take back.
     #[must_use]
     pub const fn undo_depth(&self) -> usize {
@@ -93,8 +104,10 @@ impl<C: 'static> Session<C> {
     ///
     /// # Errors
     ///
-    /// [`CommandError`] for an unknown id, arguments that do not match the schema, the
-    /// command's own failure, output that is not JSON, a panic, and for the built-ins
+    /// [`CommandError`] for an unknown id, a precondition not met
+    /// ([`CommandError::PreconditionUnmet`], before the arguments are read), arguments that do
+    /// not match the schema, the command's own failure, output that is not JSON, a panic, and
+    /// for the built-ins
     /// `edit.undo` and `edit.redo` the errors of [`Session::undo`] and [`Session::redo`], and
     /// for `edit.repeat` [`CommandError::NothingToRepeat`] or the repeated command's error.
     pub fn execute(&mut self, id: &str, params: Value) -> Result<Value, CommandError> {
@@ -102,6 +115,12 @@ impl<C: 'static> Session<C> {
             return Err(CommandError::Unknown { id: id.to_owned() });
         };
         let command = entry.info.id().clone();
+        if let Some(precondition) = self.unmet_precondition(&entry.info) {
+            return Err(CommandError::PreconditionUnmet {
+                command,
+                precondition,
+            });
+        }
         // A derived `Deserialize` for a struct also accepts a JSON array, binding its items to
         // the fields in order, so the object the schema promises is checked here.
         if !params.is_object() {

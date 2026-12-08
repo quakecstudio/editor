@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use qc_progs::Progs;
 use qc_project::Loader;
-use qs_commands::{Command, Outcome, RegisterError, Registry};
+use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::{Flavour, prepare_run_root};
 use qs_sim::scenario::{Report, Scenario};
 use schemars::JsonSchema;
@@ -350,6 +350,7 @@ impl<C: HasWorkbench + 'static> Command<C> for RunTests {
     const SUMMARY: &'static str = "Builds the open project and runs its tests: each test_ \
         function called alone in the VM over a mock engine, and each scenario under tests/ \
         played in the server simulation, answering each test's verdict.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = RunTestsParams;
     type Output = TestRun;
     type Error = TestRunError;

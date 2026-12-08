@@ -27,7 +27,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use qs_commands::{Command, Outcome};
+use qs_commands::{Command, Outcome, Precondition};
 use qs_engine::Flavour;
 use qs_pak::{Pak, PakWriteError, write_pak};
 use qs_vfs::StdFs;
@@ -598,6 +598,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ExportProject {
     const SUMMARY: &'static str = "Builds the open project and exports it as a zip players \
         install: its programs, its own assets (optionally in pak0.pak), a README and its \
         license notices, never id's game data.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = ExportParams;
     type Output = Exported;
     type Error = ExportError;

@@ -33,7 +33,7 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 use qs_commands::remote::{Client, Described, RemoteError};
-use qs_commands::{CommandError, Session};
+use qs_commands::{CommandError, Precondition, Preconditions, Session};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
     ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool as McpTool,
@@ -234,7 +234,7 @@ pub trait Commands {
     fn run(&mut self, id: &str, arguments: Value) -> Result<Value, ToolError>;
 }
 
-impl<C: 'static> Commands for Session<C> {
+impl<C: Preconditions + 'static> Commands for Session<C> {
     fn offered(&self) -> Vec<Described> {
         self.registry().commands().map(Described::of).collect()
     }
@@ -330,7 +330,7 @@ impl Server {
                     let annotations = ToolAnnotations::new().read_only(tool.access == Access::Read);
                     let listed = McpTool::new(
                         command.id().to_owned(),
-                        command.summary().to_owned(),
+                        Precondition::describe(command.summary(), command.preconditions()),
                         schema,
                     )
                     .annotate(annotations);

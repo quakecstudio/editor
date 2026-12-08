@@ -19,7 +19,7 @@ use eframe::egui::{
 };
 use eframe::egui_wgpu::RenderState;
 use qs_commands::remote::Host;
-use qs_commands::{CommandError, RegisterError, Registry, Session};
+use qs_commands::{CommandError, Precondition, Preconditions, RegisterError, Registry, Session};
 use qs_editor_view::{
     Fixable, KeyMode, LineNote, LineSuggestion, NoteSeverity, Position, Selection, ViewStyle, Wrap,
 };
@@ -36,6 +36,7 @@ use qs_settings::SettingsFile;
 use qs_templates::GitHub;
 use qs_workbench::TASK_LIST;
 use qs_workbench::dock::DockFrame;
+use qs_workbench::export::PROJECT_EXPORT;
 use qs_workbench::game_files::GameFiles;
 use qs_workbench::ids::ActionIndex;
 use qs_workbench::map_compile::{MAP_PLAY_FROM_HERE, PlayFromHereParams};
@@ -109,6 +110,12 @@ pub struct Workspace {
     pub workbench: Workbench<FsLoader>,
     /// The play loop: the preview host, when it runs.
     pub preview: Preview,
+}
+
+impl Preconditions for Workspace {
+    fn is_met(&self, precondition: Precondition) -> bool {
+        self.workbench.is_met(precondition) || self.preview.is_met(precondition)
+    }
 }
 
 impl HasPreview for Workspace {
@@ -465,6 +472,16 @@ impl Shell {
     #[must_use]
     pub const fn session(&self) -> &Session<Workspace> {
         &self.session
+    }
+
+    /// The first precondition of the command `id` not met now (UI-25); `None` when it can run
+    /// or no command has the id.
+    #[must_use]
+    pub fn unmet_precondition(&self, id: &str) -> Option<Precondition> {
+        self.session
+            .registry()
+            .get(id)
+            .and_then(|info| self.session.unmet_precondition(info))
     }
 
     /// Runs the command `id` with `params`, as the palette, a key or a script does.
@@ -1357,7 +1374,7 @@ impl Shell {
 
     /// Opens the command palette with the open project's tasks (P4-36).
     pub fn open_palette(&mut self) {
-        let tasks = if self.session.context().workbench.root().is_some() {
+        let tasks = if self.unmet_precondition(TASK_LIST).is_none() {
             self.run::<_, Vec<TaskInfo>>(TASK_LIST, &serde_json::json!({}))
                 .unwrap_or_default()
         } else {
@@ -1499,7 +1516,7 @@ impl Shell {
         let entered = self.command_line.show(
             ui,
             &self.theme,
-            self.session.registry(),
+            &self.session,
             FocusNow::of(pending, Focus::CommandLine),
         );
         self.run_entered(entered);
@@ -1517,7 +1534,7 @@ impl Shell {
         // What a click in the map view gave the command line (UI-23).
         match self.features.map.map_editor.take_picked() {
             Some(Answer::Value(value)) => {
-                let entered = self.command_line.picked(self.session.registry(), value);
+                let entered = self.command_line.picked(&self.session, value);
                 self.run_entered(entered);
             }
             Some(Answer::GaveUp) => self.command_line.give_up(),
@@ -1527,7 +1544,7 @@ impl Shell {
             ui,
             Id::unique(Area::Palette),
             &self.theme,
-            self.session.registry(),
+            &self.session,
             &self.keymap,
         ) {
             match self.session.execute(id.as_str(), params) {
@@ -1696,11 +1713,14 @@ impl Shell {
 
     /// Runs the command `id` a key or a menu item chose, with no parameters. Play is run as
     /// the toolbar's button runs it, so it shows why it failed and opens the guide to the
-    /// game's files when they are what it lacked (P3-21); the others have nowhere to show a
-    /// failure but the log.
+    /// game's files when they are what it lacked (P3-21). Another whose precondition is not
+    /// met is not run: the toolbar says why (UI-25); the others have nowhere to show a failure
+    /// but the log.
     pub fn run_chosen(&mut self, id: &str) {
         if id == PLAY {
             self.control(id);
+        } else if let Some(precondition) = self.unmet_precondition(id) {
+            self.preview_error = Some(Text::unmet(precondition).get().to_owned());
         } else if let Err(error) = self
             .session
             .execute(id, serde_json::Value::Object(serde_json::Map::new()))
@@ -1817,8 +1837,15 @@ impl Shell {
                                 RichText::new(Text::ExportModMenu.get())
                                     .color(theme.color(Token::TextMuted)),
                             );
-                            let has_project = self.session.context().workbench.root().is_some();
-                            if ui.add_enabled(has_project, export).clicked() {
+                            let unmet = self.unmet_precondition(PROJECT_EXPORT);
+                            let response = ui.add_enabled(unmet.is_none(), export);
+                            let response = match unmet {
+                                Some(precondition) => {
+                                    response.on_disabled_hover_text(Text::unmet(precondition).get())
+                                }
+                                None => response,
+                            };
+                            if response.clicked() {
                                 export_asked = true;
                             }
                         }

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use qc_entities::{EntitySchema, MapDiagnosticKind};
 use qc_project::ModuleKind;
-use qs_commands::{Command, Outcome, RegisterError, Registry};
+use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_map::MapFile;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -312,6 +312,7 @@ impl<C: HasWorkbench + 'static> Command<C> for MapCheck {
         read, and targets and targetnames nothing matches. It reads the file alone, so it \
         says a world that names no WAD is one as id's qbsp does; map.issues and map.find_leaks say \
         whether a texture of the open map is missing.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = MapCheckParams;
     type Output = MapChecked;
     type Error = WorkbenchError;

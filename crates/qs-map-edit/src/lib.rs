@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use qs_bsp::{Bsp, BspLoader, ent_file_names};
-use qs_commands::{BoxError, Command, Outcome, RegisterError, Registry, UndoStep};
+use qs_commands::{BoxError, Command, Outcome, Precondition, RegisterError, Registry, UndoStep};
 use qs_map::{Entity, Item, MapFile};
 
 pub use brush_tools::{
@@ -1185,6 +1185,7 @@ struct MapSelect;
 impl<C: HasMap + 'static> Command<C> for MapSelect {
     const ID: &'static str = MAP_SELECT;
     const SUMMARY: &'static str = "Selects an entity of the open map, or clears the selection.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = SelectParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -1213,6 +1214,7 @@ impl<C: HasMap + 'static> Command<C> for MapPlace {
     const ID: &'static str = MAP_PLACE;
     const SUMMARY: &'static str = "Places a point entity of a classname at an origin in the \
         open map, with the keys given, and selects it.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = PlaceParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -1256,6 +1258,7 @@ impl<C: HasMap + 'static> Command<C> for MapMove {
     const ID: &'static str = MAP_MOVE;
     const SUMMARY: &'static str = "Moves an entity of the open map: a point entity's origin, \
         a brush entity's brushes.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = MoveParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -1284,6 +1287,7 @@ impl<C: HasMap + 'static> Command<C> for MapRotate {
     const ID: &'static str = MAP_ROTATE;
     const SUMMARY: &'static str = "Turns a point entity of the open map about the vertical: \
         its angle, or its angles' yaw.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = RotateParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -1311,6 +1315,7 @@ struct MapDelete;
 impl<C: HasMap + 'static> Command<C> for MapDelete {
     const ID: &'static str = MAP_DELETE;
     const SUMMARY: &'static str = "Deletes an entity of the open map; the world stays.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = EntityParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -1349,6 +1354,7 @@ impl<C: HasMap + 'static> Command<C> for MapDuplicate {
         in place at the end of the map, and selects the copy; the world is not duplicated. A \
         targetname ending in a number takes the next free number, and the keys the code fires \
         entities by move on by as many.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = EntityParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -1384,6 +1390,7 @@ impl<C: HasMap + 'static> Command<C> for MapSetKey {
     const SUMMARY: &'static str = "Sets a key of an entity of the open map, and of the \
         entities in also with it in one step: its last occurrence keeps its place and \
         formatting, a new key goes after the others.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = SetKeyParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -1417,6 +1424,7 @@ struct MapRemoveKey;
 impl<C: HasMap + 'static> Command<C> for MapRemoveKey {
     const ID: &'static str = MAP_REMOVE_KEY;
     const SUMMARY: &'static str = "Removes every pair with a key from an entity of the open map.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = RemoveKeyParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -1449,6 +1457,7 @@ impl<C: HasMap + 'static> Command<C> for MapEntity {
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "An entity of the open map: its pairs, the keys its class \
         reads with their types and defaults, and the map's targetnames for its target keys.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = EntityParams;
     type Output = EntityKeys;
     type Error = MapEditError;
@@ -1469,6 +1478,7 @@ impl<C: HasMap + 'static> Command<C> for MapSave {
     const ID: &'static str = MAP_SAVE;
     const SUMMARY: &'static str = "Saves the open map: a .map over itself; a BSP's entities as \
         a .ent beside it (bsp: ent, the default) or into the BSP's entity lump (bsp: lump).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = SaveParams;
     type Output = MapSaved;
     type Error = MapEditError;

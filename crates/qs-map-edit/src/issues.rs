@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use qs_commands::{Command, NoParams, Outcome};
+use qs_commands::{Command, NoParams, Outcome, Precondition};
 use qs_map::{Brush, DiagnosticKind, Entity, Face, Item, MapFile};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -508,6 +508,7 @@ impl<C: HasMap + 'static> Command<C> for MapIssuesCommand {
         brush it is about and a quick fix where one exists: its format's, brushes with no \
         volume, a missing player start, missing textures and, with a project open, its \
         entities' against the server QuakeC.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = NoParams;
     type Output = MapIssues;
     type Error = MapEditError;
@@ -545,6 +546,7 @@ pub(crate) struct MapFix;
 impl<C: HasMap + 'static> Command<C> for MapFix {
     const ID: &'static str = MAP_FIX;
     const SUMMARY: &'static str = "Applies a quick fix `map.issues` gave, as one step with undo.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = MapFixParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -569,6 +571,7 @@ impl<C: HasMap + 'static> Command<C> for MapSearch {
         text found in names, classnames, keys, values, textures, smart tags and layer and group \
         names, ignoring case, or a query in its query language, which finds entities, groups, \
         brushes, the contents of layers, or faces.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = MapSearchParams;
     type Output = MapFound;
     type Error = MapEditError;

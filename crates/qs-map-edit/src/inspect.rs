@@ -5,7 +5,7 @@
 //! classname, origin and room, so a prompt that names a room ("three Shamblers in the armory") can
 //! be carried out with `map.place_entity` and `map.set_key`.
 
-use qs_commands::{Command, Outcome};
+use qs_commands::{Command, Outcome, Precondition};
 use qs_map::RoomKind;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -91,6 +91,7 @@ impl<C: HasMap + 'static> Command<C> for MapInspect {
     const SUMMARY: &'static str = "The open map's rooms (TrenchBroom's named layers and groups, \
         with their bounds) and its entities: each one's place, classname, origin, targetname \
         and room, filtered by room or classname.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = InspectParams;
     type Output = MapInspected;
     type Error = MapEditError;

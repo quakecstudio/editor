@@ -17,7 +17,7 @@
 use std::path::{Path, PathBuf};
 
 use qc_project::{Loader, normalize};
-use qs_commands::{Command, Outcome, RegisterError, Registry};
+use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use regex_lite::{Regex, RegexBuilder};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -367,6 +367,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ReplaceInFile {
     const SUMMARY: &'static str = "Replaces every match of a search in a file and saves it, \
         as one undoable change; matching case, whole words and regular expressions as \
         project.search.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = ReplaceInFileParams;
     type Output = ReplacedInFile;
     type Error = WorkbenchError;
@@ -377,9 +378,6 @@ impl<C: HasWorkbench + 'static> Command<C> for ReplaceInFile {
         params: ReplaceInFileParams,
     ) -> Result<Outcome<ReplacedInFile, C>, WorkbenchError> {
         let workbench = context.workbench();
-        if workbench.root().is_none() {
-            return Err(WorkbenchError::NoProject);
-        }
         let query = Query::of(&SearchOptions {
             text: params.text,
             case_sensitive: params.case_sensitive,

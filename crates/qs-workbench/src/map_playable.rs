@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use qs_bsp::{Bsp, BspLoader};
-use qs_commands::{Command, NoParams, Outcome, RegisterError, Registry};
+use qs_commands::{Command, NoParams, Outcome, Precondition, RegisterError, Registry};
 use qs_map::{Entity, MapFile};
 use qs_map_edit::{EntityIndex, EntityProblem, MapSource};
 use schemars::JsonSchema;
@@ -311,6 +311,7 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayability {
         a point inside it, and each entity whose class the check does not follow. Its findings \
         join map.issues until the map changes. With answer \"later\" it answers null at once and \
         searches on its own thread; map.playability_found gives the answer.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = PlayabilityParams;
     type Output = Option<Playability<EntityIndex>>;
     type Error = WorkbenchError;
