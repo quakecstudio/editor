@@ -3634,6 +3634,8 @@ dependencies = [
  "qc-syntax",
  "qc-types",
  "qs-bytes",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

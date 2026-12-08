@@ -1,0 +1,66 @@
+{"prelude":2,"source":"void() g = { x_f = -f; };","expected":[]}
+{"prelude":2,"source":"void() g = { ++f; };","expected":[]}
+{"prelude":2,"source":"void() g = { --f; };","expected":[]}
+{"prelude":2,"source":"void() g = { b = !f; };","expected":[]}
+{"prelude":2,"source":"void() g = { x_i = -i; };","expected":[]}
+{"prelude":2,"source":"void() g = { ++i; };","expected":[]}
+{"prelude":2,"source":"void() g = { --i; };","expected":[]}
+{"prelude":2,"source":"void() g = { b = !i; };","expected":[]}
+{"prelude":2,"source":"void() g = { x_u = -u; };","expected":[]}
+{"prelude":2,"source":"void() g = { ++u; };","expected":[]}
+{"prelude":2,"source":"void() g = { --u; };","expected":[]}
+{"prelude":2,"source":"void() g = { b = !u; };","expected":[]}
+{"prelude":2,"source":"void() g = { x_l = -l; };","expected":[]}
+{"prelude":2,"source":"void() g = { ++l; };","expected":[]}
+{"prelude":2,"source":"void() g = { --l; };","expected":[]}
+{"prelude":2,"source":"void() g = { b = !l; };","expected":[]}
+{"prelude":2,"source":"void() g = { x_ul = -ul; };","expected":[]}
+{"prelude":2,"source":"void() g = { ++ul; };","expected":[]}
+{"prelude":2,"source":"void() g = { --ul; };","expected":[]}
+{"prelude":2,"source":"void() g = { b = !ul; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":2,"source":"void() g = { x_d = -d; };","expected":[]}
+{"prelude":2,"source":"void() g = { ++d; };","expected":[]}
+{"prelude":2,"source":"void() g = { --d; };","expected":[]}
+{"prelude":2,"source":"void() g = { b = !d; };","expected":[]}
+{"prelude":2,"source":"void() g = { x_v = -v; };","expected":[]}
+{"prelude":2,"source":"void() g = { ++v; };","expected":["++ operator on unsupported type"]}
+{"prelude":2,"source":"void() g = { --v; };","expected":["++ operator on unsupported type"]}
+{"prelude":2,"source":"void() g = { b = !v; };","expected":[]}
+{"prelude":2,"source":"void() g = { x_s = -s; };","expected":["type mismatch for -"]}
+{"prelude":2,"source":"void() g = { ++s; };","expected":["++ operator on unsupported type"]}
+{"prelude":2,"source":"void() g = { --s; };","expected":["++ operator on unsupported type"]}
+{"prelude":2,"source":"void() g = { b = !s; };","expected":[]}
+{"prelude":2,"source":"void() g = { x_e = -e; };","expected":["type mismatch for -"]}
+{"prelude":2,"source":"void() g = { ++e; };","expected":["++ operator on unsupported type"]}
+{"prelude":2,"source":"void() g = { --e; };","expected":["++ operator on unsupported type"]}
+{"prelude":2,"source":"void() g = { b = !e; };","expected":[]}
+{"prelude":2,"source":"void() g = { x_p = -p; };","expected":["type mismatch for -"]}
+{"prelude":2,"source":"void() g = { ++p; };","expected":[]}
+{"prelude":2,"source":"void() g = { --p; };","expected":["Constant int operand 4294967295 will be truncated to -1"]}
+{"prelude":2,"source":"void() g = { b = !p; };","expected":[]}
+{"prelude":2,"source":"void() g = { f = *p; };","expected":[]}
+{"prelude":2,"source":"void() g = { f = *pc; };","expected":[]}
+{"prelude":2,"source":"void() g = { f = *pv; };","expected":["ptr-to-variants must be cast to a different type before being read"]}
+{"prelude":2,"source":"void() g = { f = *f; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":2,"source":"void() g = { f = (float)e; };","expected":[]}
+{"prelude":2,"source":"void() g = { e = (entity)f; };","expected":[]}
+{"prelude":2,"source":"void() g = { i = (int)f; };","expected":[]}
+{"prelude":2,"source":"void() g = { f = (float)i; };","expected":[]}
+{"prelude":2,"source":"void() g = { s = (string)f; };","expected":["Cannot cast from float to string"]}
+{"prelude":2,"source":"void() g = { f = (float)s; };","expected":["Cannot cast from string to float"]}
+{"prelude":2,"source":"void() g = { v = [f, i, 1]; };","expected":[]}
+{"prelude":2,"source":"void() g = { v = [s]; };","expected":["Cannot cast from string to float"]}
+{"prelude":2,"source":"void() g = { v = [1, 2]; };","expected":[]}
+{"prelude":2,"source":"void() g = { f = sizeof(v); };","expected":[]}
+{"prelude":2,"source":"void() g = { f = sizeof(p); };","expected":[]}
+{"prelude":2,"source":"void() g = { f = sizeof(e); };","expected":[]}
+{"prelude":2,"source":"void() g = { f = sizeof s; };","expected":[]}
+{"prelude":2,"source":"void() g = { i = _length(\"abc\"); };","expected":[]}
+{"prelude":2,"source":"void() g = { i = _length(s); };","expected":["_length(string) requires an initialised constant"]}
+{"prelude":2,"source":"void() g = { i = _length(v); };","expected":[]}
+{"prelude":3,"source":"float gf = -f;","expected":["Unable to generate statements at global scope (SUB_F).","initializer for 'gf' is not constant"]}
+{"prelude":3,"source":"int gi = -i;","expected":["Unable to generate statements at global scope (SUB_I).","initializer for 'gi' is not constant"]}
+{"prelude":3,"source":"vector gv = -v;","expected":["Unable to generate statements at global scope (SUB_V).","initializer for 'gv' is not constant"]}
+{"prelude":3,"source":"float gs = sizeof(v);","expected":[]}
+{"prelude":3,"source":"float gn = !f;","expected":["Unable to generate statements at global scope (NOT_F).","initializer for 'gn' is not constant"]}
+{"prelude":3,"source":"float gp = *p;","expected":["Unable to generate statements at global scope (LOADP_F).","initializer for 'gp' is not constant"]}

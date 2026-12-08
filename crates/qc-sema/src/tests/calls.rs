@@ -14,6 +14,8 @@ use crate::db::Db;
 use crate::expand::ModuleInput;
 use crate::symbol::FileId;
 
+use super::recorded::{SourceCase, Table, table};
+
 const FILE: FileId = FileId::new(0);
 
 fn diags(source: &str) -> Vec<(Code, String)> {
@@ -752,226 +754,7 @@ fn behaviours_real_programs_reach() {
 }
 
 /// The cases of [`calls_as_fteqcc_reads_them`], each with the pinned FTEQCC's messages.
-const CALLS_AS_FTEQCC_READS_THEM_CASES: &[(&str, &[&str])] = &[
-    (
-        "float(...) random = #7;\nvoid() f = { local float x = random(\"x\"); };\n",
-        &["Implicit type mismatch. Needed float, got string."],
-    ),
-    (
-        "float(float a, ...) random = #7;\nvoid() f = { random(1, 2); };\n",
-        &[],
-    ),
-    (
-        "void(...) alloca = #7;\nvoid() f = { local float *p = alloca(4); };\n",
-        &[
-            "Opcode \"<PUSH>|PUSH\" not valid for target. Consider the use of: #pragma target fte_6614",
-        ],
-    ),
-    (
-        "class C : entity { float() random; };\nvoid() f = { local C c; c.random(\"x\"); };\n",
-        &[
-            "C::random was not qualified. Assuming non-virtual.",
-            "too many parameters on call to C::random, argument IMMEDIATE will be ignored",
-            "function C::random has no body",
-        ],
-    ),
-    (
-        "class C : entity { nonvirtual float() random = { return 1; }; };\nvoid() f = { local C c; c.random(\"x\"); };\n",
-        &["too many parameters on call to C::random, argument IMMEDIATE will be ignored"],
-    ),
-    (
-        "class C : entity { virtual float() random = { return 1; }; };\nvoid() f = { local C c; c.random(\"x\"); };\n",
-        &["too many parameters on call to __function, argument IMMEDIATE will be ignored"],
-    ),
-    (
-        ".float() random; entity e;\nvoid() f = { e.random(\"x\"); };\n",
-        &["too many parameters on call to __function, argument IMMEDIATE will be ignored"],
-    ),
-    (
-        "entity self;\nclass C : entity { virtual float() random = { return 1; }; void() g = { random(\"x\"); }; };\n",
-        &[
-            "C::g was not qualified. Assuming non-virtual.",
-            "too many parameters on call to __function, argument IMMEDIATE will be ignored",
-        ],
-    ),
-    (
-        "entity self;\nclass C : entity { nonvirtual float() random = { return 1; }; void() g = { random(\"x\"); }; };\n",
-        &[
-            "C::g was not qualified. Assuming non-virtual.",
-            "too many parameters on call to C::random, argument IMMEDIATE will be ignored",
-        ],
-    ),
-    (
-        "entity self;\nclass C : entity { static float() random = { return 1; }; void() g = { random(\"x\"); }; };\n",
-        &[
-            "C::g was not qualified. Assuming non-virtual.",
-            "too many parameters on call to C::random, argument IMMEDIATE will be ignored",
-        ],
-    ),
-    (
-        "entity self;\nclass C : entity { static float() random = { return 1; }; };\nvoid() g = { C::random(\"x\"); };\n",
-        &["too many parameters on call to C::random, argument IMMEDIATE will be ignored"],
-    ),
-    (
-        "entity self;\nclass C : entity { virtual float() h; nonvirtual void() g; };\nfloat() C::h = { return 1; };\nvoid() C::g = { h(1); };\n",
-        &["too many parameters on call to __function, argument IMMEDIATE will be ignored"],
-    ),
-    ("void() f = { autocvar(); };\n", &["\";\" - not a name"]),
-    (
-        "float() entnum = #7;\nvoid() f = { local float x = entnum(); };\n",
-        &["\";\" - not a name"],
-    ),
-    (
-        "void() f = { local float y = autocvar(sv_x, 1, \"d\", 4); };\n",
-        &["expected ), found ,"],
-    ),
-    (
-        "void() f = { local float y = autocvar(sv_x); };\n",
-        &["expected ,, found )"],
-    ),
-    (
-        "void() f = { local float y = autocvar(sv_x, 1, \"d\"); };\n",
-        &[],
-    ),
-    (
-        "void(string s) precache_model = #2; void(string s) precache_sound = #3;\nvoid() f = { used_sound(\"a\\\\b\"); precache_model(\"a\\\\b\"); precache_sound(\"a\\\\b\"); };\n",
-        &[
-            "backslashes in path names are non-portable - a\\b",
-            "backslashes in path names are non-portable - a\\b",
-        ],
-    ),
-    (
-        "void(string s) precache_model = #2;\nvoid() f = { used_model(\"a\\\\b\"); precache_model(\"a\\\\b\"); };\n",
-        &["backslashes in path names are non-portable - a\\b"],
-    ),
-    (
-        "entity() spawn = #14; struct S { float a; };\nvoid() f = { spawn(S); };\n",
-        &["\")\" - not a name"],
-    ),
-    (
-        "entity() spawn = #14; struct S { float a; };\nvoid() f = { spawn(S, 1); };\n",
-        &["\",\" - not a name"],
-    ),
-    (
-        "entity() spawn = #14; struct S { float a; };\nvoid() f = { spawn(S, a: 1); };\n",
-        &["\",\" - not a name"],
-    ),
-    (
-        "entity() spawn = #14; struct S { float a; }; entity e;\nvoid() f = { spawn(e, S); };\n",
-        &["\")\" - not a name"],
-    ),
-    (
-        "float(entity e) entnum = #7; entity world;\nvoid() f = { entnum(world); };\n",
-        &[],
-    ),
-    ("void() f = { local float y = autocvar(sv_x, 1); };\n", &[]),
-    (
-        "#pragma target fte_6614\nfloat(__int64 a, __int64 b, __int64 c) g = #1; __int64 d; float y = g(d, d, d);\n",
-        &[
-            "Unable to generate statements at global scope (STORE_I64).",
-            "Unable to generate statements at global scope (CALL3H).",
-            "initializer for 'y' is not constant",
-        ],
-    ),
-    (
-        "float(__int64 a) g = #1; __int64 d; float y = g(d);\n",
-        &[
-            "Unable to generate statements at global scope (STORE_V).",
-            "Unable to generate statements at global scope (CALL1).",
-            "initializer for 'y' is not constant",
-        ],
-    ),
-    (
-        "entity self;\nclass C : entity { nonvirtual float() h = { return 1; }; };\nvoid() f = { local C c; c.(C::h)(1); };\n",
-        &["too many parameters on call to C::h, argument IMMEDIATE will be ignored"],
-    ),
-    (
-        "entity self;\nclass C : entity { virtual float() h = { return 1; }; };\nvoid() f = { local C c; c.(C::h)(1); };\n",
-        &["too many parameters on call to C::h, argument IMMEDIATE will be ignored"],
-    ),
-    (
-        "entity self;\nclass C : entity { virtual float() random = { return 1; }; };\nvoid() f = { local C c; c.(C::random)(\"x\"); };\n",
-        &["too many parameters on call to C::random, argument IMMEDIATE will be ignored"],
-    ),
-    (
-        "entity self;\nclass C : entity { virtual float() random = { return 1; }; };\nclass D : C { virtual float() random = { return 2; }; };\nvoid() f = { local D d; d.C::random(\"x\"); };\n",
-        &["too many parameters on call to C::random, argument IMMEDIATE will be ignored"],
-    ),
-    (
-        "entity self;\nclass C : entity { nonvirtual float() random = { return 1; }; };\nclass D : C { };\nvoid() f = { local D d; d.C::random(\"x\"); };\n",
-        &["too many parameters on call to C::random, argument IMMEDIATE will be ignored"],
-    ),
-    (
-        "entity self;\nclass C : entity { virtual float() h = { return 1; }; };\nclass D : C { virtual float() h = { return 2; }; };\nvoid() f = { local D d; local float x = d.C::h(); };\n",
-        &[],
-    ),
-    (
-        "entity self;\nclass C : entity { float v; };\nvoid() f = { local C c; c.C::v = 1; };\n",
-        &[],
-    ),
-    (
-        "entity self;\nclass C : entity { virtual float() h = { return 1; }; };\nvoid() f = { local C c; local float x = c.(C::h)(); };\n",
-        &[],
-    ),
-    (
-        "float y = g(1);\n",
-        &[
-            "Unknown value \"g\".",
-            "Unable to generate statements at global scope (STORE_F).",
-            "Unable to generate statements at global scope (CALL1).",
-            "initializer for 'y' is not constant",
-        ],
-    ),
-    (
-        "float d; float y = g(d, d);\n",
-        &[
-            "Unknown value \"g\".",
-            "Unable to generate statements at global scope (STORE_F).",
-            "Unable to generate statements at global scope (STORE_F).",
-            "Unable to generate statements at global scope (CALL2).",
-            "initializer for 'y' is not constant",
-        ],
-    ),
-    (
-        "__variant v; float y = v(1);\n",
-        &[
-            "Unable to generate statements at global scope (STORE_F).",
-            "Unable to generate statements at global scope (CALL1).",
-            "initializer for 'y' is not constant",
-        ],
-    ),
-    (
-        "#pragma target fte_6614\nfloat y = g(1, 2, 3);\n",
-        &[
-            "Unknown value \"g\".",
-            "Unable to generate statements at global scope (STORE_F).",
-            "Unable to generate statements at global scope (CALL3H).",
-            "initializer for 'y' is not constant",
-        ],
-    ),
-    (
-        "void() f = { local float y = g(1); };\n",
-        &["Unknown value \"g\"."],
-    ),
-    (
-        "vector w; float y = g(w, \"s\");\n",
-        &[
-            "Unknown value \"g\".",
-            "Unable to generate statements at global scope (STORE_V).",
-            "Unable to generate statements at global scope (STORE_F).",
-            "Unable to generate statements at global scope (CALL2).",
-            "initializer for 'y' is not constant",
-        ],
-    ),
-    (
-        "float y = g();\n",
-        &[
-            "Unknown value \"g\".",
-            "Unable to generate statements at global scope (CALL0).",
-            "initializer for 'y' is not constant",
-        ],
-    ),
-];
+const CALLS_AS_FTEQCC_READS_THEM_CASES: Table = table!("calls.jsonl");
 
 // spec FTEF-32.10: a function with no named parameters, `...` or not, is an intrinsic unless the
 // call is a method's, through a member or a member function named bare
@@ -986,9 +769,7 @@ const CALLS_AS_FTEQCC_READS_THEM_CASES: &[(&str, &[&str])] = &[
 // spec FTEF-17.19: `used_sound` and `used_model` add to the sounds' and the models' lists
 #[test]
 fn calls_as_fteqcc_reads_them() {
-    let cases = CALLS_AS_FTEQCC_READS_THEM_CASES;
-    for (source, expected) in cases {
-        let found: Vec<String> = diags(source).into_iter().map(|(_, m)| m).collect();
-        assert_eq!(found, *expected, "{source}");
+    for case in CALLS_AS_FTEQCC_READS_THEM_CASES.rows::<SourceCase>() {
+        case.check(str::to_owned);
     }
 }

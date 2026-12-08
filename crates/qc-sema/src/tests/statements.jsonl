@@ -1,0 +1,451 @@
+{"prelude":0,"source":"float() g = {  };","expected":["g: not all control paths return a value"]}
+{"prelude":0,"source":"float() g = { return 1; };","expected":[]}
+{"prelude":0,"source":"float() g = { if (f) return 1; else return 2; };","expected":[]}
+{"prelude":0,"source":"float() g = { while (1) { } };","expected":[]}
+{"prelude":0,"source":"float() g = { while (1) { break; } };","expected":[]}
+{"prelude":0,"source":"float() g = { do { } while (1); };","expected":[]}
+{"prelude":0,"source":"float() g = { do { return 1; } while (0); };","expected":[]}
+{"prelude":0,"source":"float() g = { for (;;) { } };","expected":[]}
+{"prelude":0,"source":"float() g = { for (;;) { break; } };","expected":[]}
+{"prelude":0,"source":"float() g = { return 1; f = 2; };","expected":["g: not all control paths return a value"]}
+{"prelude":0,"source":"float() g = { return 1; return 2; };","expected":[]}
+{"prelude":0,"source":"float() g = { goto lbl; f = 1; lbl: return 1; };","expected":["g: contains unreachable code (line 4)"]}
+{"prelude":0,"source":"float() g = { lbl: f = 1; goto lbl; };","expected":[]}
+{"prelude":0,"source":"float() g = { if (f) { return 1; } f = 2; };","expected":["g: not all control paths return a value"]}
+{"prelude":0,"source":"float() g = { switch (f) { case 1: return 1; default: return 2; } };","expected":[]}
+{"prelude":0,"source":"float() g = { switch (f) { case 1: return 1; } };","expected":["g: not all control paths return a value"]}
+{"prelude":0,"source":"float() g = { switch (f) { default: return 2; } };","expected":[]}
+{"prelude":0,"source":"float() g = { if (0) return 1; };","expected":["g: not all control paths return a value"]}
+{"prelude":0,"source":"float() g = { if (1) return 1; };","expected":[]}
+{"prelude":0,"source":"float() g = { while (0) { } return 1; };","expected":[]}
+{"prelude":0,"source":"float() g = { return 1; lbl: f = 2; };","expected":["g: not all control paths return a value"]}
+{"prelude":0,"source":"float() g = { { return 1; } f = 3; };","expected":["g: not all control paths return a value"]}
+{"prelude":0,"source":"float() g = { return; };","expected":["'g' returned nothing, expected float"]}
+{"prelude":0,"source":"float() g = { return 1, 2; };","expected":["Statement does not do anything"]}
+{"prelude":0,"source":"float() g = { if (f) return 1; else f = 2; };","expected":["g: not all control paths return a value"]}
+{"prelude":0,"source":"float() g = { do { break; } while (f); return 1; };","expected":["g: contains unreachable code (line 4)"]}
+{"prelude":0,"source":"float() g = { while (f) { continue; } return 1; };","expected":[]}
+{"prelude":0,"source":"float() g = { for (i = 0; i < 3; i++) { if (i) continue; } return 1; };","expected":["itof emulation: denormals are unsafe i","AddInt function not defined: cannot emulate int+int","Opcode \"+|ADD_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":0,"source":"void() g = { return 1; };","expected":["'g' returned float, expected void"]}
+{"prelude":0,"source":"void() g = { return; };","expected":[]}
+{"prelude":0,"source":"void() g = { return vf(); };","expected":[]}
+{"prelude":0,"source":"void() g = { return v; };","expected":["'g' returned vector, expected void"]}
+{"prelude":0,"source":"void() g = { f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (f) { case 1: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (f) { case 1..3: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (f) { case 1i: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (f) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed float, got string."]}
+{"prelude":0,"source":"void() g = { switch (f) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed float, got vector."]}
+{"prelude":0,"source":"void() g = { switch (f) { case 1: case 1: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (f) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":0,"source":"void() g = { switch (f) { case f: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (f) { case 1.5: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (f) { case 3..1: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (i) { case 1: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (i) { case 1..3: break; } };","expected":["itof emulation: denormals are unsafe i","itof emulation: denormals are unsafe i"]}
+{"prelude":0,"source":"void() g = { switch (i) { case 1i: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (i) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed integer, got string."]}
+{"prelude":0,"source":"void() g = { switch (i) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed integer, got vector."]}
+{"prelude":0,"source":"void() g = { switch (i) { case 1: case 1: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (i) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":0,"source":"void() g = { switch (i) { case f: break; } };","expected":["ftoi emulation: denormals are unsafe"]}
+{"prelude":0,"source":"void() g = { switch (i) { case 1.5: break; } };","expected":["Numerical overflow. 1.500000 will be rounded to 1"]}
+{"prelude":0,"source":"void() g = { switch (i) { case 3..1: break; } };","expected":["itof emulation: denormals are unsafe i","itof emulation: denormals are unsafe i"]}
+{"prelude":0,"source":"void() g = { switch (u) { case 1: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (u) { case 1..3: break; } };","expected":["itof emulation: denormals are unsafe u","utof emulation: will break if u is big","itof emulation: denormals are unsafe u","utof emulation: will break if u is big"]}
+{"prelude":0,"source":"void() g = { switch (u) { case 1i: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (u) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed uint, got string."]}
+{"prelude":0,"source":"void() g = { switch (u) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed uint, got vector."]}
+{"prelude":0,"source":"void() g = { switch (u) { case 1: case 1: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (u) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":0,"source":"void() g = { switch (u) { case f: break; } };","expected":["ftoi emulation: denormals are unsafe"]}
+{"prelude":0,"source":"void() g = { switch (u) { case 1.5: break; } };","expected":["Numerical overflow. 1.500000 will be rounded to 1"]}
+{"prelude":0,"source":"void() g = { switch (u) { case 3..1: break; } };","expected":["itof emulation: denormals are unsafe u","utof emulation: will break if u is big","itof emulation: denormals are unsafe u","utof emulation: will break if u is big"]}
+{"prelude":0,"source":"void() g = { switch (l) { case 1: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (l) { case 1..3: break; } };","expected":["Opcode \"<=|LE_I64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"<=|LE_I64\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":0,"source":"void() g = { switch (l) { case 1i: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (l) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed long, got string."]}
+{"prelude":0,"source":"void() g = { switch (l) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed long, got vector."]}
+{"prelude":0,"source":"void() g = { switch (l) { case 1: case 1: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (l) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":0,"source":"void() g = { switch (l) { case f: break; } };","expected":["Opcode \"=|CONV_FI64\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":0,"source":"void() g = { switch (l) { case 1.5: break; } };","expected":["Numerical overflow. 1.500000 will be rounded to 1"]}
+{"prelude":0,"source":"void() g = { switch (l) { case 3..1: break; } };","expected":["Opcode \"<=|LE_I64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"<=|LE_I64\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":0,"source":"void() g = { switch (d) { case 1: break; } };","expected":["Opcode \"!=|NE_D\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":0,"source":"void() g = { switch (d) { case 1..3: break; } };","expected":["Opcode \"<=|LE_D\" not valid for target. Consider the use of: #pragma target fte","Opcode \"<=|LE_D\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":0,"source":"void() g = { switch (d) { case 1i: break; } };","expected":["Implicit type mismatch. Needed double, got integer."]}
+{"prelude":0,"source":"void() g = { switch (d) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed double, got string."]}
+{"prelude":0,"source":"void() g = { switch (d) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed double, got vector."]}
+{"prelude":0,"source":"void() g = { switch (d) { case 1: case 1: break; } };","expected":["Opcode \"!=|NE_D\" not valid for target. Consider the use of: #pragma target fte","Opcode \"!=|NE_D\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":0,"source":"void() g = { switch (d) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":0,"source":"void() g = { switch (d) { case f: break; } };","expected":["Opcode \"=|CONV_FD\" not valid for target. Consider the use of: #pragma target fte","Opcode \"==|EQ_D\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":0,"source":"void() g = { switch (d) { case 1.5: break; } };","expected":["Opcode \"!=|NE_D\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":0,"source":"void() g = { switch (d) { case 3..1: break; } };","expected":["Opcode \"<=|LE_D\" not valid for target. Consider the use of: #pragma target fte","Opcode \"<=|LE_D\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":0,"source":"void() g = { switch (v) { case 1: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (v) { case 1..3: break; } };","expected":["switch caserange MUST be a float or integer"]}
+{"prelude":0,"source":"void() g = { switch (v) { case 1i: break; } };","expected":["Implicit type mismatch. Needed vector, got integer."]}
+{"prelude":0,"source":"void() g = { switch (v) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed vector, got string."]}
+{"prelude":0,"source":"void() g = { switch (v) { case '1 2 3': break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (v) { case 1: case 1: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (v) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":0,"source":"void() g = { switch (v) { case f: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (v) { case 1.5: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (v) { case 3..1: break; } };","expected":["switch caserange MUST be a float or integer"]}
+{"prelude":0,"source":"void() g = { switch (s) { case 1: break; } };","expected":["Implicit type mismatch. Needed string, got float."]}
+{"prelude":0,"source":"void() g = { switch (s) { case 1..3: break; } };","expected":["Implicit type mismatch. Needed string, got float."]}
+{"prelude":0,"source":"void() g = { switch (s) { case 1i: break; } };","expected":["Implicit type mismatch. Needed string, got integer."]}
+{"prelude":0,"source":"void() g = { switch (s) { case \"a\": break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (s) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed string, got vector."]}
+{"prelude":0,"source":"void() g = { switch (s) { case 1: case 1: break; } };","expected":["Implicit type mismatch. Needed string, got float."]}
+{"prelude":0,"source":"void() g = { switch (s) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":0,"source":"void() g = { switch (s) { case f: break; } };","expected":["Implicit type mismatch. Needed string, got float."]}
+{"prelude":0,"source":"void() g = { switch (s) { case 1.5: break; } };","expected":["Implicit type mismatch. Needed string, got float."]}
+{"prelude":0,"source":"void() g = { switch (s) { case 3..1: break; } };","expected":["Implicit type mismatch. Needed string, got float."]}
+{"prelude":0,"source":"void() g = { switch (e) { case 1: break; } };","expected":["Implicit type mismatch. Needed entity, got float."]}
+{"prelude":0,"source":"void() g = { switch (e) { case 1..3: break; } };","expected":["Implicit type mismatch. Needed entity, got float."]}
+{"prelude":0,"source":"void() g = { switch (e) { case 1i: break; } };","expected":["Implicit type mismatch. Needed entity, got integer."]}
+{"prelude":0,"source":"void() g = { switch (e) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed entity, got string."]}
+{"prelude":0,"source":"void() g = { switch (e) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed entity, got vector."]}
+{"prelude":0,"source":"void() g = { switch (e) { case 1: case 1: break; } };","expected":["Implicit type mismatch. Needed entity, got float."]}
+{"prelude":0,"source":"void() g = { switch (e) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":0,"source":"void() g = { switch (e) { case f: break; } };","expected":["Implicit type mismatch. Needed entity, got float."]}
+{"prelude":0,"source":"void() g = { switch (e) { case 1.5: break; } };","expected":["Implicit type mismatch. Needed entity, got float."]}
+{"prelude":0,"source":"void() g = { switch (e) { case 3..1: break; } };","expected":["Implicit type mismatch. Needed entity, got float."]}
+{"prelude":0,"source":"void() g = { switch (fn) { case 1: break; } };","expected":["Implicit type mismatch. Needed function, got float."]}
+{"prelude":0,"source":"void() g = { switch (fn) { case 1..3: break; } };","expected":["Implicit type mismatch. Needed function, got float."]}
+{"prelude":0,"source":"void() g = { switch (fn) { case 1i: break; } };","expected":[]}
+{"prelude":0,"source":"void() g = { switch (fn) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed function, got string."]}
+{"prelude":0,"source":"void() g = { switch (fn) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed function, got vector."]}
+{"prelude":0,"source":"void() g = { switch (fn) { case 1: case 1: break; } };","expected":["Implicit type mismatch. Needed function, got float."]}
+{"prelude":0,"source":"void() g = { switch (fn) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":0,"source":"void() g = { switch (fn) { case f: break; } };","expected":["Implicit type mismatch. Needed function, got float."]}
+{"prelude":0,"source":"void() g = { switch (fn) { case 1.5: break; } };","expected":["Implicit type mismatch. Needed function, got float."]}
+{"prelude":0,"source":"void() g = { switch (fn) { case 3..1: break; } };","expected":["Implicit type mismatch. Needed function, got float."]}
+{"prelude":0,"source":"void() g = { switch (fl) { case 1: break; } };","expected":["Implicit type mismatch. Needed field, got float."]}
+{"prelude":0,"source":"void() g = { switch (fl) { case 1..3: break; } };","expected":["Implicit type mismatch. Needed field, got float."]}
+{"prelude":0,"source":"void() g = { switch (fl) { case 1i: break; } };","expected":["Implicit type mismatch. Needed field, got integer."]}
+{"prelude":0,"source":"void() g = { switch (fl) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed field, got string."]}
+{"prelude":0,"source":"void() g = { switch (fl) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed field, got vector."]}
+{"prelude":0,"source":"void() g = { switch (fl) { case 1: case 1: break; } };","expected":["Implicit type mismatch. Needed field, got float."]}
+{"prelude":0,"source":"void() g = { switch (fl) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":0,"source":"void() g = { switch (fl) { case f: break; } };","expected":["Implicit type mismatch. Needed field, got float."]}
+{"prelude":0,"source":"void() g = { switch (fl) { case 1.5: break; } };","expected":["Implicit type mismatch. Needed field, got float."]}
+{"prelude":0,"source":"void() g = { switch (fl) { case 3..1: break; } };","expected":["Implicit type mismatch. Needed field, got float."]}
+{"prelude":0,"source":"void() g = { if (f) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!f) f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (f) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while (f); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (i) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!i) f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (i) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while (i); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (u) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (u) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while (u); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (l) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!l) f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (l) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while (l); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (d) f = 1; };","expected":["Opcode \"!=|NE_D\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":0,"source":"void() g = { if (!d) f = 1; else f = 2; };","expected":["Opcode \"==|EQ_D\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":0,"source":"void() g = { while (d) f = 1; };","expected":["Opcode \"!=|NE_D\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":0,"source":"void() g = { do f = 1; while (d); };","expected":["Opcode \"!=|NE_D\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":0,"source":"void() g = { if (v) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!v) f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (v) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while (v); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (s) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!s) f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (s) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while (s); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (e) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!e) f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (e) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while (e); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (fn) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!fn) f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (fn) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while (fn); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (0) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!0) f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (0) f = 1; };","expected":["g: contains unreachable code (line 4)"]}
+{"prelude":0,"source":"void() g = { do f = 1; while (0); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (1) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!1) f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (1) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while (1); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (\"\") f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!\"\") f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (\"\") f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while (\"\"); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (\"a\") f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!\"a\") f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (\"a\") f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while (\"a\"); };","expected":[]}
+{"prelude":0,"source":"void() g = { if ('0 0 0') f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!'0 0 0') f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while ('0 0 0') f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while ('0 0 0'); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!s) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!!s) f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (!s) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while (!s); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!v) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!!v) f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (!v) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while (!v); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (1i) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!1i) f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (1i) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while (1i); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (0i) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!0i) f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (0i) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while (0i); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (e.fl) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { if (!e.fl) f = 1; else f = 2; };","expected":[]}
+{"prelude":0,"source":"void() g = { while (e.fl) f = 1; };","expected":[]}
+{"prelude":0,"source":"void() g = { do f = 1; while (e.fl); };","expected":[]}
+{"prelude":0,"source":"void() g = { if (f = 1) f = 1; };","expected":["suggest parenthesis for assignment used as truth value"]}
+{"prelude":0,"source":"void() g = { if (!f = 1) f = 1; else f = 2; };","expected":["Assignment to const","suggest parenthesis for assignment used as truth value","Assignment to constant __bfloat"]}
+{"prelude":0,"source":"void() g = { while (f = 1) f = 1; };","expected":["suggest parenthesis for assignment used as truth value"]}
+{"prelude":0,"source":"void() g = { do f = 1; while (f = 1); };","expected":["suggest parenthesis for assignment used as truth value"]}
+{"prelude":0,"source":"void() g = { self.nextthink = time + 0.1; };","expected":[]}
+{"prelude":0,"source":"void() g = { (f); };","expected":["Statement does not do anything"]}
+{"prelude":0,"source":"void() g = { (f = 1); };","expected":[]}
+{"prelude":0,"source":"void() g = { f; };","expected":["Statement does not do anything"]}
+{"prelude":0,"source":"void() g = { 1; };","expected":["Statement does not do anything"]}
+{"prelude":0,"source":"void() g = { fx(1); };","expected":[]}
+{"prelude":0,"source":"void() g = { (fx(1)); };","expected":[]}
+{"prelude":0,"source":"void() g = { f == 1; };","expected":["Statement does not do anything"]}
+{"prelude":0,"source":"void() g = { i++; };","expected":["AddInt function not defined: cannot emulate int+int","Opcode \"+|ADD_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":0,"source":"void() g = { (i++); };","expected":["AddInt function not defined: cannot emulate int+int","Opcode \"+|ADD_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":0,"source":"void() g = { -f; };","expected":["Statement does not do anything"]}
+{"prelude":0,"source":"void() g = { !f; };","expected":["Statement does not do anything"]}
+{"prelude":0,"source":"void() g = { f, i; };","expected":["Statement does not do anything","Statement does not do anything"]}
+{"prelude":1,"source":"float() g = {  };","expected":["g: not all control paths return a value"]}
+{"prelude":1,"source":"float() g = { return 1; };","expected":[]}
+{"prelude":1,"source":"float() g = { if (f) return 1; else return 2; };","expected":[]}
+{"prelude":1,"source":"float() g = { while (1) { } };","expected":[]}
+{"prelude":1,"source":"float() g = { while (1) { break; } };","expected":[]}
+{"prelude":1,"source":"float() g = { do { } while (1); };","expected":[]}
+{"prelude":1,"source":"float() g = { do { return 1; } while (0); };","expected":[]}
+{"prelude":1,"source":"float() g = { for (;;) { } };","expected":[]}
+{"prelude":1,"source":"float() g = { for (;;) { break; } };","expected":[]}
+{"prelude":1,"source":"float() g = { return 1; f = 2; };","expected":["g: not all control paths return a value"]}
+{"prelude":1,"source":"float() g = { return 1; return 2; };","expected":[]}
+{"prelude":1,"source":"float() g = { goto lbl; f = 1; lbl: return 1; };","expected":["g: contains unreachable code (line 4)"]}
+{"prelude":1,"source":"float() g = { lbl: f = 1; goto lbl; };","expected":[]}
+{"prelude":1,"source":"float() g = { if (f) { return 1; } f = 2; };","expected":["g: not all control paths return a value"]}
+{"prelude":1,"source":"float() g = { switch (f) { case 1: return 1; default: return 2; } };","expected":[]}
+{"prelude":1,"source":"float() g = { switch (f) { case 1: return 1; } };","expected":["g: not all control paths return a value"]}
+{"prelude":1,"source":"float() g = { switch (f) { default: return 2; } };","expected":[]}
+{"prelude":1,"source":"float() g = { if (0) return 1; };","expected":["g: not all control paths return a value"]}
+{"prelude":1,"source":"float() g = { if (1) return 1; };","expected":[]}
+{"prelude":1,"source":"float() g = { while (0) { } return 1; };","expected":[]}
+{"prelude":1,"source":"float() g = { return 1; lbl: f = 2; };","expected":["g: not all control paths return a value"]}
+{"prelude":1,"source":"float() g = { { return 1; } f = 3; };","expected":["g: not all control paths return a value"]}
+{"prelude":1,"source":"float() g = { return; };","expected":["'g' returned nothing, expected float"]}
+{"prelude":1,"source":"float() g = { return 1, 2; };","expected":["Statement does not do anything"]}
+{"prelude":1,"source":"float() g = { if (f) return 1; else f = 2; };","expected":["g: not all control paths return a value"]}
+{"prelude":1,"source":"float() g = { do { break; } while (f); return 1; };","expected":["g: contains unreachable code (line 4)"]}
+{"prelude":1,"source":"float() g = { while (f) { continue; } return 1; };","expected":[]}
+{"prelude":1,"source":"float() g = { for (i = 0; i < 3; i++) { if (i) continue; } return 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { return 1; };","expected":["'g' returned float, expected void"]}
+{"prelude":1,"source":"void() g = { return; };","expected":[]}
+{"prelude":1,"source":"void() g = { return vf(); };","expected":[]}
+{"prelude":1,"source":"void() g = { return v; };","expected":["'g' returned vector, expected void"]}
+{"prelude":1,"source":"void() g = { f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (f) { case 1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (f) { case 1..3: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (f) { case 1i: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (f) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed float, got string."]}
+{"prelude":1,"source":"void() g = { switch (f) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed float, got vector."]}
+{"prelude":1,"source":"void() g = { switch (f) { case 1: case 1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (f) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":1,"source":"void() g = { switch (f) { case f: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (f) { case 1.5: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (f) { case 3..1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (i) { case 1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (i) { case 1..3: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (i) { case 1i: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (i) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed integer, got string."]}
+{"prelude":1,"source":"void() g = { switch (i) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed integer, got vector."]}
+{"prelude":1,"source":"void() g = { switch (i) { case 1: case 1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (i) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":1,"source":"void() g = { switch (i) { case f: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (i) { case 1.5: break; } };","expected":["Numerical overflow. 1.500000 will be rounded to 1"]}
+{"prelude":1,"source":"void() g = { switch (i) { case 3..1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (u) { case 1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (u) { case 1..3: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (u) { case 1i: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (u) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed uint, got string."]}
+{"prelude":1,"source":"void() g = { switch (u) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed uint, got vector."]}
+{"prelude":1,"source":"void() g = { switch (u) { case 1: case 1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (u) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":1,"source":"void() g = { switch (u) { case f: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (u) { case 1.5: break; } };","expected":["Numerical overflow. 1.500000 will be rounded to 1"]}
+{"prelude":1,"source":"void() g = { switch (u) { case 3..1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (l) { case 1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (l) { case 1..3: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (l) { case 1i: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (l) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed long, got string."]}
+{"prelude":1,"source":"void() g = { switch (l) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed long, got vector."]}
+{"prelude":1,"source":"void() g = { switch (l) { case 1: case 1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (l) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":1,"source":"void() g = { switch (l) { case f: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (l) { case 1.5: break; } };","expected":["Numerical overflow. 1.500000 will be rounded to 1"]}
+{"prelude":1,"source":"void() g = { switch (l) { case 3..1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (d) { case 1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (d) { case 1..3: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (d) { case 1i: break; } };","expected":["Implicit type mismatch. Needed double, got integer."]}
+{"prelude":1,"source":"void() g = { switch (d) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed double, got string."]}
+{"prelude":1,"source":"void() g = { switch (d) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed double, got vector."]}
+{"prelude":1,"source":"void() g = { switch (d) { case 1: case 1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (d) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":1,"source":"void() g = { switch (d) { case f: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (d) { case 1.5: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (d) { case 3..1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (v) { case 1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (v) { case 1..3: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (v) { case 1i: break; } };","expected":["Implicit type mismatch. Needed vector, got integer."]}
+{"prelude":1,"source":"void() g = { switch (v) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed vector, got string."]}
+{"prelude":1,"source":"void() g = { switch (v) { case '1 2 3': break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (v) { case 1: case 1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (v) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":1,"source":"void() g = { switch (v) { case f: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (v) { case 1.5: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (v) { case 3..1: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (s) { case 1: break; } };","expected":["Implicit type mismatch. Needed string, got float."]}
+{"prelude":1,"source":"void() g = { switch (s) { case 1..3: break; } };","expected":["Implicit type mismatch. Needed string, got float."]}
+{"prelude":1,"source":"void() g = { switch (s) { case 1i: break; } };","expected":["Implicit type mismatch. Needed string, got integer."]}
+{"prelude":1,"source":"void() g = { switch (s) { case \"a\": break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (s) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed string, got vector."]}
+{"prelude":1,"source":"void() g = { switch (s) { case 1: case 1: break; } };","expected":["Implicit type mismatch. Needed string, got float."]}
+{"prelude":1,"source":"void() g = { switch (s) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":1,"source":"void() g = { switch (s) { case f: break; } };","expected":["Implicit type mismatch. Needed string, got float."]}
+{"prelude":1,"source":"void() g = { switch (s) { case 1.5: break; } };","expected":["Implicit type mismatch. Needed string, got float."]}
+{"prelude":1,"source":"void() g = { switch (s) { case 3..1: break; } };","expected":["Implicit type mismatch. Needed string, got float."]}
+{"prelude":1,"source":"void() g = { switch (e) { case 1: break; } };","expected":["Implicit type mismatch. Needed entity, got float."]}
+{"prelude":1,"source":"void() g = { switch (e) { case 1..3: break; } };","expected":["Implicit type mismatch. Needed entity, got float."]}
+{"prelude":1,"source":"void() g = { switch (e) { case 1i: break; } };","expected":["Implicit type mismatch. Needed entity, got integer."]}
+{"prelude":1,"source":"void() g = { switch (e) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed entity, got string."]}
+{"prelude":1,"source":"void() g = { switch (e) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed entity, got vector."]}
+{"prelude":1,"source":"void() g = { switch (e) { case 1: case 1: break; } };","expected":["Implicit type mismatch. Needed entity, got float."]}
+{"prelude":1,"source":"void() g = { switch (e) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":1,"source":"void() g = { switch (e) { case f: break; } };","expected":["Implicit type mismatch. Needed entity, got float."]}
+{"prelude":1,"source":"void() g = { switch (e) { case 1.5: break; } };","expected":["Implicit type mismatch. Needed entity, got float."]}
+{"prelude":1,"source":"void() g = { switch (e) { case 3..1: break; } };","expected":["Implicit type mismatch. Needed entity, got float."]}
+{"prelude":1,"source":"void() g = { switch (fn) { case 1: break; } };","expected":["Implicit type mismatch. Needed function, got float."]}
+{"prelude":1,"source":"void() g = { switch (fn) { case 1..3: break; } };","expected":["Implicit type mismatch. Needed function, got float."]}
+{"prelude":1,"source":"void() g = { switch (fn) { case 1i: break; } };","expected":[]}
+{"prelude":1,"source":"void() g = { switch (fn) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed function, got string."]}
+{"prelude":1,"source":"void() g = { switch (fn) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed function, got vector."]}
+{"prelude":1,"source":"void() g = { switch (fn) { case 1: case 1: break; } };","expected":["Implicit type mismatch. Needed function, got float."]}
+{"prelude":1,"source":"void() g = { switch (fn) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":1,"source":"void() g = { switch (fn) { case f: break; } };","expected":["Implicit type mismatch. Needed function, got float."]}
+{"prelude":1,"source":"void() g = { switch (fn) { case 1.5: break; } };","expected":["Implicit type mismatch. Needed function, got float."]}
+{"prelude":1,"source":"void() g = { switch (fn) { case 3..1: break; } };","expected":["Implicit type mismatch. Needed function, got float."]}
+{"prelude":1,"source":"void() g = { switch (fl) { case 1: break; } };","expected":["Implicit type mismatch. Needed field, got float."]}
+{"prelude":1,"source":"void() g = { switch (fl) { case 1..3: break; } };","expected":["Implicit type mismatch. Needed field, got float."]}
+{"prelude":1,"source":"void() g = { switch (fl) { case 1i: break; } };","expected":["Implicit type mismatch. Needed field, got integer."]}
+{"prelude":1,"source":"void() g = { switch (fl) { case \"a\": break; } };","expected":["Implicit type mismatch. Needed field, got string."]}
+{"prelude":1,"source":"void() g = { switch (fl) { case '1 2 3': break; } };","expected":["Implicit type mismatch. Needed field, got vector."]}
+{"prelude":1,"source":"void() g = { switch (fl) { case 1: case 1: break; } };","expected":["Implicit type mismatch. Needed field, got float."]}
+{"prelude":1,"source":"void() g = { switch (fl) { default: break; default: break; } };","expected":["Duplicated default case"]}
+{"prelude":1,"source":"void() g = { switch (fl) { case f: break; } };","expected":["Implicit type mismatch. Needed field, got float."]}
+{"prelude":1,"source":"void() g = { switch (fl) { case 1.5: break; } };","expected":["Implicit type mismatch. Needed field, got float."]}
+{"prelude":1,"source":"void() g = { switch (fl) { case 3..1: break; } };","expected":["Implicit type mismatch. Needed field, got float."]}
+{"prelude":1,"source":"void() g = { if (f) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!f) f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (f) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (f); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (i) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!i) f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (i) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (i); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (u) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!u) f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (u) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (u); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (l) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!l) f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (l) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (l); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (d) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!d) f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (d) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (d); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (v) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!v) f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (v) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (v); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (s) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!s) f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (s) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (s); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (e) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!e) f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (e) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (e); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (fn) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!fn) f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (fn) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (fn); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (0) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!0) f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (0) f = 1; };","expected":["g: contains unreachable code (line 4)"]}
+{"prelude":1,"source":"void() g = { do f = 1; while (0); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (1) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!1) f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (1) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (1); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (\"\") f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!\"\") f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (\"\") f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (\"\"); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (\"a\") f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!\"a\") f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (\"a\") f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (\"a\"); };","expected":[]}
+{"prelude":1,"source":"void() g = { if ('0 0 0') f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!'0 0 0') f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while ('0 0 0') f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while ('0 0 0'); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!s) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!!s) f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (!s) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (!s); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!v) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!!v) f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (!v) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (!v); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (1i) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!1i) f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (1i) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (1i); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (0i) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!0i) f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (0i) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (0i); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (e.fl) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { if (!e.fl) f = 1; else f = 2; };","expected":[]}
+{"prelude":1,"source":"void() g = { while (e.fl) f = 1; };","expected":[]}
+{"prelude":1,"source":"void() g = { do f = 1; while (e.fl); };","expected":[]}
+{"prelude":1,"source":"void() g = { if (f = 1) f = 1; };","expected":["suggest parenthesis for assignment used as truth value"]}
+{"prelude":1,"source":"void() g = { if (!f = 1) f = 1; else f = 2; };","expected":["Assignment to const","suggest parenthesis for assignment used as truth value","Assignment to constant __bfloat"]}
+{"prelude":1,"source":"void() g = { while (f = 1) f = 1; };","expected":["suggest parenthesis for assignment used as truth value"]}
+{"prelude":1,"source":"void() g = { do f = 1; while (f = 1); };","expected":["suggest parenthesis for assignment used as truth value"]}
+{"prelude":1,"source":"void() g = { self.nextthink = time + 0.1; };","expected":[]}
+{"prelude":1,"source":"void() g = { (f); };","expected":["Statement does not do anything"]}
+{"prelude":1,"source":"void() g = { (f = 1); };","expected":[]}
+{"prelude":1,"source":"void() g = { f; };","expected":["Statement does not do anything"]}
+{"prelude":1,"source":"void() g = { 1; };","expected":["Statement does not do anything"]}
+{"prelude":1,"source":"void() g = { fx(1); };","expected":[]}
+{"prelude":1,"source":"void() g = { (fx(1)); };","expected":[]}
+{"prelude":1,"source":"void() g = { f == 1; };","expected":["Statement does not do anything"]}
+{"prelude":1,"source":"void() g = { i++; };","expected":[]}
+{"prelude":1,"source":"void() g = { (i++); };","expected":[]}
+{"prelude":1,"source":"void() g = { -f; };","expected":["Statement does not do anything"]}
+{"prelude":1,"source":"void() g = { !f; };","expected":["Statement does not do anything"]}
+{"prelude":1,"source":"void() g = { f, i; };","expected":["Statement does not do anything","Statement does not do anything"]}

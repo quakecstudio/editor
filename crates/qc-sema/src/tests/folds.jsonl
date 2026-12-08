@@ -1,0 +1,536 @@
+{"op":"ADD_F","expr":"(13.5 + 5.5)","expected":["(constant) array index out of bounds (0 <= 19 < 1)"]}
+{"op":"ADD_F","expr":"(5.5 + 13.5)","expected":["(constant) array index out of bounds (0 <= 19 < 1)"]}
+{"op":"ADD_F","expr":"(13.5 + 0.0)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"ADD_F","expr":"(6.5 + 3.5)","expected":["(constant) array index out of bounds (0 <= 10 < 1)"]}
+{"op":"ADD_FI","expr":"(13.5 + 5i)","expected":["(constant) array index out of bounds (0 <= 18 < 1)"]}
+{"op":"ADD_FI","expr":"(5.5 + 13i)","expected":["(constant) array index out of bounds (0 <= 18 < 1)"]}
+{"op":"ADD_FI","expr":"(13.5 + 0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"ADD_FI","expr":"(6.5 + 3i)","expected":["(constant) array index out of bounds (0 <= 9 < 1)"]}
+{"op":"ADD_I","expr":"(13i + 5i)","expected":["(constant) array index out of bounds (0 <= 18 < 1)"]}
+{"op":"ADD_I","expr":"(5i + 13i)","expected":["(constant) array index out of bounds (0 <= 18 < 1)"]}
+{"op":"ADD_I","expr":"(13i + 0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"ADD_I","expr":"(6i + 3i)","expected":["(constant) array index out of bounds (0 <= 9 < 1)"]}
+{"op":"ADD_I64","expr":"((__int64)13i + (__int64)5i)","expected":["(constant) array index out of bounds (0 <= 18 < 1)"]}
+{"op":"ADD_I64","expr":"((__int64)5i + (__int64)13i)","expected":["(constant) array index out of bounds (0 <= 18 < 1)"]}
+{"op":"ADD_I64","expr":"((__int64)13i + (__int64)0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"ADD_I64","expr":"((__int64)6i + (__int64)3i)","expected":["(constant) array index out of bounds (0 <= 9 < 1)"]}
+{"op":"ADD_IF","expr":"(13i + 5.5)","expected":["(constant) array index out of bounds (0 <= 18 < 1)"]}
+{"op":"ADD_IF","expr":"(5i + 13.5)","expected":["(constant) array index out of bounds (0 <= 18 < 1)"]}
+{"op":"ADD_IF","expr":"(13i + 0.0)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"ADD_IF","expr":"(6i + 3.5)","expected":["(constant) array index out of bounds (0 <= 9 < 1)"]}
+{"op":"AND_F","expr":"(13.5 && 5.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"AND_F","expr":"(5.5 && 13.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"AND_F","expr":"(13.5 && 0.0)","expected":[]}
+{"op":"AND_F","expr":"(6.5 && 3.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"AND_FI","expr":"(13.5 && 5i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"AND_FI","expr":"(5.5 && 13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"AND_FI","expr":"(13.5 && 0i)","expected":[]}
+{"op":"AND_FI","expr":"(6.5 && 3i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"AND_I","expr":"(13i && 5i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"AND_I","expr":"(5i && 13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"AND_I","expr":"(13i && 0i)","expected":[]}
+{"op":"AND_I","expr":"(6i && 3i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"AND_IF","expr":"(13i && 5.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"AND_IF","expr":"(5i && 13.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"AND_IF","expr":"(13i && 0.0)","expected":[]}
+{"op":"AND_IF","expr":"(6i && 3.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"BITAND","expr":"(13.5 & 5.5)","expected":["Constant float operand 13.500000 will be truncated to 13","Constant float operand 5.500000 will be truncated to 5","(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITAND","expr":"(5.5 & 13.5)","expected":["Constant float operand 5.500000 will be truncated to 5","Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITAND","expr":"(13.5 & 0.0)","expected":["Constant float operand 13.500000 will be truncated to 13"]}
+{"op":"BITAND","expr":"(6.5 & 3.5)","expected":["Constant float operand 6.500000 will be truncated to 6","Constant float operand 3.500000 will be truncated to 3","(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"BITAND_FI","expr":"(13.5 & 5i)","expected":["Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITAND_FI","expr":"(5.5 & 13i)","expected":["Constant float operand 5.500000 will be truncated to 5","(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITAND_FI","expr":"(13.5 & 0i)","expected":["Constant float operand 13.500000 will be truncated to 13"]}
+{"op":"BITAND_FI","expr":"(6.5 & 3i)","expected":["Constant float operand 6.500000 will be truncated to 6","(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"BITAND_I","expr":"(13i & 5i)","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITAND_I","expr":"(5i & 13i)","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITAND_I","expr":"(13i & 0i)","expected":[]}
+{"op":"BITAND_I","expr":"(6i & 3i)","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"BITAND_I64","expr":"((__int64)13i & (__int64)5i)","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITAND_I64","expr":"((__int64)5i & (__int64)13i)","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITAND_I64","expr":"((__int64)13i & (__int64)0i)","expected":[]}
+{"op":"BITAND_I64","expr":"((__int64)6i & (__int64)3i)","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"BITAND_IF","expr":"(13i & 5.5)","expected":["Constant float operand 5.500000 will be truncated to 5","(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITAND_IF","expr":"(5i & 13.5)","expected":["Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITAND_IF","expr":"(13i & 0.0)","expected":[]}
+{"op":"BITAND_IF","expr":"(6i & 3.5)","expected":["Constant float operand 3.500000 will be truncated to 3","(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"BITOR","expr":"(13.5 | 5.5)","expected":["Constant float operand 13.500000 will be truncated to 13","Constant float operand 5.500000 will be truncated to 5","(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR","expr":"(5.5 | 13.5)","expected":["Constant float operand 5.500000 will be truncated to 5","Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR","expr":"(13.5 | 0.0)","expected":["Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR","expr":"(6.5 | 3.5)","expected":["Constant float operand 6.500000 will be truncated to 6","Constant float operand 3.500000 will be truncated to 3","(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITOR_FI","expr":"(13.5 | 5i)","expected":["Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR_FI","expr":"(5.5 | 13i)","expected":["Constant float operand 5.500000 will be truncated to 5","(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR_FI","expr":"(13.5 | 0i)","expected":["Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR_FI","expr":"(6.5 | 3i)","expected":["Constant float operand 6.500000 will be truncated to 6","(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITOR_I","expr":"(13i | 5i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR_I","expr":"(5i | 13i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR_I","expr":"(13i | 0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR_I","expr":"(6i | 3i)","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITOR_I64","expr":"((__int64)13i | (__int64)5i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR_I64","expr":"((__int64)5i | (__int64)13i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR_I64","expr":"((__int64)13i | (__int64)0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR_I64","expr":"((__int64)6i | (__int64)3i)","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITOR_IF","expr":"(13i | 5.5)","expected":["Constant float operand 5.500000 will be truncated to 5","(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR_IF","expr":"(5i | 13.5)","expected":["Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR_IF","expr":"(13i | 0.0)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR_IF","expr":"(6i | 3.5)","expected":["Constant float operand 3.500000 will be truncated to 3","(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITXOR_F","expr":"(13.5 ^ 5.5)","expected":["Constant float operand 13.500000 will be truncated to 13","Constant float operand 5.500000 will be truncated to 5","(constant) array index out of bounds (0 <= 8 < 1)"]}
+{"op":"BITXOR_F","expr":"(5.5 ^ 13.5)","expected":["Constant float operand 5.500000 will be truncated to 5","Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 8 < 1)"]}
+{"op":"BITXOR_F","expr":"(13.5 ^ 0.0)","expected":["Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITXOR_F","expr":"(6.5 ^ 3.5)","expected":["Constant float operand 6.500000 will be truncated to 6","Constant float operand 3.500000 will be truncated to 3","(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITXOR_I","expr":"(13i ^ 5i)","expected":["(constant) array index out of bounds (0 <= 8 < 1)"]}
+{"op":"BITXOR_I","expr":"(5i ^ 13i)","expected":["(constant) array index out of bounds (0 <= 8 < 1)"]}
+{"op":"BITXOR_I","expr":"(13i ^ 0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITXOR_I","expr":"(6i ^ 3i)","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITXOR_I64","expr":"((__int64)13i ^ (__int64)5i)","expected":["(constant) array index out of bounds (0 <= 8 < 1)"]}
+{"op":"BITXOR_I64","expr":"((__int64)5i ^ (__int64)13i)","expected":["(constant) array index out of bounds (0 <= 8 < 1)"]}
+{"op":"BITXOR_I64","expr":"((__int64)13i ^ (__int64)0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITXOR_I64","expr":"((__int64)6i ^ (__int64)3i)","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"DIV_F","expr":"(13.5 / 5.5)","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"DIV_F","expr":"(5.5 / 13.5)","expected":[]}
+{"op":"DIV_F","expr":"(13.5 / 0.0)","expected":["(constant) array index out of bounds (0 <= -1 < 1)"]}
+{"op":"DIV_F","expr":"(6.5 / 3.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"DIV_FI","expr":"(13.5 / 5i)","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"DIV_FI","expr":"(5.5 / 13i)","expected":[]}
+{"op":"DIV_FI","expr":"(13.5 / 0i)","expected":["(constant) array index out of bounds (0 <= -1 < 1)"]}
+{"op":"DIV_FI","expr":"(6.5 / 3i)","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"DIV_I","expr":"(13i / 5i)","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"DIV_I","expr":"(5i / 13i)","expected":[]}
+{"op":"DIV_I","expr":"(13i / 0i)","expected":[]}
+{"op":"DIV_I","expr":"(6i / 3i)","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"DIV_I64","expr":"((__int64)13i / (__int64)5i)","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"DIV_I64","expr":"((__int64)5i / (__int64)13i)","expected":[]}
+{"op":"DIV_I64","expr":"((__int64)13i / (__int64)0i)","expected":[]}
+{"op":"DIV_I64","expr":"((__int64)6i / (__int64)3i)","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"DIV_IF","expr":"(13i / 5.5)","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"DIV_IF","expr":"(5i / 13.5)","expected":[]}
+{"op":"DIV_IF","expr":"(13i / 0.0)","expected":["(constant) array index out of bounds (0 <= -1 < 1)"]}
+{"op":"DIV_IF","expr":"(6i / 3.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"DIV_U","expr":"((__uint)13i / (__uint)5i)","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"DIV_U","expr":"((__uint)5i / (__uint)13i)","expected":[]}
+{"op":"DIV_U","expr":"((__uint)13i / (__uint)0i)","expected":[]}
+{"op":"DIV_U","expr":"((__uint)6i / (__uint)3i)","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"DIV_U64","expr":"((__uint64)13i % (__uint64)5i)","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"DIV_U64","expr":"((__uint64)5i % (__uint64)13i)","expected":[]}
+{"op":"DIV_U64","expr":"((__uint64)13i % (__uint64)0i)","expected":[]}
+{"op":"DIV_U64","expr":"((__uint64)6i % (__uint64)3i)","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"EQ_F","expr":"(13.5 == 5.5)","expected":[]}
+{"op":"EQ_F","expr":"(5.5 == 13.5)","expected":[]}
+{"op":"EQ_F","expr":"(13.5 == 0.0)","expected":[]}
+{"op":"EQ_F","expr":"(6.5 == 3.5)","expected":[]}
+{"op":"EQ_FI","expr":"(13.5 == 5i)","expected":[]}
+{"op":"EQ_FI","expr":"(5.5 == 13i)","expected":[]}
+{"op":"EQ_FI","expr":"(13.5 == 0i)","expected":[]}
+{"op":"EQ_FI","expr":"(6.5 == 3i)","expected":[]}
+{"op":"EQ_I","expr":"(13i == 5i)","expected":[]}
+{"op":"EQ_I","expr":"(5i == 13i)","expected":[]}
+{"op":"EQ_I","expr":"(13i == 0i)","expected":[]}
+{"op":"EQ_I","expr":"(6i == 3i)","expected":[]}
+{"op":"EQ_I64","expr":"((__int64)13i == (__int64)5i)","expected":[]}
+{"op":"EQ_I64","expr":"((__int64)5i == (__int64)13i)","expected":[]}
+{"op":"EQ_I64","expr":"((__int64)13i == (__int64)0i)","expected":[]}
+{"op":"EQ_I64","expr":"((__int64)6i == (__int64)3i)","expected":[]}
+{"op":"EQ_IF","expr":"(13i == 5.5)","expected":[]}
+{"op":"EQ_IF","expr":"(5i == 13.5)","expected":[]}
+{"op":"EQ_IF","expr":"(13i == 0.0)","expected":[]}
+{"op":"EQ_IF","expr":"(6i == 3.5)","expected":[]}
+{"op":"GE_FI","expr":"(13.5 >= 5i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GE_FI","expr":"(5.5 >= 13i)","expected":[]}
+{"op":"GE_FI","expr":"(13.5 >= 0i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GE_FI","expr":"(6.5 >= 3i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GE_I","expr":"(13i >= 5i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GE_I","expr":"(5i >= 13i)","expected":[]}
+{"op":"GE_I","expr":"(13i >= 0i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GE_I","expr":"(6i >= 3i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GE_IF","expr":"(13i >= 5.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GE_IF","expr":"(5i >= 13.5)","expected":[]}
+{"op":"GE_IF","expr":"(13i >= 0.0)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GE_IF","expr":"(6i >= 3.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GT_FI","expr":"(13.5 > 5i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GT_FI","expr":"(5.5 > 13i)","expected":[]}
+{"op":"GT_FI","expr":"(13.5 > 0i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GT_FI","expr":"(6.5 > 3i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GT_I","expr":"(13i > 5i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GT_I","expr":"(5i > 13i)","expected":[]}
+{"op":"GT_I","expr":"(13i > 0i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GT_I","expr":"(6i > 3i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GT_IF","expr":"(13i > 5.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GT_IF","expr":"(5i > 13.5)","expected":[]}
+{"op":"GT_IF","expr":"(13i > 0.0)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GT_IF","expr":"(6i > 3.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LE_FI","expr":"(13.5 <= 5i)","expected":[]}
+{"op":"LE_FI","expr":"(5.5 <= 13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LE_FI","expr":"(13.5 <= 0i)","expected":[]}
+{"op":"LE_FI","expr":"(6.5 <= 3i)","expected":[]}
+{"op":"LE_I","expr":"(13i <= 5i)","expected":[]}
+{"op":"LE_I","expr":"(5i <= 13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LE_I","expr":"(13i <= 0i)","expected":[]}
+{"op":"LE_I","expr":"(6i <= 3i)","expected":[]}
+{"op":"LE_I64","expr":"((__int64)13i <= (__int64)5i)","expected":[]}
+{"op":"LE_I64","expr":"((__int64)5i <= (__int64)13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LE_I64","expr":"((__int64)13i <= (__int64)0i)","expected":[]}
+{"op":"LE_I64","expr":"((__int64)6i <= (__int64)3i)","expected":[]}
+{"op":"LE_IF","expr":"(13i <= 5.5)","expected":[]}
+{"op":"LE_IF","expr":"(5i <= 13.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LE_IF","expr":"(13i <= 0.0)","expected":[]}
+{"op":"LE_IF","expr":"(6i <= 3.5)","expected":[]}
+{"op":"LE_U","expr":"((__uint)13i <= (__uint)5i)","expected":[]}
+{"op":"LE_U","expr":"((__uint)5i <= (__uint)13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LE_U","expr":"((__uint)13i <= (__uint)0i)","expected":[]}
+{"op":"LE_U","expr":"((__uint)6i <= (__uint)3i)","expected":[]}
+{"op":"LE_U64","expr":"((__uint64)13i < (__uint64)5i)","expected":[]}
+{"op":"LE_U64","expr":"((__uint64)5i < (__uint64)13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LE_U64","expr":"((__uint64)13i < (__uint64)0i)","expected":[]}
+{"op":"LE_U64","expr":"((__uint64)6i < (__uint64)3i)","expected":[]}
+{"op":"LSHIFT_F","expr":"(13.5 << 5.5)","expected":["Constant float operand 13.500000 will be truncated to 13","Constant float operand 5.500000 will be truncated to 5","(constant) array index out of bounds (0 <= 416 < 1)"]}
+{"op":"LSHIFT_F","expr":"(5.5 << 13.5)","expected":["Constant float operand 5.500000 will be truncated to 5","Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 40960 < 1)"]}
+{"op":"LSHIFT_F","expr":"(13.5 << 0.0)","expected":["Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"LSHIFT_F","expr":"(6.5 << 3.5)","expected":["Constant float operand 6.500000 will be truncated to 6","Constant float operand 3.500000 will be truncated to 3","(constant) array index out of bounds (0 <= 48 < 1)"]}
+{"op":"LSHIFT_FI","expr":"(13.5 << 5i)","expected":["Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 416 < 1)"]}
+{"op":"LSHIFT_FI","expr":"(5.5 << 13i)","expected":["Constant float operand 5.500000 will be truncated to 5","(constant) array index out of bounds (0 <= 40960 < 1)"]}
+{"op":"LSHIFT_FI","expr":"(13.5 << 0i)","expected":["Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"LSHIFT_FI","expr":"(6.5 << 3i)","expected":["Constant float operand 6.500000 will be truncated to 6","(constant) array index out of bounds (0 <= 48 < 1)"]}
+{"op":"LSHIFT_I","expr":"(13i << 5i)","expected":["(constant) array index out of bounds (0 <= 416 < 1)"]}
+{"op":"LSHIFT_I","expr":"(5i << 13i)","expected":["(constant) array index out of bounds (0 <= 40960 < 1)"]}
+{"op":"LSHIFT_I","expr":"(13i << 0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"LSHIFT_I","expr":"(6i << 3i)","expected":["(constant) array index out of bounds (0 <= 48 < 1)"]}
+{"op":"LSHIFT_I64I","expr":"((__int64)13i << 5i)","expected":["(constant) array index out of bounds (0 <= 416 < 1)"]}
+{"op":"LSHIFT_I64I","expr":"((__int64)5i << 13i)","expected":["(constant) array index out of bounds (0 <= 40960 < 1)"]}
+{"op":"LSHIFT_I64I","expr":"((__int64)13i << 0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"LSHIFT_I64I","expr":"((__int64)6i << 3i)","expected":["(constant) array index out of bounds (0 <= 48 < 1)"]}
+{"op":"LSHIFT_IF","expr":"(13i << 5.5)","expected":["Constant float operand 5.500000 will be truncated to 5","(constant) array index out of bounds (0 <= 416 < 1)"]}
+{"op":"LSHIFT_IF","expr":"(5i << 13.5)","expected":["Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 40960 < 1)"]}
+{"op":"LSHIFT_IF","expr":"(13i << 0.0)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"LSHIFT_IF","expr":"(6i << 3.5)","expected":["Constant float operand 3.500000 will be truncated to 3","(constant) array index out of bounds (0 <= 48 < 1)"]}
+{"op":"LT_FI","expr":"(13.5 < 5i)","expected":[]}
+{"op":"LT_FI","expr":"(5.5 < 13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LT_FI","expr":"(13.5 < 0i)","expected":[]}
+{"op":"LT_FI","expr":"(6.5 < 3i)","expected":[]}
+{"op":"LT_I","expr":"(13i < 5i)","expected":[]}
+{"op":"LT_I","expr":"(5i < 13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LT_I","expr":"(13i < 0i)","expected":[]}
+{"op":"LT_I","expr":"(6i < 3i)","expected":[]}
+{"op":"LT_I64","expr":"((__int64)13i < (__int64)5i)","expected":[]}
+{"op":"LT_I64","expr":"((__int64)5i < (__int64)13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LT_I64","expr":"((__int64)13i < (__int64)0i)","expected":[]}
+{"op":"LT_I64","expr":"((__int64)6i < (__int64)3i)","expected":[]}
+{"op":"LT_IF","expr":"(13i < 5.5)","expected":[]}
+{"op":"LT_IF","expr":"(5i < 13.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LT_IF","expr":"(13i < 0.0)","expected":[]}
+{"op":"LT_IF","expr":"(6i < 3.5)","expected":[]}
+{"op":"LT_U","expr":"((__uint)13i < (__uint)5i)","expected":[]}
+{"op":"LT_U","expr":"((__uint)5i < (__uint)13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LT_U","expr":"((__uint)13i < (__uint)0i)","expected":[]}
+{"op":"LT_U","expr":"((__uint)6i < (__uint)3i)","expected":[]}
+{"op":"LT_U64","expr":"((__uint64)13i < (__uint64)5i)","expected":[]}
+{"op":"LT_U64","expr":"((__uint64)5i < (__uint64)13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LT_U64","expr":"((__uint64)13i < (__uint64)0i)","expected":[]}
+{"op":"LT_U64","expr":"((__uint64)6i < (__uint64)3i)","expected":[]}
+{"op":"MOD_F","expr":"(13.5 % 5.5)","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"MOD_F","expr":"(5.5 % 13.5)","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"MOD_F","expr":"(13.5 % 0.0)","expected":["Constant float operand inf will be truncated to 2147483647","Constant float operand inf will be truncated to 2147483647","(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"MOD_F","expr":"(6.5 % 3.5)","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"op":"MOD_I","expr":"(13i % 5i)","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"op":"MOD_I","expr":"(5i % 13i)","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"MOD_I","expr":"(13i % 0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"MOD_I","expr":"(6i % 3i)","expected":[]}
+{"op":"MOD_U","expr":"((__uint)13i % (__uint)5i)","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"op":"MOD_U","expr":"((__uint)5i % (__uint)13i)","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"MOD_U","expr":"((__uint)13i % (__uint)0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"MOD_U","expr":"((__uint)6i % (__uint)3i)","expected":[]}
+{"op":"MUL_F","expr":"(13.5 * 5.5)","expected":["(constant) array index out of bounds (0 <= 74 < 1)"]}
+{"op":"MUL_F","expr":"(5.5 * 13.5)","expected":["(constant) array index out of bounds (0 <= 74 < 1)"]}
+{"op":"MUL_F","expr":"(13.5 * 0.0)","expected":[]}
+{"op":"MUL_F","expr":"(6.5 * 3.5)","expected":["(constant) array index out of bounds (0 <= 22 < 1)"]}
+{"op":"MUL_FI","expr":"(13.5 * 5i)","expected":["(constant) array index out of bounds (0 <= 67 < 1)"]}
+{"op":"MUL_FI","expr":"(5.5 * 13i)","expected":["(constant) array index out of bounds (0 <= 71 < 1)"]}
+{"op":"MUL_FI","expr":"(13.5 * 0i)","expected":[]}
+{"op":"MUL_FI","expr":"(6.5 * 3i)","expected":["(constant) array index out of bounds (0 <= 19 < 1)"]}
+{"op":"MUL_I","expr":"(13i * 5i)","expected":["(constant) array index out of bounds (0 <= 65 < 1)"]}
+{"op":"MUL_I","expr":"(5i * 13i)","expected":["(constant) array index out of bounds (0 <= 65 < 1)"]}
+{"op":"MUL_I","expr":"(13i * 0i)","expected":[]}
+{"op":"MUL_I","expr":"(6i * 3i)","expected":["(constant) array index out of bounds (0 <= 18 < 1)"]}
+{"op":"MUL_I64","expr":"((__int64)13i * (__int64)5i)","expected":["(constant) array index out of bounds (0 <= 65 < 1)"]}
+{"op":"MUL_I64","expr":"((__int64)5i * (__int64)13i)","expected":["(constant) array index out of bounds (0 <= 65 < 1)"]}
+{"op":"MUL_I64","expr":"((__int64)13i * (__int64)0i)","expected":[]}
+{"op":"MUL_I64","expr":"((__int64)6i * (__int64)3i)","expected":["(constant) array index out of bounds (0 <= 18 < 1)"]}
+{"op":"MUL_IF","expr":"(13i * 5.5)","expected":["(constant) array index out of bounds (0 <= 71 < 1)"]}
+{"op":"MUL_IF","expr":"(5i * 13.5)","expected":["(constant) array index out of bounds (0 <= 67 < 1)"]}
+{"op":"MUL_IF","expr":"(13i * 0.0)","expected":[]}
+{"op":"MUL_IF","expr":"(6i * 3.5)","expected":["(constant) array index out of bounds (0 <= 21 < 1)"]}
+{"op":"MUL_V","expr":"('13 5 2' * '5 2 7')","expected":["(constant) array index out of bounds (0 <= 89 < 1)"]}
+{"op":"MUL_V","expr":"('5 2 7' * '13 5 2')","expected":["(constant) array index out of bounds (0 <= 89 < 1)"]}
+{"op":"MUL_V","expr":"('13 5 2' * '0 0 0')","expected":[]}
+{"op":"MUL_V","expr":"('6 3 1' * '3 1 4')","expected":["(constant) array index out of bounds (0 <= 25 < 1)"]}
+{"op":"NE_F","expr":"(13.5 != 5.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_F","expr":"(5.5 != 13.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_F","expr":"(13.5 != 0.0)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_F","expr":"(6.5 != 3.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_FI","expr":"(13.5 != 5i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_FI","expr":"(5.5 != 13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_FI","expr":"(13.5 != 0i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_FI","expr":"(6.5 != 3i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_I","expr":"(13i != 5i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_I","expr":"(5i != 13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_I","expr":"(13i != 0i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_I","expr":"(6i != 3i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_I64","expr":"((__int64)13i != (__int64)5i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_I64","expr":"((__int64)5i != (__int64)13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_I64","expr":"((__int64)13i != (__int64)0i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_I64","expr":"((__int64)6i != (__int64)3i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_IF","expr":"(13i != 5.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_IF","expr":"(5i != 13.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_IF","expr":"(13i != 0.0)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_IF","expr":"(6i != 3.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_F","expr":"(13.5 || 5.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_F","expr":"(5.5 || 13.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_F","expr":"(13.5 || 0.0)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_F","expr":"(6.5 || 3.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_FI","expr":"(13.5 || 5i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_FI","expr":"(5.5 || 13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_FI","expr":"(13.5 || 0i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_FI","expr":"(6.5 || 3i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_I","expr":"(13i || 5i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_I","expr":"(5i || 13i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_I","expr":"(13i || 0i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_I","expr":"(6i || 3i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_IF","expr":"(13i || 5.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_IF","expr":"(5i || 13.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_IF","expr":"(13i || 0.0)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_IF","expr":"(6i || 3.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"RSHIFT_F","expr":"(13.5 >> 5.5)","expected":["Constant float operand 13.500000 will be truncated to 13","Constant float operand 5.500000 will be truncated to 5"]}
+{"op":"RSHIFT_F","expr":"(5.5 >> 13.5)","expected":["Constant float operand 5.500000 will be truncated to 5","Constant float operand 13.500000 will be truncated to 13"]}
+{"op":"RSHIFT_F","expr":"(13.5 >> 0.0)","expected":["Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"RSHIFT_F","expr":"(6.5 >> 3.5)","expected":["Constant float operand 6.500000 will be truncated to 6","Constant float operand 3.500000 will be truncated to 3"]}
+{"op":"RSHIFT_FI","expr":"(13.5 >> 5i)","expected":["Constant float operand 13.500000 will be truncated to 13"]}
+{"op":"RSHIFT_FI","expr":"(5.5 >> 13i)","expected":["Constant float operand 5.500000 will be truncated to 5"]}
+{"op":"RSHIFT_FI","expr":"(13.5 >> 0i)","expected":["Constant float operand 13.500000 will be truncated to 13","(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"RSHIFT_FI","expr":"(6.5 >> 3i)","expected":["Constant float operand 6.500000 will be truncated to 6"]}
+{"op":"RSHIFT_I","expr":"(13i >> 5i)","expected":[]}
+{"op":"RSHIFT_I","expr":"(5i >> 13i)","expected":[]}
+{"op":"RSHIFT_I","expr":"(13i >> 0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"RSHIFT_I","expr":"(6i >> 3i)","expected":[]}
+{"op":"RSHIFT_I64I","expr":"((__int64)13i >> 5i)","expected":[]}
+{"op":"RSHIFT_I64I","expr":"((__int64)5i >> 13i)","expected":[]}
+{"op":"RSHIFT_I64I","expr":"((__int64)13i >> 0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"RSHIFT_I64I","expr":"((__int64)6i >> 3i)","expected":[]}
+{"op":"RSHIFT_IF","expr":"(13i >> 5.5)","expected":["Constant float operand 5.500000 will be truncated to 5"]}
+{"op":"RSHIFT_IF","expr":"(5i >> 13.5)","expected":["Constant float operand 13.500000 will be truncated to 13"]}
+{"op":"RSHIFT_IF","expr":"(13i >> 0.0)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"RSHIFT_IF","expr":"(6i >> 3.5)","expected":["Constant float operand 3.500000 will be truncated to 3"]}
+{"op":"RSHIFT_U","expr":"((__uint)13i >> 5i)","expected":[]}
+{"op":"RSHIFT_U","expr":"((__uint)5i >> 13i)","expected":[]}
+{"op":"RSHIFT_U","expr":"((__uint)13i >> 0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"RSHIFT_U","expr":"((__uint)6i >> 3i)","expected":[]}
+{"op":"SUB_F","expr":"(13.5 - 5.5)","expected":["(constant) array index out of bounds (0 <= 8 < 1)"]}
+{"op":"SUB_F","expr":"(5.5 - 13.5)","expected":["(constant) array index out of bounds (0 <= -8 < 1)"]}
+{"op":"SUB_F","expr":"(13.5 - 0.0)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"SUB_F","expr":"(6.5 - 3.5)","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"op":"SUB_FI","expr":"(13.5 - 5i)","expected":["(constant) array index out of bounds (0 <= 8 < 1)"]}
+{"op":"SUB_FI","expr":"(5.5 - 13i)","expected":["(constant) array index out of bounds (0 <= -7 < 1)"]}
+{"op":"SUB_FI","expr":"(13.5 - 0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"SUB_FI","expr":"(6.5 - 3i)","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"op":"SUB_I","expr":"(13i - 5i)","expected":["(constant) array index out of bounds (0 <= 8 < 1)"]}
+{"op":"SUB_I","expr":"(5i - 13i)","expected":["(constant) array index out of bounds (0 <= -8 < 1)"]}
+{"op":"SUB_I","expr":"(13i - 0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"SUB_I","expr":"(6i - 3i)","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"op":"SUB_I64","expr":"((__int64)13i - (__int64)5i)","expected":["(constant) array index out of bounds (0 <= 8 < 1)"]}
+{"op":"SUB_I64","expr":"((__int64)5i - (__int64)13i)","expected":["(constant) array index out of bounds (0 <= -8 < 1)"]}
+{"op":"SUB_I64","expr":"((__int64)13i - (__int64)0i)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"SUB_I64","expr":"((__int64)6i - (__int64)3i)","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"op":"SUB_IF","expr":"(13i - 5.5)","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"SUB_IF","expr":"(5i - 13.5)","expected":["(constant) array index out of bounds (0 <= -8 < 1)"]}
+{"op":"SUB_IF","expr":"(13i - 0.0)","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"SUB_IF","expr":"(6i - 3.5)","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"ADD_F","expr":"(7.5 + 7.5)","expected":["(constant) array index out of bounds (0 <= 15 < 1)"]}
+{"op":"ADD_FI","expr":"(7.5 + 7i)","expected":["(constant) array index out of bounds (0 <= 14 < 1)"]}
+{"op":"ADD_I","expr":"(7i + 7i)","expected":["(constant) array index out of bounds (0 <= 14 < 1)"]}
+{"op":"ADD_I64","expr":"((__int64)7i + (__int64)7i)","expected":["(constant) array index out of bounds (0 <= 14 < 1)"]}
+{"op":"ADD_IF","expr":"(7i + 7.5)","expected":["(constant) array index out of bounds (0 <= 14 < 1)"]}
+{"op":"ADD_V","expr":"(('13 5 2' + '5 2 7'))[0]","expected":["(constant) array index out of bounds (0 <= 18 < 1)"]}
+{"op":"ADD_V","expr":"(('13 5 2' + '5 2 7'))[1]","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"ADD_V","expr":"(('13 5 2' + '5 2 7'))[2]","expected":["(constant) array index out of bounds (0 <= 9 < 1)"]}
+{"op":"ADD_V","expr":"(('5 2 7' + '13 5 2'))[0]","expected":["(constant) array index out of bounds (0 <= 18 < 1)"]}
+{"op":"ADD_V","expr":"(('5 2 7' + '13 5 2'))[1]","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"ADD_V","expr":"(('5 2 7' + '13 5 2'))[2]","expected":["(constant) array index out of bounds (0 <= 9 < 1)"]}
+{"op":"ADD_V","expr":"(('6 3 1' + '3 1 4'))[0]","expected":["(constant) array index out of bounds (0 <= 9 < 1)"]}
+{"op":"ADD_V","expr":"(('6 3 1' + '3 1 4'))[1]","expected":["(constant) array index out of bounds (0 <= 4 < 1)"]}
+{"op":"ADD_V","expr":"(('6 3 1' + '3 1 4'))[2]","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"ADD_V","expr":"(('7 3 1' + '7 3 1'))[0]","expected":["(constant) array index out of bounds (0 <= 14 < 1)"]}
+{"op":"ADD_V","expr":"(('7 3 1' + '7 3 1'))[1]","expected":["(constant) array index out of bounds (0 <= 6 < 1)"]}
+{"op":"ADD_V","expr":"(('7 3 1' + '7 3 1'))[2]","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"AND_F","expr":"(7.5 && 7.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"AND_FI","expr":"(7.5 && 7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"AND_I","expr":"(7i && 7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"AND_IF","expr":"(7i && 7.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"BITAND","expr":"(7.5 & 7.5)","expected":["Constant float operand 7.500000 will be truncated to 7","Constant float operand 7.500000 will be truncated to 7","(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITAND_FI","expr":"(7.5 & 7i)","expected":["Constant float operand 7.500000 will be truncated to 7","(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITAND_I","expr":"(7i & 7i)","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITAND_I64","expr":"((__int64)7i & (__int64)7i)","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITAND_IF","expr":"(7i & 7.5)","expected":["Constant float operand 7.500000 will be truncated to 7","(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITAND_V","expr":"(('13 5 2' & '5 2 7'))[0]","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITAND_V","expr":"(('13 5 2' & '5 2 7'))[1]","expected":[]}
+{"op":"BITAND_V","expr":"(('13 5 2' & '5 2 7'))[2]","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"BITAND_V","expr":"(('5 2 7' & '13 5 2'))[0]","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITAND_V","expr":"(('5 2 7' & '13 5 2'))[1]","expected":[]}
+{"op":"BITAND_V","expr":"(('5 2 7' & '13 5 2'))[2]","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"BITAND_V","expr":"(('6 3 1' & '3 1 4'))[0]","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"BITAND_V","expr":"(('6 3 1' & '3 1 4'))[1]","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"BITAND_V","expr":"(('6 3 1' & '3 1 4'))[2]","expected":[]}
+{"op":"BITAND_V","expr":"(('7 3 1' & '7 3 1'))[0]","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITAND_V","expr":"(('7 3 1' & '7 3 1'))[1]","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"op":"BITAND_V","expr":"(('7 3 1' & '7 3 1'))[2]","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"BITOR","expr":"(7.5 | 7.5)","expected":["Constant float operand 7.500000 will be truncated to 7","Constant float operand 7.500000 will be truncated to 7","(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITOR_FI","expr":"(7.5 | 7i)","expected":["Constant float operand 7.500000 will be truncated to 7","(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITOR_I","expr":"(7i | 7i)","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITOR_I64","expr":"((__int64)7i | (__int64)7i)","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITOR_IF","expr":"(7i | 7.5)","expected":["Constant float operand 7.500000 will be truncated to 7","(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITOR_V","expr":"(('13 5 2' | '5 2 7'))[0]","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR_V","expr":"(('13 5 2' | '5 2 7'))[1]","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITOR_V","expr":"(('13 5 2' | '5 2 7'))[2]","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITOR_V","expr":"(('5 2 7' | '13 5 2'))[0]","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"op":"BITOR_V","expr":"(('5 2 7' | '13 5 2'))[1]","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITOR_V","expr":"(('5 2 7' | '13 5 2'))[2]","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITOR_V","expr":"(('6 3 1' | '3 1 4'))[0]","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITOR_V","expr":"(('6 3 1' | '3 1 4'))[1]","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"op":"BITOR_V","expr":"(('6 3 1' | '3 1 4'))[2]","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITOR_V","expr":"(('7 3 1' | '7 3 1'))[0]","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITOR_V","expr":"(('7 3 1' | '7 3 1'))[1]","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"op":"BITOR_V","expr":"(('7 3 1' | '7 3 1'))[2]","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"BITXOR_F","expr":"(7.5 ^ 7.5)","expected":["Constant float operand 7.500000 will be truncated to 7","Constant float operand 7.500000 will be truncated to 7"]}
+{"op":"BITXOR_I","expr":"(7i ^ 7i)","expected":[]}
+{"op":"BITXOR_I64","expr":"((__int64)7i ^ (__int64)7i)","expected":[]}
+{"op":"BITXOR_V","expr":"(('13 5 2' ^ '5 2 7'))[0]","expected":["(constant) array index out of bounds (0 <= 8 < 1)"]}
+{"op":"BITXOR_V","expr":"(('13 5 2' ^ '5 2 7'))[1]","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITXOR_V","expr":"(('13 5 2' ^ '5 2 7'))[2]","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITXOR_V","expr":"(('5 2 7' ^ '13 5 2'))[0]","expected":["(constant) array index out of bounds (0 <= 8 < 1)"]}
+{"op":"BITXOR_V","expr":"(('5 2 7' ^ '13 5 2'))[1]","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"BITXOR_V","expr":"(('5 2 7' ^ '13 5 2'))[2]","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITXOR_V","expr":"(('6 3 1' ^ '3 1 4'))[0]","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITXOR_V","expr":"(('6 3 1' ^ '3 1 4'))[1]","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"BITXOR_V","expr":"(('6 3 1' ^ '3 1 4'))[2]","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"BITXOR_V","expr":"(('7 3 1' ^ '7 3 1'))[0]","expected":[]}
+{"op":"BITXOR_V","expr":"(('7 3 1' ^ '7 3 1'))[1]","expected":[]}
+{"op":"BITXOR_V","expr":"(('7 3 1' ^ '7 3 1'))[2]","expected":[]}
+{"op":"DIV_F","expr":"(7.5 / 7.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"DIV_FI","expr":"(7.5 / 7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"DIV_I","expr":"(7i / 7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"DIV_I64","expr":"((__int64)7i / (__int64)7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"DIV_IF","expr":"(7i / 7.5)","expected":[]}
+{"op":"DIV_U","expr":"((__uint)7i / (__uint)7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"DIV_U64","expr":"((__uint64)7i % (__uint64)7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"EQ_F","expr":"(7.5 == 7.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"EQ_FI","expr":"(7.5 == 7i)","expected":[]}
+{"op":"EQ_I","expr":"(7i == 7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"EQ_I64","expr":"((__int64)7i == (__int64)7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"EQ_IF","expr":"(7i == 7.5)","expected":[]}
+{"op":"GE_FI","expr":"(7.5 >= 7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GE_I","expr":"(7i >= 7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GE_IF","expr":"(7i >= 7.5)","expected":[]}
+{"op":"GT_FI","expr":"(7.5 > 7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"GT_I","expr":"(7i > 7i)","expected":[]}
+{"op":"GT_IF","expr":"(7i > 7.5)","expected":[]}
+{"op":"LE_FI","expr":"(7.5 <= 7i)","expected":[]}
+{"op":"LE_I","expr":"(7i <= 7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LE_I64","expr":"((__int64)7i <= (__int64)7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LE_IF","expr":"(7i <= 7.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LE_U","expr":"((__uint)7i <= (__uint)7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LSHIFT_F","expr":"(7.5 << 7.5)","expected":["Constant float operand 7.500000 will be truncated to 7","Constant float operand 7.500000 will be truncated to 7","(constant) array index out of bounds (0 <= 896 < 1)"]}
+{"op":"LSHIFT_FI","expr":"(7.5 << 7i)","expected":["Constant float operand 7.500000 will be truncated to 7","(constant) array index out of bounds (0 <= 896 < 1)"]}
+{"op":"LSHIFT_I","expr":"(7i << 7i)","expected":["(constant) array index out of bounds (0 <= 896 < 1)"]}
+{"op":"LSHIFT_I64I","expr":"((__int64)7i << 7i)","expected":["(constant) array index out of bounds (0 <= 896 < 1)"]}
+{"op":"LSHIFT_IF","expr":"(7i << 7.5)","expected":["Constant float operand 7.500000 will be truncated to 7","(constant) array index out of bounds (0 <= 896 < 1)"]}
+{"op":"LT_FI","expr":"(7.5 < 7i)","expected":[]}
+{"op":"LT_I","expr":"(7i < 7i)","expected":[]}
+{"op":"LT_I64","expr":"((__int64)7i < (__int64)7i)","expected":[]}
+{"op":"LT_IF","expr":"(7i < 7.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"LT_U","expr":"((__uint)7i < (__uint)7i)","expected":[]}
+{"op":"MOD_F","expr":"(7.5 % 7.5)","expected":[]}
+{"op":"MOD_I","expr":"(7i % 7i)","expected":[]}
+{"op":"MOD_U","expr":"((__uint)7i % (__uint)7i)","expected":[]}
+{"op":"MUL_F","expr":"(7.5 * 7.5)","expected":["(constant) array index out of bounds (0 <= 56 < 1)"]}
+{"op":"MUL_FI","expr":"(7.5 * 7i)","expected":["(constant) array index out of bounds (0 <= 52 < 1)"]}
+{"op":"MUL_FV","expr":"((13.5 * '5 2 7'))[0]","expected":["(constant) array index out of bounds (0 <= 67 < 1)"]}
+{"op":"MUL_FV","expr":"((13.5 * '5 2 7'))[1]","expected":["(constant) array index out of bounds (0 <= 27 < 1)"]}
+{"op":"MUL_FV","expr":"((13.5 * '5 2 7'))[2]","expected":["(constant) array index out of bounds (0 <= 94 < 1)"]}
+{"op":"MUL_FV","expr":"((5.5 * '13 5 2'))[0]","expected":["(constant) array index out of bounds (0 <= 71 < 1)"]}
+{"op":"MUL_FV","expr":"((5.5 * '13 5 2'))[1]","expected":["(constant) array index out of bounds (0 <= 27 < 1)"]}
+{"op":"MUL_FV","expr":"((5.5 * '13 5 2'))[2]","expected":["(constant) array index out of bounds (0 <= 11 < 1)"]}
+{"op":"MUL_FV","expr":"((6.5 * '3 1 4'))[0]","expected":["(constant) array index out of bounds (0 <= 19 < 1)"]}
+{"op":"MUL_FV","expr":"((6.5 * '3 1 4'))[1]","expected":["(constant) array index out of bounds (0 <= 6 < 1)"]}
+{"op":"MUL_FV","expr":"((6.5 * '3 1 4'))[2]","expected":["(constant) array index out of bounds (0 <= 26 < 1)"]}
+{"op":"MUL_FV","expr":"((7.5 * '7 3 1'))[0]","expected":["(constant) array index out of bounds (0 <= 52 < 1)"]}
+{"op":"MUL_FV","expr":"((7.5 * '7 3 1'))[1]","expected":["(constant) array index out of bounds (0 <= 22 < 1)"]}
+{"op":"MUL_FV","expr":"((7.5 * '7 3 1'))[2]","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"MUL_I","expr":"(7i * 7i)","expected":["(constant) array index out of bounds (0 <= 49 < 1)"]}
+{"op":"MUL_I64","expr":"((__int64)7i * (__int64)7i)","expected":["(constant) array index out of bounds (0 <= 49 < 1)"]}
+{"op":"MUL_IF","expr":"(7i * 7.5)","expected":["(constant) array index out of bounds (0 <= 52 < 1)"]}
+{"op":"MUL_IV","expr":"((13i * '5 2 7'))[0]","expected":["(constant) array index out of bounds (0 <= 65 < 1)"]}
+{"op":"MUL_IV","expr":"((13i * '5 2 7'))[1]","expected":["(constant) array index out of bounds (0 <= 26 < 1)"]}
+{"op":"MUL_IV","expr":"((13i * '5 2 7'))[2]","expected":["(constant) array index out of bounds (0 <= 91 < 1)"]}
+{"op":"MUL_IV","expr":"((5i * '13 5 2'))[0]","expected":["(constant) array index out of bounds (0 <= 65 < 1)"]}
+{"op":"MUL_IV","expr":"((5i * '13 5 2'))[1]","expected":["(constant) array index out of bounds (0 <= 25 < 1)"]}
+{"op":"MUL_IV","expr":"((5i * '13 5 2'))[2]","expected":["(constant) array index out of bounds (0 <= 10 < 1)"]}
+{"op":"MUL_IV","expr":"((6i * '3 1 4'))[0]","expected":["(constant) array index out of bounds (0 <= 18 < 1)"]}
+{"op":"MUL_IV","expr":"((6i * '3 1 4'))[1]","expected":["(constant) array index out of bounds (0 <= 6 < 1)"]}
+{"op":"MUL_IV","expr":"((6i * '3 1 4'))[2]","expected":["(constant) array index out of bounds (0 <= 24 < 1)"]}
+{"op":"MUL_IV","expr":"((7i * '7 3 1'))[0]","expected":["(constant) array index out of bounds (0 <= 49 < 1)"]}
+{"op":"MUL_IV","expr":"((7i * '7 3 1'))[1]","expected":["(constant) array index out of bounds (0 <= 21 < 1)"]}
+{"op":"MUL_IV","expr":"((7i * '7 3 1'))[2]","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"MUL_V","expr":"('7 3 1' * '7 3 1')","expected":["(constant) array index out of bounds (0 <= 59 < 1)"]}
+{"op":"MUL_VF","expr":"(('13 5 2' * 5.5))[0]","expected":["(constant) array index out of bounds (0 <= 71 < 1)"]}
+{"op":"MUL_VF","expr":"(('13 5 2' * 5.5))[1]","expected":["(constant) array index out of bounds (0 <= 27 < 1)"]}
+{"op":"MUL_VF","expr":"(('13 5 2' * 5.5))[2]","expected":["(constant) array index out of bounds (0 <= 11 < 1)"]}
+{"op":"MUL_VF","expr":"(('5 2 7' * 13.5))[0]","expected":["(constant) array index out of bounds (0 <= 67 < 1)"]}
+{"op":"MUL_VF","expr":"(('5 2 7' * 13.5))[1]","expected":["(constant) array index out of bounds (0 <= 27 < 1)"]}
+{"op":"MUL_VF","expr":"(('5 2 7' * 13.5))[2]","expected":["(constant) array index out of bounds (0 <= 94 < 1)"]}
+{"op":"MUL_VF","expr":"(('6 3 1' * 3.5))[0]","expected":["(constant) array index out of bounds (0 <= 21 < 1)"]}
+{"op":"MUL_VF","expr":"(('6 3 1' * 3.5))[1]","expected":["(constant) array index out of bounds (0 <= 10 < 1)"]}
+{"op":"MUL_VF","expr":"(('6 3 1' * 3.5))[2]","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"op":"MUL_VF","expr":"(('7 3 1' * 7.5))[0]","expected":["(constant) array index out of bounds (0 <= 52 < 1)"]}
+{"op":"MUL_VF","expr":"(('7 3 1' * 7.5))[1]","expected":["(constant) array index out of bounds (0 <= 22 < 1)"]}
+{"op":"MUL_VF","expr":"(('7 3 1' * 7.5))[2]","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"MUL_VI","expr":"(('13 5 2' * 5i))[0]","expected":["(constant) array index out of bounds (0 <= 65 < 1)"]}
+{"op":"MUL_VI","expr":"(('13 5 2' * 5i))[1]","expected":["(constant) array index out of bounds (0 <= 25 < 1)"]}
+{"op":"MUL_VI","expr":"(('13 5 2' * 5i))[2]","expected":["(constant) array index out of bounds (0 <= 10 < 1)"]}
+{"op":"MUL_VI","expr":"(('5 2 7' * 13i))[0]","expected":["(constant) array index out of bounds (0 <= 65 < 1)"]}
+{"op":"MUL_VI","expr":"(('5 2 7' * 13i))[1]","expected":["(constant) array index out of bounds (0 <= 26 < 1)"]}
+{"op":"MUL_VI","expr":"(('5 2 7' * 13i))[2]","expected":["(constant) array index out of bounds (0 <= 91 < 1)"]}
+{"op":"MUL_VI","expr":"(('6 3 1' * 3i))[0]","expected":["(constant) array index out of bounds (0 <= 18 < 1)"]}
+{"op":"MUL_VI","expr":"(('6 3 1' * 3i))[1]","expected":["(constant) array index out of bounds (0 <= 9 < 1)"]}
+{"op":"MUL_VI","expr":"(('6 3 1' * 3i))[2]","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"op":"MUL_VI","expr":"(('7 3 1' * 7i))[0]","expected":["(constant) array index out of bounds (0 <= 49 < 1)"]}
+{"op":"MUL_VI","expr":"(('7 3 1' * 7i))[1]","expected":["(constant) array index out of bounds (0 <= 21 < 1)"]}
+{"op":"MUL_VI","expr":"(('7 3 1' * 7i))[2]","expected":["(constant) array index out of bounds (0 <= 7 < 1)"]}
+{"op":"NE_F","expr":"(7.5 != 7.5)","expected":[]}
+{"op":"NE_FI","expr":"(7.5 != 7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"NE_I","expr":"(7i != 7i)","expected":[]}
+{"op":"NE_I64","expr":"((__int64)7i != (__int64)7i)","expected":[]}
+{"op":"NE_IF","expr":"(7i != 7.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_F","expr":"(7.5 || 7.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_FI","expr":"(7.5 || 7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_I","expr":"(7i || 7i)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"OR_IF","expr":"(7i || 7.5)","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"op":"RSHIFT_F","expr":"(7.5 >> 7.5)","expected":["Constant float operand 7.500000 will be truncated to 7","Constant float operand 7.500000 will be truncated to 7"]}
+{"op":"RSHIFT_FI","expr":"(7.5 >> 7i)","expected":["Constant float operand 7.500000 will be truncated to 7"]}
+{"op":"RSHIFT_I","expr":"(7i >> 7i)","expected":[]}
+{"op":"RSHIFT_I64I","expr":"((__int64)7i >> 7i)","expected":[]}
+{"op":"RSHIFT_IF","expr":"(7i >> 7.5)","expected":["Constant float operand 7.500000 will be truncated to 7"]}
+{"op":"RSHIFT_U","expr":"((__uint)7i >> 7i)","expected":[]}
+{"op":"SUB_F","expr":"(7.5 - 7.5)","expected":[]}
+{"op":"SUB_FI","expr":"(7.5 - 7i)","expected":[]}
+{"op":"SUB_I","expr":"(7i - 7i)","expected":[]}
+{"op":"SUB_I64","expr":"((__int64)7i - (__int64)7i)","expected":[]}
+{"op":"SUB_IF","expr":"(7i - 7.5)","expected":[]}
+{"op":"SUB_V","expr":"(('13 5 2' - '5 2 7'))[0]","expected":["(constant) array index out of bounds (0 <= 8 < 1)"]}
+{"op":"SUB_V","expr":"(('13 5 2' - '5 2 7'))[1]","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"op":"SUB_V","expr":"(('13 5 2' - '5 2 7'))[2]","expected":["(constant) array index out of bounds (0 <= -5 < 1)"]}
+{"op":"SUB_V","expr":"(('5 2 7' - '13 5 2'))[0]","expected":["(constant) array index out of bounds (0 <= -8 < 1)"]}
+{"op":"SUB_V","expr":"(('5 2 7' - '13 5 2'))[1]","expected":["(constant) array index out of bounds (0 <= -3 < 1)"]}
+{"op":"SUB_V","expr":"(('5 2 7' - '13 5 2'))[2]","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"op":"SUB_V","expr":"(('6 3 1' - '3 1 4'))[0]","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"op":"SUB_V","expr":"(('6 3 1' - '3 1 4'))[1]","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"op":"SUB_V","expr":"(('6 3 1' - '3 1 4'))[2]","expected":["(constant) array index out of bounds (0 <= -3 < 1)"]}
+{"op":"SUB_V","expr":"(('7 3 1' - '7 3 1'))[0]","expected":[]}
+{"op":"SUB_V","expr":"(('7 3 1' - '7 3 1'))[1]","expected":[]}
+{"op":"SUB_V","expr":"(('7 3 1' - '7 3 1'))[2]","expected":[]}

@@ -1,0 +1,86 @@
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)2 + (__double)3)]; };","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)2 + (__double)-7)]; };","expected":["(constant) array index out of bounds (0 <= -5 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(1ul < 2ul)]; };","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(3ul < 2ul)]; };","expected":[]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(1ul <= 2ul)]; };","expected":["Result of comparison is constant"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(3ul <= 2ul)]; };","expected":["Result of comparison is constant"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(2ul > 1ul)]; };","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(18446744073709551615ul < 1ul)]; };","expected":[]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(('3 0 0' ^ '5 0 0') * '1 0 0')]; };","expected":["(constant) array index out of bounds (0 <= 6 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(('3 6 0' ^ '5 3 0') * '0 1 0')]; };","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)3 << 2i)]; };","expected":["(constant) array index out of bounds (0 <= 12 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)3 << 3i)]; };","expected":["(constant) array index out of bounds (0 <= 24 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)24 >> 2i)]; };","expected":["(constant) array index out of bounds (0 <= 6 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)24 >> 3i)]; };","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)12 | (__double)5)]; };","expected":["(constant) array index out of bounds (0 <= 13 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)8 | (__double)1)]; };","expected":["(constant) array index out of bounds (0 <= 9 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(5i % 0i)]; };","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(5i % 3i)]; };","expected":["(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(5u % 0u)]; };","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(7u % 4u)]; };","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(0 || 0)]; };","expected":[]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(0 || 2)]; };","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(2 || 0)]; };","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(2 || 3)]; };","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(0.0 || 0.0)]; };","expected":[]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(1.5 || 0.0)]; };","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(5i / 0.0)]; };","expected":["Numerical overflow. inf will be rounded to 2147483647","Constant int operand 9223372036854775807 will be truncated to -1","(constant) array index out of bounds (0 <= -1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(5i / 2.0)]; };","expected":["Numerical overflow. 2.500000 will be rounded to 2","(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(5.0 / 0i)]; };","expected":["Numerical overflow. inf will be rounded to 2147483647","Constant int operand 9223372036854775807 will be truncated to -1","(constant) array index out of bounds (0 <= -1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(5.0 / 2i)]; };","expected":["Numerical overflow. 2.500000 will be rounded to 2","(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((-9223372036854775807l - 1l) / -1l)]; };","expected":["Numerical truncation of 7fffffffffffffff to 0xffffffff.","(constant) array index out of bounds (0 <= -1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((-9223372036854775807l - 1l) / 2l)]; };","expected":["Numerical truncation of c000000000000000 to 0."]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((-9223372036854775807l - 1l) / 1l)]; };","expected":["Numerical truncation of 8000000000000000 to 0."]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(5l / -1l)]; };","expected":["(constant) array index out of bounds (0 <= -5 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(5l / 1l)]; };","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(!'0 0 0')]; };","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(!'1 0 0')]; };","expected":[]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(!'0 0 2')]; };","expected":[]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(~5i)]; };","expected":["(constant) array index out of bounds (0 <= -6 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(~0i)]; };","expected":["(constant) array index out of bounds (0 <= -1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(~-1i)]; };","expected":[]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(__int64)2.5]; };","expected":["Numerical overflow. 2.500000 will be rounded to 2","(constant) array index out of bounds (0 <= 2 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(__int64)3.0]; };","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(__int64)-2.5]; };","expected":["Numerical overflow. -2.500000 will be rounded to -2","(constant) array index out of bounds (0 <= -2 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(-1.0/0.0)]; };","expected":["Numerical overflow. -inf will be rounded to -2147483648","Constant int operand 9223372036854775808 will be truncated to 0"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(1.0/0.0)]; };","expected":["Numerical overflow. inf will be rounded to 2147483647","Constant int operand 9223372036854775807 will be truncated to -1","(constant) array index out of bounds (0 <= -1 < 1)"]}
+{"prelude":9,"source":"void() g = { local float y; float z = y / 0.0; };","expected":[]}
+{"prelude":9,"source":"void() g = { local float y; float z = y / 0i; };","expected":[]}
+{"prelude":9,"source":"void() g = { local int y; int z = y / 0i; };","expected":[]}
+{"prelude":9,"source":"void() g = { local int y; float z = y / 0.0; };","expected":[]}
+{"prelude":9,"source":"void() g = { local void() h = {}; float z = !h; };","expected":[]}
+{"prelude":9,"source":"void() g = { local entity w; float z = !w; };","expected":[]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)2.5 < (__double)3)]; };","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)3 < (__double)3)]; };","expected":[]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)3 <= (__double)3)]; };","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)4 <= (__double)3)]; };","expected":[]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)3 == (__double)3)]; };","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)3 != (__double)3)]; };","expected":[]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)2 == (__double)3)]; };","expected":[]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)2 != (__double)3)]; };","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)3 > (__double)2)]; };","expected":["(constant) array index out of bounds (0 <= 1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)3 >= (__double)4)]; };","expected":[]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)3 << 2i)]; };","expected":["(constant) array index out of bounds (0 <= 12 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)13 >> 2i)]; };","expected":["(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)-13 >> 1i)]; };","expected":["(constant) array index out of bounds (0 <= -7 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)12.5 & (__double)6)]; };","expected":["(constant) array index out of bounds (0 <= 4 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)12 | (__double)3)]; };","expected":["(constant) array index out of bounds (0 <= 15 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)12 ^ (__double)10)]; };","expected":["(constant) array index out of bounds (0 <= 6 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)7 - (__double)9.5)]; };","expected":["Numerical overflow. -2.500000 will be rounded to -2","(constant) array index out of bounds (0 <= -2 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)7 / (__double)2)]; };","expected":["Numerical overflow. 3.500000 will be rounded to 3","(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)7 / (__double)0)]; };","expected":["Numerical overflow. inf will be rounded to 9223372036854775807","Numerical truncation of 7fffffffffffffff to 0xffffffff.","(constant) array index out of bounds (0 <= -1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(16ul >> 2i)]; };","expected":["(constant) array index out of bounds (0 <= 4 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(18446744073709551615ul >> 60i)]; };","expected":["(constant) array index out of bounds (0 <= 15 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(-16l >> 2i)]; };","expected":["(constant) array index out of bounds (0 <= -4 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(5l << 3i)]; };","expected":["(constant) array index out of bounds (0 <= 40 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(13ul / 4ul)]; };","expected":["Numerical overflow. 3.250000 will be rounded to 3","(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(13ul / 0ul)]; };","expected":["Numerical overflow. inf will be rounded to 2147483647","Constant int operand 9223372036854775807 will be truncated to -1","(constant) array index out of bounds (0 <= -1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(13l / 0l)]; };","expected":[]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(-9223372036854775807l / -1l)]; };","expected":["Numerical truncation of 7fffffffffffffff to 0xffffffff.","(constant) array index out of bounds (0 <= -1 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)((__double)2 * 3i)]; };","expected":["(constant) array index out of bounds (0 <= 6 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(3i * (__double)2)]; };","expected":["(constant) array index out of bounds (0 <= 6 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(2.5 * (__double)2)]; };","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(1l + 2.5)]; };","expected":["Numerical overflow. 3.500000 will be rounded to 3","(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(2.5 + 1l)]; };","expected":["Numerical overflow. 3.500000 will be rounded to 3","(constant) array index out of bounds (0 <= 3 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(7ul - 2u)]; };","expected":["(constant) array index out of bounds (0 <= 5 < 1)"]}
+{"prelude":9,"source":"void() g = { x = arr[(int)(7u + 2l)]; };","expected":["(constant) array index out of bounds (0 <= 9 < 1)"]}

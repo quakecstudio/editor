@@ -1,0 +1,293 @@
+{"prelude":6,"source":"void() g = { x_f = -f; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_i = -f; };","expected":[]}
+{"prelude":6,"source":"void() g = { ++f; };","expected":[]}
+{"prelude":6,"source":"void() g = { --f; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = *f; };","expected":["Implicit cast from entity to float"]}
+{"prelude":6,"source":"void() g = { x_i = *f; };","expected":["Implicit cast from entity to __int32"]}
+{"prelude":6,"source":"void() g = { x_f = !f; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = sizeof(f); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = f.length; };","expected":["expected ;, found ."]}
+{"prelude":6,"source":"void() g = { x_v = [f, f, 1]; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_s = @f; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = (f ? 1 : 2); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = -f[0]; };","expected":["expected ;, found ["]}
+{"prelude":6,"source":"void() g = { x_f = -i; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_i = -i; };","expected":[]}
+{"prelude":6,"source":"void() g = { ++i; };","expected":[]}
+{"prelude":6,"source":"void() g = { --i; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = *i; };","expected":["Implicit cast from entity to float"]}
+{"prelude":6,"source":"void() g = { x_i = *i; };","expected":["Implicit cast from entity to __int32"]}
+{"prelude":6,"source":"void() g = { x_f = !i; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = sizeof(i); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = i.length; };","expected":["expected ;, found ."]}
+{"prelude":6,"source":"void() g = { x_v = [i, i, 1]; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_s = @i; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = (i ? 1 : 2); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = -i[0]; };","expected":["expected ;, found ["]}
+{"prelude":6,"source":"void() g = { x_i = -u; };","expected":[]}
+{"prelude":6,"source":"void() g = { ++u; };","expected":[]}
+{"prelude":6,"source":"void() g = { --u; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = *u; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":6,"source":"void() g = { x_i = *u; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":6,"source":"void() g = { x_f = !u; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = sizeof(u); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = u.length; };","expected":["utof emulation: will break if u is big","expected ;, found ."]}
+{"prelude":6,"source":"void() g = { x_s = @u; };","expected":["'@' operator only functions on floats and ints. go figure."]}
+{"prelude":6,"source":"void() g = { x_f = (u ? 1 : 2); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = -l; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_i = -l; };","expected":[]}
+{"prelude":6,"source":"void() g = { ++l; };","expected":[]}
+{"prelude":6,"source":"void() g = { --l; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = *l; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":6,"source":"void() g = { x_i = *l; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":6,"source":"void() g = { x_f = !l; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = sizeof(l); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = l.length; };","expected":["expected ;, found ."]}
+{"prelude":6,"source":"void() g = { x_v = [l, l, 1]; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_s = @l; };","expected":["'@' operator only functions on floats and ints. go figure."]}
+{"prelude":6,"source":"void() g = { x_f = (l ? 1 : 2); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = -l[0]; };","expected":["expected ;, found ["]}
+{"prelude":6,"source":"void() g = { x_f = -ul; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":6,"source":"void() g = { x_i = -ul; };","expected":[]}
+{"prelude":6,"source":"void() g = { ++ul; };","expected":[]}
+{"prelude":6,"source":"void() g = { --ul; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = *ul; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":6,"source":"void() g = { x_i = *ul; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":6,"source":"void() g = { x_f = !ul; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":6,"source":"void() g = { x_f = sizeof(ul); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = ul.length; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614","expected ;, found ."]}
+{"prelude":6,"source":"void() g = { x_s = @ul; };","expected":["'@' operator only functions on floats and ints. go figure."]}
+{"prelude":6,"source":"void() g = { x_f = (ul ? 1 : 2); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = -d; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_i = -d; };","expected":[]}
+{"prelude":6,"source":"void() g = { ++d; };","expected":[]}
+{"prelude":6,"source":"void() g = { --d; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = *d; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":6,"source":"void() g = { x_i = *d; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":6,"source":"void() g = { x_f = !d; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = sizeof(d); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = d.length; };","expected":["expected ;, found ."]}
+{"prelude":6,"source":"void() g = { x_v = [d, d, 1]; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_s = @d; };","expected":["'@' operator only functions on floats and ints. go figure."]}
+{"prelude":6,"source":"void() g = { x_f = (d ? 1 : 2); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = -d[0]; };","expected":["expected ;, found ["]}
+{"prelude":6,"source":"void() g = { x_f = -v; };","expected":["Cannot cast from vector to float"]}
+{"prelude":6,"source":"void() g = { x_i = -v; };","expected":["Cannot cast from vector to __int32"]}
+{"prelude":6,"source":"void() g = { ++v; };","expected":["++ operator on unsupported type"]}
+{"prelude":6,"source":"void() g = { --v; };","expected":["++ operator on unsupported type"]}
+{"prelude":6,"source":"void() g = { x_f = *v; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":6,"source":"void() g = { x_i = *v; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":6,"source":"void() g = { x_f = !v; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = sizeof(v); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = v.length; };","expected":["unsupported vector swizzle '.length'"]}
+{"prelude":6,"source":"void() g = { x_v = [v, v, 1]; };","expected":["Cannot cast from vector to float"]}
+{"prelude":6,"source":"void() g = { x_s = @v; };","expected":["'@' operator only functions on floats and ints. go figure."]}
+{"prelude":6,"source":"void() g = { x_f = (v ? 1 : 2); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = -v[0]; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = -s; };","expected":["type mismatch for -"]}
+{"prelude":6,"source":"void() g = { x_i = -s; };","expected":["type mismatch for -"]}
+{"prelude":6,"source":"void() g = { ++s; };","expected":["++ operator on unsupported type"]}
+{"prelude":6,"source":"void() g = { --s; };","expected":["++ operator on unsupported type"]}
+{"prelude":6,"source":"void() g = { x_f = *s; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_i = *s; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = !s; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = sizeof(s); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = s.length; };","expected":["not a constant"]}
+{"prelude":6,"source":"void() g = { x_v = [s, s, 1]; };","expected":["Implicit cast from string to float","Implicit cast from string to float"]}
+{"prelude":6,"source":"void() g = { x_s = @s; };","expected":["'@' operator only functions on floats and ints. go figure."]}
+{"prelude":6,"source":"void() g = { x_f = (s ? 1 : 2); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = -s[0]; };","expected":["string offsetting emulation: denormals are unsafe","type mismatch for -"]}
+{"prelude":6,"source":"void() g = { x_f = -e; };","expected":["type mismatch for -"]}
+{"prelude":6,"source":"void() g = { x_i = -e; };","expected":["type mismatch for -"]}
+{"prelude":6,"source":"void() g = { ++e; };","expected":["++ operator on unsupported type"]}
+{"prelude":6,"source":"void() g = { --e; };","expected":["++ operator on unsupported type"]}
+{"prelude":6,"source":"void() g = { x_f = *e; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":6,"source":"void() g = { x_i = *e; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":6,"source":"void() g = { x_f = !e; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = sizeof(e); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = e.length; };","expected":["Unknown field \"length\" in class \"entity\""]}
+{"prelude":6,"source":"void() g = { x_v = [e, e, 1]; };","expected":["Implicit cast from entity to float","Implicit cast from entity to float"]}
+{"prelude":6,"source":"void() g = { x_s = @e; };","expected":["'@' operator only functions on floats and ints. go figure."]}
+{"prelude":6,"source":"void() g = { x_f = (e ? 1 : 2); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = -fn; };","expected":["type mismatch for -"]}
+{"prelude":6,"source":"void() g = { x_i = -fn; };","expected":["type mismatch for -"]}
+{"prelude":6,"source":"void() g = { ++fn; };","expected":["++ operator on read-only value"]}
+{"prelude":6,"source":"void() g = { --fn; };","expected":["-- operator on read-only value"]}
+{"prelude":6,"source":"void() g = { x_f = *fn; };","expected":["attempt to dereference function type."]}
+{"prelude":6,"source":"void() g = { x_i = *fn; };","expected":["attempt to dereference function type."]}
+{"prelude":6,"source":"void() g = { x_f = !fn; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = sizeof(fn); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = fn.length; };","expected":["Cannot cast from void() to float"]}
+{"prelude":6,"source":"void() g = { x_v = [fn, fn, 1]; };","expected":["Cannot cast from void() to float"]}
+{"prelude":6,"source":"void() g = { x_s = @fn; };","expected":["'@' operator only functions on floats and ints. go figure."]}
+{"prelude":6,"source":"void() g = { x_f = (fn ? 1 : 2); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = -p; };","expected":["type mismatch for -"]}
+{"prelude":6,"source":"void() g = { x_i = -p; };","expected":["type mismatch for -"]}
+{"prelude":6,"source":"void() g = { ++p; };","expected":[]}
+{"prelude":6,"source":"void() g = { --p; };","expected":["Constant int operand 4294967295 will be truncated to -1"]}
+{"prelude":6,"source":"void() g = { x_f = *p; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_i = *p; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = !p; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = sizeof(p); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = p.length; };","expected":["indirection in float - not a struct or union"]}
+{"prelude":6,"source":"void() g = { x_v = [p, p, 1]; };","expected":["Cannot cast from float* to float"]}
+{"prelude":6,"source":"void() g = { x_s = @p; };","expected":["'@' operator only functions on floats and ints. go figure."]}
+{"prelude":6,"source":"void() g = { x_f = (p ? 1 : 2); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = -p[0]; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = -farr; };","expected":["type mismatch for -"]}
+{"prelude":6,"source":"void() g = { x_i = -farr; };","expected":["type mismatch for -"]}
+{"prelude":6,"source":"void() g = { x_f = *farr; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_i = *farr; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = !farr; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = sizeof(farr); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = farr.length; };","expected":[]}
+{"prelude":6,"source":"void() g = { x_v = [farr, farr, 1]; };","expected":["Cannot cast from float* to float"]}
+{"prelude":6,"source":"void() g = { x_f = (farr ? 1 : 2); };","expected":[]}
+{"prelude":6,"source":"void() g = { x_f = -farr[0]; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = -f; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_i = -f; };","expected":[]}
+{"prelude":7,"source":"void() g = { ++f; };","expected":[]}
+{"prelude":7,"source":"void() g = { --f; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = *f; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":7,"source":"void() g = { x_i = *f; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":7,"source":"void() g = { x_f = !f; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = sizeof(f); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = f.length; };","expected":["expected ;, found ."]}
+{"prelude":7,"source":"void() g = { x_v = [f, f, 1]; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_s = @f; };","expected":["\"@\" - not a name"]}
+{"prelude":7,"source":"void() g = { x_f = (f ? 1 : 2); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = -f[0]; };","expected":["expected ;, found ["]}
+{"prelude":7,"source":"void() g = { x_f = -i; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_i = -i; };","expected":[]}
+{"prelude":7,"source":"void() g = { ++i; };","expected":[]}
+{"prelude":7,"source":"void() g = { --i; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = *i; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":7,"source":"void() g = { x_i = *i; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":7,"source":"void() g = { x_f = !i; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = sizeof(i); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = i.length; };","expected":["expected ;, found ."]}
+{"prelude":7,"source":"void() g = { x_v = [i, i, 1]; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_s = @i; };","expected":["\"@\" - not a name"]}
+{"prelude":7,"source":"void() g = { x_f = (i ? 1 : 2); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = -i[0]; };","expected":["expected ;, found ["]}
+{"prelude":7,"source":"void() g = { x_i = -u; };","expected":[]}
+{"prelude":7,"source":"void() g = { ++u; };","expected":[]}
+{"prelude":7,"source":"void() g = { --u; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = *u; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":7,"source":"void() g = { x_i = *u; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":7,"source":"void() g = { x_f = !u; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = sizeof(u); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = u.length; };","expected":["utof emulation: will break if u is big","expected ;, found ."]}
+{"prelude":7,"source":"void() g = { x_s = @u; };","expected":["\"@\" - not a name"]}
+{"prelude":7,"source":"void() g = { x_f = (u ? 1 : 2); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = -l; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_i = -l; };","expected":[]}
+{"prelude":7,"source":"void() g = { ++l; };","expected":[]}
+{"prelude":7,"source":"void() g = { --l; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = *l; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":7,"source":"void() g = { x_i = *l; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":7,"source":"void() g = { x_f = !l; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = sizeof(l); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = l.length; };","expected":["expected ;, found ."]}
+{"prelude":7,"source":"void() g = { x_v = [l, l, 1]; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_s = @l; };","expected":["\"@\" - not a name"]}
+{"prelude":7,"source":"void() g = { x_f = (l ? 1 : 2); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = -l[0]; };","expected":["expected ;, found ["]}
+{"prelude":7,"source":"void() g = { x_f = -ul; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":7,"source":"void() g = { x_i = -ul; };","expected":[]}
+{"prelude":7,"source":"void() g = { ++ul; };","expected":[]}
+{"prelude":7,"source":"void() g = { --ul; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = *ul; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":7,"source":"void() g = { x_i = *ul; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":7,"source":"void() g = { x_f = !ul; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":7,"source":"void() g = { x_f = sizeof(ul); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = ul.length; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614","expected ;, found ."]}
+{"prelude":7,"source":"void() g = { x_s = @ul; };","expected":["\"@\" - not a name"]}
+{"prelude":7,"source":"void() g = { x_f = (ul ? 1 : 2); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = -d; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_i = -d; };","expected":[]}
+{"prelude":7,"source":"void() g = { ++d; };","expected":[]}
+{"prelude":7,"source":"void() g = { --d; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = *d; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":7,"source":"void() g = { x_i = *d; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":7,"source":"void() g = { x_f = !d; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = sizeof(d); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = d.length; };","expected":["expected ;, found ."]}
+{"prelude":7,"source":"void() g = { x_v = [d, d, 1]; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_s = @d; };","expected":["\"@\" - not a name"]}
+{"prelude":7,"source":"void() g = { x_f = (d ? 1 : 2); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = -d[0]; };","expected":["expected ;, found ["]}
+{"prelude":7,"source":"void() g = { x_f = -v; };","expected":["Cannot cast from vector to float"]}
+{"prelude":7,"source":"void() g = { x_i = -v; };","expected":["Cannot cast from vector to __int32"]}
+{"prelude":7,"source":"void() g = { ++v; };","expected":["++ operator on unsupported type"]}
+{"prelude":7,"source":"void() g = { --v; };","expected":["++ operator on unsupported type"]}
+{"prelude":7,"source":"void() g = { x_f = *v; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":7,"source":"void() g = { x_i = *v; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":7,"source":"void() g = { x_f = !v; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = sizeof(v); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = v.length; };","expected":["unsupported vector swizzle '.length'"]}
+{"prelude":7,"source":"void() g = { x_v = [v, v, 1]; };","expected":["Cannot cast from vector to float"]}
+{"prelude":7,"source":"void() g = { x_s = @v; };","expected":["\"@\" - not a name"]}
+{"prelude":7,"source":"void() g = { x_f = (v ? 1 : 2); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = -v[0]; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = -s; };","expected":["type mismatch for -"]}
+{"prelude":7,"source":"void() g = { x_i = -s; };","expected":["type mismatch for -"]}
+{"prelude":7,"source":"void() g = { ++s; };","expected":["++ operator on unsupported type"]}
+{"prelude":7,"source":"void() g = { --s; };","expected":["++ operator on unsupported type"]}
+{"prelude":7,"source":"void() g = { x_f = *s; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_i = *s; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = !s; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = sizeof(s); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = s.length; };","expected":["not a constant"]}
+{"prelude":7,"source":"void() g = { x_v = [s, s, 1]; };","expected":["Cannot cast from string to float"]}
+{"prelude":7,"source":"void() g = { x_s = @s; };","expected":["\"@\" - not a name"]}
+{"prelude":7,"source":"void() g = { x_f = (s ? 1 : 2); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = -s[0]; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = -e; };","expected":["type mismatch for -"]}
+{"prelude":7,"source":"void() g = { x_i = -e; };","expected":["type mismatch for -"]}
+{"prelude":7,"source":"void() g = { ++e; };","expected":["++ operator on unsupported type"]}
+{"prelude":7,"source":"void() g = { --e; };","expected":["++ operator on unsupported type"]}
+{"prelude":7,"source":"void() g = { x_f = *e; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":7,"source":"void() g = { x_i = *e; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":7,"source":"void() g = { x_f = !e; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = sizeof(e); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = e.length; };","expected":["Unknown field \"length\" in class \"entity\""]}
+{"prelude":7,"source":"void() g = { x_v = [e, e, 1]; };","expected":["Cannot cast from entity to float"]}
+{"prelude":7,"source":"void() g = { x_s = @e; };","expected":["\"@\" - not a name"]}
+{"prelude":7,"source":"void() g = { x_f = (e ? 1 : 2); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = -fn; };","expected":["type mismatch for -"]}
+{"prelude":7,"source":"void() g = { x_i = -fn; };","expected":["type mismatch for -"]}
+{"prelude":7,"source":"void() g = { ++fn; };","expected":["++ operator on read-only value"]}
+{"prelude":7,"source":"void() g = { --fn; };","expected":["-- operator on read-only value"]}
+{"prelude":7,"source":"void() g = { x_f = *fn; };","expected":["attempt to dereference function type."]}
+{"prelude":7,"source":"void() g = { x_i = *fn; };","expected":["attempt to dereference function type."]}
+{"prelude":7,"source":"void() g = { x_f = !fn; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = sizeof(fn); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = fn.length; };","expected":["Cannot cast from void() to float"]}
+{"prelude":7,"source":"void() g = { x_v = [fn, fn, 1]; };","expected":["Cannot cast from void() to float"]}
+{"prelude":7,"source":"void() g = { x_s = @fn; };","expected":["\"@\" - not a name"]}
+{"prelude":7,"source":"void() g = { x_f = (fn ? 1 : 2); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = -p; };","expected":["type mismatch for -"]}
+{"prelude":7,"source":"void() g = { x_i = -p; };","expected":["type mismatch for -"]}
+{"prelude":7,"source":"void() g = { ++p; };","expected":[]}
+{"prelude":7,"source":"void() g = { --p; };","expected":["Constant int operand 4294967295 will be truncated to -1"]}
+{"prelude":7,"source":"void() g = { x_f = *p; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_i = *p; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = !p; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = sizeof(p); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = p.length; };","expected":["indirection in float - not a struct or union"]}
+{"prelude":7,"source":"void() g = { x_v = [p, p, 1]; };","expected":["Cannot cast from float* to float"]}
+{"prelude":7,"source":"void() g = { x_s = @p; };","expected":["\"@\" - not a name"]}
+{"prelude":7,"source":"void() g = { x_f = (p ? 1 : 2); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = -p[0]; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = -farr; };","expected":["type mismatch for -"]}
+{"prelude":7,"source":"void() g = { x_i = -farr; };","expected":["type mismatch for -"]}
+{"prelude":7,"source":"void() g = { x_f = *farr; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_i = *farr; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = !farr; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = sizeof(farr); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = farr.length; };","expected":[]}
+{"prelude":7,"source":"void() g = { x_v = [farr, farr, 1]; };","expected":["Cannot cast from float* to float"]}
+{"prelude":7,"source":"void() g = { x_s = @farr; };","expected":["\"@\" - not a name"]}
+{"prelude":7,"source":"void() g = { x_f = (farr ? 1 : 2); };","expected":[]}
+{"prelude":7,"source":"void() g = { x_f = -farr[0]; };","expected":[]}

@@ -1,0 +1,220 @@
+{"op":"ADD_F","ty":"float","expr":"(0.0 + f)","expected":["initializer for 'y' is not constant"]}
+{"op":"ADD_F","ty":"float","expr":"(1.0 + f)","expected":["Unable to generate statements at global scope (ADD_F).","initializer for 'y' is not constant"]}
+{"op":"ADD_F","ty":"float","expr":"(2.0 + f)","expected":["Unable to generate statements at global scope (ADD_F).","initializer for 'y' is not constant"]}
+{"op":"ADD_F","ty":"float","expr":"(f + 0.0)","expected":["initializer for 'y' is not constant"]}
+{"op":"ADD_F","ty":"float","expr":"(f + 1.0)","expected":["Unable to generate statements at global scope (ADD_F).","initializer for 'y' is not constant"]}
+{"op":"ADD_F","ty":"float","expr":"(f + 2.0)","expected":["Unable to generate statements at global scope (ADD_F).","initializer for 'y' is not constant"]}
+{"op":"BITOR","ty":"float","expr":"(0.0 | f)","expected":["initializer for 'y' is not constant"]}
+{"op":"BITOR","ty":"float","expr":"(1.0 | f)","expected":["Unable to generate statements at global scope (BITOR).","initializer for 'y' is not constant"]}
+{"op":"BITOR","ty":"float","expr":"(2.0 | f)","expected":["Unable to generate statements at global scope (BITOR).","initializer for 'y' is not constant"]}
+{"op":"BITOR","ty":"float","expr":"(f | 0.0)","expected":["initializer for 'y' is not constant"]}
+{"op":"BITOR","ty":"float","expr":"(f | 1.0)","expected":["Unable to generate statements at global scope (BITOR).","initializer for 'y' is not constant"]}
+{"op":"BITOR","ty":"float","expr":"(f | 2.0)","expected":["Unable to generate statements at global scope (BITOR).","initializer for 'y' is not constant"]}
+{"op":"MUL_F","ty":"float","expr":"(0.0 * f)","expected":["Unable to generate statements at global scope (MUL_F).","initializer for 'y' is not constant"]}
+{"op":"MUL_F","ty":"float","expr":"(1.0 * f)","expected":["initializer for 'y' is not constant"]}
+{"op":"MUL_F","ty":"float","expr":"(2.0 * f)","expected":["Unable to generate statements at global scope (MUL_F).","initializer for 'y' is not constant"]}
+{"op":"MUL_F","ty":"float","expr":"(f * 0.0)","expected":["Unable to generate statements at global scope (MUL_F).","initializer for 'y' is not constant"]}
+{"op":"MUL_F","ty":"float","expr":"(f * 1.0)","expected":["initializer for 'y' is not constant"]}
+{"op":"MUL_F","ty":"float","expr":"(f * 2.0)","expected":["Unable to generate statements at global scope (MUL_F).","initializer for 'y' is not constant"]}
+{"op":"BITAND","ty":"float","expr":"(0.0 & f)","expected":[]}
+{"op":"BITAND","ty":"float","expr":"(1.0 & f)","expected":["Unable to generate statements at global scope (BITAND).","initializer for 'y' is not constant"]}
+{"op":"BITAND","ty":"float","expr":"(2.0 & f)","expected":["Unable to generate statements at global scope (BITAND).","initializer for 'y' is not constant"]}
+{"op":"BITAND","ty":"float","expr":"(f & 0.0)","expected":["Unable to generate statements at global scope (BITAND).","initializer for 'y' is not constant"]}
+{"op":"BITAND","ty":"float","expr":"(f & 1.0)","expected":["Unable to generate statements at global scope (BITAND).","initializer for 'y' is not constant"]}
+{"op":"BITAND","ty":"float","expr":"(f & 2.0)","expected":["Unable to generate statements at global scope (BITAND).","initializer for 'y' is not constant"]}
+{"op":"BITAND_FI","ty":"int","expr":"(0.0 & i)","expected":[]}
+{"op":"BITAND_FI","ty":"int","expr":"(1.0 & i)","expected":["Unable to generate statements at global scope (BITAND_FI).","initializer for 'y' is not constant"]}
+{"op":"BITAND_FI","ty":"int","expr":"(2.0 & i)","expected":["Unable to generate statements at global scope (BITAND_FI).","initializer for 'y' is not constant"]}
+{"op":"BITAND_FI","ty":"int","expr":"(f & 0i)","expected":["Unable to generate statements at global scope (BITAND_FI).","initializer for 'y' is not constant"]}
+{"op":"BITAND_FI","ty":"int","expr":"(f & 1i)","expected":["Unable to generate statements at global scope (BITAND_FI).","initializer for 'y' is not constant"]}
+{"op":"BITAND_FI","ty":"int","expr":"(f & -1i)","expected":["Unable to generate statements at global scope (BITAND_FI).","initializer for 'y' is not constant"]}
+{"op":"BITAND_FI","ty":"int","expr":"(f & 2i)","expected":["Unable to generate statements at global scope (BITAND_FI).","initializer for 'y' is not constant"]}
+{"op":"LSHIFT_U","ty":"__uint","expr":"((__uint)0i << u)","expected":[]}
+{"op":"LSHIFT_U","ty":"__uint","expr":"((__uint)1i << u)","expected":["Unable to generate statements at global scope (LSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"LSHIFT_U","ty":"__uint","expr":"((__uint)2i << u)","expected":["Unable to generate statements at global scope (LSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"LSHIFT_U","ty":"__uint","expr":"(u << (__uint)0i)","expected":["Unable to generate statements at global scope (LSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"LSHIFT_U","ty":"__uint","expr":"(u << (__uint)1i)","expected":["Unable to generate statements at global scope (LSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"LSHIFT_U","ty":"__uint","expr":"(u << (__uint)2i)","expected":["Unable to generate statements at global scope (LSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"RSHIFT_U","ty":"__uint","expr":"((__uint)0i >> i)","expected":[]}
+{"op":"RSHIFT_U","ty":"__uint","expr":"((__uint)1i >> i)","expected":["Unable to generate statements at global scope (RSHIFT_U).","initializer for 'y' is not constant"]}
+{"op":"RSHIFT_U","ty":"__uint","expr":"((__uint)2i >> i)","expected":["Unable to generate statements at global scope (RSHIFT_U).","initializer for 'y' is not constant"]}
+{"op":"RSHIFT_U","ty":"__uint","expr":"(u >> 0i)","expected":["Unable to generate statements at global scope (RSHIFT_U).","initializer for 'y' is not constant"]}
+{"op":"RSHIFT_U","ty":"__uint","expr":"(u >> 1i)","expected":["Unable to generate statements at global scope (RSHIFT_U).","initializer for 'y' is not constant"]}
+{"op":"RSHIFT_U","ty":"__uint","expr":"(u >> -1i)","expected":["Unable to generate statements at global scope (RSHIFT_U).","initializer for 'y' is not constant"]}
+{"op":"RSHIFT_U","ty":"__uint","expr":"(u >> 2i)","expected":["Unable to generate statements at global scope (RSHIFT_U).","initializer for 'y' is not constant"]}
+{"op":"LSHIFT_I","ty":"int","expr":"(0i << i)","expected":[]}
+{"op":"LSHIFT_I","ty":"int","expr":"(1i << i)","expected":["Unable to generate statements at global scope (LSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"LSHIFT_I","ty":"int","expr":"(-1i << i)","expected":["Unable to generate statements at global scope (LSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"LSHIFT_I","ty":"int","expr":"(2i << i)","expected":["Unable to generate statements at global scope (LSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"LSHIFT_I","ty":"int","expr":"(i << 0i)","expected":["Unable to generate statements at global scope (LSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"LSHIFT_I","ty":"int","expr":"(i << 1i)","expected":["Unable to generate statements at global scope (LSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"LSHIFT_I","ty":"int","expr":"(i << -1i)","expected":["Unable to generate statements at global scope (LSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"LSHIFT_I","ty":"int","expr":"(i << 2i)","expected":["Unable to generate statements at global scope (LSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"RSHIFT_I","ty":"int","expr":"(0i >> i)","expected":[]}
+{"op":"RSHIFT_I","ty":"int","expr":"(1i >> i)","expected":["Unable to generate statements at global scope (RSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"RSHIFT_I","ty":"int","expr":"(-1i >> i)","expected":["Unable to generate statements at global scope (RSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"RSHIFT_I","ty":"int","expr":"(2i >> i)","expected":["Unable to generate statements at global scope (RSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"RSHIFT_I","ty":"int","expr":"(i >> 0i)","expected":["Unable to generate statements at global scope (RSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"RSHIFT_I","ty":"int","expr":"(i >> 1i)","expected":["Unable to generate statements at global scope (RSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"RSHIFT_I","ty":"int","expr":"(i >> -1i)","expected":["Unable to generate statements at global scope (RSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"RSHIFT_I","ty":"int","expr":"(i >> 2i)","expected":["Unable to generate statements at global scope (RSHIFT_I).","initializer for 'y' is not constant"]}
+{"op":"BITAND_I","ty":"int","expr":"(0i & i)","expected":[]}
+{"op":"BITAND_I","ty":"int","expr":"(1i & i)","expected":["Unable to generate statements at global scope (BITAND_I).","initializer for 'y' is not constant"]}
+{"op":"BITAND_I","ty":"int","expr":"(-1i & i)","expected":["Unable to generate statements at global scope (BITAND_I).","initializer for 'y' is not constant"]}
+{"op":"BITAND_I","ty":"int","expr":"(2i & i)","expected":["Unable to generate statements at global scope (BITAND_I).","initializer for 'y' is not constant"]}
+{"op":"BITAND_I","ty":"int","expr":"(i & 0i)","expected":["Unable to generate statements at global scope (BITAND_I).","initializer for 'y' is not constant"]}
+{"op":"BITAND_I","ty":"int","expr":"(i & 1i)","expected":["Unable to generate statements at global scope (BITAND_I).","initializer for 'y' is not constant"]}
+{"op":"BITAND_I","ty":"int","expr":"(i & -1i)","expected":["initializer for 'y' is not constant"]}
+{"op":"BITAND_I","ty":"int","expr":"(i & 2i)","expected":["Unable to generate statements at global scope (BITAND_I).","initializer for 'y' is not constant"]}
+{"op":"BITAND_IF","ty":"int","expr":"(0i & f)","expected":[]}
+{"op":"BITAND_IF","ty":"int","expr":"(1i & f)","expected":["Unable to generate statements at global scope (BITAND_IF).","initializer for 'y' is not constant"]}
+{"op":"BITAND_IF","ty":"int","expr":"(-1i & f)","expected":["Unable to generate statements at global scope (BITAND_IF).","initializer for 'y' is not constant"]}
+{"op":"BITAND_IF","ty":"int","expr":"(2i & f)","expected":["Unable to generate statements at global scope (BITAND_IF).","initializer for 'y' is not constant"]}
+{"op":"BITAND_IF","ty":"int","expr":"(i & 0.0)","expected":["Unable to generate statements at global scope (BITAND_IF).","initializer for 'y' is not constant"]}
+{"op":"BITAND_IF","ty":"int","expr":"(i & 1.0)","expected":["Unable to generate statements at global scope (BITAND_IF).","initializer for 'y' is not constant"]}
+{"op":"BITAND_IF","ty":"int","expr":"(i & 2.0)","expected":["Unable to generate statements at global scope (BITAND_IF).","initializer for 'y' is not constant"]}
+{"op":"AND_F","ty":"float","expr":"(0.0 && f)","expected":[]}
+{"op":"AND_F","ty":"float","expr":"(1.0 && f)","expected":["Unable to generate statements at global scope (AND_F).","initializer for 'y' is not constant"]}
+{"op":"AND_F","ty":"float","expr":"(2.0 && f)","expected":["Unable to generate statements at global scope (AND_F).","initializer for 'y' is not constant"]}
+{"op":"AND_F","ty":"float","expr":"(f && 0.0)","expected":[]}
+{"op":"AND_F","ty":"float","expr":"(f && 1.0)","expected":["Unable to generate statements at global scope (AND_F).","initializer for 'y' is not constant"]}
+{"op":"AND_F","ty":"float","expr":"(f && 2.0)","expected":["Unable to generate statements at global scope (AND_F).","initializer for 'y' is not constant"]}
+{"op":"AND_FI","ty":"int","expr":"(0.0 && i)","expected":[]}
+{"op":"AND_FI","ty":"int","expr":"(1.0 && i)","expected":["Unable to generate statements at global scope (AND_FI).","initializer for 'y' is not constant"]}
+{"op":"AND_FI","ty":"int","expr":"(2.0 && i)","expected":["Unable to generate statements at global scope (AND_FI).","initializer for 'y' is not constant"]}
+{"op":"AND_FI","ty":"int","expr":"(f && 0i)","expected":[]}
+{"op":"AND_FI","ty":"int","expr":"(f && 1i)","expected":["Unable to generate statements at global scope (AND_FI).","initializer for 'y' is not constant"]}
+{"op":"AND_FI","ty":"int","expr":"(f && -1i)","expected":["Unable to generate statements at global scope (AND_FI).","initializer for 'y' is not constant"]}
+{"op":"AND_FI","ty":"int","expr":"(f && 2i)","expected":["Unable to generate statements at global scope (AND_FI).","initializer for 'y' is not constant"]}
+{"op":"AND_I","ty":"int","expr":"(0i && i)","expected":[]}
+{"op":"AND_I","ty":"int","expr":"(1i && i)","expected":["Unable to generate statements at global scope (AND_I).","initializer for 'y' is not constant"]}
+{"op":"AND_I","ty":"int","expr":"(-1i && i)","expected":["Unable to generate statements at global scope (AND_I).","initializer for 'y' is not constant"]}
+{"op":"AND_I","ty":"int","expr":"(2i && i)","expected":["Unable to generate statements at global scope (AND_I).","initializer for 'y' is not constant"]}
+{"op":"AND_I","ty":"int","expr":"(i && 0i)","expected":[]}
+{"op":"AND_I","ty":"int","expr":"(i && 1i)","expected":["Unable to generate statements at global scope (AND_I).","initializer for 'y' is not constant"]}
+{"op":"AND_I","ty":"int","expr":"(i && -1i)","expected":["Unable to generate statements at global scope (AND_I).","initializer for 'y' is not constant"]}
+{"op":"AND_I","ty":"int","expr":"(i && 2i)","expected":["Unable to generate statements at global scope (AND_I).","initializer for 'y' is not constant"]}
+{"op":"AND_IF","ty":"int","expr":"(0i && f)","expected":[]}
+{"op":"AND_IF","ty":"int","expr":"(1i && f)","expected":["Unable to generate statements at global scope (AND_IF).","initializer for 'y' is not constant"]}
+{"op":"AND_IF","ty":"int","expr":"(-1i && f)","expected":["Unable to generate statements at global scope (AND_IF).","initializer for 'y' is not constant"]}
+{"op":"AND_IF","ty":"int","expr":"(2i && f)","expected":["Unable to generate statements at global scope (AND_IF).","initializer for 'y' is not constant"]}
+{"op":"AND_IF","ty":"int","expr":"(i && 0.0)","expected":[]}
+{"op":"AND_IF","ty":"int","expr":"(i && 1.0)","expected":["Unable to generate statements at global scope (AND_IF).","initializer for 'y' is not constant"]}
+{"op":"AND_IF","ty":"int","expr":"(i && 2.0)","expected":["Unable to generate statements at global scope (AND_IF).","initializer for 'y' is not constant"]}
+{"op":"OR_F","ty":"float","expr":"(0.0 || f)","expected":["Result of comparison is constant","Unable to generate statements at global scope (OR_F).","initializer for 'y' is not constant"]}
+{"op":"OR_F","ty":"float","expr":"(1.0 || f)","expected":[]}
+{"op":"OR_F","ty":"float","expr":"(2.0 || f)","expected":[]}
+{"op":"OR_F","ty":"float","expr":"(f || 0.0)","expected":["Result of comparison is constant","Unable to generate statements at global scope (OR_F).","initializer for 'y' is not constant"]}
+{"op":"OR_F","ty":"float","expr":"(f || 1.0)","expected":["Result of comparison is constant","Unable to generate statements at global scope (OR_F).","initializer for 'y' is not constant"]}
+{"op":"OR_F","ty":"float","expr":"(f || 2.0)","expected":["Result of comparison is constant","Unable to generate statements at global scope (OR_F).","initializer for 'y' is not constant"]}
+{"op":"OR_FI","ty":"int","expr":"(0.0 || i)","expected":["Unable to generate statements at global scope (OR_FI).","initializer for 'y' is not constant"]}
+{"op":"OR_FI","ty":"int","expr":"(1.0 || i)","expected":[]}
+{"op":"OR_FI","ty":"int","expr":"(2.0 || i)","expected":[]}
+{"op":"OR_FI","ty":"int","expr":"(f || 0i)","expected":["Unable to generate statements at global scope (OR_FI).","initializer for 'y' is not constant"]}
+{"op":"OR_FI","ty":"int","expr":"(f || 1i)","expected":["Unable to generate statements at global scope (OR_FI).","initializer for 'y' is not constant"]}
+{"op":"OR_FI","ty":"int","expr":"(f || -1i)","expected":["Unable to generate statements at global scope (OR_FI).","initializer for 'y' is not constant"]}
+{"op":"OR_FI","ty":"int","expr":"(f || 2i)","expected":["Unable to generate statements at global scope (OR_FI).","initializer for 'y' is not constant"]}
+{"op":"OR_I","ty":"int","expr":"(0i || i)","expected":["Unable to generate statements at global scope (OR_I).","initializer for 'y' is not constant"]}
+{"op":"OR_I","ty":"int","expr":"(1i || i)","expected":[]}
+{"op":"OR_I","ty":"int","expr":"(-1i || i)","expected":[]}
+{"op":"OR_I","ty":"int","expr":"(2i || i)","expected":[]}
+{"op":"OR_I","ty":"int","expr":"(i || 0i)","expected":["Unable to generate statements at global scope (OR_I).","initializer for 'y' is not constant"]}
+{"op":"OR_I","ty":"int","expr":"(i || 1i)","expected":["Unable to generate statements at global scope (OR_I).","initializer for 'y' is not constant"]}
+{"op":"OR_I","ty":"int","expr":"(i || -1i)","expected":["Unable to generate statements at global scope (OR_I).","initializer for 'y' is not constant"]}
+{"op":"OR_I","ty":"int","expr":"(i || 2i)","expected":["Unable to generate statements at global scope (OR_I).","initializer for 'y' is not constant"]}
+{"op":"OR_IF","ty":"int","expr":"(0i || f)","expected":["Unable to generate statements at global scope (OR_IF).","initializer for 'y' is not constant"]}
+{"op":"OR_IF","ty":"int","expr":"(1i || f)","expected":[]}
+{"op":"OR_IF","ty":"int","expr":"(-1i || f)","expected":[]}
+{"op":"OR_IF","ty":"int","expr":"(2i || f)","expected":[]}
+{"op":"OR_IF","ty":"int","expr":"(i || 0.0)","expected":["Unable to generate statements at global scope (OR_IF).","initializer for 'y' is not constant"]}
+{"op":"OR_IF","ty":"int","expr":"(i || 1.0)","expected":["Unable to generate statements at global scope (OR_IF).","initializer for 'y' is not constant"]}
+{"op":"OR_IF","ty":"int","expr":"(i || 2.0)","expected":["Unable to generate statements at global scope (OR_IF).","initializer for 'y' is not constant"]}
+{"op":"BITOR_I","ty":"int","expr":"(0i | i)","expected":["initializer for 'y' is not constant"]}
+{"op":"BITOR_I","ty":"int","expr":"(1i | i)","expected":["Unable to generate statements at global scope (BITOR_I).","initializer for 'y' is not constant"]}
+{"op":"BITOR_I","ty":"int","expr":"(-1i | i)","expected":["Unable to generate statements at global scope (BITOR_I).","initializer for 'y' is not constant"]}
+{"op":"BITOR_I","ty":"int","expr":"(2i | i)","expected":["Unable to generate statements at global scope (BITOR_I).","initializer for 'y' is not constant"]}
+{"op":"BITOR_I","ty":"int","expr":"(i | 0i)","expected":["initializer for 'y' is not constant"]}
+{"op":"BITOR_I","ty":"int","expr":"(i | 1i)","expected":["Unable to generate statements at global scope (BITOR_I).","initializer for 'y' is not constant"]}
+{"op":"BITOR_I","ty":"int","expr":"(i | -1i)","expected":["Unable to generate statements at global scope (BITOR_I).","initializer for 'y' is not constant"]}
+{"op":"BITOR_I","ty":"int","expr":"(i | 2i)","expected":["Unable to generate statements at global scope (BITOR_I).","initializer for 'y' is not constant"]}
+{"op":"ADD_I","ty":"int","expr":"(0i + i)","expected":["initializer for 'y' is not constant"]}
+{"op":"ADD_I","ty":"int","expr":"(1i + i)","expected":["Unable to generate statements at global scope (ADD_I).","initializer for 'y' is not constant"]}
+{"op":"ADD_I","ty":"int","expr":"(-1i + i)","expected":["Unable to generate statements at global scope (ADD_I).","initializer for 'y' is not constant"]}
+{"op":"ADD_I","ty":"int","expr":"(2i + i)","expected":["Unable to generate statements at global scope (ADD_I).","initializer for 'y' is not constant"]}
+{"op":"ADD_I","ty":"int","expr":"(i + 0i)","expected":["initializer for 'y' is not constant"]}
+{"op":"ADD_I","ty":"int","expr":"(i + 1i)","expected":["Unable to generate statements at global scope (ADD_I).","initializer for 'y' is not constant"]}
+{"op":"ADD_I","ty":"int","expr":"(i + -1i)","expected":["Unable to generate statements at global scope (ADD_I).","initializer for 'y' is not constant"]}
+{"op":"ADD_I","ty":"int","expr":"(i + 2i)","expected":["Unable to generate statements at global scope (ADD_I).","initializer for 'y' is not constant"]}
+{"op":"MUL_I","ty":"int","expr":"(0i * i)","expected":["Unable to generate statements at global scope (MUL_I).","initializer for 'y' is not constant"]}
+{"op":"MUL_I","ty":"int","expr":"(1i * i)","expected":["initializer for 'y' is not constant"]}
+{"op":"MUL_I","ty":"int","expr":"(-1i * i)","expected":["Unable to generate statements at global scope (MUL_I).","initializer for 'y' is not constant"]}
+{"op":"MUL_I","ty":"int","expr":"(2i * i)","expected":["Unable to generate statements at global scope (MUL_I).","initializer for 'y' is not constant"]}
+{"op":"MUL_I","ty":"int","expr":"(i * 0i)","expected":["Unable to generate statements at global scope (MUL_I).","initializer for 'y' is not constant"]}
+{"op":"MUL_I","ty":"int","expr":"(i * 1i)","expected":["initializer for 'y' is not constant"]}
+{"op":"MUL_I","ty":"int","expr":"(i * -1i)","expected":["Unable to generate statements at global scope (MUL_I).","initializer for 'y' is not constant"]}
+{"op":"MUL_I","ty":"int","expr":"(i * 2i)","expected":["Unable to generate statements at global scope (MUL_I).","initializer for 'y' is not constant"]}
+{"op":"SUB_F","ty":"float","expr":"(0.0 - f)","expected":["Unable to generate statements at global scope (SUB_F).","initializer for 'y' is not constant"]}
+{"op":"SUB_F","ty":"float","expr":"(1.0 - f)","expected":["Unable to generate statements at global scope (SUB_F).","initializer for 'y' is not constant"]}
+{"op":"SUB_F","ty":"float","expr":"(2.0 - f)","expected":["Unable to generate statements at global scope (SUB_F).","initializer for 'y' is not constant"]}
+{"op":"SUB_F","ty":"float","expr":"(f - 0.0)","expected":["initializer for 'y' is not constant"]}
+{"op":"SUB_F","ty":"float","expr":"(f - 1.0)","expected":["Unable to generate statements at global scope (SUB_F).","initializer for 'y' is not constant"]}
+{"op":"SUB_F","ty":"float","expr":"(f - 2.0)","expected":["Unable to generate statements at global scope (SUB_F).","initializer for 'y' is not constant"]}
+{"op":"DIV_VF","ty":"vector","expr":"(v / 0.0)","expected":["Unable to generate statements at global scope (DIV_VF).","initializer for 'y' is not constant"]}
+{"op":"DIV_VF","ty":"vector","expr":"(v / 1.0)","expected":["initializer for 'y' is not constant"]}
+{"op":"DIV_VF","ty":"vector","expr":"(v / 2.0)","expected":["Unable to generate statements at global scope (DIV_VF).","initializer for 'y' is not constant"]}
+{"op":"DIV_F","ty":"float","expr":"(0.0 / f)","expected":["Unable to generate statements at global scope (DIV_F).","initializer for 'y' is not constant"]}
+{"op":"DIV_F","ty":"float","expr":"(1.0 / f)","expected":["Unable to generate statements at global scope (DIV_F).","initializer for 'y' is not constant"]}
+{"op":"DIV_F","ty":"float","expr":"(2.0 / f)","expected":["Unable to generate statements at global scope (DIV_F).","initializer for 'y' is not constant"]}
+{"op":"DIV_F","ty":"float","expr":"(f / 0.0)","expected":["Unable to generate statements at global scope (DIV_F).","initializer for 'y' is not constant"]}
+{"op":"DIV_F","ty":"float","expr":"(f / 1.0)","expected":["initializer for 'y' is not constant"]}
+{"op":"DIV_F","ty":"float","expr":"(f / 2.0)","expected":["Unable to generate statements at global scope (DIV_F).","initializer for 'y' is not constant"]}
+{"op":"DIV_IF","ty":"float","expr":"(0i / f)","expected":["Unable to generate statements at global scope (DIV_IF).","initializer for 'y' is not constant"]}
+{"op":"DIV_IF","ty":"float","expr":"(1i / f)","expected":["Unable to generate statements at global scope (DIV_IF).","initializer for 'y' is not constant"]}
+{"op":"DIV_IF","ty":"float","expr":"(-1i / f)","expected":["Unable to generate statements at global scope (DIV_IF).","initializer for 'y' is not constant"]}
+{"op":"DIV_IF","ty":"float","expr":"(2i / f)","expected":["Unable to generate statements at global scope (DIV_IF).","initializer for 'y' is not constant"]}
+{"op":"DIV_IF","ty":"float","expr":"(i / 0.0)","expected":["Unable to generate statements at global scope (DIV_IF).","initializer for 'y' is not constant"]}
+{"op":"DIV_IF","ty":"float","expr":"(i / 1.0)","expected":["Unable to generate statements at global scope (CONV_IF).","initializer for 'y' is not constant"]}
+{"op":"DIV_IF","ty":"float","expr":"(i / 2.0)","expected":["Unable to generate statements at global scope (DIV_IF).","initializer for 'y' is not constant"]}
+{"op":"MUL_IF","ty":"float","expr":"(0i * f)","expected":["Unable to generate statements at global scope (MUL_IF).","initializer for 'y' is not constant"]}
+{"op":"MUL_IF","ty":"float","expr":"(1i * f)","expected":["Unable to generate statements at global scope (MUL_IF).","initializer for 'y' is not constant"]}
+{"op":"MUL_IF","ty":"float","expr":"(-1i * f)","expected":["Unable to generate statements at global scope (MUL_IF).","initializer for 'y' is not constant"]}
+{"op":"MUL_IF","ty":"float","expr":"(2i * f)","expected":["Unable to generate statements at global scope (MUL_IF).","initializer for 'y' is not constant"]}
+{"op":"MUL_IF","ty":"float","expr":"(i * 0.0)","expected":["Unable to generate statements at global scope (MUL_IF).","initializer for 'y' is not constant"]}
+{"op":"MUL_IF","ty":"float","expr":"(i * 1.0)","expected":["Unable to generate statements at global scope (CONV_IF).","initializer for 'y' is not constant"]}
+{"op":"MUL_IF","ty":"float","expr":"(i * 2.0)","expected":["Unable to generate statements at global scope (MUL_IF).","initializer for 'y' is not constant"]}
+{"op":"SUB_I","ty":"int","expr":"(0i - i)","expected":["Unable to generate statements at global scope (SUB_I).","initializer for 'y' is not constant"]}
+{"op":"SUB_I","ty":"int","expr":"(1i - i)","expected":["Unable to generate statements at global scope (SUB_I).","initializer for 'y' is not constant"]}
+{"op":"SUB_I","ty":"int","expr":"(-1i - i)","expected":["Unable to generate statements at global scope (SUB_I).","initializer for 'y' is not constant"]}
+{"op":"SUB_I","ty":"int","expr":"(2i - i)","expected":["Unable to generate statements at global scope (SUB_I).","initializer for 'y' is not constant"]}
+{"op":"SUB_I","ty":"int","expr":"(i - 0i)","expected":["initializer for 'y' is not constant"]}
+{"op":"SUB_I","ty":"int","expr":"(i - 1i)","expected":["Unable to generate statements at global scope (SUB_I).","initializer for 'y' is not constant"]}
+{"op":"SUB_I","ty":"int","expr":"(i - -1i)","expected":["Unable to generate statements at global scope (SUB_I).","initializer for 'y' is not constant"]}
+{"op":"SUB_I","ty":"int","expr":"(i - 2i)","expected":["Unable to generate statements at global scope (SUB_I).","initializer for 'y' is not constant"]}
+{"op":"DIV_I","ty":"int","expr":"(0i / i)","expected":["Unable to generate statements at global scope (DIV_I).","initializer for 'y' is not constant"]}
+{"op":"DIV_I","ty":"int","expr":"(1i / i)","expected":["Unable to generate statements at global scope (DIV_I).","initializer for 'y' is not constant"]}
+{"op":"DIV_I","ty":"int","expr":"(-1i / i)","expected":["Unable to generate statements at global scope (DIV_I).","initializer for 'y' is not constant"]}
+{"op":"DIV_I","ty":"int","expr":"(2i / i)","expected":["Unable to generate statements at global scope (DIV_I).","initializer for 'y' is not constant"]}
+{"op":"DIV_I","ty":"int","expr":"(i / 0i)","expected":["Unable to generate statements at global scope (DIV_I).","initializer for 'y' is not constant"]}
+{"op":"DIV_I","ty":"int","expr":"(i / 1i)","expected":["initializer for 'y' is not constant"]}
+{"op":"DIV_I","ty":"int","expr":"(i / -1i)","expected":["Unable to generate statements at global scope (DIV_I).","initializer for 'y' is not constant"]}
+{"op":"DIV_I","ty":"int","expr":"(i / 2i)","expected":["Unable to generate statements at global scope (DIV_I).","initializer for 'y' is not constant"]}
+{"op":"DIV_U","ty":"__uint","expr":"((__uint)0i / u)","expected":["Unable to generate statements at global scope (DIV_U).","initializer for 'y' is not constant"]}
+{"op":"DIV_U","ty":"__uint","expr":"((__uint)1i / u)","expected":["Unable to generate statements at global scope (DIV_U).","initializer for 'y' is not constant"]}
+{"op":"DIV_U","ty":"__uint","expr":"((__uint)2i / u)","expected":["Unable to generate statements at global scope (DIV_U).","initializer for 'y' is not constant"]}
+{"op":"DIV_U","ty":"__uint","expr":"(u / (__uint)0i)","expected":["Unable to generate statements at global scope (DIV_U).","initializer for 'y' is not constant"]}
+{"op":"DIV_U","ty":"__uint","expr":"(u / (__uint)1i)","expected":["initializer for 'y' is not constant"]}
+{"op":"DIV_U","ty":"__uint","expr":"(u / (__uint)2i)","expected":["Unable to generate statements at global scope (DIV_U).","initializer for 'y' is not constant"]}
+{"op":"DIV_FI","ty":"float","expr":"(0.0 / i)","expected":["Unable to generate statements at global scope (DIV_FI).","initializer for 'y' is not constant"]}
+{"op":"DIV_FI","ty":"float","expr":"(1.0 / i)","expected":["Unable to generate statements at global scope (DIV_FI).","initializer for 'y' is not constant"]}
+{"op":"DIV_FI","ty":"float","expr":"(2.0 / i)","expected":["Unable to generate statements at global scope (DIV_FI).","initializer for 'y' is not constant"]}
+{"op":"DIV_FI","ty":"float","expr":"(f / 0i)","expected":["Unable to generate statements at global scope (DIV_FI).","initializer for 'y' is not constant"]}
+{"op":"DIV_FI","ty":"float","expr":"(f / 1i)","expected":["initializer for 'y' is not constant"]}
+{"op":"DIV_FI","ty":"float","expr":"(f / -1i)","expected":["Unable to generate statements at global scope (DIV_FI).","initializer for 'y' is not constant"]}
+{"op":"DIV_FI","ty":"float","expr":"(f / 2i)","expected":["Unable to generate statements at global scope (DIV_FI).","initializer for 'y' is not constant"]}
+{"op":"MUL_FI","ty":"float","expr":"(0.0 * i)","expected":["Unable to generate statements at global scope (MUL_FI).","initializer for 'y' is not constant"]}
+{"op":"MUL_FI","ty":"float","expr":"(1.0 * i)","expected":["Unable to generate statements at global scope (MUL_FI).","initializer for 'y' is not constant"]}
+{"op":"MUL_FI","ty":"float","expr":"(2.0 * i)","expected":["Unable to generate statements at global scope (MUL_FI).","initializer for 'y' is not constant"]}
+{"op":"MUL_FI","ty":"float","expr":"(f * 0i)","expected":["Unable to generate statements at global scope (MUL_FI).","initializer for 'y' is not constant"]}
+{"op":"MUL_FI","ty":"float","expr":"(f * 1i)","expected":["initializer for 'y' is not constant"]}
+{"op":"MUL_FI","ty":"float","expr":"(f * -1i)","expected":["Unable to generate statements at global scope (MUL_FI).","initializer for 'y' is not constant"]}
+{"op":"MUL_FI","ty":"float","expr":"(f * 2i)","expected":["Unable to generate statements at global scope (MUL_FI).","initializer for 'y' is not constant"]}

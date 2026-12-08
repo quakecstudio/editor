@@ -1,0 +1,659 @@
+{"source":"r = sprintf(\"%d\", f);","expected":[]}
+{"source":"r = sprintf(\"%d\", i);","expected":["sprintf: %d requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%d\", s);","expected":["sprintf: %d requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%d\", v);","expected":["sprintf: %d requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%d\", e);","expected":["sprintf: %d requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%d\", l);","expected":["sprintf: %d requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%d\", d);","expected":["sprintf: %d requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%d\", u);","expected":["sprintf: %d requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%d\");","expected":["sprintf: %d requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%d\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%d\""]}
+{"source":"r = sprintf(\"%i\", f);","expected":["sprintf: %i requires int at arg 2 (got float)","sprintf: %i requires int at arg 2 (got float)"]}
+{"source":"r = sprintf(\"%i\", i);","expected":[]}
+{"source":"r = sprintf(\"%i\", s);","expected":["sprintf: %i requires int at arg 2 (got string)","sprintf: %i requires int at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%i\", v);","expected":["sprintf: %i requires int at arg 2 (got vector)","sprintf: %i requires int at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%i\", e);","expected":[]}
+{"source":"r = sprintf(\"%i\", l);","expected":["sprintf: %i requires int at arg 2 (got __int64)","sprintf: %i requires int at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%i\", d);","expected":["sprintf: %i requires int at arg 2 (got __double)","sprintf: %i requires int at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%i\", u);","expected":[]}
+{"source":"r = sprintf(\"%i\");","expected":["sprintf: %i requires int at arg 2 (got void)","sprintf: %i requires int at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%i\", f, f);","expected":["sprintf: %i requires int at arg 2 (got float)","sprintf: %i requires int at arg 2 (got float)","sprintf: surplus trailing float argument(s) for format \"%i\""]}
+{"source":"r = sprintf(\"%f\", f);","expected":[]}
+{"source":"r = sprintf(\"%f\", i);","expected":["sprintf: %f requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%f\", s);","expected":["sprintf: %f requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%f\", v);","expected":["sprintf: %f requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%f\", e);","expected":["sprintf: %f requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%f\", l);","expected":["sprintf: %f requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%f\", d);","expected":["sprintf: %f requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%f\", u);","expected":["sprintf: %f requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%f\");","expected":["sprintf: %f requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%f\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%f\""]}
+{"source":"r = sprintf(\"%g\", f);","expected":[]}
+{"source":"r = sprintf(\"%g\", i);","expected":["sprintf: %g requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%g\", s);","expected":["sprintf: %g requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%g\", v);","expected":["sprintf: %g requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%g\", e);","expected":["sprintf: %g requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%g\", l);","expected":["sprintf: %g requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%g\", d);","expected":["sprintf: %g requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%g\", u);","expected":["sprintf: %g requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%g\");","expected":["sprintf: %g requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%g\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%g\""]}
+{"source":"r = sprintf(\"%s\", f);","expected":["sprintf: %s requires string at arg 2 (got float)"]}
+{"source":"r = sprintf(\"%s\", i);","expected":["sprintf: %s requires string at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%s\", s);","expected":[]}
+{"source":"r = sprintf(\"%s\", v);","expected":["sprintf: %s requires string at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%s\", e);","expected":["sprintf: %s requires string at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%s\", l);","expected":["sprintf: %s requires string at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%s\", d);","expected":["sprintf: %s requires string at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%s\", u);","expected":["sprintf: %s requires string at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%s\");","expected":["sprintf: %s requires string at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%s\", f, f);","expected":["sprintf: %s requires string at arg 2 (got float)","sprintf: surplus trailing float argument(s) for format \"%s\""]}
+{"source":"r = sprintf(\"%v\", f);","expected":["sprintf: %v requires vector at arg 2 (got float)"]}
+{"source":"r = sprintf(\"%v\", i);","expected":["sprintf: %v requires vector at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%v\", s);","expected":["sprintf: %v requires vector at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%v\", v);","expected":[]}
+{"source":"r = sprintf(\"%v\", e);","expected":["sprintf: %v requires vector at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%v\", l);","expected":["sprintf: %v requires vector at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%v\", d);","expected":["sprintf: %v requires vector at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%v\", u);","expected":["sprintf: %v requires vector at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%v\");","expected":["sprintf: %v requires vector at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%v\", f, f);","expected":["sprintf: %v requires vector at arg 2 (got float)","sprintf: surplus trailing float argument(s) for format \"%v\""]}
+{"source":"r = sprintf(\"%x\", f);","expected":[]}
+{"source":"r = sprintf(\"%x\", i);","expected":["sprintf: %x requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%x\", s);","expected":["sprintf: %x requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%x\", v);","expected":["sprintf: %x requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%x\", e);","expected":["sprintf: %x requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%x\", l);","expected":["sprintf: %x requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%x\", d);","expected":["sprintf: %x requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%x\", u);","expected":["sprintf: %x requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%x\");","expected":["sprintf: %x requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%x\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%x\""]}
+{"source":"r = sprintf(\"%c\", f);","expected":[]}
+{"source":"r = sprintf(\"%c\", i);","expected":["sprintf: %c requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%c\", s);","expected":["sprintf: %c requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%c\", v);","expected":["sprintf: %c requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%c\", e);","expected":["sprintf: %c requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%c\", l);","expected":["sprintf: %c requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%c\", d);","expected":["sprintf: %c requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%c\", u);","expected":["sprintf: %c requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%c\");","expected":["sprintf: %c requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%c\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%c\""]}
+{"source":"r = sprintf(\"%e\", f);","expected":[]}
+{"source":"r = sprintf(\"%e\", i);","expected":["sprintf: %e requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%e\", s);","expected":["sprintf: %e requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%e\", v);","expected":["sprintf: %e requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%e\", e);","expected":["sprintf: %e requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%e\", l);","expected":["sprintf: %e requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%e\", d);","expected":["sprintf: %e requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%e\", u);","expected":["sprintf: %e requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%e\");","expected":["sprintf: %e requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%e\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%e\""]}
+{"source":"r = sprintf(\"%u\", f);","expected":[]}
+{"source":"r = sprintf(\"%u\", i);","expected":["sprintf: %u requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%u\", s);","expected":["sprintf: %u requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%u\", v);","expected":["sprintf: %u requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%u\", e);","expected":["sprintf: %u requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%u\", l);","expected":["sprintf: %u requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%u\", d);","expected":["sprintf: %u requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%u\", u);","expected":["sprintf: %u requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%u\");","expected":["sprintf: %u requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%u\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%u\""]}
+{"source":"r = sprintf(\"%ld\", f);","expected":["sprintf: %ld requires int at arg 2 (got float)","sprintf: %ld requires int at arg 2 (got float)"]}
+{"source":"r = sprintf(\"%ld\", i);","expected":[]}
+{"source":"r = sprintf(\"%ld\", s);","expected":["sprintf: %ld requires int at arg 2 (got string)","sprintf: %ld requires int at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%ld\", v);","expected":["sprintf: %ld requires int at arg 2 (got vector)","sprintf: %ld requires int at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%ld\", e);","expected":["sprintf: %ld requires int at arg 2 (got entity)","sprintf: %ld requires int at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%ld\", l);","expected":["sprintf: %ld requires int at arg 2 (got __int64)","sprintf: %ld requires int at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%ld\", d);","expected":["sprintf: %ld requires int at arg 2 (got __double)","sprintf: %ld requires int at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%ld\", u);","expected":[]}
+{"source":"r = sprintf(\"%ld\");","expected":["sprintf: %ld requires int at arg 2 (got void)","sprintf: %ld requires int at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%ld\", f, f);","expected":["sprintf: %ld requires int at arg 2 (got float)","sprintf: %ld requires int at arg 2 (got float)","sprintf: surplus trailing float argument(s) for format \"%ld\""]}
+{"source":"r = sprintf(\"%lld\", f);","expected":["sprintf: %lld requires int at arg 2 (got float)","sprintf: %lld requires int at arg 2 (got float)"]}
+{"source":"r = sprintf(\"%lld\", i);","expected":[]}
+{"source":"r = sprintf(\"%lld\", s);","expected":["sprintf: %lld requires int at arg 2 (got string)","sprintf: %lld requires int at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%lld\", v);","expected":["sprintf: %lld requires int at arg 2 (got vector)","sprintf: %lld requires int at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%lld\", e);","expected":["sprintf: %lld requires int at arg 2 (got entity)","sprintf: %lld requires int at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%lld\", l);","expected":["sprintf: %lld requires int at arg 2 (got __int64)","sprintf: %lld requires int at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%lld\", d);","expected":["sprintf: %lld requires int at arg 2 (got __double)","sprintf: %lld requires int at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%lld\", u);","expected":[]}
+{"source":"r = sprintf(\"%lld\");","expected":["sprintf: %lld requires int at arg 2 (got void)","sprintf: %lld requires int at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%lld\", f, f);","expected":["sprintf: %lld requires int at arg 2 (got float)","sprintf: %lld requires int at arg 2 (got float)","sprintf: surplus trailing float argument(s) for format \"%lld\""]}
+{"source":"r = sprintf(\"%hd\", f);","expected":[]}
+{"source":"r = sprintf(\"%hd\", i);","expected":["sprintf: %hd requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%hd\", s);","expected":["sprintf: %hd requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%hd\", v);","expected":["sprintf: %hd requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%hd\", e);","expected":["sprintf: %hd requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%hd\", l);","expected":["sprintf: %hd requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%hd\", d);","expected":["sprintf: %hd requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%hd\", u);","expected":["sprintf: %hd requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%hd\");","expected":["sprintf: %hd requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%hd\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%hd\""]}
+{"source":"r = sprintf(\"%qd\", f);","expected":["sprintf: %qd requires double at arg 2 (got float)"]}
+{"source":"r = sprintf(\"%qd\", i);","expected":["sprintf: %qd requires double at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%qd\", s);","expected":["sprintf: %qd requires double at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%qd\", v);","expected":["sprintf: %qd requires double at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%qd\", e);","expected":["sprintf: %qd requires double at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%qd\", l);","expected":["sprintf: %qd requires double at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%qd\", d);","expected":[]}
+{"source":"r = sprintf(\"%qd\", u);","expected":["sprintf: %qd requires double at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%qd\");","expected":["sprintf: %qd requires double at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%qd\", f, f);","expected":["sprintf: %qd requires double at arg 2 (got float)","sprintf: surplus trailing float argument(s) for format \"%qd\""]}
+{"source":"r = sprintf(\"%5.2f\", f);","expected":[]}
+{"source":"r = sprintf(\"%5.2f\", i);","expected":["sprintf: %5.2f requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%5.2f\", s);","expected":["sprintf: %5.2f requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%5.2f\", v);","expected":["sprintf: %5.2f requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%5.2f\", e);","expected":["sprintf: %5.2f requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%5.2f\", l);","expected":["sprintf: %5.2f requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%5.2f\", d);","expected":["sprintf: %5.2f requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%5.2f\", u);","expected":["sprintf: %5.2f requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%5.2f\");","expected":["sprintf: %5.2f requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%5.2f\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%5.2f\""]}
+{"source":"r = sprintf(\"%-5d\", f);","expected":[]}
+{"source":"r = sprintf(\"%-5d\", i);","expected":["sprintf: %-5d requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%-5d\", s);","expected":["sprintf: %-5d requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%-5d\", v);","expected":["sprintf: %-5d requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%-5d\", e);","expected":["sprintf: %-5d requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%-5d\", l);","expected":["sprintf: %-5d requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%-5d\", d);","expected":["sprintf: %-5d requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%-5d\", u);","expected":["sprintf: %-5d requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%-5d\");","expected":["sprintf: %-5d requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%-5d\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%-5d\""]}
+{"source":"r = sprintf(\"%*d\", f);","expected":["sprintf: %*d requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%*d\", i);","expected":["sprintf: width modifier requires float at arg 2","sprintf: %*d requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%*d\", s);","expected":["sprintf: width modifier requires float at arg 2","sprintf: %*d requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%*d\", v);","expected":["sprintf: width modifier requires float at arg 2","sprintf: %*d requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%*d\", e);","expected":["sprintf: width modifier requires float at arg 2","sprintf: %*d requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%*d\", l);","expected":["sprintf: width modifier requires float at arg 2","sprintf: %*d requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%*d\", d);","expected":["sprintf: width modifier requires float at arg 2","sprintf: %*d requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%*d\", u);","expected":["sprintf: width modifier requires float at arg 2","sprintf: %*d requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%*d\");","expected":["sprintf: width modifier requires float at arg 2","sprintf: %*d requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%*d\", f, f);","expected":[]}
+{"source":"r = sprintf(\"%.*f\", f);","expected":["sprintf: %.*f requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%.*f\", i);","expected":["sprintf: precision modifier requires float at arg 2","sprintf: %.*f requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%.*f\", s);","expected":["sprintf: precision modifier requires float at arg 2","sprintf: %.*f requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%.*f\", v);","expected":["sprintf: precision modifier requires float at arg 2","sprintf: %.*f requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%.*f\", e);","expected":["sprintf: precision modifier requires float at arg 2","sprintf: %.*f requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%.*f\", l);","expected":["sprintf: precision modifier requires float at arg 2","sprintf: %.*f requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%.*f\", d);","expected":["sprintf: precision modifier requires float at arg 2","sprintf: %.*f requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%.*f\", u);","expected":["sprintf: precision modifier requires float at arg 2","sprintf: %.*f requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%.*f\");","expected":["sprintf: precision modifier requires float at arg 2","sprintf: %.*f requires float at arg 3 (got void)"]}
+{"source":"r = sprintf(\"%.*f\", f, f);","expected":[]}
+{"source":"r = sprintf(\"%%\", f);","expected":["sprintf: surplus trailing float argument(s) for format \"%%\""]}
+{"source":"r = sprintf(\"%%\", i);","expected":["sprintf: surplus trailing __int32 argument(s) for format \"%%\""]}
+{"source":"r = sprintf(\"%%\", s);","expected":["sprintf: surplus trailing string argument(s) for format \"%%\""]}
+{"source":"r = sprintf(\"%%\", v);","expected":["sprintf: surplus trailing vector argument(s) for format \"%%\""]}
+{"source":"r = sprintf(\"%%\", e);","expected":["sprintf: surplus trailing entity argument(s) for format \"%%\""]}
+{"source":"r = sprintf(\"%%\", l);","expected":["sprintf: surplus trailing __int64 argument(s) for format \"%%\""]}
+{"source":"r = sprintf(\"%%\", d);","expected":["sprintf: surplus trailing __double argument(s) for format \"%%\""]}
+{"source":"r = sprintf(\"%%\", u);","expected":["sprintf: surplus trailing __uint argument(s) for format \"%%\""]}
+{"source":"r = sprintf(\"%%\");","expected":[]}
+{"source":"r = sprintf(\"%%\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%%\""]}
+{"source":"r = sprintf(\"%p\", f);","expected":["sprintf: %p requires pointer at arg 2 (got float)"]}
+{"source":"r = sprintf(\"%p\", i);","expected":["sprintf: %p requires pointer at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%p\", s);","expected":["sprintf: %p requires pointer at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%p\", v);","expected":["sprintf: %p requires pointer at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%p\", e);","expected":["sprintf: %p requires pointer at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%p\", l);","expected":["sprintf: %p requires pointer at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%p\", d);","expected":["sprintf: %p requires pointer at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%p\", u);","expected":["sprintf: %p requires pointer at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%p\");","expected":["sprintf: %p requires pointer at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%p\", f, f);","expected":["sprintf: %p requires pointer at arg 2 (got float)","sprintf: surplus trailing float argument(s) for format \"%p\""]}
+{"source":"r = sprintf(\"%X\", f);","expected":[]}
+{"source":"r = sprintf(\"%X\", i);","expected":["sprintf: %X requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%X\", s);","expected":["sprintf: %X requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%X\", v);","expected":["sprintf: %X requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%X\", e);","expected":["sprintf: %X requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%X\", l);","expected":["sprintf: %X requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%X\", d);","expected":["sprintf: %X requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%X\", u);","expected":["sprintf: %X requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%X\");","expected":["sprintf: %X requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%X\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%X\""]}
+{"source":"r = sprintf(\"%o\", f);","expected":[]}
+{"source":"r = sprintf(\"%o\", i);","expected":["sprintf: %o requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%o\", s);","expected":["sprintf: %o requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%o\", v);","expected":["sprintf: %o requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%o\", e);","expected":["sprintf: %o requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%o\", l);","expected":["sprintf: %o requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%o\", d);","expected":["sprintf: %o requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%o\", u);","expected":["sprintf: %o requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%o\");","expected":["sprintf: %o requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%o\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%o\""]}
+{"source":"r = sprintf(\"%n\", f);","expected":["sprintf: invalid format string: %n"]}
+{"source":"r = sprintf(\"%n\", i);","expected":["sprintf: invalid format string: %n"]}
+{"source":"r = sprintf(\"%n\", s);","expected":["sprintf: invalid format string: %n"]}
+{"source":"r = sprintf(\"%n\", v);","expected":["sprintf: invalid format string: %n"]}
+{"source":"r = sprintf(\"%n\", e);","expected":["sprintf: invalid format string: %n"]}
+{"source":"r = sprintf(\"%n\", l);","expected":["sprintf: invalid format string: %n"]}
+{"source":"r = sprintf(\"%n\", d);","expected":["sprintf: invalid format string: %n"]}
+{"source":"r = sprintf(\"%n\", u);","expected":["sprintf: invalid format string: %n"]}
+{"source":"r = sprintf(\"%n\");","expected":["sprintf: invalid format string: %n"]}
+{"source":"r = sprintf(\"%n\", f, f);","expected":["sprintf: invalid format string: %n"]}
+{"source":"r = sprintf(\"%a\", f);","expected":["sprintf: invalid format string: %a"]}
+{"source":"r = sprintf(\"%a\", i);","expected":["sprintf: invalid format string: %a"]}
+{"source":"r = sprintf(\"%a\", s);","expected":["sprintf: invalid format string: %a"]}
+{"source":"r = sprintf(\"%a\", v);","expected":["sprintf: invalid format string: %a"]}
+{"source":"r = sprintf(\"%a\", e);","expected":["sprintf: invalid format string: %a"]}
+{"source":"r = sprintf(\"%a\", l);","expected":["sprintf: invalid format string: %a"]}
+{"source":"r = sprintf(\"%a\", d);","expected":["sprintf: invalid format string: %a"]}
+{"source":"r = sprintf(\"%a\", u);","expected":["sprintf: invalid format string: %a"]}
+{"source":"r = sprintf(\"%a\");","expected":["sprintf: invalid format string: %a"]}
+{"source":"r = sprintf(\"%a\", f, f);","expected":["sprintf: invalid format string: %a"]}
+{"source":"r = sprintf(\"%E\", f);","expected":[]}
+{"source":"r = sprintf(\"%E\", i);","expected":["sprintf: %E requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%E\", s);","expected":["sprintf: %E requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%E\", v);","expected":["sprintf: %E requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%E\", e);","expected":["sprintf: %E requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%E\", l);","expected":["sprintf: %E requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%E\", d);","expected":["sprintf: %E requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%E\", u);","expected":["sprintf: %E requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%E\");","expected":["sprintf: %E requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%E\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%E\""]}
+{"source":"r = sprintf(\"%G\", f);","expected":[]}
+{"source":"r = sprintf(\"%G\", i);","expected":["sprintf: %G requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%G\", s);","expected":["sprintf: %G requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%G\", v);","expected":["sprintf: %G requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%G\", e);","expected":["sprintf: %G requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%G\", l);","expected":["sprintf: %G requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%G\", d);","expected":["sprintf: %G requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%G\", u);","expected":["sprintf: %G requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%G\");","expected":["sprintf: %G requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%G\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%G\""]}
+{"source":"r = sprintf(\"%hhd\", f);","expected":[]}
+{"source":"r = sprintf(\"%hhd\", i);","expected":["sprintf: %hhd requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%hhd\", s);","expected":["sprintf: %hhd requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%hhd\", v);","expected":["sprintf: %hhd requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%hhd\", e);","expected":["sprintf: %hhd requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%hhd\", l);","expected":["sprintf: %hhd requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%hhd\", d);","expected":["sprintf: %hhd requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%hhd\", u);","expected":["sprintf: %hhd requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%hhd\");","expected":["sprintf: %hhd requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%hhd\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%hhd\""]}
+{"source":"r = sprintf(\"%lu\", f);","expected":["sprintf: %lu requires int at arg 2 (got float)","sprintf: %lu requires int at arg 2 (got float)"]}
+{"source":"r = sprintf(\"%lu\", i);","expected":[]}
+{"source":"r = sprintf(\"%lu\", s);","expected":["sprintf: %lu requires int at arg 2 (got string)","sprintf: %lu requires int at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%lu\", v);","expected":["sprintf: %lu requires int at arg 2 (got vector)","sprintf: %lu requires int at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%lu\", e);","expected":["sprintf: %lu requires int at arg 2 (got entity)","sprintf: %lu requires int at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%lu\", l);","expected":["sprintf: %lu requires int at arg 2 (got __int64)","sprintf: %lu requires int at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%lu\", d);","expected":["sprintf: %lu requires int at arg 2 (got __double)","sprintf: %lu requires int at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%lu\", u);","expected":[]}
+{"source":"r = sprintf(\"%lu\");","expected":["sprintf: %lu requires int at arg 2 (got void)","sprintf: %lu requires int at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%lu\", f, f);","expected":["sprintf: %lu requires int at arg 2 (got float)","sprintf: %lu requires int at arg 2 (got float)","sprintf: surplus trailing float argument(s) for format \"%lu\""]}
+{"source":"r = sprintf(\"%jd\", f);","expected":["sprintf: length modifier j is a placeholder"]}
+{"source":"r = sprintf(\"%jd\", i);","expected":["sprintf: length modifier j is a placeholder","sprintf: %jd requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%jd\", s);","expected":["sprintf: length modifier j is a placeholder","sprintf: %jd requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%jd\", v);","expected":["sprintf: length modifier j is a placeholder","sprintf: %jd requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%jd\", e);","expected":["sprintf: length modifier j is a placeholder","sprintf: %jd requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%jd\", l);","expected":["sprintf: length modifier j is a placeholder","sprintf: %jd requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%jd\", d);","expected":["sprintf: length modifier j is a placeholder","sprintf: %jd requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%jd\", u);","expected":["sprintf: length modifier j is a placeholder","sprintf: %jd requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%jd\");","expected":["sprintf: length modifier j is a placeholder","sprintf: %jd requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%jd\", f, f);","expected":["sprintf: length modifier j is a placeholder","sprintf: surplus trailing float argument(s) for format \"%jd\""]}
+{"source":"r = sprintf(\"%zd\", f);","expected":["sprintf: length modifier z is a placeholder"]}
+{"source":"r = sprintf(\"%zd\", i);","expected":["sprintf: length modifier z is a placeholder","sprintf: %zd requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%zd\", s);","expected":["sprintf: length modifier z is a placeholder","sprintf: %zd requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%zd\", v);","expected":["sprintf: length modifier z is a placeholder","sprintf: %zd requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%zd\", e);","expected":["sprintf: length modifier z is a placeholder","sprintf: %zd requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%zd\", l);","expected":["sprintf: length modifier z is a placeholder","sprintf: %zd requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%zd\", d);","expected":["sprintf: length modifier z is a placeholder","sprintf: %zd requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%zd\", u);","expected":["sprintf: length modifier z is a placeholder","sprintf: %zd requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%zd\");","expected":["sprintf: length modifier z is a placeholder","sprintf: %zd requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%zd\", f, f);","expected":["sprintf: length modifier z is a placeholder","sprintf: surplus trailing float argument(s) for format \"%zd\""]}
+{"source":"r = sprintf(\"%Lf\", f);","expected":["sprintf: %Lf requires int at arg 2 (got float)","sprintf: %Lf requires int at arg 2 (got float)"]}
+{"source":"r = sprintf(\"%Lf\", i);","expected":[]}
+{"source":"r = sprintf(\"%Lf\", s);","expected":["sprintf: %Lf requires int at arg 2 (got string)","sprintf: %Lf requires int at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%Lf\", v);","expected":["sprintf: %Lf requires int at arg 2 (got vector)","sprintf: %Lf requires int at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%Lf\", e);","expected":["sprintf: %Lf requires int at arg 2 (got entity)","sprintf: %Lf requires int at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%Lf\", l);","expected":["sprintf: %Lf requires int at arg 2 (got __int64)","sprintf: %Lf requires int at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%Lf\", d);","expected":["sprintf: %Lf requires int at arg 2 (got __double)","sprintf: %Lf requires int at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%Lf\", u);","expected":[]}
+{"source":"r = sprintf(\"%Lf\");","expected":["sprintf: %Lf requires int at arg 2 (got void)","sprintf: %Lf requires int at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%Lf\", f, f);","expected":["sprintf: %Lf requires int at arg 2 (got float)","sprintf: %Lf requires int at arg 2 (got float)","sprintf: surplus trailing float argument(s) for format \"%Lf\""]}
+{"source":"r = sprintf(\"%#x\", f);","expected":[]}
+{"source":"r = sprintf(\"%#x\", i);","expected":["sprintf: %#x requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%#x\", s);","expected":["sprintf: %#x requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%#x\", v);","expected":["sprintf: %#x requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%#x\", e);","expected":["sprintf: %#x requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%#x\", l);","expected":["sprintf: %#x requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%#x\", d);","expected":["sprintf: %#x requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%#x\", u);","expected":["sprintf: %#x requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%#x\");","expected":["sprintf: %#x requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%#x\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%#x\""]}
+{"source":"r = sprintf(\"%+d\", f);","expected":[]}
+{"source":"r = sprintf(\"%+d\", i);","expected":["sprintf: %+d requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%+d\", s);","expected":["sprintf: %+d requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%+d\", v);","expected":["sprintf: %+d requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%+d\", e);","expected":["sprintf: %+d requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%+d\", l);","expected":["sprintf: %+d requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%+d\", d);","expected":["sprintf: %+d requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%+d\", u);","expected":["sprintf: %+d requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%+d\");","expected":["sprintf: %+d requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%+d\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%+d\""]}
+{"source":"r = sprintf(\"% d\", f);","expected":[]}
+{"source":"r = sprintf(\"% d\", i);","expected":["sprintf: % d requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"% d\", s);","expected":["sprintf: % d requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"% d\", v);","expected":["sprintf: % d requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"% d\", e);","expected":["sprintf: % d requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"% d\", l);","expected":["sprintf: % d requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"% d\", d);","expected":["sprintf: % d requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"% d\", u);","expected":["sprintf: % d requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"% d\");","expected":["sprintf: % d requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"% d\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"% d\""]}
+{"source":"r = sprintf(\"%05d\", f);","expected":[]}
+{"source":"r = sprintf(\"%05d\", i);","expected":["sprintf: %05d requires float at arg 2 (got __int32)"]}
+{"source":"r = sprintf(\"%05d\", s);","expected":["sprintf: %05d requires float at arg 2 (got string)"]}
+{"source":"r = sprintf(\"%05d\", v);","expected":["sprintf: %05d requires float at arg 2 (got vector)"]}
+{"source":"r = sprintf(\"%05d\", e);","expected":["sprintf: %05d requires float at arg 2 (got entity)"]}
+{"source":"r = sprintf(\"%05d\", l);","expected":["sprintf: %05d requires float at arg 2 (got __int64)"]}
+{"source":"r = sprintf(\"%05d\", d);","expected":["sprintf: %05d requires float at arg 2 (got __double)"]}
+{"source":"r = sprintf(\"%05d\", u);","expected":["sprintf: %05d requires float at arg 2 (got __uint)"]}
+{"source":"r = sprintf(\"%05d\");","expected":["sprintf: %05d requires float at arg 2 (got void)"]}
+{"source":"r = sprintf(\"%05d\", f, f);","expected":["sprintf: surplus trailing float argument(s) for format \"%05d\""]}
+{"source":"sendevent(\"ev\", \"s\", s);","expected":[]}
+{"source":"sendevent(\"ev\", \"s\", f);","expected":["sendevent: 's' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"s\", d);","expected":["sendevent: 's' specified, but was passed __double"]}
+{"source":"sendevent(\"ev\", \"s\", i);","expected":["sendevent: 's' specified, but was passed __int32"]}
+{"source":"sendevent(\"ev\", \"s\", l);","expected":["sendevent: 's' specified, but was passed __int64"]}
+{"source":"sendevent(\"ev\", \"s\", u);","expected":["sendevent: 's' specified, but was passed __uint"]}
+{"source":"sendevent(\"ev\", \"s\", ul);","expected":["sendevent: 's' specified, but was passed __uint64"]}
+{"source":"sendevent(\"ev\", \"s\", v);","expected":["sendevent: 's' specified, but was passed vector"]}
+{"source":"sendevent(\"ev\", \"s\", e);","expected":["sendevent: 's' specified, but was passed entity"]}
+{"source":"sendevent(\"ev\", \"s\");","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"s\", f, f, f, f, f, f, f, f);","expected":["More than 8 parameters on varargs function","More than 8 parameters on varargs function","sendevent: 's' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"f\", s);","expected":["sendevent: 'f' specified, but was passed string"]}
+{"source":"sendevent(\"ev\", \"f\", f);","expected":[]}
+{"source":"sendevent(\"ev\", \"f\", d);","expected":["sendevent: 'f' specified, but was passed __double"]}
+{"source":"sendevent(\"ev\", \"f\", i);","expected":["sendevent: 'f' specified, but was passed __int32"]}
+{"source":"sendevent(\"ev\", \"f\", l);","expected":["sendevent: 'f' specified, but was passed __int64"]}
+{"source":"sendevent(\"ev\", \"f\", u);","expected":["sendevent: 'f' specified, but was passed __uint"]}
+{"source":"sendevent(\"ev\", \"f\", ul);","expected":["sendevent: 'f' specified, but was passed __uint64"]}
+{"source":"sendevent(\"ev\", \"f\", v);","expected":["sendevent: 'f' specified, but was passed vector"]}
+{"source":"sendevent(\"ev\", \"f\", e);","expected":["sendevent: 'f' specified, but was passed entity"]}
+{"source":"sendevent(\"ev\", \"f\");","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"f\", f, f, f, f, f, f, f, f);","expected":["More than 8 parameters on varargs function","More than 8 parameters on varargs function"]}
+{"source":"sendevent(\"ev\", \"F\", s);","expected":["sendevent: 'F' specified, but was passed string"]}
+{"source":"sendevent(\"ev\", \"F\", f);","expected":["sendevent: 'F' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"F\", d);","expected":[]}
+{"source":"sendevent(\"ev\", \"F\", i);","expected":["sendevent: 'F' specified, but was passed __int32"]}
+{"source":"sendevent(\"ev\", \"F\", l);","expected":["sendevent: 'F' specified, but was passed __int64"]}
+{"source":"sendevent(\"ev\", \"F\", u);","expected":["sendevent: 'F' specified, but was passed __uint"]}
+{"source":"sendevent(\"ev\", \"F\", ul);","expected":["sendevent: 'F' specified, but was passed __uint64"]}
+{"source":"sendevent(\"ev\", \"F\", v);","expected":["sendevent: 'F' specified, but was passed vector"]}
+{"source":"sendevent(\"ev\", \"F\", e);","expected":["sendevent: 'F' specified, but was passed entity"]}
+{"source":"sendevent(\"ev\", \"F\");","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"F\", f, f, f, f, f, f, f, f);","expected":["More than 8 parameters on varargs function","More than 8 parameters on varargs function","sendevent: 'F' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"i\", s);","expected":["sendevent: 'i' specified, but was passed string"]}
+{"source":"sendevent(\"ev\", \"i\", f);","expected":["sendevent: 'i' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"i\", d);","expected":["sendevent: 'i' specified, but was passed __double"]}
+{"source":"sendevent(\"ev\", \"i\", i);","expected":[]}
+{"source":"sendevent(\"ev\", \"i\", l);","expected":["sendevent: 'i' specified, but was passed __int64"]}
+{"source":"sendevent(\"ev\", \"i\", u);","expected":["sendevent: 'i' specified, but was passed __uint"]}
+{"source":"sendevent(\"ev\", \"i\", ul);","expected":["sendevent: 'i' specified, but was passed __uint64"]}
+{"source":"sendevent(\"ev\", \"i\", v);","expected":["sendevent: 'i' specified, but was passed vector"]}
+{"source":"sendevent(\"ev\", \"i\", e);","expected":["sendevent: 'i' specified, but was passed entity"]}
+{"source":"sendevent(\"ev\", \"i\");","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"i\", f, f, f, f, f, f, f, f);","expected":["More than 8 parameters on varargs function","More than 8 parameters on varargs function","sendevent: 'i' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"I\", s);","expected":["sendevent: 'I' specified, but was passed string"]}
+{"source":"sendevent(\"ev\", \"I\", f);","expected":["sendevent: 'I' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"I\", d);","expected":["sendevent: 'I' specified, but was passed __double"]}
+{"source":"sendevent(\"ev\", \"I\", i);","expected":["sendevent: 'I' specified, but was passed __int32"]}
+{"source":"sendevent(\"ev\", \"I\", l);","expected":[]}
+{"source":"sendevent(\"ev\", \"I\", u);","expected":["sendevent: 'I' specified, but was passed __uint"]}
+{"source":"sendevent(\"ev\", \"I\", ul);","expected":["sendevent: 'I' specified, but was passed __uint64"]}
+{"source":"sendevent(\"ev\", \"I\", v);","expected":["sendevent: 'I' specified, but was passed vector"]}
+{"source":"sendevent(\"ev\", \"I\", e);","expected":["sendevent: 'I' specified, but was passed entity"]}
+{"source":"sendevent(\"ev\", \"I\");","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"I\", f, f, f, f, f, f, f, f);","expected":["More than 8 parameters on varargs function","More than 8 parameters on varargs function","sendevent: 'I' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"u\", s);","expected":["sendevent: 'u' specified, but was passed string"]}
+{"source":"sendevent(\"ev\", \"u\", f);","expected":["sendevent: 'u' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"u\", d);","expected":["sendevent: 'u' specified, but was passed __double"]}
+{"source":"sendevent(\"ev\", \"u\", i);","expected":["sendevent: 'u' specified, but was passed __int32"]}
+{"source":"sendevent(\"ev\", \"u\", l);","expected":["sendevent: 'u' specified, but was passed __int64"]}
+{"source":"sendevent(\"ev\", \"u\", u);","expected":[]}
+{"source":"sendevent(\"ev\", \"u\", ul);","expected":["sendevent: 'u' specified, but was passed __uint64"]}
+{"source":"sendevent(\"ev\", \"u\", v);","expected":["sendevent: 'u' specified, but was passed vector"]}
+{"source":"sendevent(\"ev\", \"u\", e);","expected":["sendevent: 'u' specified, but was passed entity"]}
+{"source":"sendevent(\"ev\", \"u\");","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"u\", f, f, f, f, f, f, f, f);","expected":["More than 8 parameters on varargs function","More than 8 parameters on varargs function","sendevent: 'u' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"U\", s);","expected":["sendevent: 'U' specified, but was passed string"]}
+{"source":"sendevent(\"ev\", \"U\", f);","expected":["sendevent: 'U' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"U\", d);","expected":["sendevent: 'U' specified, but was passed __double"]}
+{"source":"sendevent(\"ev\", \"U\", i);","expected":["sendevent: 'U' specified, but was passed __int32"]}
+{"source":"sendevent(\"ev\", \"U\", l);","expected":["sendevent: 'U' specified, but was passed __int64"]}
+{"source":"sendevent(\"ev\", \"U\", u);","expected":["sendevent: 'U' specified, but was passed __uint"]}
+{"source":"sendevent(\"ev\", \"U\", ul);","expected":[]}
+{"source":"sendevent(\"ev\", \"U\", v);","expected":["sendevent: 'U' specified, but was passed vector"]}
+{"source":"sendevent(\"ev\", \"U\", e);","expected":["sendevent: 'U' specified, but was passed entity"]}
+{"source":"sendevent(\"ev\", \"U\");","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"U\", f, f, f, f, f, f, f, f);","expected":["More than 8 parameters on varargs function","More than 8 parameters on varargs function","sendevent: 'U' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"v\", s);","expected":["sendevent: 'v' specified, but was passed string"]}
+{"source":"sendevent(\"ev\", \"v\", f);","expected":["sendevent: 'v' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"v\", d);","expected":["sendevent: 'v' specified, but was passed __double"]}
+{"source":"sendevent(\"ev\", \"v\", i);","expected":["sendevent: 'v' specified, but was passed __int32"]}
+{"source":"sendevent(\"ev\", \"v\", l);","expected":["sendevent: 'v' specified, but was passed __int64"]}
+{"source":"sendevent(\"ev\", \"v\", u);","expected":["sendevent: 'v' specified, but was passed __uint"]}
+{"source":"sendevent(\"ev\", \"v\", ul);","expected":["sendevent: 'v' specified, but was passed __uint64"]}
+{"source":"sendevent(\"ev\", \"v\", v);","expected":[]}
+{"source":"sendevent(\"ev\", \"v\", e);","expected":["sendevent: 'v' specified, but was passed entity"]}
+{"source":"sendevent(\"ev\", \"v\");","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"v\", f, f, f, f, f, f, f, f);","expected":["More than 8 parameters on varargs function","More than 8 parameters on varargs function","sendevent: 'v' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"e\", s);","expected":["sendevent: 'e' specified, but was passed string"]}
+{"source":"sendevent(\"ev\", \"e\", f);","expected":["sendevent: 'e' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"e\", d);","expected":["sendevent: 'e' specified, but was passed __double"]}
+{"source":"sendevent(\"ev\", \"e\", i);","expected":["sendevent: 'e' specified, but was passed __int32"]}
+{"source":"sendevent(\"ev\", \"e\", l);","expected":["sendevent: 'e' specified, but was passed __int64"]}
+{"source":"sendevent(\"ev\", \"e\", u);","expected":["sendevent: 'e' specified, but was passed __uint"]}
+{"source":"sendevent(\"ev\", \"e\", ul);","expected":["sendevent: 'e' specified, but was passed __uint64"]}
+{"source":"sendevent(\"ev\", \"e\", v);","expected":["sendevent: 'e' specified, but was passed vector"]}
+{"source":"sendevent(\"ev\", \"e\", e);","expected":[]}
+{"source":"sendevent(\"ev\", \"e\");","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"e\", f, f, f, f, f, f, f, f);","expected":["More than 8 parameters on varargs function","More than 8 parameters on varargs function","sendevent: 'e' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"x\", s);","expected":["sendevent: 'x' is not a recognised arg type"]}
+{"source":"sendevent(\"ev\", \"x\", f);","expected":["sendevent: 'x' is not a recognised arg type"]}
+{"source":"sendevent(\"ev\", \"x\", d);","expected":["sendevent: 'x' is not a recognised arg type"]}
+{"source":"sendevent(\"ev\", \"x\", i);","expected":["sendevent: 'x' is not a recognised arg type"]}
+{"source":"sendevent(\"ev\", \"x\", l);","expected":["sendevent: 'x' is not a recognised arg type"]}
+{"source":"sendevent(\"ev\", \"x\", u);","expected":["sendevent: 'x' is not a recognised arg type"]}
+{"source":"sendevent(\"ev\", \"x\", ul);","expected":["sendevent: 'x' is not a recognised arg type"]}
+{"source":"sendevent(\"ev\", \"x\", v);","expected":["sendevent: 'x' is not a recognised arg type"]}
+{"source":"sendevent(\"ev\", \"x\", e);","expected":["sendevent: 'x' is not a recognised arg type"]}
+{"source":"sendevent(\"ev\", \"x\");","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"x\", f, f, f, f, f, f, f, f);","expected":["More than 8 parameters on varargs function","More than 8 parameters on varargs function","sendevent: 'x' is not a recognised arg type"]}
+{"source":"sendevent(\"ev\", \"sf\", s);","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sf\", f);","expected":["sendevent: 's' specified, but was passed float","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sf\", d);","expected":["sendevent: 's' specified, but was passed __double","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sf\", i);","expected":["sendevent: 's' specified, but was passed __int32","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sf\", l);","expected":["sendevent: 's' specified, but was passed __int64","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sf\", u);","expected":["sendevent: 's' specified, but was passed __uint","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sf\", ul);","expected":["sendevent: 's' specified, but was passed __uint64","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sf\", v);","expected":["sendevent: 's' specified, but was passed vector","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sf\", e);","expected":["sendevent: 's' specified, but was passed entity","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sf\");","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sf\", f, f, f, f, f, f, f, f);","expected":["More than 8 parameters on varargs function","More than 8 parameters on varargs function","sendevent: 's' specified, but was passed float"]}
+{"source":"sendevent(\"ev\", \"ffff\", s);","expected":["sendevent: 'f' specified, but was passed string","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffff\", f);","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffff\", d);","expected":["sendevent: 'f' specified, but was passed __double","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffff\", i);","expected":["sendevent: 'f' specified, but was passed __int32","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffff\", l);","expected":["sendevent: 'f' specified, but was passed __int64","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffff\", u);","expected":["sendevent: 'f' specified, but was passed __uint","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffff\", ul);","expected":["sendevent: 'f' specified, but was passed __uint64","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffff\", v);","expected":["sendevent: 'f' specified, but was passed vector","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffff\", e);","expected":["sendevent: 'f' specified, but was passed entity","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffff\");","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffff\", f, f, f, f, f, f, f, f);","expected":["More than 8 parameters on varargs function","More than 8 parameters on varargs function"]}
+{"source":"sendevent(\"ev\", \"fffffff\", s);","expected":["sendevent: 'f' specified, but was passed string","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"fffffff\", f);","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"fffffff\", d);","expected":["sendevent: 'f' specified, but was passed __double","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"fffffff\", i);","expected":["sendevent: 'f' specified, but was passed __int32","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"fffffff\", l);","expected":["sendevent: 'f' specified, but was passed __int64","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"fffffff\", u);","expected":["sendevent: 'f' specified, but was passed __uint","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"fffffff\", ul);","expected":["sendevent: 'f' specified, but was passed __uint64","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"fffffff\", v);","expected":["sendevent: 'f' specified, but was passed vector","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"fffffff\", e);","expected":["sendevent: 'f' specified, but was passed entity","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"fffffff\");","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"fffffff\", f, f, f, f, f, f, f, f);","expected":["More than 8 parameters on varargs function","More than 8 parameters on varargs function","sendevent: cannot pass more than 8 args to a builtin."]}
+{"source":"sendevent(\"ev\", \"ffffffff\", s);","expected":["sendevent: 'f' specified, but was passed string","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffffffff\", f);","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffffffff\", d);","expected":["sendevent: 'f' specified, but was passed __double","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffffffff\", i);","expected":["sendevent: 'f' specified, but was passed __int32","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffffffff\", l);","expected":["sendevent: 'f' specified, but was passed __int64","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffffffff\", u);","expected":["sendevent: 'f' specified, but was passed __uint","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffffffff\", ul);","expected":["sendevent: 'f' specified, but was passed __uint64","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffffffff\", v);","expected":["sendevent: 'f' specified, but was passed vector","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffffffff\", e);","expected":["sendevent: 'f' specified, but was passed entity","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffffffff\");","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"ffffffff\", f, f, f, f, f, f, f, f);","expected":["More than 8 parameters on varargs function","More than 8 parameters on varargs function","sendevent: cannot pass more than 8 args to a builtin."]}
+{"source":"sendevent(\"ev\", \"sss\", s);","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sss\", f);","expected":["sendevent: 's' specified, but was passed float","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sss\", d);","expected":["sendevent: 's' specified, but was passed __double","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sss\", i);","expected":["sendevent: 's' specified, but was passed __int32","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sss\", l);","expected":["sendevent: 's' specified, but was passed __int64","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sss\", u);","expected":["sendevent: 's' specified, but was passed __uint","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sss\", ul);","expected":["sendevent: 's' specified, but was passed __uint64","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sss\", v);","expected":["sendevent: 's' specified, but was passed vector","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sss\", e);","expected":["sendevent: 's' specified, but was passed entity","sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sss\");","expected":["sendevent: arg type list longer than args"]}
+{"source":"sendevent(\"ev\", \"sss\", f, f, f, f, f, f, f, f);","expected":["More than 8 parameters on varargs function","More than 8 parameters on varargs function","sendevent: 's' specified, but was passed float","sendevent: 's' specified, but was passed float","sendevent: 's' specified, but was passed float"]}
+{"source":"clientstat(1, 0, ff);","expected":[]}
+{"source":"addstat(1, 0, ff);","expected":[]}
+{"source":"clientstat(1, 0, fv);","expected":[]}
+{"source":"addstat(1, 0, fv);","expected":[]}
+{"source":"clientstat(1, 0, fs);","expected":[]}
+{"source":"addstat(1, 0, fs);","expected":[]}
+{"source":"clientstat(1, 0, fi);","expected":[]}
+{"source":"addstat(1, 0, fi);","expected":[]}
+{"source":"clientstat(1, 0, fe);","expected":[]}
+{"source":"addstat(1, 0, fe);","expected":[]}
+{"source":"clientstat(1, 1, ff);","expected":[]}
+{"source":"addstat(1, 1, ff);","expected":[]}
+{"source":"clientstat(1, 1, fv);","expected":[]}
+{"source":"addstat(1, 1, fv);","expected":[]}
+{"source":"clientstat(1, 1, fs);","expected":[]}
+{"source":"addstat(1, 1, fs);","expected":[]}
+{"source":"clientstat(1, 1, fi);","expected":[]}
+{"source":"addstat(1, 1, fi);","expected":[]}
+{"source":"clientstat(1, 1, fe);","expected":[]}
+{"source":"addstat(1, 1, fe);","expected":[]}
+{"source":"clientstat(1, 2, ff);","expected":[]}
+{"source":"addstat(1, 2, ff);","expected":[]}
+{"source":"clientstat(1, 2, fv);","expected":[]}
+{"source":"addstat(1, 2, fv);","expected":[]}
+{"source":"clientstat(1, 2, fs);","expected":[]}
+{"source":"addstat(1, 2, fs);","expected":[]}
+{"source":"clientstat(1, 2, fi);","expected":[]}
+{"source":"addstat(1, 2, fi);","expected":[]}
+{"source":"clientstat(1, 2, fe);","expected":[]}
+{"source":"addstat(1, 2, fe);","expected":[]}
+{"source":"clientstat(1, 3, ff);","expected":[]}
+{"source":"addstat(1, 3, ff);","expected":[]}
+{"source":"clientstat(1, 3, fv);","expected":[]}
+{"source":"addstat(1, 3, fv);","expected":[]}
+{"source":"clientstat(1, 3, fs);","expected":[]}
+{"source":"addstat(1, 3, fs);","expected":[]}
+{"source":"clientstat(1, 3, fi);","expected":[]}
+{"source":"addstat(1, 3, fi);","expected":[]}
+{"source":"clientstat(1, 3, fe);","expected":[]}
+{"source":"addstat(1, 3, fe);","expected":[]}
+{"source":"clientstat(1, 4, ff);","expected":[]}
+{"source":"addstat(1, 4, ff);","expected":[]}
+{"source":"clientstat(1, 4, fv);","expected":[]}
+{"source":"addstat(1, 4, fv);","expected":[]}
+{"source":"clientstat(1, 4, fs);","expected":[]}
+{"source":"addstat(1, 4, fs);","expected":[]}
+{"source":"clientstat(1, 4, fi);","expected":[]}
+{"source":"addstat(1, 4, fi);","expected":[]}
+{"source":"clientstat(1, 4, fe);","expected":[]}
+{"source":"addstat(1, 4, fe);","expected":[]}
+{"source":"clientstat(1, 5, ff);","expected":[]}
+{"source":"addstat(1, 5, ff);","expected":[]}
+{"source":"clientstat(1, 5, fv);","expected":[]}
+{"source":"addstat(1, 5, fv);","expected":[]}
+{"source":"clientstat(1, 5, fs);","expected":[]}
+{"source":"addstat(1, 5, fs);","expected":[]}
+{"source":"clientstat(1, 5, fi);","expected":[]}
+{"source":"addstat(1, 5, fi);","expected":[]}
+{"source":"clientstat(1, 5, fe);","expected":[]}
+{"source":"addstat(1, 5, fe);","expected":[]}
+{"source":"clientstat(1, 8, ff);","expected":[]}
+{"source":"addstat(1, 8, ff);","expected":[]}
+{"source":"clientstat(1, 8, fv);","expected":[]}
+{"source":"addstat(1, 8, fv);","expected":[]}
+{"source":"clientstat(1, 8, fs);","expected":[]}
+{"source":"addstat(1, 8, fs);","expected":[]}
+{"source":"clientstat(1, 8, fi);","expected":[]}
+{"source":"addstat(1, 8, fi);","expected":[]}
+{"source":"clientstat(1, 8, fe);","expected":[]}
+{"source":"addstat(1, 8, fe);","expected":[]}
+{"source":"clientstat(1, 9, ff);","expected":[]}
+{"source":"addstat(1, 9, ff);","expected":[]}
+{"source":"clientstat(1, 9, fv);","expected":[]}
+{"source":"addstat(1, 9, fv);","expected":[]}
+{"source":"clientstat(1, 9, fs);","expected":[]}
+{"source":"addstat(1, 9, fs);","expected":[]}
+{"source":"clientstat(1, 9, fi);","expected":[]}
+{"source":"addstat(1, 9, fi);","expected":[]}
+{"source":"clientstat(1, 9, fe);","expected":[]}
+{"source":"addstat(1, 9, fe);","expected":[]}
+{"source":"clientstat(1, 12, ff);","expected":[]}
+{"source":"addstat(1, 12, ff);","expected":[]}
+{"source":"clientstat(1, 12, fv);","expected":[]}
+{"source":"addstat(1, 12, fv);","expected":[]}
+{"source":"clientstat(1, 12, fs);","expected":[]}
+{"source":"addstat(1, 12, fs);","expected":[]}
+{"source":"clientstat(1, 12, fi);","expected":[]}
+{"source":"addstat(1, 12, fi);","expected":[]}
+{"source":"clientstat(1, 12, fe);","expected":[]}
+{"source":"addstat(1, 12, fe);","expected":[]}
+{"source":"clientstat(1, 13, ff);","expected":[]}
+{"source":"addstat(1, 13, ff);","expected":[]}
+{"source":"clientstat(1, 13, fv);","expected":[]}
+{"source":"addstat(1, 13, fv);","expected":[]}
+{"source":"clientstat(1, 13, fs);","expected":[]}
+{"source":"addstat(1, 13, fs);","expected":[]}
+{"source":"clientstat(1, 13, fi);","expected":[]}
+{"source":"addstat(1, 13, fi);","expected":[]}
+{"source":"clientstat(1, 13, fe);","expected":[]}
+{"source":"addstat(1, 13, fe);","expected":[]}
+{"source":"clientstat(1, -1, ff);","expected":[]}
+{"source":"addstat(1, -1, ff);","expected":[]}
+{"source":"clientstat(1, -1, fv);","expected":[]}
+{"source":"addstat(1, -1, fv);","expected":[]}
+{"source":"clientstat(1, -1, fs);","expected":[]}
+{"source":"addstat(1, -1, fs);","expected":[]}
+{"source":"clientstat(1, -1, fi);","expected":[]}
+{"source":"addstat(1, -1, fi);","expected":[]}
+{"source":"clientstat(1, -1, fe);","expected":[]}
+{"source":"addstat(1, -1, fe);","expected":[]}
+{"source":"clientstat(1, 2.5, ff);","expected":[]}
+{"source":"addstat(1, 2.5, ff);","expected":[]}
+{"source":"clientstat(1, 2.5, fv);","expected":[]}
+{"source":"addstat(1, 2.5, fv);","expected":[]}
+{"source":"clientstat(1, 2.5, fs);","expected":[]}
+{"source":"addstat(1, 2.5, fs);","expected":[]}
+{"source":"clientstat(1, 2.5, fi);","expected":[]}
+{"source":"addstat(1, 2.5, fi);","expected":[]}
+{"source":"clientstat(1, 2.5, fe);","expected":[]}
+{"source":"addstat(1, 2.5, fe);","expected":[]}
+{"source":"clientstat(1, 2i, ff);","expected":[]}
+{"source":"addstat(1, 2i, ff);","expected":[]}
+{"source":"clientstat(1, 2i, fv);","expected":[]}
+{"source":"addstat(1, 2i, fv);","expected":[]}
+{"source":"clientstat(1, 2i, fs);","expected":[]}
+{"source":"addstat(1, 2i, fs);","expected":[]}
+{"source":"clientstat(1, 2i, fi);","expected":[]}
+{"source":"addstat(1, 2i, fi);","expected":[]}
+{"source":"clientstat(1, 2i, fe);","expected":[]}
+{"source":"addstat(1, 2i, fe);","expected":[]}
+{"source":"clientstat(1, 8i, ff);","expected":[]}
+{"source":"addstat(1, 8i, ff);","expected":[]}
+{"source":"clientstat(1, 8i, fv);","expected":[]}
+{"source":"addstat(1, 8i, fv);","expected":[]}
+{"source":"clientstat(1, 8i, fs);","expected":[]}
+{"source":"addstat(1, 8i, fs);","expected":[]}
+{"source":"clientstat(1, 8i, fi);","expected":[]}
+{"source":"addstat(1, 8i, fi);","expected":[]}
+{"source":"clientstat(1, 8i, fe);","expected":[]}
+{"source":"addstat(1, 8i, fe);","expected":[]}
+{"source":"f = cvar(\"vid_conwidth\");","expected":["cvar: cvar(\"vid_conwidth\") is deprecated and is likely to give some hacky value to work around old API usage which does not necessarily reflect the actual cvar value. Use getviewprop(VF_SCREENVSIZE) for the screen's virtual use, or use ftos+cvar_string to read the actual value of the cvar, or cast to variant to mute this warning."]}
+{"source":"f = cvar(\"vid_conheight\");","expected":["cvar: cvar(\"vid_conheight\") is deprecated and is likely to give some hacky value to work around old API usage which does not necessarily reflect the actual cvar value. Use getviewprop(VF_SCREENVSIZE) for the screen's virtual use, or use ftos+cvar_string to read the actual value of the cvar, or cast to variant to mute this warning."]}
+{"source":"f = cvar(\"x\");","expected":[]}
+{"source":"f = cvar(s);","expected":[]}

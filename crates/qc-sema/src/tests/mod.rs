@@ -46,6 +46,7 @@ mod oracle_cases;
 mod passes;
 mod pointers;
 mod properties;
+mod recorded;
 mod recovery;
 mod references;
 mod resolution;
@@ -59,7 +60,12 @@ mod type_declarations;
 mod types;
 mod vanilla_checks;
 
+use std::path::PathBuf;
+
+use qc_preproc::CommandLine;
+
 use crate::db::Db;
+use crate::expand::ModuleInput;
 use crate::resolve::ModuleIndex;
 use crate::symbol::FileId;
 
@@ -130,4 +136,21 @@ fn nth_offset(source: &str, needle: &str, n: usize) -> usize {
         .nth(n)
         .map(|(index, _)| index)
         .expect("needle occurs enough times")
+}
+
+/// Every diagnostic message of the FTEQCC file `source`, compiled alone with no option, in order.
+fn fteqcc_messages(source: &str) -> Vec<String> {
+    let file = FileId::new(0);
+    let mut db = Db::new();
+    db.set_dialect(qc_syntax::Dialect::Fteqcc);
+    db.set_file(file, PathBuf::from("t.qc"), source.as_bytes().to_vec());
+    let analysis = db.analyze_module(&ModuleInput {
+        compiled: vec![file],
+        command_line: CommandLine::new::<&str>(&[]),
+        ..ModuleInput::default()
+    });
+    analysis
+        .diagnostics()
+        .map(|d| d.diagnostic.message.clone())
+        .collect()
 }

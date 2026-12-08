@@ -1,0 +1,420 @@
+{"prelude":12,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":12,"source":"void() g = { s[1] = f; };","expected":["ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":12,"source":"void() g = { s[1] += f; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { s[1i] = f; };","expected":["ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":12,"source":"void() g = { s[1] = i; };","expected":["itof emulation: denormals are unsafe i","ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":12,"source":"void() g = { s[1] += i; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","itof emulation: denormals are unsafe i","ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { s[1i] = i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":12,"source":"void() g = { s[1] = u; };","expected":["itof emulation: denormals are unsafe u","utof emulation: will break if u is big","ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":12,"source":"void() g = { s[1] += u; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","itof emulation: denormals are unsafe u","utof emulation: will break if u is big","ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { s[1i] = u; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":12,"source":"void() g = { s[1] = 1; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":12,"source":"void() g = { s[1] += 1; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { s[1i] = 1; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":12,"source":"void() g = { s[1] = 1i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":12,"source":"void() g = { s[1] += 1i; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { s[1i] = 1i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":12,"source":"void() g = { s[1] = 2.5; };","expected":["Numerical overflow. 2.500000 will be rounded to 2","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":12,"source":"void() g = { s[1] += 2.5; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":12,"source":"void() g = { s[1i] = 2.5; };","expected":["Numerical overflow. 2.500000 will be rounded to 2","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":13,"source":"void() g = { s[i] = f; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[i] += f; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[f] = f; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[f]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[f]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[f] += f; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1] = f; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[1]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[1]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1] += f; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1i] = f; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[1i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[1i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1i] += f; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[u] = f; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[u]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[u]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[u] += f; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[i] = i; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[i] += i; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[f] = i; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[f]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[f]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[f] += i; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1] = i; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[1]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[1]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1] += i; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1i] = i; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[1i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[1i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1i] += i; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[u] = i; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[u]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[u]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[u] += i; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[i] = u; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[i] += u; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[f] = u; };","expected":["utof emulation: will break if u is big"]}
+{"prelude":13,"source":"void() g = { x_f = s[f]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[f]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[f] += u; };","expected":["utof emulation: will break if u is big"]}
+{"prelude":13,"source":"void() g = { s[1] = u; };","expected":["utof emulation: will break if u is big"]}
+{"prelude":13,"source":"void() g = { x_f = s[1]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[1]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1] += u; };","expected":["utof emulation: will break if u is big"]}
+{"prelude":13,"source":"void() g = { s[1i] = u; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[1i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[1i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1i] += u; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[u] = u; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[u]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[u]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[u] += u; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[i] = 1; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[i] += 1; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[f] = 1; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[f]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[f]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[f] += 1; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1] = 1; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[1]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[1]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1] += 1; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1i] = 1; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[1i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[1i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1i] += 1; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[u] = 1; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[u]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[u]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[u] += 1; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[i] = 1i; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[i] += 1i; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[f] = 1i; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[f]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[f]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[f] += 1i; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1] = 1i; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[1]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[1]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1] += 1i; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1i] = 1i; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[1i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[1i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1i] += 1i; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[u] = 1i; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[u]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[u]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[u] += 1i; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[i] = 2.5; };","expected":["Numerical overflow. 2.500000 will be rounded to 2"]}
+{"prelude":13,"source":"void() g = { x_f = s[i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[i] += 2.5; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[f] = 2.5; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[f]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[f]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[f] += 2.5; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1] = 2.5; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_f = s[1]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[1]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1] += 2.5; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1i] = 2.5; };","expected":["Numerical overflow. 2.500000 will be rounded to 2"]}
+{"prelude":13,"source":"void() g = { x_f = s[1i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[1i]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[1i] += 2.5; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[u] = 2.5; };","expected":["Numerical overflow. 2.500000 will be rounded to 2"]}
+{"prelude":13,"source":"void() g = { x_f = s[u]; };","expected":[]}
+{"prelude":13,"source":"void() g = { x_i = s[u]; };","expected":[]}
+{"prelude":13,"source":"void() g = { s[u] += 2.5; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[i] = f; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[i] += f; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[f] = f; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[f]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[f]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[f] += f; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1] = f; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[1]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[1]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1] += f; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1i] = f; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[1i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[1i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1i] += f; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[u] = f; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[u]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[u]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[u] += f; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[i] = i; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[i] += i; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[f] = i; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[f]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[f]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[f] += i; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1] = i; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[1]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[1]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1] += i; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1i] = i; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[1i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[1i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1i] += i; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[u] = i; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[u]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[u]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[u] += i; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[i] = u; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[i] += u; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[f] = u; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[f]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[f]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[f] += u; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1] = u; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[1]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[1]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1] += u; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1i] = u; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[1i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[1i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1i] += u; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[u] = u; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[u]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[u]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[u] += u; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[i] = 1; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[i] += 1; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[f] = 1; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[f]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[f]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[f] += 1; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1] = 1; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[1]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[1]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1] += 1; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1i] = 1; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[1i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[1i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1i] += 1; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[u] = 1; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[u]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[u]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[u] += 1; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[i] = 1i; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[i] += 1i; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[f] = 1i; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[f]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[f]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[f] += 1i; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1] = 1i; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[1]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[1]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1] += 1i; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1i] = 1i; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[1i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[1i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1i] += 1i; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[u] = 1i; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[u]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[u]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[u] += 1i; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[i] = 2.5; };","expected":["Numerical overflow. 2.500000 will be rounded to 2"]}
+{"prelude":14,"source":"void() g = { x_f = s[i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[i] += 2.5; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[f] = 2.5; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[f]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[f]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[f] += 2.5; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1] = 2.5; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_f = s[1]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[1]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1] += 2.5; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1i] = 2.5; };","expected":["Numerical overflow. 2.500000 will be rounded to 2"]}
+{"prelude":14,"source":"void() g = { x_f = s[1i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[1i]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[1i] += 2.5; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[u] = 2.5; };","expected":["Numerical overflow. 2.500000 will be rounded to 2"]}
+{"prelude":14,"source":"void() g = { x_f = s[u]; };","expected":[]}
+{"prelude":14,"source":"void() g = { x_i = s[u]; };","expected":[]}
+{"prelude":14,"source":"void() g = { s[u] += 2.5; };","expected":[]}
+{"prelude":15,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":15,"source":"void() g = { s[1] = f; };","expected":["ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":15,"source":"void() g = { s[1] += f; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { s[1i] = f; };","expected":["ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":15,"source":"void() g = { s[1] = i; };","expected":["itof emulation: denormals are unsafe i","ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":15,"source":"void() g = { s[1] += i; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","itof emulation: denormals are unsafe i","ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { s[1i] = i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":15,"source":"void() g = { s[1] = u; };","expected":["itof emulation: denormals are unsafe u","utof emulation: will break if u is big","ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":15,"source":"void() g = { s[1] += u; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","itof emulation: denormals are unsafe u","utof emulation: will break if u is big","ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { s[1i] = u; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":15,"source":"void() g = { s[1] = 1; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":15,"source":"void() g = { s[1] += 1; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { s[1i] = 1; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":15,"source":"void() g = { s[1] = 1i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":15,"source":"void() g = { s[1] += 1i; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { s[1i] = 1i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":15,"source":"void() g = { s[1] = 2.5; };","expected":["Numerical overflow. 2.500000 will be rounded to 2","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":15,"source":"void() g = { s[1] += 2.5; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":15,"source":"void() g = { s[1i] = 2.5; };","expected":["Numerical overflow. 2.500000 will be rounded to 2","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","BitandInt function not defined: cannot emulate int&int","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte","BitorInt function not defined: cannot emulate int|int","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[i] = f; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[i]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[f] = f; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[f] += f; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1] = f; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1] += f; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1i] = f; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[1i]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[u] = f; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[u]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[i] = i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[i]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[i] += i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set...","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[f] = i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[f] += i; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1] = i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1] += i; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1i] = i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[1i]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[1i] += i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","OP_DIV_U emulation: assuming the high bit is not set...","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[u] = i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[u]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[u] += i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set...","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[i] = u; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[i]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[i] += u; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set...","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[f] = u; };","expected":["utof emulation: will break if u is big","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[f] += u; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","utof emulation: will break if u is big","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1] = u; };","expected":["utof emulation: will break if u is big","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1] += u; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","utof emulation: will break if u is big","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1i] = u; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[1i]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[1i] += u; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","OP_DIV_U emulation: assuming the high bit is not set...","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[u] = u; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[u]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[u] += u; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set...","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[i] = 1; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[i]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[i] += 1; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set...","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[f] = 1; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[f] += 1; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1] = 1; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1] += 1; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1i] = 1; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[1i]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[1i] += 1; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","OP_DIV_U emulation: assuming the high bit is not set...","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[u] = 1; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[u]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[u] += 1; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set...","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[i] = 1i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[i]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[i] += 1i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set...","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[f] = 1i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[f] += 1i; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1] = 1i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1] += 1i; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1i] = 1i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[1i]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[1i] += 1i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","OP_DIV_U emulation: assuming the high bit is not set...","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[u] = 1i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[u]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[u] += 1i; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set...","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[i] = 2.5; };","expected":["Numerical overflow. 2.500000 will be rounded to 2","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[i]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[f] = 2.5; };","expected":["Numerical overflow. 2.500000 will be rounded to 2","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_f = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[f]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[f] += 2.5; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1] = 2.5; };","expected":["Numerical overflow. 2.500000 will be rounded to 2","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_f = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[1]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1] += 2.5; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { s[1i] = 2.5; };","expected":["Numerical overflow. 2.500000 will be rounded to 2","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[1i]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","OP_DIV_U emulation: assuming the high bit is not set..."]}
+{"prelude":16,"source":"void() g = { s[u] = 2.5; };","expected":["Numerical overflow. 2.500000 will be rounded to 2","memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":16,"source":"void() g = { x_i = s[u]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_I\" not valid for target. Consider the use of: #pragma target fte","pow function not defined: cannot emulate int*^int","Opcode \"*^|POW_I\" is not supported.","OP_DIV_U emulation: assuming the high bit is not set..."]}
