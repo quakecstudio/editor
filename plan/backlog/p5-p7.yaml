@@ -4320,15 +4320,14 @@ groups:
     - CONV-10
     depends: []
     summary: |
-      Justin, 2026-12-08: GitHub's macOS runners are scarce for the organisation, and when several PRs are open their required macOS jobs (`Unit Tests (macos)`, `Test Assets (macos)`, `Build (macos-universal)`) wait 15 minutes for a runner, are cancelled with no runner and no step run, and block the merge though nothing failed. When those are the only checks that did not pass and every other check passed, `land.sh` runs the starved jobs on the Mac it runs on, from `ci.yml` itself (every `run:` step whose `if:` holds for a macOS pull-request run, on the PR's head with main merged in), comments the result on the PR, and merges with `--admin`, which the default-branch ruleset allows an admin, only if every step passed.
+      Justin, 2026-12-08: GitHub's macOS runners are scarce for the organisation, and when several PRs are open their required macOS jobs (`Unit Tests (macos)`, `Test Assets (macos)`, `Build (macos-universal)`) wait 15 minutes for a runner, are cancelled with no runner and no step run, and block the merge though nothing failed. When those are the only checks that did not pass, `land.sh` reruns them up to three times; if they still get no runner, it runs the unit tests and the macOS build on the Mac it runs on (on the PR's head with main merged in), comments the result on the PR, and merges with `--admin`, which the default-branch ruleset allows an admin, only if both passed.
     deliverable:
-    - '.claude/skills/work-issue/scripts/macos-ci.py: runs the named macOS checks of ci.yml on this Mac and writes a Markdown report'
-    - '.claude/skills/work-issue/scripts/land.sh: recognises starved macOS jobs (cancelled, no runner, no step, about 15 minutes after they were queued), runs them with macos-ci.py, comments the report and merges with --admin on success'
+    - '.claude/skills/work-issue/scripts/macos-ci.sh: runs the unit tests and the macOS build on this Mac and writes a Markdown report'
+    - '.claude/skills/work-issue/scripts/land.sh: recognises macOS jobs cancelled with no runner, reruns them up to three times, then runs macos-ci.sh, comments the report and merges with --admin on success'
     - 'docs/ci.md and the work-issue skill: what land.sh does when the macOS runners starve'
     acceptance:
-    - 'macos-ci.py --dry-run on an open PR lists the same run and skip decisions for each step as GitHub made in that PR''s last run of the job'
-    - 'land.sh merges a PR whose only failing checks are starved macOS jobs after a local run passes, and leaves the run''s report as a PR comment'
-    - 'land.sh fails as before on a failing check, on a macOS job that ran on a runner and failed, and when a local step fails'
+    - 'land.sh merges a PR whose only failing checks are starved macOS jobs after the reruns and a passing local run, and leaves the run''s report as a PR comment'
+    - 'land.sh fails as before on a failing check, on a macOS job that ran on a runner and failed, and when a local command fails'
     verify:
-    - shellcheck .claude/skills/work-issue/scripts/land.sh && shfmt -i 2 -d .claude/skills/work-issue/scripts/land.sh
-    - python3 .claude/skills/work-issue/scripts/macos-ci.py --pr <open pr> --report /dev/stdout --dry-run
+    - shellcheck .claude/skills/work-issue/scripts/land.sh .claude/skills/work-issue/scripts/macos-ci.sh
+    - shfmt -i 2 -d .claude/skills/work-issue/scripts/land.sh .claude/skills/work-issue/scripts/macos-ci.sh

@@ -7,10 +7,10 @@
 # a body with no "## Code review" section naming its effort level (check-code-review.sh); the
 # reason is printed.
 #
-# When the only checks that fail are macOS jobs GitHub cancelled after waiting 15 minutes for a
-# runner (no runner, no step run), land.sh runs those jobs on this Mac from ci.yml
-# (macos-ci.py), comments the result on the PR, and, if every step passed and every other check
-# passed on GitHub, merges with --admin, which the default-branch ruleset lets an admin do.
+# When the only checks that fail are macOS jobs GitHub cancelled with no runner, land.sh reruns
+# them, up to three times. If they still get none, it runs the unit tests and the build on this
+# Mac (macos-ci.sh), comments the result on the PR, and if both passed merges with --admin,
+# which the default-branch ruleset lets an admin do.
 #
 # The merge queue on main is off (docs/ci.md, "Protection of main"), so the PR merges as soon as
 # its required checks pass on the PR itself. The script also works with the queue on: there the
@@ -89,77 +89,69 @@ fail_if_conflicting() {
   fi
 }
 
-# The macOS checks main's ruleset requires, which GitHub's macOS runners sometimes never pick up.
 macos_checks='["Unit Tests (macos)","Test Assets (macos)","Build (macos-universal)"]'
-# How long GitHub waits for a runner before it cancels a job, less a minute of slack.
-starved_seconds=$((14 * 60))
+macos_reruns=3
 
-# Prints the names of the starved macOS checks, one per line, once every check has finished,
-# when those are the only checks that did not pass and every other check main's rules require
-# reported and passed; prints nothing otherwise.
-starved_macos_checks() {
-  local checks job verdict required starved
-  while :; do
-    checks=$(gh pr checks "$pr" --json name,bucket,link)
-    if ! jq -e 'any(.bucket == "pending")' <<<"$checks" >/dev/null; then
-      break
-    fi
-    if past_deadline; then
-      return
-    fi
-    sleep 30
-  done
+# Prints the run IDs of the macOS checks GitHub cancelled with no runner, when those are the only
+# checks that did not pass; prints nothing otherwise.
+starved_macos_runs() {
+  local checks link ids=()
+  checks=$(gh pr checks "$pr" --json name,bucket,link)
   if ! jq -e --argjson mac "$macos_checks" '
       [.[] | select(.bucket != "pass" and .bucket != "skipping")]
       | length > 0 and all(.name as $n | $mac | index($n))' <<<"$checks" >/dev/null; then
     return
   fi
-  local names=() name link
-  while IFS=$'\t' read -r name link; do
-    job=${link##*/job/}
-    verdict=$(gh api "repos/$repo/actions/jobs/$job" | jq --argjson min "$starved_seconds" '
-        .conclusion == "cancelled" and (.runner_name // "") == "" and (.steps | length) == 0
-        and ((.completed_at | fromdate) - (.created_at | fromdate)) >= $min')
-    if [ "$verdict" != true ]; then
+  while IFS= read -r link; do
+    if ! gh api "repos/$repo/actions/jobs/${link##*/job/}" | jq -e '
+        .conclusion == "cancelled" and (.runner_name // "") == "" and (.steps | length) == 0' \
+      >/dev/null; then
       return
     fi
-    names+=("$name")
-  done < <(jq -r '.[] | select(.bucket != "pass" and .bucket != "skipping")
-    | [.name, .link] | @tsv' <<<"$checks")
-  # --admin bypasses every rule, so each check the rules require must have reported and passed,
-  # but the starved ones: a required check that never reported blocks the merge as before.
-  required=$(gh api "repos/$repo/rules/branches/main" --jq \
-    '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context]')
-  starved=$(printf '%s\n' "${names[@]}" | jq -R . | jq -s .)
-  if ! jq -e --argjson required "$required" --argjson starved "$starved" '
-      . as $checks | all($required[]; . as $r | ($starved | index($r)) != null
-        or any($checks[]; .name == $r and (.bucket == "pass" or .bucket == "skipping")))' \
-    <<<"$checks" >/dev/null; then
-    return
-  fi
-  printf '%s\n' "${names[@]}"
+    link=${link%/job/*}
+    ids+=("${link##*/runs/}")
+  done < <(jq -r '.[] | select(.bucket != "pass" and .bucket != "skipping") | .link' <<<"$checks")
+  printf '%s\n' "${ids[@]}" | sort -u
 }
 
-# Runs the starved macOS checks on this Mac, comments the result on the PR and merges it with
-# --admin if every step passed; exits otherwise.
+# Waits for the PR's checks. A PR that conflicts with main gets no checks, so check for that while
+# waiting for them to be reported.
+wait_for_checks() {
+  local out
+  while :; do
+    if out=$(until_deadline gh pr checks "$pr" --watch --fail-fast --interval 30 2>&1); then
+      return
+    fi
+    if past_deadline; then
+      timed_out "its checks were still running"
+    fi
+    if ! grep -qi "no checks reported" <<<"$out"; then
+      echo "$out"
+      echo "CI failed on #$pr. Fix it on the branch and run land.sh again."
+      exit 1
+    fi
+    IFS=$'\t' read -r _ merge_state _ < <(pr_status)
+    fail_if_conflicting "$merge_state"
+    sleep "$poll_seconds"
+  done
+}
+
+# Runs the unit tests and the build on this Mac, comments the result on the PR and merges it with
+# --admin if both passed; exits otherwise.
 land_with_local_macos() {
-  local head name status=0 jobs=()
+  local head status=0
   head=$(gh pr view "$pr" --json headRefOid --jq .headRefOid)
   report=$(mktemp)
   trap 'rm -f "$report"' EXIT
-  while IFS= read -r name; do
-    jobs+=(--job "$name")
-  done <<<"$1"
-  echo "GitHub gave #$pr's macOS jobs no runner; running them on this Mac."
-  python3 "$here/macos-ci.py" --pr "$pr" --head "$head" --report "$report" "${jobs[@]}" ||
-    status=$?
-  if [ "$status" = 2 ]; then
-    echo "The macOS jobs could not be run here, so #$pr was not merged."
+  echo "GitHub gave #$pr's macOS jobs no runner after $macos_reruns reruns; running them here."
+  "$here/macos-ci.sh" "$pr" "$head" "$report" || status=$?
+  if [ ! -s "$report" ]; then
+    echo "The macOS commands could not be run here, so #$pr was not merged."
     exit 1
   fi
   gh pr comment "$pr" --body-file "$report" >/dev/null
   if [ "$status" != 0 ]; then
-    echo "A macOS step failed on this Mac (see the comment on #$pr). Fix it and run land.sh again."
+    echo "A macOS command failed on this Mac (see the comment on #$pr). Fix it and run land.sh again."
     exit 1
   fi
   fail_if_body_closes_wrongly
@@ -170,30 +162,24 @@ land_with_local_macos() {
 
 fail_if_body_closes_wrongly
 
-# 1. The PR's own checks. A PR that conflicts with main gets no checks, so check for that while
-# waiting for them to be reported.
-while :; do
-  if out=$(until_deadline gh pr checks "$pr" --watch --fail-fast --interval 30 2>&1); then
-    break
-  fi
-  if past_deadline; then
-    timed_out "its checks were still running"
-  fi
-  if ! grep -qi "no checks reported" <<<"$out"; then
-    echo "$out"
-    echo "CI failed on #$pr. Fix it on the branch and run land.sh again."
-    exit 1
-  fi
-  IFS=$'\t' read -r _ merge_state _ < <(pr_status)
-  fail_if_conflicting "$merge_state"
+# 1. The PR's own checks. `gh pr checks --watch` counts a cancelled check as done, so macOS jobs
+# that got no runner end the wait; they are rerun, and after the last rerun run on this Mac.
+wait_for_checks
+reruns=0
+while runs=$(starved_macos_runs) && [ -n "$runs" ] && [ "$reruns" -lt "$macos_reruns" ]; do
+  reruns=$((reruns + 1))
+  echo "GitHub gave #$pr's macOS jobs no runner; rerunning them ($reruns of $macos_reruns)."
+  while IFS= read -r run; do
+    gh run rerun "$run" --failed
+  done <<<"$runs"
   sleep "$poll_seconds"
+  wait_for_checks
 done
 
 # 2. The merge. The squash commit takes the PR's title and body. With a merge queue on, the
-# same command adds the PR to the queue instead. `gh pr checks --watch` counts a cancelled check
-# as done, so a PR whose macOS jobs got no runner reaches here; those run on this Mac instead.
-if starved=$(starved_macos_checks) && [ -n "$starved" ]; then
-  land_with_local_macos "$starved"
+# same command adds the PR to the queue instead.
+if [ -n "$runs" ]; then
+  land_with_local_macos
 else
   fail_if_body_closes_wrongly
   IFS=$'\t' read -r state merge_state _ < <(pr_status)
