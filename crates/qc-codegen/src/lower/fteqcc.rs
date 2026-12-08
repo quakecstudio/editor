@@ -2756,6 +2756,16 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let to = self.struct_place(target)?;
         let null = value.typed.constant.is_some_and(Constant::null);
+        // The words the pieces write, which no statement folded into the store may pass
+        // (DIFF-14.11).
+        let stored = pieces
+            .iter()
+            .filter_map(|&(op, word, _)| {
+                let [piece, _] = Opcode::of(op)?.operand_etypes();
+                Some(word.saturating_add(piece.words()))
+            })
+            .max()
+            .unwrap_or(0);
         let from = if null {
             None
         } else if self.is_field(value)?
@@ -2780,7 +2790,7 @@ impl<'t> Fteqcc<'t, '_> {
                     });
                     return Ok(to);
                 }
-                if let Some(made) = self.made_last(loaded) {
+                if let Some(made) = self.collapsed(loaded, stored) {
                     made.c = Some(to);
                     return Ok(to);
                 }
@@ -2796,7 +2806,7 @@ impl<'t> Fteqcc<'t, '_> {
             // from its words; FTEF-29.13: a temporary the statement before made is that
             // statement's result instead (`opt_assignments`).
             let read = self.value(value)?;
-            if let Some(made) = self.made_last(read) {
+            if let Some(made) = self.collapsed(read, stored) {
                 made.c = Some(to);
                 return Ok(to);
             }
