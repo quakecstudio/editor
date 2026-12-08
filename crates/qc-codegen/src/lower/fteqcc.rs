@@ -5896,8 +5896,9 @@ impl<'t> Fteqcc<'t, '_> {
     }
 
     /// FTEF-30.21: `!a`, the `NOT` of the operand's type into a temporary, an integer's,
-    /// unsigned integer's or pointer's `OP_NOT_I`. A constant, which folds, and a `NOT` the
-    /// target has not are not covered yet.
+    /// unsigned integer's or pointer's `OP_NOT_I`. One the check folded is its constant, once
+    /// the operand's statements are emitted (FTEF-26.3); one the target has not is emulated
+    /// (FTEF-27.17).
     fn not(&mut self, node: &Node) -> Lowered<Name> {
         let gap = Gap::Expr(Expr::Not);
         let operand = self.only_child(node)?;
@@ -7590,7 +7591,11 @@ impl<'t> Fteqcc<'t, '_> {
         // call, once its arguments' statements are emitted: `floor(0 & f())` still calls `f`.
         if node.typed.opcode.is_none() && node.typed.constant.is_some() {
             for &id in args {
-                self.value(self.node(id)?)?;
+                let arg = self.node(id)?;
+                // FTE-18.7: an argument left empty is its parameter's default, which emits nothing.
+                if arg.kind != Kind::Expr(Expr::Empty) {
+                    self.value(arg)?;
+                }
             }
             return self.literal(node);
         }
@@ -8363,8 +8368,12 @@ impl<'t> Fteqcc<'t, '_> {
             return Ok(read);
         }
         let vector = Some(Type::Simple(SimpleType::Vector));
+        // FTEF-26.13: a constant vector's element is a constant word of it, once the vector's
+        // and the index's own statements are emitted.
         if let (Some(vector), Some(constant)) = (base.typed.constant, index.typed.constant) {
             let at = element_index(constant, VECTOR_WORDS).ok_or(gap)?;
+            self.value(base)?;
+            self.value(index)?;
             return self.constant_word(vector, at, gap);
         }
         // FTEF-31.27: a vector value at a constant index, a call's or a statement's, is that
