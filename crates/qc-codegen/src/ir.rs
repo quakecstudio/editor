@@ -1,70 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The intermediate layer (`docs/design/back-end.md`): each checked body's statements as the
-//! semantic model generates them, in order ([`BodyStatement`]), with operands that name values
+//! The intermediate layer (`docs/design/back-end.md`): each body's statements as the lowering
+//! makes them from the typed tree, in order ([`BodyStatement`]), with operands that name values
 //! rather than global offsets ([`Name`]), and what the body makes without a statement that reads
-//! it ([`Effect`]), for the code generator's passes to allocate, lay out and write. An opcode the
-//! target lacks is already emulated here (FTEF-27), once, where the checker also raises the
-//! warnings the emulation gives.
+//! it ([`Effect`]), for the passes to allocate, lay out and write.
 
 use qc_diag::Span;
 use qc_progs::Op;
 
-use crate::check::etype::Etype;
-use crate::check::opcodes::{Assoc, row as opcode_row};
-use crate::{DefId, MAX_PARMS, VECTOR_WORDS};
+use qc_sema::{DefId, Etype, Opcode};
+pub use qc_sema::{Immediate, ImmediateKind};
+
+/// `MAX_PARMS`: the parameters a call passes in the parameter globals (FTE-18.6).
+const MAX_PARMS: u8 = 8;
+/// The words of a vector.
+const VECTOR_WORDS: u32 = 3;
 
 /// A statement's operands, `a`, `b` and `c` (PROGS-7.1).
 const OPERANDS: usize = 3;
-
-/// A constant a statement names: the words of its value and the kind of immediate that holds
-/// them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Immediate {
-    /// The kind of immediate.
-    pub kind: ImmediateKind,
-    /// Its words: one, two for a 64-bit integer or a double, the low word first, or three for
-    /// a vector.
-    pub words: [u32; 3],
-}
-
-impl Immediate {
-    /// The words of a 64-bit integer or a double.
-    const WIDE_WORDS: usize = 2;
-
-    /// The words of its value: one, two for a 64-bit integer or a double, three for a vector.
-    #[must_use]
-    pub fn value(&self) -> &[u32] {
-        let count = match self.kind {
-            ImmediateKind::Float | ImmediateKind::Integer | ImmediateKind::Uint => 1,
-            ImmediateKind::Int64 | ImmediateKind::Uint64 | ImmediateKind::Double => {
-                Self::WIDE_WORDS
-            }
-            ImmediateKind::Vector => self.words.len(),
-        };
-        self.words.get(..count).unwrap_or(&self.words)
-    }
-}
-
-/// The kinds of immediate a statement names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ImmediateKind {
-    /// A float.
-    Float,
-    /// A vector.
-    Vector,
-    /// An integer (FTEF-26.3).
-    Integer,
-    /// An unsigned integer, `QCC_MakeUIntConst`, which shares an integer's immediate of the
-    /// same bits (FTEF-3.6).
-    Uint,
-    /// A signed integer of 64 bits, `QCC_MakeInt64Const`.
-    Int64,
-    /// An unsigned integer of 64 bits, `QCC_MakeUInt64Const`.
-    Uint64,
-    /// A double, `QCC_MakeDoubleConst`.
-    Double,
-}
 
 /// A generated statement's index in its body, from 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -164,9 +117,18 @@ pub enum Name {
 }
 
 impl Name {
-    /// The name FTEQCC gives the `ret*` local (`QCC_PR_GetSRef (pr_scope->type->aux_type,
-    /// "ret*", ...)`), which its warnings name.
-    pub const RET_LOCAL: &str = "ret*";
+    /// It once the statement `at` is taken out: a statement after it, what it made, and a jump
+    /// landing after it, one earlier.
+    #[must_use]
+    pub(crate) fn without_statement(self, at: u32) -> Self {
+        let back = |n: u32| if n > at { n.saturating_sub(1) } else { n };
+        match self {
+            Self::Made(n) => Self::Made(back(n)),
+            Self::MadeWord(n, word) => Self::MadeWord(back(n), word),
+            Self::Jump(n) => Self::Jump(back(n)),
+            other => other,
+        }
+    }
 
     /// Word `word` of what it names, if it names something by words: a definition's, a
     /// value's, an immediate's or the return global's.
@@ -325,10 +287,10 @@ impl BodyStatement {
     /// value a bare `return` leaves 0.
     #[must_use]
     pub fn uses(&self) -> [bool; 3] {
-        let Some(row) = opcode_row(self.op) else {
+        let Some(row) = Opcode::of(self.op) else {
             return [false; OPERANDS];
         };
-        let [a, b, _] = row.types.map(|ty| ty.etype() != Etype::Void);
+        let [a, b] = row.operand_etypes().map(|etype| etype != Etype::Void);
         let c = row.makes_value();
         match self.op {
             Op::Goto => [true, false, false],
@@ -390,7 +352,7 @@ impl BodyStatement {
     #[must_use]
     pub fn temp_words(&self, at: StatementIndex) -> Option<u32> {
         let index = at.get();
-        let row = opcode_row(self.op)?;
+        let row = Opcode::of(self.op)?;
         // A word of a block an `Effect::Block` took takes none of its own.
         if matches!(self.c, Some(Name::MadeWord(..))) {
             return None;
@@ -412,7 +374,7 @@ impl BodyStatement {
         let etype = if row.makes_value() {
             row.result_etype()
         } else if self.b == Some(Name::Made(index)) {
-            row.types[1].etype()
+            row.operand_etypes()[1]
         } else {
             return None;
         };
@@ -430,13 +392,13 @@ impl BodyStatement {
             return Some(VECTOR_WORDS);
         }
         let made = Some(Name::Made(index));
-        let row = opcode_row(self.op)?;
+        let row = Opcode::of(self.op)?;
         // Only an operand the statement writes: `c` of an opcode that makes a value, `b` of a
         // store; a value it reads as `b` or `c` takes none of its words from it.
         let etype = if self.c == made && row.makes_value() {
             row.result_etype()
-        } else if self.b == made && row.assoc == Assoc::Right {
-            row.types[1].etype()
+        } else if self.b == made && row.stores_into_b() {
+            row.operand_etypes()[1]
         } else {
             return None;
         };
@@ -461,10 +423,23 @@ impl BodyStatement {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a module of one global has a definition"
+    )]
+
     use qc_progs::Op;
 
     use super::{BodyStatement, Immediate, ImmediateKind, Name, StatementIndex};
-    use crate::DefId;
+    use qc_sema::{Db, DefId, FileId};
+
+    /// A definition of a module of one global.
+    fn a_definition() -> DefId {
+        let mut db = Db::new();
+        db.set_file_text(FileId::new(0), b"float g;".to_vec());
+        let index = db.module_index(&[FileId::new(0)]);
+        index.definitions().map(|(id, _)| id).next().unwrap()
+    }
 
     // spec FTEF-32.19: a call by operands reads its function and as many of its first two
     // arguments as it passes, each of which a writer needs named; a call by slots only its
@@ -528,7 +503,7 @@ mod tests {
         assert!(!Name::Parameter(7).is_made_once());
         assert!(Name::Parameter(8).is_made_once());
         assert!(!Name::Made(2).is_made_once());
-        assert!(Name::Def(DefId::new(1), 0).is_made_once());
+        assert!(Name::Def(a_definition(), 0).is_made_once());
     }
 
     // spec FTEF-31.46: `OP_GLOAD_V`'s result is a vector's three words, made and held, though
@@ -582,7 +557,7 @@ mod tests {
     // the word already named; a parameter slot or a jump has no words
     #[test]
     fn a_name_names_its_words() {
-        let def = DefId::new(4);
+        let def = a_definition();
         let immediate = Immediate {
             kind: ImmediateKind::Vector,
             words: [1, 2, 3],

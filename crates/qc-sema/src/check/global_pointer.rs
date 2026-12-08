@@ -18,15 +18,14 @@ use crate::check::expr::{Checker, Fatal};
 use crate::check::pointer::int;
 use crate::check::reference::ArrayRead;
 use crate::check::{Sym, Value};
-use crate::ir;
 use crate::ty::Type;
 
 impl Checker<'_> {
     /// FTEF-31.44: `QCC_DP_GlobalAddress`: the number of the global `element` is at, an
     /// integer immediate of the array's first global (`QCC_MakeGAddress(type_integer,
     /// base.sym, 0, 0)`), the element's word in the definition added by `OP_ADD_I` when it is
-    /// not the first, then `index` added by `OP_ADD_I`. `None`, not followed, for an element
-    /// of no definition.
+    /// not the first, then `index` added by `OP_ADD_I`. `None` for an element of no
+    /// definition, whose number the model does not take.
     fn global_number(
         &mut self,
         element: &Value,
@@ -34,7 +33,6 @@ impl Checker<'_> {
         span: Span,
     ) -> Result<Option<Value>, Fatal> {
         let Sym::Def(def, _, word) = element.sym else {
-            self.followed = false;
             return Ok(None);
         };
         // The number is a constant laid out later, whose value nothing reads.
@@ -71,7 +69,6 @@ impl Checker<'_> {
         let ty = self.stored_type(lhs, source).clone();
         // A type of no known shape is reported where it is named.
         let Some(etype) = self.etype_of(&ty) else {
-            self.followed = false;
             return Ok(());
         };
         let op = match self.small_bits(lhs, source).is_none().then_some(etype) {
@@ -92,8 +89,7 @@ impl Checker<'_> {
         };
         if let Some(op) = op {
             self.simple_statement(op, span)?;
-            let operands = [self.name_of(source), self.name_of(&number)];
-            self.store_statement(op, operands, None, source);
+            self.store_statement(source);
         } else {
             let words = self.env.layout(&ty).map_or(1, |layout| layout.words);
             // `newptr = QCC_PR_StatementFlags(&pr_opcodes[OP_ADD_I], dest,
@@ -117,8 +113,7 @@ impl Checker<'_> {
                     self.emit(Op::AddI, &kept, &word, span)?
                 };
                 self.simple_statement(op, span)?;
-                let operands = [self.piece_of(source, at), self.name_of(&piece)];
-                self.store_statement(op, operands, None, source);
+                self.store_statement(source);
                 if at != 0
                     && let Some(temp) = piece.temp
                 {
@@ -152,7 +147,6 @@ impl Checker<'_> {
         }
         // A type of no known shape is reported where it is named.
         let Some(etype) = self.etype_of(&element.ty) else {
-            self.followed = false;
             return Ok(None);
         };
         Ok(match etype {
@@ -196,38 +190,9 @@ impl Checker<'_> {
             let loaded = self.emit(op, &number, &Value::unknown(), span)?;
             return Ok(ArrayRead::Loaded(Box::new(loaded)));
         }
-        let words = self
-            .env
-            .layout(&element.ty)
-            .map_or(1, |layout| layout.words);
-        let block = self.next_made();
-        self.effects.push((block, ir::Effect::Block(words)));
-        let mut at_global = self.name_of(&number);
-        let mut at: u32 = 0;
-        while at < words {
-            let (op, size) = if words.saturating_sub(at) >= VECTOR_WORDS {
-                (Op::GloadV, VECTOR_WORDS)
-            } else {
-                (Op::GloadI, 1)
-            };
-            self.generated.push(ir::BodyStatement {
-                a: at_global,
-                c: Some(ir::Name::MadeWord(block, at)),
-                ..ir::BodyStatement::bare(op)
-            });
-            let step = ir::Name::Immediate(ir::Immediate {
-                kind: ir::ImmediateKind::Integer,
-                words: [size, 0, 0],
-            });
-            at_global = self
-                .push_made(Op::AddI, at_global, Some(step))
-                .map(ir::Name::Made);
-            at = at.saturating_add(size);
-        }
         if let Some(temp) = number.temp {
             self.env.temps().free(temp);
         }
-        self.last_temp = None;
-        Ok(ArrayRead::Block(block))
+        Ok(ArrayRead::Block)
     }
 }

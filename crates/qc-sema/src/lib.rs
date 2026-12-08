@@ -71,7 +71,7 @@ mod check;
 pub mod db;
 pub mod expand;
 mod file_lists;
-pub mod ir;
+mod immediate;
 pub mod lower;
 pub mod nav;
 pub mod resolve;
@@ -83,21 +83,25 @@ pub mod ty;
 mod tests;
 
 pub use check::TypedBody;
-pub use check::assign::Zeroes;
 pub use check::call::{held_load, slot_load};
 pub use check::emulate::{Emulation, conversion_opcodes, emulation};
 pub use check::etype::Etype;
 pub use check::fold::{Folded, Notice, c_g, fold};
 pub use check::opcodes::{Opcode, OperandPrint, OperandShape, ThirdOperand};
-pub use check::{Bitfield, NO_FUNCTION, is_function_name};
+pub use check::{Bitfield, NO_FUNCTION, Omission, is_function_name};
 pub use db::{Db, ModuleAnalysis, QueryCounts};
 pub use expand::{MergeMark, ModuleInput, ModuleMacro, OriginMap};
 pub use file_lists::FileLists;
+pub use immediate::{Immediate, ImmediateKind};
+
+/// The name FTEQCC gives the `ret*` local (`QCC_PR_GetSRef (pr_scope->type->aux_type, "ret*",
+/// ...)`), which its warnings name.
+pub const RET_LOCAL: &str = "ret*";
 pub use lower::{Binum, FileDecls, LiteralValue};
 pub use resolve::InitialValue;
 pub use resolve::{
     ExpandedField, FieldExpansion, FileBuild, FileDiagnostic, MemberShape, ModuleIndex,
-    RecordShape, ResolveOptions, Scalar, ShapeKind, StructShape, resolve_module,
+    RecordShape, ResolveOptions, Scalar, ShapeKind, SpawnFunction, StructShape, resolve_module,
     resolve_module_at_targets,
 };
 pub use resolve::{MergedDef, MergedPart, MergedPlace, MergedProgs, MergedType};

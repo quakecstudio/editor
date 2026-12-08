@@ -1,0 +1,29 @@
+Draw: Ok(Body { statements: [
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [] })
+SetX: Err(Uncovered(Store))
+t: Ok(Body { statements: [
+    BodyStatement { op: LoadF, a: Some(Def(DefId(9), 0)), b: Some(Def(DefId(2), 0)), c: Some(Def(DefId(10), 0)) },
+    BodyStatement { op: Address, a: Some(Def(DefId(9), 0)), b: Some(Def(DefId(3), 0)), c: Some(Made(1)) },
+    BodyStatement { op: StorepEnt, a: Some(Def(DefId(9), 0)), b: Some(Made(1)), c: None },
+    BodyStatement { op: LoadF, a: Some(Def(DefId(9), 0)), b: Some(Def(DefId(2), 0)), c: Some(Made(3)) },
+    BodyStatement { op: AddF, a: Some(Made(3)), b: Some(Immediate(Immediate { kind: Float, words: [1073741824, 0, 0] })), c: Some(Made(4)) },
+    BodyStatement { op: Address, a: Some(Def(DefId(9), 0)), b: Some(Def(DefId(2), 0)), c: Some(Made(5)) },
+    BodyStatement { op: StorepF, a: Some(Made(4)), b: Some(Made(5)), c: None },
+    BodyStatement { op: IfI, a: Some(Def(DefId(9), 0)), b: Some(Jump(9)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Def(DefId(10), 0)), c: None },
+    BodyStatement { op: LoadEnt, a: Some(Def(DefId(9), 0)), b: Some(Def(DefId(3), 0)), c: Some(Made(9)) },
+    BodyStatement { op: EqE, a: Some(Def(DefId(9), 0)), b: Some(Made(9)), c: Some(Made(10)) },
+    BodyStatement { op: IfnotI, a: Some(Made(10)), b: Some(Jump(13)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1073741824, 0, 0] })), b: Some(Def(DefId(10), 0)), c: None },
+    BodyStatement { op: Call0, a: Some(Def(DefId(4), 0)), b: None, c: None },
+    BodyStatement { op: LoadFnc, a: Some(Def(DefId(9), 0)), b: Some(Def(DefId(5), 0)), c: Some(Made(14)) },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1073741824, 0, 0] })), b: Some(Parameter(0)), c: None },
+    BodyStatement { op: Call1, a: Some(Made(14)), b: None, c: None },
+    BodyStatement { op: LoadF, a: Some(Def(DefId(9), 0)), b: Some(Def(DefId(2), 0)), c: Some(Made(17)) },
+    BodyStatement { op: AddF, a: Some(Made(17)), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: Some(Def(DefId(10), 0)) },
+    BodyStatement { op: IfnotI, a: Some(Def(DefId(10), 0)), b: Some(Jump(22)), c: None },
+    BodyStatement { op: StoreF, a: Some(Def(DefId(9), 0)), b: Some(Made(20)), c: None },
+    BodyStatement { op: Goto, a: Some(Jump(23)), b: None, c: None },
+    BodyStatement { op: LoadEnt, a: Some(Def(DefId(9), 0)), b: Some(Def(DefId(3), 0)), c: Some(Made(20)) },
+    BodyStatement { op: StoreEnt, a: Some(Made(20)), b: Some(Def(DefId(9), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [(7, Make(Def(DefId(9), 0))), (7, Temp(1))], strings: [], translated: [], origins: [(0, 136), (1, 147), (3, 161), (7, 173), (8, 181), (9, 188), (12, 207), (13, 214), (14, 224), (17, 235), (19, 250)] })

@@ -37,7 +37,6 @@ mod vanilla;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use qc_diag::{Code, Span};
@@ -55,7 +54,6 @@ use crate::tree;
 use crate::ty::{FunctionType, Passing, Type};
 use constant::{Constant, unquoted};
 
-use crate::ir;
 use etype::Etype;
 
 /// What the check stage reads of the module around the body it checks.
@@ -94,9 +92,6 @@ pub(crate) trait Env {
     fn describe(&mut self, def: DefId, desc: Vec<u8>);
     /// Whether the local whose name starts at offset `at` is `static` (FTEF-21.14).
     fn local_static(&self, at: usize) -> bool;
-    /// Whether the local whose name starts at offset `at` is written `static`, not made so
-    /// by `#pragma defaultstatic` alone.
-    fn local_written_static(&self, at: usize) -> bool;
     /// FTEF-19.62: the local whose name starts at offset `at` is an array of `size` elements.
     fn size_local(&mut self, at: usize, size: u32);
     /// The type a cast or `sizeof` writes starting at offset `at`, through typedefs.
@@ -124,8 +119,6 @@ pub(crate) trait Env {
     /// The parameters of a function definition as a call reads them (FTEF-32), `None` for a
     /// definition with none recorded.
     fn params(&self, def: DefId) -> Option<Vec<ParamFacts>>;
-    /// The local that the parameter `name` of the function whose body is checked is.
-    fn parameter(&self, name: &str) -> Option<DefId>;
     /// The length of an array definition, when the model reads it (`def->arraysize`).
     fn array_length(&self, def: DefId) -> Option<u32>;
     /// Whether a definition is a function's local or parameter (`sym->scope`).
@@ -268,6 +261,8 @@ pub(crate) struct Value {
     /// A string constant's text, its quotes and adjacent parts' quotes removed, which a format
     /// string's check reads (FTEF-33.1).
     pub(crate) text: Option<Rc<str>>,
+    /// A string literal's bytes as the lexer reads them, which the typed tree records.
+    pub(crate) bytes: Option<Rc<[u8]>>,
     /// The bitfield it is, read and stored by its bits (FTEF-6.15).
     pub(crate) bitfield: Option<Bitfield>,
     /// The word offset of the temporary that holds it, `temp_N` (FTEF-27.16).
@@ -275,25 +270,8 @@ pub(crate) struct Value {
     /// Whether it is a call's return value, an alias of `OFS_RETURN` that a statement which
     /// clobbers the aliases copies to a temporary first (`QCC_ClobberDef`, FTEF-30.13).
     pub(crate) returned: bool,
-    /// The index of the statement of the generated body that made the value, if one did.
-    pub(crate) made: Option<u32>,
-    /// The index of a string literal's bytes among the body's strings.
-    pub(crate) string: Option<u32>,
-    /// The index of the generated `CALL` whose value in the return global this is.
-    pub(crate) call: Option<u32>,
-    /// The word of the value [`Value::made`] names that this is, a vector's component.
-    pub(crate) word: u32,
-    /// A number literal's constant and the immediate the code generator places it in, the
-    /// lexer's float of its text: the value's name while it is still that constant.
-    pub(crate) literal: Option<Box<(Constant, ir::Name)>>,
-    /// The parameter slot that holds it: an out argument's value after its call (FTEF-32.24).
-    pub(crate) parameter: Option<u8>,
     /// Which symbol of FTEQCC's an entity it names is.
     pub(crate) object: Object,
-    /// The operand it is, given where it is made: a pointer read from a reference
-    /// (`QCC_ref_t::base`), which a statement through it names as it is emitted, a store's
-    /// destination, or the `dotranslate_N` global a `_("...")` is (FTEF-32.22).
-    pub(crate) operand: Option<ir::Name>,
 }
 
 /// Which of FTEQCC's symbols names an entity. In a class's function a member named bare, and
@@ -434,36 +412,18 @@ impl Value {
             reference: Reference::Global,
             postinc: false,
             text: None,
+            bytes: None,
             bitfield: None,
             temp: None,
             returned: false,
-            made: None,
-            string: None,
-            call: None,
-            word: 0,
-            literal: None,
-            parameter: None,
             object: Object::Named,
-            operand: None,
         }
     }
 
-    /// The operand `name` of a statement, of no type this layer knows: a store's destination.
-    pub(crate) fn operand(name: Option<ir::Name>) -> Self {
-        Self {
-            operand: name,
-            ..Self::unknown()
-        }
-    }
-
-    /// A pointer to `pointee` that is the operand `name`, as a reference holds it: only an
-    /// operand of the statements emitted through it, unlike [`Self::named_pointer`], whose value
-    /// is the definition, statement or return value it names and is read as that one.
-    pub(crate) fn pointer_operand(pointee: Type, name: Option<ir::Name>) -> Self {
-        Self {
-            operand: name,
-            ..Self::of(Type::Pointer(pointee.into()))
-        }
+    /// Whether a statement names the value as an operand of its own: a definition's word, an
+    /// immediate, an address, a call's value or a statement's temporary.
+    pub(crate) fn named(&self) -> bool {
+        self.returned || self.temp.is_some() || self.sym != Sym::Temp
     }
 
     /// The constant `constant`, of its own type.
@@ -472,45 +432,6 @@ impl Value {
             constness: Constness::Known(constant),
             sym: Sym::Immediate(constant),
             ..Self::of(constant.ty.value_type())
-        }
-    }
-
-    /// What the value names as an operand of a generated body's statement: the statement that
-    /// made it, the return global for a call's value, a definition's word, or an immediate.
-    pub(crate) fn name(&self) -> Option<ir::Name> {
-        if let Some(slot) = self.parameter {
-            return Some(ir::Name::Parameter(slot));
-        }
-        if let Some(made) = self.made {
-            return Some(match self.word {
-                0 => ir::Name::Made(made),
-                word => ir::Name::MadeWord(made, word),
-            });
-        }
-        if self.returned {
-            return Some(match self.word {
-                0 => ir::Name::Return,
-                word => ir::Name::ReturnWord(word),
-            });
-        }
-        // A value made or returned anew is named so, whatever operand it was spread from.
-        if self.operand.is_some() {
-            return self.operand;
-        }
-        if let Some(string) = self.string {
-            return Some(ir::Name::String(ir::StringIndex::new(string)));
-        }
-        if let Some(&(constant, name)) = self.literal.as_deref()
-            && self.known() == Some(constant)
-        {
-            return Some(name);
-        }
-        match self.sym {
-            Sym::Def(def, _, word) => Some(ir::Name::Def(def, word)),
-            Sym::Immediate(constant) => constant.immediate().map(ir::Name::Immediate),
-            Sym::Address(def, bytes) => Some(ir::Name::Address(def, bytes)),
-            Sym::GlobalNumber(def) => Some(ir::Name::GlobalNumber(def)),
-            Sym::Temp => None,
         }
     }
 
@@ -525,27 +446,21 @@ impl Value {
         }
     }
 
-    /// A pointer to `pointee` whose value is the operand `name`, `QCC_PR_GenerateAddressOf`
-    /// giving back the pointer's own reference for `&p[0]` and `&*p` (FTEF-6.49): a
-    /// definition's word, a statement's result or the return value; a pointer
-    /// the body does not name for any other `name`, which [`Self::name`] then does not give
-    /// back.
-    pub(crate) fn named_pointer(pointee: Type, name: Option<ir::Name>) -> Self {
-        let pointer = Self::of(Type::Pointer(pointee.into()));
-        match name {
-            Some(ir::Name::Def(def, word)) => Self {
-                sym: Sym::Def(def, false, word),
-                ..pointer
+    /// A pointer to `pointee` whose value is `pointer`'s, `QCC_PR_GenerateAddressOf` giving
+    /// back the pointer's own reference for `&p[0]` and `&*p` (FTEF-6.49): a definition's
+    /// word or the return value, read as that one; any other pointer is a value of its own.
+    pub(crate) fn named_pointer(pointee: Type, pointer: Option<&Self>) -> Self {
+        let of = Self::of(Type::Pointer(pointee.into()));
+        match pointer {
+            Some(pointer) if matches!(pointer.sym, Sym::Def(..)) => Self {
+                sym: pointer.sym,
+                ..of
             },
-            Some(ir::Name::Made(made)) => Self {
-                made: Some(made),
-                ..pointer
-            },
-            Some(ir::Name::Return) => Self {
+            Some(pointer) if pointer.returned => Self {
                 returned: true,
-                ..pointer
+                ..of
             },
-            _ => pointer,
+            _ => of,
         }
     }
 
@@ -670,8 +585,8 @@ impl Value {
                 field,
                 def,
                 dot: None,
-                entity: base.name(),
-                entity_call: base.call,
+                entity: base.sym,
+                entity_returned: base.returned,
                 object: base.object,
                 element: None,
                 selected: None,
@@ -694,22 +609,11 @@ pub(crate) struct ParamFacts {
     pub(crate) kept_default: bool,
     /// The default's constant when the parameter is a function type's, called through a
     /// value and not by the function's name (FTEF-32.30).
-    pub(crate) default_value: Option<ir::Immediate>,
+    pub(crate) default_value: Option<crate::Immediate>,
     /// Whether `optional` marks it.
     pub(crate) optional: bool,
     /// Which way its value passes: an out parameter's is stored back after the call.
     pub(crate) passing: Passing,
-}
-
-impl ParamFacts {
-    /// What a call names for the default of this parameter, the function's `at`th: the
-    /// type's own constant, or the default the code generator reads at the function's
-    /// declaration (FTE-18.7).
-    pub(crate) fn default_name(&self, at: usize) -> Option<ir::Name> {
-        self.default_value
-            .map(ir::Name::Immediate)
-            .or_else(|| u8::try_from(at).ok().map(ir::Name::Default))
-    }
 }
 
 /// A struct or union member as the checks read it (FTEF-6.42, FTEF-6.15).
@@ -737,7 +641,7 @@ pub(crate) struct MemberArray {
     pub(crate) start: MemberStart,
     /// The pointer the struct is reached through, when it is, whose elements are read and
     /// stored through it (FTEF-31.21).
-    pub(crate) through: Option<ir::Name>,
+    pub(crate) through: Option<Box<Value>>,
 }
 
 /// Where a struct's member array starts.
@@ -850,10 +754,12 @@ pub(crate) struct FieldRef {
     /// The span of the `.` of the `e.f` it was read from, by which its load is kept as a
     /// fragment of the intermediate layer.
     pub(crate) dot: Option<Span>,
-    /// What the entity names as an operand of a generated body's statement.
-    pub(crate) entity: Option<ir::Name>,
-    /// The generated `CALL` whose value the entity is, when it is one.
-    pub(crate) entity_call: Option<u32>,
+    /// The symbol that holds the entity, which a method's call compares with `self`'s
+    /// (FTEF-9.26).
+    pub(crate) entity: Sym,
+    /// Whether the entity is a call's value, which a load of the field reads out of the return
+    /// global (FTE-18.13).
+    pub(crate) entity_returned: bool,
     /// Which symbol the entity is ([`Object`]).
     pub(crate) object: Object,
     /// FTEF-31.33: the word, within an array of fields, of the field a constant index (and a
@@ -862,21 +768,10 @@ pub(crate) struct FieldRef {
     pub(crate) element: Option<u32>,
     /// FTEF-31.19: the field an array of fields' index that is no constant selected, the value
     /// of the statement that loaded it; the field is then that, not the definition.
-    pub(crate) selected: Option<ir::Name>,
+    pub(crate) selected: Option<Box<Value>>,
     /// FTEF-6.39: the member array, of a struct field's struct, the field is the head of, which
     /// an index selects an element of, from the array's word in the field's definition.
     pub(crate) array: Option<MemberArray>,
-}
-
-impl FieldRef {
-    /// The field as an operand of a generated statement: the one an index selected, else the
-    /// definition's.
-    pub(crate) fn operand(&self) -> Option<ir::Name> {
-        self.selected.or_else(|| {
-            self.def
-                .map(|def| ir::Name::Def(def, self.element.unwrap_or(0)))
-        })
-    }
 }
 
 /// An array's element or a vector's component; the index is the model's to read only when it is
@@ -898,8 +793,9 @@ pub(crate) struct PointerRef {
     pub(crate) base: String,
     /// The index, an element's.
     pub(crate) index: Option<Value>,
-    /// What the pointer names as an operand of a generated body's statement, `*p`'s `p`.
-    pub(crate) named: Option<ir::Name>,
+    /// The pointer, `*p`'s `p`, when it is one the address-of operator gives back
+    /// (FTEF-6.49).
+    pub(crate) pointer: Option<Box<Value>>,
 }
 
 impl Reference {
@@ -929,16 +825,11 @@ impl Reference {
     }
 
     /// What the pointer labelled `base` points at, at `index`.
-    pub(crate) fn pointer(base: String, index: Option<Value>, named: Option<ir::Name>) -> Self {
-        Self::Pointer(Box::new(PointerRef { base, index, named }))
-    }
-
-    /// `*p` of the pointer labelled `base` that names `named` as an operand.
-    pub(crate) fn dereferenced(base: String, named: Option<ir::Name>) -> Self {
+    pub(crate) fn pointer(base: String, index: Option<Value>, pointer: Option<&Value>) -> Self {
         Self::Pointer(Box::new(PointerRef {
             base,
-            index: None,
-            named,
+            index,
+            pointer: pointer.map(|pointer| Box::new(pointer.clone())),
         }))
     }
 }
@@ -1039,96 +930,36 @@ impl CvarValue {
     }
 }
 
-/// A checked function body: the type of each expression, by where it starts and ends in the
-/// body's text.
+/// A checked function body: its typed tree, from which the code generator writes its code
+/// (ADR-0032).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TypedBody {
-    opcodes: HashMap<(usize, usize), qc_progs::Op>,
-    generated: Vec<ir::BodyStatement>,
-    strings: Vec<Vec<u8>>,
-    translated_at: Vec<(u32, usize)>,
-    origins: Vec<(u32, usize)>,
-    locals: Vec<(u32, DefId)>,
     start: usize,
-    followed: bool,
-    effects: Vec<(u32, ir::Effect)>,
+    omitted: Option<Omission>,
     tree: tree::Tree,
 }
 
-impl TypedBody {
-    /// A body the model writes itself, with no text of its own: its statements and the strings
-    /// they name (FTEF-9.27).
-    pub(crate) fn written(generated: Vec<ir::BodyStatement>, strings: Vec<Vec<u8>>) -> Self {
-        Self {
-            generated,
-            strings,
-            followed: true,
-            ..Self::default()
-        }
-    }
+/// A part of a body the typed tree leaves out, because the checker cannot lay it out; no code
+/// is written from such a tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Omission {
+    /// Braces of a local it does not place: of a type that is no struct, union, array or
+    /// vector, of a vector of more than three parts, of a struct with designated and plain
+    /// parts mixed or more parts than members, or an array's with a part left empty.
+    Braces,
+    /// The element at a constant index of a member array that starts at no word of its field.
+    MemberArrayElement,
+    /// A field picked from an array of fields by a parenthesised index (GMQ-22.3).
+    PickedField,
+    /// A frame cycle whose `self`, frame field or function is not defined (FTEF-18.43).
+    FrameCycle,
+}
 
+impl TypedBody {
     /// The typed tree of the body: each statement and expression the check read (ADR-0032).
     #[must_use]
     pub const fn tree(&self) -> &tree::Tree {
         &self.tree
-    }
-
-    /// The type of the expression at `span`, if the check typed one there: its node's in the
-    /// tree.
-    #[must_use]
-    pub fn type_at(&self, span: Span) -> Option<&Type> {
-        self.tree.type_at(span)
-    }
-
-    /// The opcode `QCC_PR_ChooseOpcode` chose for the binary operator whose token is at
-    /// `span`, if the check chose one (FTEF-23.4).
-    #[must_use]
-    pub fn opcode_at(&self, span: Span) -> Option<qc_progs::Op> {
-        self.opcodes.get(&(span.start, span.end)).copied()
-    }
-
-    /// The opcodes of the statements the check generated for the body, in order: the model of
-    /// the whole body the intermediate layer is being built from (`docs/design/back-end.md`).
-    #[must_use]
-    pub fn generated(&self) -> &[ir::BodyStatement] {
-        &self.generated
-    }
-
-    /// Whether [`TypedBody::generated`] holds every statement the body generates: false when the
-    /// checker read a construct whose statements it does not follow, which the code generator
-    /// then writes from the syntax tree.
-    #[must_use]
-    pub const fn followed(&self) -> bool {
-        self.followed
-    }
-
-    /// What the body makes without a statement that reads it, in order, each with the index of
-    /// the generated statement it is made before: each local it declares, the immediate a fold
-    /// makes (FTEF-26.2), and each definition, immediate, array function and temporary a
-    /// statement FTEQCC generates and takes out again named or took (FTE-3.6, FTEF-34.16).
-    #[must_use]
-    pub fn effects(&self) -> &[(u32, ir::Effect)] {
-        &self.effects
-    }
-
-    /// Where each source statement starts, a byte offset, with the index of the first generated
-    /// statement recorded at it, in order: what [`TypedBody::origin`] reads.
-    #[must_use]
-    pub fn origins(&self) -> &[(u32, usize)] {
-        &self.origins
-    }
-
-    /// The bytes of each string literal the statements name, by [`ir::StringIndex`].
-    #[must_use]
-    pub fn strings(&self) -> &[Vec<u8>] {
-        &self.strings
-    }
-
-    /// Each translated string, by its [`ir::StringIndex`], with where its literal starts: what
-    /// [`TypedBody::translated_at`] reads.
-    #[must_use]
-    pub fn translated(&self) -> &[(u32, usize)] {
-        &self.translated_at
     }
 
     /// Where the body starts in its file, a byte offset: which of a definition's bodies it is.
@@ -1137,41 +968,11 @@ impl TypedBody {
         self.start
     }
 
-    /// Each local the body declares, in order, with the index of the generated statement it is
-    /// declared before.
+    /// The first part of the body [`TypedBody::tree`] leaves out, `None` when it records every
+    /// part.
     #[must_use]
-    pub fn locals(&self) -> &[(u32, DefId)] {
-        &self.locals
-    }
-
-    /// Where the source statement the generated statement `at` was recorded at starts, a
-    /// byte offset; `None` before the body's first statement, which the function's name is.
-    #[must_use]
-    pub fn origin(&self, at: ir::StatementIndex) -> Option<usize> {
-        let index = at.get();
-        let at = self.origins.partition_point(|&(first, _)| first <= index);
-        self.origins
-            .get(at.checked_sub(1)?)
-            .map(|&(_, origin)| origin)
-    }
-
-    /// The bytes of the string literal [`ir::Name::String`] `index` names, as FTEQCC's lexer
-    /// reads them.
-    #[must_use]
-    pub fn string(&self, index: ir::StringIndex) -> Option<&[u8]> {
-        self.strings
-            .get(usize::try_from(index.get()).ok()?)
-            .map(Vec::as_slice)
-    }
-
-    /// Where the literal of the translated string `index` starts in the body's file, a byte
-    /// offset, the place of the `dotranslate_N` global it makes (FTEF-21.41).
-    #[must_use]
-    pub fn translated_at(&self, index: ir::StringIndex) -> Option<usize> {
-        self.translated_at
-            .iter()
-            .find(|(at, _)| *at == index.get())
-            .map(|&(_, start)| start)
+    pub const fn omitted(&self) -> Option<Omission> {
+        self.omitted
     }
 }
 
@@ -1262,65 +1063,34 @@ pub(crate) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
         .ancestors()
         .skip(1)
         .any(|node| node.kind() == qc_syntax::SyntaxKind::FunctionBody);
-    // FTEF-32.26: the parameters past the eighth slot are copied from their `$parmN` globals.
-    checker.extra_parameters(body.syntax().span());
-    // FTE-18.6: a variadic function first stores, before its `STATE`, each parameter slot after its
-    // named ones to
-    // its `__va_list`.
-    if checker.function.variadic {
-        checker.variadic_prologue();
-    }
     // QC-13.6: `[frame, think]` is the body's first statement, `STATE`; FTEF-18.3,
     // FTEF-18.43: its frame and think any expressions, or a frame cycle.
     // A fatal error in it is reported, and the body checked on (FTEF-23.6).
     if let Some(state) = body.state() {
-        let open = checker.tree.open();
-        let header = checker.state_header(&state);
+        let open = checker.record.tree.open();
+        // A fatal error in the header is reported where it is found; the body is checked on.
+        let (Ok(()) | Err(expr::Fatal)) = checker.state_header(&state);
         let span = state.syntax().span();
         // The header's node has the opcode it was emitted as, when it is one statement.
         let typed = tree::Typed {
-            opcode: checker.opcodes.get(&(span.start, span.end)).copied(),
+            opcode: checker.record.opcodes.get(&(span.start, span.end)).copied(),
             ..tree::Typed::default()
         };
         checker
+            .record
             .tree
             .close(open, tree::Kind::Stmt(tree::Stmt::State), span, typed);
-        if header.is_err() {
-            checker.followed = false;
-        }
     }
     if let Some(block) = body.block()
         && checker.start_function(block.syntax().span())
     {
         checker.block(&block);
-        checker.name_jumps();
         let end = block
             .syntax()
             .token_of(qc_syntax::SyntaxKind::RBrace)
             .map_or_else(|| block.syntax().span(), |brace| brace.span());
         checker.finish_function(end);
     }
-    // FTEF-32.24: `QCC_PR_FinaliseFunction` writes the out parameters back before the `ret*`
-    // local's `RETURN`, or else before the `DONE` of a body whose last statement is neither a
-    // `RETURN` nor a `DONE` (`needsdone`).
-    let ended = checker
-        .generated
-        .last()
-        .is_some_and(|last| matches!(last.op, qc_progs::Op::Return | qc_progs::Op::Done));
-    if checker.ret_local || !ended {
-        checker.return_outs(body.syntax().span());
-    }
-    // FTE-18.10: a body that made the `ret*` local returns it once more before its `DONE`.
-    if checker.ret_local {
-        checker.generated.push(ir::BodyStatement {
-            a: Some(ir::Name::RetLocal),
-            ..ir::BodyStatement::bare(qc_progs::Op::Return)
-        });
-    }
-    // QC-13.7: the body ends with `DONE`.
-    checker
-        .generated
-        .push(ir::BodyStatement::bare(qc_progs::Op::Done));
     TypedBody {
         start: body.syntax().span().start,
         ..checker.finish()

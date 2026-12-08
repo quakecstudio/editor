@@ -1,13 +1,53 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The lowering of a body's typed tree against the statements its checker generated
-//! (ADR-0032): for every body, the same statements, effects, strings and origins.
+//! The lowering of a body's typed tree (ADR-0032): every body's statements, effects, strings
+//! and origins against those recorded for it under `src/tests/lowering/`, first recorded where
+//! they equalled the statements the checker generated, and each refusal.
 
+use std::cell::Cell;
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use qc_sema::{Db, FileId, ModuleIndex, ModuleInput};
+use qc_sema::{Db, FileId, ModuleIndex, ModuleInput, Type};
 
+use crate::ir::Name;
 use crate::lower::{self, Body};
+
+/// The directory of each test's expected lowering, a file per call of [`expect_lowered`].
+const EXPECTED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/tests/lowering");
+
+thread_local! {
+    /// How many times the running test has called [`expect_lowered`].
+    static CALLS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Asserts each body of `bodies`, by its function's name, lowers as the running test's expected
+/// file records it; with `QS_BLESS_LOWERING` set, records it there instead.
+fn expect_lowered(bodies: &[(String, Result<Body, crate::Internal>)]) {
+    let thread = std::thread::current();
+    let test = thread.name().unwrap().rsplit("::").next().unwrap();
+    let call = CALLS.with(|calls| calls.replace(calls.get() + 1));
+    let path = PathBuf::from(EXPECTED).join(format!("{test}.{call}.txt"));
+    let mut text = String::new();
+    for (name, body) in bodies {
+        let listed = format!("{body:?}")
+            .replace("[BodyStatement {", "[\n    BodyStatement {")
+            .replace("}, BodyStatement {", "},\n    BodyStatement {");
+        writeln!(text, "{name}: {listed}").unwrap();
+    }
+    if std::env::var_os("QS_BLESS_LOWERING").is_some() {
+        std::fs::create_dir_all(EXPECTED).unwrap();
+        std::fs::write(&path, &text).unwrap();
+        return;
+    }
+    let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!(
+            "{}: {e}; record it with QS_BLESS_LOWERING=1",
+            path.display()
+        )
+    });
+    assert_eq!(text, expected, "{}", path.display());
+}
 
 /// The module index of `source`, one file under the vanilla dialect.
 fn index(source: &str) -> ModuleIndex {
@@ -25,29 +65,31 @@ fn index(source: &str) -> ModuleIndex {
     analysis.index.clone()
 }
 
-/// Each body of `source` lowered from its tree, and as its checker generated it.
-fn lowered_and_checked(source: &str) -> Vec<(String, Body, Body)> {
+/// Each body of `source` lowered from its tree.
+fn lowered(source: &str) -> Vec<(String, Body)> {
     let index = index(source);
-    let mut pairs = Vec::new();
+    let mut bodies = Vec::new();
     for (id, def) in index.definitions() {
         let Some(typed) = index.body(id) else {
             continue;
         };
-        let lowered = lower::vanilla(typed.tree()).unwrap();
-        let checked = Body::checked(typed).unwrap();
-        pairs.push((def.name.clone(), lowered, checked));
+        bodies.push((
+            def.name.clone(),
+            lower::vanilla(typed.tree(), lower::Recovery::Refuse).unwrap(),
+        ));
     }
-    pairs
+    bodies
 }
 
-/// Asserts every body of `source` lowers to the statements its checker generated, and that
-/// there is at least one.
-fn assert_lowered_as_checked(source: &str) {
-    let pairs = lowered_and_checked(source);
-    assert!(!pairs.is_empty());
-    for (name, lowered, checked) in pairs {
-        assert_eq!(lowered, checked, "{name}");
-    }
+/// Asserts every body of `source` lowers as recorded for the running test, and that there is at
+/// least one.
+fn assert_lowered_as_recorded(source: &str) {
+    let bodies: Vec<_> = lowered(source)
+        .into_iter()
+        .map(|(name, body)| (name, Ok(body)))
+        .collect();
+    assert!(!bodies.is_empty());
+    expect_lowered(&bodies);
 }
 
 const PROGRAM: &str = "\
@@ -101,37 +143,36 @@ void() idle = {};
 // spec QC-17.3: a field target's `LOAD_*` becomes `ADDRESS`, stored through.
 // spec QC-18.3: each argument is stored to its parameter slot as it is read.
 #[test]
-fn every_vanilla_construct_lowers_as_its_checker_generated_it() {
+fn every_vanilla_construct_lowers_as_recorded() {
     let compiled = super::compile_source(PROGRAM);
     assert!(compiled.is_ok(), "{:?}", compiled.err());
-    assert_lowered_as_checked(PROGRAM);
+    assert_lowered_as_recorded(PROGRAM);
 }
 
 // spec QC-13.6: the state header is the body's first statement.
 #[test]
 fn a_state_header_lowers_to_the_first_statement() {
-    let pairs = lowered_and_checked(PROGRAM);
-    let (_, lowered, _) = pairs.iter().find(|(name, ..)| name == "t").unwrap();
-    assert_eq!(lowered.statements()[0].op, qc_progs::Op::State);
+    let bodies = lowered(PROGRAM);
+    let (_, body) = bodies.iter().find(|(name, _)| name == "t").unwrap();
+    assert_eq!(body.statements()[0].op, qc_progs::Op::State);
 }
 
 // spec FTE-2.1: `for` is FTEQCC's, which `qcc` reports and has no statements of.
 #[test]
-fn a_construct_qcc_has_no_statements_of_is_unfollowed() {
+fn a_construct_qcc_has_no_statements_of_is_unwritable() {
     let index = index("float g;\nvoid() t = { for (g = 0; g < 2; g = g + 1) g = 1; };\n");
     let typed = index
         .definitions()
         .find_map(|(id, _)| index.body(id))
         .unwrap();
     assert_eq!(
-        lower::vanilla(typed.tree()),
-        Err(crate::Internal::Unfollowed)
+        lower::vanilla(typed.tree(), lower::Recovery::Refuse),
+        Err(crate::Internal::Unwritable)
     );
-    assert_eq!(Body::checked(typed), Err(crate::Internal::Unfollowed));
 }
 
 // spec FTEF-34.1: under FTEQCC an empty body and a bare `return` from a function of no value
-// lower to the checker's statements; a body with a construct not covered yet is copied.
+// lower to their statements; a body with a construct not covered yet is refused.
 // spec FTEF-32.27: each argument is stored to its slot by its size, then the call.
 // spec FTEF-34.2: `if` is the jump the check chose, and a `GOTO` past `else`.
 // spec FTEF-26.2: an operand a constant leaves unchanged is the operator's value.
@@ -185,9 +226,8 @@ fn fteqcc_bodies_lower() {
           for (float i = r(1), j = 0; !r(i); i += r(2), j++) { if (i) continue; if (j) break; } \
           for (;;) { if (g) break; } };\n"
     );
-    assert_eq!((report.lowered, report.unfollowed), (10, 0), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (10, 0), "{report:?}");
     assert!(report.gaps.is_empty(), "{report:?}");
-    assert!(report.diverged.is_empty());
 }
 
 // spec FTEF-34.2: a constant condition is no test: the branch it never takes is generated
@@ -205,9 +245,8 @@ fn conditions_lower() {
           void() vec = { if (v) g = 1; if !(v) g = 2; if (vr()) g = 3; while (v) g = 4;           if (r(1)) g = r(2); };
 ",
     );
-    assert_eq!((report.lowered, report.unfollowed), (3, 0), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (3, 0), "{report:?}");
     assert!(report.gaps.is_empty(), "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
 }
 
 // spec FTEF-34.5: a switch jumps to its table after the body, `OP_SWITCH_*` where the target
@@ -238,7 +277,6 @@ fn switches_lower_on_every_target() {
         );
         let report = fteqcc_report(source.as_bytes());
         assert_eq!(report.lowered, 10, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -259,14 +297,13 @@ fn vectors_lower() {
           f([g * 2, 1], v); f([g, 1], v); f(v * 2, '1 1 1'); };\n\
           int i; void() u = { v = [i, g, 0]; };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (1, 0), "{report:?}");
     // An integer component is converted first, which is not covered.
     assert_eq!(
         report.gaps.values().map(Vec::len).sum::<usize>(),
         1,
         "{report:?}"
     );
-    assert!(report.diverged.is_empty(), "{report:?}");
 }
 
 // spec FTE-13.1: a local's braces store each part to its word in turn, a vector's components
@@ -283,14 +320,13 @@ fn local_aggregates_lower() {
           vector u[2] = {[g, 1, 2], [0, 0, 0]}; entity n[2] = {e, world}; \
           g = v_x + w_x + x_x + a[1] + c[1] + d[1]; };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (1, 0), "{report:?}");
     // A declarator the check made no definition of makes nothing.
     let report = fteqcc_report(
         b"#pragma target hexen2\nentity self; .entity owner;\n\
           void() k = { if (self.owner) { thinktime self.owner : 0; } };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (1, 0), "{report:?}");
 }
 
 // spec FTEF-27.26: `randomv` on a target with no `OP_RANDV0` calls the function three times,
@@ -314,7 +350,6 @@ fn intrinsics_lower() {
         );
         let report = fteqcc_report(source.as_bytes());
         assert_eq!(report.lowered, 2, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -378,7 +413,6 @@ fn struct_members_and_indexed_elements_lower() {
         let mut gaps: Vec<&str> = report.gaps.values().flatten().map(String::as_str).collect();
         gaps.sort_unstable();
         assert_eq!(gaps, gapped, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -392,7 +426,23 @@ fn fteqcc_report(source: &[u8]) -> crate::LoweringReport {
         ..ModuleInput::default()
     };
     let analysis = db.analyze_module(&input);
-    crate::lowering_report(&analysis.index, qc_syntax::Dialect::Fteqcc)
+    let index = &analysis.index;
+    let mut bodies = Vec::new();
+    for (id, def) in index.definitions() {
+        let (Some(typed), Type::Function(ty)) = (index.body(id), &def.ty) else {
+            continue;
+        };
+        let function = lower::Function { ty, def: id, index };
+        let lowered = Body::lowered(
+            typed,
+            qc_syntax::Dialect::Fteqcc,
+            &function,
+            lower::Recovery::Refuse,
+        );
+        bodies.push((def.name.clone(), lowered));
+    }
+    expect_lowered(&bodies);
+    crate::lowering_report(index, qc_syntax::Dialect::Fteqcc)
 }
 
 /// Calls of every kind, `random` and `randomv` included, after `pragma`.
@@ -424,7 +474,6 @@ fn calls_lower_on_every_target() {
     ] {
         let report = fteqcc_report(calls_under(pragma).as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -446,7 +495,6 @@ fn frame_cycles_lower_on_every_target() {
         );
         let report = fteqcc_report(source.as_bytes());
         assert_eq!(report.lowered, 5, "{pragma} {wrapped}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma} {wrapped}: {report:?}");
     }
 }
 
@@ -467,7 +515,6 @@ fn array_elements_lower() {
           nums[g] = nums[g]; };\n",
     );
     assert_eq!(report.lowered, 1, "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
 }
 
 // spec FTE-19.8: a float `%` the target lacks is `a - b * (a/b | a/b)`, each step folding, or
@@ -495,7 +542,6 @@ fn remainder_and_complement_lower() {
         for (source, bodies) in [(emulated, 1), (helper, 2)] {
             let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
             assert_eq!(report.lowered, bodies, "{pragma}: {report:?}");
-            assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
         }
     }
 }
@@ -512,15 +558,16 @@ fn conversions_and_emulations_lower() {
          void() t = { g = k; k = g; k = 2; g = k = 3; local int j = 3; local int m = g; \
          local float f = k; n = k + 1; g = k * h; g = h / k; if (k < g) g = 1; \
          if (g >= k) g = 2; g = k / 2; v = v / g; u = k; k = u; g = u; };\n";
-    for pragma in [
-        "#pragma target standard",
-        "#pragma target fte",
-        "#pragma target fte_5529",
-        "#pragma target hexen2",
+    // spec FTEF-27.5: the standard and Hexen II targets have no `OP_STORE_I`, so the body is
+    // refused there.
+    for (pragma, lowered) in [
+        ("#pragma target standard", 0),
+        ("#pragma target fte", 1),
+        ("#pragma target fte_5529", 1),
+        ("#pragma target hexen2", 0),
     ] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
-        assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+        assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
     }
     // FTEF-27.24: an integer sum on a target that has one, `OP_ADD_PIW` after `OP_MUL_I` by
     // a word's size.
@@ -528,7 +575,6 @@ fn conversions_and_emulations_lower() {
          void() t = { u = u + k; n = k + n; n = k * 4 + n; n = n + 1; };\n";
     let report = fteqcc_report(integers.as_bytes());
     assert_eq!(report.lowered, 1, "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
 }
 
 // spec FTEF-32.27: each argument is stored to its slot by its parameter's size, the call's
@@ -546,7 +592,6 @@ fn calls_of_any_one_slot_type_lower() {
     for pragma in ["#pragma target standard", "#pragma target fte"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -558,7 +603,6 @@ fn vector_components_lower() {
          void() t = { g = v.x; v.y = g; g = v_z; g = v.b + v.r; v.g = v.z * 2; };\n";
     let report = fteqcc_report(source.as_bytes());
     assert_eq!(report.lowered, 1, "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
     // A constant vector's component is a constant, and an element's or a field's is read
     // through its base: none is a definition's word.
     for other in [
@@ -570,8 +614,7 @@ fn vector_components_lower() {
         "#pragma target dp\nvector va[3]; float g; float k; void() u = { g = va[k].z; };",
         ".vector fv; entity e; float g; void() u = { g = e.fv.y; };",
     ] {
-        let report = fteqcc_report(other.as_bytes());
-        assert!(report.diverged.is_empty(), "{other}: {report:?}");
+        fteqcc_report(other.as_bytes());
     }
 }
 
@@ -582,15 +625,13 @@ fn array_lengths_lower() {
          void() t = { k = sa.length; g = fa.length + 1; };\n";
     let report = fteqcc_report(source.as_bytes());
     assert_eq!(report.lowered, 1, "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
     // A struct's member named `length` is its word; an array named in parentheses is no
     // definition's name.
     let source = "struct { float w; float length; } s; string sa[4]; float g; int k;\n\
          void() t = { g = s.length; k = (sa).length; };\n\
          .float ff[3]; entity e; void() u = { k = e.ff.length; };\n\
          string() f = #1; void() v = { k = f().length; };\n";
-    let report = fteqcc_report(source.as_bytes());
-    assert!(report.diverged.is_empty(), "{report:?}");
+    fteqcc_report(source.as_bytes());
     let report = fteqcc_report(
         b"struct { float w; float length; } s; float g; void() t = { g = s.length; };",
     );
@@ -606,7 +647,6 @@ fn nested_functions_lower() {
          void(float x) k = { g = x; }; k(3); };\n";
     let report = fteqcc_report(source.as_bytes());
     assert_eq!(report.lowered, 1, "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
 }
 
 // spec FTEF-9.3: a class's member is a field of the entity, read, stored, updated and
@@ -622,13 +662,11 @@ fn class_members_lower() {
          w = g ? w : w.m_next; };\n";
     let report = fteqcc_report(source.as_bytes());
     assert_eq!(report.lowered, 1, "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
     // A method's function is no field to load, and one of a call's value is not covered.
     let source = "class CW { nonvirtual void() Draw = {}; };\n\
          CW() fc = #1; void(void() fn) take = #2;\n\
          void(CW w) t = { take(w.Draw); };\nvoid() u = { fc().Draw(); };\n";
-    let report = fteqcc_report(source.as_bytes());
-    assert!(report.diverged.is_empty(), "{report:?}");
+    fteqcc_report(source.as_bytes());
 }
 
 // spec FTEF-9.26: a method called through an object other than `self` is called with the
@@ -645,7 +683,6 @@ fn method_calls_swap_self() {
     for pragma in ["#pragma target standard", "#pragma target fte"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -662,7 +699,6 @@ fn class_spawns_lower() {
     for pragma in ["#pragma target standard", "#pragma target fte"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 4, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -688,7 +724,6 @@ fn extra_parameters_lower() {
     for pragma in ["#pragma target standard", "#pragma target fte"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 6, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -713,7 +748,6 @@ fn wide_arguments_lower() {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 11, "{pragma}: {report:?}");
         assert!(report.gaps.is_empty(), "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -731,7 +765,6 @@ fn defaults_after_wide_arguments_lower() {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 7, "{pragma}: {report:?}");
         assert!(report.gaps.is_empty(), "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -762,7 +795,6 @@ fn calls_past_the_engine_slots_lower() {
         let mut gaps: Vec<&str> = report.gaps.values().flatten().map(String::as_str).collect();
         gaps.sort_unstable();
         assert_eq!(gaps, ["tn9", "tv", "ty"], "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -782,7 +814,6 @@ fn integer_logic_lowers() {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 9, "{pragma}: {report:?}");
         assert!(report.gaps.is_empty(), "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -804,7 +835,6 @@ fn vector_logic_lowers() {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 4, "{pragma}: {report:?}");
         assert!(report.gaps.is_empty(), "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -822,7 +852,6 @@ fn string_logic_lowers() {
             let report = fteqcc_report(source.as_bytes());
             assert_eq!(report.lowered, 4, "{pragma} {flag}: {report:?}");
             assert!(report.gaps.is_empty(), "{pragma} {flag}: {report:?}");
-            assert!(report.diverged.is_empty(), "{pragma} {flag}: {report:?}");
         }
     }
 }
@@ -838,7 +867,6 @@ fn integer_nots_lower() {
     for pragma in ["#pragma target fte", "#pragma target standard"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 4, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -858,7 +886,6 @@ fn reference_arguments_of_other_types_lower() {
     for pragma in ["#pragma target standard", "#pragma target fte"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 9, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -875,7 +902,6 @@ fn returns_of_other_types_lower() {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 7, "{pragma}: {report:?}");
         assert!(report.gaps.is_empty(), "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -890,7 +916,6 @@ fn function_names_lower() {
     for pragma in ["#pragma target standard", "#pragma target fte"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 4, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -911,7 +936,6 @@ fn vector_field_components_lower() {
     // FTE-13.18: a store to a bare component is a store to its own field.
     assert_eq!(report.lowered, 7, "{report:?}");
     assert!(report.gaps.is_empty(), "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
 }
 
 // spec FTEF-34.5: a case of another type than the switch's is converted to it where the table reads
@@ -928,7 +952,6 @@ fn converted_cases_lower() {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 5, "{pragma}: {report:?}");
         assert!(report.gaps.is_empty(), "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -949,7 +972,6 @@ fn addresses_and_sizes_lower() {
     for (pragma, lowered) in [("#pragma target fte", 9), ("#pragma target standard", 2)] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
     // An address under `qccx` is a pointer's load, not covered; under `pointerrelocs` it is
     // the same `OP_GLOBALADDRESS`.
@@ -960,7 +982,6 @@ fn addresses_and_sizes_lower() {
         let pragma = format!("#pragma target fte\n#pragma flag enable {flag}");
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -992,12 +1013,12 @@ fn pointer_reads_lower() {
          typedef struct { float a; string m[4]; } m_t; m_t *pm;\n\
          void() t15 = { g = pm->m[2]; g = pm[1].m[f]; pm->m[i] = g; g = pm[f].m[2]; \
          g = pm[i].m[i]; };\n";
-    // The id target has no `OP_MUL_I` to scale an integer index by. A pointer read by
-    // statements before an index's is not covered yet.
-    for (pragma, lowered) in [("#pragma target fte", 14), ("#pragma target id", 9)] {
+    // spec FTEF-27.5: the id target has no `OP_LOADP_*`, so only the body that reads through no
+    // pointer is lowered there. A pointer read by statements before an index's is not covered
+    // yet.
+    for (pragma, lowered) in [("#pragma target fte", 14), ("#pragma target id", 1)] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -1011,7 +1032,6 @@ fn variadic_prologues_lower() {
     for pragma in ["#pragma target standard", "#pragma target fte"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 2, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -1027,7 +1047,6 @@ fn casts_lower() {
     for pragma in ["#pragma target standard", "#pragma target fte"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -1044,13 +1063,11 @@ fn boolean_casts_lower() {
     for pragma in ["#pragma target standard", "#pragma target fte"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 2, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
     // A 64-bit integer's test, emulated word by word without `OP_NE_I64`, is not covered.
     let wide = "__int64 l; int k;\nvoid() t = { k = (_Bool)l; };\n";
     let report = fteqcc_report(format!("#pragma target standard\n{wide}").as_bytes());
     assert_eq!(report.lowered, 0, "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
 }
 
 // spec FTEF-19.55: a float or an integer stored to a vector is multiplied by `'1 1 1'`, a
@@ -1065,7 +1082,6 @@ fn stored_conversions_lower() {
     for pragma in ["#pragma target standard", "#pragma target fte"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -1080,7 +1096,6 @@ fn variant_calls_lower() {
     for pragma in ["#pragma target standard", "#pragma target fte"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 3, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -1091,7 +1106,6 @@ fn unknown_names_are_not_lowered() {
     let source = "#pragma target fte\nfloat g;\nvoid() t = { g = g - (unknown * 0.5); };\n";
     let report = fteqcc_report(source.as_bytes());
     assert_eq!(report.lowered, 0, "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
 }
 
 // spec FTEF-29.20: on a target with `OP_STOREF_*` a field is stored, and updated, by that one
@@ -1105,7 +1119,6 @@ fn field_stores_by_storef_lower() {
     for pragma in ["#pragma target standard", "#pragma target fte"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 2, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -1126,7 +1139,6 @@ fn word_field_stores_lower() {
     ] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -1145,7 +1157,6 @@ fn read_steps_lower() {
     for (pragma, lowered) in [("#pragma target fte", 4), ("#pragma target standard", 1)] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -1158,7 +1169,6 @@ fn field_updates_lower() {
     for pragma in ["fte", "qss"] {
         let report = fteqcc_report(format!("#pragma target {pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -1173,7 +1183,6 @@ fn qccx_fields_lower() {
     for pragma in ["", "#pragma target fte\n"] {
         let report = fteqcc_report(format!("{pragma}{source}").as_bytes());
         assert_eq!(report.lowered, 3, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -1190,7 +1199,6 @@ fn element_updates_lower() {
     for pragma in ["fte_5768", "fte_5529", "fte", "dp"] {
         let report = fteqcc_report(format!("#pragma target {pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 3, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -1207,7 +1215,6 @@ fn discarded_forms_lower() {
     for (pragma, lowered) in [("#pragma target fte", 4), ("#pragma target standard", 3)] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -1220,7 +1227,6 @@ fn commas_lower() {
     for pragma in ["#pragma target fte", "#pragma target standard"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 2, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -1235,7 +1241,6 @@ fn float_shifts_lower() {
     for (pragma, lowered) in [("#pragma target fte", 2), ("#pragma target standard", 0)] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -1252,7 +1257,6 @@ fn integer_vector_components_lower() {
     for (pragma, lowered) in [("#pragma target fte", 3), ("#pragma target standard", 1)] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -1279,7 +1283,6 @@ fn compound_assignments_lower() {
     for (pragma, lowered) in [("#pragma target fte", 9), ("#pragma target standard", 10)] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
 
@@ -1296,13 +1299,11 @@ fn integer_steps_lower() {
     ] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
     // A field's or an element's integer step is not covered yet.
     let source = "#pragma target fte\n.int fi; entity e; int ia[2];\n\
          void() t = { e.fi++; };\nvoid() u = { ia[1]++; };\n";
-    let report = fteqcc_report(source.as_bytes());
-    assert!(report.diverged.is_empty(), "{report:?}");
+    fteqcc_report(source.as_bytes());
 }
 
 // spec FTEF-32.29: an array's element at an index no constant, read as an argument, is loaded
@@ -1317,7 +1318,6 @@ fn element_arguments_load_late() {
     for pragma in ["#pragma target fte", "#pragma target fte_5529"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
-        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
     // A load an earlier statement made, or an arm of a ternary made, is no argument's own, and
     // an element converted is not covered yet.
@@ -1328,7 +1328,6 @@ fn element_arguments_load_late() {
          void() w = { fa[1] = fa[k]; f3(1, 2, fa[1]); };\n";
     let report = fteqcc_report(source.as_bytes());
     assert_eq!(report.lowered, 3, "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
 }
 
 // spec FTEF-31.8: a constant index is `QCC_Eval_Int` of it: `-0.0` is element 0, an integer of
@@ -1340,7 +1339,6 @@ fn constant_indices_are_evaluated_as_integers() {
          void() t3 = { f = a[2u]; }; void() t4 = { f = v[1i]; };\n";
     let report = fteqcc_report(source.as_bytes());
     assert_eq!(report.lowered, 4, "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
 }
 
 // spec FTEF-6.18: `*p = v` is the pointer, then the value, then the `OP_STOREP_*` of the
@@ -1354,7 +1352,6 @@ fn stores_through_a_pointer_lower() {
          void() t3 = { g = (*p = gf()); **pp = 1; *pp = p; };\n";
     let report = fteqcc_report(source.as_bytes());
     assert_eq!(report.lowered, 3, "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
 }
 
 // spec FTEF-18.31: an `until` loop repeats while its test fails, `while` and `do` alike.
@@ -1365,8 +1362,7 @@ fn until_loops_lower() {
           void() t = { until (g) g = 1; do g = 2; until (g); until (1) g = 3; \
           until (0) { if (g) break; } do g = 4; until (0); do g = 5; until (1); };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (1, 0), "{report:?}");
 }
 
 // spec FTEF-18.3: a state header is `OP_STATE` of its frame and think function, the opcode the
@@ -1377,7 +1373,7 @@ fn state_headers_lower() {
         b"entity self; .float frame; .void() think; .float nextthink; float time;\n\
           void() n; void() t = [1, n] { time = 1; };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (1, 0), "{report:?}");
     assert!(report.gaps.is_empty(), "{report:?}");
 }
 
@@ -1389,8 +1385,7 @@ fn a_local_converted_by_a_helper_is_lowered_as_its_call() {
         b"#pragma target standard\nint k; float(int i) itof = #1;\n\
           void() t = { local float f = k; };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (1, 0), "{report:?}");
 }
 
 // spec FTEF-26.14: a `switch` on a constant compares it with each case by an `EQ_F` that folds,
@@ -1401,8 +1396,7 @@ fn switches_on_a_constant_lower() {
         b"float g;\nvoid() t = { switch (5) { case 5: g = 1; break; case 6: g = 2; break; \
           default: g = 3; } };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (1, 0), "{report:?}");
 }
 
 // spec FTE-13.12: an element of more than one word at an index that is no constant is read
@@ -1415,8 +1409,7 @@ fn getters_and_setters_values_lower() {
           s_t sa[4]; s_t g; vector va[4]; vector v; float fa[4]; float k, x;\n\
           void() t = { g = sa[k]; v = va[k]; x = (fa[k] = 3); };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (1, 0), "{report:?}");
 }
 
 // spec FTEF-24.1: the field an expression in parentheses selects is read, stored and updated on
@@ -1427,8 +1420,7 @@ fn selected_fields_lower() {
         b"#pragma target fte\nentity e; .float fl; var .float sel = fl; float x;\n\
           void() t = { e.(sel) = 1; x = e.(sel); e.(sel) += 2; };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (1, 0), "{report:?}");
 }
 
 // spec FTEF-6.47: the address of a narrow member is the definition's address plus the member's
@@ -1440,8 +1432,7 @@ fn narrow_member_addresses_lower() {
           n_t ns; n_t nsarr[2]; __int8 *p;\n\
           void() t = { p = &ns.d; p = &nsarr[1].d; };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (1, 0), "{report:?}");
 }
 
 // spec FTEF-31.35: on Hexen II a struct's element at an index that is no constant is fetched a
@@ -1453,8 +1444,7 @@ fn hexen2_fetches_lower() {
           s_t sa[4]; s_t g; vector va[4]; vector v; float k, x;\n\
           void() t = { g = sa[k]; v = va[k]; x = sa[k].b; };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (1, 0), "{report:?}");
 }
 
 // spec FTE-13.17: a member or an element as a statement of its own computes its index and reads
@@ -1465,8 +1455,7 @@ fn discarded_members_and_elements_lower() {
         b"typedef struct { float a; vector v; } s_t;\ns_t sa[4]; s_t g; float fa[4]; float k;\n\
           void() t = { sa[k].a; (sa[2].v); fa[k & 3]; g.v; sa[1].v.y; };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (1, 0), "{report:?}");
 }
 
 // spec FTEF-31.7: a constant index into an array of more than one word is scaled at compile
@@ -1477,8 +1466,7 @@ fn scaled_constant_indexes_lower() {
         b"#pragma target fte\nvector va[4]; vector v; float x;\n\
           void() t = { v = va[2]; x = va[3].y; va[1] = v; };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (1, 0), "{report:?}");
 }
 
 // spec FTE-18.13: a call's value an update reads is copied out before the next call; one an
@@ -1492,8 +1480,7 @@ fn call_values_read_by_updates_and_arguments_lower() {
           void() t = { va[k] += f(v, h(g)); v = f(v, (f(v, g)).y); \
           if ((f(v, g)).x) g = 1; g = (f(v, g)).x + h(g); };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (3, 0), "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (3, 0), "{report:?}");
 }
 
 // spec DIFF-14.11: an assignment or an update does not fold into the statement before it when
@@ -1505,6 +1492,171 @@ fn stores_of_a_wider_result_do_not_fold() {
           void() t = { fa[1] = (k * gv).x; f = (gv + gv).x; \
           f += (gv * k).x; local float l = (gv * k).x; };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
-    assert!(report.diverged.is_empty(), "{report:?}");
+    assert_eq!((report.lowered, report.incomplete), (1, 0), "{report:?}");
+}
+
+/// How the FTEQCC lowering of one body ended.
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    /// It lowered the body.
+    Lowered,
+    /// It stopped at a construct it does not cover.
+    Refused(lower::Gap),
+}
+
+/// How the FTEQCC lowering of the body of `name` in `source` ends: the lowering's own refusals,
+/// whatever the checker recorded.
+fn fteqcc_outcome(source: &str, name: &str) -> Outcome {
+    let mut db = Db::new();
+    db.set_dialect(qc_syntax::Dialect::Fteqcc);
+    db.set_file(
+        FileId::new(0),
+        PathBuf::from("t.qc"),
+        source.as_bytes().to_vec(),
+    );
+    let analysis = db.analyze_module(&ModuleInput {
+        compiled: vec![FileId::new(0)],
+        ..ModuleInput::default()
+    });
+    let index = &analysis.index;
+    let (id, def) = index
+        .definitions()
+        .find(|(_, def)| def.name == name)
+        .unwrap();
+    let qc_sema::Type::Function(ty) = &def.ty else {
+        panic!("{name} is no function");
+    };
+    let function = lower::Function { ty, def: id, index };
+    function
+        .fteqcc(index.body(id).unwrap().tree(), lower::Recovery::Refuse)
+        .unwrap()
+        .map_or_else(Outcome::Refused, |_| Outcome::Lowered)
+}
+
+// spec FTEF-31.47: on a target that reads elements by the array's functions, a vector element's
+// component by index is refused where it is read or stored; spec FTEF-26.12: a function's
+// definition read as another type by an opcode the target lacks is refused; spec FTEF-6.34: a
+// struct an entity's field holds is refused as an argument; spec FTE-14.10: braces of a struct
+// with a member no word places, or of designated and positional parts mixed, are refused
+#[test]
+fn the_lowering_refuses_what_it_does_not_follow_itself() {
+    let cases = [
+        "vector varr[3]; float i, r;\nvoid() t = { r = varr[i][1]; };\n",
+        "vector varr[3]; float i, r;\nvoid() t = { varr[i][1] = r; };\n",
+        "float x_f; void() fn = {};\nvoid() t = { x_f = (int)fn; };\n",
+        "float x_f; void() fn = {};\nvoid() t = { x_f = (__uint)fn; };\n",
+        "entity e; typedef struct { float a; float b; vector c; } st_t;\n.st_t sf;\n\
+         void(st_t s) take = #51;\nvoid() t = { take(e.sf); };\n",
+        "#pragma target fte\nstruct Bits { float a; int b:4; float c; };\n\
+         void() t = { struct Bits p = { 1, 2 }; };\n",
+    ];
+    for source in cases {
+        assert!(
+            matches!(fteqcc_outcome(source, "t"), Outcome::Refused(_)),
+            "{source}"
+        );
+    }
+    // What the rules leave alone still lowers: a function's definition kept an integer, a
+    // whole vector element, and braces of members every word places.
+    for source in [
+        "int x_i; void() fn = {};\nvoid() t = { x_i = (int)fn; };\n",
+        "vector varr[3]; float i; vector w;\nvoid() t = { w = varr[i]; };\n",
+        "struct P { float a; float c; };\nvoid() t = { struct P p = { 1, 2 }; };\n",
+    ] {
+        assert_eq!(fteqcc_outcome(source, "t"), Outcome::Lowered, "{source}");
+    }
+}
+
+// spec FTEF-27.5: a body with a statement whose opcode the target lacks is refused, as FTEQCC
+// reports it ("not valid for target"): a struct of a narrow member stored through a pointer is
+// loaded by `OP_LOADP_I`, which the standard target has not; the FTE target has it
+#[test]
+fn a_statement_the_target_lacks_refuses_the_body() {
+    let source = "typedef struct { __int8 a; } s_t;\ns_t g;\nvoid(s_t *p) t = { *p = g; };\n";
+    assert_eq!(
+        fteqcc_outcome(source, "t"),
+        Outcome::Refused(lower::Gap::Target(qc_progs::Op::LoadpI))
+    );
+    assert_eq!(
+        fteqcc_outcome(&format!("#pragma target fte\n{source}"), "t"),
+        Outcome::Lowered
+    );
+}
+
+/// The module index of `source`, one file in `dialect`, and its code as its readers take it
+/// ([`crate::Code::of`]).
+fn code_of(source: &str, dialect: qc_syntax::Dialect) -> (ModuleIndex, crate::Code) {
+    let mut db = Db::new();
+    db.set_dialect(dialect);
+    db.set_file(
+        FileId::new(0),
+        PathBuf::from("t.qc"),
+        source.as_bytes().to_vec(),
+    );
+    let input = ModuleInput {
+        compiled: vec![FileId::new(0)],
+        ..ModuleInput::default()
+    };
+    let index = db.analyze_module(&input).index.clone();
+    let code = crate::Code::of(&index, dialect);
+    (index, code)
+}
+
+/// The definition of `index` named `name`.
+fn def_named(index: &ModuleIndex, name: &str) -> qc_sema::DefId {
+    index
+        .definitions()
+        .find(|(_, def)| def.name == name)
+        .map(|(id, _)| id)
+        .unwrap()
+}
+
+// spec FTEF-23.6: the code a body with an error has for its readers leaves out each statement
+// it cannot lower and keeps the rest, as the checker reads on to the next statement; under
+// either dialect
+#[test]
+fn a_body_with_an_error_keeps_the_statements_it_can_lower() {
+    let source = "float a, b;\nvoid() t = { a = 1; b = nosuch; a = 2; };\n";
+    for dialect in [qc_syntax::Dialect::Vanilla, qc_syntax::Dialect::Fteqcc] {
+        let (index, code) = code_of(source, dialect);
+        let a = def_named(&index, "a");
+        let body = code.body(def_named(&index, "t")).unwrap();
+        let stores_to_a = body
+            .statements()
+            .iter()
+            .filter(|statement| statement.b == Some(Name::Def(a, 0)))
+            .count();
+        assert_eq!(stores_to_a, 2, "{dialect:?}: {:?}", body.statements());
+        let b = def_named(&index, "b");
+        assert!(
+            body.statements()
+                .iter()
+                .all(|statement| statement.b != Some(Name::Def(b, 0))),
+            "{dialect:?}"
+        );
+    }
+}
+
+// spec FTEF-23.6: a statement left out after its parts were lowered takes them all with it: a
+// `do` whose condition has an error drops its body, its `break` and its loop, and the next
+// statement lowers as it would alone
+#[test]
+fn a_statement_left_out_takes_what_it_made() {
+    let alone = code_of(
+        "float a;\nvoid() t = { a = 2; };\n",
+        qc_syntax::Dialect::Fteqcc,
+    );
+    let (index, code) = code_of(
+        "float a;\nvoid() t = { do { a = 1; break; } while (nosuch); a = 2; };\n",
+        qc_syntax::Dialect::Fteqcc,
+    );
+    let statements = |index: &ModuleIndex, code: &crate::Code| {
+        code.body(def_named(index, "t"))
+            .unwrap()
+            .statements()
+            .iter()
+            .map(|statement| statement.op)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(statements(&index, &code), statements(&alone.0, &alone.1));
 }

@@ -8,10 +8,9 @@
 //! something the writer cannot resolve, is an internal error: there is no other way to lower
 //! it.
 
+use crate::ir::{BodyStatement, Effect, Name, StatementIndex};
 use qc_diag::Span;
-use qc_sema::ir::{BodyStatement, Effect, Name, StatementIndex};
-use qc_sema::lower::Qualifier;
-use qc_sema::{DefId, FileId, TypedBody};
+use qc_sema::{DefId, FileId};
 use qc_syntax::ast::{self, AstNode as _};
 
 use std::collections::HashMap;
@@ -28,31 +27,21 @@ use crate::program::{Literal, OFS_RETURN, Reloc, ValueType, operand};
 impl Compiler<'_> {
     /// Writes `body`'s statements as the code of the function being compiled, `named` the span
     /// of its name, the origin of the statements before its first source statement. `syntax` is
-    /// the body's text, none for a body the semantic model wrote itself (FTEF-9.27).
+    /// the body's text, none for a class's spawn function (FTEF-9.27).
     ///
-    /// [`Internal::Unfollowed`] for a body [`writable`] refuses, and
+    /// [`Internal::Unwritable`] for a body [`writable`] refuses, and
     /// [`Internal::DefaultUnknown`] for one whose calls pass a default the semantic model did
     /// not know of.
     pub(super) fn write_body(
         &mut self,
-        typed: &TypedBody,
+        body: &Body,
         syntax: Option<&ast::FunctionBody>,
         named: Span,
     ) -> Lowered<()> {
-        // The statements are lowered from the typed tree (ADR-0032); a body the model wrote
-        // itself has no tree, and is copied.
-        let body = match syntax {
-            Some(_) => {
-                let function = self.lowered_function().at(named)?;
-                Body::lowered(typed, self.dialect, &function).at(named)?
-            }
-            None => Body::checked(typed).at(named)?,
-        };
-        let body = &body;
         // A bare `return` names the `ret*` local under FTEQCC (FTE-18.10); id's `qcc` writes
         // `RETURN` of nothing whatever the function returns (QC-13.8).
         if !body.writable(self.bare_return_kind()) {
-            return Err(Internal::Unfollowed).at(named);
+            return Err(Internal::Unwritable).at(named);
         }
         if !self.defaults_kept(body) {
             return Err(Internal::DefaultUnknown).at(named);
@@ -196,7 +185,7 @@ impl Compiler<'_> {
         let Some(ast::Initializer::Body(nested_body)) = declarator.initializer() else {
             return Err(Internal::Unlowered).at(span);
         };
-        let nested = !Qualifier::Static.declares(decl.syntax());
+        let nested = !self.index.is_static(local);
         let written = Written {
             ty: decl.ty(),
             wrap: false,
@@ -668,7 +657,7 @@ mod tests {
 
     use qc_progs::opcode::Opcode;
 
-    use qc_sema::ir::BodyStatement;
+    use crate::ir::BodyStatement;
 
     use super::BareReturn;
     use crate::tests::{body, fte_progs, global};

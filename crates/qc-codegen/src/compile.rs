@@ -15,13 +15,13 @@
 //! arguments must have its parameters' types.
 
 use crate::back_end::{BackEnd, Layout};
-use crate::lower::Function as LoweredFunction;
+use crate::lower::{Body, Function as LoweredFunction, Recovery};
 use qc_lexer::latin1_encode;
 use std::collections::HashMap;
 
+use crate::ir;
 use qc_diag::Span;
 use qc_progs::Function;
-use qc_sema::ir;
 use qc_sema::lower::Qualifier;
 use qc_sema::{DefId, DefKind, FileDiagnostic, FileId, ModuleIndex, Type};
 use qc_syntax::ast::{self, AstNode};
@@ -387,18 +387,19 @@ impl<'a> Compiler<'a> {
             if nested {
                 continue;
             }
-            let is_static = Qualifier::Static.declares(local.syntax());
             for declarator in local.declarators() {
                 let init = declarator.initializer();
                 let Some(name) = declarator.name() else {
                     continue;
                 };
+                let id = self.def_of(&name)?;
+                // Written `static` or made so by `#pragma defaultstatic` (FTEF-21.14).
+                let is_static = self.index.is_static(id);
                 // A nested function's local is stored at run time (FTEF-18.2), a static one's
                 // word holds its record's number, so only the static takes storage now.
                 if matches!(init, Some(ast::Initializer::Body(_))) && !is_static {
                     continue;
                 }
-                let id = self.def_of(&name)?;
                 if is_static || (init.is_some() && self.index.is_constant(id)) {
                     let place = self.program.get_def(self.index, id).at(name.span())?;
                     // A `static` local's aggregate is its initial value, as a global's is.
@@ -775,12 +776,15 @@ impl<'a> Compiler<'a> {
                 self.body_first = self.program.statements.len();
                 self.body_return = Some(ValueType::Of(function_type.ret.clone()));
                 self.ret_local = None;
-                // Every body is written from its generated statements, the intermediate
-                // layer's whole body; one the semantic model did not check is not lowered.
+                // Every body is written from its lowering; a function with no typed body has
+                // none.
                 let typed = self
                     .typed_body()
-                    .ok_or(Abort::Internal(Internal::Unfollowed, span))?;
-                self.write_body(typed, Some(body), span)?;
+                    .ok_or(Abort::Internal(Internal::Unwritable, span))?;
+                let function = self.lowered_function().at(span)?;
+                let lowered =
+                    Body::lowered(typed, self.dialect, &function, Recovery::Refuse).at(span)?;
+                self.write_body(&lowered, Some(body), span)?;
                 code
             }
         };
@@ -917,7 +921,7 @@ impl<'a> Compiler<'a> {
         }
         let place = self
             .program
-            .generated(ir::Name::RET_LOCAL, ty.clone(), ty.type_words(self.index))
+            .generated(qc_sema::RET_LOCAL, ty.clone(), ty.type_words(self.index))
             .at(span)?;
         self.ret_local = Some(place);
         self.locals_end = self.program.next_global().at(span)?;

@@ -206,10 +206,12 @@ We write our own QuakeC compiler and run it in-process, so a fresh install build
 nothing else on the machine (design doc, Compiler; [`design/back-end.md`](design/back-end.md)).
 The compiler keeps the one rule inverted from the semantic core's: the semantic model decides
 what a program means, and the back end decides only where values live and which statements carry
-them. The checker lowers each body into an intermediate layer (`qc_sema::ir`), a list of
-statements whose operands are values rather than global offsets, with each temporary's life
-explicit and each statement keeping its source origin for the `.lno`. An opcode the target lacks
-is emulated there, once, where the warnings that depend on emitted code are raised.
+them. The checker gives each body a typed tree and generates no code; it raises the warnings
+that depend on emitted code from a small model of FTEQCC's temporaries (ADR-0032). `qc-codegen`
+lowers each tree into its intermediate layer (`qc_codegen::ir`), a list of statements whose
+operands are values rather than global offsets, with each temporary's life explicit and each
+statement keeping its source origin for the `.lno`. An opcode the target lacks is emulated
+there, once.
 
 `qc-codegen` then writes the progs from that layer through passes chosen by the dialect's
 profile: allocation (vanilla takes a new slot per temporary; FTEQCC reuses a slot once its value

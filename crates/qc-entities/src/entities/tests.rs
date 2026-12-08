@@ -7,7 +7,8 @@
 )]
 
 use super::{
-    Choice, EntityClass, Fgd, FileUse, Found, Key, KeyType, Shape, parse_quaked, quaked_comments,
+    Choice, EntityClass, Fgd, FileUse, Found, Key, KeyType, ModuleCode, Shape, parse_quaked,
+    quaked_comments,
 };
 use qc_sema::{Db, FileId, ModuleInput};
 
@@ -44,7 +45,7 @@ fn classes(spec: &ModuleSpec<'_>) -> Vec<EntityClass> {
         db.set_file(id, format!("f{index}.qc").into(), text.as_bytes().to_vec());
         input.compiled.push(id);
     }
-    EntityClass::of_module(&mut db, &input)
+    EntityClass::of_module(&ModuleCode::of(&mut db, &input))
 }
 
 /// The classes of one file after [`DEFS`].
@@ -337,7 +338,7 @@ fn targeting(spec: &ModuleSpec<'_>) -> Vec<String> {
         db.set_file(id, format!("f{index}.qc").into(), text.as_bytes().to_vec());
         input.compiled.push(id);
     }
-    Key::targeting(&mut db, &input)
+    Key::targeting(&ModuleCode::of(&mut db, &input))
 }
 
 // spec MAP-8.8: a key fires entities when the code passes its field to find as the value to
@@ -348,7 +349,7 @@ fn targeting(spec: &ModuleSpec<'_>) -> Vec<String> {
 #[test]
 fn targeting_keys_are_read_from_the_code() {
     let code = ".string killtarget, target2, pathtarget, netname; string string_null;\n\
-        entity other;\n\
+        entity other, world;\n\
         entity(entity start, .string fld, string match) find = #18;\n\
         void() use_targets = { local entity t;\n\
             t = find (world, targetname, self.killtarget);\n\
@@ -386,7 +387,7 @@ fn files(spec: &ModuleSpec<'_>) -> Vec<(String, FileUse)> {
         db.set_file(id, format!("f{index}.qc").into(), text.as_bytes().to_vec());
         input.compiled.push(id);
     }
-    Key::files(&mut db, &input)
+    Key::files(&ModuleCode::of(&mut db, &input))
 }
 
 // spec MAP-8.11: a key names a file when the code passes its field to changelevel,
@@ -541,4 +542,17 @@ fn a_key_takes_its_comment_from_the_quaked_text() {
             ("wait", Some("wait before returning")),
         ]
     );
+}
+
+// spec EDICT-8.6: a spawn function whose body has an error is still a class, with the keys its
+// other statements read, so a typo while the modder types does not empty the class
+#[test]
+fn a_class_with_an_error_keeps_the_keys_it_reads() {
+    let found = classes_of(
+        "/*QUAKED func_typo (0 .5 .8) ?\n*/\n\
+         void() func_typo = { if (!self.wait) self.wait = 1; self.speed = nosuch; \
+         if (!self.lip) self.lip = 8; };\n",
+    );
+    let typo = class(&found, "func_typo");
+    assert_eq!(keys(typo), ["lip", "wait"], "{typo:?}");
 }

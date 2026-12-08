@@ -1,0 +1,12 @@
+t1: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Def(DefId(0), 0)), b: Some(Def(DefId(2), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 63)] })
+t2: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Def(DefId(1), 70000)), b: Some(Def(DefId(2), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 93)] })
+t3: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Def(DefId(0), 2)), b: Some(Def(DefId(2), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 126)] })
+t4: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Def(DefId(3), 1)), b: Some(Def(DefId(2), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 154)] })

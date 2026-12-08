@@ -1,0 +1,19 @@
+f: Ok(Body { statements: [
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [] })
+t: Ok(Body { statements: [
+    BodyStatement { op: Address, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(2), 0)), c: Some(Made(0)) },
+    BodyStatement { op: StorepFnc, a: Some(Def(DefId(9), 0)), b: Some(Made(0)), c: None },
+    BodyStatement { op: Address, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(3), 0)), c: Some(Made(2)) },
+    BodyStatement { op: StorepF, a: Some(Def(DefId(1), 0)), b: Some(Made(2)), c: None },
+    BodyStatement { op: Address, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(4), 0)), c: Some(Made(4)) },
+    BodyStatement { op: StorepV, a: Some(Immediate(Immediate { kind: Vector, words: [1065353216, 1073741824, 1077936128] })), b: Some(Made(4)), c: None },
+    BodyStatement { op: Address, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(8), 0)), c: Some(Made(6)) },
+    BodyStatement { op: StorepS, a: Some(String(StringIndex(0))), b: Some(Made(6)), c: None },
+    BodyStatement { op: Address, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(3), 0)), c: Some(Made(8)) },
+    BodyStatement { op: StorepF, a: Some(Immediate(Immediate { kind: Float, words: [1077936128, 0, 0] })), b: Some(Made(8)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1077936128, 0, 0] })), b: Some(Def(DefId(1), 0)), c: None },
+    BodyStatement { op: LoadF, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(3), 0)), c: Some(Made(11)) },
+    BodyStatement { op: AddF, a: Some(Made(11)), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: Some(Made(12)) },
+    BodyStatement { op: Address, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(3), 0)), c: Some(Made(13)) },
+    BodyStatement { op: StorepF, a: Some(Made(12)), b: Some(Made(13)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [[97]], translated: [], origins: [(0, 106), (2, 119), (4, 129), (6, 144), (8, 155), (11, 171)] })

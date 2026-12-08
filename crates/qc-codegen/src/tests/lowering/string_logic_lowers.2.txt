@@ -1,0 +1,27 @@
+t1: Ok(Body { statements: [
+    BodyStatement { op: NeS, a: Some(Def(DefId(2), 0)), b: Some(String(StringIndex(0))), c: Some(Made(0)) },
+    BodyStatement { op: AndIf, a: Some(Made(0)), b: Some(Def(DefId(1), 0)), c: Some(Made(1)) },
+    BodyStatement { op: IfnotI, a: Some(Made(1)), b: Some(Jump(4)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [[]], translated: [], origins: [(0, 46), (3, 58)] })
+t2: Ok(Body { statements: [
+    BodyStatement { op: NeS, a: Some(String(StringIndex(0))), b: Some(Def(DefId(2), 0)), c: Some(Made(0)) },
+    BodyStatement { op: OrFi, a: Some(Def(DefId(1), 0)), b: Some(Made(0)), c: Some(Made(1)) },
+    BodyStatement { op: IfnotI, a: Some(Made(1)), b: Some(Jump(4)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [[]], translated: [], origins: [(0, 82), (3, 94)] })
+t3: Ok(Body { statements: [
+    BodyStatement { op: MulV, a: Some(Def(DefId(3), 0)), b: Some(Def(DefId(3), 0)), c: Some(Made(0)) },
+    BodyStatement { op: NeS, a: Some(Def(DefId(2), 0)), b: Some(String(StringIndex(0))), c: Some(Made(1)) },
+    BodyStatement { op: OrIf, a: Some(Made(1)), b: Some(Made(0)), c: Some(Made(2)) },
+    BodyStatement { op: IfnotI, a: Some(Made(2)), b: Some(Jump(5)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [[]], translated: [], origins: [(0, 118), (4, 130)] })
+t4: Ok(Body { statements: [
+    BodyStatement { op: NotS, a: Some(Def(DefId(2), 0)), b: None, c: Some(Made(0)) },
+    BodyStatement { op: NotS, a: Some(Def(DefId(2), 0)), b: None, c: Some(Made(1)) },
+    BodyStatement { op: OrI, a: Some(Made(0)), b: Some(Made(1)), c: Some(Made(2)) },
+    BodyStatement { op: NotI, a: Some(Made(2)), b: None, c: Some(Made(3)) },
+    BodyStatement { op: IfnotI, a: Some(Made(3)), b: Some(Jump(6)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 154), (5, 166)] })

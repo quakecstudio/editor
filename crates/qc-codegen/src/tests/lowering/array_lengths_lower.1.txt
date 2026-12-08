@@ -1,0 +1,6 @@
+t: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Def(DefId(0), 1)), b: Some(Def(DefId(2), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Integer, words: [4, 0, 0] })), b: Some(Def(DefId(3), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 80), (1, 94)] })
+u: Err(Uncovered(Store))
+v: Err(Uncovered(Store))

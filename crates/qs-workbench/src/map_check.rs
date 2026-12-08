@@ -86,9 +86,9 @@ impl<L: crate::Loader> MapProject for Workbench<L> {
     }
 
     fn entity_class(&mut self, classname: &str) -> Option<ClassInfo> {
-        let classes = self.entity_classes().ok()?;
-        let class = classes.iter().find(|class| class.name == classname)?;
-        Some(class_info(class, &self.file_keys()))
+        let entities = self.server_entities().ok()?;
+        let class = (entities.classes.iter()).find(|class| class.name == classname)?;
+        Some(class_info(class, &entities.files))
     }
 
     fn targeting_keys(&mut self) -> Vec<String> {

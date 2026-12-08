@@ -1,0 +1,85 @@
+a: Ok(Body { statements: [
+    BodyStatement { op: SwitchF, a: Some(Def(DefId(0), 0)), b: Some(Jump(6)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1073741824, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Goto, a: Some(Jump(10)), b: None, c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1077936128, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1082130432, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Goto, a: Some(Jump(10)), b: None, c: None },
+    BodyStatement { op: Case, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Jump(1)), c: None },
+    BodyStatement { op: Case, a: Some(Immediate(Immediate { kind: Float, words: [0, 0, 0] })), b: Some(Jump(3)), c: None },
+    BodyStatement { op: Caserange, a: Some(Immediate(Immediate { kind: Float, words: [1082130432, 0, 0] })), b: Some(Immediate(Immediate { kind: Float, words: [1086324736, 0, 0] })), c: Some(Jump(4)) },
+    BodyStatement { op: Goto, a: Some(Jump(4)), b: None, c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 72), (1, 85), (1, 93), (2, 100), (3, 107), (3, 115), (4, 122), (4, 135), (4, 144)] })
+b: Ok(Body { statements: [
+    BodyStatement { op: Call1h, a: Some(Def(DefId(4), 0)), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: None },
+    BodyStatement { op: StoreF, a: Some(Return), b: Some(Made(1)), c: None },
+    BodyStatement { op: SwitchF, a: Some(Made(1)), b: Some(Jump(6)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1073741824, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Goto, a: Some(Jump(8)), b: None, c: None },
+    BodyStatement { op: Return, a: None, b: None, c: None },
+    BodyStatement { op: Case, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Jump(3)), c: None },
+    BodyStatement { op: Caserange, a: Some(Immediate(Immediate { kind: Float, words: [1082130432, 0, 0] })), b: Some(Immediate(Immediate { kind: Float, words: [1086324736, 0, 0] })), c: Some(Jump(5)) },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 169), (3, 185), (3, 193), (4, 200), (5, 207), (5, 220)] })
+c: Ok(Body { statements: [
+    BodyStatement { op: SwitchS, a: Some(Def(DefId(3), 0)), b: Some(Jump(5)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Goto, a: Some(Jump(8)), b: None, c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1073741824, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Return, a: None, b: None, c: None },
+    BodyStatement { op: Case, a: Some(String(StringIndex(0))), b: Some(Jump(1)), c: None },
+    BodyStatement { op: Case, a: Some(String(StringIndex(1))), b: Some(Jump(3)), c: None },
+    BodyStatement { op: Goto, a: Some(Jump(4)), b: None, c: None },
+    BodyStatement { op: StoreS, a: Some(String(StringIndex(2))), b: Some(Def(DefId(3), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [[97], [], [98]], translated: [], origins: [(0, 246), (1, 259), (1, 269), (2, 276), (3, 283), (3, 292), (4, 299), (4, 308), (8, 318)] })
+d: Ok(Body { statements: [
+    BodyStatement { op: IfnotF, a: Some(Def(DefId(0), 0)), b: Some(Jump(8)), c: None },
+    BodyStatement { op: SwitchF, a: Some(Def(DefId(0), 0)), b: Some(Jump(4)), c: None },
+    BodyStatement { op: Goto, a: Some(Jump(0)), b: None, c: None },
+    BodyStatement { op: Goto, a: Some(Jump(6)), b: None, c: None },
+    BodyStatement { op: Case, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Jump(2)), c: None },
+    BodyStatement { op: Case, a: Some(Immediate(Immediate { kind: Float, words: [1073741824, 0, 0] })), b: Some(Jump(3)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1077936128, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Goto, a: Some(Jump(0)), b: None, c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 343), (1, 353), (1, 355), (2, 368), (2, 376), (3, 386), (3, 394), (6, 403)] })
+f: Ok(Body { statements: [
+    BodyStatement { op: SwitchF, a: Some(Def(DefId(0), 0)), b: Some(Jump(3)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1073741824, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Goto, a: Some(Jump(4)), b: None, c: None },
+    BodyStatement { op: Case, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Jump(1)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [(1, Make(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] }))), (1, Make(Def(DefId(0), 0)))], strings: [], translated: [], origins: [(0, 428), (1, 466), (1, 475)] })
+h: Ok(Body { statements: [
+    BodyStatement { op: SwitchF, a: Some(Def(DefId(0), 0)), b: Some(Jump(4)), c: None },
+    BodyStatement { op: IfnotF, a: Some(Def(DefId(0), 0)), b: Some(Jump(3)), c: None },
+    BodyStatement { op: Return, a: None, b: None, c: None },
+    BodyStatement { op: Goto, a: Some(Jump(5)), b: None, c: None },
+    BodyStatement { op: Case, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Jump(1)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 500), (1, 513), (1, 521), (2, 528)] })
+i: Ok(Body { statements: [
+    BodyStatement { op: SwitchF, a: Some(Def(DefId(0), 0)), b: Some(Jump(3)), c: None },
+    BodyStatement { op: Return, a: None, b: None, c: None },
+    BodyStatement { op: Return, a: None, b: None, c: None },
+    BodyStatement { op: Case, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Jump(1)), c: None },
+    BodyStatement { op: Case, a: Some(Immediate(Immediate { kind: Float, words: [1073741824, 0, 0] })), b: Some(Jump(2)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 554), (1, 567), (1, 575), (2, 583), (2, 591)] })
+j: Ok(Body { statements: [
+    BodyStatement { op: SwitchE, a: Some(Def(DefId(1), 0)), b: Some(Jump(4)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Return, a: None, b: None, c: None },
+    BodyStatement { op: Goto, a: Some(Jump(6)), b: None, c: None },
+    BodyStatement { op: Case, a: Some(Def(DefId(2), 0)), b: Some(Jump(1)), c: None },
+    BodyStatement { op: Goto, a: Some(Jump(3)), b: None, c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 617), (1, 630), (1, 642), (2, 649), (3, 657)] })
+k: Ok(Body { statements: [
+    BodyStatement { op: SwitchF, a: Some(Def(DefId(0), 0)), b: Some(Jump(3)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Goto, a: Some(Jump(4)), b: None, c: None },
+    BodyStatement { op: Case, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Jump(1)), c: None },
+    BodyStatement { op: SwitchF, a: Some(Def(DefId(0), 0)), b: Some(Jump(6)), c: None },
+    BodyStatement { op: Goto, a: Some(Jump(6)), b: None, c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 684), (1, 697), (1, 705), (4, 714)] })
+m: Ok(Body { statements: [
+    BodyStatement { op: SwitchFnc, a: Some(Def(DefId(4), 0)), b: Some(Jump(3)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Goto, a: Some(Jump(4)), b: None, c: None },
+    BodyStatement { op: Case, a: Some(Def(DefId(4), 0)), b: Some(Jump(1)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 745), (1, 758), (1, 766)] })

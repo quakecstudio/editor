@@ -15,23 +15,21 @@ use qc_syntax::c_scalar::CScalar;
 use qc_syntax::{SyntaxKind, SyntaxNode};
 
 use crate::cast::{Source, Supply};
-use crate::check::call::{REGISTER_PARMS, SETTER_VALUE_SLOT};
 use crate::check::constant::Constant;
-use crate::check::emulate::{conversion_opcodes, written_as};
+use crate::check::emulate::conversion_opcodes;
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::member::WORD_ALIGNMENT;
 use crate::check::opcodes;
 use crate::check::opcodes::row;
-use crate::check::pointer::SmallStore;
 use crate::check::reference::word_type;
 use crate::check::truth::{Test, is_truth};
-use crate::check::{Constness, Fold, RefStore, Reference, Sym, Value, ValueUse};
-use crate::{ir, tree};
+use crate::check::{Constness, Fold, Omission, RefStore, Reference, Sym, Value, ValueUse};
+use crate::tree;
 
+use crate::VECTOR_WORDS_FLOAT;
 use crate::lower::Qualifier;
 use crate::ty::{SimpleType, Type};
-use crate::{VECTOR_WORDS, VECTOR_WORDS_FLOAT};
 
 /// One part of an initialiser's braces: a value, or braces of its own.
 enum Part {
@@ -346,17 +344,7 @@ impl Checker<'_> {
         // DIFF-14.11: not into a statement whose result is wider than the value, a vector whose
         // first word is stored.
         let wider = self.wider_than(&target);
-        // FTEF-31.43: a struct one statement read is stored by that statement too.
-        let placed = match &lhs.reference {
-            Reference::Global => true,
-            Reference::Element(element) => element.index.known().is_some(),
-            _ => false,
-        };
-        let block_folds =
-            placed && matches!(kind, Assign::Store) && self.one_statement_block(&stored);
-        let folded =
-            (stored.temp.is_some() && stored.temp == self.last_temp && !wider) || block_folds;
-        let structured = matches!(self.etype(&target), Some(Etype::Struct | Etype::Union));
+        let folded = stored.temp.is_some() && stored.temp == self.emission.last_temp && !wider;
         // `QCC_StoreToSRef`'s `default:`: a type it has no case for is copied by its size.
         let by_size = self.copied_by_size(&target);
         // FTEF-6.15: a bitfield, or an 8- or 16-bit element at a constant index, is stored by
@@ -371,56 +359,26 @@ impl Checker<'_> {
             && !packs
             && lhs.reference == Reference::Global
             && !folded
-            && (by_size.is_some() || steps.len() > 1)
-            && self.copy_steps(&stored, lhs.name(), &steps);
-        if matches!(kind, Assign::Store) && !copied && !packs {
+            && (by_size.is_some() || steps.len() > 1);
+        if copied {
+            self.copy_steps(&stored);
+        }
+        if matches!(kind, Assign::Store) && !packs {
             // The store chosen for the `=`, which the code generator reads: its first
             // statement's.
             let store = steps.first().map_or(Op::StoreF, |&(op, _)| op);
-            self.opcodes.insert((span.start, span.end), store);
+            self.record.opcodes.insert((span.start, span.end), store);
+        }
+        if matches!(kind, Assign::Store) && !copied && !packs {
+            let store = steps.first().map_or(Op::StoreF, |&(op, _)| op);
             if lhs.reference == Reference::Global && !folded {
-                // More statements than one whose words the body could not name.
-                if steps.len() > 1 {
-                    self.followed = false;
-                }
-                let source = Value {
-                    operand: self.store_source(store, &stored),
-                    ..stored.clone()
-                };
-                self.emit(store, &source, &Value::operand(lhs.name()), span)?;
-                // A converting store a helper emulates ends with a plain store of its value.
-                match store {
-                    Op::StoreIf => self.name_last(Op::StoreF, None, lhs.name()),
-                    Op::StoreFi => self.name_last(Op::StoreI, None, lhs.name()),
-                    _ => {}
-                }
+                self.emit(store, &stored, &Value::unknown(), span)?;
                 // An assignment whose value is read is still the call's, in the return global
                 // (FTE-18.13).
                 if stored.returned && !self.global && value_use(binary.syntax()) == ValueUse::Read {
-                    self.live_return = Some(self.env.layout(&stored.ty).map_or(1, |l| l.words));
-                    self.live_call = stored.call;
+                    self.emission.live_return = true;
                 }
             }
-            if lhs.reference == Reference::Global && folded {
-                self.fold_into(&stored, lhs.name());
-            }
-        }
-        // A struct stored through a pointer, or through an array's address at an index that is
-        // no constant, is written word by word or refused where it is stored (FTEF-6.18,
-        // FTEF-31.20). Any other store of a struct or a union is word groups the body does
-        // not follow (FTE-14.5).
-        // At such an index on a target with no address to store through, the struct is the
-        // array's setter's argument (FTEF-32.27, FTEF-32.25).
-        // An element at a constant index is its definition's words ([`Checker::element_store`]).
-        let by_address = match &lhs.reference {
-            // FTEF-6.34: a field's is its pieces ([`Checker::field_store`]).
-            Reference::Pointer(_) | Reference::Field(_) => true,
-            // A struct is no packed value, and at global scope no statement is followed.
-            Reference::Element(_) => true,
-            _ => false,
-        };
-        if structured && !copied && !folded && !by_address {
-            self.followed = false;
         }
         // FTEF-29.3: `QCC_StoreSRefToRef`.
         if lhs.readonly {
@@ -437,9 +395,6 @@ impl Checker<'_> {
         };
         let stored = self.pack(&lhs, &stored, span)?;
         self.store_to_ref(&lhs, &stored, (&target, how), span)?;
-        if block_folds {
-            self.drop_block(&stored);
-        }
         self.not_an_lvalue(&lhs, span);
         if matches!(kind, Assign::Compound(..)) {
             self.freed_again(&lhs, span);
@@ -462,10 +417,7 @@ impl Checker<'_> {
             Value {
                 sym,
                 temp: None,
-                made: None,
-                call: None,
                 returned: false,
-                string: None,
                 ..stored
             }
         } else {
@@ -488,74 +440,15 @@ impl Checker<'_> {
         })
     }
 
-    /// FTEF-31.43: whether `value` is a block of words one statement, the last, read whole:
-    /// a struct of up to a vector's words read from an array, through a pointer or from a
-    /// field by one `OP_LOADA_*`, `OP_LOADP_*` or `OP_LOAD_*`, whose temporary a store folds
-    /// into (`opt_assignments`). The assignment's types agree, so the block is the target's
-    /// size.
-    fn one_statement_block(&self, value: &Value) -> bool {
-        let Some(made) = value
-            .made
-            .filter(|_| value.sym == Sym::Temp && value.temp.is_none())
-        else {
-            return false;
-        };
-        let last = usize::try_from(made)
-            .ok()
-            .and_then(|at| at.checked_add(1))
-            .is_some_and(|end| end == self.generated.len());
-        last && self
-            .generated
-            .last()
-            .is_some_and(|statement| statement.c == Some(ir::Name::MadeWord(made, 0)))
-            && self
-                .effects
-                .iter()
-                .any(|&(at, effect)| at == made && matches!(effect, ir::Effect::Block(_)))
-    }
-
-    /// The block `value` was read into, which a store folded into its statement no longer
-    /// needs (FTEF-31.43).
-    fn drop_block(&mut self, value: &Value) {
-        if let Some(made) = value.made {
-            self.effects
-                .retain(|&(at, effect)| !(at == made && matches!(effect, ir::Effect::Block(_))));
-        }
-    }
-
     /// FTEF-6.15, FTEF-2.12: `value` as a store to `lhs` writes it: a bitfield, an 8- or
     /// 16-bit element at a constant index, or such a field, packed into the word that holds
-    /// it ([`Checker::bit_copy`]), which a packed value's word is then written as
-    /// ([`Self::pack_into_word`]); any other value as it is.
+    /// it ([`Checker::bit_copy`]), which a packed value's word is then written as; any other
+    /// value as it is.
     pub(super) fn pack(&mut self, lhs: &Value, value: &Value, span: Span) -> Checked {
         let packed = self
             .narrow_bitfield(lhs, span)
             .unwrap_or_else(|| lhs.clone());
-        let joined = self.bit_copy(value, &packed, span)?;
-        if lhs.packs() && !self.global {
-            self.pack_into_word(&packed, &joined, span);
-        }
-        Ok(joined)
-    }
-
-    /// FTEF-6.15: the word `joined`, [`Checker::bit_copy`]'s result with the value packed in,
-    /// written to the word `packed` is in: the statement that made it, the last one, writes
-    /// the word itself (`QCC_PR_Statement_BitCopy`'s last statement, whichever it folds to).
-    /// A target with `OP_BITCOPY_I`, and a word that is no definition's, are not followed.
-    fn pack_into_word(&mut self, packed: &Value, joined: &Value, span: Span) {
-        let word = packed.definition_place().and_then(|place| place.word());
-        let last = self.generated.len().checked_sub(1);
-        let made_last = joined.made.and_then(|made| usize::try_from(made).ok()) == last;
-        match word {
-            Some(word)
-                if made_last
-                    && last.is_some()
-                    && !self.env.target_at(span.start).valid(Op::BitcopyI) =>
-            {
-                self.fold_into(joined, Some(word));
-            }
-            _ => self.followed = false,
-        }
+        self.bit_copy(value, &packed, span)
     }
 
     /// FTEF-6.15: a store to a bitfield, but through a pointer, reads the word that holds it and
@@ -605,10 +498,10 @@ impl Checker<'_> {
         let through = match &lhs.reference {
             Reference::Field(_) if !self.global => Through::Field,
             Reference::Field(_) => return Ok(Some(Compounded::Unchecked)),
-            // What is narrower than a word is addressed in bytes, which is not followed here.
+            // What is narrower than a word is addressed in bytes, which is not modelled here.
             Reference::Pointer(pointer)
                 if !self.global
-                    && pointer.named.is_some()
+                    && pointer.pointer.is_some()
                     && self
                         .env
                         .layout(&lhs.ty)
@@ -618,65 +511,42 @@ impl Checker<'_> {
             }
             _ => Through::Nothing,
         };
-        let address = match (&lhs.reference, through) {
+        match (&lhs.reference, through) {
             (Reference::Field(field), Through::Field) => {
-                let Some(field_operand) = field.operand() else {
-                    self.followed = false;
+                if field.selected.is_none() && field.def.is_none() {
                     return Ok(Some(Compounded::Unchecked));
-                };
-                let address = self.next_made();
-                self.generated.push(ir::BodyStatement {
-                    a: self.copied(field.entity, field.entity_call),
-                    b: Some(field_operand),
-                    c: Some(ir::Name::Made(address)),
-                    ..ir::BodyStatement::bare(Op::Address)
-                });
-                Some(ir::Name::Made(address))
+                }
+                self.generate(Op::Address, span);
             }
             // An index of 0 adds nothing: the address is the pointer.
             // `QCC_PR_GenerateAddressOf`: the index made an integer for `OP_ADD_PIW`.
-            (Reference::Pointer(pointer), Through::Pointer) => match &pointer.index {
-                Some(index) if !index.null() => {
+            (Reference::Pointer(pointer), Through::Pointer) => {
+                if let Some(index) = pointer.index.as_ref().filter(|index| !index.null()) {
                     let int = Type::Named("__int32".into());
-                    let index = self.supplied(index, &int, span)?;
-                    self.push_made(Op::AddPiw, pointer.named, self.name_of(&index))
-                        .map(ir::Name::Made)
+                    self.supplied(index, &int, span)?;
+                    self.generate(Op::AddPiw, span);
                 }
-                _ => pointer.named,
-            },
+            }
             _ => return Ok(None),
-        };
+        }
         // The in-place opcode, which the code generator reads.
-        self.opcodes.insert((span.start, span.end), op);
+        self.record.opcodes.insert((span.start, span.end), op);
         // FTEF-29.18: an `ASSOC_RIGHT` opcode, `|=` and `&~=` of floats, has no result: the
         // assignment's value is the value it was given.
         if row(op).is_some_and(|r| r.assoc == opcodes::Assoc::Right) {
-            self.generated.push(ir::BodyStatement {
-                a: self.name_of(rhs),
-                b: address,
-                ..ir::BodyStatement::bare(op)
-            });
-            self.read_returned(rhs);
+            self.generate(op, span);
             self.env.temps().take(1);
             // `OpAssignsToC` is false of it, so no store folds into what came before.
-            self.last_temp = None;
+            self.emission.last_temp = None;
             return Ok(Some(Compounded::InPlace(rhs.clone())));
         }
-        let result = self.next_made();
-        self.generated.push(ir::BodyStatement {
-            a: self.name_of(rhs),
-            b: address,
-            c: Some(ir::Name::Made(result)),
-            ..ir::BodyStatement::bare(op)
-        });
-        self.read_returned(rhs);
+        self.generate(op, span);
         let temp = Some(self.env.temps().take(1));
         // `OpAssignsToC`: `if(op >= OP_MULSTORE_F && op <= OP_SUBSTOREP_V) return false;`, so
         // no store folds into one of those.
         let folds = !(Op::MulstoreF.number()..=Op::SubstorepV.number()).contains(&op.number());
-        self.last_temp = temp.filter(|_| folds);
+        self.emission.last_temp = temp.filter(|_| folds);
         Ok(Some(Compounded::InPlace(Value {
-            made: Some(result),
             temp,
             ..Value::of(lhs.ty.clone())
         })))
@@ -714,11 +584,7 @@ impl Checker<'_> {
         }
         // `lhsd = QCC_RefToDef(lhsr, false)`: the left side read, which for a string's character
         // is the load's own type (FTEF-31.18).
-        // The update stores to the element again, so its index is held.
-        self.index_held = true;
-        let read = self.read(lhs.clone(), span);
-        self.index_held = false;
-        let read = read?;
+        let read = self.read(lhs.clone(), span)?;
         let (to, read_ty) = match lhs.reference {
             Reference::Character(_) => (self.etype(&read.ty).unwrap_or(to), read.ty.clone()),
             _ => (to, lhs.ty.clone()),
@@ -766,7 +632,7 @@ impl Checker<'_> {
         };
         // The opcode on the value read and the right side, the one chosen as a binary operator's
         // is (FTEF-23.4).
-        self.opcodes.insert((span.start, span.end), op);
+        self.record.opcodes.insert((span.start, span.end), op);
         let value = self.emit(op, &read, &rhs, span)?;
         let flags = self.env.flags_at(span.start);
         let supply = Source::Typed(&value.ty).supply_for_assignment(&lhs.ty, flags);
@@ -966,10 +832,9 @@ impl Checker<'_> {
         } else {
             self.etype(&operand.ty)
         };
-        let mut copy = None;
         if let Some(etype) = etype {
             let step = if increment { 1 } else { -1 };
-            copy = self.step(&operand, etype, step, value_use(postfix.syntax()), span)?;
+            self.step(&operand, etype, step, value_use(postfix.syntax()), span)?;
         }
         // The value before the update, a temporary, named by its type (`QCC_GetSRefName`); an
         // array's head is the pointer it reads as.
@@ -983,15 +848,13 @@ impl Checker<'_> {
             postinc: true,
             reference: Reference::Global,
             name: None,
-            made: copy.or(operand.made),
             ..operand
         })
     }
 
     /// FTEF-29.5: the update of a postfix's operand of basic type `etype` by `step`, one of its
     /// type added by the opcode for it and stored back as an assignment is: `QCC_PR_DiscardRef`'s
-    /// when its value is `discarded`, else `QCC_RefToDef`'s; the generated copy of the old
-    /// value, if one was made.
+    /// when its value is `discarded`, else `QCC_RefToDef`'s.
     fn step(
         &mut self,
         operand: &Value,
@@ -999,21 +862,17 @@ impl Checker<'_> {
         step: i8,
         value_use: ValueUse,
         span: Span,
-    ) -> Result<Option<u32>, Fatal> {
+    ) -> Result<(), Fatal> {
         let discarded = value_use == ValueUse::Discarded;
         if operand.bit_offset() != 0 {
             let message = "post increment operator on bitfield".to_owned();
-            return self.fatal(Code::E0322, span, message).map(|_| None);
+            return self.fatal(Code::E0322, span, message).map(drop);
         }
-        self.index_held = true;
-        let old = self.read(operand.clone(), span);
-        self.index_held = false;
         let old = Value {
             constness: Constness::Variable,
-            ..old?
+            ..self.read(operand.clone(), span)?
         };
         // FTEF-29.13: a value the postfix gives is the old one, copied to a temporary first.
-        let mut copy = None;
         // The old value is copied first: a definition's, and an element's the getter left in
         // the return global.
         // FTEF-31.42: an element at a constant index is a word of its definition.
@@ -1025,29 +884,7 @@ impl Checker<'_> {
         if !discarded && (placed || old.returned) {
             let store = self.store_of(&operand.ty, span);
             self.emit(store, &old, &Value::unknown(), span)?;
-            copy = self
-                .generated
-                .last()
-                .filter(|statement| statement.op == store || statement.op == written_as(store))
-                .and_then(|_| self.last_made());
-            self.name_last(store, self.name_of(&old), copy.map(ir::Name::Made));
         }
-        // The step adds to the copy.
-        let old = Value {
-            made: copy.or(old.made),
-            ..old
-        };
-        // FTEF-29.19: what a pointer points at, or an entity's field, is loaded to a temporary,
-        // which is the old value.
-        // FTEF-31.42: an element at an index that is no constant is loaded too, unless its
-        // getter left it in the return global, which is copied above.
-        let loaded = match &operand.reference {
-            Reference::Pointer(_) | Reference::Field(_) => old.made,
-            Reference::Element(element) if element.index.known().is_none() && !old.returned => {
-                old.made
-            }
-            _ => None,
-        };
         // `switch(ref->cast->type)`: a bitfield, or an 8- or 16-bit integer, is `ev_bitfld`,
         // which only a discarded value steps, by the type it is read as.
         let narrow = matches!(
@@ -1063,12 +900,12 @@ impl Checker<'_> {
             (Etype::Pointer, _) => self.pointer_step(&old, step, value_use, span)?,
             (_, Some((op, by))) => {
                 // The step's opcode, which the code generator reads.
-                self.opcodes.insert((span.start, span.end), op);
+                self.record.opcodes.insert((span.start, span.end), op);
                 self.emit(op, &old, &Value::constant(by), span)?
             }
             (_, None) => {
                 let message = "post increment operator not supported with this type".to_owned();
-                return self.fatal(Code::E0322, span, message).map(|_| None);
+                return self.fatal(Code::E0322, span, message).map(drop);
             }
         };
         // `QCC_StoreSRefToRef`: an integer stepping a string warns of the store; an array's
@@ -1087,7 +924,7 @@ impl Checker<'_> {
         }
         self.not_an_lvalue(operand, span);
         self.freed_again(operand, span);
-        Ok(copy.or(loaded))
+        Ok(())
     }
 
     /// Whether `ty` is a struct or a union.
@@ -1097,7 +934,7 @@ impl Checker<'_> {
 
     /// FTE-13.1: `vector v = {x, y, z};` of a local not `static`, each element read and
     /// stored to its component in turn by `STORE_F`, as `QCC_PR_ParseInitializerType` stores an
-    /// aggregate's elements; any other aggregate is not followed.
+    /// aggregate's elements; the tree leaves any other aggregate out ([`Omission::Braces`]).
     fn vector_aggregate(
         &mut self,
         declarator: &ast::Declarator,
@@ -1120,15 +957,11 @@ impl Checker<'_> {
                 .is_some_and(|ty| self.etype(ty) == Some(Etype::Vector));
         if array && !self.env.local_static(start) {
             let parts = aggregate.syntax().children().map(Part::of).collect();
-            return self.array_aggregate(declarator, local, parts);
+            return self.array_aggregate(declarator, parts);
         }
         // FTEF-32.21: a `static` local's aggregate is its initial value, written with the
         // globals, and generates no statement.
         if self.env.local_static(start) {
-            // One made static by `#pragma defaultstatic` alone is not written so yet.
-            if !self.env.local_written_static(start) {
-                self.followed = false;
-            }
             return Ok(());
         }
         if let Some(ty) = ty.filter(|ty| !array && self.aggregate_type(ty)) {
@@ -1138,50 +971,31 @@ impl Checker<'_> {
                 .parent()
                 .is_some_and(|decl| Qualifier::Const.declares(&decl))
             {
-                self.constant_local(local);
                 return Ok(());
             }
-            return self.struct_aggregate(aggregate, (local, 0), &ty);
+            return self.struct_aggregate(aggregate, &ty);
         }
         if !vector {
-            self.followed = false;
+            self.record.omit(Omission::Braces);
             return Ok(());
         }
         let parts: Vec<Option<Part>> = aggregate.syntax().children().map(Part::of).collect();
-        self.vector_parts(parts, |word| local.map(|def| ir::Name::Def(def, word)))
-    }
-
-    /// The local `local`'s value at compile time, which the code generator writes from its
-    /// initialiser (FTEF-32.13).
-    fn constant_local(&mut self, local: Option<crate::DefId>) {
-        match local {
-            Some(local) => {
-                let at = self.next_made();
-                self.effects
-                    .push((at, ir::Effect::Constant(ir::Name::Def(local, 0))));
-            }
-            None => self.followed = false,
-        }
+        self.vector_parts(parts)
     }
 
     /// A vector's braces, read as an array of up to three floats ("vectors can be treated as
-    /// an array of 3 floats", FTE-14.10): each value cast to a float and stored to the word
-    /// `to` gives, or folded into the statement that made it; a word none is given is not
-    /// filled. More parts, or braces of their own, are not followed.
-    fn vector_parts(
-        &mut self,
-        parts: Vec<Option<Part>>,
-        to: impl Fn(u32) -> Option<ir::Name>,
-    ) -> Result<(), Fatal> {
+    /// an array of 3 floats", FTE-14.10): each value cast to a float and stored to its word,
+    /// or folded into the statement that made it; a word none is given is not filled. The tree
+    /// leaves out more parts, or braces of their own ([`Omission::Braces`]).
+    fn vector_parts(&mut self, parts: Vec<Option<Part>>) -> Result<(), Fatal> {
         if parts.len() > qc_types::PROGS_VECTOR_SLOTS {
-            self.followed = false;
+            self.record.omit(Omission::Braces);
             return Ok(());
         }
         let float = Type::Simple(SimpleType::Float);
-        for (word, part) in (0_u32..).zip(parts) {
-            match part {
-                Some(Part::Value(element)) => self.store_part(&element, to(word), &float)?,
-                Some(Part::Braces(_)) | None => self.followed = false,
+        for part in parts {
+            if let Some(Part::Value(element)) = part {
+                self.store_part(&element, &float)?;
             }
         }
         Ok(())
@@ -1190,8 +1004,8 @@ impl Checker<'_> {
     /// DIFF-14.11: whether the last statement's result is of more words than a value of type
     /// `target`, which a store of it does not fold into.
     fn wider_than(&self, target: &Type) -> bool {
-        self.generated.last().is_some_and(|last| {
-            let made = opcodes::row(last.op).map(|row| row.types[2].etype());
+        self.emission.last_op.is_some_and(|last| {
+            let made = opcodes::row(last).map(|row| row.types[2].etype());
             // A struct's or a union's words are its layout's.
             let stored = match self.etype(target) {
                 Some(Etype::Struct | Etype::Union) => {
@@ -1203,160 +1017,22 @@ impl Checker<'_> {
         })
     }
 
-    /// FTE-6.4: the store of `stored` to the field `lhs` of type `target`, a compound one's
-    /// and a postfix's too: its `ADDRESS`, made after the value, and `STOREP_*` of the field's
-    /// type through it. FTEF-29.20: on a target with `OP_STOREF_*` it is that one statement, of
-    /// the entity, the field and the value.
-    pub(super) fn field_store(&mut self, lhs: &Value, stored: &Value, target: &Type, span: Span) {
-        let Reference::Field(field) = &lhs.reference else {
-            return;
-        };
-        if self.global {
+    /// FTE-6.4: a store to the field `lhs`, a compound one's and a postfix's too: its
+    /// `ADDRESS` and `STOREP_*` of the field's type through it (FTEF-6.18), or on a target with
+    /// `OP_STOREF_*` that one statement (FTEF-29.20), the value's words three at a time, then
+    /// two where the target stores a pair, then one (FTEF-6.34). It makes no temporary a store
+    /// folds into.
+    pub(super) fn field_store(&mut self, lhs: &Value) {
+        if self.global || !matches!(lhs.reference, Reference::Field(_)) {
             return;
         }
-        let valid = |op: Op| self.env.target_at(span.start).valid(op);
-        let words = self.env.layout(target).map_or(1, |layout| layout.words);
-        // `storef_opcode`: by the type's own kind, so an accessor's is none; `OP_STOREF_I` for
-        // every kind held as integers.
-        let storef = match self.etype(target) {
-            _ if self.env.is_accessor(target) => None,
-            Some(Etype::Float) => Some(Op::StorefF),
-            Some(Etype::Vector) => Some(Op::StorefV),
-            Some(Etype::String) => Some(Op::StorefS),
-            Some(
-                Etype::Entity
-                | Etype::Field
-                | Etype::Function
-                | Etype::Pointer
-                | Etype::Integer
-                | Etype::Uint
-                | Etype::Struct
-                | Etype::Union
-                | Etype::Enum
-                | Etype::Int64
-                | Etype::Uint64
-                | Etype::Double,
-            ) => Some(Op::StorefI),
-            _ => None,
-        };
-        // `dest->index.cast->size == dest->cast->size`: not an array of fields named whole.
-        let whole_array = field.selected.is_none()
-            && field.element.is_none()
-            && field.def.is_some_and(|def| self.env.is_array(def));
-        let storef = storef.filter(|&op| valid(op) && !whole_array);
-        // A field an index selected is a value, which has no word after it for a second
-        // piece; and the pieces are read from words the body can name: a definition's, a
-        // statement's, a parameter's slots' or a call's value of at most a vector's.
-        let pairs = match storef {
-            Some(_) => valid(Op::StorefI64),
-            None => valid(Op::StorepI64),
-        };
-        let pieces = words > VECTOR_WORDS || (words == 2 && !pairs);
-        let named = stored.parameter.is_some()
-            || match self.name_of(stored) {
-                Some(ir::Name::Def(..) | ir::Name::Made(_) | ir::Name::MadeWord(..)) => true,
-                Some(ir::Name::Return) => words <= VECTOR_WORDS,
-                _ => stored.null(),
-            };
-        if pieces && (field.selected.is_some() || !named) {
-            self.followed = false;
-        }
-        let entity = self.copied(field.entity, field.entity_call);
-        let null = stored.null() && words > 1;
-        // FTEF-6.34: three words at a time, then two where the target stores a pair, then one:
-        // `for (i = 0; i+2 < sz; i+=3 ...)`, `for (; i+1 < sz; i+=2 ...)`, `for (; i < sz;
-        // i++ ...)`.
-        let mut at: u32 = 0;
-        while at < words {
-            let left = words.saturating_sub(at);
-            let size = if left >= VECTOR_WORDS {
-                VECTOR_WORDS
-            } else if left >= 2 && pairs {
-                2
-            } else {
-                1
-            };
-            let zero = |kind| {
-                Some(ir::Name::Immediate(ir::Immediate {
-                    kind,
-                    words: [0, 0, 0],
-                }))
-            };
-            let to = field.operand().and_then(|name| match at {
-                0 => Some(name),
-                _ => name.word(at),
-            });
-            match storef {
-                Some(single) => {
-                    let (op, from) = match size {
-                        VECTOR_WORDS => (Op::StorefV, zero(ir::ImmediateKind::Vector)),
-                        2 => {
-                            // A constant 0 to a pair is `OP_STOREF_V` of the zero vector in
-                            // FTEQCC, three words to two: not written.
-                            if null {
-                                self.followed = false;
-                            }
-                            (Op::StorefI64, None)
-                        }
-                        _ => (single, Some(Zeroes::integer())),
-                    };
-                    self.generated.push(ir::BodyStatement {
-                        op,
-                        a: entity,
-                        b: to,
-                        c: if null {
-                            from
-                        } else {
-                            self.piece_of(stored, at)
-                        },
-                    });
-                }
-                // FTEF-6.18: through the field's address, `QCC_StoreToPointer`'s opcode for
-                // the piece: a float's for a word of a value of more than one.
-                None => {
-                    let (op, from) = match size {
-                        VECTOR_WORDS => (Op::StorepV, zero(ir::ImmediateKind::Vector)),
-                        2 => (Op::StorepI64, zero(ir::ImmediateKind::Int64)),
-                        _ if words == 1 => (self.storep_through(target, span), None),
-                        _ => (Op::StorepF, zero(ir::ImmediateKind::Float)),
-                    };
-                    let address = u32::try_from(self.generated.len()).ok().map(ir::Name::Made);
-                    self.generated.push(ir::BodyStatement {
-                        a: entity,
-                        b: to,
-                        c: address,
-                        ..ir::BodyStatement::bare(Op::Address)
-                    });
-                    self.generated.push(ir::BodyStatement {
-                        a: if null {
-                            from
-                        } else {
-                            self.piece_of(stored, at)
-                        },
-                        b: address,
-                        ..ir::BodyStatement::bare(op)
-                    });
-                }
-            }
-            at = at.saturating_add(size);
-        }
-        self.read_returned(stored);
-        self.last_temp = None;
-    }
-
-    /// The word `at` on of `stored` as a piece of a copy reads it: of a value that came back
-    /// in a parameter's slots, the slot the word falls in (FTEF-32.25).
-    pub(super) fn piece_of(&self, stored: &Value, at: u32) -> Option<ir::Name> {
-        match (stored.parameter, at) {
-            (Some(slot), _) => Checker::slot_word(usize::from(slot), at),
-            (None, 0) => self.name_of(stored),
-            (None, _) => self.name_of(stored).and_then(|name| name.word(at)),
-        }
+        self.wrote();
+        self.emission.last_temp = None;
     }
 
     /// FTEF-31.37: `target` as a store writes it, a pointer's index made an integer once
     /// (`QCC_StoreToRef`'s `QCC_SupplyConversion(dest->index, ev_integer, true)`), by
-    /// [`Checker::store_to_ref`]. An index converted by emulation is not followed: such a target
+    /// [`Checker::store_to_ref`]. An index converted by emulation is not modelled: such a target
     /// has no store at an offset to write.
     pub(super) fn store_target(&mut self, target: &Value, span: Span) -> Result<Value, Fatal> {
         let Reference::Pointer(pointer) = &target.reference else {
@@ -1369,9 +1045,6 @@ impl Checker<'_> {
         else {
             return Ok(target.clone());
         };
-        if !self.global && !self.env.target_at(span.start).valid(Op::ConvFtoi) {
-            self.followed = false;
-        }
         let index = self.supplied(index, &Type::Named("__int32".into()), span)?;
         let mut pointer = pointer.clone();
         pointer.index = Some(index);
@@ -1394,21 +1067,19 @@ impl Checker<'_> {
         if self.global || lhs.reference != Reference::Global {
             return Ok(());
         }
-        if stored.temp.is_some() && stored.temp == self.last_temp {
-            self.fold_into(stored, lhs.name());
+        if stored.temp.is_some() && stored.temp == self.emission.last_temp {
             return Ok(());
         }
         let store = self.store_of(target, span);
-        self.emit(store, stored, &Value::operand(lhs.name()), span)?;
+        self.emit(store, stored, &Value::unknown(), span)?;
         Ok(())
     }
 
-    /// FTEF-31.10: the store of `stored` to the element `lhs` at a constant index, a word of
+    /// FTEF-31.10: the store of `stored` to an element at a constant index, a word of
     /// the array's definition, stored as a definition is unless the value folds into the
     /// statement that made it (`folded`).
     pub(super) fn element_store(
         &mut self,
-        lhs: &Value,
         stored: &Value,
         (target, span): (&Type, Span),
         fold: Fold,
@@ -1417,152 +1088,33 @@ impl Checker<'_> {
         if self.global {
             return;
         }
-        // The element's word, as a read of it at a constant index names it.
-        let to = lhs.definition_place().and_then(|place| place.word());
         if folded {
-            self.fold_into(stored, to);
             return;
         }
         // The element is its definition's words, stored as a definition is
         // ([`Checker::store_steps`]): a struct, or a 64-bit value where the target has no
         // `OP_STORE_I64`, by more statements than one.
         let by_size = self.copied_by_size(target);
-        match self.store_steps(by_size, target, span).as_slice() {
-            [(store, _)] => {
-                self.generated.push(ir::BodyStatement {
-                    a: self.store_source(*store, stored),
-                    b: to,
-                    ..ir::BodyStatement::bare(*store)
-                });
-                self.read_returned(stored);
-                self.last_temp = None;
-            }
-            steps => {
-                if !self.copy_steps(stored, to, steps) {
-                    self.followed = false;
-                }
-            }
-        }
-    }
-
-    /// FTEF-6.18: `QCC_StoreToPointer`'s opcode for a value of type `target` ([`Etype::storep`]).
-    pub(super) fn storep_through(&self, target: &Type, span: Span) -> Op {
-        let opcodes = self.env.target_at(span.start);
-        self.etype(target)
-            .map_or(Op::StorepF, |etype| etype.storep(&opcodes))
-    }
-
-    /// FTEF-6.55: the statements of [`Checker::small_store`] of `op` for `value` through
-    /// `pointer` at the start of its word `at_word`, the index `at_word` times the small stores a
-    /// word holds: the opcode itself at that index where the target has it, else the word
-    /// read by `OP_LOADP_I`, the value masked and shifted to its bits, the word's own bits
-    /// cleared, the two joined and the word stored back by `OP_STOREP_I` (or else
-    /// `OP_STOREP_F`), the index split into the word and a place of 0 folded.
-    pub(super) fn small_store_through(
-        &mut self,
-        op: Op,
-        [value, pointer]: [ir::Name; 2],
-        at_word: u32,
-        span: Span,
-    ) {
-        let target = self.env.target_at(span.start);
-        let constant = |kind, word: u32| {
-            Some(ir::Name::Immediate(ir::Immediate {
-                kind,
-                words: [word, 0, 0],
-            }))
-        };
-        if target.valid(op) {
-            self.generated.push(ir::BodyStatement {
-                op,
-                a: Some(value),
-                b: Some(pointer),
-                c: constant(
-                    ir::ImmediateKind::Integer,
-                    at_word.saturating_mul(SmallStore::of(op).in_word()),
-                ),
-            });
-            return;
-        }
-        let uint = |word| constant(ir::ImmediateKind::Uint, word);
-        let mask = SmallStore::of(op).mask().unsigned_abs();
-        // [`SmallStore::EMULATION`]: the word, the value masked, shifted, the word cleared,
-        // the two joined.
-        let [load, mask_value, shift, clear, join] = SmallStore::EMULATION;
-        let word = self
-            .push_made(load, Some(pointer), uint(at_word))
-            .map(ir::Name::Made);
-        let masked = self
-            .push_made(mask_value, Some(value), uint(mask))
-            .map(ir::Name::Made);
-        let shifted = self.push_made(shift, masked, uint(0)).map(ir::Name::Made);
-        let cleared = self.push_made(clear, word, uint(!mask)).map(ir::Name::Made);
-        let joined = self.push_made(join, cleared, shifted).map(ir::Name::Made);
-        let store = if target.valid(Op::StorepI) {
-            Op::StorepI
+        if self.store_steps(by_size, target, span).len() == 1 {
+            self.wrote();
+            self.emission.last_temp = None;
         } else {
-            Op::StorepF
-        };
-        self.generated.push(ir::BodyStatement {
-            op: store,
-            a: joined,
-            b: Some(pointer),
-            c: uint(at_word),
-        });
+            self.copy_steps(stored);
+        }
     }
 
-    /// A store of more statements than one, or of a type copied by its size, to the
-    /// definition `to`: each of `steps` ([`Checker::store_steps`]) stores the word it starts
-    /// at, from a definition's, a block's, an immediate's or a call's words. A constant 0 is
-    /// stored from the zero of each step's size instead, as both of FTEQCC's functions store
-    /// it: `QCC_StoreToSRef`'s `default:` (`if (QCC_SRef_IsNull(source))`:
-    /// `QCC_MakeVectorConst(0,0,0)`, `QCC_MakeInt64Const(0)`, `QCC_MakeIntConst(0)`; FTE-14.6,
-    /// FTEF-2.13, FTEF-6.31, FTEF-11.5) and `QCC_PR_StatementFlags` of `OP_STORE_I64` (`var_a =
-    /// QCC_MakeInt64Const(0);`, FTEF-27.20). Whether it was: any other value is left to its
-    /// one statement.
-    pub(super) fn copy_steps(
-        &mut self,
-        stored: &Value,
-        to: Option<ir::Name>,
-        steps: &[(Op, u32)],
-    ) -> bool {
-        let Some(to) = to else {
-            return false;
-        };
+    /// A store of more statements than one, or of a type copied by its size, to a definition:
+    /// its statements, each a word of [`Checker::store_steps`], read `stored`, whose temporary
+    /// they free (FTEF-27.16), and make no temporary a store folds into (FTE-14.6, FTEF-6.31).
+    pub(super) fn copy_steps(&mut self, stored: &Value) {
         if self.global {
-            return false;
-        }
-        let null = stored.null();
-        let from = self.name_of(stored).filter(|name| {
-            matches!(
-                name,
-                ir::Name::Def(..) | ir::Name::Made(_) | ir::Name::Immediate(_) | ir::Name::Return
-            )
-        });
-        if !null && from.is_none() {
-            return false;
-        }
-        for &(op, word) in steps {
-            let a = if null {
-                Zeroes::OfAStore
-                    .source(op, word)
-                    .or(Some(Zeroes::integer()))
-            } else {
-                from.and_then(|from| from.word(word))
-            };
-            self.generated.push(ir::BodyStatement {
-                a,
-                b: to.word(word),
-                ..ir::BodyStatement::bare(op)
-            });
+            return;
         }
         if let Some(offset) = stored.temp {
             self.env.temps().free(offset);
         }
-        // The copy read a call's value, which no later call then copies out.
-        self.read_returned(stored);
-        self.last_temp = None;
-        true
+        self.emission.last_temp = None;
+        self.wrote();
     }
 
     /// A local array's aggregate initialiser: a constant one is its value at compile time, as a
@@ -1572,7 +1124,6 @@ impl Checker<'_> {
     fn array_aggregate(
         &mut self,
         declarator: &ast::Declarator,
-        local: Option<crate::DefId>,
         parts: Vec<Option<Part>>,
     ) -> Result<(), Fatal> {
         let constant = declarator
@@ -1581,59 +1132,36 @@ impl Checker<'_> {
             .is_some_and(|decl| Qualifier::Const.declares(&decl));
         // Its words are its value at compile time, which the code generator writes.
         if constant {
-            self.constant_local(local);
             return Ok(());
         }
         let Some(ty) = declarator
             .name()
             .and_then(|name| self.env.local_type(name.span().start))
         else {
-            self.followed = false;
+            self.record.omit(Omission::Braces);
             return Ok(());
         };
-        let width = self.env.layout(&ty).map_or(1, |l| l.words);
         let vector = self.etype(&ty) == Some(Etype::Vector);
-        for (at, part) in (0_u32..).zip(parts) {
-            let at = at.saturating_mul(width);
-            let word = |word: u32| local.map(|def| ir::Name::Def(def, at.saturating_add(word)));
+        for part in parts {
             // An element's braces are read as its type's: a struct's, an array type's or a
             // vector's.
             match part {
-                Some(Part::Value(element)) => self.store_part(&element, word(0), &ty)?,
+                Some(Part::Value(element)) => self.store_part(&element, &ty)?,
                 Some(Part::Braces(braces)) if self.aggregate_type(&ty) => {
-                    let open = self.tree.open();
-                    self.struct_aggregate(&braces, (local, at), &ty)?;
+                    let open = self.record.tree.open();
+                    self.struct_aggregate(&braces, &ty)?;
                     self.close_braces(open, &braces);
                 }
                 Some(Part::Braces(braces)) if vector => {
                     let parts = braces.syntax().children().map(Part::of).collect();
-                    let open = self.tree.open();
-                    self.vector_parts(parts, word)?;
+                    let open = self.record.tree.open();
+                    self.vector_parts(parts)?;
                     self.close_braces(open, &braces);
                 }
-                Some(Part::Braces(_)) | None => self.followed = false,
+                Some(Part::Braces(_)) | None => {}
             }
         }
         Ok(())
-    }
-
-    /// `return = e;` (FTEF-18.7): `value` stored to the `ret*` local of the function's return
-    /// type `ret`, by the store of the type, or folded into the statement that made it
-    /// (FTEF-29.13).
-    pub(super) fn store_returned(&mut self, value: &Value, ret: &Type, span: Span) {
-        let to = Some(ir::Name::RetLocal);
-        if value.temp.is_some() && value.temp == self.last_temp && !self.wider_than(ret) {
-            self.fold_into(value, to);
-        } else {
-            let op = self.store_of(ret, span);
-            self.generated.push(ir::BodyStatement {
-                a: self.store_source(op, value),
-                b: to,
-                ..ir::BodyStatement::bare(op)
-            });
-        }
-        self.read_returned(value);
-        self.last_temp = None;
     }
 
     /// `value`, read from the initialiser `init`, converted to `ty` with the cast's warning
@@ -1648,21 +1176,14 @@ impl Checker<'_> {
         }
     }
 
-    /// One value of a local's braces, `part`, read and stored to the words `to` of the local, of
-    /// type `ty`: by the `STORE_*` of [`Checker::initialiser_steps`], as a local's initialiser
+    /// One value of a local's braces, `part`, read and stored to its words of the local, of
+    /// type `ty`: by `QCC_PR_GenerateInitializerType`'s `STORE_*`, as a local's initialiser
     /// is (FTE-14.9), or folded into the statement that made it (FTEF-29.13). A value of
     /// another type is cast to `ty` first, with the cast's warning, as a local's initialiser's
     /// is (FTEF-32.4): a float for a vector member is `'1 1 1'` times it, or a vector constant.
-    fn store_part(
-        &mut self,
-        part: &ast::Expr,
-        to: Option<ir::Name>,
-        ty: &Type,
-    ) -> Result<(), Fatal> {
-        let span = part.syntax().span();
+    fn store_part(&mut self, part: &ast::Expr, ty: &Type) -> Result<(), Fatal> {
         let value = self.value(Some(part.clone()))?;
         if value.ty == Type::Unknown {
-            self.followed = false;
             return Ok(());
         }
         let value = if self.etype(&value.ty) == self.etype(ty) {
@@ -1671,46 +1192,37 @@ impl Checker<'_> {
             self.initialiser_cast(&value, part, ty)?
         };
         // DIFF-14.11: no store folds into a statement whose result is wider than the member.
-        if value.temp.is_some() && value.temp == self.last_temp && !self.wider_than(ty) {
-            self.fold_into(&value, to);
-        } else {
-            self.store_initialiser((&value, self.name_of(&value)), to, ty, span);
+        if value.temp.is_none() || value.temp != self.emission.last_temp || self.wider_than(ty) {
+            self.wrote();
         }
-        self.read_returned(&value);
-        self.last_temp = None;
+        self.emission.last_temp = None;
         Ok(())
     }
 
     /// A local struct's or union's braces, as `QCC_PR_ParseInitializerType` reads them
-    /// (FTE-14.10), stored from the word `base` of `local`: each part is its member's, in the
+    /// (FTE-14.10): each part is its member's, in the
     /// members' order or the one a `.name =` gives it, a value read and stored to the member's
     /// words and a member's own braces read as its type's; then each member at a word no
-    /// part was stored at is stored a zero, so a union's other members are not. Braces of
-    /// more parts than members, and a value for a member that is an array, are not followed.
-    fn struct_aggregate(
-        &mut self,
-        aggregate: &ast::AggregateInit,
-        (local, base): (Option<crate::DefId>, u32),
-        ty: &Type,
-    ) -> Result<(), Fatal> {
+    /// part was stored at is stored a zero, so a union's other members are not. The tree
+    /// leaves out braces of more parts than members, and a value for a member that is an array
+    /// ([`Omission::Braces`]).
+    fn struct_aggregate(&mut self, aggregate: &ast::AggregateInit, ty: &Type) -> Result<(), Fatal> {
         let Some(members) = self.env.members(ty) else {
-            self.followed = false;
+            self.record.omit(Omission::Braces);
             return Ok(());
         };
         // FTEF-5.2: an array type's braces are its one unnamed member's elements.
         if let [member] = members.as_slice()
             && member.name.is_empty()
         {
-            return self.member_braces(aggregate, (local, base), member);
+            return self.member_braces(aggregate, member);
         }
         let names = aggregate.designated_names();
         // "designated initialisers require all members to be initialised the same way".
         if !names.is_empty() && names.len() != aggregate.syntax().children().count() {
-            self.followed = false;
+            self.record.omit(Omission::Braces);
             return Ok(());
         }
-        let span = aggregate.syntax().span();
-        let word = |at: u32| local.map(|def| ir::Name::Def(def, base.saturating_add(at)));
         // `isinited`: the words a part has been stored at, a union's members sharing one.
         let mut set: Vec<u32> = Vec::new();
         for (place, part) in aggregate.syntax().children().enumerate() {
@@ -1721,26 +1233,25 @@ impl Checker<'_> {
             };
             let member = at.and_then(|at| members.get(at));
             // A designated part is a node of the tree of its member's name, the part its child.
-            let designated = names.get(place).map(|name| (self.tree.open(), name));
+            let designated = names.get(place).map(|name| (self.record.tree.open(), name));
             let part_span = part.span();
             match (member, Part::of(part)) {
                 (Some(member), Some(Part::Value(element))) if member.elements.is_none() => {
                     set.push(member.word);
-                    self.store_part(&element, word(member.word), &member.ty)?;
+                    self.store_part(&element, &member.ty)?;
                 }
                 (Some(member), Some(Part::Braces(braces))) => {
                     set.push(member.word);
-                    let at = base.saturating_add(member.word);
-                    let open = self.tree.open();
-                    self.member_braces(&braces, (local, at), member)?;
+                    let open = self.record.tree.open();
+                    self.member_braces(&braces, member)?;
                     self.close_braces(open, &braces);
                 }
                 // A part with no member is still read, for what the check reports of it.
                 (_, Some(Part::Value(element))) => {
                     self.value(Some(element))?;
-                    self.followed = false;
+                    self.record.omit(Omission::Braces);
                 }
-                (None, _) | (_, None) => self.followed = false,
+                (None, _) | (_, None) => self.record.omit(Omission::Braces),
             }
             if let Some((open, name)) = designated {
                 let typed = tree::Typed {
@@ -1748,21 +1259,16 @@ impl Checker<'_> {
                     ..tree::Typed::default()
                 };
                 let kind = tree::Kind::Expr(tree::Expr::Designated);
-                self.tree.close(open, kind, part_span, typed);
+                self.record.tree.close(open, kind, part_span, typed);
             }
         }
-        // "anything not already set needs to be filled with a default value."
-        let zero = Value::constant(Constant::int(0));
-        for member in &members {
-            if !set.contains(&member.word) {
-                set.push(member.word);
-                // One store of the member's type, an array's too: FTEQCC's fill gives
-                // `QCC_PR_GenerateInitializerType` the member's type and no array size, so of
-                // an array only the first element is stored.
-                self.store_initialiser((&zero, None), word(member.word), &member.ty, span);
-            }
+        // "anything not already set needs to be filled with a default value": one store of the
+        // member's type, an array's too, as FTEQCC's fill gives
+        // `QCC_PR_GenerateInitializerType` the member's type and no array size.
+        if members.iter().any(|member| !set.contains(&member.word)) {
+            self.wrote();
         }
-        self.last_temp = None;
+        self.emission.last_temp = None;
         Ok(())
     }
 
@@ -1770,72 +1276,60 @@ impl Checker<'_> {
     fn close_braces(&mut self, open: tree::Open, braces: &ast::AggregateInit) {
         let kind = tree::Kind::Expr(tree::Expr::Braces);
         let span = braces.syntax().span();
-        self.tree.close(open, kind, span, tree::Typed::default());
+        self.record
+            .tree
+            .close(open, kind, span, tree::Typed::default());
     }
 
-    /// The braces of one member of a struct's braces, stored from the word `base` of
-    /// `local`: a struct's or a union's are its own members' ([`Checker::struct_aggregate`]),
+    /// The braces of one member of a struct's braces: a struct's or a union's are its own members' ([`Checker::struct_aggregate`]),
     /// a vector's up to three floats, each stored by `STORE_F` (FTE-13.1), and an array's its
-    /// elements, each a value or braces of the element's type. Any other is not followed.
+    /// elements, each a value or braces of the element's type. The tree leaves any other out
+    /// ([`Omission::Braces`]).
     fn member_braces(
         &mut self,
         braces: &ast::AggregateInit,
-        (local, base): (Option<crate::DefId>, u32),
         member: &crate::MemberShape,
     ) -> Result<(), Fatal> {
-        let word = |at: u32| local.map(|def| ir::Name::Def(def, base.saturating_add(at)));
         let parts: Vec<Option<Part>> = braces.syntax().children().map(Part::of).collect();
         if let Some(count) = member.elements {
-            let words = self.env.layout(&member.ty).map_or(1, |layout| layout.words);
             let element = crate::MemberShape {
                 elements: None,
                 ..member.clone()
             };
-            if parts.len() > usize::try_from(count).unwrap_or(usize::MAX) {
-                self.followed = false;
-            }
-            for (at, part) in (0..count).zip(parts) {
-                let at = at.saturating_mul(words);
+            for part in parts
+                .into_iter()
+                .take(usize::try_from(count).unwrap_or(usize::MAX))
+            {
                 match part {
                     Some(Part::Value(value)) => {
-                        self.store_part(&value, word(at), &member.ty)?;
+                        self.store_part(&value, &member.ty)?;
                     }
                     Some(Part::Braces(inner)) => {
-                        let at = base.saturating_add(at);
-                        let open = self.tree.open();
-                        self.member_braces(&inner, (local, at), &element)?;
+                        let open = self.record.tree.open();
+                        self.member_braces(&inner, &element)?;
                         self.close_braces(open, &inner);
                     }
-                    None => self.followed = false,
+                    None => self.record.omit(Omission::Braces),
                 }
             }
             return Ok(());
         }
         if self.aggregate_type(&member.ty) {
-            return self.struct_aggregate(braces, (local, base), &member.ty);
+            return self.struct_aggregate(braces, &member.ty);
         }
         if self.etype(&member.ty) != Some(Etype::Vector) {
-            self.followed = false;
+            self.record.omit(Omission::Braces);
             return Ok(());
         }
-        self.vector_parts(parts, word)
+        self.vector_parts(parts)
     }
 
-    /// A store's read of `value`: a call's value is then out of the return global's keeping.
-    pub(super) fn read_returned(&mut self, value: &Value) {
-        if value.returned {
-            self.live_return = None;
-            self.live_call = None;
-        }
-    }
-
-    /// FTEF-19.78: the store of `stored` to the element `lhs` at an index that is no constant,
-    /// by the array's `ArraySet*` function: the index stored to its first parameter unless it
-    /// folds, the value to its second, then `CALL2`.
+    /// FTEF-19.78: a store to the element `lhs` at an index that is no constant, by the
+    /// array's `ArraySet*` function: the index stored to its first parameter unless it folds,
+    /// the value to its second, then `CALL2`.
     pub(super) fn array_set(
         &mut self,
         lhs: &Value,
-        stored: &Value,
         target: &Type,
         span: Span,
     ) -> Result<(), Fatal> {
@@ -1853,99 +1347,20 @@ impl Checker<'_> {
             return Ok(());
         }
         if element.vector {
-            self.followed = false;
             return Ok(());
         }
-        let parameter = |slot| Some(ir::Name::Parameter(slot));
-        let setter = lhs.sym.def().map(ir::Name::ArraySet);
-        // FTEF-32.19: with `OP_CALL1H` the index and a value of at most three words are the
-        // call's own operands.
-        let by_operands = opcodes.valid(Op::Call1h);
         // FTEF-32.25: a struct of more than a vector's words is the setter's argument in
-        // pieces, a slot each from the second, stored before the index, and the call counts
-        // the slots.
-        if let Some(wide) = self.wide_words(target) {
-            let mut operands = [None; REGISTER_PARMS];
-            let registers = by_operands.then_some(&mut operands);
-            self.setter_argument(self.name_of(stored), wide, registers, span);
-            let index = self.name_of(&element.index);
-            if !by_operands {
-                self.generated.push(ir::BodyStatement {
-                    a: index,
-                    b: parameter(0),
-                    ..ir::BodyStatement::bare(Op::StoreF)
-                });
-            }
-            self.read_returned(&element.index);
-            self.clobber_return();
-            let slots = usize::try_from(wide.div_ceil(VECTOR_WORDS)).unwrap_or(usize::MAX);
-            let calls = if by_operands {
-                Op::CALLS_BY_OPERANDS
-            } else {
-                Op::CALLS
-            };
-            match calls.get(slots.saturating_add(1)) {
-                Some(&call) => self.generated.push(ir::BodyStatement {
-                    a: setter,
-                    b: index.filter(|_| by_operands),
-                    c: operands.get(SETTER_VALUE_SLOT).copied().flatten(),
-                    op: call,
-                }),
-                None => self.followed = false,
-            }
-            self.last_temp = None;
-            return Ok(());
-        }
-        // A vector array's setter takes the element's index, its words' divided by 3: the
-        // array's own type decides (`if (base.sym->type->type == ev_vector)`).
-        let index = if self.array_of_vectors(lhs) {
+        // pieces. A vector array's setter takes the element's index, its words' divided by 3:
+        // the array's own type decides (`if (base.sym->type->type == ev_vector)`).
+        if self.wide_words(target).is_none() && self.array_of_vectors(lhs) {
             let three = Value::constant(Constant::float(VECTOR_WORDS_FLOAT));
-            self.emit(Op::DivF, &element.index, &three, span)?
-        } else {
-            element.index.clone()
-        };
-        if by_operands {
-            // The value still in the return global is copied out of it before the call
-            // (`QCC_ClobberDef`), and the call reads the copy.
-            let live = stored.returned && self.live_return.is_some();
-            let before = self.next_made();
-            self.clobber_return();
-            let value = match live {
-                true if self.next_made() > before => Some(ir::Name::Made(before)),
-                _ => self.name_of(stored),
-            };
-            self.generated.push(ir::BodyStatement {
-                op: Op::Call2h,
-                a: setter,
-                b: self.name_of(&index),
-                c: value,
-            });
-            self.last_temp = None;
-            return Ok(());
+            self.emit(Op::DivF, &element.index, &three, span)?;
         }
-        if index.temp.is_some() && index.temp == self.last_temp {
-            self.fold_into(&index, parameter(0));
-        } else {
-            self.generated.push(ir::BodyStatement {
-                a: self.name_of(&index),
-                b: parameter(0),
-                ..ir::BodyStatement::bare(Op::StoreF)
-            });
-            self.read_returned(&index);
-        }
-        // The value is the setter's second argument, stored by its size (FTEF-32.27).
-        let words = self.env.layout(target).map_or(1, |l| l.words);
-        self.generated.push(ir::BodyStatement {
-            a: self.name_of(stored),
-            b: parameter(1),
-            ..ir::BodyStatement::bare(self.argument_store(words, span))
-        });
+        // The index and the value stored to the setter's parameters, or with `OP_CALL1H` its
+        // operands (FTEF-32.19), then its call, which clobbers the return global.
         self.clobber_return();
-        self.generated.push(ir::BodyStatement {
-            a: setter,
-            ..ir::BodyStatement::bare(Op::Call2)
-        });
-        self.last_temp = None;
+        self.wrote();
+        self.emission.last_temp = None;
         Ok(())
     }
 
@@ -1996,6 +1411,14 @@ impl Checker<'_> {
         no_case.then_some(layout.words)
     }
 
+    /// FTEF-32.25: the pieces a value of `words` words is copied in, each its opcode and the
+    /// word it starts at: three words by `OP_STORE_V`, and what is left by `OP_STORE_I64` for
+    /// two on a target with it, else a word at a time by `OP_STORE_F` (`asz = 3-(ofs%3)`,
+    /// lowered while the target has no opcode of the size).
+    pub(super) fn pieces(&self, words: u32, span: Span) -> Vec<(Op, u32)> {
+        self.env.target_at(span.start).store_pieces(words)
+    }
+
     /// The statements that store a value to a definition on this target, each its opcode and
     /// the word it starts at. A type copied by its size, `by_size` its words, is its pieces
     /// ([`Checker::pieces`]); any other is its type's case of `QCC_StoreToSRef`, one
@@ -2018,95 +1441,20 @@ impl Checker<'_> {
         }
     }
 
-    /// The statements that store a local's initialiser, `QCC_PR_GenerateInitializerType`'s
-    /// loop over the local's words, each its opcode and the word it starts at (FTE-14.9):
-    /// `OP_STORE_V` while three words or more are left, `OP_STORE_I64` for two, which a
-    /// target without it writes as `OP_STORE_FLD` of each (FTEF-27.20), and the last word by
-    /// the local's basic type, `OP_STORE_F` for any but a function, a string, an entity, a
-    /// field or an integer. The third of each is the half of an emulated `OP_STORE_I64` the
-    /// statement is, for the zero it reads.
-    fn initialiser_steps(&self, ty: &Type, span: Span) -> Vec<(Op, u32, Option<u32>)> {
-        let words = self.env.layout(ty).map_or(1, |layout| layout.words);
-        let lone = self.etype(ty).map_or(Op::StoreF, Etype::initialiser_store);
-        self.env
-            .target_at(span.start)
-            .initialiser_pieces(words, lone)
-    }
-
-    /// A local's initialiser `value`, named `from`, stored to `local` by
-    /// [`Checker::initialiser_steps`], each statement a word of the two. A constant 0 is
-    /// stored from zeroes, as `QCC_PR_GenerateInitializerType` stores it
-    /// ([`Zeroes::OfAnInitialiser`]). A value of more statements than one whose words the body
-    /// cannot name is not followed.
-    fn store_initialiser(
-        &mut self,
-        (value, from): (&Value, Option<ir::Name>),
-        local: Option<ir::Name>,
-        ty: &Type,
-        span: Span,
-    ) {
-        let steps = self.initialiser_steps(ty, span);
-        let null = value.null();
-        let named = from.is_some_and(|name| name.word(0).is_some());
-        if steps.len() > 1 && !named && !null {
-            self.followed = false;
-        }
-        for (op, word, half) in steps {
-            let word_of = |name: ir::Name| {
-                if word == 0 {
-                    Some(name)
-                } else {
-                    name.word(word)
-                }
-            };
-            let a = if null {
-                // A word stored alone reads the integer 0, an emulated pair's halves the
-                // words of the pair's zero.
-                let zero = match (op, half) {
-                    (Op::StoreFld, None) => None,
-                    _ => Zeroes::OfAnInitialiser.source(op, half.unwrap_or(0)),
-                };
-                zero.or(Some(Zeroes::integer()))
-            } else {
-                from.and_then(word_of)
-            };
-            self.generated.push(ir::BodyStatement {
-                a,
-                b: local.and_then(word_of),
-                ..ir::BodyStatement::bare(op)
-            });
-        }
-    }
-
-    /// What a store of `op` reads `stored` from: its name, or for a constant 0 stored by
-    /// `OP_STORE_V` or `OP_STORE_I64` the zero of that size (`QCC_PR_StatementFlags`: `if (op
-    /// - pr_opcodes == OP_STORE_V) { ... var_a = QCC_MakeVectorConst(0, 0, 0); }`, and
-    /// `QCC_MakeInt64Const(0)` for `OP_STORE_I64`).
-    pub(super) fn store_source(&self, op: Op, stored: &Value) -> Option<ir::Name> {
-        stored
-            .null()
-            .then(|| Zeroes::OfAStore.source(op, 0))
-            .flatten()
-            .or_else(|| self.name_of(stored))
-    }
-
-    /// The one statement of [`Checker::store_steps`], or, where there are more, a body that
-    /// is not followed: a site that writes one statement does not make the others.
-    fn store_or_refuse(&mut self, by_size: Option<u32>, ty: &Type, span: Span) -> Op {
+    /// The one statement of [`Checker::store_steps`]; where there are more, `OP_STORE_F`
+    /// stands for them all, since a site that writes one statement does not model the others.
+    fn one_store(&mut self, by_size: Option<u32>, ty: &Type, span: Span) -> Op {
         match self.store_steps(by_size, ty, span).as_slice() {
             [(op, _)] => *op,
-            _ => {
-                self.followed = false;
-                Op::StoreF
-            }
+            _ => Op::StoreF,
         }
     }
 
     /// The one statement that stores a value of type `ty` to a definition
-    /// ([`Checker::store_or_refuse`]).
+    /// ([`Checker::one_store`]).
     pub(super) fn store_of(&mut self, ty: &Type, span: Span) -> Op {
         let by_size = self.copied_by_size(ty);
-        self.store_or_refuse(by_size, ty, span)
+        self.one_store(by_size, ty, span)
     }
 
     /// FTEF-32.4: a local's initialiser, `QCC_PR_ParseDefs`'s store to the new local: the value
@@ -2117,20 +1465,15 @@ impl Checker<'_> {
         // FTEF-6.40: a `.union { ... };`'s fields are the function's locals, made here.
         if let Some(ty) = local.ty()
             && let span = ty.syntax().span()
-            && let Some(expansion) = self.env.field_expansion(span)
+            && self.env.field_expansion(span).is_some()
         {
-            let at = self.next_made();
-            for field in &expansion.fields {
-                self.locals.push((at, field.def));
-            }
-            self.effects.push((at, ir::Effect::Fields(span)));
             // The fields are a node of the tree as a declarator is, of no definition.
             let kind = tree::Kind::Local(tree::Init::Other);
-            self.tree.leaf(kind, span, tree::Typed::default());
+            self.record.tree.leaf(kind, span, tree::Typed::default());
         }
         for declarator in local.declarators() {
             // The declarator is a node of the tree, its initialiser's its child.
-            let open = self.tree.open();
+            let open = self.record.tree.open();
             let checked = self.local_declarator(&declarator);
             let def = declarator
                 .name()
@@ -2144,7 +1487,7 @@ impl Checker<'_> {
             let helper = match declarator.initializer() {
                 Some(ast::Initializer::Value(init)) => {
                     let span = init.syntax().span();
-                    self.helpers.get(&(span.start, span.end)).copied()
+                    self.record.helpers.get(&(span.start, span.end)).copied()
                 }
                 _ => None,
             };
@@ -2156,9 +1499,10 @@ impl Checker<'_> {
             };
             let init = checked.as_ref().map_or(tree::Init::Other, |&init| init);
             let kind = tree::Kind::Local(init);
-            self.tree
+            self.record
+                .tree
                 .close(open, kind, declarator.syntax().span(), typed);
-            let stray = self.stray.take();
+            let stray = self.held.stray.take();
             checked?;
             // FTEF-18.38: the definition ends at the `[`, which starts a statement of its own.
             if let Some((span, _)) = stray {
@@ -2172,47 +1516,20 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// Whether `declarator`'s declaration is `static`.
-    fn is_static(declarator: &ast::Declarator) -> bool {
+    /// Whether `declarator`'s local is static: written so, or made so by `#pragma
+    /// defaultstatic` (`isstatic=defaultstatic`, FTEF-21.14), as the resolver records it.
+    fn is_static(&self, declarator: &ast::Declarator) -> bool {
         declarator
-            .syntax()
-            .parent()
-            .is_some_and(|decl| Qualifier::Static.declares(&decl))
-    }
-
-    /// FTEF-18.2: a local given a nested function's body: the function's number stored to it
-    /// each time the function runs, which the code generator numbers, or a `static` local's
-    /// value.
-    fn nested_local(&mut self, declarator: &ast::Declarator) {
-        let local = declarator
             .name()
-            .and_then(|name| self.env.reference(name.span().start));
-        match local {
-            Some(local) if Self::is_static(declarator) => {
-                let at = self.next_made();
-                self.effects
-                    .push((at, ir::Effect::Nested(ir::Name::Def(local, 0))));
-            }
-            Some(local) => self.generated.push(ir::BodyStatement {
-                a: Some(ir::Name::Nested(local)),
-                b: Some(ir::Name::Def(local, 0)),
-                ..ir::BodyStatement::bare(Op::StoreFnc)
-            }),
-            None => self.followed = false,
-        }
+            .is_some_and(|name| self.env.local_static(name.span().start))
     }
 
     /// FTEF-34.20: a constant local's constant value is its initial value too, copied when
     /// the program is written (`if (basedef && (!basedef->scope || basedef->constant ||
     /// basedef->isstatic))`, with a value that is `constant`); one whose value is no constant
     /// is stored as the function runs (`goto finalnotconst;`). Whether `value`, the
-    /// initialiser `init` of `declarator`'s local, was such a value.
-    fn constant_local_value(
-        &mut self,
-        declarator: &ast::Declarator,
-        value: &Value,
-        init: &ast::Expr,
-    ) -> bool {
+    /// initialiser of `declarator`'s local, was such a value.
+    fn constant_local_value(&mut self, declarator: &ast::Declarator, value: &Value) -> bool {
         let local = declarator
             .name()
             .and_then(|name| self.env.reference(name.span().start));
@@ -2223,21 +1540,7 @@ impl Checker<'_> {
         if !constant {
             return false;
         }
-        let at = self.next_made();
-        let name = local.map(|def| ir::Name::Def(def, 0));
-        let words = value.known().and_then(Constant::immediate);
-        match (name, words, init) {
-            // A number's words are the value it folded to.
-            (Some(name), Some(words), _) => {
-                self.effects.push((at, ir::Effect::Value(name, words)));
-            }
-            // A string is its literal's text, which the code generator copies.
-            (Some(name), None, ast::Expr::Literal(_)) => {
-                self.effects.push((at, ir::Effect::Constant(name)));
-            }
-            _ => self.followed = false,
-        }
-        self.last_temp = None;
+        self.emission.last_temp = None;
         true
     }
 
@@ -2245,15 +1548,6 @@ impl Checker<'_> {
     /// was initialised.
     fn local_declarator(&mut self, declarator: &ast::Declarator) -> Result<tree::Init, Fatal> {
         // The local is declared before its value is read, where the next statement goes.
-        if let Some(def) = declarator
-            .name()
-            .and_then(|name| self.env.reference(name.span().start))
-        {
-            let at = self.next_made();
-            self.locals.push((at, def));
-            self.effects
-                .push((at, ir::Effect::Make(ir::Name::Def(def, 0))));
-        }
         self.local_size(declarator)?;
         match declarator.initializer() {
             Some(ast::Initializer::Aggregate(aggregate)) => {
@@ -2263,18 +1557,18 @@ impl Checker<'_> {
             }
             // FTEF-18.2: a nested function is compiled after this one, its number stored to its
             // local each time the function runs, or a `static` local's value.
-            Some(ast::Initializer::Body(_)) if self.env.fteqcc() && !self.global => {
-                self.nested_local(declarator);
+            Some(ast::Initializer::Body(_))
+                if self.env.fteqcc() && !self.global && !self.is_static(declarator) =>
+            {
+                self.wrote();
             }
             // A builtin local and a nested function elsewhere are compiled from the syntax tree.
-            Some(ast::Initializer::Body(_) | ast::Initializer::Builtin(_)) => {
-                self.followed = false;
-            }
+            Some(ast::Initializer::Body(_) | ast::Initializer::Builtin(_)) => {}
             Some(ast::Initializer::Value(_)) | None => {}
         }
         let Some(ast::Initializer::Value(init)) = declarator.initializer() else {
             return Ok(match declarator.initializer() {
-                Some(ast::Initializer::Body(_)) if Self::is_static(declarator) => {
+                Some(ast::Initializer::Body(_)) if self.is_static(declarator) => {
                     tree::Init::StaticBody
                 }
                 Some(ast::Initializer::Body(_)) => tree::Init::Body,
@@ -2293,31 +1587,26 @@ impl Checker<'_> {
             return Ok(tree::Init::Other);
         }
         // FTE-14.9: a struct's or a union's initialiser of its own type is copied by
-        // `QCC_PR_GenerateInitializerType`'s statements ([`Checker::initialiser_steps`]); any
-        // other is not followed.
+        // `QCC_PR_GenerateInitializerType`'s statements; any
+        // other is not modelled.
         if matches!(self.etype(&ty), Some(Etype::Struct | Etype::Union)) {
             let local = declarator
                 .name()
                 .filter(|name| !self.env.local_static(name.span().start))
                 .and_then(|name| self.env.reference(name.span().start));
-            // The value a definition holds, whose words are its own; a struct read word by word,
-            // through an array's getter, is not followed yet.
-            let from = self
-                .name_of(&value)
-                .filter(|name| matches!(name, ir::Name::Def(..) | ir::Name::Made(_)));
-            if let Some(local) = local.filter(|_| self.env.typecmp(&value.ty, &ty) && !self.global)
-                && from.is_some()
+            // The value a definition holds, or a statement made, whose words are its own; a
+            // call's value in the return global is not modelled yet.
+            let own_words = !value.returned && matches!(value.sym, Sym::Def(..) | Sym::Temp);
+            if local.is_some()
+                && self.env.typecmp(&value.ty, &ty)
+                && !self.global
+                && own_words
                 && declarator.array_suffixes().next().is_none()
             {
-                let local = Some(ir::Name::Def(local, 0));
-                self.store_initialiser((&value, from), local, &ty, init.syntax().span());
-                if value.returned {
-                    self.live_return = None;
-                }
-                self.last_temp = None;
+                self.wrote();
+                self.emission.last_temp = None;
                 return Ok(tree::Init::Copied);
             }
-            self.followed = false;
         }
         let span = init.syntax().span();
         let resolver_casts = resolver_casts(&init);
@@ -2341,7 +1630,7 @@ impl Checker<'_> {
         let is_static = declarator
             .name()
             .is_some_and(|name| self.env.local_static(name.span().start));
-        if !is_static && self.constant_local_value(declarator, &value, &init) {
+        if !is_static && self.constant_local_value(declarator, &value) {
             return Ok(tree::Init::Value);
         }
         let mut init_kind = tree::Init::Other;
@@ -2349,24 +1638,11 @@ impl Checker<'_> {
             // Stored as the function runs, converted to the local's type.
             init_kind = tree::Init::Stored;
             if value.returned {
-                self.live_return = None;
+                self.emission.live_return = false;
             }
-            let folded = value.temp.is_some() && value.temp == self.last_temp;
-            if folded {
-                let local = declarator
-                    .name()
-                    .and_then(|name| self.env.reference(name.span().start))
-                    .map(|def| ir::Name::Def(def, 0));
-                self.fold_into(&value, local);
-            }
-            if !folded {
-                let local = declarator
-                    .name()
-                    .and_then(|name| self.env.reference(name.span().start))
-                    .map(|def| ir::Name::Def(def, 0));
-                let from = self.name_of(&value);
-                self.store_initialiser((&value, from), local, &ty, span);
-                self.last_temp = None;
+            if value.temp.is_none() || value.temp != self.emission.last_temp {
+                self.wrote();
+                self.emission.last_temp = None;
             }
         }
         // FTEF-2.12: an 8- or 16-bit local is initialised as a bitfield at bit 0
@@ -2508,51 +1784,6 @@ enum Compounded {
     InPlace(Value),
     /// Nothing more is checked.
     Unchecked,
-}
-
-/// Which of FTEQCC's functions stores a constant 0, each from zeroes of its own choosing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Zeroes {
-    /// `QCC_StoreToSRef`'s `default:` and `QCC_PR_StatementFlags`: the zero vector for
-    /// `OP_STORE_V` and the 64-bit zero for `OP_STORE_I64`, whose words an emulated one's two
-    /// `OP_STORE_FLD` read.
-    OfAStore,
-    /// `QCC_PR_GenerateInitializerType`: the zero vector for `OP_STORE_V` and for
-    /// `OP_STORE_I64` alike (`nullsource?QCC_MakeVectorConst(0,0,0):rhs`).
-    OfAnInitialiser,
-}
-
-impl Zeroes {
-    /// The zero a store of `op` reads, its word `word` for an emulated pair's `OP_STORE_FLD`;
-    /// `None` for a store of one word, which reads [`Zeroes::integer`] or the constant itself.
-    #[must_use]
-    pub fn source(self, op: Op, word: u32) -> Option<ir::Name> {
-        let zero = |kind| {
-            ir::Name::Immediate(ir::Immediate {
-                kind,
-                words: [0, 0, 0],
-            })
-        };
-        let pair = match self {
-            Self::OfAStore => ir::ImmediateKind::Int64,
-            Self::OfAnInitialiser => ir::ImmediateKind::Vector,
-        };
-        match op {
-            Op::StoreV => Some(zero(ir::ImmediateKind::Vector)),
-            Op::StoreI64 => Some(zero(pair)),
-            Op::StoreFld => zero(pair).word(word),
-            _ => None,
-        }
-    }
-
-    /// The integer 0, `QCC_MakeIntConst(0)`, a word's zero.
-    #[must_use]
-    pub const fn integer() -> ir::Name {
-        ir::Name::Immediate(ir::Immediate {
-            kind: ir::ImmediateKind::Integer,
-            words: [0, 0, 0],
-        })
-    }
 }
 
 /// Whether the resolver's initialiser check reports the cast of `init`: a literal, a name, a

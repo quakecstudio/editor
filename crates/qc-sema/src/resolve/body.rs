@@ -229,7 +229,6 @@ impl<'a> Resolver<'a> {
             }
         }
         let mut previous: Option<DefId> = None;
-        let mut param_defs: Vec<(String, Option<DefId>)> = Vec::new();
         // FTEF-7.5: a definition of a typedef'd function type has the typedef's parameters.
         let typedef_params = decl
             .filter(|_| body.params.is_empty())
@@ -240,7 +239,6 @@ impl<'a> Resolver<'a> {
             self.settle(param.span.start);
             let location = self.at(file, param.span);
             let def = self.declare_scoped(scope, &param.name, &param.ty, DefKind::Param, location);
-            param_defs.push((param.name.clone(), def));
             // QC-13.5: `PR_ParseImmediateStatements` stops at a parameter whose global lies
             // below the one before it, "bad parm order".
             if self.profile.checks_parameter_order()
@@ -383,7 +381,6 @@ impl<'a> Resolver<'a> {
                 lex: &body.lex_flags,
                 written: &body.written_types,
                 locals: &body.locals,
-                params: &param_defs,
                 naming,
             };
             let typed = check_body(&mut env, syntax);
@@ -480,7 +477,6 @@ impl<'a> Resolver<'a> {
             lex: &[],
             written: read.written,
             locals: &[],
-            params: &[],
             naming: FunctionName::Named,
         };
         array_length(&mut env, expr, read.reader)
@@ -572,7 +568,6 @@ impl<'a> Resolver<'a> {
             lex: &[],
             written: &written,
             locals: &[],
-            params: &[],
             naming: FunctionName::Named,
         };
         ty.check_initialiser(&mut env, expr, "")
@@ -603,7 +598,6 @@ impl<'a> Resolver<'a> {
             lex: &[],
             written: &written,
             locals: &[],
-            params: &[],
             naming: FunctionName::Named,
         };
         ty.check_initialiser(&mut env, expr, &name)
@@ -1112,6 +1106,10 @@ impl<'a> Resolver<'a> {
         let Some(def) = def else {
             return;
         };
+        // FTEF-21.41: `def->isstatic`, written so or made so by `#pragma defaultstatic`.
+        if statics {
+            self.index.statics.insert(def);
+        }
         if let Some(f) = self.fact_mut(def) {
             f.constant |= constant;
         }

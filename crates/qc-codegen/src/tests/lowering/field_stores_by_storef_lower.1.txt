@@ -1,0 +1,13 @@
+f: Ok(Body { statements: [
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [] })
+t: Ok(Body { statements: [
+    BodyStatement { op: StorefI, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(2), 0)), c: Some(Def(DefId(9), 0)) },
+    BodyStatement { op: StorefF, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(3), 0)), c: Some(Def(DefId(1), 0)) },
+    BodyStatement { op: StorefV, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(4), 0)), c: Some(Immediate(Immediate { kind: Vector, words: [1065353216, 1073741824, 1077936128] })) },
+    BodyStatement { op: StorefS, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(8), 0)), c: Some(String(StringIndex(0))) },
+    BodyStatement { op: StorefF, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(3), 0)), c: Some(Immediate(Immediate { kind: Float, words: [1077936128, 0, 0] })) },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1077936128, 0, 0] })), b: Some(Def(DefId(1), 0)), c: None },
+    BodyStatement { op: LoadF, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(3), 0)), c: Some(Made(6)) },
+    BodyStatement { op: AddF, a: Some(Made(6)), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: Some(Made(7)) },
+    BodyStatement { op: StorefF, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(3), 0)), c: Some(Made(7)) },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [[97]], translated: [], origins: [(0, 106), (1, 119), (2, 129), (3, 144), (4, 155), (6, 171)] })

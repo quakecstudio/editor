@@ -18,11 +18,10 @@ use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::pointer;
 use crate::check::reference::{expected_after, narrow_bits};
-use crate::check::statement::Moved;
 use crate::check::{
-    Bitfield, Constness, ElementRef, FieldRef, MemberArray, MemberStart, Reference, Sym, Value,
+    Bitfield, Constness, ElementRef, FieldRef, MemberArray, MemberStart, PointerRef, Reference,
+    Sym, Value,
 };
-use crate::ir;
 use crate::ty::{SimpleType, Type};
 use crate::{DefId, tree};
 
@@ -48,22 +47,6 @@ enum BaseForm {
     /// In parentheses.
     Parenthesized,
 }
-
-/// The opcodes that load a value an index reads through, a pointer or an entity: an entity's
-/// field, an array's element, or what another pointer points at.
-const POINTER_LOADS: [Op; 11] = [
-    Op::LoadEnt,
-    Op::LoadaEnt,
-    Op::LoadpEnt,
-    Op::LoadI,
-    Op::LoadP,
-    Op::LoadF,
-    Op::LoadaI,
-    Op::LoadaF,
-    Op::LoadpI,
-    Op::LoadpP,
-    Op::LoadpF,
-];
 
 impl Checker<'_> {
     /// The value of the member access `field` (FTEF-24).
@@ -190,8 +173,8 @@ impl Checker<'_> {
                 let expected = expected_after(field.syntax());
                 let message = format!("expected {expected}, found .");
                 let span = field.syntax().span();
-                if self.pending.is_none() {
-                    self.pending = Some((message, span));
+                if self.held.pending.is_none() {
+                    self.held.pending = Some((message, span));
                 }
                 return Ok(base);
             }
@@ -282,12 +265,8 @@ impl Checker<'_> {
                 let mut last: Option<Value> = None;
                 for element in vector.elements() {
                     // FTE-18.13: a call's value the comma discards is freed.
-                    if let Some(discarded) = last.take()
-                        && discarded.returned
-                        && self.live_call == discarded.call
-                    {
-                        self.live_return = None;
-                        self.live_call = None;
+                    if last.take().is_some_and(|discarded| discarded.returned) {
+                        self.emission.live_return = false;
                     }
                     last = Some(self.value(Some(element))?);
                 }
@@ -304,11 +283,8 @@ impl Checker<'_> {
         let label = field.label();
         let (def, selected) = match field.sym.def() {
             Some(def) if field.reference == Reference::Global => (Some(def), None),
-            _ => (None, self.name_of(&field)),
+            _ => (None, Some(Box::new(field))),
         };
-        if def.is_none() && selected.is_none() {
-            self.followed = false;
-        }
         let entity = self.read(base.clone(), span)?;
         let mut value = Value::field_of(&entity, label, Type::Simple(held), def);
         if let Reference::Field(slot) = &mut value.reference {
@@ -386,12 +362,13 @@ impl Checker<'_> {
             }
             ast::Expr::Paren(paren) => {
                 // GMQ-22.3: an element of an array of fields is the field its index names, which
-                // the array's accessor gives; the body is not followed.
+                // the array's accessor gives; the tree leaves it out
+                // ([`Omission::PickedField`]).
                 if let Some(picked) = self.picked_field(selector) {
                     // The selector and the element in it are nodes of the tree, each the
                     // field the element is, though the check reads only the index.
-                    let paren_node = self.tree.open();
-                    let index_node = self.tree.open();
+                    let paren_node = self.record.tree.open();
+                    let index_node = self.record.tree.open();
                     let at = self.value(picked.index.index());
                     // A fatal error reading the index leaves both without a type.
                     let element = at.is_ok().then(|| Type::Field(picked.held.clone().into()));
@@ -403,14 +380,16 @@ impl Checker<'_> {
                             ty: element.clone(),
                             ..tree::Typed::default()
                         };
-                        self.tree.close(open, tree::Kind::Expr(kind), span, typed);
+                        self.record
+                            .tree
+                            .close(open, tree::Kind::Expr(kind), span, typed);
                     }
                     let at = at?;
                     // GMQ-22.2: a constant index past the array's end.
                     let constant = at.known().and_then(Constant::eval_int);
                     let length = self.env.array_length(picked.def);
                     self.bounds(constant, length, picked.index.syntax().span());
-                    self.followed = false;
+                    self.record.omit(super::Omission::PickedField);
                     return Ok(Value::field_of(
                         base,
                         picked.name,
@@ -435,10 +414,7 @@ impl Checker<'_> {
                 if value.reference != Reference::Global {
                     let (ty, def) = (value.ty.clone(), value.sym.def());
                     let read = self.read(value, span)?;
-                    selected = self.name_of(&read);
-                    if selected.is_none() {
-                        self.followed = false;
-                    }
+                    selected = Some(Box::new(read));
                     (ty, label, span, def)
                 } else {
                     (value.ty, label, span, value.sym.def())
@@ -451,8 +427,8 @@ impl Checker<'_> {
         };
         let (ty, label, span, def) = field;
         let selecting = |mut value: Value| {
-            if let (Reference::Field(field), Some(selected)) = (&mut value.reference, selected) {
-                field.selected = Some(selected);
+            if let (Reference::Field(field), Some(selected)) = (&mut value.reference, &selected) {
+                field.selected = Some(selected.clone());
             }
             value
         };
@@ -505,60 +481,32 @@ impl Checker<'_> {
         Value::field_of(base, name.to_owned(), Type::Named("__variant".into()), None)
     }
 
-    /// FTEF-31.33: the component `word` of the element the `OP_LOADA_FLD` `load` just
+    /// FTEF-31.33: the component `word` of the element the `OP_LOADA_FLD` the statement before
     /// selected from the array of vector fields `def`: the load is not written, the word is
     /// added to its index, and the float field is loaded there.
     fn indexed_component(
         &mut self,
         base: &Value,
         def: crate::DefId,
-        load: ir::BodyStatement,
         word: usize,
         component: Value,
         selector: &ast::Expr,
     ) -> Checked {
         let span = selector.syntax().span();
         // The load of the vector's own field is not written: its index is.
-        self.generated.pop();
-        if let Some(temp) = self.last_temp.take() {
+        self.wrote();
+        if let Some(temp) = self.emission.last_temp.take() {
             self.env.temps().free(temp);
         }
-        let integer = pointer::int(0).ty;
-        let index = match load.b {
-            Some(ir::Name::Made(made)) => Value {
-                made: Some(made),
-                ..Value::of(integer)
-            },
-            Some(ir::Name::Def(index, word)) => Value {
-                sym: Sym::Def(index, false, word),
-                ..Value::of(integer)
-            },
-            _ => {
-                self.followed = false;
-                Value::of(integer)
-            }
-        };
+        let index = Value::of(pointer::int(0).ty);
         let word = i32::try_from(word).unwrap_or_default();
-        let added = self.generated.len();
         let at = self.emit(
             Op::AddI,
             &index,
             &Value::constant(Constant::int(word)),
             span,
         )?;
-        // FTEF-31.34: the entity is read once the whole index, the component's word added, is.
-        let Reference::Field(field) = &base.reference else {
-            return self.field_component(base, def, &at, component, span);
-        };
-        let (entity, at) = self.read_pointer_last(field.entity, at, added);
-        let base = Value {
-            reference: Reference::Field(Box::new(FieldRef {
-                entity,
-                ..field.as_ref().clone()
-            })),
-            ..base.clone()
-        };
-        self.field_component(&base, def, &at, component, span)
+        self.field_component(base, def, &at, component, span)
     }
 
     /// FTEF-31.9: the component at `word` of the constant vector `vector` that `base` is, read
@@ -573,24 +521,16 @@ impl Checker<'_> {
         word: usize,
         reference: Reference,
     ) -> Value {
-        let immediate = vector.immediate().filter(|_| !self.global);
-        if let Some(immediate) = immediate {
-            let at = self.next_made();
-            self.effects
-                .push((at, ir::Effect::Make(ir::Name::Immediate(immediate))));
-        }
+        let placed = vector.immediate().is_some() && !self.global;
         let value = Constant::float(vector.v().get(word).copied().unwrap_or_default());
-        let word = u32::try_from(word).unwrap_or_default();
-        let name = immediate.map(|immediate| ir::Name::ImmediateWord(immediate, word));
         let (sym, label) = match base.sym {
-            Sym::Def(..) if name.is_some() => (base.sym, base.name.clone()),
+            Sym::Def(..) if placed => (base.sym, base.name.clone()),
             _ => (Value::constant(value).sym, None),
         };
         Value {
             sym,
             name: label,
             reference,
-            literal: name.map(|name| Box::new((value, name))),
             ..Value::constant(value)
         }
     }
@@ -665,15 +605,13 @@ impl Checker<'_> {
                 if bare
                     && !self.global
                     && let Reference::Field(field) = &base.reference
-                    && let Some(selected) = field.selected
+                    && let Some(selected) = &field.selected
                     && let Some(def) = field.def
-                    && let Some(load) = self
-                        .generated
-                        .last()
-                        .filter(|s| s.op == Op::LoadaFld && s.c == Some(selected))
-                        .copied() =>
+                    && self.emission.last_op == Some(Op::LoadaFld)
+                    && selected.temp.is_some()
+                    && selected.temp == self.emission.last_temp =>
             {
-                self.indexed_component(base, def, load, word, component, selector)?
+                self.indexed_component(base, def, word, component, selector)?
             }
             // FTEF-31.47: `a[i].y` of an array of vectors at an index no constant is the float
             // at the index plus the component's word, as a struct's member is.
@@ -708,20 +646,16 @@ impl Checker<'_> {
                 let span = selector.syntax().span();
                 let read = self.read(base.clone(), span)?;
                 let word = u32::try_from(word).unwrap_or_default();
-                match read.made {
+                match read.temp {
                     // The component is a word of the load's temporary: its first word is the
                     // temporary a later statement may fold into (FTE-18.12).
-                    Some(made) => Value {
-                        made: Some(made),
-                        word,
-                        temp: read.temp.map(|temp| temp.saturating_add(word)),
+                    Some(temp) => Value {
+                        temp: Some(temp.saturating_add(word)),
                         ..component
                     },
                     // A call's vector is the return global, whose word the component is.
                     None if read.returned => Value {
                         returned: true,
-                        call: read.call,
-                        word,
                         ..component
                     },
                     None => Value {
@@ -776,7 +710,7 @@ impl Checker<'_> {
     /// FTEF-24.4: a struct's or union's member, found in it or its parents, and its offset in
     /// units of its alignment, with that alignment, when the model lays the struct out
     /// (FTEF-6.19). One it does not have is reported by the resolver (FTEF-6.42), and its value
-    /// is not followed.
+    /// is not modelled.
     fn struct_member(&mut self, ty: &Type, selector: &ast::Expr) -> (Value, Option<(u32, u32)>) {
         let Some((name, _)) = selector_name(selector) else {
             return (Value::unknown(), None);
@@ -915,10 +849,8 @@ impl Checker<'_> {
         Ok(match &base.reference {
             // `(*p).a` and `p[i].a` are members through the pointer.
             Reference::Pointer(pointer) => {
-                let before = self.generated.len();
                 let within = self.align_of(&base.ty);
                 let index = self.member_index(pointer.index.as_ref(), offset, within, span)?;
-                let (named, index) = self.read_pointer_last(pointer.named, index, before);
                 // FTEF-6.49: a member array of an element through the pointer is indexed through
                 // it from the element's word plus the member's, as `p->a` is from the member's.
                 if let Reference::ArrayHead(Some(array)) = member.reference {
@@ -926,14 +858,18 @@ impl Checker<'_> {
                         name: base.name.clone(),
                         reference: Reference::ArrayHead(Some(MemberArray {
                             start: MemberStart::Index(Box::new(index)),
-                            through: named,
+                            through: pointer.pointer.clone(),
                             ..array
                         })),
                         ..member
                     });
                 }
                 Value {
-                    reference: Reference::pointer(pointer.base.clone(), Some(index), named),
+                    reference: Reference::Pointer(Box::new(PointerRef {
+                        base: pointer.base.clone(),
+                        index: Some(index),
+                        pointer: pointer.pointer.clone(),
+                    })),
                     ..member
                 }
             }
@@ -979,7 +915,9 @@ impl Checker<'_> {
                 let index =
                     self.member_index(Some(&element.index), offset, WORD_ALIGNMENT, span)?;
                 if let Some(bitfield) = member.bitfield {
-                    self.bitfields.insert((span.start, span.end), bitfield);
+                    self.record
+                        .bitfields
+                        .insert((span.start, span.end), bitfield);
                 }
                 Value {
                     sym: base.sym,
@@ -1001,7 +939,6 @@ impl Checker<'_> {
                 && offset
                     .is_some_and(|(units, align)| units.saturating_mul(align) & WORD_MASK != 0) =>
             {
-                self.followed = false;
                 member
             }
             // `a[i].f` of an index no constant is the element at the index plus the
@@ -1013,20 +950,15 @@ impl Checker<'_> {
             // member's word (`QCC_PR_ParseRefArrayPointer`'s `REF_FIELD`, whose index is the
             // field's definition at the member's offset); a field an index selected has no
             // definition to offset.
-            Reference::Field(of) => {
-                if of.selected.is_some() && word != 0 {
-                    self.followed = false;
-                }
-                Value {
-                    sym: base.sym,
-                    name: base.name.clone(),
-                    reference: Reference::Field(Box::new(FieldRef {
-                        element: Some(of.element.unwrap_or(0).saturating_add(word)),
-                        ..of.as_ref().clone()
-                    })),
-                    ..member
-                }
-            }
+            Reference::Field(of) => Value {
+                sym: base.sym,
+                name: base.name.clone(),
+                reference: Reference::Field(Box::new(FieldRef {
+                    element: Some(of.element.unwrap_or(0).saturating_add(word)),
+                    ..of.as_ref().clone()
+                })),
+                ..member
+            },
             // FTEF-6.48: a narrow integer member read directly, or of an element at a constant
             // index, is at its own bit of its word: FTEQCC carries its byte in the index
             // (`ofs+=(mbitofs>>3)`), which the store and the read make bits again (`idx *=
@@ -1141,44 +1073,6 @@ impl Checker<'_> {
         })
     }
 
-    /// FTEF-31.34: the pointer an index reads through is itself read only once its whole
-    /// index is computed (`QCC_PR_ParseRefArrayPointer`: `if (dereference) r =
-    /// QCC_PR_BuildRef(retbuf, REF_POINTER, QCC_RefToDef(r, true), idx, ...)`, after the loop
-    /// that reads each `[i]` and `.member`). The load that made the pointer `named`, when it
-    /// is the statement before those the index made since `before`, is moved after them; the
-    /// pointer's name and `index` as they then are.
-    pub(super) fn read_pointer_last(
-        &mut self,
-        named: Option<ir::Name>,
-        index: Value,
-        before: usize,
-    ) -> (Option<ir::Name>, Value) {
-        let Some(at) = before.checked_sub(1) else {
-            return (named, index);
-        };
-        let made = u32::try_from(at).ok().map(ir::Name::Made);
-        let loads = self
-            .generated
-            .get(at)
-            .is_some_and(|load| load.c == made && POINTER_LOADS.contains(&load.op));
-        if self.generated.len() <= before || named != made || !loads {
-            return (named, index);
-        }
-        let Some(mut load) = self.remove_made(at, Moved::ToEnd) else {
-            return (named, index);
-        };
-        let last = u32::try_from(self.generated.len()).ok();
-        load.c = last.map(ir::Name::Made);
-        let named = load.c;
-        self.generated.push(load);
-        let index = Value {
-            made: index.made.map(|n| Self::earlier(n, at)),
-            call: index.call.map(|n| Self::earlier(n, at)),
-            ..index
-        };
-        (named, index)
-    }
-
     /// FTEF-6.19: the index of a member through a pointer (`QCC_PR_ParseRefArrayPointer`), its
     /// `offset` in units of its alignment: an index before it, in units of `within`, the
     /// alignment of the struct the member is of, multiplied by `OP_MUL_I` into units of a
@@ -1267,10 +1161,7 @@ impl Checker<'_> {
                 if let Reference::ArrayHead(Some(array)) = member.reference {
                     // The array keeps what names the pointer, which its elements are read and
                     // stored through (FTEF-31.21); the array itself is no definition.
-                    let through = self.name_of(base);
-                    if through.is_none() && !self.global {
-                        self.followed = false;
-                    }
+                    let through = Some(Box::new(base.clone()));
                     return Ok(Value {
                         name: Some(base.label()),
                         reference: Reference::ArrayHead(Some(MemberArray { through, ..array })),
@@ -1279,7 +1170,7 @@ impl Checker<'_> {
                 }
                 let index = self.member_index(None, offset, WORD_ALIGNMENT, span)?;
                 Ok(Value {
-                    reference: Reference::pointer(base.label(), Some(index), self.name_of(base)),
+                    reference: Reference::pointer(base.label(), Some(index), Some(base)),
                     ..member
                 })
             }

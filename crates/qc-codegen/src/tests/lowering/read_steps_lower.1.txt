@@ -1,0 +1,30 @@
+t1: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Def(DefId(0), 0)), b: Some(Made(0)), c: None },
+    BodyStatement { op: AddF, a: Some(Made(0)), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: Some(Def(DefId(0), 0)) },
+    BodyStatement { op: StoreF, a: Some(Made(0)), b: Some(Def(DefId(1), 0)), c: None },
+    BodyStatement { op: LoadF, a: Some(Def(DefId(4), 0)), b: Some(Def(DefId(5), 0)), c: Some(Made(3)) },
+    BodyStatement { op: AddF, a: Some(Made(3)), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: Some(Made(4)) },
+    BodyStatement { op: Address, a: Some(Def(DefId(4), 0)), b: Some(Def(DefId(5), 0)), c: Some(Made(5)) },
+    BodyStatement { op: StorepF, a: Some(Made(4)), b: Some(Made(5)), c: None },
+    BodyStatement { op: StoreF, a: Some(Made(3)), b: Some(Def(DefId(1), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(Def(DefId(6), 1)), b: Some(Made(8)), c: None },
+    BodyStatement { op: AddF, a: Some(Made(8)), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: Some(Def(DefId(6), 1)) },
+    BodyStatement { op: StoreF, a: Some(Made(8)), b: Some(Def(DefId(1), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(Def(DefId(0), 0)), b: Some(Made(11)), c: None },
+    BodyStatement { op: AddF, a: Some(Made(11)), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: Some(Def(DefId(0), 0)) },
+    BodyStatement { op: StoreF, a: Some(Made(11)), b: Some(Parameter(0)), c: None },
+    BodyStatement { op: Call1, a: Some(Def(DefId(7), 0)), b: None, c: None },
+    BodyStatement { op: StoreF, a: Some(Def(DefId(0), 0)), b: Some(Made(15)), c: None },
+    BodyStatement { op: AddF, a: Some(Made(15)), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: Some(Def(DefId(0), 0)) },
+    BodyStatement { op: StoreF, a: Some(Def(DefId(0), 0)), b: Some(Made(17)), c: None },
+    BodyStatement { op: AddF, a: Some(Made(17)), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: Some(Def(DefId(0), 0)) },
+    BodyStatement { op: AddF, a: Some(Made(15)), b: Some(Made(17)), c: Some(Def(DefId(1), 0)) },
+    BodyStatement { op: LoadF, a: Some(Def(DefId(4), 0)), b: Some(Def(DefId(5), 0)), c: Some(Made(20)) },
+    BodyStatement { op: AddF, a: Some(Made(20)), b: Some(Immediate(Immediate { kind: Float, words: [3212836864, 0, 0] })), c: Some(Made(21)) },
+    BodyStatement { op: Address, a: Some(Def(DefId(4), 0)), b: Some(Def(DefId(5), 0)), c: Some(Made(22)) },
+    BodyStatement { op: StorepF, a: Some(Made(21)), b: Some(Made(22)), c: None },
+    BodyStatement { op: StoreF, a: Some(Made(20)), b: Some(Def(DefId(1), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 124), (3, 133), (8, 145), (11, 158), (15, 166), (20, 181)] })
+t2: Err(Uncovered(Expr(Postfix(Increment))))
+t3: Err(Uncovered(Expr(Postfix(Decrement))))
+t4: Err(Uncovered(Expr(Postfix(Increment))))

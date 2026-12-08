@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use qc_sema::ir::{BodyStatement, Effect, Name, StatementIndex};
+use crate::ir::{BodyStatement, Effect, Name, StatementIndex};
 
 use super::body::call_count;
 
@@ -300,8 +300,8 @@ mod tests {
         reason = "test code: a failed unwrap or index is a failed test"
     )]
 
+    use crate::ir::{BodyStatement, Effect, Name, StatementIndex};
     use qc_progs::Op;
-    use qc_sema::ir::{BodyStatement, Effect, Name, StatementIndex};
 
     use super::{CreationOrder, Overlapping, Slots};
     use crate::program::Program;

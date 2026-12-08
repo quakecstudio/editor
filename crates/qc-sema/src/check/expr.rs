@@ -7,13 +7,14 @@
 //! The type of each expression of a body: terms and operators (FTEF-23).
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use qc_diag::{Code, Span};
 use qc_preproc::FteFlag;
 use qc_progs::Op;
 use qc_syntax::ast::{self, AstNode as _, BinaryOp};
 
-use crate::cast::{ConstType, Source};
+use crate::cast::Source;
 use crate::check::assign::{assign_spelling, joined_string};
 use crate::check::constant::{Constant, unquoted};
 use crate::check::convert::{Choice, Operand, choose_opcode};
@@ -25,7 +26,6 @@ use crate::tree;
 
 use crate::check::flow::Layout;
 use crate::check::{Constness, Env, FunctionFacts, Reference, Sym, TypedBody, Value};
-use crate::ir;
 use crate::symbol::{DefId, DefKind};
 use crate::ty::VarargFloats;
 use crate::ty::{FunctionType, ParamLabels, SimpleType, Type};
@@ -33,97 +33,41 @@ use crate::ty::{FunctionType, ParamLabels, SimpleType, Type};
 /// The checker of one body.
 pub(super) struct Checker<'e> {
     pub(super) env: &'e mut dyn Env,
-    pub(super) opcodes: HashMap<(usize, usize), Op>,
-    /// Every statement the body generates, in order (`docs/design/back-end.md`).
-    pub(super) generated: Vec<ir::BodyStatement>,
-    /// The words of a call's value still to be read from the return global, which a call or
-    /// a jump made before it is read copies out first (FTE-18.13).
-    pub(super) live_return: Option<u32>,
-    /// The words of the call's value the last statement generated, a `NOT_*`, read: live again
-    /// if a short `IFNOT` drops the `NOT` (FTEF-34.16).
-    pub(super) not_of_return: Option<(u32, Option<u32>)>,
-    /// The opcode of the jump the last [`Checker::branch`] tested for, `IF` or `IFNOT`.
-    pub(super) branch_op: Option<Op>,
-    /// The float's or string's jump the last [`Checker::branch`] chose for a target that lacks
-    /// it, which it tested by a comparison with 0 instead (FTEF-30.19): the jump the
-    /// statement's node records for the lowering.
-    pub(super) branch_compared: Option<Op>,
-    /// What the conditional jump the last [`Checker::branch`] chose tests.
-    pub(super) branch_condition: Option<ir::Name>,
-    /// The bytes of each string literal the generated body names, by [`ir::Name::String`].
-    pub(super) strings: Vec<Vec<u8>>,
-    /// Where each translated string's literal starts, by its index among the strings
-    /// (FTEF-21.41).
-    pub(super) translated_at: Vec<(u32, usize)>,
-    /// Whether an update reads an element it stores to again, whose index is then held and so
-    /// not folded into the read's parameter.
-    pub(super) index_held: bool,
-    /// Where each statement of the source starts, by the index of the first generated
-    /// statement after it starts: the line each generated statement is recorded at.
-    pub(super) origins: Vec<(u32, usize)>,
-    /// Each local the body declares, by the index of the next generated statement then.
-    pub(super) locals: Vec<(u32, DefId)>,
-    /// Whether a bare `return` returned the function's `ret*` local (FTE-18.10).
-    pub(super) ret_local: bool,
-    /// Whether every statement the body generates is in [`Checker::generated`]: false once the
-    /// checker reads a construct whose statements it does not follow.
-    pub(super) followed: bool,
-    /// The names the body makes without a statement that reads them, by the index of the next
-    /// generated statement then: a fold's immediate, and what a dropped branch named.
-    pub(super) effects: Vec<(u32, ir::Effect)>,
-    /// The words of a call's value a statement read word by word and freed not, which the
-    /// next statement's clobber copies out of the return global (FTE-18.13).
-    pub(super) unfreed: Option<u32>,
-    /// Whether the condition being tested is also the value read after, as `c ?: b`'s is, so
-    /// that the `NOT` that made it is kept (FTEF-34.16).
-    pub(super) keeps_condition: bool,
-    /// The generated `CALL` whose value [`Checker::live_return`] is.
-    pub(super) live_call: Option<u32>,
-    /// Each call whose value a statement copied out of the return global, and the copy, which
-    /// a statement reading the value after the copy reads (FTE-18.13).
-    pub(super) copies: Vec<(u32, u32)>,
     /// Whether the checker is in a condition of `if`, `while` or `do`, outside parentheses
     /// (FTEQCC's `conditional`).
     pub(super) in_condition: bool,
-    /// The locals whose address was taken, each warned of once (`addressedwarned`).
-    pub(super) addressed: HashSet<DefId>,
     /// The function whose body it is.
     pub(super) function: FunctionFacts,
     /// Whether `return =` or a bare `return;` made the function its return value
     /// (`pr_scope->returndef`).
     pub(super) returned: bool,
-    /// The statements generated so far, as far as the checks of the finished function read them.
-    pub(super) layout: Layout,
-    /// The statements emitted so far, `numstatements`, which a `case` value may not change.
-    pub(super) emitted: usize,
     /// Whether the checker reads an initialiser at global scope, where no statement may be
     /// generated (`!pr_scope`, FTEF-34.9).
     pub(super) global: bool,
     /// Whether the body is a function defined inside another, whose `goto`s the enclosing
     /// function's check looks for labels (FTEF-34.12).
     pub(super) nested: bool,
-    /// Where each line's first statement starts, for a warning FTEQCC gives at a statement's
-    /// line (`statements[st].linenum`, FTEF-34.6).
-    pub(super) line_starts: std::collections::BTreeMap<u32, qc_diag::Span>,
-    /// A token the statement does not take, found where an expression ended early, reported
-    /// once the statement has read the expression it has (FTEF-24.10).
-    pub(super) pending: Option<(String, qc_diag::Span)>,
-    /// The token a definition's value ended before, `[` or what follows a value in parentheses,
-    /// reported once the definition has read the value it has (FTEF-18.38, FTEF-16.15).
-    pub(super) stray: Option<(qc_diag::Span, String)>,
-    /// The temporary the last statement emitted made, which a store of it folds into
-    /// (`opt_assignments`, FTEF-30.3).
-    pub(super) last_temp: Option<u32>,
     /// The cases of each `switch` being read, the innermost last, which a `case` statement
     /// anywhere in its body joins (FTEF-16.16).
     pub(super) switches: Vec<Vec<Case>>,
     /// Whether the function has made its `this` alias ([`super::Object::ThisAlias`]).
     pub(super) this_aliased: bool,
-    /// The generated `IF` or `IFNOT` an `&&` or `||` under `lo` tested its left operand with,
-    /// which the operator's statement then lands (FTEF-21.32).
-    pub(super) logic_jump: Option<u32>,
+    /// What the typed tree records of the body.
+    pub(super) record: Record,
+    /// The model of the code FTEQCC emits for the body, which decides the emission diagnostics.
+    pub(super) emission: Emission,
+    /// The reports the checker holds until it has read further.
+    pub(super) held: Held,
+}
+
+/// What the typed tree records of a body as the checker reads it (ADR-0032).
+#[derive(Default)]
+pub(super) struct Record {
     /// The typed tree of the body, built as each statement and expression is read (ADR-0032).
     pub(super) tree: tree::Builder,
+    /// The opcode `QCC_PR_ChooseOpcode` picks for each operator, by its span, which the tree
+    /// records on that span's node.
+    pub(super) opcodes: HashMap<(usize, usize), Op>,
     /// The helper function called, by the span of the operator or the conversion the target
     /// lacks it was called for (FTE-19.11), which the tree records on that span's node.
     pub(super) helpers: HashMap<(usize, usize), DefId>,
@@ -134,6 +78,63 @@ pub(super) struct Checker<'e> {
     /// Each `spawn(Class)` written as its statements, by its span: `spawnfunc_Class`
     /// (FTEF-9.23), which the tree records as the call's definition.
     pub(super) spawns: HashMap<(usize, usize), DefId>,
+    /// The jump the last [`Checker::branch`] chose by the condition's type, before a `NOT` it
+    /// drops (FTEF-34.16) or a comparison with 0 it makes (FTEF-30.19): the jump the
+    /// statement's node records, which the lowering shortens or compares as FTEQCC does.
+    pub(super) branch_chosen: Option<Op>,
+    /// The first part of the body the tree leaves out, which the checker cannot lay out.
+    pub(super) omitted: Option<super::Omission>,
+}
+
+impl Record {
+    /// Records that the tree leaves out `omission`, the first such part kept.
+    pub(super) fn omit(&mut self, omission: super::Omission) {
+        self.omitted.get_or_insert(omission);
+    }
+}
+
+/// The checker's model of the code FTEQCC emits for a body: no statement, only what decides
+/// which emission diagnostics appear and the `temp_N` they name (ADR-0032, "Amendment").
+#[derive(Default)]
+pub(super) struct Emission {
+    /// The statements generated so far, as far as the checks of the finished function read them.
+    pub(super) layout: Layout,
+    /// The statements emitted so far, `numstatements`, which a `case` value may not change.
+    pub(super) emitted: usize,
+    /// The temporary the last statement FTEQCC writes makes, which a store of it folds into
+    /// (`opt_assignments`, FTEF-30.3) and so does not take or free one (FTEF-27.16).
+    pub(super) last_temp: Option<u32>,
+    /// The opcode of the last statement FTEQCC writes, when it is one [`Checker::generate`]
+    /// wrote, which an `OP_ADD_I` (FTEF-27.24) or a jump (FTEF-34.16) after it may rewrite.
+    pub(super) last_op: Option<Op>,
+    /// The value the last statement multiplied by a word's size, `OP_MUL_I`, which an
+    /// `OP_ADD_I` of its temporary rewrites (FTEF-27.24).
+    pub(super) scaled_index: Option<Value>,
+    /// Whether a call's value is still to be read from the return global, which a call or a
+    /// jump made before it is read copies out first by a statement of its own (FTE-18.13).
+    pub(super) live_return: bool,
+    /// Whether the last statement, a `NOT`, read a call's value still live, which is live
+    /// again when a jump drops the `NOT` (FTEF-34.16).
+    pub(super) not_of_return: bool,
+    /// Whether the condition being tested is also the value read after, as `c ?: b`'s is, so
+    /// that the `NOT` that made it is kept (FTEF-34.16).
+    pub(super) keeps_condition: bool,
+}
+
+/// The reports a check holds until it has read further, and the warnings it gives once.
+#[derive(Default)]
+pub(super) struct Held {
+    /// Where each line's first statement starts, for a warning FTEQCC gives at a statement's
+    /// line (`statements[st].linenum`, FTEF-34.6).
+    pub(super) line_starts: std::collections::BTreeMap<u32, qc_diag::Span>,
+    /// A token the statement does not take, found where an expression ended early, reported
+    /// once the statement has read the expression it has (FTEF-24.10).
+    pub(super) pending: Option<(String, qc_diag::Span)>,
+    /// The token a definition's value ended before, `[` or what follows a value in parentheses,
+    /// reported once the definition has read the value it has (FTEF-18.38, FTEF-16.15).
+    pub(super) stray: Option<(qc_diag::Span, String)>,
+    /// The locals whose address was taken, each warned of once (`addressedwarned`).
+    pub(super) addressed: HashSet<DefId>,
 }
 
 /// A fatal error reported: FTEQCC's `QCC_PR_ParseError`, after which nothing more of the
@@ -149,43 +150,15 @@ impl<'e> Checker<'e> {
         Self {
             function: env.function(),
             env,
-            opcodes: HashMap::new(),
-            generated: Vec::new(),
-            live_return: None,
-            not_of_return: None,
-            branch_op: None,
-            branch_compared: None,
-            branch_condition: None,
-            strings: Vec::new(),
-            translated_at: Vec::new(),
-            index_held: false,
-            origins: Vec::new(),
-            locals: Vec::new(),
-            ret_local: false,
-            followed: true,
-            effects: Vec::new(),
-            unfreed: None,
-            keeps_condition: false,
-            live_call: None,
-            copies: Vec::new(),
             in_condition: false,
-            addressed: HashSet::new(),
             returned: false,
-            layout: Layout::default(),
-            emitted: 0,
             global: false,
             nested: false,
-            line_starts: std::collections::BTreeMap::new(),
-            pending: None,
-            stray: None,
-            last_temp: None,
             switches: Vec::new(),
             this_aliased: false,
-            logic_jump: None,
-            tree: tree::Builder::default(),
-            helpers: HashMap::new(),
-            bitfields: HashMap::new(),
-            spawns: HashMap::new(),
+            record: Record::default(),
+            emission: Emission::default(),
+            held: Held::default(),
         }
     }
 
@@ -201,16 +174,9 @@ impl<'e> Checker<'e> {
 
     pub(super) fn finish(self) -> TypedBody {
         TypedBody {
-            opcodes: self.opcodes,
-            generated: self.generated,
-            strings: self.strings,
-            translated_at: self.translated_at,
-            origins: self.origins,
-            locals: self.locals,
             start: 0,
-            followed: self.followed,
-            effects: self.effects,
-            tree: self.tree.finish(self.env.context()),
+            omitted: self.record.omitted,
+            tree: self.record.tree.finish(self.env.context()),
         }
     }
 
@@ -229,7 +195,7 @@ impl<'e> Checker<'e> {
     pub(super) fn expr(&mut self, expr: &ast::Expr) -> Checked {
         // `match` rather than `?`, which keeps the frame every nested expression adds small
         // (QC-27.15).
-        let open = self.tree.open();
+        let open = self.record.tree.open();
         let checked = self.term(expr);
         self.close_expr(open, expr, checked.as_ref().ok());
         checked
@@ -253,7 +219,7 @@ impl<'e> Checker<'e> {
             _ => None,
         };
         let spawnfunc = match expr {
-            ast::Expr::Call(_) => self.spawns.get(&(span.start, span.end)).copied(),
+            ast::Expr::Call(_) => self.record.spawns.get(&(span.start, span.end)).copied(),
             _ => None,
         };
         let length = match expr {
@@ -284,11 +250,8 @@ impl<'e> Checker<'e> {
             ty: value.map(|value| value.ty.clone()),
             constant: value.and_then(Value::known),
             def,
-            opcode: tree::recorded_at(expr, &self.opcodes),
-            string: value
-                .and_then(|value| value.string)
-                .and_then(|at| usize::try_from(at).ok())
-                .and_then(|at| self.strings.get(at).cloned()),
+            opcode: tree::recorded_at(expr, &self.record.opcodes),
+            string: value.and_then(|value| value.bytes.as_deref().map(<[u8]>::to_vec)),
             member: match expr {
                 ast::Expr::Field(field) => field
                     .field()
@@ -298,10 +261,10 @@ impl<'e> Checker<'e> {
             }
             .map(|(name, _)| name),
             etype: value.and_then(|value| self.etype_of(&value.ty)),
-            helper: tree::recorded_at(expr, &self.helpers),
+            helper: tree::recorded_at(expr, &self.record.helpers),
             bitfield: value
                 .and_then(|value| value.bitfield)
-                .or_else(|| tree::recorded_at(expr, &self.bitfields)),
+                .or_else(|| tree::recorded_at(expr, &self.record.bitfields)),
             accessor: match value.map(|value| &value.reference) {
                 Some(Reference::Accessor(accessor)) => {
                     let facts = &accessor.facts;
@@ -318,7 +281,7 @@ impl<'e> Checker<'e> {
                 _ => None,
             },
         };
-        self.tree.close(
+        self.record.tree.close(
             open,
             tree::Kind::Expr(tree::Expr::of(expr, assign, length)),
             span,
@@ -367,7 +330,7 @@ impl<'e> Checker<'e> {
     /// FTEF-24.10: the end of a construct that expects its own token, `)` or `]`: a token an
     /// expression in it ended before is the fatal error "expected TOKEN, found X".
     pub(super) fn end_of_construct(&mut self) -> Result<(), Fatal> {
-        match self.pending.take() {
+        match self.held.pending.take() {
             Some((message, span)) => {
                 self.env.report(Code::E0204, span, message);
                 Err(Fatal)
@@ -387,17 +350,11 @@ impl<'e> Checker<'e> {
         })
     }
 
-    /// A string constant whose text is `text` and whose bytes, if they were read, are `bytes`,
-    /// kept among the body's strings.
-    fn string_constant(&mut self, text: &str, bytes: Option<Vec<u8>>) -> Value {
-        let string = bytes.and_then(|bytes| {
-            let index = u32::try_from(self.strings.len()).ok()?;
-            self.strings.push(bytes);
-            Some(index)
-        });
+    /// A string constant whose text is `text` and whose bytes, if they were read, are `bytes`.
+    fn string_constant(text: &str, bytes: Option<Vec<u8>>) -> Value {
         Value {
             text: Some(text.into()),
-            string,
+            bytes: bytes.map(Rc::from),
             ..Value::constant(Constant::string(text.is_empty()))
         }
     }
@@ -429,7 +386,7 @@ impl<'e> Checker<'e> {
                     .collect();
                 let flags = self.env.lex_flags_at(token.span().start);
                 let joined = joined_string(literal.syntax(), self.function_name(), flags);
-                self.string_constant(&unquoted(&written), joined)
+                Self::string_constant(&unquoted(&written), joined)
             }
             Some(ast::LiteralKind::Vector) => {
                 let flags = self.env.lex_flags_at(token.span().start);
@@ -464,41 +421,7 @@ impl<'e> Checker<'e> {
                         Some(_) | None => Value::of(Type::Simple(SimpleType::Float)),
                     };
                 }
-                let constant = Constant::of_number(&text, flags);
-                // The code generator places a float as the lexer reads it. An integer is its own
-                // constant, which shares a float's immediate of its bits, as `0i` does `0`'s, in
-                // the one table of constants (FTE-20.5, FTEF-3.6).
-                let lexed = qc_lexer::lex_flagged(
-                    token.text(),
-                    qc_syntax::Dialect::Fteqcc,
-                    flags.with(qc_lexer::LexFlag::MacroInStrings, false),
-                    &|_| None,
-                );
-                let literal = match lexed.tokens.as_slice() {
-                    [lexed] => match lexed.kind {
-                        // A one-word constant only: a 64-bit one's words are not the float's.
-                        qc_lexer::TokenKind::Float(value)
-                            if value.to_bits() == constant.u()
-                                && constant.ty == ConstType::Float =>
-                        {
-                            Some((
-                                constant,
-                                ir::Immediate {
-                                    kind: ir::ImmediateKind::Float,
-                                    words: [value.to_bits(), 0, 0],
-                                },
-                            ))
-                        }
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                Value {
-                    literal: literal.map(|(constant, immediate)| {
-                        Box::new((constant, ir::Name::Immediate(immediate)))
-                    }),
-                    ..Value::constant(constant)
-                }
+                Value::constant(Constant::of_number(&text, flags))
             }
             None => Value::unknown(),
         }
@@ -534,7 +457,7 @@ impl<'e> Checker<'e> {
             // FTEF-14.82: `__FUNC__` is the string of the function's name.
             if !scoped && self.env.fteqcc() && super::is_function_name(&token.text_lossless()) {
                 let name = self.function_name().to_owned();
-                return self.string_constant(&name, Some(name.clone().into_bytes()));
+                return Self::string_constant(&name, Some(name.clone().into_bytes()));
             }
             // FTEF-19.80: `nil` that names no definition is `QCC_MakeIntConst(0)`.
             if !scoped && token.text() == b"nil" && self.env.fteqcc() {
@@ -668,21 +591,18 @@ impl<'e> Checker<'e> {
         if binary.op() == Some(BinaryOp::Comma) {
             let discarded = self.value(binary.lhs())?;
             // FTE-18.13: a call's value nothing reads is freed, so no clobber copies it.
-            if discarded.returned && self.live_call == discarded.call {
-                self.live_return = None;
-                self.live_call = None;
+            if discarded.returned {
+                self.emission.live_return = false;
             }
             return self.value(binary.rhs());
         }
         let lhs = self.value(binary.lhs())?;
-        let (lhs, jump) = match binary.op() {
+        let lhs = match binary.op() {
             Some(op @ (BinaryOp::And | BinaryOp::Or)) => self.logic_test(op, lhs, binary)?,
-            _ => (lhs, None),
+            _ => lhs,
         };
         let rhs = self.value(binary.rhs())?;
-        self.logic_jump = jump;
         let value = self.operator(binary, &lhs, &rhs);
-        self.logic_jump = None;
         Ok(value?.unwrap_or_else(Value::unknown))
     }
 
@@ -726,7 +646,7 @@ impl<'e> Checker<'e> {
         let Some(spelling) = binary_spelling(op) else {
             return Ok(None);
         };
-        // An array named bare is its head, a pointer (`REF_ARRAYHEAD`), which is not followed.
+        // An array named bare is its head, a pointer (`REF_ARRAYHEAD`), which is not modelled.
         if lhs.ty == Type::Unknown
             || rhs.ty == Type::Unknown
             || lhs.is_array_head()
@@ -812,18 +732,14 @@ impl<'e> Checker<'e> {
         };
         // A constant whose conversion folded is the constant it folded to (FTEF-26.3).
         let [folded_lhs, folded_rhs] = folded;
-        let mut lhs = folded_lhs.unwrap_or_else(|| converted(lhs, left, a));
-        let mut rhs = folded_rhs.unwrap_or_else(|| converted(rhs, right, b));
-        let logic = self.logic_jump.take();
+        let lhs = folded_lhs.unwrap_or_else(|| converted(lhs, left, a));
+        let rhs = folded_rhs.unwrap_or_else(|| converted(rhs, right, b));
         // The opcode chosen, which the operator's node records.
-        self.opcodes.insert((span.start, span.end), choice.op());
-        let jump = logic.and_then(|jump| self.short_jump(jump, &mut lhs, &mut rhs));
+        self.record
+            .opcodes
+            .insert((span.start, span.end), choice.op());
         // The value is what the opcode, its folding or its emulation gives, of that one's type.
-        let before = self.generated.len();
         let value = self.emit(choice.op(), &lhs, &rhs, span)?;
-        if let Some(jump) = jump {
-            self.land_logic_jump(jump, before);
-        }
         Ok(Some(value))
     }
 

@@ -14,8 +14,7 @@ use qc_diag::Span;
 use crate::check::constant::Constant;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::{AccessorRef, Reference, Sym, Value};
-use crate::ir;
-use crate::ty::{SimpleType, Type};
+use crate::ty::Type;
 
 impl Checker<'_> {
     /// The member `name` of the accessor value `base` (`QCC_PR_BuildAccessorRef`), of the type
@@ -104,52 +103,36 @@ impl Checker<'_> {
         }
         let args = self.accessor_args(value, accessor, span)?;
         self.generate_call(&args, span);
-        let call = self.accessor_call(accessor.facts.getter.as_deref(), &args, None, span);
+        let called = self.accessor_call(accessor.facts.getter.as_deref(), &args, None, span);
         Ok(Value {
             sym: Sym::Temp,
-            returned: call.is_some(),
-            call,
+            returned: called,
             ..Value::of(accessor.facts.ty.clone())
         })
     }
 
-    /// FTEF-10.14: in a function, the statements of the call a read or a store of an accessor
-    /// member makes, `QCC_PR_GenerateFunctionCallSref` of the member's function `function` with
-    /// `args`, as a call the program writes is (FTE-18.12); the call's index. A member with no
-    /// function the model knows leaves the body unfollowed.
+    /// FTEF-10.14: the call a read or a store of an accessor member makes in a function,
+    /// `QCC_PR_GenerateFunctionCallSref` of the member's function `function` with `args`, as a
+    /// call the program writes is (FTE-18.12): whether there is one, a function the model knows.
     fn accessor_call(
         &mut self,
         function: Option<&str>,
         args: &[Value],
-        kept_value: Option<usize>,
+        kept: Option<usize>,
         span: Span,
-    ) -> Option<u32> {
+    ) -> bool {
         if self.global {
-            return None;
+            return false;
         }
         let callee = function.and_then(|name| self.env.helper(name));
         let ty = callee
             .and_then(|def| self.env.definition(def))
             .map(|definition| definition.ty.clone());
-        let (Some(callee), Some(Type::Function(function))) = (callee, ty) else {
-            self.followed = false;
-            return None;
+        let Some(Type::Function(function)) = ty else {
+            return false;
         };
-        let defaulted = vec![false; args.len()];
-        self.call_statements(
-            (&function, &[]),
-            args.len(),
-            (Some(ir::Name::Def(callee, 0)), args, &defaulted, &[]),
-            (None, &[], kept_value),
-            span,
-        );
-        let call = self.last_made();
-        let words = self.env.layout(&function.ret).map_or(1, |l| l.words);
-        if words > 0 && function.ret != Type::Simple(SimpleType::Void) {
-            self.live_return = Some(words);
-            self.live_call = call;
-        }
-        call
+        self.record_call(&function, args.len(), (args, &[], kept), span);
+        true
     }
 
     /// FTEF-10.7: a store to an accessor member calls its `set` function with the accessor,

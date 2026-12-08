@@ -2243,6 +2243,18 @@ fn a_static_nested_function_is_named_and_initialised() {
     );
 }
 
+// spec FTEF-18.39: a nested function that only `#pragma defaultstatic` makes static is written
+// as one written `static` is (FTEF-21.14: `isstatic=defaultstatic`)
+#[test]
+fn a_defaultstatic_nested_function_is_written_as_a_static_one() {
+    let written = fte_progs("void() a = #1;\nvoid() t = { static void() g = { a(); }; g(); };\n");
+    let defaulted = fte_progs(
+        "#pragma defaultstatic 1\nvoid() a = #1;\nvoid() t = { void() g = { a(); }; g(); };\n",
+    );
+    assert_eq!(written.statements, defaulted.statements);
+    assert_eq!(written.globals, defaulted.globals);
+}
+
 // spec FTEF-32.15: a local array's braced initialiser stores each element in turn, a value an
 // operator made folded into its element, and a string element by STORE_S
 #[test]
@@ -5091,8 +5103,10 @@ fn a_component_of_a_parenthesised_or_function_read_element() {
         );
     }
     let standard = "vector varr[3];\nfloat i;\nfloat r;\n";
-    let source = format!("{standard}void t(void) {{ r = varr[i][1]; }};\n");
-    assert!(compile_fteqcc(&source).is_err());
+    for statement in ["r = varr[i][1];", "varr[i][1] = r;"] {
+        let source = format!("{standard}void t(void) {{ {statement} }};\n");
+        assert!(compile_fteqcc(&source).is_err(), "{statement}");
+    }
 }
 
 // spec FTEF-31.47: a component of an element of an array of vectors at an index that is no
@@ -5600,25 +5614,16 @@ fn a_field_argument_past_the_operands_is_loaded_by_its_size() {
 }
 
 // spec FTEF-32.21: a local that only `#pragma defaultstatic` makes static has its aggregate
-// refused, not left out: the writer hoists the aggregate of a local written `static`
+// written as one written `static` has
 #[test]
-fn a_defaultstatic_locals_aggregate_is_not_left_out() {
+fn a_defaultstatic_locals_aggregate_is_written_as_a_static_ones() {
     let written = compile_fteqcc("void t(void) { static string tab[] = {\"aa\", \"bb\"}; };\n");
-    assert!(written.is_ok());
     let defaulted = compile_fteqcc(
         "#pragma defaultstatic 1\nvoid t(void) { string tab[] = {\"aa\", \"bb\"}; };\n",
     );
-    assert!(
-        matches!(
-            defaulted,
-            Err(CompileError::Internal {
-                internal: Internal::Unfollowed,
-                ..
-            })
-        ),
-        "{:?}",
-        defaulted.map(|compiled| compiled.progs.statements.len())
-    );
+    let (written, defaulted) = (written.unwrap().progs, defaulted.unwrap().progs);
+    assert_eq!(written.statements, defaulted.statements);
+    assert_eq!(written.globals, defaulted.globals);
 }
 
 // spec FTEF-19.81: a C scalar's definition has its own type number and a 64-bit integer two
@@ -6437,8 +6442,8 @@ fn an_int_field_is_stored_by_storep_fld_on_id_s_opcodes() {
     );
 }
 
-// spec FTEF-10.14: a member marked `&` passes the accessor back, which is not followed: the
-// body is refused, not compiled as a plain call
+// spec FTEF-10.14: a member marked `&` passes the accessor back, which the lowering does not
+// cover yet: the body is refused, not compiled as a plain call
 #[test]
 fn a_reference_accessor_member_is_not_compiled_as_a_plain_call() {
     let compiled = compile_fteqcc(
@@ -6451,7 +6456,7 @@ fn a_reference_accessor_member_is_not_compiled_as_a_plain_call() {
         matches!(
             compiled,
             Err(CompileError::Internal {
-                internal: Internal::Unfollowed,
+                internal: Internal::Uncovered(_),
                 ..
             })
         ),
@@ -9023,7 +9028,7 @@ fn a_narrow_struct_at_an_index_is_stored_through_the_moved_pointer() {
 // spec FTEF-6.54: an array definition of a struct of narrow members keeps a word for each
 // element: its index counts words, four bytes to the element through its address; a member
 // that is such a struct of a definition or of an entity's field is reached at its word, and one
-// that does not start it is not followed
+// that does not start it is refused
 #[test]
 fn a_narrow_structs_array_definition_keeps_a_word_for_each() {
     let pair = "__int8 a; __int8 b;";
@@ -9090,7 +9095,7 @@ fn a_narrow_structs_array_definition_keeps_a_word_for_each() {
             matches!(
                 compile_fteqcc(&source),
                 Err(CompileError::Internal {
-                    internal: Internal::Unfollowed,
+                    internal: Internal::Uncovered(_),
                     ..
                 })
             ),

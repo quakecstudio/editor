@@ -5,10 +5,10 @@ version 6 `progs.dat`, the progs id's `qcc` writes for the same program, byte fo
 where [`docs/spec/language.md`](../../docs/spec/language.md) QC-27 says otherwise (GOAL-2,
 COMP-1).
 
-The semantic model lowers each function body into its intermediate layer as it checks it
-(`qc_sema::ir`, `TypedBody::generated`, [`docs/design/back-end.md`](../../docs/design/back-end.md)):
-the statements `qcc` or FTEQCC emits for it, in order, emulations included, with operands that
-name values. This crate reads each compiled file's declarations, the expansion
+The semantic model gives each function body a typed tree (`qc_sema::TypedBody`), and this
+crate lowers it into its intermediate layer (`ir`, `lower/`,
+[`docs/design/back-end.md`](../../docs/design/back-end.md)): the statements `qcc` or FTEQCC
+emits for it, in order, emulations included, with operands that name values. It reads each compiled file's declarations, the expansion
 `qc_sema::Db::analyze_module` read (QC-9.16), in the order `qcc`'s parser meets them, and takes
 the definition each name is from the semantic model (QC-12). It builds what `qcc` builds, in
 the same order: the definition list and the global area, each definition placed when first met
@@ -46,6 +46,21 @@ progs (QC-26).
   `QCC_PR_ArrayRecurseDivideRegular`), behaviour only, under ADR-0017.
 - **Shipped:** yes.
 
+## Input
+
+A module of a `qc_sema::Db` with no errors: its `ModuleIndex` and each function's
+`TypedBody`, and the dialect it compiles under, which chooses the lowering (`lower/vanilla.rs`
+or `lower/fteqcc.rs`) and the passes (`back_end.rs`).
+
+## Output
+
+- The progs (`qc_progs::ProgsFile`), its `.lno` line map, `progdefs.h` and its CRC, and the
+  precache lists, in `Compiled`.
+- The one diagnostic only code generation raises: E0512, a progs that does not fit its format
+  (too many globals, fields, functions or statements, QCD-6.12). Every other diagnostic is the
+  semantic model's.
+- `ir`, the intermediate layer each body is lowered to, which `qc-entities` reads.
+
 ## Public shape
 
 - `compile_module(db, input, name_of)`: compiles a module of a `qc_sema::Db` under its
@@ -57,6 +72,10 @@ progs (QC-26).
 - `Compiled`: the `qc_progs::ProgsFile`, the text of `progdefs.h`, its CRC, the precache lists,
   the `.lno` line map (`qc_lno::LnoFile`, QC-27.19) and the warnings. `qc_progs::write` writes
   the progs and `LnoFile::write` the line map.
+- `Code::of(index, dialect)`: every function's body lowered to `ir`, for reading, as
+  `qc-entities` does. A body with an error keeps the statements it can lower: one that cannot
+  be lowered, as one naming an unknown name, is left out with what it made, as the semantic
+  model checks on at the next statement (FTEF-23.6; FTEQCC itself stops the function).
 - `CompileError`: the diagnostics, a dialect it does not compile (GMQCC), or an `Internal`
   construct the semantic model should have refused or the compiler does not lower.
 

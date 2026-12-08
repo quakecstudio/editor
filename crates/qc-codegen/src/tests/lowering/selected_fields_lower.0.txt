@@ -1,0 +1,6 @@
+t: Ok(Body { statements: [
+    BodyStatement { op: StorefF, a: Some(Def(DefId(0), 0)), b: Some(Def(DefId(2), 0)), c: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })) },
+    BodyStatement { op: LoadF, a: Some(Def(DefId(0), 0)), b: Some(Def(DefId(2), 0)), c: Some(Def(DefId(3), 0)) },
+    BodyStatement { op: Address, a: Some(Def(DefId(0), 0)), b: Some(Def(DefId(2), 0)), c: Some(Made(2)) },
+    BodyStatement { op: AddstorepF, a: Some(Immediate(Immediate { kind: Float, words: [1073741824, 0, 0] })), b: Some(Made(2)), c: Some(Made(3)) },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 64), (1, 77), (2, 90)] })

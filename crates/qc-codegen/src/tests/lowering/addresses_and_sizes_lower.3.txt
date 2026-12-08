@@ -1,0 +1,13 @@
+t1: Ok(Body { statements: [
+    BodyStatement { op: Globaladdress, a: Some(Def(DefId(0), 0)), b: None, c: Some(Made(0)) },
+    BodyStatement { op: IfnotI, a: Some(Made(0)), b: Some(Jump(3)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 54), (2, 62)] })
+t2: Ok(Body { statements: [
+    BodyStatement { op: Address, a: Some(Def(DefId(2), 0)), b: Some(Def(DefId(3), 0)), c: Some(Made(0)) },
+    BodyStatement { op: IfnotI, a: Some(Made(0)), b: Some(Jump(3)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 86), (2, 97)] })
+t3: Ok(Body { statements: [
+    BodyStatement { op: Globaladdress, a: Some(Def(DefId(0), 0)), b: None, c: Some(Def(DefId(1), 0)) },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 121)] })

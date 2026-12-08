@@ -13,7 +13,10 @@ errors the build reports". So every error and warning id's `qcc` and FTEQCC can 
 program is raised here, where the editor and the language server see it without a build.
 `qc-codegen` receives a module with no errors and a typed body for every function, and turns
 it into a progs; the only diagnostics it adds are the ones that need emitted code to decide
-(the limits of the progs format: too many globals, fields, functions or statements).
+(the limits of the progs format: too many globals, fields, functions or statements). The
+diagnostics FTEQCC decides from the code it emits (E0320, E0321, E0345, W0235 to W0238, and the
+`temp_N` names, FTEF-27.16) are raised here too: the checker keeps a small model of FTEQCC's
+temporaries and last statement for them, and generates no code (ADR-0032, "Amendment").
 
 ## Prior art
 
@@ -96,11 +99,11 @@ on the profile; they come from `expand`'s tables at the offset being read
 - **`TypeTable`** (`resolve/types/`): the typedefs, structs and unions, classes, enums and
   accessors the module declares, with their members, as `QCC_PR_ParseType` and its callers
   record them.
-- **`TypedBody`** (`check/`): a function body's expressions in an arena, each with its type,
-  the definition it names (if a name) and the cast or conversion `QCC_SupplyConversion`
-  applied; the statements in order. It is what `qc-codegen` walks. Today it records only the
-  type at each expression's span; [`back-end.md`](back-end.md), "Getting there", step 1,
-  finishes it.
+- **`TypedBody`** (`check/`): a function body's typed tree (`tree()`), each expression with
+  its type, the definition it names (if a name), the cast or conversion `QCC_SupplyConversion`
+  applied and the opcode `QCC_PR_ChooseOpcode` picks, the statements in order; and
+  `omitted()`, the `Omission` the checker does not follow, if the body has one. It is what
+  `qc-codegen` lowers ([`back-end.md`](back-end.md), "Where it stands").
 
 ## Module map
 
@@ -132,7 +135,7 @@ thresholds in `clippy.toml`).
 | `check/expr.rs` | the checker, terms and binary operators: the type of each expression | `QCC_PR_RefTerm`, `QCC_PR_RefExpression` |
 | `check/convert.rs`, `check/opcodes.rs` | the opcode table and the choice of an operator's opcode | `pr_opcodes`, `QCC_PR_ChooseOpcode`, `QCC_canConv` |
 | `check/fold.rs`, `check/constant.rs` | constant values and their folding | `QCC_SRef_EvalConst`, `QCC_PR_StatementFlags` (folding) |
-| `check/emulate.rs`, `check/pointer.rs`, `check/compare.rs` | opcodes the target lacks, pointer arithmetic, the comparison warnings, statements at global scope | `QCC_PR_StatementFlags` |
+| `check/emulate.rs`, `check/pointer.rs`, `check/compare.rs` | the model of FTEQCC's temporaries and last statement, and the emission diagnostics it decides: opcodes the target lacks, pointer arithmetic, the comparison warnings, statements at global scope | `QCC_PR_StatementFlags` |
 | `check/term.rs`, `check/truth.rs` | prefix operators, casts, vectors, `sizeof`, truth tests and `?:` | `QCC_PR_RefTerm`, `QCC_PR_GenerateLogicalNot`, `QCC_Generate_OP_IFNOT` |
 | `check/reference.rs` | indexing, reads, addresses and stores to references | `QCC_PR_ParseRefArrayPointer`, `QCC_RefToDef`, `QCC_StoreSRefToRef` |
 | `check/assign.rs` | assignments and compound assignments | `QCC_PR_RefExpression` (assignment), `QCC_StoreSRefToRef` |

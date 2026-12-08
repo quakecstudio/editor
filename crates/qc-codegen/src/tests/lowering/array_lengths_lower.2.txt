@@ -1,0 +1,3 @@
+t: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Def(DefId(0), 1)), b: Some(Def(DefId(1), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 59)] })

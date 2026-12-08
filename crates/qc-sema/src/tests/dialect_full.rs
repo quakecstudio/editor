@@ -12,7 +12,6 @@ use qc_syntax::Dialect;
 use super::fte_index_of;
 use crate::db::Db;
 use crate::expand::ModuleInput;
-use crate::ir;
 use crate::resolve::ModuleIndex;
 use crate::symbol::{DefId, DefKind, FileId};
 use crate::ty::Type;
@@ -215,7 +214,7 @@ void B::B(void) { };
 ";
 
 // spec FTEF-9.29: a virtual member's body defines the function `CLASS::NAME`, a member of its
-// class the model makes, which a scoped call, `super::m()`, calls.
+// class the model makes
 #[test]
 fn a_virtual_member_body_defines_its_function() {
     let index = fte_index_of(SPAWNED);
@@ -242,53 +241,6 @@ fn a_virtual_member_body_defines_its_function() {
     // `W` has no body, so its function is not defined.
     let w = index.virtual_function(member("A", "W")).unwrap();
     assert!(!index.defs[w.index()].initialized);
-    // `super::V()` in `B::V` calls `A`'s function, not the field.
-    let calls: Vec<_> = index
-        .body(member("B", "V"))
-        .unwrap()
-        .generated()
-        .iter()
-        .filter(|s| s.op == qc_progs::Op::Call0)
-        .map(|s| s.a)
-        .collect();
-    assert_eq!(calls, [Some(ir::Name::Def(function, 0))]);
-    // A scoped call written before the body it calls calls the function too.
-    let early = fte_index_of(
-        "entity self;\nclass A { virtual void() V; };\nclass B : A { virtual void() V; };\n\
-         void B::V(void) { super::V(); };\nvoid A::V(void) { };\n",
-    );
-    let b_v = defs_named(&early, "V")
-        .into_iter()
-        .find(|d| {
-            let def = &early.defs[d.index()];
-            !def.generated
-                && def
-                    .member_of
-                    .is_some_and(|c| early.defs[c.index()].name == "B")
-        })
-        .unwrap();
-    let a_v = defs_named(&early, "V")
-        .into_iter()
-        .find(|d| {
-            let def = &early.defs[d.index()];
-            !def.generated
-                && def
-                    .member_of
-                    .is_some_and(|c| early.defs[c.index()].name == "A")
-        })
-        .unwrap();
-    let call = early
-        .body(b_v)
-        .unwrap()
-        .generated()
-        .iter()
-        .find(|s| s.op == qc_progs::Op::Call0)
-        .map(|s| s.a);
-    assert_eq!(
-        call,
-        Some(early.virtual_function(a_v).map(|f| ir::Name::Def(f, 0)))
-    );
-    assert!(early.virtual_function(a_v).is_some());
 }
 
 // spec FTEF-9.27: a class's spawn function the program gives no body is the model's: the class's
@@ -296,67 +248,52 @@ fn a_virtual_member_body_defines_its_function() {
 // class below declares again by each in turn, and each constructor called, the class's own first
 #[test]
 fn a_spawn_function_is_written_by_the_model() {
-    use qc_progs::Op;
     let index = fte_index_of(SPAWNED);
     let spawnfunc = |name: &str| defs_named(&index, name)[0];
+    let ids: Vec<_> = index.spawn_functions().iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, [spawnfunc("spawnfunc_A"), spawnfunc("spawnfunc_B")]);
+    let spawn = &index.spawn_functions()[1].1;
+    assert_eq!(index.defs[spawn.this.index()].name, "self");
+    let (classname, name) = spawn.classname.as_ref().unwrap();
+    assert_eq!(index.defs[classname.index()].name, "classname");
+    assert_eq!(name.as_slice(), b"B");
+    let name = |def: DefId| {
+        let def = &index.defs[def.index()];
+        let class = def.member_of.map(|c| index.defs[c.index()].name.clone());
+        format!("{}::{}", class.unwrap_or_default(), def.name)
+    };
+    // `A`'s `V`, then `B`'s own, which `B` declares again.
+    let table: Vec<_> = spawn
+        .table
+        .iter()
+        .map(|&(member, function)| (name(member), name(function)))
+        .collect();
     assert_eq!(
-        index.spawn_functions(),
-        [spawnfunc("spawnfunc_A"), spawnfunc("spawnfunc_B")]
-    );
-    let body = index.body(spawnfunc("spawnfunc_B")).unwrap();
-    assert!(body.followed());
-    let ops: Vec<Op> = body.generated().iter().map(|s| s.op).collect();
-    assert_eq!(
-        ops,
+        table,
         [
-            Op::Address,
-            Op::StorepFnc,
-            Op::Address,
-            Op::StorepFnc,
-            Op::Address,
-            Op::StorepFnc,
-            Op::Call0,
-            Op::Call0,
-            Op::Done
+            ("A::V".to_owned(), "A::V".to_owned()),
+            ("B::V".to_owned(), "B::V".to_owned())
         ]
     );
-    assert_eq!(body.string(ir::StringIndex::new(0)), Some(b"B".as_slice()));
-    let name = |n: Option<ir::Name>| match n {
-        Some(ir::Name::Def(def, 0)) => {
-            let def = &index.defs[def.index()];
-            let class = def.member_of.map(|c| index.defs[c.index()].name.clone());
-            format!("{}::{}", class.unwrap_or_default(), def.name)
-        }
-        other => format!("{other:?}"),
-    };
-    let generated = body.generated();
-    // `A`'s `V`, then `B`'s own, which `B` declares again.
-    assert_eq!(name(generated[2].b), "A::V");
-    assert_eq!(name(generated[3].a), "A::V");
-    assert_eq!(name(generated[4].b), "B::V");
-    assert_eq!(name(generated[5].a), "B::V");
-    let Some(ir::Name::Def(function, 0)) = generated[5].a else {
-        panic!("no function stored: {:?}", generated[5]);
-    };
-    assert!(index.defs[function.index()].generated);
-    assert_eq!(name(generated[6].a), "B::B");
-    assert_eq!(name(generated[7].a), "A::A");
+    assert!(index.defs[spawn.table[1].1.index()].generated);
+    let constructors: Vec<_> = spawn.constructors.iter().map(|&c| name(c)).collect();
+    assert_eq!(constructors, ["B::B", "A::A"]);
     // A spawn function the program defines is its own.
     let defined = fte_index_of("class A { };\nvoid() spawnfunc_A = { };\n");
     assert_eq!(defined.spawn_functions(), []);
 }
 
-// spec FTEF-31.2: an array of fields read through an entity at an index that is no constant,
-// by the array's getter, is not followed to the field read, which would read the array's first
+// spec FTEF-31.2: an array of fields read through an entity at an index that is no constant is
+// recorded whole in the tree, as one at a constant index is
 #[test]
-fn a_field_array_element_by_its_getter_is_not_followed() {
+fn a_field_array_element_by_its_getter_is_recorded_whole() {
     let index = fte_index_of(
         "#pragma target fte\n.float arr[4];\nentity e;\nfloat r;\n\
          void f(int i) = { r = e.arr[i]; };\nvoid g() = { r = e.arr[1]; };\n",
     );
     let body = |name: &str| index.body(defs_named(&index, name)[0]).unwrap();
-    assert!(!body("f").followed());
-    assert!(body("g").followed());
+    assert_eq!(body("f").omitted(), None);
+    assert_eq!(body("g").omitted(), None);
 }
 
 // spec FTEF-17.1: a type's name may be declared again: a class forward, a typedef twice.
@@ -618,9 +555,9 @@ fn parameter_forms_resolve() {
 }
 
 // spec FTEF-29.24: a store through a pointer of a narrow integer, a 64-bit value or a struct is
-// followed, as a float's compound one is
+// recorded whole in the tree, as a float's compound one is
 #[test]
-fn every_store_through_a_pointer_is_followed() {
+fn every_store_through_a_pointer_is_recorded_whole() {
     let index = fte_index_of(
         "#pragma target fte_5768\n__int8 *pc;\nfloat *pf;\n__int64 *pl; __int64 l;\n\
          typedef struct { float a; float b; } two_t; two_t *pt; two_t t2; int i;\n\
@@ -629,6 +566,6 @@ fn every_store_through_a_pointer_is_followed() {
     );
     let body = |name: &str| index.body(defs_named(&index, name)[0]).unwrap();
     for name in ["m", "f", "w", "s"] {
-        assert!(body(name).followed(), "{name}");
+        assert_eq!(body(name).omitted(), None, "{name}");
     }
 }

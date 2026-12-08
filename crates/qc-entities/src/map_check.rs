@@ -13,7 +13,7 @@ use qs_map::{Entity, MapFile};
 
 use qc_sema::{Db, DefKind, ModuleInput, SimpleType, Type};
 
-use crate::entities::{EntityClass, Key};
+use crate::entities::{EntityClass, Key, ModuleCode};
 
 /// Keys the compilers and map editors write that are no field (MAP-8.2): qbsp's texture WADs
 /// (MAP-6.3) and the editors' format version.
@@ -179,13 +179,13 @@ impl EntitySchema {
     /// classes read (MAP-8).
     pub fn of_module(db: &mut Db, input: &ModuleInput) -> Self {
         let mut schema = Self::default();
-        for class in EntityClass::of_module(db, input) {
+        let module = ModuleCode::of(db, input);
+        for class in EntityClass::of_module(&module) {
             let keys = class.keys.iter().map(|key| key.name.clone()).collect();
             schema.class_keys.insert(class.name, keys);
         }
-        schema.targeting = Key::targeting(db, input).into_iter().collect();
-        let analysis = db.analyze_module(input);
-        for def in analysis.index.defs() {
+        schema.targeting = Key::targeting(&module).into_iter().collect();
+        for def in module.index().defs() {
             match def.kind {
                 DefKind::Field => {
                     schema
