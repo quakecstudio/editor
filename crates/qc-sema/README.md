@@ -137,6 +137,24 @@ warnings of those functions are reported with FTEQCC's texts, as FTEQCC's warnin
 where each is given (`#pragma warning` and the command line, `ModuleInput::command_line`). The definitions family of
 `cargo xtask oracles builtins` checks each against id's `qcc` and the pinned FTEQCC (FTEF-19.18).
 
+## Input
+
+The source of a module's files, as `progs.src` (or a `#include` chain) lists them, read through
+the preprocessor (`Db::analyze_module`, `ModuleInput`), and the dialect the project targets
+(`qc_syntax::Dialect`, with its profile).
+
+## Output
+
+- The model of the module: `ModuleIndex`, its definitions, references and types (`TypeTable`),
+  and a `TypedBody` per function, the body's typed tree with each expression's type, the
+  definition a name resolves to, the conversion applied, its constant and the opcode chosen for
+  it, and the `Omission` the checker does not follow, if any.
+- Every diagnostic of the program that does not need a progs to decide, the emission
+  diagnostics included (E0320, E0321, E0345, W0235 to W0238, with the `temp_N` they name),
+  each at a span of its source file. The checker raises those from a model of FTEQCC's
+  temporaries and last statement and generates no code (ADR-0032).
+- Navigation: definitions, references and the type at a position, for the language server.
+
 ## What it is not, yet
 
 This crate resolves names and types, types and checks expressions and statements, and answers
