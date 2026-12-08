@@ -4390,3 +4390,26 @@ groups:
     - cargo nextest run -p qs-commands -p qs-workbench -p quakec-studio
     - cargo xtask commands --check
     - cargo xtask ci
+  - key: L-120
+    title: The play options' lists do not open and are drawn without frames
+    labels:
+    - apps
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-18
+    - UI-24
+    depends:
+    - L-86
+    summary: |
+      Justin, 2026-12-08: in the toolbar's play options (`apps/desktop/src/play_options.rs`), "Players on this computer", "Bots" and "Bot skill" are lists that do not open on a click and do not look like lists, where the approved mockup (`docs/design/mockups/07-play-options.png`) draws each as a framed drop-down. The options were an egui `MenuButton`: egui 0.37 keeps one popup open in its memory at a time (`Memory::popups`, `src/memory/mod.rs`), which the menu holds, so a `ComboBox` list in it never opens; and a menu draws its widgets with `menu_style` (`src/containers/menu.rs:25`), which takes the frame and fill off idle widgets, so the lists are bare text with an arrow. No test picked a value from any of the three. An audit of the desktop's other 11 `ComboBox`es, its context menus, help popups, windows and modal found no other list inside a menu or memory popup.
+    environment: |
+      macOS, main at c59af829, the desktop app with a project open, Coop chosen
+    deliverable:
+    - 'apps/desktop/src/play_options.rs: the options in a popup of their own, open while they are chosen, so each list opens and is drawn framed'
+    acceptance:
+    - 'A desktop test opens the options, picks a value from each of the three lists by clicking, finds each pick in the game Play plays and the options still open, and finds a click outside and Escape each closing them; it fails before the fix'
+    - 'The play-options snapshot draws the lists framed, as the mockup does'
+    verify:
+    - cargo nextest run -p quakec-studio
