@@ -2243,6 +2243,18 @@ fn a_static_nested_function_is_named_and_initialised() {
     );
 }
 
+// spec FTEF-18.39: a nested function that only `#pragma defaultstatic` makes static is written
+// as one written `static` is (FTEF-21.14: `isstatic=defaultstatic`)
+#[test]
+fn a_defaultstatic_nested_function_is_written_as_a_static_one() {
+    let written = fte_progs("void() a = #1;\nvoid() t = { static void() g = { a(); }; g(); };\n");
+    let defaulted = fte_progs(
+        "#pragma defaultstatic 1\nvoid() a = #1;\nvoid() t = { void() g = { a(); }; g(); };\n",
+    );
+    assert_eq!(written.statements, defaulted.statements);
+    assert_eq!(written.globals, defaulted.globals);
+}
+
 // spec FTEF-32.15: a local array's braced initialiser stores each element in turn, a value an
 // operator made folded into its element, and a string element by STORE_S
 #[test]

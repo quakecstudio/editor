@@ -1514,12 +1514,12 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// Whether `declarator`'s declaration is `static`.
-    fn is_static(declarator: &ast::Declarator) -> bool {
+    /// Whether `declarator`'s local is static: written so, or made so by `#pragma
+    /// defaultstatic` (`isstatic=defaultstatic`, FTEF-21.14), as the resolver records it.
+    fn is_static(&self, declarator: &ast::Declarator) -> bool {
         declarator
-            .syntax()
-            .parent()
-            .is_some_and(|decl| Qualifier::Static.declares(&decl))
+            .name()
+            .is_some_and(|name| self.env.local_static(name.span().start))
     }
 
     /// FTEF-34.20: a constant local's constant value is its initial value too, copied when
@@ -1556,7 +1556,7 @@ impl Checker<'_> {
             // FTEF-18.2: a nested function is compiled after this one, its number stored to its
             // local each time the function runs, or a `static` local's value.
             Some(ast::Initializer::Body(_))
-                if self.env.fteqcc() && !self.global && !Self::is_static(declarator) =>
+                if self.env.fteqcc() && !self.global && !self.is_static(declarator) =>
             {
                 self.wrote();
             }
@@ -1566,7 +1566,7 @@ impl Checker<'_> {
         }
         let Some(ast::Initializer::Value(init)) = declarator.initializer() else {
             return Ok(match declarator.initializer() {
-                Some(ast::Initializer::Body(_)) if Self::is_static(declarator) => {
+                Some(ast::Initializer::Body(_)) if self.is_static(declarator) => {
                     tree::Init::StaticBody
                 }
                 Some(ast::Initializer::Body(_)) => tree::Init::Body,
