@@ -95,7 +95,7 @@ impl Checker<'_> {
                     accessor: None,
                 };
                 let kind = tree::Kind::Expr(tree::Expr::Name);
-                self.tree.leaf(kind, token.span(), typed);
+                self.record.tree.leaf(kind, token.span(), typed);
                 let function = self.etype_of(&think.ty) == Some(Etype::Function);
                 (function, token.span(), think)
             }
@@ -125,7 +125,7 @@ impl Checker<'_> {
         }
         // The opcode chosen, which the state header's node records.
         if let Some(op) = self.state_statement(Animated::Frame, &frame, &think, span)? {
-            self.opcodes.insert((span.start, span.end), op);
+            self.record.opcodes.insert((span.start, span.end), op);
         }
         Ok(())
     }
@@ -159,13 +159,14 @@ impl Checker<'_> {
         } else {
             Animated::Frame
         };
-        let open = self.tree.open();
+        let open = self.record.tree.open();
         let cycled = self.cycle(state, animated, span);
         let typed = tree::Typed {
-            opcode: self.opcodes.get(&(span.start, span.end)).copied(),
+            opcode: self.record.opcodes.get(&(span.start, span.end)).copied(),
             ..tree::Typed::default()
         };
-        self.tree
+        self.record
+            .tree
             .close(open, tree::Kind::Cycle(animated), span, typed);
         cycled
     }
@@ -224,7 +225,7 @@ impl Checker<'_> {
         };
         if self.env.target_at(span.start).valid(op) {
             self.emit(op, &first, &last, span)?;
-            self.opcodes.insert((span.start, span.end), op);
+            self.record.opcodes.insert((span.start, span.end), op);
             return Ok(());
         }
         self.cycled(animated, direction, [&first, &last], span)
@@ -248,7 +249,7 @@ impl Checker<'_> {
             self.env.helper(animated.field()),
             self.function.def,
         ) else {
-            self.omit(super::Omission::FrameCycle);
+            self.record.omit(super::Omission::FrameCycle);
             return Ok(());
         };
         let wrapped = self.env.helper("cycle_wrapped");
@@ -257,7 +258,8 @@ impl Checker<'_> {
                 def: Some(def),
                 ..tree::Typed::default()
             };
-            self.tree
+            self.record
+                .tree
                 .leaf(tree::Kind::Expr(tree::Expr::Name), span, typed);
         }
         let entity = self.global(entity);
@@ -294,14 +296,14 @@ impl Checker<'_> {
             let inside = self.jump(Step::Branch, None, line);
             entered.push(self.jump(Step::Goto, None, line));
             let here = self.here();
-            self.layout.patch(inside, here);
+            self.emission.layout.patch(inside, here);
             // `QCC_PR_SimpleStatement(&pr_opcodes[OP_ADD_F], frame, QCC_MakeFloatConst(1),
             // frame, false);`: the frame moved on in its own temporary.
             let beyond = self.emit(past, &held, last, span)?;
             self.branch(&beyond, Jump::IfNot, span)?;
             let within = self.jump(Step::Branch, None, line);
             let here = self.here();
-            self.layout.patch(within, here);
+            self.emission.layout.patch(within, here);
             // `if (fwd) { back = QCC_Generate_OP_GOTO(); fwd->b.jumpofs = ...; }`, between
             // the two directions.
             if let Some(fwd) = fwd
@@ -309,12 +311,12 @@ impl Checker<'_> {
             {
                 entered.push(self.jump(Step::Goto, None, line));
                 let here = self.here();
-                self.layout.patch(fwd, here);
+                self.emission.layout.patch(fwd, here);
             }
         }
         let end = self.here();
         for jump in entered {
-            self.layout.patch(jump, end);
+            self.emission.layout.patch(jump, end);
         }
         let own = self.global(own);
         self.state_statement(animated, &held, &own, span).map(drop)

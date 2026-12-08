@@ -126,11 +126,14 @@ impl Checker<'_> {
             return None;
         }
         // `var_a.sym == statements[numstatements-1].c.sym`, a temporary read once.
-        if lhs.temp.is_none() || lhs.temp != self.last_temp || self.last_op != Some(Op::MulI) {
+        if lhs.temp.is_none()
+            || lhs.temp != self.emission.last_temp
+            || self.emission.last_op != Some(Op::MulI)
+        {
             return None;
         }
-        let index = self.scaled_index.take()?;
-        if let Some(temp) = self.last_temp.take() {
+        let index = self.emission.scaled_index.take()?;
+        if let Some(temp) = self.emission.last_temp.take() {
             self.env.temps().free(temp);
         }
         Some((rhs.clone(), index))
@@ -157,15 +160,16 @@ impl Checker<'_> {
                 Some(Folded::Left | Folded::Right)
             );
         let read_return = (lhs.returned || rhs.returned) && !folds_to_operand;
-        let not_of_return =
-            read_return && self.live_return && matches!(op, Op::NotF | Op::NotFnc | Op::NotEnt);
+        let not_of_return = read_return
+            && self.emission.live_return
+            && matches!(op, Op::NotF | Op::NotFnc | Op::NotEnt);
         if read_return {
-            self.live_return = false;
+            self.emission.live_return = false;
         }
         let result = replaced(op);
         // A function's definition is a constant FTEQCC folds no opcode of (FTEF-26.12).
         if opaque(lhs) || opaque(rhs) {
-            self.emitted = self.emitted.saturating_add(1);
+            self.emission.emitted = self.emission.emitted.saturating_add(1);
             // An opcode the target lacks is emulated by the code generator, which follows the
             // value; the intermediate layer holds no fragment of it. `~a` is the subtraction
             // from -1 FTEQCC writes whatever `a` is (`case OP_BITNOT_F: op =
@@ -229,12 +233,12 @@ impl Checker<'_> {
             Some(Folded::Right) => return Ok(rhs.clone()),
             None => {}
         }
-        self.emitted = self.emitted.saturating_add(1);
+        self.emission.emitted = self.emission.emitted.saturating_add(1);
         let target = self.env.target_at(span.start);
         if target.valid(op) {
             self.compare(op, lhs, rhs, span);
             self.generate(op, span);
-            self.not_of_return = not_of_return;
+            self.emission.not_of_return = not_of_return;
             return Ok(self.statement_temps(op, lhs, rhs, result));
         }
         let emulated = self.emulate(op, lhs, rhs, span, result)?;
@@ -265,12 +269,12 @@ impl Checker<'_> {
         }
         let words = row.result_etype().words();
         let temp = Some(self.env.temps().take(words));
-        self.last_temp = temp;
+        self.emission.last_temp = temp;
         // FTEF-27.24: `OP_MUL_I` of a value and the word's size, which an `OP_ADD_I` of its
         // temporary next rewrites.
         let word_size = rhs.known().is_some_and(|c| c.i() == WORD_BYTES);
         if op == Op::MulI && word_size && !lhs.returned && lhs.known().is_none() {
-            self.scaled_index = Some(Value {
+            self.emission.scaled_index = Some(Value {
                 temp: None,
                 ..lhs.clone()
             });
@@ -321,24 +325,24 @@ impl Checker<'_> {
     /// the return global by a statement of its own before a call or a jump overwrites or
     /// leaves it.
     pub(super) fn clobber_return(&mut self) {
-        if std::mem::take(&mut self.live_return) {
+        if std::mem::take(&mut self.emission.live_return) {
             self.wrote();
-            self.last_temp = None;
+            self.emission.last_temp = None;
         }
     }
 
     /// A statement FTEQCC writes that no later statement rewrites (FTEF-27.24, FTEF-34.16).
     pub(super) fn wrote(&mut self) {
-        self.last_op = None;
-        self.scaled_index = None;
-        self.not_of_return = false;
+        self.emission.last_op = None;
+        self.emission.scaled_index = None;
+        self.emission.not_of_return = false;
     }
 
     /// FTEF-34.9: the statement `op` generated, which at global scope (`!pr_scope`) is the error
     /// "Unable to generate statements at global scope (OPNAME).".
     pub(super) fn generate(&mut self, op: Op, span: Span) {
         self.wrote();
-        self.last_op = Some(op);
+        self.emission.last_op = Some(op);
         if self.global {
             let message = format!(
                 "Unable to generate statements at global scope ({}).",
@@ -439,7 +443,7 @@ impl Checker<'_> {
         let temp = Some(self.env.temps().take(1));
         // In a function the value is the call's, in the return global, which no store folds
         // into.
-        self.last_temp = if called { None } else { temp };
+        self.emission.last_temp = if called { None } else { temp };
         Value {
             temp,
             returned: called,
@@ -498,13 +502,13 @@ impl Checker<'_> {
             return false;
         }
         if operands.iter().any(|operand| operand.returned) {
-            self.live_return = false;
+            self.emission.live_return = false;
         }
         self.clobber_return();
         self.wrote();
-        self.live_return = true;
-        self.helpers.insert((span.start, span.end), function);
-        self.tree.set_helper(span, function);
+        self.emission.live_return = true;
+        self.record.helpers.insert((span.start, span.end), function);
+        self.record.tree.set_helper(span, function);
         true
     }
 
@@ -520,7 +524,7 @@ impl Checker<'_> {
         ) && !self.global;
         if compares {
             let temp = Some(self.env.temps().take(1));
-            self.last_temp = temp;
+            self.emission.last_temp = temp;
             return Value {
                 temp,
                 ..replaced(other)
@@ -711,7 +715,7 @@ impl Checker<'_> {
         let temp = self.env.temps().take(VECTOR_WORDS);
         self.wrote();
         // A store of the vector folds into no word's statement (`opt_assignments` reads c).
-        self.last_temp = None;
+        self.emission.last_temp = None;
         // Plain statements, which report nothing at global scope (FTEF-34.9).
         Value {
             temp: Some(temp),
@@ -785,7 +789,7 @@ impl Checker<'_> {
             if let (Some(function), Op::StoreIf | Op::StoreFi) = (helper, op)
                 && self.helper_statements(function, &[value], span)
             {
-                self.live_return = false;
+                self.emission.live_return = false;
                 self.wrote();
             }
             return Ok(result);
@@ -820,7 +824,7 @@ impl Checker<'_> {
             self.env.temps().free(offset);
         }
         let temp = Some(self.env.temps().take(1));
-        self.last_temp = temp;
+        self.emission.last_temp = temp;
         Ok(Value { temp, ..result })
     }
 
@@ -878,7 +882,7 @@ impl Checker<'_> {
             self.simple_statement(divide, span)?;
             self.wrote();
             // Both forms write the temporary, so no store folds into either (FTEF-27.28).
-            self.last_temp = None;
+            self.emission.last_temp = None;
             return Ok(Value {
                 ty: result.ty,
                 ..negative

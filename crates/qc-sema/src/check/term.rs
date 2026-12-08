@@ -129,7 +129,7 @@ impl Checker<'_> {
         };
         // The zero is an immediate made before the subtraction (`QCC_MakeFloatConst(0)`), also
         // when the subtraction folds.
-        self.opcodes.insert((span.start, span.end), op);
+        self.record.opcodes.insert((span.start, span.end), op);
         self.emit(op, &Value::constant(zero), operand, span)
     }
 
@@ -192,7 +192,7 @@ impl Checker<'_> {
             }
         };
         // The step's opcode, which the code generator reads.
-        self.opcodes.insert((span.start, span.end), op);
+        self.record.opcodes.insert((span.start, span.end), op);
         let updated = self.emit(op, &variable, &by, span)?;
         // FTEF-6.48: a packed value's only store is the pack into its word.
         // Its value is the packed value read from its word again, as an assignment's is
@@ -318,8 +318,8 @@ impl Checker<'_> {
                 let expected = expected_after(cast.syntax());
                 // FTEF-18.38: in a definition's value the value ends at the token.
                 if expected == ";" && in_definition(cast.syntax()) {
-                    if self.stray.is_none() {
-                        self.stray = Some((start, found));
+                    if self.held.stray.is_none() {
+                        self.held.stray = Some((start, found));
                     }
                     return Ok(value);
                 }
@@ -382,7 +382,7 @@ impl Checker<'_> {
         if matches!(to.fteqcc_scalar(), Some(CScalar::Bool | CScalar::BFloat)) {
             // The tree records the comparison, which its parent type does not show.
             if let Some((test, _)) = self.etype_of(&operand.ty).and_then(Etype::truth) {
-                self.opcodes.insert((span.start, span.end), test);
+                self.record.opcodes.insert((span.start, span.end), test);
             }
             return self.convert_to(&operand, &to, span);
         }
@@ -490,8 +490,8 @@ impl Checker<'_> {
         let folds = values.first().is_some_and(|value| {
             !converts
                 && value.temp.is_some()
-                && value.temp == self.last_temp
-                && self.last_op.is_some()
+                && value.temp == self.emission.last_temp
+                && self.emission.last_op.is_some()
         });
         for (word, value) in values.iter().enumerate() {
             if word == 0 && folds {
@@ -523,12 +523,12 @@ impl Checker<'_> {
         }
         // "the term should not have side effects, or generate any actual statements."
         // (`numstatements = oldstcount;`).
-        let (emitted, live_return) = (self.emitted, self.live_return);
+        let (emitted, live_return) = (self.emission.emitted, self.emission.live_return);
         let value = self.expr_of(sizeof.operand())?;
-        if self.emitted > emitted {
-            self.emitted = emitted;
-            self.live_return = live_return;
-            self.last_temp = None;
+        if self.emission.emitted > emitted {
+            self.emission.emitted = emitted;
+            self.emission.live_return = live_return;
+            self.emission.last_temp = None;
             self.wrote();
         }
         if let Some(text) = sizeof

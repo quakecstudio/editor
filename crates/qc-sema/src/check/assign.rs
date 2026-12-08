@@ -344,7 +344,7 @@ impl Checker<'_> {
         // DIFF-14.11: not into a statement whose result is wider than the value, a vector whose
         // first word is stored.
         let wider = self.wider_than(&target);
-        let folded = stored.temp.is_some() && stored.temp == self.last_temp && !wider;
+        let folded = stored.temp.is_some() && stored.temp == self.emission.last_temp && !wider;
         // `QCC_StoreToSRef`'s `default:`: a type it has no case for is copied by its size.
         let by_size = self.copied_by_size(&target);
         // FTEF-6.15: a bitfield, or an 8- or 16-bit element at a constant index, is stored by
@@ -367,7 +367,7 @@ impl Checker<'_> {
             // The store chosen for the `=`, which the code generator reads: its first
             // statement's.
             let store = steps.first().map_or(Op::StoreF, |&(op, _)| op);
-            self.opcodes.insert((span.start, span.end), store);
+            self.record.opcodes.insert((span.start, span.end), store);
         }
         if matches!(kind, Assign::Store) && !copied && !packs {
             let store = steps.first().map_or(Op::StoreF, |&(op, _)| op);
@@ -376,7 +376,7 @@ impl Checker<'_> {
                 // An assignment whose value is read is still the call's, in the return global
                 // (FTE-18.13).
                 if stored.returned && !self.global && value_use(binary.syntax()) == ValueUse::Read {
-                    self.live_return = true;
+                    self.emission.live_return = true;
                 }
             }
         }
@@ -530,14 +530,14 @@ impl Checker<'_> {
             _ => return Ok(None),
         }
         // The in-place opcode, which the code generator reads.
-        self.opcodes.insert((span.start, span.end), op);
+        self.record.opcodes.insert((span.start, span.end), op);
         // FTEF-29.18: an `ASSOC_RIGHT` opcode, `|=` and `&~=` of floats, has no result: the
         // assignment's value is the value it was given.
         if row(op).is_some_and(|r| r.assoc == opcodes::Assoc::Right) {
             self.generate(op, span);
             self.env.temps().take(1);
             // `OpAssignsToC` is false of it, so no store folds into what came before.
-            self.last_temp = None;
+            self.emission.last_temp = None;
             return Ok(Some(Compounded::InPlace(rhs.clone())));
         }
         self.generate(op, span);
@@ -545,7 +545,7 @@ impl Checker<'_> {
         // `OpAssignsToC`: `if(op >= OP_MULSTORE_F && op <= OP_SUBSTOREP_V) return false;`, so
         // no store folds into one of those.
         let folds = !(Op::MulstoreF.number()..=Op::SubstorepV.number()).contains(&op.number());
-        self.last_temp = temp.filter(|_| folds);
+        self.emission.last_temp = temp.filter(|_| folds);
         Ok(Some(Compounded::InPlace(Value {
             temp,
             ..Value::of(lhs.ty.clone())
@@ -632,7 +632,7 @@ impl Checker<'_> {
         };
         // The opcode on the value read and the right side, the one chosen as a binary operator's
         // is (FTEF-23.4).
-        self.opcodes.insert((span.start, span.end), op);
+        self.record.opcodes.insert((span.start, span.end), op);
         let value = self.emit(op, &read, &rhs, span)?;
         let flags = self.env.flags_at(span.start);
         let supply = Source::Typed(&value.ty).supply_for_assignment(&lhs.ty, flags);
@@ -900,7 +900,7 @@ impl Checker<'_> {
             (Etype::Pointer, _) => self.pointer_step(&old, step, value_use, span)?,
             (_, Some((op, by))) => {
                 // The step's opcode, which the code generator reads.
-                self.opcodes.insert((span.start, span.end), op);
+                self.record.opcodes.insert((span.start, span.end), op);
                 self.emit(op, &old, &Value::constant(by), span)?
             }
             (_, None) => {
@@ -976,7 +976,7 @@ impl Checker<'_> {
             return self.struct_aggregate(aggregate, &ty);
         }
         if !vector {
-            self.omit(Omission::Braces);
+            self.record.omit(Omission::Braces);
             return Ok(());
         }
         let parts: Vec<Option<Part>> = aggregate.syntax().children().map(Part::of).collect();
@@ -989,7 +989,7 @@ impl Checker<'_> {
     /// parts, or braces of their own, are not followed.
     fn vector_parts(&mut self, parts: Vec<Option<Part>>) -> Result<(), Fatal> {
         if parts.len() > qc_types::PROGS_VECTOR_SLOTS {
-            self.omit(Omission::Braces);
+            self.record.omit(Omission::Braces);
             return Ok(());
         }
         let float = Type::Simple(SimpleType::Float);
@@ -1004,7 +1004,7 @@ impl Checker<'_> {
     /// DIFF-14.11: whether the last statement's result is of more words than a value of type
     /// `target`, which a store of it does not fold into.
     fn wider_than(&self, target: &Type) -> bool {
-        self.last_op.is_some_and(|last| {
+        self.emission.last_op.is_some_and(|last| {
             let made = opcodes::row(last).map(|row| row.types[2].etype());
             // A struct's or a union's words are its layout's.
             let stored = match self.etype(target) {
@@ -1027,7 +1027,7 @@ impl Checker<'_> {
             return;
         }
         self.wrote();
-        self.last_temp = None;
+        self.emission.last_temp = None;
     }
 
     /// FTEF-31.37: `target` as a store writes it, a pointer's index made an integer once
@@ -1067,7 +1067,7 @@ impl Checker<'_> {
         if self.global || lhs.reference != Reference::Global {
             return Ok(());
         }
-        if stored.temp.is_some() && stored.temp == self.last_temp {
+        if stored.temp.is_some() && stored.temp == self.emission.last_temp {
             return Ok(());
         }
         let store = self.store_of(target, span);
@@ -1097,7 +1097,7 @@ impl Checker<'_> {
         let by_size = self.copied_by_size(target);
         if self.store_steps(by_size, target, span).len() == 1 {
             self.wrote();
-            self.last_temp = None;
+            self.emission.last_temp = None;
         } else {
             self.copy_steps(stored);
         }
@@ -1113,7 +1113,7 @@ impl Checker<'_> {
         if let Some(offset) = stored.temp {
             self.env.temps().free(offset);
         }
-        self.last_temp = None;
+        self.emission.last_temp = None;
         self.wrote();
     }
 
@@ -1138,7 +1138,7 @@ impl Checker<'_> {
             .name()
             .and_then(|name| self.env.local_type(name.span().start))
         else {
-            self.omit(Omission::Braces);
+            self.record.omit(Omission::Braces);
             return Ok(());
         };
         let vector = self.etype(&ty) == Some(Etype::Vector);
@@ -1148,13 +1148,13 @@ impl Checker<'_> {
             match part {
                 Some(Part::Value(element)) => self.store_part(&element, &ty)?,
                 Some(Part::Braces(braces)) if self.aggregate_type(&ty) => {
-                    let open = self.tree.open();
+                    let open = self.record.tree.open();
                     self.struct_aggregate(&braces, &ty)?;
                     self.close_braces(open, &braces);
                 }
                 Some(Part::Braces(braces)) if vector => {
                     let parts = braces.syntax().children().map(Part::of).collect();
-                    let open = self.tree.open();
+                    let open = self.record.tree.open();
                     self.vector_parts(parts)?;
                     self.close_braces(open, &braces);
                 }
@@ -1192,10 +1192,10 @@ impl Checker<'_> {
             self.initialiser_cast(&value, part, ty)?
         };
         // DIFF-14.11: no store folds into a statement whose result is wider than the member.
-        if value.temp.is_none() || value.temp != self.last_temp || self.wider_than(ty) {
+        if value.temp.is_none() || value.temp != self.emission.last_temp || self.wider_than(ty) {
             self.wrote();
         }
-        self.last_temp = None;
+        self.emission.last_temp = None;
         Ok(())
     }
 
@@ -1207,7 +1207,7 @@ impl Checker<'_> {
     /// more parts than members, and a value for a member that is an array, are not followed.
     fn struct_aggregate(&mut self, aggregate: &ast::AggregateInit, ty: &Type) -> Result<(), Fatal> {
         let Some(members) = self.env.members(ty) else {
-            self.omit(Omission::Braces);
+            self.record.omit(Omission::Braces);
             return Ok(());
         };
         // FTEF-5.2: an array type's braces are its one unnamed member's elements.
@@ -1219,7 +1219,7 @@ impl Checker<'_> {
         let names = aggregate.designated_names();
         // "designated initialisers require all members to be initialised the same way".
         if !names.is_empty() && names.len() != aggregate.syntax().children().count() {
-            self.omit(Omission::Braces);
+            self.record.omit(Omission::Braces);
             return Ok(());
         }
         // `isinited`: the words a part has been stored at, a union's members sharing one.
@@ -1232,7 +1232,7 @@ impl Checker<'_> {
             };
             let member = at.and_then(|at| members.get(at));
             // A designated part is a node of the tree of its member's name, the part its child.
-            let designated = names.get(place).map(|name| (self.tree.open(), name));
+            let designated = names.get(place).map(|name| (self.record.tree.open(), name));
             let part_span = part.span();
             match (member, Part::of(part)) {
                 (Some(member), Some(Part::Value(element))) if member.elements.is_none() => {
@@ -1241,16 +1241,16 @@ impl Checker<'_> {
                 }
                 (Some(member), Some(Part::Braces(braces))) => {
                     set.push(member.word);
-                    let open = self.tree.open();
+                    let open = self.record.tree.open();
                     self.member_braces(&braces, member)?;
                     self.close_braces(open, &braces);
                 }
                 // A part with no member is still read, for what the check reports of it.
                 (_, Some(Part::Value(element))) => {
                     self.value(Some(element))?;
-                    self.omit(Omission::Braces);
+                    self.record.omit(Omission::Braces);
                 }
-                (None, _) | (_, None) => self.omit(Omission::Braces),
+                (None, _) | (_, None) => self.record.omit(Omission::Braces),
             }
             if let Some((open, name)) = designated {
                 let typed = tree::Typed {
@@ -1258,7 +1258,7 @@ impl Checker<'_> {
                     ..tree::Typed::default()
                 };
                 let kind = tree::Kind::Expr(tree::Expr::Designated);
-                self.tree.close(open, kind, part_span, typed);
+                self.record.tree.close(open, kind, part_span, typed);
             }
         }
         // "anything not already set needs to be filled with a default value": one store of the
@@ -1267,7 +1267,7 @@ impl Checker<'_> {
         if members.iter().any(|member| !set.contains(&member.word)) {
             self.wrote();
         }
-        self.last_temp = None;
+        self.emission.last_temp = None;
         Ok(())
     }
 
@@ -1275,7 +1275,9 @@ impl Checker<'_> {
     fn close_braces(&mut self, open: tree::Open, braces: &ast::AggregateInit) {
         let kind = tree::Kind::Expr(tree::Expr::Braces);
         let span = braces.syntax().span();
-        self.tree.close(open, kind, span, tree::Typed::default());
+        self.record
+            .tree
+            .close(open, kind, span, tree::Typed::default());
     }
 
     /// The braces of one member of a struct's braces: a struct's or a union's are its own members' ([`Checker::struct_aggregate`]),
@@ -1301,11 +1303,11 @@ impl Checker<'_> {
                         self.store_part(&value, &member.ty)?;
                     }
                     Some(Part::Braces(inner)) => {
-                        let open = self.tree.open();
+                        let open = self.record.tree.open();
                         self.member_braces(&inner, &element)?;
                         self.close_braces(open, &inner);
                     }
-                    None => self.omit(Omission::Braces),
+                    None => self.record.omit(Omission::Braces),
                 }
             }
             return Ok(());
@@ -1314,7 +1316,7 @@ impl Checker<'_> {
             return self.struct_aggregate(braces, &member.ty);
         }
         if self.etype(&member.ty) != Some(Etype::Vector) {
-            self.omit(Omission::Braces);
+            self.record.omit(Omission::Braces);
             return Ok(());
         }
         self.vector_parts(parts)
@@ -1356,7 +1358,7 @@ impl Checker<'_> {
         // operands (FTEF-32.19), then its call, which clobbers the return global.
         self.clobber_return();
         self.wrote();
-        self.last_temp = None;
+        self.emission.last_temp = None;
         Ok(())
     }
 
@@ -1465,11 +1467,11 @@ impl Checker<'_> {
         {
             // The fields are a node of the tree as a declarator is, of no definition.
             let kind = tree::Kind::Local(tree::Init::Other);
-            self.tree.leaf(kind, span, tree::Typed::default());
+            self.record.tree.leaf(kind, span, tree::Typed::default());
         }
         for declarator in local.declarators() {
             // The declarator is a node of the tree, its initialiser's its child.
-            let open = self.tree.open();
+            let open = self.record.tree.open();
             let checked = self.local_declarator(&declarator);
             let def = declarator
                 .name()
@@ -1483,7 +1485,7 @@ impl Checker<'_> {
             let helper = match declarator.initializer() {
                 Some(ast::Initializer::Value(init)) => {
                     let span = init.syntax().span();
-                    self.helpers.get(&(span.start, span.end)).copied()
+                    self.record.helpers.get(&(span.start, span.end)).copied()
                 }
                 _ => None,
             };
@@ -1495,9 +1497,10 @@ impl Checker<'_> {
             };
             let init = checked.as_ref().map_or(tree::Init::Other, |&init| init);
             let kind = tree::Kind::Local(init);
-            self.tree
+            self.record
+                .tree
                 .close(open, kind, declarator.syntax().span(), typed);
-            let stray = self.stray.take();
+            let stray = self.held.stray.take();
             checked?;
             // FTEF-18.38: the definition ends at the `[`, which starts a statement of its own.
             if let Some((span, _)) = stray {
@@ -1535,7 +1538,7 @@ impl Checker<'_> {
         if !constant {
             return false;
         }
-        self.last_temp = None;
+        self.emission.last_temp = None;
         true
     }
 
@@ -1599,7 +1602,7 @@ impl Checker<'_> {
                 && declarator.array_suffixes().next().is_none()
             {
                 self.wrote();
-                self.last_temp = None;
+                self.emission.last_temp = None;
                 return Ok(tree::Init::Copied);
             }
         }
@@ -1633,11 +1636,11 @@ impl Checker<'_> {
             // Stored as the function runs, converted to the local's type.
             init_kind = tree::Init::Stored;
             if value.returned {
-                self.live_return = false;
+                self.emission.live_return = false;
             }
-            if value.temp.is_none() || value.temp != self.last_temp {
+            if value.temp.is_none() || value.temp != self.emission.last_temp {
                 self.wrote();
-                self.last_temp = None;
+                self.emission.last_temp = None;
             }
         }
         // FTEF-2.12: an 8- or 16-bit local is initialised as a bitfield at bit 0

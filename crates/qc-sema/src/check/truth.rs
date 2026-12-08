@@ -128,7 +128,7 @@ impl Checker<'_> {
         if let Some((op, zero)) = test.opcode(etype) {
             if test == Test::BitNot {
                 // The opcode `~` chose, which its node records for the lowering.
-                self.opcodes.insert((span.start, span.end), op);
+                self.record.opcodes.insert((span.start, span.end), op);
             }
             let rhs = zero.map_or_else(Value::unknown, Value::constant);
             return self.emit(op, value, &rhs, span);
@@ -159,7 +159,7 @@ impl Checker<'_> {
     /// `NOT_ENT`, to `OP_IF_F` for a `NOT_F` where the target has it and `OP_IF_I` otherwise;
     /// `OP_IFNOT_F` shortens `NOT_F` to `OP_IF_F`, and `OP_IFNOT_S` `NOT_S` to `OP_IF_S`.
     pub(super) fn drops_not(&mut self, value: &Value, jump: Op, span: Span) -> Option<Op> {
-        let not = self.last_op?;
+        let not = self.emission.last_op?;
         let short = match (jump, not) {
             (Op::IfnotI, Op::NotF) if self.env.target_at(span.start).valid(Op::IfF) => Op::IfF,
             (Op::IfnotI, Op::NotF | Op::NotFnc | Op::NotEnt) => Op::IfI,
@@ -168,17 +168,17 @@ impl Checker<'_> {
             _ => return None,
         };
         // At global scope no statement is generated, so there is none to drop.
-        let drops = !self.global && value.temp.is_some() && value.temp == self.last_temp;
+        let drops = !self.global && value.temp.is_some() && value.temp == self.emission.last_temp;
         if !drops {
             return None;
         }
-        self.live_return |= self.not_of_return;
+        self.emission.live_return |= self.emission.not_of_return;
         self.wrote();
         Some(short)
     }
 
     pub(super) fn branch(&mut self, value: &Value, jump: Jump, span: Span) -> Result<Op, Fatal> {
-        self.branch_chosen = None;
+        self.record.branch_chosen = None;
         let Some(etype) = self.env.shape(&value.ty).map(|shape| shape.etype) else {
             return Ok(Op::IfnotI);
         };
@@ -239,13 +239,13 @@ impl Checker<'_> {
         // `NOT_FNC` or `NOT_ENT` drops that statement and is an `IF` of its operand, a call's
         // value it read then live again.
         let mut op = tested.jump(if flipped { jump.other() } else { jump });
-        self.branch_chosen = Some(op);
+        self.record.branch_chosen = Some(op);
         // FTE-18.13: a call's value still live is copied before the jump looks for a `NOT` to
         // drop, which the copy then follows; a `NOT` it drops makes its own call's value live
         // again, copied below.
         self.clobber_return();
         if jump == Jump::IfNot
-            && !self.keeps_condition
+            && !self.emission.keeps_condition
             && let Some(short) = self.drops_not(value, op, span)
         {
             op = short;
@@ -292,7 +292,7 @@ impl Checker<'_> {
             }
             Err(fatal) => return Err(fatal),
         }
-        let before = self.emitted;
+        let before = self.emission.emitted;
         let kept = match self.value(middle) {
             Ok(value) => self.middle_arm(value, before, span),
             Err(fatal) => Err(fatal),
@@ -337,7 +337,7 @@ impl Checker<'_> {
         span: Span,
     ) -> Checked {
         self.generate(Op::Goto, span);
-        let before = self.emitted;
+        let before = self.emission.emitted;
         match self.value(last) {
             Ok(other) => self.last_arm(kept, other, before, span),
             Err(fatal) => Err(fatal),
@@ -349,8 +349,8 @@ impl Checker<'_> {
     fn test_condition(&mut self, condition: &Value, span: Span) -> Result<(), Fatal> {
         let op = self.branch(condition, Jump::IfNot, span)?;
         // The jump chosen by the condition's type, which the ternary's node records.
-        if let Some(chosen) = self.branch_chosen.take() {
-            self.opcodes.insert((span.start, span.end), chosen);
+        if let Some(chosen) = self.record.branch_chosen.take() {
+            self.record.opcodes.insert((span.start, span.end), chosen);
         }
         self.generate(op, span);
         Ok(())
@@ -360,16 +360,16 @@ impl Checker<'_> {
     #[inline(never)]
     fn condition_arm(&mut self, condition: Value, span: Span) -> Result<(Value, bool), Fatal> {
         // FTEF-34.16: the condition is the value too, so the `NOT` that made it is kept.
-        self.keeps_condition = true;
+        self.emission.keeps_condition = true;
         let tested = self.test_condition(&condition, span);
-        self.keeps_condition = false;
+        self.emission.keeps_condition = false;
         tested?;
         let null = condition.known().is_some_and(Constant::null);
         // `(r.cast->size>=3)?OP_STORE_V:OP_STORE_F`, after the `IFNOT`.
         let words = self.env.layout(&condition.ty).map_or(1, |l| l.words);
         let op = if words >= 3 { Op::StoreV } else { Op::StoreF };
         self.clobber_returned(Some(op), &condition, span)?;
-        self.arm_store(Some(op), &condition, self.emitted, span)?;
+        self.arm_store(Some(op), &condition, self.emission.emitted, span)?;
         Ok((condition, null))
     }
 
@@ -500,7 +500,7 @@ impl Checker<'_> {
             let operand = Value::of(value.ty.clone());
             self.emit(op, &operand, &operand, span)?;
             // The copy is `QCC_ClobberDef`'s, after which the return global holds nothing live.
-            self.live_return = false;
+            self.emission.live_return = false;
         }
         Ok(())
     }
@@ -516,8 +516,8 @@ impl Checker<'_> {
         span: Span,
     ) -> Result<(), Fatal> {
         let folded = value.temp.is_some()
-            && value.temp == self.last_temp
-            && self.emitted > before
+            && value.temp == self.emission.last_temp
+            && self.emission.emitted > before
             && !value.returned;
         if folded {
             return Ok(());
@@ -528,11 +528,11 @@ impl Checker<'_> {
         let operand = Value::of(value.ty.clone());
         // The store reads a call's value out of the return global, which holds it no longer.
         if value.returned {
-            self.live_return = false;
+            self.emission.live_return = false;
         }
         self.emit(op, &operand, &operand, span)?;
         // The store made no temporary a later store folds into.
-        self.last_temp = None;
+        self.emission.last_temp = None;
         Ok(())
     }
 
@@ -669,13 +669,13 @@ impl Checker<'_> {
         };
         // `QCC_Generate_OP_IFNOT(lhsd, true)`: the operand is preserved, so no `NOT` before it
         // is dropped (FTEF-34.16).
-        self.keeps_condition = true;
+        self.emission.keeps_condition = true;
         let tested = self.branch(&lhs, jump, span);
-        self.keeps_condition = false;
+        self.emission.keeps_condition = false;
         let op = tested?;
-        self.branch_chosen = None;
+        self.record.branch_chosen = None;
         self.generate(op, span);
-        self.last_temp = None;
+        self.emission.last_temp = None;
         Ok(lhs)
     }
 }

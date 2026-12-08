@@ -173,8 +173,8 @@ impl Checker<'_> {
                 let expected = expected_after(field.syntax());
                 let message = format!("expected {expected}, found .");
                 let span = field.syntax().span();
-                if self.pending.is_none() {
-                    self.pending = Some((message, span));
+                if self.held.pending.is_none() {
+                    self.held.pending = Some((message, span));
                 }
                 return Ok(base);
             }
@@ -266,7 +266,7 @@ impl Checker<'_> {
                 for element in vector.elements() {
                     // FTE-18.13: a call's value the comma discards is freed.
                     if last.take().is_some_and(|discarded| discarded.returned) {
-                        self.live_return = false;
+                        self.emission.live_return = false;
                     }
                     last = Some(self.value(Some(element))?);
                 }
@@ -366,8 +366,8 @@ impl Checker<'_> {
                 if let Some(picked) = self.picked_field(selector) {
                     // The selector and the element in it are nodes of the tree, each the
                     // field the element is, though the check reads only the index.
-                    let paren_node = self.tree.open();
-                    let index_node = self.tree.open();
+                    let paren_node = self.record.tree.open();
+                    let index_node = self.record.tree.open();
                     let at = self.value(picked.index.index());
                     // A fatal error reading the index leaves both without a type.
                     let element = at.is_ok().then(|| Type::Field(picked.held.clone().into()));
@@ -379,14 +379,16 @@ impl Checker<'_> {
                             ty: element.clone(),
                             ..tree::Typed::default()
                         };
-                        self.tree.close(open, tree::Kind::Expr(kind), span, typed);
+                        self.record
+                            .tree
+                            .close(open, tree::Kind::Expr(kind), span, typed);
                     }
                     let at = at?;
                     // GMQ-22.2: a constant index past the array's end.
                     let constant = at.known().and_then(Constant::eval_int);
                     let length = self.env.array_length(picked.def);
                     self.bounds(constant, length, picked.index.syntax().span());
-                    self.omit(super::Omission::PickedField);
+                    self.record.omit(super::Omission::PickedField);
                     return Ok(Value::field_of(
                         base,
                         picked.name,
@@ -492,7 +494,7 @@ impl Checker<'_> {
         let span = selector.syntax().span();
         // The load of the vector's own field is not written: its index is.
         self.wrote();
-        if let Some(temp) = self.last_temp.take() {
+        if let Some(temp) = self.emission.last_temp.take() {
             self.env.temps().free(temp);
         }
         let index = Value::of(pointer::int(0).ty);
@@ -604,9 +606,9 @@ impl Checker<'_> {
                     && let Reference::Field(field) = &base.reference
                     && let Some(selected) = &field.selected
                     && let Some(def) = field.def
-                    && self.last_op == Some(Op::LoadaFld)
+                    && self.emission.last_op == Some(Op::LoadaFld)
                     && selected.temp.is_some()
-                    && selected.temp == self.last_temp =>
+                    && selected.temp == self.emission.last_temp =>
             {
                 self.indexed_component(base, def, word, component, selector)?
             }
@@ -912,7 +914,9 @@ impl Checker<'_> {
                 let index =
                     self.member_index(Some(&element.index), offset, WORD_ALIGNMENT, span)?;
                 if let Some(bitfield) = member.bitfield {
-                    self.bitfields.insert((span.start, span.end), bitfield);
+                    self.record
+                        .bitfields
+                        .insert((span.start, span.end), bitfield);
                 }
                 Value {
                     sym: base.sym,

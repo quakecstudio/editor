@@ -174,7 +174,7 @@ impl Checker<'_> {
                 if let Reference::Field(field) = &value.reference
                     && field.entity_returned
                 {
-                    self.live_return = false;
+                    self.emission.live_return = false;
                 }
                 // The loaded value is the load's, which no later read loads again.
                 Ok(Value {
@@ -236,10 +236,10 @@ impl Checker<'_> {
     /// entity into a temporary, statements that make no temporary a store folds into.
     fn load_field_words(&mut self, field: &FieldRef) {
         if field.entity_returned {
-            self.live_return = false;
+            self.emission.live_return = false;
         }
         self.wrote();
-        self.last_temp = None;
+        self.emission.last_temp = None;
     }
 
     /// FTEF-2.12: a definition of an 8- or 16-bit integer, `ev_bitfld`, read as a bitfield at bit
@@ -516,7 +516,7 @@ impl Checker<'_> {
             if structured && target.valid(Op::LoadaF) && !self.global {
                 // Its words loaded into a block, `OP_LOADA_*` of each, which no store folds into.
                 self.wrote();
-                self.last_temp = None;
+                self.emission.last_temp = None;
                 return Ok(ArrayRead::Block);
             }
             match load {
@@ -590,12 +590,12 @@ impl Checker<'_> {
             // The store, or the call, reads a call's value, which the getter's call need not
             // copy.
             if float.returned {
-                self.live_return = false;
+                self.emission.live_return = false;
             }
             self.clobber_return();
             self.wrote();
-            self.last_temp = None;
-            self.live_return = true;
+            self.emission.last_temp = None;
+            self.emission.live_return = true;
         }
         Ok(ArrayRead::Called)
     }
@@ -644,7 +644,7 @@ impl Checker<'_> {
                     self.emit(Op::AddF, index, &by, span)?;
                 }
                 self.wrote();
-                self.last_temp = None;
+                self.emission.last_temp = None;
                 return Ok(ArrayRead::Block);
             }
         };
@@ -766,7 +766,7 @@ impl Checker<'_> {
         };
         if let Some(index) = at.known().and_then(Constant::eval_int) {
             let MemberStart::Word(start) = array.start else {
-                self.omit(super::Omission::MemberArrayElement);
+                self.record.omit(super::Omission::MemberArrayElement);
                 return Ok(element_of(field.element));
             };
             let element = u32::try_from(index).ok().map(|i| start.saturating_add(i));
@@ -851,10 +851,10 @@ impl Checker<'_> {
     /// folds into.
     fn struct_element(&mut self, index: &Value) {
         if index.returned {
-            self.live_return = false;
+            self.emission.live_return = false;
         }
         self.wrote();
-        self.last_temp = None;
+        self.emission.last_temp = None;
     }
 
     /// FTEF-31.3: `QCC_LoadFromPointer`: the index made an integer, then the load of the
@@ -1133,8 +1133,8 @@ impl Checker<'_> {
             _ => {
                 // FTEF-18.38: in a definition's value the value ends before the `[`.
                 if expected_after(index.syntax()) == ";" && in_definition(index.syntax()) {
-                    if self.stray.is_none() {
-                        self.stray = Some((span, "[".to_owned()));
+                    if self.held.stray.is_none() {
+                        self.held.stray = Some((span, "[".to_owned()));
                     }
                     return Ok(base);
                 }
@@ -1369,9 +1369,9 @@ impl Checker<'_> {
     /// statement keeps its temporary, which a store folds into as into the pointer's own
     /// (`opt_assignments`).
     fn pointer_itself(&self, pointee: &Type, pointer: Option<&Value>) -> Value {
-        let last = pointer.is_some_and(|p| p.temp.is_some() && p.temp == self.last_temp);
+        let last = pointer.is_some_and(|p| p.temp.is_some() && p.temp == self.emission.last_temp);
         Value {
-            temp: if last { self.last_temp } else { None },
+            temp: if last { self.emission.last_temp } else { None },
             ..Value::named_pointer(pointee.clone(), pointer)
         }
     }
@@ -1388,7 +1388,7 @@ impl Checker<'_> {
             Reference::Field(_) if !self.global => {
                 self.wrote();
                 let temp = Some(self.env.temps().take(1));
-                self.last_temp = temp;
+                self.emission.last_temp = temp;
                 Ok(Value {
                     temp,
                     ..pointer_to(&value.ty)
@@ -1592,7 +1592,7 @@ impl Checker<'_> {
         }
         if let Some(def) = value.sym.def()
             && self.env.is_local(def)
-            && self.addressed.insert(def)
+            && self.held.addressed.insert(def)
         {
             let message = format!(
                 "Address-of operator on local {} {} is unsafe if recursing (and still \
@@ -1712,7 +1712,7 @@ impl Checker<'_> {
     fn global_address(&mut self, pointee: &Type) -> Value {
         self.wrote();
         let temp = Some(self.env.temps().take(1));
-        self.last_temp = temp;
+        self.emission.last_temp = temp;
         Value {
             temp,
             ..Value::of(Type::Pointer(pointee.clone().into()))
@@ -1815,7 +1815,7 @@ impl Checker<'_> {
                     RefStore::Packed => return Ok(()),
                     RefStore::Assigned(fold) | RefStore::Updated(Some(fold)) => fold,
                     RefStore::Updated(None)
-                        if stored.temp.is_some() && stored.temp == self.last_temp =>
+                        if stored.temp.is_some() && stored.temp == self.emission.last_temp =>
                     {
                         Fold::Folded
                     }

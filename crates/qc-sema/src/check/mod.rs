@@ -1067,18 +1067,19 @@ pub(crate) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
     // FTEF-18.43: its frame and think any expressions, or a frame cycle.
     // A fatal error in it is reported, and the body checked on (FTEF-23.6).
     if let Some(state) = body.state() {
-        let open = checker.tree.open();
-        let header = checker.state_header(&state);
+        let open = checker.record.tree.open();
+        // A fatal error in the header is reported where it is found; the body is checked on.
+        let (Ok(()) | Err(expr::Fatal)) = checker.state_header(&state);
         let span = state.syntax().span();
         // The header's node has the opcode it was emitted as, when it is one statement.
         let typed = tree::Typed {
-            opcode: checker.opcodes.get(&(span.start, span.end)).copied(),
+            opcode: checker.record.opcodes.get(&(span.start, span.end)).copied(),
             ..tree::Typed::default()
         };
         checker
+            .record
             .tree
             .close(open, tree::Kind::Stmt(tree::Stmt::State), span, typed);
-        if header.is_err() {}
     }
     if let Some(block) = body.block()
         && checker.start_function(block.syntax().span())

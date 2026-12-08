@@ -59,8 +59,8 @@ impl Checker<'_> {
             let value = self.call(&inner)?;
             let expected = expected_after(call.syntax());
             let message = format!("expected {expected}, found (");
-            if self.pending.is_none() {
-                self.pending = Some((message, span));
+            if self.held.pending.is_none() {
+                self.held.pending = Some((message, span));
             }
             return Ok(value);
         }
@@ -109,7 +109,7 @@ impl Checker<'_> {
         };
         // The callee's node names `self` as its helper when the call swaps it.
         if let (true, Some(this)) = (newself, self_def) {
-            self.tree.set_helper(callee_span, this);
+            self.record.tree.set_helper(callee_span, this);
         }
         let nonvirtual = member
             .filter(|(_, d)| d.kind == DefKind::Function)
@@ -211,7 +211,7 @@ impl Checker<'_> {
                 }
                 let value = self.implicit_argument(&function, &params, at, &slots, span)?;
                 let empty = tree::Kind::Expr(tree::Expr::Empty);
-                self.tree.leaf(empty, span, tree::Typed::default());
+                self.record.tree.leaf(empty, span, tree::Typed::default());
                 passed.push(None);
                 values.push(value);
                 continue;
@@ -250,7 +250,7 @@ impl Checker<'_> {
                     // FTE-18.13: an entity that is a call's value stays referenced until the
                     // field is loaded, so a later call's clobber copies it first.
                     if field.entity_returned {
-                        self.live_return = true;
+                        self.emission.live_return = true;
                     }
                     true
                 }
@@ -260,8 +260,8 @@ impl Checker<'_> {
                 | Reference::Character(_) => {
                     !self.global
                         && value.temp.is_some()
-                        && value.temp == self.last_temp
-                        && self.last_op.is_some_and(held_load)
+                        && value.temp == self.emission.last_temp
+                        && self.emission.last_op.is_some_and(held_load)
                 }
                 Reference::Global | Reference::Accessor(_) => false,
             };
@@ -292,7 +292,7 @@ impl Checker<'_> {
                             && let Reference::Field(field) = &reference.reference
                             && field.entity_returned
                         {
-                            self.live_return = false;
+                            self.emission.live_return = false;
                         }
                     }
                 }
@@ -372,7 +372,7 @@ impl Checker<'_> {
         self.verify_arguments(&name, &values, span);
         self.generate_call(&values, span);
         if prior {
-            self.tree.set_prior(callee_span);
+            self.record.tree.set_prior(callee_span);
         }
         // FTE-18.7, FTE-18.8: the parameters the code generator passes, each after the arguments
         // that takes a default it keeps.
@@ -512,19 +512,19 @@ impl Checker<'_> {
             Op::CALLS
         };
         if let Some(&call) = calls.get(slots.min(usize::from(MAX_PARMS))) {
-            self.opcodes.insert((span.start, span.end), call);
+            self.record.opcodes.insert((span.start, span.end), call);
         }
         let read_returned = values.iter().take(passed).enumerate().any(|(at, value)| {
             value.returned && kept != Some(at) && !unpassed.get(at).copied().unwrap_or(false)
         });
         if read_returned {
-            self.live_return = false;
+            self.emission.live_return = false;
         }
         self.clobber_return();
         self.wrote();
-        self.last_temp = None;
+        self.emission.last_temp = None;
         let words = self.env.layout(&function.ret).map_or(1, |l| l.words);
-        self.live_return = words > 0 && function.ret != Type::Simple(SimpleType::Void);
+        self.emission.live_return = words > 0 && function.ret != Type::Simple(SimpleType::Void);
     }
 
     /// FTEF-32.25: the parameter slots the first `passed` of the arguments `values` take, one
@@ -607,7 +607,7 @@ impl Checker<'_> {
             [..] => Op::Randv2,
         };
         // The opcode of its arguments, which the call's node records, the target's or not.
-        self.opcodes.insert((span.start, span.end), op);
+        self.record.opcodes.insert((span.start, span.end), op);
         if target.valid(Op::Randv0) {
             if matches!(
                 target.format(),
@@ -641,9 +641,9 @@ impl Checker<'_> {
                 self.generate(Op::MulF, span);
             }
         }
-        self.last_temp = None;
+        self.emission.last_temp = None;
         if !low {
-            self.live_return = true;
+            self.emission.live_return = true;
             return Ok(Value {
                 returned: true,
                 ..vector
@@ -651,7 +651,7 @@ impl Checker<'_> {
         }
         self.generate(Op::AddV, span);
         let temp = self.env.temps().take(VECTOR_WORDS);
-        self.last_temp = Some(temp);
+        self.emission.last_temp = Some(temp);
         Ok(Value {
             temp: Some(temp),
             ..vector
@@ -678,7 +678,7 @@ impl Checker<'_> {
                 [..] => Op::Rand2,
             };
             // The target's opcode, which the call's node records.
-            self.opcodes.insert((span.start, span.end), op);
+            self.record.opcodes.insert((span.start, span.end), op);
             // "hexen2 requires the output be def_ret": the opcode names no result, and the
             // value is the return global's, as a call's is.
             if matches!(
@@ -694,13 +694,15 @@ impl Checker<'_> {
             return Ok(self.random_opcode(op, args, float, span));
         }
         // `random` is a call of the function, which the call's node records.
-        self.opcodes.insert((span.start, span.end), Op::Call0);
+        self.record
+            .opcodes
+            .insert((span.start, span.end), Op::Call0);
         self.clobber_return();
         self.generate(Op::Call0, span);
-        self.last_temp = None;
+        self.emission.last_temp = None;
         match args {
             [] => {
-                self.live_return = true;
+                self.emission.live_return = true;
                 return Ok(float);
             }
             [_] => self.generate(Op::MulF, span),
@@ -718,7 +720,7 @@ impl Checker<'_> {
         }
         // A scaled value is its last statement's temporary, which a store may fold into.
         let temp = self.env.temps().take(1);
-        self.last_temp = Some(temp);
+        self.emission.last_temp = Some(temp);
         Ok(Value {
             temp: Some(temp),
             ..float
@@ -736,7 +738,7 @@ impl Checker<'_> {
                 self.env.temps().free(offset);
             }
         }
-        self.last_temp = Some(temp);
+        self.emission.last_temp = Some(temp);
         Value {
             temp: Some(temp),
             ..of
@@ -755,8 +757,8 @@ impl Checker<'_> {
                 self.env.temps().free(offset);
             }
         }
-        self.last_temp = None;
-        self.live_return = true;
+        self.emission.last_temp = None;
+        self.emission.live_return = true;
         Value {
             returned: true,
             ..of
@@ -1143,19 +1145,19 @@ impl Checker<'_> {
         else {
             return base;
         };
-        self.spawns.insert((span.start, span.end), spawnfunc);
-        self.helpers.insert((span.start, span.end), this);
+        self.record.spawns.insert((span.start, span.end), spawnfunc);
+        self.record.helpers.insert((span.start, span.end), this);
         // `spawn()`, `oself = self`, `self = result`, `spawnfunc_Class()`, `self = oself`.
         self.clobber_return();
         self.wrote();
-        self.live_return = true;
+        self.emission.live_return = true;
         let spawned = Value {
             returned: true,
             ..base
         };
         self.clobber_return();
         self.wrote();
-        self.last_temp = None;
+        self.emission.last_temp = None;
         spawned
     }
 
@@ -1234,8 +1236,8 @@ impl Checker<'_> {
     fn ftoi_field(&mut self, param: &Type) -> Value {
         self.clobber_return();
         self.wrote();
-        self.last_temp = None;
-        self.live_return = true;
+        self.emission.last_temp = None;
+        self.emission.live_return = true;
         Value {
             returned: true,
             ..Value::of(param.clone())

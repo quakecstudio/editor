@@ -33,23 +33,70 @@ use crate::ty::{FunctionType, ParamLabels, SimpleType, Type};
 /// The checker of one body.
 pub(super) struct Checker<'e> {
     pub(super) env: &'e mut dyn Env,
+    /// Whether the checker is in a condition of `if`, `while` or `do`, outside parentheses
+    /// (FTEQCC's `conditional`).
+    pub(super) in_condition: bool,
+    /// The function whose body it is.
+    pub(super) function: FunctionFacts,
+    /// Whether `return =` or a bare `return;` made the function its return value
+    /// (`pr_scope->returndef`).
+    pub(super) returned: bool,
+    /// Whether the checker reads an initialiser at global scope, where no statement may be
+    /// generated (`!pr_scope`, FTEF-34.9).
+    pub(super) global: bool,
+    /// Whether the body is a function defined inside another, whose `goto`s the enclosing
+    /// function's check looks for labels (FTEF-34.12).
+    pub(super) nested: bool,
+    /// The cases of each `switch` being read, the innermost last, which a `case` statement
+    /// anywhere in its body joins (FTEF-16.16).
+    pub(super) switches: Vec<Vec<Case>>,
+    /// Whether the function has made its `this` alias ([`super::Object::ThisAlias`]).
+    pub(super) this_aliased: bool,
+    /// What the typed tree records of the body.
+    pub(super) record: Record,
+    /// The model of the code FTEQCC emits for the body, which decides the emission diagnostics.
+    pub(super) emission: Emission,
+    /// The reports the checker holds until it has read further.
+    pub(super) held: Held,
+}
+
+/// What the typed tree records of a body as the checker reads it (ADR-0032).
+#[derive(Default)]
+pub(super) struct Record {
+    /// The typed tree of the body, built as each statement and expression is read (ADR-0032).
+    pub(super) tree: tree::Builder,
+    /// The opcode `QCC_PR_ChooseOpcode` picks for each operator, by its span, which the tree
+    /// records on that span's node.
     pub(super) opcodes: HashMap<(usize, usize), Op>,
+    /// The helper function called, by the span of the operator or the conversion the target
+    /// lacks it was called for (FTE-19.11), which the tree records on that span's node.
+    pub(super) helpers: HashMap<(usize, usize), DefId>,
+    /// The bitfield an 8- or 16-bit member is whose reference keeps none, by its span: one of
+    /// an element at an index that is no constant (FTEF-6.46), which the tree records on that
+    /// span's node.
+    pub(super) bitfields: HashMap<(usize, usize), crate::Bitfield>,
+    /// Each `spawn(Class)` written as its statements, by its span: `spawnfunc_Class`
+    /// (FTEF-9.23), which the tree records as the call's definition.
+    pub(super) spawns: HashMap<(usize, usize), DefId>,
     /// The jump the last [`Checker::branch`] chose by the condition's type, before a `NOT` it
     /// drops (FTEF-34.16) or a comparison with 0 it makes (FTEF-30.19): the jump the
     /// statement's node records, which the lowering shortens or compares as FTEQCC does.
     pub(super) branch_chosen: Option<Op>,
     /// The first part of the body the tree leaves out, which the checker cannot lay out.
     pub(super) omitted: Option<super::Omission>,
-    /// Whether the checker is in a condition of `if`, `while` or `do`, outside parentheses
-    /// (FTEQCC's `conditional`).
-    pub(super) in_condition: bool,
-    /// The locals whose address was taken, each warned of once (`addressedwarned`).
-    pub(super) addressed: HashSet<DefId>,
-    /// The function whose body it is.
-    pub(super) function: FunctionFacts,
-    /// Whether `return =` or a bare `return;` made the function its return value
-    /// (`pr_scope->returndef`).
-    pub(super) returned: bool,
+}
+
+impl Record {
+    /// Records that the tree leaves out `omission`, the first such part kept.
+    pub(super) fn omit(&mut self, omission: super::Omission) {
+        self.omitted.get_or_insert(omission);
+    }
+}
+
+/// The checker's model of the code FTEQCC emits for a body: no statement, only what decides
+/// which emission diagnostics appear and the `temp_N` they name (ADR-0032, "Amendment").
+#[derive(Default)]
+pub(super) struct Emission {
     /// The statements generated so far, as far as the checks of the finished function read them.
     pub(super) layout: Layout,
     /// The statements emitted so far, `numstatements`, which a `case` value may not change.
@@ -72,12 +119,11 @@ pub(super) struct Checker<'e> {
     /// Whether the condition being tested is also the value read after, as `c ?: b`'s is, so
     /// that the `NOT` that made it is kept (FTEF-34.16).
     pub(super) keeps_condition: bool,
-    /// Whether the checker reads an initialiser at global scope, where no statement may be
-    /// generated (`!pr_scope`, FTEF-34.9).
-    pub(super) global: bool,
-    /// Whether the body is a function defined inside another, whose `goto`s the enclosing
-    /// function's check looks for labels (FTEF-34.12).
-    pub(super) nested: bool,
+}
+
+/// The reports a check holds until it has read further, and the warnings it gives once.
+#[derive(Default)]
+pub(super) struct Held {
     /// Where each line's first statement starts, for a warning FTEQCC gives at a statement's
     /// line (`statements[st].linenum`, FTEF-34.6).
     pub(super) line_starts: std::collections::BTreeMap<u32, qc_diag::Span>,
@@ -87,23 +133,8 @@ pub(super) struct Checker<'e> {
     /// The token a definition's value ended before, `[` or what follows a value in parentheses,
     /// reported once the definition has read the value it has (FTEF-18.38, FTEF-16.15).
     pub(super) stray: Option<(qc_diag::Span, String)>,
-    /// The cases of each `switch` being read, the innermost last, which a `case` statement
-    /// anywhere in its body joins (FTEF-16.16).
-    pub(super) switches: Vec<Vec<Case>>,
-    /// Whether the function has made its `this` alias ([`super::Object::ThisAlias`]).
-    pub(super) this_aliased: bool,
-    /// The typed tree of the body, built as each statement and expression is read (ADR-0032).
-    pub(super) tree: tree::Builder,
-    /// The helper function called, by the span of the operator or the conversion the target
-    /// lacks it was called for (FTE-19.11), which the tree records on that span's node.
-    pub(super) helpers: HashMap<(usize, usize), DefId>,
-    /// The bitfield an 8- or 16-bit member is whose reference keeps none, by its span: one of
-    /// an element at an index that is no constant (FTEF-6.46), which the tree records on that
-    /// span's node.
-    pub(super) bitfields: HashMap<(usize, usize), crate::Bitfield>,
-    /// Each `spawn(Class)` written as its statements, by its span: `spawnfunc_Class`
-    /// (FTEF-9.23), which the tree records as the call's definition.
-    pub(super) spawns: HashMap<(usize, usize), DefId>,
+    /// The locals whose address was taken, each warned of once (`addressedwarned`).
+    pub(super) addressed: HashSet<DefId>,
 }
 
 /// A fatal error reported: FTEQCC's `QCC_PR_ParseError`, after which nothing more of the
@@ -119,31 +150,15 @@ impl<'e> Checker<'e> {
         Self {
             function: env.function(),
             env,
-            opcodes: HashMap::new(),
-            branch_chosen: None,
-            omitted: None,
             in_condition: false,
-            addressed: HashSet::new(),
             returned: false,
-            layout: Layout::default(),
-            emitted: 0,
-            last_temp: None,
-            last_op: None,
-            scaled_index: None,
-            live_return: false,
-            not_of_return: false,
-            keeps_condition: false,
             global: false,
             nested: false,
-            line_starts: std::collections::BTreeMap::new(),
-            pending: None,
-            stray: None,
             switches: Vec::new(),
             this_aliased: false,
-            tree: tree::Builder::default(),
-            helpers: HashMap::new(),
-            bitfields: HashMap::new(),
-            spawns: HashMap::new(),
+            record: Record::default(),
+            emission: Emission::default(),
+            held: Held::default(),
         }
     }
 
@@ -157,16 +172,11 @@ impl<'e> Checker<'e> {
         }
     }
 
-    /// Records that the tree leaves out `omission`, the first such part kept.
-    pub(super) fn omit(&mut self, omission: super::Omission) {
-        self.omitted.get_or_insert(omission);
-    }
-
     pub(super) fn finish(self) -> TypedBody {
         TypedBody {
             start: 0,
-            omitted: self.omitted,
-            tree: self.tree.finish(self.env.context()),
+            omitted: self.record.omitted,
+            tree: self.record.tree.finish(self.env.context()),
         }
     }
 
@@ -185,7 +195,7 @@ impl<'e> Checker<'e> {
     pub(super) fn expr(&mut self, expr: &ast::Expr) -> Checked {
         // `match` rather than `?`, which keeps the frame every nested expression adds small
         // (QC-27.15).
-        let open = self.tree.open();
+        let open = self.record.tree.open();
         let checked = self.term(expr);
         self.close_expr(open, expr, checked.as_ref().ok());
         checked
@@ -209,7 +219,7 @@ impl<'e> Checker<'e> {
             _ => None,
         };
         let spawnfunc = match expr {
-            ast::Expr::Call(_) => self.spawns.get(&(span.start, span.end)).copied(),
+            ast::Expr::Call(_) => self.record.spawns.get(&(span.start, span.end)).copied(),
             _ => None,
         };
         let length = match expr {
@@ -240,7 +250,7 @@ impl<'e> Checker<'e> {
             ty: value.map(|value| value.ty.clone()),
             constant: value.and_then(Value::known),
             def,
-            opcode: tree::recorded_at(expr, &self.opcodes),
+            opcode: tree::recorded_at(expr, &self.record.opcodes),
             string: value.and_then(|value| value.bytes.as_deref().map(<[u8]>::to_vec)),
             member: match expr {
                 ast::Expr::Field(field) => field
@@ -251,10 +261,10 @@ impl<'e> Checker<'e> {
             }
             .map(|(name, _)| name),
             etype: value.and_then(|value| self.etype_of(&value.ty)),
-            helper: tree::recorded_at(expr, &self.helpers),
+            helper: tree::recorded_at(expr, &self.record.helpers),
             bitfield: value
                 .and_then(|value| value.bitfield)
-                .or_else(|| tree::recorded_at(expr, &self.bitfields)),
+                .or_else(|| tree::recorded_at(expr, &self.record.bitfields)),
             accessor: match value.map(|value| &value.reference) {
                 Some(Reference::Accessor(accessor)) => {
                     let facts = &accessor.facts;
@@ -271,7 +281,7 @@ impl<'e> Checker<'e> {
                 _ => None,
             },
         };
-        self.tree.close(
+        self.record.tree.close(
             open,
             tree::Kind::Expr(tree::Expr::of(expr, assign, length)),
             span,
@@ -320,7 +330,7 @@ impl<'e> Checker<'e> {
     /// FTEF-24.10: the end of a construct that expects its own token, `)` or `]`: a token an
     /// expression in it ended before is the fatal error "expected TOKEN, found X".
     pub(super) fn end_of_construct(&mut self) -> Result<(), Fatal> {
-        match self.pending.take() {
+        match self.held.pending.take() {
             Some((message, span)) => {
                 self.env.report(Code::E0204, span, message);
                 Err(Fatal)
@@ -582,7 +592,7 @@ impl<'e> Checker<'e> {
             let discarded = self.value(binary.lhs())?;
             // FTE-18.13: a call's value nothing reads is freed, so no clobber copies it.
             if discarded.returned {
-                self.live_return = false;
+                self.emission.live_return = false;
             }
             return self.value(binary.rhs());
         }
@@ -725,7 +735,9 @@ impl<'e> Checker<'e> {
         let lhs = folded_lhs.unwrap_or_else(|| converted(lhs, left, a));
         let rhs = folded_rhs.unwrap_or_else(|| converted(rhs, right, b));
         // The opcode chosen, which the operator's node records.
-        self.opcodes.insert((span.start, span.end), choice.op());
+        self.record
+            .opcodes
+            .insert((span.start, span.end), choice.op());
         // The value is what the opcode, its folding or its emulation gives, of that one's type.
         let value = self.emit(choice.op(), &lhs, &rhs, span)?;
         Ok(Some(value))

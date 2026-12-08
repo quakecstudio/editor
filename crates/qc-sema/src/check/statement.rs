@@ -39,12 +39,12 @@ impl Checker<'_> {
     /// A jump of `step` to `target` at `line` in the layout; its index there.
     pub(super) fn jump(&mut self, step: Step, target: Option<Mark>, line: u32) -> usize {
         self.wrote();
-        self.layout.push(step, target, line)
+        self.emission.layout.push(step, target, line)
     }
 
     /// The point of the next statement in the layout.
     pub(super) fn here(&self) -> Mark {
-        self.layout.mark()
+        self.emission.layout.mark()
     }
 
     /// `QCC_UngenerateStatements` back to `mark`: drops what the layout holds after it, and
@@ -53,7 +53,7 @@ impl Checker<'_> {
     /// FTEQCC's `if (pr_cases[i] >= newstatementcount)` forgets it too, a defect (FTE-3.6,
     /// DIFF-14.10).
     pub(super) fn truncate(&mut self, mark: Mark) {
-        self.layout.truncate(mark.at());
+        self.emission.layout.truncate(mark.at());
         for cases in &mut self.switches {
             cases.retain(|case| case.at.at() <= mark.at());
         }
@@ -62,23 +62,24 @@ impl Checker<'_> {
     pub(super) fn statement(&mut self, stmt: &ast::Stmt) {
         // A value the statement before left is discarded with it (FTE-18.13), and no store
         // folds into a statement of another (FTEF-30.3).
-        self.live_return = false;
-        self.last_temp = None;
+        self.emission.live_return = false;
+        self.emission.last_temp = None;
         self.wrote();
-        let open = self.tree.open();
+        let open = self.record.tree.open();
         let ended = self.statement_parts(stmt);
         let span = stmt.syntax().span();
         // The opcode the statement was emitted as, where its node records one.
         let typed = tree::Typed {
-            opcode: self.opcodes.get(&(span.start, span.end)).copied(),
+            opcode: self.record.opcodes.get(&(span.start, span.end)).copied(),
             ..tree::Typed::default()
         };
-        self.tree
+        self.record
+            .tree
             .close(open, tree::Kind::Stmt(tree::Stmt::of(stmt)), span, typed);
-        self.live_return = false;
+        self.emission.live_return = false;
         self.env.temps().release_all();
         // FTEF-24.10: a fatal error before the token ends the statement first.
-        if let Some((message, span)) = self.pending.take()
+        if let Some((message, span)) = self.held.pending.take()
             && ended.is_ok()
         {
             self.env.report(Code::E0204, span, message);
@@ -93,7 +94,8 @@ impl Checker<'_> {
 
     fn statement_parts(&mut self, stmt: &ast::Stmt) -> Result<(), Fatal> {
         let line = self.env.line(stmt.syntax().span());
-        self.line_starts
+        self.held
+            .line_starts
             .entry(line)
             .or_insert_with(|| stmt.syntax().span());
         match stmt {
@@ -109,7 +111,7 @@ impl Checker<'_> {
             ast::Stmt::Expr(s) => {
                 let expr = s.expr();
                 if expr.as_ref().is_some_and(generates) {
-                    self.layout.push(Step::Other, None, line);
+                    self.emission.layout.push(Step::Other, None, line);
                 }
                 // `QCC_PR_DiscardExpression`: the value is discarded, never read.
                 self.expr_of(expr)?;
@@ -119,36 +121,36 @@ impl Checker<'_> {
             ast::Stmt::While(s) => self.while_stmt(s, line)?,
             ast::Stmt::Do(s) => self.do_stmt(s, line)?,
             ast::Stmt::Loop(s) => {
-                let (breaks, continues) = self.layout.marks();
+                let (breaks, continues) = self.emission.layout.marks();
                 let top = self.here();
                 self.statement_of(s.body());
                 self.jump(Step::Goto, Some(top), line);
                 let end = self.here();
-                self.layout.patch_breaks(breaks, end);
-                self.layout.patch_continues(continues, top);
+                self.emission.layout.patch_breaks(breaks, end);
+                self.emission.layout.patch_continues(continues, top);
             }
             ast::Stmt::For(s) => self.for_stmt(s, line)?,
             ast::Stmt::Switch(s) => self.switch(s, line)?,
             ast::Stmt::Local(local) => {
                 let initialised = local.declarators().any(|d| d.initializer().is_some());
                 if initialised {
-                    self.layout.push(Step::Other, None, line);
+                    self.emission.layout.push(Step::Other, None, line);
                 }
                 self.local(local)?;
                 for inner in inner_functions(local.syntax()) {
                     self.inner_function(&inner)?;
                 }
             }
-            ast::Stmt::Break(_) => self.layout.break_(line),
-            ast::Stmt::Continue(_) => self.layout.continue_(line),
+            ast::Stmt::Break(_) => self.emission.layout.break_(line),
+            ast::Stmt::Continue(_) => self.emission.layout.continue_(line),
             ast::Stmt::Label(s) => {
                 if let Some(name) = s.name() {
-                    self.layout.label(name.text_lossless());
+                    self.emission.layout.label(name.text_lossless());
                 }
             }
             ast::Stmt::Goto(s) => {
                 let name = s.label().map_or_default(|t| t.text_lossless());
-                self.layout.goto(name, line);
+                self.emission.layout.goto(name, line);
             }
             ast::Stmt::Thinktime(s) => self.thinktime(s, line)?,
             ast::Stmt::Exit(_) => {
@@ -156,13 +158,13 @@ impl Checker<'_> {
             }
             // FTEF-20.5: `state [frame, next];` generates what a body's state header does.
             ast::Stmt::State(s) => {
-                self.layout.push(Step::Other, None, line);
+                self.emission.layout.push(Step::Other, None, line);
                 if let Some(state) = s.state() {
                     self.state_header(&state)?;
                 }
             }
             ast::Stmt::Asm(_) => {
-                self.layout.push(Step::Other, None, line);
+                self.emission.layout.push(Step::Other, None, line);
             }
             ast::Stmt::Empty(_) | ast::Stmt::Using(_) | ast::Stmt::Extern(_) => {}
         }
@@ -184,7 +186,7 @@ impl Checker<'_> {
                 return self.fatal(Code::E0341, span, message).map(drop);
             }
             self.returned = true;
-            self.layout.push(Step::Other, None, line);
+            self.emission.layout.push(Step::Other, None, line);
             let value = self.value(s.value())?;
             // FTEF-18.7: the value is stored to the `ret*` local, made here when no `return`
             // before made it, as an assignment stores to a definition of the return type
@@ -213,13 +215,15 @@ impl Checker<'_> {
             self.jump(Step::Return, None, line);
             return Ok(());
         };
-        let before = self.emitted;
+        let before = self.emission.emitted;
         let value = self.value(Some(expr.clone()))?;
         self.generated(&expr, &value, line, before);
         // The value is made the return type first (`QCC_EvaluateCast`), then returned.
         self.returned_as(value, &ret, (void, &name, &ret_name), &expr)?;
         // The statement's node records that it returns its value.
-        self.opcodes.insert((span.start, span.end), Op::Return);
+        self.record
+            .opcodes
+            .insert((span.start, span.end), Op::Return);
         self.jump(Step::Return, None, line);
         Ok(())
     }
@@ -256,7 +260,7 @@ impl Checker<'_> {
     /// parentheses, is "suggest parenthesis" (FTEF-29.6).
     fn condition(&mut self, expr: Option<&ast::Expr>) -> Result<Value, Fatal> {
         self.in_condition = true;
-        let before = self.emitted;
+        let before = self.emission.emitted;
         let checked = self.value(expr.cloned());
         self.in_condition = false;
         let value = checked?;
@@ -282,11 +286,11 @@ impl Checker<'_> {
             &plain,
             ast::Expr::Cast(cast) if cast.operand().is_some_and(|operand| !generates(&operand))
         );
-        if converts_only && self.emitted == before {
+        if converts_only && self.emission.emitted == before {
             return;
         }
         if generates(expr) && value.known().is_none() {
-            self.layout.push(Step::Other, None, line);
+            self.emission.layout.push(Step::Other, None, line);
         }
     }
 
@@ -309,8 +313,8 @@ impl Checker<'_> {
     /// Records on the statement at `span` the jump [`Checker::branch`] chose by the condition's
     /// type, for the lowering.
     fn record_jump(&mut self, span: Span) {
-        if let Some(op) = self.branch_chosen.take() {
-            self.opcodes.insert((span.start, span.end), op);
+        if let Some(op) = self.record.branch_chosen.take() {
+            self.record.opcodes.insert((span.start, span.end), op);
         }
     }
 
@@ -358,9 +362,9 @@ impl Checker<'_> {
                 (Some(self.jump(Step::Branch, None, line)), false, false)
             }
         };
-        let labels = self.layout.labels();
+        let labels = self.emission.layout.labels();
         self.statement_of(s.then_branch());
-        let (patch1, strip_truth) = if strip_truth && labels == self.layout.labels() {
+        let (patch1, strip_truth) = if strip_truth && labels == self.emission.layout.labels() {
             self.truncate(start);
             (None, true)
         } else {
@@ -369,7 +373,7 @@ impl Checker<'_> {
         let Some(else_branch) = s.else_branch() else {
             if let Some(patch1) = patch1 {
                 let end = self.here();
-                self.layout.patch(patch1, end);
+                self.emission.layout.patch(patch1, end);
             }
             return Ok(());
         };
@@ -377,14 +381,14 @@ impl Checker<'_> {
         let patch2 = (!strip_truth).then(|| self.jump(Step::Goto, None, line));
         let after_goto = self.here();
         if let Some(patch1) = patch1 {
-            self.layout.patch(patch1, after_goto);
+            self.emission.layout.patch(patch1, after_goto);
         }
-        let labels = self.layout.labels();
+        let labels = self.emission.layout.labels();
         self.statement(&else_branch);
-        let patch2 = if strip_false && labels == self.layout.labels() {
+        let patch2 = if strip_false && labels == self.emission.layout.labels() {
             self.truncate(here);
             if let Some(patch1) = patch1 {
-                self.layout.patch(patch1, here);
+                self.emission.layout.patch(patch1, here);
             }
             None
         } else {
@@ -392,7 +396,7 @@ impl Checker<'_> {
         };
         if let Some(patch2) = patch2 {
             let end = self.here();
-            self.layout.patch(patch2, end);
+            self.emission.layout.patch(patch2, end);
         }
         Ok(())
     }
@@ -400,7 +404,7 @@ impl Checker<'_> {
     /// FTEF-34.3: `while (e)` and `until (e)`: a constant float condition generates no test, or a
     /// `goto` past the loop when it never holds.
     fn while_stmt(&mut self, s: &ast::WhileStmt, line: u32) -> Result<(), Fatal> {
-        let (breaks, continues) = self.layout.marks();
+        let (breaks, continues) = self.emission.layout.marks();
         let top = self.here();
         let until = s.until();
         let condition_span = s
@@ -424,17 +428,17 @@ impl Checker<'_> {
         self.jump(Step::Goto, Some(top), line);
         let end = self.here();
         if let Some(patch1) = patch1 {
-            self.layout.patch(patch1, end);
+            self.emission.layout.patch(patch1, end);
         }
-        self.layout.patch_breaks(breaks, end);
-        self.layout.patch_continues(continues, top);
+        self.emission.layout.patch_breaks(breaks, end);
+        self.emission.layout.patch_continues(continues, top);
         Ok(())
     }
 
     /// FTEF-34.3: `do s while (e);` and `do s until (e);`: a constant condition generates no test,
     /// or a `goto` back when it holds.
     fn do_stmt(&mut self, s: &ast::DoStmt, line: u32) -> Result<(), Fatal> {
-        let (breaks, continues) = self.layout.marks();
+        let (breaks, continues) = self.emission.layout.marks();
         let top = self.here();
         self.statement_of(s.body());
         let until = s.until();
@@ -457,19 +461,19 @@ impl Checker<'_> {
             }
         }
         let end = self.here();
-        self.layout.patch_breaks(breaks, end);
-        self.layout.patch_continues(continues, test);
+        self.emission.layout.patch_breaks(breaks, end);
+        self.emission.layout.patch_continues(continues, test);
         Ok(())
     }
 
     /// FTEF-34.4: `for (init; e; step)`: the condition is tested by `OP_IFNOT_I`, with no test of
     /// its type, and the step follows the body.
     fn for_stmt(&mut self, s: &ast::ForStmt, line: u32) -> Result<(), Fatal> {
-        let (breaks, continues) = self.layout.marks();
+        let (breaks, continues) = self.emission.layout.marks();
         let span = s.syntax().span();
-        let clause = self.tree.open();
+        let clause = self.record.tree.open();
         if let Some(init) = s.init() {
-            self.layout.push(Step::Other, None, line);
+            self.emission.layout.push(Step::Other, None, line);
             // The clause's expressions and the locals it declares, in order.
             for child in init.children() {
                 if let Some(local) = ast::LocalDecl::cast(child.clone()) {
@@ -482,14 +486,16 @@ impl Checker<'_> {
         let init_span = s.init().map_or(span, |init| init.span());
         self.close_clause(clause, tree::Clause::Init, init_span);
         let top = self.here();
-        let clause = self.tree.open();
+        let clause = self.record.tree.open();
         let patch1 = match s.condition() {
             Some(condition) => {
                 for expr in condition.children().filter_map(ast::Expr::cast) {
                     self.condition(Some(&expr))?;
                 }
                 // The node records the `IFNOT` itself, which the lowering shortens.
-                self.opcodes.insert((span.start, span.end), Op::IfnotI);
+                self.record
+                    .opcodes
+                    .insert((span.start, span.end), Op::IfnotI);
                 Some(self.jump(Step::Branch, None, line))
             }
             None => None,
@@ -497,7 +503,7 @@ impl Checker<'_> {
         let condition_span = s.condition().map_or(span, |c| c.span());
         self.close_clause(clause, tree::Clause::Condition, condition_span);
         let step = s.step();
-        let clause = self.tree.open();
+        let clause = self.record.tree.open();
         // The step is read before the body; the lowering emits it after.
         if let Some(step) = &step {
             for expr in step.children().filter_map(ast::Expr::cast) {
@@ -509,22 +515,24 @@ impl Checker<'_> {
         self.statement_of(s.body());
         let next = self.here();
         if step.is_some() {
-            self.layout.push(Step::Other, None, line);
+            self.emission.layout.push(Step::Other, None, line);
         }
         self.jump(Step::Goto, Some(top), line);
         let end = self.here();
         if let Some(patch1) = patch1 {
-            self.layout.patch(patch1, end);
+            self.emission.layout.patch(patch1, end);
         }
-        self.layout.patch_breaks(breaks, end);
-        self.layout.patch_continues(continues, next);
+        self.emission.layout.patch_breaks(breaks, end);
+        self.emission.layout.patch_continues(continues, next);
         Ok(())
     }
 
     /// Closes the node `open` started as the `for` clause `clause` at `span`.
     fn close_clause(&mut self, open: tree::Open, clause: tree::Clause, span: Span) {
         let kind = tree::Kind::Clause(clause);
-        self.tree.close(open, kind, span, tree::Typed::default());
+        self.record
+            .tree
+            .close(open, kind, span, tree::Typed::default());
     }
 
     /// FTEF-34.5: `switch (e)`: the opcode `OP_SWITCH_*` for its type when the target has it,
@@ -532,7 +540,7 @@ impl Checker<'_> {
     /// the switch's type, and a type no comparison takes is "Bad switch type".
     fn switch(&mut self, s: &ast::SwitchStmt, line: u32) -> Result<(), Fatal> {
         let span = s.syntax().span();
-        let breaks = self.layout.marks().0;
+        let breaks = self.emission.layout.marks().0;
         let value = self.condition(s.scrutinee().as_ref())?;
         let etype = self.etype_of(&value.ty);
         // The opcode and the comparisons read an enum as its base type, a range does not.
@@ -555,7 +563,9 @@ impl Checker<'_> {
         let switch_op = op.filter(|_| hcstyle).unwrap_or(Op::Goto);
         // The switch's node records its jump: `OP_SWITCH_*`, or the `GOTO` to the comparisons.
         if etype.is_some() {
-            self.opcodes.insert((span.start, span.end), switch_op);
+            self.record
+                .opcodes
+                .insert((span.start, span.end), switch_op);
         }
         // FTE-18.13: the jump copies a call's value the cases still read.
         self.clobber_return();
@@ -572,17 +582,17 @@ impl Checker<'_> {
         }
         let cases = self.switches.pop().unwrap_or_default();
         let here = self.here();
-        let jumps_out = match self.layout.last() {
+        let jumps_out = match self.emission.layout.last() {
             Some(Step::Return | Step::Done | Step::Goto) => here.at() != body.at(),
             Some(Step::Branch | Step::Other) | None => false,
         };
         // FTE-3.7: a `case` or `default` label at the statement after the body is a jump to it
         // (`QCC_AStatementJumpsTo` reads `pr_cases`).
         let labelled = cases.iter().any(|case| case.at == here);
-        let patch2 = (!jumps_out || labelled || self.layout.jumps_to(0, here))
+        let patch2 = (!jumps_out || labelled || self.emission.layout.jumps_to(0, here))
             .then(|| self.jump(Step::Goto, None, line));
         let table = self.here();
-        self.layout.patch(patch1, table);
+        self.emission.layout.patch(patch1, table);
         self.uncovered_items(&value, &cases, span);
         // FTEF-22.9: the cases are converted once the body is read, where FTEQCC's lexer is at
         // the token after it.
@@ -630,9 +640,9 @@ impl Checker<'_> {
         }
         let end = self.here();
         if let Some(patch2) = patch2 {
-            self.layout.patch(patch2, end);
+            self.emission.layout.patch(patch2, end);
         }
-        self.layout.patch_breaks(breaks, end);
+        self.emission.layout.patch_breaks(breaks, end);
         Ok(())
     }
 
@@ -677,13 +687,13 @@ impl Checker<'_> {
             });
             return Ok(());
         }
-        let emitted = self.emitted;
+        let emitted = self.emission.emitted;
         let value = self.expr_of(label.value())?;
         let range_end = match label.range_end() {
             Some(end) => Some(self.expr(&end)?),
             None => None,
         };
-        if self.emitted != emitted {
+        if self.emission.emitted != emitted {
             let message = "Case statements may not use formulas".to_owned();
             return self.fatal(Code::E0342, span, message).map(drop);
         }
@@ -787,15 +797,15 @@ impl Checker<'_> {
     /// Records on the `case` at `span` the jump [`Checker::branch`] chose for it by the
     /// condition's type, for the lowering.
     fn record_case_jump(&mut self, span: Span) {
-        if let Some(op) = self.branch_chosen.take() {
-            self.tree.set_case_opcode(span, op);
+        if let Some(op) = self.record.branch_chosen.take() {
+            self.record.tree.set_case_opcode(span, op);
         }
     }
 
     /// FTEF-34.7: `thinktime e : t;`: the time made a float, then an entity and a float or the
     /// fatal error "thinktime type mismatch".
     fn thinktime(&mut self, s: &ast::ThinktimeStmt, line: u32) -> Result<(), Fatal> {
-        self.layout.push(Step::Other, None, line);
+        self.emission.layout.push(Step::Other, None, line);
         let mut operands = s.operands();
         let entity = self.value(operands.next())?;
         let time_expr = operands.next();
@@ -826,13 +836,13 @@ impl Checker<'_> {
         name: &str,
     ) -> Option<crate::InitialValue> {
         let checked = self.initialiser_value(expr, ty, name);
-        if let Some((message, span)) = self.pending.take()
+        if let Some((message, span)) = self.held.pending.take()
             && checked.is_ok()
         {
             self.env.report(Code::E0204, span, message);
         }
         // FTEF-18.38: the definition ends at the token, where the next one's type is read.
-        if let Some((span, token)) = self.stray.take()
+        if let Some((span, token)) = self.held.stray.take()
             && checked.is_ok()
         {
             let message = "Missing semicolon at end of definition".to_owned();
@@ -932,7 +942,7 @@ impl Checker<'_> {
     /// own included, then forgets both; a `goto` with none is fatal there.
     fn inner_function(&mut self, inner: &ast::FunctionBody) -> Result<(), Fatal> {
         let (labels, gotos) = own_jumps(inner);
-        if let Some(name) = self.layout.unlabelled(&labels, &gotos) {
+        if let Some(name) = self.emission.layout.unlabelled(&labels, &gotos) {
             let message = format!("Goto statement with no matching label \"{name}\"");
             let end = inner
                 .block()
@@ -940,7 +950,7 @@ impl Checker<'_> {
                 .map_or_else(|| inner.syntax().span(), |brace| brace.span());
             return self.fatal(Code::E0308, end, message).map(drop);
         }
-        self.layout.forget_jumps();
+        self.emission.layout.forget_jumps();
         Ok(())
     }
 
@@ -978,14 +988,19 @@ impl Checker<'_> {
         }
         // FTEF-34.12: "Goto statement with no matching label", a fatal error at the function's
         // end that ends its checks, before the illegal jumps.
-        if let Some(name) = self.layout.unlabelled(&[], &[]).filter(|_| !self.nested) {
+        if let Some(name) = self
+            .emission
+            .layout
+            .unlabelled(&[], &[])
+            .filter(|_| !self.nested)
+        {
             let message = format!("Goto statement with no matching label \"{name}\"");
             self.env.report(Code::E0308, span, message);
             return;
         }
         // FTEF-21.19: a `continue` or `break` no loop took, which a stripped `if` arm does not
         // leave (`QCC_UngenerateStatements`), is "%s: function contains illegal ...".
-        let (continues, breaks) = self.layout.left_over();
+        let (continues, breaks) = self.emission.layout.left_over();
         for (left, code, what) in [
             (continues, Code::E0245, "continues"),
             (breaks, Code::E0244, "breaks"),
@@ -1019,7 +1034,7 @@ impl Checker<'_> {
             PendingReturn::Unset
         };
         let line = self.env.line(span);
-        let layout = std::mem::take(&mut self.layout);
+        let layout = std::mem::take(&mut self.emission.layout);
         let name = self.function.name.clone();
         for finding in layout.finish(pending, returns, line) {
             match finding {
@@ -1029,7 +1044,7 @@ impl Checker<'_> {
                 }
                 Finding::Unreachable(at) => {
                     let message = format!("{name}: contains unreachable code (line {at})");
-                    let at = self.line_starts.get(&at).copied().unwrap_or(span);
+                    let at = self.held.line_starts.get(&at).copied().unwrap_or(span);
                     self.env.report(Code::W0259, at, message);
                 }
             }

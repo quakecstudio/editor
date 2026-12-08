@@ -453,9 +453,9 @@ impl Checker<'_> {
             return;
         }
         self.wrote();
-        self.last_temp = None;
+        self.emission.last_temp = None;
         if value.returned {
-            self.live_return = false;
+            self.emission.live_return = false;
         }
     }
 
