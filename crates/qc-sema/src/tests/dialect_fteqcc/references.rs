@@ -13,7 +13,7 @@ use crate::tests::fixtures::classes::class_messages;
 use crate::tests::fixtures::dialect_full::defs_named;
 use crate::tests::fixtures::emulation::typed;
 use crate::tests::fixtures::pointers::{id, mul, pointer_diags, refused};
-use crate::tests::recorded::{PreludeCase, Table, TargetCase, table};
+use crate::tests::recorded::{BodyCase, PreludeCase, Table, table};
 use crate::tests::{FILE, d, diags, fte_index_of, helper, not_valid, one};
 
 // spec FTEF-31.38: an array of fields with no index is its head, whose address the id target
@@ -603,7 +603,7 @@ const REFERENCE_DEFS: &str = "struct S { int a : 3; int b : 5; __int8 c; __uint1
 const REFERENCES: Table = table!("references.jsonl");
 
 /// Each case of `cases`, read in a body after [`REFERENCE_DEFS`] on its target.
-fn check_references(cases: &[TargetCase]) {
+fn check_references(cases: &[BodyCase]) {
     for case in cases {
         case.check(REFERENCE_DEFS);
     }

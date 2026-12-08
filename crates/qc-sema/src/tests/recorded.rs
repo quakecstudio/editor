@@ -79,6 +79,7 @@ impl PreludeId {
 
 /// A program of a prelude and a last line.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct PreludeCase {
     prelude: PreludeId,
     source: String,
@@ -144,26 +145,6 @@ impl Target {
     }
 }
 
-/// A statement in a body after some definitions, on a target, or on the default one where the
-/// case names none.
-#[derive(Debug, Deserialize)]
-pub(super) struct TargetCase {
-    #[serde(default)]
-    target: Option<Target>,
-    statement: String,
-    expected: Vec<String>,
-}
-
-impl TargetCase {
-    /// The target's pragma, `defs` and a function whose body is the statement, reported as
-    /// FTEQCC reports them.
-    pub(super) fn check(&self, defs: &str) {
-        let pragma = self.target.map_or("", Target::pragma);
-        let program = format!("{pragma}{defs}\nvoid() g = {{ {} }};\n", self.statement);
-        assert_eq!(fteqcc_messages(&program), self.expected, "{program}");
-    }
-}
-
 /// A flag a case enables with `#pragma flag enable`.
 #[derive(Clone, Copy, Debug, Deserialize)]
 pub(super) enum Flag {
@@ -181,21 +162,27 @@ impl Flag {
     }
 }
 
-/// A statement in a body after some definitions, on a target with some flags enabled.
+/// A statement in a body after some definitions, on a target, or on the default one where the
+/// case names none, with some flags enabled.
 #[derive(Debug, Deserialize)]
-pub(super) struct FlaggedCase {
-    target: Target,
+#[serde(deny_unknown_fields)]
+pub(super) struct BodyCase {
+    #[serde(default)]
+    target: Option<Target>,
     #[serde(default)]
     flags: Vec<Flag>,
     statement: String,
     expected: Vec<String>,
 }
 
-impl FlaggedCase {
+impl BodyCase {
     /// The target's and the flags' pragmas, `defs` and a function whose body is the statement,
     /// reported as FTEQCC reports them.
     pub(super) fn check(&self, defs: &str) {
-        let pragmas: String = std::iter::once(self.target.pragma())
+        let pragmas: String = self
+            .target
+            .map(Target::pragma)
+            .into_iter()
             .chain(self.flags.iter().map(|flag| flag.pragma()))
             .collect();
         let program = format!("{pragmas}{defs}\nvoid() g = {{ {} }};\n", self.statement);
@@ -205,6 +192,7 @@ impl FlaggedCase {
 
 /// A piece of source, a whole program or a part a test places in one.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct SourceCase {
     source: String,
     expected: Vec<String>,
@@ -220,6 +208,7 @@ impl SourceCase {
 
 /// An expression whose opcode folds.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Fold {
     #[serde(deserialize_with = "op_named")]
     op: Op,
@@ -267,6 +256,7 @@ impl ValueType {
 
 /// An expression with one operand constant, a global's initialiser.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct OneSidedFold {
     #[serde(deserialize_with = "op_named")]
     op: Op,

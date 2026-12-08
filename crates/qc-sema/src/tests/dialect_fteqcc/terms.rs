@@ -8,7 +8,7 @@ use crate::tests::fixtures::classes::class_messages;
 use crate::tests::fixtures::emulation::unable;
 use crate::tests::fixtures::statements::lined;
 use crate::tests::fixtures::terms::term_body;
-use crate::tests::recorded::{FlaggedCase, PreludeCase, SourceCase, Table, table};
+use crate::tests::recorded::{BodyCase, PreludeCase, SourceCase, Table, table};
 use crate::tests::{d, diags, one};
 
 // spec FTEF-30.3: two classes' members are compared on `?:`, by `typecmp_lax`
@@ -624,7 +624,7 @@ const TERNARIES_ARE_TYPED_AS_FTEQCC_TYPES_THEM_CASES: Table = table!("ternaries.
 #[test]
 fn ternaries_are_typed_as_fteqcc_types_them() {
     const DEFS: &str = "float q, x, y; vector v, v2; entity e1; string s; int ii; __uint u; __int64 l; __uint64 ul; __bfloat bf; _Bool bb; void() vf = {}; float() ff = { return 1; };";
-    for case in TERNARIES_ARE_TYPED_AS_FTEQCC_TYPES_THEM_CASES.rows::<FlaggedCase>() {
+    for case in TERNARIES_ARE_TYPED_AS_FTEQCC_TYPES_THEM_CASES.rows::<BodyCase>() {
         case.check(DEFS);
     }
 }
