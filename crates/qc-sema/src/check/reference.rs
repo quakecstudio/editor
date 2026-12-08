@@ -766,7 +766,7 @@ impl Checker<'_> {
         };
         if let Some(index) = at.known().and_then(Constant::eval_int) {
             let MemberStart::Word(start) = array.start else {
-                self.complete = false;
+                self.omit(super::Omission::MemberArrayElement);
                 return Ok(element_of(field.element));
             };
             let element = u32::try_from(index).ok().map(|i| start.saturating_add(i));

@@ -292,8 +292,8 @@ fn a_field_array_element_by_its_getter_is_recorded_whole() {
          void f(int i) = { r = e.arr[i]; };\nvoid g() = { r = e.arr[1]; };\n",
     );
     let body = |name: &str| index.body(defs_named(&index, name)[0]).unwrap();
-    assert!(body("f").complete());
-    assert!(body("g").complete());
+    assert_eq!(body("f").omitted(), None);
+    assert_eq!(body("g").omitted(), None);
 }
 
 // spec FTEF-17.1: a type's name may be declared again: a class forward, a typedef twice.
@@ -566,6 +566,6 @@ fn every_store_through_a_pointer_is_recorded_whole() {
     );
     let body = |name: &str| index.body(defs_named(&index, name)[0]).unwrap();
     for name in ["m", "f", "w", "s"] {
-        assert!(body(name).complete(), "{name}");
+        assert_eq!(body(name).omitted(), None, "{name}");
     }
 }

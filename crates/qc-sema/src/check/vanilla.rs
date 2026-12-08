@@ -177,7 +177,7 @@ pub(super) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
     }
     TypedBody {
         start: body.syntax().span().start,
-        complete: true,
+        omitted: None,
         tree: checker.tree.finish(tree::Context::default()),
     }
 }

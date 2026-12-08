@@ -289,15 +289,16 @@ fn a_typed_body_says_whether_its_tree_is_complete() {
             .position(|d| d.name == "t")
             .map(DefId::new)
             .unwrap();
-        index.bodies[&t].complete()
+        index.bodies[&t].omitted()
     };
-    assert!(body("float k; void() t = { k = random(); };"));
-    assert!(body("void() t = { local float(float x) g = #1; };"));
-    assert!(body("void() t = { local void() f = { }; };"));
-    assert!(body("void() t = { float a[2] = { 1, 2 }; };"));
-    assert!(body("void() t = { const float a[2] = { 1, 2 }; };"));
-    assert!(body("void() t = { vector v = { 1, 2, 3 }; };"));
-    assert!(!body(
-        "struct P { float a; float b; };\nvoid() t = { struct P p = { .a = 1, 2 }; };"
-    ));
+    assert_eq!(body("float k; void() t = { k = random(); };"), None);
+    assert_eq!(body("void() t = { local float(float x) g = #1; };"), None);
+    assert_eq!(body("void() t = { local void() f = { }; };"), None);
+    assert_eq!(body("void() t = { float a[2] = { 1, 2 }; };"), None);
+    assert_eq!(body("void() t = { const float a[2] = { 1, 2 }; };"), None);
+    assert_eq!(body("void() t = { vector v = { 1, 2, 3 }; };"), None);
+    assert_eq!(
+        body("struct P { float a; float b; };\nvoid() t = { struct P p = { .a = 1, 2 }; };"),
+        Some(crate::Omission::Braces)
+    );
 }

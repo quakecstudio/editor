@@ -248,7 +248,7 @@ impl Checker<'_> {
             self.env.helper(animated.field()),
             self.function.def,
         ) else {
-            self.complete = false;
+            self.omit(super::Omission::FrameCycle);
             return Ok(());
         };
         let wrapped = self.env.helper("cycle_wrapped");

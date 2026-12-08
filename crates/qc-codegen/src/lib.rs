@@ -316,9 +316,9 @@ pub enum Internal {
     TooLarge,
     /// A body with a construct the lowering of the typed tree does not cover yet (ADR-0032).
     Uncovered(Gap),
-    /// A body whose typed tree the semantic model left incomplete, a part of it not laid out
-    /// (`qc_sema::TypedBody::complete`).
-    Incomplete,
+    /// A body whose typed tree the semantic model left a part of out, which it could not lay
+    /// out (`qc_sema::TypedBody::omitted`).
+    Incomplete(qc_sema::Omission),
 }
 
 /// Compiles `units`, a module's files in compilation order (QC-23.3), each already

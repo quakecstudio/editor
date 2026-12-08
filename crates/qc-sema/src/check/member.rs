@@ -386,7 +386,7 @@ impl Checker<'_> {
                     let constant = at.known().and_then(Constant::eval_int);
                     let length = self.env.array_length(picked.def);
                     self.bounds(constant, length, picked.index.syntax().span());
-                    self.complete = false;
+                    self.omit(super::Omission::PickedField);
                     return Ok(Value::field_of(
                         base,
                         picked.name,

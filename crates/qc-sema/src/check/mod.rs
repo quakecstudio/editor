@@ -935,8 +935,24 @@ impl CvarValue {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TypedBody {
     start: usize,
-    complete: bool,
+    omitted: Option<Omission>,
     tree: tree::Tree,
+}
+
+/// A part of a body the typed tree leaves out, because the checker cannot lay it out; no code
+/// is written from such a tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Omission {
+    /// Braces of a local it does not place: of a type that is no struct, union, array or
+    /// vector, of a vector of more than three parts, of a struct with designated and plain
+    /// parts mixed or more parts than members, or an array's with a part left empty.
+    Braces,
+    /// The element at a constant index of a member array that starts at no word of its field.
+    MemberArrayElement,
+    /// A field picked from an array of fields by a parenthesised index (GMQ-22.3).
+    PickedField,
+    /// A frame cycle whose `self`, frame field or function is not defined (FTEF-18.43).
+    FrameCycle,
 }
 
 impl TypedBody {
@@ -952,11 +968,11 @@ impl TypedBody {
         self.start
     }
 
-    /// Whether [`TypedBody::tree`] records every part of the body: false when the checker left
-    /// out one it cannot lay out, which no code is written from.
+    /// The first part of the body [`TypedBody::tree`] leaves out, `None` when it records every
+    /// part.
     #[must_use]
-    pub const fn complete(&self) -> bool {
-        self.complete
+    pub const fn omitted(&self) -> Option<Omission> {
+        self.omitted
     }
 }
 

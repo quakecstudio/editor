@@ -24,7 +24,7 @@ use crate::check::opcodes;
 use crate::check::opcodes::row;
 use crate::check::reference::word_type;
 use crate::check::truth::{Test, is_truth};
-use crate::check::{Constness, Fold, RefStore, Reference, Sym, Value, ValueUse};
+use crate::check::{Constness, Fold, Omission, RefStore, Reference, Sym, Value, ValueUse};
 use crate::tree;
 
 use crate::VECTOR_WORDS_FLOAT;
@@ -976,7 +976,7 @@ impl Checker<'_> {
             return self.struct_aggregate(aggregate, &ty);
         }
         if !vector {
-            self.complete = false;
+            self.omit(Omission::Braces);
             return Ok(());
         }
         let parts: Vec<Option<Part>> = aggregate.syntax().children().map(Part::of).collect();
@@ -989,7 +989,7 @@ impl Checker<'_> {
     /// parts, or braces of their own, are not followed.
     fn vector_parts(&mut self, parts: Vec<Option<Part>>) -> Result<(), Fatal> {
         if parts.len() > qc_types::PROGS_VECTOR_SLOTS {
-            self.complete = false;
+            self.omit(Omission::Braces);
             return Ok(());
         }
         let float = Type::Simple(SimpleType::Float);
@@ -1138,7 +1138,7 @@ impl Checker<'_> {
             .name()
             .and_then(|name| self.env.local_type(name.span().start))
         else {
-            self.complete = false;
+            self.omit(Omission::Braces);
             return Ok(());
         };
         let vector = self.etype(&ty) == Some(Etype::Vector);
@@ -1207,7 +1207,7 @@ impl Checker<'_> {
     /// more parts than members, and a value for a member that is an array, are not followed.
     fn struct_aggregate(&mut self, aggregate: &ast::AggregateInit, ty: &Type) -> Result<(), Fatal> {
         let Some(members) = self.env.members(ty) else {
-            self.complete = false;
+            self.omit(Omission::Braces);
             return Ok(());
         };
         // FTEF-5.2: an array type's braces are its one unnamed member's elements.
@@ -1219,7 +1219,7 @@ impl Checker<'_> {
         let names = aggregate.designated_names();
         // "designated initialisers require all members to be initialised the same way".
         if !names.is_empty() && names.len() != aggregate.syntax().children().count() {
-            self.complete = false;
+            self.omit(Omission::Braces);
             return Ok(());
         }
         // `isinited`: the words a part has been stored at, a union's members sharing one.
@@ -1248,9 +1248,9 @@ impl Checker<'_> {
                 // A part with no member is still read, for what the check reports of it.
                 (_, Some(Part::Value(element))) => {
                     self.value(Some(element))?;
-                    self.complete = false;
+                    self.omit(Omission::Braces);
                 }
-                (None, _) | (_, None) => self.complete = false,
+                (None, _) | (_, None) => self.omit(Omission::Braces),
             }
             if let Some((open, name)) = designated {
                 let typed = tree::Typed {
@@ -1305,7 +1305,7 @@ impl Checker<'_> {
                         self.member_braces(&inner, &element)?;
                         self.close_braces(open, &inner);
                     }
-                    None => self.complete = false,
+                    None => self.omit(Omission::Braces),
                 }
             }
             return Ok(());
@@ -1314,7 +1314,7 @@ impl Checker<'_> {
             return self.struct_aggregate(braces, &member.ty);
         }
         if self.etype(&member.ty) != Some(Etype::Vector) {
-            self.complete = false;
+            self.omit(Omission::Braces);
             return Ok(());
         }
         self.vector_parts(parts)

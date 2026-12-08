@@ -55,7 +55,7 @@ pub fn lowering_report(index: &ModuleIndex, dialect: Dialect) -> LoweringReport 
             Err(Internal::Uncovered(gap)) => {
                 report.gaps.entry(gap).or_default().push(def.name.clone());
             }
-            Err(Internal::Incomplete) => report.incomplete = report.incomplete.saturating_add(1),
+            Err(Internal::Incomplete(_)) => report.incomplete = report.incomplete.saturating_add(1),
             Err(internal) => report.failed.push((def.name.clone(), internal)),
         }
     }
@@ -164,8 +164,8 @@ impl Body {
         match dialect {
             Dialect::Vanilla => vanilla(typed.tree()),
             Dialect::Fteqcc | Dialect::Gmqcc => {
-                if !typed.complete() {
-                    return Err(Internal::Incomplete);
+                if let Some(omission) = typed.omitted() {
+                    return Err(Internal::Incomplete(omission));
                 }
                 function.fteqcc(typed.tree())?.map_err(Internal::Uncovered)
             }

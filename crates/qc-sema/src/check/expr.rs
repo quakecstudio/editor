@@ -38,10 +38,8 @@ pub(super) struct Checker<'e> {
     /// drops (FTEF-34.16) or a comparison with 0 it makes (FTEF-30.19): the jump the
     /// statement's node records, which the lowering shortens or compares as FTEQCC does.
     pub(super) branch_chosen: Option<Op>,
-    /// Whether the tree records every part of the body: false once the checker leaves out one
-    /// it cannot lay out (braces of a shape it does not place, a field picked by a parenthesised
-    /// index, a frame cycle with no `self`).
-    pub(super) complete: bool,
+    /// The first part of the body the tree leaves out, which the checker cannot lay out.
+    pub(super) omitted: Option<super::Omission>,
     /// Whether the checker is in a condition of `if`, `while` or `do`, outside parentheses
     /// (FTEQCC's `conditional`).
     pub(super) in_condition: bool,
@@ -123,7 +121,7 @@ impl<'e> Checker<'e> {
             env,
             opcodes: HashMap::new(),
             branch_chosen: None,
-            complete: true,
+            omitted: None,
             in_condition: false,
             addressed: HashSet::new(),
             returned: false,
@@ -159,10 +157,15 @@ impl<'e> Checker<'e> {
         }
     }
 
+    /// Records that the tree leaves out `omission`, the first such part kept.
+    pub(super) fn omit(&mut self, omission: super::Omission) {
+        self.omitted.get_or_insert(omission);
+    }
+
     pub(super) fn finish(self) -> TypedBody {
         TypedBody {
             start: 0,
-            complete: self.complete,
+            omitted: self.omitted,
             tree: self.tree.finish(self.env.context()),
         }
     }
