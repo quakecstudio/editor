@@ -344,15 +344,13 @@ impl Compiler<'_> {
                     _ => true,
                 });
             // FTE-18.7: the call stops before an `optional` parameter, whatever its default.
-            let optional =
-                |callee: DefId, slot: usize| match self.index.def(callee).map(|def| &def.ty) {
-                    Some(qc_sema::Type::Function(function)) => function
-                        .labels
-                        .0
-                        .get(slot)
-                        .is_some_and(|label| label.optional),
-                    _ => false,
-                };
+            let optional = |callee: DefId, slot: usize| {
+                self.index
+                    .def(callee)
+                    .and_then(|def| self.index.function_type(&def.ty))
+                    .and_then(|function| function.labels.0.get(slot))
+                    .is_some_and(|label| label.optional)
+            };
             let stops = match (call_count(statement.op), statement.a) {
                 (Some(count), Some(Name::Def(callee, _))) => {
                     self.defaults

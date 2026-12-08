@@ -47,7 +47,7 @@ use crate::lower::{
     RawUse, RawValue, StructMember, StructOrigin,
 };
 use crate::symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
-use crate::ty::Type;
+use crate::ty::{FunctionType, Type};
 
 use profile::Profile;
 
@@ -635,6 +635,24 @@ impl ModuleIndex {
     #[must_use]
     pub fn alias(&self, ty: &Type) -> Option<&Type> {
         self.aliases.get(ty)
+    }
+
+    /// The parameters of the function `function`, in order: those its definition names, or for
+    /// a definition of a typedef'd function type the typedef's (FTEF-7.5).
+    pub fn params(&self, function: DefId) -> impl Iterator<Item = DefId> + '_ {
+        self.definitions()
+            .filter(move |(_, def)| def.kind == DefKind::Param && def.owner == Some(function))
+            .map(|(id, _)| id)
+    }
+
+    /// The function type `ty` is, written out or through a typedef (FTEF-7.2): what a call of
+    /// a value of `ty`, or a body of a function of `ty`, reads.
+    #[must_use]
+    pub fn function_type<'t>(&'t self, ty: &'t Type) -> Option<&'t FunctionType> {
+        match self.alias(ty).unwrap_or(ty) {
+            Type::Function(function) => Some(function),
+            _ => None,
+        }
     }
 
     /// The basic type of `ty` as the checker reads it (FTEF-23.3): a named one's when a
