@@ -774,7 +774,7 @@ impl Checker<'_> {
         };
         if helpers.iter().any(|name| self.env.defines(name)) {
             // FTE-19.8: a conversion opcode is the helper's call of the value; a store's
-            // conversion is not followed yet.
+            // conversion is not modelled yet.
             let helper = helpers.iter().find_map(|name| self.env.helper(name));
             if let (Some(function), Op::ConvItof | Op::ConvFtoi | Op::ConvUf) = (helper, op) {
                 let called = self.helper_statements(function, &[value], span);

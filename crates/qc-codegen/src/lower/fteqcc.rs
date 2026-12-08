@@ -7,8 +7,8 @@
 //! The statements FTEQCC emits for a body, lowered from its typed tree (ADR-0032).
 //!
 //! The lowering covers the constructs ported so far. A body with any other stops at a [`Gap`],
-//! and its statements are still the ones the checker generated, until the lowering covers every
-//! construct (L-109).
+//! which the compiler reports as an internal error, until the lowering covers every construct
+//! (L-109).
 
 use crate::ir::{
     BodyStatement, Effect, Immediate, ImmediateKind, Name, StatementIndex, StringIndex,
@@ -105,8 +105,10 @@ pub enum Gap {
     /// A store the lowering does not cover: a conversion, a target that is no definition, or
     /// an opcode of another kind.
     Store,
-    /// FTEF-27.5: a statement of this opcode, which the target where it is written lacks: FTEQCC
-    /// reports it ("not valid for target"), and the checker does not for every construct yet.
+    /// FTEF-27.5: a statement of this opcode, which the target where it is written lacks. The
+    /// checker is to report such a statement ("not valid for target") from its model of the
+    /// emitted code, so that the body has an error before it is lowered; this gap is a
+    /// construct whose check does not.
     Target(Op),
 }
 

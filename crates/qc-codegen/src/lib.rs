@@ -3,9 +3,10 @@
 //! The QuakeC compiler's code generator: a module the semantic model resolved, lowered to a
 //! version 6 `progs.dat` as id's `qcc` writes it.
 //!
-//! The semantic model lowers each function body into its intermediate layer as it checks it
-//! (`qc_sema::ir`, `TypedBody::generated`): the statements `qcc` or FTEQCC emits for it, in
-//! order, emulations included, with operands that name values. This crate reads each compiled
+//! Each function body's typed tree, which the semantic model records as it checks it
+//! (`qc_sema::TypedBody`), is lowered here into the intermediate layer ([`ir`], `lower/`): the
+//! statements `qcc` or FTEQCC emits for it, in order, emulations included, with operands that
+//! name values. This crate reads each compiled
 //! file's declarations, the expansion the semantic model read (QC-9.16), in the order `qcc`'s
 //! parser meets them, and takes the definition each name is from the semantic model (QC-12). It
 //! builds what `qcc` builds, in the same order: the definition list and the global area, where
@@ -306,9 +307,9 @@ pub enum Internal {
     Unsupported,
     /// A part of a construct the parser left out.
     Unlowered,
-    /// A body the semantic model did not follow in full, which no statement of the
-    /// intermediate layer writes (`docs/design/back-end.md`).
-    Unfollowed,
+    /// A body no statements are written for: a function with no typed body, a construct `qcc`
+    /// has no statements of, or statements that name a value none of them makes.
+    Unwritable,
     /// A call that passes, or stops before, a parameter default this compiler keeps and the
     /// semantic model did not know of (FTE-18.7, FTE-18.8).
     DefaultUnknown,

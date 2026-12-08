@@ -776,11 +776,11 @@ impl<'a> Compiler<'a> {
                 self.body_first = self.program.statements.len();
                 self.body_return = Some(ValueType::Of(function_type.ret.clone()));
                 self.ret_local = None;
-                // Every body is written from its generated statements, the intermediate
-                // layer's whole body; one the semantic model did not check is not lowered.
+                // Every body is written from its lowering; a function with no typed body has
+                // none.
                 let typed = self
                     .typed_body()
-                    .ok_or(Abort::Internal(Internal::Unfollowed, span))?;
+                    .ok_or(Abort::Internal(Internal::Unwritable, span))?;
                 let function = self.lowered_function().at(span)?;
                 let lowered = Body::lowered(typed, self.dialect, &function).at(span)?;
                 self.write_body(&lowered, Some(body), span)?;

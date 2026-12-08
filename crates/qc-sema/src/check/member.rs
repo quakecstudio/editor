@@ -362,7 +362,8 @@ impl Checker<'_> {
             }
             ast::Expr::Paren(paren) => {
                 // GMQ-22.3: an element of an array of fields is the field its index names, which
-                // the array's accessor gives; the body is not followed.
+                // the array's accessor gives; the tree leaves it out
+                // ([`Omission::PickedField`]).
                 if let Some(picked) = self.picked_field(selector) {
                     // The selector and the element in it are nodes of the tree, each the
                     // field the element is, though the check reads only the index.
@@ -709,7 +710,7 @@ impl Checker<'_> {
     /// FTEF-24.4: a struct's or union's member, found in it or its parents, and its offset in
     /// units of its alignment, with that alignment, when the model lays the struct out
     /// (FTEF-6.19). One it does not have is reported by the resolver (FTEF-6.42), and its value
-    /// is not followed.
+    /// is not modelled.
     fn struct_member(&mut self, ty: &Type, selector: &ast::Expr) -> (Value, Option<(u32, u32)>) {
         let Some((name, _)) = selector_name(selector) else {
             return (Value::unknown(), None);

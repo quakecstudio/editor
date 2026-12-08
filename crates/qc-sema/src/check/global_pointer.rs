@@ -24,8 +24,8 @@ impl Checker<'_> {
     /// FTEF-31.44: `QCC_DP_GlobalAddress`: the number of the global `element` is at, an
     /// integer immediate of the array's first global (`QCC_MakeGAddress(type_integer,
     /// base.sym, 0, 0)`), the element's word in the definition added by `OP_ADD_I` when it is
-    /// not the first, then `index` added by `OP_ADD_I`. `None`, not followed, for an element
-    /// of no definition.
+    /// not the first, then `index` added by `OP_ADD_I`. `None` for an element of no
+    /// definition, whose number the model does not take.
     fn global_number(
         &mut self,
         element: &Value,

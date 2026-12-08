@@ -29,7 +29,7 @@ impl Compiler<'_> {
     /// of its name, the origin of the statements before its first source statement. `syntax` is
     /// the body's text, none for a class's spawn function (FTEF-9.27).
     ///
-    /// [`Internal::Unfollowed`] for a body [`writable`] refuses, and
+    /// [`Internal::Unwritable`] for a body [`writable`] refuses, and
     /// [`Internal::DefaultUnknown`] for one whose calls pass a default the semantic model did
     /// not know of.
     pub(super) fn write_body(
@@ -41,7 +41,7 @@ impl Compiler<'_> {
         // A bare `return` names the `ret*` local under FTEQCC (FTE-18.10); id's `qcc` writes
         // `RETURN` of nothing whatever the function returns (QC-13.8).
         if !body.writable(self.bare_return_kind()) {
-            return Err(Internal::Unfollowed).at(named);
+            return Err(Internal::Unwritable).at(named);
         }
         if !self.defaults_kept(body) {
             return Err(Internal::DefaultUnknown).at(named);

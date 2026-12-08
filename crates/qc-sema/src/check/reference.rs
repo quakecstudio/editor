@@ -339,7 +339,7 @@ impl Checker<'_> {
         };
         // An element is the word of its array it is packed in (`ret.ofs += bitofs>>5`).
         // A narrow member of a struct that is an element, and a narrow member array's element,
-        // whose index counts words, are not followed.
+        // whose index counts words, are not modelled.
         Some(match &lhs.reference {
             Reference::Element(_) if self.narrow_array(lhs) => Value {
                 reference: Reference::Global,
@@ -488,7 +488,7 @@ impl Checker<'_> {
             };
             // FTEF-31.46: without `OP_LOADA_*`, DarkPlaces' `OP_GLOAD_*` of the global's
             // number (`accel = QCC_OPCodeValid(&pr_opcodes[OP_GLOAD_F])&&!base.sym->temp?3:1`);
-            // a temporary's element is not followed.
+            // a temporary's element is not modelled.
             if self.reads_by_global_number(span) {
                 if self.global {
                     return Ok(ArrayRead::Indexed);
@@ -807,7 +807,7 @@ impl Checker<'_> {
                 }
             }
             ArrayRead::Indexed => {}
-            // A field the getter returns is not followed to the read or store of it.
+            // A field the getter returns is not modelled as far as the read or store of it.
             ArrayRead::Called | ArrayRead::Block => {}
         }
         Ok(base)
@@ -1558,7 +1558,7 @@ impl Checker<'_> {
             return Ok(None);
         }
         // A target that reads elements by the array's functions divides the index by the
-        // element's words for them (`OP_DIV_F`), which is not followed.
+        // element's words for them (`OP_DIV_F`), which is not modelled.
         if !self.env.target_at(span.start).indexes_words() {
             return Ok(None);
         }
@@ -1686,7 +1686,7 @@ impl Checker<'_> {
                     ..address
                 });
             }
-            // A narrow member array's index is in words: not followed.
+            // A narrow member array's index is in words: not modelled.
             let own = matches!(&value.reference, Reference::Element(element) if !element.vector)
                 && value.bitfield.is_none()
                 && word == Some(0);
@@ -2123,7 +2123,7 @@ pub(super) fn narrow_bits(ty: &Type) -> Option<u32> {
 
 /// How `QCC_LoadFromArray` read an element at an index that is no constant (FTEF-31.2).
 pub(super) enum ArrayRead {
-    /// As an index into the array's own words, or not followed: the element is the array's.
+    /// As an index into the array's own words, or not modelled: the element is the array's.
     Indexed,
     /// By the array's getter, whose value is in the return global (FTEF-19.78).
     Called,

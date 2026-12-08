@@ -406,7 +406,7 @@ impl Checker<'_> {
             let Some(reference) = reference.as_ref().filter(|_| comes_back) else {
                 continue;
             };
-            // An out parameter in a slot from the ninth on is not followed: FTEQCC reads it
+            // An out parameter in a slot from the ninth on is not modelled: FTEQCC reads it
             // past the eight slots (`d.sym = &def_parms[parm]` with no `$parmN`).
             if slot > u32::from(MAX_PARMS) && !self.global {
                 continue;

@@ -155,7 +155,7 @@ fn a_state_header_lowers_to_the_first_statement() {
 
 // spec FTE-2.1: `for` is FTEQCC's, which `qcc` reports and has no statements of.
 #[test]
-fn a_construct_qcc_has_no_statements_of_is_unfollowed() {
+fn a_construct_qcc_has_no_statements_of_is_unwritable() {
     let index = index("float g;\nvoid() t = { for (g = 0; g < 2; g = g + 1) g = 1; };\n");
     let typed = index
         .definitions()
@@ -163,12 +163,12 @@ fn a_construct_qcc_has_no_statements_of_is_unfollowed() {
         .unwrap();
     assert_eq!(
         lower::vanilla(typed.tree()),
-        Err(crate::Internal::Unfollowed)
+        Err(crate::Internal::Unwritable)
     );
 }
 
 // spec FTEF-34.1: under FTEQCC an empty body and a bare `return` from a function of no value
-// lower to the checker's statements; a body with a construct not covered yet is copied.
+// lower to their statements; a body with a construct not covered yet is refused.
 // spec FTEF-32.27: each argument is stored to its slot by its size, then the call.
 // spec FTEF-34.2: `if` is the jump the check chose, and a `GOTO` past `else`.
 // spec FTEF-26.2: an operand a constant leaves unchanged is the operator's value.

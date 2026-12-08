@@ -498,7 +498,7 @@ impl Checker<'_> {
         let through = match &lhs.reference {
             Reference::Field(_) if !self.global => Through::Field,
             Reference::Field(_) => return Ok(Some(Compounded::Unchecked)),
-            // What is narrower than a word is addressed in bytes, which is not followed here.
+            // What is narrower than a word is addressed in bytes, which is not modelled here.
             Reference::Pointer(pointer)
                 if !self.global
                     && pointer.pointer.is_some()
@@ -934,7 +934,7 @@ impl Checker<'_> {
 
     /// FTE-13.1: `vector v = {x, y, z};` of a local not `static`, each element read and
     /// stored to its component in turn by `STORE_F`, as `QCC_PR_ParseInitializerType` stores an
-    /// aggregate's elements; any other aggregate is not followed.
+    /// aggregate's elements; the tree leaves any other aggregate out ([`Omission::Braces`]).
     fn vector_aggregate(
         &mut self,
         declarator: &ast::Declarator,
@@ -985,8 +985,8 @@ impl Checker<'_> {
 
     /// A vector's braces, read as an array of up to three floats ("vectors can be treated as
     /// an array of 3 floats", FTE-14.10): each value cast to a float and stored to its word,
-    /// or folded into the statement that made it; a word none is given is not filled. More
-    /// parts, or braces of their own, are not followed.
+    /// or folded into the statement that made it; a word none is given is not filled. The tree
+    /// leaves out more parts, or braces of their own ([`Omission::Braces`]).
     fn vector_parts(&mut self, parts: Vec<Option<Part>>) -> Result<(), Fatal> {
         if parts.len() > qc_types::PROGS_VECTOR_SLOTS {
             self.record.omit(Omission::Braces);
@@ -1032,7 +1032,7 @@ impl Checker<'_> {
 
     /// FTEF-31.37: `target` as a store writes it, a pointer's index made an integer once
     /// (`QCC_StoreToRef`'s `QCC_SupplyConversion(dest->index, ev_integer, true)`), by
-    /// [`Checker::store_to_ref`]. An index converted by emulation is not followed: such a target
+    /// [`Checker::store_to_ref`]. An index converted by emulation is not modelled: such a target
     /// has no store at an offset to write.
     pub(super) fn store_target(&mut self, target: &Value, span: Span) -> Result<Value, Fatal> {
         let Reference::Pointer(pointer) = &target.reference else {
@@ -1203,8 +1203,9 @@ impl Checker<'_> {
     /// (FTE-14.10): each part is its member's, in the
     /// members' order or the one a `.name =` gives it, a value read and stored to the member's
     /// words and a member's own braces read as its type's; then each member at a word no
-    /// part was stored at is stored a zero, so a union's other members are not. Braces of
-    /// more parts than members, and a value for a member that is an array, are not followed.
+    /// part was stored at is stored a zero, so a union's other members are not. The tree
+    /// leaves out braces of more parts than members, and a value for a member that is an array
+    /// ([`Omission::Braces`]).
     fn struct_aggregate(&mut self, aggregate: &ast::AggregateInit, ty: &Type) -> Result<(), Fatal> {
         let Some(members) = self.env.members(ty) else {
             self.record.omit(Omission::Braces);
@@ -1282,7 +1283,8 @@ impl Checker<'_> {
 
     /// The braces of one member of a struct's braces: a struct's or a union's are its own members' ([`Checker::struct_aggregate`]),
     /// a vector's up to three floats, each stored by `STORE_F` (FTE-13.1), and an array's its
-    /// elements, each a value or braces of the element's type. Any other is not followed.
+    /// elements, each a value or braces of the element's type. The tree leaves any other out
+    /// ([`Omission::Braces`]).
     fn member_braces(
         &mut self,
         braces: &ast::AggregateInit,
@@ -1439,9 +1441,9 @@ impl Checker<'_> {
         }
     }
 
-    /// The one statement of [`Checker::store_steps`], or, where there are more, a body that
-    /// is not followed: a site that writes one statement does not make the others.
-    fn store_or_refuse(&mut self, by_size: Option<u32>, ty: &Type, span: Span) -> Op {
+    /// The one statement of [`Checker::store_steps`]; where there are more, `OP_STORE_F`
+    /// stands for them all, since a site that writes one statement does not model the others.
+    fn one_store(&mut self, by_size: Option<u32>, ty: &Type, span: Span) -> Op {
         match self.store_steps(by_size, ty, span).as_slice() {
             [(op, _)] => *op,
             _ => Op::StoreF,
@@ -1449,10 +1451,10 @@ impl Checker<'_> {
     }
 
     /// The one statement that stores a value of type `ty` to a definition
-    /// ([`Checker::store_or_refuse`]).
+    /// ([`Checker::one_store`]).
     pub(super) fn store_of(&mut self, ty: &Type, span: Span) -> Op {
         let by_size = self.copied_by_size(ty);
-        self.store_or_refuse(by_size, ty, span)
+        self.one_store(by_size, ty, span)
     }
 
     /// FTEF-32.4: a local's initialiser, `QCC_PR_ParseDefs`'s store to the new local: the value
@@ -1586,14 +1588,14 @@ impl Checker<'_> {
         }
         // FTE-14.9: a struct's or a union's initialiser of its own type is copied by
         // `QCC_PR_GenerateInitializerType`'s statements; any
-        // other is not followed.
+        // other is not modelled.
         if matches!(self.etype(&ty), Some(Etype::Struct | Etype::Union)) {
             let local = declarator
                 .name()
                 .filter(|name| !self.env.local_static(name.span().start))
                 .and_then(|name| self.env.reference(name.span().start));
             // The value a definition holds, or a statement made, whose words are its own; a
-            // call's value in the return global is not followed yet.
+            // call's value in the return global is not modelled yet.
             let own_words = !value.returned && matches!(value.sym, Sym::Def(..) | Sym::Temp);
             if local.is_some()
                 && self.env.typecmp(&value.ty, &ty)

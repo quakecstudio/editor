@@ -646,7 +646,7 @@ impl<'e> Checker<'e> {
         let Some(spelling) = binary_spelling(op) else {
             return Ok(None);
         };
-        // An array named bare is its head, a pointer (`REF_ARRAYHEAD`), which is not followed.
+        // An array named bare is its head, a pointer (`REF_ARRAYHEAD`), which is not modelled.
         if lhs.ty == Type::Unknown
             || rhs.ty == Type::Unknown
             || lhs.is_array_head()

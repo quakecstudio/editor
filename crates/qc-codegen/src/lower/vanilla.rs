@@ -17,7 +17,7 @@ use super::Body;
 use crate::Internal;
 
 /// QC-13 to QC-18: the statements id's `qcc` emits for the body whose typed tree is `tree`;
-/// [`Internal::Unfollowed`] for a construct `qcc` has no statements of.
+/// [`Internal::Unwritable`] for a construct `qcc` has no statements of.
 pub(crate) fn vanilla(tree: &Tree) -> Result<Body, Internal> {
     let mut lowering = Vanilla {
         tree,
@@ -201,7 +201,7 @@ impl<'t> Vanilla<'t> {
             | Stmt::State
             | Stmt::Thinktime
             | Stmt::Using
-            | Stmt::Asm => return Err(Internal::Unfollowed),
+            | Stmt::Asm => return Err(Internal::Unwritable),
         }
         Ok(())
     }
@@ -236,7 +236,7 @@ impl<'t> Vanilla<'t> {
                 | Init::Other,
                 _,
             ) => {
-                return Err(Internal::Unfollowed);
+                return Err(Internal::Unwritable);
             }
         }
         Ok(())
@@ -273,7 +273,7 @@ impl<'t> Vanilla<'t> {
             | Expr::Empty
             | Expr::Braces
             | Expr::Designated
-            | Expr::Prior => Err(Internal::Unfollowed),
+            | Expr::Prior => Err(Internal::Unwritable),
         }
     }
 
@@ -295,14 +295,14 @@ impl<'t> Vanilla<'t> {
                     | ConstType::Int64
                     | ConstType::Uint64
                     | ConstType::Double
-                    | ConstType::String => return Err(Internal::Unfollowed),
+                    | ConstType::String => return Err(Internal::Unwritable),
                 };
                 Name::Immediate(Immediate {
                     kind,
                     words: constant.words(),
                 })
             }
-            (None, None) => return Err(Internal::Unfollowed),
+            (None, None) => return Err(Internal::Unwritable),
         };
         let at = self.next();
         self.body.effects.push((at, Effect::Make(name)));
@@ -314,7 +314,7 @@ impl<'t> Vanilla<'t> {
         node.typed
             .def
             .map(|def| Name::Def(def, 0))
-            .ok_or(Internal::Unfollowed)
+            .ok_or(Internal::Unwritable)
     }
 
     /// QC-16.4: `NOT_*` of the operand, by its type, into a new temporary.
@@ -327,7 +327,7 @@ impl<'t> Vanilla<'t> {
             Some(Type::Simple(SimpleType::String)) => Op::NotS,
             Some(Type::Simple(SimpleType::Entity)) => Op::NotEnt,
             Some(Type::Function(_)) => Op::NotFnc,
-            _ => return Err(Internal::Unfollowed),
+            _ => return Err(Internal::Unwritable),
         };
         Ok(self.made(opcode, named, None))
     }
@@ -339,7 +339,7 @@ impl<'t> Vanilla<'t> {
         let left = self.expr(lhs)?;
         let rhs = self.child(node, 1)?;
         let right = self.expr(rhs)?;
-        let opcode = node.typed.opcode.ok_or(Internal::Unfollowed)?;
+        let opcode = node.typed.opcode.ok_or(Internal::Unwritable)?;
         Ok(self.made(opcode, left, Some(right)))
     }
 
@@ -351,7 +351,7 @@ impl<'t> Vanilla<'t> {
         let through = self.is_field(lhs)? && self.address_of_last();
         let rhs = self.child(node, 1)?;
         let value = self.expr(rhs)?;
-        let store = node.typed.opcode.ok_or(Internal::Unfollowed)?;
+        let store = node.typed.opcode.ok_or(Internal::Unwritable)?;
         let opcode = if through { store_through(store) } else { store };
         self.push(opcode, [Some(value), Some(target), None]);
         Ok(value)
@@ -394,7 +394,7 @@ impl<'t> Vanilla<'t> {
         let entity = self.expr(base)?;
         let selector = self.child(node, 1)?;
         let field = self.expr(selector)?;
-        let opcode = match node.typed.ty.as_ref().ok_or(Internal::Unfollowed)? {
+        let opcode = match node.typed.ty.as_ref().ok_or(Internal::Unwritable)? {
             Type::Simple(SimpleType::Vector) => Op::LoadV,
             Type::Simple(SimpleType::String) => Op::LoadS,
             Type::Simple(SimpleType::Entity) => Op::LoadEnt,
@@ -416,7 +416,7 @@ impl<'t> Vanilla<'t> {
             let value = self.expr(arg)?;
             self.push(Op::StoreV, [Some(value), Some(Name::Parameter(slot)), None]);
         }
-        let call = Op::CALLS.get(args.len()).ok_or(Internal::Unfollowed)?;
+        let call = Op::CALLS.get(args.len()).ok_or(Internal::Unwritable)?;
         self.push(*call, [Some(function), None, None]);
         Ok(Name::Return)
     }
