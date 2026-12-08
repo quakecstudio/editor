@@ -1,0 +1,27 @@
+t1: Ok(Body { statements: [
+    BodyStatement { op: Call1h, a: Some(Def(DefId(10), 0)), b: Some(Def(DefId(1), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 263)] })
+t2: Ok(Body { statements: [
+    BodyStatement { op: Call1h, a: Some(Def(DefId(10), 0)), b: Some(Def(DefId(2), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 288)] })
+t3: Ok(Body { statements: [
+    BodyStatement { op: Call1h, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(3), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 313)] })
+t4: Ok(Body { statements: [
+    BodyStatement { op: Call1h, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(4), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 339)] })
+t5: Ok(Body { statements: [
+    BodyStatement { op: Call1h, a: Some(Def(DefId(12), 0)), b: Some(Def(DefId(2), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 364)] })
+t6: Ok(Body { statements: [
+    BodyStatement { op: Call1h, a: Some(Def(DefId(12), 0)), b: Some(Def(DefId(1), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 389)] })
+t7: Ok(Body { statements: [
+    BodyStatement { op: Call1h, a: Some(Def(DefId(11), 0)), b: Some(Def(DefId(8), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 414)] })
+t8: Ok(Body { statements: [
+    BodyStatement { op: Call2h, a: Some(Def(DefId(13), 0)), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: Some(Default(1)) },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 439)] })
+t9: Ok(Body { statements: [
+    BodyStatement { op: Call1h, a: Some(Def(DefId(14), 0)), b: Some(Def(DefId(9), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 463)] })

@@ -136,8 +136,6 @@ struct Vanilla<'e> {
     effects: Vec<(u32, ir::Effect)>,
     /// The bytes of each string literal named.
     strings: Vec<Vec<u8>>,
-    /// Whether every statement is in `generated`.
-    followed: bool,
     /// The opcode of each binary operator, by its token's span (QC-16.1).
     opcodes: HashMap<(usize, usize), Op>,
     /// Each binary operator's fragment, its one statement (`docs/design/back-end.md`).
@@ -159,7 +157,6 @@ pub(super) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
         locals: Vec::new(),
         effects: Vec::new(),
         strings: Vec::new(),
-        followed: true,
         opcodes: HashMap::new(),
         returned: None,
         tree: tree::Builder::default(),
@@ -210,7 +207,7 @@ pub(super) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
         origins: checker.origins,
         locals: checker.locals,
         start: body.syntax().span().start,
-        followed: checker.followed,
+        complete: true,
         effects: checker.effects,
         tree: checker.tree.finish(tree::Context::default()),
     }
@@ -297,7 +294,7 @@ impl Vanilla<'_> {
             }
             ast::Stmt::Local(local) => self.local(local),
             ast::Stmt::Empty(_) => {}
-            _ => self.followed = false,
+            _ => {}
         }
         Ok(())
     }
@@ -336,7 +333,7 @@ impl Vanilla<'_> {
                     self.effects
                         .push((at, ir::Effect::Constant(ir::Name::Def(def, 0))));
                 }
-                (Some(_), _) => self.followed = false,
+                (Some(_), _) => {}
             }
         }
     }
@@ -384,11 +381,8 @@ impl Vanilla<'_> {
 
     /// Records that the value of the expression at `span` is `name`.
     fn name_span(&mut self, span: Span, name: Option<ir::Name>) {
-        match name {
-            Some(name) => {
-                self.names.insert((span.start, span.end), name);
-            }
-            None => self.followed = false,
+        if let Some(name) = name {
+            self.names.insert((span.start, span.end), name);
         }
     }
 
@@ -780,11 +774,8 @@ impl Vanilla<'_> {
         }
         // QC-18.3, QC-18.4: `CALLn` of the callee; the call's value is the return global.
         let callee_name = callee_expr.and_then(|e| self.name(&e));
-        match call_opcode(args.len()) {
-            Some(op) => {
-                self.push(op, [callee_name, None, None]);
-            }
-            None => self.followed = false,
+        if let Some(op) = call_opcode(args.len()) {
+            self.push(op, [callee_name, None, None]);
         }
         self.name_span(span, Some(ir::Name::Return));
         self.returned = Some(function.ret.clone());

@@ -331,17 +331,17 @@ fn a_spawn_function_is_written_by_the_model() {
     assert_eq!(defined.spawn_functions(), []);
 }
 
-// spec FTEF-31.2: an array of fields read through an entity at an index that is no constant,
-// by the array's getter, is not followed to the field read, which would read the array's first
+// spec FTEF-31.2: an array of fields read through an entity at an index that is no constant is
+// recorded whole in the tree, as one at a constant index is
 #[test]
-fn a_field_array_element_by_its_getter_is_not_followed() {
+fn a_field_array_element_by_its_getter_is_recorded_whole() {
     let index = fte_index_of(
         "#pragma target fte\n.float arr[4];\nentity e;\nfloat r;\n\
          void f(int i) = { r = e.arr[i]; };\nvoid g() = { r = e.arr[1]; };\n",
     );
     let body = |name: &str| index.body(defs_named(&index, name)[0]).unwrap();
-    assert!(!body("f").followed());
-    assert!(body("g").followed());
+    assert!(body("f").complete());
+    assert!(body("g").complete());
 }
 
 // spec FTEF-17.1: a type's name may be declared again: a class forward, a typedef twice.
@@ -603,9 +603,9 @@ fn parameter_forms_resolve() {
 }
 
 // spec FTEF-29.24: a store through a pointer of a narrow integer, a 64-bit value or a struct is
-// followed, as a float's compound one is
+// recorded whole in the tree, as a float's compound one is
 #[test]
-fn every_store_through_a_pointer_is_followed() {
+fn every_store_through_a_pointer_is_recorded_whole() {
     let index = fte_index_of(
         "#pragma target fte_5768\n__int8 *pc;\nfloat *pf;\n__int64 *pl; __int64 l;\n\
          typedef struct { float a; float b; } two_t; two_t *pt; two_t t2; int i;\n\
@@ -614,6 +614,6 @@ fn every_store_through_a_pointer_is_followed() {
     );
     let body = |name: &str| index.body(defs_named(&index, name)[0]).unwrap();
     for name in ["m", "f", "w", "s"] {
-        assert!(body(name).followed(), "{name}");
+        assert!(body(name).complete(), "{name}");
     }
 }

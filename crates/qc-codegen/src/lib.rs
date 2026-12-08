@@ -73,7 +73,7 @@ pub use asm::{AsmDefs, AsmError};
 use dump::{ChainDef, MacroTableShape, Places};
 pub use dump::{Dump, DumpFile};
 pub use embed::{EmbedError, Embedded, Sources};
-pub use lower::{Body, Code, Divergence, Gap, LoweringReport, lowering_report};
+pub use lower::{Body, Code, Gap, LoweringReport, lowering_report};
 pub use precache::Precache;
 pub(crate) use precache::Precaches;
 pub use report::after_writing;
@@ -315,6 +315,9 @@ pub enum Internal {
     TooLarge,
     /// A body with a construct the lowering of the typed tree does not cover yet (ADR-0032).
     Uncovered(Gap),
+    /// A body whose typed tree the semantic model left incomplete, a part of it not laid out
+    /// (`qc_sema::TypedBody::complete`).
+    Incomplete,
 }
 
 /// Compiles `units`, a module's files in compilation order (QC-23.3), each already

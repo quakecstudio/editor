@@ -1112,6 +1112,10 @@ impl<'a> Resolver<'a> {
         let Some(def) = def else {
             return;
         };
+        // FTEF-21.41: `def->isstatic`, written so or made so by `#pragma defaultstatic`.
+        if statics {
+            self.index.statics.insert(def);
+        }
         if let Some(f) = self.fact_mut(def) {
             f.constant |= constant;
         }

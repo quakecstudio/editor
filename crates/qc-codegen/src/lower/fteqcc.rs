@@ -104,6 +104,9 @@ pub enum Gap {
     /// A store the lowering does not cover: a conversion, a target that is no definition, or
     /// an opcode of another kind.
     Store,
+    /// FTEF-27.5: a statement of this opcode, which the target where it is written lacks: FTEQCC
+    /// reports it ("not valid for target"), and the checker does not for every construct yet.
+    Target(Op),
 }
 
 /// The entity a field is read from or stored to: what a node names, or, in a class's member
@@ -178,7 +181,9 @@ impl Function<'_> {
             this: self.this(),
         };
         match lowering.body() {
-            Ok(()) => Ok(Ok(lowering.body)),
+            Ok(()) => Ok(lowering
+                .invalid_opcode()
+                .map_or(Ok(lowering.body), |op| Err(Gap::Target(op)))),
             Err(Stop::Gap(gap)) => Ok(Err(gap)),
             Err(Stop::Internal(internal)) => Err(internal),
         }
@@ -898,6 +903,23 @@ impl<'t> Fteqcc<'t, '_> {
                 _ => return Ok(false),
             }
         }
+    }
+
+    /// FTEF-27.5: the opcode of the first statement the target at its source statement lacks,
+    /// as `QCC_PR_Statement` checks each (`QCC_OPCodeValid`); statements before the first source
+    /// statement are read at that statement's target.
+    fn invalid_opcode(&self) -> Option<Op> {
+        let context = self.tree.context();
+        let first = self.body.origins.first().map(|&(_, start)| start)?;
+        self.body
+            .statements
+            .iter()
+            .enumerate()
+            .find_map(|(at, statement)| {
+                let at = StatementIndex::new(u32::try_from(at).ok()?);
+                let start = self.body.origin(at).unwrap_or(first);
+                (!context.target_at(start).valid(statement.op)).then_some(statement.op)
+            })
     }
 
     /// The index the next statement takes.

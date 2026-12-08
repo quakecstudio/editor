@@ -1,0 +1,16 @@
+a: Ok(Body { statements: [
+    BodyStatement { op: Cstate, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Immediate(Immediate { kind: Float, words: [1082130432, 0, 0] })), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Def(DefId(4), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(1, 109)] })
+b: Ok(Body { statements: [
+    BodyStatement { op: Cstate, a: Some(Immediate(Immediate { kind: Float, words: [1082130432, 0, 0] })), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [] })
+c: Ok(Body { statements: [
+    BodyStatement { op: Cstate, a: Some(Immediate(Immediate { kind: Float, words: [1082130432, 0, 0] })), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [] })
+d: Ok(Body { statements: [
+    BodyStatement { op: Cstate, a: Some(Def(DefId(5), 0)), b: Some(Def(DefId(6), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [] })
+e: Ok(Body { statements: [
+    BodyStatement { op: Cstate, a: Some(Immediate(Immediate { kind: Float, words: [1073741824, 0, 0] })), b: Some(Immediate(Immediate { kind: Float, words: [1073741824, 0, 0] })), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [] })

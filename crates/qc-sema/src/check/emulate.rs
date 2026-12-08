@@ -193,15 +193,14 @@ impl Checker<'_> {
             // value; the intermediate layer holds no fragment of it. `~a` is the subtraction
             // from -1 FTEQCC writes whatever `a` is (`case OP_BITNOT_F: op =
             // &pr_opcodes[OP_SUB_F]; var_b = var_a; var_a = QCC_MakeFloatConst(-1);`).
-            if !self.env.target_at(span.start).valid(op) {
-                if let Emulation::Complement(sub) = emulation(op) {
-                    let value = self.complement(sub, lhs, span);
-                    return Ok(Value {
-                        constness: Constness::Opaque,
-                        ..value
-                    });
-                }
-                self.followed = false;
+            if !self.env.target_at(span.start).valid(op)
+                && let Emulation::Complement(sub) = emulation(op)
+            {
+                let value = self.complement(sub, lhs, span);
+                return Ok(Value {
+                    constness: Constness::Opaque,
+                    ..value
+                });
             }
             // Its value decides no folding or emulation; the comparison warnings read no value.
             if self.env.target_at(span.start).valid(op) {
@@ -263,15 +262,11 @@ impl Checker<'_> {
             self.generate(op, span);
             return Ok(self.statement_temps(op, lhs, rhs, result));
         }
-        let before = self.generated.len();
         let emulated = self.emulate(op, lhs, rhs, span, result)?;
         // An emulation that generated no statement and left no constant or other value it names,
         // as `1i * f` folds to `f`, is one the code generator lowers itself, which the body does
         // not follow.
         let named = self.name_of(&emulated).is_some();
-        if self.generated.len() == before && emulated.known().is_none() && !named && !self.global {
-            self.followed = false;
-        }
         // A refused opcode is still the statement it was (`badopcode`), its result a temporary;
         // a helper's call leaves its value in the return global instead, and an emulation that
         // gives back a value the body names, as `1i * f` gives `f`, is that value.
@@ -785,7 +780,6 @@ impl Checker<'_> {
                     if matches!(op, Op::ModIf | Op::ModFi) {
                         return self.mixed_remainder(op, function, (lhs, rhs), result, span);
                     }
-                    self.followed = false;
                     return Ok(result);
                 }
                 let &[div, ref rest @ .., mul, sub] = steps else {
@@ -949,7 +943,6 @@ impl Checker<'_> {
         result: Value,
     ) -> Result<Value, Fatal> {
         if helper.is_some_and(|helper| self.env.defines(helper)) {
-            self.followed = false;
             return Ok(result);
         }
         let not_b = self.emit(not, rhs, &Value::unknown(), span)?;
@@ -1097,7 +1090,6 @@ impl Checker<'_> {
             _ => ("RShiftUInt", Op::DivU),
         };
         if self.env.defines(helper) {
-            self.followed = false;
             return Ok(result);
         }
         // A shift by a constant is a product or quotient by `QCC_MakeIntConst(1<<n)`; by

@@ -1,0 +1,14 @@
+t1: Ok(Body { statements: [
+    BodyStatement { op: Call2h, a: Some(Def(DefId(0), 0)), b: Some(String(StringIndex(0))), c: Some(String(StringIndex(1))) },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [[116, 49], [120]], translated: [], origins: [(0, 58)] })
+t2: Ok(Body { statements: [
+    BodyStatement { op: StoreS, a: Some(String(StringIndex(0))), b: Some(Def(DefId(1), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [[116, 50]], translated: [], origins: [(0, 94)] })
+t3: Ok(Body { statements: [
+    BodyStatement { op: StoreS, a: Some(String(StringIndex(0))), b: Some(Def(DefId(5), 0)), c: None },
+    BodyStatement { op: StoreS, a: Some(Def(DefId(5), 0)), b: Some(Def(DefId(1), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [(0, Make(Def(DefId(5), 0)))], strings: [[116, 51]], translated: [], origins: [(0, 125), (1, 152)] })
+t4: Ok(Body { statements: [
+    BodyStatement { op: Call2h, a: Some(Def(DefId(0), 0)), b: Some(Def(DefId(6), 0)), c: Some(Def(DefId(7), 0)) },
+    BodyStatement { op: StoreS, a: Some(Def(DefId(6), 0)), b: Some(Def(DefId(1), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 214), (1, 224)] })

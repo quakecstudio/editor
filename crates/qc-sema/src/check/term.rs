@@ -563,17 +563,6 @@ impl Checker<'_> {
         );
         let value = self.expr_of(sizeof.operand())?;
         if self.generated.len() > before {
-            // A branch's steps are kept by its statements too, which are gone: an operand
-            // that branches is not followed.
-            let jumps = |name: Option<ir::Name>| matches!(name, Some(ir::Name::Jump(_)));
-            if self
-                .generated
-                .iter()
-                .skip(before)
-                .any(|s| jumps(s.a) || jumps(s.b) || jumps(s.c))
-            {
-                self.followed = false;
-            }
             let effects = self.dropped_effects(before);
             self.generated.truncate(before);
             let at = self.next_made();

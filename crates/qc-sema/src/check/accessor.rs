@@ -132,7 +132,6 @@ impl Checker<'_> {
             .and_then(|def| self.env.definition(def))
             .map(|definition| definition.ty.clone());
         let (Some(callee), Some(Type::Function(function))) = (callee, ty) else {
-            self.followed = false;
             return None;
         };
         let defaulted = vec![false; args.len()];

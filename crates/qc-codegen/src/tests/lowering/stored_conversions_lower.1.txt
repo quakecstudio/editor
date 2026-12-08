@@ -1,0 +1,13 @@
+t: Ok(Body { statements: [
+    BodyStatement { op: StorefI, a: Some(Def(DefId(1), 0)), b: Some(Def(DefId(0), 0)), c: Some(Immediate(Immediate { kind: Integer, words: [0, 0, 0] })) },
+    BodyStatement { op: StoreFnc, a: Some(Immediate(Immediate { kind: Integer, words: [0, 0, 0] })), b: Some(Def(DefId(2), 0)), c: None },
+    BodyStatement { op: StoreS, a: Some(Immediate(Immediate { kind: Integer, words: [0, 0, 0] })), b: Some(Def(DefId(3), 0)), c: None },
+    BodyStatement { op: StoreV, a: Some(Immediate(Immediate { kind: Vector, words: [0, 0, 0] })), b: Some(Def(DefId(4), 0)), c: None },
+    BodyStatement { op: StoreV, a: Some(Immediate(Immediate { kind: Vector, words: [1073741824, 1073741824, 1073741824] })), b: Some(Def(DefId(4), 0)), c: None },
+    BodyStatement { op: StorefV, a: Some(Def(DefId(1), 0)), b: Some(Def(DefId(8), 0)), c: Some(Immediate(Immediate { kind: Vector, words: [1065353216, 1065353216, 1065353216] })) },
+    BodyStatement { op: StorefS, a: Some(Def(DefId(1), 0)), b: Some(Def(DefId(12), 0)), c: Some(Immediate(Immediate { kind: Integer, words: [0, 0, 0] })) },
+    BodyStatement { op: MulFv, a: Some(Def(DefId(13), 0)), b: Some(Immediate(Immediate { kind: Vector, words: [1065353216, 1065353216, 1065353216] })), c: Some(Def(DefId(4), 0)) },
+    BodyStatement { op: MulIv, a: Some(Def(DefId(14), 0)), b: Some(Immediate(Immediate { kind: Vector, words: [1065353216, 1065353216, 1065353216] })), c: Some(Def(DefId(4), 0)) },
+    BodyStatement { op: MulFv, a: Some(Def(DefId(13), 0)), b: Some(Immediate(Immediate { kind: Vector, words: [1065353216, 1065353216, 1065353216] })), c: Some(Made(9)) },
+    BodyStatement { op: StorefV, a: Some(Def(DefId(1), 0)), b: Some(Def(DefId(8), 0)), c: Some(Made(9)) },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [(3, Make(Immediate(Immediate { kind: Vector, words: [0, 0, 0] }))), (4, Make(Immediate(Immediate { kind: Vector, words: [1073741824, 1073741824, 1073741824] }))), (5, Make(Immediate(Immediate { kind: Vector, words: [1065353216, 1065353216, 1065353216] })))], strings: [], translated: [], origins: [(0, 111), (1, 129), (2, 138), (3, 147), (4, 154), (5, 161), (6, 174), (7, 189), (8, 196), (9, 203)] })

@@ -387,18 +387,19 @@ impl<'a> Compiler<'a> {
             if nested {
                 continue;
             }
-            let is_static = Qualifier::Static.declares(local.syntax());
             for declarator in local.declarators() {
                 let init = declarator.initializer();
                 let Some(name) = declarator.name() else {
                     continue;
                 };
+                let id = self.def_of(&name)?;
+                // Written `static` or made so by `#pragma defaultstatic` (FTEF-21.14).
+                let is_static = self.index.is_static(id);
                 // A nested function's local is stored at run time (FTEF-18.2), a static one's
                 // word holds its record's number, so only the static takes storage now.
                 if matches!(init, Some(ast::Initializer::Body(_))) && !is_static {
                     continue;
                 }
-                let id = self.def_of(&name)?;
                 if is_static || (init.is_some() && self.index.is_constant(id)) {
                     let place = self.program.get_def(self.index, id).at(name.span())?;
                     // A `static` local's aggregate is its initial value, as a global's is.

@@ -34,7 +34,6 @@ impl Checker<'_> {
         span: Span,
     ) -> Result<Option<Value>, Fatal> {
         let Sym::Def(def, _, word) = element.sym else {
-            self.followed = false;
             return Ok(None);
         };
         // The number is a constant laid out later, whose value nothing reads.
@@ -71,7 +70,6 @@ impl Checker<'_> {
         let ty = self.stored_type(lhs, source).clone();
         // A type of no known shape is reported where it is named.
         let Some(etype) = self.etype_of(&ty) else {
-            self.followed = false;
             return Ok(());
         };
         let op = match self.small_bits(lhs, source).is_none().then_some(etype) {
@@ -152,7 +150,6 @@ impl Checker<'_> {
         }
         // A type of no known shape is reported where it is named.
         let Some(etype) = self.etype_of(&element.ty) else {
-            self.followed = false;
             return Ok(None);
         };
         Ok(match etype {

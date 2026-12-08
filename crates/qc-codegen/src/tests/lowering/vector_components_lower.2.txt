@@ -1,0 +1,4 @@
+u: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Def(DefId(0), 4)), b: Some(Def(DefId(1), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(Def(DefId(1), 0)), b: Some(Def(DefId(0), 8)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [(0, Make(Immediate(Immediate { kind: Float, words: [1077936128, 0, 0] }))), (1, Make(Immediate(Immediate { kind: Float, words: [1086324736, 0, 0] })))], strings: [], translated: [], origins: [(0, 36), (1, 49)] })

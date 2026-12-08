@@ -102,7 +102,6 @@ impl Checker<'_> {
                 .and_then(|label| label.name.as_deref())
                 .and_then(|name| self.env.parameter(name));
             let Some(local) = local else {
-                self.followed = false;
                 continue;
             };
             for (op, word) in self.pieces(words, span) {
@@ -411,14 +410,12 @@ impl Checker<'_> {
             }
             ast::Stmt::Label(s) => {
                 // Labels and `goto`s are not followed statement by statement.
-                self.followed = false;
                 if let Some(name) = s.name() {
                     let made = self.next_made();
                     self.layout.label(name.text_lossless(), made);
                 }
             }
             ast::Stmt::Goto(s) => {
-                self.followed = false;
                 let name = s.label().map_or_default(|t| t.text_lossless());
                 let made = self.goto_made(Op::Goto);
                 self.layout.goto(name, line, made);
@@ -473,7 +470,6 @@ impl Checker<'_> {
             // slots (`p.sym = &def_parms[parm]`, by its size from there).
             let within = slot <= u32::from(crate::MAX_PARMS);
             let (Some(local), Ok(held), true) = (local, u8::try_from(held), within) else {
-                self.followed = false;
                 continue;
             };
             // FTEF-32.25: one of more statements than one in pieces, each to its word of its
@@ -522,7 +518,6 @@ impl Checker<'_> {
             // the body's end then returns the local (FTE-18.10).
             self.ret_local = true;
             if value.ty == Type::Unknown || ret == Type::Unknown {
-                self.followed = false;
                 return Ok(());
             }
             self.store_mismatch(&value, ir::Name::RET_LOCAL, &ret, span)?;
@@ -876,16 +871,6 @@ impl Checker<'_> {
         let mut step_statements = self
             .generated
             .split_off(before_step.min(self.generated.len()));
-        // A vector the step took is made where the step was read, which the moved statements
-        // would no longer follow.
-        let from = u32::try_from(before_step).unwrap_or(u32::MAX);
-        if self
-            .effects
-            .iter()
-            .any(|&(at, effect)| at >= from && matches!(effect, ir::Effect::Block(_)))
-        {
-            self.followed = false;
-        }
         self.statement_of(s.body());
         let next = self.here();
         // The step's statements move after the body's, and the values they make with them.

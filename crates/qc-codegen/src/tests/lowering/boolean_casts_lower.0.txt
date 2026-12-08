@@ -1,0 +1,21 @@
+fn: Ok(Body { statements: [
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [] })
+t: Ok(Body { statements: [
+    BodyStatement { op: NeF, a: Some(Def(DefId(0), 0)), b: Some(Immediate(Immediate { kind: Float, words: [0, 0, 0] })), c: Some(Made(0)) },
+    BodyStatement { op: MulF, a: Some(Made(0)), b: Some(Immediate(Immediate { kind: Integer, words: [1, 0, 0] })), c: Some(Made(1)) },
+    BodyStatement { op: DivF, a: Some(Made(1)), b: Some(Immediate(Immediate { kind: Integer, words: [1, 0, 0] })), c: Some(Def(DefId(10), 0)) },
+    BodyStatement { op: NeE, a: Some(Def(DefId(3), 0)), b: Some(Immediate(Immediate { kind: Integer, words: [0, 0, 0] })), c: Some(Def(DefId(10), 0)) },
+    BodyStatement { op: NeV, a: Some(Def(DefId(4), 0)), b: Some(Immediate(Immediate { kind: Vector, words: [0, 0, 0] })), c: Some(Made(4)) },
+    BodyStatement { op: MulF, a: Some(Made(4)), b: Some(Immediate(Immediate { kind: Integer, words: [1, 0, 0] })), c: Some(Def(DefId(1), 0)) },
+    BodyStatement { op: NeS, a: Some(Def(DefId(8), 0)), b: Some(Immediate(Immediate { kind: Integer, words: [0, 0, 0] })), c: Some(Made(6)) },
+    BodyStatement { op: MulF, a: Some(Made(6)), b: Some(Immediate(Immediate { kind: Integer, words: [1, 0, 0] })), c: Some(Def(DefId(1), 0)) },
+    BodyStatement { op: NeFnc, a: Some(Def(DefId(1), 0)), b: Some(Immediate(Immediate { kind: Integer, words: [0, 0, 0] })), c: Some(Made(8)) },
+    BodyStatement { op: MulF, a: Some(Made(8)), b: Some(Immediate(Immediate { kind: Integer, words: [1, 0, 0] })), c: Some(Def(DefId(1), 0)) },
+    BodyStatement { op: NeFnc, a: Some(Def(DefId(2), 0)), b: Some(Immediate(Immediate { kind: Integer, words: [0, 0, 0] })), c: Some(Def(DefId(10), 0)) },
+    BodyStatement { op: NeFnc, a: Some(Def(DefId(9), 0)), b: Some(Immediate(Immediate { kind: Integer, words: [0, 0, 0] })), c: Some(Made(11)) },
+    BodyStatement { op: MulF, a: Some(Made(11)), b: Some(Immediate(Immediate { kind: Integer, words: [1, 0, 0] })), c: Some(Def(DefId(1), 0)) },
+    BodyStatement { op: NeFnc, a: Some(Def(DefId(11), 0)), b: Some(Immediate(Immediate { kind: Integer, words: [0, 0, 0] })), c: Some(Made(13)) },
+    BodyStatement { op: MulF, a: Some(Made(13)), b: Some(Immediate(Immediate { kind: Integer, words: [1, 0, 0] })), c: Some(Def(DefId(1), 0)) },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Def(DefId(10), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Integer, words: [0, 0, 0] })), b: Some(Def(DefId(1), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [(1, Make(Immediate(Immediate { kind: Integer, words: [1, 0, 0] }))), (2, Make(Immediate(Immediate { kind: Integer, words: [1, 0, 0] }))), (5, Make(Immediate(Immediate { kind: Integer, words: [1, 0, 0] }))), (7, Make(Immediate(Immediate { kind: Integer, words: [1, 0, 0] }))), (9, Make(Immediate(Immediate { kind: Integer, words: [1, 0, 0] }))), (12, Make(Immediate(Immediate { kind: Integer, words: [1, 0, 0] }))), (14, Make(Immediate(Immediate { kind: Integer, words: [1, 0, 0] }))), (15, Make(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] }))), (16, Make(Immediate(Immediate { kind: Float, words: [0, 0, 0] }))), (16, Make(Immediate(Immediate { kind: Integer, words: [0, 0, 0] })))], strings: [], translated: [], origins: [(0, 104), (3, 118), (4, 135), (6, 149), (8, 166), (10, 180), (11, 197), (13, 211), (15, 226), (16, 243)] })

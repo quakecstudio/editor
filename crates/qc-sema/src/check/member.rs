@@ -306,9 +306,6 @@ impl Checker<'_> {
             Some(def) if field.reference == Reference::Global => (Some(def), None),
             _ => (None, self.name_of(&field)),
         };
-        if def.is_none() && selected.is_none() {
-            self.followed = false;
-        }
         let entity = self.read(base.clone(), span)?;
         let mut value = Value::field_of(&entity, label, Type::Simple(held), def);
         if let Reference::Field(slot) = &mut value.reference {
@@ -410,7 +407,7 @@ impl Checker<'_> {
                     let constant = at.known().and_then(Constant::eval_int);
                     let length = self.env.array_length(picked.def);
                     self.bounds(constant, length, picked.index.syntax().span());
-                    self.followed = false;
+                    self.complete = false;
                     return Ok(Value::field_of(
                         base,
                         picked.name,
@@ -436,9 +433,6 @@ impl Checker<'_> {
                     let (ty, def) = (value.ty.clone(), value.sym.def());
                     let read = self.read(value, span)?;
                     selected = self.name_of(&read);
-                    if selected.is_none() {
-                        self.followed = false;
-                    }
                     (ty, label, span, def)
                 } else {
                     (value.ty, label, span, value.sym.def())
@@ -533,10 +527,7 @@ impl Checker<'_> {
                 sym: Sym::Def(index, false, word),
                 ..Value::of(integer)
             },
-            _ => {
-                self.followed = false;
-                Value::of(integer)
-            }
+            _ => Value::of(integer),
         };
         let word = i32::try_from(word).unwrap_or_default();
         let added = self.generated.len();
@@ -1001,7 +992,6 @@ impl Checker<'_> {
                 && offset
                     .is_some_and(|(units, align)| units.saturating_mul(align) & WORD_MASK != 0) =>
             {
-                self.followed = false;
                 member
             }
             // `a[i].f` of an index no constant is the element at the index plus the
@@ -1013,20 +1003,15 @@ impl Checker<'_> {
             // member's word (`QCC_PR_ParseRefArrayPointer`'s `REF_FIELD`, whose index is the
             // field's definition at the member's offset); a field an index selected has no
             // definition to offset.
-            Reference::Field(of) => {
-                if of.selected.is_some() && word != 0 {
-                    self.followed = false;
-                }
-                Value {
-                    sym: base.sym,
-                    name: base.name.clone(),
-                    reference: Reference::Field(Box::new(FieldRef {
-                        element: Some(of.element.unwrap_or(0).saturating_add(word)),
-                        ..of.as_ref().clone()
-                    })),
-                    ..member
-                }
-            }
+            Reference::Field(of) => Value {
+                sym: base.sym,
+                name: base.name.clone(),
+                reference: Reference::Field(Box::new(FieldRef {
+                    element: Some(of.element.unwrap_or(0).saturating_add(word)),
+                    ..of.as_ref().clone()
+                })),
+                ..member
+            },
             // FTEF-6.48: a narrow integer member read directly, or of an element at a constant
             // index, is at its own bit of its word: FTEQCC carries its byte in the index
             // (`ofs+=(mbitofs>>3)`), which the store and the read make bits again (`idx *=
@@ -1268,9 +1253,6 @@ impl Checker<'_> {
                     // The array keeps what names the pointer, which its elements are read and
                     // stored through (FTEF-31.21); the array itself is no definition.
                     let through = self.name_of(base);
-                    if through.is_none() && !self.global {
-                        self.followed = false;
-                    }
                     return Ok(Value {
                         name: Some(base.label()),
                         reference: Reference::ArrayHead(Some(MemberArray { through, ..array })),

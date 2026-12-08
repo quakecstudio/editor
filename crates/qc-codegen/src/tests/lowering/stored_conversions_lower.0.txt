@@ -1,0 +1,18 @@
+t: Ok(Body { statements: [
+    BodyStatement { op: Address, a: Some(Def(DefId(1), 0)), b: Some(Def(DefId(0), 0)), c: Some(Made(0)) },
+    BodyStatement { op: StorepFnc, a: Some(Immediate(Immediate { kind: Integer, words: [0, 0, 0] })), b: Some(Made(0)), c: None },
+    BodyStatement { op: StoreFnc, a: Some(Immediate(Immediate { kind: Integer, words: [0, 0, 0] })), b: Some(Def(DefId(2), 0)), c: None },
+    BodyStatement { op: StoreS, a: Some(Immediate(Immediate { kind: Integer, words: [0, 0, 0] })), b: Some(Def(DefId(3), 0)), c: None },
+    BodyStatement { op: StoreV, a: Some(Immediate(Immediate { kind: Vector, words: [0, 0, 0] })), b: Some(Def(DefId(4), 0)), c: None },
+    BodyStatement { op: StoreV, a: Some(Immediate(Immediate { kind: Vector, words: [1073741824, 1073741824, 1073741824] })), b: Some(Def(DefId(4), 0)), c: None },
+    BodyStatement { op: Address, a: Some(Def(DefId(1), 0)), b: Some(Def(DefId(8), 0)), c: Some(Made(6)) },
+    BodyStatement { op: StorepV, a: Some(Immediate(Immediate { kind: Vector, words: [1065353216, 1065353216, 1065353216] })), b: Some(Made(6)), c: None },
+    BodyStatement { op: Address, a: Some(Def(DefId(1), 0)), b: Some(Def(DefId(12), 0)), c: Some(Made(8)) },
+    BodyStatement { op: StorepS, a: Some(Immediate(Immediate { kind: Integer, words: [0, 0, 0] })), b: Some(Made(8)), c: None },
+    BodyStatement { op: MulFv, a: Some(Def(DefId(13), 0)), b: Some(Immediate(Immediate { kind: Vector, words: [1065353216, 1065353216, 1065353216] })), c: Some(Def(DefId(4), 0)) },
+    BodyStatement { op: DivF, a: Some(Def(DefId(14), 0)), b: Some(Immediate(Immediate { kind: Integer, words: [1, 0, 0] })), c: Some(Made(11)) },
+    BodyStatement { op: MulFv, a: Some(Made(11)), b: Some(Immediate(Immediate { kind: Vector, words: [1065353216, 1065353216, 1065353216] })), c: Some(Def(DefId(4), 0)) },
+    BodyStatement { op: MulFv, a: Some(Def(DefId(13), 0)), b: Some(Immediate(Immediate { kind: Vector, words: [1065353216, 1065353216, 1065353216] })), c: Some(Made(13)) },
+    BodyStatement { op: Address, a: Some(Def(DefId(1), 0)), b: Some(Def(DefId(8), 0)), c: Some(Made(14)) },
+    BodyStatement { op: StorepV, a: Some(Made(13)), b: Some(Made(14)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [(4, Make(Immediate(Immediate { kind: Vector, words: [0, 0, 0] }))), (5, Make(Immediate(Immediate { kind: Vector, words: [1073741824, 1073741824, 1073741824] }))), (6, Make(Immediate(Immediate { kind: Vector, words: [1065353216, 1065353216, 1065353216] }))), (11, Make(Immediate(Immediate { kind: Integer, words: [1, 0, 0] })))], strings: [], translated: [], origins: [(0, 111), (2, 129), (3, 138), (4, 147), (5, 154), (6, 161), (8, 174), (10, 189), (11, 196), (13, 203)] })

@@ -1,0 +1,4 @@
+t: Ok(Body { statements: [
+    BodyStatement { op: MulF, a: Some(Def(DefId(4), 0)), b: Some(Immediate(Immediate { kind: Float, words: [1082130432, 0, 0] })), c: Some(Made(0)) },
+    BodyStatement { op: BitandF, a: Some(Def(DefId(4), 0)), b: Some(Immediate(Immediate { kind: Float, words: [1077936128, 0, 0] })), c: Some(Made(1)) },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [(1, Make(Immediate(Immediate { kind: Float, words: [1090519040, 0, 0] }))), (2, Make(Immediate(Immediate { kind: Float, words: [1082130432, 0, 0] })))], strings: [], translated: [], origins: [(0, 96), (1, 105), (1, 116), (2, 127), (2, 132)] })

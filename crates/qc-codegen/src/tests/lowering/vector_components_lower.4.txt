@@ -1,0 +1,6 @@
+u: Ok(Body { statements: [
+    BodyStatement { op: Boundcheck, a: Some(Def(DefId(2), 0)), b: Some(Count(3)), c: None },
+    BodyStatement { op: MulI, a: Some(Def(DefId(2), 0)), b: Some(Immediate(Immediate { kind: Integer, words: [3, 0, 0] })), c: Some(Made(1)) },
+    BodyStatement { op: AddI, a: Some(Made(1)), b: Some(Immediate(Immediate { kind: Integer, words: [2, 0, 0] })), c: Some(Made(2)) },
+    BodyStatement { op: LoadaF, a: Some(Def(DefId(0), 0)), b: Some(Made(2)), c: Some(Def(DefId(1), 0)) },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 43)] })

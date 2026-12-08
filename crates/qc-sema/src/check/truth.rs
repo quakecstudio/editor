@@ -510,9 +510,7 @@ impl Checker<'_> {
             self.compare_then_store((kept, kept_null), other, op, (before, result), span)?;
         if op.is_none() && stored.ty != Type::Unknown {
             let into = result.map(ir::Name::Made);
-            if !self.copy_steps(&stored, into, &steps) {
-                self.followed = false;
-            }
+            if !self.copy_steps(&stored, into, &steps) {}
         }
         Ok(value)
     }
@@ -587,9 +585,8 @@ impl Checker<'_> {
             (Some(Etype::Integer), Some(Etype::Float))
                 if !is_truth(&kept.ty) && !is_truth(&other.ty) =>
             {
-                match first_store.and_then(|at| self.generated.get_mut(at)) {
-                    Some(store) => store.op = Op::StoreIf,
-                    None => self.followed = false,
+                if let Some(store) = first_store.and_then(|at| self.generated.get_mut(at)) {
+                    store.op = Op::StoreIf
                 }
             }
             (
@@ -597,7 +594,7 @@ impl Checker<'_> {
                 Some(Etype::Integer | Etype::Uint | Etype::Int64 | Etype::Uint64),
             ) if kept_etype.map(Etype::words) == self.etype_of(&other.ty).map(Etype::words) => {}
             // Arms of two other basic types are reconciled in ways the body does not follow.
-            _ => self.followed = false,
+            _ => {}
         }
         let stored = other.clone();
         let value = self.arms(kept, kept_null, other, span)?;

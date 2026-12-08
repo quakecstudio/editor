@@ -1,0 +1,44 @@
+f: Ok(Body { statements: [
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [] })
+h: Ok(Body { statements: [
+    BodyStatement { op: Return, a: Some(Def(DefId(0), 0)), b: None, c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 83)] })
+spawnfunc_CW: Ok(Body { statements: [
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [] })
+t: Ok(Body { statements: [
+    BodyStatement { op: Call0, a: Some(Def(DefId(1), 0)), b: None, c: None },
+    BodyStatement { op: StoreEnt, a: Some(Def(DefId(0), 0)), b: Some(Made(1)), c: None },
+    BodyStatement { op: StoreEnt, a: Some(Return), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(Return), b: Some(Made(3)), c: None },
+    BodyStatement { op: Call0, a: Some(Def(DefId(7), 0)), b: None, c: None },
+    BodyStatement { op: StoreEnt, a: Some(Made(1)), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: StoreEnt, a: Some(Made(3)), b: Some(Def(DefId(10), 0)), c: None },
+    BodyStatement { op: Call0, a: Some(Def(DefId(1), 0)), b: None, c: None },
+    BodyStatement { op: StoreEnt, a: Some(Def(DefId(0), 0)), b: Some(Made(8)), c: None },
+    BodyStatement { op: StoreEnt, a: Some(Return), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(Return), b: Some(Made(10)), c: None },
+    BodyStatement { op: Call0, a: Some(Def(DefId(7), 0)), b: None, c: None },
+    BodyStatement { op: StoreEnt, a: Some(Made(8)), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Call0, a: Some(Def(DefId(1), 0)), b: None, c: None },
+    BodyStatement { op: StoreEnt, a: Some(Def(DefId(0), 0)), b: Some(Made(14)), c: None },
+    BodyStatement { op: StoreEnt, a: Some(Return), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(Return), b: Some(Made(16)), c: None },
+    BodyStatement { op: Call0, a: Some(Def(DefId(7), 0)), b: None, c: None },
+    BodyStatement { op: StoreEnt, a: Some(Made(14)), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Call0, a: Some(Def(DefId(1), 0)), b: None, c: None },
+    BodyStatement { op: StoreEnt, a: Some(Def(DefId(0), 0)), b: Some(Made(20)), c: None },
+    BodyStatement { op: StoreEnt, a: Some(Return), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(Return), b: Some(Made(22)), c: None },
+    BodyStatement { op: Call0, a: Some(Def(DefId(7), 0)), b: None, c: None },
+    BodyStatement { op: StoreEnt, a: Some(Made(20)), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Call2h, a: Some(Def(DefId(2), 0)), b: Some(Made(16)), c: Some(Made(22)) },
+    BodyStatement { op: Call0, a: Some(Def(DefId(5), 0)), b: None, c: None },
+    BodyStatement { op: StoreF, a: Some(Return), b: Some(Made(27)), c: None },
+    BodyStatement { op: Call0, a: Some(Def(DefId(1), 0)), b: None, c: None },
+    BodyStatement { op: StoreEnt, a: Some(Def(DefId(0), 0)), b: Some(Made(29)), c: None },
+    BodyStatement { op: StoreEnt, a: Some(Return), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(Return), b: Some(Made(31)), c: None },
+    BodyStatement { op: Call0, a: Some(Def(DefId(7), 0)), b: None, c: None },
+    BodyStatement { op: StoreEnt, a: Some(Made(29)), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Call2h, a: Some(Def(DefId(2), 0)), b: Some(Made(27)), c: Some(Made(31)) },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [(0, Make(Def(DefId(10), 0)))], strings: [], translated: [], origins: [(0, 161), (0, 177), (7, 192), (13, 203), (26, 228)] })

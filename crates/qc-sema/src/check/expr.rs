@@ -65,9 +65,10 @@ pub(super) struct Checker<'e> {
     pub(super) locals: Vec<(u32, DefId)>,
     /// Whether a bare `return` returned the function's `ret*` local (FTE-18.10).
     pub(super) ret_local: bool,
-    /// Whether every statement the body generates is in [`Checker::generated`]: false once the
-    /// checker reads a construct whose statements it does not follow.
-    pub(super) followed: bool,
+    /// Whether the tree records every part of the body: false once the checker leaves out one
+    /// it cannot lay out (braces of a shape it does not place, a field picked by a parenthesised
+    /// index, a frame cycle with no `self`).
+    pub(super) complete: bool,
     /// The names the body makes without a statement that reads them, by the index of the next
     /// generated statement then: a fold's immediate, and what a dropped branch named.
     pub(super) effects: Vec<(u32, ir::Effect)>,
@@ -162,7 +163,7 @@ impl<'e> Checker<'e> {
             origins: Vec::new(),
             locals: Vec::new(),
             ret_local: false,
-            followed: true,
+            complete: true,
             effects: Vec::new(),
             unfreed: None,
             keeps_condition: false,
@@ -208,7 +209,7 @@ impl<'e> Checker<'e> {
             origins: self.origins,
             locals: self.locals,
             start: 0,
-            followed: self.followed,
+            complete: self.complete,
             effects: self.effects,
             tree: self.tree.finish(self.env.context()),
         }

@@ -1,0 +1,9 @@
+t: Ok(Body { statements: [
+    BodyStatement { op: MulFv, a: Some(Def(DefId(6), 0)), b: Some(Def(DefId(0), 0)), c: Some(Made(0)) },
+    BodyStatement { op: StoreF, a: Some(Made(0)), b: Some(Def(DefId(4), 1)), c: None },
+    BodyStatement { op: AddV, a: Some(Def(DefId(0), 0)), b: Some(Def(DefId(0), 0)), c: Some(Made(2)) },
+    BodyStatement { op: StoreF, a: Some(Made(2)), b: Some(Def(DefId(5), 0)), c: None },
+    BodyStatement { op: MulVf, a: Some(Def(DefId(0), 0)), b: Some(Def(DefId(6), 0)), c: Some(Made(4)) },
+    BodyStatement { op: AddF, a: Some(Def(DefId(5), 0)), b: Some(Made(4)), c: Some(Def(DefId(5), 0)) },
+    BodyStatement { op: MulVf, a: Some(Def(DefId(0), 0)), b: Some(Def(DefId(6), 0)), c: Some(Def(DefId(8), 0)) },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [(6, Make(Def(DefId(8), 0)))], strings: [], translated: [], origins: [(0, 49), (2, 69), (4, 86), (6, 103)] })

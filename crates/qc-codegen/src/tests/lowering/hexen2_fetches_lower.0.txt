@@ -1,0 +1,14 @@
+t: Ok(Body { statements: [
+    BodyStatement { op: MulF, a: Some(Def(DefId(8), 0)), b: Some(Immediate(Immediate { kind: Float, words: [1073741824, 0, 0] })), c: Some(Made(0)) },
+    BodyStatement { op: FetchGblF, a: Some(Def(DefId(1), 0)), b: Some(Made(0)), c: Some(MadeWord(1, 0)) },
+    BodyStatement { op: AddF, a: Some(Made(0)), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: Some(Made(2)) },
+    BodyStatement { op: FetchGblF, a: Some(Def(DefId(1), 0)), b: Some(Made(2)), c: Some(MadeWord(1, 1)) },
+    BodyStatement { op: StoreF, a: Some(MadeWord(1, 0)), b: Some(Def(DefId(2), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(MadeWord(1, 1)), b: Some(Def(DefId(2), 1)), c: None },
+    BodyStatement { op: MulF, a: Some(Def(DefId(8), 0)), b: Some(Immediate(Immediate { kind: Float, words: [1077936128, 0, 0] })), c: Some(Made(6)) },
+    BodyStatement { op: DivF, a: Some(Made(6)), b: Some(Immediate(Immediate { kind: Float, words: [1077936128, 0, 0] })), c: Some(Made(7)) },
+    BodyStatement { op: FetchGblV, a: Some(Def(DefId(3), 0)), b: Some(Made(7)), c: Some(Def(DefId(4), 0)) },
+    BodyStatement { op: MulF, a: Some(Def(DefId(8), 0)), b: Some(Immediate(Immediate { kind: Float, words: [1073741824, 0, 0] })), c: Some(Made(9)) },
+    BodyStatement { op: AddF, a: Some(Made(9)), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: Some(Made(10)) },
+    BodyStatement { op: FetchGblF, a: Some(Def(DefId(1), 0)), b: Some(Made(10)), c: Some(Def(DefId(9), 0)) },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [(1, Block(2))], strings: [], translated: [], origins: [(0, 109), (6, 120), (9, 131)] })

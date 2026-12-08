@@ -1,0 +1,3 @@
+u: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(ImmediateWord(Immediate { kind: Vector, words: [1065353216, 1073741824, 1077936128] }, 1)), b: Some(Def(DefId(4), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [(0, Make(Immediate(Immediate { kind: Vector, words: [1065353216, 1073741824, 1077936128] })))], strings: [], translated: [], origins: [(0, 48)] })

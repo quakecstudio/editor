@@ -94,9 +94,6 @@ pub(crate) trait Env {
     fn describe(&mut self, def: DefId, desc: Vec<u8>);
     /// Whether the local whose name starts at offset `at` is `static` (FTEF-21.14).
     fn local_static(&self, at: usize) -> bool;
-    /// Whether the local whose name starts at offset `at` is written `static`, not made so
-    /// by `#pragma defaultstatic` alone.
-    fn local_written_static(&self, at: usize) -> bool;
     /// FTEF-19.62: the local whose name starts at offset `at` is an array of `size` elements.
     fn size_local(&mut self, at: usize, size: u32);
     /// The type a cast or `sizeof` writes starting at offset `at`, through typedefs.
@@ -1050,7 +1047,7 @@ pub struct TypedBody {
     origins: Vec<(u32, usize)>,
     locals: Vec<(u32, DefId)>,
     start: usize,
-    followed: bool,
+    complete: bool,
     effects: Vec<(u32, ir::Effect)>,
     tree: tree::Tree,
 }
@@ -1083,12 +1080,11 @@ impl TypedBody {
         &self.generated
     }
 
-    /// Whether [`TypedBody::generated`] holds every statement the body generates: false when the
-    /// checker read a construct whose statements it does not follow, which the code generator
-    /// then writes from the syntax tree.
+    /// Whether [`TypedBody::tree`] records every part of the body: false when the checker left
+    /// out one it cannot lay out, which no code is written from.
     #[must_use]
-    pub const fn followed(&self) -> bool {
-        self.followed
+    pub const fn complete(&self) -> bool {
+        self.complete
     }
 
     /// What the body makes without a statement that reads it, in order, each with the index of
@@ -1274,9 +1270,7 @@ pub(crate) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
         checker
             .tree
             .close(open, tree::Kind::Stmt(tree::Stmt::State), span, typed);
-        if header.is_err() {
-            checker.followed = false;
-        }
+        if header.is_err() {}
     }
     if let Some(block) = body.block()
         && checker.start_function(block.syntax().span())

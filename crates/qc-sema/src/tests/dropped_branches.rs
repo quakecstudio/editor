@@ -32,7 +32,7 @@ fn a_dropped_branchs_effects_keep_their_order() {
          g = 1; };\n",
     );
     let t = body(&index, "t");
-    assert!(t.followed());
+    assert!(t.complete());
     let effects = t.effects();
     assert!(
         effects.windows(2).all(|w| w[0].0 <= w[1].0),
@@ -94,7 +94,7 @@ fn an_emulation_that_gives_its_operand_back_is_that_value() {
          void() t = { arr[d & 3] = ((495 || EN_A) * (g ? 3 : d)); };\n",
     );
     let t = body(&index, "t");
-    assert!(t.followed());
+    assert!(t.complete());
     let generated = t.generated();
     let arm = generated
         .iter()

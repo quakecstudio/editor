@@ -316,7 +316,7 @@ fn a_vanilla_body_is_generated_as_qcc_emits_it() {
             .unwrap()
     };
     let body = &index.bodies[&def("t")];
-    assert!(body.followed());
+    assert!(body.complete());
     let generated = body.generated();
     assert_eq!(
         generated.iter().map(|s| s.op).collect::<Vec<_>>(),
@@ -395,7 +395,7 @@ fn a_vanilla_body_keeps_qcc_quirks_it_follows() {
             .unwrap()
     };
     let t = &index.bodies[&def("t")];
-    assert!(t.followed());
+    assert!(t.complete());
     assert_eq!(
         t.generated().iter().map(|s| s.op).collect::<Vec<_>>(),
         [
@@ -405,14 +405,14 @@ fn a_vanilla_body_keeps_qcc_quirks_it_follows() {
         ]
     );
     let u = &index.bodies[&def("u")];
-    assert!(u.followed());
+    assert!(u.complete());
     assert!(
         u.effects()
             .iter()
             .any(|(_, effect)| matches!(effect, Effect::Constant(_)))
     );
     let w = &index.bodies[&def("w")];
-    assert!(w.followed());
+    assert!(w.complete());
     let add = w
         .generated()
         .iter()
@@ -441,7 +441,7 @@ fn a_generated_body_holds_a_switch() {
         .map(DefId::new)
         .unwrap();
     let body = &index.bodies[&t];
-    assert!(body.followed());
+    assert!(body.complete());
     let generated = body.generated();
     let jump = |at| Some(Name::Jump(at));
     assert_eq!(
@@ -495,7 +495,7 @@ fn a_generated_body_stores_through_a_calls_entity() {
             .unwrap()
     };
     let body = &index.bodies[&def("t")];
-    assert!(body.followed());
+    assert!(body.complete());
     let fl = Some(Name::Def(def("fl"), 0));
     assert_eq!(
         body.generated()
@@ -1199,10 +1199,10 @@ fn a_generated_wrap_calls_its_prior() {
     assert_eq!(statements[1], (Op::Call1, Some(Name::Prior)));
 }
 
-// The checker says whether it followed every statement a body generates: not a body with a
-// builtin or nested function local, or an aggregate other than a vector's
+// The checker says whether its tree records the whole body: not one with braces whose parts
+// are designated and positional both, which it does not lay out
 #[test]
-fn a_generated_body_says_whether_it_followed_every_statement() {
+fn a_typed_body_says_whether_its_tree_is_complete() {
     let body = |source: &str| {
         let index = super::fte_index_of(source);
         let t = index
@@ -1211,14 +1211,17 @@ fn a_generated_body_says_whether_it_followed_every_statement() {
             .position(|d| d.name == "t")
             .map(DefId::new)
             .unwrap();
-        index.bodies[&t].followed()
+        index.bodies[&t].complete()
     };
     assert!(body("float k; void() t = { k = random(); };"));
-    assert!(!body("void() t = { local float(float x) g = #1; };"));
+    assert!(body("void() t = { local float(float x) g = #1; };"));
     assert!(body("void() t = { local void() f = { }; };"));
     assert!(body("void() t = { float a[2] = { 1, 2 }; };"));
     assert!(body("void() t = { const float a[2] = { 1, 2 }; };"));
     assert!(body("void() t = { vector v = { 1, 2, 3 }; };"));
+    assert!(!body(
+        "struct P { float a; float b; };\nvoid() t = { struct P p = { .a = 1, 2 }; };"
+    ));
 }
 
 // spec FTE-15.8: an integer constant initialised by a number holds the integer, so read as a

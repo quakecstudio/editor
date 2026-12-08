@@ -264,14 +264,6 @@ impl Checker<'_> {
             let mut value = self.read(reference.clone(), arg_span)?;
             let mut continue_after_conversion = false;
             if let Reference::Field(field) = &reference.reference {
-                // A struct's loads are held back as one field's is, each to its slot's word,
-                // which is not followed.
-                if matches!(
-                    self.etype_of(&reference.ty),
-                    Some(Etype::Struct | Etype::Union)
-                ) {
-                    self.followed = false;
-                }
                 let load = self.generated.split_off(mark.min(self.generated.len()));
                 // FTE-18.13: an entity that is a call's value stays referenced until the field is
                 // loaded, so a later call's clobber copies it first.
@@ -351,7 +343,6 @@ impl Checker<'_> {
                                 self.live_call = None;
                             }
                         } else if converted && matches!(reference.reference, Reference::Field(_)) {
-                            self.followed = false;
                         }
                     }
                 }
@@ -502,7 +493,6 @@ impl Checker<'_> {
             // An out parameter in a slot from the ninth on is not followed: FTEQCC reads it
             // past the eight slots (`d.sym = &def_parms[parm]` with no `$parmN`).
             if slot > u32::from(MAX_PARMS) && !self.global {
-                self.followed = false;
                 continue;
             }
             if reference.readonly {
@@ -535,17 +525,14 @@ impl Checker<'_> {
                     }
                     _ => None,
                 };
-                match (to, usize::try_from(held)) {
-                    (Some(to), Ok(held)) => {
-                        for (op, word) in pieces {
-                            self.generated.push(ir::BodyStatement {
-                                a: Checker::slot_word(held, word),
-                                b: to.word(word),
-                                ..ir::BodyStatement::bare(op)
-                            });
-                        }
+                if let (Some(to), Ok(held)) = (to, usize::try_from(held)) {
+                    for (op, word) in pieces {
+                        self.generated.push(ir::BodyStatement {
+                            a: Checker::slot_word(held, word),
+                            b: to.word(word),
+                            ..ir::BodyStatement::bare(op)
+                        });
                     }
-                    _ => self.followed = false,
                 }
                 continue;
             }
@@ -901,7 +888,6 @@ impl Checker<'_> {
     ) {
         let from = from.filter(|name| matches!(name, ir::Name::Def(..) | ir::Name::Made(_)));
         let Some(from) = from else {
-            self.followed = false;
             return;
         };
         // The value a call's operand is, by its slot: the statement it is made at.
@@ -1122,9 +1108,6 @@ impl Checker<'_> {
                 (Some(low.name()), Some(range))
             }
         };
-        if callee.is_none() || scale == Some(None) || low == Some(None) {
-            self.followed = false;
-        }
         self.clobber_return();
         let mut called = None;
         for word in (0..VECTOR_WORDS).rev() {
@@ -1395,11 +1378,6 @@ impl Checker<'_> {
         call: &ast::CallExpr,
     ) -> Result<Option<Value>, Fatal> {
         let value = self.intrinsic_value(name, args, written, call)?;
-        // Of the intrinsics only `random`, `randomv`, `_` and `autocvar` are followed statement by
-        // statement.
-        if value.is_some() && !matches!(name, "random" | "randomv" | "_" | "autocvar") {
-            self.followed = false;
-        }
         Ok(value)
     }
 
@@ -1704,7 +1682,6 @@ impl Checker<'_> {
             self.value(arg.value())?;
         }
         if !named.is_empty() || at != 1 {
-            self.followed = false;
             return Ok(Some(base));
         }
         Ok(Some(self.spawn_statements(&class, base, span)))
@@ -1728,7 +1705,6 @@ impl Checker<'_> {
         let (Some(spawn), Some(this), Some(spawnfunc)) =
             (self.env.helper("spawn"), self.env.helper("self"), spawnfunc)
         else {
-            self.followed = false;
             return base;
         };
         self.spawns.insert((span.start, span.end), spawnfunc);

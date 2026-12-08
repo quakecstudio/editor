@@ -1,0 +1,37 @@
+t1: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Def(DefId(1), 0)), b: Some(Parameter(0)), c: None },
+    BodyStatement { op: Call1, a: Some(Def(DefId(10), 0)), b: None, c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 263)] })
+t2: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Def(DefId(2), 0)), b: Some(Parameter(0)), c: None },
+    BodyStatement { op: Call1, a: Some(Def(DefId(10), 0)), b: None, c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 288)] })
+t3: Ok(Body { statements: [
+    BodyStatement { op: StoreV, a: Some(Def(DefId(3), 0)), b: Some(Parameter(0)), c: None },
+    BodyStatement { op: Call1, a: Some(Def(DefId(11), 0)), b: None, c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 313)] })
+t4: Ok(Body { statements: [
+    BodyStatement { op: StoreV, a: Some(Def(DefId(4), 0)), b: Some(Parameter(0)), c: None },
+    BodyStatement { op: Call1, a: Some(Def(DefId(11), 0)), b: None, c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 339)] })
+t5: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Def(DefId(2), 0)), b: Some(Parameter(0)), c: None },
+    BodyStatement { op: Call1, a: Some(Def(DefId(12), 0)), b: None, c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 364)] })
+t6: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Def(DefId(1), 0)), b: Some(Parameter(0)), c: None },
+    BodyStatement { op: Call1, a: Some(Def(DefId(12), 0)), b: None, c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 389)] })
+t7: Ok(Body { statements: [
+    BodyStatement { op: StoreV, a: Some(Def(DefId(8), 0)), b: Some(Parameter(0)), c: None },
+    BodyStatement { op: Call1, a: Some(Def(DefId(11), 0)), b: None, c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 414)] })
+t8: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Parameter(0)), c: None },
+    BodyStatement { op: StoreV, a: Some(Default(1)), b: Some(Parameter(1)), c: None },
+    BodyStatement { op: Call2, a: Some(Def(DefId(13), 0)), b: None, c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 439)] })
+t9: Ok(Body { statements: [
+    BodyStatement { op: StoreV, a: Some(Def(DefId(9), 0)), b: Some(Parameter(0)), c: None },
+    BodyStatement { op: Call1, a: Some(Def(DefId(14), 0)), b: None, c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 463)] })

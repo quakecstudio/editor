@@ -1,0 +1,4 @@
+Draw: Ok(Body { statements: [
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [] })
+t: Err(Uncovered(Expr(Member)))
+u: Err(Uncovered(Expr(Member)))

@@ -1,0 +1,3 @@
+t1: Err(Uncovered(Expr(Unary(Some(AddressOf)))))
+t2: Err(Uncovered(Expr(Unary(Some(AddressOf)))))
+t3: Err(Uncovered(Store))

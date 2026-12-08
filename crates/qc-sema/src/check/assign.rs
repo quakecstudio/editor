@@ -356,7 +356,6 @@ impl Checker<'_> {
             placed && matches!(kind, Assign::Store) && self.one_statement_block(&stored);
         let folded =
             (stored.temp.is_some() && stored.temp == self.last_temp && !wider) || block_folds;
-        let structured = matches!(self.etype(&target), Some(Etype::Struct | Etype::Union));
         // `QCC_StoreToSRef`'s `default:`: a type it has no case for is copied by its size.
         let by_size = self.copied_by_size(&target);
         // FTEF-6.15: a bitfield, or an 8- or 16-bit element at a constant index, is stored by
@@ -379,10 +378,6 @@ impl Checker<'_> {
             let store = steps.first().map_or(Op::StoreF, |&(op, _)| op);
             self.opcodes.insert((span.start, span.end), store);
             if lhs.reference == Reference::Global && !folded {
-                // More statements than one whose words the body could not name.
-                if steps.len() > 1 {
-                    self.followed = false;
-                }
                 let source = Value {
                     operand: self.store_source(store, &stored),
                     ..stored.clone()
@@ -404,23 +399,6 @@ impl Checker<'_> {
             if lhs.reference == Reference::Global && folded {
                 self.fold_into(&stored, lhs.name());
             }
-        }
-        // A struct stored through a pointer, or through an array's address at an index that is
-        // no constant, is written word by word or refused where it is stored (FTEF-6.18,
-        // FTEF-31.20). Any other store of a struct or a union is word groups the body does
-        // not follow (FTE-14.5).
-        // At such an index on a target with no address to store through, the struct is the
-        // array's setter's argument (FTEF-32.27, FTEF-32.25).
-        // An element at a constant index is its definition's words ([`Checker::element_store`]).
-        let by_address = match &lhs.reference {
-            // FTEF-6.34: a field's is its pieces ([`Checker::field_store`]).
-            Reference::Pointer(_) | Reference::Field(_) => true,
-            // A struct is no packed value, and at global scope no statement is followed.
-            Reference::Element(_) => true,
-            _ => false,
-        };
-        if structured && !copied && !folded && !by_address {
-            self.followed = false;
         }
         // FTEF-29.3: `QCC_StoreSRefToRef`.
         if lhs.readonly {
@@ -554,7 +532,7 @@ impl Checker<'_> {
             {
                 self.fold_into(joined, Some(word));
             }
-            _ => self.followed = false,
+            _ => {}
         }
     }
 
@@ -621,7 +599,6 @@ impl Checker<'_> {
         let address = match (&lhs.reference, through) {
             (Reference::Field(field), Through::Field) => {
                 let Some(field_operand) = field.operand() else {
-                    self.followed = false;
                     return Ok(Some(Compounded::Unchecked));
                 };
                 let address = self.next_made();
@@ -1125,10 +1102,6 @@ impl Checker<'_> {
         // FTEF-32.21: a `static` local's aggregate is its initial value, written with the
         // globals, and generates no statement.
         if self.env.local_static(start) {
-            // One made static by `#pragma defaultstatic` alone is not written so yet.
-            if !self.env.local_written_static(start) {
-                self.followed = false;
-            }
             return Ok(());
         }
         if let Some(ty) = ty.filter(|ty| !array && self.aggregate_type(ty)) {
@@ -1144,7 +1117,7 @@ impl Checker<'_> {
             return self.struct_aggregate(aggregate, (local, 0), &ty);
         }
         if !vector {
-            self.followed = false;
+            self.complete = false;
             return Ok(());
         }
         let parts: Vec<Option<Part>> = aggregate.syntax().children().map(Part::of).collect();
@@ -1154,13 +1127,10 @@ impl Checker<'_> {
     /// The local `local`'s value at compile time, which the code generator writes from its
     /// initialiser (FTEF-32.13).
     fn constant_local(&mut self, local: Option<crate::DefId>) {
-        match local {
-            Some(local) => {
-                let at = self.next_made();
-                self.effects
-                    .push((at, ir::Effect::Constant(ir::Name::Def(local, 0))));
-            }
-            None => self.followed = false,
+        if let Some(local) = local {
+            let at = self.next_made();
+            self.effects
+                .push((at, ir::Effect::Constant(ir::Name::Def(local, 0))));
         }
     }
 
@@ -1174,14 +1144,14 @@ impl Checker<'_> {
         to: impl Fn(u32) -> Option<ir::Name>,
     ) -> Result<(), Fatal> {
         if parts.len() > qc_types::PROGS_VECTOR_SLOTS {
-            self.followed = false;
+            self.complete = false;
             return Ok(());
         }
         let float = Type::Simple(SimpleType::Float);
         for (word, part) in (0_u32..).zip(parts) {
             match part {
                 Some(Part::Value(element)) => self.store_part(&element, to(word), &float)?,
-                Some(Part::Braces(_)) | None => self.followed = false,
+                Some(Part::Braces(_)) | None => {}
             }
         }
         Ok(())
@@ -1251,16 +1221,6 @@ impl Checker<'_> {
             Some(_) => valid(Op::StorefI64),
             None => valid(Op::StorepI64),
         };
-        let pieces = words > VECTOR_WORDS || (words == 2 && !pairs);
-        let named = stored.parameter.is_some()
-            || match self.name_of(stored) {
-                Some(ir::Name::Def(..) | ir::Name::Made(_) | ir::Name::MadeWord(..)) => true,
-                Some(ir::Name::Return) => words <= VECTOR_WORDS,
-                _ => stored.null(),
-            };
-        if pieces && (field.selected.is_some() || !named) {
-            self.followed = false;
-        }
         let entity = self.copied(field.entity, field.entity_call);
         let null = stored.null() && words > 1;
         // FTEF-6.34: three words at a time, then two where the target stores a pair, then one:
@@ -1290,14 +1250,7 @@ impl Checker<'_> {
                 Some(single) => {
                     let (op, from) = match size {
                         VECTOR_WORDS => (Op::StorefV, zero(ir::ImmediateKind::Vector)),
-                        2 => {
-                            // A constant 0 to a pair is `OP_STOREF_V` of the zero vector in
-                            // FTEQCC, three words to two: not written.
-                            if null {
-                                self.followed = false;
-                            }
-                            (Op::StorefI64, None)
-                        }
+                        2 => (Op::StorefI64, None),
                         _ => (single, Some(Zeroes::integer())),
                     };
                     self.generated.push(ir::BodyStatement {
@@ -1369,9 +1322,6 @@ impl Checker<'_> {
         else {
             return Ok(target.clone());
         };
-        if !self.global && !self.env.target_at(span.start).valid(Op::ConvFtoi) {
-            self.followed = false;
-        }
         let index = self.supplied(index, &Type::Named("__int32".into()), span)?;
         let mut pointer = pointer.clone();
         pointer.index = Some(index);
@@ -1437,11 +1387,7 @@ impl Checker<'_> {
                 self.read_returned(stored);
                 self.last_temp = None;
             }
-            steps => {
-                if !self.copy_steps(stored, to, steps) {
-                    self.followed = false;
-                }
-            }
+            steps => if !self.copy_steps(stored, to, steps) {},
         }
     }
 
@@ -1588,7 +1534,7 @@ impl Checker<'_> {
             .name()
             .and_then(|name| self.env.local_type(name.span().start))
         else {
-            self.followed = false;
+            self.complete = false;
             return Ok(());
         };
         let width = self.env.layout(&ty).map_or(1, |l| l.words);
@@ -1611,7 +1557,7 @@ impl Checker<'_> {
                     self.vector_parts(parts, word)?;
                     self.close_braces(open, &braces);
                 }
-                Some(Part::Braces(_)) | None => self.followed = false,
+                Some(Part::Braces(_)) | None => {}
             }
         }
         Ok(())
@@ -1662,7 +1608,6 @@ impl Checker<'_> {
         let span = part.syntax().span();
         let value = self.value(Some(part.clone()))?;
         if value.ty == Type::Unknown {
-            self.followed = false;
             return Ok(());
         }
         let value = if self.etype(&value.ty) == self.etype(ty) {
@@ -1694,7 +1639,7 @@ impl Checker<'_> {
         ty: &Type,
     ) -> Result<(), Fatal> {
         let Some(members) = self.env.members(ty) else {
-            self.followed = false;
+            self.complete = false;
             return Ok(());
         };
         // FTEF-5.2: an array type's braces are its one unnamed member's elements.
@@ -1706,7 +1651,7 @@ impl Checker<'_> {
         let names = aggregate.designated_names();
         // "designated initialisers require all members to be initialised the same way".
         if !names.is_empty() && names.len() != aggregate.syntax().children().count() {
-            self.followed = false;
+            self.complete = false;
             return Ok(());
         }
         let span = aggregate.syntax().span();
@@ -1738,9 +1683,9 @@ impl Checker<'_> {
                 // A part with no member is still read, for what the check reports of it.
                 (_, Some(Part::Value(element))) => {
                     self.value(Some(element))?;
-                    self.followed = false;
+                    self.complete = false;
                 }
-                (None, _) | (_, None) => self.followed = false,
+                (None, _) | (_, None) => self.complete = false,
             }
             if let Some((open, name)) = designated {
                 let typed = tree::Typed {
@@ -1791,9 +1736,6 @@ impl Checker<'_> {
                 elements: None,
                 ..member.clone()
             };
-            if parts.len() > usize::try_from(count).unwrap_or(usize::MAX) {
-                self.followed = false;
-            }
             for (at, part) in (0..count).zip(parts) {
                 let at = at.saturating_mul(words);
                 match part {
@@ -1806,7 +1748,7 @@ impl Checker<'_> {
                         self.member_braces(&inner, (local, at), &element)?;
                         self.close_braces(open, &inner);
                     }
-                    None => self.followed = false,
+                    None => self.complete = false,
                 }
             }
             return Ok(());
@@ -1815,7 +1757,7 @@ impl Checker<'_> {
             return self.struct_aggregate(braces, (local, base), &member.ty);
         }
         if self.etype(&member.ty) != Some(Etype::Vector) {
-            self.followed = false;
+            self.complete = false;
             return Ok(());
         }
         self.vector_parts(parts, word)
@@ -1853,7 +1795,6 @@ impl Checker<'_> {
             return Ok(());
         }
         if element.vector {
-            self.followed = false;
             return Ok(());
         }
         let parameter = |slot| Some(ir::Name::Parameter(slot));
@@ -1884,14 +1825,13 @@ impl Checker<'_> {
             } else {
                 Op::CALLS
             };
-            match calls.get(slots.saturating_add(1)) {
-                Some(&call) => self.generated.push(ir::BodyStatement {
+            if let Some(&call) = calls.get(slots.saturating_add(1)) {
+                self.generated.push(ir::BodyStatement {
                     a: setter,
                     b: index.filter(|_| by_operands),
                     c: operands.get(SETTER_VALUE_SLOT).copied().flatten(),
                     op: call,
-                }),
-                None => self.followed = false,
+                })
             }
             self.last_temp = None;
             return Ok(());
@@ -2047,10 +1987,6 @@ impl Checker<'_> {
     ) {
         let steps = self.initialiser_steps(ty, span);
         let null = value.null();
-        let named = from.is_some_and(|name| name.word(0).is_some());
-        if steps.len() > 1 && !named && !null {
-            self.followed = false;
-        }
         for (op, word, half) in steps {
             let word_of = |name: ir::Name| {
                 if word == 0 {
@@ -2095,10 +2031,7 @@ impl Checker<'_> {
     fn store_or_refuse(&mut self, by_size: Option<u32>, ty: &Type, span: Span) -> Op {
         match self.store_steps(by_size, ty, span).as_slice() {
             [(op, _)] => *op,
-            _ => {
-                self.followed = false;
-                Op::StoreF
-            }
+            _ => Op::StoreF,
         }
     }
 
@@ -2198,7 +2131,7 @@ impl Checker<'_> {
                 b: Some(ir::Name::Def(local, 0)),
                 ..ir::BodyStatement::bare(Op::StoreFnc)
             }),
-            None => self.followed = false,
+            None => {}
         }
     }
 
@@ -2235,7 +2168,7 @@ impl Checker<'_> {
             (Some(name), None, ast::Expr::Literal(_)) => {
                 self.effects.push((at, ir::Effect::Constant(name)));
             }
-            _ => self.followed = false,
+            _ => {}
         }
         self.last_temp = None;
         true
@@ -2267,9 +2200,7 @@ impl Checker<'_> {
                 self.nested_local(declarator);
             }
             // A builtin local and a nested function elsewhere are compiled from the syntax tree.
-            Some(ast::Initializer::Body(_) | ast::Initializer::Builtin(_)) => {
-                self.followed = false;
-            }
+            Some(ast::Initializer::Body(_) | ast::Initializer::Builtin(_)) => {}
             Some(ast::Initializer::Value(_)) | None => {}
         }
         let Some(ast::Initializer::Value(init)) = declarator.initializer() else {
@@ -2317,7 +2248,6 @@ impl Checker<'_> {
                 self.last_temp = None;
                 return Ok(tree::Init::Copied);
             }
-            self.followed = false;
         }
         let span = init.syntax().span();
         let resolver_casts = resolver_casts(&init);

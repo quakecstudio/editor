@@ -1,0 +1,24 @@
+t9: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Parameter(8)), b: Some(Def(DefId(18), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(Def(DefId(18), 0)), b: Some(Def(DefId(4), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(1, 290)] })
+ts: Ok(Body { statements: [
+    BodyStatement { op: StoreV, a: Some(Parameter(8)), b: Some(Def(DefId(27), 0)), c: None },
+    BodyStatement { op: StoreV, a: Some(Def(DefId(27), 0)), b: Some(Def(DefId(5), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(Def(DefId(20), 3)), b: Some(Def(DefId(4), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(1, 382), (2, 389)] })
+tw: Ok(Body { statements: [
+    BodyStatement { op: StoreI64, a: Some(Parameter(8)), b: Some(Def(DefId(39), 3)), c: None },
+    BodyStatement { op: StoreF, a: Some(Def(DefId(39), 4)), b: Some(Def(DefId(4), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(1, 482)] })
+tn: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Parameter(8)), b: Some(Def(DefId(48), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(Def(DefId(48), 0)), b: Some(Def(DefId(4), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(1, 576)] })
+te: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Parameter(8)), b: Some(Def(DefId(58), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(Def(DefId(58), 0)), b: Some(Def(DefId(4), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(1, 676)] })
+tu: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Def(DefId(60), 0)), b: Some(Def(DefId(4), 0)), c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 768)] })

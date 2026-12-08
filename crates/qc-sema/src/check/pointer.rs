@@ -372,9 +372,6 @@ impl Checker<'_> {
                     return self.fatal(Code::E0353, span, message).map(drop);
                 }
             };
-            if through.is_none() && !self.global {
-                self.followed = false;
-            }
             return self.small_store(op, source, index, through, span);
         }
         let target = self.env.target_at(span.start);
@@ -656,7 +653,6 @@ impl Checker<'_> {
             self.read_returned(source);
             self.last_temp = None;
         } else if !self.global {
-            self.followed = false;
         }
         Ok(())
     }
@@ -759,9 +755,6 @@ impl Checker<'_> {
             return;
         }
         let c = index.and_then(|index| self.name_of(index));
-        if a.is_none() || b.is_none() || index.is_some() && c.is_none() {
-            self.followed = false;
-        }
         self.generated.push(ir::BodyStatement {
             a,
             b,

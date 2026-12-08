@@ -276,10 +276,6 @@ impl Checker<'_> {
         let words = self.env.layout(ty).map_or(0, |layout| layout.words);
         let pairs = self.env.target_at(span.start).valid(Op::LoadI64);
         let entity = self.copied(field.entity, field.entity_call);
-        // A field an index selected is a value, which has no word after it for a second load.
-        if field.selected.is_some() && (words > VECTOR_WORDS || (words == 2 && !pairs)) {
-            self.followed = false;
-        }
         let block = self.next_made();
         self.effects.push((block, ir::Effect::Block(words)));
         let mut at: u32 = 0;
@@ -413,12 +409,7 @@ impl Checker<'_> {
                 sym: lhs.sym.at(word),
                 ..packed
             },
-            Reference::Element(_) => {
-                if !self.global {
-                    self.followed = false;
-                }
-                packed
-            }
+            Reference::Element(_) => packed,
             _ => packed,
         })
     }
@@ -602,7 +593,7 @@ impl Checker<'_> {
                     return Ok(ArrayRead::Loaded(Box::new(loaded)));
                 }
                 Some(_) => {}
-                None => self.followed = false,
+                None => {}
             }
             return Ok(ArrayRead::Indexed);
         }
@@ -747,7 +738,6 @@ impl Checker<'_> {
                     .layout(&element.ty)
                     .map_or(0, |layout| layout.words);
                 let (Some(array), Some(at)) = (self.name_of(element), self.name_of(index)) else {
-                    self.followed = false;
                     return Ok(ArrayRead::Indexed);
                 };
                 let block = self.next_made();
@@ -896,7 +886,7 @@ impl Checker<'_> {
         };
         if let Some(index) = at.known().and_then(Constant::eval_int) {
             let MemberStart::Word(start) = array.start else {
-                self.followed = false;
+                self.complete = false;
                 return Ok(element_of(field.entity, field.element));
             };
             let element = u32::try_from(index).ok().map(|i| start.saturating_add(i));
@@ -940,7 +930,7 @@ impl Checker<'_> {
             }
             ArrayRead::Indexed => {}
             // A field the getter returns is not followed to the read or store of it.
-            ArrayRead::Called | ArrayRead::Block(_) => self.followed = false,
+            ArrayRead::Called | ArrayRead::Block(_) => {}
         }
         Ok(base)
     }
@@ -965,7 +955,6 @@ impl Checker<'_> {
             &base.reference,
             self.load_from_array(&array, at, ElementKind::Element, span)?,
         ) else {
-            self.followed = false;
             return Ok(component);
         };
         Ok(Value {
@@ -1074,9 +1063,6 @@ impl Checker<'_> {
             let pointer = Value::pointer_operand(value.ty.clone(), named);
             let zero = Value::constant(Constant::uint(0));
             let loaded = self.emit(op, &pointer, index.unwrap_or(&zero), span)?;
-            if named.is_none() && !self.global {
-                self.followed = false;
-            }
             // The narrow loads give an `int` or a `uint` (`type_c`), a bitfield its own type.
             let ty = match (value.bitfield, narrow.1) {
                 (Some(_), _) => word_type(&value.ty),
@@ -1672,9 +1658,6 @@ impl Checker<'_> {
     /// a store folds into as into the pointer's own (`opt_assignments`).
     fn pointer_itself(&mut self, pointee: &Type, name: Option<ir::Name>) -> Value {
         let mut pointer = Value::named_pointer(pointee.clone(), name);
-        if pointer.name().is_none() && !self.global {
-            self.followed = false;
-        }
         let last = pointer
             .made
             .and_then(|made| usize::try_from(made).ok())
@@ -1886,7 +1869,6 @@ impl Checker<'_> {
         // A target that reads elements by the array's functions divides the index by the
         // element's words for them (`OP_DIV_F`), which is not followed.
         if !self.env.target_at(span.start).indexes_words() {
-            self.followed = false;
             return Ok(None);
         }
         let at = self.bound_checked(at.clone(), constant, Some(VECTOR_WORDS), span)?;
@@ -1989,7 +1971,6 @@ impl Checker<'_> {
             return Ok(pointer_to(&value.ty));
         }
         let Some(base) = base else {
-            self.followed = false;
             return Ok(pointer_to(&value.ty));
         };
         // FTEF-31.40: an element of 8 or 16 bits is addressed in bytes, which
@@ -2019,11 +2000,7 @@ impl Checker<'_> {
             let own = matches!(&value.reference, Reference::Element(element) if !element.vector)
                 && value.bitfield.is_none()
                 && word == Some(0);
-            let whole = matches!(value.reference, Reference::Global);
             let Some(index) = index.as_ref().filter(|_| own) else {
-                if !whole || value.bitfield.is_some() || word != Some(0) {
-                    self.followed = false;
-                }
                 return Ok(self.global_address(base, None, &value.ty));
             };
             let array = self.global_address(base, None, &value.ty);
@@ -2190,9 +2167,6 @@ impl Checker<'_> {
                     // then the store through it (FTEF-31.39).
                     let through = target.valid(Op::Globaladdress) && !self.global;
                     let array = self.name_of(lhs).filter(|_| through);
-                    if through && array.is_none() {
-                        self.followed = false;
-                    }
                     let integer = |checker: &mut Self| {
                         if checker.etype_of(&index.ty) == Some(Etype::Integer) {
                             Ok(index.clone())
@@ -2208,9 +2182,6 @@ impl Checker<'_> {
                         Some(array) => {
                             let index = integer(self)?;
                             let at = self.name_of(&index);
-                            if at.is_none() {
-                                self.followed = false;
-                            }
                             (self.global_address(array, at, &lhs.ty).made, None)
                         }
                         None => (None, Some(integer(self)?)),
@@ -2320,9 +2291,6 @@ impl Checker<'_> {
         if target.valid(op) {
             let (a, b) = (self.name_of(&value), self.name_of(&address));
             let c = index.as_ref().and_then(|index| self.name_of(index));
-            if a.is_none() || b.is_none() || c.is_none() != index.is_none() {
-                self.followed = false;
-            }
             self.generated.push(ir::BodyStatement {
                 a,
                 b,

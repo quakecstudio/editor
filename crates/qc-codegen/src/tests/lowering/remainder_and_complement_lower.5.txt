@@ -1,0 +1,27 @@
+mod: Ok(Body { statements: [
+    BodyStatement { op: SubF, a: Some(Def(DefId(4), 0)), b: Some(Def(DefId(5), 0)), c: Some(Made(0)) },
+    BodyStatement { op: Return, a: Some(Made(0)), b: None, c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 55)] })
+t: Ok(Body { statements: [
+    BodyStatement { op: Call2h, a: Some(Def(DefId(3), 0)), b: Some(Def(DefId(0), 0)), c: Some(Def(DefId(1), 0)) },
+    BodyStatement { op: StoreF, a: Some(Return), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: AddF, a: Some(Def(DefId(0), 0)), b: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), c: Some(Made(2)) },
+    BodyStatement { op: Call2h, a: Some(Def(DefId(3), 0)), b: Some(Made(2)), c: Some(Def(DefId(1), 0)) },
+    BodyStatement { op: StoreF, a: Some(Return), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Call0, a: Some(Def(DefId(2), 0)), b: None, c: None },
+    BodyStatement { op: Call2h, a: Some(Def(DefId(3), 0)), b: Some(Return), c: Some(Def(DefId(1), 0)) },
+    BodyStatement { op: StoreF, a: Some(Return), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Call0, a: Some(Def(DefId(2), 0)), b: None, c: None },
+    BodyStatement { op: Call2h, a: Some(Def(DefId(3), 0)), b: Some(Def(DefId(1), 0)), c: Some(Return) },
+    BodyStatement { op: StoreF, a: Some(Return), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: StoreF, a: Some(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Call0, a: Some(Def(DefId(2), 0)), b: None, c: None },
+    BodyStatement { op: StoreF, a: Some(Return), b: Some(Made(13)), c: None },
+    BodyStatement { op: Call0, a: Some(Def(DefId(2), 0)), b: None, c: None },
+    BodyStatement { op: Call2h, a: Some(Def(DefId(3), 0)), b: Some(Made(13)), c: Some(Return) },
+    BodyStatement { op: StoreF, a: Some(Return), b: Some(Def(DefId(0), 0)), c: None },
+    BodyStatement { op: Call2h, a: Some(Def(DefId(3), 0)), b: Some(Def(DefId(0), 0)), c: Some(Def(DefId(1), 0)) },
+    BodyStatement { op: StoreF, a: Some(Return), b: Some(Made(18)), c: None },
+    BodyStatement { op: Call0, a: Some(Def(DefId(2), 0)), b: None, c: None },
+    BodyStatement { op: AddF, a: Some(Made(18)), b: Some(Return), c: Some(Def(DefId(0), 0)) },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [(11, Make(Immediate(Immediate { kind: Float, words: [1065353216, 0, 0] })))], strings: [], translated: [], origins: [(0, 85), (2, 96), (5, 113), (8, 126), (11, 139), (12, 150), (17, 165)] })

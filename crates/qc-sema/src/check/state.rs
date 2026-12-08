@@ -248,7 +248,7 @@ impl Checker<'_> {
             self.env.helper(animated.field()),
             self.function.def,
         ) else {
-            self.followed = false;
+            self.complete = false;
             return Ok(());
         };
         let wrapped = self.env.helper("cycle_wrapped");
@@ -397,7 +397,6 @@ impl Checker<'_> {
         // the type it names; one not defined so is made there, which this model does not
         // follow.
         let Some(defs) = self.state_defs(animated) else {
-            self.followed = false;
             return Ok(None);
         };
         let entity = self.global(defs.entity);

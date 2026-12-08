@@ -165,19 +165,18 @@ pub(crate) fn server_progs(dir: &Path, dialect: Dialect) -> Result<Vec<u8>, Stri
 }
 
 /// Prints how far the lowering of the typed tree covers the bodies of `module`, in the FTEQCC
-/// dialect, and each it lowers to other statements than the checker's; whether none does.
+/// dialect, and each whose tree it could not read; whether none is.
 fn print_lowering(dir: &Path, module: &Module, autoproto: bool) -> Result<bool, String> {
     let (mut db, input) = database(module, Dialect::Fteqcc, autoproto)?;
     let analysis = db.analyze_module(&input);
     let report = qc_codegen::lowering_report(&analysis.index, Dialect::Fteqcc.into());
     println!(
-        "lower {} {}: {} lowered, {} copied, {} unfollowed, {} diverged",
+        "lower {} {}: {} lowered, {} uncovered, {} incomplete",
         dir.display(),
         module.name,
         report.lowered,
         report.gaps.values().map(Vec::len).sum::<usize>(),
-        report.unfollowed,
-        report.diverged.len()
+        report.incomplete,
     );
     let mut gaps: Vec<_> = report.gaps.iter().collect();
     gaps.sort_by_key(|gap| std::cmp::Reverse(gap.1.len()));
@@ -188,13 +187,10 @@ fn print_lowering(dir: &Path, module: &Module, autoproto: bool) -> Result<bool, 
             functions.join(", ")
         );
     }
-    for (function, divergence) in &report.diverged {
-        println!("FAIL  lowered {function}: {divergence:?}");
-    }
     for (function, internal) in &report.failed {
         println!("FAIL  unlowered {function}: {internal:?}");
     }
-    Ok(report.diverged.is_empty() && report.failed.is_empty())
+    Ok(report.failed.is_empty())
 }
 
 /// A database holding `module`'s files in `dialect`, and the input that compiles it. `Err` when
