@@ -189,8 +189,11 @@ computed only for literals.
 
 ## Tests
 
-- The unit tests in `src/tests/` cite the statement each pins (`// spec <ID>`); the property
-  tests in `src/tests/properties.rs` hold the two invariants above for token soup and any
+- The unit tests in `src/tests/` cite the statement each pins (`// spec <ID>`), a module per
+  spec section under a directory per spec file; the recorded FTEQCC cases are JSON-lines files
+  beside the module that reads them. The property tests (`proptest!` in
+  `src/tests/language/preprocessor.rs`, their generators in `src/tests/fixtures/properties.rs`)
+  hold the two invariants above for token soup and any
   bytes: every definition, reference and diagnostic is at a span of its source file, and
   re-resolving after an edit equals resolving the edited files from scratch.
 - `cargo xtask sema-corpus` (the corpus job) resolves id 1.01 under the vanilla profile and

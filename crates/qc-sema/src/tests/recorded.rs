@@ -43,13 +43,17 @@ impl Table {
     }
 }
 
+/// The definitions every [`PreludeCase`] is compiled after: the programs' lines before their
+/// last, shared by the cases.
+const PRELUDES: Table = table!("preludes.jsonl");
+
 /// The definitions a [`PreludeCase`] is compiled after, by [`PreludeId`].
 #[derive(Debug)]
-pub(super) struct Preludes(Vec<String>);
+struct Preludes(Vec<String>);
 
 impl Preludes {
     /// The preludes of `table`, a row each.
-    pub(super) fn load(table: Table) -> Self {
+    fn load(table: Table) -> Self {
         Self(table.rows())
     }
 
@@ -82,6 +86,14 @@ pub(super) struct PreludeCase {
 }
 
 impl PreludeCase {
+    /// Each of `cases` after its prelude, reported as FTEQCC reports it.
+    pub(super) fn check_all(cases: &[Self]) {
+        let preludes = Preludes::load(PRELUDES);
+        for case in cases {
+            case.check(&preludes);
+        }
+    }
+
     /// The case of the prelude `prelude` and the last line `source`, which FTEQCC reports as
     /// `expected`: a case written in a test.
     pub(super) fn new(prelude: PreludeId, source: &str, expected: &[&str]) -> Self {
@@ -93,7 +105,7 @@ impl PreludeCase {
     }
 
     /// The prelude, a line break and the last line, reported as FTEQCC reports them.
-    pub(super) fn check(&self, preludes: &Preludes) {
+    fn check(&self, preludes: &Preludes) {
         let program = format!("{}\n{}\n", preludes.text(self.prelude), self.source);
         assert_eq!(fteqcc_messages(&program), self.expected, "{program}");
     }

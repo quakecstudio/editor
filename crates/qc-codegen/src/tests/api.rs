@@ -9,7 +9,8 @@ use proptest::prelude::*;
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_syntax::Dialect;
 
-use super::compile_source;
+use crate::tests;
+use crate::tests::compile_source;
 use crate::{CompileError, Unit, compile, compile_module};
 
 // spec QC-9.7: a compiler error is at the span of the source file it came from, after the
@@ -58,7 +59,7 @@ fn units_compile_without_a_database() {
         parse: &parse,
     }];
     let compiled = compile(&units).unwrap();
-    assert_eq!(super::string(&compiled.progs, 1), "u.qc");
+    assert_eq!(tests::string(&compiled.progs, 1), "u.qc");
     let bad = qc_syntax::parse_with(b"float a;\nvoid() f = { a = ; };\n", Dialect::Vanilla);
     let units = [Unit {
         name: "u.qc",
@@ -123,7 +124,7 @@ proptest! {
              float(float x) h = #1;\nvoid(string m) error = #10;\n\
              void() f = {{\nlocal float i;\n{body}\n}};\n"
         );
-        let compiled = super::compile_fteqcc(&source);
+        let compiled = tests::compile_fteqcc(&source);
         prop_assert!(compiled.is_ok(), "{source:?}: {compiled:?}");
     }
 }

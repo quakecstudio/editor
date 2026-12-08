@@ -46,8 +46,7 @@ of each recorded in `xtask/fixtures/oracles/builtin-outcomes.json`. The definiti
 (FTEQCC with `-Werror -Wno-Q208`, so a warning either compiler gives alone changes the outcome).
 The builtin cross product of `builtins.rs` and the directive family of
 `builtins/directives.rs` prove the builtin initialisers and the macros that write them. The unit
-tests citing each statement are in `crates/qc-sema/src/tests/` (`definitions.rs` for this
-issue's ports) and `crates/qc-syntax/src/tests/`. The run of 2026-10-21 agrees with both oracles
+tests citing each statement are in `crates/qc-sema/src/tests/`, in the module of the section each cites, and `crates/qc-syntax/src/tests/`. The run of 2026-10-21 agrees with both oracles
 on every case but those the statements QC-27.8, QC-27.9, FTEF-13.8 and FTEF-14.47 name; the two-pass and case-insensitive families (P2-132) were added in 2026-10-23 and agree on every case.
 
 ## 1. id's functions and their FTEQCC counterparts
@@ -131,7 +130,7 @@ on every case but those the statements QC-27.8, QC-27.9, FTEF-13.8 and FTEF-14.4
 The checks FTEQCC makes on the types and statements of [`inventory-l2.md`](inventory-l2.md)'s
 last section, each as a row, with the source's own words where they decide it. They are the
 `types` family of the builtin differential (`xtask/src/oracles/builtins/types.rs`) and the unit
-tests of `crates/qc-sema/src/tests/type_declarations.rs`. A row is **ported** or **not
+tests in `crates/qc-sema/src/tests/` that cite its statements. A row is **ported** or **not
 modelled**, the second with the statement that says why.
 
 | FTEQCC function | Behaviour | Rust | Statements | Differential | Status |
