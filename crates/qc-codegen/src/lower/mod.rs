@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use crate::ir::{BodyStatement, Effect, Name, StatementIndex, StringIndex};
 use qc_progs::Op;
-use qc_sema::{DefId, ModuleIndex, SpawnFunction, Type, TypedBody};
+use qc_sema::{DefId, ModuleIndex, SpawnFunction, TypedBody};
 use qc_syntax::Dialect;
 
 use crate::Internal;
@@ -45,9 +45,11 @@ pub struct LoweringReport {
 pub fn lowering_report(index: &ModuleIndex, dialect: Dialect) -> LoweringReport {
     let mut report = LoweringReport::default();
     for (id, def) in index.definitions() {
-        let (Some(typed), Some(_), Type::Function(ty)) =
-            (index.body(id), index.body_start(id), &def.ty)
-        else {
+        let (Some(typed), Some(_), Some(ty)) = (
+            index.body(id),
+            index.body_start(id),
+            index.function_type(&def.ty),
+        ) else {
             continue;
         };
         let function = Function { ty, def: id, index };
@@ -79,7 +81,7 @@ impl Code {
     pub fn of(index: &ModuleIndex, dialect: Dialect) -> Self {
         let mut bodies = HashMap::new();
         for (id, def) in index.definitions() {
-            let (Some(typed), Type::Function(ty)) = (index.body(id), &def.ty) else {
+            let (Some(typed), Some(ty)) = (index.body(id), index.function_type(&def.ty)) else {
                 continue;
             };
             let function = Function { ty, def: id, index };
@@ -187,16 +189,14 @@ impl Body {
         function: &Function<'_>,
         recovery: Recovery,
     ) -> Result<Self, Internal> {
+        if let Some(omission) = typed.omitted().filter(|_| recovery == Recovery::Refuse) {
+            return Err(Internal::Incomplete(omission));
+        }
         match dialect {
             Dialect::Vanilla => vanilla(typed.tree(), recovery),
-            Dialect::Fteqcc | Dialect::Gmqcc => {
-                if let Some(omission) = typed.omitted().filter(|_| recovery == Recovery::Refuse) {
-                    return Err(Internal::Incomplete(omission));
-                }
-                function
-                    .fteqcc(typed.tree(), recovery)?
-                    .map_err(Internal::Uncovered)
-            }
+            Dialect::Fteqcc | Dialect::Gmqcc => function
+                .fteqcc(typed.tree(), recovery)?
+                .map_err(Internal::Uncovered),
         }
     }
 

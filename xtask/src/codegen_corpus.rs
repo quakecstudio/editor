@@ -51,10 +51,12 @@ pub(crate) fn main(_root: &Path, args: &Args) -> Result<bool, String> {
             } else {
                 Dialect::Fteqcc
             };
+            // One database a module: the lowering report and the compile read one analysis.
+            let (mut db, input) = database(module, dialect, autoproto)?;
             if args.lowering {
-                ok &= print_lowering(dir, module, dialect, autoproto)?;
+                ok &= print_lowering(dir, module, dialect, (&mut db, &input));
             }
-            match compiled(module, dialect, autoproto)? {
+            match compiled(module, &mut db, &input) {
                 Ok(built) => {
                     println!(
                         "ok    {} {}: {} statements",
@@ -149,7 +151,8 @@ fn compile(
     dialect: Dialect,
     autoproto: bool,
 ) -> Result<Result<usize, String>, String> {
-    Ok(compiled(module, dialect, autoproto)?.map(|compiled| compiled.progs.statements.len()))
+    let (mut db, input) = database(module, dialect, autoproto)?;
+    Ok(compiled(module, &mut db, &input).map(|compiled| compiled.progs.statements.len()))
 }
 
 /// The server program of the codebase in `dir`, its first `ssqc` module compiled in
@@ -165,20 +168,21 @@ pub(crate) fn server_progs(dir: &Path, dialect: Dialect) -> Result<Vec<u8>, Stri
         .iter()
         .find(|module| module.kind == qc_project::ModuleKind::Ssqc)
         .ok_or_else(|| format!("{}: no server module", dir.display()))?;
-    let built = compiled(module, dialect, autoproto)?
+    let (mut db, input) = database(module, dialect, autoproto)?;
+    let built = compiled(module, &mut db, &input)
         .map_err(|problem| format!("{}: {problem}", dir.display()))?;
     qc_progs::write(&built.progs).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
-/// Prints how far the lowering of the typed tree covers the bodies of `module`, in `dialect`, and each whose tree it could not read; whether none is.
+/// Prints how far the lowering of the typed tree covers the bodies of `module`, analysed in
+/// `db` from `input` in `dialect`, and each whose tree it could not read; whether none is.
 fn print_lowering(
     dir: &Path,
     module: &Module,
     dialect: Dialect,
-    autoproto: bool,
-) -> Result<bool, String> {
-    let (mut db, input) = database(module, dialect, autoproto)?;
-    let analysis = db.analyze_module(&input);
+    (db, input): (&mut Db, &ModuleInput),
+) -> bool {
+    let analysis = db.analyze_module(input);
     let report = qc_codegen::lowering_report(&analysis.index, dialect.into());
     println!(
         "lower {} {}: {} lowered, {} uncovered, {} incomplete",
@@ -189,7 +193,10 @@ fn print_lowering(
         report.incomplete,
     );
     let mut gaps: Vec<_> = report.gaps.iter().collect();
-    gaps.sort_by_key(|gap| std::cmp::Reverse(gap.1.len()));
+    // The most bodies first, ties by the gap's name, so two runs print the same lines.
+    gaps.sort_by_cached_key(|(gap, functions)| {
+        (std::cmp::Reverse(functions.len()), format!("{gap:?}"))
+    });
     for (gap, functions) in gaps {
         println!(
             "gap   {:6} {gap:?}: {}",
@@ -200,7 +207,7 @@ fn print_lowering(
     for (function, internal) in &report.failed {
         println!("FAIL  unlowered {function}: {internal:?}");
     }
-    Ok(report.failed.is_empty())
+    report.failed.is_empty()
 }
 
 /// A database holding `module`'s files in `dialect`, and the input that compiles it. `Err` when
@@ -220,24 +227,23 @@ fn database(
     Ok((db, ModuleInput::from_module(module)))
 }
 
-/// Compiles `module` in `dialect`: the compiled program, or why it did not compile. `Err` only
-/// when a file cannot be read.
+/// Compiles `module`, whose files and settings `db` and `input` hold: the compiled program, or
+/// why it did not compile.
 fn compiled(
     module: &Module,
-    dialect: Dialect,
-    autoproto: bool,
-) -> Result<Result<qc_codegen::Compiled, String>, String> {
-    let (mut db, input) = database(module, dialect, autoproto)?;
+    db: &mut Db,
+    input: &ModuleInput,
+) -> Result<qc_codegen::Compiled, String> {
     let names: Vec<String> = module
         .graph
         .files
         .iter()
         .map(|f| f.path.display().to_string())
         .collect();
-    let result = compile_module(&mut db, &input, |id| {
+    let result = compile_module(db, input, |id| {
         names.get(id.index()).cloned().unwrap_or_default()
     });
-    Ok(result.map_err(|error| describe(&db, &error)))
+    result.map_err(|error| describe(db, &error))
 }
 
 /// Why a module did not compile, the first problem at its file and line.
