@@ -1,0 +1,60 @@
+{"source":"typedef float float;\n","expected":[]}
+{"source":"typedef vector vector;\n","expected":[]}
+{"source":"typedef string string;\n","expected":[]}
+{"source":"typedef entity entity;\n","expected":[]}
+{"source":"typedef float vector;\n","expected":["Cannot redeclare typedef vector from vector to float"]}
+{"source":"typedef vector float;\n","expected":["Cannot redeclare typedef float from float to vector"]}
+{"source":"typedef entity string;\n","expected":["Cannot redeclare typedef string from string to entity"]}
+{"source":"typedef string entity;\n","expected":["Cannot redeclare typedef entity from entity to string"]}
+{"source":"typedef int int;\n","expected":[]}
+{"source":"typedef float int;\n","expected":[]}
+{"source":"struct S { float a : 3; };\n","expected":["bitfields must be integer types"]}
+{"source":"struct S { int a : 3; };\n","expected":[]}
+{"source":"struct S { __uint a : 3; };\n","expected":[]}
+{"source":"struct S { __int64 a : 3; };\n","expected":[]}
+{"source":"struct S { __int8 a : 3; };\n","expected":["bitfields must be integer types"]}
+{"source":"struct S { vector a : 3; };\n","expected":["bitfields must be integer types"]}
+{"source":"#pragma target fte\n__int8 c; __uint8 uc; __int16 s16; __uint16 us; float x; void() g = { x = c; x = uc; x = s16; x = us; };\n","expected":["utof emulation: will break if temp_0 is big","utof emulation: will break if temp_0 is big"]}
+{"source":"#pragma target fte\n__int8 c; string s; void() g = { s = c; };\n","expected":["Implicit cast from __int32 to string"]}
+{"source":"#pragma target fte\n__uint8 c; string s; void() g = { s = c; };\n","expected":["Implicit cast from __uint32 to string"]}
+{"source":"float(float a) f; float(float b) f;\n","expected":["function f has no body"]}
+{"source":"float(float a, ...) f; float(float a) f;\n","expected":["function f has no body"]}
+{"source":".float f; .vector f;\n","expected":["Type mismatch on redeclaration of f. .vector, should be .float"]}
+{"source":".float f; .float f;\n","expected":[]}
+{"source":"float *p; float *p;\n","expected":[]}
+{"source":"float *p; int *p;\n","expected":["Type mismatch on redeclaration of p. __int32*, should be float*"]}
+{"source":"class A : entity {}; class B : entity {}; A a; B a;\n","expected":["Optional arguments differ on redeclaration of a. class B, should be class A"]}
+{"source":"class A : entity {}; class B : entity {}; float c; A a; B b; entity e; void() g = { e = c ? a : b; };\n","expected":["Ternary operator with mismatching types"]}
+{"source":"class A : entity { float x; }; class B : entity { float x; }; float c; A a; B b; entity e; void() g = { e = c ? a : b; };\n","expected":["Ternary operator with mismatching types"]}
+{"source":"class A : entity { float x; }; class B : entity { vector x; }; float c; A a; B b; entity e; void() g = { e = c ? a : b; };\n","expected":["Type mismatch on ternary operator: class A vs class B"]}
+{"source":"float c; void() f1 = {}; float() f2 = { return 1; }; void() g = { local void() r; r = c ? f1 : f2; };\n","expected":["Type mismatch on ternary operator: void() vs float()"]}
+{"source":"float c; void(float a) f1 = {}; void(float b) f2 = {}; void() g = { local void(float a) r; r = c ? f1 : f2; };\n","expected":[]}
+{"source":"float c; void(float a) f1 = {}; void(vector b) f2 = {}; void() g = { local void(float a) r; r = c ? f1 : f2; };\n","expected":["Type mismatch on ternary operator: void(float a) vs void(vector b)"]}
+{"source":"float c; void(float a, ...) f1 = {}; void(float b) f2 = {}; void() g = { local void(float a) r; r = c ? f1 : f2; };\n","expected":["Ternary operator with mismatching types"]}
+{"source":"float c; .float f1; .vector f2; void() g = { local .float r; r = c ? f1 : f2; };\n","expected":["Type mismatch on ternary operator: .float vs .vector"]}
+{"source":"float c; float *p1; int *p2; void() g = { local float *r; r = c ? p1 : p2; };\n","expected":["Type mismatch on ternary operator: float* vs __int32*"]}
+{"source":"enum E { A, B }; enum F { C, D }; float c; void() g = { local float r; r = c ? A : C; };\n","expected":[]}
+{"source":"enum E { A, B }; E e; float e;\n","expected":[]}
+{"source":"struct S { float a; }; struct T { float a; }; S s; T s;\n","expected":["Optional arguments differ on redeclaration of s. struct T, should be struct S"]}
+{"source":"struct S { float a; }; S s; S s;\n","expected":[]}
+{"source":"float c; void(float a, ...) f1 = {}; void(float b) f2 = {}; void() g = { local void(float a) r; r = c ? f1 : f2; };\n","expected":["Ternary operator with mismatching types"]}
+{"source":"float c; void(float a, float b) f1 = {}; void(float b) f2 = {}; void() g = { local void(float a) r; r = c ? f1 : f2; };\n","expected":["Type mismatch on ternary operator: void(float a, float b) vs void(float b)","Implicit cast from void(float a, float b) to void(float a)"]}
+{"source":"float c; void(float a, optional float b) f1 = {}; void(float b) f2 = {}; void() g = { local void(float a) r; r = c ? f1 : f2; };\n","expected":["Ternary operator with mismatching types"]}
+{"source":"float c; void(float a) f1 = {}; void() f2 = {}; void() g = { local void(float a) r; r = c ? f1 : f2; };\n","expected":["Type mismatch on ternary operator: void(float a) vs void()"]}
+{"source":"void(float a) f; void(float a, optional float b) f;\n","expected":["Optional arguments differ on redeclaration of f. void(float a, optional float b), should be void(float a)","function f has no body"]}
+{"source":"void(float a) f1 = {}; void(float a, float b) fp; void() g = { fp = f1; };\n","expected":["Assignment to const","Implicit cast from void(float a) to void(float a, float b)","Assignment to constant fp","function fp has no body"]}
+{"source":"void(float a) f1 = {}; void(float a, optional float b) fp; void() g = { fp = f1; };\n","expected":["Assignment to const","Assignment to constant fp","function fp has no body"]}
+{"source":"void(float a, optional float b) f1 = {}; void(float a) fp; void() g = { fp = f1; };\n","expected":["Assignment to const","Assignment to constant fp","function fp has no body"]}
+{"source":"void(float a, ...) f1 = {}; void(float a) fp; void() g = { fp = f1; };\n","expected":["Assignment to const","Assignment to constant fp","function fp has no body"]}
+{"source":"void() f1 = {}; void(float a) fp; void() g = { fp = f1; };\n","expected":["Assignment to const","Implicit cast from void() to void(float a)","Assignment to constant fp","function fp has no body"]}
+{"source":"void() g = { T x; };\n","expected":["Unknown value \"T\".","Expected punctuation","Statement does not do anything","expected ;, found x"]}
+{"source":"void() g = { local T x; };\n","expected":["\"T\" is not a type"]}
+{"source":"void() g = { T x = 1; };\n","expected":["Unknown value \"T\".","Expected punctuation","Statement does not do anything","expected ;, found x"]}
+{"source":"void() g = { T x, y; };\n","expected":["Unknown value \"T\".","Expected punctuation","Statement does not do anything","expected ;, found x"]}
+{"source":"float T; void() g = { T x; };\n","expected":["Expected punctuation","Statement does not do anything","expected ;, found x"]}
+{"source":"void() g = { { typedef float T; } T x; };\n","expected":["Unknown value \"T\".","Expected punctuation","Statement does not do anything","expected ;, found x"]}
+{"source":"typedef float T; void() g = { T x; };\n","expected":[]}
+{"source":"class C : entity {}; void() g = { C x; };\n","expected":[]}
+{"source":"#pragma target fte\nclass A : entity { float x; }; float c; A a; __variant v; void() g = { v = c ? a : v; };\n","expected":["Ternary operator with mismatching types"]}
+{"source":"#pragma target fte\nclass A : entity { float x; }; float c; A a; __variant v; void() g = { v = c ? v : a; };\n","expected":["Ternary operator with mismatching types"]}
+{"source":"#pragma target fte\nclass A : entity { float x; }; float c; A a; __variant v; entity e; void() g = { e = c ? a : v; };\n","expected":["Ternary operator with mismatching types"]}

@@ -1,0 +1,23 @@
+{"prelude":249,"source":"","expected":["Unable to generate statements at global scope (IFNOT).","itof emulation: denormals are unsafe i","Unable to generate statements at global scope (DIV_F).","Unable to generate statements at global scope (GOTO).","itof emulation: denormals are unsafe j","Unable to generate statements at global scope (DIV_F).","ftoi emulation: denormals are unsafe","Unable to generate statements at global scope (MUL_F).","initializer for 'y' is not constant"]}
+{"prelude":250,"source":"","expected":["Unable to generate statements at global scope (IFNOT).","Unable to generate statements at global scope (STORE_F).","Unable to generate statements at global scope (GOTO).","Type mismatch on ternary operator: float* vs float**","Unable to generate statements at global scope (STORE_F).","initializer for 'r' is not constant"]}
+{"prelude":251,"source":"","expected":["itof emulation: denormals are unsafe i","Unable to generate statements at global scope (DIV_F).","initializer for 'f' is not constant"]}
+{"prelude":252,"source":"","expected":["itof emulation: denormals are unsafe i","Unable to generate statements at global scope (DIV_F).","Unable to generate statements at global scope (ADD_F).","initializer for 'f' is not constant"]}
+{"prelude":253,"source":"","expected":["Unable to generate statements at global scope (MUL_F).","ftoi emulation: denormals are unsafe","Unable to generate statements at global scope (MUL_F).","initializer for 'k' is not constant"]}
+{"prelude":254,"source":"","expected":["itof emulation: denormals are unsafe i"]}
+{"prelude":255,"source":"","expected":["ftoi emulation: denormals are unsafe"]}
+{"prelude":256,"source":"","expected":["OP_ADD_SI: string+int may be unsafe","AddInt function not defined: cannot emulate int+int","Opcode \"+|ADD_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":257,"source":"","expected":["OP_ADD_SI: string+int may be unsafe","AddInt function not defined: cannot emulate int+int","Opcode \"+|ADD_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":258,"source":"","expected":["OP_ADD_SF: string+float may be unsafe","AddInt function not defined: cannot emulate int+int","Opcode \"+|ADD_I\" not valid for target. Consider the use of: #pragma target fte","Unable to generate statements at global scope (ADD_I).","initializer for 't' is not constant"]}
+{"prelude":259,"source":"","expected":[]}
+{"prelude":260,"source":"","expected":["Opcode \"=|CONV_DI64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_DI64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":261,"source":"","expected":["Opcode \"=|CONV_DI64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_DI64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"||BITOR_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":262,"source":"","expected":["Opcode \"~|BITNOT_D\" is not supported.","Opcode \"=|CONV_DI64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_DI64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"&|BITAND_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":263,"source":"","expected":[]}
+{"prelude":264,"source":"","expected":[]}
+{"prelude":265,"source":"","expected":[]}
+{"prelude":266,"source":"","expected":[]}
+{"prelude":267,"source":"","expected":["ftoi emulation: denormals are unsafe"]}
+{"prelude":268,"source":"","expected":["MulInt function not defined: cannot emulate int*int","Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":269,"source":"","expected":["itof emulation: denormals are unsafe u","utof emulation: will break if u is big","bitshift function not defined: cannot emulate OP_RSHIFT_F*","Opcode \">>|RSHIFT_F\" is not supported.","ftoi emulation: denormals are unsafe"]}
+{"prelude":270,"source":"","expected":["Opcode \"=|CONV_UI64\" not valid for target. Consider the use of: #pragma target fte","Opcode \">>|RSHIFT_U64I\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_I64I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":271,"source":"","expected":["Opcode \"=|CONV_I64F\" not valid for target. Consider the use of: #pragma target fte","bitshift function not defined: cannot emulate OP_RSHIFT_F*","Opcode \">>|RSHIFT_F\" is not supported.","Opcode \"=|CONV_FI64\" not valid for target. Consider the use of: #pragma target fte"]}

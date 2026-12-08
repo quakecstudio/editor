@@ -1,0 +1,64 @@
+{"target":"standard","statement":"v = q ? v : 0;","expected":["Type mismatch on ternary operator: vector vs float"]}
+{"target":"standard","statement":"e1 = q ? e1 : 0;","expected":[]}
+{"target":"standard","statement":"e1 = q ? 0 : e1;","expected":[]}
+{"target":"standard","statement":"x = q ? 0 : x;","expected":[]}
+{"target":"standard","statement":"v = q ? 0 : v;","expected":["Type mismatch on ternary operator: float vs vector","Implicit cast from float to vector"]}
+{"target":"standard","statement":"x = q ? (x == y) : x;","expected":[]}
+{"target":"standard","statement":"x = q ? x : (x == y);","expected":[]}
+{"target":"standard","statement":"bf = q ? bf : x;","expected":[]}
+{"target":"standard","statement":"x = q ? x + 1 : y;","expected":[]}
+{"target":"standard","statement":"x = q ? x : y + 1;","expected":[]}
+{"target":"standard","statement":"v = v ?: v2;","expected":[]}
+{"target":"standard","statement":"x = x ?: y;","expected":[]}
+{"target":"standard","statement":"e1 = e1 ?: e1;","expected":[]}
+{"target":"standard","statement":"ii = q ? ii : x;","expected":["itof emulation: denormals are unsafe ii","ftoi emulation: denormals are unsafe"]}
+{"target":"standard","statement":"x = q ? x : ii;","expected":["itof emulation: denormals are unsafe ii"]}
+{"target":"standard","statement":"u = q ? u : ii;","expected":["itof emulation: denormals are unsafe ii","Type mismatch on ternary operator: __uint vs float"]}
+{"target":"standard","statement":"ii = q ? ii : u;","expected":["itof emulation: denormals are unsafe ii","itof emulation: denormals are unsafe u","utof emulation: will break if u is big","ftoi emulation: denormals are unsafe"]}
+{"target":"standard","statement":"l = q ? l : ul;","expected":[]}
+{"target":"standard","statement":"ul = q ? l : ul;","expected":[]}
+{"target":"standard","statement":"x = q ? s : x;","expected":["Type mismatch on ternary operator: string vs float","Cannot cast from string to float"]}
+{"target":"standard","statement":"x = q ? e1 : x;","expected":["Type mismatch on ternary operator: entity vs float","Cannot cast from entity to float"]}
+{"target":"standard","statement":"s = q ? s : 0;","expected":[]}
+{"target":"standard","statement":"x = q ? vf : ff;","expected":["Type mismatch on ternary operator: void() vs float()","Cannot cast from void() to float"]}
+{"target":"standard","statement":"bb = q ? bb : ii;","expected":["itof emulation: denormals are unsafe ii","Type mismatch on ternary operator: __int32 vs float","ftoi emulation: denormals are unsafe","ftoi emulation: denormals are unsafe"]}
+{"target":"standard","statement":"ii = q ? bb : ii;","expected":["itof emulation: denormals are unsafe ii","Type mismatch on ternary operator: __int32 vs float"]}
+{"target":"standard","statement":"v = q ? v : x;","expected":["Type mismatch on ternary operator: vector vs float"]}
+{"target":"standard","statement":"l = q ? l : 0;","expected":["Type mismatch on ternary operator: __int64 vs float"]}
+{"target":"standard","statement":"x = q ? l : 0;","expected":["Type mismatch on ternary operator: __int64 vs float","Opcode \"=|CONV_I64F\" not valid for target. Consider the use of: #pragma target fte"]}
+{"target":"standard","statement":"v = q ? 0 : x;","expected":["Implicit cast from float to vector"]}
+{"target":"standard","flags":["lax"],"statement":"if (!vf()) x = 1;","expected":["Type mismatch: !void"]}
+{"target":"standard","flags":["lax"],"statement":"bb = (_Bool)vf();","expected":["cast to boolean","ftoi emulation: denormals are unsafe","ftoi emulation: denormals are unsafe","ftoi emulation: denormals are unsafe"]}
+{"target":"standard","flags":["lax"],"statement":"x = !vf();","expected":["Type mismatch: !void"]}
+{"target":"fte","statement":"v = q ? v : 0;","expected":["Type mismatch on ternary operator: vector vs float"]}
+{"target":"fte","statement":"e1 = q ? e1 : 0;","expected":[]}
+{"target":"fte","statement":"e1 = q ? 0 : e1;","expected":[]}
+{"target":"fte","statement":"x = q ? 0 : x;","expected":[]}
+{"target":"fte","statement":"v = q ? 0 : v;","expected":["Type mismatch on ternary operator: float vs vector","Implicit cast from float to vector"]}
+{"target":"fte","statement":"x = q ? (x == y) : x;","expected":[]}
+{"target":"fte","statement":"x = q ? x : (x == y);","expected":[]}
+{"target":"fte","statement":"bf = q ? bf : x;","expected":[]}
+{"target":"fte","statement":"x = q ? x + 1 : y;","expected":[]}
+{"target":"fte","statement":"x = q ? x : y + 1;","expected":[]}
+{"target":"fte","statement":"v = v ?: v2;","expected":[]}
+{"target":"fte","statement":"x = x ?: y;","expected":[]}
+{"target":"fte","statement":"e1 = e1 ?: e1;","expected":[]}
+{"target":"fte","statement":"ii = q ? ii : x;","expected":[]}
+{"target":"fte","statement":"x = q ? x : ii;","expected":[]}
+{"target":"fte","statement":"u = q ? u : ii;","expected":[]}
+{"target":"fte","statement":"ii = q ? ii : u;","expected":[]}
+{"target":"fte","statement":"l = q ? l : ul;","expected":[]}
+{"target":"fte","statement":"ul = q ? l : ul;","expected":[]}
+{"target":"fte","statement":"x = q ? s : x;","expected":["Type mismatch on ternary operator: string vs float","Cannot cast from string to float"]}
+{"target":"fte","statement":"x = q ? e1 : x;","expected":["Type mismatch on ternary operator: entity vs float","Cannot cast from entity to float"]}
+{"target":"fte","statement":"s = q ? s : 0;","expected":[]}
+{"target":"fte","statement":"x = q ? vf : ff;","expected":["Type mismatch on ternary operator: void() vs float()","Cannot cast from void() to float"]}
+{"target":"fte","statement":"bb = q ? bb : ii;","expected":[]}
+{"target":"fte","statement":"ii = q ? bb : ii;","expected":[]}
+{"target":"fte","statement":"v = q ? v : x;","expected":["Type mismatch on ternary operator: vector vs float"]}
+{"target":"fte","statement":"l = q ? l : 0;","expected":["Type mismatch on ternary operator: __int64 vs float"]}
+{"target":"fte","statement":"x = q ? l : 0;","expected":["Type mismatch on ternary operator: __int64 vs float"]}
+{"target":"fte","statement":"v = q ? 0 : x;","expected":["Implicit cast from float to vector"]}
+{"target":"fte","flags":["lax"],"statement":"if (!vf()) x = 1;","expected":["Type mismatch: !void"]}
+{"target":"fte","flags":["lax"],"statement":"bb = (_Bool)vf();","expected":["cast to boolean"]}
+{"target":"fte","flags":["lax"],"statement":"x = !vf();","expected":["Type mismatch: !void"]}

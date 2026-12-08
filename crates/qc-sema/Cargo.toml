@@ -21,6 +21,9 @@ qc-types = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true, features = ["std"] }
+# The recorded FTEQCC cases the tests read from JSON-lines files (L-112).
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json = { workspace = true, features = ["std"] }
 
 [lints]
 workspace = true

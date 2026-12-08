@@ -1,0 +1,42 @@
+{"source":"float(...) random = #7;\nvoid() f = { local float x = random(\"x\"); };\n","expected":["Implicit type mismatch. Needed float, got string."]}
+{"source":"float(float a, ...) random = #7;\nvoid() f = { random(1, 2); };\n","expected":[]}
+{"source":"void(...) alloca = #7;\nvoid() f = { local float *p = alloca(4); };\n","expected":["Opcode \"<PUSH>|PUSH\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"source":"class C : entity { float() random; };\nvoid() f = { local C c; c.random(\"x\"); };\n","expected":["C::random was not qualified. Assuming non-virtual.","too many parameters on call to C::random, argument IMMEDIATE will be ignored","function C::random has no body"]}
+{"source":"class C : entity { nonvirtual float() random = { return 1; }; };\nvoid() f = { local C c; c.random(\"x\"); };\n","expected":["too many parameters on call to C::random, argument IMMEDIATE will be ignored"]}
+{"source":"class C : entity { virtual float() random = { return 1; }; };\nvoid() f = { local C c; c.random(\"x\"); };\n","expected":["too many parameters on call to __function, argument IMMEDIATE will be ignored"]}
+{"source":".float() random; entity e;\nvoid() f = { e.random(\"x\"); };\n","expected":["too many parameters on call to __function, argument IMMEDIATE will be ignored"]}
+{"source":"entity self;\nclass C : entity { virtual float() random = { return 1; }; void() g = { random(\"x\"); }; };\n","expected":["C::g was not qualified. Assuming non-virtual.","too many parameters on call to __function, argument IMMEDIATE will be ignored"]}
+{"source":"entity self;\nclass C : entity { nonvirtual float() random = { return 1; }; void() g = { random(\"x\"); }; };\n","expected":["C::g was not qualified. Assuming non-virtual.","too many parameters on call to C::random, argument IMMEDIATE will be ignored"]}
+{"source":"entity self;\nclass C : entity { static float() random = { return 1; }; void() g = { random(\"x\"); }; };\n","expected":["C::g was not qualified. Assuming non-virtual.","too many parameters on call to C::random, argument IMMEDIATE will be ignored"]}
+{"source":"entity self;\nclass C : entity { static float() random = { return 1; }; };\nvoid() g = { C::random(\"x\"); };\n","expected":["too many parameters on call to C::random, argument IMMEDIATE will be ignored"]}
+{"source":"entity self;\nclass C : entity { virtual float() h; nonvirtual void() g; };\nfloat() C::h = { return 1; };\nvoid() C::g = { h(1); };\n","expected":["too many parameters on call to __function, argument IMMEDIATE will be ignored"]}
+{"source":"void() f = { autocvar(); };\n","expected":["\";\" - not a name"]}
+{"source":"float() entnum = #7;\nvoid() f = { local float x = entnum(); };\n","expected":["\";\" - not a name"]}
+{"source":"void() f = { local float y = autocvar(sv_x, 1, \"d\", 4); };\n","expected":["expected ), found ,"]}
+{"source":"void() f = { local float y = autocvar(sv_x); };\n","expected":["expected ,, found )"]}
+{"source":"void() f = { local float y = autocvar(sv_x, 1, \"d\"); };\n","expected":[]}
+{"source":"void(string s) precache_model = #2; void(string s) precache_sound = #3;\nvoid() f = { used_sound(\"a\\\\b\"); precache_model(\"a\\\\b\"); precache_sound(\"a\\\\b\"); };\n","expected":["backslashes in path names are non-portable - a\\b","backslashes in path names are non-portable - a\\b"]}
+{"source":"void(string s) precache_model = #2;\nvoid() f = { used_model(\"a\\\\b\"); precache_model(\"a\\\\b\"); };\n","expected":["backslashes in path names are non-portable - a\\b"]}
+{"source":"entity() spawn = #14; struct S { float a; };\nvoid() f = { spawn(S); };\n","expected":["\")\" - not a name"]}
+{"source":"entity() spawn = #14; struct S { float a; };\nvoid() f = { spawn(S, 1); };\n","expected":["\",\" - not a name"]}
+{"source":"entity() spawn = #14; struct S { float a; };\nvoid() f = { spawn(S, a: 1); };\n","expected":["\",\" - not a name"]}
+{"source":"entity() spawn = #14; struct S { float a; }; entity e;\nvoid() f = { spawn(e, S); };\n","expected":["\")\" - not a name"]}
+{"source":"float(entity e) entnum = #7; entity world;\nvoid() f = { entnum(world); };\n","expected":[]}
+{"source":"void() f = { local float y = autocvar(sv_x, 1); };\n","expected":[]}
+{"source":"#pragma target fte_6614\nfloat(__int64 a, __int64 b, __int64 c) g = #1; __int64 d; float y = g(d, d, d);\n","expected":["Unable to generate statements at global scope (STORE_I64).","Unable to generate statements at global scope (CALL3H).","initializer for 'y' is not constant"]}
+{"source":"float(__int64 a) g = #1; __int64 d; float y = g(d);\n","expected":["Unable to generate statements at global scope (STORE_V).","Unable to generate statements at global scope (CALL1).","initializer for 'y' is not constant"]}
+{"source":"entity self;\nclass C : entity { nonvirtual float() h = { return 1; }; };\nvoid() f = { local C c; c.(C::h)(1); };\n","expected":["too many parameters on call to C::h, argument IMMEDIATE will be ignored"]}
+{"source":"entity self;\nclass C : entity { virtual float() h = { return 1; }; };\nvoid() f = { local C c; c.(C::h)(1); };\n","expected":["too many parameters on call to C::h, argument IMMEDIATE will be ignored"]}
+{"source":"entity self;\nclass C : entity { virtual float() random = { return 1; }; };\nvoid() f = { local C c; c.(C::random)(\"x\"); };\n","expected":["too many parameters on call to C::random, argument IMMEDIATE will be ignored"]}
+{"source":"entity self;\nclass C : entity { virtual float() random = { return 1; }; };\nclass D : C { virtual float() random = { return 2; }; };\nvoid() f = { local D d; d.C::random(\"x\"); };\n","expected":["too many parameters on call to C::random, argument IMMEDIATE will be ignored"]}
+{"source":"entity self;\nclass C : entity { nonvirtual float() random = { return 1; }; };\nclass D : C { };\nvoid() f = { local D d; d.C::random(\"x\"); };\n","expected":["too many parameters on call to C::random, argument IMMEDIATE will be ignored"]}
+{"source":"entity self;\nclass C : entity { virtual float() h = { return 1; }; };\nclass D : C { virtual float() h = { return 2; }; };\nvoid() f = { local D d; local float x = d.C::h(); };\n","expected":[]}
+{"source":"entity self;\nclass C : entity { float v; };\nvoid() f = { local C c; c.C::v = 1; };\n","expected":[]}
+{"source":"entity self;\nclass C : entity { virtual float() h = { return 1; }; };\nvoid() f = { local C c; local float x = c.(C::h)(); };\n","expected":[]}
+{"source":"float y = g(1);\n","expected":["Unknown value \"g\".","Unable to generate statements at global scope (STORE_F).","Unable to generate statements at global scope (CALL1).","initializer for 'y' is not constant"]}
+{"source":"float d; float y = g(d, d);\n","expected":["Unknown value \"g\".","Unable to generate statements at global scope (STORE_F).","Unable to generate statements at global scope (STORE_F).","Unable to generate statements at global scope (CALL2).","initializer for 'y' is not constant"]}
+{"source":"__variant v; float y = v(1);\n","expected":["Unable to generate statements at global scope (STORE_F).","Unable to generate statements at global scope (CALL1).","initializer for 'y' is not constant"]}
+{"source":"#pragma target fte_6614\nfloat y = g(1, 2, 3);\n","expected":["Unknown value \"g\".","Unable to generate statements at global scope (STORE_F).","Unable to generate statements at global scope (CALL3H).","initializer for 'y' is not constant"]}
+{"source":"void() f = { local float y = g(1); };\n","expected":["Unknown value \"g\"."]}
+{"source":"vector w; float y = g(w, \"s\");\n","expected":["Unknown value \"g\".","Unable to generate statements at global scope (STORE_V).","Unable to generate statements at global scope (STORE_F).","Unable to generate statements at global scope (CALL2).","initializer for 'y' is not constant"]}
+{"source":"float y = g();\n","expected":["Unknown value \"g\".","Unable to generate statements at global scope (CALL0).","initializer for 'y' is not constant"]}
