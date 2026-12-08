@@ -147,17 +147,22 @@ reads the table between the `view-diff` markers.
   of 20 to 28.5 at brightnesses of 1.18 to 1.56, and the console 7.8 to 19.3 at 0.75 to 1.05
   (Differential run 42690189343). They catch a menu or console not drawn, not a small fault in
   how either is drawn, which the menu's and the console's own tests pin (MENU, CON).
-- **VIEWDIFF-5.6** Each route is a map's start: on the host's side first `fog 0`, so that it
-  draws without the fog a map's worldspawn sets (REND-10), which id's engine does not have and
-  which QuakeSpasm's look also blends over the sky (REND-8.1); then three seconds of frames, so
-  that the sounds each client hears before the player's view is its listener are over, then the
-  player placed at the map's first `info_player_start` at its `angle`, a quarter of a second, a
-  shot, the player turned the other way, a quarter of a second, a shot; placed at the start
-  again, the main menu opened (`togglemenu`), a quarter of a second, a shot, the menu closed;
-  placed again, the console opened (`toggleconsole`), half a second for it to come down
-  (CON-3.1), a shot, the console closed; a second of frames so the menu's sounds are over; and
-  three seconds of frames for the sound. Each shot follows a `place`, after which alone the
-  oracle draws (VIEWDIFF-2.4), and the place leaves the console up in the oracle.
+- **VIEWDIFF-5.6** **Withdrawn** 2026-12-08: its route shot the console after half a second, which
+  the host's console, sliding at QuakeSpasm's speed scaled to the frame's height since REND-13.13,
+  takes a second to come down in; replaced by VIEWDIFF-5.7.
+- **VIEWDIFF-5.7** Each route is a map's start: on the host's side first `fog 0`, so that it draws
+  without the fog a map's worldspawn sets (REND-10), which id's engine does not have and which
+  QuakeSpasm's look also blends over the sky (REND-8.1); then three seconds of frames, so that the
+  sounds each client hears before the player's view is its listener are over, then the player
+  placed at the map's first `info_player_start` at its `angle`, a quarter of a second, a shot, the
+  player turned the other way, a quarter of a second, a shot; placed at the start again, the main
+  menu opened (`togglemenu`), a quarter of a second, a shot, the menu closed; placed again, the
+  console opened (`toggleconsole`), a second and a quarter for both consoles to come down to half
+  the 240-line frame, id's at `scr_conspeed`'s 300 lines a second (CON-3.1) in 0.4 s and the
+  host's at QuakeSpasm's 300 times 240/600, 120 lines a second (REND-13.13), in 1 s, a shot, the
+  console closed; a second of frames so the menu's sounds are over; and three seconds of frames
+  for the sound. Each shot follows a `place`, after which alone the oracle draws (VIEWDIFF-2.4),
+  and the place leaves the console up in the oracle.
 
 <!-- view-diff -->
 | Map | Frame | Brightness | Sound | Why |
