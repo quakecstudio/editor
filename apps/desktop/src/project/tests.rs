@@ -30,7 +30,6 @@ fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/ember")
 }
 
-/// A headless window with the test project open.
 /// Shows `panel` in its dock (P7-15), then a frame.
 fn show(harness: &mut Harness<'static, Option<App>>, panel: DockPanel) {
     let shell = &mut harness.state_mut().as_mut().unwrap().shell;
@@ -43,6 +42,7 @@ fn show(harness: &mut Harness<'static, Option<App>>, panel: DockPanel) {
     harness.run();
 }
 
+/// A headless window with the test project open and its problems listed.
 fn harness() -> Harness<'static, Option<App>> {
     let mut harness = Harness::builder()
         .with_size([1440.0, 900.0])
@@ -59,6 +59,7 @@ fn harness() -> Harness<'static, Option<App>> {
     app.shell_mut().open_project(&fixture()).unwrap();
     *harness.state_mut() = Some(app);
     harness.run();
+    show(&mut harness, DockPanel::Problems);
     harness
 }
 

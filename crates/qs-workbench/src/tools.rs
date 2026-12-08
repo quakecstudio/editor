@@ -16,7 +16,7 @@ use crate::search::{Query, SearchOptions};
 use crate::{Gravity, HasWorkbench, Location, ModuleBuilt, WorkbenchError};
 
 /// The id of the command that lists the open project's symbols.
-pub(crate) const PROJECT_SYMBOLS: &str = "project.symbols";
+pub const PROJECT_SYMBOLS: &str = "project.symbols";
 /// The id of the command that lists an engine's builtins.
 pub(crate) const ENGINE_BUILTINS: &str = "engine.builtins";
 /// The id of the command that compiles the open project and says whether it is clean.
