@@ -9,7 +9,9 @@ use crate::terminal::register_terminal;
 use std::path::PathBuf;
 
 use qc_project::{Loader, normalize};
-use qs_commands::{Command, NoParams, Outcome, RegisterError, Registry};
+use qs_commands::{
+    Command, NoParams, Outcome, Precondition, Preconditions, RegisterError, Registry,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +65,17 @@ impl<L: Loader> HasMap for Workbench<L> {
 
     fn live_map(&mut self) -> Option<&mut crate::Preview> {
         None
+    }
+}
+
+impl<L: Loader> Preconditions for Workbench<L> {
+    /// A project or a map is met when one is open; a workbench runs no game.
+    fn is_met(&self, precondition: Precondition) -> bool {
+        match precondition {
+            Precondition::Project => self.root().is_some(),
+            Precondition::Map => self.map().is_some(),
+            Precondition::Game | Precondition::PausedGame => false,
+        }
     }
 }
 
@@ -227,6 +240,7 @@ impl<C: HasWorkbench + 'static> Command<C> for BuildProject {
     const ID: &'static str = BUILD_PROJECT;
     const SUMMARY: &'static str = "Compiles each module of the open project, with the editor's \
         text of each open file, and writes its progs.dat and .lno.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = NoParams;
     type Output = Vec<ModuleBuilt>;
     type Error = WorkbenchError;
@@ -248,6 +262,7 @@ impl<C: HasWorkbench + 'static> Command<C> for CheckProject {
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Lists every error and warning in the open project, as the \
         Problems panel does.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = NoParams;
     type Output = Vec<Reported>;
     type Error = WorkbenchError;

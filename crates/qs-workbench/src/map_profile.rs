@@ -13,7 +13,7 @@ use qs_units::Seconds;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use qs_commands::{Command, NoParams, Outcome};
+use qs_commands::{Command, NoParams, Outcome, Precondition};
 use qs_map_edit::textures::light_palette;
 use qs_map_light::{
     CONTENT_EXTENSION, Extras, Finish, LIGHTS_RAD, Light, LightError, RAD_EXTENSION, RadFile,
@@ -887,6 +887,7 @@ impl<C: HasPreview + 'static> Command<C> for MapRunProfile {
     const SUMMARY: &'static str = "Runs a compile profile on the open map, the one chosen when \
         none is named: its tasks in order, each timed, stopping at the first that fails; \
         reports each task's time and result.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = RunProfileParams;
     type Output = ProfileRun;
     type Error = WorkbenchError;

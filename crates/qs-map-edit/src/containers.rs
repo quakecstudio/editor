@@ -6,7 +6,7 @@
 //! adds a layer, `map.link_duplicate` copies a group as one linked to it, and `map.unlink_group`
 //! unlinks a group from the groups linked to it.
 
-use qs_commands::{Command, Outcome};
+use qs_commands::{Command, Outcome, Precondition};
 use qs_map::{ContainerId, Entity, EntityPlace, Item, LinkError, RoomKind};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -150,6 +150,7 @@ impl<C: HasMap + 'static> Command<C> for Group {
     const ID: &'static str = MAP_GROUP;
     const SUMMARY: &'static str = "Puts entities and brushes of the world in a new group, in \
         the layer or group the first is in, as TrenchBroom writes a group.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = GroupParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -212,6 +213,7 @@ impl<C: HasMap + 'static> Command<C> for Ungroup {
     const ID: &'static str = MAP_UNGROUP;
     const SUMMARY: &'static str = "Takes a group's entities and brushes out of it into the layer \
         or group it is in, or the world's, and removes the group.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = ContainerParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -258,6 +260,7 @@ pub(super) struct AddLayer;
 impl<C: HasMap + 'static> Command<C> for AddLayer {
     const ID: &'static str = MAP_ADD_LAYER;
     const SUMMARY: &'static str = "Adds an empty layer to the open map, as TrenchBroom writes one.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = AddLayerParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -287,6 +290,7 @@ impl<C: HasMap + 'static> Command<C> for LinkDuplicate {
     const ID: &'static str = MAP_LINK_DUPLICATE;
     const SUMMARY: &'static str = "Copies a group and its entities as a new group linked to it, \
         so an edit in one is made in the other (TrenchBroom's Create Linked Duplicate).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = ContainerParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -351,6 +355,7 @@ impl<C: HasMap + 'static> Command<C> for Separate {
     const ID: &'static str = MAP_SEPARATE;
     const SUMMARY: &'static str = "Unlinks a group from the groups linked to it, which then \
         change on their own (TrenchBroom's Separate Linked Groups).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = ContainerParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -382,6 +387,7 @@ impl<C: HasMap + 'static> Command<C> for MakeBrushEntity {
     const ID: &'static str = MAP_MAKE_BRUSH_ENTITY;
     const SUMMARY: &'static str = "Makes brushes of the world a new brush entity of a class, \
         such as func_door (TrenchBroom's Create Brush Entity).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = MakeBrushEntityParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -424,6 +430,7 @@ impl<C: HasMap + 'static> Command<C> for MakeStructural {
     const SUMMARY: &'static str = "Gives a brush entity's brushes back to the world, in the \
         layer or group the entity was in, and removes the entity (TrenchBroom's Make \
         Structural).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = MakeStructuralParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -468,6 +475,7 @@ impl<C: HasMap + 'static> Command<C> for ExtractLinked {
     const SUMMARY: &'static str = "Moves entities of a linked group, and the same entities of \
         every group linked to it, into new groups linked to each other (TrenchBroom's Extract \
         Linked Groups).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = ExtractLinkedParams;
     type Output = MapEdited;
     type Error = MapEditError;

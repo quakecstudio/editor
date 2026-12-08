@@ -5,7 +5,7 @@
 use std::error::Error;
 use std::fmt;
 
-use crate::command::BoxError;
+use crate::command::{BoxError, Precondition};
 use crate::id::{CommandId, IdError};
 
 /// Why a command could not be added to a registry.
@@ -54,6 +54,13 @@ pub enum CommandError {
     Unknown {
         /// The id as the caller sent it.
         id: String,
+    },
+    /// A precondition of the command is not met now (UI-25), so it was not run.
+    PreconditionUnmet {
+        /// The command.
+        command: CommandId,
+        /// The precondition not met.
+        precondition: Precondition,
     },
     /// The arguments are not a JSON object, which every command's parameters are.
     ParamsNotObject {
@@ -119,6 +126,17 @@ impl fmt::Display for CommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unknown { id } => write!(f, "no command has the id {id:?}"),
+            Self::PreconditionUnmet {
+                command,
+                precondition,
+            } => {
+                write!(
+                    f,
+                    "{command} needs {}: {}",
+                    precondition.what(),
+                    precondition.how()
+                )
+            }
             Self::ParamsNotObject { command } => {
                 write!(f, "the arguments to {command} are not a JSON object")
             }
@@ -153,6 +171,7 @@ impl Error for CommandError {
             | Self::UndoFailed { error, .. }
             | Self::RedoFailed { error, .. } => Some(error.as_ref()),
             Self::Unknown { .. }
+            | Self::PreconditionUnmet { .. }
             | Self::ParamsNotObject { .. }
             | Self::Panicked { .. }
             | Self::NothingToUndo

@@ -201,6 +201,12 @@ pub(crate) struct Context {
     preview: Preview,
 }
 
+impl qs_commands::Preconditions for Context {
+    fn is_met(&self, precondition: qs_commands::Precondition) -> bool {
+        self.workbench.is_met(precondition) || self.preview.is_met(precondition)
+    }
+}
+
 impl Context {
     /// A workbench with no project and a preview of the game at `game`, when one is given.
     pub(crate) fn new(game: Option<&Path>) -> Self {

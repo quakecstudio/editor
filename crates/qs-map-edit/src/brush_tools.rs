@@ -8,7 +8,7 @@
 //! valid brushes, keeps textures fixed in the world unless lock is free, and has undo; an edit
 //! the tools refuse changes nothing.
 
-use qs_commands::{Command, Outcome};
+use qs_commands::{Command, Outcome, Precondition};
 use qs_map::{Affine, Brush, BrushError, BrushFace, WorldAxis};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -508,6 +508,7 @@ impl<C: HasMap + 'static> Command<C> for BrushScale {
     const SUMMARY: &'static str = "Scales brushes of an entity by factors along x, y and z about \
         a point, the middle of their bounds unless given, their textures fixed in the world \
         unless lock is free (MAP-15.2).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushScaleParams;
     type Output = BrushesEdited;
     type Error = MapEditError;
@@ -536,6 +537,7 @@ impl<C: HasMap + 'static> Command<C> for BrushShear {
     const SUMMARY: &'static str = "Shears brushes of an entity: each point moves along one axis \
         by a factor times its distance from a point along another, their textures fixed in the \
         world unless lock is free (MAP-15.2).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushShearParams;
     type Output = BrushesEdited;
     type Error = MapEditError;
@@ -565,6 +567,7 @@ impl<C: HasMap + 'static> Command<C> for BrushExtrude {
     const SUMMARY: &'static str = "Moves a face of a brush along its normal by a distance \
         snapped to the grid, out or in, its texture fixed in the world unless lock is free \
         (MAP-15.3).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushExtrudeParams;
     type Output = BrushesEdited;
     type Error = MapEditError;
@@ -602,6 +605,7 @@ impl<C: HasMap + 'static> Command<C> for BrushSweep {
     const SUMMARY: &'static str = "Sweeps a brush along a path of points snapped to the grid: \
         the brush becomes one brush for each step, the hull of it at the step's two ends \
         (MAP-15.4).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushSweepParams;
     type Output = BrushesEdited;
     type Error = MapEditError;
@@ -631,6 +635,7 @@ impl<C: HasMap + 'static> Command<C> for BrushHollow {
     const ID: &'static str = MAP_BRUSH_HOLLOW;
     const SUMMARY: &'static str = "Hollows a brush into walls of a thickness: the brush becomes \
         itself with the brush its walls enclose taken out (MAP-15.5).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushHollowParams;
     type Output = BrushesEdited;
     type Error = MapEditError;
@@ -655,6 +660,7 @@ impl<C: HasMap + 'static> Command<C> for BrushIntersect {
     const ID: &'static str = MAP_BRUSH_INTERSECT;
     const SUMMARY: &'static str = "Replaces two or more brushes of an entity with the solid all \
         of them hold, which takes the first's place (MAP-15.6).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushIntersectParams;
     type Output = BrushesEdited;
     type Error = MapEditError;
@@ -693,6 +699,7 @@ impl<C: HasMap + 'static> Command<C> for BrushVertices {
     const ID: &'static str = MAP_BRUSH_VERTICES;
     const SUMMARY: &'static str = "Moves several vertices of a brush at once, each to a point \
         snapped to the grid; the brush becomes the hull of its vertices so moved (MAP-15.7).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushVerticesParams;
     type Output = BrushesEdited;
     type Error = MapEditError;
@@ -722,6 +729,7 @@ impl<C: HasMap + 'static> Command<C> for BrushSplitEdge {
     const ID: &'static str = MAP_BRUSH_SPLIT_EDGE;
     const SUMMARY: &'static str = "Splits an edge of a brush by a new vertex at a point snapped \
         to the grid, or a distance out from the edge's middle (MAP-15.8).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushSplitEdgeParams;
     type Output = BrushesEdited;
     type Error = MapEditError;
@@ -753,6 +761,7 @@ impl<C: HasMap + 'static> Command<C> for BrushSplitFace {
     const ID: &'static str = MAP_BRUSH_SPLIT_FACE;
     const SUMMARY: &'static str = "Splits a face of a brush by a new vertex in front of it, at a \
         point snapped to the grid, or a distance out from the face's middle (MAP-15.8).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushSplitFaceParams;
     type Output = BrushesEdited;
     type Error = MapEditError;
@@ -789,6 +798,7 @@ impl<C: HasMap + 'static> Command<C> for BrushChamfer {
     const ID: &'static str = MAP_BRUSH_CHAMFER;
     const SUMMARY: &'static str = "Chamfers an edge of a brush into one or more bevel faces, from \
         a distance along each of its two faces (MAP-15.9).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushChamferParams;
     type Output = BrushesEdited;
     type Error = MapEditError;
@@ -848,6 +858,7 @@ impl<C: HasMap + 'static> Command<C> for ReplaceTexture {
     const ID: &'static str = MAP_REPLACE_TEXTURE;
     const SUMMARY: &'static str = "Puts one texture in another's place on the faces of brushes, \
         or of every brush of the map, keeping their alignment (TrenchBroom's Replace Material).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = ReplaceTextureParams;
     type Output = Replaced;
     type Error = MapEditError;
@@ -911,6 +922,7 @@ impl<C: HasMap + 'static> Command<C> for Flip {
     const SUMMARY: &'static str = "Mirrors entities and brushes along an axis through the middle \
         of their box: brushes and point entities' origins, and their facing, as TrenchBroom's \
         Flip.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = FlipParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -942,6 +954,7 @@ impl<C: HasMap + 'static> Command<C> for Turn {
     const SUMMARY: &'static str = "Turns entities and brushes by degrees about the vertical \
         through the middle of their box, counter-clockwise seen from above: brushes and point \
         entities' origins and facing, as TrenchBroom's Rotate.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = TurnParams;
     type Output = MapEdited;
     type Error = MapEditError;

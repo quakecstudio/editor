@@ -365,6 +365,12 @@ struct MapContext {
     preview: Preview,
 }
 
+impl qs_commands::Preconditions for MapContext {
+    fn is_met(&self, precondition: qs_commands::Precondition) -> bool {
+        self.workbench.is_met(precondition) || self.preview.is_met(precondition)
+    }
+}
+
 impl qs_map_edit::HasMap for MapContext {
     type Project = Workbench<FsLoader>;
     type Live = Preview;

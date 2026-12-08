@@ -8,7 +8,9 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use qs_commands::{Access, BoxError, Command, Outcome, RegisterError, Registry, UndoStep};
+use qs_commands::{
+    Access, BoxError, Command, Outcome, Precondition, RegisterError, Registry, UndoStep,
+};
 use qs_map_edit::HasMap;
 use qs_map_edit::textures::light_palette;
 use qs_mdl::md5::{Md5Anim, Md5Error, Md5Mesh};
@@ -79,8 +81,6 @@ const OPAQUE: u8 = 255;
 /// Why a model command failed.
 #[derive(Debug)]
 pub enum ModelError {
-    /// No project is open.
-    NoProject,
     /// The file could not be read.
     Read {
         /// The file.
@@ -214,7 +214,6 @@ pub enum ModelError {
 impl fmt::Display for ModelError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoProject => f.write_str("no project is open"),
             Self::Read { path, error } => {
                 write!(f, "{}: cannot be read: {error}", path.display())
             }
@@ -290,8 +289,7 @@ impl core::error::Error for ModelError {
             Self::Smd { error, .. } => Some(error),
             Self::Fbx { error, .. } => Some(error),
             Self::Mesh(error) => Some(error),
-            Self::NoProject
-            | Self::NoSkin { .. }
+            Self::NoSkin { .. }
             | Self::NoFrame { .. }
             | Self::SkinSize { .. }
             | Self::NoPalette
@@ -566,6 +564,7 @@ impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelCopy {
     const SUMMARY: &'static str = "Copies a model of the game, by its name there such as \
         progs/soldier.mdl, into the project as a file of its own to change: a mod's file of \
         the same name takes the game's place, and one of a new name is a new model.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = CopyParams;
     type Output = ModelWritten;
     type Error = ModelError;
@@ -575,9 +574,6 @@ impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelCopy {
         context: &mut C,
         params: CopyParams,
     ) -> Result<Outcome<ModelWritten, C>, ModelError> {
-        if context.workbench().root().is_none() {
-            return Err(ModelError::NoProject);
-        }
         let missing = || ModelError::NotInGame {
             name: params.name.clone(),
         };
@@ -1372,6 +1368,7 @@ impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelImport {
         file (one pose), or an .iqe, .fbx, .md5mesh or .smd file (a frame for each frame \
         of each animation, posed by its skeleton). A mesh with texture coordinates keeps them, on a PNG given as its skin \
         or one colour; one without is laid out front and back, to export, paint and set.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = ImportParams;
     type Output = ModelImported;
     type Error = ModelError;
@@ -1381,9 +1378,6 @@ impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelImport {
         context: &mut C,
         params: ImportParams,
     ) -> Result<Outcome<ModelImported, C>, ModelError> {
-        if context.workbench().root().is_none() {
-            return Err(ModelError::NoProject);
-        }
         if params
             .scale
             .is_some_and(|scale| !(scale.is_finite() && scale > 0.0))

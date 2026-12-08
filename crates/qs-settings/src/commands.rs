@@ -2,7 +2,9 @@
 
 //! The settings commands: `settings.list`, `settings.get`, `settings.set` and `settings.reset`.
 
-use qs_commands::{BoxError, Command, NoParams, Outcome, RegisterError, Registry, UndoStep};
+use qs_commands::{
+    BoxError, Command, NoParams, Outcome, Preconditions, RegisterError, Registry, UndoStep,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,6 +16,10 @@ pub trait HasSettings {
     /// The settings.
     fn settings(&mut self) -> &mut SettingsStore;
 }
+
+/// The settings alone hold no project, map or game, so they meet no precondition: a session
+/// over them runs the settings commands, which need none.
+impl Preconditions for SettingsStore {}
 
 /// A store is its own settings, so a registry over the store alone runs the commands.
 impl HasSettings for SettingsStore {

@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use qc_project::{Loader, normalize};
 use qs_checkpoint::{Checkpoint, Restored, Store};
-use qs_commands::{Command, NoParams, Outcome, RegisterError, Registry};
+use qs_commands::{Command, NoParams, Outcome, Precondition, RegisterError, Registry};
 use qs_map_edit::map_put_back;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -190,6 +190,7 @@ impl<C: HasWorkbench + 'static> Command<C> for CreateCheckpoint {
     const ID: &'static str = CREATE_CHECKPOINT;
     const SUMMARY: &'static str = "Records every file of the open project, as it is on disk, \
         as a checkpoint to restore, in a git store of its own.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = CreateCheckpointParams;
     type Output = CheckpointMade;
     type Error = WorkbenchError;
@@ -212,6 +213,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ListCheckpoints {
     const ID: &'static str = LIST_CHECKPOINTS;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Lists the open project's checkpoints, oldest first.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = NoParams;
     type Output = Vec<CheckpointMade>;
     type Error = WorkbenchError;
@@ -234,6 +236,7 @@ impl<C: HasWorkbench + 'static> Command<C> for RestoreCheckpoint {
         holds it, removing the files made since and dropping unsaved edits, the open map's \
         among them: the map is read again from its file, or closed when the file was made \
         since.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = RestoreCheckpointParams;
     type Output = CheckpointRestored;
     type Error = WorkbenchError;

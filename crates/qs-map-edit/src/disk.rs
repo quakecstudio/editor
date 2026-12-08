@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use qs_commands::{Command, Outcome};
+use qs_commands::{Command, Outcome, Precondition};
 use qs_map::MapFile;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -200,6 +200,7 @@ impl<C: HasMap + 'static> Command<C> for MapResolve {
     const SUMMARY: &'static str = "After another program changed the open map's file while \
         it had unsaved edits: keep disk to read the file again, or mine to keep the edits and \
         save them over it.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = ResolveParams;
     type Output = ();
     type Error = MapEditError;
@@ -220,6 +221,7 @@ impl<C: HasMap + 'static> Command<C> for MapCompare {
     const ID: &'static str = MAP_COMPARE;
     const SUMMARY: &'static str = "How the open map's file, changed by another program, differs \
         from the map being edited, entity by entity.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = qs_commands::NoParams;
     type Output = Vec<MapDifference>;
     type Error = MapEditError;

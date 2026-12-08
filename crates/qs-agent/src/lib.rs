@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use qs_paths::arguments::{absolute_paths, collect_paths};
 use qs_paths::{lexical, lies_under};
 
-use qs_commands::Session;
+use qs_commands::{Preconditions, Session};
 pub use qs_settings::{AgentProfile, Decision, ToolPermissions, ToolRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -165,7 +165,7 @@ impl Live {
     /// `@builtin:<name>` an engine builtin's declaration, `@entity` the selected entity and
     /// `@error` the console's last error. A mention that names nothing says so.
     #[must_use]
-    pub fn expand_mentions<C: 'static>(
+    pub fn expand_mentions<C: Preconditions + 'static>(
         &self,
         session: &mut Session<C>,
         project: &Path,
@@ -205,7 +205,11 @@ impl Live {
 }
 
 /// The text of the file `name` names, from `project` when relative.
-fn mention_file<C: 'static>(session: &mut Session<C>, project: &Path, name: &str) -> String {
+fn mention_file<C: Preconditions + 'static>(
+    session: &mut Session<C>,
+    project: &Path,
+    name: &str,
+) -> String {
     let path = project.join(name);
     session
         .execute("file.read", json!({ "path": path }))
@@ -218,7 +222,7 @@ fn mention_file<C: 'static>(session: &mut Session<C>, project: &Path, name: &str
 }
 
 /// Where each definition whose name is `name` is.
-fn mention_symbol<C: 'static>(session: &mut Session<C>, name: &str) -> String {
+fn mention_symbol<C: Preconditions + 'static>(session: &mut Session<C>, name: &str) -> String {
     let found = session
         .execute("project.symbols", json!({ "query": name }))
         .ok()
@@ -247,7 +251,7 @@ fn mention_symbol<C: 'static>(session: &mut Session<C>, name: &str) -> String {
 }
 
 /// The declaration of the open project's engine's builtin `name`.
-fn mention_builtin<C: 'static>(session: &mut Session<C>, name: &str) -> String {
+fn mention_builtin<C: Preconditions + 'static>(session: &mut Session<C>, name: &str) -> String {
     let table = session
         .execute("engine.builtins", json!({}))
         .unwrap_or(Value::Null);
@@ -575,7 +579,7 @@ impl RunConfig {
     /// [`AgentError::Checkpoint`] when the checkpoint cannot be recorded, and
     /// [`AgentError::Model`] when the model fails. A run whose work does not pass is not an error:
     /// it ends [`Outcome::NotDone`].
-    pub fn run<C: 'static>(
+    pub fn run<C: Preconditions + 'static>(
         &self,
         session: &mut Session<C>,
         model: &mut dyn Model,
@@ -599,7 +603,7 @@ impl RunConfig {
 
     /// The first message: the task, then the project as it is: its files, the compile's problems
     /// and the tests' verdicts.
-    fn brief<C: 'static>(&self, session: &mut Session<C>, task: &str) -> String {
+    fn brief<C: Preconditions + 'static>(&self, session: &mut Session<C>, task: &str) -> String {
         let mut text = format!(
             "Task: {task}\n\nThe project is at {}.\n",
             self.project.display()
@@ -739,7 +743,7 @@ pub fn allowed(id: &str) -> bool {
 
 /// Every command of `session`'s registry the agent may call.
 #[must_use]
-pub fn tools<C: 'static>(session: &Session<C>) -> Vec<ToolSpec> {
+pub fn tools<C: Preconditions + 'static>(session: &Session<C>) -> Vec<ToolSpec> {
     session
         .registry()
         .commands()
@@ -816,7 +820,7 @@ impl Run {
     /// # Errors
     ///
     /// [`AgentError::Checkpoint`] when the checkpoint cannot be recorded.
-    pub fn start<C: 'static>(
+    pub fn start<C: Preconditions + 'static>(
         session: &mut Session<C>,
         task: &str,
         config: RunConfig,
@@ -861,7 +865,7 @@ impl Run {
     /// # Errors
     ///
     /// [`AgentError::Checkpoint`] when the checkpoint cannot be recorded.
-    pub fn resume<C: 'static>(
+    pub fn resume<C: Preconditions + 'static>(
         session: &mut Session<C>,
         transcript: Vec<Message>,
         config: RunConfig,
@@ -970,7 +974,7 @@ impl Run {
     /// # Errors
     ///
     /// [`AgentError::Model`] when the reply is the model's failure.
-    pub fn answer<C: 'static>(
+    pub fn answer<C: Preconditions + 'static>(
         &mut self,
         session: &mut Session<C>,
         reply: Result<Reply, ModelError>,
@@ -1016,7 +1020,7 @@ impl Run {
     }
 
     /// Runs the queued calls in order, each as the permissions decide, until one asks.
-    fn go_on<C: 'static>(&mut self, session: &mut Session<C>) {
+    fn go_on<C: Preconditions + 'static>(&mut self, session: &mut Session<C>) {
         while let Some(call) = self.queued.first().cloned() {
             let offered = self.specs.iter().any(|spec| spec.name == call.name);
             let verdict = self.config.permissions.decide(&call, &self.config.project);
@@ -1050,7 +1054,7 @@ impl Run {
 
     /// Takes the modder's answer to the call that asks: runs it, or tells the model it was
     /// denied, then goes on with the reply's other calls. Nothing waits: no call is asking.
-    pub fn permit<C: 'static>(&mut self, session: &mut Session<C>, permit: Permit) {
+    pub fn permit<C: Preconditions + 'static>(&mut self, session: &mut Session<C>, permit: Permit) {
         let Some(asking) = self.asking.take() else {
             return;
         };
@@ -1097,7 +1101,7 @@ impl Run {
 
     /// Ends the run: how it ended, with the edits it staged.
     #[must_use]
-    pub fn finish<C: 'static>(self, session: &mut Session<C>) -> RunReport {
+    pub fn finish<C: Preconditions + 'static>(self, session: &mut Session<C>) -> RunReport {
         let turns = self.config.turns;
         let outcome = self.outcome.unwrap_or_else(|| Outcome::NotDone {
             reasons: self.verification.as_ref().map_or_else(
@@ -1120,7 +1124,11 @@ impl Run {
 
 /// What the brief says of the open map: its path, the WADs its world names (MAP-6.3) and each
 /// entity class with how many it has, in file order.
-fn map_brief<C: 'static>(session: &mut Session<C>, map: &Path, project: &Path) -> String {
+fn map_brief<C: Preconditions + 'static>(
+    session: &mut Session<C>,
+    map: &Path,
+    project: &Path,
+) -> String {
     let shown = map
         .strip_prefix(project)
         .map_or_else(|_| map.display().to_string(), |p| p.display().to_string());
@@ -1168,7 +1176,7 @@ fn map_brief<C: 'static>(session: &mut Session<C>, map: &Path, project: &Path) -
 
 /// What the brief says of one module of `project.info`: its kind, dialect and engine, and the
 /// engine's builtins for its kind, which are the only ones its program may call.
-fn module_brief<C: 'static>(session: &mut Session<C>, module: &Value) -> String {
+fn module_brief<C: Preconditions + 'static>(session: &mut Session<C>, module: &Value) -> String {
     let field = |name: &str| module.get(name).and_then(Value::as_str).unwrap_or_default();
     let (engine, kind) = (field("engine"), field("kind"));
     let mut text = format!(
@@ -1222,7 +1230,7 @@ impl ToolCall {
 
     /// The result of this call: the command's output, or why it did not run; a map command begins
     /// the map's review first, so its edits wait as hunks.
-    fn call_tool<C: 'static>(
+    fn call_tool<C: Preconditions + 'static>(
         &self,
         session: &mut Session<C>,
         specs: &[ToolSpec],
@@ -1297,7 +1305,10 @@ fn cut(output: Value, limit: usize) -> Value {
 }
 
 /// Checks the work as AGT-5 says: a clean compile and passing tests.
-fn verify<C: 'static>(session: &mut Session<C>, test_params: &Value) -> Verification {
+fn verify<C: Preconditions + 'static>(
+    session: &mut Session<C>,
+    test_params: &Value,
+) -> Verification {
     let mut checked = Verification::default();
     match session.execute("project.compile", json!({})) {
         Ok(compiled) if compiled.get("clean") == Some(&json!(true)) => {

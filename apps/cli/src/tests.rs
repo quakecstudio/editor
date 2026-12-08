@@ -342,7 +342,10 @@ fn run_runs_any_command_and_prints_its_json() {
     assert!(err.contains("no.such"), "{err}");
     let (exit, _, err) = cli(&["run", "project.check"]);
     assert_eq!(exit, Exit::Failure);
-    assert!(err.contains("no project is open"), "{err}");
+    assert!(
+        err.contains("project.check needs an open project: open a folder or create a new project"),
+        "{err}"
+    );
     let empty = dir.join("empty");
     std::fs::create_dir_all(&empty).unwrap();
     for verb in ["build", "check"] {

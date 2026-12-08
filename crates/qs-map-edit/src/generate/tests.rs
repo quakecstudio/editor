@@ -240,7 +240,10 @@ fn no_level_is_made_without_a_project_or_a_texture() {
         .execute(MAP_GENERATE, json!({ "seed": 1 }))
         .unwrap_err()
         .to_string();
-    assert!(error.ends_with("no project is open"), "{error}");
+    assert!(
+        error.ends_with("needs an open project: open a folder or create a new project"),
+        "{error}"
+    );
 
     // A path outside the project is refused, as `map.new` refuses it.
     let outside = std::env::temp_dir().join("qs-wb-generate-outside.map");

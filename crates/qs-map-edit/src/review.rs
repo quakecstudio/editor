@@ -10,7 +10,7 @@
 
 use std::ops::Range;
 
-use qs_commands::{Command, NoParams, Outcome};
+use qs_commands::{Command, NoParams, Outcome, Precondition};
 use qs_diff::{Hunk, hunks, script};
 use qs_map::{Brush, Entity, Item, MapFile};
 use schemars::JsonSchema;
@@ -330,6 +330,7 @@ impl<C: HasMap + 'static> Command<C> for MapStage {
     const SUMMARY: &'static str = "Begins review of the open map's edits: the map as it is now is \
         kept, and each edit after it waits as a hunk to accept or reject. The agent's map edits \
         begin it themselves; while it is open it is left as it is.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = NoParams;
     type Output = ();
     type Error = MapEditError;
@@ -351,6 +352,7 @@ impl<C: HasMap + 'static> Command<C> for MapUnstage {
     const ID: &'static str = MAP_UNSTAGE;
     const SUMMARY: &'static str = "Ends the open map's review when nothing waits in it, as after \
         an agent's map command that changed nothing; a review with hunks is left open.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = NoParams;
     type Output = ();
     type Error = MapEditError;
@@ -369,6 +371,7 @@ impl<C: HasMap + 'static> Command<C> for MapStaged {
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Lists the open map's hunks waiting for review: for each, the \
         entities it is in, and the keys and brushes it adds, changes or removes.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = NoParams;
     type Output = Vec<MapHunk>;
     type Error = MapEditError;
@@ -394,6 +397,7 @@ impl<C: HasMap + 'static> Command<C> for MapAccept {
     const ID: &'static str = MAP_ACCEPT;
     const SUMMARY: &'static str = "Accepts hunks of the open map's review, every one when none \
         are named: their change is kept and no longer waits.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = MapHunksParams;
     type Output = Vec<MapHunk>;
     type Error = MapEditError;
@@ -427,6 +431,7 @@ impl<C: HasMap + 'static> Command<C> for MapReject {
     const ID: &'static str = MAP_REJECT;
     const SUMMARY: &'static str = "Rejects hunks of the open map's review, every one when none \
         are named: the parts they replaced are put back, as an edit undo takes back.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = MapHunksParams;
     type Output = Vec<MapHunk>;
     type Error = MapEditError;

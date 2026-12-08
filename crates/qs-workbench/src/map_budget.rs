@@ -17,7 +17,7 @@ use qc_edict::EdictCapacity;
 use qc_engines::{Bound, LimitFact, MapFormat, Measure};
 use qc_vm::ErrorKind;
 use qs_bsp::{Bsp, BspError, BspLoader, BspVersion};
-use qs_commands::{Command, NoParams, Outcome, RegisterError, Registry};
+use qs_commands::{Command, NoParams, Outcome, Precondition, RegisterError, Registry};
 use qs_map_edit::{EntityProblem, LumpCounts, MapSource, Written};
 use qs_sim::spawn::{LoadError, SpawnError};
 use qs_sim::{Room, WorldError};
@@ -896,6 +896,7 @@ impl<C: HasWorkbench + 'static> Command<C> for MapBudgetCommand {
         target's join map.issues while the map, the target and the sources are the same. With \
         answer \"later\" it answers null at once and spawns on its own thread; \
         map.budget_found gives the answer.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BudgetParams;
     type Output = Option<MapBudget>;
     type Error = WorkbenchError;

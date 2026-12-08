@@ -5,7 +5,7 @@
 //! with undo. A room is sealed but for the doorways asked for; rooms and passages that meet at
 //! a doorway seal each other.
 
-use qs_commands::{Command, Outcome};
+use qs_commands::{Command, Outcome, Precondition};
 use qs_map::{Brush, Entity, Item};
 use qs_map_gen::{
     Arch, DOOR, DOOR_SILVER_KEY, Door, KIT_WALL, PassageKit, RoomKit, RoomPart, RoomShape, Side,
@@ -446,6 +446,7 @@ impl<C: HasMap + 'static> Command<C> for MapBuildRoom {
         domed chamber, a hall around a pit crossed by bridges, a room on two levels, a \
         courtyard, a cross of two aisles, a vaulted room, or an atrium with a balcony. Answers its \
         doorways, for map.build_passage, and where things may stand.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BuildRoomParams;
     type Output = RoomBuilt;
     type Error = MapEditError;
@@ -530,6 +531,7 @@ impl<C: HasMap + 'static> Command<C> for MapBuildPassage {
     const SUMMARY: &'static str = "Builds a passage between two doorways of the open map that \
         face each other along x or along y, 112 wide and 128 high, with stairs where their \
         floors differ, a light, and a door when one is asked for.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BuildPassageParams;
     type Output = PassageBuilt;
     type Error = MapEditError;

@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use qs_commands::{Command, Outcome};
+use qs_commands::{Command, Outcome, Precondition};
 use qs_map::{Brush, MapFile};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -96,6 +96,7 @@ impl<C: HasMap + 'static> Command<C> for MapBrushes {
         answer the places of the brushes they make, so this is for brushes whose places are \
         not known: a map someone else built, or after a tool that changed how many brushes \
         the entity has.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushesParams;
     type Output = BrushesListed;
     type Error = MapEditError;

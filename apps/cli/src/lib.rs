@@ -291,6 +291,12 @@ struct Cli<L> {
     workbench: Workbench<L>,
 }
 
+impl<L: Loader> qs_commands::Preconditions for Cli<L> {
+    fn is_met(&self, precondition: qs_commands::Precondition) -> bool {
+        self.workbench.is_met(precondition)
+    }
+}
+
 impl<L: Loader> qs_map_edit::HasMap for Cli<L> {
     type Project = Workbench<L>;
     type Live = Preview;
@@ -657,6 +663,12 @@ fn print_tests(out: &mut impl Write, run: &TestRun) -> Result<(), Stopped> {
 struct McpContext<L> {
     workbench: Workbench<L>,
     preview: Preview,
+}
+
+impl<L: Loader> qs_commands::Preconditions for McpContext<L> {
+    fn is_met(&self, precondition: qs_commands::Precondition) -> bool {
+        self.workbench.is_met(precondition) || self.preview.is_met(precondition)
+    }
 }
 
 impl<L: Loader> qs_map_edit::HasMap for McpContext<L> {

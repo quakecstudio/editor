@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use qs_commands::{Command, Outcome};
+use qs_commands::{Command, Outcome, Precondition};
 use qs_wad::Wad;
 use qs_wad::texture::{DecodedTexture, Dither, Palette, RgbaImage, TextureName};
 use qs_wad::write::WadBuilder;
@@ -218,6 +218,7 @@ impl<C: HasMap + 'static> Command<C> for TextureImport {
     const SUMMARY: &'static str = "Imports a PNG image as a texture: quantized to the game's \
         palette with its mip levels, written into the project's own WAD in textures/, in place \
         of a texture of the same name, and that WAD named in the open map's world.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = TextureImportParams;
     type Output = TextureImported;
     type Error = MapEditError;
@@ -328,6 +329,7 @@ impl<C: HasMap + 'static> Command<C> for AddWad {
     const SUMMARY: &'static str = "Adds a WAD file to the open map's list in its world's `wad` \
         or `_wad` key, by its path from the map's folder when it is under it, as TrenchBroom \
         adds a WAD dropped on its window; one listed already is not listed again.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = AddWadParams;
     type Output = MapEdited;
     type Error = MapEditError;

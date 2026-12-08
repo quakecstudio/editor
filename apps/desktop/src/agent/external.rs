@@ -17,7 +17,7 @@ use qs_acp::{
     Outcome, PermissionId, PermissionOption, SessionId, StopReason, ToolCall, ToolStatus,
 };
 use qs_agent::CheckpointNumber;
-use qs_commands::Session;
+use qs_commands::{Preconditions, Session};
 use qs_settings::ExternalAgent;
 use qs_workbench::{APPLY_EDIT, READ_FILE};
 use serde_json::json;
@@ -223,14 +223,14 @@ impl ExternalThread {
     /// Takes what the agent said since the last call: the handshake goes on, what it says is
     /// kept to show, and its file requests are carried out in `session`. Whether anything
     /// came.
-    pub(crate) fn pump<C: 'static>(&mut self, session: &mut Session<C>) -> bool {
+    pub(crate) fn pump<C: Preconditions + 'static>(&mut self, session: &mut Session<C>) -> bool {
         let events = self.agent.as_mut().map_or_default(Agent::poll);
         self.take_all(session, events)
     }
 
     /// As [`Self::pump`], after waiting for the agent to say something. For tests.
     #[cfg(all(test, unix))]
-    pub(crate) fn wait<C: 'static>(&mut self, session: &mut Session<C>) -> bool {
+    pub(crate) fn wait<C: Preconditions + 'static>(&mut self, session: &mut Session<C>) -> bool {
         let events = self.agent.as_mut().map_or_default(Agent::wait);
         self.take_all(session, events)
     }
@@ -280,7 +280,11 @@ impl ExternalThread {
     }
 
     /// Takes each of `events`; whether there were any.
-    fn take_all<C: 'static>(&mut self, session: &mut Session<C>, events: Vec<Event>) -> bool {
+    fn take_all<C: Preconditions + 'static>(
+        &mut self,
+        session: &mut Session<C>,
+        events: Vec<Event>,
+    ) -> bool {
         let any = !events.is_empty();
         for event in events {
             if let Err(error) = self.take(session, event) {
@@ -298,7 +302,11 @@ impl ExternalThread {
     }
 
     /// Takes one event.
-    fn take<C: 'static>(&mut self, session: &mut Session<C>, event: Event) -> Result<(), AcpError> {
+    fn take<C: Preconditions + 'static>(
+        &mut self,
+        session: &mut Session<C>,
+        event: Event,
+    ) -> Result<(), AcpError> {
         let Some(agent) = self.agent.as_mut() else {
             return Ok(());
         };
@@ -378,7 +386,7 @@ impl ExternalThread {
 
     /// Answers a read: a file of the project with the editor's text (`file.read`), any other
     /// from the disk, which the agent's own tools could read anyway.
-    fn read<C: 'static>(
+    fn read<C: Preconditions + 'static>(
         &mut self,
         session: &mut Session<C>,
         request: &FileRequestId,
@@ -411,7 +419,7 @@ impl ExternalThread {
     /// Answers a write: a file of the project is staged as hunks for the modder to accept or
     /// reject (`edit.stage_change`), and nothing reaches the disk until then; a file outside the
     /// project is refused.
-    fn write<C: 'static>(
+    fn write<C: Preconditions + 'static>(
         &mut self,
         session: &mut Session<C>,
         request: &FileRequestId,

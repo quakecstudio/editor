@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use qs_bsp::{Bsp, BspLoader};
-use qs_commands::{Command, NoParams, Outcome};
+use qs_commands::{Command, NoParams, Outcome, Precondition};
 use qs_engine::{ClientError, ErrorCode};
 use qs_map::qbsp::QbspWarning;
 use qs_map_bsp::{Compiled, Compiler, Warning};
@@ -278,6 +278,7 @@ impl<C: HasPreview + 'static> Command<C> for MapLeaks {
     const SUMMARY: &'static str = "Compiles the open map in memory and reports whether it leaks, \
         with the trail from the entity the outside reaches out to the void, and the textures \
         its WADs lack.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = NoParams;
     type Output = MapReport;
     type Error = WorkbenchError;
@@ -306,6 +307,7 @@ impl<C: HasPreview + 'static> Command<C> for MapCompile {
     const SUMMARY: &'static str = "Compiles the open map, as it is in the editor, or only a \
         region of it, sealed, to a BSP beside it, with its portal and leak files, and reports \
         whether it leaks and the textures its WADs lack.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = MapCompileParams;
     type Output = MapReport;
     type Error = WorkbenchError;
@@ -370,6 +372,7 @@ impl<C: HasPreview + 'static> Command<C> for MapPortalsCommand {
     const ID: &'static str = MAP_PORTALS;
     const SUMMARY: &'static str = "Reads the portal file the open map's last compile wrote \
         beside it, each portal's points, to show where the map's leaves meet.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = NoParams;
     type Output = MapPortals;
     type Error = WorkbenchError;
@@ -681,6 +684,7 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayFromHere {
         answers where the player was put, the light \
         there and the entities that stand in the dark; with start paused the game waits there \
         with its monsters not yet awake, for a screenshot of the map as it was built.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = PlayFromHereParams;
     type Output = PlayedHere;
     type Error = PreviewError;

@@ -856,6 +856,12 @@ struct Both {
     preview: Preview,
 }
 
+impl qs_commands::Preconditions for Both {
+    fn is_met(&self, precondition: qs_commands::Precondition) -> bool {
+        self.workbench.is_met(precondition) || self.preview.is_met(precondition)
+    }
+}
+
 impl crate::HasMap for Both {
     type Project = Workbench<MemoryLoader>;
     type Live = Preview;

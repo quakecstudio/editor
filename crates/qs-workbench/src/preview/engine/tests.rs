@@ -207,6 +207,12 @@ struct Context {
     preview: Preview,
 }
 
+impl qs_commands::Preconditions for Context {
+    fn is_met(&self, precondition: qs_commands::Precondition) -> bool {
+        self.workbench.is_met(precondition) || self.preview.is_met(precondition)
+    }
+}
+
 impl crate::HasMap for Context {
     type Project = Workbench<MemoryLoader>;
     type Live = Preview;
@@ -262,10 +268,13 @@ fn the_engine_commands_need_a_running_game() {
         (GAME_REMOVE_BOT, json!({})),
     ] {
         let error = session.execute(id, params).unwrap_err();
-        assert!(error.to_string().contains("not running"), "{id}: {error}");
+        assert!(
+            error
+                .to_string()
+                .ends_with("needs the game running: press Play"),
+            "{id}: {error}"
+        );
     }
-    let error = session.execute(ENGINE_SCREENSHOT, json!({})).unwrap_err();
-    assert!(error.to_string().contains("no project is open"), "{error}");
     assert!(
         session
             .execute(ENGINE_INSPECT, json!({ "what": "nothing" }))

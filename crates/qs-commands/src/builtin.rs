@@ -77,6 +77,7 @@ impl Builtin {
             self.summary(),
             schema_of::<NoParams>(),
             self.access(),
+            &[],
         )
     }
 }

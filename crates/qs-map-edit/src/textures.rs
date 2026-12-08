@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use qs_bsp::{Bsp, BspLoader};
-use qs_commands::{Command, NoParams, Outcome};
+use qs_commands::{Command, NoParams, Outcome, Precondition};
 use qs_map::Compiler;
 use qs_vfs::{FS_GAMENAME, Location, StdFs, Vfs};
 use qs_wad::texture::{DecodedTexture, Palette};
@@ -656,6 +656,7 @@ impl<C: HasMap + 'static> Command<C> for MapTexturesCommand {
         names, found in the project, beside the map or in the game, of the BSP it was opened \
         from, and of the game's own levels, each once with where it comes from, its size and \
         how many faces use it, and the names its faces use that nothing holds.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = NoParams;
     type Output = MapTextures;
     type Error = MapEditError;

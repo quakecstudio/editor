@@ -17,7 +17,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use qs_commands::{Command, Outcome, RegisterError, Registry};
+use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 
 use crate::{HasWorkbench, WorkbenchError};
 
@@ -186,6 +186,7 @@ impl<C: HasWorkbench + 'static> Command<C> for VmRunCommand {
     const SUMMARY: &'static str = "Builds the open project and calls one QuakeC function in the \
         VM over a mock engine, with globals and the fields of a self edict set first, answering \
         each global and field the call changed and any run error.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = VmRunParams;
     type Output = VmRun;
     type Error = VmRunError;

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use qs_bsp::{Bsp, BspLoader};
-use qs_commands::{Command, Outcome};
+use qs_commands::{Command, Outcome, Precondition};
 use qs_map_gen::playable::{Ground, Moves, Skill, Trap};
 use qs_map_gen::{Classes, Level, LevelForm, LockKind, Request, Size};
 use schemars::JsonSchema;
@@ -175,6 +175,7 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
         cannot leave: each level is compiled and checked as map.playability checks a map, with \
         no jump, and a seed whose level fails gives way to the seeds after it. One seed gives \
         one level.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = GenerateParams;
     type Output = MapGenerated;
     type Error = MapEditError;
@@ -184,9 +185,6 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
         context: &mut C,
         GenerateParams { seed, size, path }: GenerateParams,
     ) -> Result<Outcome<MapGenerated, C>, MapEditError> {
-        if context.map_project().project_root().is_none() {
-            return Err(MapEditError::NoProject);
-        }
         // The clock is read here and nowhere else: the seed it gives is `seed_at`'s.
         let seed = seed.unwrap_or_else(|| {
             seed_at(

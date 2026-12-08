@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use qc_progs::Progs;
 use qc_vm::convert::float_to_int;
-use qs_commands::{Command, Outcome, RegisterError, Registry};
+use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_map::{EntityPlace, MapFile, RoomKind};
 use qs_map_edit::EntityIndex;
 use qs_sim::scenario::{SCN_FRAMETIME, Seconds};
@@ -798,6 +798,7 @@ impl<C: HasWorkbench + 'static> Command<C> for MapBalanceCommand {
         given, each what touching the pickup gives a player; the secrets; and the damage over \
         the monsters' health. Each for the whole map, each layer and group, and the entities \
         in selection when given, each line with its entities.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project, Precondition::Map];
     type Params = BalanceParams;
     type Output = MapBalance;
     type Error = WorkbenchError;

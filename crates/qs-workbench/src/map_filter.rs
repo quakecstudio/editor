@@ -16,7 +16,7 @@ use qc_codegen::compile_module;
 use qc_progs::Progs;
 use qc_project::ModuleKind;
 use qs_bsp::{Bsp, BspLoader};
-use qs_commands::{Command, Outcome};
+use qs_commands::{Command, Outcome, Precondition};
 use qs_map::qbsp::load_map_file;
 use qs_sim::{LoadOptions, MapPlace, Room, World};
 use schemars::JsonSchema;
@@ -291,6 +291,7 @@ impl<C: HasWorkbench + 'static> Command<C> for MapFilter {
     const SUMMARY: &'static str = "The entities of the open map the game removes at a skill and \
         in a kind of game (single, coop or deathmatch), found by spawning the map with the \
         project's program: those the spawnflags rule out and those the QuakeC removes.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project, Precondition::Map];
     type Params = FilterParams;
     type Output = MapFiltered;
     type Error = WorkbenchError;

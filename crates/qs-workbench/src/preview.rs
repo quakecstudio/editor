@@ -22,7 +22,9 @@ use qs_engine::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use qs_commands::{Command, NoParams, Outcome, RegisterError, Registry};
+use qs_commands::{
+    Command, NoParams, Outcome, Precondition, Preconditions, RegisterError, Registry,
+};
 use schemars::JsonSchema;
 
 use crate::export::{MAP_FILES, MAPS_DIR, asset_files};
@@ -1845,6 +1847,18 @@ fn as_strs(pairs: &[(String, String)]) -> Vec<(&str, &str)> {
 }
 
 /// What the map editor asks of the game (`HasMap`): the play loop's.
+impl Preconditions for Preview {
+    /// The game is met while a host runs, the paused game while it is paused; the preview has
+    /// no project or map of its own.
+    fn is_met(&self, precondition: Precondition) -> bool {
+        match precondition {
+            Precondition::Game => self.live.is_some(),
+            Precondition::PausedGame => self.state() == PlayState::Paused,
+            Precondition::Project | Precondition::Map => false,
+        }
+    }
+}
+
 impl LiveMap for Preview {
     fn plays_in_step(&self, map: &Path) -> bool {
         Self::plays_in_step(self, map)
@@ -2119,6 +2133,7 @@ impl<C: HasPreview + 'static> Command<C> for SelectCommand {
     const ID: &'static str = SELECT;
     const SUMMARY: &'static str = "Selects an edict of the running game and reads its fields \
         for the Properties panel.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = SelectParams;
     type Output = SelectedEntity;
     type Error = PreviewError;
@@ -2141,6 +2156,7 @@ impl<C: HasPreview + 'static> Command<C> for PickCommand {
     const ID: &'static str = PICK;
     const SUMMARY: &'static str = "Selects the edict under a point of the game's window. A \
         point with no edict under it answers none and leaves the selection as it was.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = PickParams;
     type Output = SelectedEntity;
     type Error = PreviewError;
@@ -2177,6 +2193,7 @@ impl<C: HasPreview + 'static> Command<C> for SetFieldCommand {
         paused, the value read as the field's type. The game is given the value when it \
         resumes, and reads the old one until then (`applied`: `on_resume`); each poll lists the \
         fields waiting (`held`).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::PausedGame];
     type Params = SetFieldParams;
     type Output = FieldSet;
     type Error = PreviewError;
@@ -2266,6 +2283,8 @@ pub struct StepByParams {
 trait Act: Send + Sync {
     const ID: &'static str;
     const SUMMARY: &'static str;
+    /// What it needs, as [`Command::PRECONDITIONS`].
+    const PRECONDITIONS: &'static [Precondition] = &[];
     type Params: serde::de::DeserializeOwned + JsonSchema;
     fn act(preview: &mut Preview, params: Self::Params) -> Result<(), PreviewError>;
 }
@@ -2308,6 +2327,7 @@ impl<C: HasPreview + 'static> Command<C> for BreakpointCommand {
 struct ConsoleAct;
 impl Act for ConsoleAct {
     const ID: &'static str = CONSOLE;
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     const SUMMARY: &'static str = "Runs a command in the running game's console.";
     type Params = ConsoleParams;
     fn act(preview: &mut Preview, p: ConsoleParams) -> Result<(), PreviewError> {
@@ -2425,6 +2445,7 @@ impl Act for UnwatchAct {
 struct StepByAct;
 impl Act for StepByAct {
     const ID: &'static str = STEP_BY;
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     const SUMMARY: &'static str = "Steps the game stopped in a frame by a statement, into a \
         call, over one or out to the caller.";
     type Params = StepByParams;
@@ -2438,6 +2459,7 @@ struct ActCommand<A>(core::marker::PhantomData<A>);
 
 impl<A: Act + 'static, C: HasPreview + 'static> Command<C> for ActCommand<A> {
     const ID: &'static str = A::ID;
+    const PRECONDITIONS: &'static [Precondition] = A::PRECONDITIONS;
     const SUMMARY: &'static str = A::SUMMARY;
     type Params = A::Params;
     type Output = PreviewStatus;
@@ -2460,12 +2482,15 @@ trait Control: Send + Sync {
     const SUMMARY: &'static str;
     /// Whether it only reads, as [`Command::ACCESS`].
     const ACCESS: qs_commands::Access = qs_commands::Access::Write;
+    /// What it needs, as [`Command::PRECONDITIONS`].
+    const PRECONDITIONS: &'static [Precondition] = &[];
     fn apply(preview: &mut Preview) -> Result<(), PreviewError>;
 }
 
 struct PauseControl;
 impl Control for PauseControl {
     const ID: &'static str = PAUSE;
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     const SUMMARY: &'static str = "Pauses the running game between frames.";
     fn apply(preview: &mut Preview) -> Result<(), PreviewError> {
         preview.pause()
@@ -2475,6 +2500,7 @@ impl Control for PauseControl {
 struct ResumeControl;
 impl Control for ResumeControl {
     const ID: &'static str = RESUME;
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     const SUMMARY: &'static str = "Resumes the paused game.";
     fn apply(preview: &mut Preview) -> Result<(), PreviewError> {
         preview.resume()
@@ -2484,6 +2510,7 @@ impl Control for ResumeControl {
 struct StepControl;
 impl Control for StepControl {
     const ID: &'static str = STEP;
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     const SUMMARY: &'static str =
         "Runs one server frame of the game, pausing it first, and leaves it paused.";
     fn apply(preview: &mut Preview) -> Result<(), PreviewError> {
@@ -2494,6 +2521,7 @@ impl Control for StepControl {
 struct RestartControl;
 impl Control for RestartControl {
     const ID: &'static str = RESTART;
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     const SUMMARY: &'static str = "Starts the running game's map again.";
     fn apply(preview: &mut Preview) -> Result<(), PreviewError> {
         preview.restart()
@@ -2528,6 +2556,7 @@ struct ControlCommand<A>(core::marker::PhantomData<A>);
 impl<A: Control + 'static, C: HasPreview + 'static> Command<C> for ControlCommand<A> {
     const ID: &'static str = A::ID;
     const ACCESS: qs_commands::Access = A::ACCESS;
+    const PRECONDITIONS: &'static [Precondition] = A::PRECONDITIONS;
     const SUMMARY: &'static str = A::SUMMARY;
     type Params = NoParams;
     type Output = PreviewStatus;
@@ -2551,6 +2580,7 @@ impl<C: HasPreview + 'static> Command<C> for PlayCommand {
     const ID: &'static str = PLAY;
     const SUMMARY: &'static str = "Builds the open project and starts the preview host on its \
         program, stopping a game already running.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = PlayParams;
     type Output = PreviewStatus;
     type Error = PreviewError;

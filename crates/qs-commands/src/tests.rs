@@ -17,6 +17,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+mod preconditions;
 mod remote;
 
 use crate::{
@@ -31,6 +32,8 @@ struct Doc {
     /// How many times `doc.mark` ran.
     marks: usize,
 }
+
+impl crate::Preconditions for Doc {}
 
 /// What the test session starts with.
 #[derive(Default)]

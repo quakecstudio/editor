@@ -12,13 +12,18 @@
 
 use std::process::ExitCode;
 
-use qs_commands::{Command, CommandError, NoParams, Outcome, Registry, Session};
+use qs_commands::{Command, CommandError, NoParams, Outcome, Preconditions, Registry, Session};
 use serde_json::json;
+
+/// What the commands work on: a count of runs.
+struct Count(u32);
+
+impl Preconditions for Count {}
 
 /// Panics, as a command with a bug would.
 struct Boom;
 
-impl Command<u32> for Boom {
+impl Command<Count> for Boom {
     const ID: &'static str = "test.boom";
     const SUMMARY: &'static str = "Panics.";
     type Params = NoParams;
@@ -30,7 +35,7 @@ impl Command<u32> for Boom {
         clippy::panic_in_result_fn,
         reason = "the example proves the guard catches this panic"
     )]
-    fn run(&self, _: &mut u32, _: NoParams) -> Result<Outcome<(), u32>, !> {
+    fn run(&self, _: &mut Count, _: NoParams) -> Result<Outcome<(), Count>, !> {
         panic!("a command with a bug")
     }
 }
@@ -38,16 +43,16 @@ impl Command<u32> for Boom {
 /// Counts its runs.
 struct Bump;
 
-impl Command<u32> for Bump {
+impl Command<Count> for Bump {
     const ID: &'static str = "test.bump";
     const SUMMARY: &'static str = "Adds one.";
     type Params = NoParams;
     type Output = u32;
     type Error = !;
 
-    fn run(&self, count: &mut u32, _: NoParams) -> Result<Outcome<u32, u32>, !> {
-        *count = count.saturating_add(1);
-        Ok(Outcome::unchanged(*count))
+    fn run(&self, count: &mut Count, _: NoParams) -> Result<Outcome<u32, Count>, !> {
+        count.0 = count.0.saturating_add(1);
+        Ok(Outcome::unchanged(count.0))
     }
 }
 
@@ -56,7 +61,7 @@ fn main() -> ExitCode {
     if registry.register(Boom).is_err() || registry.register(Bump).is_err() {
         return ExitCode::FAILURE;
     }
-    let mut session = Session::new(0, registry);
+    let mut session = Session::new(Count(0), registry);
     let caught = matches!(
         session.execute("test.boom", json!({})),
         Err(CommandError::Panicked { .. })

@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_progs::Progs;
-use qs_commands::{Command, Outcome, RegisterError, Registry};
+use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_sim::scenario::{SCN_FRAMETIME, Seconds};
 use qs_sim::{
     Callback, FIRE_SECONDS, FireBy, FireError, FireOptions, FireTrace, MapPlace, TraceEnd,
@@ -891,6 +891,7 @@ impl<C: HasWorkbench + 'static> Command<C> for MapFire {
         QuakeC did about it in order: each use, touch and think the firing reached, each entity \
         looked up by its targetname, removed or spawned, each centerprint and sound, and the \
         fields written. Changes nothing: not the map, not a game that is playing it.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = FireParams;
     type Output = MapFired;
     type Error = WorkbenchError;
@@ -917,6 +918,7 @@ impl<C: HasWorkbench + 'static> Command<C> for MapLogicIssues {
         entity or stops the game, and an entity that fires its targets only at a firing the map \
         cannot reach, such as a counter with too high a count. The issues join map.issues until \
         the map or the code changes.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = LogicParams;
     type Output = LogicIssues;
     type Error = WorkbenchError;

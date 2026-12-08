@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use qs_commands::{Command, NoParams, Outcome};
+use qs_commands::{Command, NoParams, Outcome, Precondition};
 use qs_map::{
     ContainerId, EntityPlace, LayerSetting, LayerSwitch, MapFile, Moves, RoomKind, Transform,
 };
@@ -483,6 +483,7 @@ impl<V> MapView<V> {
 impl<C: HasMap + 'static, V: ViewKind + 'static> Command<C> for MapView<V> {
     const ID: &'static str = V::ID;
     const SUMMARY: &'static str = V::SUMMARY;
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = EntityListParams;
     type Output = ();
     type Error = MapEditError;
@@ -514,6 +515,7 @@ impl<C: HasMap + 'static> Command<C> for ShowAll {
     const ID: &'static str = MAP_SHOW_ALL;
     const SUMMARY: &'static str = "Shows every entity of the open map hidden in the editor \
         (TrenchBroom's Show All); a hidden layer stays hidden.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = NoParams;
     type Output = ();
     type Error = MapEditError;
@@ -534,6 +536,7 @@ impl<C: HasMap + 'static> Command<C> for UnlockAll {
     const ID: &'static str = MAP_UNLOCK_ALL;
     const SUMMARY: &'static str = "Unlocks every entity of the open map locked in the editor; \
         a locked layer stays locked.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = NoParams;
     type Output = ();
     type Error = MapEditError;
@@ -554,6 +557,7 @@ impl<C: HasMap + 'static> Command<C> for MapSetLayer {
     const ID: &'static str = MAP_SET_LAYER;
     const SUMMARY: &'static str = "Turns a layer of the open map hidden, locked or left out of \
         exports on or off, written as TrenchBroom writes it.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = SetLayerParams;
     type Output = MapEdited;
     type Error = MapEditError;
@@ -590,6 +594,7 @@ impl<C: HasMap + 'static> Command<C> for MapLayers {
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "The open map's TrenchBroom layers: each one's name, whether \
         it is hidden, locked or left out of exports, and how many entities are in it.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = NoParams;
     type Output = Vec<LayerInfo>;
     type Error = MapEditError;
@@ -611,6 +616,7 @@ impl<C: HasMap + 'static> Command<C> for MapExport {
     const ID: &'static str = MAP_EXPORT;
     const SUMMARY: &'static str = "Writes the open map to another .map without the layers \
         marked to be left out of exports and the entities in them (TrenchBroom's Export).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = ExportParams;
     type Output = ();
     type Error = MapEditError;

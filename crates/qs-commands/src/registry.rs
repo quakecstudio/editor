@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::builtin::Builtin;
-use crate::command::{Access, Command, Effect};
+use crate::command::{Access, Command, Effect, Precondition};
 use crate::error::{CommandError, RegisterError};
 use crate::id::CommandId;
 
@@ -21,6 +21,8 @@ pub struct CommandInfo {
     summary: &'static str,
     params: Value,
     access: Access,
+    /// The states it can run only in (UI-25).
+    preconditions: &'static [Precondition],
 }
 
 impl CommandInfo {
@@ -29,13 +31,21 @@ impl CommandInfo {
         summary: &'static str,
         params: Value,
         access: Access,
+        preconditions: &'static [Precondition],
     ) -> Self {
         Self {
             id,
             summary,
             params,
             access,
+            preconditions,
         }
+    }
+
+    /// The states it can run only in (UI-25); none when it runs anywhere.
+    #[must_use]
+    pub const fn preconditions(&self) -> &'static [Precondition] {
+        self.preconditions
     }
 
     /// Whether it only reads.
@@ -168,7 +178,7 @@ impl<C: 'static> Registry<C> {
         if params.get("type").and_then(Value::as_str) != Some("object") {
             return Err(RegisterError::ParamsNotObject(id));
         }
-        let info = CommandInfo::new(id.clone(), T::SUMMARY, params, T::ACCESS);
+        let info = CommandInfo::new(id.clone(), T::SUMMARY, params, T::ACCESS, T::PRECONDITIONS);
         self.entries.insert(
             id,
             Entry {
@@ -223,11 +233,16 @@ impl<C: 'static> Registry<C> {
         for info in self.commands() {
             // Serialising a `Value` cannot fail.
             let schema = serde_json::to_string_pretty(&info.params).unwrap_or_default();
-            _ = writeln!(
-                out,
-                "\n## `{}`\n\n{}\n\nParameters:\n\n```json\n{schema}\n```",
-                info.id, info.summary
-            );
+            _ = write!(out, "\n## `{}`\n\n{}\n\n", info.id, info.summary);
+            for precondition in info.preconditions {
+                _ = writeln!(
+                    out,
+                    "Needs {}: {}.\n",
+                    precondition.what(),
+                    precondition.how()
+                );
+            }
+            _ = writeln!(out, "Parameters:\n\n```json\n{schema}\n```");
         }
         out
     }

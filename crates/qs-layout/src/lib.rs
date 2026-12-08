@@ -16,7 +16,7 @@ use std::io;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
-use qs_commands::{Command, NoParams, Outcome, RegisterError, Registry};
+use qs_commands::{Command, NoParams, Outcome, Preconditions, RegisterError, Registry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -164,6 +164,9 @@ pub struct Layout {
     #[serde(skip)]
     pub editor_requests: u64,
 }
+
+/// The layout holds no project, map or game, so it meets no precondition.
+impl Preconditions for Layout {}
 
 impl Default for Layout {
     /// Every panel shown, at the sizes of the approved play-loop mockup

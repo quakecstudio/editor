@@ -83,6 +83,8 @@ fn store(dir: &TempDir, spec: &StoreSpec) -> (PathBuf, PathBuf, SettingsStore) {
 
 struct Workspace(SettingsStore);
 
+impl qs_commands::Preconditions for Workspace {}
+
 impl HasSettings for Workspace {
     fn settings(&mut self) -> &mut SettingsStore {
         &mut self.0

@@ -15,7 +15,7 @@ use qs_agent::{
     AgentProfile, Asking, Message, Model, ModelError, Outcome, Permissions, Permit, Reply, Request,
     Run, RunConfig, RunReport, history,
 };
-use qs_commands::Session;
+use qs_commands::{Preconditions, Session};
 use qs_models::{KeyStore, Keychain, ProviderConfig, ProviderKind, ProviderModel, Secret};
 use qs_settings::ExternalAgent;
 use qs_workbench::{HunkId, StagedHunk};
@@ -107,7 +107,7 @@ impl Thread {
 
     /// Takes `event`: a piece of text is shown; a reply is answered in `session` and the next
     /// request sent, or the run ended.
-    fn take<C: 'static>(
+    fn take<C: Preconditions + 'static>(
         &mut self,
         session: &mut Session<C>,
         event: Event,
@@ -135,7 +135,7 @@ impl Thread {
 
     /// After `run` has taken a reply or an answer: it waits while a call asks the modder,
     /// sends its next request, or ends.
-    fn go_on<C: 'static>(&mut self, session: &mut Session<C>, mut run: Run) {
+    fn go_on<C: Preconditions + 'static>(&mut self, session: &mut Session<C>, mut run: Run) {
         if run.asking().is_some() {
             self.run = Some(run);
             return;
@@ -156,7 +156,7 @@ impl Thread {
 
     /// Takes the modder's answer to the call that asks, then goes on; the run's permissions,
     /// when the answer was Always allow.
-    fn permit<C: 'static>(
+    fn permit<C: Preconditions + 'static>(
         &mut self,
         session: &mut Session<C>,
         permit: Permit,
@@ -170,7 +170,7 @@ impl Thread {
 
     /// Keeps this thread, which has ended, in its project's thread history (P4-31): its messages,
     /// its checkpoint and the ids of the hunks staged when it ended.
-    fn keep_thread<C: 'static>(&self, _session: &mut Session<C>) {
+    fn keep_thread<C: Preconditions + 'static>(&self, _session: &mut Session<C>) {
         let Some(report) = &self.report else {
             return;
         };
@@ -536,7 +536,7 @@ impl AgentPanel {
     /// # Errors
     ///
     /// No provider, no model, no such thread, or no checkpoint.
-    pub fn run_again<C: 'static>(
+    pub fn run_again<C: Preconditions + 'static>(
         &mut self,
         session: &mut Session<C>,
         (index, at, text): (ThreadIndex, usize, String),
@@ -587,7 +587,7 @@ impl AgentPanel {
     /// Takes the modder's answer to the call thread `index` asks about; the permissions to
     /// keep in the project's settings, when the answer was Always allow, which new threads use
     /// too.
-    pub fn permit<C: 'static>(
+    pub fn permit<C: Preconditions + 'static>(
         &mut self,
         session: &mut Session<C>,
         index: ThreadIndex,
@@ -734,7 +734,7 @@ impl AgentPanel {
     /// # Errors
     ///
     /// Why it could not start: no provider set up, no model, or no checkpoint.
-    pub fn start<C: 'static>(
+    pub fn start<C: Preconditions + 'static>(
         &mut self,
         session: &mut Session<C>,
         project: &Path,
@@ -814,7 +814,7 @@ impl AgentPanel {
 
     /// Takes what every thread's model has sent since the last frame, running their calls in
     /// `session`; whether anything arrived. It never waits.
-    pub fn pump<C: 'static>(&mut self, session: &mut Session<C>) -> bool {
+    pub fn pump<C: Preconditions + 'static>(&mut self, session: &mut Session<C>) -> bool {
         let mut any = false;
         let mut followed = Vec::new();
         for thread in &mut self.threads {
@@ -836,7 +836,11 @@ impl AgentPanel {
 
     /// After threads took their models' events: the files their calls named, to follow, and
     /// each thread that ended kept in the history and counted for the notification.
-    fn after_events<C: 'static>(&mut self, session: &mut Session<C>, followed: Vec<PathBuf>) {
+    fn after_events<C: Preconditions + 'static>(
+        &mut self,
+        session: &mut Session<C>,
+        followed: Vec<PathBuf>,
+    ) {
         if self.follow == Follow::On {
             self.followed.extend(followed);
         }
@@ -854,7 +858,7 @@ impl AgentPanel {
     /// and the reply come one after the other from the model's thread, so waiting for the text
     /// alone would leave the reply to a race with the next frame.
     #[cfg(test)]
-    pub(crate) fn wait<C: 'static>(
+    pub(crate) fn wait<C: Preconditions + 'static>(
         &mut self,
         session: &mut Session<C>,
         index: ThreadIndex,

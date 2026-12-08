@@ -19,6 +19,21 @@ one command and never the session.
 another process, such as `quakec-ide mcp --connect`, lists the commands and runs them there.
 The wire is one JSON object per line each way; [`docs/mcp.md`](../../docs/mcp.md) has it.
 
+## Preconditions
+
+A command lists the states it can run only in as `Command::PRECONDITIONS` (UI-25, L-114): an
+open project, an open map, the game running or the game paused (`Precondition`). The context
+says which are met (`Preconditions::is_met`), and `Session::unmet_precondition` gives the first
+that is not, which the palette, the command line and a key show as the reason a command is
+disabled. `Session::execute` refuses such a command with `CommandError::PreconditionUnmet`
+before it reads the arguments, so the agent, MCP and the CLI get the same reason. The model is
+the IntelliJ Platform's `AnAction.update()`, which disables an action when no project is open
+([Creating Actions](https://plugins.jetbrains.com/docs/intellij/creating-actions-tutorial.html):
+"the `update()` method relies on a `Project` object being available. This requirement means
+the user must have at least one project open in the IDE for the `PopupDialogAction` to be
+available"); here the condition is declared data, so `docs/commands.md` lists it, and the
+command is shown disabled rather than hidden.
+
 ## Prior art
 
 The model is **Zed's actions** with **VS Code's string-id command registry**, adapted so the

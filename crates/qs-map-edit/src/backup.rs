@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use qs_commands::{Command, NoParams, Outcome};
+use qs_commands::{Command, NoParams, Outcome, Precondition};
 use qs_map::MapFile;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -127,6 +127,7 @@ impl<C: HasMap + 'static> Command<C> for MapBackup {
     const ID: &'static str = MAP_BACKUP;
     const SUMMARY: &'static str = "Writes the open map, as it is in the editor, saved or not, as \
         its next backup in the autosave folder beside it, keeping the last 20.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = NoParams;
     type Output = Backup;
     type Error = MapEditError;
@@ -144,6 +145,7 @@ impl<C: HasMap + 'static> Command<C> for MapBackups {
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Lists the open map's backups in the autosave folder beside \
         it, the newest first.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = NoParams;
     type Output = Vec<Backup>;
     type Error = MapEditError;

@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use qs_commands::{Command, Outcome, RegisterError, Registry};
+use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::{BridgeEvent, Client, ClientError, InspectWhat, base64_decode};
 use qs_sim::BotSkill;
 use schemars::JsonSchema;
@@ -353,6 +353,7 @@ impl<C: HasPreview + 'static> Command<C> for EngineInspect {
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Reads the running game: the edicts in use, one edict's \
         fields, every named global, or the call stack while stopped in a frame.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = EngineInspectParams;
     type Output = Value;
     type Error = PreviewError;
@@ -375,6 +376,7 @@ impl<C: HasPreview + 'static> Command<C> for EngineConsole {
     const ID: &'static str = ENGINE_CONSOLE;
     const SUMMARY: &'static str = "Runs a command in the running game's console and answers \
         the lines it printed.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = EngineConsoleParams;
     type Output = Vec<String>;
     type Error = PreviewError;
@@ -397,6 +399,7 @@ impl<C: HasPreview + 'static> Command<C> for EngineScreenshot {
     const ID: &'static str = ENGINE_SCREENSHOT;
     const SUMMARY: &'static str = "Writes the frame the running game draws as a PNG, in the \
         project's build/screenshots unless a path is given, and answers where and its size.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = EngineScreenshotParams;
     type Output = Screenshot;
     type Error = PreviewError;
@@ -427,6 +430,7 @@ impl<C: HasPreview + 'static> Command<C> for GameAddBot {
     const ID: &'static str = GAME_ADD_BOT;
     const SUMMARY: &'static str = "Brings a bot into the running game, which needs room for \
         another player (the host started with -listen), and answers what the console printed.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameAddBotParams;
     type Output = Vec<String>;
     type Error = PreviewError;
@@ -449,6 +453,7 @@ impl<C: HasPreview + 'static> Command<C> for GameRemoveBot {
     const ID: &'static str = GAME_REMOVE_BOT;
     const SUMMARY: &'static str = "Drops a bot from the running game, the one named or the \
         last brought in, and answers what the console printed.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameRemoveBotParams;
     type Output = Vec<String>;
     type Error = PreviewError;

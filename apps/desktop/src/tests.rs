@@ -19,6 +19,7 @@ use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{self, FontId, Pos2, RawInput, Rect, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{By, NodeT as _, Queryable as _};
+use qs_commands::Precondition;
 use qs_commands::palette::search;
 use qs_commands::params::{self, Input};
 use qs_commands::remote::{Client, Host};
@@ -565,6 +566,51 @@ fn every_registered_command_is_reachable_from_the_palette() {
     }
 }
 
+// No spec statement: L-114, UI-25: with no project open, every command that needs one is in the
+// palette greyed, announced disabled with the reason; Enter on it shows the reason and runs
+// nothing
+#[test]
+fn the_palette_greys_the_commands_that_need_a_project() {
+    let mut harness = accessible();
+    let shell = &harness.state().as_ref().unwrap().shell;
+    assert!(shell.session().context().workbench.root().is_none());
+    let needing: Vec<String> = shell
+        .session()
+        .registry()
+        .commands()
+        .filter(|info| info.preconditions().contains(&Precondition::Project))
+        .map(|info| info.id().as_str().to_owned())
+        .collect();
+    assert!(needing.iter().any(|id| id == qs_workbench::PLAY));
+    let reason = Text::UnmetProject.get();
+    for id in &needing {
+        harness.state_mut().as_mut().unwrap().shell.open_palette();
+        harness.run();
+        harness.event(egui::Event::Text(id.clone()));
+        harness.run();
+        let named = format!("{id}: ");
+        let row = harness.get(By::new().role(Role::Button).label_contains(&named));
+        let label = row.accesskit_node().label().unwrap_or_default();
+        assert!(label.ends_with(reason), "{id}: {label}");
+        assert!(row.accesskit_node().is_disabled(), "{id} is greyed");
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        let palette = &harness.state().as_ref().unwrap().shell.palette;
+        assert!(palette.is_open(), "{id} did not run");
+        assert_eq!(palette.error(), Some(reason), "{id}");
+        harness.state_mut().as_mut().unwrap().shell.palette.close();
+        harness.run();
+    }
+    let undo = harness
+        .state()
+        .as_ref()
+        .unwrap()
+        .shell
+        .session()
+        .undo_depth();
+    assert_eq!(undo, 0);
+}
+
 // UI-10: a command with parameters asks for them, and runs with what was entered.
 #[test]
 fn the_palette_asks_for_parameters_and_runs_the_command() {
@@ -623,13 +669,17 @@ fn the_palette_keys_move_go_back_and_close() {
         )],
     );
     assert!(app.shell.palette.is_open(), "Cmd+Shift+P opens it");
-    // The first command in id order that asks for parameters, and how far down it is.
+    // The first command in id order that can run now and asks for parameters, and how far
+    // down it is.
     let mut infos: Vec<_> = app.shell().session().registry().commands().collect();
     infos.sort_by(|a, b| a.id().as_str().cmp(b.id().as_str()));
     let (downs, asking) = infos
         .iter()
         .enumerate()
-        .find(|(_, info)| !params::fields(info.params()).is_empty())
+        .find(|(_, info)| {
+            !params::fields(info.params()).is_empty()
+                && app.shell().session().unmet_precondition(info).is_none()
+        })
         .map(|(index, info)| (index, info.id().as_str().to_owned()))
         .unwrap();
     let none = egui::Modifiers::NONE;
@@ -646,7 +696,7 @@ fn the_palette_keys_move_go_back_and_close() {
     assert_eq!(
         prompt.as_deref(),
         Some(asking.as_str()),
-        "the first command in id order that asks for parameters"
+        "the first command in id order that can run now and asks for parameters"
     );
     frame_with(&ctx, &mut app, vec![key(egui::Key::Escape, none)]);
     assert!(app.shell.palette.prompt_mut().is_none(), "back to the list");
@@ -5740,26 +5790,28 @@ fn press(harness: &mut Harness<'static, Option<App>>, key: egui::Key) {
 }
 
 // UI-23, #971: every command runs from the command line: its id typed and entered asks for its
-// first parameter, by name and place, or with none runs it, the line saying what happened
+// first parameter, by name and place, or with none runs it, the line saying what happened; one
+// whose precondition is not met says why and keeps what was typed (L-114, UI-25)
 #[test]
 fn every_command_is_entered_on_the_command_line() {
     let mut harness = accessible();
     run_command(&mut harness, FOCUS_COMMAND_LINE);
     harness.run();
-    let commands: Vec<(String, usize)> = {
-        let shell = harness.state().as_ref().unwrap().shell();
-        shell
-            .session()
+    let commands: Vec<(String, usize, Option<Precondition>)> = {
+        let session = harness.state().as_ref().unwrap().shell().session();
+        session
             .registry()
             .commands()
             .map(|info| {
                 let fields = params::fields(info.params()).len();
-                (info.id().as_str().to_owned(), fields)
+                let unmet = session.unmet_precondition(info);
+                (info.id().as_str().to_owned(), fields, unmet)
             })
             .collect()
     };
     assert!(commands.len() > 200, "{}", commands.len());
-    for (id, fields) in commands {
+    assert!(commands.iter().any(|(_, _, unmet)| unmet.is_some()));
+    for (id, fields, unmet) in commands {
         // Entering a focus command moves the keyboard, so it is brought back each time.
         run_command(&mut harness, FOCUS_COMMAND_LINE);
         harness.run();
@@ -5767,6 +5819,11 @@ fn every_command_is_entered_on_the_command_line() {
         press(&mut harness, egui::Key::Enter);
         let line = &harness.state().as_ref().unwrap().shell().command_line;
         let (prompt, typed, noted) = line.state();
+        if unmet.is_some() {
+            assert_eq!((prompt, typed, noted), (None, id.as_str(), true), "{id}");
+            press(&mut harness, egui::Key::Escape);
+            continue;
+        }
         assert_eq!(typed, "", "{id}");
         match (fields, prompt) {
             (0, None) => assert!(noted, "{id} neither ran nor failed"),
@@ -5816,6 +5873,28 @@ fn the_status_bars_counts_show_the_problems() {
             (Some(qs_layout::DockPanel::Problems), true)
         );
     }
+}
+
+// No spec statement: L-114, UI-25: with no project open, a command that needs one is offered
+// greyed with the reason in the command line, and entering it says the reason instead of
+// asking for its parameters; a key bound to one says it in the toolbar instead of running it
+#[test]
+fn the_command_line_and_keys_say_why_a_command_cannot_run() {
+    let mut harness = accessible();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Semicolon);
+    harness.run();
+    harness.run();
+    let reason = Text::UnmetProject.get();
+    type_text(&mut harness, "git.commit");
+    assert!(harness.query_all_by_label(reason).next().is_some());
+    press(&mut harness, egui::Key::Enter);
+    let line = &harness.state().as_ref().unwrap().shell().command_line;
+    let (asked, typed, noted) = line.state();
+    assert_eq!((asked, typed, noted), (None, "git.commit", true));
+    assert!(harness.query_all_by_label(reason).next().is_some());
+    let app = harness.state_mut().as_mut().unwrap();
+    app.shell.run_chosen(qs_workbench::BUILD_PROJECT);
+    assert_eq!(app.shell.toolbar_error(), Some(reason));
 }
 
 // UI-23, #971: the command line's key brings the keyboard to it; Tab completes a name, Enter
@@ -6580,8 +6659,9 @@ fn a_random_map_is_made_from_the_menu_and_the_map_tab() {
     let shell = harness.state().as_ref().unwrap().shell();
     assert_eq!(shell.centre_tab(), CentreTab::Editor);
     let said = shell.toolbar_error().unwrap().to_owned();
-    assert!(said.ends_with("no project is open"), "{said}");
-    harness.get_by_label_contains("no project is open");
+    let reason = "needs an open project: open a folder or create a new project";
+    assert!(said.ends_with(reason), "{said}");
+    harness.get_by_label_contains(reason);
 
     let app = harness.state_mut().as_mut().unwrap();
     app.shell.open_project(&project).unwrap();

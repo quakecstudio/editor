@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use qc_entities::{EntityClass, Fgd, FileUse, Found, Key, KeyType, Shape};
 use qc_project::ModuleKind;
-use qs_commands::{Command, Outcome, RegisterError, Registry};
+use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -196,6 +196,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectEntities {
         defines, read from its spawn functions: each class's keys, defaults, spawnflags, \
         comment, model and size; with fgd, also writes them as an FGD file for other map \
         editors.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = EntitiesParams;
     type Output = EntitiesFound;
     type Error = WorkbenchError;
