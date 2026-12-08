@@ -600,6 +600,11 @@ fn the_palette_greys_the_commands_that_need_a_project() {
         let palette = &harness.state().as_ref().unwrap().shell.palette;
         assert!(palette.is_open(), "{id} did not run");
         assert_eq!(palette.error(), Some(reason), "{id}");
+        // Moving off the greyed command takes its reason away.
+        harness.key_press(egui::Key::ArrowDown);
+        harness.run();
+        let palette = &harness.state().as_ref().unwrap().shell.palette;
+        assert_eq!(palette.error(), None, "{id}");
         harness.state_mut().as_mut().unwrap().shell.palette.close();
         harness.run();
     }
