@@ -7317,8 +7317,9 @@ fn pick_from_list(harness: &mut Harness<'static, Option<App>>, list: Text, entry
 }
 
 // No spec statement: L-86, UI-24: each play option's list opens from inside the options and
-// its pick reaches the game Play plays; the options stay open while they are chosen, and a
-// click outside or Escape closes them (L-120)
+// its pick reaches the game Play plays; the options stay open while they are chosen; with a
+// list open a click outside or Escape closes only the list; the button, a click outside or
+// Escape closes the options; opened from the keyboard, the first choice takes it (L-120)
 #[test]
 fn each_play_option_is_picked_from_its_list() {
     let dir = keep_copy("play-option-lists");
@@ -7355,11 +7356,57 @@ fn each_play_option_is_picked_from_its_list() {
     assert_eq!(game.players, 3);
     assert_eq!(game.bots, 2);
     assert_eq!(game.bot_skill, Some(BotSkillParam::Hard));
+    let note = Text::LocalPlayersNote.get();
+    let list_open = |harness: &Harness<'static, Option<App>>| {
+        harness
+            .query_all_by_label(Text::BotsNone.get())
+            .any(|node| node.accesskit_node().role() == Role::Button)
+    };
+    let open_bots = |harness: &mut Harness<'static, Option<App>>| {
+        harness
+            .query_all_by_label(Text::Bots.get())
+            .find(|node| node.accesskit_node().role() == Role::ComboBox)
+            .expect("the bots are a list")
+            .click();
+        harness.run();
+        assert!(list_open(harness), "the bots list opens");
+    };
+    // With a list open, a click outside or Escape closes only the list, as a drop-down does.
+    open_bots(&mut harness);
     harness
         .get_by_role_and_label(Role::Button, Text::Editor.get())
         .click();
     harness.run();
-    let note = Text::LocalPlayersNote.get();
+    assert!(!list_open(&harness), "a click outside closes the list");
+    assert!(
+        harness.query_by_label(note).is_some(),
+        "and keeps the options"
+    );
+    open_bots(&mut harness);
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(!list_open(&harness), "Escape closes the list");
+    assert!(
+        harness.query_by_label(note).is_some(),
+        "and keeps the options"
+    );
+    // Their button closes them, as it opened them.
+    harness
+        .get_by_role_and_label(Role::Button, Text::PlayOptions.get())
+        .click();
+    harness.run();
+    assert!(
+        harness.query_by_label(note).is_none(),
+        "the button closes them"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, Text::PlayOptions.get())
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, Text::Editor.get())
+        .click();
+    harness.run();
     assert!(
         harness.query_by_label(note).is_none(),
         "a click outside closes them"
@@ -7375,4 +7422,14 @@ fn each_play_option_is_picked_from_its_list() {
     harness.key_press(egui::Key::Escape);
     harness.run();
     assert!(harness.query_by_label(note).is_none(), "Escape closes them");
+    // Opened from the keyboard, the first choice takes it.
+    harness
+        .get_by_role_and_label(Role::Button, Text::PlayOptions.get())
+        .focus();
+    harness.run();
+    harness.key_press(egui::Key::Space);
+    harness.run();
+    assert!(harness.query_by_label(note).is_some(), "Space opens them");
+    let first = harness.get_by_label(game_mode(GameMode::Single).get());
+    assert!(first.is_focused(), "the first choice has the keyboard");
 }

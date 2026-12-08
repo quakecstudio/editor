@@ -43,24 +43,45 @@ impl Theme {
         // The options are a popup of their own, not an egui menu: egui keeps one popup open
         // in its memory at a time, which a menu takes, so a list in it could never open; and
         // a menu draws its buttons bare, so the lists would not look like lists. The options
-        // stay open while they are chosen; a click outside or Escape closes them. A click in
-        // an open list is outside the options to egui, so while one is open no click does.
+        // stay open while they are chosen; their button, a click outside or Escape closes them.
         let id = response.id.with(Text::PlayOptions);
         let mut open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
+        let list = ui
+            .data(|data| data.get_temp::<ListOpen>(id))
+            .unwrap_or_default();
+        let mut focus = FocusFirst::No;
         if response.clicked() {
             open = !open;
+            // Opened from the keyboard, the first choice takes it, as a menu's first entry did.
+            if open && !ui.input(|input| input.pointer.any_click()) {
+                focus = FocusFirst::Yes;
+            }
         }
-        let close = if egui::Popup::is_any_open(ui.ctx()) {
-            egui::PopupCloseBehavior::IgnoreClicks
-        } else {
-            egui::PopupCloseBehavior::CloseOnClickOutside
+        // While one of the options' lists is open, a click or Escape is the list's: a click in
+        // it is outside the options to egui, and a click outside or Escape closes only the
+        // list, as a drop-down does.
+        let close = match list {
+            ListOpen::Yes => egui::PopupCloseBehavior::IgnoreClicks,
+            ListOpen::No => egui::PopupCloseBehavior::CloseOnClickOutside,
         };
-        egui::Popup::from_response(&response)
+        let shown = egui::Popup::from_response(&response)
             .id(id)
             .open_bool(&mut open)
             .close_behavior(close)
-            .show(|ui| self.play_choices(ui, options));
-        ui.data_mut(|data| data.insert_temp(id, open));
+            .show(|ui| {
+                let now = self.play_choices(ui, options, focus);
+                if list == ListOpen::Yes {
+                    ui.input_mut(|input| {
+                        input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                    });
+                }
+                now
+            });
+        let list = shown.map_or(ListOpen::No, |shown| shown.inner);
+        ui.data_mut(|data| {
+            data.insert_temp(id, open);
+            data.insert_temp(id, list);
+        });
         let response = match unmet {
             Some(reason) => response.on_disabled_hover_text(reason.get()),
             None => response.on_hover_text(Text::PlayOptionsHint.get()),
@@ -71,13 +92,16 @@ impl Theme {
 
     /// The options themselves: the game, then for coop and deathmatch the players and the bots,
     /// and what Play will start.
-    fn play_choices(&self, ui: &mut Ui, options: &mut GameOptions) {
+    /// When `focus` says so, the first choice takes the keyboard. Whether one of the lists is
+    /// open after the frame.
+    fn play_choices(&self, ui: &mut Ui, options: &mut GameOptions, focus: FocusFirst) -> ListOpen {
         let muted = |text: &str| {
             RichText::new(text)
                 .small()
                 .color(self.color(Token::TextMuted))
         };
         ui.strong(Text::PlayOptions.get());
+        let mut lists = Vec::new();
         egui::Grid::new(Text::PlayOptions)
             .num_columns(2)
             .spacing([self.space(COLUMN_GAP), self.space(ROW_GAP)])
@@ -85,7 +109,11 @@ impl Theme {
                 ui.label(Text::Game.get());
                 ui.horizontal(|ui| {
                     for mode in GameMode::ALL {
-                        ui.selectable_value(&mut options.mode, mode, game_mode(mode).get());
+                        let choice =
+                            ui.selectable_value(&mut options.mode, mode, game_mode(mode).get());
+                        if focus == FocusFirst::Yes && GameMode::ALL.first() == Some(&mode) {
+                            choice.request_focus();
+                        }
                     }
                 });
                 ui.end_row();
@@ -98,6 +126,7 @@ impl Theme {
                                 ui.selectable_value(&mut options.players, n, n.to_string());
                             }
                         });
+                    lists.push(players.response.id);
                     players.response.accessible_name(Text::LocalPlayers.get());
                     ui.end_row();
                     ui.allocate_space(egui::Vec2::ZERO);
@@ -115,6 +144,7 @@ impl Theme {
                                 ui.selectable_value(&mut options.bots, n, bot_name(n));
                             }
                         });
+                    lists.push(bots.response.id);
                     bots.response.accessible_name(Text::Bots.get());
                     ui.end_row();
                     ui.allocate_space(egui::Vec2::ZERO);
@@ -142,6 +172,7 @@ impl Theme {
                                     );
                                 }
                             });
+                        lists.push(skill.response.id);
                         skill.response.accessible_name(Text::BotSkill.get());
                         ui.end_row();
                     }
@@ -154,7 +185,34 @@ impl Theme {
         }
         ui.separator();
         ui.label(muted(&play_plan(*options)));
+        if lists
+            .into_iter()
+            .any(|list| egui::ComboBox::is_open(ui.ctx(), list))
+        {
+            ListOpen::Yes
+        } else {
+            ListOpen::No
+        }
     }
+}
+
+/// Whether one of the options' lists is open, kept from one frame to the next.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ListOpen {
+    /// None is.
+    #[default]
+    No,
+    /// One is.
+    Yes,
+}
+
+/// Whether the first choice takes the keyboard as the options open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FocusFirst {
+    /// It does: the options were opened from the keyboard.
+    Yes,
+    /// It does not.
+    No,
 }
 
 /// A count of bots as the list shows it: "None", else the number.
