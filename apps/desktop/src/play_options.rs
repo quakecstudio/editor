@@ -27,18 +27,31 @@ const SKILLS: [(BotSkillParam, Text); 4] = [
 
 impl Theme {
     /// The play options' button and, when it is open, the options; whether one was changed.
-    pub(crate) fn play_options(&self, ui: &mut Ui, options: &mut GameOptions) -> bool {
+    /// While Play cannot run the button is disabled, its tooltip `unmet`, why (UI-25).
+    pub(crate) fn play_options(
+        &self,
+        ui: &mut Ui,
+        options: &mut GameOptions,
+        unmet: Option<Text>,
+    ) -> bool {
         let before = *options;
         // The options stay open while they are chosen; a click outside closes them.
         let config = egui::containers::menu::MenuConfig::new()
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        let (response, _) =
-            egui::containers::menu::MenuButton::new(RichText::new(play_summary(*options)).small())
+        let (response, _) = ui
+            .add_enabled_ui(unmet.is_none(), |ui| {
+                egui::containers::menu::MenuButton::new(
+                    RichText::new(play_summary(*options)).small(),
+                )
                 .config(config)
-                .ui(ui, |ui| self.play_choices(ui, options));
-        response
-            .on_hover_text(Text::PlayOptionsHint.get())
-            .accessible_name(Text::PlayOptions.get());
+                .ui(ui, |ui| self.play_choices(ui, options))
+            })
+            .inner;
+        let response = match unmet {
+            Some(reason) => response.on_disabled_hover_text(reason.get()),
+            None => response.on_hover_text(Text::PlayOptionsHint.get()),
+        };
+        response.accessible_name(Text::PlayOptions.get());
         *options != before
     }
 

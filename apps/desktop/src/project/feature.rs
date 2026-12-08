@@ -233,6 +233,13 @@ impl ProjectFeature {
             .map(|files| (chosen, files));
     }
 
+    /// Takes `files` as what the look for the game found, as on a machine with or without
+    /// Quake, whatever this one has.
+    #[cfg(test)]
+    pub(crate) fn assume_found(&mut self, commands: &Commands<'_>, files: GameFiles) {
+        self.found = Some((Self::chosen_game(commands), files));
+    }
+
     /// The game folder chosen for Play, if one was.
     fn chosen_game(commands: &Commands<'_>) -> Option<PathBuf> {
         let preview = &commands.session().context().preview;

@@ -78,9 +78,6 @@ fn main() -> ExitCode {
         .map(|dirs| keymap::keymap_path(dirs.config()));
     let layout_file = dirs.ok().map(|dirs| qs_layout::layout_path(dirs.data()));
     let icon = window_icon();
-    // The Welcome page says what was found of the game; a launch that opens a project or a
-    // file does not show it, and does not wait on the search for installs.
-    let welcome = paths.is_empty();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(Text::AppName.get())
@@ -116,9 +113,6 @@ fn main() -> ExitCode {
         if let Some(file) = update_file {
             app.shell_mut().start_update_check(file, &cc.egui_ctx);
         }
-        if welcome {
-            app.shell_mut().look_for_game();
-        }
         // P4-07: the agent's provider; its key is in the keychain.
         if let Some(file) = agent_file {
             app.shell_mut().set_agent_file(file);
@@ -134,6 +128,7 @@ fn main() -> ExitCode {
             }
         }
         app.shell_mut().open_paths(paths);
+        app.shell_mut().look_for_game();
         #[cfg(target_os = "macos")]
         open_documents::set_context(&cc.egui_ctx);
         #[cfg(target_os = "macos")]

@@ -236,6 +236,9 @@ pub enum Text {
     UnmetGame,
     /// Why a command that needs the game paused is disabled (UI-25).
     UnmetPausedGame,
+    /// Why Play and its options are disabled with no project open and no Quake found (UI-25):
+    /// the Welcome page's first step comes first.
+    PlayNeedsGameFiles,
     /// The Entities and Properties panels while the game is not running.
     NotPlaying,
     /// The agent panel before an agent is set up.
@@ -1331,7 +1334,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 647] = [
+    pub const ALL: [Self; 648] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1377,6 +1380,7 @@ impl Text {
         Self::UnmetMap,
         Self::UnmetGame,
         Self::UnmetPausedGame,
+        Self::PlayNeedsGameFiles,
         Self::NotPlaying,
         Self::NoAgent,
         Self::InlineEditPrompt,
@@ -2054,6 +2058,10 @@ impl Text {
             Self::UnmetMap => "Needs an open map: open or create a map.",
             Self::UnmetGame => "Needs the game running: press Play.",
             Self::UnmetPausedGame => "Needs the game paused: pause the game.",
+            Self::PlayNeedsGameFiles => {
+                "Needs Quake's files and a project: find Quake's files first, the Welcome page's \
+                 first step, then open a folder or create a new project."
+            }
             Self::NotPlaying => "Entities appear here while the game runs.",
             Self::NoAgent => "The agent is not set up yet.",
             Self::InlineEditPrompt => "Change the selection to\u{2026}",

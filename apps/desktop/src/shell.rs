@@ -334,6 +334,9 @@ pub struct Shell {
     /// The last play-loop command's error, or why New Random Map made no map (L-48), shown
     /// on the toolbar until the next one.
     preview_error: Option<String>,
+    /// The command a key, the menu or a refused Play could not run, and the reason the toolbar
+    /// says for it until it can (UI-25).
+    refused: Option<(String, Text)>,
     /// What the last Play played: the open map, or the project (L-52).
     played: Played,
     /// Where the app's menu is: the system's menu bar, or the toolbar in the window (P3-44).
@@ -406,6 +409,7 @@ impl Shell {
             focus_applied: layout.focus_requests,
             review_seen: 0,
             preview_error: None,
+            refused: None,
             played: Played::Project,
             menu: MenuPlace::default(),
             settings_file: None,
@@ -614,11 +618,23 @@ impl Shell {
         self.menu = MenuPlace::InWindow;
     }
 
-    /// Looks for the game, so the Welcome page says what was found; called once the settings
-    /// file gave the folder chosen before.
+    /// Looks for the game while no project is open, so the Welcome page and Play's tooltip say
+    /// what was found (UI-25); called once the settings file gave the folder chosen before and
+    /// the launch's paths are open. A launch that opened a project does not wait on the search
+    /// for installs.
     pub fn look_for_game(&mut self) {
+        if self.session.context().workbench.root().is_some() {
+            return;
+        }
         let mut commands = Commands::new(&mut self.session, &mut self.preview_error);
         self.features.project.look_for_game(&mut commands);
+    }
+
+    /// Takes `files` as what the look for the game found, whatever this machine has.
+    #[cfg(test)]
+    pub(crate) fn assume_game_found(&mut self, files: GameFiles) {
+        let commands = Commands::new(&mut self.session, &mut self.preview_error);
+        self.features.project.assume_found(&commands, files);
     }
 
     /// Chooses `path` as the game folder, read in place (`preview.choose_game`), and keeps it
@@ -1719,8 +1735,8 @@ impl Shell {
     pub fn run_chosen(&mut self, id: &str) {
         if id == PLAY {
             self.control(id);
-        } else if let Some(precondition) = self.unmet_precondition(id) {
-            self.preview_error = Some(Text::unmet(precondition).get().to_owned());
+        } else if let Some(reason) = self.unmet_reason(id) {
+            self.refuse(id, reason);
         } else if let Err(error) = self
             .session
             .execute(id, serde_json::Value::Object(serde_json::Map::new()))
@@ -1730,6 +1746,7 @@ impl Shell {
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
+        let unmet = self.toolbar_reasons();
         let theme = &self.theme;
         let fill = theme.color(Token::SurfaceToolbar);
         let mut toggled = None;
@@ -1765,8 +1782,8 @@ impl Shell {
             .show(ui, |ui| {
                 name_area(ui, accesskit::Role::Toolbar, Text::Toolbar);
                 ui.horizontal_centered(|ui| {
-                    control = theme.play_controls(ui, state);
-                    play_changed = theme.play_options(ui, &mut play);
+                    control = theme.play_controls(ui, state, unmet);
+                    play_changed = theme.play_options(ui, &mut play, unmet);
                     Topic::Toolbar.button(ui, theme);
                     ui.separator();
                     ui.label(Text::PreviewHost.get());
@@ -1910,13 +1927,17 @@ impl Shell {
     /// map from its own player start (L-52), and again from the Game tab while that shows
     /// the map's game; anywhere else it plays the project.
     fn control(&mut self, id: &str) {
-        // The Game tab shows what was last played: Play there plays that again.
-        let of_map = match self.centre_tab {
-            CentreTab::Map => true,
-            CentreTab::Game => self.played == Played::Map,
-            CentreTab::Editor | CentreTab::Search => false,
-        };
-        let map_shown = of_map && self.session.context().workbench.map().is_some();
+        if id == PLAY
+            && let Some(reason) = self.unmet_reason(id)
+        {
+            self.refuse(id, reason);
+            // P3-21: Play that lacks the game opens the guide to its files.
+            if reason == Text::PlayNeedsGameFiles {
+                self.show_game_guide();
+            }
+            return;
+        }
+        let map_shown = self.play_command() == MAP_PLAY_FROM_HERE;
         if id == PLAY {
             self.played = if map_shown {
                 Played::Map
@@ -1953,6 +1974,81 @@ impl Shell {
         if failed && id == PLAY {
             self.open_guide_to_missing_files();
         }
+    }
+
+    /// Why the command `id` cannot run now, as the toolbar says it (UI-25): Play's own reason
+    /// for Play, else its first unmet precondition's. `None` when it can run.
+    fn unmet_reason(&mut self, id: &str) -> Option<Text> {
+        if id == PLAY {
+            self.play_unmet()
+        } else {
+            self.unmet_precondition(id).map(Text::unmet)
+        }
+    }
+
+    /// Says on the toolbar why the command `id` was not run, until it can run.
+    fn refuse(&mut self, id: &str, reason: Text) {
+        self.preview_error = Some(reason.get().to_owned());
+        self.refused = Some((id.to_owned(), reason));
+    }
+
+    /// Takes a refused command's reason off the toolbar once the command can run (UI-25),
+    /// unless the toolbar has said something else since.
+    fn forget_refusal(&mut self) {
+        let Some((id, reason)) = self.refused.take() else {
+            return;
+        };
+        if self.preview_error.as_deref() != Some(reason.get()) {
+            return;
+        }
+        if self.unmet_reason(&id).is_none() {
+            self.preview_error = None;
+        } else {
+            self.refused = Some((id, reason));
+        }
+    }
+
+    /// The toolbar's reasons before it is drawn (UI-25): a refusal no longer true is taken off,
+    /// and while a stopped game's Play cannot run, why: `None` while it can, or a game runs.
+    fn toolbar_reasons(&mut self) -> Option<Text> {
+        self.forget_refusal();
+        // Only a stopped game's Play starts one; Stop and Resume always act.
+        let stopped = self.session.context().preview.state() == PlayState::Stopped;
+        stopped.then(|| self.play_unmet()).flatten()
+    }
+
+    /// The command Play runs now: `map.play_from_here` when the map tab shows the open map, or
+    /// the Game tab shows one last played from it, else `preview.play`.
+    fn play_command(&self) -> &'static str {
+        // The Game tab shows what was last played: Play there plays that again.
+        let of_map = match self.centre_tab {
+            CentreTab::Map => true,
+            CentreTab::Game => self.played == Played::Map,
+            CentreTab::Editor | CentreTab::Search => false,
+        };
+        if of_map && self.session.context().workbench.map().is_some() {
+            MAP_PLAY_FROM_HERE
+        } else {
+            PLAY
+        }
+    }
+
+    /// Why Play and its options cannot run now, as their tooltip says (UI-25): the unmet
+    /// precondition of the command Play runs, and with no project open and no Quake found the
+    /// game's files first, as the Welcome page's first step says. `None` when Play can run.
+    fn play_unmet(&mut self) -> Option<Text> {
+        let precondition = self.unmet_precondition(self.play_command())?;
+        let mut commands = Commands::new(&mut self.session, &mut self.preview_error);
+        let no_game = self
+            .features
+            .project
+            .game_found(&mut commands)
+            .is_some_and(|files| !files.state.plays());
+        Some(if precondition == Precondition::Project && no_game {
+            Text::PlayNeedsGameFiles
+        } else {
+            Text::unmet(precondition)
+        })
     }
 
     /// P3-21: Play that failed for want of the game opens the guide to its files.
@@ -3599,8 +3695,14 @@ impl Theme {
 
     /// The toolbar's play controls for the game's `state`: the command a click chose, if any.
     /// Play starts a stopped game and stops a running one; Pause pauses it and shows it paused;
-    /// Resume takes Play's place while paused; Step and Restart map need a running game.
-    fn play_controls(&self, ui: &mut Ui, state: PlayState) -> Option<&'static str> {
+    /// Resume takes Play's place while paused; Step and Restart map need a running game. A
+    /// stopped game's Play is disabled while it cannot run, its tooltip `unmet`, why (UI-25).
+    fn play_controls(
+        &self,
+        ui: &mut Ui,
+        state: PlayState,
+        unmet: Option<Text>,
+    ) -> Option<&'static str> {
         let mut chosen = None;
         let (icon, text, id) = match state {
             PlayState::Stopped => (Icon::Play, Text::Play, PLAY),
@@ -3617,7 +3719,12 @@ impl Theme {
         } else {
             text
         };
-        if ui.add(primary).on_hover_text(hover.get()).clicked() {
+        let response = ui.add_enabled(unmet.is_none(), primary);
+        let response = match unmet {
+            Some(reason) => response.on_disabled_hover_text(reason.get()),
+            None => response.on_hover_text(hover.get()),
+        };
+        if response.clicked() {
             chosen = Some(id);
         }
         // Step and Restart map need a host that answers.
