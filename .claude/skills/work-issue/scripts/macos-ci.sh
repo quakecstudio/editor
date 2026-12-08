@@ -23,7 +23,8 @@ commands=(
   "cargo build --profile ci --locked --workspace --target aarch64-apple-darwin"
 )
 
-git fetch --quiet origin main "refs/pull/$pr/head"
+git fetch --quiet origin main
+git fetch --quiet origin "refs/pull/$pr/head"
 if [ "$(git rev-parse FETCH_HEAD)" != "$head" ]; then
   echo "#$pr's head is no longer $head" >&2
   exit 1
