@@ -43,7 +43,9 @@ directories.
 - **Template.** Every ADR follows [`0000-template.md`](0000-template.md): a header with Status,
   Date, Decided by, Issue and Requirements, then the sections Question, Context, Options,
   Decision, Consequences and Links, in that order. Further sections, such as Why, may sit
-  between them.
+  between them. From ADR-0033 on, "Verified premises" follows Context: each fact the options
+  rest on, with the command that proved it and its result (Justin, 2026-12-07, after ADR-0032
+  rested on a claim nobody had checked).
 - **Status.** One of Proposed, Accepted, Rejected, Deprecated or Superseded by ADR-NNNN. An
   agent writes an ADR as Proposed with a recommendation and opens it as a draft pull request
   (the `prepare-decision` skill); only a person marks it Accepted and merges it, which closes

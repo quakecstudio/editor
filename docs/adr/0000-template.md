@@ -26,6 +26,18 @@ What forces the decision now: the requirement IDs and design-document sections i
 issues and layers waiting on it, and the facts it rests on. Cite every source in Links and label
 anything that could not be verified.
 
+## Verified premises
+
+Every fact about the code or the world that the options rest on, each with the command or
+source that proved it and its result (`.claude/rules/development-discipline.md`, rules 15 to
+17). Include the tests that pin the behaviour, the cases where it appears next to an error,
+the inventory of every site a move or deletion touches, costs measured with a probe, and what
+a spike of the hardest step showed. Label anything that could not be checked as unverified.
+
+| Premise | How it was checked | Result |
+| --- | --- | --- |
+| ... | `rg ...` | ... |
+
 ## Options
 
 Two to four real options. For each, what it is and its consequences for the plan: which issues,

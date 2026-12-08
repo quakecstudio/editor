@@ -4,8 +4,10 @@
 //!
 //! Every `NNNN-slug.md` file must open with `# ADR-NNNN: Title` matching its
 //! number, carry the header fields and the sections of `0000-template.md` in
-//! order, and have a valid status. The template must carry the same sections, so
-//! the template and this check cannot drift apart. The index in `README.md`,
+//! order, and have a valid status. From ADR-0033 on, an ADR also carries
+//! "Verified premises" after "Context" (development-discipline.md, rule 15). The
+//! template must carry the same sections, so the template and this check cannot
+//! drift apart. The index in `README.md`,
 //! between the `adr:index` markers, must list every ADR in order with the title
 //! and status its file states.
 
@@ -30,6 +32,20 @@ const SECTIONS: [&str; 6] = [
     "Consequences",
     "Links",
 ];
+/// The sections of an ADR numbered from [`FIRST_WITH_PREMISES`] on, and of the template:
+/// [`SECTIONS`] with the facts the options rest on, each proved by a command, after the context.
+const SECTIONS_WITH_PREMISES: [&str; 7] = [
+    "Question",
+    "Context",
+    "Verified premises",
+    "Options",
+    "Decision",
+    "Consequences",
+    "Links",
+];
+/// The first ADR written after the premises rule (development-discipline.md, rule 15) came in;
+/// the ADRs before it keep [`SECTIONS`].
+const FIRST_WITH_PREMISES: u16 = 33;
 const STATUSES: [&str; 4] = ["Proposed", "Accepted", "Rejected", "Deprecated"];
 const SUPERSEDED_BY: &str = "Superseded by ADR-";
 
@@ -172,7 +188,15 @@ fn parse_adr(name: &str, number: &str, text: &str) -> (Option<Adr>, Vec<String>)
             STATUSES.join(", ")
         ));
     }
-    problems.extend(section_problems(name, text));
+    let sections: &[&str] = if number
+        .parse::<u16>()
+        .is_ok_and(|number| number >= FIRST_WITH_PREMISES)
+    {
+        &SECTIONS_WITH_PREMISES
+    } else {
+        &SECTIONS
+    };
+    problems.extend(section_problems(name, text, sections));
 
     let adr = title.zip(status).map(|(title, status)| Adr {
         number: number.to_owned(),
@@ -185,7 +209,7 @@ fn parse_adr(name: &str, number: &str, text: &str) -> (Option<Adr>, Vec<String>)
 
 fn template_problems(text: &str) -> Vec<String> {
     let mut problems = missing_fields(TEMPLATE, &header_fields(text));
-    problems.extend(section_problems(TEMPLATE, text));
+    problems.extend(section_problems(TEMPLATE, text, &SECTIONS_WITH_PREMISES));
     problems
 }
 
@@ -207,16 +231,16 @@ fn missing_fields(name: &str, fields: &BTreeMap<&str, &str>) -> Vec<String> {
         .collect()
 }
 
-/// Each required section must appear exactly once, in template order; other
-/// sections may sit between them.
-fn section_problems(name: &str, text: &str) -> Vec<String> {
+/// Each of `sections` must appear exactly once, in that order; other sections
+/// may sit between them.
+fn section_problems(name: &str, text: &str, sections: &[&str]) -> Vec<String> {
     let headings: Vec<&str> = text
         .lines()
         .filter_map(|line| line.strip_prefix("## "))
         .map(str::trim)
         .collect();
     let mut problems = Vec::new();
-    for section in SECTIONS {
+    for &section in sections {
         let count = headings.iter().filter(|h| **h == section).count();
         if count != 1 {
             problems.push(format!(
@@ -227,12 +251,12 @@ fn section_problems(name: &str, text: &str) -> Vec<String> {
     let order: Vec<&str> = headings
         .iter()
         .copied()
-        .filter(|h| SECTIONS.contains(h))
+        .filter(|h| sections.contains(h))
         .collect();
-    if problems.is_empty() && order != SECTIONS {
+    if problems.is_empty() && order != sections {
         problems.push(format!(
             "{DIR}/{name}: sections must come in the order {}",
-            SECTIONS.join(", ")
+            sections.join(", ")
         ));
     }
     problems
@@ -340,7 +364,33 @@ mod tests {
         <!-- /adr:index -->\n";
 
     fn template() -> String {
-        GOOD.replacen("# ADR-0001: Record decisions", "# ADR-NNNN: Title", 1)
+        with_premises(GOOD).replacen("# ADR-0001: Record decisions", "# ADR-NNNN: Title", 1)
+    }
+
+    fn with_premises(adr: &str) -> String {
+        adr.replacen(
+            "## Options\n",
+            "## Verified premises\n\np\n\n## Options\n",
+            1,
+        )
+    }
+
+    /// The set with a second ADR, numbered 0033, whose text is `adr`.
+    fn with_adr_33(adr: &str) -> BTreeMap<String, String> {
+        let mut set = files(
+            GOOD,
+            &INDEX_GOOD.replacen(
+                "<!-- /adr:index -->",
+                "| [0033](0033-check-premises.md) | Check premises | Accepted |\n\
+                 <!-- /adr:index -->",
+                1,
+            ),
+        );
+        set.insert(
+            "0033-check-premises.md".to_owned(),
+            adr.replacen("ADR-0001: Record decisions", "ADR-0033: Check premises", 1),
+        );
+        set
     }
 
     fn files(adr: &str, index: &str) -> BTreeMap<String, String> {
@@ -540,6 +590,35 @@ mod tests {
         assert_flags(&files(GOOD, &index), "needs a table between");
         let index = INDEX_GOOD.replacen("| ADR | Title | Status |", "| Number | Title |", 1);
         assert_flags(&files(GOOD, &index), "needs a table between");
+    }
+
+    // development-discipline.md, rule 15: from ADR-0033 on, an ADR records its verified
+    // premises after its context; the ADRs before it are left as they were written.
+    #[test]
+    fn verified_premises_are_required_from_adr_33() {
+        assert_eq!(
+            problems(&with_adr_33(&with_premises(GOOD))),
+            Vec::<String>::new()
+        );
+        assert_flags(
+            &with_adr_33(GOOD),
+            "0033-check-premises.md: section \"## Verified premises\" appears 0 times",
+        );
+        let misplaced = GOOD.replacen(
+            "## Question\n",
+            "## Verified premises\n\np\n\n## Question\n",
+            1,
+        );
+        assert_flags(&with_adr_33(&misplaced), "sections must come in the order");
+        let mut set = files(GOOD, INDEX_GOOD);
+        set.insert(
+            TEMPLATE.to_owned(),
+            template().replacen("## Verified premises\n", "", 1),
+        );
+        assert_flags(
+            &set,
+            "0000-template.md: section \"## Verified premises\" appears 0 times",
+        );
     }
 
     #[test]
