@@ -43,7 +43,7 @@ use crate::command_line::CommandLineView;
 use crate::debugger::place;
 use crate::display::Display;
 use crate::editor::Request;
-use crate::features::panel_topic;
+use crate::features::{panel_command, panel_topic};
 use crate::help::Topic;
 use crate::icons::{ICON_BUTTON, Icon, ROW};
 use crate::keymap::{self, Platform};
@@ -399,8 +399,8 @@ fn the_window_paints_every_region() {
         Text::NoProject,
         Text::NotPlaying,
         Text::Properties,
-        Text::Problems,
-        Text::NoProblems,
+        Text::Console,
+        Text::UnmetGame,
         Text::Editor,
         Text::Game,
         Text::WelcomeTitle,
@@ -1106,7 +1106,7 @@ fn every_area_and_control_has_a_name() {
         // P7-15: each dock shows one panel; the others are a status-bar button away.
         (Role::Heading, Text::Project),
         (Role::Heading, Text::Properties),
-        (Role::Heading, Text::Problems),
+        (Role::Heading, Text::Console),
         (Role::Button, Text::ToggleLeftPanel),
         (Role::Button, Text::ToggleRightPanel),
         (Role::Button, Text::ToggleBottomPanel),
@@ -1190,7 +1190,7 @@ fn focus_commands_reach_every_panel() {
             Role::Heading,
             Text::Properties,
         ),
-        (qs_layout::FOCUS_BOTTOM_PANEL, Role::Heading, Text::Problems),
+        (qs_layout::FOCUS_BOTTOM_PANEL, Role::Heading, Text::Console),
         (qs_layout::FOCUS_EDITOR, Role::Button, Text::Editor),
     ] {
         run_command(&mut harness, id);
@@ -5292,7 +5292,7 @@ fn every_panel_tab_and_tool_has_help() {
         Topic::Toolbar,
         Topic::Project,
         Topic::Properties,
-        Topic::Problems,
+        Topic::Console,
         Topic::Editor,
     ] {
         assert!(has_help(&harness, topic), "{topic:?}");
@@ -5310,7 +5310,7 @@ fn every_panel_tab_and_tool_has_help() {
     show_panel(&mut harness, DockPanel::Properties);
     assert_eq!(wordless_buttons(&harness), Vec::<String>::new());
     for (panel, topic) in [
-        (DockPanel::Console, Topic::Console),
+        (DockPanel::Problems, Topic::Problems),
         (DockPanel::Debugger, Topic::Debugger),
         (DockPanel::Terminal, Topic::Terminal),
         (DockPanel::Git, Topic::Git),
@@ -5318,16 +5318,11 @@ fn every_panel_tab_and_tool_has_help() {
         show_panel(&mut harness, panel);
         assert!(has_help(&harness, topic), "{topic:?}");
     }
-    for (tab, topic) in [
-        (Text::ProjectSearch, Topic::Search),
-        (Text::Game, Topic::Game),
-    ] {
-        harness
-            .get_by_role_and_label(Role::Button, tab.get())
-            .click();
-        harness.run();
-        assert!(has_help(&harness, topic), "{topic:?}");
-    }
+    harness
+        .get_by_role_and_label(Role::Button, Text::Game.get())
+        .click();
+    harness.run();
+    assert!(has_help(&harness, Topic::Game), "Game");
     // A tooltip says what an icon-only control and each play control does: the tooltip is a
     // second node with the control's name.
     harness
@@ -5351,6 +5346,14 @@ fn every_panel_tab_and_tool_has_help() {
     shell
         .execute("project.open", json!({ "path": dir }))
         .unwrap();
+    harness.run();
+    // Search waits for a project (L-116).
+    harness
+        .get_by_role_and_label(Role::Button, Text::ProjectSearch.get())
+        .click();
+    harness.run();
+    assert!(has_help(&harness, Topic::Search), "Search");
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
     shell
         .execute("map.open", json!({ "path": dir.join("maps/keep.map") }))
         .unwrap();
@@ -5710,10 +5713,10 @@ fn the_status_bar_switches_hides_and_moves_panels() {
         *harness.state().as_ref().unwrap().shell().layout()
     };
     harness
-        .get_by_role_and_label(Role::Button, &button(DockPanel::Symbols))
+        .get_by_role_and_label(Role::Button, &button(DockPanel::Map))
         .click();
     harness.run();
-    harness.get_by_role_and_label(Role::Heading, Text::Symbols.get());
+    harness.get_by_role_and_label(Role::Heading, Text::Map.get());
     assert!(
         harness
             .query_by_role_and_label(Role::Heading, Text::Project.get())
@@ -5721,7 +5724,7 @@ fn the_status_bar_switches_hides_and_moves_panels() {
         "one panel a dock"
     );
     harness
-        .get_by_role_and_label(Role::Button, &button(DockPanel::Symbols))
+        .get_by_role_and_label(Role::Button, &button(DockPanel::Map))
         .click();
     harness.run();
     assert!(!layout(&harness).left.visible, "the dock hidden");
@@ -7291,6 +7294,176 @@ fn the_properties_panel_says_what_each_control_is() {
         map_value(&harness, 3, "classname").as_deref(),
         Some("monster_ogre")
     );
+}
+
+/// The panels whose command needs a project (L-116), from the registry, in the status bar's
+/// order.
+fn panels_needing_a_project(shell: &Shell) -> Vec<DockPanel> {
+    DockPanel::ALL
+        .into_iter()
+        .filter(|&panel| {
+            panel_command(panel).is_some_and(|id| {
+                shell
+                    .session()
+                    .registry()
+                    .get(id)
+                    .is_some_and(|info| info.preconditions().contains(&Precondition::Project))
+            })
+        })
+        .collect()
+}
+
+/// Whether the pane of the dock `panel` is in shows a node named `text`.
+fn dock_says(harness: &Harness<'static, Option<App>>, panel: DockPanel, text: &str) -> bool {
+    let dock = match harness
+        .state()
+        .as_ref()
+        .unwrap()
+        .shell()
+        .layout()
+        .docks
+        .place(panel)
+    {
+        Panel::Left => Text::LeftPanel,
+        Panel::Right => Text::RightPanel,
+        Panel::Bottom => Text::BottomPanel,
+    };
+    harness
+        .get_by_role_and_label(Role::Pane, dock.get())
+        .children_recursive()
+        .any(|node| {
+            node.accesskit_node().label().as_deref() == Some(text)
+                || node.accesskit_node().value().as_deref() == Some(text)
+        })
+}
+
+// No spec statement: L-116, UI-25: at first launch every status-bar button of a panel whose
+// command needs a project, and the Search tab, is drawn but disabled, its tooltip saying a
+// project is needed; no dock shows such a panel; shown anyway, by its command, the panel
+// says so in its body with Open Folder and New Project
+#[test]
+fn panels_that_need_a_project_wait_for_one() {
+    let mut harness = accessible();
+    let shell = harness.state().as_ref().unwrap().shell();
+    let needing = panels_needing_a_project(shell);
+    assert_eq!(
+        needing,
+        [DockPanel::Symbols, DockPanel::Problems, DockPanel::Git]
+    );
+    let layout = *shell.layout();
+    for dock in [Panel::Left, Panel::Right, Panel::Bottom] {
+        let shown = layout.docks.shown(dock).unwrap();
+        assert!(!needing.contains(&shown), "{dock:?} shows {shown:?}");
+    }
+    let unmet = Text::UnmetProject.get();
+    let mut controls: Vec<(String, String)> = needing
+        .iter()
+        .map(|&panel| {
+            let name = panel_button(panel_topic(panel).0.get());
+            let tip = icon_hint(&name, unmet);
+            (name, tip)
+        })
+        .collect();
+    controls.push((Text::ProjectSearch.get().to_owned(), unmet.to_owned()));
+    for (name, tip) in &controls {
+        harness.hover_at(Pos2::new(720.0, 450.0));
+        harness.run();
+        harness.run();
+        let control = harness.get_by_role_and_label(Role::Button, name);
+        assert!(control.accesskit_node().is_disabled(), "{name}");
+        control.hover();
+        harness.run();
+        assert!(
+            harness.query_by_value(tip).is_some() || harness.query_by_label(tip).is_some(),
+            "{name}: the tooltip says why"
+        );
+    }
+    // Its command, by a key or the palette, is refused with the reason, not run.
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell.run_chosen(qs_layout::PROJECT_SEARCH_VIEW);
+    assert_eq!(shell.toolbar_error(), Some(unmet));
+    harness.run();
+    assert_ne!(
+        harness.state().as_ref().unwrap().shell().centre_tab(),
+        CentreTab::Search
+    );
+    for panel in needing {
+        show_panel(&mut harness, panel);
+        // Shown, its button stays enabled, to hide the dock again.
+        let name = panel_button(panel_topic(panel).0.get());
+        let control = harness.get_by_role_and_label(Role::Button, &name);
+        assert!(!control.accesskit_node().is_disabled(), "{name} shown");
+        for text in [
+            panel_topic(panel).0,
+            Text::UnmetProject,
+            Text::OpenFolderButton,
+            Text::NewProjectMenu,
+        ] {
+            assert!(
+                dock_says(&harness, panel, text.get()),
+                "{panel:?}: {text:?}"
+            );
+        }
+    }
+}
+
+// No spec statement: L-116: with a project open, every panel button and the Search tab are
+// enabled, and a panel that needed the project shows its own contents
+#[test]
+fn panels_that_need_a_project_open_with_one() {
+    let dir = keep_copy("panels-need-project");
+    let mut harness = accessible();
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell
+        .execute("project.open", json!({ "path": dir }))
+        .unwrap();
+    harness.run();
+    let shell = harness.state().as_ref().unwrap().shell();
+    let needing = panels_needing_a_project(shell);
+    let mut names: Vec<String> = DockPanel::ALL
+        .into_iter()
+        .map(|panel| panel_button(panel_topic(panel).0.get()))
+        .collect();
+    names.push(Text::ProjectSearch.get().to_owned());
+    for name in &names {
+        let control = harness.get_by_role_and_label(Role::Button, name);
+        assert!(!control.accesskit_node().is_disabled(), "{name}");
+    }
+    for panel in needing {
+        show_panel(&mut harness, panel);
+        assert!(
+            dock_says(&harness, panel, panel_topic(panel).0.get()),
+            "{panel:?}"
+        );
+        assert!(
+            !dock_says(&harness, panel, Text::UnmetProject.get()),
+            "{panel:?}"
+        );
+    }
+}
+
+// No spec statement: L-116: with no game running, Entities, Console and Debugger say the game
+// must be playing; their buttons stay enabled, and the Debugger keeps its breakpoints
+#[test]
+fn game_panels_say_the_game_must_be_playing() {
+    let mut harness = accessible();
+    for panel in [DockPanel::Entities, DockPanel::Console, DockPanel::Debugger] {
+        let name = panel_button(panel_topic(panel).0.get());
+        let control = harness.get_by_role_and_label(Role::Button, &name);
+        assert!(!control.accesskit_node().is_disabled(), "{name}");
+        show_panel(&mut harness, panel);
+        for text in [panel_topic(panel).0, Text::UnmetGame] {
+            assert!(
+                dock_says(&harness, panel, text.get()),
+                "{panel:?}: {text:?}"
+            );
+        }
+    }
+    assert!(dock_says(
+        &harness,
+        DockPanel::Debugger,
+        Text::Breakpoints.get()
+    ));
 }
 
 /// Opens the play-options list named `list` and clicks its entry `entry`.

@@ -47,7 +47,7 @@ use qs_workbench::search::{
     REPLACE_IN_FILE, REPLACE_RANGE, ReplaceInFileParams, ReplaceRangeParams, ReplacedInFile,
 };
 use qs_workbench::terminal::TaskInfo;
-use qs_workbench::tools::{FunctionFound, PROJECT_FILES, PROJECT_FUNCTIONS};
+use qs_workbench::tools::{FunctionFound, PROJECT_FILES, PROJECT_FUNCTIONS, PROJECT_SEARCH};
 use qs_workbench::{ActionInfo, CODE_ACTIONS, CODE_FIX, Code, CodeActionParams, FORMAT_FILE};
 use qs_workbench::{
     AtParams, CHOOSE_GAME, CLOSE_FILE, COMPLETE, Candidate, CheckAfterTyping, ChooseGameParams,
@@ -72,7 +72,7 @@ use crate::fallback::SystemFonts;
 use crate::features::{
     BottomAction, Commands, Dock, FeatureAction, Features, LeftAction, MapShown, ShellRequest,
 };
-use crate::features::{panel_icon, panel_topic};
+use crate::features::{panel_command, panel_icon, panel_topic};
 use crate::finder::FileFinder;
 use crate::game_view::GameSlot;
 use crate::git_panel::TabShown;
@@ -94,7 +94,7 @@ use crate::pick::Answer;
 use crate::picker::{PickerKind, PickerRow};
 use crate::project::ProjectFeature;
 use crate::project::{self, Jump, SymbolScope};
-use crate::strings::{Text, Truncation, explain_task, panel_button, review_waiting};
+use crate::strings::{Text, Truncation, explain_task, icon_hint, panel_button, review_waiting};
 use crate::theme::{Theme, Token, semibold};
 use crate::update::{Asked, UpdateNotice};
 use crate::welcome::{self, WelcomeAction};
@@ -2496,8 +2496,23 @@ impl Shell {
                 Toggled::Off
             };
             let name = panel_button(title.get());
-            let response =
-                panel_icon(panel).toggle_named(ui, state, &name, Text::PanelButtonHint.get());
+            // A panel whose command needs a project waits for one (L-116); one that needs the
+            // game opens, to say so and keep its breakpoints. A panel shown already, from a
+            // saved layout, stays a click away from hiding its dock.
+            let needs_project = panel_command(panel)
+                .and_then(|id| self.unmet_precondition(id))
+                .filter(|&unmet| unmet == Precondition::Project && state == Toggled::Off);
+            let response = ui
+                .add_enabled_ui(needs_project.is_none(), |ui| {
+                    panel_icon(panel).toggle_named(ui, state, &name, Text::PanelButtonHint.get())
+                })
+                .inner;
+            let response = match needs_project {
+                Some(unmet) => {
+                    response.on_disabled_hover_text(icon_hint(&name, Text::unmet(unmet).get()))
+                }
+                None => response,
+            };
             if response.clicked() {
                 asked = Some(StatusAsk::Show(panel));
             }
@@ -2536,6 +2551,12 @@ impl Shell {
             .fill(theme.color(Token::SurfacePanel))
             .inner_margin(theme.space(1))
             .stroke(egui::Stroke::new(1.0, theme.color(Token::Border)));
+        let unmet = self
+            .layout()
+            .docks
+            .shown(panel)
+            .and_then(panel_command)
+            .and_then(|id| self.unmet_precondition(id));
         let scope = &mut self.symbol_scope;
         let workspace = self.session.context();
         let map_shown = if self.centre_tab == CentreTab::Map {
@@ -2589,6 +2610,7 @@ impl Shell {
                     workspace,
                     scope,
                     map_shown,
+                    unmet,
                 };
                 actions = match panel {
                     // The right panel's sections run as long and as wide as their contents, so
@@ -3167,6 +3189,8 @@ impl Shell {
         if (focus == FocusNow::Take || refocus) && editor_shown {
             self.focus_editor(ui.ctx());
         }
+        // Search waits for a project, as `project.search` does (L-116).
+        let search_unmet = self.unmet_precondition(PROJECT_SEARCH).map(Text::unmet);
         let theme = &self.theme;
         let workbench = &self.session.context().workbench;
         let open = workbench.open().map(OpenFile::path);
@@ -3205,7 +3229,16 @@ impl Shell {
                     };
                     let centre = files.centre_tabs();
                     for &(tab, text) in centre {
-                        let response = ui.selectable_value(&mut self.centre_tab, tab, text.get());
+                        let unmet = search_unmet.filter(|_| tab == CentreTab::Search);
+                        let response = ui
+                            .add_enabled_ui(unmet.is_none(), |ui| {
+                                ui.selectable_value(&mut self.centre_tab, tab, text.get())
+                            })
+                            .inner;
+                        let response = match unmet {
+                            Some(unmet) => response.on_disabled_hover_text(unmet.get()),
+                            None => response,
+                        };
                         if focus == FocusNow::Take && !editor_shown && self.centre_tab == tab {
                             response.request_focus();
                         }

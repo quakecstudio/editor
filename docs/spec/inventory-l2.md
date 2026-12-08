@@ -164,7 +164,7 @@ functions that read it, and the places that set the flags. The keyword family of
 differential (`xtask/src/oracles/builtins/keywords.rs`) turns each one on and off, so a word is
 read as a keyword in one program and as a name in another; the unit tests in
 `crates/qc-syntax/src/tests/keywords.rs`, `crates/qc-preproc/src/fte_keywords/tests.rs` and
-`crates/qc-sema/src/tests/keywords.rs` cite each statement.
+the tests in `crates/qc-sema/src/tests/`, a module per spec section, cite each statement.
 
 | Flag or word | Default | Where FTEQCC reads it | Rust | Statements | Differential | Status |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -250,7 +250,7 @@ pragmas set, are the table above. The flag family of the builtin differential
 (`xtask/src/oracles/builtins/flags.rs`) changes each flag the path reads and compares the
 outcome with the pinned FTEQCC's; the unit tests in `crates/qc-preproc/src/compiler_flags/tests.rs`,
 `crates/qc-syntax/src/flags/tests.rs`, `crates/qc-syntax/src/tests/flags.rs` and
-`crates/qc-sema/src/tests/flags.rs` cite each statement.
+the tests in `crates/qc-sema/src/tests/`, a module per spec section, cite each statement.
 
 | Where FTEQCC changes them | File | What changes | Rust | Statements | Differential | Status |
 | --- | --- | --- | --- | --- | --- | --- |

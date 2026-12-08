@@ -4,6 +4,12 @@
 //! The expected statements were read from id's `qcc` built by `cargo xtask oracles build`, with
 //! `qcc -asm`, on the same programs; `cargo xtask oracles codegen` compiles every program of
 //! these files with both compilers and compares the progs byte for byte.
+//!
+//! A module per spec section, under a directory per spec file (`dialect_fteqcc` holds the
+//! tests of `docs/spec/dialect-fteqcc.md`, `dialect_fteqcc/references.rs` those of its section
+//! FTEF-31); `api` tests the crate's entry points, which no spec section covers. The fixtures
+//! the tests of several sections share are in `fixtures`, and each lowering's expected bodies
+//! are files under `lowering/`, named after the test.
 
 #![expect(
     clippy::unwrap_used,
@@ -15,20 +21,13 @@
 )]
 
 mod api;
-mod asm;
-mod body_statements;
-mod declarations;
-mod dumps;
-mod expressions;
-mod flags;
-mod fteqcc;
-mod lowering;
-mod merge;
-mod multi_arrays;
-mod output;
-mod reacc;
-mod statements;
-mod states;
+mod dialect_fteqcc;
+mod dialect_fteqcc_rerelease;
+mod differential;
+mod fixtures;
+mod language;
+mod language_diagnostics;
+mod progs;
 
 use std::path::PathBuf;
 

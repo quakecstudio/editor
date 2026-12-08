@@ -90,7 +90,8 @@ that convert between basic types.
 
 ## Tests
 
-- The unit tests in `src/tests/` cite the statement each pins (`// spec <ID>`); their expected
+- The unit tests in `src/tests/` cite the statement each pins (`// spec <ID>`), a module per
+  spec section under a directory per spec file; their expected
   statements were read from id's `qcc` built by `cargo xtask oracles build` (`qcc -asm`). The
   property tests in `src/tests/api.rs` put token soup through the compiler: every program the
   semantic model accepts is lowered.

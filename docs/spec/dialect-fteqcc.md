@@ -3766,7 +3766,7 @@ Larger vectors: [`vectors/dialect-fteqcc/`](vectors/). The recorded coverage run
 FTEQCC corpus mods is
 [`vectors/dialect-fteqcc/coverage.txt`](vectors/dialect-fteqcc/coverage.txt). The statements of
 what each construct is written as (FTEF-1.5 and the others the head of this file lists) are
-pinned by tests in `crates/qc-codegen/src/tests/fteqcc.rs`, whose programs were compiled by
+pinned by tests in `crates/qc-codegen/src/tests/`, each in the module of the section it cites, whose programs were compiled by
 the pinned FTEQCC and compared.
 - **FTEF-18.31** `until (e) s` repeats `s` while `e` is false, and `do s until (e);` is the
   `do` loop with the test reversed: `wasuntil = QCC_PR_CheckKeyword(keyword_until, "until"); if

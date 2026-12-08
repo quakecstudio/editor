@@ -1,0 +1,535 @@
+{"prelude":4,"source":"void() g = { x_f = -f; };","expected":[]}
+{"prelude":4,"source":"void() g = { x_i = -f; };","expected":["ftoi emulation: denormals are unsafe"]}
+{"prelude":4,"source":"void() g = { ++f; };","expected":[]}
+{"prelude":4,"source":"void() g = { --f; };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = *f; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":4,"source":"void() g = { x_i = *f; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":4,"source":"void() g = { x_f = !f; };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = sizeof(f); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = f.length; };","expected":["expected ;, found ."]}
+{"prelude":4,"source":"void() g = { x_v = [f, f, 1]; };","expected":[]}
+{"prelude":4,"source":"void() g = { x_s = @f; };","expected":["\"@\" - not a name"]}
+{"prelude":4,"source":"void() g = { x_f = (f ? 1 : 2); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = -f[0]; };","expected":["expected ;, found ["]}
+{"prelude":4,"source":"void() g = { x_i = -i; };","expected":["SubInt function not defined: cannot emulate int-int","Opcode \"-|SUB_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { ++i; };","expected":["AddInt function not defined: cannot emulate int+int","Opcode \"+|ADD_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { --i; };","expected":["AddInt function not defined: cannot emulate int+int","Opcode \"+|ADD_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = *i; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":4,"source":"void() g = { x_i = *i; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":4,"source":"void() g = { x_f = !i; };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = sizeof(i); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = i.length; };","expected":["itof emulation: denormals are unsafe i","expected ;, found ."]}
+{"prelude":4,"source":"void() g = { x_v = [i, i, 1]; };","expected":["itof emulation: denormals are unsafe i","itof emulation: denormals are unsafe i"]}
+{"prelude":4,"source":"void() g = { x_s = @i; };","expected":["\"@\" - not a name"]}
+{"prelude":4,"source":"void() g = { x_f = (i ? 1 : 2); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_i = -u; };","expected":["SubInt function not defined: cannot emulate int-int","Opcode \"-|SUB_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { ++u; };","expected":["AddInt function not defined: cannot emulate int+int","Opcode \"+|ADD_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { --u; };","expected":["AddInt function not defined: cannot emulate int+int","Opcode \"+|ADD_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = *u; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":4,"source":"void() g = { x_i = *u; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":4,"source":"void() g = { x_f = sizeof(u); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = u.length; };","expected":["itof emulation: denormals are unsafe u","utof emulation: will break if u is big","expected ;, found ."]}
+{"prelude":4,"source":"void() g = { x_s = @u; };","expected":["\"@\" - not a name"]}
+{"prelude":4,"source":"void() g = { x_f = (u ? 1 : 2); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = -l; };","expected":["Opcode \"-|SUB_I64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_I64F\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_i = -l; };","expected":["Opcode \"-|SUB_I64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_I64I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { ++l; };","expected":["Opcode \"+|ADD_I64\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { --l; };","expected":["Opcode \"+|ADD_I64\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = *l; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":4,"source":"void() g = { x_i = *l; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":4,"source":"void() g = { x_f = !l; };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = sizeof(l); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = l.length; };","expected":["Opcode \"=|CONV_I64F\" not valid for target. Consider the use of: #pragma target fte","expected ;, found ."]}
+{"prelude":4,"source":"void() g = { x_s = @l; };","expected":["\"@\" - not a name"]}
+{"prelude":4,"source":"void() g = { x_f = (l ? 1 : 2); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = -ul; };","expected":["Opcode \"-|SUB_I64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":4,"source":"void() g = { x_i = -ul; };","expected":["Opcode \"-|SUB_I64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_I64I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { ++ul; };","expected":["Opcode \"+|ADD_I64\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { --ul; };","expected":["Opcode \"+|ADD_I64\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = *ul; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":4,"source":"void() g = { x_i = *ul; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":4,"source":"void() g = { x_f = !ul; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":4,"source":"void() g = { x_f = sizeof(ul); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = ul.length; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614","expected ;, found ."]}
+{"prelude":4,"source":"void() g = { x_s = @ul; };","expected":["\"@\" - not a name"]}
+{"prelude":4,"source":"void() g = { x_f = (ul ? 1 : 2); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = -d; };","expected":["Opcode \"-|SUB_D\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_DF\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_i = -d; };","expected":["Opcode \"-|SUB_D\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_DI64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_I64I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { ++d; };","expected":["Opcode \"+|ADD_D\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { --d; };","expected":["Opcode \"+|ADD_D\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = *d; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":4,"source":"void() g = { x_i = *d; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":4,"source":"void() g = { x_f = sizeof(d); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = d.length; };","expected":["Opcode \"=|CONV_DF\" not valid for target. Consider the use of: #pragma target fte","expected ;, found ."]}
+{"prelude":4,"source":"void() g = { x_s = @d; };","expected":["\"@\" - not a name"]}
+{"prelude":4,"source":"void() g = { x_f = (d ? 1 : 2); };","expected":["Opcode \"!=|NE_D\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = -v; };","expected":["Cannot cast from vector to float"]}
+{"prelude":4,"source":"void() g = { x_i = -v; };","expected":["Cannot cast from vector to __int32"]}
+{"prelude":4,"source":"void() g = { ++v; };","expected":["++ operator on unsupported type"]}
+{"prelude":4,"source":"void() g = { --v; };","expected":["++ operator on unsupported type"]}
+{"prelude":4,"source":"void() g = { x_f = *v; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":4,"source":"void() g = { x_i = *v; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":4,"source":"void() g = { x_f = !v; };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = sizeof(v); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = v.length; };","expected":["unsupported vector swizzle '.length'"]}
+{"prelude":4,"source":"void() g = { x_v = [v, v, 1]; };","expected":["Cannot cast from vector to float"]}
+{"prelude":4,"source":"void() g = { x_s = @v; };","expected":["\"@\" - not a name"]}
+{"prelude":4,"source":"void() g = { x_f = (v ? 1 : 2); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = -v[0]; };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = -s; };","expected":["type mismatch for -"]}
+{"prelude":4,"source":"void() g = { x_i = -s; };","expected":["type mismatch for -"]}
+{"prelude":4,"source":"void() g = { ++s; };","expected":["++ operator on unsupported type"]}
+{"prelude":4,"source":"void() g = { --s; };","expected":["++ operator on unsupported type"]}
+{"prelude":4,"source":"void() g = { x_f = !s; };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = sizeof(s); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = s.length; };","expected":["not a constant"]}
+{"prelude":4,"source":"void() g = { x_v = [s, s, 1]; };","expected":["Cannot cast from string to float"]}
+{"prelude":4,"source":"void() g = { x_s = @s; };","expected":["\"@\" - not a name"]}
+{"prelude":4,"source":"void() g = { x_f = (s ? 1 : 2); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = -s[0]; };","expected":["Opcode \"<LOADP_C>|LOADP_C\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = -e; };","expected":["type mismatch for -"]}
+{"prelude":4,"source":"void() g = { x_i = -e; };","expected":["type mismatch for -"]}
+{"prelude":4,"source":"void() g = { ++e; };","expected":["++ operator on unsupported type"]}
+{"prelude":4,"source":"void() g = { --e; };","expected":["++ operator on unsupported type"]}
+{"prelude":4,"source":"void() g = { x_f = *e; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":4,"source":"void() g = { x_i = *e; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":4,"source":"void() g = { x_f = !e; };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = sizeof(e); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = e.length; };","expected":["Unknown field \"length\" in class \"entity\""]}
+{"prelude":4,"source":"void() g = { x_v = [e, e, 1]; };","expected":["Cannot cast from entity to float"]}
+{"prelude":4,"source":"void() g = { x_s = @e; };","expected":["\"@\" - not a name"]}
+{"prelude":4,"source":"void() g = { x_f = (e ? 1 : 2); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = -fn; };","expected":["type mismatch for -"]}
+{"prelude":4,"source":"void() g = { x_i = -fn; };","expected":["type mismatch for -"]}
+{"prelude":4,"source":"void() g = { ++fn; };","expected":["++ operator on read-only value"]}
+{"prelude":4,"source":"void() g = { --fn; };","expected":["-- operator on read-only value"]}
+{"prelude":4,"source":"void() g = { x_f = *fn; };","expected":["attempt to dereference function type."]}
+{"prelude":4,"source":"void() g = { x_i = *fn; };","expected":["attempt to dereference function type."]}
+{"prelude":4,"source":"void() g = { x_f = !fn; };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = sizeof(fn); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = fn.length; };","expected":["Cannot cast from void() to float"]}
+{"prelude":4,"source":"void() g = { x_v = [fn, fn, 1]; };","expected":["Cannot cast from void() to float"]}
+{"prelude":4,"source":"void() g = { x_s = @fn; };","expected":["\"@\" - not a name"]}
+{"prelude":4,"source":"void() g = { x_f = (fn ? 1 : 2); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = -p; };","expected":["type mismatch for -"]}
+{"prelude":4,"source":"void() g = { x_i = -p; };","expected":["type mismatch for -"]}
+{"prelude":4,"source":"void() g = { ++p; };","expected":["AddInt function not defined: cannot emulate int+int","Opcode \"+|ADD_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { --p; };","expected":["Constant int operand 4294967295 will be truncated to -1","AddInt function not defined: cannot emulate int+int","Opcode \"+|ADD_I\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = *p; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_F\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_i = *p; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_F\" not valid for target. Consider the use of: #pragma target fte","ftoi emulation: denormals are unsafe"]}
+{"prelude":4,"source":"void() g = { x_f = sizeof(p); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = p.length; };","expected":["indirection in float - not a struct or union"]}
+{"prelude":4,"source":"void() g = { x_v = [p, p, 1]; };","expected":["Cannot cast from float* to float"]}
+{"prelude":4,"source":"void() g = { x_s = @p; };","expected":["\"@\" - not a name"]}
+{"prelude":4,"source":"void() g = { x_f = (p ? 1 : 2); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = -p[0]; };","expected":["memgetval function not defined: cannot emulate OP_LOADP_*","Opcode \"=|LOADP_F\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = -farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_i = -farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { ++farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { --farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_f = *farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_i = *farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_f = !farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_f = sizeof(farr); };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = farr.length; };","expected":[]}
+{"prelude":4,"source":"void() g = { x_v = [farr, farr, 1]; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_s = @farr; };","expected":["\"@\" - not a name"]}
+{"prelude":4,"source":"void() g = { x_f = (farr ? 1 : 2); };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_f = -farr[0]; };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = (float)f; };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = (__int64)f; };","expected":["Opcode \"=|CONV_FI64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_I64F\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint64)f; };","expected":["Opcode \"=|CONV_FU64\" not valid for target. Consider the use of: #pragma target fte_6614","Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":4,"source":"void() g = { x_f = (__double)f; };","expected":["Opcode \"=|CONV_FD\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_DF\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = (vector)f; };","expected":["Cannot cast from vector to float"]}
+{"prelude":4,"source":"void() g = { x_f = (string)f; };","expected":["Cannot cast from float to string"]}
+{"prelude":4,"source":"void() g = { x_f = (entity)f; };","expected":["ftoi emulation: denormals are unsafe","Cannot cast from entity to float"]}
+{"prelude":4,"source":"void() g = { x_f = (float*)f; };","expected":["Cannot cast from float to float*"]}
+{"prelude":4,"source":"void() g = { x_f = (void())f; };","expected":["Cannot cast from float to void()"]}
+{"prelude":4,"source":"void() g = { x_f = (float)i; };","expected":["itof emulation: denormals are unsafe i"]}
+{"prelude":4,"source":"void() g = { x_f = (int)i; };","expected":["itof emulation: denormals are unsafe i"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint)i; };","expected":["itof emulation: denormals are unsafe i","utof emulation: will break if i is big"]}
+{"prelude":4,"source":"void() g = { x_f = (__int64)i; };","expected":["Opcode \"=|CONV_II64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_I64F\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint64)i; };","expected":["Opcode \"=|CONV_II64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":4,"source":"void() g = { x_f = (__double)i; };","expected":["Opcode \"=|CONV_II64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_I64D\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_DF\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = (string)i; };","expected":["Cannot cast from string to float"]}
+{"prelude":4,"source":"void() g = { x_f = (entity)i; };","expected":["Cannot cast from entity to float"]}
+{"prelude":4,"source":"void() g = { x_f = (float*)i; };","expected":["Cannot cast from float* to float"]}
+{"prelude":4,"source":"void() g = { x_f = (void())i; };","expected":["Cannot cast from void() to float"]}
+{"prelude":4,"source":"void() g = { x_f = (float)u; };","expected":["itof emulation: denormals are unsafe u","utof emulation: will break if u is big"]}
+{"prelude":4,"source":"void() g = { x_f = (int)u; };","expected":["itof emulation: denormals are unsafe u"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint)u; };","expected":["itof emulation: denormals are unsafe u","utof emulation: will break if u is big"]}
+{"prelude":4,"source":"void() g = { x_f = (__int64)u; };","expected":["Opcode \"=|CONV_UI64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_I64F\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint64)u; };","expected":["Opcode \"=|CONV_UI64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":4,"source":"void() g = { x_f = (__double)u; };","expected":["Opcode \"=|CONV_UI64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_I64D\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_DF\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = (vector)u; };","expected":["Cannot cast from __uint to vector"]}
+{"prelude":4,"source":"void() g = { x_f = (string)u; };","expected":["Cannot cast from string to float"]}
+{"prelude":4,"source":"void() g = { x_f = (entity)u; };","expected":["Cannot cast from __uint to entity"]}
+{"prelude":4,"source":"void() g = { x_f = (float*)u; };","expected":["Cannot cast from float* to float"]}
+{"prelude":4,"source":"void() g = { x_f = (void())u; };","expected":["Cannot cast from void() to float"]}
+{"prelude":4,"source":"void() g = { x_f = (float)l; };","expected":["Opcode \"=|CONV_I64F\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = (__int64)l; };","expected":["Opcode \"=|CONV_I64F\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint64)l; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":4,"source":"void() g = { x_f = (__double)l; };","expected":["Opcode \"=|CONV_I64D\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_DF\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = (vector)l; };","expected":["Cannot cast from __int64 to vector"]}
+{"prelude":4,"source":"void() g = { x_f = (string)l; };","expected":["Cannot cast from __int64 to string"]}
+{"prelude":4,"source":"void() g = { x_f = (entity)l; };","expected":["Cannot cast from __int64 to entity"]}
+{"prelude":4,"source":"void() g = { x_f = (float*)l; };","expected":["Cannot cast from __int64 to float*"]}
+{"prelude":4,"source":"void() g = { x_f = (void())l; };","expected":["Cannot cast from __int64 to void()"]}
+{"prelude":4,"source":"void() g = { x_f = (float)ul; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":4,"source":"void() g = { x_f = (__int64)ul; };","expected":["Opcode \"=|CONV_I64F\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint64)ul; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":4,"source":"void() g = { x_f = (__double)ul; };","expected":["Opcode \"=|CONV_U64D\" not valid for target. Consider the use of: #pragma target fte_6614","Opcode \"=|CONV_DF\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = (vector)ul; };","expected":["Cannot cast from __uint64 to vector"]}
+{"prelude":4,"source":"void() g = { x_f = (string)ul; };","expected":["Cannot cast from __uint64 to string"]}
+{"prelude":4,"source":"void() g = { x_f = (entity)ul; };","expected":["Cannot cast from __uint64 to entity"]}
+{"prelude":4,"source":"void() g = { x_f = (float*)ul; };","expected":["Cannot cast from __uint64 to float*"]}
+{"prelude":4,"source":"void() g = { x_f = (void())ul; };","expected":["Cannot cast from __uint64 to void()"]}
+{"prelude":4,"source":"void() g = { x_f = (float)d; };","expected":["Opcode \"=|CONV_DF\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = (__int64)d; };","expected":["Opcode \"=|CONV_DI64\" not valid for target. Consider the use of: #pragma target fte","Opcode \"=|CONV_I64F\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint64)d; };","expected":["Opcode \"=|CONV_DU64\" not valid for target. Consider the use of: #pragma target fte_6614","Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":4,"source":"void() g = { x_f = (__double)d; };","expected":["Opcode \"=|CONV_DF\" not valid for target. Consider the use of: #pragma target fte"]}
+{"prelude":4,"source":"void() g = { x_f = (vector)d; };","expected":["Cannot cast from __double to vector"]}
+{"prelude":4,"source":"void() g = { x_f = (string)d; };","expected":["Cannot cast from __double to string"]}
+{"prelude":4,"source":"void() g = { x_f = (entity)d; };","expected":["Cannot cast from __double to entity"]}
+{"prelude":4,"source":"void() g = { x_f = (float*)d; };","expected":["Cannot cast from __double to float*"]}
+{"prelude":4,"source":"void() g = { x_f = (void())d; };","expected":["Cannot cast from __double to void()"]}
+{"prelude":4,"source":"void() g = { x_f = (float)v; };","expected":["Cannot cast from vector to float"]}
+{"prelude":4,"source":"void() g = { x_f = (int)v; };","expected":["Cannot cast from vector to __int32"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint)v; };","expected":["Cannot cast from vector to __uint"]}
+{"prelude":4,"source":"void() g = { x_f = (__int64)v; };","expected":["Cannot cast from vector to __int64"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint64)v; };","expected":["Cannot cast from vector to __uint64"]}
+{"prelude":4,"source":"void() g = { x_f = (__double)v; };","expected":["Cannot cast from vector to __double"]}
+{"prelude":4,"source":"void() g = { x_f = (vector)v; };","expected":["Cannot cast from vector to float"]}
+{"prelude":4,"source":"void() g = { x_f = (string)v; };","expected":["Cannot cast from vector to string"]}
+{"prelude":4,"source":"void() g = { x_f = (entity)v; };","expected":["Cannot cast from vector to entity"]}
+{"prelude":4,"source":"void() g = { x_f = (float*)v; };","expected":["Cannot cast from vector to float*"]}
+{"prelude":4,"source":"void() g = { x_f = (void())v; };","expected":["Cannot cast from vector to void()"]}
+{"prelude":4,"source":"void() g = { x_f = (float)s; };","expected":["Cannot cast from string to float"]}
+{"prelude":4,"source":"void() g = { x_f = (int)s; };","expected":["itof emulation: denormals are unsafe s"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint)s; };","expected":["itof emulation: denormals are unsafe s","utof emulation: will break if s is big"]}
+{"prelude":4,"source":"void() g = { x_f = (__int64)s; };","expected":["Cannot cast from string to __int64"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint64)s; };","expected":["Cannot cast from string to __uint64"]}
+{"prelude":4,"source":"void() g = { x_f = (__double)s; };","expected":["Cannot cast from string to __double"]}
+{"prelude":4,"source":"void() g = { x_f = (vector)s; };","expected":["Cannot cast from string to vector"]}
+{"prelude":4,"source":"void() g = { x_f = (string)s; };","expected":["Cannot cast from string to float"]}
+{"prelude":4,"source":"void() g = { x_f = (entity)s; };","expected":["Cannot cast from string to entity"]}
+{"prelude":4,"source":"void() g = { x_f = (float*)s; };","expected":["Cannot cast from float* to float"]}
+{"prelude":4,"source":"void() g = { x_f = (void())s; };","expected":["Cannot cast from void() to float"]}
+{"prelude":4,"source":"void() g = { x_f = (float)e; };","expected":["itof emulation: denormals are unsafe e"]}
+{"prelude":4,"source":"void() g = { x_f = (int)e; };","expected":["itof emulation: denormals are unsafe e"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint)e; };","expected":["Cannot cast from entity to __uint"]}
+{"prelude":4,"source":"void() g = { x_f = (__int64)e; };","expected":["Cannot cast from entity to __int64"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint64)e; };","expected":["Cannot cast from entity to __uint64"]}
+{"prelude":4,"source":"void() g = { x_f = (__double)e; };","expected":["Cannot cast from entity to __double"]}
+{"prelude":4,"source":"void() g = { x_f = (vector)e; };","expected":["Cannot cast from entity to vector"]}
+{"prelude":4,"source":"void() g = { x_f = (string)e; };","expected":["Cannot cast from entity to string"]}
+{"prelude":4,"source":"void() g = { x_f = (entity)e; };","expected":["Cannot cast from entity to float"]}
+{"prelude":4,"source":"void() g = { x_f = (float*)e; };","expected":["Cannot cast from entity to float*"]}
+{"prelude":4,"source":"void() g = { x_f = (void())e; };","expected":["Cannot cast from entity to void()"]}
+{"prelude":4,"source":"void() g = { x_f = (float)fn; };","expected":["Cannot cast from void() to float"]}
+{"prelude":4,"source":"void() g = { x_f = (int)fn; };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = (__uint)fn; };","expected":[]}
+{"prelude":4,"source":"void() g = { x_f = (__int64)fn; };","expected":["Cannot cast from void() to __int64"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint64)fn; };","expected":["Cannot cast from void() to __uint64"]}
+{"prelude":4,"source":"void() g = { x_f = (__double)fn; };","expected":["Cannot cast from void() to __double"]}
+{"prelude":4,"source":"void() g = { x_f = (vector)fn; };","expected":["Cannot cast from void() to vector"]}
+{"prelude":4,"source":"void() g = { x_f = (string)fn; };","expected":["Cannot cast from string to float"]}
+{"prelude":4,"source":"void() g = { x_f = (entity)fn; };","expected":["Cannot cast from void() to entity"]}
+{"prelude":4,"source":"void() g = { x_f = (float*)fn; };","expected":["Cannot cast from float* to float"]}
+{"prelude":4,"source":"void() g = { x_f = (void())fn; };","expected":["Cannot cast from void() to float"]}
+{"prelude":4,"source":"void() g = { x_f = (float)p; };","expected":["Cannot cast from float* to float"]}
+{"prelude":4,"source":"void() g = { x_f = (int)p; };","expected":["itof emulation: denormals are unsafe p"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint)p; };","expected":["itof emulation: denormals are unsafe p","utof emulation: will break if p is big"]}
+{"prelude":4,"source":"void() g = { x_f = (__int64)p; };","expected":["Cannot cast from float* to __int64"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint64)p; };","expected":["Cannot cast from float* to __uint64"]}
+{"prelude":4,"source":"void() g = { x_f = (__double)p; };","expected":["Cannot cast from float* to __double"]}
+{"prelude":4,"source":"void() g = { x_f = (vector)p; };","expected":["Cannot cast from float* to vector"]}
+{"prelude":4,"source":"void() g = { x_f = (string)p; };","expected":["Cannot cast from string to float"]}
+{"prelude":4,"source":"void() g = { x_f = (entity)p; };","expected":["Cannot cast from float* to entity"]}
+{"prelude":4,"source":"void() g = { x_f = (float*)p; };","expected":["Cannot cast from float* to float"]}
+{"prelude":4,"source":"void() g = { x_f = (void())p; };","expected":["Cannot cast from void() to float"]}
+{"prelude":4,"source":"void() g = { x_f = (float)farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_f = (int)farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint)farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_f = (__int64)farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_f = (__uint64)farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_f = (__double)farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_f = (vector)farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_f = (string)farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_f = (entity)farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_f = (float*)farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":4,"source":"void() g = { x_f = (void())farr; };","expected":["Address-of operator is not supported in this form without extensions. Consider the use of either '#pragma target fte' or '#pragma flag enable brokenarray'"]}
+{"prelude":5,"source":"void() g = { x_f = -f; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_i = -f; };","expected":[]}
+{"prelude":5,"source":"void() g = { ++f; };","expected":[]}
+{"prelude":5,"source":"void() g = { --f; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = *f; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":5,"source":"void() g = { x_i = *f; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":5,"source":"void() g = { x_f = !f; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = sizeof(f); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = f.length; };","expected":["expected ;, found ."]}
+{"prelude":5,"source":"void() g = { x_v = [f, f, 1]; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_s = @f; };","expected":["\"@\" - not a name"]}
+{"prelude":5,"source":"void() g = { x_f = (f ? 1 : 2); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = -f[0]; };","expected":["expected ;, found ["]}
+{"prelude":5,"source":"void() g = { x_f = -i; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_i = -i; };","expected":[]}
+{"prelude":5,"source":"void() g = { ++i; };","expected":[]}
+{"prelude":5,"source":"void() g = { --i; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = *i; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":5,"source":"void() g = { x_i = *i; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":5,"source":"void() g = { x_f = !i; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = sizeof(i); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = i.length; };","expected":["expected ;, found ."]}
+{"prelude":5,"source":"void() g = { x_v = [i, i, 1]; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_s = @i; };","expected":["\"@\" - not a name"]}
+{"prelude":5,"source":"void() g = { x_f = (i ? 1 : 2); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = -i[0]; };","expected":["expected ;, found ["]}
+{"prelude":5,"source":"void() g = { x_i = -u; };","expected":[]}
+{"prelude":5,"source":"void() g = { ++u; };","expected":[]}
+{"prelude":5,"source":"void() g = { --u; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = *u; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":5,"source":"void() g = { x_i = *u; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":5,"source":"void() g = { x_f = !u; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = sizeof(u); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = u.length; };","expected":["utof emulation: will break if u is big","expected ;, found ."]}
+{"prelude":5,"source":"void() g = { x_s = @u; };","expected":["\"@\" - not a name"]}
+{"prelude":5,"source":"void() g = { x_f = (u ? 1 : 2); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = -l; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_i = -l; };","expected":[]}
+{"prelude":5,"source":"void() g = { ++l; };","expected":[]}
+{"prelude":5,"source":"void() g = { --l; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = *l; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":5,"source":"void() g = { x_i = *l; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":5,"source":"void() g = { x_f = !l; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = sizeof(l); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = l.length; };","expected":["expected ;, found ."]}
+{"prelude":5,"source":"void() g = { x_v = [l, l, 1]; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_s = @l; };","expected":["\"@\" - not a name"]}
+{"prelude":5,"source":"void() g = { x_f = (l ? 1 : 2); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = -l[0]; };","expected":["expected ;, found ["]}
+{"prelude":5,"source":"void() g = { x_f = -ul; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":5,"source":"void() g = { x_i = -ul; };","expected":[]}
+{"prelude":5,"source":"void() g = { ++ul; };","expected":[]}
+{"prelude":5,"source":"void() g = { --ul; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = *ul; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":5,"source":"void() g = { x_i = *ul; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":5,"source":"void() g = { x_f = !ul; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":5,"source":"void() g = { x_f = sizeof(ul); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = ul.length; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614","expected ;, found ."]}
+{"prelude":5,"source":"void() g = { x_s = @ul; };","expected":["\"@\" - not a name"]}
+{"prelude":5,"source":"void() g = { x_f = (ul ? 1 : 2); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = -d; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_i = -d; };","expected":[]}
+{"prelude":5,"source":"void() g = { ++d; };","expected":[]}
+{"prelude":5,"source":"void() g = { --d; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = *d; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":5,"source":"void() g = { x_i = *d; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":5,"source":"void() g = { x_f = !d; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = sizeof(d); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = d.length; };","expected":["expected ;, found ."]}
+{"prelude":5,"source":"void() g = { x_v = [d, d, 1]; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_s = @d; };","expected":["\"@\" - not a name"]}
+{"prelude":5,"source":"void() g = { x_f = (d ? 1 : 2); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = -d[0]; };","expected":["expected ;, found ["]}
+{"prelude":5,"source":"void() g = { x_f = -v; };","expected":["Cannot cast from vector to float"]}
+{"prelude":5,"source":"void() g = { x_i = -v; };","expected":["Cannot cast from vector to __int32"]}
+{"prelude":5,"source":"void() g = { ++v; };","expected":["++ operator on unsupported type"]}
+{"prelude":5,"source":"void() g = { --v; };","expected":["++ operator on unsupported type"]}
+{"prelude":5,"source":"void() g = { x_f = *v; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":5,"source":"void() g = { x_i = *v; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":5,"source":"void() g = { x_f = !v; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = sizeof(v); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = v.length; };","expected":["unsupported vector swizzle '.length'"]}
+{"prelude":5,"source":"void() g = { x_v = [v, v, 1]; };","expected":["Cannot cast from vector to float"]}
+{"prelude":5,"source":"void() g = { x_s = @v; };","expected":["\"@\" - not a name"]}
+{"prelude":5,"source":"void() g = { x_f = (v ? 1 : 2); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = -v[0]; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = -s; };","expected":["type mismatch for -"]}
+{"prelude":5,"source":"void() g = { x_i = -s; };","expected":["type mismatch for -"]}
+{"prelude":5,"source":"void() g = { ++s; };","expected":["++ operator on unsupported type"]}
+{"prelude":5,"source":"void() g = { --s; };","expected":["++ operator on unsupported type"]}
+{"prelude":5,"source":"void() g = { x_f = *s; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_i = *s; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = !s; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = sizeof(s); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = s.length; };","expected":["not a constant"]}
+{"prelude":5,"source":"void() g = { x_v = [s, s, 1]; };","expected":["Cannot cast from string to float"]}
+{"prelude":5,"source":"void() g = { x_s = @s; };","expected":["\"@\" - not a name"]}
+{"prelude":5,"source":"void() g = { x_f = (s ? 1 : 2); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = -s[0]; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = -e; };","expected":["type mismatch for -"]}
+{"prelude":5,"source":"void() g = { x_i = -e; };","expected":["type mismatch for -"]}
+{"prelude":5,"source":"void() g = { ++e; };","expected":["++ operator on unsupported type"]}
+{"prelude":5,"source":"void() g = { --e; };","expected":["++ operator on unsupported type"]}
+{"prelude":5,"source":"void() g = { x_f = *e; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":5,"source":"void() g = { x_i = *e; };","expected":["Unable to dereference non-pointer type."]}
+{"prelude":5,"source":"void() g = { x_f = !e; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = sizeof(e); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = e.length; };","expected":["Unknown field \"length\" in class \"entity\""]}
+{"prelude":5,"source":"void() g = { x_v = [e, e, 1]; };","expected":["Cannot cast from entity to float"]}
+{"prelude":5,"source":"void() g = { x_s = @e; };","expected":["\"@\" - not a name"]}
+{"prelude":5,"source":"void() g = { x_f = (e ? 1 : 2); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = -fn; };","expected":["type mismatch for -"]}
+{"prelude":5,"source":"void() g = { x_i = -fn; };","expected":["type mismatch for -"]}
+{"prelude":5,"source":"void() g = { ++fn; };","expected":["++ operator on read-only value"]}
+{"prelude":5,"source":"void() g = { --fn; };","expected":["-- operator on read-only value"]}
+{"prelude":5,"source":"void() g = { x_f = *fn; };","expected":["attempt to dereference function type."]}
+{"prelude":5,"source":"void() g = { x_i = *fn; };","expected":["attempt to dereference function type."]}
+{"prelude":5,"source":"void() g = { x_f = !fn; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = sizeof(fn); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = fn.length; };","expected":["Cannot cast from void() to float"]}
+{"prelude":5,"source":"void() g = { x_v = [fn, fn, 1]; };","expected":["Cannot cast from void() to float"]}
+{"prelude":5,"source":"void() g = { x_s = @fn; };","expected":["\"@\" - not a name"]}
+{"prelude":5,"source":"void() g = { x_f = (fn ? 1 : 2); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = -p; };","expected":["type mismatch for -"]}
+{"prelude":5,"source":"void() g = { x_i = -p; };","expected":["type mismatch for -"]}
+{"prelude":5,"source":"void() g = { ++p; };","expected":[]}
+{"prelude":5,"source":"void() g = { --p; };","expected":["Constant int operand 4294967295 will be truncated to -1"]}
+{"prelude":5,"source":"void() g = { x_f = *p; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_i = *p; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = !p; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = sizeof(p); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = p.length; };","expected":["indirection in float - not a struct or union"]}
+{"prelude":5,"source":"void() g = { x_v = [p, p, 1]; };","expected":["Cannot cast from float* to float"]}
+{"prelude":5,"source":"void() g = { x_s = @p; };","expected":["\"@\" - not a name"]}
+{"prelude":5,"source":"void() g = { x_f = (p ? 1 : 2); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = -p[0]; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = -farr; };","expected":["type mismatch for -"]}
+{"prelude":5,"source":"void() g = { x_i = -farr; };","expected":["type mismatch for -"]}
+{"prelude":5,"source":"void() g = { x_f = *farr; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_i = *farr; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = !farr; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = sizeof(farr); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = farr.length; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_v = [farr, farr, 1]; };","expected":["Cannot cast from float* to float"]}
+{"prelude":5,"source":"void() g = { x_s = @farr; };","expected":["\"@\" - not a name"]}
+{"prelude":5,"source":"void() g = { x_f = (farr ? 1 : 2); };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = -farr[0]; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (float)f; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (int)f; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__int64)f; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__uint64)f; };","expected":["Opcode \"=|CONV_FU64\" not valid for target. Consider the use of: #pragma target fte_6614","Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":5,"source":"void() g = { x_f = (__double)f; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (vector)f; };","expected":["Cannot cast from vector to float"]}
+{"prelude":5,"source":"void() g = { x_f = (string)f; };","expected":["Cannot cast from float to string"]}
+{"prelude":5,"source":"void() g = { x_f = (entity)f; };","expected":["Cannot cast from entity to float"]}
+{"prelude":5,"source":"void() g = { x_f = (float*)f; };","expected":["Cannot cast from float to float*"]}
+{"prelude":5,"source":"void() g = { x_f = (void())f; };","expected":["Cannot cast from float to void()"]}
+{"prelude":5,"source":"void() g = { x_f = (float)i; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (int)i; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__uint)i; };","expected":["utof emulation: will break if i is big"]}
+{"prelude":5,"source":"void() g = { x_f = (__int64)i; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__uint64)i; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":5,"source":"void() g = { x_f = (__double)i; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (vector)i; };","expected":["Cannot cast from vector to float"]}
+{"prelude":5,"source":"void() g = { x_f = (string)i; };","expected":["Cannot cast from string to float"]}
+{"prelude":5,"source":"void() g = { x_f = (entity)i; };","expected":["Cannot cast from entity to float"]}
+{"prelude":5,"source":"void() g = { x_f = (float*)i; };","expected":["Cannot cast from float* to float"]}
+{"prelude":5,"source":"void() g = { x_f = (void())i; };","expected":["Cannot cast from void() to float"]}
+{"prelude":5,"source":"void() g = { x_f = (float)u; };","expected":["utof emulation: will break if u is big"]}
+{"prelude":5,"source":"void() g = { x_f = (int)u; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__uint)u; };","expected":["utof emulation: will break if u is big"]}
+{"prelude":5,"source":"void() g = { x_f = (__int64)u; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__uint64)u; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":5,"source":"void() g = { x_f = (__double)u; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (vector)u; };","expected":["Cannot cast from __uint to vector"]}
+{"prelude":5,"source":"void() g = { x_f = (string)u; };","expected":["Cannot cast from string to float"]}
+{"prelude":5,"source":"void() g = { x_f = (entity)u; };","expected":["Cannot cast from __uint to entity"]}
+{"prelude":5,"source":"void() g = { x_f = (float*)u; };","expected":["Cannot cast from float* to float"]}
+{"prelude":5,"source":"void() g = { x_f = (void())u; };","expected":["Cannot cast from void() to float"]}
+{"prelude":5,"source":"void() g = { x_f = (float)l; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (int)l; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__int64)l; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__uint64)l; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":5,"source":"void() g = { x_f = (__double)l; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (vector)l; };","expected":["Cannot cast from __int64 to vector"]}
+{"prelude":5,"source":"void() g = { x_f = (string)l; };","expected":["Cannot cast from __int64 to string"]}
+{"prelude":5,"source":"void() g = { x_f = (entity)l; };","expected":["Cannot cast from __int64 to entity"]}
+{"prelude":5,"source":"void() g = { x_f = (float*)l; };","expected":["Cannot cast from __int64 to float*"]}
+{"prelude":5,"source":"void() g = { x_f = (void())l; };","expected":["Cannot cast from __int64 to void()"]}
+{"prelude":5,"source":"void() g = { x_f = (float)ul; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":5,"source":"void() g = { x_f = (int)ul; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__int64)ul; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__uint64)ul; };","expected":["Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":5,"source":"void() g = { x_f = (__double)ul; };","expected":["Opcode \"=|CONV_U64D\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":5,"source":"void() g = { x_f = (vector)ul; };","expected":["Cannot cast from __uint64 to vector"]}
+{"prelude":5,"source":"void() g = { x_f = (string)ul; };","expected":["Cannot cast from __uint64 to string"]}
+{"prelude":5,"source":"void() g = { x_f = (entity)ul; };","expected":["Cannot cast from __uint64 to entity"]}
+{"prelude":5,"source":"void() g = { x_f = (float*)ul; };","expected":["Cannot cast from __uint64 to float*"]}
+{"prelude":5,"source":"void() g = { x_f = (void())ul; };","expected":["Cannot cast from __uint64 to void()"]}
+{"prelude":5,"source":"void() g = { x_f = (float)d; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (int)d; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__int64)d; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__uint64)d; };","expected":["Opcode \"=|CONV_DU64\" not valid for target. Consider the use of: #pragma target fte_6614","Opcode \"=|CONV_U64F\" not valid for target. Consider the use of: #pragma target fte_6614"]}
+{"prelude":5,"source":"void() g = { x_f = (__double)d; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (vector)d; };","expected":["Cannot cast from __double to vector"]}
+{"prelude":5,"source":"void() g = { x_f = (string)d; };","expected":["Cannot cast from __double to string"]}
+{"prelude":5,"source":"void() g = { x_f = (entity)d; };","expected":["Cannot cast from __double to entity"]}
+{"prelude":5,"source":"void() g = { x_f = (float*)d; };","expected":["Cannot cast from __double to float*"]}
+{"prelude":5,"source":"void() g = { x_f = (void())d; };","expected":["Cannot cast from __double to void()"]}
+{"prelude":5,"source":"void() g = { x_f = (float)v; };","expected":["Cannot cast from vector to float"]}
+{"prelude":5,"source":"void() g = { x_f = (int)v; };","expected":["Cannot cast from vector to __int32"]}
+{"prelude":5,"source":"void() g = { x_f = (__uint)v; };","expected":["Cannot cast from vector to __uint"]}
+{"prelude":5,"source":"void() g = { x_f = (__int64)v; };","expected":["Cannot cast from vector to __int64"]}
+{"prelude":5,"source":"void() g = { x_f = (__uint64)v; };","expected":["Cannot cast from vector to __uint64"]}
+{"prelude":5,"source":"void() g = { x_f = (__double)v; };","expected":["Cannot cast from vector to __double"]}
+{"prelude":5,"source":"void() g = { x_f = (vector)v; };","expected":["Cannot cast from vector to float"]}
+{"prelude":5,"source":"void() g = { x_f = (string)v; };","expected":["Cannot cast from vector to string"]}
+{"prelude":5,"source":"void() g = { x_f = (entity)v; };","expected":["Cannot cast from vector to entity"]}
+{"prelude":5,"source":"void() g = { x_f = (float*)v; };","expected":["Cannot cast from vector to float*"]}
+{"prelude":5,"source":"void() g = { x_f = (void())v; };","expected":["Cannot cast from vector to void()"]}
+{"prelude":5,"source":"void() g = { x_f = (float)s; };","expected":["Cannot cast from string to float"]}
+{"prelude":5,"source":"void() g = { x_f = (int)s; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__uint)s; };","expected":["utof emulation: will break if s is big"]}
+{"prelude":5,"source":"void() g = { x_f = (__int64)s; };","expected":["Cannot cast from string to __int64"]}
+{"prelude":5,"source":"void() g = { x_f = (__uint64)s; };","expected":["Cannot cast from string to __uint64"]}
+{"prelude":5,"source":"void() g = { x_f = (__double)s; };","expected":["Cannot cast from string to __double"]}
+{"prelude":5,"source":"void() g = { x_f = (vector)s; };","expected":["Cannot cast from string to vector"]}
+{"prelude":5,"source":"void() g = { x_f = (string)s; };","expected":["Cannot cast from string to float"]}
+{"prelude":5,"source":"void() g = { x_f = (entity)s; };","expected":["Cannot cast from string to entity"]}
+{"prelude":5,"source":"void() g = { x_f = (float*)s; };","expected":["Cannot cast from float* to float"]}
+{"prelude":5,"source":"void() g = { x_f = (void())s; };","expected":["Cannot cast from void() to float"]}
+{"prelude":5,"source":"void() g = { x_f = (float)e; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (int)e; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__uint)e; };","expected":["Cannot cast from entity to __uint"]}
+{"prelude":5,"source":"void() g = { x_f = (__int64)e; };","expected":["Cannot cast from entity to __int64"]}
+{"prelude":5,"source":"void() g = { x_f = (__uint64)e; };","expected":["Cannot cast from entity to __uint64"]}
+{"prelude":5,"source":"void() g = { x_f = (__double)e; };","expected":["Cannot cast from entity to __double"]}
+{"prelude":5,"source":"void() g = { x_f = (vector)e; };","expected":["Cannot cast from entity to vector"]}
+{"prelude":5,"source":"void() g = { x_f = (string)e; };","expected":["Cannot cast from entity to string"]}
+{"prelude":5,"source":"void() g = { x_f = (entity)e; };","expected":["Cannot cast from entity to float"]}
+{"prelude":5,"source":"void() g = { x_f = (float*)e; };","expected":["Cannot cast from entity to float*"]}
+{"prelude":5,"source":"void() g = { x_f = (void())e; };","expected":["Cannot cast from entity to void()"]}
+{"prelude":5,"source":"void() g = { x_f = (float)fn; };","expected":["Cannot cast from void() to float"]}
+{"prelude":5,"source":"void() g = { x_f = (int)fn; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__uint)fn; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__int64)fn; };","expected":["Cannot cast from void() to __int64"]}
+{"prelude":5,"source":"void() g = { x_f = (__uint64)fn; };","expected":["Cannot cast from void() to __uint64"]}
+{"prelude":5,"source":"void() g = { x_f = (__double)fn; };","expected":["Cannot cast from void() to __double"]}
+{"prelude":5,"source":"void() g = { x_f = (vector)fn; };","expected":["Cannot cast from void() to vector"]}
+{"prelude":5,"source":"void() g = { x_f = (string)fn; };","expected":["Cannot cast from string to float"]}
+{"prelude":5,"source":"void() g = { x_f = (entity)fn; };","expected":["Cannot cast from void() to entity"]}
+{"prelude":5,"source":"void() g = { x_f = (float*)fn; };","expected":["Cannot cast from float* to float"]}
+{"prelude":5,"source":"void() g = { x_f = (void())fn; };","expected":["Cannot cast from void() to float"]}
+{"prelude":5,"source":"void() g = { x_f = (float)p; };","expected":["Cannot cast from float* to float"]}
+{"prelude":5,"source":"void() g = { x_f = (int)p; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__uint)p; };","expected":["utof emulation: will break if p is big"]}
+{"prelude":5,"source":"void() g = { x_f = (__int64)p; };","expected":["Cannot cast from float* to __int64"]}
+{"prelude":5,"source":"void() g = { x_f = (__uint64)p; };","expected":["Cannot cast from float* to __uint64"]}
+{"prelude":5,"source":"void() g = { x_f = (__double)p; };","expected":["Cannot cast from float* to __double"]}
+{"prelude":5,"source":"void() g = { x_f = (vector)p; };","expected":["Cannot cast from float* to vector"]}
+{"prelude":5,"source":"void() g = { x_f = (string)p; };","expected":["Cannot cast from string to float"]}
+{"prelude":5,"source":"void() g = { x_f = (entity)p; };","expected":["Cannot cast from float* to entity"]}
+{"prelude":5,"source":"void() g = { x_f = (float*)p; };","expected":["Cannot cast from float* to float"]}
+{"prelude":5,"source":"void() g = { x_f = (void())p; };","expected":["Cannot cast from void() to float"]}
+{"prelude":5,"source":"void() g = { x_f = (float)farr; };","expected":["Cannot cast from float* to float"]}
+{"prelude":5,"source":"void() g = { x_f = (int)farr; };","expected":[]}
+{"prelude":5,"source":"void() g = { x_f = (__int64)farr; };","expected":["Cannot cast from float* to __int64"]}
+{"prelude":5,"source":"void() g = { x_f = (__uint64)farr; };","expected":["Cannot cast from float* to __uint64"]}
+{"prelude":5,"source":"void() g = { x_f = (__double)farr; };","expected":["Cannot cast from float* to __double"]}
+{"prelude":5,"source":"void() g = { x_f = (vector)farr; };","expected":["Cannot cast from float* to vector"]}
+{"prelude":5,"source":"void() g = { x_f = (string)farr; };","expected":["Cannot cast from string to float"]}
+{"prelude":5,"source":"void() g = { x_f = (entity)farr; };","expected":["Cannot cast from float* to entity"]}
+{"prelude":5,"source":"void() g = { x_f = (float*)farr; };","expected":["Cannot cast from float* to float"]}
+{"prelude":5,"source":"void() g = { x_f = (void())farr; };","expected":["Cannot cast from void() to float"]}

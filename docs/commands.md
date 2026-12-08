@@ -11965,6 +11965,8 @@ Parameters:
 
 Opens the project search: every match in the project's files as a multibuffer of editable excerpts, to edit or replace in place.
 
+Needs an open project: open a folder or create a new project.
+
 Parameters:
 
 ```json
