@@ -87,6 +87,13 @@ fn check(dir: &Path, target: Target) -> Result<usize, String> {
     if problems.is_empty() {
         return Err("no problems, so nothing was checked".to_owned());
     }
+    // The Problems panel is shown in the bottom dock, which opens on the console (L-116).
+    app.shell_mut()
+        .execute(
+            "view.show_panel",
+            json!({ "panel": "problems", "when_shown": "keep" }),
+        )
+        .map_err(|e| e.to_string())?;
     // Every row is drawn: the Problems tab is as tall as its rows, and the window taller.
     let rows = f32::from(u16::try_from(problems.len()).map_err(|e| e.to_string())?);
     let panel = rows.mul_add(ROW, 4.0 * ROW);
