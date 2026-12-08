@@ -4231,3 +4231,81 @@ groups:
     - 'The adr tests in xtask show an ADR from 0033 on without the section, or with it out of place, failing, a template without it failing, and the existing ADRs passing'
     verify:
     - 'cargo xtask adr; cargo nextest run -p xtask adr'
+  - key: L-114
+    title: Commands state what they need, and every surface disables them on it
+    labels:
+    - L5-commands
+    - area:editor
+    - type:feature
+    size: M
+    reqs:
+    - UI-25
+    - UI-10
+    - UI-23
+    - ARCH-1
+    depends: []
+    summary: |
+      Justin, 2026-12-08: on first launch with no project open, a click on Play fails with `preview.play failed: no project is open` in the toolbar. No command says what it needs: each checks for itself and returns its own `NoProject` (`WorkbenchError`, `GitCommandError`, `ModelError`, `MapEditError`, `ExportError`, `TestRunError`), and the UI repeats the check by hand where it checks at all (Export, `apps/desktop/src/shell.rs`). As VS Code's command `enablement` clauses and Zed's context-gated actions do, a command declares its precondition (none, a project, a running game, a paused game, an open map) on the `Command` trait, and the session answers whether it can run now and, if not, why. The command palette and the command line show an unavailable command greyed with the reason, never hidden; a keybinding for one shows the reason instead of running it; the agent and MCP get the reason as the error. The per-command `NoProject` checks the precondition covers go.
+    deliverable:
+    - 'crates/qs-commands: the precondition enum on `Command` and the session''s availability query'
+    - 'The `preview.*`, `git.*`, `search.*`, `map.*`, export, checkpoint, test and model commands: each declares its precondition'
+    - 'apps/desktop: the palette and the command line show unavailable commands greyed with the reason'
+    - 'docs/commands.md: each command''s precondition, regenerated'
+    acceptance:
+    - 'Every command that returned a `NoProject` error declares that it needs a project, and a test runs each through the session with no project and gets the precondition''s error'
+    - 'A desktop test with no project finds those commands in the palette, greyed, each with the reason'
+    verify:
+    - cargo xtask commands --check
+    - cargo xtask ci
+  - key: L-115
+    title: The toolbar disables Play and its options until a project is open
+    labels:
+    - apps
+    - area:preview
+    - type:feature
+    size: S
+    reqs:
+    - UI-25
+    - UI-3
+    - QA-16
+    depends:
+    - L-114
+    summary: |
+      Justin, 2026-12-08: with no project open, Play and the play options (Single player) are enabled and Play fails on a click. Pause, Step and Restart map are already disabled with a tooltip while no game runs (`play_controls`, `apps/desktop/src/shell.rs`); Play and the options follow them, from `preview.play`'s precondition (L-114): disabled, with a tooltip saying to open or create a project, or, with no Quake install found, to find Quake's files first as the welcome page's first step says. The toolbar never shows a `<command> failed:` status for an unmet precondition.
+    deliverable:
+    - 'apps/desktop/src/shell.rs (`play_controls`, `toolbar`) and apps/desktop/src/play_options.rs: Play and the options disabled with their tooltip'
+    - 'apps/desktop/src/strings.rs: the tooltips'
+    acceptance:
+    - 'A desktop test with no project finds Play and the play options disabled with the tooltip, and a click starting nothing and writing no status'
+    - 'A desktop test with no Quake install finds the tooltip pointing at finding Quake''s files'
+    - 'The same tests with a project open find both enabled'
+    verify:
+    - cargo nextest run -p quakec-studio
+    - cargo xtask ci
+  - key: L-116
+    title: Panels and tabs that need a project show disabled, saying why
+    labels:
+    - apps
+    - area:editor
+    - type:feature
+    size: M
+    reqs:
+    - UI-25
+    - UI-24
+    - QA-16
+    depends:
+    - L-114
+    summary: |
+      Justin, 2026-12-08: on first launch the Symbols panel stands open and empty ("No symbols.") with no project to read symbols from, and other panels and tabs that need a project or a game look as if they work. Nothing is hidden: with no project, the status-bar buttons (`panel_buttons`, `apps/desktop/src/shell.rs`) of the panels that need one (Symbols, Problems, Git, Search) are disabled with a tooltip naming what they need, and the Search centre tab likewise; a panel that needs a project and still shows says so in its body, with Open project and New project buttons, instead of an empty list. Entities, Console and Debugger say the game must be playing to show anything. Each panel's and tab's need is taken from the commands it runs (L-114), and the issue's PR lists them; the Map tab keeps working without a project where it does now. The first-launch layout opens no panel that needs a project.
+    deliverable:
+    - 'apps/desktop/src/shell.rs: the status-bar panel buttons and the centre tab switcher disabled with tooltips'
+    - 'apps/desktop/src/project.rs and the other panels: the empty state saying what is needed, with the action that gives it'
+    - 'apps/desktop/src/strings.rs: the tooltips and notes'
+    - 'crates/qs-layout: the first-launch layout shows no panel that needs a project'
+    acceptance:
+    - 'A desktop test at first launch finds each panel button and tab that needs a project disabled with its tooltip, and every one still drawn'
+    - 'A desktop test opens a project and finds them all enabled'
+    - 'A desktop test with no game running finds Entities, Console and Debugger saying the game must be playing'
+    verify:
+    - cargo nextest run -p quakec-studio
+    - cargo xtask ci
