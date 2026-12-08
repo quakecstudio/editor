@@ -372,11 +372,14 @@ impl Checker<'_> {
             && !folded
             && (by_size.is_some() || steps.len() > 1)
             && self.copy_steps(&stored, lhs.name(), &steps);
-        if matches!(kind, Assign::Store) && !copied && !packs {
+        if matches!(kind, Assign::Store) && !packs {
             // The store chosen for the `=`, which the code generator reads: its first
             // statement's.
             let store = steps.first().map_or(Op::StoreF, |&(op, _)| op);
             self.opcodes.insert((span.start, span.end), store);
+        }
+        if matches!(kind, Assign::Store) && !copied && !packs {
+            let store = steps.first().map_or(Op::StoreF, |&(op, _)| op);
             if lhs.reference == Reference::Global && !folded {
                 let source = Value {
                     operand: self.store_source(store, &stored),

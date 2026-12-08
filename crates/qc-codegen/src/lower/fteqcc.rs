@@ -2291,7 +2291,11 @@ impl<'t> Fteqcc<'t, '_> {
             .and_then(|ty| self.accessor_words(ty))
             .is_some()
             && !self.is_field(target)?;
-        let store = node.typed.opcode.filter(|_| !by_words && !accessor);
+        let whole = self.copied_whole(node, target)?;
+        let store = node
+            .typed
+            .opcode
+            .filter(|_| !by_words && !accessor && !whole);
         let Some(store) = store else {
             return self.struct_assign(node, (target, value));
         };
@@ -2714,8 +2718,14 @@ impl<'t> Fteqcc<'t, '_> {
             Some(self.struct_place(value)?)
         } else {
             // FTEF-27.20: any other value, a literal's immediate or a call's return, is copied
-            // from its words.
-            Some(self.value(value)?)
+            // from its words; FTEF-29.13: a temporary the statement before made is that
+            // statement's result instead (`opt_assignments`).
+            let read = self.value(value)?;
+            if let Some(made) = self.made_last(read) {
+                made.c = Some(to);
+                return Ok(to);
+            }
+            Some(read)
         };
         for (op, word, half) in pieces {
             let a = match from {
@@ -3865,6 +3875,33 @@ impl<'t> Fteqcc<'t, '_> {
         let made = Name::Made(u32::try_from(last).ok()?);
         let statement = self.body.statements.get_mut(last)?;
         (value == made && statement.c == Some(made)).then_some(statement)
+    }
+
+    /// FTE-14.6, FTEF-6.31, FTEF-27.20: whether the `=` `node` stores to the definition `target`
+    /// by its words, as `QCC_StoreToSRef` copies a type it has no case for, or a 64-bit value
+    /// the target has no `OP_STORE_I64` for.
+    fn copied_whole(&self, node: &Node, target: &Node) -> Lowered<bool> {
+        let Some(ty) = target.typed.ty.as_ref() else {
+            return Ok(false);
+        };
+        let split = matches!(target.typed.etype, Some(Etype::Int64 | Etype::Uint64))
+            && !self.context_target(node).valid(Op::StoreI64);
+        let definition = matches!(
+            self.unparenthesised(target)?.kind,
+            Kind::Expr(Expr::Name | Expr::Member)
+        );
+        // The basic type the check read the target as, which an unnamed struct's type has too.
+        let by_size = matches!(
+            target.typed.etype,
+            Some(Etype::Struct | Etype::Union | Etype::Enum | Etype::Variant | Etype::Double)
+        ) || self.copied_by_size(ty);
+        Ok((split || by_size)
+            && definition
+            && !self.is_field(target)?
+            && self.field_rooted(target)?.is_none()
+            && !self.through_pointer(target)?
+            && !self.by_address(target)?
+            && !self.by_global_number(target)?)
     }
 
     /// `QCC_StoreToSRef`'s `default:`: whether a value of type `ty` is copied by its size,
