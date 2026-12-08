@@ -1016,7 +1016,17 @@ impl<'a> Compiler<'a> {
                 Some(list) => list,
                 None => return Ok(()),
             },
-            (None, None, _) => return Err(Abort::Internal(Internal::Unlowered, span)),
+            // FTEF-7.5: a definition of a typedef'd function type has the typedef's
+            // parameters, which the semantic model declared for it.
+            (None, None, _) => {
+                let function = self
+                    .scope
+                    .ok_or(Abort::Internal(Internal::Unlowered, span))?;
+                for id in self.index.params(function) {
+                    self.program.get_def(self.index, id).at(span)?;
+                }
+                return Ok(());
+            }
         };
         let names = if self.dialect == Dialect::Vanilla {
             list.qcc_parm_names()
@@ -1267,14 +1277,15 @@ impl<'a> Compiler<'a> {
     fn lowered_function(&self) -> Result<LoweredFunction<'a>, Internal> {
         let index = self.index;
         let scope = self.scope.ok_or(Internal::Unlowered)?;
-        match index.def(scope).map(|def| &def.ty) {
-            Some(qc_sema::Type::Function(ty)) => Ok(LoweredFunction {
-                ty,
-                def: scope,
-                index,
-            }),
-            _ => Err(Internal::Unlowered),
-        }
+        let ty = index
+            .def(scope)
+            .and_then(|def| index.function_type(&def.ty))
+            .ok_or(Internal::Unlowered)?;
+        Ok(LoweredFunction {
+            ty,
+            def: scope,
+            index,
+        })
     }
 
     /// The typed body of the function being compiled, as the semantic model checked it.

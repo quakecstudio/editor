@@ -212,9 +212,8 @@ impl Function<'_> {
     /// The function's parameters, each its local, by name.
     fn parameters(&self) -> std::collections::HashMap<&str, DefId> {
         self.index
-            .definitions()
-            .filter(|(_, def)| def.kind == DefKind::Param && def.owner == Some(self.def))
-            .map(|(id, def)| (def.name.as_str(), id))
+            .params(self.def)
+            .filter_map(|id| Some((self.index.def(id)?.name.as_str(), id)))
             .collect()
     }
 }
@@ -1135,7 +1134,7 @@ impl<'t> Fteqcc<'t, '_> {
                     returned = self.converted(node, value, returned, to, gap)?.0;
                 }
                 if null {
-                    let kind = if *ret == Type::Simple(SimpleType::Vector) {
+                    let kind = if to == Etype::Vector {
                         ImmediateKind::Vector
                     } else {
                         ImmediateKind::Float
@@ -5574,7 +5573,10 @@ impl<'t> Fteqcc<'t, '_> {
         gap: Gap,
     ) -> Lowered<()> {
         let index = self.function.index;
-        let Some(Type::Function(called)) = index.def(function).map(|def| &def.ty) else {
+        let Some(called) = index
+            .def(function)
+            .and_then(|def| index.function_type(&def.ty))
+        else {
             return Err(gap.into());
         };
         let registers = self.context_target(node).valid(Op::Call1h);
@@ -7625,10 +7627,15 @@ impl<'t> Fteqcc<'t, '_> {
             return Ok(Name::Translated(index));
         }
         let variant;
-        let function = match &callee.typed.ty {
+        let called = callee
+            .typed
+            .ty
+            .as_ref()
+            .and_then(|ty| self.function.index.function_type(ty));
+        let function = match called {
             // FTEF-15.11: `prior` is of the wrapping function's own type.
             _ if callee.kind == Kind::Expr(Expr::Prior) => self.function.ty,
-            Some(Type::Function(function)) => function.as_ref(),
+            Some(function) => function,
             // A variant is called as a function of any arguments returning a variant.
             _ if callee.typed.etype == Some(Etype::Variant) => {
                 variant = FunctionType::variant_call();

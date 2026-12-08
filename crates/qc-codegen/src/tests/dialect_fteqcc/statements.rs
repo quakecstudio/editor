@@ -3,7 +3,7 @@
 //! FTEF-34 Statements: the tests that pin `docs/spec/dialect-fteqcc.md`, section FTEF-34.
 
 use qc_progs::Op;
-use qc_progs::opcode::Opcode::{Done, Goto, If, IfNot, NotF, NotS, StoreF, StoreS, StoreV};
+use qc_progs::opcode::Opcode::{Done, Goto, If, IfNot, NotF, NotS, Return, StoreF, StoreS, StoreV};
 
 use crate::ir::{Effect, Name};
 use crate::tests;
@@ -321,6 +321,23 @@ fn switches_lower_on_every_target() {
 
 // spec FTEF-34.1: `return e;` of another basic type than the function's is cast to it first; from
 // a `void` function, or of the same basic type, it is returned as it is.
+// spec FTEF-21.28: a null is returned as the zero vector from a function of a vector, written
+// out or through a typedef, as the pinned FTEQCC writes it
+#[test]
+fn a_null_returned_through_a_typedef_of_vector_is_the_zero_vector() {
+    let p = fte_progs(
+        "typedef vector vec_t;\nvec_t() f = { return 0; };\nvector() v = { return 0; };\n",
+    );
+    let zero = tests::immediate_vector(&p, [0.0; 3]);
+    for name in ["f", "v"] {
+        assert_eq!(
+            body(&p, name),
+            [st(Return, zero, 0, 0), st(Done, 0, 0, 0)],
+            "{name}"
+        );
+    }
+}
+
 // spec FTEF-21.28: a null is returned as the zero of a vector or a float.
 #[test]
 fn returns_of_other_types_lower() {
