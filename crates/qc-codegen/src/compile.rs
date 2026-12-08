@@ -1021,6 +1021,11 @@ impl<'a> Compiler<'a> {
             (None, None, _) => {
                 let function = self
                     .scope
+                    .filter(|&scope| {
+                        self.index
+                            .def(scope)
+                            .is_some_and(|def| self.index.function_type(&def.ty).is_some())
+                    })
                     .ok_or(Abort::Internal(Internal::Unlowered, span))?;
                 for id in self.index.params(function) {
                     self.program.get_def(self.index, id).at(span)?;
