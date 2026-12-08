@@ -543,3 +543,16 @@ fn a_key_takes_its_comment_from_the_quaked_text() {
         ]
     );
 }
+
+// spec EDICT-8.6: a spawn function whose body has an error is still a class, with the keys its
+// other statements read, so a typo while the modder types does not empty the class
+#[test]
+fn a_class_with_an_error_keeps_the_keys_it_reads() {
+    let found = classes_of(
+        "/*QUAKED func_typo (0 .5 .8) ?\n*/\n\
+         void() func_typo = { if (!self.wait) self.wait = 1; self.speed = nosuch; \
+         if (!self.lip) self.lip = 8; };\n",
+    );
+    let typo = class(&found, "func_typo");
+    assert_eq!(keys(typo), ["lip", "wait"], "{typo:?}");
+}

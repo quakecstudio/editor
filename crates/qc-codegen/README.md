@@ -72,6 +72,10 @@ or `lower/fteqcc.rs`) and the passes (`back_end.rs`).
 - `Compiled`: the `qc_progs::ProgsFile`, the text of `progdefs.h`, its CRC, the precache lists,
   the `.lno` line map (`qc_lno::LnoFile`, QC-27.19) and the warnings. `qc_progs::write` writes
   the progs and `LnoFile::write` the line map.
+- `Code::of(index, dialect)`: every function's body lowered to `ir`, for reading, as
+  `qc-entities` does. A body with an error keeps the statements it can lower: one that cannot
+  be lowered, as one naming an unknown name, is left out with what it made, as the semantic
+  model checks on at the next statement (FTEF-23.6; FTEQCC itself stops the function).
 - `CompileError`: the diagnostics, a dialect it does not compile (GMQCC), or an `Internal`
   construct the semantic model should have refused or the compiler does not lower.
 
