@@ -1676,7 +1676,8 @@ fn tip_shown(harness: &Harness<'_, Option<App>>, text: Text) -> bool {
 
 /// With no project open and the look for Quake having found `state`, the toolbar's Play and its
 /// options are disabled with `reason` as their tooltip, and a click on either starts nothing and
-/// writes no status, while Play by its key says `reason`; with a project open both are enabled.
+/// writes no status, while Play by its key says `reason`; with a project open both are enabled
+/// and the reason is gone.
 fn play_waits_for_a_project(state: GameState, reason: Text) {
     let dir = TempDir::new("play-waits");
     let project = dir.path().join("mod");
@@ -1718,15 +1719,21 @@ fn play_waits_for_a_project(state: GameState, reason: Text) {
             "{label}: nothing started"
         );
         assert!(
-            harness.query_by_label(Text::Bots.get()).is_none()
-                && harness.query_by_label(Text::Game.get()).is_some(),
+            harness.query_by_label("Deathmatch").is_none(),
             "{label}: the options stay closed"
         );
     }
-    // Play by its key or the menu says the reason, not that preview.play failed.
+    // Play by its key or the menu says the reason, not that preview.play failed, and opens
+    // the guide to the game's files when they are what it lacks (P3-21).
     let shell = &mut harness.state_mut().as_mut().unwrap().shell;
     shell.run_chosen(qs_workbench::PLAY);
     assert_eq!(shell.toolbar_error(), Some(reason.get()));
+    harness.run();
+    assert_eq!(
+        harness.query_by_label(Text::GameGuide.get()).is_some(),
+        reason == Text::PlayNeedsGameFiles,
+        "the guide"
+    );
     harness
         .state_mut()
         .as_mut()
@@ -1735,6 +1742,12 @@ fn play_waits_for_a_project(state: GameState, reason: Text) {
         .open_project(&project)
         .unwrap();
     harness.run();
+    let shell = &harness.state().as_ref().unwrap().shell;
+    assert_eq!(
+        shell.toolbar_error(),
+        None,
+        "the reason goes once Play can run"
+    );
     for label in [play.as_str(), Text::PlayOptions.get()] {
         let control = harness.get_by_role_and_label(Role::Button, label);
         assert!(
