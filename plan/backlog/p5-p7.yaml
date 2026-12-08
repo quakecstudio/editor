@@ -4150,16 +4150,15 @@ groups:
     depends:
     - L-109
     summary: |
-      Third of the five issues of ADR-0032. With L-109 writing every body, the checker's code generation goes: its emitting sites, `qc_sema::ir` (moved to `qc-codegen`), `TypedBody::generated` and the location fields of `Value`. The diagnostics only code generation raises (E0321, E0345, W0235 to W0238 and those naming a temporary `temp_N`) are raised by `qc-codegen`; `quakec-ide build` reports them beside the semantic ones, and the language server after a compile. `qc-entities` moves to L4 and reads the generated code from `qc-codegen`. The checker reports a construct it does not follow as a typed result, not `followed = false`, and its state is grouped by what it holds.
+      Third of the five issues of ADR-0032. With L-109 writing every body, the checker's code generation goes: its emitting sites, `qc_sema::ir` (moved to `qc-codegen`), `TypedBody::generated` and the location fields of `Value`. The emission diagnostics (E0320, E0321, E0345, W0235 to W0238, with the `temp_N` they name) stay in `qc-sema`, raised from its model of FTEQCC's temporaries and last statement, which keeps no statement (ADR-0032's amendment, Justin 2026-12-07 and 2026-12-08). `qc-entities` moves to L4 and reads the generated code from `qc-codegen`. The checker reports a construct it does not follow as a typed result, not `followed = false`, and its state is grouped by what it holds.
     deliverable:
     - 'crates/qc-sema: no statement generation, no `ir` module, no opcode in the checker but the one each expression records'
-    - 'crates/qc-codegen: `ir` and the emission diagnostics'
+    - 'crates/qc-codegen: `ir`'
     - 'crates/qc-entities: in L4; layers.toml and docs/layers.md'
-    - 'The language server and apps/cli: the emission diagnostics from the compile'
     - 'docs/design/back-end.md and docs/design/semantic-model.md describe the two crates; each crate''s README has an Input and an Output section'
     acceptance:
     - '`qc-sema` has no `ir` module and generates no statement; `cargo xtask layers` passes'
-    - '`quakec-ide build` reports the same diagnostics as before; the language server reports the emission ones after a compile'
+    - '`quakec-ide build` and the language server report the same diagnostics as before'
     - 'Every corpus codebase and generated statement case compiles to the same bytes as before'
     verify:
     - cargo xtask codegen-corpus

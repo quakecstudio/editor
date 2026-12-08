@@ -69,6 +69,25 @@ model needs no model of emitted code, and the duplication editor#685 removed doe
   Input and an Output section), `layers.toml` and `docs/layers.md` follow (L-110). The tests are
   grouped by spec section, the recorded oracle cases kept as data (L-112).
 
+## Amendment: the emission diagnostics stay in qc-sema
+
+Justin, 2026-12-07 and 2026-12-08, amending the Decision's last sentence and the Consequences'
+fourth item. `qc-sema` raises the emission diagnostics (E0320, E0321, E0345, W0235 to W0238), in
+FTEQCC's order, with the `temp_N` they name, and `qc-codegen` lowers every body, a body with an
+error included, and names nothing. Two facts found in L-110 decide it:
+
+- E0321 abandons the function, and any error stops the nested functions being checked
+  (FTEF-34.17): these diagnostics change what the checker itself does next.
+- The checker tracks FTEQCC's temporaries and its last statement anyway, because they decide
+  which diagnostics appear: FTEF-27.24's rewrite of `OP_MUL_I` then `OP_ADD_I` to `OP_ADD_PIW`
+  decides whether W0235 "AddInt function not defined" is given. With that model the checker
+  gives the right `temp_N` (FTEF-27.16); naming it in `qc-codegen` would make both crates
+  compute FTEQCC's temporary numbering.
+
+So the language server shows them as you type, and `quakec-ide build` reports the same
+diagnostics as before. The checker keeps no statement: its model is the last statement's
+opcode and temporary, the live call value and the temporaries' offsets.
+
 ## Links
 
 - Issues [#1224](https://github.com/quakecstudio/editor/issues/1224) to [#1228](https://github.com/quakecstudio/editor/issues/1228) (L-108 to L-112).
