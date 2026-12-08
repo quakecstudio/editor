@@ -88,10 +88,15 @@ fn scripts() -> Vec<Script> {
             steps: Vec::new(),
         },
         // L-86: the toolbar's play options open, deathmatch chosen, as the mockup
-        // `docs/design/mockups/07-play-options.png` shows them.
+        // `docs/design/mockups/07-play-options.png` shows them, with the project they wait
+        // for (L-115).
         Script {
             name: "play-options",
-            steps: vec![Step::Click("Play options"), Step::Click("Deathmatch")],
+            steps: vec![
+                Step::Run("project.open", json!({ "path": fixture() })),
+                Step::Click("Play options"),
+                Step::Click("Deathmatch"),
+            ],
         },
         // L-28: the New Project dialog, from the Welcome page with the Project panel hidden,
         // so one button has the name.

@@ -30,7 +30,9 @@ use qs_layout::{
 use qs_map_edit::EntityIndex;
 use qs_map_edit::texture_import::project_wad;
 use qs_wad::write::WadBuilder;
+use qs_workbench::PlayState;
 use qs_workbench::debug::Location;
+use qs_workbench::game_files::{GameFiles, GameState};
 use qs_workbench::map_budget::{Engine, MapLimit, Used};
 use qs_workbench::map_playable::ExitReach;
 use qs_workbench::terminal::RunTaskParams;
@@ -1665,6 +1667,95 @@ fn export_mod_writes_the_zip_and_says_where() {
         harness.query_by_label(&shown).is_some(),
         "the status bar says {shown}"
     );
+}
+
+/// Whether `text` shows as a tooltip, a node of its own.
+fn tip_shown(harness: &Harness<'_, Option<App>>, text: Text) -> bool {
+    harness.query_by_value(text.get()).is_some() || harness.query_by_label(text.get()).is_some()
+}
+
+/// With no project open and the look for Quake having found `state`, the toolbar's Play and its
+/// options are disabled with `reason` as their tooltip, and a click on either starts nothing and
+/// writes no status, while Play by its key says `reason`; with a project open both are enabled.
+fn play_waits_for_a_project(state: GameState, reason: Text) {
+    let dir = TempDir::new("play-waits");
+    let project = dir.path().join("mod");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("progs.src"), "progs.dat\nworld.qc\n").unwrap();
+    fs::write(project.join("world.qc"), "void() worldspawn = {};\n").unwrap();
+    let mut harness = accessible();
+    let files = GameFiles {
+        state,
+        folder: None,
+        missing: Vec::new(),
+    };
+    harness
+        .state_mut()
+        .as_mut()
+        .unwrap()
+        .shell
+        .assume_game_found(files);
+    harness.run();
+    let play = labelled(Icon::Play, Text::Play);
+    for label in [play.as_str(), Text::PlayOptions.get()] {
+        harness.hover_at(Pos2::new(720.0, 450.0));
+        harness.run();
+        harness.run();
+        assert!(!tip_shown(&harness, reason), "{label}: no tooltip yet");
+        let control = harness.get_by_role_and_label(Role::Button, label);
+        assert!(control.accesskit_node().is_disabled(), "{label}");
+        control.hover();
+        harness.run();
+        assert!(tip_shown(&harness, reason), "{label}: the tooltip says why");
+        harness.get_by_role_and_label(Role::Button, label).click();
+        harness.run();
+        harness.run();
+        let shell = &harness.state().as_ref().unwrap().shell;
+        assert_eq!(shell.toolbar_error(), None, "{label}: no status");
+        assert_eq!(
+            shell.session().context().preview.state(),
+            PlayState::Stopped,
+            "{label}: nothing started"
+        );
+        assert!(
+            harness.query_by_label(Text::Bots.get()).is_none()
+                && harness.query_by_label(Text::Game.get()).is_some(),
+            "{label}: the options stay closed"
+        );
+    }
+    // Play by its key or the menu says the reason, not that preview.play failed.
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell.run_chosen(qs_workbench::PLAY);
+    assert_eq!(shell.toolbar_error(), Some(reason.get()));
+    harness
+        .state_mut()
+        .as_mut()
+        .unwrap()
+        .shell
+        .open_project(&project)
+        .unwrap();
+    harness.run();
+    for label in [play.as_str(), Text::PlayOptions.get()] {
+        let control = harness.get_by_role_and_label(Role::Button, label);
+        assert!(
+            !control.accesskit_node().is_disabled(),
+            "{label} with a project"
+        );
+    }
+}
+
+// No spec statement: L-115, UI-25: with no project open and Quake found, Play and its options
+// are disabled with the reason a project is needed; with one open they are enabled
+#[test]
+fn play_and_its_options_wait_for_a_project() {
+    play_waits_for_a_project(GameState::Found, Text::UnmetProject);
+}
+
+// No spec statement: L-115, UI-25: with no project open and no Quake found, Play's tooltip
+// points at Quake's files first, as the Welcome page's first step does
+#[test]
+fn play_with_no_quake_points_at_its_files() {
+    play_waits_for_a_project(GameState::Missing, Text::PlayNeedsGameFiles);
 }
 
 // No spec statement: P4-37, the acceptance criterion: a rebinding written to the keymap file
