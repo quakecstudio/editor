@@ -2497,10 +2497,11 @@ impl Shell {
             };
             let name = panel_button(title.get());
             // A panel whose command needs a project waits for one (L-116); one that needs the
-            // game opens, to say so and keep its breakpoints.
+            // game opens, to say so and keep its breakpoints. A panel shown already, from a
+            // saved layout, stays a click away from hiding its dock.
             let needs_project = panel_command(panel)
                 .and_then(|id| self.unmet_precondition(id))
-                .filter(|&unmet| unmet == Precondition::Project);
+                .filter(|&unmet| unmet == Precondition::Project && state == Toggled::Off);
             let response = ui
                 .add_enabled_ui(needs_project.is_none(), |ui| {
                     panel_icon(panel).toggle_named(ui, state, &name, Text::PanelButtonHint.get())

@@ -151,7 +151,9 @@ impl Features {
             }
             DockPanel::Entities => {
                 let heading = if unmet == Some(Precondition::Game) {
-                    Topic::Entities.section(ui, theme, Text::unmet(Precondition::Game))
+                    let heading = Topic::Entities.heading_with_help(ui, theme, Text::Entities);
+                    theme.note(ui, Text::unmet(Precondition::Game));
+                    heading
                 } else {
                     let heading = Topic::Entities.heading_with_help(ui, theme, Text::Entities);
                     let asked = self.map.outliner.outliner(ui, theme, preview.entities());
@@ -531,12 +533,12 @@ impl Theme {
     /// Open Folder and New Project, side by side: the one clicked, if either.
     pub(crate) fn project_buttons(&self, ui: &mut Ui) -> Option<LeftAction> {
         ui.horizontal_wrapped(|ui| {
-            if ui.button(Text::OpenFolderButton.get()).clicked() {
-                Some(LeftAction::OpenFolder)
-            } else if ui.button(Text::NewProjectMenu.get()).clicked() {
-                Some(LeftAction::New)
-            } else {
-                None
+            let open = ui.button(Text::OpenFolderButton.get()).clicked();
+            let new = ui.button(Text::NewProjectMenu.get()).clicked();
+            match (open, new) {
+                (true, _) => Some(LeftAction::OpenFolder),
+                (false, true) => Some(LeftAction::New),
+                (false, false) => None,
             }
         })
         .inner

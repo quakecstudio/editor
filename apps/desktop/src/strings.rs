@@ -306,8 +306,6 @@ pub enum Text {
     AgentRejectAll,
     /// The Problems tab with nothing to report.
     NoProblems,
-    /// The Debugger tab while nothing is paused.
-    DebuggerIdle,
     /// The editor with no file open.
     NoFileOpen,
     /// The game view while the preview host is not running.
@@ -1332,7 +1330,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 647] = [
+    pub const ALL: [Self; 646] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1412,7 +1410,6 @@ impl Text {
         Self::AgentAcceptAll,
         Self::AgentRejectAll,
         Self::NoProblems,
-        Self::DebuggerIdle,
         Self::NoFileOpen,
         Self::GameStopped,
         Self::PreviewStopped,
@@ -2093,7 +2090,6 @@ impl Text {
             Self::AgentAcceptAll => "Accept all",
             Self::AgentRejectAll => "Reject all",
             Self::NoProblems => "No problems.",
-            Self::DebuggerIdle => "Nothing is paused.",
             Self::NoFileOpen => "Open a file from the Project panel.",
             Self::GameStopped => "The preview host is not running.",
             Self::PreviewStopped => "Preview host stopped",

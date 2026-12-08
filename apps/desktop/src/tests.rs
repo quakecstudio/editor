@@ -7377,8 +7377,21 @@ fn panels_that_need_a_project_wait_for_one() {
             "{name}: the tooltip says why"
         );
     }
+    // Its command, by a key or the palette, is refused with the reason, not run.
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell.run_chosen(qs_layout::PROJECT_SEARCH_VIEW);
+    assert_eq!(shell.toolbar_error(), Some(unmet));
+    harness.run();
+    assert_ne!(
+        harness.state().as_ref().unwrap().shell().centre_tab(),
+        CentreTab::Search
+    );
     for panel in needing {
         show_panel(&mut harness, panel);
+        // Shown, its button stays enabled, to hide the dock again.
+        let name = panel_button(panel_topic(panel).0.get());
+        let control = harness.get_by_role_and_label(Role::Button, &name);
+        assert!(!control.accesskit_node().is_disabled(), "{name} shown");
         for text in [
             panel_topic(panel).0,
             Text::UnmetProject,
@@ -7438,10 +7451,12 @@ fn game_panels_say_the_game_must_be_playing() {
         let control = harness.get_by_role_and_label(Role::Button, &name);
         assert!(!control.accesskit_node().is_disabled(), "{name}");
         show_panel(&mut harness, panel);
-        assert!(
-            dock_says(&harness, panel, Text::UnmetGame.get()),
-            "{panel:?}"
-        );
+        for text in [panel_topic(panel).0, Text::UnmetGame] {
+            assert!(
+                dock_says(&harness, panel, text.get()),
+                "{panel:?}: {text:?}"
+            );
+        }
     }
     assert!(dock_says(
         &harness,
