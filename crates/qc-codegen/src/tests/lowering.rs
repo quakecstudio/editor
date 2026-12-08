@@ -1508,3 +1508,60 @@ fn stores_of_a_wider_result_do_not_fold() {
     assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
     assert!(report.diverged.is_empty(), "{report:?}");
 }
+
+/// The FTEQCC lowering of the body of `name` in `source`, whatever its checker followed: the
+/// lowering's own refusals, which do not wait on the checker's.
+fn fteqcc_lowered(source: &str, name: &str) -> Result<Body, lower::Gap> {
+    let mut db = Db::new();
+    db.set_dialect(qc_syntax::Dialect::Fteqcc);
+    db.set_file(
+        FileId::new(0),
+        PathBuf::from("t.qc"),
+        source.as_bytes().to_vec(),
+    );
+    let analysis = db.analyze_module(&ModuleInput {
+        compiled: vec![FileId::new(0)],
+        ..ModuleInput::default()
+    });
+    let index = &analysis.index;
+    let (id, def) = index
+        .definitions()
+        .find(|(_, def)| def.name == name)
+        .unwrap();
+    let qc_sema::Type::Function(ty) = &def.ty else {
+        panic!("{name} is no function");
+    };
+    let function = lower::Function { ty, def: id, index };
+    function.fteqcc(index.body(id).unwrap().tree()).unwrap()
+}
+
+// spec FTEF-31.47: on a target that reads elements by the array's functions, a vector element's
+// component by index is refused where it is read or stored; spec FTEF-26.12: a function's
+// definition read as another type by an opcode the target lacks is refused; spec FTEF-6.34: a
+// struct an entity's field holds is refused as an argument; spec FTE-14.10: braces of a struct
+// with a member no word places, or of designated and positional parts mixed, are refused
+#[test]
+fn the_lowering_refuses_what_it_does_not_follow_itself() {
+    let cases = [
+        "vector varr[3]; float i, r;\nvoid() t = { r = varr[i][1]; };\n",
+        "vector varr[3]; float i, r;\nvoid() t = { varr[i][1] = r; };\n",
+        "float x_f; void() fn = {};\nvoid() t = { x_f = (int)fn; };\n",
+        "float x_f; void() fn = {};\nvoid() t = { x_f = (__uint)fn; };\n",
+        "entity e; typedef struct { float a; float b; vector c; } st_t;\n.st_t sf;\n\
+         void(st_t s) take = #51;\nvoid() t = { take(e.sf); };\n",
+        "#pragma target fte\nstruct Bits { float a; int b:4; float c; };\n\
+         void() t = { struct Bits p = { 1, 2 }; };\n",
+    ];
+    for source in cases {
+        assert!(fteqcc_lowered(source, "t").is_err(), "{source}");
+    }
+    // What the rules leave alone still lowers: a function's definition kept an integer, a
+    // whole vector element, and braces of members every word places.
+    for source in [
+        "int x_i; void() fn = {};\nvoid() t = { x_i = (int)fn; };\n",
+        "vector varr[3]; float i; vector w;\nvoid() t = { w = varr[i]; };\n",
+        "struct P { float a; float c; };\nvoid() t = { struct P p = { 1, 2 }; };\n",
+    ] {
+        assert!(fteqcc_lowered(source, "t").is_ok(), "{source}");
+    }
+}

@@ -238,6 +238,9 @@ pub struct StructShape {
     /// The members of its anonymous struct and union members, at their words from its start:
     /// reached as its own are (FTEF-6.38), copied as the anonymous member's words.
     pub reached: Vec<MemberShape>,
+    /// How many members it declares, its parent's with them, a `static` one left out; `None`
+    /// when a parent is not known.
+    pub declared: Option<usize>,
 }
 
 /// What a [`StructShape`] lays out.
@@ -253,6 +256,14 @@ pub enum ShapeKind {
 }
 
 impl StructShape {
+    /// Whether each member it declares starts at a word, so that its braces walk
+    /// [`Self::members`] (`type->params`, FTE-14.10): not when it has a bitfield, an 8- or
+    /// 16-bit integer or an unnamed member, which no word places.
+    #[must_use]
+    pub fn placed(&self) -> bool {
+        Some(self.members.len()) == self.declared
+    }
+
     /// The member named `name` that starts at a word, of whole words, [`Self::packed`] or
     /// [`Self::reached`].
     #[must_use]

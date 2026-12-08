@@ -432,8 +432,7 @@ impl Resolver<'_> {
     /// no word places.
     pub(in crate::resolve) fn members(&self, ty: &Type) -> Option<Vec<MemberShape>> {
         let shape = self.struct_shape(ty, MAX_CLASS_DEPTH)?;
-        (Some(shape.members.len()) == self.declared_members(ty, MAX_CLASS_DEPTH))
-            .then_some(shape.members)
+        shape.placed().then_some(shape.members)
     }
 
     /// How many members the struct or union `ty` names declares, its parent's with them, a
@@ -540,6 +539,7 @@ impl Resolver<'_> {
             members,
             packed,
             reached,
+            declared: self.declared_members(ty, depth.saturating_add(1)),
         })
     }
 }

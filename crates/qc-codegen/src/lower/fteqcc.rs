@@ -865,6 +865,23 @@ impl<'t> Fteqcc<'t, '_> {
         matches!((ty, param), (Type::Unknown, _) | (_, Type::Unknown)) || base(ty) == base(param)
     }
 
+    /// FTEF-31.47: whether `node` is a vector's component by index, the vector an array's
+    /// element at an index that is no constant, on a target that reads and stores elements by
+    /// the array's functions, which divide the index by the element's words (`OP_DIV_F`): not
+    /// lowered, so refused where it is read or stored.
+    fn element_component_by_functions(&self, node: &Node) -> Lowered<bool> {
+        let (Kind::Expr(Expr::Index), [base, _]) = (node.kind, node.children.as_slice()) else {
+            return Ok(false);
+        };
+        let base = self.node(*base)?;
+        let (Kind::Expr(Expr::Index), [_, index]) = (base.kind, base.children.as_slice()) else {
+            return Ok(false);
+        };
+        Ok(base.typed.ty == Some(Type::Simple(SimpleType::Vector))
+            && self.node(*index)?.typed.constant.is_none()
+            && !self.context_target(node).indexes_words())
+    }
+
     /// Whether a chain of elements and members, `node`, has an element at an index that is no
     /// constant.
     fn indexed_by_value(&self, node: &Node) -> Lowered<bool> {
@@ -1359,7 +1376,20 @@ impl<'t> Fteqcc<'t, '_> {
         ty: &Type,
     ) -> Lowered<()> {
         let gap = Gap::Stmt(Stmt::Local);
-        let members = self.shape_of(ty).ok_or(gap)?.members.clone();
+        let shape = self.shape_of(ty).ok_or(gap)?;
+        // FTE-14.10: braces walk the members a word places, which a bitfield, a narrow integer
+        // or an unnamed member is not, and take every part designated or none ("designated
+        // initialisers require all members to be initialised the same way"); any other braces
+        // are not lowered.
+        let mut designated = Vec::with_capacity(parts.len());
+        for &id in parts {
+            designated.push(self.node(id)?.kind == Kind::Expr(Expr::Designated));
+        }
+        let mixed = designated.contains(&true) && designated.contains(&false);
+        if !shape.placed() || mixed {
+            return Err(gap.into());
+        }
+        let members = shape.members.clone();
         // FTEF-5.2: an array type's braces are its one unnamed member's elements.
         if let [member] = members.as_slice()
             && member.name.is_empty()
@@ -2358,6 +2388,9 @@ impl<'t> Fteqcc<'t, '_> {
             let [base, index] = element.children.as_slice() else {
                 return Err(Internal::Unlowered.into());
             };
+            if self.element_component_by_functions(element)? {
+                return Err(Gap::Store.into());
+            }
             // FTEF-5.6: an element of a row is stored by the setter when any index of the
             // chain is no constant.
             let base_node = self.node(*base)?;
@@ -4595,6 +4628,23 @@ impl<'t> Fteqcc<'t, '_> {
                 ..BodyStatement::bare(op)
             });
             return Ok((made, None));
+        }
+        // FTEF-26.12: a function's definition is a constant no folding reads; one read as
+        // another type by an opcode the target lacks, but `~`'s subtraction from -1, is an
+        // emulation the lowering does not follow (`x = (int)fn;` stores the function as it is
+        // on the id target).
+        let function = |name: Name| {
+            matches!(name, Name::Def(def, 0) if self
+                .function
+                .index
+                .def(def)
+                .is_some_and(|def| def.kind == DefKind::Function))
+        };
+        let [lhs_etype, rhs_etype] = Opcode::of(op).ok_or(gap)?.operand_etypes();
+        let opaque = (function(lhs.0) && lhs_etype != Etype::Function)
+            || rhs.is_some_and(|(rhs, _)| function(rhs) && rhs_etype != Etype::Function);
+        if opaque && !matches!(op, Op::BitnotF | Op::BitnotV) {
+            return Err(gap.into());
         }
         self.emulate(at, op, lhs, rhs, gap)
     }
@@ -7515,6 +7565,11 @@ impl<'t> Fteqcc<'t, '_> {
                 // its size; one of more is copied in pieces, a slot for each three words, once
                 // every argument is read.
                 Etype::Struct | Etype::Union => {
+                    // FTEF-6.34: a struct an entity's field holds is loaded in pieces, held back
+                    // as a field's load is, each to its slot's word, which is not lowered.
+                    if self.field_of(self.unparenthesised(arg)?, gap).is_ok() {
+                        return Err(gap.into());
+                    }
                     // Its layout is kept by the type as it is written, its parameter's.
                     let ty = function
                         .params
@@ -8117,6 +8172,9 @@ impl<'t> Fteqcc<'t, '_> {
         };
         if let Some(read) = self.packed_read(node, gap)? {
             return Ok(read);
+        }
+        if self.element_component_by_functions(node)? {
+            return Err(gap.into());
         }
         let (base, index) = (self.node(*base)?, self.node(*index)?);
         // FTEF-31.40: an element of an array of 8- or 16-bit integers at an index that is no

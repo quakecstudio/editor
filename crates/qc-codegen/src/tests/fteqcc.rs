@@ -5091,8 +5091,10 @@ fn a_component_of_a_parenthesised_or_function_read_element() {
         );
     }
     let standard = "vector varr[3];\nfloat i;\nfloat r;\n";
-    let source = format!("{standard}void t(void) {{ r = varr[i][1]; }};\n");
-    assert!(compile_fteqcc(&source).is_err());
+    for statement in ["r = varr[i][1];", "varr[i][1] = r;"] {
+        let source = format!("{standard}void t(void) {{ {statement} }};\n");
+        assert!(compile_fteqcc(&source).is_err(), "{statement}");
+    }
 }
 
 // spec FTEF-31.47: a component of an element of an array of vectors at an index that is no
