@@ -488,12 +488,12 @@ enum Taken {
 
 /// FTEF-34.16: the `IF` the `IFNOT` `jump` of a condition the `NOT` `not` made is shortened
 /// to, testing the `NOT`'s operand, `QCC_PR_StatementFlags`: `OP_IFNOT_I` shortens `NOT_F`,
-/// `NOT_FNC` and `NOT_ENT`, to `OP_IF_F` for a `NOT_F` where the target has it (`if_f`) and
-/// `OP_IF_I` otherwise; `OP_IFNOT_F` shortens `NOT_F` to `OP_IF_F`, and `OP_IFNOT_S` `NOT_S`
-/// to `OP_IF_S`; any other pair is not shortened.
-const fn shortened(jump: Op, not: Op, if_f: bool) -> Option<Op> {
+/// `NOT_FNC` and `NOT_ENT`, to `OP_IF_F` for a `NOT_F` where `target` has it and `OP_IF_I`
+/// otherwise; `OP_IFNOT_F` shortens `NOT_F` to `OP_IF_F`, and `OP_IFNOT_S` `NOT_S` to
+/// `OP_IF_S`; any other pair is not shortened.
+fn shortened(jump: Op, not: Op, target: &OpcodeTarget) -> Option<Op> {
     match (jump, not) {
-        (Op::IfnotI, Op::NotF) if if_f => Some(Op::IfF),
+        (Op::IfnotI, Op::NotF) if target.valid(Op::IfF) => Some(Op::IfF),
         (Op::IfnotI, Op::NotF | Op::NotFnc | Op::NotEnt) => Some(Op::IfI),
         (Op::IfnotF, Op::NotF) => Some(Op::IfF),
         (Op::IfnotS, Op::NotS) => Some(Op::IfS),
@@ -2098,10 +2098,10 @@ impl<'t> Fteqcc<'t, '_> {
             self.clobber();
             tested = self.renamed(tested, mark);
         }
-        let if_f = self.context_target(condition).valid(Op::IfF);
+        let target = self.context_target(condition);
         if not == NotBefore::Droppable
             && let Some(made) = self.made_last(tested)
-            && let Some(short) = shortened(op, made.op, if_f)
+            && let Some(short) = shortened(op, made.op, &target)
         {
             let not = *made;
             op = short;
