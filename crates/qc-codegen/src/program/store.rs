@@ -235,3 +235,111 @@ impl Store {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a failed test"
+    )]
+
+    use qc_sema::{SimpleType, Type};
+
+    use super::{Held, Store};
+    use crate::program::{Def, ValueType};
+
+    /// A definition of `simple` at `ofs`, initialised.
+    fn def(simple: SimpleType, ofs: u32) -> Def {
+        Def {
+            name: "IMMEDIATE".to_owned(),
+            ty: ValueType::Of(Type::Simple(simple)),
+            ofs,
+            scope: None,
+            initialized: true,
+            constant: true,
+            count: None,
+            id: None,
+        }
+    }
+
+    /// The first definition holding `held`, of any kind.
+    fn first(store: &Store, held: Held) -> Option<usize> {
+        store.first_holding(&[held], |_| true)
+    }
+
+    #[test]
+    fn a_definition_is_found_by_the_word_written_after_it_is_made() {
+        let mut store = Store::new(4);
+        let place = store.push(def(SimpleType::Float, 2));
+        assert_eq!(first(&store, Held::Word(0)), Some(place));
+        store.set_words(2, &[7]).unwrap();
+        assert_eq!(first(&store, Held::Word(0)), None);
+        assert_eq!(first(&store, Held::Word(7)), Some(place));
+    }
+
+    #[test]
+    fn the_first_of_several_holding_a_word_is_found_whatever_was_written_last() {
+        let mut store = Store::new(4);
+        let early = store.push(def(SimpleType::Float, 1));
+        let late = store.push(def(SimpleType::Float, 2));
+        store.set_words(2, &[5]).unwrap();
+        store.set_words(1, &[5]).unwrap();
+        assert_eq!(first(&store, Held::Word(5)), Some(early));
+        assert_eq!(
+            store.first_holding(&[Held::Word(5)], |d| d.ofs == 2),
+            Some(late)
+        );
+    }
+
+    #[test]
+    fn a_moved_definition_holds_the_word_at_its_new_offset() {
+        let mut store = Store::new(4);
+        store.set_words(3, &[9]).unwrap();
+        let place = store.push(def(SimpleType::Float, 1));
+        store.update(place, |d| d.ofs = 3);
+        assert_eq!(first(&store, Held::Word(9)), Some(place));
+        store.set_words(1, &[4]).unwrap();
+        assert_eq!(
+            first(&store, Held::Word(4)),
+            None,
+            "its old offset is no longer its"
+        );
+        store.set_words(3, &[6]).unwrap();
+        assert_eq!(first(&store, Held::Word(6)), Some(place));
+    }
+
+    #[test]
+    fn a_string_definition_is_found_by_its_text_at_any_offset() {
+        let mut store = Store::new(4);
+        let a = store.copy_string(b"hi").unwrap();
+        let b = store.copy_string(b"hi").unwrap();
+        let first_def = store.push(def(SimpleType::String, 1));
+        let second_def = store.push(def(SimpleType::String, 2));
+        store.set_words(2, &[u32::try_from(b).unwrap()]).unwrap();
+        assert_eq!(first(&store, Held::Text(b"hi".to_vec())), Some(second_def));
+        store.set_words(1, &[u32::try_from(a).unwrap()]).unwrap();
+        assert_eq!(first(&store, Held::Text(b"hi".to_vec())), Some(first_def));
+    }
+
+    #[test]
+    fn a_string_running_past_the_table_is_found_once_its_text_is_appended() {
+        let mut store = Store::new(4);
+        let end = u32::try_from(store.strings.len()).unwrap();
+        let place = store.push(def(SimpleType::String, 1));
+        store.set_words(1, &[end]).unwrap();
+        assert_eq!(
+            store.first_holding(&[Held::Text(Vec::new())], |_| false),
+            None
+        );
+        store.copy_string(b"later").unwrap();
+        assert_eq!(first(&store, Held::Text(b"later".to_vec())), Some(place));
+    }
+
+    #[test]
+    fn replaced_words_and_strings_are_held_from_then_on() {
+        let mut store = Store::new(4);
+        let place = store.push(def(SimpleType::Float, 1));
+        store.replace(vec![0, 8, 0, 0], vec![0]);
+        assert_eq!(first(&store, Held::Word(8)), Some(place));
+    }
+}
