@@ -171,6 +171,47 @@ fn pointer_access() {
     }
 }
 
+// spec FTEF-6.55: a struct of 8- and 16-bit members stored through a pointer ends in one small
+// store of the bits past its whole words, emulated on the standard target as the word read,
+// the bits masked, the word's bits cleared and the two joined, each step's opcode checked; the
+// pinned FTEQCC's diagnostics, in its order (2026-12-08). The FTE target has `OP_STOREP_I8`.
+#[test]
+fn a_narrow_structs_store_through_a_pointer_checks_its_small_store() {
+    let emulated = [
+        d(
+            Code::W0235,
+            "memgetval function not defined: cannot emulate OP_LOADP_*",
+        ),
+        not_valid("=|LOADP_I"),
+        d(
+            Code::W0235,
+            "BitandInt function not defined: cannot emulate int&int",
+        ),
+        not_valid("&|BITAND_I"),
+        d(
+            Code::W0235,
+            "BitandInt function not defined: cannot emulate int&int",
+        ),
+        not_valid("&|BITAND_I"),
+        d(
+            Code::W0235,
+            "BitorInt function not defined: cannot emulate int|int",
+        ),
+        not_valid("||BITOR_I"),
+    ];
+    for members in ["__int8 a;", "__int16 a;", "__int8 a; __int8 b;"] {
+        let source = format!(
+            "typedef struct {{ {members} }} s_t;\ns_t g;\nvoid(s_t *p) t = {{ *p = g; }};\n"
+        );
+        assert_eq!(diags(&source), emulated, "{members}");
+        assert_eq!(
+            diags(&format!("#pragma target fte\n{source}")),
+            [],
+            "{members}"
+        );
+    }
+}
+
 // spec FTEF-31.1: a string's character is read by `OP_LOADP_C` for a float index
 // spec FTEF-31.2: a string's character is read by `OP_LOADP_C` for a float index, and stored
 // by `OP_STOREP_I8`, emulated as a word's load, mask and or

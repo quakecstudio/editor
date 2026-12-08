@@ -529,12 +529,18 @@ impl Checker<'_> {
             }
             let small = [Op::StorepI16, Op::StorepI8]
                 .into_iter()
-                .any(|op| u32::try_from(SmallStore::of(op).bits) == Ok(rest));
-            // QCD-4.86: bits left that no small store takes, `if (i != bits)`.
-            if rest != 0 && !small {
-                return self
-                    .fatal(Code::E0382, span, "Underwrote".to_owned())
-                    .map(|_| ());
+                .find(|&op| u32::try_from(SmallStore::of(op).bits) == Ok(rest));
+            match small {
+                // QCD-4.86: bits left that no small store takes, `if (i != bits)`.
+                None if rest != 0 => {
+                    return self
+                        .fatal(Code::E0382, span, "Underwrote".to_owned())
+                        .map(|_| ());
+                }
+                None => {}
+                Some(op) if index.is_none() => self.small_word_store(op, pointer, full, span)?,
+                // The bits left at an index are not modelled.
+                Some(_) => {}
             }
         } else {
             let emulated = !target.valid(Op::AddPiw);
@@ -550,6 +556,38 @@ impl Checker<'_> {
         }
         self.store_statement(source);
         Ok(())
+    }
+
+    /// FTEF-6.55: the 8 or 16 bits a struct has past its whole words, stored by `op` through
+    /// `pointer` at the word `word`: `op` itself where the target has it; else at the word
+    /// itself, the word read by `OP_LOADP_I`, the bits masked and shifted by nothing, the word's
+    /// bits cleared, the two joined by `OP_BITOR_I` and the word stored by `OP_STOREP_I`, or
+    /// `OP_STOREP_F` where the target lacks it, each step checked as it is emitted.
+    fn small_word_store(
+        &mut self,
+        op: Op,
+        pointer: &Value,
+        word: u32,
+        span: Span,
+    ) -> Result<(), Fatal> {
+        let target = self.env.target_at(span.start);
+        if target.valid(op) {
+            return self.simple_statement(op, span);
+        }
+        let mask = SmallStore::of(op).mask();
+        let at = uint(i32::try_from(word).unwrap_or(i32::MAX));
+        let read = self.emit(Op::LoadpI, pointer, &at, span)?;
+        let bits = Value::of(Type::Named("__int32".into()));
+        let masked = self.emit(Op::BitandI, &bits, &uint(mask), span)?;
+        let shifted = self.emit(Op::LshiftI, &masked, &uint(0), span)?;
+        let cleared = self.emit(Op::BitandI, &read, &uint(!mask), span)?;
+        self.emit(Op::BitorI, &cleared, &shifted, span)?;
+        let store = if target.valid(Op::StorepI) {
+            Op::StorepI
+        } else {
+            Op::StorepF
+        };
+        self.simple_statement(store, span)
     }
 
     /// FTEF-6.55: the pointer `pointer` moved to `index`, an index of
