@@ -4358,3 +4358,35 @@ groups:
     - cargo nextest run -p qc-codegen
     - cargo xtask view-diff
     - cargo xtask compiler-diff --generated 4394
+  - key: L-119
+    title: The command line shows what each argument takes and completes its values
+    labels:
+    - L5-commands
+    - area:editor
+    - type:feature
+    size: M
+    reqs:
+    - UI-23
+    - UI-24
+    - QA-16
+    depends:
+    - L-114
+    summary: |
+      Justin, 2026-12-08: on the command line it is hard to tell what value to type for a command's argument. While a parameter is asked for, the line shows only `<command> <name> (n/m):` (`CommandLineView::asked`, `apps/desktop/src/command_line.rs`): not the parameter's description, though the schema has one (`qs_commands::params::Field`), nor what kind of value it takes, nor its default. A parameter of a fixed set (`FieldKind::Choice`) completes on Tab (`CommandLine::completions`, `crates/qs-commands/src/line.rs`), but its values are listed only after Tab, and a parameter whose value comes from the workspace (a project file, a map, an entity classname, a symbol, a texture, a panel) is free text with no offers at all. As AutoCAD's command window lists a prompt's options and default on the prompt itself, the line says, while it asks for a parameter, its description, the kind of value (text, number, whole number, true or false, one of a set, JSON) and the default an empty line takes; the values it may take are listed above the line as commands are (L-44), narrowed as the user types, with Down, Up, Tab, Enter and a click working as they do on the command list. A command names, for each parameter whose value comes from the workspace, where its values come from (a source the command declares in `qs-commands`, answered by the workspace in `qs-workbench`), so the line offers the project's files for a path, the open map's entities for an entity, the classnames the project defines for a classname, and so on. A value that is not one of a closed set's is refused on Enter with the values it may take, never sent to the command. The palette's parameter form (`palette.rs`) offers the same values from the same source.
+    deliverable:
+    - 'crates/qs-commands/src/params.rs and line.rs: each field''s kind, description and default as the line shows them; a parameter''s value source on `Command`, and completions that read it'
+    - 'crates/qs-workbench: the sources answered from the workspace (project files, maps, entities of the open map, classnames, symbols, textures)'
+    - 'The commands whose parameters take such values: each names its source'
+    - 'apps/desktop/src/command_line.rs and palette.rs: the parameter''s description, kind and default shown while it is asked for, and its values listed above the line'
+    - 'apps/desktop/src/strings.rs: the kind names and the refusal'
+    - 'docs/commands.md: each parameter''s value source, regenerated'
+    acceptance:
+    - 'A desktop test entering a command with a parameter of each kind finds the line showing its description, its kind and, for an optional one, its default'
+    - 'A desktop test entering a command with a fixed-set parameter finds every value listed before Tab, the list narrowing as it types, and Down, Tab and Enter taking the marked value'
+    - 'A desktop test with a project open entering `file.open` finds the project''s files offered, and with a map open, an entity parameter offered the map''s entities'
+    - 'A qs-commands test entering a value outside a closed set gets a refusal listing the values, and the command is not run'
+    - 'Every parameter of a registered command whose schema has no description fails a qs-commands test, so the line always has one to show'
+    verify:
+    - cargo nextest run -p qs-commands -p qs-workbench -p quakec-studio
+    - cargo xtask commands --check
+    - cargo xtask ci
