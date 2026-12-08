@@ -12,7 +12,6 @@ use qc_syntax::Dialect;
 use super::fte_index_of;
 use crate::db::Db;
 use crate::expand::ModuleInput;
-use crate::ir;
 use crate::resolve::ModuleIndex;
 use crate::symbol::{DefId, DefKind, FileId};
 use crate::ty::Type;
@@ -215,7 +214,7 @@ void B::B(void) { };
 ";
 
 // spec FTEF-9.29: a virtual member's body defines the function `CLASS::NAME`, a member of its
-// class the model makes, which a scoped call, `super::m()`, calls.
+// class the model makes
 #[test]
 fn a_virtual_member_body_defines_its_function() {
     let index = fte_index_of(SPAWNED);
@@ -242,53 +241,6 @@ fn a_virtual_member_body_defines_its_function() {
     // `W` has no body, so its function is not defined.
     let w = index.virtual_function(member("A", "W")).unwrap();
     assert!(!index.defs[w.index()].initialized);
-    // `super::V()` in `B::V` calls `A`'s function, not the field.
-    let calls: Vec<_> = index
-        .body(member("B", "V"))
-        .unwrap()
-        .generated()
-        .iter()
-        .filter(|s| s.op == qc_progs::Op::Call0)
-        .map(|s| s.a)
-        .collect();
-    assert_eq!(calls, [Some(ir::Name::Def(function, 0))]);
-    // A scoped call written before the body it calls calls the function too.
-    let early = fte_index_of(
-        "entity self;\nclass A { virtual void() V; };\nclass B : A { virtual void() V; };\n\
-         void B::V(void) { super::V(); };\nvoid A::V(void) { };\n",
-    );
-    let b_v = defs_named(&early, "V")
-        .into_iter()
-        .find(|d| {
-            let def = &early.defs[d.index()];
-            !def.generated
-                && def
-                    .member_of
-                    .is_some_and(|c| early.defs[c.index()].name == "B")
-        })
-        .unwrap();
-    let a_v = defs_named(&early, "V")
-        .into_iter()
-        .find(|d| {
-            let def = &early.defs[d.index()];
-            !def.generated
-                && def
-                    .member_of
-                    .is_some_and(|c| early.defs[c.index()].name == "A")
-        })
-        .unwrap();
-    let call = early
-        .body(b_v)
-        .unwrap()
-        .generated()
-        .iter()
-        .find(|s| s.op == qc_progs::Op::Call0)
-        .map(|s| s.a);
-    assert_eq!(
-        call,
-        Some(early.virtual_function(a_v).map(|f| ir::Name::Def(f, 0)))
-    );
-    assert!(early.virtual_function(a_v).is_some());
 }
 
 // spec FTEF-9.27: a class's spawn function the program gives no body is the model's: the class's

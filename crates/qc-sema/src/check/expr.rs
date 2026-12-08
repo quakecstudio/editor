@@ -202,15 +202,8 @@ impl<'e> Checker<'e> {
 
     pub(super) fn finish(self) -> TypedBody {
         TypedBody {
-            opcodes: self.opcodes,
-            generated: self.generated,
-            strings: self.strings,
-            translated_at: self.translated_at,
-            origins: self.origins,
-            locals: self.locals,
             start: 0,
             complete: self.complete,
-            effects: self.effects,
             tree: self.tree.finish(self.env.context()),
         }
     }

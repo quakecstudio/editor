@@ -200,15 +200,8 @@ pub(super) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
     // QC-13.7: the body ends with `DONE`.
     checker.push(Op::Done, [None, None, None]);
     TypedBody {
-        opcodes: checker.opcodes,
-        generated: checker.generated,
-        strings: checker.strings,
-        translated_at: Vec::new(),
-        origins: checker.origins,
-        locals: checker.locals,
         start: body.syntax().span().start,
         complete: true,
-        effects: checker.effects,
         tree: checker.tree.finish(tree::Context::default()),
     }
 }

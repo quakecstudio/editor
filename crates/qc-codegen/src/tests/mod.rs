@@ -16,6 +16,7 @@
 
 mod api;
 mod asm;
+mod body_statements;
 mod declarations;
 mod dumps;
 mod expressions;

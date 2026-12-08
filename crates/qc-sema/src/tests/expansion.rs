@@ -1206,7 +1206,7 @@ fn a_gmqcc_field_array_element_past_the_end_is_reported() {
     let start = text.find("_scores[9]").unwrap();
     let span = Span::new(start, start + "_scores[9]".len());
     assert_eq!(
-        index.body(t).unwrap().type_at(span),
+        index.body(t).unwrap().tree().type_at(span),
         Some(&Type::Field(Type::Simple(SimpleType::Float).into()))
     );
 }

@@ -37,7 +37,6 @@ mod vanilla;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use qc_diag::{Code, Span};
@@ -1036,19 +1035,12 @@ impl CvarValue {
     }
 }
 
-/// A checked function body: the type of each expression, by where it starts and ends in the
-/// body's text.
+/// A checked function body: its typed tree, from which the code generator writes its code
+/// (ADR-0032).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TypedBody {
-    opcodes: HashMap<(usize, usize), qc_progs::Op>,
-    generated: Vec<ir::BodyStatement>,
-    strings: Vec<Vec<u8>>,
-    translated_at: Vec<(u32, usize)>,
-    origins: Vec<(u32, usize)>,
-    locals: Vec<(u32, DefId)>,
     start: usize,
     complete: bool,
-    effects: Vec<(u32, ir::Effect)>,
     tree: tree::Tree,
 }
 
@@ -1059,25 +1051,10 @@ impl TypedBody {
         &self.tree
     }
 
-    /// The type of the expression at `span`, if the check typed one there: its node's in the
-    /// tree.
+    /// Where the body starts in its file, a byte offset: which of a definition's bodies it is.
     #[must_use]
-    pub fn type_at(&self, span: Span) -> Option<&Type> {
-        self.tree.type_at(span)
-    }
-
-    /// The opcode `QCC_PR_ChooseOpcode` chose for the binary operator whose token is at
-    /// `span`, if the check chose one (FTEF-23.4).
-    #[must_use]
-    pub fn opcode_at(&self, span: Span) -> Option<qc_progs::Op> {
-        self.opcodes.get(&(span.start, span.end)).copied()
-    }
-
-    /// The opcodes of the statements the check generated for the body, in order: the model of
-    /// the whole body the intermediate layer is being built from (`docs/design/back-end.md`).
-    #[must_use]
-    pub fn generated(&self) -> &[ir::BodyStatement] {
-        &self.generated
+    pub const fn start(&self) -> usize {
+        self.start
     }
 
     /// Whether [`TypedBody::tree`] records every part of the body: false when the checker left
@@ -1085,78 +1062,6 @@ impl TypedBody {
     #[must_use]
     pub const fn complete(&self) -> bool {
         self.complete
-    }
-
-    /// What the body makes without a statement that reads it, in order, each with the index of
-    /// the generated statement it is made before: each local it declares, the immediate a fold
-    /// makes (FTEF-26.2), and each definition, immediate, array function and temporary a
-    /// statement FTEQCC generates and takes out again named or took (FTE-3.6, FTEF-34.16).
-    #[must_use]
-    pub fn effects(&self) -> &[(u32, ir::Effect)] {
-        &self.effects
-    }
-
-    /// Where each source statement starts, a byte offset, with the index of the first generated
-    /// statement recorded at it, in order: what [`TypedBody::origin`] reads.
-    #[must_use]
-    pub fn origins(&self) -> &[(u32, usize)] {
-        &self.origins
-    }
-
-    /// The bytes of each string literal the statements name, by [`ir::StringIndex`].
-    #[must_use]
-    pub fn strings(&self) -> &[Vec<u8>] {
-        &self.strings
-    }
-
-    /// Each translated string, by its [`ir::StringIndex`], with where its literal starts: what
-    /// [`TypedBody::translated_at`] reads.
-    #[must_use]
-    pub fn translated(&self) -> &[(u32, usize)] {
-        &self.translated_at
-    }
-
-    /// Where the body starts in its file, a byte offset: which of a definition's bodies it is.
-    #[must_use]
-    pub const fn start(&self) -> usize {
-        self.start
-    }
-
-    /// Each local the body declares, in order, with the index of the generated statement it is
-    /// declared before.
-    #[must_use]
-    pub fn locals(&self) -> &[(u32, DefId)] {
-        &self.locals
-    }
-
-    /// Where the source statement the generated statement `at` was recorded at starts, a
-    /// byte offset; `None` before the body's first statement, which the function's name is.
-    #[must_use]
-    pub fn origin(&self, at: ir::StatementIndex) -> Option<usize> {
-        let index = at.get();
-        let at = self.origins.partition_point(|&(first, _)| first <= index);
-        self.origins
-            .get(at.checked_sub(1)?)
-            .map(|&(_, origin)| origin)
-    }
-
-    /// The bytes of the string literal [`ir::Name::String`] `index` names, as FTEQCC's lexer
-    /// reads them.
-    #[must_use]
-    pub fn string(&self, index: ir::StringIndex) -> Option<&[u8]> {
-        self.strings
-            .get(usize::try_from(index.get()).ok()?)
-            .map(Vec::as_slice)
-    }
-
-    /// Where the literal of the translated string `index` starts in the body's file, a byte
-    /// offset, the place of the `dotranslate_N` global it makes (FTEF-21.41).
-    #[must_use]
-    pub fn translated_at(&self, index: ir::StringIndex) -> Option<usize> {
-        self.translated_at
-            .iter()
-            .find(|(at, _)| *at == index.get())
-            .map(|&(_, start)| start)
     }
 }
 
