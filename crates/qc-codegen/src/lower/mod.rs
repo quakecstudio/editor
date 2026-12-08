@@ -14,8 +14,8 @@ mod zeroes;
 
 use std::collections::HashMap;
 
+use crate::ir::{BodyStatement, Effect, Name, StatementIndex, StringIndex};
 use qc_progs::Op;
-use qc_sema::ir::{BodyStatement, Effect, Name, StatementIndex, StringIndex};
 use qc_sema::{DefId, ModuleIndex, SpawnFunction, Type, TypedBody};
 use qc_syntax::Dialect;
 

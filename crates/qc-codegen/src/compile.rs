@@ -19,9 +19,9 @@ use crate::lower::{Body, Function as LoweredFunction};
 use qc_lexer::latin1_encode;
 use std::collections::HashMap;
 
+use crate::ir;
 use qc_diag::Span;
 use qc_progs::Function;
-use qc_sema::ir;
 use qc_sema::lower::Qualifier;
 use qc_sema::{DefId, DefKind, FileDiagnostic, FileId, ModuleIndex, Type};
 use qc_syntax::ast::{self, AstNode};
@@ -920,7 +920,7 @@ impl<'a> Compiler<'a> {
         }
         let place = self
             .program
-            .generated(ir::Name::RET_LOCAL, ty.clone(), ty.type_words(self.index))
+            .generated(qc_sema::RET_LOCAL, ty.clone(), ty.type_words(self.index))
             .at(span)?;
         self.ret_local = Some(place);
         self.locals_end = self.program.next_global().at(span)?;

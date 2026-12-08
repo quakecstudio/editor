@@ -40,6 +40,7 @@ mod back_end;
 mod compile;
 mod dump;
 mod embed;
+pub mod ir;
 mod lower;
 mod names;
 mod ops;

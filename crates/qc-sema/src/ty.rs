@@ -10,7 +10,7 @@
 
 use std::rc::Rc;
 
-use crate::ir::{Immediate, ImmediateKind};
+use crate::{Immediate, ImmediateKind};
 
 use crate::symbol::DefKind;
 

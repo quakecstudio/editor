@@ -6,8 +6,8 @@
 
 //! The zeroes a store of a constant 0 reads, as FTEQCC's store functions choose them.
 
+use crate::ir::{Immediate, ImmediateKind, Name};
 use qc_progs::Op;
-use qc_sema::ir::{Immediate, ImmediateKind, Name};
 
 /// Which of FTEQCC's functions stores a constant 0, each from zeroes of its own choosing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

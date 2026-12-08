@@ -10,11 +10,11 @@
 //! and its statements are still the ones the checker generated, until the lowering covers every
 //! construct (L-109).
 
-use qc_preproc::FteFlag;
-use qc_progs::{Op, OpcodeTarget, TargetFormat};
-use qc_sema::ir::{
+use crate::ir::{
     BodyStatement, Effect, Immediate, ImmediateKind, Name, StatementIndex, StringIndex,
 };
+use qc_preproc::FteFlag;
+use qc_progs::{Op, OpcodeTarget, TargetFormat};
 use qc_sema::tree::{
     Accessor, Animated, BinaryOp, ConstType, Constant, Expr, IfTest, Init, Kind, Node, NodeId,
     Outcome, Step as PostfixStep, Stmt, Tree, UnaryOp,
@@ -4357,7 +4357,7 @@ impl<'t> Fteqcc<'t, '_> {
         self.remove_statement(at);
         let index = u32::try_from(at).unwrap_or(u32::MAX);
         for value in read {
-            value.0 = earlier(value.0, index);
+            value.0 = value.0.without_statement(index);
         }
         None
     }
@@ -4391,11 +4391,11 @@ impl<'t> Fteqcc<'t, '_> {
         let removed = self.body.statements.remove(at);
         for statement in self.body.statements.iter_mut().skip(at) {
             for operand in [&mut statement.a, &mut statement.b, &mut statement.c] {
-                *operand = operand.map(|name| earlier(name, index));
+                *operand = operand.map(|name| name.without_statement(index));
             }
         }
         for copy in &mut self.copies {
-            *copy = earlier(*copy, index);
+            *copy = copy.without_statement(index);
         }
         for (place, _) in &mut self.body.effects {
             if *place > index {
@@ -9705,18 +9705,6 @@ fn as_stored(from: &Type, to: &Type) -> bool {
         || matches!((from, to), (Type::Function(_), Type::Function(_)))
         || (matches!(from.fteqcc_scalar(), Some(CScalar::BFloat))
             && *to == Type::Simple(SimpleType::Float))
-}
-
-/// `name` once the statement `at` is taken out: a statement after it, what it made, and a jump
-/// landing after it, one earlier.
-fn earlier(name: Name, at: u32) -> Name {
-    let back = |n: u32| if n > at { n.saturating_sub(1) } else { n };
-    match name {
-        Name::Made(n) => Name::Made(back(n)),
-        Name::MadeWord(n, word) => Name::MadeWord(back(n), word),
-        Name::Jump(n) => Name::Jump(back(n)),
-        other => other,
-    }
 }
 
 /// FTEF-27.21: the zero a null is stored from by `store`, of the store's size: a vector's, a

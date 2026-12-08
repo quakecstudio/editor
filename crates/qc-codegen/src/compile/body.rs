@@ -8,8 +8,8 @@
 //! something the writer cannot resolve, is an internal error: there is no other way to lower
 //! it.
 
+use crate::ir::{BodyStatement, Effect, Name, StatementIndex};
 use qc_diag::Span;
-use qc_sema::ir::{BodyStatement, Effect, Name, StatementIndex};
 use qc_sema::{DefId, FileId};
 use qc_syntax::ast::{self, AstNode as _};
 
@@ -657,7 +657,7 @@ mod tests {
 
     use qc_progs::opcode::Opcode;
 
-    use qc_sema::ir::BodyStatement;
+    use crate::ir::BodyStatement;
 
     use super::BareReturn;
     use crate::tests::{body, fte_progs, global};

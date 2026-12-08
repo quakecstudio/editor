@@ -8,8 +8,8 @@
 //! each operator its opcode's one statement into a new temporary, each argument stored to its
 //! parameter slot as it is read, and the jumps of `if`, `while` and `do`.
 
+use crate::ir::{BodyStatement, Effect, Immediate, ImmediateKind, Name, StringIndex};
 use qc_progs::Op;
-use qc_sema::ir::{BodyStatement, Effect, Immediate, ImmediateKind, Name, StringIndex};
 use qc_sema::tree::{BinaryOp, ConstType, Expr, Init, Kind, Node, NodeId, Stmt, Tree};
 use qc_sema::{SimpleType, Type};
 

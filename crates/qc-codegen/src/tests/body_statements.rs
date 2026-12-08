@@ -5,8 +5,8 @@
 
 use std::ops::Deref;
 
+use crate::ir::{Effect, Immediate, ImmediateKind, Name, StatementIndex, StringIndex};
 use qc_progs::Op;
-use qc_sema::ir::{Effect, Immediate, ImmediateKind, Name, StatementIndex, StringIndex};
 use qc_sema::{Db, DefId, DefKind, FileId, ModuleIndex};
 use qc_syntax::Dialect;
 

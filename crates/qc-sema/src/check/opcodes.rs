@@ -739,6 +739,12 @@ impl Opcode {
             && !(Op::GstorepI..=Op::GstorepV).contains(&self.op)
     }
 
+    /// Whether it is `ASSOC_RIGHT`, a store into operand b of the value a.
+    #[must_use]
+    pub fn stores_into_b(&self) -> bool {
+        self.assoc == Assoc::Right
+    }
+
     /// `OpAssignsToB`: whether a statement of it writes operand b, a store's or a bit store's.
     #[must_use]
     pub fn assigns_to_b(&self) -> bool {

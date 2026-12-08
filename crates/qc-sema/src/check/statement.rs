@@ -22,7 +22,6 @@ use crate::check::flow::{Finding, Mark, PendingReturn, Returns, Step};
 use crate::check::member;
 use crate::check::truth::{Jump, Test, is_truth};
 use crate::check::{Constness, Reference, SizeReader, Value};
-use crate::ir;
 use crate::tree;
 use crate::ty::{SimpleType, Type};
 
@@ -196,7 +195,7 @@ impl Checker<'_> {
             if value.ty == Type::Unknown || ret == Type::Unknown {
                 return Ok(());
             }
-            self.store_mismatch(&value, ir::Name::RET_LOCAL, &ret, span)?;
+            self.store_mismatch(&value, crate::RET_LOCAL, &ret, span)?;
             self.store_converted(value, &ret, span)?;
             return Ok(());
         }

@@ -71,7 +71,7 @@ mod check;
 pub mod db;
 pub mod expand;
 mod file_lists;
-pub mod ir;
+mod immediate;
 pub mod lower;
 pub mod nav;
 pub mod resolve;
@@ -92,6 +92,11 @@ pub use check::{Bitfield, NO_FUNCTION, is_function_name};
 pub use db::{Db, ModuleAnalysis, QueryCounts};
 pub use expand::{MergeMark, ModuleInput, ModuleMacro, OriginMap};
 pub use file_lists::FileLists;
+pub use immediate::{Immediate, ImmediateKind};
+
+/// The name FTEQCC gives the `ret*` local (`QCC_PR_GetSRef (pr_scope->type->aux_type, "ret*",
+/// ...)`), which its warnings name.
+pub const RET_LOCAL: &str = "ret*";
 pub use lower::{Binum, FileDecls, LiteralValue};
 pub use resolve::InitialValue;
 pub use resolve::{

@@ -54,7 +54,6 @@ use crate::tree;
 use crate::ty::{FunctionType, Passing, Type};
 use constant::{Constant, unquoted};
 
-use crate::ir;
 use etype::Etype;
 
 /// What the check stage reads of the module around the body it checks.
@@ -610,7 +609,7 @@ pub(crate) struct ParamFacts {
     pub(crate) kept_default: bool,
     /// The default's constant when the parameter is a function type's, called through a
     /// value and not by the function's name (FTEF-32.30).
-    pub(crate) default_value: Option<ir::Immediate>,
+    pub(crate) default_value: Option<crate::Immediate>,
     /// Whether `optional` marks it.
     pub(crate) optional: bool,
     /// Which way its value passes: an out parameter's is stored back after the call.

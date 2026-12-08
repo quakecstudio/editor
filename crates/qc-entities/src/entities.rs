@@ -26,9 +26,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
+use qc_codegen::ir::{BodyStatement, ImmediateKind, Name};
 use qc_codegen::{Body, Code};
 use qc_progs::Op;
-use qc_sema::ir::{BodyStatement, ImmediateKind, Name};
 use qc_sema::{Db, DefId, DefKind, Definition, ModuleIndex, ModuleInput, SimpleType, Type};
 
 /// The functions the engine calls by name that are not spawn functions (EDICT-9.1).

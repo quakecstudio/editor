@@ -12,7 +12,7 @@ use qc_lexer::{LexFlags, atof};
 use qc_types::c_int;
 
 use crate::cast::{ConstType, Literal};
-use crate::ir;
+use crate::{Immediate, ImmediateKind};
 
 impl Constant {
     /// FTEF-31.8: `QCC_Eval_Int` of a constant: C's `(int)` of a float or double, an integer as it
@@ -137,20 +137,20 @@ impl Constant {
     /// The immediate a fragment names for this constant: a float, a vector, an integer of 32 or
     /// 64 bits or a double; `None` for a string, which the layer names by its text.
     #[must_use]
-    pub const fn immediate(self) -> Option<ir::Immediate> {
+    pub const fn immediate(self) -> Option<Immediate> {
         let kind = match self.ty {
-            ConstType::Float => ir::ImmediateKind::Float,
-            ConstType::Vector => ir::ImmediateKind::Vector,
-            ConstType::Integer => ir::ImmediateKind::Integer,
+            ConstType::Float => ImmediateKind::Float,
+            ConstType::Vector => ImmediateKind::Vector,
+            ConstType::Integer => ImmediateKind::Integer,
             // An unsigned word is an integer's bits, `0x4i` for `sizeof(string)` (FTEF-30.11),
             // in an immediate written unsigned when it is the first of its bits (FTEF-3.6).
-            ConstType::Uint => ir::ImmediateKind::Uint,
-            ConstType::Int64 => ir::ImmediateKind::Int64,
-            ConstType::Uint64 => ir::ImmediateKind::Uint64,
-            ConstType::Double => ir::ImmediateKind::Double,
+            ConstType::Uint => ImmediateKind::Uint,
+            ConstType::Int64 => ImmediateKind::Int64,
+            ConstType::Uint64 => ImmediateKind::Uint64,
+            ConstType::Double => ImmediateKind::Double,
             ConstType::String => return None,
         };
-        Some(ir::Immediate {
+        Some(Immediate {
             kind,
             words: self.words,
         })
