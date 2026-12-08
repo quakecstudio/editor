@@ -312,7 +312,12 @@ applies to `main`:
   reports. A required check whose name never reports blocks every merge,
   so a job is renamed, added or removed in the same change as the ruleset.
 - **No force pushes** and **no deletion**. Organization admins and the repository admin role
-  can bypass the ruleset; agents never do.
+  can bypass the ruleset. Agents do so only in one case (Justin, 2026-12-08): when GitHub
+  cancels the required macOS jobs after 15 minutes without a runner (no runner named, no step
+  run) and every other check passed, `land.sh` runs those jobs on the Mac it runs on, from
+  `ci.yml` itself (`.claude/skills/work-issue/scripts/macos-ci.py`: every `run:` step whose
+  `if:` holds for a macOS pull-request run, on the PR's head with `main` merged in), comments
+  the steps and their results on the PR, and merges with `--admin` only if every step passed.
 
 The repository allows squash merges only and deletes branches after merging.
 
