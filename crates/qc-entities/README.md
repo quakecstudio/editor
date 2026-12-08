@@ -3,6 +3,8 @@
 What a map's entities mean to a QuakeC module, read through `qc-sema`'s semantic model and the
 code `qc-codegen` generates for it:
 
+- `ModuleCode` (`entities`): a module resolved and its functions lowered once, which the
+  readers below share.
 - `EntityClass::of_module`, `EntityClass` and `Fgd` (`entities`, P5-03, MAP-1): the entity
   classes a module's spawn functions define (EDICT-8.5, EDICT-8.6), each with the keys it
   reads from `self`, their defaults, what its comment says of each and the values it numbers

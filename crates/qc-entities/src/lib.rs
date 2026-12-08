@@ -9,5 +9,7 @@
 pub mod entities;
 pub mod map_check;
 
-pub use entities::{Choice, EntityClass, Fgd, FileUse, Found, Key, KeyType, Shape, SpawnFlag};
+pub use entities::{
+    Choice, EntityClass, Fgd, FileUse, Found, Key, KeyType, ModuleCode, Shape, SpawnFlag,
+};
 pub use map_check::{EntitySchema, FieldValue, MapDiagnostic, MapDiagnosticKind};

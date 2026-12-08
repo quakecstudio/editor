@@ -25,11 +25,14 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
+use std::rc::Rc;
 
 use qc_codegen::ir::{BodyStatement, ImmediateKind, Name};
 use qc_codegen::{Body, Code};
 use qc_progs::Op;
-use qc_sema::{Db, DefId, DefKind, Definition, ModuleIndex, ModuleInput, SimpleType, Type};
+use qc_sema::{
+    Db, DefId, DefKind, Definition, ModuleAnalysis, ModuleIndex, ModuleInput, SimpleType, Type,
+};
 
 /// The functions the engine calls by name that are not spawn functions (EDICT-9.1).
 const ENTRY_POINTS: [&str; 9] = [
@@ -240,12 +243,45 @@ impl Choice {
     }
 }
 
-impl EntityClass {
-    /// The entity classes of the module `input` names in `db`, by classname.
-    pub fn of_module(db: &mut Db, input: &ModuleInput) -> Vec<Self> {
+/// A module resolved and each of its functions lowered once, for every reader of its entities
+/// to share.
+pub struct ModuleCode<'db> {
+    db: &'db Db,
+    input: &'db ModuleInput,
+    analysis: Rc<ModuleAnalysis>,
+    code: Code,
+}
+
+impl<'db> ModuleCode<'db> {
+    /// The module `input` names in `db`, resolved and lowered.
+    pub fn of(db: &'db mut Db, input: &'db ModuleInput) -> Self {
         let dialect = db.dialect();
         let analysis = db.analyze_module(input);
         let code = Code::of(&analysis.index, dialect);
+        Self {
+            db,
+            input,
+            analysis,
+            code,
+        }
+    }
+
+    /// The resolved module.
+    #[must_use]
+    pub fn index(&self) -> &ModuleIndex {
+        &self.analysis.index
+    }
+}
+
+impl EntityClass {
+    /// The entity classes of `module`, by classname.
+    pub fn of_module(module: &ModuleCode<'_>) -> Vec<Self> {
+        let ModuleCode {
+            db,
+            input,
+            analysis,
+            code,
+        } = module;
         let mut comments = BTreeMap::new();
         let mut constants = HashMap::new();
         for &file in &input.compiled {
@@ -271,7 +307,7 @@ impl EntityClass {
             .collect();
         Classes {
             index: &analysis.index,
-            code: &code,
+            code,
             constants: &constants,
             vectors,
         }
@@ -280,15 +316,13 @@ impl EntityClass {
 }
 
 impl Key {
-    /// The names of the keys whose value names entities to fire, read from the code of the
-    /// module `input` names in `db` (MAP-8.8): a field passed to `find` as the value to match
+    /// The names of the keys whose value names entities to fire, read from the code of
+    /// `module` (MAP-8.8): a field passed to `find` as the value to match
     /// against `targetname`, as `find (world, targetname, self.target)` is, or compared with
     /// `targetname` by `==` or `!=`. Sorted, each once.
-    pub fn targeting(db: &mut Db, input: &ModuleInput) -> Vec<String> {
-        let dialect = db.dialect();
-        let analysis = db.analyze_module(input);
-        let code = Code::of(&analysis.index, dialect);
-        let index = &analysis.index;
+    pub fn targeting(module: &ModuleCode<'_>) -> Vec<String> {
+        let code = &module.code;
+        let index = &module.analysis.index;
         let mut keys = std::collections::BTreeSet::new();
         for (id, def) in index.definitions() {
             if def.kind != DefKind::Function {
@@ -327,16 +361,13 @@ impl Key {
         keys.into_iter().collect()
     }
 
-    /// The keys whose value names a file, read from the code of the module `input` names in
-    /// `db` (MAP-8.11): a field passed to `changelevel`, `precache_model` or `precache_sound`
+    /// The keys whose value names a file, read from the code of `module` (MAP-8.11): a field passed to `changelevel`, `precache_model` or `precache_sound`
     /// (or their `2` forms), as `precache_sound (self.noise1)` is, or stored in a global that
     /// is passed to one, as id's `changelevel_touch` stores `nextmap = self.map` for
     /// `changelevel (nextmap)`. Sorted by key, each with the first use by its order.
-    pub fn files(db: &mut Db, input: &ModuleInput) -> Vec<(String, FileUse)> {
-        let dialect = db.dialect();
-        let analysis = db.analyze_module(input);
-        let code = Code::of(&analysis.index, dialect);
-        let index = &analysis.index;
+    pub fn files(module: &ModuleCode<'_>) -> Vec<(String, FileUse)> {
+        let code = &module.code;
+        let index = &module.analysis.index;
         let mut keys: BTreeMap<String, FileUse> = BTreeMap::new();
         let mut globals: HashMap<DefId, FileUse> = HashMap::new();
         let add = |keys: &mut BTreeMap<String, FileUse>, key: &str, used: FileUse| {

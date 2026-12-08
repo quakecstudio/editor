@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use qc_entities::{EntityClass, Fgd, FileUse, Found, Key, KeyType, Shape};
+use qc_entities::{EntityClass, Fgd, FileUse, Found, Key, KeyType, ModuleCode, Shape};
 use qc_project::ModuleKind;
 use qs_commands::{Command, Outcome, RegisterError, Registry};
 use schemars::JsonSchema;
@@ -133,46 +133,60 @@ fn spawnflags(class: &EntityClass) -> Vec<FlagInfo> {
     flags
 }
 
+/// What the project's server QuakeC defines for a map's entities.
+pub(crate) struct ServerEntities {
+    /// The entity classes, by classname; the first module's class of a name when two define
+    /// it.
+    pub(crate) classes: Vec<EntityClass>,
+    /// The keys whose value names a file, with the kind of file each names (MAP-8.11): the
+    /// first module's where two differ.
+    pub(crate) files: BTreeMap<String, GameFileKind>,
+    /// The keys the code fires entities by, sorted (MAP-8.8).
+    pub(crate) targeting: Vec<String>,
+}
+
 impl<L: crate::Loader> Workbench<L> {
     /// The entity classes of the project's server modules, by classname; the first module's
     /// class of a name when two define it.
     pub fn entity_classes(&mut self) -> Result<Vec<EntityClass>, WorkbenchError> {
+        Ok(self.server_entities()?.classes)
+    }
+
+    /// What the project's server modules define for a map's entities, each module resolved
+    /// and lowered once for all of it.
+    pub(crate) fn server_entities(&mut self) -> Result<ServerEntities, WorkbenchError> {
         if self.root().is_none() {
             return Err(WorkbenchError::NoProject);
         }
         let mut classes: Vec<EntityClass> = Vec::new();
+        let mut files = BTreeMap::new();
+        let mut targeting = std::collections::BTreeSet::new();
         for module in self.host.project_modules() {
             if module.kind != ModuleKind::Ssqc {
                 continue;
             }
-            for class in EntityClass::of_module(module.db, module.input) {
+            let code = ModuleCode::of(module.db, module.input);
+            for class in EntityClass::of_module(&code) {
                 if !classes.iter().any(|known| known.name == class.name) {
                     classes.push(class);
                 }
             }
-        }
-        classes.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(classes)
-    }
-
-    /// The keys whose value names a file in the project's server QuakeC, with the kind of
-    /// file each names (MAP-8.11): the first module's where two differ.
-    pub(crate) fn file_keys(&mut self) -> BTreeMap<String, GameFileKind> {
-        let mut keys = BTreeMap::new();
-        for module in self.host.project_modules() {
-            if module.kind != ModuleKind::Ssqc {
-                continue;
-            }
-            for (key, used) in Key::files(module.db, module.input) {
+            for (key, used) in Key::files(&code) {
                 let kind = match used {
                     FileUse::Changelevel => GameFileKind::Level,
                     FileUse::PrecacheModel => GameFileKind::Model,
                     FileUse::PrecacheSound => GameFileKind::Sound,
                 };
-                keys.entry(key).or_insert(kind);
+                files.entry(key).or_insert(kind);
             }
+            targeting.extend(Key::targeting(&code));
         }
-        keys
+        classes.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(ServerEntities {
+            classes,
+            files,
+            targeting: targeting.into_iter().collect(),
+        })
     }
 
     /// The keys the project's server QuakeC fires entities by, sorted (MAP-8.8).
@@ -180,7 +194,7 @@ impl<L: crate::Loader> Workbench<L> {
         let mut keys = std::collections::BTreeSet::new();
         for module in self.host.project_modules() {
             if module.kind == ModuleKind::Ssqc {
-                keys.extend(Key::targeting(module.db, module.input));
+                keys.extend(Key::targeting(&ModuleCode::of(module.db, module.input)));
             }
         }
         keys.into_iter().collect()
@@ -205,7 +219,11 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectEntities {
         context: &mut C,
         params: EntitiesParams,
     ) -> Result<Outcome<EntitiesFound, C>, WorkbenchError> {
-        let classes = context.workbench().entity_classes()?;
+        let ServerEntities {
+            classes,
+            files,
+            targeting,
+        } = context.workbench().server_entities()?;
         if let Some(path) = &params.fgd {
             std::fs::write(path, Fgd(&classes).to_string()).map_err(|error| {
                 WorkbenchError::Save {
@@ -214,8 +232,6 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectEntities {
                 }
             })?;
         }
-        let targeting = context.workbench().targeting_keys();
-        let files = context.workbench().file_keys();
         Ok(Outcome::outside_history(EntitiesFound {
             classes: classes
                 .iter()
