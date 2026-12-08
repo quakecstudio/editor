@@ -270,6 +270,11 @@ separate worktrees. See
 9. **Don't diagnose with commands that write**, and after three identical failures stop and
    re-diagnose ([`.claude/rules/development-discipline.md`](.claude/rules/development-discipline.md)).
 10. **Don't use em or en dashes** in docs, commits or messages; use plain hyphens.
+11. **Don't propose on unchecked premises.** Before an ADR, a plan change or a refactor, prove
+    each fact it rests on with a command, list every site it touches, and try the hardest step
+    first; when one premise fails, re-check them all and report everything at once, in plain
+    words ([`.claude/rules/development-discipline.md`](.claude/rules/development-discipline.md),
+    rules 15 to 19).
 
 ## File locations
 

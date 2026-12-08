@@ -4209,3 +4209,25 @@ groups:
     verify:
     - cargo nextest run -p qc-sema -p qc-codegen -p qs-tests
     - cargo xtask ci
+  - key: L-113
+    title: Require verified premises before a plan, an ADR or a refactor
+    labels:
+    - repo
+    - area:process
+    - type:chore
+    size: S
+    reqs:
+    - CONV-13
+    depends: []
+    summary: |
+      Justin, 2026-12-07: ADR-0032 rested on the claim that a set of diagnostics came only from code generation. Nobody checked it, and it failed three times during L-110, each time surfacing as a new question to Justin. The rules that would have caught it go into the repository, not only an agent's memory: prove every premise with a command, list every site a refactor touches, try the hardest step first, re-check every premise when one fails and report everything at once, and write in plain words. The ADR check enforces the first for every new ADR.
+    deliverable:
+    - '.claude/rules/development-discipline.md: rules 15 to 19, "Plans and premises"'
+    - '.claude/skills/prepare-decision, plan-change and work-issue: the steps that apply them'
+    - 'docs/adr/0000-template.md and ADR-0001: a "Verified premises" section after Context, required from ADR-0033 on'
+    - 'xtask/src/adr.rs: cargo xtask adr fails on an ADR numbered 0033 or above, or a template, without that section in its place'
+    - 'CLAUDE.md, "What not to do": the rule in one item'
+    acceptance:
+    - 'The adr tests in xtask show an ADR from 0033 on without the section, or with it out of place, failing, a template without it failing, and the existing ADRs passing'
+    verify:
+    - 'cargo xtask adr; cargo nextest run -p xtask adr'

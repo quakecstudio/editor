@@ -1,6 +1,6 @@
 # Development discipline
 
-Read before design, implementation or review work. Adapted from vouch's rules; each one
+Read before design, planning, implementation or review work. Adapted from vouch's rules; each one
 came from a session that went wrong without it.
 
 ## Design
@@ -65,3 +65,30 @@ came from a session that went wrong without it.
     at the files: modification times, new commits, `target/` activity.
 14. **One writer per working tree.** Parallel agents use separate worktrees. To hand work
     over, stop the first agent and save its diff before the next one starts.
+
+## Plans and premises
+
+Added after the compiler split (ADR-0032, L-110, 2026-12-07): the ADR claimed a set of
+diagnostics came only from code generation, nobody checked, and the claim failed three times
+partway through the work, each time as a new question to Justin.
+
+15. **Prove every premise before proposing.** An ADR, a plan change or a multi-issue plan
+    rests on facts about the code ("only code generation raises these diagnostics", "nothing
+    else reads this field"). Before it goes to Justin, check each one with a command and write
+    down the command and its result: in an ADR, under "Verified premises". Read every test
+    that pins the behaviour, including the cases where it appears next to an error, and check
+    whether it changes what the code does next. Measure a cost with a probe; never estimate
+    it. A premise that was not checked is labelled unverified.
+16. **Inventory before a refactor.** Before moving or deleting code, list every site it
+    touches with a script (`rg`, `ast-grep`, the compiler), classify each one, and put the
+    list in the issue or the PR. A site found halfway through is a site the plan missed.
+17. **Hardest step first.** Before the plan is written, try its riskiest step as a throwaway
+    spike. The plan is built on what the spike showed, not on what was expected.
+18. **One broken premise means re-check them all.** When a premise fails partway through,
+    stop. Check every remaining step for the same kind of problem, then report everything
+    found in one message, with the options for each. Never surface blockers one question at
+    a time.
+19. **Plain words.** Messages, issues and PR bodies for Justin say what the code does in
+    ordinary language ("turns the checked code into progs.dat instructions"), not compiler or
+    project jargon ("lowering"). Explain a term the reader may not know the first time it is
+    used.
