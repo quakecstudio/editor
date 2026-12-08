@@ -655,10 +655,10 @@ impl Checker<'_> {
         })
     }
 
-    /// Records on the statement at `span` the jump [`Checker::branch`] chose, the float's or
-    /// string's one a target without it compares instead (FTEF-30.19), for the lowering.
+    /// Records on the statement at `span` the jump [`Checker::branch`] chose by the condition's
+    /// type, for the lowering.
     fn record_jump(&mut self, span: Span) {
-        if let Some(op) = self.branch_compared.take().or(self.branch_op) {
+        if let Some(op) = self.branch_chosen.take() {
             self.opcodes.insert((span.start, span.end), op);
         }
     }
@@ -850,7 +850,8 @@ impl Checker<'_> {
                     None => (Op::IfnotI, None),
                 };
                 self.branch_condition = condition;
-                self.opcodes.insert((span.start, span.end), op);
+                // The node records the `IFNOT` itself, which the lowering shortens.
+                self.opcodes.insert((span.start, span.end), Op::IfnotI);
                 Some(self.jump(Step::Branch, op, None, line))
             }
             None => None,
@@ -1180,10 +1181,10 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// Records on the `case` at `span` the jump [`Checker::branch`] chose for it, the float's or
-    /// string's one a target without it compares instead (FTEF-30.19), for the lowering.
+    /// Records on the `case` at `span` the jump [`Checker::branch`] chose for it by the
+    /// condition's type, for the lowering.
     fn record_case_jump(&mut self, span: Span) {
-        if let Some(op) = self.branch_compared.take().or(self.branch_op) {
+        if let Some(op) = self.branch_chosen.take() {
             self.tree.set_case_opcode(span, op);
         }
     }

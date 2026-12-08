@@ -44,10 +44,10 @@ pub(super) struct Checker<'e> {
     pub(super) not_of_return: Option<(u32, Option<u32>)>,
     /// The opcode of the jump the last [`Checker::branch`] tested for, `IF` or `IFNOT`.
     pub(super) branch_op: Option<Op>,
-    /// The float's or string's jump the last [`Checker::branch`] chose for a target that lacks
-    /// it, which it tested by a comparison with 0 instead (FTEF-30.19): the jump the
-    /// statement's node records for the lowering.
-    pub(super) branch_compared: Option<Op>,
+    /// The jump the last [`Checker::branch`] chose by the condition's type, before a `NOT` it
+    /// drops (FTEF-34.16) or a comparison with 0 it makes (FTEF-30.19): the jump the
+    /// statement's node records, which the lowering shortens or compares as FTEQCC does.
+    pub(super) branch_chosen: Option<Op>,
     /// What the conditional jump the last [`Checker::branch`] chose tests.
     pub(super) branch_condition: Option<ir::Name>,
     /// The bytes of each string literal the generated body names, by [`ir::Name::String`].
@@ -155,7 +155,7 @@ impl<'e> Checker<'e> {
             live_return: None,
             not_of_return: None,
             branch_op: None,
-            branch_compared: None,
+            branch_chosen: None,
             branch_condition: None,
             strings: Vec::new(),
             translated_at: Vec::new(),

@@ -195,6 +195,7 @@ impl Checker<'_> {
     }
 
     pub(super) fn branch(&mut self, value: &Value, jump: Jump, span: Span) -> Result<(), Fatal> {
+        self.branch_chosen = None;
         let Some(etype) = self.env.shape(&value.ty).map(|shape| shape.etype) else {
             return Ok(());
         };
@@ -264,6 +265,7 @@ impl Checker<'_> {
         // `NOT_FNC` or `NOT_ENT` drops that statement and is an `IF` of its operand, a call's
         // value it read then live again.
         let mut op = tested.jump(if flipped { jump.other() } else { jump });
+        self.branch_chosen = Some(op);
         // FTE-18.13: a call's value still live is copied before the jump looks for a `NOT` to
         // drop, which the copy then follows; a `NOT` it drops makes its own call's value live
         // again, copied below.
@@ -283,11 +285,9 @@ impl Checker<'_> {
         // A float's or a string's jump the target lacks is the integer one of a comparison
         // with 0 (`QCC_PR_StatementFlags`: `var_a = QCC_PR_Statement(&pr_opcodes[OP_NE_F],
         // var_a, tmp, NULL); op = &pr_opcodes[OP_IFNOT_I];`, FTEF-27.9).
-        self.branch_compared = None;
         if let Some((compare, zero)) = tested.compared()
             && !self.env.target_at(span.start).valid(op)
         {
-            self.branch_compared = Some(op);
             // `tmp = QCC_MakeFloatConst(0); tmp.cast = type_string;` for a string's.
             let zero = Value {
                 ty: value.ty.clone(),
@@ -421,8 +421,10 @@ impl Checker<'_> {
         // The jump `branch` chose: `OP_IF_I` of a vector's `!v` under `ifvector`, or of a `NOT`
         // the short `IFNOT` dropped (FTEF-34.16).
         let op = self.branch_op.take().unwrap_or(Op::IfnotI);
-        // The jump chosen, which the ternary's node records.
-        self.opcodes.insert((span.start, span.end), op);
+        // The jump chosen by the condition's type, which the ternary's node records.
+        if let Some(chosen) = self.branch_chosen.take() {
+            self.opcodes.insert((span.start, span.end), chosen);
+        }
         self.generate(op, span);
         let jump = self.last_made();
         let tested = self.branch_condition.take();

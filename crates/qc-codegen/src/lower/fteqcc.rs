@@ -485,6 +485,31 @@ enum Taken {
     WhenHolds,
 }
 
+/// FTEF-34.16: the `IF` the `IFNOT` `jump` of a condition the `NOT` `not` made is shortened
+/// to, testing the `NOT`'s operand, `QCC_PR_StatementFlags`: `OP_IFNOT_I` shortens `NOT_F`,
+/// `NOT_FNC` and `NOT_ENT`, to `OP_IF_F` for a `NOT_F` where the target has it (`if_f`) and
+/// `OP_IF_I` otherwise; `OP_IFNOT_F` shortens `NOT_F` to `OP_IF_F`, and `OP_IFNOT_S` `NOT_S`
+/// to `OP_IF_S`; any other pair is not shortened.
+const fn shortened(jump: Op, not: Op, if_f: bool) -> Option<Op> {
+    match (jump, not) {
+        (Op::IfnotI, Op::NotF) if if_f => Some(Op::IfF),
+        (Op::IfnotI, Op::NotF | Op::NotFnc | Op::NotEnt) => Some(Op::IfI),
+        (Op::IfnotF, Op::NotF) => Some(Op::IfF),
+        (Op::IfnotS, Op::NotS) => Some(Op::IfS),
+        _ => None,
+    }
+}
+
+/// Whether a jump may drop the `NOT` that made its condition (FTEF-34.16).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NotBefore {
+    /// An `IFNOT` of it drops it and is the `IF` of its operand.
+    Droppable,
+    /// The condition is the value read after the jump, as `&&`'s, `||`'s and `c ?: b`'s
+    /// left operand is (`QCC_Generate_OP_IFNOT(lhsd, true)`), so it stays.
+    Kept,
+}
+
 impl<'t> Fteqcc<'t, '_> {
     /// `QCC_PR_ParseFunctionBody`: the body's statements, then its `DONE` (QC-13.7).
     fn body(&mut self) -> Lowered<()> {
@@ -1627,13 +1652,9 @@ impl<'t> Fteqcc<'t, '_> {
             // FTEF-34.2: `if !(c)` of a float or a string tests `!c` as `if` tests a condition.
             let tested = self.value(condition)?;
             let made = self.not_of(not, tested);
-            self.jump_of(condition, made, op, Taken::WhenFails, LiveCall::Copied)?
+            self.jump_of(condition, made, op, NotBefore::Droppable, LiveCall::Copied)?
         } else {
-            let taken = match outcome {
-                Outcome::Holds => Taken::WhenFails,
-                Outcome::Fails => Taken::WhenHolds,
-            };
-            self.test(condition, op, taken, LiveCall::Copied)?
+            self.test(condition, op, NotBefore::Droppable, LiveCall::Copied)?
         };
         self.statement(self.node(then)?)?;
         let Some(otherwise) = otherwise else {
@@ -1740,11 +1761,7 @@ impl<'t> Fteqcc<'t, '_> {
             (zero == (outcome == Outcome::Holds)).then(|| self.jump(Op::Goto, None))
         } else {
             let op = node.typed.opcode.ok_or(gap)?;
-            let taken = match outcome {
-                Outcome::Holds => Taken::WhenFails,
-                Outcome::Fails => Taken::WhenHolds,
-            };
-            Some(self.test(condition, op, taken, LiveCall::Copied)?)
+            Some(self.test(condition, op, NotBefore::Droppable, LiveCall::Copied)?)
         };
         self.loops.push(Loop::default());
         self.statement(self.node(*body)?)?;
@@ -1782,11 +1799,7 @@ impl<'t> Fteqcc<'t, '_> {
             }
         } else {
             let op = node.typed.opcode.ok_or(gap)?;
-            let taken = match outcome {
-                Outcome::Holds => Taken::WhenHolds,
-                Outcome::Fails => Taken::WhenFails,
-            };
-            let test = self.test(condition, op, taken, LiveCall::Copied)?;
+            let test = self.test(condition, op, NotBefore::Droppable, LiveCall::Copied)?;
             self.target(test, top);
         }
         self.close_loop(at)
@@ -1824,7 +1837,12 @@ impl<'t> Fteqcc<'t, '_> {
                     self.value(self.node(id)?)?;
                 }
                 let op = node.typed.opcode.ok_or(gap)?;
-                Some(self.test(self.node(*last)?, op, Taken::WhenFails, LiveCall::Tested)?)
+                Some(self.test(
+                    self.node(*last)?,
+                    op,
+                    NotBefore::Droppable,
+                    LiveCall::Tested,
+                )?)
             }
             None => None,
         };
@@ -1959,7 +1977,13 @@ impl<'t> Fteqcc<'t, '_> {
                         .is_some_and(|c| matches!(c.words(), [0, ..])) =>
                 {
                     let op = case.op.ok_or(gap)?;
-                    self.jump_of(scrutinee, tested, op, Taken::WhenFails, LiveCall::Copied)?
+                    self.jump_of(
+                        scrutinee,
+                        tested,
+                        op,
+                        NotBefore::Droppable,
+                        LiveCall::Copied,
+                    )?
                 }
                 ([_], [value], Op::Goto) => {
                     let eq = match self.function.index.etype(ty) {
@@ -2018,14 +2042,13 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(())
     }
 
-    /// FTEF-34.16: the jump `op` the check chose of `condition`, for a statement whose jump is
-    /// `taken` on that outcome; its index, its target to be set. A call's value still live is
-    /// copied before the jump, or for `call` [`LiveCall::Tested`] tested and left live
-    /// (FTE-18.13). An `IF` the check chose for an `IFNOT` dropped the
-    /// `NOT` that made the condition, and tests its operand; what the `NOT` named is still made.
-    fn test(&mut self, condition: &Node, op: Op, taken: Taken, call: LiveCall) -> Lowered<usize> {
+    /// The jump `op` the check chose of `condition` by its type; its index, its target to be
+    /// set. A call's value still live is copied before the jump, or for `call`
+    /// [`LiveCall::Tested`] tested and left live (FTE-18.13); an `IFNOT` drops a `NOT` before
+    /// it as `not` lets it (FTEF-34.16).
+    fn test(&mut self, condition: &Node, op: Op, not: NotBefore, call: LiveCall) -> Lowered<usize> {
         let tested = self.value(condition)?;
-        self.jump_of(condition, tested, op, taken, call)
+        self.jump_of(condition, tested, op, not, call)
     }
 
     /// The jump `op` of `condition`, read as `tested`, as [`Fteqcc::test`] makes it. A vector
@@ -2036,7 +2059,7 @@ impl<'t> Fteqcc<'t, '_> {
         condition: &Node,
         tested: Name,
         op: Op,
-        taken: Taken,
+        not: NotBefore,
         call: LiveCall,
     ) -> Lowered<usize> {
         if condition.typed.ty == Some(Type::Simple(SimpleType::Vector))
@@ -2054,19 +2077,19 @@ impl<'t> Fteqcc<'t, '_> {
             });
             return Ok(self.jump(op, Some(made)));
         }
-        self.jump_on(condition, tested, op, taken, call)
+        self.jump_on(condition, tested, op, not, call)
     }
 
     /// The jump `op` of `condition`, read as `tested`, once [`Fteqcc::jump_of`] has made a
-    /// vector's `NOT_V`: a call's value still live copied first, an `IF` of a `NOT` the statement
-    /// before made shortened to the other jump of its operand (FTEF-34.16), and a float's or a
-    /// string's jump the target lacks a comparison with 0 (FTEF-30.19).
+    /// vector's `NOT_V`: a call's value still live copied first, an `IFNOT` of a `NOT` the
+    /// statement before made shortened to the `IF` of its operand (FTEF-34.16), and a float's or
+    /// a string's jump the target lacks a comparison with 0 (FTEF-30.19).
     fn jump_on(
         &mut self,
         condition: &Node,
         mut tested: Name,
-        op: Op,
-        taken: Taken,
+        mut op: Op,
+        not: NotBefore,
         call: LiveCall,
     ) -> Lowered<usize> {
         if self.live.is_some() && call == LiveCall::Copied {
@@ -2074,15 +2097,13 @@ impl<'t> Fteqcc<'t, '_> {
             self.clobber();
             tested = self.renamed(tested, mark);
         }
-        if taken == Taken::WhenFails
-            && matches!(op, Op::IfI | Op::IfF | Op::IfS)
-            && let Some(not) = self.made_last(tested)
-            && matches!(
-                not.op,
-                Op::NotF | Op::NotV | Op::NotS | Op::NotEnt | Op::NotFnc
-            )
+        let if_f = self.context_target(condition).valid(Op::IfF);
+        if not == NotBefore::Droppable
+            && let Some(made) = self.made_last(tested)
+            && let Some(short) = shortened(op, made.op, if_f)
         {
-            let not = *not;
+            let not = *made;
+            op = short;
             self.body.statements.pop();
             let at = self.next();
             let effects = not.effects(StatementIndex::new(at));
@@ -4257,7 +4278,7 @@ impl<'t> Fteqcc<'t, '_> {
         let op = self.branch_op(node, etype, taken, gap)?;
         // `QCC_Generate_OP_IFNOT(lhsd, true)`: the operand is preserved, so no `NOT` before it
         // is dropped (FTEF-34.16).
-        let at = self.jump_on(lhs, value.0, op, Taken::WhenHolds, LiveCall::Copied)?;
+        let at = self.jump_on(lhs, value.0, op, NotBefore::Kept, LiveCall::Copied)?;
         Ok((value, made, Some(at)))
     }
 
@@ -4378,7 +4399,7 @@ impl<'t> Fteqcc<'t, '_> {
         let op = node.typed.opcode.ok_or(gap)?;
         let (test, (value, first_etype), by_size) = match first {
             Some(first) => {
-                let test = self.test(condition, op, Taken::WhenFails, LiveCall::Copied)?;
+                let test = self.test(condition, op, NotBefore::Droppable, LiveCall::Copied)?;
                 let (value, etype) = self.ternary_arm(node, first, gap)?;
                 // `switch(r.cast->size)`: the first arm is stored by its size; one of more than
                 // three words is "oversized ternary result" (FTEF-30.10).
@@ -4396,7 +4417,7 @@ impl<'t> Fteqcc<'t, '_> {
             None => {
                 let read = self.value(condition)?;
                 let mark = self.copies.len();
-                let test = self.jump_of(condition, read, op, Taken::WhenHolds, LiveCall::Copied)?;
+                let test = self.jump_of(condition, read, op, NotBefore::Kept, LiveCall::Copied)?;
                 let etype = condition.typed.etype.ok_or(gap)?;
                 let by_size = if etype.words() >= VECTOR_WORDS {
                     Op::StoreV
