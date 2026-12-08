@@ -18,9 +18,6 @@ use crate::check::constant::Constant;
 use crate::check::emulate::conversion_opcodes;
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
-use crate::check::opcodes::row;
-use crate::check::statement::Moved;
-use crate::ir;
 use crate::ty::Type;
 
 /// Which of FTEQCC's tests of a value is made.
@@ -161,13 +158,8 @@ impl Checker<'_> {
     /// dropped one. `QCC_PR_StatementFlags`: `OP_IFNOT_I` shortens `NOT_F`, `NOT_FNC` and
     /// `NOT_ENT`, to `OP_IF_F` for a `NOT_F` where the target has it and `OP_IF_I` otherwise;
     /// `OP_IFNOT_F` shortens `NOT_F` to `OP_IF_F`, and `OP_IFNOT_S` `NOT_S` to `OP_IF_S`.
-    pub(super) fn drops_not(
-        &mut self,
-        value: &Value,
-        jump: Op,
-        span: Span,
-    ) -> Option<(Op, Option<ir::Name>)> {
-        let not = self.generated.last().map(|statement| statement.op)?;
+    pub(super) fn drops_not(&mut self, value: &Value, jump: Op, span: Span) -> Option<Op> {
+        let not = self.last_op?;
         let short = match (jump, not) {
             (Op::IfnotI, Op::NotF) if self.env.target_at(span.start).valid(Op::IfF) => Op::IfF,
             (Op::IfnotI, Op::NotF | Op::NotFnc | Op::NotEnt) => Op::IfI,
@@ -180,26 +172,16 @@ impl Checker<'_> {
         if !drops {
             return None;
         }
-        // The `NOT`'s temporary, and what it named, are still made.
-        let last = self.generated.len().saturating_sub(1);
-        let effects = self.dropped_effects(last);
-        let dropped = self.generated.pop();
-        let at = self.next_made();
-        self.effects
-            .extend(effects.into_iter().map(|effect| (at, effect)));
-        if let Some((words, call)) = self.not_of_return.take() {
-            self.live_return = Some(words);
-            self.live_call = call;
-        }
-        Some((short, dropped.and_then(|statement| statement.a)))
+        self.live_return |= self.not_of_return;
+        self.wrote();
+        Some(short)
     }
 
-    pub(super) fn branch(&mut self, value: &Value, jump: Jump, span: Span) -> Result<(), Fatal> {
+    pub(super) fn branch(&mut self, value: &Value, jump: Jump, span: Span) -> Result<Op, Fatal> {
         self.branch_chosen = None;
         let Some(etype) = self.env.shape(&value.ty).map(|shape| shape.etype) else {
-            return Ok(());
+            return Ok(Op::IfnotI);
         };
-        let mut condition = self.name_of(value);
         let mut flipped = false;
         let mut tested = Tests::Integer;
         match etype {
@@ -223,7 +205,7 @@ impl Checker<'_> {
             }
             // `OP_NOT_V`, then the other jump: `OP_IF_I` for `IFNOT`, `OP_IFNOT_I` for `IF`.
             Etype::Vector if self.env.flags_at(span.start).has(FteFlag::Ifvector) => {
-                condition = self.emit(Op::NotV, value, &Value::unknown(), span)?.name();
+                self.emit(Op::NotV, value, &Value::unknown(), span)?;
                 flipped = true;
             }
             // `QCC_Generate_OP_IF` tests the first element with no warning.
@@ -234,19 +216,11 @@ impl Checker<'_> {
                 self.env.report(Code::W0246, span, message.to_owned());
             }
             Etype::Double => {
-                condition = self
-                    .emit(
-                        Op::NeD,
-                        value,
-                        &Value::constant(Constant::double(0.0)),
-                        span,
-                    )?
-                    .name();
+                let zero = Value::constant(Constant::double(0.0));
+                self.emit(Op::NeD, value, &zero, span)?;
             }
             Etype::Int64 | Etype::Uint64 => {
-                condition = self
-                    .emit(Op::NeI64, value, &Value::constant(Constant::int64(0)), span)?
-                    .name();
+                self.emit(Op::NeI64, value, &Value::constant(Constant::int64(0)), span)?;
             }
             Etype::Variant | Etype::Struct | Etype::Union | Etype::Void | Etype::Enum => {
                 let message = format!("conditional type mismatch: {}", etype.basic_name());
@@ -269,18 +243,12 @@ impl Checker<'_> {
         // FTE-18.13: a call's value still live is copied before the jump looks for a `NOT` to
         // drop, which the copy then follows; a `NOT` it drops makes its own call's value live
         // again, copied below.
-        let live = self.live_return.is_some();
-        let call = self.live_call;
         self.clobber_return();
-        if live {
-            condition = self.copied(condition, call);
-        }
         if jump == Jump::IfNot
             && !self.keeps_condition
-            && let Some((short, operand)) = self.drops_not(value, op, span)
+            && let Some(short) = self.drops_not(value, op, span)
         {
             op = short;
-            condition = operand;
         }
         // A float's or a string's jump the target lacks is the integer one of a comparison
         // with 0 (`QCC_PR_StatementFlags`: `var_a = QCC_PR_Statement(&pr_opcodes[OP_NE_F],
@@ -293,32 +261,16 @@ impl Checker<'_> {
                 ty: value.ty.clone(),
                 ..Value::constant(zero)
             };
-            let before = self.generated.len();
-            let compared = self.emit(compare, value, &zero, span)?;
-            // The operand of a `NOT` the jump dropped, not the temporary it made; a comparison
-            // of constants folds and is no statement.
-            if self.generated.len() > before
-                && let Some(statement) = self.generated.last_mut()
-            {
-                statement.a = condition;
-            }
-            condition = compared.name();
+            self.emit(compare, value, &zero, span)?;
             op = Tests::Integer.jump(if matches!(op, Op::IfF | Op::IfS) {
                 Jump::If
             } else {
                 Jump::IfNot
             });
         }
-        self.branch_op = Some(op);
         // FTE-18.13: the jump copies a call's value still to be read, its own condition's too.
-        let copies = self.live_return.is_some();
-        let call = self.live_call;
         self.clobber_return();
-        if copies {
-            condition = self.copied(condition, call);
-        }
-        self.branch_condition = condition;
-        Ok(())
+        Ok(op)
     }
 
     /// FTEF-30.3: `c ? a : b` and `c ?: b`. The condition is tested (FTEF-30.21); an integer arm
@@ -332,21 +284,21 @@ impl Checker<'_> {
         // each is a function of its own, so that a nested ternary's frame stays small (QC-27.15).
         let span = ternary.syntax().span();
         let (middle, last) = ternary.arms();
-        let test = match self.ternary_condition(ternary, span) {
-            Ok(Tested::Jump(test)) => test,
-            Ok(Tested::Kept(kept, test)) => return self.ternary_last(*kept, test, last, span),
+        match self.ternary_condition(ternary, span) {
+            Ok(Tested::Jump) => {}
+            Ok(Tested::Kept(kept)) => return self.ternary_last(*kept, last, span),
             Ok(Tested::Constant(condition, constant)) => {
                 return self.constant_ternary(*condition, constant, middle, last);
             }
             Err(fatal) => return Err(fatal),
-        };
+        }
         let before = self.emitted;
         let kept = match self.value(middle) {
             Ok(value) => self.middle_arm(value, before, span),
             Err(fatal) => Err(fatal),
         };
         match kept {
-            Ok(kept) => self.ternary_last(kept, test, last, span),
+            Ok(kept) => self.ternary_last(kept, last, span),
             Err(fatal) => Err(fatal),
         }
     }
@@ -369,103 +321,67 @@ impl Checker<'_> {
             return Ok(Tested::Constant(Box::new(condition), constant));
         }
         if middle {
-            return self.test_condition(&condition, span).map(Tested::Jump);
+            return self.test_condition(&condition, span).map(|()| Tested::Jump);
         }
-        let mut test = None;
-        let kept = self.condition_arm(condition, &mut test, span)?;
-        Ok(Tested::Kept(Box::new(kept), test))
+        let kept = self.condition_arm(condition, span)?;
+        Ok(Tested::Kept(Box::new(kept)))
     }
 
-    /// A ternary's `GOTO` past its last arm, the arm, and the jumps named; a function of its
-    /// own, so that what it holds is not in the frame the middle arm's nesting adds (QC-27.15).
+    /// A ternary's `GOTO` past its last arm, and the arm; a function of its own, so that what
+    /// it holds is not in the frame the middle arm's nesting adds (QC-27.15).
     #[inline(never)]
     fn ternary_last(
         &mut self,
-        (kept, kept_null, result): (Value, bool, Option<u32>),
-        test: Option<u32>,
+        kept: (Value, bool),
         last: Option<ast::Expr>,
         span: Span,
     ) -> Checked {
         self.generate(Op::Goto, span);
-        let goto = self.last_made();
         let before = self.emitted;
-        let value = match self.value(last) {
-            Ok(other) => self.last_arm((kept, kept_null), other, before, result, span),
+        match self.value(last) {
+            Ok(other) => self.last_arm(kept, other, before, span),
             Err(fatal) => Err(fatal),
-        }?;
-        self.name_ternary_jumps(test, goto);
-        Ok(Value {
-            made: result,
-            ..value
-        })
-    }
-
-    /// Names the jumps of a `?:`: the test's `IFNOT` to the last arm, after the `GOTO` at
-    /// `goto`, and the `GOTO` to the end.
-    fn name_ternary_jumps(&mut self, test: Option<u32>, goto: Option<u32>) {
-        let end = self.next_made();
-        let after_goto = goto.map(|goto| goto.saturating_add(1));
-        let at = |index: Option<u32>| index.and_then(|index| usize::try_from(index).ok());
-        if let Some(statement) = at(test).and_then(|index| self.generated.get_mut(index)) {
-            statement.b = after_goto.map(ir::Name::Jump);
-        }
-        if let Some(statement) = at(goto).and_then(|index| self.generated.get_mut(index)) {
-            statement.a = Some(ir::Name::Jump(end));
         }
     }
 
     /// The `IFNOT` (or `IF` of a vector under `ifvector`) that skips the first arm.
     #[inline(never)]
-    fn test_condition(&mut self, condition: &Value, span: Span) -> Result<Option<u32>, Fatal> {
-        self.branch(condition, Jump::IfNot, span)?;
-        // The jump `branch` chose: `OP_IF_I` of a vector's `!v` under `ifvector`, or of a `NOT`
-        // the short `IFNOT` dropped (FTEF-34.16).
-        let op = self.branch_op.take().unwrap_or(Op::IfnotI);
+    fn test_condition(&mut self, condition: &Value, span: Span) -> Result<(), Fatal> {
+        let op = self.branch(condition, Jump::IfNot, span)?;
         // The jump chosen by the condition's type, which the ternary's node records.
         if let Some(chosen) = self.branch_chosen.take() {
             self.opcodes.insert((span.start, span.end), chosen);
         }
         self.generate(op, span);
-        let jump = self.last_made();
-        let tested = self.branch_condition.take();
-        if let Some(statement) = self.generated.last_mut() {
-            statement.a = tested;
-        }
-        Ok(jump)
+        Ok(())
     }
 
-    /// `c ?: b`: the condition stored as the first arm, whether it is a null, and the
-    /// generated statement whose value is the result; `test` the test's `IFNOT`.
+    /// `c ?: b`: the condition stored as the first arm, and whether it is a null.
     #[inline(never)]
-    fn condition_arm(
-        &mut self,
-        condition: Value,
-        test: &mut Option<u32>,
-        span: Span,
-    ) -> Result<(Value, bool, Option<u32>), Fatal> {
+    fn condition_arm(&mut self, condition: Value, span: Span) -> Result<(Value, bool), Fatal> {
         // FTEF-34.16: the condition is the value too, so the `NOT` that made it is kept.
         self.keeps_condition = true;
         let tested = self.test_condition(&condition, span);
         self.keeps_condition = false;
-        *test = tested?;
+        tested?;
         let null = condition.known().is_some_and(Constant::null);
         // `(r.cast->size>=3)?OP_STORE_V:OP_STORE_F`, after the `IFNOT`.
         let words = self.env.layout(&condition.ty).map_or(1, |l| l.words);
         let op = if words >= 3 { Op::StoreV } else { Op::StoreF };
         self.clobber_returned(Some(op), &condition, span)?;
-        let result = self.arm_store(Some(op), &condition, self.emitted, None, span)?;
-        Ok((condition, null, result))
+        self.arm_store(Some(op), &condition, self.emitted, span)?;
+        Ok((condition, null))
     }
 
-    /// The middle arm read since `before` emitted statements, stored by its size, whether it
-    /// is a null, and the generated statement whose value is the result.
+    /// The middle arm read since `before` emitted statements, stored by its size, and whether
+    /// it is a null.
     #[inline(never)]
     fn middle_arm(
         &mut self,
         value: Value,
         before: usize,
         span: Span,
-    ) -> Result<(Value, bool, Option<u32>), Fatal> {
+    ) -> Result<(Value, bool), Fatal> {
         let value = self.stored_arm(value, span)?;
         let null = value.known().is_some_and(Constant::null);
         // `switch(r.cast->size)`: the first arm is stored by its size, and one of more than three
@@ -482,37 +398,33 @@ impl Checker<'_> {
             }
         };
         self.clobber_returned(op, &value, span)?;
-        let result = self.arm_store(op, &value, before, None, span)?;
-        Ok((value, null, result))
+        self.arm_store(op, &value, before, span)?;
+        Ok((value, null))
     }
 
-    /// The last arm read since `before` emitted statements, stored by its type to the first
-    /// arm's `result`, after the arms' types are compared.
+    /// The last arm read since `before` emitted statements, stored by its type after the arms'
+    /// types are compared.
     #[inline(never)]
     fn last_arm(
         &mut self,
         (kept, kept_null): (Value, bool),
         other: Value,
         before: usize,
-        result: Option<u32>,
         span: Span,
     ) -> Checked {
         let other = self.stored_arm(other, span)?;
         // `QCC_StoreToSRef(r, val, val.cast, false, true)`: by the last arm's type, one copied
         // by its size word by word with plain statements, which fold into nothing.
         let by_size = self.copied_by_size(&other.ty);
-        let steps = self.store_steps(by_size, &other.ty, span);
         // A type with a case of its own is one `QCC_PR_StatementFlags`, which emulates an
         // opcode the target lacks.
         let op = by_size
             .is_none()
             .then(|| Self::store_op(self.etype_of(&other.ty)));
         let stored = other.clone();
-        let value =
-            self.compare_then_store((kept, kept_null), other, op, (before, result), span)?;
+        let value = self.compare_then_store((kept, kept_null), other, op, before, span)?;
         if op.is_none() && stored.ty != Type::Unknown {
-            let into = result.map(ir::Name::Made);
-            if !self.copy_steps(&stored, into, &steps) {}
+            self.copy_steps(&stored);
         }
         Ok(value)
     }
@@ -554,7 +466,7 @@ impl Checker<'_> {
         (kept, kept_null): (Value, bool),
         other: Value,
         op: Option<Op>,
-        (before, result): (usize, Option<u32>),
+        before: usize,
         span: Span,
     ) -> Checked {
         // FTEF-30.18: mixed arms, as `QCC_PR_RefExpression` reconciles them: a float first arm
@@ -575,32 +487,9 @@ impl Checker<'_> {
             }
             _ => (other, op),
         };
-        let first_store = result
-            .and_then(|at| usize::try_from(at).ok())
-            .filter(|&at| {
-                self.generated
-                    .get(at)
-                    .is_some_and(|s| matches!(s.op, Op::StoreF | Op::StoreI))
-            });
-        match (kept_etype, self.etype_of(&other.ty)) {
-            (a, b) if a == b => {}
-            (Some(Etype::Integer), Some(Etype::Float))
-                if !is_truth(&kept.ty) && !is_truth(&other.ty) =>
-            {
-                if let Some(store) = first_store.and_then(|at| self.generated.get_mut(at)) {
-                    store.op = Op::StoreIf
-                }
-            }
-            (
-                Some(Etype::Integer | Etype::Uint | Etype::Int64 | Etype::Uint64),
-                Some(Etype::Integer | Etype::Uint | Etype::Int64 | Etype::Uint64),
-            ) if kept_etype.map(Etype::words) == self.etype_of(&other.ty).map(Etype::words) => {}
-            // Arms of two other basic types are reconciled in ways the body does not follow.
-            _ => {}
-        }
         let stored = other.clone();
         let value = self.arms(kept, kept_null, other, span)?;
-        self.arm_store(op, &stored, before, result, span)?;
+        self.arm_store(op, &stored, before, span)?;
         Ok(value)
     }
 
@@ -608,23 +497,10 @@ impl Checker<'_> {
     /// the aliases, a call's return value among them, to temporaries first (`QCC_ClobberDef`).
     fn clobber_returned(&mut self, op: Option<Op>, value: &Value, span: Span) -> Result<(), Fatal> {
         if let Some(op) = op.filter(|_| value.returned) {
-            // FTE-18.13: the copy is of the call's whole value, a vector's by `STORE_V`, though
-            // the arm reads one word of it (`QCC_ClobberDef`).
-            let op = match self.live_return {
-                Some(3) => Op::StoreV,
-                Some(_) => Op::StoreF,
-                None => op,
-            };
             let operand = Value::of(value.ty.clone());
             self.emit(op, &operand, &operand, span)?;
-            let copy = self.last_made();
-            self.name_last(op, Some(ir::Name::Return), copy.map(ir::Name::Made));
-            if let (Some(call), Some(copy)) = (value.call, copy) {
-                self.copies.push((call, copy));
-            }
             // The copy is `QCC_ClobberDef`'s, after which the return global holds nothing live.
-            self.live_return = None;
-            self.live_call = None;
+            self.live_return = false;
         }
         Ok(())
     }
@@ -632,42 +508,32 @@ impl Checker<'_> {
     /// FTEF-30.3: an arm's store, `op` through `QCC_PR_StatementFlags`, which folds it into the
     /// statement that made the arm's temporary when the arm made one since `before` emitted
     /// statements (`opt_assignments`); a call's return value is no such temporary (FTEF-30.13).
-    /// The store writes the value of the generated statement `into`, the first arm's, or for
-    /// the first arm its own; returns the statement whose value the store wrote.
     fn arm_store(
         &mut self,
         op: Option<Op>,
         value: &Value,
         before: usize,
-        into: Option<u32>,
         span: Span,
-    ) -> Result<Option<u32>, Fatal> {
+    ) -> Result<(), Fatal> {
         let folded = value.temp.is_some()
             && value.temp == self.last_temp
             && self.emitted > before
             && !value.returned;
         if folded {
-            if into.is_some() {
-                self.fold_into(value, into.map(ir::Name::Made));
-            }
-            return Ok(into.or(value.made));
+            return Ok(());
         }
         let Some(op) = op.filter(|_| value.ty != Type::Unknown) else {
-            return Ok(into);
+            return Ok(());
         };
         let operand = Value::of(value.ty.clone());
-        let named = self.name_of(value);
         // The store reads a call's value out of the return global, which holds it no longer.
         if value.returned {
-            self.live_return = None;
-            self.live_call = None;
+            self.live_return = false;
         }
         self.emit(op, &operand, &operand, span)?;
-        let stored = into.or_else(|| self.last_made());
-        self.name_last(op, named, stored.map(ir::Name::Made));
         // The store made no temporary a later store folds into.
         self.last_temp = None;
-        Ok(stored)
+        Ok(())
     }
 
     /// FTEF-30.3: the type of `?:` from its arms, `kept` the condition or middle arm and
@@ -765,23 +631,23 @@ impl Checker<'_> {
     /// tested before the right operand is read: a vector under `ifvector` made its dot product
     /// with itself, a string under `ifstring` compared with `""`; then, unless it is a constant
     /// that is true, `IFNOT` of it for `&&` and `IF` for `||`, the condition kept, past the
-    /// right operand. The operand as the operator then reads it, and the jump's index.
+    /// right operand. The operand as the operator then reads it.
     pub(super) fn logic_test(
         &mut self,
         op: BinaryOp,
         lhs: Value,
         binary: &ast::BinaryExpr,
-    ) -> Result<(Value, Option<u32>), Fatal> {
+    ) -> Checked {
         let span = binary
             .op_token()
             .map_or_else(|| binary.syntax().span(), |t| t.span());
         let flags = self.env.flags_at(span.start);
         let Some(etype) = self.etype_of(&lhs.ty) else {
-            return Ok((lhs, None));
+            return Ok(lhs);
         };
         let words = self.env.layout(&lhs.ty).map(|layout| layout.words);
         if !flags.has(FteFlag::LogicopsOpt) || (words != Some(1) && etype != Etype::Vector) {
-            return Ok((lhs, None));
+            return Ok(lhs);
         }
         let mut lhs = lhs;
         if etype == Etype::Vector && flags.has(FteFlag::Ifvector) {
@@ -789,16 +655,12 @@ impl Checker<'_> {
         }
         if etype == Etype::String && flags.has(FteFlag::Ifstring) {
             // `QCC_MakeStringConst("")`.
-            let empty = Value {
-                string: u32::try_from(self.strings.len()).ok(),
-                ..Value::constant(Constant::string(true))
-            };
-            self.strings.push(Vec::new());
+            let empty = Value::constant(Constant::string(true));
             lhs = self.emit(Op::NeS, &lhs, &empty, span)?;
         }
         // `if (!QCC_Eval_Truth(QCC_SRef_EvalConst(lhsd), lhsd.cast, false))`.
         if lhs.known().is_some_and(Constant::truth) {
-            return Ok((lhs, None));
+            return Ok(lhs);
         }
         let jump = if op == BinaryOp::And {
             Jump::IfNot
@@ -810,77 +672,11 @@ impl Checker<'_> {
         self.keeps_condition = true;
         let tested = self.branch(&lhs, jump, span);
         self.keeps_condition = false;
-        tested?;
-        let Some(op) = self.branch_op.take() else {
-            return Ok((lhs, None));
-        };
+        let op = tested?;
+        self.branch_chosen = None;
         self.generate(op, span);
         self.last_temp = None;
-        let condition = self.branch_condition.take();
-        if let Some(statement) = self.generated.last_mut() {
-            statement.a = condition;
-        }
-        Ok((lhs, self.last_made()))
-    }
-
-    /// FTEF-21.32: the jump of `&&` or `||` at `jump` once the right operand and the operands'
-    /// conversions are generated: none when it would land on the next statement, nor when one
-    /// statement with no side effect is all it would skip, which then takes its place; the
-    /// jump, and the operands as they are named after, otherwise.
-    pub(super) fn short_jump(
-        &mut self,
-        jump: u32,
-        lhs: &mut Value,
-        rhs: &mut Value,
-    ) -> Option<u32> {
-        let at = usize::try_from(jump).ok()?;
-        let skipped = self.generated.len().saturating_sub(at);
-        let pointless =
-            skipped == 1 || (skipped == 2 && !self.has_side_effects(at.saturating_add(1)));
-        if !pointless {
-            return Some(jump);
-        }
-        self.remove_made(at, Moved::Dropped);
-        for value in [lhs, rhs] {
-            value.made = value.made.map(|n| Self::earlier(n, at));
-            value.call = value.call.map(|n| Self::earlier(n, at));
-        }
-        None
-    }
-
-    /// `QCC_OpHasSideEffects` of the generated statement `at`: a call, or a statement that
-    /// writes a definition that is not a temporary.
-    fn has_side_effects(&self, at: usize) -> bool {
-        let Some(statement) = self.generated.get(at) else {
-            return false;
-        };
-        let op = statement.op;
-        if (Op::Call0..=Op::Call8).contains(&op) || (Op::Call1h..=Op::Call8h).contains(&op) {
-            return true;
-        }
-        let named = |name: Option<ir::Name>| {
-            name.is_some_and(|name| !matches!(name, ir::Name::Made(_) | ir::Name::MadeWord(..)))
-        };
-        row(op).is_some_and(|row| {
-            (named(statement.c) && row.assigns_to_c()) || (named(statement.b) && row.assigns_to_b())
-        })
-    }
-
-    /// FTEF-21.32: the jump of `&&` or `||` at `jump` lands on the operator's statement, the
-    /// last of those generated from `before`; an operator that generated none, folded, drops
-    /// every statement from the jump on (`numstatements = logicjump-statements`).
-    pub(super) fn land_logic_jump(&mut self, jump: u32, before: usize) {
-        if self.generated.len() <= before {
-            self.truncate(self.layout.mark(jump));
-            return;
-        }
-        let test = self.last_made();
-        if let Some(statement) = usize::try_from(jump)
-            .ok()
-            .and_then(|at| self.generated.get_mut(at))
-        {
-            statement.b = test.map(ir::Name::Jump);
-        }
+        Ok(lhs)
     }
 }
 
@@ -891,10 +687,10 @@ pub(super) fn is_truth(ty: &Type) -> bool {
 
 /// A ternary's condition once read (`Checker::ternary_condition`).
 enum Tested {
-    /// Tested by the `IFNOT` generated at this index, if one was.
-    Jump(Option<u32>),
-    /// Kept as the first arm, with whether it is null and its temporary, and its test.
-    Kept(Box<(Value, bool, Option<u32>)>, Option<u32>),
+    /// Tested by an `IFNOT` past the middle arm.
+    Jump,
+    /// Kept as the first arm, with whether it is null.
+    Kept(Box<(Value, bool)>),
     /// A constant, in an initialiser, which chooses the arm.
     Constant(Box<Value>, Constant),
 }

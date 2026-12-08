@@ -10,6 +10,7 @@
 
 mod fteqcc;
 mod vanilla;
+mod zeroes;
 
 use std::collections::HashMap;
 

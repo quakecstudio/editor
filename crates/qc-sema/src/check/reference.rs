@@ -21,16 +21,15 @@ use qc_syntax::c_scalar::CScalar;
 
 use crate::check::Constness;
 use crate::check::constant::Constant;
-use crate::check::emulate::written_as;
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::member::WORD_ALIGNMENT;
 use crate::check::pointer::WORD_BYTES;
 use crate::check::pointer::{IndexUnits, Pointee, int};
 use crate::check::{
-    Bitfield, ElementRef, FieldRef, Fold, MemberArray, MemberStart, RefStore, Reference, Sym, Value,
+    Bitfield, ElementRef, FieldRef, Fold, MemberArray, MemberStart, PointerRef, RefStore,
+    Reference, Sym, Value,
 };
-use crate::ir;
 use crate::ty::{SimpleType, Type};
 
 /// What an array index reads: an element, or a vector's component (whose getter takes the
@@ -62,10 +61,6 @@ impl Checker<'_> {
     /// allows (FTEF-31.2); what a pointer points at is loaded by the `OP_LOADP_*` of its type,
     /// a `void` or `variant` "ptr-to-variants must be cast to a different type before being
     /// read" (FTEF-31.3); a string's character by `OP_LOADP_C` or `OP_LOADP_U8`.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one dispatch over QCC_RefToDef's reference kinds, kept whole as FTEQCC has it"
-    )]
     pub(super) fn read(&mut self, value: Value, span: Span) -> Checked {
         if value.ty == Type::Unknown {
             return Ok(value);
@@ -148,15 +143,12 @@ impl Checker<'_> {
                     && let Reference::Field(field) = &value.reference
                 {
                     let field = field.as_ref().clone();
-                    let block = self.load_field_words(&field, &value.ty, span);
+                    self.load_field_words(&field);
                     return Ok(Value {
                         reference: Reference::Global,
                         sym: Sym::Temp,
-                        made: Some(block),
-                        word: 0,
                         temp: None,
                         returned: false,
-                        call: None,
                         ..value
                     });
                 }
@@ -177,43 +169,16 @@ impl Checker<'_> {
                 // `OP_LOAD_I` and `OP_LOAD_P` as `OP_LOAD_F`, `OP_LOAD_I64` as two plain
                 // `OP_LOAD_FLD`s (FTEF-27.9, FTEF-27.11).
                 // The value read is the load's temporary (FTEF-27.16).
-                let mut loaded = self.emit(load, &Value::unknown(), &Value::unknown(), span)?;
-                // A load the target replaces is the last statement, written as the other.
-                if loaded.made.is_none()
-                    && self
-                        .generated
-                        .last()
-                        .is_some_and(|statement| statement.op == written_as(load))
-                {
-                    loaded.made = self.last_made();
-                    let made = loaded.made.map(ir::Name::Made);
-                    if let Some(statement) = self.generated.last_mut() {
-                        statement.c = statement.c.or(made);
-                    }
-                }
-                // The load reads the entity and the field.
-                let entity = match &value.reference {
-                    Reference::Field(field) => self.copied(field.entity, field.entity_call),
-                    _ => None,
-                };
-                if let Reference::Field(field) = &value.reference
-                    && let Some(statement) = loaded
-                        .made
-                        .and_then(|made| usize::try_from(made).ok())
-                        .and_then(|made| self.generated.get_mut(made))
-                {
-                    statement.a = entity;
-                    statement.b = field.operand();
-                }
+                let loaded = self.emit(load, &Value::unknown(), &Value::unknown(), span)?;
                 // A load of a call's entity reads it out of the return global.
-                if entity == Some(ir::Name::Return) {
-                    self.live_return = None;
-                    self.live_call = None;
+                if let Reference::Field(field) = &value.reference
+                    && field.entity_returned
+                {
+                    self.live_return = false;
                 }
                 // The loaded value is the load's, which no later read loads again.
                 Ok(Value {
                     temp: loaded.temp,
-                    made: loaded.made,
                     reference: Reference::Global,
                     ..value
                 })
@@ -232,8 +197,7 @@ impl Checker<'_> {
                     }
                     index => index.clone(),
                 };
-                let named = pointer.named;
-                self.load_from_pointer(value, (named, index.as_ref()), span)
+                self.load_from_pointer(value, index.as_ref(), span)
             }
             Reference::Character(index) => {
                 let float_index = self.etype_of(&index.ty) == Some(Etype::Float);
@@ -269,39 +233,13 @@ impl Checker<'_> {
     }
 
     /// FTEF-6.34: `QCC_PR_ExpandField` of a struct or a union: its words loaded from the
-    /// entity into a temporary, three at a time by `OP_LOAD_V`, then two by `OP_LOAD_I64` where
-    /// the target has it, then one by `OP_LOAD_F`, each from the field's definition at the
-    /// word. The generated statement the temporary is made at.
-    fn load_field_words(&mut self, field: &FieldRef, ty: &Type, span: Span) -> u32 {
-        let words = self.env.layout(ty).map_or(0, |layout| layout.words);
-        let pairs = self.env.target_at(span.start).valid(Op::LoadI64);
-        let entity = self.copied(field.entity, field.entity_call);
-        let block = self.next_made();
-        self.effects.push((block, ir::Effect::Block(words)));
-        let mut at: u32 = 0;
-        while at < words {
-            let left = words.saturating_sub(at);
-            let (op, size) = if left >= VECTOR_WORDS {
-                (Op::LoadV, VECTOR_WORDS)
-            } else if left >= 2 && pairs {
-                (Op::LoadI64, 2)
-            } else {
-                (Op::LoadF, 1)
-            };
-            self.generated.push(ir::BodyStatement {
-                op,
-                a: entity,
-                b: field.operand().and_then(|name| name.word(at)),
-                c: Some(ir::Name::MadeWord(block, at)),
-            });
-            at = at.saturating_add(size);
+    /// entity into a temporary, statements that make no temporary a store folds into.
+    fn load_field_words(&mut self, field: &FieldRef) {
+        if field.entity_returned {
+            self.live_return = false;
         }
-        if entity == Some(ir::Name::Return) {
-            self.live_return = None;
-            self.live_call = None;
-        }
+        self.wrote();
         self.last_temp = None;
-        block
     }
 
     /// FTEF-2.12: a definition of an 8- or 16-bit integer, `ev_bitfld`, read as a bitfield at bit
@@ -337,13 +275,12 @@ impl Checker<'_> {
             };
             return self.extend_bits(&packed, offset, bits, span);
         }
-        let address = self.address_of(&value, span)?;
-        let named = self.name_of(&address);
+        self.address_of(&value, span)?;
         let narrow = Value {
             reference: Reference::Global,
             ..value
         };
-        self.load_from_pointer(narrow, (named, None), span)
+        self.load_from_pointer(narrow, None, span)
     }
 
     /// Whether `value` is an element of a definition that is itself an array of 8- or 16-bit
@@ -499,10 +436,9 @@ impl Checker<'_> {
             };
             let read = self.load_from_array(&components, &at, ElementKind::Element, span)?;
             if let ArrayRead::Loaded(loaded) = read {
-                let selected = self.name_of(&loaded);
                 return Ok(Value {
                     reference: Reference::Field(Box::new(FieldRef {
-                        selected,
+                        selected: Some(loaded),
                         ..field.as_ref().clone()
                     })),
                     readonly: base.readonly,
@@ -578,14 +514,10 @@ impl Checker<'_> {
                 Some(Etype::Struct | Etype::Union)
             );
             if structured && target.valid(Op::LoadaF) && !self.global {
-                let words = self
-                    .env
-                    .layout(&element.ty)
-                    .map_or(0, |layout| layout.words);
-                if let (Some(array), Some(at)) = (self.name_of(element), self.name_of(&index)) {
-                    let block = self.load_words(Words::OfArray(array), Some(at), words, span);
-                    return Ok(ArrayRead::Block(block));
-                }
+                // Its words loaded into a block, `OP_LOADA_*` of each, which no store folds into.
+                self.wrote();
+                self.last_temp = None;
+                return Ok(ArrayRead::Block);
             }
             match load {
                 Some(op) if !self.global => {
@@ -649,53 +581,21 @@ impl Checker<'_> {
         // value stored to its word (FTE-13.12).
         let size = self.env.layout(&element.ty).map_or(1, |l| l.words);
         if !self.global && size > 1 && !divided && !big_struct {
-            let block = self.struct_element(element, &float, size, span);
-            return Ok(ArrayRead::Block(block));
+            self.struct_element(&float);
+            return Ok(ArrayRead::Block);
         }
         // FTEF-19.78: the read is `ArrayGet*`'s call: the index stored to its parameter unless
         // it folds, `CALL1`, the value the call's in the return global.
         if !self.global {
-            let getter = element.sym.def().map(ir::Name::ArrayGet);
-            // FTEF-32.19: with `OP_CALL1H` the index is the call's own operand.
-            let by_operands = target.valid(Op::Call1h);
-            // A held index is not folded into, but the quotient of a vector array's is new.
-            let folds = !by_operands
-                && float.temp.is_some()
-                && float.temp == self.last_temp
-                && (!self.index_held || divided);
-            if folds {
-                self.fold_into(&float, Some(ir::Name::Parameter(0)));
-            } else {
-                if !by_operands {
-                    self.generated.push(ir::BodyStatement {
-                        a: self.name_of(&float),
-                        b: Some(ir::Name::Parameter(0)),
-                        ..ir::BodyStatement::bare(Op::StoreF)
-                    });
-                }
-                // The store, or the call, reads a call's value, which the getter's call need
-                // not copy.
-                if float.returned {
-                    self.live_return = None;
-                    self.live_call = None;
-                }
+            // The store, or the call, reads a call's value, which the getter's call need not
+            // copy.
+            if float.returned {
+                self.live_return = false;
             }
             self.clobber_return();
-            self.generated.push(if by_operands {
-                ir::BodyStatement {
-                    a: getter,
-                    b: self.name_of(&float),
-                    ..ir::BodyStatement::bare(Op::Call1h)
-                }
-            } else {
-                ir::BodyStatement {
-                    a: getter,
-                    ..ir::BodyStatement::bare(Op::Call1)
-                }
-            });
+            self.wrote();
             self.last_temp = None;
-            self.live_return = Some(self.env.layout(&element.ty).map_or(1, |l| l.words));
-            self.live_call = self.last_made();
+            self.live_return = true;
         }
         Ok(ArrayRead::Called)
     }
@@ -737,30 +637,15 @@ impl Checker<'_> {
                     .env
                     .layout(&element.ty)
                     .map_or(0, |layout| layout.words);
-                let (Some(array), Some(at)) = (self.name_of(element), self.name_of(index)) else {
-                    return Ok(ArrayRead::Indexed);
-                };
-                let block = self.next_made();
-                self.effects.push((block, ir::Effect::Block(words)));
-                for word in 0..words {
-                    let at = if word == 0 {
-                        Some(at)
-                    } else {
-                        let by = Value::constant(Constant::float(f32::from(
-                            u16::try_from(word).unwrap_or(u16::MAX),
-                        )));
-                        let next = self.emit(Op::AddF, index, &by, span)?;
-                        self.name_of(&next)
-                    };
-                    self.generated.push(ir::BodyStatement {
-                        a: Some(array),
-                        b: at,
-                        c: Some(ir::Name::MadeWord(block, word)),
-                        ..ir::BodyStatement::bare(Op::FetchGblF)
-                    });
+                for word in 1..words {
+                    let by = Value::constant(Constant::float(f32::from(
+                        u16::try_from(word).unwrap_or(u16::MAX),
+                    )));
+                    self.emit(Op::AddF, index, &by, span)?;
                 }
+                self.wrote();
                 self.last_temp = None;
-                return Ok(ArrayRead::Block(block));
+                return Ok(ArrayRead::Block);
             }
         };
         let loaded = self.emit(fetch, element, index, span)?;
@@ -795,15 +680,12 @@ impl Checker<'_> {
                 });
             }
             // A struct read word by word is the block its words were stored to.
-            ArrayRead::Block(block) => {
+            ArrayRead::Block => {
                 return Ok(Value {
                     reference: Reference::Global,
                     sym: Sym::Temp,
-                    made: Some(block),
-                    word: 0,
                     temp: None,
                     returned: false,
-                    call: None,
                     ..value
                 });
             }
@@ -828,7 +710,6 @@ impl Checker<'_> {
             sym,
             name,
             returned: called,
-            call: if called { self.live_call } else { value.call },
             ..value
         })
     }
@@ -861,8 +742,8 @@ impl Checker<'_> {
     }
 
     /// FTEF-6.39: an element of the member array `array` of the struct field `field`, whose
-    /// definition is `def`, of an entity, `e.fs.b[i]`, the index `at` (`constant` when known)
-    /// read after the statements before `after_base`: the field the index selects from the
+    /// definition is `def`, of an entity, `e.fs.b[i]`, the index `at` (`constant` when known):
+    /// the field the index selects from the
     /// array's word, after its bound is checked and the index scaled and added to the word
     /// (`OP_ADD_I`), the field loaded from the field's definition.
     fn struct_field_element(
@@ -870,14 +751,13 @@ impl Checker<'_> {
         base: &Value,
         (field, array, def): (FieldRef, MemberArray, crate::DefId),
         (at, constant): (Value, Option<i32>),
-        (after_base, span): (usize, Span),
+        span: Span,
     ) -> Checked {
         self.bounds(constant, array.length, span);
         let at = self.bound_checked(at, constant, array.length, span)?;
         let at = self.scaled_index(&base.ty, at, span)?;
-        let element_of = |entity, element| Value {
+        let element_of = |element| Value {
             reference: Reference::Field(Box::new(FieldRef {
-                entity,
                 element,
                 array: None,
                 ..field.clone()
@@ -887,15 +767,14 @@ impl Checker<'_> {
         if let Some(index) = at.known().and_then(Constant::eval_int) {
             let MemberStart::Word(start) = array.start else {
                 self.complete = false;
-                return Ok(element_of(field.entity, field.element));
+                return Ok(element_of(field.element));
             };
             let element = u32::try_from(index).ok().map(|i| start.saturating_add(i));
-            return Ok(element_of(field.entity, element));
+            return Ok(element_of(element));
         }
         // FTEF-31.34: the entity is read once the whole index, the array's word added, is.
         let at = self.member_array_index(&array, &at, &base.ty, span)?;
-        let (entity, at) = self.read_pointer_last(field.entity, at, after_base);
-        self.field_array_load(element_of(entity, field.element), def, &at, span)
+        self.field_array_load(element_of(field.element), def, &at, span)
     }
 
     /// The field at the index `at`, no constant and scaled, of the array of fields `def`, which
@@ -918,10 +797,9 @@ impl Checker<'_> {
             // stored at.
             ArrayRead::Loaded(loaded) => {
                 if let Reference::Field(field) = &base.reference {
-                    let selected = self.name_of(&loaded);
                     return Ok(Value {
                         reference: Reference::Field(Box::new(FieldRef {
-                            selected,
+                            selected: Some(loaded),
                             ..field.as_ref().clone()
                         })),
                         ..base
@@ -930,7 +808,7 @@ impl Checker<'_> {
             }
             ArrayRead::Indexed => {}
             // A field the getter returns is not followed to the read or store of it.
-            ArrayRead::Called | ArrayRead::Block(_) => {}
+            ArrayRead::Called | ArrayRead::Block => {}
         }
         Ok(base)
     }
@@ -959,7 +837,7 @@ impl Checker<'_> {
         };
         Ok(Value {
             reference: Reference::Field(Box::new(FieldRef {
-                selected: self.name_of(&loaded),
+                selected: Some(loaded),
                 ..field.as_ref().clone()
             })),
             readonly: base.readonly,
@@ -967,76 +845,21 @@ impl Checker<'_> {
         })
     }
 
-    /// FTE-13.12: the struct element of `size` words at the float index `index`, read by the
-    /// array's getter a word at a time into a block: the generated statement the block is made
-    /// at, which the read's value is.
-    fn struct_element(&mut self, element: &Value, index: &Value, size: u32, span: Span) -> u32 {
-        let by_operands = self.env.target_at(span.start).valid(Op::Call1h);
-        let first = self.next_made();
-        self.effects.push((first, ir::Effect::Block(size)));
-        let getter = element.sym.def().map(ir::Name::ArrayGet);
-        let index_name = self.name_of(index);
+    /// FTE-13.12: the struct element at the float index `index`, read by the array's getter a
+    /// word at a time into a block, each word's index stored to the parameter and each call's
+    /// value to its word: statements that read a call's value and make no temporary a store
+    /// folds into.
+    fn struct_element(&mut self, index: &Value) {
         if index.returned {
-            self.live_return = None;
-            self.live_call = None;
+            self.live_return = false;
         }
-        for word in 0..size {
-            let offset = Constant::float(f32::from(u16::try_from(word).unwrap_or(u16::MAX)));
-            let offset = offset.immediate().map(ir::Name::Immediate);
-            // FTEF-32.19: with `OP_CALL1H` each word's index is the call's own operand.
-            let call = match (by_operands, word) {
-                (true, 0) => ir::BodyStatement {
-                    a: getter,
-                    b: index_name,
-                    ..ir::BodyStatement::bare(Op::Call1h)
-                },
-                (true, _) => ir::BodyStatement {
-                    a: getter,
-                    b: self
-                        .push_made(Op::AddF, index_name, offset)
-                        .map(ir::Name::Made),
-                    ..ir::BodyStatement::bare(Op::Call1h)
-                },
-                (false, _) => {
-                    self.generated.push(if word == 0 {
-                        ir::BodyStatement {
-                            a: index_name,
-                            b: Some(ir::Name::Parameter(0)),
-                            ..ir::BodyStatement::bare(Op::StoreF)
-                        }
-                    } else {
-                        ir::BodyStatement {
-                            op: Op::AddF,
-                            a: index_name,
-                            b: offset,
-                            c: Some(ir::Name::Parameter(0)),
-                        }
-                    });
-                    ir::BodyStatement {
-                        a: getter,
-                        ..ir::BodyStatement::bare(Op::Call1)
-                    }
-                }
-            };
-            self.generated.push(call);
-            self.generated.push(ir::BodyStatement {
-                a: Some(ir::Name::Return),
-                b: Some(ir::Name::MadeWord(first, word)),
-                ..ir::BodyStatement::bare(Op::StoreF)
-            });
-        }
+        self.wrote();
         self.last_temp = None;
-        first
     }
 
     /// FTEF-31.3: `QCC_LoadFromPointer`: the index made an integer, then the load of the
     /// pointee's type; a struct or union word by word (FTEF-6.14).
-    fn load_from_pointer(
-        &mut self,
-        value: Value,
-        (named, index): (Option<ir::Name>, Option<&Value>),
-        span: Span,
-    ) -> Checked {
+    fn load_from_pointer(&mut self, value: Value, index: Option<&Value>, span: Span) -> Checked {
         // FTEF-6.15, FTEF-27.10: a bitfield and an 8- or 16-bit integer by `OP_LOADP_I8`,
         // `OP_LOADP_U8` and the 16-bit loads, the index 0 when there is none.
         let narrow = match value.bitfield {
@@ -1060,7 +883,7 @@ impl Checker<'_> {
                     return self.fatal(Code::E0353, span, message);
                 }
             };
-            let pointer = Value::pointer_operand(value.ty.clone(), named);
+            let pointer = Value::of(Type::Pointer(value.ty.clone().into()));
             let zero = Value::constant(Constant::uint(0));
             let loaded = self.emit(op, &pointer, index.unwrap_or(&zero), span)?;
             // The narrow loads give an `int` or a `uint` (`type_c`), a bitfield its own type.
@@ -1079,31 +902,7 @@ impl Checker<'_> {
             return Ok(value);
         };
         if matches!(etype, Etype::Struct | Etype::Union) {
-            // FTEF-6.14: read word by word into a block, when the body can name the pointer
-            // and the index.
-            let at = index.and_then(|index| self.name_of(index));
-            if let Some(pointer) =
-                named.filter(|_| !self.global && (index.is_none() || at.is_some()))
-            {
-                let words = self.env.layout(&value.ty).map_or(0, |layout| layout.words);
-                if words >= VECTOR_WORDS {
-                    self.simple_statement(Op::LoadpV, span)?;
-                }
-                if words.checked_rem(VECTOR_WORDS).unwrap_or(0) != 0 {
-                    self.simple_statement(Op::LoadpI, span)?;
-                }
-                let block = self.load_words(Words::Through(pointer), at, words, span);
-                return Ok(Value {
-                    reference: Reference::Global,
-                    sym: Sym::Temp,
-                    made: Some(block),
-                    word: 0,
-                    temp: None,
-                    returned: false,
-                    call: None,
-                    ..value
-                });
-            }
+            // FTEF-6.14: read word by word into a block.
             self.load_words_from_pointer(&value.ty, index, span)?;
             return Ok(Value {
                 reference: Reference::Global,
@@ -1137,78 +936,13 @@ impl Checker<'_> {
         };
         // `QCC_PR_StatementFlags(&pr_opcodes[op], source, idx, NULL, ...)`: the pointer and the
         // integer index, none when there is no index.
-        let pointer = Value::pointer_operand(value.ty.clone(), named);
+        let pointer = Value::of(Type::Pointer(value.ty.clone().into()));
         let at = index.cloned().unwrap_or_else(Value::unknown);
         let loaded = self.emit(op, &pointer, &at, span)?;
         Ok(Value {
             ty: value.ty,
             ..loaded
         })
-    }
-
-    /// A struct's or a union's `words` words read into a block, the generated statement the
-    /// block is made at. Of an array at an integer index (FTEF-31.19, `QCC_LoadFromArray`):
-    /// `OP_LOADA_V` for each three words, `OP_LOADA_I64` for two left where the target has
-    /// it, else `OP_LOADA_I` of each, the array's offset moved on by the words read
-    /// (`base.ofs += 3;`). Through a pointer (FTEF-6.14, `QCC_LoadFromPointer`): `OP_LOADP_V`
-    /// for each three words and `OP_LOADP_I` for each after them, at the word's index, the
-    /// word itself with no index and else `OP_ADD_I` of the index and the word.
-    fn load_words(&mut self, from: Words, index: Option<ir::Name>, words: u32, span: Span) -> u32 {
-        let first = self.next_made();
-        self.effects.push((first, ir::Effect::Block(words)));
-        let pairs = self.env.target_at(span.start).valid(Op::LoadaI64);
-        let mut at: u32 = 0;
-        while at < words {
-            let left = words.saturating_sub(at);
-            let word = ir::Name::Immediate(ir::Immediate {
-                kind: ir::ImmediateKind::Integer,
-                words: [at, 0, 0],
-            });
-            let (op, size, a, b) = match from {
-                Words::OfArray(array) => {
-                    let (op, size) = if left >= VECTOR_WORDS {
-                        (Op::LoadaV, VECTOR_WORDS)
-                    } else if left >= 2 && pairs {
-                        (Op::LoadaI64, 2)
-                    } else {
-                        (Op::LoadaI, 1)
-                    };
-                    (op, size, array.word(at), index)
-                }
-                Words::Through(pointer) => {
-                    let (op, size) = if left >= VECTOR_WORDS {
-                        (Op::LoadpV, VECTOR_WORDS)
-                    } else {
-                        (Op::LoadpI, 1)
-                    };
-                    let place = match index {
-                        None => Some(word),
-                        Some(index) if at == 0 => Some(index),
-                        // `OP_ADD_I` of a constant index and the word folds to their sum.
-                        Some(ir::Name::Immediate(ir::Immediate {
-                            kind: ir::ImmediateKind::Integer,
-                            words: [first_word, _, _],
-                        })) => Some(ir::Name::Immediate(ir::Immediate {
-                            kind: ir::ImmediateKind::Integer,
-                            words: [first_word.wrapping_add(at), 0, 0],
-                        })),
-                        Some(index) => self
-                            .push_made(Op::AddI, Some(index), Some(word))
-                            .map(ir::Name::Made),
-                    };
-                    (op, size, Some(pointer), place)
-                }
-            };
-            self.generated.push(ir::BodyStatement {
-                op,
-                a,
-                b,
-                c: Some(ir::Name::MadeWord(first, at)),
-            });
-            at = at.saturating_add(size);
-        }
-        self.last_temp = None;
-        first
     }
 
     /// FTEF-6.14: a struct or union of `ty` read through a pointer, `OP_LOADP_V` for each
@@ -1249,10 +983,6 @@ impl Checker<'_> {
     /// field's component, a constant index past 2 the fatal error "(vector) array index out of
     /// bounds" or "(.vector) ..."; anything else is no array, and FTEQCC's parser stops at the
     /// `[`, "expected ;, found [".
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one dispatch over every kind of value an index reads, in FTEQCC's order"
-    )]
     pub(super) fn index(&mut self, index: &ast::IndexExpr) -> Checked {
         let span = index.syntax().span();
         let base = self.expr_of(index.base())?;
@@ -1272,7 +1002,6 @@ impl Checker<'_> {
             let value = self.operator_at(BinaryOp::BitXor, bracket, &lhs, &rhs)?;
             return Ok(value.unwrap_or_else(Value::unknown));
         }
-        let after_base = self.generated.len();
         let at = self.value(index.index())?;
         self.end_of_construct()?;
         if base.ty == Type::Unknown || at.ty == Type::Unknown {
@@ -1308,7 +1037,7 @@ impl Checker<'_> {
             && let Some(def) = field.def
         {
             let field = (field.as_ref().clone(), array, def);
-            return self.struct_field_element(&base, field, (at, constant), (after_base, span));
+            return self.struct_field_element(&base, field, (at, constant), span);
         }
         // An array of fields, `this.arr[i]`: the field the index selects, an entity's field to
         // read or store.
@@ -1321,17 +1050,7 @@ impl Checker<'_> {
             let at = self.bound_checked(at, constant, length, span)?;
             // The index counts elements of the field's type, a vector's three words each.
             let at = self.scaled_index(&base.ty, at, span)?;
-            // FTEF-31.34: the entity the array's fields are read through is loaded after the
-            // index is read, checked and scaled.
-            let (entity, at) = self.read_pointer_last(field.entity, at, after_base);
-            let base = Value {
-                reference: Reference::Field(Box::new(FieldRef {
-                    entity,
-                    ..field.as_ref().clone()
-                })),
-                ..base.clone()
-            };
-            return self.field_array_element(base, def, &at, span);
+            return self.field_array_element(base.clone(), def, &at, span);
         }
         if base.is_array_head() {
             let length = self.head_length(&base);
@@ -1349,14 +1068,13 @@ impl Checker<'_> {
                 _ => self.scaled_index(&base.ty, at, span)?,
             };
             if let Reference::ArrayHead(Some(MemberArray {
-                through: Some(named),
+                through: Some(pointer),
                 ..
-            })) = base.reference
+            })) = &base.reference
             {
-                let named = Some(named);
                 return Ok(Value {
                     readonly: false,
-                    reference: Reference::pointer(label, Some(at), named),
+                    reference: Reference::pointer(label, Some(at), Some(pointer)),
                     ..Value::of(base.ty)
                 });
             }
@@ -1369,10 +1087,9 @@ impl Checker<'_> {
             (Some(Etype::Pointer), Type::Pointer(pointee)) => {
                 let at = self.pointer_index(pointee, at, span)?;
                 let pointer = self.read(base.clone(), span)?;
-                let named = self.name_of(&pointer);
                 Ok(Value {
                     readonly: false,
-                    reference: Reference::pointer(label, Some(at), named),
+                    reference: Reference::pointer(label, Some(at), Some(&pointer)),
                     ..Value::of(pointee.as_ref().clone())
                 })
             }
@@ -1433,15 +1150,12 @@ impl Checker<'_> {
     /// constant index `constant`: that word of the return global or of the temporary; `None`
     /// for any other vector or index.
     fn value_component(&self, base: &Value, constant: Option<i32>) -> Option<Value> {
-        let word = constant.and_then(|i| u32::try_from(i).ok())?;
+        u32::try_from(constant?).ok()?;
         let value = base.reference == Reference::Global
             && !self.global
-            && (base.returned || base.made.is_some());
+            && (base.returned || base.temp.is_some());
         value.then(|| Value {
             returned: base.returned,
-            call: base.call,
-            made: base.made,
-            word,
             // No temporary of its own: a store of it is a statement of its own, never folded
             // into the one that made the vector, whose result is three words (DIFF-14.11).
             temp: None,
@@ -1459,12 +1173,14 @@ impl Checker<'_> {
             return Ok(base);
         };
         let component = Some((word, WORD_ALIGNMENT));
-        let before = self.generated.len();
         let index = self.member_index(pointer.index.as_ref(), component, WORD_ALIGNMENT, span)?;
-        let (named, index) = self.read_pointer_last(pointer.named, index, before);
         Ok(Value {
             readonly: base.readonly,
-            reference: Reference::pointer(pointer.base.clone(), Some(index), named),
+            reference: Reference::Pointer(Box::new(PointerRef {
+                base: pointer.base.clone(),
+                index: Some(index),
+                pointer: pointer.pointer.clone(),
+            })),
             name: base.name,
             ..Value::of(Type::Simple(SimpleType::Float))
         })
@@ -1490,9 +1206,9 @@ impl Checker<'_> {
         length: Option<u32>,
         span: Span,
     ) -> Checked {
-        let Some(length) = length else {
+        if length.is_none() {
             return Ok(at);
-        };
+        }
         if constant.is_some()
             || self.global
             || !self.env.target_at(span.start).valid(Op::Boundcheck)
@@ -1501,11 +1217,7 @@ impl Checker<'_> {
             return Ok(at);
         }
         let at = self.converted(&at, Etype::Integer, span)?;
-        self.generated.push(ir::BodyStatement {
-            a: self.name_of(&at),
-            b: Some(ir::Name::Count(length)),
-            ..ir::BodyStatement::bare(Op::Boundcheck)
-        });
+        self.wrote();
         Ok(at)
     }
 
@@ -1652,21 +1364,16 @@ impl Checker<'_> {
         })
     }
 
-    /// FTEF-6.49: the pointer `name` itself as the address `&p[0]` or `&ps->arr` at no words,
-    /// a pointer to `pointee`; the body is not followed when it cannot name it
-    /// ([`Value::named_pointer`]). The result of the last statement keeps its temporary, which
-    /// a store folds into as into the pointer's own (`opt_assignments`).
-    fn pointer_itself(&mut self, pointee: &Type, name: Option<ir::Name>) -> Value {
-        let mut pointer = Value::named_pointer(pointee.clone(), name);
-        let last = pointer
-            .made
-            .and_then(|made| usize::try_from(made).ok())
-            .and_then(|made| made.checked_add(1))
-            .is_some_and(|end| end == self.generated.len());
-        if last {
-            pointer.temp = self.last_temp;
+    /// FTEF-6.49: the pointer `pointer` itself as the address `&p[0]` or `&ps->arr` at no
+    /// words, a pointer to `pointee` ([`Value::named_pointer`]). The result of the last
+    /// statement keeps its temporary, which a store folds into as into the pointer's own
+    /// (`opt_assignments`).
+    fn pointer_itself(&self, pointee: &Type, pointer: Option<&Value>) -> Value {
+        let last = pointer.is_some_and(|p| p.temp.is_some() && p.temp == self.last_temp);
+        Value {
+            temp: if last { self.last_temp } else { None },
+            ..Value::named_pointer(pointee.clone(), pointer)
         }
-        pointer
     }
 
     /// FTEF-31.4: `QCC_PR_GenerateAddressOf`: a field's address by `OP_ADDRESS`; a
@@ -1678,19 +1385,12 @@ impl Checker<'_> {
         let pointer_to = |ty: &Type| Value::of(Type::Pointer(ty.clone().into()));
         match value.reference.clone() {
             // `OP_ADDRESS` of the entity and the field, into a temporary a store may fold.
-            Reference::Field(field) if !self.global => {
-                let made = self.next_made();
-                self.generated.push(ir::BodyStatement {
-                    a: self.copied(field.entity, field.entity_call),
-                    b: field.operand(),
-                    c: Some(ir::Name::Made(made)),
-                    ..ir::BodyStatement::bare(Op::Address)
-                });
+            Reference::Field(_) if !self.global => {
+                self.wrote();
                 let temp = Some(self.env.temps().take(1));
                 self.last_temp = temp;
                 Ok(Value {
                     temp,
-                    made: Some(made),
                     ..pointer_to(&value.ty)
                 })
             }
@@ -1702,16 +1402,13 @@ impl Checker<'_> {
                 start,
                 ..
             })) => {
-                let address = Value {
-                    operand: Some(through),
-                    ..pointer_to(&value.ty)
-                };
+                let address = pointer_to(&value.ty);
                 let words = match start {
                     MemberStart::Word(word) => int(i32::try_from(word).unwrap_or(i32::MAX)),
                     MemberStart::Index(index) => self.converted(&index, Etype::Integer, span)?,
                 };
                 if words.known().is_some_and(|c| c.i() == 0) {
-                    return Ok(self.pointer_itself(&value.ty, Some(through)));
+                    return Ok(self.pointer_itself(&value.ty, Some(&through)));
                 }
                 let sum = self.emit(Op::AddPiw, &address, &words, span)?;
                 Ok(Value {
@@ -1732,10 +1429,7 @@ impl Checker<'_> {
                     && let Some(bits) =
                         Some(self.align_of(&value.ty)).filter(|&a| a != WORD_ALIGNMENT)
                 {
-                    let address = Value {
-                        operand: pointer.named,
-                        ..pointer_to(&value.ty)
-                    };
+                    let address = pointer_to(&value.ty);
                     let index = self.converted(index, Etype::Integer, span)?;
                     let offset = self.emit(Op::MulI, &element_bytes(bits), &index, span)?;
                     let sum = self.emit(Op::AddI, &address, &offset, span)?;
@@ -1749,10 +1443,7 @@ impl Checker<'_> {
                     && index.known().is_none_or(|c| c.i() != 0)
                 {
                     let index = self.converted(index, Etype::Integer, span)?;
-                    let address = Value {
-                        operand: pointer.named,
-                        ..pointer_to(&value.ty)
-                    };
+                    let address = pointer_to(&value.ty);
                     let sum = self.emit(Op::AddPiw, &address, &index, span)?;
                     return Ok(Value {
                         ty: address.ty,
@@ -1761,7 +1452,7 @@ impl Checker<'_> {
                 }
                 // `&p[0]` and `&*p` are the pointer itself, `QCC_PR_GenerateAddressOf` giving
                 // back the pointer's own reference (FTEF-6.49).
-                Ok(self.pointer_itself(&value.ty, pointer.named))
+                Ok(self.pointer_itself(&value.ty, pointer.pointer.as_deref()))
             }
             Reference::Character(_) => {
                 let message =
@@ -1916,23 +1607,22 @@ impl Checker<'_> {
         // constant is of the definition at the words known. A definition named alone, a
         // parameter and a temporary are named as they are.
         let place = value.definition_place();
-        let member = matches!(self.name_of(value), Some(ir::Name::Def(_, at)) if at != 0);
+        let member = !value.returned
+            && value.temp.is_none()
+            && matches!(value.sym, Sym::Def(_, _, at) if at != 0);
         let (base, index) = match (&value.reference, place) {
-            (Reference::ArrayHead(None), _) => (self.name_of(value), None),
-            (Reference::Global, _) if !member => (self.name_of(value), None),
+            (Reference::ArrayHead(None), _) => (value.named(), None),
+            (Reference::Global, _) if !member => (value.named(), None),
             (_, Some(place)) => match place.index() {
-                Some(index) => (
-                    Some(place.start()),
-                    Some(self.converted(index, Etype::Integer, span)?),
-                ),
+                Some(index) => (true, Some(self.converted(index, Etype::Integer, span)?)),
                 None => (
-                    Some(place.whole()),
+                    true,
                     Some(int(i32::from_le_bytes(place.words().to_le_bytes()))),
                 ),
             },
             // A constant vector's component folded to its immediate has no word of the
             // vector to address, and a member array through a pointer is not a definition's.
-            (_, None) => (None, None),
+            (_, None) => (false, None),
         };
         let word = match value.sym {
             Sym::Def(_, _, word) => Some(word),
@@ -1970,9 +1660,9 @@ impl Checker<'_> {
             self.env.report(Code::E0345, span, message);
             return Ok(pointer_to(&value.ty));
         }
-        let Some(base) = base else {
+        if !base {
             return Ok(pointer_to(&value.ty));
-        };
+        }
         // FTEF-31.40: an element of 8 or 16 bits is addressed in bytes, which
         // `OP_GLOBALADDRESS`'s index of words does not count: the array's address,
         // then `OP_ADD_I` of the index times the element's bytes.
@@ -1988,7 +1678,7 @@ impl Checker<'_> {
                     .words()
                     .wrapping_mul(WORD_BYTES.unsigned_abs())
                     .wrapping_add(member.byte);
-                let address = self.global_address(place.whole(), None, &value.ty);
+                let address = self.global_address(&value.ty);
                 let bytes = int(i32::from_le_bytes(bytes.to_le_bytes()));
                 let address = self.emit(Op::AddI, &address, &bytes, span)?;
                 return Ok(Value {
@@ -2001,9 +1691,9 @@ impl Checker<'_> {
                 && value.bitfield.is_none()
                 && word == Some(0);
             let Some(index) = index.as_ref().filter(|_| own) else {
-                return Ok(self.global_address(base, None, &value.ty));
+                return Ok(self.global_address(&value.ty));
             };
-            let array = self.global_address(base, None, &value.ty);
+            let array = self.global_address(&value.ty);
             let offset = self.emit(Op::MulI, index, &element_bytes(bits), span)?;
             let address = self.emit(Op::AddI, &array, &offset, span)?;
             return Ok(Value {
@@ -2015,24 +1705,16 @@ impl Checker<'_> {
         // (`QCC_PR_Statement(&pr_opcodes[OP_GLOBALADDRESS], operand->base,
         // operand->index.cast?QCC_SupplyConversion(operand->index, ev_integer,
         // true):nullsref, NULL)`).
-        let index = index.as_ref().and_then(|index| self.name_of(index));
-        Ok(self.global_address(base, index, &value.ty))
+        Ok(self.global_address(&value.ty))
     }
 
-    /// `OP_GLOBALADDRESS` of `base` and `index` into a temporary: a pointer to a `pointee`.
-    fn global_address(&mut self, base: ir::Name, index: Option<ir::Name>, pointee: &Type) -> Value {
-        let made = self.next_made();
-        self.generated.push(ir::BodyStatement {
-            a: Some(base),
-            b: index,
-            c: Some(ir::Name::Made(made)),
-            ..ir::BodyStatement::bare(Op::Globaladdress)
-        });
+    /// `OP_GLOBALADDRESS` into a temporary: a pointer to a `pointee`.
+    fn global_address(&mut self, pointee: &Type) -> Value {
+        self.wrote();
         let temp = Some(self.env.temps().take(1));
         self.last_temp = temp;
         Value {
             temp,
-            made: Some(made),
             ..Value::of(Type::Pointer(pointee.clone().into()))
         }
     }
@@ -2139,11 +1821,11 @@ impl Checker<'_> {
                     }
                     RefStore::Updated(None) => Fold::Stored,
                 };
-                self.element_store(lhs, stored, (target, span), fold);
+                self.element_store(stored, (target, span), fold);
                 Ok(())
             }
             Reference::Element(element) => {
-                self.array_set(lhs, stored, target, span)?;
+                self.array_set(lhs, target, span)?;
                 let ElementRef {
                     base,
                     index,
@@ -2166,7 +1848,6 @@ impl Checker<'_> {
                     // address of the element, `OP_GLOBALADDRESS` of the array and the index,
                     // then the store through it (FTEF-31.39).
                     let through = target.valid(Op::Globaladdress) && !self.global;
-                    let array = self.name_of(lhs).filter(|_| through);
                     let integer = |checker: &mut Self| {
                         if checker.etype_of(&index.ty) == Some(Etype::Integer) {
                             Ok(index.clone())
@@ -2174,22 +1855,18 @@ impl Checker<'_> {
                             checker.converted(index, Etype::Integer, span)
                         }
                     };
-                    let (address, index) = match array {
-                        Some(array) if target.stores_at_offset() => {
-                            let address = self.global_address(array, None, &lhs.ty).made;
-                            (address, Some(integer(self)?))
-                        }
-                        Some(array) => {
-                            let index = integer(self)?;
-                            let at = self.name_of(&index);
-                            (self.global_address(array, at, &lhs.ty).made, None)
-                        }
-                        None => (None, Some(integer(self)?)),
-                    };
-                    let Some(made) = address else {
+                    if !(through && lhs.named()) {
+                        integer(self)?;
                         return Ok(());
+                    }
+                    let index = if target.stores_at_offset() {
+                        self.global_address(&lhs.ty);
+                        Some(integer(self)?)
+                    } else {
+                        integer(self)?;
+                        self.global_address(&lhs.ty);
+                        None
                     };
-                    let pointer = Some(ir::Name::Made(made));
                     // FTEF-6.44, FTEF-6.45, FTEF-31.20: the element is stored through the
                     // address as through a pointer, a value of no word type word by word
                     // (`QCC_StoreToPointer`).
@@ -2197,7 +1874,6 @@ impl Checker<'_> {
                         lhs,
                         (index.as_ref(), IndexUnits::Words),
                         stored,
-                        pointer,
                         span,
                     );
                 }
@@ -2221,11 +1897,11 @@ impl Checker<'_> {
             Reference::Character(index) => self.store_character(lhs, index, stored, span),
             Reference::Accessor(accessor) => self.accessor_set(lhs, accessor, stored, span),
             Reference::Field(_) => {
-                self.field_store(lhs, stored, target, span);
+                self.field_store(lhs);
                 // FTEF-2.12: a field of an 8- or 16-bit integer is stored through its address.
                 match narrow_bits(&lhs.ty) {
-                    Some(16) => self.small_store(Op::StorepI16, stored, None, None, span),
-                    Some(_) => self.small_store(Op::StorepI8, stored, None, None, span),
+                    Some(16) => self.small_store(Op::StorepI16, stored, None, span),
+                    Some(_) => self.small_store(Op::StorepI8, stored, None, span),
                     None => Ok(()),
                 }
             }
@@ -2236,13 +1912,7 @@ impl Checker<'_> {
                     return Ok(());
                 };
                 let index = pointer.index.clone();
-                self.store_to_pointer(
-                    &lhs,
-                    (index.as_ref(), IndexUnits::Aligned),
-                    stored,
-                    pointer.named,
-                    span,
-                )
+                self.store_to_pointer(&lhs, (index.as_ref(), IndexUnits::Aligned), stored, span)
             }
         }
     }
@@ -2283,22 +1953,13 @@ impl Checker<'_> {
             reference: Reference::Global,
             ..lhs.clone()
         };
-        let (address, index) = if target.stores_at_offset() {
-            (string, Some(index))
+        let index = if target.stores_at_offset() {
+            Some(index)
         } else {
-            (self.emit(Op::AddI, &string, &index, span)?, None)
+            self.emit(Op::AddI, &string, &index, span)?;
+            None
         };
-        if target.valid(op) {
-            let (a, b) = (self.name_of(&value), self.name_of(&address));
-            let c = index.as_ref().and_then(|index| self.name_of(index));
-            self.generated.push(ir::BodyStatement {
-                a,
-                b,
-                c,
-                ..ir::BodyStatement::bare(op)
-            });
-        }
-        self.small_store(op, &value, index.as_ref(), None, span)
+        self.small_store(op, &value, index.as_ref(), span)
     }
 
     /// FTEF-18.37: where FTEQCC's expression ends at the `[` or `.` after `base`, its statement
@@ -2468,15 +2129,6 @@ pub(super) enum ArrayRead {
     Called,
     /// FTEF-31.19: by `OP_LOADA_*`, the value it made.
     Loaded(Box<Value>),
-    /// FTE-13.12: a struct's words by the getter into a block, made at this statement.
-    Block(u32),
-}
-
-/// Where [`Checker::load_words`] reads a struct's words from.
-#[derive(Clone, Copy)]
-enum Words {
-    /// An array's definition at the element's first word.
-    OfArray(ir::Name),
-    /// What a pointer points at.
-    Through(ir::Name),
+    /// FTE-13.12: a struct's words into a block.
+    Block,
 }

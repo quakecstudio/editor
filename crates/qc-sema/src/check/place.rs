@@ -14,7 +14,6 @@
 use crate::check::constant::Constant;
 use crate::check::reference::narrow_bits;
 use crate::check::{MemberStart, Reference, Sym, Value};
-use crate::ir;
 use crate::symbol::DefId;
 
 /// Where a reference to a definition is.
@@ -45,22 +44,6 @@ impl<'a> Place<'a> {
     /// The words into the definition that are known.
     pub(crate) const fn words(&self) -> u32 {
         self.words
-    }
-
-    /// The definition from its first word, `ref->base` of a reference with an index.
-    pub(crate) const fn whole(&self) -> ir::Name {
-        ir::Name::Def(self.def, 0)
-    }
-
-    /// The definition at the known words, which an index that is no constant counts from.
-    pub(crate) const fn start(&self) -> ir::Name {
-        ir::Name::Def(self.def, self.words)
-    }
-
-    /// The word of the definition the place is, when no part of it waits for the program to
-    /// run.
-    pub(crate) fn word(&self) -> Option<ir::Name> {
-        self.index.is_none().then(|| self.start())
     }
 
     /// The symbol of that word, as a value read from it has it.

@@ -22,12 +22,13 @@ use qc_sema::tree::{
 use qc_sema::ty::{Passing, VarargFloats};
 use qc_sema::{
     Bitfield, DefId, DefKind, Emulation, Etype, Folded, FunctionType, MemberShape, ModuleIndex,
-    Opcode, SimpleType, StructShape, Type, Zeroes, conversion_opcodes, emulation, fold, held_load,
+    Opcode, SimpleType, StructShape, Type, conversion_opcodes, emulation, fold, held_load,
     slot_load,
 };
 use qc_syntax::c_scalar::CScalar;
 
 use super::Body;
+use super::zeroes::Zeroes;
 use crate::Internal;
 
 /// The parameter slots the engine copies a call's arguments to (FTEF-32.26); a parameter past

@@ -18,7 +18,6 @@ use crate::check::expr::{Checker, Fatal};
 use crate::check::pointer::int;
 use crate::check::reference::ArrayRead;
 use crate::check::{Sym, Value};
-use crate::ir;
 use crate::ty::Type;
 
 impl Checker<'_> {
@@ -90,8 +89,7 @@ impl Checker<'_> {
         };
         if let Some(op) = op {
             self.simple_statement(op, span)?;
-            let operands = [self.name_of(source), self.name_of(&number)];
-            self.store_statement(op, operands, None, source);
+            self.store_statement(source);
         } else {
             let words = self.env.layout(&ty).map_or(1, |layout| layout.words);
             // `newptr = QCC_PR_StatementFlags(&pr_opcodes[OP_ADD_I], dest,
@@ -115,8 +113,7 @@ impl Checker<'_> {
                     self.emit(Op::AddI, &kept, &word, span)?
                 };
                 self.simple_statement(op, span)?;
-                let operands = [self.piece_of(source, at), self.name_of(&piece)];
-                self.store_statement(op, operands, None, source);
+                self.store_statement(source);
                 if at != 0
                     && let Some(temp) = piece.temp
                 {
@@ -193,38 +190,9 @@ impl Checker<'_> {
             let loaded = self.emit(op, &number, &Value::unknown(), span)?;
             return Ok(ArrayRead::Loaded(Box::new(loaded)));
         }
-        let words = self
-            .env
-            .layout(&element.ty)
-            .map_or(1, |layout| layout.words);
-        let block = self.next_made();
-        self.effects.push((block, ir::Effect::Block(words)));
-        let mut at_global = self.name_of(&number);
-        let mut at: u32 = 0;
-        while at < words {
-            let (op, size) = if words.saturating_sub(at) >= VECTOR_WORDS {
-                (Op::GloadV, VECTOR_WORDS)
-            } else {
-                (Op::GloadI, 1)
-            };
-            self.generated.push(ir::BodyStatement {
-                a: at_global,
-                c: Some(ir::Name::MadeWord(block, at)),
-                ..ir::BodyStatement::bare(op)
-            });
-            let step = ir::Name::Immediate(ir::Immediate {
-                kind: ir::ImmediateKind::Integer,
-                words: [size, 0, 0],
-            });
-            at_global = self
-                .push_made(Op::AddI, at_global, Some(step))
-                .map(ir::Name::Made);
-            at = at.saturating_add(size);
-        }
         if let Some(temp) = number.temp {
             self.env.temps().free(temp);
         }
-        self.last_temp = None;
-        Ok(ArrayRead::Block(block))
+        Ok(ArrayRead::Block)
     }
 }

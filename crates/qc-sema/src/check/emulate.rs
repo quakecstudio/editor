@@ -24,7 +24,6 @@ use crate::check::opcodes::row;
 use crate::check::pointer::WORD_BYTES;
 use crate::check::truth::{Test, is_truth};
 use crate::check::{Constness, Sym, Value};
-use crate::ir;
 use crate::ty::{SimpleType, Type};
 
 /// How an opcode the target lacks is emulated (FTEF-27.2).
@@ -126,32 +125,11 @@ impl Checker<'_> {
         {
             return None;
         }
-        let last = self.generated.last().copied()?;
-        let word_size = ir::Name::Immediate(ir::Immediate {
-            kind: ir::ImmediateKind::Integer,
-            words: [u32::try_from(WORD_BYTES).ok()?, 0, 0],
-        });
         // `var_a.sym == statements[numstatements-1].c.sym`, a temporary read once.
-        let made = lhs.temp.is_some()
-            && lhs.temp == self.last_temp
-            && lhs.made.map(ir::Name::Made) == last.c;
-        if last.op != Op::MulI || last.b != Some(word_size) || !made {
+        if lhs.temp.is_none() || lhs.temp != self.last_temp || self.last_op != Some(Op::MulI) {
             return None;
         }
-        self.name_of(rhs)?;
-        let integer = lhs.ty.clone();
-        let index = match last.a? {
-            ir::Name::Made(index) => Value {
-                made: Some(index),
-                ..Value::of(integer)
-            },
-            ir::Name::Def(def, word) => Value {
-                sym: Sym::Def(def, false, word),
-                ..Value::of(integer)
-            },
-            _ => return None,
-        };
-        self.generated.pop();
+        let index = self.scaled_index.take()?;
         if let Some(temp) = self.last_temp.take() {
             self.env.temps().free(temp);
         }
@@ -170,7 +148,6 @@ impl Checker<'_> {
     ) -> Result<Value, Fatal> {
         // A statement reading a call's value reads it from the return global; a fold that
         // gives an operand back reads nothing.
-        self.not_of_return = None;
         let opaque =
             |value: &Value| value.constness == Constness::Opaque && !value.ty.is_function();
         let folds_to_operand = !opaque(lhs)
@@ -179,11 +156,11 @@ impl Checker<'_> {
                 fold(op, lhs.known(), rhs.known(), &mut Vec::new()),
                 Some(Folded::Left | Folded::Right)
             );
-        if (lhs.returned || rhs.returned) && !folds_to_operand {
-            if matches!(op, Op::NotF | Op::NotFnc | Op::NotEnt) {
-                self.not_of_return = self.live_return.map(|words| (words, self.live_call));
-            }
-            self.live_return = None;
+        let read_return = (lhs.returned || rhs.returned) && !folds_to_operand;
+        let not_of_return =
+            read_return && self.live_return && matches!(op, Op::NotF | Op::NotFnc | Op::NotEnt);
+        if read_return {
+            self.live_return = false;
         }
         let result = replaced(op);
         // A function's definition is a constant FTEQCC folds no opcode of (FTEF-26.12).
@@ -224,14 +201,12 @@ impl Checker<'_> {
         {
             let bytes = words.i().wrapping_mul(WORD_BYTES);
             let constant = Constant::int(base.i().wrapping_add(bytes));
-            self.made(constant);
             return Ok(Value::constant(constant));
         }
         // FTEF-21.33: under `reciprocal-math` a division by a constant is a multiplication.
         if lhs.known().is_none()
             && let Some((multiply, reciprocal)) = self.reciprocal(op, rhs, span)
         {
-            self.made(reciprocal);
             return self.emit(multiply, lhs, &Value::constant(reciprocal), span);
         }
         let mut notices = Vec::new();
@@ -248,7 +223,6 @@ impl Checker<'_> {
         match folded {
             Some(Folded::Constant(constant)) => {
                 // FTEF-26.2: a folded value is an immediate FTEQCC makes (`QCC_MakeFloatConst`).
-                self.made(constant);
                 return Ok(Value::constant(constant));
             }
             Some(Folded::Left) => return Ok(lhs.clone()),
@@ -260,21 +234,17 @@ impl Checker<'_> {
         if target.valid(op) {
             self.compare(op, lhs, rhs, span);
             self.generate(op, span);
+            self.not_of_return = not_of_return;
             return Ok(self.statement_temps(op, lhs, rhs, result));
         }
         let emulated = self.emulate(op, lhs, rhs, span, result)?;
-        // An emulation that generated no statement and left no constant or other value it names,
-        // as `1i * f` folds to `f`, is one the code generator lowers itself, which the body does
-        // not follow.
-        let named = self.name_of(&emulated).is_some();
         // A refused opcode is still the statement it was (`badopcode`), its result a temporary;
         // a helper's call leaves its value in the return global instead, and an emulation that
-        // gives back a value the body names, as `1i * f` gives `f`, is that value.
+        // gives back a value, as `1i * f` gives `f`, is that value.
         if emulated.temp.is_none()
             && emulated.known().is_none()
             && emulated.sym == Sym::Temp
             && !emulated.returned
-            && !named
         {
             return Ok(self.statement_temps(op, lhs, rhs, emulated));
         }
@@ -290,47 +260,22 @@ impl Checker<'_> {
         let Some(row) = row(op) else {
             return result;
         };
-        // The generated statement's operands: what each value it reads names, and its own value.
-        let made = self
-            .generated
-            .len()
-            .checked_sub(1)
-            .and_then(|index| u32::try_from(index).ok())
-            .filter(|&index| {
-                usize::try_from(index)
-                    .ok()
-                    .and_then(|index| self.generated.get(index))
-                    .is_some_and(|statement| statement.op == op)
-            });
-        let reads = |slot: usize| {
-            row.types
-                .get(slot)
-                .is_some_and(|t| t.etype() != Etype::Void)
-        };
-        if let Some(index) = made {
-            let (a, b) = (
-                reads(0).then(|| self.name_of(lhs)).flatten(),
-                reads(1).then(|| self.name_of(rhs)).flatten(),
-            );
-            let c = row.makes_value().then_some(ir::Name::Made(index));
-            if let Some(statement) = usize::try_from(index)
-                .ok()
-                .and_then(|index| self.generated.get_mut(index))
-            {
-                *statement = ir::BodyStatement { op, a, b, c };
-            }
-        }
         if !row.makes_value() {
             return result;
         }
         let words = row.result_etype().words();
         let temp = Some(self.env.temps().take(words));
         self.last_temp = temp;
-        Value {
-            temp,
-            made,
-            ..result
+        // FTEF-27.24: `OP_MUL_I` of a value and the word's size, which an `OP_ADD_I` of its
+        // temporary next rewrites.
+        let word_size = rhs.known().is_some_and(|c| c.i() == WORD_BYTES);
+        if op == Op::MulI && word_size && !lhs.returned && lhs.known().is_none() {
+            self.scaled_index = Some(Value {
+                temp: None,
+                ..lhs.clone()
+            });
         }
+        Value { temp, ..result }
     }
 
     /// FTEF-21.33: under `reciprocal-math` `OP_DIV_VF`, `OP_DIV_F` and `OP_DIV_IF` of a constant
@@ -357,18 +302,6 @@ impl Checker<'_> {
         Some((multiply, Constant::float(reciprocal as f32)))
     }
 
-    /// Records `constant` as an immediate the body makes where it is (FTEF-26.2), in a
-    /// function.
-    pub(super) fn made(&mut self, constant: Constant) {
-        if !self.global
-            && let Some(immediate) = constant.immediate()
-        {
-            let at = self.next_made();
-            self.effects
-                .push((at, ir::Effect::Make(ir::Name::Immediate(immediate))));
-        }
-    }
-
     /// FTEF-34.9: the store a value of basic type `etype` is copied by, `OP_STORE_*`.
     pub(super) const fn store_op(etype: Option<Etype>) -> Op {
         match etype {
@@ -384,84 +317,28 @@ impl Checker<'_> {
         }
     }
 
-    /// FTEF-34.9: the statement `op` generated, which at global scope (`!pr_scope`) is the error
-    /// "Unable to generate statements at global scope (OPNAME).".
-    /// Names the operands `a` and `b` of the last generated statement when it is `op`, or the
-    /// opcode FTEQCC replaces `op` by (FTEF-27.9): `OP_STORE_I` is written as `OP_STORE_F`.
-    pub(super) fn name_last(&mut self, op: Op, a: Option<ir::Name>, b: Option<ir::Name>) {
-        if let Some(statement) = self.generated.last_mut()
-            && (statement.op == op || statement.op == written_as(op))
-        {
-            statement.a = a.or(statement.a);
-            statement.b = b.or(statement.b);
-        }
-    }
-
-    /// FTEF-29.13: the store of `value` folded into the statement that made it, which then
-    /// writes `to` instead.
-    pub(super) fn fold_into(&mut self, value: &Value, to: Option<ir::Name>) {
-        if let Some(statement) = value
-            .made
-            .and_then(|made| usize::try_from(made).ok())
-            .and_then(|made| self.generated.get_mut(made))
-        {
-            statement.c = to;
-        }
-    }
-
     /// FTE-18.13: `QCC_ClobberDef(&def_ret)`: a call's value still to be read is copied out of
-    /// the return global, by its size, before a call or a jump overwrites or leaves it.
+    /// the return global by a statement of its own before a call or a jump overwrites or
+    /// leaves it.
     pub(super) fn clobber_return(&mut self) {
-        if let Some(words) = self.live_return.take() {
-            let copy = u32::try_from(self.generated.len()).ok();
-            self.generated.push(ir::BodyStatement {
-                a: Some(ir::Name::Return),
-                b: copy.map(ir::Name::Made),
-                ..ir::BodyStatement::bare(if words == VECTOR_WORDS {
-                    Op::StoreV
-                } else {
-                    Op::StoreF
-                })
-            });
-            if let (Some(call), Some(copy)) = (self.live_call.take(), copy) {
-                self.copies.push((call, copy));
-            }
+        if std::mem::take(&mut self.live_return) {
+            self.wrote();
             self.last_temp = None;
         }
     }
 
-    /// The index of the last statement generated, if there is one.
-    pub(super) fn last_made(&self) -> Option<u32> {
-        u32::try_from(self.generated.len().checked_sub(1)?).ok()
+    /// A statement FTEQCC writes that no later statement rewrites (FTEF-27.24, FTEF-34.16).
+    pub(super) fn wrote(&mut self) {
+        self.last_op = None;
+        self.scaled_index = None;
+        self.not_of_return = false;
     }
 
-    /// What `value` names as an operand of the next generated statement: a call's value read
-    /// after its copy out of the return global is the copy (FTE-18.13).
-    pub(super) fn name_of(&self, value: &Value) -> Option<ir::Name> {
-        self.copied(value.name(), value.call)
-    }
-
-    /// `name`, or the copy of the value of the generated `CALL` `call` when `name` is the
-    /// return global and a statement copied the value out of it (FTE-18.13).
-    pub(super) fn copied(&self, name: Option<ir::Name>, call: Option<u32>) -> Option<ir::Name> {
-        let word = match name {
-            Some(ir::Name::Return) => 0,
-            Some(ir::Name::ReturnWord(word)) => word,
-            _ => return name,
-        };
-        if let Some(call) = call
-            && let Some(&(_, copy)) = self.copies.iter().rev().find(|(of, _)| *of == call)
-        {
-            return Some(match word {
-                0 => ir::Name::Made(copy),
-                word => ir::Name::MadeWord(copy, word),
-            });
-        }
-        name
-    }
-
+    /// FTEF-34.9: the statement `op` generated, which at global scope (`!pr_scope`) is the error
+    /// "Unable to generate statements at global scope (OPNAME).".
     pub(super) fn generate(&mut self, op: Op, span: Span) {
-        self.generated.push(ir::BodyStatement::bare(op));
+        self.wrote();
+        self.last_op = Some(op);
         if self.global {
             let message = format!(
                 "Unable to generate statements at global scope ({}).",
@@ -512,13 +389,7 @@ impl Checker<'_> {
             return self.test(Test::Not, &joined, span, NO_FLOAT);
         }
         // `QCC_MakeStringConst("")`.
-        let empty = Value {
-            string: u32::try_from(self.strings.len()).ok(),
-            ..Value::constant(Constant::string(true))
-        };
-        if string(self, &a) || string(self, &b) {
-            self.strings.push(Vec::new());
-        }
+        let empty = Value::constant(Constant::string(true));
         if string(self, &a) {
             a = self.emit(Op::NeS, &a, &empty, span)?;
         } else if !and && wide(self, &a) {
@@ -561,19 +432,17 @@ impl Checker<'_> {
         result: Value,
         span: Span,
     ) -> Value {
-        let call = self.helper_statements(function, &[lhs, rhs], span);
+        let called = self.helper_statements(function, &[lhs, rhs], span);
         for offset in [lhs.temp, rhs.temp].into_iter().flatten() {
             self.env.temps().free(offset);
         }
         let temp = Some(self.env.temps().take(1));
         // In a function the value is the call's, in the return global, which no store folds
         // into.
-        self.last_temp = if call.is_some() { None } else { temp };
+        self.last_temp = if called { None } else { temp };
         Value {
             temp,
-            returned: call.is_some(),
-            call,
-            made: None,
+            returned: called,
             ..result
         }
     }
@@ -613,103 +482,46 @@ impl Checker<'_> {
         result: &Value,
         span: Span,
     ) -> Value {
-        let call = self.helper_statements(function, operands, span);
+        let called = self.helper_statements(function, operands, span);
         Value {
-            returned: call.is_some(),
-            call,
-            made: None,
+            returned: called,
             temp: None,
             ..result.clone()
         }
     }
 
-    /// The generated statements of a call of the helper `function` with `operands`: each
-    /// stored to its parameter, only the first folding into the statement that made it
-    /// (FTE-18.12), then `CALL1` or `CALL2`; the call's index, its value then in the return
-    /// global.
-    fn helper_statements(
-        &mut self,
-        function: DefId,
-        operands: &[&Value],
-        span: Span,
-    ) -> Option<u32> {
+    /// The statements of a call of the helper `function` with `operands`: each stored to its
+    /// parameter, or with `OP_CALL1H` passed as the call's own (FTEF-32.19), then the call, its
+    /// value then in the return global (FTE-18.12). Whether it is called: not at global scope.
+    fn helper_statements(&mut self, function: DefId, operands: &[&Value], span: Span) -> bool {
         if self.global {
-            return None;
+            return false;
         }
-        // FTEF-32.19: with `OP_CALL1H` the two operands are the call's own, with no store.
-        let registers = self.env.target_at(span.start).valid(Op::Call1h);
-        for (slot, &operand) in (0_u8..).zip(operands) {
-            let parameter = Some(ir::Name::Parameter(slot));
-            if registers {
-                // Read where it is.
-            } else if slot == 0 && operand.temp.is_some() && operand.temp == self.last_temp {
-                self.fold_into(operand, parameter);
-            } else {
-                self.generated.push(ir::BodyStatement {
-                    a: self.name_of(operand),
-                    b: parameter,
-                    ..ir::BodyStatement::bare(Op::StoreF)
-                });
-            }
-            if operand.returned {
-                self.live_return = None;
-                self.live_call = None;
-            }
+        if operands.iter().any(|operand| operand.returned) {
+            self.live_return = false;
         }
-        let named = |at: usize| {
-            operands
-                .get(at)
-                .filter(|_| registers)
-                .and_then(|operand| self.name_of(operand))
-        };
-        let (b, c) = (named(0), named(1));
         self.clobber_return();
-        let op = match (operands.len() == 1, registers) {
-            (true, false) => Op::Call1,
-            (false, false) => Op::Call2,
-            (true, true) => Op::Call1h,
-            (false, true) => Op::Call2h,
-        };
-        self.generated.push(ir::BodyStatement {
-            a: Some(ir::Name::Def(function, 0)),
-            b,
-            c,
-            ..ir::BodyStatement::bare(op)
-        });
-        let call = self.last_made();
-        self.live_return = Some(1);
-        self.live_call = call;
+        self.wrote();
+        self.live_return = true;
         self.helpers.insert((span.start, span.end), function);
         self.tree.set_helper(span, function);
-        call
+        true
     }
 
     /// `op` written as the opcode `other` of the same operands (`op = &pr_opcodes[OTHER]`), its
     /// value of `other`'s result type.
-    fn replace(&mut self, op: Op, other: Op, (lhs, rhs): (&Value, &Value), span: Span) -> Value {
-        let made = self.next_made();
-        let (a, b) = (self.name_of(lhs), self.name_of(rhs));
+    fn replace(&mut self, op: Op, other: Op, span: Span) -> Value {
         self.generate(other, span);
         // FTEF-27.9: a pointer's comparison is the integer or entity one of the same
-        // operands, whose value is its own temporary. A store's replacement reads the
-        // value and writes the place its operands name.
+        // operands, whose value is its own temporary.
         let compares = matches!(
             op,
             Op::EqP | Op::NeP | Op::GtP | Op::GeP | Op::LeP | Op::LtP
         ) && !self.global;
-        let stores = row(other).is_some_and(|row| !row.makes_value());
-        if (compares || stores)
-            && let Some(statement) = self.generated.last_mut()
-        {
-            statement.a = a;
-            statement.b = b;
-            statement.c = compares.then_some(ir::Name::Made(made));
-        }
         if compares {
             let temp = Some(self.env.temps().take(1));
             self.last_temp = temp;
             return Value {
-                made: Some(made),
                 temp,
                 ..replaced(other)
             };
@@ -793,7 +605,7 @@ impl Checker<'_> {
                 self.emit(sub, lhs, &product, span)
             }
             Emulation::Complement(sub) => Ok(self.complement(sub, lhs, span)),
-            Emulation::ByWord(word_op) => Ok(self.by_word(word_op, (lhs, rhs), result)),
+            Emulation::ByWord(_) => Ok(self.by_word(result)),
             Emulation::Xor {
                 helper,
                 not,
@@ -802,7 +614,6 @@ impl Checker<'_> {
             } => self.xor(helper, [not, and, or], (lhs, rhs), span, result),
             Emulation::Reciprocal(div, then) => {
                 let one = Constant::float(1.0);
-                self.made(one);
                 let reciprocal = self.emit(div, &Value::constant(one), rhs, span)?;
                 self.emit(then, lhs, &reciprocal, span)
             }
@@ -838,7 +649,7 @@ impl Checker<'_> {
                 ty: result.ty,
                 ..self.emit(other, rhs, lhs, span)?
             }),
-            Emulation::Replaced(other) => Ok(self.replace(op, other, (lhs, rhs), span)),
+            Emulation::Replaced(other) => Ok(self.replace(op, other, span)),
             Emulation::Clear { and, sub, store } => self.clear([and, sub], store, (lhs, rhs), span),
             Emulation::Conversion => self.conversion(op, lhs, span, result),
             Emulation::Special => self.special(op, lhs, rhs, span, result),
@@ -890,43 +701,20 @@ impl Checker<'_> {
         } else {
             Constant::float(-1.0)
         };
-        self.made(minus_one);
         self.generate(sub, span);
         self.statement_temps(sub, &Value::constant(minus_one), lhs, replaced(sub))
     }
 
-    /// The vector operator whose float one of each word is `word_op` (`Emulation::ByWord`):
+    /// A vector operator written as its float one of each word (`Emulation::ByWord`):
     /// `result`, a vector temporary, its three words written in turn.
-    fn by_word(&mut self, word_op: Op, (lhs, rhs): (&Value, &Value), result: Value) -> Value {
+    fn by_word(&mut self, result: Value) -> Value {
         let temp = self.env.temps().take(VECTOR_WORDS);
-        // A call's vector read word by word is freed not (`QCC_PR_SimpleStatement`), so the
-        // next statement copies it out of the return global (FTE-18.13).
-        if lhs.returned || rhs.returned {
-            self.unfreed = Some(VECTOR_WORDS);
-        }
-        // In a function, the vector is taken, then each word's statement writes its word.
-        let first = self.next_made();
-        let made = (!self.global).then_some(first);
-        if made.is_some() {
-            let operands = [self.name_of(lhs), self.name_of(rhs)];
-            self.effects.push((first, ir::Effect::Block(VECTOR_WORDS)));
-            for word in 0..VECTOR_WORDS {
-                let [a, b] = operands.map(|name| name.and_then(|name| name.word(word)));
-                self.generated.push(ir::BodyStatement {
-                    op: word_op,
-                    a,
-                    b,
-                    c: Some(ir::Name::MadeWord(first, word)),
-                });
-            }
-        }
+        self.wrote();
         // A store of the vector folds into no word's statement (`opt_assignments` reads c).
         self.last_temp = None;
         // Plain statements, which report nothing at global scope (FTEF-34.9).
         Value {
             temp: Some(temp),
-            made,
-            word: 0,
             ..result
         }
     }
@@ -985,11 +773,9 @@ impl Checker<'_> {
             // conversion is not followed yet.
             let helper = helpers.iter().find_map(|name| self.env.helper(name));
             if let (Some(function), Op::ConvItof | Op::ConvFtoi | Op::ConvUf) = (helper, op) {
-                let call = self.helper_statements(function, &[value], span);
+                let called = self.helper_statements(function, &[value], span);
                 return Ok(Value {
-                    returned: call.is_some(),
-                    call,
-                    made: None,
+                    returned: called,
                     temp: None,
                     ..result
                 });
@@ -997,18 +783,10 @@ impl Checker<'_> {
             // A store's conversion is the call, then the store of its value, which the
             // assignment names the target of.
             if let (Some(function), Op::StoreIf | Op::StoreFi) = (helper, op)
-                && self.helper_statements(function, &[value], span).is_some()
+                && self.helper_statements(function, &[value], span)
             {
-                self.live_return = None;
-                self.live_call = None;
-                self.generated.push(ir::BodyStatement {
-                    a: Some(ir::Name::Return),
-                    ..ir::BodyStatement::bare(if op == Op::StoreIf {
-                        Op::StoreF
-                    } else {
-                        Op::StoreI
-                    })
-                });
+                self.live_return = false;
+                self.wrote();
             }
             return Ok(result);
         }
@@ -1028,10 +806,6 @@ impl Checker<'_> {
             Op::StoreFi => (Op::MulF, Some(Op::StoreI)),
             _ => return Ok(result),
         };
-        let one = ir::Name::Immediate(ir::Immediate {
-            kind: ir::ImmediateKind::Integer,
-            words: [1, 0, 0],
-        });
         // A store's conversion folds into the statement (FTEF-29.13), which the model does not
         // name yet.
         if let Some(store) = store {
@@ -1039,15 +813,7 @@ impl Checker<'_> {
             self.generate(store, span);
             return Ok(result);
         }
-        let at = self.next_made();
-        if !self.global {
-            self.effects.push((at, ir::Effect::Make(one)));
-        }
         self.generate(arith, span);
-        self.name_last(arith, self.name_of(value), Some(one));
-        if let Some(statement) = self.generated.last_mut() {
-            statement.c = Some(ir::Name::Made(at));
-        }
         // FTEF-27.16: the statement frees its operand's temporary and takes one for its value,
         // which a store folds into (FTEF-29.13).
         if let Some(offset) = value.temp {
@@ -1055,12 +821,7 @@ impl Checker<'_> {
         }
         let temp = Some(self.env.temps().take(1));
         self.last_temp = temp;
-        Ok(Value {
-            made: Some(at),
-            word: 0,
-            temp,
-            ..result
-        })
+        Ok(Value { temp, ..result })
     }
 
     /// FTEF-27.15: `OP_LSHIFT_I`, `OP_RSHIFT_I` and `OP_RSHIFT_U` on a target without them, by
@@ -1107,32 +868,15 @@ impl Checker<'_> {
             // `QCC_Generate_OP_IFNOT` jumps past the negative form, which a
             // `QCC_Generate_OP_GOTO` ends (FTEF-27.15).
             let zero = Value::constant(Constant::float(0.0));
-            let negative_test = self.emit(Op::LtI, lhs, &zero, span)?;
-            let test = self.next_made();
+            self.emit(Op::LtI, lhs, &zero, span)?;
             self.generate(Op::IfnotI, span);
             let flipped = self.emit(Op::BitnotI, lhs, &Value::unknown(), span)?;
             let shifted = self.emit(divide, &flipped, &factor, span)?;
             // The positive form shifts into the temporary the negative form made.
             let negative = self.emit(Op::BitnotI, &shifted, &Value::unknown(), span)?;
-            let goto = self.next_made();
             self.generate(Op::Goto, span);
             self.simple_statement(divide, span)?;
-            let positive = self.next_made();
-            self.generated.push(ir::BodyStatement {
-                a: self.name_of(lhs),
-                b: self.name_of(&factor),
-                c: self.name_of(&negative),
-                ..ir::BodyStatement::bare(divide)
-            });
-            let end = self.next_made();
-            let at = |index: u32| usize::try_from(index).ok();
-            if let Some(statement) = at(test).and_then(|index| self.generated.get_mut(index)) {
-                statement.a = negative_test.name();
-                statement.b = Some(ir::Name::Jump(positive));
-            }
-            if let Some(statement) = at(goto).and_then(|index| self.generated.get_mut(index)) {
-                statement.a = Some(ir::Name::Jump(end));
-            }
+            self.wrote();
             // Both forms write the temporary, so no store folds into either (FTEF-27.28).
             self.last_temp = None;
             return Ok(Value {
@@ -1363,7 +1107,6 @@ impl Checker<'_> {
                 // `-1 - a`, `op` already `OP_SUB_I` when it is refused.
                 if self.env.target_at(span.start).valid(Op::SubI) {
                     let minus_one = Constant::int(-1);
-                    self.made(minus_one);
                     return self.emit(Op::SubI, &Value::constant(minus_one), lhs, span);
                 }
                 if !self.env.defines("SubInt") {
@@ -1641,15 +1384,6 @@ pub const fn emulation(op: Op) -> Emulation {
         // "emit this anyway. if it reaches runtime then you messed up."
         Op::LoadaStruct => Emitted,
         _ => Refuse,
-    }
-}
-
-/// The opcode `op` is written as: the one FTEQCC replaces it by (FTEF-27.9), `OP_STORE_I` as
-/// `OP_STORE_F`, else `op` itself.
-pub(super) const fn written_as(op: Op) -> Op {
-    match substitution(op) {
-        Some(Emulation::Replaced(other)) => other,
-        _ => op,
     }
 }
 

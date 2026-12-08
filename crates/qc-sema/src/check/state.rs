@@ -14,12 +14,12 @@ use qc_progs::Op;
 use qc_syntax::SyntaxKind;
 use qc_syntax::ast::{self, AstNode};
 
+use super::Value;
 use super::constant::Constant;
 use super::etype::Etype;
 use super::expr::{Checked, Checker, Fatal};
 use super::flow::Step;
 use super::truth::Jump;
-use super::{Value, ir};
 use crate::DefId;
 use crate::tree::{self, Animated};
 use crate::ty::{SimpleType, Type};
@@ -263,24 +263,17 @@ impl Checker<'_> {
         let entity = self.global(entity);
         let field = self.global(field);
         let frame = self.emit(Op::LoadF, &entity, &field, span)?;
-        let frame_name = self.name_of(&frame);
         // `STFL_PRESERVEA|STFL_PRESERVEB`: the frame's temporary is kept through each statement.
         let held = Value {
             temp: None,
             ..frame
         };
-        let zero = self.float_constant(0.0);
-        let one = self.float_constant(1.0);
-        if let Some(wrapped) = wrapped {
-            self.made(Constant::float(0.0));
-            self.store_float(self.name_of(&zero), Some(ir::Name::Def(wrapped, 0)));
-        }
         // `t1 = QCC_PR_StatementFlags(&pr_opcodes[OP_GE_F], def, s1, ...); fwd =
         // QCC_Generate_OP_IFNOT(t1, false);`
         let fwd = if direction == Direction::Either {
             let ordered = self.emit(Op::GeF, last, first, span)?;
             self.branch(&ordered, Jump::IfNot, span)?;
-            Some(self.branch_jump(None, line))
+            Some(self.jump(Step::Branch, None, line))
         } else {
             None
         };
@@ -298,29 +291,15 @@ impl Checker<'_> {
             let after = self.emit(outside[1], &held, last, span)?;
             let out = self.emit(Op::OrF, &before, &after, span)?;
             self.branch(&out, Jump::IfNot, span)?;
-            let inside = self.branch_jump(None, line);
-            self.store_float(self.name_of(first), frame_name);
-            entered.push(self.jump(Step::Goto, Op::Goto, None, line));
+            let inside = self.jump(Step::Branch, None, line);
+            entered.push(self.jump(Step::Goto, None, line));
             let here = self.here();
             self.layout.patch(inside, here);
             // `QCC_PR_SimpleStatement(&pr_opcodes[OP_ADD_F], frame, QCC_MakeFloatConst(1),
             // frame, false);`: the frame moved on in its own temporary.
-            self.made(Constant::float(1.0));
-            self.generated.push(ir::BodyStatement {
-                a: frame_name,
-                b: self.name_of(&one),
-                c: frame_name,
-                ..ir::BodyStatement::bare(step)
-            });
-            self.last_temp = None;
             let beyond = self.emit(past, &held, last, span)?;
             self.branch(&beyond, Jump::IfNot, span)?;
-            let within = self.branch_jump(None, line);
-            self.store_float(self.name_of(first), frame_name);
-            if let Some(wrapped) = wrapped {
-                self.made(Constant::float(1.0));
-                self.store_float(self.name_of(&one), Some(ir::Name::Def(wrapped, 0)));
-            }
+            let within = self.jump(Step::Branch, None, line);
             let here = self.here();
             self.layout.patch(within, here);
             // `if (fwd) { back = QCC_Generate_OP_GOTO(); fwd->b.jumpofs = ...; }`, between
@@ -328,7 +307,7 @@ impl Checker<'_> {
             if let Some(fwd) = fwd
                 && step == Op::AddF
             {
-                entered.push(self.jump(Step::Goto, Op::Goto, None, line));
+                entered.push(self.jump(Step::Goto, None, line));
                 let here = self.here();
                 self.layout.patch(fwd, here);
             }
@@ -339,16 +318,6 @@ impl Checker<'_> {
         }
         let own = self.global(own);
         self.state_statement(animated, &held, &own, span).map(drop)
-    }
-
-    /// `OP_STORE_F` of `from` to `to`, which makes no value.
-    fn store_float(&mut self, from: Option<ir::Name>, to: Option<ir::Name>) {
-        self.generated.push(ir::BodyStatement {
-            a: from,
-            b: to,
-            ..ir::BodyStatement::bare(Op::StoreF)
-        });
-        self.last_temp = None;
     }
 
     /// The float constant `value`, as `QCC_MakeFloatConst` gives it.
@@ -405,23 +374,12 @@ impl Checker<'_> {
         let field = |def: DefId, name: &str, ty: &Type| {
             Value::field_of(&entity, name.to_owned(), ty.clone(), Some(def))
         };
-        self.field_store(
-            &field(defs.frame, animated.field(), &float),
-            frame,
-            &float,
-            span,
-        );
-        self.field_store(&field(defs.think, "think", &void_fn), think, &void_fn, span);
+        self.field_store(&field(defs.frame, animated.field(), &float));
+        self.field_store(&field(defs.think, "think", &void_fn));
         let time = self.global(defs.time);
         let step = self.float_constant(interval);
-        self.made(Constant::float(interval));
-        let next = self.emit(Op::AddF, &time, &step, span)?;
-        self.field_store(
-            &field(defs.nextthink, "nextthink", &float),
-            &next,
-            &float,
-            span,
-        );
+        self.emit(Op::AddF, &time, &step, span)?;
+        self.field_store(&field(defs.nextthink, "nextthink", &float));
         Ok(None)
     }
 

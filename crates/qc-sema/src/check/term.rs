@@ -23,7 +23,6 @@ use crate::check::pointer::{Pointee, int, opaque_int};
 use crate::check::reference::{expected_after, in_definition};
 use crate::check::truth::Test;
 use crate::check::{Constness, RefStore, Reference, Value};
-use crate::ir;
 use crate::symbol::DefId;
 use crate::ty::{SimpleType, Type};
 
@@ -130,7 +129,6 @@ impl Checker<'_> {
         };
         // The zero is an immediate made before the subtraction (`QCC_MakeFloatConst(0)`), also
         // when the subtraction folds.
-        self.made(zero);
         self.opcodes.insert((span.start, span.end), op);
         self.emit(op, &Value::constant(zero), operand, span)
     }
@@ -215,7 +213,7 @@ impl Checker<'_> {
             Reference::Pointer(_) | Reference::Field(_) => true,
             _ => false,
         };
-        if through && updated.made.is_some() {
+        if through && updated.temp.is_some() {
             return Ok(Value {
                 readonly: true,
                 reference: Reference::Global,
@@ -248,7 +246,7 @@ impl Checker<'_> {
         match (etype, &operand.ty) {
             (Some(Etype::Pointer), Type::Pointer(pointee)) => Ok(Value {
                 readonly: false,
-                reference: Reference::dereferenced(operand.label(), self.name_of(&operand)),
+                reference: Reference::pointer(operand.label(), None, Some(&operand)),
                 name: operand.name,
                 ..Value::of(pointee.as_ref().clone())
             }),
@@ -448,7 +446,6 @@ impl Checker<'_> {
         let float = Type::Simple(SimpleType::Float);
         // `[x]` and `[x, y]`: a component left out is `QCC_MakeFloatConst(0)`.
         while values.len() < 3 {
-            self.made(Constant::float(0.0));
             values.push(Value::constant(Constant::float(0.0)));
         }
         let known: Option<Vec<Constant>> = values.iter().map(Value::known).collect();
@@ -461,7 +458,6 @@ impl Checker<'_> {
                 }
             };
             let vector = Constant::vector([float_of(x), float_of(y), float_of(z)]);
-            self.made(vector);
             return Ok(Value::constant(vector));
         }
         // Two null components make the vector the third times an axis, `OP_MUL_VF`.
@@ -478,7 +474,6 @@ impl Checker<'_> {
                 let value = value.clone();
                 let float = self.supplied(&value, &float, span)?;
                 let axis = Constant::vector(axis);
-                self.made(axis);
                 return self.emit(Op::MulVf, &Value::constant(axis), &float, span);
             }
         }
@@ -492,46 +487,23 @@ impl Checker<'_> {
         let converts = values
             .first()
             .is_some_and(|value| self.etype_of(&value.ty) == Some(Etype::Integer));
-        let folds = values.first().filter(|_| !converts).and_then(|value| {
-            value.made.filter(|&made| {
-                value.temp.is_some()
-                    && value.temp == self.last_temp
-                    && Some(made) == self.last_made()
-                    && value.word == 0
-                    // Only a statement that writes its value to `c` folds (`last.c != made`).
-                    && self.generated.last().is_some_and(|last| last.c == Some(ir::Name::Made(made)))
-            })
+        let folds = values.first().is_some_and(|value| {
+            !converts
+                && value.temp.is_some()
+                && value.temp == self.last_temp
+                && self.last_op.is_some()
         });
-        let first = folds.unwrap_or_else(|| self.next_made());
-        if !self.global {
-            let at = self.effects.partition_point(|&(at, _)| at <= first);
-            self.effects.insert(at, (first, ir::Effect::Block(3)));
-            if let Some(statement) = folds
-                .and_then(|made| usize::try_from(made).ok())
-                .and_then(|made| self.generated.get_mut(made))
-            {
-                statement.c = Some(ir::Name::MadeWord(first, 0));
-            }
-        }
-        for (word, value) in (0_u8..).zip(&values) {
-            if word == 0 && folds.is_some() {
+        for (word, value) in values.iter().enumerate() {
+            if word == 0 && folds {
                 continue;
             }
-            let to = ir::Name::MadeWord(first, u32::from(word));
             if self.etype_of(&value.ty) == Some(Etype::Integer) {
-                self.emit(Op::StoreIf, value, &Value::operand(Some(to)), span)?;
+                self.emit(Op::StoreIf, value, &Value::unknown(), span)?;
             } else {
                 self.generate(Op::StoreF, span);
-                self.name_last(Op::StoreF, self.name_of(value), Some(to));
             }
-            // The store reads a call's value out of the return global, which no later call
-            // then copies (FTE-18.13).
-            self.read_returned(value);
         }
-        Ok(Value {
-            made: (!self.global).then_some(first),
-            ..Value::of(Type::Simple(SimpleType::Vector))
-        })
+        Ok(Value::of(Type::Simple(SimpleType::Vector)))
     }
 
     /// FTEF-30.11: `sizeof(TYPE)` and `sizeof e`: an unsigned constant, a string immediate's
@@ -550,32 +522,14 @@ impl Checker<'_> {
             return Ok(ty.map_or_else(opaque_uint, |ty| self.size_of(&ty)));
         }
         // "the term should not have side effects, or generate any actual statements."
-        // (`numstatements = oldstcount;`): what the operand's statements named is still made.
-        let before = self.generated.len();
-        // What the checker keeps of a call's value and its copies, by their statements.
-        let kept = (
-            self.live_return,
-            self.live_call,
-            self.not_of_return,
-            self.unfreed,
-            self.copies.len(),
-            self.emitted,
-        );
+        // (`numstatements = oldstcount;`).
+        let (emitted, live_return) = (self.emitted, self.live_return);
         let value = self.expr_of(sizeof.operand())?;
-        if self.generated.len() > before {
-            let effects = self.dropped_effects(before);
-            self.generated.truncate(before);
-            let at = self.next_made();
-            self.effects
-                .extend(effects.into_iter().map(|effect| (at, effect)));
-            self.last_temp = None;
-            let (live_return, live_call, not_of_return, unfreed, copies, emitted) = kept;
-            self.live_return = live_return;
-            self.live_call = live_call;
-            self.not_of_return = not_of_return;
-            self.unfreed = unfreed;
-            self.copies.truncate(copies);
+        if self.emitted > emitted {
             self.emitted = emitted;
+            self.live_return = live_return;
+            self.last_temp = None;
+            self.wrote();
         }
         if let Some(text) = sizeof
             .operand()

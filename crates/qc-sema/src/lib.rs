@@ -83,7 +83,6 @@ pub mod ty;
 mod tests;
 
 pub use check::TypedBody;
-pub use check::assign::Zeroes;
 pub use check::call::{held_load, slot_load};
 pub use check::emulate::{Emulation, conversion_opcodes, emulation};
 pub use check::etype::Etype;

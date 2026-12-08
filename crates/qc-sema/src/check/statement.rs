@@ -26,16 +26,6 @@ use crate::ir;
 use crate::tree;
 use crate::ty::{SimpleType, Type};
 
-/// Where what a statement [`Checker::remove_made`] takes out named goes: the names it made
-/// once and the temporaries it took.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Moved {
-    /// With the statement, which is put back at the end of the body.
-    ToEnd,
-    /// To the statement after it, as a dropped statement's do.
-    Dropped,
-}
-
 /// A `case` of a `switch`: its value, the end of its range, where it is and the statement it
 /// jumps to (`pr_casesref`, `pr_casesref2`, `pr_cases`).
 pub(super) struct Case {
@@ -47,283 +37,35 @@ pub(super) struct Case {
 
 impl Checker<'_> {
     /// Checks `stmt`; a fatal error in one of its expressions ends its checks (FTEF-23.6).
-    /// A jump of `step` to `target` at `line` in the layout, and its opcode `op` among the
-    /// statements the body generates.
-    pub(super) fn jump(&mut self, step: Step, op: Op, target: Option<Mark>, line: u32) -> usize {
-        let made = self.goto_made(op);
-        if op.is_conditional_jump()
-            && let Some(statement) = self.generated.last_mut()
-        {
-            statement.a = self.branch_condition.take();
-        }
-        self.layout.push(step, target, line, Some(made))
+    /// A jump of `step` to `target` at `line` in the layout; its index there.
+    pub(super) fn jump(&mut self, step: Step, target: Option<Mark>, line: u32) -> usize {
+        self.wrote();
+        self.layout.push(step, target, line)
     }
 
-    /// The index among the generated statements of the next one, which a jump to the next
-    /// statement goes to.
-    pub(super) fn next_made(&self) -> u32 {
-        u32::try_from(self.generated.len()).unwrap_or(u32::MAX)
-    }
-
-    /// FTE-18.6: `STORE_V` of each of the 24 parameter slots after the named ones to the
-    /// element of the function's `__va_list`.
-    pub(super) fn variadic_prologue(&mut self) {
-        const VA_COUNT: u8 = 24;
-        let named = u8::try_from(self.function.params).unwrap_or(u8::MAX);
-        for i in 0..VA_COUNT {
-            self.generated.push(ir::BodyStatement {
-                a: named.checked_add(i).map(ir::Name::Parameter),
-                b: Some(ir::Name::VaList(u32::from(i).saturating_mul(VECTOR_WORDS))),
-                ..ir::BodyStatement::bare(Op::StoreV)
-            });
-        }
-    }
-
-    /// FTEF-32.26: a parameter's words in a slot past the eighth are copied from the slot's
-    /// `$parmN` global as the function's first statements, which the engine does for the
-    /// first eight (`//extra parms need to be explicitly copied.`): a piece for each slot, by
-    /// its size. One with no name, or with a word left in the middle of a slot, is not
-    /// followed.
-    pub(super) fn extra_parameters(&mut self, span: Span) {
-        let Some(own) = self.function.own.clone().filter(|_| !self.global) else {
-            return;
-        };
-        let engine_slots = u32::from(crate::MAX_PARMS);
-        let mut slot: u32 = 0;
-        for (at, param) in own.params.iter().enumerate() {
-            let first = slot;
-            let words = self.env.layout(param).map_or(1, |layout| layout.words);
-            slot = slot.saturating_add(words.div_ceil(VECTOR_WORDS).max(1));
-            if slot <= engine_slots {
-                continue;
-            }
-            let label = own.labels.0.get(at);
-            let local = label
-                .and_then(|label| label.name.as_deref())
-                .and_then(|name| self.env.parameter(name));
-            let Some(local) = local else {
-                continue;
-            };
-            for (op, word) in self.pieces(words, span) {
-                let from = first.saturating_add(word.checked_div(VECTOR_WORDS).unwrap_or(0));
-                if from < engine_slots {
-                    continue;
-                }
-                let within = word.checked_rem(VECTOR_WORDS).unwrap_or(0);
-                self.generated.push(ir::BodyStatement {
-                    a: u8::try_from(from)
-                        .ok()
-                        .and_then(|from| ir::Name::Parameter(from).word(within)),
-                    b: Some(ir::Name::Def(local, word)),
-                    ..ir::BodyStatement::bare(op)
-                });
-            }
-        }
-    }
-
-    /// The point of the next statement, in the layout and among the generated statements.
+    /// The point of the next statement in the layout.
     pub(super) fn here(&self) -> Mark {
-        self.layout.mark(self.next_made())
+        self.layout.mark()
     }
 
-    /// Generates the jump `op`, its operands named once the body is read; returns its index.
-    fn goto_made(&mut self, op: Op) -> u32 {
-        let made = self.next_made();
-        self.generated.push(ir::BodyStatement::bare(op));
-        self.last_temp = None;
-        made
-    }
-
-    /// The index `n` of a generated statement once the one at `at` is taken out: one earlier
-    /// when it is after it.
-    pub(super) fn earlier(n: u32, at: usize) -> u32 {
-        if usize::try_from(n).is_ok_and(|n| n > at) {
-            n.saturating_sub(1)
-        } else {
-            n
-        }
-    }
-
-    /// Takes the generated statement `at` out of the body: every statement after it is one
-    /// earlier, with the names that refer to them, the calls and copies the checker keeps by
-    /// their statements and the layout; what the statement made goes where `moved` says.
-    pub(super) fn remove_made(&mut self, at: usize, moved: Moved) -> Option<ir::BodyStatement> {
-        if at >= self.generated.len() {
-            return None;
-        }
-        let earlier = |n: u32| Self::earlier(n, at);
-        self.live_call = self.live_call.map(earlier);
-        self.unfreed = self.unfreed.map(earlier);
-        self.not_of_return = self
-            .not_of_return
-            .map(|(not, copy)| (earlier(not), copy.map(earlier)));
-        for (from, to) in &mut self.copies {
-            (*from, *to) = (earlier(*from), earlier(*to));
-        }
-        for (statement, _) in &mut self.origins {
-            *statement = earlier(*statement);
-        }
-        for (statement, _) in &mut self.locals {
-            *statement = earlier(*statement);
-        }
-        let removed = self.generated.remove(at);
-        let renamed = |name: Option<ir::Name>| match name {
-            Some(ir::Name::Made(n)) => Some(ir::Name::Made(earlier(n))),
-            Some(ir::Name::MadeWord(n, word)) => Some(ir::Name::MadeWord(earlier(n), word)),
-            // A jump is named by the statement it lands on: one past the removed statement
-            // lands a statement earlier.
-            Some(ir::Name::Jump(n)) => Some(ir::Name::Jump(earlier(n))),
-            other => other,
-        };
-        self.layout.remove(u32::try_from(at).unwrap_or(u32::MAX));
-        for statement in self.generated.iter_mut().skip(at) {
-            statement.a = renamed(statement.a);
-            statement.b = renamed(statement.b);
-            statement.c = renamed(statement.c);
-        }
-        let end = u32::try_from(self.generated.len()).ok();
-        for (place, _) in &mut self.effects {
-            match usize::try_from(*place) {
-                Ok(n) if n > at => *place = place.saturating_sub(1),
-                Ok(n) if n == at && moved == Moved::ToEnd => *place = end.unwrap_or(*place),
-                _ => {}
-            }
-        }
-        if moved == Moved::Dropped {
-            // Before what the statements after it made, in the order of the statements.
-            let place = u32::try_from(at).unwrap_or(u32::MAX);
-            let first = self
-                .effects
-                .iter()
-                .position(|&(n, _)| n >= place)
-                .unwrap_or(self.effects.len());
-            let effects = removed.effects(ir::StatementIndex::new(place));
-            self.effects.splice(
-                first..first,
-                effects.into_iter().map(|effect| (place, effect)),
-            );
-        }
-        Some(removed)
-    }
-
-    /// What the generated statements from `from` on make: each one's operands and the temporary
-    /// it took, in order.
-    pub(super) fn dropped_effects(&self, from: usize) -> Vec<ir::Effect> {
-        let statements = self.generated.get(from..).unwrap_or_default();
-        (u32::try_from(from).unwrap_or(u32::MAX)..)
-            .zip(statements)
-            .flat_map(|(index, statement)| statement.effects(ir::StatementIndex::new(index)))
-            .collect()
-    }
-
-    /// `QCC_UngenerateStatements` back to `mark`: drops what the layout and the body generated
-    /// after it.
+    /// `QCC_UngenerateStatements` back to `mark`: drops what the layout holds after it, and
+    /// each `case` label the dropped statements recorded. A label at the statement rewound to
+    /// is the label of the `case` whose first statement is the dropped `if`, and is kept:
+    /// FTEQCC's `if (pr_cases[i] >= newstatementcount)` forgets it too, a defect (FTE-3.6,
+    /// DIFF-14.10).
     pub(super) fn truncate(&mut self, mark: Mark) {
         self.layout.truncate(mark.at());
-        // FTE-3.6: a `case` label the dropped statements recorded is forgotten, by its place
-        // among the generated statements, since the layout holds no statement for a
-        // condition's comparison. A label at the statement rewound to is the label of the
-        // `case` whose first statement is the dropped `if`, and is kept: FTEQCC's
-        // `if (pr_cases[i] >= newstatementcount)` forgets it too, a defect (DIFF-14.10).
         for cases in &mut self.switches {
-            cases.retain(|case| case.at.made() <= mark.made());
+            cases.retain(|case| case.at.at() <= mark.at());
         }
-        let from = usize::try_from(mark.made()).unwrap_or(usize::MAX);
-        // What the dropped statements named is still made, and the temporaries they took still
-        // taken, in their order, among what the body recorded between them (a `for` loop's
-        // bounds), all now before the statement that follows: the effects stay in the order
-        // of the statements they come before.
-        let first = mark.made();
-        let mut between = Vec::new();
-        self.effects.retain(|&(at, effect)| {
-            let moved = at >= first;
-            if moved {
-                between.push((at, effect));
-            }
-            !moved
-        });
-        let statements = self.generated.get(from..).unwrap_or_default();
-        let mut between = between.into_iter().peekable();
-        let mut dropped = Vec::new();
-        for (index, statement) in (first..).zip(statements) {
-            while let Some((_, effect)) = between.next_if(|&(at, _)| at <= index) {
-                dropped.push(effect.dropped());
-            }
-            dropped.extend(statement.effects(ir::StatementIndex::new(index)));
-        }
-        dropped.extend(between.map(|(_, effect)| effect.dropped()));
-        self.generated.truncate(from);
-        let kept = self.next_made();
-        self.effects
-            .extend(dropped.into_iter().map(|effect| (kept, effect)));
-        self.live_return = None;
-        self.copies.retain(|&(call, _)| call < kept);
-        // What follows is still recorded where the last statement read started.
-        if let Some(&(_, origin)) = self.origins.last() {
-            self.origins.retain(|&(at, _)| at < kept);
-            self.origins.push((kept, origin));
-        }
-    }
-
-    /// Names the target of each jump of the body whose target is known, and its condition
-    /// once [`Checker::branch`] named it: `b` of `IF`, `IFNOT`, `OP_SWITCH_*` and `CASE`, `c` of
-    /// `CASERANGE`, `a` of `GOTO` (FTEF-34.18).
-    pub(super) fn name_jumps(&mut self) {
-        for (made, target) in self.layout.jumps() {
-            let Some(statement) = usize::try_from(made)
-                .ok()
-                .and_then(|at| self.generated.get_mut(at))
-            else {
-                continue;
-            };
-            let target = Some(ir::Name::Jump(target));
-            match statement.op {
-                Op::Goto => statement.a = target,
-                Op::IfI
-                | Op::IfnotI
-                | Op::IfF
-                | Op::IfnotF
-                | Op::IfS
-                | Op::IfnotS
-                | Op::SwitchF
-                | Op::SwitchE
-                | Op::SwitchV
-                | Op::SwitchS
-                | Op::SwitchFnc
-                | Op::Case => statement.b = target,
-                Op::Caserange => statement.c = target,
-                _ => {}
-            }
-        }
-    }
-
-    /// [`Checker::jump`] of the conditional jump the last [`Checker::branch`] chose.
-    pub(super) fn branch_jump(&mut self, target: Option<Mark>, line: u32) -> usize {
-        let op = self.branch_op.take().unwrap_or(Op::IfnotI);
-        self.jump(Step::Branch, op, target, line)
     }
 
     pub(super) fn statement(&mut self, stmt: &ast::Stmt) {
-        // The statements it generates are recorded at its start.
-        let made = self.next_made();
-        self.origins.push((made, stmt.syntax().span().start));
-        // A value the statement before left is discarded with it (FTE-18.13), but one it read
-        // word by word and freed not is copied out of the return global by this statement's
-        // `QCC_ClobberDef(NULL)`.
-        self.live_return = None;
-        if let Some(words) = self.unfreed.take() {
-            let copy = self.next_made();
-            self.generated.push(ir::BodyStatement {
-                a: Some(ir::Name::Return),
-                b: Some(ir::Name::Made(copy)),
-                ..ir::BodyStatement::bare(if words == VECTOR_WORDS {
-                    Op::StoreV
-                } else {
-                    Op::StoreF
-                })
-            });
-            self.last_temp = None;
-        }
+        // A value the statement before left is discarded with it (FTE-18.13), and no store
+        // folds into a statement of another (FTEF-30.3).
+        self.live_return = false;
+        self.last_temp = None;
+        self.wrote();
         let open = self.tree.open();
         let ended = self.statement_parts(stmt);
         let span = stmt.syntax().span();
@@ -334,9 +76,7 @@ impl Checker<'_> {
         };
         self.tree
             .close(open, tree::Kind::Stmt(tree::Stmt::of(stmt)), span, typed);
-        // So is a value the statement itself leaves, which a test after it does not copy.
-        self.live_return = None;
-        self.live_call = None;
+        self.live_return = false;
         self.env.temps().release_all();
         // FTEF-24.10: a fatal error before the token ends the statement first.
         if let Some((message, span)) = self.pending.take()
@@ -370,7 +110,7 @@ impl Checker<'_> {
             ast::Stmt::Expr(s) => {
                 let expr = s.expr();
                 if expr.as_ref().is_some_and(generates) {
-                    self.layout.push(Step::Other, None, line, None);
+                    self.layout.push(Step::Other, None, line);
                 }
                 // `QCC_PR_DiscardExpression`: the value is discarded, never read.
                 self.expr_of(expr)?;
@@ -383,7 +123,7 @@ impl Checker<'_> {
                 let (breaks, continues) = self.layout.marks();
                 let top = self.here();
                 self.statement_of(s.body());
-                self.jump(Step::Goto, Op::Goto, Some(top), line);
+                self.jump(Step::Goto, Some(top), line);
                 let end = self.here();
                 self.layout.patch_breaks(breaks, end);
                 self.layout.patch_continues(continues, top);
@@ -393,104 +133,41 @@ impl Checker<'_> {
             ast::Stmt::Local(local) => {
                 let initialised = local.declarators().any(|d| d.initializer().is_some());
                 if initialised {
-                    self.layout.push(Step::Other, None, line, None);
+                    self.layout.push(Step::Other, None, line);
                 }
                 self.local(local)?;
                 for inner in inner_functions(local.syntax()) {
                     self.inner_function(&inner)?;
                 }
             }
-            ast::Stmt::Break(_) => {
-                let made = self.goto_made(Op::Goto);
-                self.layout.break_(line, made);
-            }
-            ast::Stmt::Continue(_) => {
-                let made = self.goto_made(Op::Goto);
-                self.layout.continue_(line, made);
-            }
+            ast::Stmt::Break(_) => self.layout.break_(line),
+            ast::Stmt::Continue(_) => self.layout.continue_(line),
             ast::Stmt::Label(s) => {
-                // Labels and `goto`s are not followed statement by statement.
                 if let Some(name) = s.name() {
-                    let made = self.next_made();
-                    self.layout.label(name.text_lossless(), made);
+                    self.layout.label(name.text_lossless());
                 }
             }
             ast::Stmt::Goto(s) => {
                 let name = s.label().map_or_default(|t| t.text_lossless());
-                let made = self.goto_made(Op::Goto);
-                self.layout.goto(name, line, made);
+                self.layout.goto(name, line);
             }
             ast::Stmt::Thinktime(s) => self.thinktime(s, line)?,
-            ast::Stmt::Exit(s) => {
-                self.return_outs(s.syntax().span());
-                self.jump(Step::Done, Op::Done, None, line);
+            ast::Stmt::Exit(_) => {
+                self.jump(Step::Done, None, line);
             }
             // FTEF-20.5: `state [frame, next];` generates what a body's state header does.
             ast::Stmt::State(s) => {
-                self.layout.push(Step::Other, None, line, None);
+                self.layout.push(Step::Other, None, line);
                 if let Some(state) = s.state() {
                     self.state_header(&state)?;
                 }
             }
             ast::Stmt::Asm(_) => {
-                self.layout.push(Step::Other, None, line, None);
+                self.layout.push(Step::Other, None, line);
             }
             ast::Stmt::Empty(_) | ast::Stmt::Using(_) | ast::Stmt::Extern(_) => {}
         }
         Ok(())
-    }
-
-    /// FTEF-34.1: `return;`, `return e;` and `return = e;`.
-    /// FTEF-32.24: `PR_GenerateReturnOuts`: where the function returns, each of its out
-    /// parameters is stored to its parameter's slot, by its type, one of more than a vector's
-    /// words a piece to each of its slots (FTEF-32.25). One with no name is not followed.
-    pub(super) fn return_outs(&mut self, span: Span) {
-        let Some(own) = self.function.own.clone().filter(|_| !self.global) else {
-            return;
-        };
-        let mut slot: u32 = 0;
-        for (at, param) in own.params.iter().enumerate() {
-            let held = slot;
-            let words = self.env.layout(param).map_or(1, |layout| layout.words);
-            slot = slot.saturating_add(
-                words
-                    .saturating_add(2)
-                    .checked_div(VECTOR_WORDS)
-                    .unwrap_or(1),
-            );
-            let Some(label) = own.labels.0.get(at).filter(|l| l.passing.comes_back()) else {
-                continue;
-            };
-            // By its name: a parameter with no name has no local to be found by its place.
-            let local = label
-                .name
-                .as_deref()
-                .and_then(|name| self.env.parameter(name));
-            // One in a slot from the ninth on is not followed: FTEQCC stores it past the eight
-            // slots (`p.sym = &def_parms[parm]`, by its size from there).
-            let within = slot <= u32::from(crate::MAX_PARMS);
-            let (Some(local), Ok(held), true) = (local, u8::try_from(held), within) else {
-                continue;
-            };
-            // FTEF-32.25: one of more statements than one in pieces, each to its word of its
-            // slot.
-            if let Some(pieces) = self.passed_in_pieces(param, span) {
-                for (op, word) in pieces {
-                    self.generated.push(ir::BodyStatement {
-                        a: Some(ir::Name::Def(local, word)),
-                        b: Checker::slot_word(usize::from(held), word),
-                        ..ir::BodyStatement::bare(op)
-                    });
-                }
-                continue;
-            }
-            let store = self.store_of(param, span);
-            self.generated.push(ir::BodyStatement {
-                a: Some(ir::Name::Def(local, 0)),
-                b: Some(ir::Name::Parameter(held)),
-                ..ir::BodyStatement::bare(store)
-            });
-        }
     }
 
     fn return_stmt(&mut self, s: &ast::ReturnStmt, line: u32) -> Result<(), Fatal> {
@@ -508,7 +185,7 @@ impl Checker<'_> {
                 return self.fatal(Code::E0341, span, message).map(drop);
             }
             self.returned = true;
-            self.layout.push(Step::Other, None, line, None);
+            self.layout.push(Step::Other, None, line);
             let value = self.value(s.value())?;
             // FTEF-18.7: the value is stored to the `ret*` local, made here when no `return`
             // before made it, as an assignment stores to a definition of the return type
@@ -516,13 +193,11 @@ impl Checker<'_> {
             // nullsref, pr_scope->type->aux_type, ...), e, false, false)`), with no cast: a
             // value of another type warns as a store does and is stored as it is (FTEF-34.1);
             // the body's end then returns the local (FTE-18.10).
-            self.ret_local = true;
             if value.ty == Type::Unknown || ret == Type::Unknown {
                 return Ok(());
             }
             self.store_mismatch(&value, ir::Name::RET_LOCAL, &ret, span)?;
-            let value = self.store_converted(value, &ret, span)?;
-            self.store_returned(&value, &ret, span);
+            self.store_converted(value, &ret, span)?;
             return Ok(());
         }
         let Some(expr) = s.value() else {
@@ -536,40 +211,17 @@ impl Checker<'_> {
                 }
                 self.returned = true;
             }
-            self.return_outs(span);
-            self.jump(Step::Return, Op::Return, None, line);
-            // FTE-18.10: in a function that returns a value it returns the `ret*` local.
-            if !void && ret != Type::Unknown {
-                self.name_last(Op::Return, Some(ir::Name::RetLocal), None);
-                self.ret_local = true;
-            }
+            self.jump(Step::Return, None, line);
             return Ok(());
         };
         let before = self.emitted;
         let value = self.value(Some(expr.clone()))?;
         self.generated(&expr, &value, line, before);
         // The value is made the return type first (`QCC_EvaluateCast`), then returned.
-        // FTEF-21.28: a null is returned as the zero vector from a function of a vector and as
-        // the float 0 from any other (`if (QCC_SRef_IsNull(e)) { ... case ev_vector: e =
-        // QCC_MakeVectorConst(0, 0, 0); break; default: case ev_float: e =
-        // QCC_MakeFloatConst(0); ...`).
-        let null = value.null().then(|| {
-            let kind = if self.etype_of(&ret) == Some(Etype::Vector) {
-                ir::ImmediateKind::Vector
-            } else {
-                ir::ImmediateKind::Float
-            };
-            ir::Name::Immediate(ir::Immediate {
-                kind,
-                words: [0, 0, 0],
-            })
-        });
-        let returned = self.returned_as(value, &ret, (void, &name, &ret_name), &expr)?;
+        self.returned_as(value, &ret, (void, &name, &ret_name), &expr)?;
         // The statement's node records that it returns its value.
         self.opcodes.insert((span.start, span.end), Op::Return);
-        self.return_outs(span);
-        self.jump(Step::Return, Op::Return, None, line);
-        self.name_last(Op::Return, null.or_else(|| self.name_of(&returned)), None);
+        self.jump(Step::Return, None, line);
         Ok(())
     }
 
@@ -635,7 +287,7 @@ impl Checker<'_> {
             return;
         }
         if generates(expr) && value.known().is_none() {
-            self.layout.push(Step::Other, None, line, None);
+            self.layout.push(Step::Other, None, line);
         }
     }
 
@@ -697,14 +349,14 @@ impl Checker<'_> {
         let (patch1, strip_truth, strip_false) = match self.constant_zero(&value) {
             Some(zero) => {
                 let strip_truth = zero != negate;
-                let patch = strip_truth.then(|| self.jump(Step::Goto, Op::Goto, None, line));
+                let patch = strip_truth.then(|| self.jump(Step::Goto, None, line));
                 (patch, strip_truth, !strip_truth)
             }
             None => {
                 let jump = if negate { Jump::If } else { Jump::IfNot };
                 self.branch(&value, jump, condition_span)?;
                 self.record_jump(span);
-                (Some(self.branch_jump(None, line)), false, false)
+                (Some(self.jump(Step::Branch, None, line)), false, false)
             }
         };
         let labels = self.layout.labels();
@@ -723,7 +375,7 @@ impl Checker<'_> {
             return Ok(());
         };
         let here = self.here();
-        let patch2 = (!strip_truth).then(|| self.jump(Step::Goto, Op::Goto, None, line));
+        let patch2 = (!strip_truth).then(|| self.jump(Step::Goto, None, line));
         let after_goto = self.here();
         if let Some(patch1) = patch1 {
             self.layout.patch(patch1, after_goto);
@@ -761,16 +413,16 @@ impl Checker<'_> {
             _ => None,
         };
         let patch1 = match constant {
-            Some(zero) => (zero != until).then(|| self.jump(Step::Goto, Op::Goto, None, line)),
+            Some(zero) => (zero != until).then(|| self.jump(Step::Goto, None, line)),
             None => {
                 let jump = if until { Jump::If } else { Jump::IfNot };
                 self.branch(&value, jump, condition_span)?;
                 self.record_jump(s.syntax().span());
-                Some(self.branch_jump(None, line))
+                Some(self.jump(Step::Branch, None, line))
             }
         };
         self.statement_of(s.body());
-        self.jump(Step::Goto, Op::Goto, Some(top), line);
+        self.jump(Step::Goto, Some(top), line);
         let end = self.here();
         if let Some(patch1) = patch1 {
             self.layout.patch(patch1, end);
@@ -795,14 +447,14 @@ impl Checker<'_> {
         match value.known() {
             Some(constant) => {
                 if (constant.i() == 0) == until {
-                    self.jump(Step::Goto, Op::Goto, Some(top), line);
+                    self.jump(Step::Goto, Some(top), line);
                 }
             }
             None => {
                 let jump = if until { Jump::IfNot } else { Jump::If };
                 self.branch(&value, jump, condition_span)?;
                 self.record_jump(s.syntax().span());
-                self.branch_jump(Some(top), line);
+                self.jump(Step::Branch, Some(top), line);
             }
         }
         let end = self.here();
@@ -815,13 +467,10 @@ impl Checker<'_> {
     /// its type, and the step follows the body.
     fn for_stmt(&mut self, s: &ast::ForStmt, line: u32) -> Result<(), Fatal> {
         let (breaks, continues) = self.layout.marks();
-        // FTEF-19.78: the local arrays' functions the loop makes are forgotten at its end.
-        let begin = self.next_made();
-        self.effects.push((begin, ir::Effect::ForBegin));
         let span = s.syntax().span();
         let clause = self.tree.open();
         if let Some(init) = s.init() {
-            self.layout.push(Step::Other, None, line, None);
+            self.layout.push(Step::Other, None, line);
             // The clause's expressions and the locals it declares, in order.
             for child in init.children() {
                 if let Some(local) = ast::LocalDecl::cast(child.clone()) {
@@ -837,22 +486,12 @@ impl Checker<'_> {
         let clause = self.tree.open();
         let patch1 = match s.condition() {
             Some(condition) => {
-                let mut last = None;
                 for expr in condition.children().filter_map(ast::Expr::cast) {
-                    last = Some(self.condition(Some(&expr))?);
+                    self.condition(Some(&expr))?;
                 }
-                // The test is the last condition's `IFNOT`, short as FTEF-34.16 makes it.
-                let (op, condition) = match last {
-                    Some(value) => match self.drops_not(&value, Op::IfnotI, s.syntax().span()) {
-                        Some(short) => short,
-                        None => (Op::IfnotI, self.name_of(&value)),
-                    },
-                    None => (Op::IfnotI, None),
-                };
-                self.branch_condition = condition;
                 // The node records the `IFNOT` itself, which the lowering shortens.
                 self.opcodes.insert((span.start, span.end), Op::IfnotI);
-                Some(self.jump(Step::Branch, op, None, line))
+                Some(self.jump(Step::Branch, None, line))
             }
             None => None,
         };
@@ -860,8 +499,7 @@ impl Checker<'_> {
         self.close_clause(clause, tree::Clause::Condition, condition_span);
         let step = s.step();
         let clause = self.tree.open();
-        // The step is read before the body and its statements emitted after it.
-        let before_step = self.generated.len();
+        // The step is read before the body; the lowering emits it after.
         if let Some(step) = &step {
             for expr in step.children().filter_map(ast::Expr::cast) {
                 self.value(Some(expr))?;
@@ -869,31 +507,18 @@ impl Checker<'_> {
         }
         let step_span = step.as_ref().map_or(span, |step| step.span());
         self.close_clause(clause, tree::Clause::Step, step_span);
-        let mut step_statements = self
-            .generated
-            .split_off(before_step.min(self.generated.len()));
         self.statement_of(s.body());
         let next = self.here();
-        // The step's statements move after the body's, and the values they make with them.
-        let moved = self
-            .next_made()
-            .saturating_sub(u32::try_from(before_step).unwrap_or(0));
-        for statement in &mut step_statements {
-            statement.shift_made(u32::try_from(before_step).unwrap_or(0), moved);
-        }
-        self.generated.extend(step_statements);
         if step.is_some() {
-            self.layout.push(Step::Other, None, line, None);
+            self.layout.push(Step::Other, None, line);
         }
-        self.jump(Step::Goto, Op::Goto, Some(top), line);
+        self.jump(Step::Goto, Some(top), line);
         let end = self.here();
         if let Some(patch1) = patch1 {
             self.layout.patch(patch1, end);
         }
         self.layout.patch_breaks(breaks, end);
         self.layout.patch_continues(continues, next);
-        let after = self.next_made();
-        self.effects.push((after, ir::Effect::ForEnd));
         Ok(())
     }
 
@@ -935,13 +560,7 @@ impl Checker<'_> {
         }
         // FTE-18.13: the jump copies a call's value the cases still read.
         self.clobber_return();
-        let patch1 = self.jump(step, switch_op, None, line);
-        // FTEF-34.18: `OP_SWITCH_*` reads the switch's value, `QCC_PR_StatementFlags
-        // (&pr_opcodes[op], e, nullsref, &patch1, ...)`.
-        let scrutinee = self.name_of(&value);
-        if hcstyle && let Some(statement) = self.generated.last_mut() {
-            statement.a = scrutinee;
-        }
+        let patch1 = self.jump(step, None, line);
         let body = self.here();
         // FTEF-16.16: each `case` read while the body is, at any depth, is this switch's.
         self.switches.push(Vec::new());
@@ -962,7 +581,7 @@ impl Checker<'_> {
         // (`QCC_AStatementJumpsTo` reads `pr_cases`).
         let labelled = cases.iter().any(|case| case.at == here);
         let patch2 = (!jumps_out || labelled || self.layout.jumps_to(0, here))
-            .then(|| self.jump(Step::Goto, Op::Goto, None, line));
+            .then(|| self.jump(Step::Goto, None, line));
         let table = self.here();
         self.layout.patch(patch1, table);
         self.uncovered_items(&value, &cases, span);
@@ -982,7 +601,7 @@ impl Checker<'_> {
             };
             let Some(etype) = etype else {
                 // A switch of a type the model does not follow: its cases still jump.
-                self.jump(Step::Branch, Op::IfI, Some(case.at), line);
+                self.jump(Step::Branch, Some(case.at), line);
                 continue;
             };
             let min = self.read(min, case.span)?;
@@ -996,22 +615,7 @@ impl Checker<'_> {
             };
             if hcstyle {
                 // FTEF-34.18: `OP_CASE` of the value, or `OP_CASERANGE` of its bounds.
-                let op = if max.is_some() {
-                    Op::Caserange
-                } else {
-                    Op::Case
-                };
-                self.jump(Step::Branch, op, Some(case.at), line);
-                let (low, high) = (
-                    self.name_of(&min),
-                    max.as_ref().and_then(|m| self.name_of(m)),
-                );
-                if let Some(statement) = self.generated.last_mut() {
-                    statement.a = low;
-                    if max.is_some() {
-                        statement.b = high;
-                    }
-                }
+                self.jump(Step::Branch, Some(case.at), line);
                 continue;
             }
             match max {
@@ -1023,7 +627,7 @@ impl Checker<'_> {
             }
         }
         if let Some(at) = default {
-            self.jump(Step::Goto, Op::Goto, Some(at), line);
+            self.jump(Step::Goto, Some(at), line);
         }
         let end = self.here();
         if let Some(patch2) = patch2 {
@@ -1119,7 +723,7 @@ impl Checker<'_> {
         if case.known().is_some_and(|c| c.i() == 0) {
             self.branch(value, Jump::IfNot, span)?;
             self.record_case_jump(span);
-            self.branch_jump(Some(at), line);
+            self.jump(Step::Branch, Some(at), line);
             return Ok(());
         }
         let op = match etype {
@@ -1143,8 +747,8 @@ impl Checker<'_> {
                     .map(drop);
             }
         };
-        self.branch_condition = self.emit(op, value, case, span)?.name();
-        self.jump(Step::Branch, Op::IfI, Some(at), line);
+        self.emit(op, value, case, span)?;
+        self.jump(Step::Branch, Some(at), line);
         Ok(())
     }
 
@@ -1177,7 +781,7 @@ impl Checker<'_> {
         let within = self.emit(and, &above, &below, span)?;
         self.branch(&within, Jump::If, span)?;
         self.record_case_jump(span);
-        self.branch_jump(Some(at), line);
+        self.jump(Step::Branch, Some(at), line);
         Ok(())
     }
 
@@ -1192,7 +796,7 @@ impl Checker<'_> {
     /// FTEF-34.7: `thinktime e : t;`: the time made a float, then an entity and a float or the
     /// fatal error "thinktime type mismatch".
     fn thinktime(&mut self, s: &ast::ThinktimeStmt, line: u32) -> Result<(), Fatal> {
-        self.layout.push(Step::Other, None, line, None);
+        self.layout.push(Step::Other, None, line);
         let mut operands = s.operands();
         let entity = self.value(operands.next())?;
         let time_expr = operands.next();
