@@ -6719,6 +6719,16 @@ reference are FTEF-31's.
   from `basictypenames[]`. The flags `ifvector` and `vectorlogic` are kept for it (FTEF-21.1).
   The conditional operator's test is checked; the statements' (FTEF-18) are the statement
   checks'.
+- **FTEF-30.22** `-Ftrue-empty-strings` (in any case, `-F` read with `strnicmp`) sets
+  `flag_brokenifstring`, which no row of `compiler_flag[]` names, so no `#pragma flag` sets it,
+  and `-Fno-true-empty-strings` clears it: `else if (!stricmp(arg, "true-empty-strings"))
+  flag_brokenifstring = state;` (`qccmain.c`). Under it a string's logical truth, logical not and
+  bitwise not test its word as an entity's are tested, `flag_brokenifstring?OP_NE_E:OP_NE_S` in
+  `QCC_PR_GenerateLogicalTruth` and `flag_brokenifstring?OP_NOT_ENT:OP_NOT_S` in
+  `QCC_PR_GenerateLogicalNot` and `QCC_PR_GenerateBitwiseNot` (`qcc_pr_comp.c`), so an empty
+  string, whose word is not 0, is true: `!""` is 0. GMQCC's test `tests/truth.qc` under
+  `-std=fteqcc -ftrue-empty-strings` prints `0 on !!on` for `""`.
+
 ## FTEF-31 References
 
 **Source:** `qcc_pr_comp.c`, `QCC_PR_ParseRefArrayPointer`, `QCC_RefToDef`,

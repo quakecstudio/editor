@@ -10,9 +10,11 @@ use crate::ir::Name;
 use crate::tests::fixtures::body_statements::Module;
 use crate::tests::fixtures::fteqcc::{INDEXED_HEADER, names_in, names_of, opcodes, ops};
 use crate::tests::fixtures::lowering::fteqcc_report;
+use qc_sema::Dialect;
+
 use crate::tests::{
-    body, compile_fteqcc, fte_progs, global, immediate, immediate_string, immediate_vector, st,
-    words,
+    body, compile_fteqcc, compile_with, fte_progs, global, immediate, immediate_string,
+    immediate_vector, st, words,
 };
 
 // FTEF-30.21: under `ifvector` a vector's test is `NOT_V` then the other jump: `if (v)`'s
@@ -484,4 +486,26 @@ fn length_is_an_integer_immediate() {
         .map(|s| words(&p, s.a, 1)[0])
         .collect();
     assert_eq!(stored, [4, 3, 3]);
+}
+
+// spec FTEF-30.22: under `-Ftrue-empty-strings` (`brokenifstring`) a string's `!` and `~` are
+// `NOT_ENT` and its truth `NE_E`, which test its word, so an empty string is true; without it
+// they are `NOT_S` and `NE_S`
+#[test]
+fn true_empty_strings_test_a_strings_word() {
+    use qc_progs::opcode::Opcode::{NeE, NeS, NotEnt, NotS};
+    let source =
+        "string s;\nfloat a, b;\n__bfloat c;\nvoid() f = { a = !s; b = ~s; c = (__bfloat)s; };\n";
+    let ops = |args: &[&str]| {
+        let p = compile_with(Dialect::Fteqcc, &[("t.qc", source)], args)
+            .unwrap()
+            .progs;
+        let wanted = [NotS, NotEnt, NeS, NeE];
+        body(&p, "f")
+            .iter()
+            .filter_map(|s| wanted.into_iter().find(|op| u32::from(op.number()) == s.op))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ops(&["-Ftrue-empty-strings"]), [NotEnt, NotEnt, NeE]);
+    assert_eq!(ops(&[]), [NotS, NotS, NeS]);
 }

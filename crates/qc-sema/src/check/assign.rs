@@ -699,7 +699,9 @@ impl Checker<'_> {
             _ => None,
         };
         if let Some(parent) = parent.clone()
-            && let Some((op, zero)) = self.etype(&value.ty).and_then(|e| Test::Truth.opcode(e))
+            && let Some((op, zero)) = self
+                .etype(&value.ty)
+                .and_then(|e| Test::Truth.opcode(e, self.env.flags_at(span.start)))
         {
             let zero = Value {
                 ty: value.ty.clone(),

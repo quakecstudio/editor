@@ -1891,7 +1891,10 @@ impl<'t> Fteqcc<'t, '_> {
         let float = Type::Simple(SimpleType::Float);
         let not = match &condition.typed.ty {
             Some(ty) if test == IfTest::Bang && as_stored(ty, &float) => Some(Op::NotF),
-            Some(Type::Simple(SimpleType::String)) if test == IfTest::Bang => Some(Op::NotS),
+            Some(Type::Simple(SimpleType::String)) if test == IfTest::Bang => {
+                let flags = self.tree.context().flags_at(condition.span.start);
+                Etype::String.logical_not(flags)
+            }
             _ => None,
         };
         let test = if let Some(not) = not {
@@ -4519,8 +4522,9 @@ impl<'t> Fteqcc<'t, '_> {
         // ("just 3 extra instructions instead of 4").
         if string == [true, true] && jump.is_none() {
             let [a, b] = read;
-            let a = self.emit(node, None, Op::NotS, a, None, gap)?;
-            let b = self.emit(node, None, Op::NotS, b, None, gap)?;
+            let not = Etype::String.logical_not(flags).ok_or(gap)?;
+            let a = self.emit(node, None, not, a, None, gap)?;
+            let b = self.emit(node, None, not, b, None, gap)?;
             let [integer, float] = if and {
                 [Op::OrI, Op::OrF]
             } else {
@@ -5720,7 +5724,8 @@ impl<'t> Fteqcc<'t, '_> {
     /// FTEF-23.8: `value`, of basic type `from`, compared with zero by the `!=` of its type
     /// (`QCC_PR_GenerateLogicalTruth`): the comparison's value and the basic type it is read as.
     fn truth(&mut self, at: &Node, value: Val, from: Etype, gap: Gap) -> Lowered<(Val, Etype)> {
-        let (op, zero) = from.truth().ok_or(gap)?;
+        let flags = self.tree.context().flags_at(at.span.start);
+        let (op, zero) = from.truth(flags).ok_or(gap)?;
         let zero = zero.ok_or(gap)?;
         let zero = (Name::Immediate(zero.immediate().ok_or(gap)?), Some(zero));
         let compared = self.emit(at, None, op, value, Some(zero), gap)?;
@@ -6364,16 +6369,11 @@ impl<'t> Fteqcc<'t, '_> {
         let gap = Gap::Expr(Expr::Not);
         let operand = self.only_child(node)?;
         let float = Type::Simple(SimpleType::Float);
-        let op = match &operand.typed.ty {
-            Some(ty) if as_stored(ty, &float) => Op::NotF,
-            _ => match operand.typed.etype {
-                Some(Etype::Vector) => Op::NotV,
-                Some(Etype::String) => Op::NotS,
-                Some(Etype::Entity) => Op::NotEnt,
-                Some(Etype::Function) => Op::NotFnc,
-                Some(Etype::Integer | Etype::Uint | Etype::Pointer) => Op::NotI,
-                _ => return Err(gap.into()),
-            },
+        let flags = self.tree.context().flags_at(node.span.start);
+        let op = match (&operand.typed.ty, operand.typed.etype) {
+            (Some(ty), _) if as_stored(ty, &float) => Op::NotF,
+            (_, Some(etype)) if etype != Etype::Float => etype.logical_not(flags).ok_or(gap)?,
+            _ => return Err(gap.into()),
         };
         let read = (self.value(operand)?, operand.typed.constant);
         // FTEF-26.3: `!` of a constant the check folded is the constant it folded to, once the

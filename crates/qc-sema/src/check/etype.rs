@@ -3,7 +3,9 @@
 //! The basic type of a value as FTEQCC's checker reads it, its `etype_t` (FTEF-23.3).
 
 use crate::VECTOR_WORDS;
+use qc_preproc::FteFlag;
 use qc_progs::{Op, OpcodeTarget};
+use qc_syntax::CompilerFlags;
 
 use super::constant::Constant;
 
@@ -163,12 +165,14 @@ impl Etype {
     }
 
     /// `QCC_PR_GenerateLogicalTruth`: the `!=` a value of this basic type is compared with
-    /// zero by, and the zero; `None` for a type with no truth.
+    /// zero by under `flags`, and the zero; `None` for a type with no truth. A string's is
+    /// `OP_NE_E` under `brokenifstring`, `flag_brokenifstring?OP_NE_E:OP_NE_S` (FTEF-30.22).
     #[must_use]
-    pub fn truth(self) -> Option<(Op, Option<Constant>)> {
+    pub fn truth(self, flags: CompilerFlags) -> Option<(Op, Option<Constant>)> {
         let int0 = Some(Constant::int(0));
         Some(match self {
             Self::Float => (Op::NeF, Some(Constant::float(0.0))),
+            Self::String if flags.has(FteFlag::Brokenifstring) => (Op::NeE, int0),
             Self::String => (Op::NeS, int0),
             Self::Entity => (Op::NeE, int0),
             Self::Vector => (Op::NeV, Some(Constant::vector([0.0, 0.0, 0.0]))),
@@ -184,6 +188,24 @@ impl Etype {
             | Self::Union
             | Self::Enum
             | Self::Boolean => return None,
+        })
+    }
+
+    /// `QCC_PR_GenerateLogicalNot`: the `NOT` of a value of this basic type under `flags`;
+    /// `None` for a type it has none of. A string's is `OP_NOT_ENT` under `brokenifstring`,
+    /// `flag_brokenifstring?OP_NOT_ENT:OP_NOT_S` (FTEF-30.22), as `QCC_PR_GenerateBitwiseNot`'s
+    /// is.
+    #[must_use]
+    pub fn logical_not(self, flags: CompilerFlags) -> Option<Op> {
+        Some(match self {
+            Self::Float => Op::NotF,
+            Self::String if flags.has(FteFlag::Brokenifstring) => Op::NotEnt,
+            Self::String => Op::NotS,
+            Self::Entity => Op::NotEnt,
+            Self::Vector => Op::NotV,
+            Self::Function => Op::NotFnc,
+            Self::Integer | Self::Uint | Self::Pointer => Op::NotI,
+            _ => return None,
         })
     }
 

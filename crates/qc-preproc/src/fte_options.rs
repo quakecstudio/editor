@@ -573,7 +573,8 @@ impl Std {
 
 /// The flags a `-FNAME` that names no row of `compiler_flag[]` sets, FTEQCC's "compat flags":
 /// `short-logic` the `lo` optimisation, `correct-logic` `ifvector` and `vectorlogic`, and
-/// `false-empty-strings` `ifstring`; the others set no flag this profile keeps.
+/// `false-empty-strings` `ifstring`, and `true-empty-strings` `brokenifstring` (FTEF-30.22); the
+/// others set no flag this profile keeps.
 fn compat_flags(name: &[u8]) -> &'static [FteFlag] {
     if name.eq_ignore_ascii_case(b"short-logic") {
         &[FteFlag::LogicopsOpt]
@@ -581,6 +582,8 @@ fn compat_flags(name: &[u8]) -> &'static [FteFlag] {
         &[FteFlag::Ifvector, FteFlag::Vectorlogic]
     } else if name.eq_ignore_ascii_case(b"false-empty-strings") {
         &[FteFlag::Ifstring]
+    } else if name.eq_ignore_ascii_case(b"true-empty-strings") {
+        &[FteFlag::Brokenifstring]
     } else {
         &[]
     }
@@ -1076,6 +1079,9 @@ mod tests {
         assert!(on(&["-FCORRECT-LOGIC"], FteFlag::Vectorlogic));
         assert!(!on(&["-Fno-correct-logic"], FteFlag::Ifvector));
         assert!(on(&["-Ffalse-empty-strings"], FteFlag::Ifstring));
+        // spec FTEF-30.22: `-Ftrue-empty-strings` sets `flag_brokenifstring`, in either case
+        assert!(on(&["-ftrue-empty-strings"], FteFlag::Brokenifstring));
+        assert!(!on(&["-Fno-true-empty-strings"], FteFlag::Brokenifstring));
         let target = |args: &[&str]| CommandLine::new(args).target();
         assert_eq!(target(&[]), TargetFormat::Standard);
         assert_eq!(target(&["-Thexen2"]), TargetFormat::Hexen2);

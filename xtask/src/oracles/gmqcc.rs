@@ -358,8 +358,11 @@ fn ours(
 ) -> Result<Result<Vec<u8>, String>, String> {
     let mut db = Db::new();
     db.set_dialect(template.dialect());
+    let command_line = CommandLine::new(&template.compile);
+    // `-DNAME` defines a macro before the first file, as both compilers' command lines do.
     let mut input = ModuleInput {
-        command_line: CommandLine::new(&template.compile),
+        defines: command_line.defines(),
+        command_line,
         ..ModuleInput::default()
     };
     for (index, name) in files.iter().enumerate() {

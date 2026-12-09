@@ -415,7 +415,8 @@ impl Checker<'_> {
         // FTEF-23.8: a cast to a boolean is its logical truth, of the boolean's parent type.
         if matches!(to.fteqcc_scalar(), Some(CScalar::Bool | CScalar::BFloat)) {
             // The tree records the comparison, which its parent type does not show.
-            if let Some((test, _)) = self.etype_of(&operand.ty).and_then(Etype::truth) {
+            let flags = self.env.flags_at(span.start);
+            if let Some((test, _)) = self.etype_of(&operand.ty).and_then(|e| e.truth(flags)) {
                 self.record.opcodes.insert((span.start, span.end), test);
             }
             return self.convert_to(&operand, &to, span);

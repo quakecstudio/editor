@@ -141,6 +141,9 @@ pub enum FteFlag {
     Nullemptystr,
     /// `flag_ifstring`.
     Ifstring,
+    /// `flag_brokenifstring`, which no row of `compiler_flag[]` names: `-Ftrue-empty-strings`
+    /// sets it (FTEF-30.22).
+    Brokenifstring,
     /// `flag_iffloat`.
     Iffloat,
     /// `flag_ifvector`.
