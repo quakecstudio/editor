@@ -363,11 +363,11 @@ fn aggregates_give_their_elements() {
 #[test]
 fn a_body_gives_its_locals_and_records() {
     let source = "void() f = {\nlocal float a;\nstatic float b = 2;\n\
-                  void() g = { local float c; };\n};\n";
+                  if (b) { local float d; }\nvoid() g = { local float c; };\n};\n";
     let order = fte(source);
     let body = body(&order, 0);
     let at = |name: &str| source.find(&format!(" {name}")).unwrap() + 1;
-    assert_eq!(body.locals, [at("a"), at("b"), at("g")]);
+    assert_eq!(body.locals, [at("a"), at("b"), at("d"), at("g")]);
     assert!(body.declarators.contains_key(&at("c")));
     assert_eq!(body.records, 2);
     let b = &body.declarators[&at("b")];
