@@ -425,7 +425,9 @@ fn a_body_gives_the_first_autocvar_default() {
 }
 
 // spec FTEF-35.7: reacc's `function NAME(...)` is its own item, `#N` the record's `-N` and
-// `external N` its `N`; FTEF-35.4: a `var` block's numbers are its words
+// `external N` its `N`; FTEF-35.4: a `var` block's numbers are its words, and a `function`
+// block's names its definitions; FTEF-35.5: `objdata` and an `objdata` block's fields are
+// definitions
 #[test]
 fn reacc_items() {
     let order = declarations(&FileSpec {
@@ -434,6 +436,10 @@ var a : real = 3;
 var v : vector = [1 2 3];
                  float function bt(x : float); #7
 void function ex(); external 12;
+function think;
+objdata
+health : real;
+objdata
 ",
         dialect: Dialect::Fteqcc,
         args: &["-Facc"],
@@ -453,6 +459,8 @@ void function ex(); external 12;
             .words
             .clone()
     };
+    let names: Vec<&str> = defs.iter().map(|def| def.name.text.as_str()).collect();
+    assert_eq!(names, ["a", "v", "think", "objdata", "health", "objdata"]);
     assert_eq!(words("a"), [3.0_f32.to_bits()]);
     assert_eq!(
         words("v"),
