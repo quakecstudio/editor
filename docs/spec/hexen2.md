@@ -8,7 +8,7 @@ Hammer of Thyrion ([sezero/uhexen2](https://github.com/sezero/uhexen2) at commit
 `cdf6788628638b30fc5be9f739df5e547b381a03`), whose `engine/hexen2/` and `engine/h2shared/` files
 carry id's and Raven Software's copyright lines. Hexen II is a third game beside Quake and
 QuakeWorld, never a change to Quake's: where this spec is silent, Hexen II does what WinQuake
-does. Implemented by `crates/qc-progs` (`Game`), `crates/qc-edict` (`SystemDefs`), `crates/qc-vm`, `crates/qc-builtins` and `crates/qs-vfs` (`Vfs::hexen2`) for L-91
+does. Implemented by `crates/qc-progs` (`Game`), `crates/qc-edict` (`SystemDefs`), `crates/qc-vm`, `crates/qc-builtins`, `crates/qs-vfs` (`Vfs::hexen2`) and `crates/qs-install` (`Title::Hexen2`) for L-91
 ([#1171](https://github.com/quakecstudio/editor/issues/1171)); the sections that follow the
 program file and its system definitions are added as the port reaches them.
 
@@ -668,3 +668,38 @@ neither `H2MP` nor `H2W`.
 | A modified pak0, no pak1 | `You must have the full version of Hexen II to play modified games` | H2-8.7 |
 | The demo's pak0 and `-game mod` | `You must have the full version of Hexen II to play modified games` | H2-8.9 |
 | The registered game and `-game ../x` | `gamedir should be a single directory name, not a path` | H2-8.9 |
+
+## H2-9 Finding an install
+
+**Source:** FS-6 in [`filesystem.md`](filesystem.md), whose rules this follows with Hexen II's
+names; the sizes and MD5 checksums in the comments beside `pakdata`, `demo_pakdata`,
+`oem0_pakdata` and `old_pakdata` in `engine/h2shared/quakefs.c`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`); Hexen II's Steam store page,
+`https://store.steampowered.com/app/9060/`, fetched on 2026-12-09; and the GOG installer's
+`goggame-1798886022.info`, whose `gameId` is `1798886022`, read from Justin's GOG install on
+2026-12-09. Like FS-6, this is this project's own rule: uHexen2 is given its base directory.
+
+### Behaviour
+
+- **H2-9.1** A folder is a Hexen II base directory when it holds `data1` and `data1` holds
+  `pak0.pak`, both names matched as FS-3.7 matches them. Every other directory of it that
+  holds any of `pak0.pak` to `pak9.pak` is one of its game directories, since the mission
+  pack's `portals` holds only `pak3.pak` (H2-8.2). Hexen II has no rerelease, so FS-5.1's
+  `rerelease` folder and FS-6.6's `dos` folder are not looked for. A folder the user chooses
+  is accepted as FS-6.1 and FS-6.7 accept one, with `data1` for `id1`, any of `pak0.pak` to
+  `pak9.pak` for `pak0.pak`, and `steamapps/appmanifest_9060.acf` for a steamcmd download.
+- **H2-9.2** Steam's Hexen II is app 9060: its folder is `steamapps/common/<installdir>` of
+  each Steam library, with `installdir` read from `steamapps/appmanifest_9060.acf`. With no
+  manifest there is no folder, as no published source gives Steam's default. GOG's is product
+  `1798886022`: the registry's `path` for it on Windows, a folder of a GOG library holding
+  `goggame-1798886022.info`, and Heroic's `installed.json` entry whose `appName` is it.
+- **H2-9.3** Raven's paks are known files (FS-6.2) by the sizes and MD5 checksums uHexen2
+  records: the `hexen2` rows of `FS_KNOWN_FILES`. Justin's GOG install's `data1/pak0.pak`
+  (22,704,056 bytes, `c9675191e75dd25a3b9ed81ee7e05eff`) and `data1/pak1.pak` (75,601,170
+  bytes, `c2ac5b0640773eed9ebe1cda2eca2ad0`) are the 1.11 rows.
+- **H2-9.4** Checking a Hexen II install identifies `data1/pak0.pak`, `data1/pak1.pak` and
+  `data1/pak2.pak` when present, and each game directory's first pak. It holds the
+  registered game when `pak0.pak` and `pak1.pak` are the 1.11 rows; the OEM game when
+  `pak0.pak` and `pak2.pak` are the OEM 1.10 rows; and the demo when `pak0.pak` is the 1.11
+  demo's, the editions H2-8.7 finds by directory CRC. It reports no missing file: H2-8 says
+  what is wrong with an install when the game starts.

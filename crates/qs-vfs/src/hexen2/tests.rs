@@ -236,6 +236,19 @@ fn an_empty_or_oversized_pak_is_skipped() {
     );
 }
 
+// spec H2-8.3: a dirofs of 0 is not negative: the directory read from the header's bytes
+// loads, its one entry named PACK
+#[test]
+fn a_directory_at_offset_0_loads() {
+    let vfs = open(
+        registered(&[("data1/pak2.pak", header(0, 64, &[0; 52]))]),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(names(&vfs)[1], "./data1/pak2.pak");
+    assert_eq!(lookup(&vfs, "PACK").as_deref(), Some(""));
+}
+
 // spec H2-8.3: a directory that cannot be read whole fails with Error reading
 #[test]
 fn a_directory_past_the_end_fails() {
@@ -312,6 +325,14 @@ fn the_demo_and_the_oem_game_are_recognised() {
         Hexen2Edition::Oem.cvars(),
         [("registered", "0"), ("oem", "1")]
     );
+    // Either 1.11 pak alone is not the full game.
+    for (path, raven) in [
+        ("data1/pak0.pak", Raven::Registered0),
+        ("data1/pak1.pak", Raven::Registered1),
+    ] {
+        let half = install(&[(path, raven.pak(&[]))]);
+        assert_eq!(error(half, &[]), hexen2_error(Hexen2Error::NotFound));
+    }
     // pak2 alone is not the OEM game.
     let half = install(&[("data1/pak2.pak", Raven::Oem2.pak(&[]))]);
     assert_eq!(error(half, &[]), hexen2_error(Hexen2Error::NotFound));
@@ -395,6 +416,15 @@ fn old_releases_fail() {
             "You must patch your installation with Raven's 1.11 update"
         );
     }
+    // The old CD's pak0 with the OEM pak2 mixes nothing: it is old.
+    let old_with_oem = install(&[
+        ("data1/pak0.pak", Raven::OldCdrom0.pak(&[])),
+        ("data1/pak2.pak", Raven::Oem2.pak(&[])),
+    ]);
+    assert_eq!(
+        error(old_with_oem, &[]),
+        hexen2_error(Hexen2Error::OldRetail)
+    );
     let both = install(&[
         ("data1/pak0.pak", Raven::OldCdrom0.pak(&[])),
         ("data1/pak1.pak", Raven::OldCdrom1.pak(&[])),

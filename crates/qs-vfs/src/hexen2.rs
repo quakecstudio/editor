@@ -222,17 +222,12 @@ impl Flags {
         self.has(Release::Registered0) && self.has(Release::Registered1)
     }
 
-    fn registered_old(&self) -> bool {
-        self.has(Release::OldCdrom0) && self.has(Release::OldCdrom1)
-    }
-
     fn oem(&self) -> bool {
         self.has(Release::Oem0) && self.has(Release::Oem2)
     }
 
     /// `FS_Init`'s checks after `data1` (H2-8.6, H2-8.7), up to `CheckRegistered`.
     fn edition(&self) -> Result<Hexen2Edition, Hexen2Error> {
-        let full = self.registered() || self.registered_old();
         let demo = [Release::Demo, Release::OldDemo];
         let oem2 = [Release::Oem2, Release::OldOem2];
         let full_pak1 = [Release::Registered1, Release::OldCdrom1];
@@ -246,7 +241,9 @@ impl Flags {
         ];
         let mixed = (self.has(Release::Registered0) && self.has(Release::OldCdrom1))
             || (self.has(Release::Registered1) && self.has(Release::OldCdrom0))
-            || (self.any(&oem2) && (full || self.any(&demo)))
+            // uHexen2 also tests an OEM pak2 with the full game here, `GAME_REGISTERED` or
+            // `GAME_REGISTERED_OLD`; each has a full pak1, which the next test catches.
+            || (self.any(&oem2) && self.any(&demo))
             || (self.any(&full_pak1) && self.any(&not_full));
         if mixed {
             return Err(Hexen2Error::MixedData);

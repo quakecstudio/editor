@@ -8,7 +8,7 @@ use qs_paths::Platform;
 use qs_vfs::EntryKind;
 
 use crate::vdf::{self, Value};
-use crate::{Finder, GOG_QUAKE_IDS, InstallFs, Registry, Source, manifest_name};
+use crate::{Finder, InstallFs, Registry, Source, Title};
 
 /// Steam's registry key on Windows, holding `SteamPath`.
 const STEAM_KEY: &str = r"HKEY_CURRENT_USER\Software\Valve\Steam";
@@ -16,8 +16,19 @@ const STEAM_KEY: &str = r"HKEY_CURRENT_USER\Software\Valve\Steam";
 /// GOG's registry key for its games on 64-bit Windows; each game's subkey holds `path`.
 const GOG_KEY: &str = r"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\GOG.com\Games";
 
-/// The install folder Steam uses when an app manifest gives none.
+/// The install folder Steam uses for Quake when its app manifest gives none.
 const STEAM_DEFAULT_INSTALLDIR: &str = "Quake";
+
+impl Title {
+    /// The folder Steam installs it into when no app manifest names one; Hexen II's is
+    /// read only from its manifest, as no published source gives a default (H2-9.2).
+    const fn steam_default_installdir(self) -> Option<&'static str> {
+        match self {
+            Self::Quake => Some(STEAM_DEFAULT_INSTALLDIR),
+            Self::Hexen2 => None,
+        }
+    }
+}
 
 impl<F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'_, F, R> {
     /// Every folder a store says it installed Quake into, with how it was found.
@@ -29,7 +40,7 @@ impl<F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'_, F, R> {
             }
         }
         if self.platform == Platform::Windows {
-            for id in GOG_QUAKE_IDS {
+            for id in self.title.gog_ids() {
                 if let Some(path) = self.registry.string(&format!(r"{GOG_KEY}\{id}"), "path") {
                     let path = path.trim_end_matches(['\\', '/']);
                     if !path.is_empty() {
@@ -116,7 +127,7 @@ impl<F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'_, F, R> {
     fn steam_install(&self, library: &Path) -> Option<PathBuf> {
         let steamapps = self.child(library, "steamapps", EntryKind::Dir)?;
         let installdir = self
-            .child(&steamapps, &manifest_name(), EntryKind::File)
+            .child(&steamapps, &self.title.manifest_name(), EntryKind::File)
             .and_then(|manifest| self.read_text(&manifest))
             .and_then(|text| vdf::parse(&text))
             .and_then(|value| {
@@ -127,7 +138,7 @@ impl<F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'_, F, R> {
                     .filter(|dir| !dir.is_empty())
                     .map(str::to_owned)
             })
-            .unwrap_or_else(|| STEAM_DEFAULT_INSTALLDIR.to_owned());
+            .or_else(|| self.title.steam_default_installdir().map(str::to_owned))?;
         let common = self.child(&steamapps, "common", EntryKind::Dir)?;
         self.child(&common, &installdir, EntryKind::Dir)
     }
@@ -142,7 +153,7 @@ impl<F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'_, F, R> {
             .filter(|entry| entry.kind.serves_as(EntryKind::Dir))
             .map(|entry| library.join(entry.name))
             .filter(|folder| {
-                GOG_QUAKE_IDS.iter().any(|id| {
+                self.title.gog_ids().iter().any(|id| {
                     self.child(folder, &format!("goggame-{id}.info"), EntryKind::File)
                         .is_some()
                 })
@@ -167,7 +178,7 @@ impl<F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'_, F, R> {
             .filter(|game| {
                 game.get("appName")
                     .and_then(serde_json::Value::as_str)
-                    .is_some_and(|id| GOG_QUAKE_IDS.contains(&id))
+                    .is_some_and(|id| self.title.gog_ids().contains(&id))
             })
             .filter_map(|game| game.get("install_path").and_then(serde_json::Value::as_str))
             .filter(|path| !path.is_empty())
