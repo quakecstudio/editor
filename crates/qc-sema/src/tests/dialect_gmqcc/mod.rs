@@ -9,6 +9,7 @@ mod exponentiation;
 mod goto_and_labels;
 mod intrinsics;
 mod length_operator;
+mod missing_returns;
 mod other_standards;
 mod parameter_names;
 mod variadic_arguments;

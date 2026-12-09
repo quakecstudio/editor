@@ -56,6 +56,7 @@ pub use fte_pragma::FlagSettings;
 pub use fte_print::{MessageStyle, Verbosity};
 pub use fte_tables::{FteFlag, is_opcode_name};
 pub use fte_warning::{FteWarning, WarningAction, WarningSettings};
+pub use gmqcc_options::{DeadCodeFolding, GmqccCodegen, GmqccReport, LogicJumps};
 pub use source::TextOrigin;
 pub use source::{
     FileId, FileRules, FileSpan, FsLoader, Loader, MemoryLoader, SourceFile, SourceMap,

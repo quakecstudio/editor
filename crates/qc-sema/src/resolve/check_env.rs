@@ -702,6 +702,24 @@ impl Env for BodyEnv<'_, '_> {
         self.resolver.profile.gmqcc()
     }
 
+    fn missing_return_values(&self) -> qc_preproc::GmqccReport {
+        self.resolver.gmqcc.missing_return_values
+    }
+
+    fn return_assigned_before(&self) -> bool {
+        let Some(owner) = self.owner else {
+            return false;
+        };
+        let index = &self.resolver.index;
+        index
+            .earlier_bodies
+            .iter()
+            .filter(|&&(def, _)| def == owner)
+            .map(|(_, body)| body)
+            .chain(index.bodies.get(&owner))
+            .any(|body| body.tree().assigns_return())
+    }
+
     fn builtin(&self, def: DefId) -> bool {
         self.resolver
             .builtin_functions

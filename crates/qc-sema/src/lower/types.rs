@@ -273,6 +273,9 @@ pub(crate) struct RawStruct {
     pub span: Span,
     /// The tag; `None` for an anonymous struct or union.
     pub name: Option<String>,
+    /// The tag the type table keys it by: the one written, else [`crate::FileId::anonymous_tag`]
+    /// where its keyword stands, a type of its own (FTEF-6.12).
+    pub tag: String,
     /// Whether it is a `union`.
     pub union: bool,
     /// The parent a struct names after `:`, with its span.
@@ -504,16 +507,6 @@ impl IntConst {
             _ => Self::Unfolded,
         }
     }
-}
-
-/// The tag of a struct or union the `StructType` node `node` writes with none, a type of its
-/// own (FTEF-6.12): `{}` and where its keyword stands, which no program can name.
-pub(super) fn anonymous_tag(node: &SyntaxNode) -> String {
-    let at = node
-        .child_tokens()
-        .next()
-        .map_or_else(|| node.span().start, |t| t.span().start);
-    format!("{{}}{at}")
 }
 
 /// Where a struct or union's type lasts.
@@ -786,6 +779,9 @@ pub(super) fn lower_struct(node: &SyntaxNode, cx: Cx<'_>) -> Option<RawStruct> {
         at: keyword.span().start,
         end: node.span().end,
         span,
+        tag: name
+            .clone()
+            .unwrap_or_else(|| cx.file.anonymous_tag(keyword.span().start)),
         name,
         union,
         parent,
@@ -985,7 +981,7 @@ impl FileDecls {
                 let tag = st
                     .child_tokens()
                     .find(|t| t.kind() == SyntaxKind::Name)
-                    .map_or_else(|| anonymous_tag(&st), |t| t.text_lossless());
+                    .map_or_else(|| cx.anonymous_tag(&st), |t| t.text_lossless());
                 Type::Named(std::rc::Rc::from(format!("{keyword} {tag}").as_str()))
             });
         let enum_ty = enum_ty.or(struct_ty);
@@ -1535,7 +1531,7 @@ pub(super) fn nested_type(simple: &ast::SimpleType, cx: Cx<'_>) -> Option<Type> 
             } else {
                 "struct"
             };
-            let tag = name(&child).unwrap_or_else(|| anonymous_tag(&child));
+            let tag = name(&child).unwrap_or_else(|| cx.anonymous_tag(&child));
             Type::Named(std::rc::Rc::from(format!("{keyword} {tag}").as_str()))
         }
         SyntaxKind::ClassDecl | SyntaxKind::AccessorDecl => {

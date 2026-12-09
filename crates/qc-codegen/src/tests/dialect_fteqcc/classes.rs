@@ -437,10 +437,11 @@ fn class_members_lower() {
          w = g ? w : w.m_next; };\n";
     let report = fteqcc_report(source.as_bytes());
     assert_eq!(report.lowered, 1, "{report:?}");
-    // A method's function is no field to load, and one of a call's value is not covered.
+    // FTEF-9.2: a nonvirtual method passed is its global, no field to load; one of a call's
+    // value, called in parentheses as FTEF-32.40 has it, with no `self` is not covered.
     let source = "class CW { nonvirtual void() Draw = {}; };\n\
          CW() fc = #1; void(void() fn) take = #2;\n\
-         void(CW w) t = { take(w.Draw); };\nvoid() u = { fc().Draw(); };\n";
+         void(CW w) t = { take(w.Draw); };\nvoid() u = { (fc().Draw)(); };\n";
     fteqcc_report(source.as_bytes());
 }
 
@@ -461,6 +462,203 @@ fn method_calls_swap_self() {
     }
 }
 
+// spec FTEF-9.26: a method's object of any form, a cast of a pointer's member or of a field, is
+// read once: a virtual method's function is loaded from it, then `self` is kept, set to it, the
+// function called and `self` restored; a nonvirtual one calls its global with the object read
+// first, as the pinned FTEQCC writes them
+#[test]
+fn a_method_s_object_is_any_value() {
+    let p = fte_progs(
+        "#pragma target fte\nentity self;\n\
+         class A { void A(void); nonvirtual float GetX(void); virtual float V(void); };\n\
+         float A::GetX(void) { return 1; }\nfloat A::V(void) { return 2; }\nvoid A::A(void) {}\n\
+         typedef struct { entity e; } S; S *ps; entity ent; .entity owner;\n\
+         float() u = { return ((A)ps->e).V(); };\nfloat() v = { return ((A)ent.owner).V(); };\n\
+         float() x = { return ((A)ps->e).GetX(); };\n",
+    );
+    let ops = |name: &str| -> Vec<u32> { body(&p, name).iter().map(|s| s.op).collect() };
+    let numbers = |list: &[Op]| -> Vec<u32> {
+        list.iter()
+            .map(|op| u32::try_from(op.number()).unwrap())
+            .collect()
+    };
+    let swap = [
+        Op::StoreEnt,
+        Op::StoreEnt,
+        Op::Call0,
+        Op::StoreEnt,
+        Op::Return,
+        Op::Done,
+    ];
+    let virtual_call = |object: Op| numbers(&[&[object, Op::LoadFnc][..], &swap[..]].concat());
+    assert_eq!(ops("u"), virtual_call(Op::LoadpEnt));
+    assert_eq!(ops("v"), virtual_call(Op::LoadEnt));
+    assert_eq!(
+        ops("x"),
+        numbers(&[&[Op::LoadpEnt][..], &swap[..]].concat())
+    );
+}
+
+// spec FTE-13.18: in a class's member function a component of a vector field named bare is
+// `this`'s component field: stored by `OP_STOREF_F` of `self`, updated through `OP_ADDRESS` of
+// it, as the pinned FTEQCC writes it
+// spec FTEF-17.14: a field named bare in a member function is `this`'s
+#[test]
+fn a_bare_vector_field_s_component_is_this_s() {
+    let p = fte_progs(
+        "#pragma target fte\nentity self; .vector angles; float(string s) stof = #81; string k;\n\
+         class A { void A(void); vector m_punch; virtual void K(void); virtual void M(float p); };\n\
+         void A::A(void) {}\n\
+         void A::K(void) { angles[0] = stof(k); angles[1] = 2; }\n\
+         void A::M(float p) { m_punch[0] *= p; angles[2] *= 2; }\n",
+    );
+    let ops = |name: &str| -> Vec<u32> { body(&p, name).iter().map(|s| s.op).collect() };
+    let numbers = |list: &[Op]| -> Vec<u32> {
+        list.iter()
+            .map(|op| u32::try_from(op.number()).unwrap())
+            .collect()
+    };
+    assert_eq!(
+        ops("A::K"),
+        numbers(&[Op::Call1h, Op::StorefF, Op::StorefF, Op::Done])
+    );
+    assert_eq!(
+        ops("A::M"),
+        numbers(&[
+            Op::Address,
+            Op::MulstorepF,
+            Op::Address,
+            Op::MulstorepF,
+            Op::Done
+        ])
+    );
+}
+
+// spec FTEF-9.2: a `nonvirtual` member function passed as an argument is the global
+// `Class::name`, no field loaded; a virtual one is its field's function loaded, as the pinned
+// FTEQCC writes them
+#[test]
+fn a_nonvirtual_method_passed_is_its_global() {
+    let p = fte_progs(
+        "#pragma target fte\nentity self;\n\
+         class A { void A(void); nonvirtual void Destroy(void); virtual void V(void); };\n\
+         void A::A(void) {}\nvoid A::Destroy(void) {}\nvoid A::V(void) {}\n\
+         void(void() f) take = #1;\n\
+         void() u = { A ent = (A)self; take(ent.Destroy); take(ent.V); };\n",
+    );
+    let destroy = global(&p, "A::Destroy");
+    let u = body(&p, "u");
+    let numbers = |list: &[Op]| -> Vec<u32> {
+        list.iter()
+            .map(|op| u32::try_from(op.number()).unwrap())
+            .collect()
+    };
+    let ops: Vec<u32> = u.iter().map(|s| s.op).collect();
+    assert_eq!(
+        ops,
+        numbers(&[Op::StoreEnt, Op::Call1h, Op::LoadFnc, Op::Call1h, Op::Done])
+    );
+    assert_eq!(u[1].b, destroy);
+}
+
+// spec FTEF-29.27: a call's value assigned to is `RETURN`: the call, then the value stored to it
+// by `OP_STORE_V`, the assignment's value the value stored, as the pinned FTEQCC writes it
+// spec FTEF-31.26: in a member function a vector field named bare at an index that is no
+// constant is `this`'s component field loaded by `OP_LOADA_FLD`, then read by `OP_LOAD_F`
+#[test]
+fn calls_and_bare_vector_components_are_targets_and_elements() {
+    let p = fte_progs(
+        "#pragma target fte\nentity self; .vector origin;\n\
+         class A { void A(void); nonvirtual vector GetSpawnVector(string s); vector m_vecColor; \
+         virtual float predraw(int i); };\n\
+         void A::A(void) {}\nvector A::GetSpawnVector(string s) { return '1 2 3'; }\n\
+         float A::predraw(int i) { return m_vecColor[i]; }\n\
+         void() t = { A e = (A)self; vector neworg = '4 5 6'; \
+         e.origin = e.GetSpawnVector(\"origin\") = neworg; };\n",
+    );
+    let ops = |name: &str| -> Vec<u32> { body(&p, name).iter().map(|s| s.op).collect() };
+    let numbers = |list: &[Op]| -> Vec<u32> {
+        list.iter()
+            .map(|op| u32::try_from(op.number()).unwrap())
+            .collect()
+    };
+    assert_eq!(
+        ops("A::predraw"),
+        numbers(&[
+            Op::Boundcheck,
+            Op::LoadaFld,
+            Op::LoadF,
+            Op::Return,
+            Op::Done
+        ])
+    );
+    let t = body(&p, "t");
+    let neworg = global(&p, "neworg");
+    assert_eq!(
+        t.iter().map(|s| s.op).collect::<Vec<_>>(),
+        numbers(&[
+            Op::StoreEnt,
+            Op::StoreV,
+            Op::StoreEnt,
+            Op::StoreEnt,
+            Op::Call1h,
+            Op::StoreEnt,
+            Op::StoreV,
+            Op::StorefV,
+            Op::Done
+        ])
+    );
+    let stores: Vec<(i32, i32)> = t
+        .iter()
+        .filter(|s| s.op == u32::try_from(Op::StoreV.number()).unwrap())
+        .map(|s| (s.a, s.b))
+        .collect();
+    assert_eq!(stores.last(), Some(&(neworg, 1)));
+}
+
+// spec FTEF-24.1: a member of an entity is its field, the entity an element read through a
+// pointer to a class (`OP_LOADP_ENT`) or of a class's member array (`OP_LOADA_FLD`, `OP_LOAD_ENT`),
+// stored by `OP_STOREF_*` and read by `OP_LOAD_*` on the element's value.
+#[test]
+fn an_entity_element_s_member_is_its_field() {
+    let p = fte_progs(
+        "#pragma target fte\nentity self; .string target; string(float n) argv = #59;\n\
+         class U { void U(void); float m_slot; };\nvoid U::U(void) {}\n\
+         class M { void M(void); U *m_users; entity m_subTriggers[16]; \
+         virtual void Go(int b); virtual void Ho(int b); virtual float Lo(int b); };\n\
+         void M::M(void) {}\n\
+         void M::Go(int b) { m_users[b].m_slot = b; }\n\
+         void M::Ho(int b) { m_subTriggers[b].target = argv(b); }\n\
+         float M::Lo(int b) { return m_users[b].m_slot; }\n",
+    );
+    let ops = |name: &str| -> Vec<u32> { body(&p, name).iter().map(|s| s.op).collect() };
+    let numbers = |list: &[Op]| -> Vec<u32> {
+        list.iter()
+            .map(|op| u32::try_from(op.number()).unwrap())
+            .collect()
+    };
+    assert_eq!(
+        ops("M::Go"),
+        numbers(&[Op::LoadP, Op::LoadpEnt, Op::ConvItof, Op::StorefF, Op::Done])
+    );
+    assert_eq!(
+        ops("M::Ho"),
+        numbers(&[
+            Op::Boundcheck,
+            Op::LoadaFld,
+            Op::LoadEnt,
+            Op::ConvItof,
+            Op::Call1h,
+            Op::StorefS,
+            Op::Done
+        ])
+    );
+    assert_eq!(
+        ops("M::Lo"),
+        numbers(&[Op::LoadP, Op::LoadpEnt, Op::LoadF, Op::Return, Op::Done])
+    );
+}
+
 // spec FTEF-9.23: `spawn(Class)` calls `spawn`, keeps `self`, sets it to the new entity, calls
 // `spawnfunc_Class` and restores it; the new entity, copied out of `RETURN` first, is the value.
 #[test]
@@ -475,4 +673,85 @@ fn class_spawns_lower() {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 4, "{pragma}: {report:?}");
     }
+}
+
+// spec FTEF-17.14: a class's member named bare is `this`'s field, so its address is
+// `OP_ADDRESS` of `this` and the field, as `&e.f`'s is
+#[test]
+fn a_bare_member_s_address_is_this_s_field_s() {
+    let p = fte_progs(
+        "#pragma target fte\nentity self; .float modelindex; entity world;\n\
+         typedef struct { float x; } face_t;\n\
+         int(float m, int b, face_t *out, int max, int *contents) get = #0:brush_get;\n\
+         class B { void B(void); int m_contents; face_t *m_faces; int m_count; \
+         virtual void Sp(void); };\nvoid B::B(void) {}\nint list[4];\n\
+         void B::Sp(void) { m_count = get(world.modelindex, list[0], &m_faces, 16, \
+         &m_contents); }\n",
+    );
+    let number = |op: Op| u32::try_from(op.number()).unwrap();
+    let ops: Vec<u32> = body(&p, "B::Sp").iter().map(|s| s.op).collect();
+    assert_eq!(
+        ops,
+        [
+            Op::Address,
+            Op::Address,
+            Op::LoadF,
+            Op::StoreF,
+            Op::StoreF,
+            Op::StoreF,
+            Op::Call5h,
+            Op::StorefI,
+            Op::Done
+        ]
+        .map(number)
+    );
+}
+
+// spec FTEF-6.56: a 0 stored to a 64-bit field is made a 64-bit constant first, so it is stored
+// as any value, `OP_STOREF_I64`, not as the zero vector
+#[test]
+fn a_zero_to_a_64_bit_member_is_its_64_bit_constant() {
+    let p = fte_progs(
+        "#pragma target fte\nentity self;\n\
+         class In { void In(void); __uint64 m_u; virtual void N(void); virtual void Z(void); };\n\
+         void In::In(void) { m_u = 0i; }\nvoid In::N(void) { m_u = __NULL__; }\n\
+         void In::Z(void) { m_u = 0; }\n",
+    );
+    let number = |op: Op| u32::try_from(op.number()).unwrap();
+    for name in ["In::In", "In::N", "In::Z"] {
+        let ops: Vec<u32> = body(&p, name).iter().map(|s| s.op).collect();
+        assert_eq!(ops, [Op::StorefI64, Op::Done].map(number), "{name}");
+    }
+}
+
+// spec FTEF-31.34: an entity's pointer field indexed is loaded, `OP_LOAD_P`, after the whole
+// index, the member then read through it
+#[test]
+fn a_pointer_field_is_loaded_after_its_index() {
+    let p = fte_progs(
+        "#pragma target fte\nentity self;\n\
+         typedef struct { vector dest; int flags; float radius; } node_t;\n\
+         class A { void A(void); node_t *m_graph; int m_cur; virtual void R(void); };\n\
+         void A::A(void) {}\n\
+         void A::R(void) { vector v = m_graph[m_cur].dest; }\n\
+         void(entity ent, int i) cb = { A p = (A)ent; float r = p.m_graph[i].radius; };\n",
+    );
+    let number = |op: Op| u32::try_from(op.number()).unwrap();
+    let ops = |name: &str| -> Vec<u32> { body(&p, name).iter().map(|s| s.op).collect() };
+    assert_eq!(
+        ops("A::R"),
+        [Op::LoadI, Op::MulI, Op::LoadP, Op::LoadpV, Op::Done].map(number)
+    );
+    assert_eq!(
+        ops("cb"),
+        [
+            Op::StoreEnt,
+            Op::MulI,
+            Op::AddI,
+            Op::LoadP,
+            Op::LoadpF,
+            Op::Done
+        ]
+        .map(number)
+    );
 }

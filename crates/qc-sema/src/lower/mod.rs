@@ -33,13 +33,12 @@ use qc_syntax::ast::{self, AstNode as _};
 use qc_syntax::c_scalar::CContext;
 use qc_syntax::{CompilerFlags, Dialect, Keyword, Keywords, Parse, SyntaxKind, SyntaxNode};
 
+use crate::symbol::FileId;
 use crate::ty::{FunctionType, Type, TypeContext, VarargFloats};
 
 pub(crate) use decl::qualifiers_of;
 use decl::{decl_base, lower_declaration};
-use types::{
-    BlockStruct, InnerDim, anonymous_tag, lower_enum, lower_struct, nested_type, record_fields,
-};
+use types::{BlockStruct, InnerDim, lower_enum, lower_struct, nested_type, record_fields};
 
 /// Every declaration a file contributes, in source order.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -102,6 +101,8 @@ struct Cx<'a> {
     keywords: &'a [(usize, Keywords)],
     /// The structs the file's bodies write, each a type of its own in its block (FTEF-6.37).
     block_structs: &'a [BlockStruct],
+    /// The file, whose structs with no tag are types of its own (FTEF-6.12).
+    file: FileId,
 }
 
 /// Whether a parameter of `list` writes a struct, union or enum as its type, which only
@@ -113,6 +114,16 @@ fn writes_a_type(list: &ast::ParamList) -> bool {
 }
 
 impl Cx<'_> {
+    /// The tag of the struct or union the `StructType` node `node` writes with none, a type of
+    /// its own (FTEF-6.12): [`FileId::anonymous_tag`] where its keyword stands.
+    fn anonymous_tag(self, node: &SyntaxNode) -> String {
+        let at = node
+            .child_tokens()
+            .next()
+            .map_or_else(|| node.span().start, |t| t.span().start);
+        self.file.anonymous_tag(at)
+    }
+
     /// The lexer's flags at offset `at` (FTEF-12.12): the last that holds from at or before it,
     /// else the defaults.
     fn lex_flags_at(self, at: usize) -> qc_lexer::LexFlags {
@@ -265,7 +276,7 @@ impl Cx<'_> {
     clippy::too_many_lines,
     reason = "one pass over the file's items in order, each kind lowered where it is met"
 )]
-pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
+pub fn lower_file(parse: &Parse, dialect: Dialect, file: FileId) -> FileDecls {
     let mut out = FileDecls {
         end_flags: CompilerFlags::at(parse.flags(), usize::MAX),
         ..FileDecls::default()
@@ -287,6 +298,7 @@ pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
         tokens: &tokens,
         keywords: parse.keywords(),
         block_structs: &block_structs,
+        file,
     };
     for node in tree
         .syntax()
@@ -418,7 +430,7 @@ pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
                                 .syntax()
                                 .children()
                                 .find(|n| n.kind() == SyntaxKind::StructType)
-                                .map_or_else(|| "{}".to_owned(), |node| anonymous_tag(&node));
+                                .map_or_else(|| "{}".to_owned(), |node| cx.anonymous_tag(&node));
                             let keyword = if union { "union" } else { "struct" };
                             Type::Named(std::rc::Rc::from(format!("{keyword} {tag}").as_str()))
                         }
@@ -546,6 +558,7 @@ impl ArrayTypes {
                 end: at.start,
                 span: at,
                 name: Some(name.clone()),
+                tag: name.clone(),
                 union: true,
                 parent: None,
                 body: true,

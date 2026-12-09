@@ -113,6 +113,11 @@ pub(crate) trait Env {
     fn unaliased(&self, ty: &Type) -> Type;
     /// Whether the module is GMQCC's, whose code differs from FTEQCC's where GMQ-24 on say.
     fn gmqcc(&self) -> bool;
+    /// Under GMQCC, how the command line has it report a missing return value (GMQ-34.1).
+    fn missing_return_values(&self) -> qc_preproc::GmqccReport;
+    /// Whether an earlier body of the function being checked has a `return =`, an
+    /// `[[accumulate]]` body adding to it (GMQ-34.6).
+    fn return_assigned_before(&self) -> bool;
     /// The dialect a literal's text is read again in (GMQ-29).
     fn lex_dialect(&self) -> Dialect {
         if self.gmqcc() {

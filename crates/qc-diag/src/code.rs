@@ -390,8 +390,15 @@ pub enum Code {
     E0382,
     /// GMQCC: "need function `NAME', compiler depends on it for `__builtin_X'" (QCD-4.87).
     E0383,
-    /// GMQCC: "failed to generate function NAME" (QCD-4.88).
+    /// GMQCC: "failed to generate function NAME" (QCD-4.92).
     E0384,
+    /// GMQCC: "control reaches end of non-void function (`NAME`) via LABEL", an error
+    /// (QCD-4.89).
+    E0385,
+    /// GMQCC: "return without value", an error (QCD-4.90).
+    E0386,
+    /// GMQCC: "unreachable statement", an error (QCD-4.91).
+    E0387,
     /// "unterminated comment" (QCD-6.1).
     E0501,
     /// "token too long" (QCD-6.2).
@@ -657,13 +664,19 @@ pub enum Code {
     W0322,
     /// GMQCC: "using implicitly defined builtin `__builtin_X' for `X'" (QCD-7.118).
     W0323,
+    /// GMQCC: "control reaches end of non-void function (`NAME`) via LABEL" (QCD-7.119).
+    W0324,
+    /// GMQCC: "return without value" (QCD-7.120).
+    W0325,
+    /// GMQCC: "unreachable statement" (QCD-7.121).
+    W0326,
     /// "NAME differs in case from the file it opens, STORED" (QCD-7.16).
     W0402,
 }
 
 impl Code {
     /// Every code, in order.
-    pub const ALL: [Self; 291] = [
+    pub const ALL: [Self; 297] = [
         Self::E0101,
         Self::E0102,
         Self::E0103,
@@ -835,6 +848,9 @@ impl Code {
         Self::E0382,
         Self::E0383,
         Self::E0384,
+        Self::E0385,
+        Self::E0386,
+        Self::E0387,
         Self::E0401,
         Self::E0402,
         Self::E0404,
@@ -954,6 +970,9 @@ impl Code {
         Self::W0321,
         Self::W0322,
         Self::W0323,
+        Self::W0324,
+        Self::W0325,
+        Self::W0326,
         Self::W0402,
     ];
 
@@ -1142,6 +1161,9 @@ impl Code {
             Self::W0321 => "W0321",
             Self::W0322 => "W0322",
             Self::W0323 => "W0323",
+            Self::W0324 => "W0324",
+            Self::W0325 => "W0325",
+            Self::W0326 => "W0326",
             Self::W0218 => "W0218",
             Self::W0217 => "W0217",
             Self::W0216 => "W0216",
@@ -1227,6 +1249,9 @@ impl Code {
             Self::E0382 => "E0382",
             Self::E0383 => "E0383",
             Self::E0384 => "E0384",
+            Self::E0385 => "E0385",
+            Self::E0386 => "E0386",
+            Self::E0387 => "E0387",
             Self::E0511 => "E0511",
             Self::E0512 => "E0512",
             Self::E0513 => "E0513",
@@ -1326,6 +1351,9 @@ impl Code {
             | Self::W0321
             | Self::W0322
             | Self::W0323
+            | Self::W0324
+            | Self::W0325
+            | Self::W0326
             | Self::W0231
             | Self::W0232
             | Self::W0233
@@ -1551,6 +1579,9 @@ impl Code {
             | Self::E0382
             | Self::E0383
             | Self::E0384
+            | Self::E0385
+            | Self::E0386
+            | Self::E0387
             | Self::E0408 => true,
         }
     }

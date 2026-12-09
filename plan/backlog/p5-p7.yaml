@@ -4417,3 +4417,31 @@ groups:
     - 'The play-options snapshot draws the lists framed, as the mockup does'
     verify:
     - cargo nextest run -p quakec-studio
+  - key: L-121
+    title: FreeCS and FreeHL compile, and GMQCC reports a function's end reached with no value
+    labels:
+    - L3-semantics
+    - area:compiler
+    - type:bug
+    size: M
+    reqs:
+    - COMP-1
+    - COMP-2
+    - COMP-3
+    depends: []
+    summary: |
+      Justin, 2026-12-09: "finish freecs, freehl, version bump to 2026.12.1 and fix the missing return value". After #1254, `cargo xtask codegen-corpus --lowering` on the freecs-tree corpus (FreeCS's cstrike/src and Rad-Therapy's valve/src) still stopped on lowering gaps: an entity's member read through a pointer or an element (FTEF-24.1), a class member's address named bare (FTEF-17.14), an enum's or a typedef's index (FTEF-31.19), a function member called through a pointer (FTEF-24.5), a 0 stored to a 64-bit field member after its conversion (FTEF-6.56), an entity's pointer field loaded after its index (FTEF-31.34), and two files' structs with no tag taken for one type (FTEF-6.12); and qc-sema accepted `fc().Draw();`, which FTEQCC refuses (FTEF-32.40). Under GMQCC, qc-sema reported FTEQCC's "not all control paths return a value" and "returned nothing" where GMQCC's code generation reports "control reaches end of non-void function (`NAME`) via LABEL", "return without value" and "unreachable statement", an error or a warning by `-std=gmqcc`, `-W`, `-f` and `-O`, and stops at the first function that fails (graphitemaster/gmqcc@888ad563c7ff825ef049105adc9142e46a7cfb83, `ast.cpp`, `ast_function::generateFunction`; checked against the GMQCC oracle on 2026-12-09). The release version moves to 2026.12.1.
+    environment: |
+      macOS, main at f105e64e, the freecs-tree corpus (FreeCS cstrike/src, Rad-Therapy valve/src), Xonotic, and the pinned GMQCC oracle
+    deliverable:
+    - 'crates/qc-codegen/src/lower/fteqcc.rs and crates/qc-sema: the FreeCS and FreeHL lowering gaps above, and FTEF-32.40''s refusal'
+    - 'crates/qc-sema/src/resolve/generation.rs, crates/qc-preproc/src/gmqcc_options.rs: GMQCC''s code generation checks (GMQ-34), with codes E0385 to E0387 and W0324 to W0326 in crates/qc-diag'
+    - 'docs/spec/dialect-gmqcc.md GMQ-34, docs/spec/dialect-fteqcc.md FTEF-6.56 and FTEF-32.40, docs/spec/language-diagnostics.md'
+    - 'Cargo.toml: version 2026.12.1'
+    acceptance:
+    - '`cargo xtask codegen-corpus` compiles every module of FreeCS (cstrike/src) and FreeHL (valve/src) and of Xonotic'
+    - 'A qc-sema test for each GMQ-34 statement, each case''s result GMQCC''s at the pinned commit'
+    - '`cargo xtask oracles gmqcc` finds no new divergence'
+    verify:
+    - cargo nextest run -p qc-sema -p qc-codegen -p qc-preproc -p qs-tests
+    - cargo xtask oracles gmqcc

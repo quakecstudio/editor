@@ -96,7 +96,8 @@ fn build_diagnostics(module: &Module) -> BTreeSet<Key> {
     }
     let lowered: Vec<_> = parses
         .iter()
-        .map(|p| lower_file(p, qc_syntax::Dialect::Vanilla))
+        .enumerate()
+        .map(|(i, p)| lower_file(p, qc_syntax::Dialect::Vanilla, qc_sema::FileId::new(i)))
         .collect();
     let module_index = resolve_module(&lowered, ResolveOptions::default());
     for d in module_index.diagnostics() {

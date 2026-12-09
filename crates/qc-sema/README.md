@@ -144,6 +144,14 @@ first file and their functions, as QuakeC, after its last (`ModuleAnalysis::comp
 of an intrinsic of constants folds with C's math, and `__builtin_debug_typestring` is its
 argument's type as a string.
 
+Under the GMQCC profile the module's functions are also checked as GMQCC's code generation
+checks them (GMQ-34, `src/resolve/generation.rs`): in the order GMQCC generates them, a
+statement no block reaches, `return;` with no value and a function's end reached with none,
+each a warning or an error as the command line (`-std=gmqcc`, `-W`, `-O`, `-f`) has it, and
+the first function an error fails stopping the rest. GMQCC
+(graphitemaster/gmqcc@`888ad563c7ff825ef049105adc9142e46a7cfb83`) is ported here behaviour only,
+under ADR-0017, its MIT notice kept in [`LICENSE-gmqcc.txt`](LICENSE-gmqcc.txt).
+
 ## Input
 
 The source of a module's files, as `progs.src` (or a `#include` chain) lists them, read through

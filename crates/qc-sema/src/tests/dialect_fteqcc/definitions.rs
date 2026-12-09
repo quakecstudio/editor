@@ -1555,7 +1555,7 @@ fn qualifiers_are_read() {
     let source = "nonstatic float a;\n__used float b;\nnosave float c;\n__strip float d;\n\
                   __ignore float e;\n__auto float g;\n__register float h;\n";
     let parse = qc_syntax::parse_with(source.as_bytes(), Dialect::Fteqcc);
-    let decls = lower_file(&parse, Dialect::Fteqcc).decls;
+    let decls = lower_file(&parse, Dialect::Fteqcc, crate::FileId::new(0)).decls;
     let qualifiers: Vec<Vec<Qualifier>> = decls.into_iter().map(|d| d.qualifiers).collect();
     assert_eq!(
         qualifiers,

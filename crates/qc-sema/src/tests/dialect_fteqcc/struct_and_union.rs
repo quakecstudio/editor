@@ -21,6 +21,7 @@ use crate::tests::fixtures::shapes::named;
 use crate::tests::fixtures::statements::lined;
 use crate::tests::fixtures::type_declarations::{check, declared_errors};
 use crate::tests::{FLOAT, d, diags, fte_index_of as index, helper, not_valid};
+use crate::tests::{ModuleSpec, resolve};
 use crate::ty::{SimpleType, Type};
 
 // spec FTEF-6.12: a struct is cast to and from nothing else, named `struct NAME` in the message
@@ -865,6 +866,31 @@ fn a_typedefs_struct_and_a_members_targets_are_recorded() {
     assert_eq!(i.struct_shape(anonymous), Some(node));
     assert_eq!(i.struct_shape(&named("nb_t")).unwrap().words, 2);
     assert_eq!(i.struct_shape(&named("fs_t")).unwrap().words, 4);
+}
+
+// spec FTEF-6.12: a struct with no tag is a type of its own, so two files' written at one offset
+// are two types, each typedef with its own members
+#[test]
+fn structs_with_no_tag_in_two_files_are_two_types() {
+    let i = resolve(&ModuleSpec {
+        files: &[
+            "typedef struct { string materials; int members; } decal_t;\ndecal_t *d;\n",
+            "typedef struct { string name; string title; int max; } ammo_t;\nammo_t a[2];\n",
+        ],
+        dialect: Dialect::Fteqcc,
+        ..ModuleSpec::default()
+    });
+    let names = |ty: &str| -> Vec<String> {
+        i.struct_shape(&named(ty))
+            .unwrap()
+            .members
+            .iter()
+            .map(|m| m.name.clone())
+            .collect()
+    };
+    assert_eq!(names("decal_t"), ["materials", "members"]);
+    assert_eq!(names("ammo_t"), ["name", "title", "max"]);
+    assert_ne!(i.alias(&named("decal_t")), i.alias(&named("ammo_t")));
 }
 
 // spec FTEF-6.13: a bitfield and a narrow integer are left out of a struct's members, even at

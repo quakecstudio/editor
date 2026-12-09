@@ -319,6 +319,63 @@ fn switches_lower_on_every_target() {
     }
 }
 
+// spec FTEF-34.5: with no `OP_SWITCH_*` for its type, a switch of an integer compares each case by
+// `OP_EQ_I` and each range by `OP_GE_I`, `OP_LE_I` and `OP_AND_I`; of a `__uint` by `OP_GE_U` and
+// `OP_LE_U`, written as `OP_LE_U` of the operands swapped where the target lacks `OP_GE_U`; of a
+// pointer by `OP_EQ_P`, `OP_EQ_E` where the target lacks it, as the pinned FTEQCC writes them
+#[test]
+fn switches_of_integers_and_pointers_compare_by_their_type() {
+    let p = fte_progs(
+        "#pragma target fte\nfloat g; int iv; __uint uv; float *fp, *fq;\n\
+         void() a = { switch (iv) { case 1: g = 2; break; case 4 .. 6: g = 4; } };\n\
+         void() b = { switch (uv) { case 4 .. 6: g = 4; } };\n\
+         void() c = { switch (fp) { case fq: g = 2; break; } };\n",
+    );
+    let ops = |name: &str| -> Vec<u32> { body(&p, name).iter().map(|s| s.op).collect() };
+    let op = |op: Op| u32::try_from(op.number()).unwrap();
+    assert_eq!(
+        ops("a"),
+        [
+            op(Op::Goto),
+            op(Op::StoreF),
+            op(Op::Goto),
+            op(Op::StoreF),
+            op(Op::Goto),
+            op(Op::EqI),
+            op(Op::IfI),
+            op(Op::GeI),
+            op(Op::LeI),
+            op(Op::AndI),
+            op(Op::IfI),
+            op(Op::Done),
+        ]
+    );
+    assert_eq!(
+        ops("b"),
+        [
+            op(Op::Goto),
+            op(Op::StoreF),
+            op(Op::Goto),
+            op(Op::LeU),
+            op(Op::LeU),
+            op(Op::AndI),
+            op(Op::IfI),
+            op(Op::Done),
+        ]
+    );
+    assert_eq!(
+        ops("c"),
+        [
+            op(Op::Goto),
+            op(Op::StoreF),
+            op(Op::Goto),
+            op(Op::EqE),
+            op(Op::IfI),
+            op(Op::Done),
+        ]
+    );
+}
+
 // spec FTEF-34.1: `return e;` of another basic type than the function's is cast to it first; from
 // a `void` function, or of the same basic type, it is returned as it is.
 // spec FTEF-21.28: a null is returned as the zero vector from a function of a vector, written

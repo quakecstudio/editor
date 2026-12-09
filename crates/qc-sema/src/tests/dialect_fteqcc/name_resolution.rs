@@ -399,7 +399,7 @@ fn unbound_builtins_and_vanilla_compare_as_before() {
         ),
     ] {
         let parse = qc_syntax::parse_with(source.as_bytes(), Dialect::Fteqcc);
-        let decls = lower_file(&parse, Dialect::Fteqcc).decls;
+        let decls = lower_file(&parse, Dialect::Fteqcc, crate::FileId::new(0)).decls;
         let lowered = decls[0].literal().cloned();
         match literal {
             None => assert!(

@@ -55,9 +55,18 @@ impl Checker<'_> {
         {
             return Ok(value);
         }
-        // FTEF-32.8: a call's value is no callee; the expression ends before the `(`.
-        if let Some(ast::Expr::Call(inner)) = call.callee() {
-            let value = self.call(&inner)?;
+        // FTEF-32.8, FTEF-32.40: a call's value, and a field or an element read from it with no
+        // parentheses between, is no callee; the expression ends before the `(`.
+        let mut root = call.callee();
+        loop {
+            root = match &root {
+                Some(ast::Expr::Field(field)) => field.base(),
+                Some(ast::Expr::Index(index)) => index.base(),
+                _ => break,
+            };
+        }
+        if matches!(root, Some(ast::Expr::Call(_))) {
+            let value = self.expr_of(call.callee())?;
             let expected = expected_after(call.syntax());
             let message = format!("expected {expected}, found (");
             if self.held.pending.is_none() {

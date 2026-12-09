@@ -517,6 +517,15 @@ impl Tree {
         self.nodes.get(id.0)
     }
 
+    /// Whether the body has a `return =` (FTEF-18.7), which under GMQCC gives the function's
+    /// end its value (`m_return_value`, GMQ-34.2).
+    #[must_use]
+    pub fn assigns_return(&self) -> bool {
+        self.nodes
+            .iter()
+            .any(|node| node.kind == Kind::Stmt(Stmt::ReturnSet))
+    }
+
     /// The name the label or `goto` statement `node` names (FTEF-18.23, GMQ-19.1).
     #[must_use]
     pub fn label(&self, node: &Node) -> Option<&str> {

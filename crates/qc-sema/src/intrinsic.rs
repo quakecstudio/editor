@@ -418,8 +418,8 @@ pub struct IntrinsicFiles {
 pub(crate) enum Unmade {
     /// "need function `NAME', compiler depends on it for `__builtin_X'" (GMQ-33.4).
     Missing { name: String, from: Intrinsic },
-    /// `__builtin_atanh`, whose body returns nothing: "failed to generate function
-    /// __builtin_atanh" (GMQ-33.5).
+    /// `__builtin_atanh`, whose body returns nothing, which its generation reports: "failed to
+    /// generate function __builtin_atanh" (GMQ-33.8).
     Failed(Intrinsic),
 }
 

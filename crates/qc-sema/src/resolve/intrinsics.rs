@@ -64,10 +64,13 @@ impl Resolver<'_> {
     pub(in crate::resolve) fn want_intrinsic(&mut self, intrinsic: Intrinsic, location: Location) {
         if self.wanted_intrinsics.iter().all(|&(i, _)| i != intrinsic) {
             self.wanted_intrinsics.push((intrinsic, location));
+            // GMQ-34.1: made where it is first named, generated after the function naming it.
+            self.generation
+                .push(super::generation::Generated::Intrinsic(intrinsic, location));
         }
     }
 
-    /// GMQ-33.1, GMQ-33.4, GMQ-33.5: the files that make each wanted intrinsic and those it
+    /// GMQ-33.1, GMQ-33.4, GMQ-33.8: the files that make each wanted intrinsic and those it
     /// calls, `func_self` taking the program's builtin of a name first; or the errors of those
     /// it cannot make, each at the place its intrinsic is first named.
     pub(in crate::resolve) fn make_intrinsics(&mut self) {
@@ -86,12 +89,14 @@ impl Resolver<'_> {
                 .iter()
                 .find(|&&(i, _)| i == root)
                 .map(|&(_, location)| location);
-            if let Some(location) = location {
-                let code = match why {
-                    Unmade::Missing { .. } => Code::E0383,
-                    Unmade::Failed(_) => Code::E0384,
-                };
-                self.report(code, location, why.message());
+            match why {
+                // GMQ-33.8: reported when its code is generated (GMQ-34.1).
+                Unmade::Failed(failing) => self.failed_intrinsics.push((root, failing)),
+                Unmade::Missing { .. } => {
+                    if let Some(location) = location {
+                        self.report(Code::E0383, location, why.message());
+                    }
+                }
             }
         }
         if !files.declarations.is_empty() {

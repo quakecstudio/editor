@@ -261,7 +261,7 @@ fn a_vanilla_autocvar_call_resolves_every_argument() {
 #[test]
 fn vanilla_resolution_reads_a_scoped_name_as_its_name() {
     let parse = qc_syntax::parse_with(b"void() f = { super::nothing(); };\n", Dialect::Fteqcc);
-    let lowered = lower_file(&parse, Dialect::Fteqcc);
+    let lowered = lower_file(&parse, Dialect::Fteqcc, crate::FileId::new(0));
     let index = resolve_module(&[lowered], ResolveOptions::default());
     let messages: Vec<_> = index
         .diagnostics

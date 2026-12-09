@@ -806,9 +806,9 @@ WARN_MISSING_RETURN_VALUES, true)`, at the commit above. GMQCC's test `exponenti
 - **GMQ-33.4** A call in an intrinsic's code that finds no function is the error "need function
   `NAME', compiler depends on it for `__builtin_FROM'" (`QCD-4.87`), FROM the intrinsic whose
   code calls it, as `pow` and `acosh` do `sqrt` in a program with no builtin `sqrt`.
-- **GMQ-33.5** `atanh`'s code, `0.5 * log((1 + x) / (1 - x));`, returns nothing, and
-  `-std=gmqcc` makes a function's end reached with no value an error, so naming `atanh` is the
-  error "failed to generate function __builtin_atanh" (`QCD-4.88`) whatever it is called with.
+- **GMQ-33.5** **Withdrawn** 2026-12-09: it gave "failed to generate function __builtin_atanh"
+  alone, but GMQCC reports the function's end reached first, and with that warning no error
+  generates the function; replaced by GMQ-33.8.
 - **GMQ-33.6** `__builtin_debug_typestring(x)` is the string constant `ast_type_to_string` writes
   of `x`'s type, and makes no code of `x`: a simple type's name (`void`, `string`, `float`,
   `vector`, `entity`), `.` and a field's type, `*(` a pointer's `)`, a function's return type and
@@ -819,3 +819,84 @@ WARN_MISSING_RETURN_VALUES, true)`, at the commit above. GMQCC's test `exponenti
   TYPE_FLOAT)`), which the preprocessor never reads, so no macro of the program changes a name
   in it. Here the intrinsics are compiled from source: their declarations name no parameter, and
   their definitions, the module's last file, start with an `#undef` of every word they use.
+- **GMQ-33.8** `atanh`'s code, `0.5 * log((1 + x) / (1 - x));`, returns nothing, so its end is
+  reached from its first block (GMQ-34.2): "control reaches end of non-void function
+  (`__builtin_atanh`) via entry", at the place the program first names it, whatever it is called
+  with. GMQCC makes it there (`m_parser->functions.push_back(func)`), so it is generated after
+  the function that first names it and before the next (GMQ-34.1); under `-std=gmqcc` the error
+  fails it, "failed to generate function __builtin_atanh", and no function after it is
+  generated.
+
+## GMQ-34 Code generation's checks
+
+**Source:** `ast.cpp`, `ast_function::generateFunction`, `ast_block::codegen` and
+`starts_a_label`, `ast_ifthen::codegen`, `ast_ternary::codegen`, `ast_binary::codegen`,
+`ast_loop::codegen`, `ast_switch::codegen`, `ast_label::codegen` and `ast_goto::codegen`;
+`fold.cpp`, `fold::cond`; `parser.cpp`, `parse_return`, `parse_function_body` and
+`parser_finish`; `conout.cpp`, `vcompile_warning`; `main.cpp`, `options_parse`; `opts.cpp`,
+`opts_setdefault`, `opts_setoptimlevel` and `opts_backup_non_Wall`; `opts.def`; at the commit
+above. Each case below was compiled with the pinned GMQCC on 2026-12-09, `void main() { }`
+first, with `-std=gmqcc` and the options it names.
+
+### Behaviour
+
+- **GMQ-34.1** Once every file is parsed with no error, `parser_finish` generates each function
+  in the order the parser made it: a function with a body when its body starts, an intrinsic
+  where the program first names it (GMQ-33.8). An `[[accumulate]]` body adds to the function its
+  first body made. A function whose generation fails is "failed to generate function NAME"
+  (`QCD-4.92`), and no function after it is generated. A warning is reported as
+  `vcompile_warning` has it: nothing when it is off (`opts.warn`); a warning when it is no error
+  (`opts.werror`); an error that fails what found it when it is one and `-fbail-on-werror` is on;
+  and an error that goes on with `-fno-bail-on-werror`. Both warnings here,
+  `missing-return-values` and `unreachable-code`, are on before any option, neither an error,
+  and bailing is on (`opts_setdefault`). The options are read in order: `-std=gmqcc` or
+  `-std=default` makes `missing-return-values` an error (`opts_set(opts.werror,
+  WARN_MISSING_RETURN_VALUES, true)`) and turns `-fshort-logic` on; `-WNAME` and `-Wno-NAME`
+  turn one on and off, `-Werror-NAME` and `-Wno-error-NAME` make it an error or not, `-Wall` and
+  `-Wnone` turn every warning on and off, and `-Werror` (`-Werror-all`) and `-Wno-error`
+  (`-Wno-error-all`) make every one an error or not, the two here among those `-Wall` and
+  `-Werror` take, since they stand after `WARN_DEBUG`; a name is read in any case, `-` as `_`.
+  Here an error before generation is any error but a "return without value" that goes on.
+- **GMQ-34.2** A function that returns a value, and has no `return =` (`m_return_value`), whose
+  last block is open (`!m_curblock->m_final`) reports "control reaches end of non-void function
+  (`NAME`) via LABEL" (`missing-return-values`; `QCD-4.89`, `QCD-7.119`) when that block is the
+  function's first, `entry`, or a jump goes to it (`m_entries`); LABEL is the block's name:
+  `entry`, a label's name, or nothing for any other block, which `makeLabel` names only under
+  `-dump`. A `return`, a `goto`, a `break` and a `continue` end their block, and an
+  `[[accumulate]]` body goes on in the block the body before it ended in. `float f() { }` and
+  `void g() { } float f() { g(); }` are reached via entry; `float f() { return 1; }` and `float
+  f(float a) { return = a; }` (`-freturn-assignments`) are not.
+- **GMQ-34.3** An `if` makes a block of each branch it has, and the code after it a block the
+  branches jump to, unless both branches are there and both end, when the code after goes on in
+  the second branch's ended block. With `-Oconst-fold-dce` a condition that is a float constant
+  (`fold::cond`: `isfloat(condval) && fold_can_1(condval)`) makes only the branch it takes, in
+  the block before, or nothing when that branch is absent. `-Oconst-fold-dce` is on from `-O2`,
+  with `-Oall` and `-Oconst-fold-dce`, and off below `-O2` and with `-Ono-const-fold-dce`; a
+  level is `strtol` of the value made 32 bits, and the value is the rest of `-O` or the next
+  argument. `float f(float x) { if (1) return 1; }` is reached via nothing at `-O1` and not at
+  `-O2`; `if (0) return 1;` alone is reached via entry at `-O2`.
+- **GMQ-34.4** A `?:` makes a block of each value and ends in a block both jump to, unless
+  `-Oconst-fold-dce` folds its constant condition, when it makes only the value taken; `&&` and
+  `||` with `-fshort-logic` or `-fperl-logic` end in a block of their own. So `float f(float a) {
+  a && a; }` is reached via nothing, and with `-fno-short-logic` via entry.
+- **GMQ-34.5** A loop makes a block of its condition before the body, the body, its condition
+  after the body and its step, and the code after it is `after_loop`, which a jump goes to from
+  a condition, constant or not, and from a `break`: `while (1) { }`, `while (1) { return 1; }`,
+  `do { } while (1);` and `while (1) { break; }` reach the end, `for (;;) { }` does not. A
+  `switch` with no case makes nothing but its operand. Else each case with a value is a block of
+  its own, the default's code goes on in the block of the last test (or the block before when
+  every case is the default), and the code after the switch is `after_switch`, which a jump goes
+  to from a `break`, from the end of the last case after the default when it is open, and from
+  the end of the default's code, or of the last test with no default, when it is open and no
+  case follows the default (which it falls to). A label starts a block named as it is, which
+  the block before jumps to when it is open, and which every `goto` naming it jumps to.
+- **GMQ-34.6** `return;` in a function that returns a value, before any `return =` of the
+  function is parsed, in its body or a body an `[[accumulate]]` body adds to, is "return without
+  value" (`missing-return-values`; `QCD-4.90`, `QCD-7.120`), at the `return`.
+  The parser goes on (`(void)!parsewarning`), so each is reported, and as an error that bails it
+  stops any function being generated (GMQ-34.1).
+- **GMQ-34.7** A statement of a block after the block has ended that does not start a label (a
+  label, or a block whose first statement starts one) is "unreachable statement"
+  (`unreachable-code`; `QCD-4.91`, `QCD-7.121`) and makes no code. A local with no value, `;`
+  and a block of neither are no statements of a block; each local given a value is one.
+  `float f() { return 1; float y = 2, z = 3; }` reports two.

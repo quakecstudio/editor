@@ -286,4 +286,43 @@ impl Etype {
             | Self::Boolean => Op::StorepF,
         }
     }
+
+    /// FTEF-34.5: the `OP_EQ_*` a switch's table compares a case of this type with
+    /// (`QCC_PR_ParseStatement`, `switch(e.cast->type)`); `None` for "Bad switch type".
+    #[must_use]
+    pub const fn switch_eq(self) -> Option<Op> {
+        Some(match self {
+            Self::Float => Op::EqF,
+            Self::Entity => Op::EqE,
+            Self::Vector => Op::EqV,
+            Self::String => Op::EqS,
+            Self::Function | Self::Field => Op::EqFnc,
+            Self::Pointer => Op::EqP,
+            Self::Integer | Self::Uint => Op::EqI,
+            Self::Int64 | Self::Uint64 => Op::EqI64,
+            Self::Double => Op::EqD,
+            Self::Variant
+            | Self::Struct
+            | Self::Union
+            | Self::Void
+            | Self::Boolean
+            | Self::Enum => return None,
+        })
+    }
+
+    /// FTEF-34.5: the `OP_GE_*`, `OP_LE_*` and `OP_AND_*` a switch's table tests a `case min ..
+    /// max` of this type with when the target has no `OP_CASERANGE`; `None` for "switch
+    /// caserange MUST be a float or integer".
+    #[must_use]
+    pub const fn case_range(self) -> Option<(Op, Op, Op)> {
+        Some(match self {
+            Self::Float => (Op::GeF, Op::LeF, Op::AndF),
+            Self::Double => (Op::GeD, Op::LeD, Op::AndF),
+            Self::Integer => (Op::GeI, Op::LeI, Op::AndI),
+            Self::Uint => (Op::GeU, Op::LeU, Op::AndI),
+            Self::Int64 => (Op::GeI64, Op::LeI64, Op::AndI),
+            Self::Uint64 => (Op::GeU64, Op::LeU64, Op::AndI),
+            _ => return None,
+        })
+    }
 }
