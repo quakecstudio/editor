@@ -526,6 +526,22 @@ mod tests {
         assert_eq!(none.dialect(), Dialect::Vanilla);
     }
 
+    // spec GMQ-32.1: a test naming `-std=fteqcc` or `-std=fte` is compiled under FTEQCC's
+    // dialect, and one naming `-std=qcc` or no standard under id's, the compilers GMQCC emulates
+    #[test]
+    fn a_template_s_standard_picks_the_real_compiler_s_dialect() {
+        let dialect = |options: &str| {
+            Template::parse("t", &format!("I: a.qc\nT: -execute\nC: {options}\n"))
+                .unwrap()
+                .dialect()
+        };
+        assert_eq!(dialect("-std=fteqcc -fperl-logic"), Dialect::Fteqcc);
+        assert_eq!(dialect("-std=fte"), Dialect::Fteqcc);
+        assert_eq!(dialect("-std=qcc"), Dialect::Vanilla);
+        assert_eq!(dialect("-O2"), Dialect::Vanilla);
+        assert_eq!(dialect("-std=default"), Dialect::Gmqcc);
+    }
+
     #[test]
     fn a_template_with_no_input_or_procedure_is_none() {
         assert!(Template::parse("a.tmpl", "T: -execute\n").is_none());

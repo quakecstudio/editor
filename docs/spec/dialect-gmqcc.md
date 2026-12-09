@@ -731,3 +731,28 @@ commit above. `tests/length.qc` (options `-std=gmqcc`).
 - **GMQ-31.3** A name already a field or a global (`parser_find_field`, then
   `parser_find_global`) is "value `%s` has already been declared here: %s:%i", with the file and
   line of the earlier one. FTEQCC makes each name anew (FTEF-17.10).
+
+## GMQ-32 GMQCC's other standards
+
+**Source:** `main.cpp`, `options_parse`'s `-std=` (`COMPILER_FTEQCC` for `fte` and `fteqcc`,
+`COMPILER_QCC` for `qcc` and before any), at the commit above; GMQCC's tests whose `.tmpl` names
+those standards. The pinned FTEQCC (`fte-team/fteqw` at
+`f937b9d88f71fc4429db5fe56c6a98d922711b2e`, as `cargo xtask oracles build` builds it) and id's
+`qcc` (the VM oracle's), each given the test's files and options.
+
+### Behaviour
+
+- **GMQ-32.1** Under `-std=fteqcc` and `-std=qcc` GMQCC emulates FTEQCC and id's qcc, and the
+  emulation is not exact. A module that names one of those standards is compiled under FTEQCC's
+  dialect or id's, so it prints what the real compiler's program prints. In GMQCC's tests
+  `correct-logic-1`, `correct-logic-1-s` and `correct-vs-short-1`, the pinned FTEQCC's program
+  takes a vector whose `x` is 0 as false in `&&`, `||` and `!` only by its `x` (`0, y -> 1 0 1 0
+  1`), where GMQCC's takes the whole vector; in `ternary-fte` it reads `a ? b : c` after a string
+  concatenation as FTEQCC binds it and prints `1 a=1` on lines of their own, where GMQCC's prints
+  `1 a=11 a=21 a=other0 `.
+- **GMQ-32.2** What the real compiler refuses is refused under its dialect though GMQCC's
+  emulation accepts it. The pinned FTEQCC refuses `enum.qc` ("Unknown value \"__\""),
+  `pmacros.qc` ("Unknown value \"gmqcc\"", as it defines no `__STD_FTEQCC__`), `pp_va_args.qc`
+  ("expected ;, found [" at `__VA_ARGS__##[0]`) and `perl-logic.qc` ("Unknown value
+  \"__builtin_debug_typestring\""); id's qcc refuses `fieldparams.qc`'s builtins file,
+  `defs.qh:6:"..." is not a type`. GMQCC's own dialect accepts each (GMQ-21.11, GMQ-30, GMQ-31).

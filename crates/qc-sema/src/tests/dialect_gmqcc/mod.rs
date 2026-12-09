@@ -8,5 +8,6 @@ mod enumerations;
 mod exponentiation;
 mod goto_and_labels;
 mod length_operator;
+mod other_standards;
 mod parameter_names;
 mod variadic_arguments;
