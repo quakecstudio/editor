@@ -140,7 +140,7 @@ fn shared_numbers_run_ids_builtin() {
 // spec H2-4.1: a number of Hexen II's own runs Hexen II's builtin, not id's PF_Fixme
 #[test]
 fn hexen2_numbers_run_hexen2_builtins() {
-    assert_eq!(Call::hexen2(83, [16.0, 0.0, 0.0])[0], 4.0);
+    assert_eq!(Call::hexen2(84, [16.0, 0.0, 0.0])[0], 4.0);
     assert_eq!(Call::hexen2(50, [3.0, 4.0, 12.0])[0], 5.0);
 }
 
@@ -255,7 +255,7 @@ fn hexen2_concatv_clamps() {
     );
     // A negative range makes -range the larger: the low bound is applied, then the high.
     assert_eq!(hexen2_math::concatv([0.0; 3], [-1.0; 3]), [-1.0; 3]);
-    assert_eq!(Call::hexen2(90, [5.0, -5.0, 1.0]), [5.0, -5.0, 1.0]);
+    assert_eq!(Call::hexen2(91, [5.0, -5.0, 1.0]), [5.0, -5.0, 1.0]);
     // A component equal to a bound is left as it is, so its zero keeps its sign.
     let bits = |v: [f32; 3]| v.map(f32::to_bits);
     assert_eq!(
@@ -279,7 +279,7 @@ fn hexen2_factors_of_the_axes() {
         axes,
         ..Call::default()
     };
-    assert_eq!(call.run(93, H2_PROGS_V111_CRC), [3.0, 2.0, 4.0]);
+    assert_eq!(call.run(94, H2_PROGS_V111_CRC), [3.0, 2.0, 4.0]);
     let skew = Axes {
         forward: [0.5, 0.25, 1.0],
         right: [2.0, 1.0, 3.0],
@@ -299,7 +299,7 @@ fn hexen2_factors_of_the_axes() {
         axes,
         seed: 3,
     }
-    .run(94, H2_PROGS_V111_CRC);
+    .run(95, H2_PROGS_V111_CRC);
     assert_eq!(drawn, [1.0, 1.0, 1.0]);
 }
 

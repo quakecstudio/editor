@@ -651,17 +651,17 @@ impl MockBuiltins {
                 .and_then(|f| write_return_float(context, hexen2_math::cos(f))),
             62 => read_parm_float(context, PARM0)
                 .and_then(|f| write_return_float(context, hexen2_math::sin(f))),
-            83 => read_parm_float(context, PARM0)
+            84 => read_parm_float(context, PARM0)
                 .and_then(|f| write_return_float(context, hexen2_math::sqrt(f))),
-            90 => read_parm_vector(context, PARM0).and_then(|v| {
+            91 => read_parm_vector(context, PARM0).and_then(|v| {
                 let range = read_parm_vector(context, PARM1)?;
                 write_return_vector(context, hexen2_math::concatv(v, range))
             }),
-            93 => read_axes(context).and_then(|axes| {
+            94 => read_axes(context).and_then(|axes| {
                 let factor = read_parm_vector(context, PARM0)?;
                 write_return_vector(context, axes.v_factor(factor))
             }),
-            94 => read_axes(context).and_then(|axes| {
+            95 => read_axes(context).and_then(|axes| {
                 let min = read_parm_vector(context, PARM0)?;
                 let max = read_parm_vector(context, PARM1)?;
                 let draws =

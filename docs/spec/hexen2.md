@@ -282,12 +282,12 @@ its system globals and fields where H2-1 puts them.
   - `vhlen` (50) is the length of x and y, `sqrt((double)x * x + (double)y * y)`.
   - `Cos` (61) and `Sin` (62) take degrees: `angle = angle * M_PI * 2 / 360;` stored in a
     float, then the double `cos` or `sin` of it.
-  - `sqrt` (83) is the double square root of its float.
-  - `concatv(v, range)` (90) holds each component of v between `-range` and `range`, testing
+  - `sqrt` (84) is the double square root of its float.
+  - `concatv(v, range)` (91) holds each component of v between `-range` and `range`, testing
     the low bound first.
-  - `v_factor(f)` (93) is `v_right * f_x + v_forward * f_y + v_up * f_z`, each component a
+  - `v_factor(f)` (94) is `v_right * f_x + v_forward * f_y + v_up * f_z`, each component a
     float sum from the left.
-  - `v_factorrange(min, max)` (94) draws a factor component by component, x first,
+  - `v_factorrange(min, max)` (95) draws a factor component by component, x first,
     `(max - min) * num + min` in floats with `num` a `random` draw rounded to a float, and
     returns `v_factor` of it.
 
