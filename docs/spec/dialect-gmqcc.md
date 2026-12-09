@@ -525,3 +525,20 @@ _scores[MAX_SCORE];`, `#define scores(this) _scores[(this).m_id]`), used as
   `#N` sets `func->m_builtin = -builtin_num-1`); a `pow` with a body of its own is not taken.
   Otherwise it takes GMQCC's own `pow`, the intrinsic whose alias is `pow` (`func_try(offsetof(
   intrin_func_t, alias), name)`, the table's `{&intrin::pow_, "__builtin_pow", "pow", 2}`).
+
+## GMQ-26 A ternary of no value
+
+**Source:** `parser.cpp`, `parse_expression_leave`, the `opid2('?',':')` case; `ast.cpp`,
+`ast_ternary::codegen`, at the commit above. Xonotic: `common/effects/all.qc`,
+`Send_Effect_Core`, and the `wr_net` methods `common/weapons/all.qh` generates, which write
+`(c ? f(a) : g(b));` of two `void` calls.
+
+### Behaviour
+
+- **GMQ-26.1** `c ? a : b` whose arms are both of no value is accepted, since the parser asks
+  only that the arms have one type (`if (!exprs[1]->compareType(*exprs[2])) { ...
+  compile_error(ctx, "operands of ternary expression must have the same type, got %s and %s",
+  ...)`). Run as a statement, it tests the condition and runs one arm: `ast_ternary::codegen`
+  generates the condition, then an on-true and an on-false block, each jumping to the merge
+  block, and the `if` that chooses between them (`ir_block_create_if(cond_out, m_context,
+  condval, ontrue, onfalse)`). Its value, of no type, is never read.

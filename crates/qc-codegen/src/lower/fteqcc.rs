@@ -2305,7 +2305,7 @@ impl<'t> Fteqcc<'t, '_> {
                     return Err(Internal::Unlowered.into());
                 };
                 let value = self.node(*value)?;
-                let target = self.node(*target)?;
+                let target = self.unparenthesised(self.node(*target)?)?;
                 self.update(
                     node,
                     target,
@@ -2319,7 +2319,7 @@ impl<'t> Fteqcc<'t, '_> {
                 expr @ (Expr::Postfix(_)
                 | Expr::Unary(Some(UnaryOp::PreIncrement | UnaryOp::PreDecrement))),
             ) => {
-                let target = self.only_child(node)?;
+                let target = self.unparenthesised(self.only_child(node)?)?;
                 self.update(
                     node,
                     target,
@@ -2335,6 +2335,9 @@ impl<'t> Fteqcc<'t, '_> {
             }
             Kind::Expr(Expr::Call) => self.call(node, Gap::Discarded(Expr::Call)).map(drop),
             Kind::Expr(Expr::Spawn) => self.spawn(node).map(drop),
+            Kind::Expr(Expr::Ternary) if node.typed.etype == Some(Etype::Void) => {
+                self.void_ternary(node)
+            }
             Kind::Expr(expr @ (Expr::Member | Expr::Index | Expr::Unary(Some(UnaryOp::Deref)))) => {
                 self.discarded_reference(node, Gap::Discarded(expr))
             }
@@ -2357,7 +2360,9 @@ impl<'t> Fteqcc<'t, '_> {
         let [target, value] = node.children.as_slice() else {
             return Err(Internal::Unlowered.into());
         };
-        let (target, value) = (self.node(*target)?, self.node(*value)?);
+        // A target in parentheses is the target they hold.
+        let target = self.unparenthesised(self.node(*target)?)?;
+        let value = self.node(*value)?;
         if let Some(accessor) = &target.typed.accessor {
             return self.accessor_set((target, value), accessor);
         }
@@ -4202,7 +4207,7 @@ impl<'t> Fteqcc<'t, '_> {
                 expr @ (Expr::Postfix(_)
                 | Expr::Unary(Some(UnaryOp::PreIncrement | UnaryOp::PreDecrement))),
             ) => {
-                let target = self.only_child(node)?;
+                let target = self.unparenthesised(self.only_child(node)?)?;
                 self.update(node, target, None, ValueUse::Read, Gap::Expr(expr))
             }
             Kind::Expr(expr @ Expr::Assign(compound)) if compound != BinaryOp::Assign => {
@@ -4210,7 +4215,7 @@ impl<'t> Fteqcc<'t, '_> {
                     return Err(Internal::Unlowered.into());
                 };
                 let value = self.node(*value)?;
-                let target = self.node(*target)?;
+                let target = self.unparenthesised(self.node(*target)?)?;
                 self.update(node, target, Some(value), ValueUse::Read, Gap::Expr(expr))
             }
             // FTEF-16.7: `+e` is the operand unchanged.
@@ -4573,6 +4578,28 @@ impl<'t> Fteqcc<'t, '_> {
     /// value in the first arm is copied out of `RETURN` first (FTE-18.13). Arms of other types,
     /// one of more words than a vector's or copied by its size, and `c ?: b` are not covered
     /// yet.
+    /// GMQ-26.1: `c ? a : b` of two arms of no value, its value unused: the condition tested,
+    /// then one arm run, its value dropped, as `ast_ternary::codegen` runs it.
+    fn void_ternary(&mut self, node: &Node) -> Lowered<()> {
+        let gap = Gap::Discarded(Expr::Ternary);
+        let [condition, first, last] = node.children.as_slice() else {
+            return Err(gap.into());
+        };
+        let (condition, first, last) = (
+            self.node(*condition)?,
+            self.node(*first)?,
+            self.node(*last)?,
+        );
+        let op = node.typed.opcode.ok_or(gap)?;
+        let test = self.test(condition, op, NotBefore::Droppable, LiveCall::Copied)?;
+        self.discarded(first)?;
+        let skip = self.jump(Op::Goto, None);
+        self.land(test);
+        self.discarded(last)?;
+        self.land(skip);
+        Ok(())
+    }
+
     fn ternary(&mut self, node: &Node) -> Lowered<Name> {
         let gap = Gap::Expr(Expr::Ternary);
         let (condition, first, last) = match node.children.as_slice() {
@@ -4652,21 +4679,29 @@ impl<'t> Fteqcc<'t, '_> {
             }
             _ => (value, last_etype),
         };
-        match (first_etype, last_etype) {
-            (a, b) if a == b => {}
+        let null = |arm: &Node| arm.typed.constant.is_some_and(Constant::null);
+        let last_etype = match (first_etype, last_etype) {
+            (a, b) if a == b => last_etype,
             (Etype::Integer, Etype::Float) if plain => {
                 let store = first_store
                     .and_then(|at| self.body.statements.get_mut(at))
                     .filter(|store| matches!(store.op, Op::StoreF | Op::StoreI))
                     .ok_or(gap)?;
                 store.op = Op::StoreIf;
+                last_etype
             }
             (
                 Etype::Integer | Etype::Uint | Etype::Int64 | Etype::Uint64,
                 Etype::Integer | Etype::Uint | Etype::Int64 | Etype::Uint64,
-            ) if first_etype.words() == last_etype.words() => {}
+            ) if first_etype.words() == last_etype.words() => last_etype,
+            // FTEF-30.3: a null arm takes the other's type when they are of one size, so a null
+            // last arm is stored by the first arm's type.
+            _ if first_etype.words() == last_etype.words() && null(last) => first_etype,
+            _ if first_etype.words() == last_etype.words() && null(first.unwrap_or(condition)) => {
+                last_etype
+            }
             _ => return Err(gap.into()),
-        }
+        };
         // FTEF-30.20: a type copied by its size is stored by its pieces, as an assignment
         // copies it.
         if matches!(

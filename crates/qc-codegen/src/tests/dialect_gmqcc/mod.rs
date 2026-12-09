@@ -4,3 +4,4 @@
 
 mod exponentiation;
 mod goto_and_labels;
+mod ternaries;

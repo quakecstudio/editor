@@ -6419,6 +6419,14 @@ whether it is the result of a postfix `++` or `--`. The semantic model checks as
   packed member. A step of a constant is the error "++ operator on read-only value" first.
   Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_Term`, `QCC_DefToRef`;
   checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-29.26** A target in parentheses is the reference they hold, so `(e.f) = x;`,
+  `((e).f) = 2;`, `(x) = 3;` and `(e.f) += x;` are stored and updated as the same targets
+  without them: `QCC_PR_RefTerm` reads `(` and an expression as `r = QCC_PR_RefExpression(retbuf,
+  TOP_PRIORITY, 0); QCC_PR_Expect (")");` and returns `r`. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_RefTerm`; checked against the pinned FTEQCC (2026-12-08): `ADDRESS`, `STOREP_F`,
+  `ADDRESS`, `STOREP_F`, `STORE_F` for the first three, `LOAD_F`, `ADD_F`, `ADDRESS`, `STOREP_F`
+  for the last.
 ## FTEF-30 Terms
 
 **Source:** `qcc_pr_comp.c`, `QCC_PR_RefTerm`, `QCC_PR_GenerateLogicalTruth`,

@@ -269,6 +269,37 @@ fn a_ternary_of_mixed_arms_converts_the_integer_arm() {
     }
 }
 
+// spec FTEF-30.3: a null arm takes the other arm's type when they are of one size: the first arm
+// is stored by its size, the last by the type the two then have (FTEQCC f937b9d8 gives these
+// statements)
+#[test]
+fn a_null_arm_takes_the_other_arms_type() {
+    let compiled = compile_fteqcc(
+        "string s;\nstring() t1 = { return s ? s : nil; };\n\
+         string() t2 = { return s ? nil : s; };\n",
+    )
+    .unwrap();
+    let ops = |name: &str| {
+        body(&compiled.progs, name)
+            .iter()
+            .map(|s| s.op)
+            .collect::<Vec<_>>()
+    };
+    let op = |o: Opcode| o as u32;
+    let arms = |first: Opcode, last: Opcode| {
+        [
+            op(IfNot),
+            op(first),
+            op(Goto),
+            op(last),
+            op(Opcode::Return),
+            op(Done),
+        ]
+    };
+    assert_eq!(ops("t1"), arms(StoreF, StoreS));
+    assert_eq!(ops("t2"), arms(StoreF, StoreS));
+}
+
 // spec FTEF-30.7: a vector of integer components stores each to its word of the temporary with
 // `OP_STORE_IF`, then the vector
 #[test]
