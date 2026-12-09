@@ -13,6 +13,7 @@ use std::io::Write as _;
 use std::rc::Rc;
 
 use qc_progs::Progs;
+use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::localization::{Localization, RRE_LOC_FILE};
 use qs_sim::protocol::ProtocolVersion;
 use qs_sim::rerelease::{BuiltinTable, patch_builtins};
@@ -127,6 +128,8 @@ fn run(
         .registration();
     let options = LoadOptions {
         localization,
+        // H2-6.1: only Hexen II loads strings.txt.
+        host_strings: HostStrings::default(),
         builtins,
         carried: None,
         registration,

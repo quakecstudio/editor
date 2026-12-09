@@ -14,6 +14,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use qc_builtins::hexen2_strings::HostStrings;
 use qc_builtins::mock::Rng;
 use qc_codegen::compile_module;
 use qc_edict::system::{SYSTEM_FIELDS, SYSTEM_GLOBALS};
@@ -334,6 +335,26 @@ pub(crate) const PLAYER_SIZE: &str = "setsize(self, '-16 -16 -24', '16 16 32');"
 // FL_ONGROUND and groundentity and returns 1; all solid or no floor returns 0, changing
 // nothing
 // spec BUILTIN-15.3: droptofloor traces self's box 256 down and lands it
+// spec H2-6.1: the strings the host loaded for the map are the ones the builtins index
+#[test]
+fn the_host_strings_loaded_for_the_map_reach_the_builtins() {
+    let strings = HostStrings::parse(b"first\nsecond\n").unwrap();
+    let options = LoadOptions {
+        host_strings: strings.clone(),
+        ..LoadOptions::default()
+    };
+    let run = running_from(&ledge(), compile(""), "", Vec::new(), options);
+    assert_eq!(run.world.engine().host_strings, strings);
+    let plain = running_from(
+        &ledge(),
+        compile(""),
+        "",
+        Vec::new(),
+        LoadOptions::default(),
+    );
+    assert_eq!(plain.world.engine().host_strings.count(), 0);
+}
+
 #[test]
 fn droptofloor_lands_on_the_floor() {
     let source = format!(

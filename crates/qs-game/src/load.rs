@@ -24,6 +24,7 @@ use qs_render::{
     TextureFiles,
 };
 use qs_sim::debug::{Debugger, locate};
+use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::localization::{Localization, RRE_LOC_FILE};
 use qs_sim::quakeworld_client::Collision;
 use qs_sim::rerelease::patch_builtins;
@@ -984,6 +985,10 @@ impl Args {
         let options = LoadOptions {
             external_entities,
             localization: text.map_or_default(|text| Localization::loc_load_file(&text)),
+            // H2-6.1: only Hexen II's server loads strings.txt.
+            host_strings: match self.definition {
+                GameDefinition::Quake | GameDefinition::QuakeWorld => HostStrings::default(),
+            },
             builtins,
             carried,
             registration: vfs.registration(),

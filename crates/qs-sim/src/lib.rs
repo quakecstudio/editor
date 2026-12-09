@@ -52,6 +52,7 @@ pub use messages::{
 pub use offsets::{FieldOffset, GlobalOffset};
 pub use physics::Sound;
 pub use protocol::NET_PROTOCOL_VERSION;
+pub use qc_builtins::hexen2_strings;
 pub use qc_builtins::localization;
 pub use qc_builtins::mock::EngineProfile;
 pub use qc_edict::EdictNumber;

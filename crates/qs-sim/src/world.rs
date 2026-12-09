@@ -54,6 +54,7 @@ use crate::settings::{
     ARCHIVED, QUAKEWORLD_ARCHIVED, QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION, registered_settings,
     server_settings,
 };
+use qc_builtins::hexen2_strings::HostStrings;
 use qc_builtins::localization::Localization;
 use qs_bytes::crc::crc_block;
 
@@ -222,6 +223,9 @@ pub struct LoadOptions {
     /// The rerelease's localized strings, from `localization/loc_english.txt`; with none the
     /// builtins send their text as id's engine does (RRE-1.6).
     pub localization: Localization,
+    /// Hexen II's `strings.txt`, which the host loads for each new map after the progs
+    /// (H2-6.1); empty for the other games.
+    pub host_strings: HostStrings,
     /// The builtin table, as [`crate::rerelease::patch_builtins`] chose it for the progs
     /// (RRE-4.2).
     pub builtins: BuiltinTable,
@@ -643,6 +647,8 @@ impl World {
         engine.profile = options.profile;
         // RRE-1.6: QuakeSpasm loads the file when the host starts, before any map spawns.
         engine.localization = options.localization;
+        // H2-6.1: `Host_LoadStrings ();` after the progs, for each new map.
+        engine.host_strings = options.host_strings;
         // FS-4.5: `registered`, 0 until `COM_CheckRegistered` finds the full game.
         engine
             .cvars
