@@ -320,6 +320,20 @@ pub enum Internal {
     Incomplete(qc_sema::Omission),
 }
 
+impl Internal {
+    /// For a part of the dialect the compiler does not compile yet, what it is: "not compiled
+    /// yet: ..."; `None` for any other stop.
+    #[must_use]
+    pub fn uncompiled(self) -> Option<String> {
+        let what = match self {
+            Self::Uncovered(gap) => gap.to_string(),
+            Self::Incomplete(omission) => omission.to_string(),
+            _ => return None,
+        };
+        Some(format!("not compiled yet: {what}"))
+    }
+}
+
 /// Compiles `units`, a module's files in compilation order (QC-23.3), whose declarations are
 /// lowered already, `decls[i]` from `units[i]`, each read at the output targets and frame rates
 /// `builds[i]` gives (FTEF-25, FTEF-14.88). The parser's errors and the module's stop here.

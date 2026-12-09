@@ -163,6 +163,25 @@ pub enum Gap {
     Target(Op),
 }
 
+impl std::fmt::Display for Gap {
+    /// The construct, as the build names what it does not compile.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Frame => f.write_str(
+                "a function's frame: an out parameter, a class's member function, or a \
+                 parameter past the engine's slots of no known size",
+            ),
+            Self::Stmt(kind) => write!(f, "a statement of kind {kind:?}"),
+            Self::Expr(kind) => write!(f, "an expression of kind {kind:?} whose value is read"),
+            Self::Discarded(kind) => {
+                write!(f, "an expression of kind {kind:?} whose value is discarded")
+            }
+            Self::Store => f.write_str("a store of a conversion, or to a target that is no name"),
+            Self::Target(op) => write!(f, "the opcode {op:?}, which the target lacks"),
+        }
+    }
+}
+
 /// The entity a field is read from or stored to: what a node names, or, in a class's member
 /// function, `this`, the global `self` (FTEF-17.14).
 #[derive(Clone, Copy, Debug)]

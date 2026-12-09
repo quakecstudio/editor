@@ -966,6 +966,21 @@ pub enum Omission {
     FrameCycle,
 }
 
+impl std::fmt::Display for Omission {
+    /// What is left out, as the build names what it does not compile.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Braces => "braces that give a local its value part by part",
+            Self::MemberArrayElement => {
+                "an element of a member array that starts at no word of its field"
+            }
+            Self::FrameCycle => {
+                "a frame cycle whose `self`, frame field or function is not defined"
+            }
+        })
+    }
+}
+
 impl TypedBody {
     /// The typed tree of the body: each statement and expression the check read (ADR-0032).
     #[must_use]

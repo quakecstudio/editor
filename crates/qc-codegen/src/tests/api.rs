@@ -208,3 +208,22 @@ fn fte_statements(depth: u32) -> impl Strategy<Value = String> {
     });
     proptest::collection::vec(block, 1..5).prop_map(|s| s.join("\n"))
 }
+
+/// A part of the dialect the compiler does not compile yet is named for the build, and any
+/// other stop is not.
+#[test]
+fn an_uncompiled_construct_is_named() {
+    use crate::Internal;
+    use crate::lower::Gap;
+    use qc_sema::tree::Expr;
+
+    assert_eq!(
+        Internal::Uncovered(Gap::Expr(Expr::Call)).uncompiled(),
+        Some("not compiled yet: an expression of kind Call whose value is read".to_owned())
+    );
+    assert_eq!(
+        Internal::Incomplete(qc_sema::Omission::Braces).uncompiled(),
+        Some("not compiled yet: braces that give a local its value part by part".to_owned())
+    );
+    assert_eq!(Internal::TooLarge.uncompiled(), None);
+}
