@@ -30,12 +30,13 @@ use qs_layout::{
 use qs_map_edit::EntityIndex;
 use qs_map_edit::texture_import::project_wad;
 use qs_wad::write::WadBuilder;
-use qs_workbench::PlayState;
 use qs_workbench::debug::Location;
+use qs_workbench::engine::BotSkillParam;
 use qs_workbench::game_files::{GameFiles, GameState};
 use qs_workbench::map_budget::{Engine, MapLimit, Used};
 use qs_workbench::map_playable::ExitReach;
 use qs_workbench::terminal::RunTaskParams;
+use qs_workbench::{GameMode, PlayState};
 use serde_json::json;
 
 use crate::command_line::CommandLineView;
@@ -55,7 +56,7 @@ use crate::shell::{
     CentreTab, EDITOR_AREA, PointerHeld, Shell, ZoomStep, commanded_size, dragged_size,
 };
 use crate::strings::{
-    Text, command_count, command_ran, command_unknown, exit_status, help_for, icon_hint,
+    Text, command_count, command_ran, command_unknown, exit_status, game_mode, help_for, icon_hint,
     match_count, menu_title, missing_textures, panel_button, replace_with, review_waiting,
     select_all_of, version_line,
 };
@@ -7463,4 +7464,145 @@ fn game_panels_say_the_game_must_be_playing() {
         DockPanel::Debugger,
         Text::Breakpoints.get()
     ));
+}
+
+/// Opens the play-options list named `list` and clicks its entry `entry`.
+fn pick_from_list(harness: &mut Harness<'static, Option<App>>, list: Text, entry: &str) {
+    harness
+        .query_all_by_label(list.get())
+        .find(|node| node.accesskit_node().role() == Role::ComboBox)
+        .expect("the option is a list")
+        .click();
+    harness.run();
+    harness
+        .query_all_by_label(entry)
+        .rfind(|node| node.accesskit_node().role() == Role::Button)
+        .expect("the list offers the entry")
+        .click();
+    harness.run();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label(Text::LocalPlayersNote.get())
+            .is_some(),
+        "the options stay open after {list:?}"
+    );
+}
+
+// No spec statement: L-86, UI-24: each play option's list opens from inside the options and
+// its pick reaches the game Play plays; the options stay open while they are chosen; with a
+// list open a click outside or Escape closes only the list; the button, a click outside or
+// Escape closes the options; opened from the keyboard, the first choice takes it (L-120)
+#[test]
+fn each_play_option_is_picked_from_its_list() {
+    let dir = keep_copy("play-option-lists");
+    let mut harness = accessible();
+    harness
+        .state_mut()
+        .as_mut()
+        .unwrap()
+        .shell
+        .open_project(&dir)
+        .unwrap();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, Text::PlayOptions.get())
+        .click();
+    harness.run();
+    harness
+        .get_by_label(game_mode(GameMode::Coop).get())
+        .click();
+    harness.run();
+    pick_from_list(&mut harness, Text::LocalPlayers, "3");
+    pick_from_list(&mut harness, Text::Bots, "2");
+    pick_from_list(&mut harness, Text::BotSkill, Text::MapSkillHard.get());
+    let game = harness
+        .state()
+        .as_ref()
+        .unwrap()
+        .shell()
+        .session()
+        .context()
+        .workbench
+        .game();
+    assert_eq!(game.mode, GameMode::Coop);
+    assert_eq!(game.players, 3);
+    assert_eq!(game.bots, 2);
+    assert_eq!(game.bot_skill, Some(BotSkillParam::Hard));
+    let note = Text::LocalPlayersNote.get();
+    let list_open = |harness: &Harness<'static, Option<App>>| {
+        harness
+            .query_all_by_label(Text::BotsNone.get())
+            .any(|node| node.accesskit_node().role() == Role::Button)
+    };
+    let open_bots = |harness: &mut Harness<'static, Option<App>>| {
+        harness
+            .query_all_by_label(Text::Bots.get())
+            .find(|node| node.accesskit_node().role() == Role::ComboBox)
+            .expect("the bots are a list")
+            .click();
+        harness.run();
+        assert!(list_open(harness), "the bots list opens");
+    };
+    // With a list open, a click outside or Escape closes only the list, as a drop-down does.
+    open_bots(&mut harness);
+    harness
+        .get_by_role_and_label(Role::Button, Text::Editor.get())
+        .click();
+    harness.run();
+    assert!(!list_open(&harness), "a click outside closes the list");
+    assert!(
+        harness.query_by_label(note).is_some(),
+        "and keeps the options"
+    );
+    open_bots(&mut harness);
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(!list_open(&harness), "Escape closes the list");
+    assert!(
+        harness.query_by_label(note).is_some(),
+        "and keeps the options"
+    );
+    // Their button closes them, as it opened them.
+    harness
+        .get_by_role_and_label(Role::Button, Text::PlayOptions.get())
+        .click();
+    harness.run();
+    assert!(
+        harness.query_by_label(note).is_none(),
+        "the button closes them"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, Text::PlayOptions.get())
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, Text::Editor.get())
+        .click();
+    harness.run();
+    assert!(
+        harness.query_by_label(note).is_none(),
+        "a click outside closes them"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, Text::PlayOptions.get())
+        .click();
+    harness.run();
+    assert!(
+        harness.query_by_label(note).is_some(),
+        "the button opens them again"
+    );
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(harness.query_by_label(note).is_none(), "Escape closes them");
+    // Opened from the keyboard, the first choice takes it.
+    harness
+        .get_by_role_and_label(Role::Button, Text::PlayOptions.get())
+        .focus();
+    harness.run();
+    harness.key_press(egui::Key::Space);
+    harness.run();
+    assert!(harness.query_by_label(note).is_some(), "Space opens them");
+    let first = harness.get_by_label(game_mode(GameMode::Single).get());
+    assert!(first.is_focused(), "the first choice has the keyboard");
 }
