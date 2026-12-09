@@ -104,6 +104,26 @@ fn the_message_names_the_first_line_and_the_last_problem() {
     );
     let line = read("\n\nnonsense\n[warnings]\nMISSING_RETURN_VALUES=no\n");
     assert_eq!(line.message, message("gmqcc.ini", 3, ""));
+    let semicolon = read("[warnings]\nUTF8;x = 1\n");
+    assert_eq!(
+        semicolon.message,
+        message(
+            "gmqcc.ini",
+            2,
+            "invalid_variable `UTF8;x` in section: `warnings`"
+        )
+    );
+    let spaced = read("[warnings]\nUTF8 x = 1\n");
+    assert_eq!(
+        spaced.message,
+        message(
+            "gmqcc.ini",
+            2,
+            "invalid_variable `UTF8 x` in section: `warnings`"
+        )
+    );
+    let comment = read("[warnings]\nUTF8 ;x = 1\n");
+    assert_eq!(comment.message, message("gmqcc.ini", 2, ""));
     let open = read("[foo\n[warnings]\nUNREACHABLE_CODE = 1\n");
     assert_eq!(open.message, message("gmqcc.ini", 1, ""));
     assert_eq!(open.options, ["-Wunreachable-code"]);
