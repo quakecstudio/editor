@@ -60,16 +60,15 @@ impl Profile {
         }
     }
 
-    /// GMQ-22.3: an element of an array of fields, `e.(arr[i])`, is the field the index names,
-    /// which GMQCC's array accessor gives (`parser_create_array_accessor`).
-    pub(in crate::resolve) const fn field_array_accessors(self) -> bool {
-        matches!(self.compiler, Compiler::Gmqcc)
-    }
-
     /// GMQ-23.1: GMQCC's `parse_parameter_list` compares no parameter names, and
     /// `parser_find_param` finds the first parameter of a name; FTEQCC reports "Duplicate
     /// definition" (FTEF-19.1).
     pub(in crate::resolve) const fn repeated_parameter_names(self) -> bool {
+        matches!(self.compiler, Compiler::Gmqcc)
+    }
+
+    /// Whether the module is GMQCC's, whose code differs from FTEQCC's where GMQ-24 on say.
+    pub(in crate::resolve) const fn gmqcc(self) -> bool {
         matches!(self.compiler, Compiler::Gmqcc)
     }
 

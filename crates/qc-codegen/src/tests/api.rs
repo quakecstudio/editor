@@ -28,7 +28,7 @@ fn errors_are_located_in_the_source() {
 }
 
 #[test]
-fn the_vanilla_and_fteqcc_dialects_are_compiled_and_gmqcc_is_not() {
+fn every_dialect_is_compiled() {
     let compiled = |dialect: Dialect| {
         let mut db = Db::new();
         db.set_dialect(dialect);
@@ -45,10 +45,7 @@ fn the_vanilla_and_fteqcc_dialects_are_compiled_and_gmqcc_is_not() {
     };
     assert!(compiled(Dialect::Vanilla).is_ok());
     assert!(compiled(Dialect::Fteqcc).is_ok());
-    assert_eq!(
-        compiled(Dialect::Gmqcc),
-        Err(CompileError::Dialect(Dialect::Gmqcc))
-    );
+    assert!(compiled(Dialect::Gmqcc).is_ok());
 }
 
 // spec QC-25.4: each function's record names its file as the build names it, and a parse error
@@ -210,4 +207,23 @@ fn fte_statements(depth: u32) -> impl Strategy<Value = String> {
         ]
     });
     proptest::collection::vec(block, 1..5).prop_map(|s| s.join("\n"))
+}
+
+/// A part of the dialect the compiler does not compile yet is named for the build, and any
+/// other stop is not.
+#[test]
+fn an_uncompiled_construct_is_named() {
+    use crate::Internal;
+    use crate::lower::Gap;
+    use qc_sema::tree::Expr;
+
+    assert_eq!(
+        Internal::Uncovered(Gap::Expr(Expr::Call)).uncompiled(),
+        Some("not compiled yet: an expression of kind Call whose value is read".to_owned())
+    );
+    assert_eq!(
+        Internal::Incomplete(qc_sema::Omission::Braces).uncompiled(),
+        Some("not compiled yet: braces that give a local its value part by part".to_owned())
+    );
+    assert_eq!(Internal::TooLarge.uncompiled(), None);
 }

@@ -201,7 +201,7 @@ const EMULATED: &[(Op, &str)] = &[
     (Op::CrossV, "Expand([MulF, SubF])"),
     (Op::EqFld, "Instead(EqFnc)"),
     (Op::NeFld, "Instead(NeFnc)"),
-    (Op::SpaceshipF, "Expand([MulF, SubF])"),
+    (Op::SpaceshipF, "Expand([SubF, GtF, LtF])"),
     (Op::SpaceshipS, "Special"),
     (Op::AddU, "Instead(AddI)"),
     (Op::SubU, "Instead(SubI)"),

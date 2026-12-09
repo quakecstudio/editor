@@ -72,6 +72,7 @@ pub mod db;
 pub mod expand;
 mod file_lists;
 mod immediate;
+pub mod intrinsic;
 pub mod lower;
 pub mod nav;
 pub mod order;
@@ -101,13 +102,13 @@ pub const RET_LOCAL: &str = "ret*";
 pub use lower::{Binum, FileDecls, LiteralValue};
 pub use resolve::InitialValue;
 pub use resolve::{
-    ExpandedField, FieldExpansion, FileBuild, FileDiagnostic, MemberShape, ModuleIndex,
-    RecordShape, ResolveOptions, Scalar, ShapeKind, SpawnFunction, StructShape, resolve_module,
-    resolve_module_at_targets,
+    AliasKind, AliasOf, ExpandedField, FieldExpansion, FileBuild, FileDiagnostic, MemberShape,
+    ModuleIndex, RecordShape, ResolveOptions, Scalar, ShapeKind, SpawnFunction, StructShape,
+    resolve_module, resolve_module_at_targets,
 };
 pub use resolve::{MergedDef, MergedPart, MergedPlace, MergedProgs, MergedType};
 pub use symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
-pub use ty::{FunctionType, SimpleType, Type, VarargFloats};
+pub use ty::{FunctionType, SimpleType, Type, VarargCount, VarargFloats};
 // The dialect and the C scalars name parts of the model's own API (`ResolveOptions`, `Scalar`).
 pub use qc_syntax::Dialect;
 pub use qc_syntax::c_scalar::CScalar;

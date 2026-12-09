@@ -198,6 +198,9 @@ pub enum Expr {
     /// `spawn(Class)` (FTEF-9.23): its definition `spawnfunc_Class`, called with the new entity
     /// as its helper, `self`; its callee the name `spawn`.
     Spawn,
+    /// The intrinsic `va_arg(index, TYPE)` or `...(index, TYPE)`, of the type written: its
+    /// children the callee and the index (FTEF-32.36).
+    VaArg,
     /// `e[i]` (FTE-13).
     Index,
     /// `f(args)`.
@@ -239,6 +242,8 @@ impl Expr {
             ast::Expr::Field(_) => Self::Member,
             ast::Expr::Not(_) => Self::Not,
             ast::Expr::Ternary(_) => Self::Ternary,
+            // GMQ-28.1: GMQCC's `_length e` is the length FTEQCC's `_length(e)` is.
+            ast::Expr::Unary(unary) if unary.op() == Some(UnaryOp::Length) => Self::Length,
             ast::Expr::Unary(unary) => Self::Unary(unary.op()),
             ast::Expr::Cast(_) => Self::Cast,
             ast::Expr::Vector(_) => Self::Vector,
@@ -246,6 +251,7 @@ impl Expr {
             ast::Expr::Call(_) if length == Intrinsic::Length => Self::Length,
             ast::Expr::Call(_) if length == Intrinsic::Autocvar => Self::Autocvar,
             ast::Expr::Call(_) if length == Intrinsic::Spawn => Self::Spawn,
+            ast::Expr::Call(_) if length == Intrinsic::VaArg => Self::VaArg,
             ast::Expr::Index(_) => Self::Index,
             ast::Expr::Call(_) => Self::Call,
         }
@@ -272,6 +278,8 @@ pub enum Intrinsic {
     /// `spawn(Class)` in a function, which calls `spawnfunc_Class` with the new entity as
     /// `self`.
     Spawn,
+    /// `va_arg(index, TYPE)` or `...(index, TYPE)` (FTEF-32.36).
+    VaArg,
     /// Any other call.
     Not,
 }
@@ -428,6 +436,9 @@ pub struct Tree {
     /// The expression with a type at each span, the last closed there: the outer one where a
     /// parenthesis or a cast shares its operand's span.
     typed_at: HashMap<(usize, usize), NodeId>,
+    /// The name each label and each `goto` names, by the statement's span (FTEF-18.23,
+    /// GMQ-19.1).
+    labels: HashMap<(usize, usize), String>,
     /// What the source sets in force where the body is.
     context: Context,
 }
@@ -506,6 +517,13 @@ impl Tree {
         self.nodes.get(id.0)
     }
 
+    /// The name the label or `goto` statement `node` names (FTEF-18.23, GMQ-19.1).
+    #[must_use]
+    pub fn label(&self, node: &Node) -> Option<&str> {
+        let span = node.span;
+        self.labels.get(&(span.start, span.end)).map(String::as_str)
+    }
+
     /// The type of the expression at `span`, the last one closed there with a type.
     #[must_use]
     pub fn type_at(&self, span: Span) -> Option<&Type> {
@@ -565,6 +583,14 @@ impl Builder {
         match self.open.last_mut() {
             Some(parent) => parent.push(id),
             None => self.tree.statements.push(id),
+        }
+    }
+
+    /// Gives the node last closed, a label or a `goto`, the label name `name` (FTEF-18.23).
+    pub(crate) fn name_label(&mut self, name: String) {
+        if let Some(last) = self.tree.nodes.last() {
+            let span = last.span;
+            self.tree.labels.insert((span.start, span.end), name);
         }
     }
 

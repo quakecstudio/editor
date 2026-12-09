@@ -10,9 +10,11 @@ use crate::ir::Name;
 use crate::tests::fixtures::body_statements::Module;
 use crate::tests::fixtures::fteqcc::{INDEXED_HEADER, names_in, names_of, opcodes, ops};
 use crate::tests::fixtures::lowering::fteqcc_report;
+use qc_sema::Dialect;
+
 use crate::tests::{
-    body, compile_fteqcc, fte_progs, global, immediate, immediate_string, immediate_vector, st,
-    words,
+    body, compile_fteqcc, compile_with, fte_progs, global, immediate, immediate_string,
+    immediate_vector, st, words,
 };
 
 // FTEF-30.21: under `ifvector` a vector's test is `NOT_V` then the other jump: `if (v)`'s
@@ -269,6 +271,37 @@ fn a_ternary_of_mixed_arms_converts_the_integer_arm() {
     }
 }
 
+// spec FTEF-30.3: a null arm takes the other arm's type when they are of one size: the first arm
+// is stored by its size, the last by the type the two then have (FTEQCC f937b9d8 gives these
+// statements)
+#[test]
+fn a_null_arm_takes_the_other_arms_type() {
+    let compiled = compile_fteqcc(
+        "string s;\nstring() t1 = { return s ? s : nil; };\n\
+         string() t2 = { return s ? nil : s; };\n",
+    )
+    .unwrap();
+    let ops = |name: &str| {
+        body(&compiled.progs, name)
+            .iter()
+            .map(|s| s.op)
+            .collect::<Vec<_>>()
+    };
+    let op = |o: Opcode| o as u32;
+    let arms = |first: Opcode, last: Opcode| {
+        [
+            op(IfNot),
+            op(first),
+            op(Goto),
+            op(last),
+            op(Opcode::Return),
+            op(Done),
+        ]
+    };
+    assert_eq!(ops("t1"), arms(StoreF, StoreS));
+    assert_eq!(ops("t2"), arms(StoreF, StoreS));
+}
+
 // spec FTEF-30.7: a vector of integer components stores each to its word of the temporary with
 // `OP_STORE_IF`, then the vector
 #[test]
@@ -436,4 +469,43 @@ fn integer_nots_lower() {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, 4, "{pragma}: {report:?}");
     }
+}
+
+// spec FTEF-30.11: `_length(e)` is the integer constant of a defined array's length, a
+// constant string's bytes and a vector's 3
+#[test]
+fn length_is_an_integer_immediate() {
+    let p = fte_progs(
+        "float arr[4]; const string s = \"abc\"; vector v; __int n;\n\
+         void() f = { n = _length(arr); n = _length(s); n = _length(v); };\n",
+    );
+    let n = global(&p, "n");
+    let stored: Vec<u32> = body(&p, "f")
+        .iter()
+        .filter(|s| s.b == n)
+        .map(|s| words(&p, s.a, 1)[0])
+        .collect();
+    assert_eq!(stored, [4, 3, 3]);
+}
+
+// spec FTEF-30.22: under `-Ftrue-empty-strings` (`brokenifstring`) a string's `!` and `~` are
+// `NOT_ENT` and its truth `NE_E`, which test its word, so an empty string is true; without it
+// they are `NOT_S` and `NE_S`
+#[test]
+fn true_empty_strings_test_a_strings_word() {
+    use qc_progs::opcode::Opcode::{NeE, NeS, NotEnt, NotS};
+    let source =
+        "string s;\nfloat a, b;\n__bfloat c;\nvoid() f = { a = !s; b = ~s; c = (__bfloat)s; };\n";
+    let ops = |args: &[&str]| {
+        let p = compile_with(Dialect::Fteqcc, &[("t.qc", source)], args)
+            .unwrap()
+            .progs;
+        let wanted = [NotS, NotEnt, NeS, NeE];
+        body(&p, "f")
+            .iter()
+            .filter_map(|s| wanted.into_iter().find(|op| u32::from(op.number()) == s.op))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ops(&["-Ftrue-empty-strings"]), [NotEnt, NotEnt, NeE]);
+    assert_eq!(ops(&[]), [NotS, NotS, NeS]);
 }

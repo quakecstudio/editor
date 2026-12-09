@@ -27,8 +27,8 @@ use crate::resolve::aggregate::{AggregateSite, Initialised};
 use crate::resolve::check_env::{BodyEnv, FunctionName};
 use crate::resolve::types::ExpansionScope;
 use crate::resolve::{
-    COMPONENTS, DeclFacts, Enclosing, Found, Holder, Origin, Pending, Redeclaration, Resolver,
-    Scope, ScopedFacts,
+    AliasKind, AliasOf, COMPONENTS, DeclFacts, Enclosing, Found, Holder, Origin, Pending,
+    Redeclaration, Resolver, Scope, ScopedFacts,
 };
 use crate::symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
 use crate::ty::{SimpleType, Type};
@@ -235,10 +235,12 @@ impl<'a> Resolver<'a> {
             .and_then(|d| d.ty.type_name())
             .and_then(|n| self.typedef_params.get(&self.type_key(n)).cloned())
             .unwrap_or_default();
+        let mut own = Vec::new();
         for param in body.params.iter().chain(&typedef_params) {
             self.settle(param.span.start);
             let location = self.at(file, param.span);
             let def = self.declare_scoped(scope, &param.name, &param.ty, DefKind::Param, location);
+            own.extend(def);
             // QC-13.5: `PR_ParseImmediateStatements` stops at a parameter whose global lies
             // below the one before it, "bad parm order".
             if self.profile.checks_parameter_order()
@@ -249,12 +251,19 @@ impl<'a> Resolver<'a> {
             }
             previous = def;
         }
+        if let Some(syntax) = &body.syntax {
+            let start = ast::AstNode::syntax(syntax).span().start;
+            self.index.body_params.insert((owner, start), own);
+        }
         // FTEF-15.3: the variadic arguments' count is a `float` local after the parameters.
         if let Some((name, span)) = &body.arg_count {
             self.settle(span.start);
             let location = self.at(file, *span);
             let float = Type::Simple(SimpleType::Float);
-            self.declare_scoped(scope, name, &float, DefKind::Local, location);
+            if let Some(count) = self.declare_scoped(scope, name, &float, DefKind::Local, location)
+            {
+                self.index.arg_counts.insert(owner, count);
+            }
         }
         // The body's name uses, the state header's first: its frame and next function.
         self.use_defs.clear();
@@ -450,6 +459,38 @@ impl<'a> Resolver<'a> {
         };
         let size = self.fold_size(file, &expr, &size_uses, &read);
         (size, rest)
+    }
+
+    /// GMQ-15.2: GMQCC's builtin number written as an expression, `parse_expression_leave`
+    /// of a constant, folded before the definition is made, its names resolved at global
+    /// scope; the uses of `uses` outside it, which are resolved later.
+    pub(in crate::resolve) fn fold_builtin_number<'u>(
+        &mut self,
+        file: FileId,
+        decl: &'u RawDecl,
+        uses: Vec<&'u RawUse>,
+    ) -> Vec<&'u RawUse> {
+        let Some(expr) = decl.builtin_expr.clone() else {
+            return uses;
+        };
+        let within = expr.syntax().span();
+        let (number_uses, rest): (Vec<&RawUse>, Vec<&RawUse>) = uses
+            .into_iter()
+            .partition(|u| u.span.start >= within.start && u.span.end <= within.end);
+        let number_uses: Vec<RawUse> = number_uses.into_iter().cloned().collect();
+        let read = SizeRead {
+            reader: SizeReader::BuiltinNumber,
+            flags: decl.flags,
+            written: &[],
+        };
+        let at = expr
+            .syntax()
+            .parent()
+            .map_or(within.start, |builtin| builtin.span().start);
+        if let Some(number) = self.fold_size(file, &expr, &number_uses, &read) {
+            self.index.builtin_numbers.insert((file, at), number);
+        }
+        rest
     }
 
     /// FTEF-19.62, FTEF-6.36: the integer the size expression `expr` folds to, its names
@@ -650,6 +691,56 @@ impl<'a> Resolver<'a> {
         if let (Some(scope), Some(f)) = (scope, self.fact_mut(id)) {
             f.scope_start = Some(scope.at);
         }
+        let kind_of_alias = if self.profile.gmqcc() {
+            AliasKind::Name
+        } else {
+            AliasKind::Record
+        };
+        self.index.def_aliases.insert(
+            id,
+            AliasOf {
+                target: found,
+                word: 0,
+                kind: kind_of_alias,
+            },
+        );
+        // FTEF-21.48: `QCC_PR_DummyDef` makes a vector's `_x`, `_y` and `_z` at its words, an
+        // alias's too; GMQ-16.6: GMQCC makes each the other name of the target's component.
+        if let Some(component) = self.component(ty) {
+            for (word, suffix) in (0..).zip(COMPONENTS) {
+                let target_name = format!("{target}{suffix}");
+                let found_component = match scope {
+                    Some(scope) => self.lookup_in_scope(scope, &target_name),
+                    None => self.lookup_global(&target_name),
+                };
+                let of = found_component.map_or(
+                    AliasOf {
+                        target: found,
+                        word,
+                        kind: kind_of_alias,
+                    },
+                    |component| AliasOf {
+                        target: component,
+                        word: 0,
+                        kind: kind_of_alias,
+                    },
+                );
+                let component_id = self.push_def(Definition {
+                    name: format!("{name}{suffix}"),
+                    ty: component.clone(),
+                    kind,
+                    location,
+                    owner: scope.map(|s| s.owner),
+                    initialized: false,
+                    member_of: None,
+                    generated: false,
+                });
+                if let (Some(scope), Some(f)) = (scope, self.fact_mut(component_id)) {
+                    f.scope_start = Some(scope.at);
+                }
+                self.index.def_aliases.insert(component_id, of);
+            }
+        }
         if initialized {
             self.report(
                 Code::E0235,
@@ -823,6 +914,13 @@ impl<'a> Resolver<'a> {
                     Found::Nothing
                 }
                 (found, _) => found,
+            };
+            // GMQ-33.2: under GMQCC a name no definition has may name an intrinsic.
+            let found = match found {
+                Found::Unknown if use_.scope.is_none() && self.profile.gmqcc() => {
+                    self.gmqcc_intrinsic(&use_.name, location)
+                }
+                found => found,
             };
             match found {
                 Found::Def(def) => {
@@ -1336,7 +1434,7 @@ impl<'a> Resolver<'a> {
         }
         // QC-11.7: a new vector local or parameter has its components too.
         if facts.array.is_none()
-            && let Some(component) = ty.component()
+            && let Some(component) = self.component(ty)
         {
             for suffix in COMPONENTS {
                 let component_name = format!("{name}{suffix}");

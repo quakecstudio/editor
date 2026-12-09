@@ -377,26 +377,33 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
             }
         }
         Err(CompileError::Diagnostics(errors)) => (false, errors.iter().map(report).collect()),
-        // The construct the compiler stopped at, so a modder can find it.
+        // The construct the compiler stopped at, so a modder can find it; a part of the
+        // dialect not compiled yet is named as such.
         Err(CompileError::Internal {
             file,
             span,
             internal,
-        }) => (
-            false,
-            vec![Reported {
-                form: PlaceForm::Gnu,
-                place: db.file_path(file).map(|path| Place {
-                    path: path.to_path_buf(),
-                    start: span.start,
-                    end: span.end,
-                    location: Location::of(db.file_text(file), span.start),
-                }),
-                gravity: Gravity::Error,
-                code: "internal".to_owned(),
-                message: format!("the compiler stopped: {internal:?}"),
-            }],
-        ),
+        }) => {
+            let (code, message) = internal.uncompiled().map_or_else(
+                || ("internal", format!("the compiler stopped: {internal:?}")),
+                |message| ("uncompiled", message),
+            );
+            (
+                false,
+                vec![Reported {
+                    form: PlaceForm::Gnu,
+                    place: db.file_path(file).map(|path| Place {
+                        path: path.to_path_buf(),
+                        start: span.start,
+                        end: span.end,
+                        location: Location::of(db.file_text(file), span.start),
+                    }),
+                    gravity: Gravity::Error,
+                    code: code.to_owned(),
+                    message,
+                }],
+            )
+        }
         Err(error) => (
             false,
             vec![Reported {

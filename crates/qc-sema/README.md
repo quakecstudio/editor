@@ -137,6 +137,13 @@ warnings of those functions are reported with FTEQCC's texts, as FTEQCC's warnin
 where each is given (`#pragma warning` and the command line, `ModuleInput::command_line`). The definitions family of
 `cargo xtask oracles builtins` checks each against id's `qcc` and the pinned FTEQCC (FTEF-19.18).
 
+Under the GMQCC profile a name no definition has may name one of GMQCC's intrinsics
+(GMQ-33, `src/intrinsic.rs`, `src/resolve/intrinsics.rs`): `Db::analyze_module` then analyses
+the module again with two files it writes, the intrinsics' declarations before the module's
+first file and their functions, as QuakeC, after its last (`ModuleAnalysis::compiled`). A call
+of an intrinsic of constants folds with C's math, and `__builtin_debug_typestring` is its
+argument's type as a string.
+
 ## Input
 
 The source of a module's files, as `progs.src` (or a `#include` chain) lists them, read through

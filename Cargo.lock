@@ -4138,6 +4138,7 @@ dependencies = [
  "qc-codegen",
  "qc-diag",
  "qc-edict",
+ "qc-preproc",
  "qc-progs",
  "qc-project",
  "qc-sema",

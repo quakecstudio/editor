@@ -658,3 +658,29 @@ fn integer_steps_lower() {
          void() t = { e.fi++; };\nvoid() u = { ia[1]++; };\n";
     fteqcc_report(source.as_bytes());
 }
+
+// spec FTEF-29.26: a target in parentheses is stored and updated as the target they hold
+#[test]
+fn a_target_in_parentheses_is_the_target_it_holds() {
+    let ops_in = |text: &str| {
+        let compiled = compile_fteqcc(text).unwrap();
+        body(&compiled.progs, "f")
+            .iter()
+            .map(|s| s.op)
+            .collect::<Vec<_>>()
+    };
+    let op = |o: Opcode| o as u32;
+    let stores = ops_in(
+        "entity e; .float fl; float x;\nvoid() f = { (e.fl) = x; ((e).fl) = 2; (x) = 3; };\n",
+    );
+    let (address, storep) = (op(Opcode::Address), op(Opcode::StorepF));
+    assert_eq!(
+        stores,
+        [address, storep, address, storep, op(StoreF), op(Done)]
+    );
+    let update = ops_in("entity e; .float fl; float x;\nvoid() f = { (e.fl) += x; };\n");
+    assert_eq!(
+        update,
+        [op(Opcode::LoadF), op(AddF), address, storep, op(Done)]
+    );
+}

@@ -613,8 +613,6 @@ magic-number	crates/qc-syntax/src/input.rs	classify:3
 magic-number	crates/qc-syntax/src/parser/fte.rs	Parser::at_parenthesised_name:3
 magic-number	crates/qc-syntax/src/parser/fte.rs	Parser::fte_at_cast:3
 magic-number	crates/qc-syntax/src/parser/fte.rs	Parser::vector_expr:3
-magic-number	crates/qc-syntax/src/parser/mod.rs	Precedence::assign:13
-magic-number	crates/qc-syntax/src/parser/mod.rs	Precedence::assign:5
 magic-number	crates/qc-syntax/src/parser/mod.rs	Precedence::binary:10
 magic-number	crates/qc-syntax/src/parser/mod.rs	Precedence::binary:11
 magic-number	crates/qc-syntax/src/parser/mod.rs	Precedence::binary:13

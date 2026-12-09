@@ -4,6 +4,7 @@
 //! definitions and types, the flags in force and the reporting under the warning settings.
 
 use crate::file_lists::Naming;
+use crate::intrinsic::Intrinsic;
 use crate::resolve::Init;
 use std::collections::HashMap;
 
@@ -581,6 +582,32 @@ impl Env for BodyEnv<'_, '_> {
         }
     }
 
+    fn string_bytes(&self, def: DefId, flags: qc_lexer::LexFlags) -> Option<Vec<u8>> {
+        if !self.constant(def) {
+            return None;
+        }
+        let Some(LiteralValue::String(text)) = self.resolver.literals.get(&def) else {
+            return None;
+        };
+        let lexed = qc_lexer::lex_flagged(
+            &qs_bytes::latin1_encode(text),
+            self.lex_dialect(),
+            flags,
+            &|_| None,
+        );
+        let mut bytes = Vec::new();
+        for token in &lexed.tokens {
+            if let qc_lexer::TokenKind::String(part) = &token.kind {
+                bytes.extend_from_slice(part);
+            }
+        }
+        Some(bytes)
+    }
+
+    fn initialised_elements(&self, def: DefId) -> Option<usize> {
+        self.resolver.facts.get(def.index())?.elements
+    }
+
     fn accessor(&self, ty: &Type, member: &str) -> Option<AccessorFacts> {
         let mut current = self.resolver.resolved(ty);
         for _ in 0..MAX_TYPEDEF_DEPTH {
@@ -671,8 +698,28 @@ impl Env for BodyEnv<'_, '_> {
         self.resolver.profile.fteqcc_diagnostics()
     }
 
-    fn field_array_accessors(&self) -> bool {
-        self.resolver.profile.field_array_accessors()
+    fn gmqcc(&self) -> bool {
+        self.resolver.profile.gmqcc()
+    }
+
+    fn builtin(&self, def: DefId) -> bool {
+        self.resolver
+            .builtin_functions
+            .values()
+            .any(|&builtin| builtin == def)
+    }
+
+    fn intrinsic(&mut self, intrinsic: Intrinsic, span: Span) -> Option<DefId> {
+        let def = self.resolver.intrinsic_def(intrinsic);
+        if def.is_none() {
+            let location = self.resolver.at(self.file, span);
+            self.resolver.want_intrinsic(intrinsic, location);
+        }
+        def
+    }
+
+    fn intrinsic_of(&self, def: DefId) -> Option<Intrinsic> {
+        self.resolver.intrinsic_of(def)
     }
 
     fn report(&mut self, code: Code, span: Span, message: String) {

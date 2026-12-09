@@ -458,6 +458,28 @@ before the two are compared: what follows the NUL of a frame's name, and the
 `lightnormalindex` of a frame's and a group's bounds (MDL-7.3). It runs in CI in the nightly
 Differential workflow's "Map tool oracles" job; Linux and macOS only.
 
+## The GMQCC oracle
+
+GMQCC, for the GMQCC dialect's code generation (L-90). `cargo xtask oracles gmqcc` fetches
+graphitemaster/gmqcc at the commit [`docs/porting.md`](../docs/porting.md#upstreams) pins, as
+GitHub's archive of the commit checked by the SHA-256 of the files inside it
+([`gmqcc.toml`](gmqcc.toml), as `maps.toml` pins ericw-tools), and builds `gmqcc` (`GSRCS` of
+its `Makefile`) and `qcvm` (`QSRCS`) unchanged with the system C++ compiler (`CXX`, else `c++`)
+at `-std=c++14 -O2 -fno-exceptions -fno-rtti`: C++14, not the `Makefile`'s C++11, because
+`exec.cpp` calls `std::vector<bool>::emplace_back`. They go to `target/oracles/bin/gmqcc` and
+`qcvm`; a stamp of the pin, the flags and the compiler's version skips an unchanged build.
+Linux and macOS only. Nothing of GMQCC is committed; its MIT notice is
+[`crates/qc-codegen/LICENSE-gmqcc.txt`](../crates/qc-codegen/LICENSE-gmqcc.txt).
+
+It then runs the GMQCC tests differential. Each template in the archive's `tests/` whose `T:` is
+`-execute` names a program (`I:`), the compiler's arguments (`C:`) and `qcvm`'s (`E:`); as
+GMQCC's `test.cpp` does, the program is compiled after `tests/defs.qh` unless `F: -no-defs`,
+once by `gmqcc` and once by qc-codegen (the dialect `-std=` names, id's when none, and `C:` as
+the command line), and both are run by `qcvm`. What each prints, and its exit status, must be
+the same, unless [`gmqcc/divergences.toml`](gmqcc/divergences.toml) lists the test with the
+spec statement that says why; a listed test that prints the same fails the run, so the list
+only shrinks.
+
 ## Readiness
 
 The oracles' C is the C tools layer's own code, and the readiness bar of

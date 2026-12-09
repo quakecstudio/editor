@@ -13,7 +13,9 @@ use qc_progs::Op;
 use crate::cast::{ConstType, Kind, Source, Supply};
 use crate::check::constant::Constant;
 use crate::check::fold::{Folded, fold};
-use crate::lower::{EnumItem, LiteralValue, RawDecl, RawValue, ValueKind};
+use crate::lower::{
+    EnumItem, GmqccAttribute, GmqccEnum, LiteralValue, RawDecl, RawValue, ValueKind,
+};
 use crate::resolve::{EnumCursor, Resolver};
 use crate::symbol::{DefKind, Definition, FileId, Location};
 use crate::ty::{SimpleType, Type};
@@ -54,6 +56,10 @@ impl<'a> Resolver<'a> {
         item: &EnumItem,
         location: Location,
     ) {
+        if let Some(gmqcc) = &item.gmqcc {
+            self.declare_gmqcc_enum_item(file, decl, item, gmqcc, location);
+            return;
+        }
         self.resolve_uses(file, None, &decl.uses);
         if item.first && self.enum_base_refused(decl, item, location) {
             return;
@@ -208,6 +214,110 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// A name of a GMQCC enum, as `parse_enum` makes it (GMQ-31): a float constant declared
+    /// before its value is read, so the value may name it; its value the one after `=`, else
+    /// the count, which `: flag` doubles first and every other enum takes one past; `: reverse`
+    /// numbers the names down to 0 whatever is written.
+    fn declare_gmqcc_enum_item(
+        &mut self,
+        file: FileId,
+        decl: &'a RawDecl,
+        item: &EnumItem,
+        gmqcc: &GmqccEnum,
+        location: Location,
+    ) {
+        if gmqcc.position == 0 {
+            // GMQ-31.1: `enum` is followed by `{` or `:`, so an enum has no name.
+            if item.enum_name.is_some() {
+                let message = "expected `{` or `:` after `enum` keyword".to_owned();
+                self.report(Code::E0204, location, message);
+            }
+            if let GmqccAttribute::Invalid(word) = &gmqcc.attribute {
+                let message = format!("invalid attribute `{word}` for enumeration");
+                self.report(Code::E0204, location, message);
+            }
+            // `qcfloat_t num = 0;`, and `num = 1;` for `flag`.
+            let start = if gmqcc.attribute == GmqccAttribute::Flag {
+                1.0
+            } else {
+                0.0
+            };
+            self.enum_next = EnumCursor::Known(start);
+        }
+        // GMQ-31.3: `parser_find_field`, then `parser_find_global`, finds no earlier name.
+        if let Some(old) = self.lookup_global(&decl.name) {
+            let place = self.index.def(old).and_then(|d| {
+                let place = self.places.get(&d.location.file)?;
+                Some(format!(
+                    "{}:{}",
+                    place.name,
+                    place.line(d.location.span.start)
+                ))
+            });
+            let message = format!(
+                "value `{}` has already been declared here: {}",
+                decl.name,
+                place.unwrap_or_default()
+            );
+            self.report(Code::E0251, location, message);
+        }
+        // GMQ-31.1: `var->m_constval.vfloat = (flag) ? (num *= 2) : (num ++);`.
+        let count = match self.enum_next {
+            EnumCursor::Known(count) => count,
+            EnumCursor::Start | EnumCursor::Unknown => 0.0,
+        };
+        let implicit = if gmqcc.attribute == GmqccAttribute::Flag {
+            count * 2.0
+        } else {
+            count
+        };
+        let next = if gmqcc.attribute == GmqccAttribute::Flag {
+            implicit
+        } else {
+            implicit + 1.0
+        };
+        let id = self.push_def(Definition {
+            name: decl.name.clone(),
+            ty: decl.ty.clone(),
+            kind: DefKind::Global,
+            location,
+            owner: None,
+            initialized: true,
+            member_of: None,
+            generated: false,
+        });
+        if let Some(facts) = self.fact_mut(id) {
+            facts.constant = true;
+        }
+        self.literals.insert(id, float_literal(implicit));
+        // `parser_addglobal` before `parse_expression_leave`: the value may name the item.
+        self.resolve_uses(file, None, &decl.uses);
+        let written = item.value.as_ref().map(|value| {
+            let folded = match (&value.kind, item.number) {
+                (ValueKind::Literal(_), Some(bits)) => Some(f64::from(f32::from_bits(bits))),
+                _ => self.folded_enum_value(file, value, Kind::Float),
+            };
+            // GMQ-31.1: "constant value or expression expected".
+            if folded.is_none() {
+                let at = self.at(file, value.span);
+                let message = "constant value or expression expected".to_owned();
+                self.report(Code::E0228, at, message);
+            }
+            folded
+        });
+        let value = written.flatten().unwrap_or(implicit);
+        // `num = (var->m_constval.vfloat = asvalue->m_constval.vfloat) + 1;`
+        self.enum_next = EnumCursor::Known(if written.is_some() { value + 1.0 } else { next });
+        // GMQ-31.2: `values[i]->m_constval.vfloat = values.size() - i - 1;`.
+        let value = if gmqcc.attribute == GmqccAttribute::Reverse {
+            let after = gmqcc.count.saturating_sub(gmqcc.position).saturating_sub(1);
+            u32::try_from(after).map_or(value, f64::from)
+        } else {
+            value
+        };
+        self.literals.insert(id, float_literal(value));
+    }
+
     /// FTEF-19.10: an `enumflags` value that is no whole number, or has more than one bit set,
     /// is FTEQCC's warning.
     pub(in crate::resolve) fn warn_enumflag(
@@ -354,6 +464,16 @@ impl<'a> Resolver<'a> {
             Some(Folded::Left | Folded::Right) | None => f64::from(value),
         }
     }
+}
+
+/// GMQ-31.1: a GMQCC enum value, a `qcfloat_t`, as the float literal it is.
+fn float_literal(value: f64) -> LiteralValue {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "spec GMQ-31.1: `qcfloat_t` is a float, which the value is stored as"
+    )]
+    let single = value as f32;
+    LiteralValue::Float(single.to_bits())
 }
 
 /// FTEF-19.52: an item of an enum of an integer base as the constant it is, its value

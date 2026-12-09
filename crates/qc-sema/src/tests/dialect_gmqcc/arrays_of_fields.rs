@@ -7,9 +7,6 @@ use qc_preproc::CommandLine;
 use qc_syntax::Dialect;
 
 use crate::tests::fixtures::expansion::{analysis_codes, expansion_module};
-use crate::tests::fixtures::tree::{node, typed_body};
-use crate::tests::{FLOAT, ModuleSpec, resolve};
-use crate::tree::{Expr, Kind};
 use crate::ty::{SimpleType, Type};
 
 // spec GMQ-22.3: under GMQCC an element of an array of fields picked inside `e.( )` is the field
@@ -54,38 +51,4 @@ fn a_gmqcc_field_array_element_past_the_end_is_reported() {
         index.body(t).unwrap().tree().type_at(span),
         Some(&Type::Field(Type::Simple(SimpleType::Float).into()))
     );
-}
-
-// spec GMQ-22.3: an element picked inside `e.( )` is the field its index names, unless reading
-// the index ended the statement.
-#[test]
-fn a_picked_field_has_no_type_when_its_index_failed() {
-    let index = resolve(&ModuleSpec {
-        files: &[".float fs[2]; entity e; float g, h;\n\
-                  void() t = { g = e.(fs[0]); g = e.(fs[h(1)]); };\n"],
-        dialect: qc_syntax::Dialect::Gmqcc,
-        ..ModuleSpec::default()
-    });
-    let tree = typed_body(&index, "t").tree();
-    let selector = |i: usize| {
-        let assign = node(tree, node(tree, tree.statements()[i]).children[0]);
-        let member = node(tree, assign.children[1]);
-        let paren = node(tree, member.children[1]);
-        let index = node(tree, paren.children[0]);
-        (
-            paren.kind,
-            paren.typed.ty.clone(),
-            index.kind,
-            index.typed.ty.clone(),
-        )
-    };
-    let field = Some(Type::Field(FLOAT.into()));
-    let (paren, paren_ty, index_kind, index_ty) = selector(0);
-    assert_eq!(
-        (paren, index_kind),
-        (Kind::Expr(Expr::Paren), Kind::Expr(Expr::Index))
-    );
-    assert_eq!((&paren_ty, &index_ty), (&field, &field));
-    let (_, paren_ty, _, index_ty) = selector(1);
-    assert_eq!((paren_ty, index_ty), (None, None));
 }

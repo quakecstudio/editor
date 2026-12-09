@@ -16,6 +16,9 @@ use crate::tree::{SyntaxElement, SyntaxNode, SyntaxToken};
 /// `QCC_PR_ParseInitializerType_Internal` (`qcc_pr_comp.c`,
 /// fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e) copies at most 255 (FTE-23.6).
 const FTEQCC_MAX_ENGINE_NAME: usize = 255;
+/// GMQCC's length operator, a name its lexer makes an operator (`else if (!strcmp(v,
+/// "_length")) { lex->tok.ttype = TOKEN_OPERATOR; }`, GMQ-28.1).
+pub const LENGTH_OPERATOR: &str = "_length";
 
 /// A typed view of a node.
 pub trait AstNode: Sized {
@@ -971,6 +974,12 @@ impl Builtin {
         })
     }
 
+    /// GMQCC's builtin number written as a constant expression (GMQ-15.2).
+    #[must_use]
+    pub fn expression(&self) -> Option<Expr> {
+        child(&self.0)
+    }
+
     /// The builtin number: a float literal or frame macro reference.
     #[must_use]
     pub fn number(&self) -> Option<SyntaxToken> {
@@ -1144,6 +1153,40 @@ impl GotoStmt {
     #[must_use]
     pub fn label(&self) -> Option<SyntaxToken> {
         self.0.token_of(K::Name)
+    }
+
+    /// GMQCC's computed `goto (c) ? a : b;`: the expression choosing the label (GMQ-19.3).
+    #[must_use]
+    pub fn target(&self) -> Option<Expr> {
+        child(&self.0)
+    }
+
+    /// The labels it may jump to: its label, or each label its computed target names
+    /// (GMQ-19.3).
+    #[must_use]
+    pub fn labels(&self) -> Vec<SyntaxToken> {
+        fn arms(expr: &Expr, out: &mut Vec<SyntaxToken>) {
+            match expr {
+                Expr::Paren(paren) => {
+                    if let Some(inner) = paren.expr() {
+                        arms(&inner, out);
+                    }
+                }
+                Expr::Ternary(ternary) => {
+                    let (a, b) = ternary.arms();
+                    for arm in [a, b].into_iter().flatten() {
+                        arms(&arm, out);
+                    }
+                }
+                Expr::Name(name) => out.extend(name.name()),
+                _ => {}
+            }
+        }
+        let mut out: Vec<SyntaxToken> = self.label().into_iter().collect();
+        if let Some(target) = self.target() {
+            arms(&target, &mut out);
+        }
+        out
     }
 }
 
@@ -1905,6 +1948,9 @@ pub enum UnaryOp {
     Deref,
     /// `@e` under `qccx`: the operand read as a string (FTEF-19.26).
     AsString,
+    /// GMQCC's `_length e`: a constant string's length or an initialised array's elements
+    /// (GMQ-28.1).
+    Length,
 }
 
 impl UnaryExpr {
@@ -1920,6 +1966,7 @@ impl UnaryExpr {
             K::Amp => Some(UnaryOp::AddressOf),
             K::Star => Some(UnaryOp::Deref),
             K::At => Some(UnaryOp::AsString),
+            K::Name if t.text() == LENGTH_OPERATOR.as_bytes() => Some(UnaryOp::Length),
             _ => None,
         })
     }

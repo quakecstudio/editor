@@ -3,19 +3,21 @@
 //! FTEF-32 Calls: the tests that pin `docs/spec/dialect-fteqcc.md`, section FTEF-32.
 
 use qc_diag::Code;
-use qc_progs::Statement;
 use qc_progs::opcode::Opcode;
-use qc_progs::opcode::Opcode::{AddF, BitAnd, Call1, Call2, Done, MulF, StoreF, StoreS, StoreV};
+use qc_progs::opcode::Opcode::{
+    AddF, BitAnd, Call1, Call2, DivF, Done, MulF, StoreF, StoreS, StoreV, SubF,
+};
+use qc_progs::{ProgsFile, Statement};
 
 use crate::CompileError;
 use crate::tests::fixtures::fteqcc::{
     CLASS_HEADER, FIELD_FORMS, HEXEN2_ARRAYS, STRUCT_FIELDS, global_words, menu_progs, names_in,
-    names_of, numbers, opcodes, ops, string_word,
+    names_of, numbers, opcodes, ops, statement_names, string_word,
 };
 use crate::tests::fixtures::lowering::fteqcc_report;
 use crate::tests::{
-    body, compile_fteqcc, fte_progs, function, global, immediate, immediate_string, st, string,
-    words,
+    body, compile_fteqcc, fte_progs, function, global, immediate, immediate_int, immediate_string,
+    st, string, words,
 };
 
 // spec FTEF-32.4: a local's initialiser is a store each time the function runs
@@ -1194,4 +1196,243 @@ fn element_arguments_load_late() {
          void() w = { fa[1] = fa[k]; f3(1, 2, fa[1]); };\n";
     let report = fteqcc_report(source.as_bytes());
     assert_eq!(report.lowered, 3, "{report:?}");
+}
+
+// spec FTEF-32.35: a function with `...NAME` takes its named parameters' number from
+// `__va_count` into NAME first, and each call of it stores its arguments' count, the trailing
+// defaults it passes included, to `__va_count` after every argument and before the call.
+#[test]
+fn a_counted_variadic_call_passes_its_count() {
+    let p = fte_progs(
+        "float() g = { return 4; };\n\
+         float f(float a, float b = 5, ...count) = { return count; };\n\
+         void() main = { f(1); f(1, 2, 3); f(1, g()); };\n",
+    );
+    let count = global(&p, "__va_count");
+    let (one, two, three, five) = (
+        immediate(&p, 1.0),
+        immediate(&p, 2.0),
+        immediate(&p, 3.0),
+        immediate(&p, 5.0),
+    );
+    let f = body(&p, "f");
+    let local = f[0].c;
+    assert_eq!(f[0], st(SubF, count, two, local));
+    assert_eq!(f[1].op, u32::from(StoreV.number()));
+    assert_eq!(f[25], st(Opcode::Return, local, 0, 0));
+    let main = body(&p, "main");
+    let g = global(&p, "g");
+    let f = global(&p, "f");
+    let expected = [
+        st(StoreF, one, 4, 0),
+        st(StoreF, five, 7, 0),
+        st(StoreF, two, count, 0),
+        st(Call2, f, 0, 0),
+        st(StoreF, one, 4, 0),
+        st(StoreF, two, 7, 0),
+        st(StoreF, three, 10, 0),
+        st(StoreF, three, count, 0),
+        st(Opcode::Call3, f, 0, 0),
+        st(Opcode::Call0, g, 0, 0),
+        st(StoreF, one, 4, 0),
+        st(StoreF, 1, 7, 0),
+        st(StoreF, two, count, 0),
+        st(Call2, f, 0, 0),
+        st(Done, 0, 0, 0),
+    ];
+    assert_eq!(main, expected);
+}
+
+// spec FTEF-32.35: a function with `...` and no name is passed no count.
+#[test]
+fn an_uncounted_variadic_call_passes_no_count() {
+    let p = fte_progs("float f(float a, ...) = { return a; };\nvoid() main = { f(1, 2); };\n");
+    assert!(
+        !p.global_defs
+            .iter()
+            .any(|d| string(&p, d.s_name) == "__va_count")
+    );
+    assert_eq!(body(&p, "main")[2].op, u32::from(Call2.number()));
+}
+
+/// The statements a variadic function `g` of one named parameter, compiled with `pragma`
+/// before `source`, has after copying its 24 slots to its `__va_list` (FTE-18.6).
+fn after_copies(pragma: &str, source: &str) -> (ProgsFile, Vec<Statement>) {
+    let p = fte_progs(&format!("{pragma}\n{source}"));
+    let g = body(&p, "g").split_off(24);
+    (p, g)
+}
+
+// spec FTEF-32.36: on id's target `...(i, T)` calls `ArrayGet*__va_list` at `i * 3`
+// divided by 3, stored to the getter's parameter, and its value is `RETURN`; a constant
+// index folds to the element's number
+#[test]
+fn a_variadic_argument_on_ids_target_is_the_getters() {
+    let (p, g) = after_copies(
+        "",
+        "float i;\nfloat(float a, ...) g = { return ...(i, float); };",
+    );
+    let three = immediate(&p, 3.0);
+    assert_eq!(
+        statement_names(&g),
+        ["MUL_F", "DIV_F", "CALL1", "RETURN", "DONE"]
+    );
+    assert_eq!((g[0].a, g[0].b), (global(&p, "i"), three));
+    assert_eq!(g[1], st(DivF, g[0].c, three, 4));
+    assert_eq!(g[2].a, global(&p, "ArrayGet*__va_list"));
+    assert_eq!(g[3].a, 1);
+    let (p, g) = after_copies("", "float(float a, ...) g = { return ...(1, float); };");
+    assert_eq!(g[0], st(StoreF, immediate(&p, 1.0), 4, 0));
+    assert_eq!(statement_names(&g[1..]), ["CALL1", "RETURN", "DONE"]);
+}
+
+// spec FTEF-32.36: on FTE's target `...(i, T)` is `OP_LOADA_*` of `__va_list` at `i * 3` made
+// an integer, a constant index folded to an integer immediate, and an integer index scaled by
+// `OP_MUL_I`
+#[test]
+fn a_variadic_argument_on_ftes_target_is_loada() {
+    let pragma = "#pragma target fte";
+    let (p, g) = after_copies(
+        pragma,
+        "float i; string s;\nvoid(float a, ...) g = { s = ...(i, string); };",
+    );
+    assert_eq!(statement_names(&g), ["MUL_F", "CONV_FI", "LOADA_S", "DONE"]);
+    assert_eq!(g[1].a, g[0].c);
+    assert_eq!(
+        (g[2].a, g[2].b, g[2].c),
+        (global(&p, "__va_list"), g[1].c, global(&p, "s"))
+    );
+    let (p, g) = after_copies(pragma, "float(float a, ...) g = { return ...(1, float); };");
+    assert_eq!(statement_names(&g), ["LOADA_F", "RETURN", "DONE"]);
+    assert_eq!(g[0].b, immediate_int(&p, 3));
+    let (p, g) = after_copies(
+        pragma,
+        "int i;\nfloat(float a, ...) g = { return ...(i, float); };",
+    );
+    assert_eq!(statement_names(&g), ["MUL_I", "LOADA_F", "RETURN", "DONE"]);
+    assert_eq!(g[0].b, immediate_int(&p, 3));
+}
+
+// spec FTEF-32.36: on DarkPlaces' target `...(i, T)` is `OP_GLOAD_*` of `__va_list`'s first
+// global's number plus `i * 3` made an integer, a vector by the getter; a constant index is
+// added as the integer it is, where FTEQCC adds the float's bits
+#[test]
+fn a_variadic_argument_on_darkplaces_target_is_gload() {
+    let pragma = "#pragma target dp";
+    let (_, g) = after_copies(
+        pragma,
+        "float i;\nfloat(float a, ...) g = { return ...(i, float); };",
+    );
+    assert_eq!(
+        statement_names(&g),
+        ["MUL_F", "CONV_FI", "ADD_I", "GLOAD_F", "RETURN", "DONE"]
+    );
+    assert_eq!((g[2].b, g[3].a), (g[1].c, g[2].c));
+    let (p, g) = after_copies(pragma, "float(float a, ...) g = { return ...(1, float); };");
+    assert_eq!(statement_names(&g), ["ADD_I", "GLOAD_F", "RETURN", "DONE"]);
+    assert_eq!(g[0].b, immediate_int(&p, 3));
+    let (p, g) = after_copies(
+        pragma,
+        "float i; vector v;\nvoid(float a, ...) g = { v = ...(i, vector); };",
+    );
+    assert_eq!(
+        statement_names(&g),
+        ["MUL_F", "DIV_F", "CALL1", "STORE_V", "DONE"]
+    );
+    assert_eq!(g[2].a, global(&p, "ArrayGet*__va_list"));
+}
+
+// spec FTEF-32.36: on Hexen II's target `...(i, T)` is `OP_FETCH_GBL_*` of `__va_list` at the
+// float `i * 3`, a vector's divided by 3 first
+#[test]
+fn a_variadic_argument_on_hexen2s_target_is_fetched() {
+    let pragma = "#pragma target hexen2";
+    let (p, g) = after_copies(
+        pragma,
+        "float i; vector v;\nvoid(float a, ...) g = { v = ...(i, vector); };",
+    );
+    assert_eq!(
+        statement_names(&g),
+        ["MUL_F", "DIV_F", "FETCH_GBL_V", "DONE"]
+    );
+    assert_eq!(
+        (g[2].a, g[2].b, g[2].c),
+        (global(&p, "__va_list"), g[1].c, global(&p, "v"))
+    );
+    let (p, g) = after_copies(pragma, "float(float a, ...) g = { return ...(1, float); };");
+    assert_eq!(statement_names(&g), ["FETCH_GBL_F", "RETURN", "DONE"]);
+    assert_eq!(g[0].b, immediate(&p, 3.0));
+}
+
+// spec FTEF-32.37: a callee in parentheses is the function they hold, and a comma's last
+// operand the function, its operands before it run first; the function is loaded before the
+// arguments
+#[test]
+fn a_callee_in_parentheses_or_after_a_comma_is_called() {
+    let p = fte_progs(
+        "entity e; .void(entity) th; entity(entity x) h = #2; float k;\n\
+         void() f = { (k = 1, e.th)(h(e)); };\nvoid() g = { (e.th)(e); };\n",
+    );
+    let (e, th, h) = (global(&p, "e"), global(&p, "th"), global(&p, "h"));
+    let f = body(&p, "f");
+    assert_eq!(f[0], st(StoreF, immediate(&p, 1.0), global(&p, "k"), 0));
+    assert_eq!(f[1].op, u32::from(Opcode::LoadFnc.number()));
+    assert_eq!((f[1].a, f[1].b), (e, th));
+    assert_eq!(
+        f[2..],
+        [
+            st(StoreF, e, 4, 0),
+            st(Call1, h, 0, 0),
+            st(StoreF, 1, 4, 0),
+            st(Call1, f[1].c, 0, 0),
+            st(Done, 0, 0, 0),
+        ]
+    );
+    let g = body(&p, "g");
+    assert_eq!(
+        g[1..],
+        [
+            st(StoreF, e, 4, 0),
+            st(Call1, g[0].c, 0, 0),
+            st(Done, 0, 0, 0),
+        ]
+    );
+}
+
+// spec FTEF-32.38: a body's parameters are its first locals by position, so a prototype that
+// left them unnamed still copies the slots past the engine's eight into the body's own names
+#[test]
+fn a_body_after_an_unnamed_prototype_takes_its_parameters_by_position() {
+    let compiled = |prototype: &str| {
+        let source = format!(
+            "typedef vector WepSet; float g;\n{prototype}\n\
+             void Wd(entity p, WepSet w, vector a, vector b, float c, float d, float e, \
+             float f, float co, float vo) {{ g = co + vo; }}\n"
+        );
+        body(&fte_progs(&source), "Wd")
+    };
+    let prototyped = compiled(
+        "void Wd(entity, WepSet, vector, vector, float, float, float, float, float, float);",
+    );
+    assert_eq!(prototyped.len(), 4, "{prototyped:?}");
+    assert_eq!(prototyped, compiled(""));
+}
+
+// spec FTEF-32.39: a callee that names no function is the value its expression makes, made
+// before the arguments, and the call calls it; the conditional's arms store as FTEQCC's do
+#[test]
+fn a_conditional_callee_is_called_as_its_value() {
+    let p = fte_progs(
+        "void(float x) sa = {}; void(float x) sb = {}; float q;\n\
+         void() t = { (q ? sa : sb)(1); };\n",
+    );
+    let t = body(&p, "t");
+    let made = t[1].b;
+    assert_eq!(t[1], st(StoreF, global(&p, "sa"), made, 0), "{t:?}");
+    assert_eq!(
+        t[3],
+        st(Opcode::StoreFnc, global(&p, "sb"), made, 0),
+        "{t:?}"
+    );
+    assert_eq!(t[5], st(Call1, made, 0, 0), "{t:?}");
 }

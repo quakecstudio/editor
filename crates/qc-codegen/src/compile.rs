@@ -15,7 +15,7 @@
 //! arguments must have its parameters' types.
 
 use crate::back_end::{BackEnd, Layout};
-use crate::lower::{Body, Function as LoweredFunction, Recovery};
+use crate::lower::{Function as LoweredFunction, Part, Recovery, RetLocal};
 use qs_bytes::latin1_encode;
 use std::collections::HashMap;
 
@@ -36,6 +36,7 @@ use crate::precache::Precaches;
 
 use crate::program::{self, Literal, Locals, OFS_PARM0, Program, Reloc, ValueType, operand};
 
+mod accumulate;
 mod allocate;
 mod arrays;
 mod body;
@@ -129,6 +130,8 @@ pub(crate) struct Compiler<'a> {
     ret_local: Option<usize>,
     /// The `$parmN` globals made for the parameter slots past the eighth (FTE-18.6).
     extra_parms: HashMap<usize, u32>,
+    /// The global `__va_count`, made the first time a body names it (FTEF-32.35).
+    va_count: Option<u32>,
     /// The `__va_list` of the variadic function being written, made before its parameters
     /// as FTEQCC's static is (FTE-18.6).
     va_list: Option<usize>,
@@ -150,6 +153,9 @@ pub(crate) struct Compiler<'a> {
     /// The record number the next nested function of the body being compiled takes
     /// (FTEF-18.2).
     next_nested: usize,
+    /// The functions `accumulate` marks, each with its record and its bodies so far, written
+    /// once every file is compiled (FTEF-15.5, GMQ-16.2).
+    accumulated: Vec<accumulate::Accumulated<'a>>,
 }
 
 /// A function defined in another's body, compiled once that one is (FTEF-18.2).
@@ -184,6 +190,7 @@ impl<'a> Compiler<'a> {
             body_first: 0,
             prior: None,
             extra_parms: HashMap::new(),
+            va_count: None,
             va_list: None,
             body_return: None,
             ret_local: None,
@@ -193,6 +200,7 @@ impl<'a> Compiler<'a> {
             s_files: HashMap::new(),
             nested: Vec::new(),
             next_nested: 0,
+            accumulated: Vec::new(),
         }
     }
 
@@ -637,16 +645,29 @@ impl<'a> Compiler<'a> {
     )]
     fn function(
         &mut self,
-        (written, declarator): (&Written, &Declarator),
-        name: &order::Name,
+        (written, declarator): (&Written, &'a Declarator),
+        name: &'a order::Name,
         (id, place): (DefId, usize),
         init: FunctionInit<'a>,
     ) -> Lowered<()> {
+        // FTEF-15.5, GMQ-16.2: the bodies of a function `accumulate` marks are one function,
+        // written once every file is compiled.
+        if let FunctionInit::Body(body) = init
+            && !written.nested
+            && self.index.accumulates(id)
+        {
+            return self.accumulate((declarator, name), (id, place), body);
+        }
         let span = name.span;
         let def = self.program.def(place).at(span)?.clone();
         let function_type = def.ty.function().at(span)?.clone();
         self.set_line(span);
-        let wrapped = self.wrap(written, &def, init, span)?;
+        let wrapped = match init {
+            FunctionInit::Accumulated(at) => Some(self.accumulated.get(at).at(span)?.record),
+            FunctionInit::Body(_) | FunctionInit::Builtin(_) => {
+                self.wrap(written, &def, init, span)?
+            }
+        };
         // FTEF-18.2: the functions this body defines take the records after its own.
         self.next_nested = self
             .program
@@ -657,15 +678,22 @@ impl<'a> Compiler<'a> {
         self.scope = Some(id);
         self.body_start = match init {
             FunctionInit::Body(body) => Some(body.span.start),
+            FunctionInit::Accumulated(at) => self
+                .accumulated
+                .get(at)
+                .and_then(|function| function.parts.first())
+                .map(|part| part.body.span.start),
             FunctionInit::Builtin(_) => None,
         };
         // FTEF-32.16: a body's static locals and its initialised constant ones take storage
         // before its own, outside the locals its record names.
         self.va_list = None;
-        if let FunctionInit::Body(body) = init
-            && self.dialect.has_fteqcc_extensions()
-        {
-            self.hoist_static_locals(body)?;
+        if !matches!(init, FunctionInit::Builtin(_)) && self.dialect.has_fteqcc_extensions() {
+            for (file, body) in self.bodies_of(init) {
+                self.enter_file(file);
+                self.hoist_static_locals(body)?;
+            }
+            self.enter_file(self.parts_file(init));
             // FTE-18.6: the `__va_list` is a static of the function, `QCC_PR_GetSRef` with the
             // scope and `saved`, so it takes the globals before the parameters, which FTEQCC's
             // deferred locals follow.
@@ -683,7 +711,8 @@ impl<'a> Compiler<'a> {
         // FTE-21.9: under the block layout the parameters, locals and temporaries of a body form
         // a block laid out after every global, static and immediate of the module
         // (`QCC_UnmarshalLocals`).
-        let block = self.back_end.layout == Layout::Blocks && matches!(init, FunctionInit::Body(_));
+        let block =
+            self.back_end.layout == Layout::Blocks && !matches!(init, FunctionInit::Builtin(_));
         if block {
             self.program.open_block();
         }
@@ -699,6 +728,14 @@ impl<'a> Compiler<'a> {
                 let whole = builtin.span;
                 let number = match builtin.number {
                     Some(number) => number.value.at(number.span)?,
+                    // GMQ-15.2: GMQCC's number written as an expression, which the model
+                    // folded.
+                    None if let Some(folded) =
+                        self.index.builtin_number(self.file, whole.start) =>
+                    {
+                        i32::try_from(folded)
+                            .map_err(|_| Abort::Internal(Internal::TooLarge, whole))?
+                    }
                     // FTE-17.5: FTEQCC binds builtin 0 when it reads a string or a name in
                     // place of the number; the parser refuses any other builtin without one.
                     None => 0,
@@ -724,15 +761,15 @@ impl<'a> Compiler<'a> {
                 self.body_first = self.program.statements.len();
                 self.body_return = Some(ValueType::Of(function_type.ret.clone()));
                 self.ret_local = None;
-                // Every body is written from its lowering; a function with no typed body has
-                // none.
-                let typed = self
-                    .typed_body()
-                    .ok_or(Abort::Internal(Internal::Unwritable, span))?;
-                let function = self.lowered_function().at(span)?;
-                let lowered =
-                    Body::lowered(typed, self.dialect, &function, Recovery::Refuse).at(span)?;
-                self.write_body(&lowered, Some(body), span)?;
+                self.write_part(body, span, (Part::Whole, RetLocal::Unused))?;
+                code
+            }
+            FunctionInit::Accumulated(at) => {
+                let code = operand_index(self.program.statements.len()).at(span)?;
+                self.body_first = self.program.statements.len();
+                self.body_return = Some(ValueType::Of(function_type.ret.clone()));
+                self.ret_local = None;
+                self.write_accumulated(at, span)?;
                 code
             }
         };
@@ -854,6 +891,21 @@ impl<'a> Compiler<'a> {
         Ok(slot)
     }
 
+    /// FTEF-32.35: the float global `__va_count`, made the first time a body names it
+    /// (`QCC_PR_GetSRef(type_float, "__va_count", NULL, true, 0, 0)`).
+    pub(super) fn va_count(&mut self, span: Span) -> Lowered<u32> {
+        if let Some(slot) = self.va_count {
+            return Ok(slot);
+        }
+        let made = self
+            .program
+            .generated("__va_count", ValueType::simple(Etype::Float), 1)
+            .at(span)?;
+        let slot = self.program.def(made).at(span)?.ofs;
+        self.va_count = Some(slot);
+        Ok(slot)
+    }
+
     /// FTE-18.10: what a bare `return;` returns: under FTEQCC, in a function that returns a
     /// value, its local `ret*` of the return type, made at the first such `return`; else 0.
     fn bare_return(&mut self, span: Span) -> Lowered<u32> {
@@ -961,8 +1013,18 @@ impl<'a> Compiler<'a> {
             }
             return Ok(());
         };
-        for name in names.iter().flatten() {
-            self.declare(name)?;
+        for param in names {
+            match param {
+                order::Param::Named(name) => {
+                    self.declare(name)?;
+                }
+                // FTEF-19.93, GMQ-23.3: an unnamed parameter the model declared takes its words.
+                order::Param::Unnamed(span) => {
+                    if let Some(id) = self.names.def(self.file, *span, self.scope) {
+                        self.program.get_def(self.index, id).at(*span)?;
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -1214,17 +1276,21 @@ impl<'a> Compiler<'a> {
     }
 
     /// The function being compiled, as its body's lowering reads it.
-    fn lowered_function(&self) -> Result<LoweredFunction<'a>, Internal> {
+    fn lowered_function(
+        &self,
+        (part, ret_local): (Part, RetLocal),
+    ) -> Result<LoweredFunction<'a>, Internal> {
         let index = self.index;
         let scope = self.scope.ok_or(Internal::Unlowered)?;
         let ty = index
             .def(scope)
             .and_then(|def| index.function_type(&def.ty))
             .ok_or(Internal::Unlowered)?;
+        let start = self.body_start.ok_or(Internal::Unlowered)?;
         Ok(LoweredFunction {
-            ty,
-            def: scope,
-            index,
+            part,
+            ret_local,
+            ..LoweredFunction::whole(ty, scope, index, start)
         })
     }
 
@@ -1294,6 +1360,9 @@ enum FunctionInit<'t> {
     Body(&'t order::Body),
     /// `= #n`.
     Builtin(&'t order::Builtin),
+    /// The bodies of a function `accumulate` marks, by its place among
+    /// [`Compiler`]'s accumulated functions (FTEF-15.5, GMQ-16.2).
+    Accumulated(usize),
 }
 
 /// The elements of a variadic function's `__va_list` (FTE-18.6: `int maxvacount = 24;`).

@@ -13,6 +13,7 @@ use qc_progs::Op;
 use qc_syntax::ast::{self, AstNode as _};
 use qc_syntax::c_scalar::CScalar;
 
+use crate::DefId;
 use crate::check::constant::Constant;
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
@@ -23,7 +24,6 @@ use crate::check::{
     Sym, Value,
 };
 use crate::ty::{SimpleType, Type};
-use crate::{DefId, tree};
 
 /// The alignment of a member that takes whole words, in bits.
 pub(super) const WORD_ALIGNMENT: u32 = 32;
@@ -119,10 +119,6 @@ impl Checker<'_> {
                         .syntax()
                         .token_of(qc_syntax::SyntaxKind::Dot)
                         .map(|dot| dot.span());
-                }
-                // GMQ-22.3: an element picked inside `e.( )` is already the field.
-                if self.picked_field(&selector).is_some() {
-                    return Ok(value);
                 }
                 value
             }
@@ -361,42 +357,6 @@ impl Checker<'_> {
                 (ty, name, token.span(), Some(id))
             }
             ast::Expr::Paren(paren) => {
-                // GMQ-22.3: an element of an array of fields is the field its index names, which
-                // the array's accessor gives; the tree leaves it out
-                // ([`Omission::PickedField`]).
-                if let Some(picked) = self.picked_field(selector) {
-                    // The selector and the element in it are nodes of the tree, each the
-                    // field the element is, though the check reads only the index.
-                    let paren_node = self.record.tree.open();
-                    let index_node = self.record.tree.open();
-                    let at = self.value(picked.index.index());
-                    // A fatal error reading the index leaves both without a type.
-                    let element = at.is_ok().then(|| Type::Field(picked.held.clone().into()));
-                    for (open, kind, span) in [
-                        (index_node, tree::Expr::Index, picked.index.syntax().span()),
-                        (paren_node, tree::Expr::Paren, paren.syntax().span()),
-                    ] {
-                        let typed = tree::Typed {
-                            ty: element.clone(),
-                            ..tree::Typed::default()
-                        };
-                        self.record
-                            .tree
-                            .close(open, tree::Kind::Expr(kind), span, typed);
-                    }
-                    let at = at?;
-                    // GMQ-22.2: a constant index past the array's end.
-                    let constant = at.known().and_then(Constant::eval_int);
-                    let length = self.env.array_length(picked.def);
-                    self.bounds(constant, length, picked.index.syntax().span());
-                    self.record.omit(super::Omission::PickedField);
-                    return Ok(Value::field_of(
-                        base,
-                        picked.name,
-                        picked.held,
-                        Some(picked.def),
-                    ));
-                }
                 // `QCC_GetSRefName` of the value: a definition's name, `IMMEDIATE`, or a
                 // temporary's type.
                 let value = self.expr_of(paren.expr())?;
@@ -1203,37 +1163,6 @@ impl Checker<'_> {
         self.env.report(code, span, message);
         Err(Fatal)
     }
-
-    /// The element of an array of fields `selector`, the parenthesised selector of `e.( )`,
-    /// picks, under a dialect whose arrays of fields give their element's field (GMQ-22.3).
-    fn picked_field(&self, selector: &ast::Expr) -> Option<PickedField> {
-        let ast::Expr::Paren(paren) = selector else {
-            return None;
-        };
-        if !self.env.field_array_accessors() {
-            return None;
-        }
-        let Some(ast::Expr::Index(index)) = paren.expr() else {
-            return None;
-        };
-        let Some(ast::Expr::Name(array)) = index.base() else {
-            return None;
-        };
-        let token = array.name()?;
-        let def = self.env.reference(token.span().start)?;
-        if !self.env.is_array(def) {
-            return None;
-        }
-        let Some(Type::Field(held)) = self.env.definition(def).map(|d| d.ty.clone()) else {
-            return None;
-        };
-        Some(PickedField {
-            index,
-            name: token.text_lossless(),
-            def,
-            held: held.as_ref().clone(),
-        })
-    }
 }
 
 /// The name a member access selects, and its span.
@@ -1270,16 +1199,4 @@ fn intrinsic_value(name: &str) -> Option<&str> {
 fn token_after(node: &qc_syntax::SyntaxNode) -> String {
     node.next_token()
         .map_or_default(|token| token.text_lossless())
-}
-
-/// GMQ-22.3: an element of an array of fields picked inside `e.( )`, `e.(arr[i])`.
-struct PickedField {
-    /// The `arr[i]`.
-    index: ast::IndexExpr,
-    /// The array's name.
-    name: String,
-    /// The array's definition.
-    def: DefId,
-    /// The type each field holds.
-    held: Type,
 }

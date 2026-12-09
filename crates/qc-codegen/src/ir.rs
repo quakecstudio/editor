@@ -81,6 +81,14 @@ pub enum Name {
     ParameterWord(u8, u32),
     /// A word of the variadic function's `__va_list` (FTE-18.6).
     VaList(u32),
+    /// The global `__va_count` a call stores its arguments' count to for a function with
+    /// `...NAME` (FTEF-32.35).
+    VaCount,
+    /// The getter of the variadic function's `__va_list`, `ArrayGet*__va_list` (FTEF-32.36).
+    VaListGet,
+    /// The number of the variadic function's `__va_list`'s first global, an immediate the
+    /// writer relocates (FTEF-32.36).
+    VaListNumber,
     /// The default value of this parameter of the function the next `CALL` calls (FTE-18.7).
     Default(u8),
     /// The function's `ret*` local, which a bare `return` returns (FTE-18.10), named
@@ -152,6 +160,9 @@ impl Name {
             Self::Parameter(_)
             | Self::ParameterWord(..)
             | Self::VaList(_)
+            | Self::VaCount
+            | Self::VaListGet
+            | Self::VaListNumber
             | Self::Default(_)
             | Self::RetLocal
             | Self::Prior
@@ -182,6 +193,9 @@ impl Name {
             | Self::Nested(_)
             | Self::Address(..)
             | Self::GlobalNumber(_)
+            | Self::VaCount
+            | Self::VaListGet
+            | Self::VaListNumber
             | Self::RetLocal => true,
             Self::Parameter(slot) | Self::ParameterWord(slot, _) => *slot >= MAX_PARMS,
             Self::Made(_)
@@ -209,6 +223,15 @@ pub enum Effect {
     /// or a struct's, the value of the statement it is made at: the words the statements after
     /// it write, `MadeWord` of that statement.
     Block(u32),
+    /// FTEF-27.29: a block of `words` words taken here, before statements that make values of
+    /// their own, as the value of the later statement `value` that writes its first word:
+    /// `MadeWord` of `value`.
+    BlockFor {
+        /// The statement whose value the block is.
+        value: u32,
+        /// Its words.
+        words: u32,
+    },
     /// The constant local the name names is given its aggregate initialiser's words at compile
     /// time, as a global is (FTEF-32.13).
     Constant(Name),

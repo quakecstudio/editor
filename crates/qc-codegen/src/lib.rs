@@ -262,8 +262,6 @@ pub enum CompileError {
     /// The module has errors: the preprocessor's, the parser's, the semantic model's or the
     /// compiler's. Nothing is emitted (QC-24.5, QC-24.6).
     Diagnostics(Vec<FileDiagnostic>),
-    /// The module's dialect, GMQCC, which the compiler does not compile.
-    Dialect(Dialect),
     /// A compiled file of the input that [`Db::analyze_module`] did not read.
     NotAnalysed(FileId),
     /// The progs does not fit the version 6 format: more globals, statements or strings than
@@ -320,6 +318,20 @@ pub enum Internal {
     /// A body whose typed tree the semantic model left a part of out, which it could not lay
     /// out (`qc_sema::TypedBody::omitted`).
     Incomplete(qc_sema::Omission),
+}
+
+impl Internal {
+    /// For a part of the dialect the compiler does not compile yet, what it is: "not compiled
+    /// yet: ..."; `None` for any other stop.
+    #[must_use]
+    pub fn uncompiled(self) -> Option<String> {
+        let what = match self {
+            Self::Uncovered(gap) => gap.to_string(),
+            Self::Incomplete(omission) => omission.to_string(),
+            _ => return None,
+        };
+        Some(format!("not compiled yet: {what}"))
+    }
 }
 
 /// Compiles `units`, a module's files in compilation order (QC-23.3), whose declarations are
@@ -400,6 +412,14 @@ fn compile_lowered(
                 internal,
             })?;
     }
+    // FTEF-15.5, GMQ-16.2: each function `accumulate` marks, its bodies one after another.
+    compiler
+        .accumulated_functions()
+        .map_err(|(internal, file, span)| CompileError::Internal {
+            file,
+            span,
+            internal,
+        })?;
     // FTEF-32.23: every function has its number now.
     compiler
         .program
@@ -537,6 +557,9 @@ fn compile_lowered(
         } else {
             write::wrap_short_operands(&mut progs);
         }
+    } else if compiler.dialect == Dialect::Gmqcc {
+        // GMQ-27.1: GMQCC writes version 6, each operand as its low 16 bits.
+        write::wrap_short_operands(&mut progs);
     }
     // PROGS-22.4: a table or operand past the version 6 format's integers is refused here,
     // not when the caller writes the file.
@@ -602,7 +625,6 @@ fn compile_lowered(
 ///
 /// # Errors
 ///
-/// - [`CompileError::Dialect`] when `db` is in the GMQCC dialect, which it does not compile.
 /// - [`CompileError::Diagnostics`] when the module has errors, the analysis's or the
 ///   compiler's.
 /// - [`CompileError::NotAnalysed`] when a compiled file of `input` was not analysed.
@@ -614,10 +636,18 @@ pub fn compile_module(
     input: &ModuleInput,
     name_of: impl Fn(FileId) -> String,
 ) -> Result<Compiled, CompileError> {
-    if db.dialect() == Dialect::Gmqcc {
-        return Err(CompileError::Dialect(db.dialect()));
-    }
     let analysis = db.analyze_module(input);
+    // GMQ-33.1: the files the analysis compiled, the intrinsics' among them, which are named by
+    // their paths.
+    let given = &input.compiled;
+    let name_of = |id: FileId| match db.file_path(id) {
+        Some(path) if !given.contains(&id) => path.to_string_lossy().into_owned(),
+        Some(_) | None => name_of(id),
+    };
+    let input = &ModuleInput {
+        compiled: analysis.compiled.clone(),
+        ..input.clone()
+    };
     let (errors, warnings): (Vec<FileDiagnostic>, Vec<FileDiagnostic>) = analysis
         .diagnostics()
         .cloned()
@@ -825,7 +855,7 @@ fn locate(db: &Db, input: &ModuleInput, error: CompileError) -> CompileError {
                 internal,
             }
         }
-        CompileError::Dialect(_) | CompileError::NotAnalysed(_) | CompileError::Write(_) => error,
+        CompileError::NotAnalysed(_) | CompileError::Write(_) => error,
     }
 }
 

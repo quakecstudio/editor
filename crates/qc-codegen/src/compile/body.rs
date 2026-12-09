@@ -229,7 +229,13 @@ impl<'a> Compiler<'a> {
             // whose statements were dropped is still taken (QC-21.5).
             Effect::Block(words) => {
                 return slots
-                    .block(&mut self.program, StatementIndex::new(index), words)
+                    .block(&mut self.program, StatementIndex::new(index), index, words)
+                    .at(span);
+            }
+            // FTEF-27.29: a block taken before the statements that make values of their own.
+            Effect::BlockFor { value, words } => {
+                return slots
+                    .block(&mut self.program, StatementIndex::new(index), value, words)
                     .at(span);
             }
             Effect::ForBegin => {
@@ -503,6 +509,19 @@ impl<'a> Compiler<'a> {
                     .at(span)?
             }
             Name::RetLocal => self.bare_return(span)?,
+            Name::VaCount => self.va_count(span)?,
+            Name::VaListGet => {
+                let place = self.va_list_getter(span)?;
+                self.program.def(place).at(span)?.ofs
+            }
+            Name::VaListNumber => {
+                let list = self.va_list.at(span)?;
+                let place = self
+                    .program
+                    .address_immediate(list, Reloc::GlobalNumber, 0)
+                    .at(span)?;
+                self.program.def(place).at(span)?.ofs
+            }
             Name::Prior => {
                 let prior = self.prior.at(span)?;
                 self.program.def(prior).at(span)?.ofs
@@ -580,10 +599,11 @@ impl Body {
                 .and_then(|at| generated.get(at))
                 .and_then(|statement| statement.made_words(StatementIndex::new(made)))
                 .is_some()
-                || self
-                    .effects()
-                    .iter()
-                    .any(|&(at, effect)| at == made && matches!(effect, Effect::Block(_)))
+                || self.effects().iter().any(|&(at, effect)| match effect {
+                    Effect::Block(_) => at == made,
+                    Effect::BlockFor { value, .. } => value == made,
+                    _ => false,
+                })
         };
         generated.iter().all(|statement| {
             let named = [statement.a, statement.b, statement.c];

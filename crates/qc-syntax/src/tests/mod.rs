@@ -19,6 +19,7 @@ mod dialect_builtins;
 mod dialect_edges;
 mod dialect_errors;
 mod dialect_full;
+mod dialect_gmqcc;
 mod dialect_rerelease;
 mod dialect_statements;
 mod expressions;

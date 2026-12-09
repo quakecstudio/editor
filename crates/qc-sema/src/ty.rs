@@ -107,6 +107,9 @@ pub struct FunctionType {
     /// How a float passed past the parameters is passed (FTEF-21.37), which `typecmp` does
     /// not compare.
     pub varargs: VarargFloats,
+    /// Whether the variadic arguments' count is passed, `...NAME` (FTEF-32.35), which
+    /// `typecmp` does not compare.
+    pub count: VarargCount,
 }
 
 impl PartialEq for FunctionType {
@@ -136,6 +139,17 @@ pub enum VarargFloats {
     Floats,
     /// Converted to a double, as C promotes it.
     Doubles,
+}
+
+/// Whether a call passes a variadic function the number of its arguments, FTEQCC's
+/// `vargcount` (FTEF-32.35): set by a name after `...`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VarargCount {
+    /// No count is passed.
+    #[default]
+    Uncounted,
+    /// The count is stored to `__va_count` before the call.
+    Counted,
 }
 
 /// Which way a parameter's value passes between a call and the function, FTEQCC's
@@ -211,6 +225,32 @@ impl std::hash::Hash for ParamLabels {
 }
 
 impl Type {
+    /// GMQ-33.6: GMQCC's `ast_type_to_string` of a value of this type: a simple type's
+    /// `type_name`, `.` and a field's type, `*(` a pointer's `)`, and a function's return type
+    /// and its parameters' types in parentheses, `, ` between.
+    #[must_use]
+    pub fn gmqcc_name(&self) -> String {
+        match self {
+            Self::Simple(simple) => match simple {
+                SimpleType::Void => "void",
+                SimpleType::Float => "float",
+                SimpleType::Vector => "vector",
+                SimpleType::String => "string",
+                SimpleType::Entity => "entity",
+            }
+            .to_owned(),
+            Self::Field(inner) => format!(".{}", inner.gmqcc_name()),
+            Self::Pointer(inner) => format!("*({})", inner.gmqcc_name()),
+            Self::Function(function) => {
+                let params: Vec<String> = function.params.iter().map(Self::gmqcc_name).collect();
+                format!("{}({})", function.ret.gmqcc_name(), params.join(", "))
+            }
+            Self::Named(name) if name.as_ref() == "__variant" => "(variant)".to_owned(),
+            Self::Named(name) => name.to_string(),
+            Self::Unknown => "(null)".to_owned(),
+        }
+    }
+
     /// FTE-18.9: whether a parameter of the type is a variant or a field of one, which an
     /// argument is stored to by three words, its `size`.
     #[must_use]
@@ -232,6 +272,7 @@ impl Type {
             variadic: false,
             labels: ParamLabels::default(),
             varargs: VarargFloats::Floats,
+            count: VarargCount::Uncounted,
         }))
     }
 
@@ -414,6 +455,11 @@ impl Type {
             variadic,
             labels,
             varargs: context(list.syntax().span().end).varargs,
+            count: if list.count_name().is_some() {
+                VarargCount::Counted
+            } else {
+                VarargCount::Uncounted
+            },
         }))
     }
 

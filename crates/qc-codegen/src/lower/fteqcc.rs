@@ -20,7 +20,7 @@ use qc_sema::tree::{
     Accessor, Animated, BinaryOp, ConstType, Constant, Expr, IfTest, Init, Kind, Node, NodeId,
     Outcome, Step as PostfixStep, Stmt, Tree, UnaryOp,
 };
-use qc_sema::ty::{Passing, VarargFloats};
+use qc_sema::ty::{Passing, VarargCount, VarargFloats};
 use qc_sema::{
     Bitfield, DefId, DefKind, Emulation, Etype, Folded, FunctionType, MemberShape, ModuleIndex,
     Opcode, SimpleType, StructShape, Type, conversion_opcodes, emulation, fold, held_load,
@@ -80,6 +80,13 @@ type Val = (Name, Option<Constant>);
 /// [`VECTOR_WORDS`] as the float a vector array's index is scaled by (FTEF-31.2).
 const VECTOR_WORDS_FLOAT: f32 = 3.0;
 
+/// FTEF-27.29: the words of `a` and `b` each word of `a >< b` multiplies, `a[i] * b[j] - a[j] *
+/// b[i]`, in the order of the product's words.
+const CROSS_WORDS: [(u32, u32); 3] = [(1, 2), (2, 0), (0, 1)];
+
+/// [`VECTOR_WORDS`] as the integer an integer index of `__va_list` is scaled by (FTEF-32.36).
+const VECTOR_WORDS_INT: i32 = 3;
+
 /// The function a body belongs to, as the lowering reads it.
 pub(crate) struct Function<'i> {
     /// Its type.
@@ -88,6 +95,50 @@ pub(crate) struct Function<'i> {
     pub(crate) def: DefId,
     /// The module it is in.
     pub(crate) index: &'i ModuleIndex,
+    /// Where the body starts in its file: which of the function's bodies it is.
+    pub(crate) start: usize,
+    /// Which part of the function's code the body is (FTEF-15.5, GMQ-16.2).
+    pub(crate) part: Part,
+    /// Whether a part before it returned the `ret*` local, which the last part returns
+    /// (FTE-18.10).
+    pub(crate) ret_local: RetLocal,
+}
+
+/// Which part of its function's code a body is: the whole of it, or one of the bodies of a
+/// function `accumulate` marks, which run one after another as one function (FTEF-15.5,
+/// GMQ-16.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// The function's only body.
+    Whole,
+    /// The first of several: it copies the parameters past the engine's slots.
+    First,
+    /// One between the first and the last.
+    Middle,
+    /// The last: the function's `DONE` follows it.
+    Last,
+}
+
+impl Part {
+    /// The part at `at` of `count` bodies.
+    pub(crate) const fn of(at: usize, count: usize) -> Self {
+        match (at, count) {
+            (_, 0 | 1) => Self::Whole,
+            (0, _) => Self::First,
+            _ if at.saturating_add(1) == count => Self::Last,
+            _ => Self::Middle,
+        }
+    }
+
+    /// Whether the function's code starts with it, so it copies the parameters.
+    const fn opens(self) -> bool {
+        matches!(self, Self::Whole | Self::First)
+    }
+
+    /// Whether the function's code ends with it, so its `DONE` follows it.
+    const fn closes(self) -> bool {
+        matches!(self, Self::Whole | Self::Last)
+    }
 }
 
 /// What the lowering does not cover yet, which stopped it.
@@ -110,6 +161,25 @@ pub enum Gap {
     /// emitted code, so that the body has an error before it is lowered; this gap is a
     /// construct whose check does not.
     Target(Op),
+}
+
+impl std::fmt::Display for Gap {
+    /// The construct, as the build names what it does not compile.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Frame => f.write_str(
+                "a function's frame: an out parameter, a class's member function, or a \
+                 parameter past the engine's slots of no known size",
+            ),
+            Self::Stmt(kind) => write!(f, "a statement of kind {kind:?}"),
+            Self::Expr(kind) => write!(f, "an expression of kind {kind:?} whose value is read"),
+            Self::Discarded(kind) => {
+                write!(f, "an expression of kind {kind:?} whose value is discarded")
+            }
+            Self::Store => f.write_str("a store of a conversion, or to a target that is no name"),
+            Self::Target(op) => write!(f, "the opcode {op:?}, which the target lacks"),
+        }
+    }
 }
 
 /// The entity a field is read from or stored to: what a node names, or, in a class's member
@@ -166,7 +236,25 @@ enum ValueUse {
 /// A part of a body lowered, or why the lowering stopped.
 type Lowered<T> = Result<T, Stop>;
 
-impl Function<'_> {
+impl<'i> Function<'i> {
+    /// The function `def` of type `ty` in `index`, whose body starting at `start` is the whole
+    /// of its code.
+    pub(crate) const fn whole(
+        ty: &'i FunctionType,
+        def: DefId,
+        index: &'i ModuleIndex,
+        start: usize,
+    ) -> Self {
+        Self {
+            ty,
+            def,
+            index,
+            start,
+            part: Part::Whole,
+            ret_local: RetLocal::Unused,
+        }
+    }
+
     /// The statements FTEQCC emits for the function's body whose typed tree is `tree`, each
     /// statement it cannot lower dealt with as `recovery` says; refused, the [`Gap`] of the
     /// first construct the lowering does not cover yet, or of an opcode the target lacks.
@@ -185,9 +273,11 @@ impl Function<'_> {
             copies: Vec::new(),
             switches: Vec::new(),
             loops: Vec::new(),
-            ret_local: RetLocal::Unused,
+            ret_local: self.ret_local,
             this: self.this(),
             recovery,
+            labels: Vec::new(),
+            gotos: Vec::new(),
         };
         match lowering.body() {
             Ok(()) => Ok(lowering
@@ -209,12 +299,10 @@ impl Function<'_> {
             .map(|(id, _)| id)
     }
 
-    /// The function's parameters, each its local, by name.
-    fn parameters(&self) -> std::collections::HashMap<&str, DefId> {
-        self.index
-            .params(self.def)
-            .filter_map(|id| Some((self.index.def(id)?.name.as_str(), id)))
-            .collect()
+    /// The body's own parameters in order, each its local, as its definition names them: a
+    /// prototype's type may name none (FTEF-32.38).
+    fn own_parameters(&self) -> &'i [DefId] {
+        self.index.body_params(self.def, self.start)
     }
 }
 
@@ -245,6 +333,10 @@ struct Fteqcc<'t, 'f> {
     ret_local: RetLocal,
     /// What it does with a statement it cannot lower.
     recovery: Recovery,
+    /// Each label read, by its name, and the statement it stands at, in order (FTEF-18.23).
+    labels: Vec<(String, u32)>,
+    /// Each `goto` read, the jump and the label it names, set once the body is read.
+    gotos: Vec<(usize, String)>,
 }
 
 /// How far a body's lowering has got, to go back to when a statement is left out: the body's
@@ -260,12 +352,15 @@ struct Mark {
     /// The `case`s of each `switch`.
     switches: Vec<usize>,
     ret_local: RetLocal,
+    labels: usize,
+    gotos: usize,
 }
 
 /// Whether a body returned its `ret*` local (FTE-18.10).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RetLocal {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RetLocal {
     /// No bare `return` in a function that returns a value.
+    #[default]
     Unused,
     /// A bare `return` returned it.
     Returned,
@@ -434,6 +529,29 @@ impl IndexWord {
     }
 }
 
+/// How `QCC_LoadFromArray` reads an array on a target (FTEF-32.36).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArrayRead {
+    /// FTE's `OP_LOADA_*`, at an integer index.
+    Loada,
+    /// DarkPlaces' `OP_GLOAD_*`, at the array's first global's number plus an integer index.
+    Gload,
+    /// Hexen II's `OP_FETCH_GBL_*`, at a float index.
+    Fetch,
+    /// A call of the array's `ArrayGet*`.
+    Getter,
+}
+
+/// An array's word index as FTEQCC carries it: a constant each statement of which folds, or
+/// a value (FTEF-32.36).
+#[derive(Clone, Copy, Debug)]
+enum WordIndex {
+    /// A constant.
+    Constant(Constant),
+    /// The value of a statement or a definition.
+    Value(Name),
+}
+
 /// What an update stores its value to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Updated {
@@ -539,9 +657,13 @@ enum NotBefore {
 impl<'t> Fteqcc<'t, '_> {
     /// `QCC_PR_ParseFunctionBody`: the body's statements, then its `DONE` (QC-13.7).
     fn body(&mut self) -> Lowered<()> {
-        self.extra_parameters()?;
-        if self.function.ty.variadic {
-            self.variadic_prologue();
+        let part = self.function.part;
+        if part.opens() {
+            self.extra_parameters()?;
+            self.arg_count()?;
+            if self.function.ty.variadic {
+                self.variadic_prologue();
+            }
         }
         for &id in self.tree.statements() {
             let node = self.node(id)?;
@@ -550,6 +672,12 @@ impl<'t> Fteqcc<'t, '_> {
             } else {
                 self.statement(node)?;
             }
+        }
+        self.land_gotos()?;
+        // FTEF-15.5, GMQ-16.2: the next part runs on from this one, and the function's end
+        // follows its last.
+        if !part.closes() {
+            return Ok(());
         }
         // FTEF-32.24: `QCC_PR_FinaliseFunction` writes the out parameters back before the
         // `ret*` local's `RETURN`, or else before the `DONE` of a body whose last statement is
@@ -580,15 +708,15 @@ impl<'t> Fteqcc<'t, '_> {
     fn return_outs(&mut self) -> Lowered<()> {
         let gap = Gap::Frame;
         let function = self.function;
-        let target = self.tree.context().target_at(
-            function
-                .index
-                .body_start(function.def)
-                .map_or(0, |location| location.span.start),
-        );
-        let mut locals = None;
+        let target = self.tree.context().target_at(function.start);
         let mut slot: u32 = 0;
-        for (param, label) in function.ty.params.iter().zip(function.ty.labels.0.iter()) {
+        for (at, (param, label)) in function
+            .ty
+            .params
+            .iter()
+            .zip(function.ty.labels.0.iter())
+            .enumerate()
+        {
             let held = slot;
             let words = self
                 .element_words(Some(param))
@@ -606,11 +734,7 @@ impl<'t> Fteqcc<'t, '_> {
             if slot > ENGINE_SLOTS {
                 return Err(gap.into());
             }
-            let name = label.name.as_deref().ok_or(gap)?;
-            let local = *locals
-                .get_or_insert_with(|| function.parameters())
-                .get(name)
-                .ok_or(gap)?;
+            let local = *function.own_parameters().get(at).ok_or(gap)?;
             let held = u8::try_from(held).map_err(|_| Internal::TooLarge)?;
             let etype = function.index.etype(param).ok_or(gap)?;
             if self.copied_by_size(param) {
@@ -910,6 +1034,19 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(node)
     }
 
+    /// The indexed value of an element, `base` its node: a definition's name in parentheses
+    /// is the definition (FTEF-31.50); an element or a field in parentheses stays one, since
+    /// it is read first (FTEF-31.27, FTE-9.3).
+    fn index_base(&self, base: NodeId) -> Lowered<&'t Node> {
+        let node = self.node(base)?;
+        let inner = self.unparenthesised(node)?;
+        Ok(if inner.kind == Kind::Expr(Expr::Name) {
+            inner
+        } else {
+            node
+        })
+    }
+
     /// Whether a value of type `ty` is of type `param` as `typecmp` reads it (FTEF-30.3): the
     /// same type once a typedef is read as its base, a class or struct by its name; a type the
     /// tree does not give is any.
@@ -929,7 +1066,7 @@ impl<'t> Fteqcc<'t, '_> {
         let (Kind::Expr(Expr::Index), [base, _]) = (node.kind, node.children.as_slice()) else {
             return Ok(false);
         };
-        let base = self.node(*base)?;
+        let base = self.index_base(*base)?;
         let (Kind::Expr(Expr::Index), [_, index]) = (base.kind, base.children.as_slice()) else {
             return Ok(false);
         };
@@ -1043,6 +1180,8 @@ impl<'t> Fteqcc<'t, '_> {
                 .collect(),
             switches: self.switches.iter().map(Vec::len).collect(),
             ret_local: self.ret_local,
+            labels: self.labels.len(),
+            gotos: self.gotos.len(),
         }
     }
 
@@ -1063,6 +1202,8 @@ impl<'t> Fteqcc<'t, '_> {
             cases.truncate(len);
         }
         self.ret_local = mark.ret_local;
+        self.labels.truncate(mark.labels);
+        self.gotos.truncate(mark.gotos);
     }
 
     /// `QCC_PR_ParseStatement`: the statements of `node`, each recorded at its start.
@@ -1211,12 +1352,58 @@ impl<'t> Fteqcc<'t, '_> {
                     at,
                 });
             }
-            Stmt::Return | Stmt::Label | Stmt::Goto | Stmt::Asm => {
+            // FTEF-18.23: a label stands at the next statement; the first of a name is kept,
+            // a later one being "Duplicate label".
+            Stmt::Label => {
+                let name = self.tree.label(node).ok_or(Gap::Stmt(stmt))?;
+                let at = self.next();
+                self.labels.push((name.to_owned(), at));
+            }
+            // FTEF-18.23, GMQ-19.1: `goto name;` is a `GOTO` to the label, which may stand after
+            // it.
+            Stmt::Goto => match node.children.as_slice() {
+                [target] => self.computed_goto(self.node(*target)?)?,
+                _ => {
+                    let name = self.tree.label(node).ok_or(Gap::Stmt(stmt))?;
+                    let at = self.jump(Op::Goto, None);
+                    self.gotos.push((at, name.to_owned()));
+                }
+            },
+            Stmt::Return | Stmt::Asm => {
                 return Err(Gap::Stmt(stmt).into());
             }
         }
         self.live = None;
         Ok(())
+    }
+
+    /// GMQ-19.3: a computed `goto`'s target: a ternary the jump the check chose on its condition
+    /// to its second arm, each arm a computed `goto` (a constant condition, which the check
+    /// folded, has only the arm it takes); a name a `GOTO` to its label.
+    fn computed_goto(&mut self, node: &Node) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::Goto);
+        match (node.kind, node.children.as_slice()) {
+            (Kind::Expr(Expr::Ternary), [_, taken]) => self.computed_goto(self.node(*taken)?),
+            (Kind::Expr(Expr::Ternary), [condition, then, otherwise]) => {
+                let op = node.typed.opcode.ok_or(gap)?;
+                let test = self.test(
+                    self.node(*condition)?,
+                    op,
+                    NotBefore::Droppable,
+                    LiveCall::Copied,
+                )?;
+                self.computed_goto(self.node(*then)?)?;
+                self.land(test);
+                self.computed_goto(self.node(*otherwise)?)
+            }
+            (Kind::Expr(Expr::Name), []) => {
+                let name = self.tree.label(node).ok_or(gap)?;
+                let at = self.jump(Op::Goto, None);
+                self.gotos.push((at, name.to_owned()));
+                Ok(())
+            }
+            _ => Err(gap.into()),
+        }
     }
 
     /// FTEF-32.4: a local's declarator: the local made where the next statement goes, then
@@ -1331,12 +1518,16 @@ impl<'t> Fteqcc<'t, '_> {
                 Ok(())
             }
             Init::Other => self.aggregate(node, def, store),
-            // FTEF-34.20: a constant local's constant value is its initial value, stored by no
-            // statement: a number's the words it folded to, a string's its literal's text.
+            // FTEF-34.20, FTEF-19.91: a constant or `static` local's constant value is its initial
+            // value, converted to its type and stored by no statement: a number's the words it
+            // folded to, a string's its literal's text.
             Init::Value => {
                 let value_node = self.only_child(node)?;
-                self.value(value_node)?;
-                let constant = value_node.typed.constant.ok_or(gap)?;
+                let value = self.value(value_node)?;
+                let constant = self
+                    .converted(node, value_node, value, etype, gap)?
+                    .1
+                    .ok_or(gap)?;
                 let local = Name::Def(def, 0);
                 let effect = match constant.immediate() {
                     Some(words) => Effect::Value(local, words),
@@ -1719,7 +1910,10 @@ impl<'t> Fteqcc<'t, '_> {
         let float = Type::Simple(SimpleType::Float);
         let not = match &condition.typed.ty {
             Some(ty) if test == IfTest::Bang && as_stored(ty, &float) => Some(Op::NotF),
-            Some(Type::Simple(SimpleType::String)) if test == IfTest::Bang => Some(Op::NotS),
+            Some(Type::Simple(SimpleType::String)) if test == IfTest::Bang => {
+                let flags = self.tree.context().flags_at(condition.span.start);
+                Etype::String.logical_not(flags)
+            }
             _ => None,
         };
         let test = if let Some(not) = not {
@@ -1932,11 +2126,9 @@ impl<'t> Fteqcc<'t, '_> {
                 .iter()
                 .any(|name| matches!(name, Some(Name::Jump(_))))
         });
-        let blocks = self
-            .body
-            .effects
-            .iter()
-            .any(|&(at, effect)| at >= from && matches!(effect, Effect::Block(_)));
+        let blocks = self.body.effects.iter().any(|&(at, effect)| {
+            at >= from && matches!(effect, Effect::Block(_) | Effect::BlockFor { .. })
+        });
         if jumps || blocks {
             return Err(gap.into());
         }
@@ -2235,6 +2427,20 @@ impl<'t> Fteqcc<'t, '_> {
         at
     }
 
+    /// FTEF-34.12, GMQ-19.1: each `goto` jumps to the first label of its name. The check
+    /// refuses a `goto` with no such label, so one here is a tree no body has.
+    fn land_gotos(&mut self) -> Lowered<()> {
+        for (at, name) in std::mem::take(&mut self.gotos) {
+            let (_, to) = self
+                .labels
+                .iter()
+                .find(|(label, _)| *label == name)
+                .ok_or(Internal::Unlowered)?;
+            self.target(at, *to);
+        }
+        Ok(())
+    }
+
     /// Sets the target of the jump at `at` to the next statement.
     fn land(&mut self, at: usize) {
         let next = self.next();
@@ -2264,7 +2470,7 @@ impl<'t> Fteqcc<'t, '_> {
                     return Err(Internal::Unlowered.into());
                 };
                 let value = self.node(*value)?;
-                let target = self.node(*target)?;
+                let target = self.unparenthesised(self.node(*target)?)?;
                 self.update(
                     node,
                     target,
@@ -2278,7 +2484,7 @@ impl<'t> Fteqcc<'t, '_> {
                 expr @ (Expr::Postfix(_)
                 | Expr::Unary(Some(UnaryOp::PreIncrement | UnaryOp::PreDecrement))),
             ) => {
-                let target = self.only_child(node)?;
+                let target = self.unparenthesised(self.only_child(node)?)?;
                 self.update(
                     node,
                     target,
@@ -2294,6 +2500,10 @@ impl<'t> Fteqcc<'t, '_> {
             }
             Kind::Expr(Expr::Call) => self.call(node, Gap::Discarded(Expr::Call)).map(drop),
             Kind::Expr(Expr::Spawn) => self.spawn(node).map(drop),
+            Kind::Expr(Expr::VaArg) => self.va_arg(node).map(drop),
+            Kind::Expr(Expr::Ternary) if node.typed.etype == Some(Etype::Void) => {
+                self.void_ternary(node)
+            }
             Kind::Expr(expr @ (Expr::Member | Expr::Index | Expr::Unary(Some(UnaryOp::Deref)))) => {
                 self.discarded_reference(node, Gap::Discarded(expr))
             }
@@ -2316,7 +2526,9 @@ impl<'t> Fteqcc<'t, '_> {
         let [target, value] = node.children.as_slice() else {
             return Err(Internal::Unlowered.into());
         };
-        let (target, value) = (self.node(*target)?, self.node(*value)?);
+        // A target in parentheses is the target they hold.
+        let target = self.unparenthesised(self.node(*target)?)?;
+        let value = self.node(*value)?;
         if let Some(accessor) = &target.typed.accessor {
             return self.accessor_set((target, value), accessor);
         }
@@ -2514,7 +2726,7 @@ impl<'t> Fteqcc<'t, '_> {
             }
             // FTEF-5.6: an element of a row is stored by the setter when any index of the
             // chain is no constant.
-            let base_node = self.node(*base)?;
+            let base_node = self.index_base(*base)?;
             let chained =
                 base_node.kind == Kind::Expr(Expr::Index) && self.indexed_by_value(base_node)?;
             if self.node(*index)?.typed.constant.is_none() || chained {
@@ -3492,6 +3704,10 @@ impl<'t> Fteqcc<'t, '_> {
             Updated::NarrowElement(def, offset, narrow)
         } else if let Some((word, bitfield)) = self.packed(target, gap)? {
             Updated::Packed(word, bitfield)
+        } else if let Some(entity) = self.member_element(target)? {
+            // FTEF-31.33: an element of an entity's array of fields is updated as its field.
+            let (entity, field) = self.element_field(target, entity, gap)?;
+            Updated::Field(entity, field)
         } else if let Some((def, index, of)) = self.accessed_element(target)? {
             // FTEF-29.14: the index first, then the value.
             Updated::Accessor(def, self.accessor_index(target, index, of, gap)?, of)
@@ -3538,7 +3754,9 @@ impl<'t> Fteqcc<'t, '_> {
         }
         let current = match place {
             Updated::Field(entity, field) => {
-                let entity = self.renamed(entity, mark);
+                // A field an array's getter gave is copied out of `RETURN` by a call the value
+                // makes.
+                let (entity, field) = (self.renamed(entity, mark), self.renamed(field, mark));
                 if IN_PLACE.contains(&op) {
                     let address = self.made(Op::Address, entity, field);
                     let makes = Opcode::of(op).is_some_and(Opcode::makes_value);
@@ -3591,7 +3809,8 @@ impl<'t> Fteqcc<'t, '_> {
             // update's, copied out of `RETURN` first.
             Updated::Accessor(def, at, of) => {
                 let at = self.renamed(at, mark);
-                let read = self.getter_call(target, def, (at, of), IndexRead::Twice);
+                let read =
+                    self.getter_call(target, Name::ArrayGet(def), (at, of), IndexRead::Twice);
                 let read = if used == ValueUse::Read && postfix {
                     let copy = Name::Made(self.next());
                     self.push(BodyStatement {
@@ -3862,7 +4081,7 @@ impl<'t> Fteqcc<'t, '_> {
         let [base, index] = element.children.as_slice() else {
             return Err(Internal::Unlowered.into());
         };
-        let base = self.node(*base)?;
+        let base = self.index_base(*base)?;
         if self.node(*index)?.typed.constant.is_none() || self.is_field(base)? {
             return Err(gap.into());
         }
@@ -4152,6 +4371,7 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Vector) => self.vector(node),
             Kind::Expr(Expr::Autocvar) => self.autocvar(node),
             Kind::Expr(Expr::Spawn) => self.spawn(node),
+            Kind::Expr(Expr::VaArg) => self.va_arg(node),
             Kind::Expr(Expr::Cast) => self.cast(node),
             Kind::Expr(Expr::Ternary) => self.ternary(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::Neg))) => self.negate(node),
@@ -4161,7 +4381,7 @@ impl<'t> Fteqcc<'t, '_> {
                 expr @ (Expr::Postfix(_)
                 | Expr::Unary(Some(UnaryOp::PreIncrement | UnaryOp::PreDecrement))),
             ) => {
-                let target = self.only_child(node)?;
+                let target = self.unparenthesised(self.only_child(node)?)?;
                 self.update(node, target, None, ValueUse::Read, Gap::Expr(expr))
             }
             Kind::Expr(expr @ Expr::Assign(compound)) if compound != BinaryOp::Assign => {
@@ -4169,11 +4389,16 @@ impl<'t> Fteqcc<'t, '_> {
                     return Err(Internal::Unlowered.into());
                 };
                 let value = self.node(*value)?;
-                let target = self.node(*target)?;
+                let target = self.unparenthesised(self.node(*target)?)?;
                 self.update(node, target, Some(value), ValueUse::Read, Gap::Expr(expr))
             }
             // FTEF-16.7: `+e` is the operand unchanged.
             Kind::Expr(Expr::Unary(Some(UnaryOp::Plus))) => self.value(self.only_child(node)?),
+            // FTEF-30.11, GMQ-28.1: `_length(e)` and GMQCC's `_length e` are the constant the
+            // check made of them.
+            Kind::Expr(Expr::Length) if let Some(length) = node.typed.constant => {
+                Ok(self.make(length, Gap::Expr(Expr::Length))?.0)
+            }
             // FTEF-30.11: `sizeof(TYPE)` is an unsigned constant, its immediate.
             Kind::Expr(Expr::Sizeof) if node.typed.constant.is_some() && self.of_type(node)? => {
                 self.literal(node)
@@ -4200,7 +4425,9 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Internal::Unlowered.into());
         };
         let (lhs, rhs) = (self.node(*lhs)?, self.node(*rhs)?);
-        let op = node.typed.opcode.ok_or(gap)?;
+        let Some(op) = node.typed.opcode else {
+            return self.operator_without_opcode(node, [lhs, rhs], gap);
+        };
         if LOGIC.contains(&op) || matches!(op, Op::AndF | Op::OrF) {
             return self.logic(node, op, [lhs, rhs], gap);
         }
@@ -4214,6 +4441,25 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(self
             .emit(node, node.typed.constant, op, lhs, Some(rhs), gap)?
             .0)
+    }
+
+    /// A binary operator the check wrote as no opcode: a constant it folded to (GMQ-25.2), or
+    /// a call of the helper it chose, of the two operands (GMQ-25.3).
+    fn operator_without_opcode(
+        &mut self,
+        node: &Node,
+        [lhs, rhs]: [&Node; 2],
+        gap: Gap,
+    ) -> Lowered<Name> {
+        if let Some(constant) = node.typed.constant {
+            return Ok(self.make(constant, gap)?.0);
+        }
+        let helper = node.typed.helper.ok_or(gap)?;
+        let lhs_value = self.value(lhs)?;
+        let mark = self.copies.len();
+        let rhs_value = self.value(rhs)?;
+        let lhs_value = self.renamed(lhs_value, mark);
+        Ok(self.helper_call(node, helper, &[lhs_value, rhs_value]))
     }
 
     /// FTE-19.10, FTEF-27.6, FTEF-27.22: `&&` or `||`, `op` the check chose of its operands, as
@@ -4295,8 +4541,9 @@ impl<'t> Fteqcc<'t, '_> {
         // ("just 3 extra instructions instead of 4").
         if string == [true, true] && jump.is_none() {
             let [a, b] = read;
-            let a = self.emit(node, None, Op::NotS, a, None, gap)?;
-            let b = self.emit(node, None, Op::NotS, b, None, gap)?;
+            let not = Etype::String.logical_not(flags).ok_or(gap)?;
+            let a = self.emit(node, None, not, a, None, gap)?;
+            let b = self.emit(node, None, not, b, None, gap)?;
             let [integer, float] = if and {
                 [Op::OrI, Op::OrF]
             } else {
@@ -4501,6 +4748,28 @@ impl<'t> Fteqcc<'t, '_> {
         );
     }
 
+    /// GMQ-26.1: `c ? a : b` of two arms of no value, its value unused: the condition tested,
+    /// then one arm run, its value dropped, as `ast_ternary::codegen` runs it.
+    fn void_ternary(&mut self, node: &Node) -> Lowered<()> {
+        let gap = Gap::Discarded(Expr::Ternary);
+        let [condition, first, last] = node.children.as_slice() else {
+            return Err(gap.into());
+        };
+        let (condition, first, last) = (
+            self.node(*condition)?,
+            self.node(*first)?,
+            self.node(*last)?,
+        );
+        let op = node.typed.opcode.ok_or(gap)?;
+        let test = self.test(condition, op, NotBefore::Droppable, LiveCall::Copied)?;
+        self.discarded(first)?;
+        let skip = self.jump(Op::Goto, None);
+        self.land(test);
+        self.discarded(last)?;
+        self.land(skip);
+        Ok(())
+    }
+
     /// FTEF-30.3: `c ? a : b`, the jump the check chose past `a` when `c` does not hold, `a`
     /// stored by its size to a temporary, a `GOTO` past `b`, and `b` stored by its type to the
     /// same temporary, which is the value. An integer arm is made a float first where the
@@ -4590,21 +4859,29 @@ impl<'t> Fteqcc<'t, '_> {
             }
             _ => (value, last_etype),
         };
-        match (first_etype, last_etype) {
-            (a, b) if a == b => {}
+        let null = |arm: &Node| arm.typed.constant.is_some_and(Constant::null);
+        let last_etype = match (first_etype, last_etype) {
+            (a, b) if a == b => last_etype,
             (Etype::Integer, Etype::Float) if plain => {
                 let store = first_store
                     .and_then(|at| self.body.statements.get_mut(at))
                     .filter(|store| matches!(store.op, Op::StoreF | Op::StoreI))
                     .ok_or(gap)?;
                 store.op = Op::StoreIf;
+                last_etype
             }
             (
                 Etype::Integer | Etype::Uint | Etype::Int64 | Etype::Uint64,
                 Etype::Integer | Etype::Uint | Etype::Int64 | Etype::Uint64,
-            ) if first_etype.words() == last_etype.words() => {}
+            ) if first_etype.words() == last_etype.words() => last_etype,
+            // FTEF-30.3: a null arm takes the other's type when they are of one size, so a null
+            // last arm is stored by the first arm's type.
+            _ if first_etype.words() == last_etype.words() && null(last) => first_etype,
+            _ if first_etype.words() == last_etype.words() && null(first.unwrap_or(condition)) => {
+                last_etype
+            }
             _ => return Err(gap.into()),
-        }
+        };
         // FTEF-30.20: a type copied by its size is stored by its pieces, as an assignment
         // copies it.
         if matches!(
@@ -5092,6 +5369,65 @@ impl<'t> Fteqcc<'t, '_> {
         Ok((Name::Made(first), None))
     }
 
+    /// FTEF-27.29: `a >< b` on a target with no `OP_CROSS_V`: a vector taken first, then each of
+    /// its words the `OP_SUB_F` of two `OP_MUL_F` of the operands' other words, `a.y * b.z -
+    /// a.z * b.y`, `a.z * b.x - a.x * b.z` and `a.x * b.y - a.y * b.x`, in that order. The vector
+    /// is the value of the first `OP_SUB_F`, which writes its first word, taken before the
+    /// products' temporaries, so none of them is one of its words.
+    fn cross(&mut self, (lhs, rhs): (Val, Val), gap: Gap) -> Lowered<Val> {
+        if lhs.0 == Name::Return || rhs.0 == Name::Return {
+            self.unfreed = Some(VECTOR_WORDS);
+        }
+        const FIRST_SUB: u32 = 2;
+        let product = self.next().saturating_add(FIRST_SUB);
+        self.body.effects.push((
+            self.next(),
+            Effect::BlockFor {
+                value: product,
+                words: VECTOR_WORDS,
+            },
+        ));
+        for (word, (i, j)) in (0..).zip(CROSS_WORDS) {
+            let first = self.made(
+                Op::MulF,
+                lhs.0.word(i).ok_or(gap)?,
+                rhs.0.word(j).ok_or(gap)?,
+            );
+            let second = self.made(
+                Op::MulF,
+                lhs.0.word(j).ok_or(gap)?,
+                rhs.0.word(i).ok_or(gap)?,
+            );
+            self.push(BodyStatement {
+                a: Some(first),
+                b: Some(second),
+                c: Some(Name::MadeWord(product, word)),
+                ..BodyStatement::bare(Op::SubF)
+            });
+        }
+        Ok((Name::Made(product), None))
+    }
+
+    /// FTEF-27.30: `a <=> b` on a target with no `OP_SPACESHIP_F`: the difference `a - b`, then
+    /// the value its `OP_GT_F` with 0, made -1 when its `OP_LT_F` with 0 is true.
+    fn spaceship(&mut self, at: &Node, (lhs, rhs): (Val, Val), gap: Gap) -> Lowered<Val> {
+        let difference = self.emit(at, None, Op::SubF, lhs, Some(rhs), gap)?;
+        let zero = self.make(Constant::float(0.0), gap)?;
+        let value = self.emit(at, None, Op::GtF, difference, Some(zero), gap)?;
+        let less = self.emit(at, None, Op::LtF, difference, Some(zero), gap)?;
+        let result = Opcode::of(Op::LtF).ok_or(gap)?.result_etype();
+        let branch = self.branch_op(at, result, Taken::WhenFails, gap)?;
+        let skip = self.jump(branch, Some(less.0));
+        let minus_one = self.make(Constant::float(-1.0), gap)?;
+        self.push(BodyStatement {
+            a: Some(minus_one.0),
+            b: Some(value.0),
+            ..BodyStatement::bare(Op::StoreF)
+        });
+        self.land(skip);
+        Ok((value.0, None))
+    }
+
     /// FTE-19.7: `a ^ b` as `(a & ~b) | (b & ~a)` of the complement, `&` and `|` opcodes; for
     /// an `int`, the program's function `helper` when it defines one, whose call is not
     /// covered yet.
@@ -5244,6 +5580,10 @@ impl<'t> Fteqcc<'t, '_> {
             // FTE-19.12: a vector operator as the float one of each word, into a vector taken
             // first; a call's value read so is freed not, and the next statement copies it.
             Emulation::ByWord(word_op) => self.by_word(word_op, (lhs, rhs.ok_or(gap)?), gap),
+            Emulation::Expand(_) if op == Op::CrossV => self.cross((lhs, rhs.ok_or(gap)?), gap),
+            Emulation::Expand(_) if op == Op::SpaceshipF => {
+                self.spaceship(at, (lhs, rhs.ok_or(gap)?), gap)
+            }
             // FTE-19.7: `a ^ b` as `(a & ~b) | (b & ~a)`; for an `int`, the program's function
             // when it defines one, whose call is not covered yet.
             Emulation::Xor {
@@ -5403,7 +5743,8 @@ impl<'t> Fteqcc<'t, '_> {
     /// FTEF-23.8: `value`, of basic type `from`, compared with zero by the `!=` of its type
     /// (`QCC_PR_GenerateLogicalTruth`): the comparison's value and the basic type it is read as.
     fn truth(&mut self, at: &Node, value: Val, from: Etype, gap: Gap) -> Lowered<(Val, Etype)> {
-        let (op, zero) = from.truth().ok_or(gap)?;
+        let flags = self.tree.context().flags_at(at.span.start);
+        let (op, zero) = from.truth(flags).ok_or(gap)?;
         let zero = zero.ok_or(gap)?;
         let zero = (Name::Immediate(zero.immediate().ok_or(gap)?), Some(zero));
         let compared = self.emit(at, None, op, value, Some(zero), gap)?;
@@ -5766,6 +6107,148 @@ impl<'t> Fteqcc<'t, '_> {
         }
     }
 
+    /// FTEF-32.36: `va_arg(i, T)` or `...(i, T)`: `QCC_LoadFromArray` of the function's
+    /// `__va_list` at the word index `i * 3`, `OP_MUL_F` of a float index and `OP_MUL_I` of an
+    /// integer one, read as `T`. `OP_LOADA_*` where the index is an integer or `T` no vector,
+    /// else `OP_FETCH_GBL_*`; `OP_GLOAD_*` where the target has no `OP_LOADA_*`, else
+    /// `OP_FETCH_GBL_*`; with neither, `OP_LOADA_*` where the target has it, else the call of
+    /// `ArrayGet*__va_list` at the index divided by 3. Statements of a constant index fold.
+    fn va_arg(&mut self, node: &Node) -> Lowered<Name> {
+        let gap = Gap::Expr(Expr::VaArg);
+        let [callee, index] = node.children.as_slice() else {
+            return Err(gap.into());
+        };
+        let (callee, index) = (self.node(*callee)?, self.node(*index)?);
+        self.intrinsic(callee);
+        let etype = node.typed.etype.ok_or(gap)?;
+        let word = IndexWord::of(index.typed.ty.as_ref()).ok_or(gap)?;
+        let value = self.value(index)?;
+        let at = match index.typed.constant {
+            Some(constant) => WordIndex::Constant(constant),
+            None => WordIndex::Value(value),
+        };
+        let at = match word {
+            IndexWord::Float => {
+                self.index_op(Op::MulF, at, Some(Constant::float(VECTOR_WORDS_FLOAT)), gap)?
+            }
+            IndexWord::Integer => {
+                self.index_op(Op::MulI, at, Some(Constant::int(VECTOR_WORDS_INT)), gap)?
+            }
+        };
+        let target = self.context_target(node);
+        let mut read = if word == IndexWord::Integer || etype != Etype::Vector {
+            ArrayRead::Loada
+        } else {
+            ArrayRead::Fetch
+        };
+        if read == ArrayRead::Loada && !target.valid(Op::LoadaF) {
+            read = if target.valid(Op::GloadF) {
+                ArrayRead::Gload
+            } else {
+                ArrayRead::Fetch
+            };
+        }
+        if read == ArrayRead::Fetch && !target.valid(Op::FetchGblF) {
+            read = if target.valid(Op::LoadaF) {
+                ArrayRead::Loada
+            } else {
+                ArrayRead::Getter
+            };
+        }
+        // The index made the integer or the float the read takes.
+        let conversion = match (read, word) {
+            (ArrayRead::Loada | ArrayRead::Gload, IndexWord::Float) => Some(Op::ConvFtoi),
+            (ArrayRead::Fetch | ArrayRead::Getter, IndexWord::Integer) => Some(Op::ConvItof),
+            _ => None,
+        };
+        let at = match conversion {
+            Some(op) => self.index_op(op, at, None, gap)?,
+            None => at,
+        };
+        match read {
+            ArrayRead::Loada => {
+                let load = array_load_op(etype).ok_or(gap)?;
+                let at = self.index_name(at, gap)?;
+                Ok(self.made(load, Name::VaList(0), at))
+            }
+            ArrayRead::Gload => {
+                let load = global_load_op(etype).ok_or(gap)?;
+                let at = self.index_name(at, gap)?;
+                let number = self.made(Op::AddI, Name::VaListNumber, at);
+                Ok(self.made_from(load, number))
+            }
+            ArrayRead::Fetch => {
+                let fetch = match etype {
+                    Etype::Float | Etype::Integer | Etype::Pointer | Etype::Field => Op::FetchGblF,
+                    Etype::Vector => Op::FetchGblV,
+                    Etype::String => Op::FetchGblS,
+                    Etype::Entity => Op::FetchGblE,
+                    Etype::Function => Op::FetchGblFnc,
+                    _ => return Err(gap.into()),
+                };
+                let at = if fetch == Op::FetchGblV {
+                    let three = Some(Constant::float(VECTOR_WORDS_FLOAT));
+                    self.index_op(Op::DivF, at, three, gap)?
+                } else {
+                    at
+                };
+                let at = self.index_name(at, gap)?;
+                Ok(self.made(fetch, Name::VaList(0), at))
+            }
+            ArrayRead::Getter => {
+                // The getter returns a vector, whose words hold a value of up to three.
+                if etype.words() > VECTOR_WORDS {
+                    return Err(gap.into());
+                }
+                let three = Some(Constant::float(VECTOR_WORDS_FLOAT));
+                let at = self.index_op(Op::DivF, at, three, gap)?;
+                let at = self.index_name(at, gap)?;
+                let value =
+                    self.getter_call(node, Name::VaListGet, (at, ArrayOf::Words), IndexRead::Once);
+                // `RETURN` holds the words of the type read.
+                self.live = Some(etype.words());
+                Ok(value)
+            }
+        }
+    }
+
+    /// FTEF-32.36: `op` of the word index `at` and `b`, folded where `at` is a constant, as
+    /// `QCC_PR_Statement` folds one, else into a temporary.
+    fn index_op(
+        &mut self,
+        op: Op,
+        at: WordIndex,
+        b: Option<Constant>,
+        gap: Gap,
+    ) -> Lowered<WordIndex> {
+        match at {
+            WordIndex::Constant(constant) => match fold(op, Some(constant), b, &mut Vec::new()) {
+                Some(Folded::Constant(folded)) => Ok(WordIndex::Constant(folded)),
+                _ => Err(gap.into()),
+            },
+            WordIndex::Value(value) => Ok(WordIndex::Value(match b {
+                Some(b) => {
+                    let b = Name::Immediate(b.immediate().ok_or(gap)?);
+                    self.made(op, value, b)
+                }
+                None => self.made_from(op, value),
+            })),
+        }
+    }
+
+    /// The name of the word index `at`: a constant's immediate, made where it is first named.
+    fn index_name(&mut self, at: WordIndex, gap: Gap) -> Lowered<Name> {
+        match at {
+            WordIndex::Value(value) => Ok(value),
+            WordIndex::Constant(constant) => {
+                let made = Name::Immediate(constant.immediate().ok_or(gap)?);
+                let at = self.next();
+                self.body.effects.push((at, Effect::Make(made)));
+                Ok(made)
+            }
+        }
+    }
+
     /// FTEF-32.12: `autocvar(NAME, default)`: the function named, then its default read; the
     /// value is the `autocvar_NAME` global, given the default when nothing initialised it.
     fn autocvar(&mut self, node: &Node) -> Lowered<Name> {
@@ -5791,14 +6274,8 @@ impl<'t> Fteqcc<'t, '_> {
     /// parameter takes a slot for each three of its words, and at least one.
     fn extra_parameters(&mut self) -> Lowered<()> {
         let function = self.function;
-        let start = function
-            .index
-            .body_start(function.def)
-            .map_or(0, |location| location.span.start);
-        let target = self.tree.context().target_at(start);
+        let target = self.tree.context().target_at(function.start);
         let mut slot: u32 = 0;
-        // Read once, at the first parameter past the engine's slots.
-        let mut locals = None;
         for (at, param) in function.ty.params.iter().enumerate() {
             let first = slot;
             // A type of no known size is a word, as any but a vector or a struct is.
@@ -5812,17 +6289,7 @@ impl<'t> Fteqcc<'t, '_> {
                 continue;
             }
             let words = words.ok_or(Gap::Frame)?;
-            let name = function
-                .ty
-                .labels
-                .0
-                .get(at)
-                .and_then(|label| label.name.as_deref())
-                .ok_or(Gap::Frame)?;
-            let local = *locals
-                .get_or_insert_with(|| function.parameters())
-                .get(name)
-                .ok_or(Gap::Frame)?;
+            let local = *function.own_parameters().get(at).ok_or(Gap::Frame)?;
             for (op, word) in target.store_pieces(words) {
                 let from = first.saturating_add(word.checked_div(VECTOR_WORDS).unwrap_or(0));
                 if from < ENGINE_SLOTS {
@@ -5837,6 +6304,22 @@ impl<'t> Fteqcc<'t, '_> {
                 });
             }
         }
+        Ok(())
+    }
+
+    /// FTEF-32.35: in a function with `...NAME`, `SUB_F` of the named parameters' number from
+    /// `__va_count` into the local NAME, after the parameters are read.
+    fn arg_count(&mut self) -> Lowered<()> {
+        let Some(count) = self.function.index.arg_count(self.function.def) else {
+            return Ok(());
+        };
+        let named = u16::try_from(self.function.ty.params.len()).map_err(|_| Internal::TooLarge)?;
+        self.push(BodyStatement {
+            a: Some(Name::VaCount),
+            b: Some(float_immediate(f32::from(named))),
+            c: Some(Name::Def(count, 0)),
+            ..BodyStatement::bare(Op::SubF)
+        });
         Ok(())
     }
 
@@ -5905,16 +6388,11 @@ impl<'t> Fteqcc<'t, '_> {
         let gap = Gap::Expr(Expr::Not);
         let operand = self.only_child(node)?;
         let float = Type::Simple(SimpleType::Float);
-        let op = match &operand.typed.ty {
-            Some(ty) if as_stored(ty, &float) => Op::NotF,
-            _ => match operand.typed.etype {
-                Some(Etype::Vector) => Op::NotV,
-                Some(Etype::String) => Op::NotS,
-                Some(Etype::Entity) => Op::NotEnt,
-                Some(Etype::Function) => Op::NotFnc,
-                Some(Etype::Integer | Etype::Uint | Etype::Pointer) => Op::NotI,
-                _ => return Err(gap.into()),
-            },
+        let flags = self.tree.context().flags_at(node.span.start);
+        let op = match (&operand.typed.ty, operand.typed.etype) {
+            (Some(ty), _) if as_stored(ty, &float) => Op::NotF,
+            (_, Some(etype)) if etype != Etype::Float => etype.logical_not(flags).ok_or(gap)?,
+            _ => return Err(gap.into()),
         };
         let read = (self.value(operand)?, operand.typed.constant);
         // FTEF-26.3: `!` of a constant the check folded is the constant it folded to, once the
@@ -6122,7 +6600,7 @@ impl<'t> Fteqcc<'t, '_> {
             let [base, at] = operand.children.as_slice() else {
                 return Err(gap.into());
             };
-            let (base, at) = (self.node(*base)?, self.node(*at)?);
+            let (base, at) = (self.index_base(*base)?, self.node(*at)?);
             let pointer = self.value(base)?;
             let read = (self.value(at)?, at.typed.constant);
             let from = at.typed.etype.ok_or(gap)?;
@@ -6177,7 +6655,7 @@ impl<'t> Fteqcc<'t, '_> {
         else {
             return Ok(None);
         };
-        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let (base, index) = (self.index_base(*base)?, self.node(*index)?);
         let (Some(def), Some(constant)) = (base.typed.def, index.typed.constant) else {
             return Ok(None);
         };
@@ -6204,7 +6682,7 @@ impl<'t> Fteqcc<'t, '_> {
         else {
             return Ok(None);
         };
-        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let (base, index) = (self.index_base(*base)?, self.node(*index)?);
         let (Some(narrow), Some(def)) = (self.narrow(operand), base.typed.def) else {
             return Ok(None);
         };
@@ -6340,7 +6818,7 @@ impl<'t> Fteqcc<'t, '_> {
         let [base, index] = node.children.as_slice() else {
             return Ok(None);
         };
-        let base = self.node(*base)?;
+        let base = self.index_base(*base)?;
         let qccx = self
             .tree
             .context()
@@ -7207,7 +7685,7 @@ impl<'t> Fteqcc<'t, '_> {
         let [base, index] = node.children.as_slice() else {
             return Ok(None);
         };
-        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let (base, index) = (self.index_base(*base)?, self.node(*index)?);
         let (Some(narrow), Some(def)) = (self.narrow(node), base.typed.def) else {
             return Ok(None);
         };
@@ -7444,10 +7922,12 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let field = self.function.index.def(def).ok_or(gap)?;
         // FTEF-9.3: a class's member is a field typed by the value it holds, a field of a
-        // field type among them.
+        // field type among them; FTEF-19.92: a typedef stands for the type it names.
+        let index = self.function.index;
+        let base_of = |ty| index.alias(ty).unwrap_or(ty);
         let held = match &field.ty {
-            Type::Field(held) if **held == *ty => true,
-            own => field.kind == DefKind::Field && own == ty,
+            Type::Field(held) if base_of(held) == base_of(ty) => true,
+            own => field.kind == DefKind::Field && base_of(own) == base_of(ty),
         };
         if !held || base.typed.etype != Some(Etype::Entity) {
             return Err(gap.into());
@@ -7471,7 +7951,10 @@ impl<'t> Fteqcc<'t, '_> {
             own if field.kind == DefKind::Field && field.member_of.is_some() => own,
             _ => return None,
         };
-        (node.typed.ty.as_ref() == Some(held)).then_some((Entity::This(this), def))
+        let index = self.function.index;
+        let base_of = |ty| index.alias(ty).unwrap_or(ty);
+        (node.typed.ty.as_ref().map(base_of) == Some(base_of(held)))
+            .then_some((Entity::This(this), def))
     }
 
     /// Whether the chain from `entity`'s field to `node` has an index that is no constant, so
@@ -7573,6 +8056,26 @@ impl<'t> Fteqcc<'t, '_> {
         made
     }
 
+    /// FTEF-32.37: the function a call's callee names: one in parentheses is the function they
+    /// hold, and the last operand of a comma the function, its operands before it run first.
+    fn callee(&mut self, mut node: &'t Node) -> Lowered<&'t Node> {
+        loop {
+            match node.kind {
+                Kind::Expr(Expr::Paren) => node = self.only_child(node)?,
+                Kind::Expr(Expr::Binary(Some(BinaryOp::Comma))) => {
+                    let [left, right] = node.children.as_slice() else {
+                        return Err(Internal::Unlowered.into());
+                    };
+                    self.discarded(self.node(*left)?)?;
+                    // FTEF-18.5: the value discarded is freed, which no call copies.
+                    self.live = None;
+                    node = self.node(*right)?;
+                }
+                _ => return Ok(node),
+            }
+        }
+    }
+
     /// FTEF-32.27: a call of a function by its name, each argument of its parameter's type
     /// stored to its slot by its size, then `OP_CALLn` of the function; the call's value is in
     /// `RETURN`; each parameter after the arguments the call passes is given its default, an
@@ -7588,7 +8091,11 @@ impl<'t> Fteqcc<'t, '_> {
         let [callee, args @ ..] = node.children.as_slice() else {
             return Err(Internal::Unlowered.into());
         };
-        let callee = self.node(*callee)?;
+        let callee = self.callee(self.node(*callee)?)?;
+        // GMQ-33.6: `__builtin_debug_typestring(x)` is a string constant; `x` makes no code.
+        if node.typed.opcode.is_none() && node.typed.string.is_some() {
+            return self.literal(node);
+        }
         // FTEF-32.32, FTEF-32.17: a builtin of constants folds, its value a constant and no
         // call, once its arguments' statements are emitted: `floor(0 & f())` still calls `f`.
         if node.typed.opcode.is_none() && node.typed.constant.is_some() {
@@ -7602,10 +8109,14 @@ impl<'t> Fteqcc<'t, '_> {
             return self.literal(node);
         }
         self.intrinsic(callee);
-        if !matches!(
-            callee.kind,
-            Kind::Expr(Expr::Name | Expr::Member | Expr::Prior)
-        ) {
+        // FTEF-32.39: a callee that names no function, `(c ? f : g)`, is a value made first.
+        let computed = matches!(callee.kind, Kind::Expr(Expr::Ternary));
+        if !computed
+            && !matches!(
+                callee.kind,
+                Kind::Expr(Expr::Name | Expr::Member | Expr::Prior)
+            )
+        {
             return Err(gap.into());
         }
         // FTEF-32.22: `_("text")` is the `dotranslate_N` global of its literal, no call.
@@ -7674,7 +8185,9 @@ impl<'t> Fteqcc<'t, '_> {
         }
         // A function read from a field is loaded before the arguments.
         let bare = self.member_field(callee);
-        let called = if callee.kind == Kind::Expr(Expr::Prior) {
+        let called = if computed {
+            self.value(callee)?
+        } else if callee.kind == Kind::Expr(Expr::Prior) {
             Name::Prior
         } else if callee.kind == Kind::Expr(Expr::Member) {
             self.member(callee)?
@@ -7814,11 +8327,10 @@ impl<'t> Fteqcc<'t, '_> {
                     .get(at)
                     .is_none_or(|param| self.same_type(arg.typed.ty.as_ref(), param));
             if same && self.is_field(arg)? {
-                let (entity, field) = self.field_of(arg, Gap::Expr(Expr::Member))?;
-                let entity = self.entity(entity)?;
+                let (entity, field) = self.field_place(arg, Gap::Expr(Expr::Member))?;
                 let load = BodyStatement {
                     a: Some(entity),
-                    b: Some(Name::Def(field, 0)),
+                    b: Some(field),
                     ..BodyStatement::bare(own_load(arg.typed.etype).ok_or(gap)?)
                 };
                 loads.push((load, self.copies.len(), (slot, register)));
@@ -7868,6 +8380,7 @@ impl<'t> Fteqcc<'t, '_> {
             (args.len()..args.len().saturating_add(defaulted), next_slot),
         )
         .ok_or(gap)?;
+        let after_count = after.len();
         // FTEF-9.26: `self` kept and the object made `self` before the arguments are passed,
         // an argument that names `self` the kept one.
         let kept = newself.map(|(this, object)| {
@@ -7950,6 +8463,17 @@ impl<'t> Fteqcc<'t, '_> {
             if let Some((value, mark)) = register {
                 *operand = Some(unswapped(self.renamed(value, mark)));
             }
+        }
+        // FTEF-32.35: a function with `...NAME` is passed its arguments' count, defaults
+        // included, in `__va_count`, once every argument is stored.
+        if function.count == VarargCount::Counted {
+            let count = u16::try_from(args.len().saturating_add(after_count))
+                .map_err(|_| Internal::TooLarge)?;
+            self.push(BodyStatement {
+                a: Some(float_immediate(f32::from(count))),
+                b: Some(Name::VaCount),
+                ..BodyStatement::bare(Op::StoreF)
+            });
         }
         if operand.contains(&Some(Name::Return)) {
             self.live = None;
@@ -8340,7 +8864,12 @@ impl<'t> Fteqcc<'t, '_> {
                 return Err(gap.into());
             }
             let at = self.value(index)?;
-            let component = self.getter_call(node, field, (at, ArrayOf::Words), IndexRead::Once);
+            let component = self.getter_call(
+                node,
+                Name::ArrayGet(field),
+                (at, ArrayOf::Words),
+                IndexRead::Once,
+            );
             return Ok(Some(self.made(Op::LoadF, entity, component)));
         }
         Ok(None)
@@ -8361,7 +8890,7 @@ impl<'t> Fteqcc<'t, '_> {
         if self.element_component_by_functions(node)? {
             return Err(gap.into());
         }
-        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let (base, index) = (self.index_base(*base)?, self.node(*index)?);
         // FTEF-31.40: an element of an array of 8- or 16-bit integers at an index that is no
         // constant is read through its address.
         if index.typed.constant.is_none()
@@ -8401,7 +8930,7 @@ impl<'t> Fteqcc<'t, '_> {
             return self.rooted_load(node, entity, gap);
         }
         // FTEF-31.33: an element of an entity's array of fields.
-        if self.member_element(node)?.is_some() && self.context_target(node).valid(Op::LoadaFld) {
+        if self.member_element(node)?.is_some() {
             return self.loaded(node, gap);
         }
         // FTEF-31.34: an element of a struct field's member array at an index that is no
@@ -9061,6 +9590,22 @@ impl<'t> Fteqcc<'t, '_> {
         gap: Gap,
     ) -> Lowered<(Name, Name)> {
         let entity = self.entity(entity)?;
+        // FTEF-31.49: on a target with no `OP_LOADA_FLD` the field is the value of the array's
+        // `ArrayGet*` at the index.
+        if !self.context_target(node).valid(Op::LoadaFld) {
+            let element = match node.kind {
+                Kind::Expr(Expr::Member) => self.only_child(node)?,
+                _ => node,
+            };
+            let [base, index] = element.children.as_slice() else {
+                return Err(gap.into());
+            };
+            let (base, index) = (self.index_base(*base)?, self.node(*index)?);
+            let (_, array) = self.field_of(base, gap)?;
+            let mark = self.copies.len();
+            let field = self.array_get(element, array, index)?;
+            return Ok((self.renamed(entity, mark), field));
+        }
         let held = self.held_load(entity);
         let (def, Some((at, mut word)), _) = self.field_path(node, gap)? else {
             return Err(gap.into());
@@ -9276,7 +9821,7 @@ impl<'t> Fteqcc<'t, '_> {
         else {
             return Ok(None);
         };
-        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let (base, index) = (self.index_base(*base)?, self.node(*index)?);
         let Some(def) = base
             .typed
             .def
@@ -9304,13 +9849,16 @@ impl<'t> Fteqcc<'t, '_> {
         index.array_len(def)?;
         // A vector array's index is divided by 3: the array's own type decides (`if
         // (base.sym->type->type == ev_vector)`), whatever the type read from it.
-        let vectors = index.def(def)?.ty == Type::Simple(SimpleType::Vector);
-        match node.typed.ty.as_ref()? {
+        // FTEF-19.92: a typedef stands for the type it names; FTEF-9.3: a class is an entity.
+        let base_of = |ty| index.alias(ty).unwrap_or(ty);
+        let vectors = *base_of(&index.def(def)?.ty) == Type::Simple(SimpleType::Vector);
+        match base_of(node.typed.ty.as_ref()?) {
             Type::Simple(SimpleType::Vector) if vectors => Some(ArrayOf::Vectors),
             Type::Simple(SimpleType::Vector) => Some(ArrayOf::Wide(VECTOR_WORDS)),
             Type::Simple(SimpleType::Float | SimpleType::String | SimpleType::Entity)
             | Type::Field(_)
             | Type::Function(_) => Some(ArrayOf::Words),
+            Type::Named(_) if node.typed.etype == Some(Etype::Entity) => Some(ArrayOf::Words),
             // FTE-13.12: a struct of more than one word, a word at a time.
             ty if !vectors => self
                 .shape_of(ty)
@@ -9448,29 +9996,29 @@ impl<'t> Fteqcc<'t, '_> {
             .accessed(node, def, &[Op::LoadaF, Op::GloadF, Op::FetchGblF])
             .ok_or(gap)?;
         let at = self.accessor_index(node, index, of, gap)?;
-        Ok(self.getter_call(node, def, (at, of), IndexRead::Once))
+        Ok(self.getter_call(node, Name::ArrayGet(def), (at, of), IndexRead::Once))
     }
 
-    /// FTEF-19.78: the call of the array `def`'s `ArrayGet*` at the index `at`, a vector
+    /// FTEF-19.78: the call of an array's `ArrayGet*`, `getter`, at the index `at`, a vector
     /// array's divided back by 3: the index its own operand with `OP_CALL1H`, else stored to
     /// the getter's parameter, into the statement that made it when it is read once and that
     /// is the last; the value is the call's, live in `RETURN`.
     fn getter_call(
         &mut self,
         node: &Node,
-        def: DefId,
+        getter: Name,
         (mut at, of): (Name, ArrayOf),
         read: IndexRead,
     ) -> Name {
         if let ArrayOf::Wide(words) = of {
-            return self.getter_block(node, def, (at, words));
+            return self.getter_block(node, getter, (at, words));
         }
         let mut fold = read == IndexRead::Once;
         if of == ArrayOf::Vectors {
             at = self.made(Op::DivF, at, float_immediate(VECTOR_WORDS_FLOAT));
             fold = true;
         }
-        let getter = Some(Name::ArrayGet(def));
+        let getter = Some(getter);
         if self.context_target(node).valid(Op::Call1h) {
             if at == Name::Return {
                 self.live = None;
@@ -9498,13 +10046,13 @@ impl<'t> Fteqcc<'t, '_> {
         Name::Return
     }
 
-    /// FTE-13.12: an element of `words` words read by the array `def`'s `ArrayGet*` a word
+    /// FTE-13.12: an element of `words` words read by an array's `ArrayGet*`, `getter`, a word
     /// at a time into a block taken first, at the word index `at`: the index stored to the
     /// getter's parameter and read again for the next words, so never folded, each word's index
     /// `ADD_F` of the word into the parameter, or with `OP_CALL1H` each the call's own
     /// operand, and each call's value stored to its word.
-    fn getter_block(&mut self, node: &Node, def: DefId, (at, words): (Name, u32)) -> Name {
-        let getter = Some(Name::ArrayGet(def));
+    fn getter_block(&mut self, node: &Node, getter: Name, (at, words): (Name, u32)) -> Name {
+        let getter = Some(getter);
         let by_operands = self.context_target(node).valid(Op::Call1h);
         if at == Name::Return {
             self.live = None;
@@ -9601,7 +10149,7 @@ impl<'t> Fteqcc<'t, '_> {
         let [base, index] = element.children.as_slice() else {
             return Err(Internal::Unlowered.into());
         };
-        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let (base, index) = (self.index_base(*base)?, self.node(*index)?);
         // FTEF-5.2: an element of a row is the array's, at the chain's index.
         let def = match base.kind {
             Kind::Expr(Expr::Name) => base.typed.def,

@@ -699,7 +699,9 @@ impl Checker<'_> {
             _ => None,
         };
         if let Some(parent) = parent.clone()
-            && let Some((op, zero)) = self.etype(&value.ty).and_then(|e| Test::Truth.opcode(e))
+            && let Some((op, zero)) = self
+                .etype(&value.ty)
+                .and_then(|e| Test::Truth.opcode(e, self.env.flags_at(span.start)))
         {
             let zero = Value {
                 ty: value.ty.clone(),
@@ -1633,6 +1635,15 @@ impl Checker<'_> {
         if !is_static && self.constant_local_value(declarator, &value) {
             return Ok(tree::Init::Value);
         }
+        // FTEF-19.91: a `static` local's constant value is its initial value, converted to its
+        // type, and no statement.
+        if is_static
+            && declarator.array_suffixes().next().is_none()
+            && value.known().is_some()
+            && self.narrow_local(&ty, 0).is_none()
+        {
+            return Ok(tree::Init::Value);
+        }
         let mut init_kind = tree::Init::Other;
         if !self.global && !is_static && declarator.array_suffixes().next().is_none() {
             // Stored as the function runs, converted to the local's type.
@@ -1652,7 +1663,7 @@ impl Checker<'_> {
         let flags = self.env.lex_flags_at(init.syntax().span().start);
         match (
             suffixes.next(),
-            string_bytes(&init, self.function_name(), flags),
+            string_bytes(&init, self.function_name(), (self.env.lex_dialect(), flags)),
         ) {
             (None, _) => {
                 if let Some(local) = self.narrow_local(&ty, 0) {
@@ -1722,7 +1733,7 @@ fn value_use(node: &SyntaxNode) -> ValueUse {
 pub(super) fn string_bytes(
     expr: &ast::Expr,
     function: &str,
-    flags: qc_lexer::LexFlags,
+    (dialect, flags): (qc_lexer::Dialect, qc_lexer::LexFlags),
 ) -> Option<Vec<u8>> {
     let ast::Expr::Literal(literal) = expr else {
         return None;
@@ -1730,7 +1741,7 @@ pub(super) fn string_bytes(
     if literal.kind() != Some(ast::LiteralKind::String) {
         return None;
     }
-    joined_string(literal.syntax(), function, flags)
+    joined_string(literal.syntax(), function, (dialect, flags))
 }
 
 /// FTEF-16.8: the bytes of the string literal whose node is `literal`, its adjacent parts
@@ -1741,24 +1752,28 @@ pub(super) fn string_bytes(
 pub(crate) fn joined_string(
     literal: &SyntaxNode,
     function: &str,
-    flags: qc_lexer::LexFlags,
+    (dialect, flags): (qc_lexer::Dialect, qc_lexer::LexFlags),
 ) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     for part in literal.child_tokens() {
         if part.kind() == SyntaxKind::Name {
             bytes.extend_from_slice(function.as_bytes());
         } else if !part.kind().is_trivia() {
-            bytes.extend(lexed_string(part.text(), flags)?);
+            bytes.extend(lexed_string(part.text(), (dialect, flags))?);
         }
     }
     Some(bytes)
 }
 
 /// The bytes of the one quoted string `text`, with its escapes read as FTEQCC's lexer reads them
-/// with the flags `flags` (FTEF-12.12), whose `macroinstrings` the preprocessor has applied.
-pub(super) fn lexed_string(text: &[u8], flags: qc_lexer::LexFlags) -> Option<Vec<u8>> {
+/// with the flags `flags` (FTEF-12.12), whose `macroinstrings` the preprocessor has applied, in
+/// `dialect`'s extended lexing ([`qc_lexer::Dialect::extended_lexing`]).
+pub(super) fn lexed_string(
+    text: &[u8],
+    (dialect, flags): (qc_lexer::Dialect, qc_lexer::LexFlags),
+) -> Option<Vec<u8>> {
     let flags = flags.with(qc_lexer::LexFlag::MacroInStrings, false);
-    let lexed = qc_lexer::lex_flagged(text, qc_syntax::Dialect::Fteqcc, flags, &|_| None);
+    let lexed = qc_lexer::lex_flagged(text, dialect.extended_lexing(), flags, &|_| None);
     match lexed.tokens.as_slice() {
         [token] => match &token.kind {
             qc_lexer::TokenKind::String(bytes) => Some(bytes.clone()),

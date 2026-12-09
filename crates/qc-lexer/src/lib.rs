@@ -17,6 +17,7 @@ mod atof;
 mod directive;
 mod flags;
 mod fte_string;
+mod ngraph;
 
 #[cfg(test)]
 mod tests;
@@ -79,6 +80,16 @@ impl Dialect {
     #[must_use]
     pub const fn has_fteqcc_extensions(self) -> bool {
         matches!(self, Self::Fteqcc | Self::Gmqcc)
+    }
+
+    /// The dialect a literal written in this dialect is read again in, as an FTEQCC literal
+    /// with every escape: GMQCC's, which reads digraphs and trigraphs (GMQ-29), else FTEQCC's.
+    #[must_use]
+    pub const fn extended_lexing(self) -> Self {
+        match self {
+            Self::Gmqcc => Self::Gmqcc,
+            Self::Vanilla | Self::Fteqcc => Self::Fteqcc,
+        }
     }
 
     /// Whether this dialect's lexer reads `b` as white space between tokens: under the vanilla
@@ -505,18 +516,26 @@ pub fn lex_marked(
         .position(|&b| b == 0)
         .and_then(|nul| source.get(..nul))
         .unwrap_or(source);
-    let mut lexer = Lexer {
-        text,
-        pos: 0,
-        dialect,
-        flags: LexFlags::default(),
-        marks,
-        macros,
-        out: Lexed::default(),
-        joined: 0,
+    // GMQ-29: GMQCC reads digraphs and trigraphs as the bytes they stand for; the tokens of the
+    // translated text are given the spans of the source they were read from.
+    let translated = (dialect == Dialect::Gmqcc)
+        .then(|| ngraph::Translated::of(text))
+        .flatten();
+    let Some(translated) = translated else {
+        return Lexer::new(text, dialect, marks, macros).lexed();
     };
-    lexer.run();
-    lexer.out
+    let marks: Vec<(usize, LexFlags)> = marks
+        .iter()
+        .map(|&(at, flags)| (translated.translated_offset(at), flags))
+        .collect();
+    let mut lexed = Lexer::new(&translated.text, dialect, &marks, macros).lexed();
+    for token in &mut lexed.tokens {
+        token.span = translated.source_span(token.span);
+    }
+    for diagnostic in &mut lexed.diagnostics {
+        diagnostic.span = translated.source_span(diagnostic.span);
+    }
+    lexed
 }
 
 /// Whitespace as `qcc` sees it: every byte `<= ' '` as a signed `char`, so 0x01 to 0x20 and
@@ -697,7 +716,31 @@ struct Lexer<'a> {
     joined: usize,
 }
 
-impl Lexer<'_> {
+impl<'a> Lexer<'a> {
+    fn new(
+        text: &'a [u8],
+        dialect: Dialect,
+        marks: &'a [(usize, LexFlags)],
+        macros: &'a dyn Fn(&[u8]) -> Option<Vec<u8>>,
+    ) -> Self {
+        Self {
+            text,
+            pos: 0,
+            dialect,
+            flags: LexFlags::default(),
+            marks,
+            macros,
+            out: Lexed::default(),
+            joined: 0,
+        }
+    }
+
+    /// The tokens and diagnostics of the whole text.
+    fn lexed(mut self) -> Lexed {
+        self.run();
+        self.out
+    }
+
     fn peek(&self, ahead: usize) -> Option<u8> {
         self.text.get(self.pos.checked_add(ahead)?).copied()
     }
@@ -1741,6 +1784,12 @@ impl Lexer<'_> {
         let start = self.pos;
         let rest = self.text.get(start..).unwrap_or_default();
         let fteqcc = self.dialect.has_fteqcc_extensions();
+        // GMQ-24.2: under GMQCC `**` is always the one operator, with no warning.
+        if self.dialect == Dialect::Gmqcc && rest.starts_with(b"**") {
+            self.bump(2);
+            self.push(TokenKind::Punct(Punct::StarCaret), start);
+            return;
+        }
         if fteqcc && self.flags.has(LexFlag::Ssp) && rest.starts_with(b"**") {
             // FTEF-12.12: `strcpy (pr_token, "*^");` with F321's warning.
             self.bump(2);

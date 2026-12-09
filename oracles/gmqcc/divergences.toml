@@ -1,0 +1,39 @@
+# The GMQCC tests whose output under qc-codegen differs from GMQCC's, each with the spec
+# statement that says why (cargo xtask oracles gmqcc; oracles/README.md, "The GMQCC oracle").
+# A test listed here that prints the same fails the run, so the list only shrinks.
+
+[[divergence]]
+test = "correct-logic-1.tmpl"
+spec = "GMQ-32.1"
+
+[[divergence]]
+test = "correct-logic-1-s.tmpl"
+spec = "GMQ-32.1"
+
+[[divergence]]
+test = "correct-vs-short-1.tmpl"
+spec = "GMQ-32.1"
+
+[[divergence]]
+test = "ternary-fte.tmpl"
+spec = "GMQ-32.1"
+
+[[divergence]]
+test = "enum.tmpl"
+spec = "GMQ-32.2"
+
+[[divergence]]
+test = "pmacros.tmpl"
+spec = "GMQ-32.2"
+
+[[divergence]]
+test = "pp_va_args.tmpl"
+spec = "GMQ-32.2"
+
+[[divergence]]
+test = "perl-logic.tmpl"
+spec = "GMQ-32.2"
+
+[[divergence]]
+test = "fieldparams.tmpl"
+spec = "GMQ-32.2"

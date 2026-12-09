@@ -272,7 +272,13 @@ fn describe(db: &Db, error: &CompileError) -> String {
             file,
             span,
             internal,
-        } => format!("{} {internal:?}", place(*file, span.start)),
+        } => format!(
+            "{} {}",
+            place(*file, span.start),
+            internal
+                .uncompiled()
+                .unwrap_or_else(|| format!("{internal:?}"))
+        ),
         other => format!("{other:?}"),
     }
 }

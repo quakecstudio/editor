@@ -388,6 +388,10 @@ pub enum Code {
     E0381,
     /// "Underwrote" (QCD-4.86).
     E0382,
+    /// GMQCC: "need function `NAME', compiler depends on it for `__builtin_X'" (QCD-4.87).
+    E0383,
+    /// GMQCC: "failed to generate function NAME" (QCD-4.88).
+    E0384,
     /// "unterminated comment" (QCD-6.1).
     E0501,
     /// "token too long" (QCD-6.2).
@@ -651,13 +655,15 @@ pub enum Code {
     /// "NAME is never precached": a model or sound a call uses that no precache call of the
     /// module names; an editor diagnostic, not the compiler's (QCD-7.116).
     W0322,
+    /// GMQCC: "using implicitly defined builtin `__builtin_X' for `X'" (QCD-7.118).
+    W0323,
     /// "NAME differs in case from the file it opens, STORED" (QCD-7.16).
     W0402,
 }
 
 impl Code {
     /// Every code, in order.
-    pub const ALL: [Self; 288] = [
+    pub const ALL: [Self; 291] = [
         Self::E0101,
         Self::E0102,
         Self::E0103,
@@ -827,6 +833,8 @@ impl Code {
         Self::E0380,
         Self::E0381,
         Self::E0382,
+        Self::E0383,
+        Self::E0384,
         Self::E0401,
         Self::E0402,
         Self::E0404,
@@ -945,6 +953,7 @@ impl Code {
         Self::W0320,
         Self::W0321,
         Self::W0322,
+        Self::W0323,
         Self::W0402,
     ];
 
@@ -1132,6 +1141,7 @@ impl Code {
             Self::W0320 => "W0320",
             Self::W0321 => "W0321",
             Self::W0322 => "W0322",
+            Self::W0323 => "W0323",
             Self::W0218 => "W0218",
             Self::W0217 => "W0217",
             Self::W0216 => "W0216",
@@ -1215,6 +1225,8 @@ impl Code {
             Self::E0380 => "E0380",
             Self::E0381 => "E0381",
             Self::E0382 => "E0382",
+            Self::E0383 => "E0383",
+            Self::E0384 => "E0384",
             Self::E0511 => "E0511",
             Self::E0512 => "E0512",
             Self::E0513 => "E0513",
@@ -1313,6 +1325,7 @@ impl Code {
             | Self::W0320
             | Self::W0321
             | Self::W0322
+            | Self::W0323
             | Self::W0231
             | Self::W0232
             | Self::W0233
@@ -1536,6 +1549,8 @@ impl Code {
             | Self::E0380
             | Self::E0381
             | Self::E0382
+            | Self::E0383
+            | Self::E0384
             | Self::E0408 => true,
         }
     }

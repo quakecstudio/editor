@@ -32,6 +32,9 @@ use crate::symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
 use crate::ty::{FunctionType, Type};
 use qc_syntax::ast::AstNode;
 
+/// How deep a vector's type is read for its components: the type, and a field's type.
+const COMPONENT_TYPEDEF_DEPTH: usize = 2;
+
 impl<'a> Resolver<'a> {
     pub(in crate::resolve) fn fact_mut(&mut self, def: DefId) -> Option<&mut Facts> {
         self.facts.get_mut(def.index())
@@ -87,6 +90,13 @@ impl<'a> Resolver<'a> {
         ty
     }
 
+    /// The type of a vector's components, or of a `.vector` field's, with the typedefs that
+    /// name either read through (FTEF-19.92): `QCC_PR_DummyDef` tests the type a typedef
+    /// names.
+    pub(in crate::resolve) fn component(&self, ty: &Type) -> Option<Type> {
+        self.resolved_deep(ty, COMPONENT_TYPEDEF_DEPTH).component()
+    }
+
     /// `ty` with every typedef in it resolved, what a pointer points to, a field holds and a
     /// function takes and returns included, as FTEQCC's types are once `QCC_PR_ParseType` has
     /// read them; `depth` bounds a typedef that names itself through a pointer.
@@ -108,6 +118,7 @@ impl<'a> Resolver<'a> {
                 variadic: func.variadic,
                 labels: func.labels.clone(),
                 varargs: func.varargs,
+                count: func.count,
             })),
             Type::Unknown | Type::Simple(_) | Type::Named(_) => ty,
         }
@@ -267,8 +278,10 @@ impl<'a> Resolver<'a> {
         // `.float` fields of the same names for a new `.vector` field. QC-11.11: the vector's
         // initialiser does not initialise them under the vanilla profile; FTEQCC gives them
         // the vector's initialised state and its words (FTEF-19.58).
+        // FTEF-19.92: a typedef naming `vector` makes them too, as `QCC_PR_DummyDef` tests the
+        // type the typedef names.
         if decl.array.is_none()
-            && let Some(component) = ty.component()
+            && let Some(component) = self.component(ty)
         {
             let component_kind = component.top_level_kind();
             let words = match init {
@@ -957,6 +970,12 @@ impl<'a> Resolver<'a> {
             f.accumulate |= decl.has(&Qualifier::Accumulate);
             // FTEQCC's `noref` marks a definition referenced too (`def->referenced = true;`).
             f.referenced |= decl.is_noref();
+            if let Some(aggregate) = &decl.aggregate {
+                f.elements = Some(aggregate.init.elements.len());
+            }
+        }
+        if decl.has(&Qualifier::Accumulate) {
+            self.index.accumulated.insert(def);
         }
         if decl.has(&Qualifier::Used) {
             self.index.kept.insert(def);

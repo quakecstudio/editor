@@ -440,6 +440,11 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
 - **QCD-4.86** `E0382` "Underwrote": under an FTEQCC profile on a target whose stores through a
   pointer take an offset, a store through a pointer of a struct or union whose bits left after its
   whole words are not 16 or 8, as a struct of three 8-bit members is (FTEF-6.55); a fatal error.
+- **QCD-4.87** `E0383` "need function `NAME', compiler depends on it for `__builtin_FROM'": under
+  GMQCC, an intrinsic the program names whose code calls a function the program has no builtin
+  of and no intrinsic is (GMQ-33.4).
+- **QCD-4.88** `E0384` "failed to generate function NAME": under GMQCC, the intrinsic
+  `__builtin_atanh` named, whose code returns no value (GMQ-33.5).
 
 ## QCD-5 Project, limit and fatal errors
 
@@ -844,6 +849,8 @@ differs from what it appears to say, most of them listed by id itself in the `qc
   and "target revision N is unknown, assuming revision M" (FTEF-12.11), and "'#NAME' is not a macro
   parameter in MACRO" (FTEF-14.78); and at no construct, the module's, "cmdline: " and the text
   its command line gives (FTEF-14.89, FTEF-14.91) (`dialect-fteqcc.md`).
+- **QCD-7.118** `W0323` "using implicitly defined builtin `__builtin_NAME' for `NAME'": under
+  GMQCC, a name no definition has that is an intrinsic's alias (GMQ-33.2).
 
 ## QCD-8 Preprocessor errors
 

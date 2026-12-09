@@ -33,6 +33,9 @@ pub struct FlagSettings {
     /// The defaults `#pragma noref`, `nosave` and `defaultstatic` set (FTEF-21.14), the other
     /// bits clear.
     pragma_defaults: CompilerFlags,
+    /// The flags no row of `compiler_flag[]` names, which only a command-line compatibility
+    /// flag sets (FTEF-30.22), the other bits clear.
+    unlisted: CompilerFlags,
 }
 
 /// The flags of [`FlagSettings`] the preprocessor reads for every token (FTEF-12.12,
@@ -53,6 +56,7 @@ impl Default for FlagSettings {
             read: Read::default(),
             priorities: Priorities::Qc,
             pragma_defaults: CompilerFlags::default().with(FteFlag::Qcfuncs, false),
+            unlisted: CompilerFlags::default().with(FteFlag::Qcfuncs, false),
         };
         for row in FLAGS {
             settings.set(row.flag, row.default);
@@ -70,7 +74,7 @@ impl FlagSettings {
             .position(|row| row.flag == flag)
             .and_then(|at| self.on.get(at))
             .copied()
-            .unwrap_or(false)
+            .unwrap_or_else(|| self.unlisted.has(flag))
     }
 
     /// The flags among these that the lexer reads (FTEF-12.12).
@@ -150,10 +154,10 @@ impl FlagSettings {
 
     /// [`Self::compiler_flags`] from the table, the priorities aside.
     fn read_compiler_flags(&self) -> CompilerFlags {
-        FLAGS.iter().zip(self.on).fold(
-            CompilerFlags::default().with(FteFlag::Qcfuncs, false),
-            |flags, (row, on)| flags.with(row.flag, on),
-        )
+        FLAGS
+            .iter()
+            .zip(self.on)
+            .fold(self.unlisted, |flags, (row, on)| flags.with(row.flag, on))
     }
 
     /// Sets the first row of `compiler_flag[]` whose abbreviation is `name` in any case, as a
@@ -169,12 +173,15 @@ impl FlagSettings {
         row.is_some()
     }
 
-    /// Sets `flag`, in every row that names it.
+    /// Sets `flag`, in every row that names it, or among the unlisted flags when none does.
     pub(crate) fn set(&mut self, flag: FteFlag, on: bool) {
         for (row, slot) in FLAGS.iter().zip(self.on.iter_mut()) {
             if row.flag == flag {
                 *slot = on;
             }
+        }
+        if !FLAGS.iter().any(|row| row.flag == flag) {
+            self.unlisted = self.unlisted.with(flag, on);
         }
         self.read = Read {
             compiler: self.read_compiler_flags(),

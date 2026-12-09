@@ -25,8 +25,8 @@ use qc_progs::{Function, Statement};
 use qc_sema::CScalar;
 use qc_sema::order::Literal as Lexed;
 use qc_sema::{
-    DefId, DefKind, FieldExpansion, FileId, FunctionType, MergedProgs, ModuleIndex, SimpleType,
-    Type,
+    AliasKind, AliasOf, DefId, DefKind, FieldExpansion, FileId, FunctionType, MergedProgs,
+    ModuleIndex, SimpleType, Type,
 };
 use qc_types::Etype;
 
@@ -818,6 +818,35 @@ impl Program {
         self.places.get(&id).copied()
     }
 
+    /// FTEF-15.5, GMQ-16.2: the definition `id` held where `of` is, and a vector's components
+    /// where its components are: a later body of a function `accumulate` marks names the first
+    /// body's parameters by its own names (`QCC_PR_DummyDef(type->params[u].type,
+    /// pr_parm_names[u], pr_scope, 0, arg, 0, true, GDF_PARAMETER)`).
+    pub(crate) fn alias_parameter(
+        &mut self,
+        index: &ModuleIndex,
+        id: DefId,
+        of: DefId,
+    ) -> Result<(), Internal> {
+        let place = self.place(of).ok_or(Internal::Unallocated)?;
+        self.alias_def(index, id, place)?;
+        if self
+            .def(place)
+            .is_some_and(|def| def.ty.etype() == Etype::Vector)
+        {
+            for suffix in COMPONENTS {
+                let (Some(own), Some(first)) =
+                    (component(index, id, suffix), component(index, of, suffix))
+                else {
+                    return Err(Internal::NoDefinition);
+                };
+                let place = self.place(first).ok_or(Internal::Unallocated)?;
+                self.alias_def(index, own, place)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The definition at `place` in the list.
     pub(crate) fn def(&self, place: usize) -> Option<&Def> {
         self.store.def(place)
@@ -843,6 +872,9 @@ impl Program {
     ) -> Result<usize, Internal> {
         if let Some(place) = self.place(id) {
             return Ok(place);
+        }
+        if let Some(alias) = index.alias_of(id) {
+            return self.attribute_alias(index, id, alias);
         }
         // FTEF-14.95: a declaration of a merged definition's name is that definition.
         if let Some(at) = index.merge_claim(id)
@@ -1314,6 +1346,44 @@ impl Program {
             scope: definition.owner,
             initialized: true,
             constant: true,
+            count: None,
+            id: Some(id),
+        });
+        self.places.insert(id, place);
+        Ok(place)
+    }
+
+    /// The definition `id` that the attribute `alias` gives (FTEF-21.48, GMQ-16.6): under
+    /// FTEQCC a definition of its own name and type at the words of what it names
+    /// (`QCC_PR_DummyDef(type, name, ..., def, 0, true, gd_flags)`), under GMQCC what it names
+    /// itself, which has no other definition (GMQ-16.6).
+    fn attribute_alias(
+        &mut self,
+        index: &ModuleIndex,
+        id: DefId,
+        alias: AliasOf,
+    ) -> Result<usize, Internal> {
+        let target = self.get_def_typed(index, alias.target, None)?;
+        if alias.kind == AliasKind::Name {
+            self.places.insert(id, target);
+            return Ok(target);
+        }
+        let definition = index.def(id).ok_or(Internal::NoDefinition)?;
+        let ofs = self
+            .store
+            .def(target)
+            .ok_or(Internal::NoDefinition)?
+            .ofs
+            .checked_add(alias.word)
+            .ok_or(Internal::TooLarge)?;
+        let place = self.store.defs().len();
+        self.store.push(Def {
+            name: definition.name.clone(),
+            ty: ValueType::Of(definition.ty.clone()),
+            ofs,
+            scope: definition.owner,
+            initialized: true,
+            constant: index.is_constant(id),
             count: None,
             id: Some(id),
         });

@@ -57,7 +57,7 @@ struct Pins {
 /// path without the archive's top directory, sorted, joined by newlines.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Archive {
+pub(super) struct Archive {
     id: String,
     repo: String,
     commit: String,
@@ -65,8 +65,24 @@ struct Archive {
     into: String,
 }
 
+impl Archive {
+    /// Checks the pin `file` gives: a full commit and a whole tree SHA-256.
+    pub(super) fn check_pin(&self, file: &str) -> Result<(), String> {
+        if !is_hex(&self.commit, COMMIT_LEN) {
+            return Err(format!(
+                "{file}: {} is not pinned to a full commit",
+                self.id
+            ));
+        }
+        if !is_hex(&self.tree, SHA256_LEN) {
+            return Err(format!("{file}: {} has no whole tree SHA-256", self.id));
+        }
+        Ok(())
+    }
+}
+
 /// An archive's regular files, by their paths without its top directory.
-type Members = Vec<(String, Vec<u8>)>;
+pub(super) type Members = Vec<(String, Vec<u8>)>;
 
 /// Where the map tool oracles are built.
 pub(crate) struct MapTools {
@@ -85,15 +101,7 @@ fn read_pins(root: &Path) -> Result<Pins, String> {
         return Err(format!("{MAPS}: qutils is not pinned to a full commit"));
     }
     for archive in &pins.archive {
-        if !is_hex(&archive.commit, COMMIT_LEN) {
-            return Err(format!(
-                "{MAPS}: {} is not pinned to a full commit",
-                archive.id
-            ));
-        }
-        if !is_hex(&archive.tree, SHA256_LEN) {
-            return Err(format!("{MAPS}: {} has no whole tree SHA-256", archive.id));
-        }
+        archive.check_pin(MAPS)?;
     }
     match pins.archive.first() {
         Some(first) if first.into.is_empty() => Ok(pins),
@@ -307,7 +315,11 @@ fn tree_digest(members: &Members) -> String {
 
 /// The members of `archive`, from the cache when it holds them with the pinned tree, else
 /// downloaded and checked.
-fn fetch_archive(archive: &Archive, cache: &Path, net: &dyn Net) -> Result<Members, String> {
+pub(super) fn fetch_archive(
+    archive: &Archive,
+    cache: &Path,
+    net: &dyn Net,
+) -> Result<Members, String> {
     let path = cache
         .join("archives")
         .join(format!("{}.tar.gz", archive.id));
@@ -330,7 +342,7 @@ fn fetch_archive(archive: &Archive, cache: &Path, net: &dyn Net) -> Result<Membe
             Ok(members)
         } else {
             Err(format!(
-                "{}@{}: tree {got}, {MAPS} says {}",
+                "{}@{}: tree {got}, the pin says {}",
                 archive.repo, archive.commit, archive.tree
             ))
         }
@@ -349,7 +361,7 @@ fn fetch_archive(archive: &Archive, cache: &Path, net: &dyn Net) -> Result<Membe
 }
 
 /// Writes `members` under `into`.
-fn unpack(members: Members, into: &Path) -> Result<(), String> {
+pub(super) fn unpack(members: Members, into: &Path) -> Result<(), String> {
     for (inside, data) in members {
         let to = into.join(inside);
         if let Some(parent) = to.parent() {

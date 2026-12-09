@@ -44,6 +44,7 @@ mod engine;
 pub(crate) use engine::Game;
 mod extract;
 mod fuzz;
+mod gmqcc;
 mod grammar;
 pub(crate) mod id101;
 pub(crate) mod maps;
@@ -401,6 +402,9 @@ enum OracleCommand {
     /// Build the map tool oracles, id's and ericw-tools' qbsp, vis and light, and compile a
     /// sealed room with each (P6-03).
     Maps,
+    /// Build GMQCC and its qcvm at the pinned commit and run its tests' programs through it
+    /// and through our compiler (L-90).
+    Gmqcc,
     /// Build id's modelgen and compare the models it and qs-mdl write from the same scripts
     /// (L-47, MDL-8).
     Models {
@@ -530,6 +534,7 @@ fn run(
             Ok(passed)
         }
         OracleCommand::Maps => maps::check(root, exec, net),
+        OracleCommand::Gmqcc => gmqcc::check(root, exec, net),
         OracleCommand::Models { rounds } => models::check(root, exec, net, *rounds),
         OracleCommand::Json { trace } => {
             let name = trace.display();

@@ -22,13 +22,14 @@ use crate::check::emulate::conversion_opcodes;
 use crate::check::etype::Etype;
 use crate::check::opcodes::{OpType, candidates, row};
 use crate::check::statement::Case;
+use crate::intrinsic::Intrinsic;
 use crate::tree;
 
 use crate::check::flow::Layout;
 use crate::check::{Constness, Env, FunctionFacts, Reference, Sym, TypedBody, Value};
 use crate::symbol::{DefId, DefKind};
-use crate::ty::VarargFloats;
 use crate::ty::{FunctionType, ParamLabels, SimpleType, Type};
+use crate::ty::{VarargCount, VarargFloats};
 
 /// The checker of one body.
 pub(super) struct Checker<'e> {
@@ -78,6 +79,9 @@ pub(super) struct Record {
     /// Each `spawn(Class)` written as its statements, by its span: `spawnfunc_Class`
     /// (FTEF-9.23), which the tree records as the call's definition.
     pub(super) spawns: HashMap<(usize, usize), DefId>,
+    /// Each call of the intrinsic `va_arg(index, TYPE)` or `...(index, TYPE)`, by its span
+    /// (FTEF-32.36), which the tree records as its kind.
+    pub(super) va_args: HashSet<(usize, usize)>,
     /// The jump the last [`Checker::branch`] chose by the condition's type, before a `NOT` it
     /// drops (FTEF-34.16) or a comparison with 0 it makes (FTEF-30.19): the jump the
     /// statement's node records, which the lowering shortens or compares as FTEQCC does.
@@ -226,6 +230,9 @@ impl<'e> Checker<'e> {
             ast::Expr::Call(call) if self.is_length(call) => tree::Intrinsic::Length,
             ast::Expr::Call(_) if autocvar.is_some() => tree::Intrinsic::Autocvar,
             ast::Expr::Call(_) if spawnfunc.is_some() => tree::Intrinsic::Spawn,
+            ast::Expr::Call(_) if self.record.va_args.contains(&(span.start, span.end)) => {
+                tree::Intrinsic::VaArg
+            }
             _ => tree::Intrinsic::Not,
         };
         let def = match expr {
@@ -351,7 +358,7 @@ impl<'e> Checker<'e> {
     }
 
     /// A string constant whose text is `text` and whose bytes, if they were read, are `bytes`.
-    fn string_constant(text: &str, bytes: Option<Vec<u8>>) -> Value {
+    pub(super) fn string_constant(text: &str, bytes: Option<Vec<u8>>) -> Value {
         Value {
             text: Some(text.into()),
             bytes: bytes.map(Rc::from),
@@ -385,17 +392,18 @@ impl<'e> Checker<'e> {
                     })
                     .collect();
                 let flags = self.env.lex_flags_at(token.span().start);
-                let joined = joined_string(literal.syntax(), self.function_name(), flags);
+                let joined = joined_string(
+                    literal.syntax(),
+                    self.function_name(),
+                    (self.env.lex_dialect(), flags),
+                );
                 Self::string_constant(&unquoted(&written), joined)
             }
             Some(ast::LiteralKind::Vector) => {
                 let flags = self.env.lex_flags_at(token.span().start);
-                let lexed = qc_lexer::lex_flagged(
-                    token.text_lossless().as_bytes(),
-                    qc_lexer::Dialect::Fteqcc,
-                    flags,
-                    &|_| None,
-                );
+                // The lexer reads the token's bytes, not their Latin-1 text (QC-1.1).
+                let lexed =
+                    qc_lexer::lex_flagged(token.text(), self.env.lex_dialect(), flags, &|_| None);
                 match lexed.tokens.first().map(|t| &t.kind) {
                     Some(qc_lexer::TokenKind::Vector(v)) => Value::constant(Constant::vector(*v)),
                     Some(_) | None => Value::of(Type::Simple(SimpleType::Vector)),
@@ -408,12 +416,10 @@ impl<'e> Checker<'e> {
                 // FTEF-13.3: a character constant, `'0'`, is its character's code, which the
                 // lexer reads.
                 if text.starts_with('\'') {
-                    let lexed = qc_lexer::lex_flagged(
-                        text.as_bytes(),
-                        qc_lexer::Dialect::Fteqcc,
-                        flags,
-                        &|_| None,
-                    );
+                    let lexed =
+                        qc_lexer::lex_flagged(token.text(), self.env.lex_dialect(), flags, &|_| {
+                            None
+                        });
                     return match lexed.tokens.first().map(|t| &t.kind) {
                         Some(qc_lexer::TokenKind::Float(code)) => {
                             Value::constant(Constant::float(*code))
@@ -602,8 +608,45 @@ impl<'e> Checker<'e> {
             _ => lhs,
         };
         let rhs = self.value(binary.rhs())?;
+        if binary.op() == Some(BinaryOp::Pow) && self.env.gmqcc() {
+            return Ok(self.power(binary, &lhs, &rhs));
+        }
         let value = self.operator(binary, &lhs, &rhs);
         Ok(value?.unwrap_or_else(Value::unknown))
+    }
+
+    /// GMQCC's `a ** b` (GMQ-25): of two floats, or "invalid types used in exponentiation"
+    /// (GMQ-25.1); of two constants, C's `powf` of them (GMQ-25.2); else a call of the program's
+    /// builtin `pow` (GMQ-25.3). With no such builtin it is a call of GMQCC's own `pow`, the
+    /// intrinsic (GMQ-33.1).
+    fn power(&mut self, binary: &ast::BinaryExpr, lhs: &Value, rhs: &Value) -> Value {
+        let span = binary
+            .op_token()
+            .map_or_else(|| binary.syntax().span(), |t| t.span());
+        let float = Type::Simple(SimpleType::Float);
+        if lhs.ty != float || rhs.ty != float {
+            let message = format!(
+                "invalid types used in exponentiation: {} and {}",
+                self.env.type_name(&lhs.ty),
+                self.env.type_name(&rhs.ty)
+            );
+            self.env.report(Code::E0302, span, message);
+            return Value::unknown();
+        }
+        if let (Some(a), Some(b)) = (lhs.known(), rhs.known()) {
+            let [a, ..] = a.words();
+            let [b, ..] = b.words();
+            return Value::constant(Constant::float(f32::from_bits(a).powf(f32::from_bits(b))));
+        }
+        let pow = self
+            .env
+            .helper("pow")
+            .filter(|&pow| self.env.builtin(pow))
+            .or_else(|| self.env.intrinsic(Intrinsic::Pow, span));
+        match pow {
+            Some(pow) => self.helper_value(pow, &[lhs, rhs], &Value::of(float), span),
+            None => Value::unknown(),
+        }
     }
 
     /// The value of the binary operator `binary` of `lhs` and `rhs`; `None` when it is not
@@ -719,6 +762,7 @@ impl<'e> Checker<'e> {
                             variadic: false,
                             labels: ParamLabels::default(),
                             varargs: VarargFloats::Floats,
+                            count: VarargCount::Uncounted,
                         }
                         .into(),
                     ),
@@ -777,6 +821,18 @@ impl<'e> Checker<'e> {
             .cast(self.cast_source(value), &row.value_type(), span)
         {
             return Err(Fatal);
+        }
+        // FTEF-19.55: a float or an integer cast to a vector is multiplied by `'1 1 1'`, a
+        // constant folded to the vector of it in each component.
+        let widen = match (operand.etype, row.etype()) {
+            (Etype::Float, Etype::Vector) => Some(Op::MulFv),
+            (Etype::Integer, Etype::Vector) => Some(Op::MulIv),
+            _ => None,
+        };
+        if let Some(op) = widen {
+            let ones = Value::constant(Constant::vector([1.0, 1.0, 1.0]));
+            let converted = self.emit(op, value, &ones, span)?;
+            return Ok(converted.known().is_some().then_some(converted));
         }
         // FTEF-27.8: the cast emits its conversion opcodes, which are folded, emitted or
         // emulated in turn.

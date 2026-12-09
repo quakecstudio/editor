@@ -42,6 +42,7 @@ use crate::check::TypedBody;
 use crate::check::constant::Constant;
 use crate::expand::{MergeMark, OriginMap, ProtoPlan};
 use crate::file_lists::FileLists;
+use crate::intrinsic::{Intrinsic, IntrinsicFiles, Intrinsics};
 use crate::lower::{
     ArrayDim, BuiltinFunction, FileDecls, LiteralValue, RawBody, RawDecl, RawParam, RawParamInfo,
     RawUse, RawValue, StructMember, StructOrigin,
@@ -57,6 +58,7 @@ mod check_env;
 mod crc;
 mod global;
 mod init;
+mod intrinsics;
 mod merge;
 
 pub use merge::{MergedDef, MergedPart, MergedPlace, MergedProgs, MergedType};
@@ -154,6 +156,9 @@ pub struct ModuleIndex {
     pub(crate) class_names: HashMap<String, DefId>,
     /// Each FTEQCC class's parent, by the classes' type-name definitions.
     pub(crate) class_parents: HashMap<DefId, DefId>,
+    /// The files that make the GMQCC intrinsics the module names and no file declares
+    /// (GMQ-33.1), which a module is analysed again with.
+    pub(crate) intrinsic_files: Option<IntrinsicFiles>,
     /// FTEF-9.29: the function `CLASS::NAME` a body of each virtual member defines, by the
     /// member.
     pub(crate) virtual_functions: HashMap<DefId, DefId>,
@@ -191,10 +196,47 @@ pub struct ModuleIndex {
     pub(crate) type_names: Vec<DefId>,
     /// Where the last body of each function starts (FTEF-21.41).
     pub(crate) body_starts: HashMap<DefId, Location>,
+    /// The local each function with `...NAME` holds its variadic arguments' count in, by the
+    /// function (FTEF-15.3).
+    pub(crate) arg_counts: HashMap<DefId, DefId>,
     /// The definitions declared `static`, `def->isstatic` (FTEF-21.41).
     pub(crate) statics: HashSet<DefId>,
+    /// The functions `accumulate` marks, whose bodies are one function (FTEF-15.5, GMQ-16.2).
+    pub(crate) accumulated: HashSet<DefId>,
+    /// Each body's own parameters in order, by its function and where it starts in its file
+    /// (FTEF-32.38): a vector's components are not among them.
+    pub(crate) body_params: HashMap<(DefId, usize), Vec<DefId>>,
     /// Where each global declared at file level was first made, `def->s_line` (FTEF-21.41).
     pub(crate) made_places: HashMap<DefId, Location>,
+    /// The definitions the attribute `alias` gives, each with what it names (FTEF-21.9,
+    /// GMQ-16.3).
+    pub(crate) def_aliases: HashMap<DefId, AliasOf>,
+    /// GMQCC's builtin numbers written as expressions, folded, by the file and the start of
+    /// the builtin initialiser (GMQ-15.2).
+    pub(crate) builtin_numbers: HashMap<(FileId, usize), u32>,
+}
+
+/// What a definition the attribute `alias` gives names (FTEF-21.9, GMQ-16.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AliasOf {
+    /// The definition whose storage it names.
+    pub target: DefId,
+    /// The word of the target's storage it starts at: a vector alias's component's, where the
+    /// target has no component of the name.
+    pub word: u32,
+    /// Whether it is a definition of its own or the target's name.
+    pub kind: AliasKind,
+}
+
+/// How a compiler makes a definition the attribute `alias` gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AliasKind {
+    /// FTEQCC: a definition of its own name and type at the target's offset
+    /// (`QCC_PR_DummyDef(type, name, ..., def, 0, true, gd_flags)`, FTEF-21.48).
+    Record,
+    /// GMQCC: another name of the target, with no definition of its own
+    /// (`util_htset(parser->aliases, var->m_name.c_str(), find)`, GMQ-16.6).
+    Name,
 }
 
 /// A C scalar as a progs holds it (FTEF-19.81).
@@ -425,10 +467,48 @@ impl ModuleIndex {
         self.statics.contains(&def)
     }
 
+    /// Whether `accumulate` marks the function `def`, so that its bodies, in the order they
+    /// are compiled, are one function (FTEF-15.5, GMQ-16.2).
+    #[must_use]
+    pub fn accumulates(&self, def: DefId) -> bool {
+        self.accumulated.contains(&def)
+    }
+
+    /// The builtin number GMQCC's builtin initialiser at `at` of `file` folds to, when it is
+    /// written as an expression (GMQ-15.2).
+    #[must_use]
+    pub fn builtin_number(&self, file: FileId, at: usize) -> Option<u32> {
+        self.builtin_numbers.get(&(file, at)).copied()
+    }
+
+    /// What the definition `def` names, when the attribute `alias` gives it (FTEF-21.9,
+    /// GMQ-16.3).
+    #[must_use]
+    pub fn alias_of(&self, def: DefId) -> Option<AliasOf> {
+        self.def_aliases.get(&def).copied()
+    }
+
+    /// The parameters the body of the function `def` that starts at byte `start` of its file
+    /// declares, in order, each its local (FTEF-32.38, FTEF-19.93); a vector's components,
+    /// which follow it (QC-11.7), are not among them.
+    #[must_use]
+    pub fn body_params(&self, def: DefId, start: usize) -> &[DefId] {
+        self.body_params
+            .get(&(def, start))
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// Where the last body of the function `def` starts (FTEF-21.41).
     #[must_use]
     pub fn body_start(&self, def: DefId) -> Option<Location> {
         self.body_starts.get(&def).copied()
+    }
+
+    /// The local the function `def` holds its variadic arguments' count in, `...NAME`
+    /// (FTEF-15.3, FTEF-32.35).
+    #[must_use]
+    pub fn arg_count(&self, def: DefId) -> Option<DefId> {
+        self.arg_counts.get(&def).copied()
     }
 
     /// The lists of sounds, models, textures and files the program names (FTEF-17.19).
@@ -763,6 +843,9 @@ pub struct ResolveOptions {
     /// for `extern` functions (FTEF-22.5); `None` when the module was not preprocessed, which
     /// checks none.
     pub target: Option<TargetFormat>,
+    /// Whether the module's first file declares the GMQCC intrinsics it names (GMQ-33.1),
+    /// whose definitions are intrinsics, folded as GMQCC folds them.
+    pub intrinsics: Intrinsics,
 }
 
 /// Resolves a module from its files' lowered declarations, in compilation order (QC-23.3).
@@ -989,6 +1072,8 @@ impl Sources<'_> {
             literals: HashMap::new(),
             integer_items: HashMap::new(),
             builtin_functions: HashMap::new(),
+            intrinsics: options.intrinsics,
+            wanted_intrinsics: Vec::new(),
             members: files
                 .iter()
                 .flat_map(|f| f.members.iter().cloned())
@@ -1149,6 +1234,8 @@ struct Facts {
     saved: bool,
     /// FTEQCC's `def->arraysize`: `None` for no array (FTEF-19.8).
     array: Option<ArrayDim>,
+    /// The elements its braced initialiser gives, GMQCC's `m_initlist.size()` (GMQ-28.2).
+    elements: Option<usize>,
     /// The parameters of its function type (FTEF-19.6).
     params: Vec<RawParamInfo>,
     /// Under the vanilla profile, a `.vector` field's component, of `qcc`'s `type_floatfield`
@@ -1215,6 +1302,11 @@ struct Resolver<'a> {
     /// For each builtin number and engine name, the definition whose builtin function FTEQCC
     /// made first with them: the one a redeclaration with them reuses (FTE-23.17).
     builtin_functions: HashMap<BuiltinFunction, DefId>,
+    /// Whether the first file declares the GMQCC intrinsics (GMQ-33.1).
+    intrinsics: Intrinsics,
+    /// Each GMQCC intrinsic the module names that no file declares, where it is first named
+    /// (GMQ-33.1).
+    wanted_intrinsics: Vec<(Intrinsic, Location)>,
     /// The field names of every struct and accessor the module defines (FTE-14.1, FTEF-6,
     /// FTEF-10).
     members: HashSet<String>,
@@ -1487,6 +1579,12 @@ impl<'a> Resolver<'a> {
                 if let Some(size) = size {
                     self.folded_sizes.insert(decl.span.start, size);
                 }
+                // GMQ-15.2: a builtin number written as an expression is folded too.
+                let uses = if last {
+                    self.fold_builtin_number(file_id, decl, uses)
+                } else {
+                    uses
+                };
                 let pending = self.declare_top_level(file_id, decl);
                 // FTEF-14.93: a body or a builtin makes a function.
                 if proto.is_none()
@@ -1557,6 +1655,7 @@ impl<'a> Resolver<'a> {
 
     fn finish(mut self) -> ModuleIndex {
         self.check_undefined_functions();
+        self.make_intrinsics();
         self.record_shapes();
         let parents: HashMap<DefId, DefId> = self
             .class_names

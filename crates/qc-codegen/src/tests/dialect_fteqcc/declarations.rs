@@ -82,3 +82,69 @@ fn a_weak_body_after_the_functions_own_writes_no_statement() {
     );
     assert_eq!(before.statements.len(), 8);
 }
+
+// spec FTEF-15.5: a `ret*` local a body set stays the function's to return at its end though a
+// body between does not name it, as the pinned FTEQCC returns 1 from `f`
+#[test]
+fn a_middle_body_keeps_the_returned_local() {
+    let out = fte_progs(
+        "float g;\nfloat f(float a) { return = 1; };\n\
+         __accumulate float f(float a) { g = 2; };\n\
+         __accumulate float f(float a) { g = 3; };\n",
+    );
+    let f = body(&out, "f");
+    let set = f
+        .iter()
+        .find(|s| s.op == u32::from(StoreF.number()))
+        .map(|s| s.b)
+        .unwrap();
+    let ret = &f[f.len() - 2];
+    assert_eq!((ret.op, ret.a), (u32::from(Opcode::Return.number()), set));
+}
+
+// spec FTE-21.10: an accumulated function's record counts its parameters among its locals, as
+// the pinned FTEQCC's record of `g` holds 2 locals, `a` and `b`
+#[test]
+fn an_accumulated_function_counts_its_parameters() {
+    let out = fte_progs(
+        "float depth;\nvoid g(float a, float b) { };\n\
+         __accumulate void g(float a, float b) { depth = a; };\n",
+    );
+    let g = out
+        .functions
+        .iter()
+        .find(|f| string(&out, f.s_name) == "g")
+        .unwrap();
+    assert_eq!(g.locals, 2);
+}
+
+// spec FTEF-15.13: an accumulated function is one record, its bodies' statements one after
+// another with one `DONE` after the last; a later body names the first's parameters and copies
+// none again, as the pinned FTEQCC compiles it
+#[test]
+fn accumulated_bodies_are_one_function() {
+    let params = "entity t, float a, vector b, float c, float d, float e, float h, float i, \
+                  float j";
+    let out = fte_progs(&format!(
+        "float g; entity f({params}) {{ return t; }}; \
+         __accumulate entity f({params}) {{ g = j; }};\n"
+    ));
+    let records = out
+        .functions
+        .iter()
+        .filter(|f| string(&out, f.s_name) == "f")
+        .count();
+    assert_eq!(records, 1);
+    let f = body(&out, "f");
+    let (parm8, g) = (global(&out, "$parm8"), global(&out, "g"));
+    let j = f[0].b;
+    assert_eq!(
+        f,
+        [
+            st(StoreF, parm8, j, 0),
+            st(Opcode::Return, f[1].a, 0, 0),
+            st(StoreF, j, g, 0),
+            st(Done, 0, 0, 0),
+        ]
+    );
+}

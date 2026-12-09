@@ -23,8 +23,9 @@ use crate::check::reference::expected_after;
 use crate::check::term::string_immediate;
 use crate::check::{Constness, CvarValue, ParamFacts, PathList, RefStore, Reference, Sym, Value};
 use crate::file_lists::Naming;
+use crate::intrinsic::DEBUG_TYPESTRING;
 use crate::tree;
-use crate::ty::{FunctionType, ParamLabels, Passing, SimpleType, Type, VarargFloats};
+use crate::ty::{FunctionType, ParamLabels, Passing, SimpleType, Type, VarargCount, VarargFloats};
 use crate::{MAX_PARMS, VECTOR_WORDS, VECTOR_WORDS_FLOAT, VECTOR_WORDS_INT};
 use qc_syntax::c_scalar::CScalar;
 
@@ -357,6 +358,21 @@ impl Checker<'_> {
             .iter()
             .map(|value| value.and_then(Value::known))
             .collect();
+        // GMQ-33.3: a call of an intrinsic of constant arguments is C's `<math.h>` of them.
+        if let Some(intrinsic) = func.sym.def().and_then(|def| self.env.intrinsic_of(def)) {
+            let floats: Option<Vec<f32>> = constants
+                .iter()
+                .map(|constant| {
+                    constant.map(|c| {
+                        let [word, ..] = c.words();
+                        f32::from_bits(word)
+                    })
+                })
+                .collect();
+            if let Some(folded) = floats.and_then(|floats| intrinsic.fold(&floats)) {
+                return Ok(Value::constant(Constant::float(folded)));
+            }
+        }
         if let Some(folded) = fold::builtin_call(&name, &constants, floats) {
             return Ok(Value::constant(folded));
         }
@@ -822,7 +838,11 @@ impl Checker<'_> {
         }
         let text = value.text.as_deref()?;
         let flags = self.env.lex_flags_at(span.start);
-        lexed_string(format!("\"{text}\"").as_bytes(), flags)
+        // QC-1.1: the lexer reads the string's Latin-1 bytes, not its text's UTF-8.
+        lexed_string(
+            &qs_bytes::latin1_encode(&format!("\"{text}\"")),
+            (self.env.lex_dialect(), flags),
+        )
     }
 
     /// FTEF-32.10: the intrinsics a call of a function with no parameters stands for, by the
@@ -839,6 +859,27 @@ impl Checker<'_> {
     ) -> Result<Option<Value>, Fatal> {
         let value = self.intrinsic_value(name, args, written, call)?;
         Ok(value)
+    }
+
+    /// GMQ-33.6: `__builtin_debug_typestring(x)`, the string constant `ast_type_to_string`
+    /// writes of `x`'s type, of which no code is made; with any other number of arguments the
+    /// error "intrinsic __builtin_debug_typestring requires exactly 1 parameter".
+    fn debug_typestring(&mut self, args: &[ast::Expr], span: Span) -> Checked {
+        let [arg] = args else {
+            let message = format!("intrinsic {DEBUG_TYPESTRING} requires exactly 1 parameter");
+            return self.fatal(Code::E0204, span, message);
+        };
+        let reference = self.expr(arg)?;
+        let mut text = reference.ty.gmqcc_name();
+        if let Some(count) = reference
+            .sym
+            .def()
+            .and_then(|def| self.env.array_length(def))
+        {
+            text = format!("{text}[{count}]");
+        }
+        let bytes = text.clone().into_bytes();
+        Ok(Self::string_constant(&text, Some(bytes)))
     }
 
     /// [`Checker::intrinsic`]'s value, before it is known whether the call was one.
@@ -877,6 +918,7 @@ impl Checker<'_> {
                 Ok(Some(string()))
             }
             "randomv" => self.randomv(args, call).map(Some),
+            DEBUG_TYPESTRING if self.env.gmqcc() => self.debug_typestring(args, span).map(Some),
             "entnum" => {
                 // `(e / 1i) / (nextent(world) / 1i)`, by the `nextent` builtin.
                 let entity = self.value(args.first().cloned())?;
@@ -927,6 +969,7 @@ impl Checker<'_> {
                     let message = "va_arg() intrinsic only works inside varadic functions";
                     return self.fatal(Code::E0346, span, message.to_owned()).map(Some);
                 }
+                self.record.va_args.insert((span.start, span.end));
                 Ok(Some(Value::of(ty)))
             }
             // FTEF-17.17: `autocvar(name, default[, "description"])` is the global
@@ -972,7 +1015,9 @@ impl Checker<'_> {
                 // comment when it has none (`if (!d.sym->comment) d.sym->comment = desc;`).
                 if let (Some(def), Some(desc @ ast::Expr::Literal(_))) = (def, args.get(2)) {
                     let flags = self.env.lex_flags_at(desc.syntax().span().start);
-                    if let Some(text) = string_bytes(desc, self.function_name(), flags) {
+                    if let Some(text) =
+                        string_bytes(desc, self.function_name(), (self.env.lex_dialect(), flags))
+                    {
                         self.env.describe(def, text);
                     }
                 }
@@ -989,7 +1034,7 @@ impl Checker<'_> {
                 };
                 if let Some(bytes) = args.first().and_then(|arg| {
                     let flags = self.env.lex_flags_at(arg.syntax().span().start);
-                    string_bytes(arg, self.function_name(), flags)
+                    string_bytes(arg, self.function_name(), (self.env.lex_dialect(), flags))
                 }) {
                     let path = String::from_utf8_lossy(&bytes);
                     self.env.record_path(list, &path, Naming::Used, span);
@@ -1186,12 +1231,19 @@ impl Checker<'_> {
         };
         let flags = self.env.lex_flags_at(arg.syntax().span().start);
         let bytes = match arg {
-            ast::Expr::Literal(_) => string_bytes(arg, self.function_name(), flags),
+            ast::Expr::Literal(_) => {
+                string_bytes(arg, self.function_name(), (self.env.lex_dialect(), flags))
+            }
             ast::Expr::Name(name) => name
                 .name()
                 .and_then(|t| self.env.reference(t.span().start))
                 .and_then(|def| self.env.string_text(def))
-                .and_then(|text| lexed_string(format!("\"{text}\"").as_bytes(), flags)),
+                .and_then(|text| {
+                    lexed_string(
+                        format!("\"{text}\"").as_bytes(),
+                        (self.env.lex_dialect(), flags),
+                    )
+                }),
             _ => None,
         };
         if let Some(bytes) = bytes {
@@ -1261,6 +1313,7 @@ impl FunctionType {
             variadic: true,
             labels: ParamLabels::default(),
             varargs: VarargFloats::Floats,
+            count: VarargCount::Uncounted,
         }
     }
 

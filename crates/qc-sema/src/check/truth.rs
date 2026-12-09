@@ -10,6 +10,7 @@
 use qc_diag::{Code, Span};
 use qc_preproc::FteFlag;
 use qc_progs::Op;
+use qc_syntax::CompilerFlags;
 use qc_syntax::ast::{self, AstNode as _, BinaryOp};
 use qc_syntax::c_scalar::CScalar;
 
@@ -52,22 +53,19 @@ impl Jump {
 }
 
 impl Test {
-    /// The opcode the test is for a value of basic type `etype`, and the zero it is compared
-    /// with; `None` for a type the test refuses.
-    pub(super) fn opcode(self, etype: Etype) -> Option<(Op, Option<Constant>)> {
-        use Etype::{
-            Double, Entity, Float, Function, Int64, Integer, Pointer, String, Uint, Uint64, Vector,
-        };
+    /// The opcode the test is for a value of basic type `etype` under `flags`, and the zero it
+    /// is compared with; `None` for a type the test refuses.
+    pub(super) fn opcode(
+        self,
+        etype: Etype,
+        flags: CompilerFlags,
+    ) -> Option<(Op, Option<Constant>)> {
+        use Etype::{Double, Float, Int64, Integer, Pointer, String, Uint, Uint64, Vector};
         if self == Self::Truth {
-            return etype.truth();
+            return etype.truth(flags);
         }
         Some(match (self, etype) {
-            (Self::Not, Float) => (Op::NotF, None),
-            (Self::Not | Self::BitNot, String) => (Op::NotS, None),
-            (Self::Not, Entity) => (Op::NotEnt, None),
-            (Self::Not, Vector) => (Op::NotV, None),
-            (Self::Not, Function) => (Op::NotFnc, None),
-            (Self::Not, Integer | Uint | Pointer) => (Op::NotI, None),
+            (Self::BitNot, String) => (etype.logical_not(flags)?, None),
             (Self::Not, Double) => (Op::EqD, Some(Constant::double(0.0))),
             (Self::Not, Int64) => (Op::EqI64, Some(Constant::int64(0))),
             (Self::Not, Uint64) => (Op::EqU64, Some(Constant::uint64(0))),
@@ -77,6 +75,7 @@ impl Test {
             (Self::BitNot, Double) => (Op::BitnotD, Some(Constant::double(0.0))),
             (Self::BitNot, Int64) => (Op::BitnotI64, Some(Constant::int64(0))),
             (Self::BitNot, Uint64) => (Op::BitnotU64, Some(Constant::uint64(0))),
+            (Self::Not, _) => (etype.logical_not(flags)?, None),
             _ => return None,
         })
     }
@@ -125,7 +124,7 @@ impl Checker<'_> {
         let Some(etype) = self.env.shape(&value.ty).map(|shape| shape.etype) else {
             return Ok(Value::unknown());
         };
-        if let Some((op, zero)) = test.opcode(etype) {
+        if let Some((op, zero)) = test.opcode(etype, self.env.flags_at(span.start)) {
             if test == Test::BitNot {
                 // The opcode `~` chose, which its node records for the lowering.
                 self.record.opcodes.insert((span.start, span.end), op);

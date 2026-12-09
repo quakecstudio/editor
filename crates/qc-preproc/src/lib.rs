@@ -32,6 +32,7 @@ mod fte_pragma;
 mod fte_print;
 pub(crate) mod fte_tables;
 mod fte_warning;
+mod gmqcc_options;
 mod source;
 
 #[cfg(test)]
@@ -1438,7 +1439,14 @@ impl<L: Loader> Preprocessor<L> {
     /// Defines [`Self::with_defines`]'s names (PRJ-5.4).
     fn define_module_names(&mut self) {
         let nowhere = FileId::new(u32::MAX);
-        for (name, value) in self.defines.clone() {
+        // GMQ-30: under GMQCC `ftepp_create`'s macros come first.
+        let mut defines = if self.dialect == Dialect::Gmqcc {
+            gmqcc_options::GmqccOptions::new(&self.command_line).predefined()
+        } else {
+            Vec::new()
+        };
+        defines.extend(self.defines.iter().cloned());
+        for (name, value) in defines {
             let body = if self.dialect.has_fteqcc_extensions() {
                 let at = FileSpan {
                     file: nowhere,
@@ -1781,8 +1789,9 @@ impl<L: Loader> Preprocessor<L> {
     /// `#`, which the parser then reads as it is; `None` when the `#` is gone, or when it went
     /// out with the name after it. The name is the one that touches the `#` in the text FTEQCC
     /// reads, a macro's body's as FTEQCC stored it included (QC-9.16).
+    /// GMQ-21.10: GMQCC's preprocessor writes such a `#` out as it is.
     fn explicit_use(&mut self, run: &mut Run, item: Item) -> Option<Item> {
-        if !self.dialect.has_fteqcc_extensions() || item.tok.kind != TokenKind::Punct(Punct::Hash) {
+        if self.dialect != Dialect::Fteqcc || item.tok.kind != TokenKind::Punct(Punct::Hash) {
             return Some(item);
         }
         // In the source a `#` before white space or a stop byte names nothing, and nothing

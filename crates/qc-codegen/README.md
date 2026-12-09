@@ -36,6 +36,10 @@ progs (QC-26).
   FTEF-14.95 of [`dialect-fteqcc.md`](../../docs/spec/dialect-fteqcc.md) (`program/merge.rs`,
   `embed.rs`); reacc's definitions and function records, FTEF-35.4, FTEF-35.5 and FTEF-35.7
   (`compile/reacc.rs`); and the CRC `#forcecrc` and `CodeSys` force, FTEF-12.5 and FTEF-35.3.
+  Under the GMQCC profile, the code GMQCC writes where it differs from FTEQCC's, of
+  [`dialect-gmqcc.md`](../../docs/spec/dialect-gmqcc.md): GMQ-13, GMQ-15, GMQ-16, GMQ-19,
+  GMQ-22, GMQ-23 and GMQ-25 to GMQ-28, the values of GMQ-31's enums, and GMQ-33's
+  intrinsics, folded or made as functions from the files the semantic model writes.
 - **Ported from:** id-Software/Quake-Tools@`c0d1b91c74eb654365ac7755bc837e497caaca73`,
   `qcc/pr_comp.c` (`PR_CompileFile`, `PR_ParseDefs`, `PR_ParseImmediateStatements`,
   `PR_ParseState`, `PR_ParseStatement`, `PR_Expression`, `PR_Term`, `PR_ParseValue`,
@@ -45,15 +49,17 @@ progs (QC-26).
   as [`docs/spec/inventory-l4.md`](../../docs/spec/inventory-l4.md) lists; and
   fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`, `engine/qclib/qcc_pr_comp.c`
   (`QCC_LoadFromArray`, `QCC_PR_ParseRefArrayPointer`, `QCC_PR_EmitArrayGetFunction`,
-  `QCC_PR_ArrayRecurseDivideRegular`), behaviour only, under ADR-0017.
+  `QCC_PR_ArrayRecurseDivideRegular`), behaviour only, under ADR-0017; and
+  graphitemaster/gmqcc@`888ad563c7ff825ef049105adc9142e46a7cfb83`, behaviour only, under
+  ADR-0017, its MIT notice kept in [`LICENSE-gmqcc.txt`](LICENSE-gmqcc.txt).
 - **Shipped:** yes.
 
 ## Input
 
 A module of a `qc_sema::Db` with no errors: its `ModuleIndex`, each function's `TypedBody`,
 each compiled file's declarations in compilation order (`qc_sema::order::FileOrder`), and the
-dialect it compiles under, which chooses the lowering (`lower/vanilla.rs`
-or `lower/fteqcc.rs`) and the passes (`back_end.rs`).
+dialect it compiles under, which chooses the lowering (`lower/vanilla.rs`, or `lower/fteqcc.rs`
+for FTEQCC and GMQCC) and the passes (`back_end.rs`).
 
 ## Output
 
@@ -67,7 +73,7 @@ or `lower/fteqcc.rs`) and the passes (`back_end.rs`).
 ## Public shape
 
 - `compile_module(db, input, name_of)`: compiles a module of a `qc_sema::Db` under its
-  dialect, vanilla or FTEQCC, each file named in the progs as `name_of` says (the name `progs.src` lists it by,
+  dialect, vanilla, FTEQCC or GMQCC, each file named in the progs as `name_of` says (the name `progs.src` lists it by,
   QC-27.17); a preprocessor, parser, semantic or compiler error stops it, with every
   diagnostic at a span of its source file.
 - `Compiled`: the `qc_progs::ProgsFile`, the text of `progdefs.h`, its CRC, the precache lists,
@@ -77,8 +83,9 @@ or `lower/fteqcc.rs`) and the passes (`back_end.rs`).
   `qc-entities` does. A body with an error keeps the statements it can lower: one that cannot
   be lowered, as one naming an unknown name, is left out with what it made, as the semantic
   model checks on at the next statement (FTEF-23.6; FTEQCC itself stops the function).
-- `CompileError`: the diagnostics, a dialect it does not compile (GMQCC), or an `Internal`
-  construct the semantic model should have refused or the compiler does not lower.
+- `CompileError`: the diagnostics, or an `Internal` construct the semantic model should have
+  refused or the compiler does not lower; `Internal::uncompiled` names a construct it does not
+  compile yet, which the build reports as such.
 
 ## What it is not, yet
 
@@ -87,7 +94,8 @@ every body of the rerelease codebases, the corpus mods that compile and the gene
 FTE's extended opcodes and the rest of FTEQCC are not lowered: among them a read through a
 pointer, a compound assignment to an element its setter stores, a builtin local, and casts
 that convert between basic types.
-`cargo xtask codegen-corpus <dir>...` compiles codebases under the FTEQCC profile.
+`cargo xtask codegen-corpus <dir>...` compiles codebases under the profile each declares, and
+`cargo xtask oracles gmqcc` runs GMQCC's own test programs compiled by GMQCC and by this crate.
 
 ## Tests
 

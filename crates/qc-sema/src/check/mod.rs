@@ -40,13 +40,14 @@ mod tests;
 use std::rc::Rc;
 
 use qc_diag::{Code, Span};
-use qc_lexer::LexFlags;
+use qc_lexer::{Dialect, LexFlags};
 use qc_progs::OpcodeTarget;
 use qc_syntax::CompilerFlags;
 use qc_syntax::ast::{self, AstNode as _};
 
 use crate::cast::{ConstType, Literal, Source};
 use crate::file_lists::Naming;
+use crate::intrinsic::Intrinsic;
 use crate::lower::LiteralValue;
 use crate::resolve::{AccessorFacts, FieldExpansion, Layout};
 use crate::symbol::{DefId, Definition};
@@ -67,6 +68,11 @@ pub(crate) trait Env {
     fn field_expansion(&self, span: Span) -> Option<&FieldExpansion>;
     /// The text of a string constant definition, its quotes removed (FTEF-33.1).
     fn string_text(&self, def: DefId) -> Option<String>;
+    /// The bytes of a string constant definition, its escapes read with `flags` (GMQ-28.1):
+    /// its text's Latin-1 bytes, as the lexer read them (QC-1.1).
+    fn string_bytes(&self, def: DefId, flags: qc_lexer::LexFlags) -> Option<Vec<u8>>;
+    /// The elements the braced initialiser of an array definition gives (GMQ-28.2).
+    fn initialised_elements(&self, def: DefId) -> Option<usize>;
     /// The accessor member `member` (empty for the indexer) of the accessor or class `ty`
     /// names, through a class's parents (FTEF-10.3).
     fn accessor(&self, ty: &Type, member: &str) -> Option<AccessorFacts>;
@@ -105,9 +111,23 @@ pub(crate) trait Env {
     /// `ty` through its typedefs: a typedef of a function type is that function type
     /// (FTEF-7.6).
     fn unaliased(&self, ty: &Type) -> Type;
-    /// GMQ-22.3: whether an element of an array of fields inside `e.( )` is the field the index
-    /// names, as GMQCC's array accessor gives it.
-    fn field_array_accessors(&self) -> bool;
+    /// Whether the module is GMQCC's, whose code differs from FTEQCC's where GMQ-24 on say.
+    fn gmqcc(&self) -> bool;
+    /// The dialect a literal's text is read again in (GMQ-29).
+    fn lex_dialect(&self) -> Dialect {
+        if self.gmqcc() {
+            Dialect::Gmqcc
+        } else {
+            Dialect::Fteqcc
+        }
+    }
+    /// Whether the function `def` is a builtin, initialised with a builtin number.
+    fn builtin(&self, def: DefId) -> bool;
+    /// GMQ-33.1: the function of the GMQCC intrinsic `intrinsic`, which the code at `span`
+    /// calls; until the intrinsics' file declares it, noted as wanted and `None`.
+    fn intrinsic(&mut self, intrinsic: Intrinsic, span: Span) -> Option<DefId>;
+    /// GMQ-33.3: the GMQCC intrinsic `def` is the function of, which a call folds.
+    fn intrinsic_of(&self, def: DefId) -> Option<Intrinsic>;
     /// Whether `ty` is a strict enum, `enum class`, whose values no cast takes (FTEF-19.10).
     fn strict_enum(&self, ty: &Type) -> bool;
     /// Whether the field `def` is the module's first, at offset 0 (FTEF-31.17).
@@ -949,10 +969,23 @@ pub enum Omission {
     Braces,
     /// The element at a constant index of a member array that starts at no word of its field.
     MemberArrayElement,
-    /// A field picked from an array of fields by a parenthesised index (GMQ-22.3).
-    PickedField,
     /// A frame cycle whose `self`, frame field or function is not defined (FTEF-18.43).
     FrameCycle,
+}
+
+impl std::fmt::Display for Omission {
+    /// What is left out, as the build names what it does not compile.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Braces => "braces that give a local its value part by part",
+            Self::MemberArrayElement => {
+                "an element of a member array that starts at no word of its field"
+            }
+            Self::FrameCycle => {
+                "a frame cycle whose `self`, frame field or function is not defined"
+            }
+        })
+    }
 }
 
 impl TypedBody {
@@ -1008,6 +1041,9 @@ pub(crate) enum SizeReader {
     /// integer, or a float or double with no fraction, else "Value is not an integer constant"
     /// (FTEF-6.36).
     IntConstExpr,
+    /// GMQCC's builtin number written as an expression (GMQ-15.2): an integer, or a float
+    /// truncated to one, neither below 0.
+    BuiltinNumber,
 }
 
 impl SizeReader {
@@ -1023,6 +1059,20 @@ impl SizeReader {
                 return c
                     .eval_int()
                     .ok_or((Code::E0360, "Unable to evaluate to numeric constant"));
+            }
+            Self::BuiltinNumber => {
+                let number = match c.ty {
+                    ConstType::Integer => Some(c.i()),
+                    // `builtin_num = number->m_constval.vfloat;` truncates before `modff`.
+                    ConstType::Float => c.eval_int(),
+                    _ => {
+                        return Err((Code::E0209, "builtin number must be an integer constant"));
+                    }
+                };
+                return number.filter(|&n| n >= 0).ok_or((
+                    Code::E0209,
+                    "builtin number must be an integer greater than zero",
+                ));
             }
             Self::IntConstExpr => match c.ty {
                 ConstType::Integer | ConstType::Uint => Some(c.i()),
@@ -1040,6 +1090,10 @@ impl SizeReader {
         match self {
             Self::DefArray => (Code::E0366, "Array length is not a constant"),
             Self::IntConstExpr => (Code::E0262, "Value is not an integer constant"),
+            Self::BuiltinNumber => (
+                Code::E0209,
+                "builtin number must be a compile time constant",
+            ),
         }
     }
 }
@@ -1048,7 +1102,9 @@ impl SizeReader {
 /// scope by `reader` and folded. The size, when it is one.
 pub(crate) fn array_length(env: &mut dyn Env, expr: &ast::Expr, reader: SizeReader) -> Option<u32> {
     let mut checker = expr::Checker::new(env);
-    checker.global = true;
+    // GMQ-15.2: GMQCC builds a builtin number's expression without writing a statement, so
+    // nothing in it is an error of global scope; only its value is judged.
+    checker.global = reader != SizeReader::BuiltinNumber;
     checker.array_length(expr, reader).ok().flatten()
 }
 

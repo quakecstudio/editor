@@ -47,6 +47,8 @@ pub(crate) struct RawBody {
     /// The names the body's `typedef`s define, each from where it stands to the end of its block;
     /// a local's type may be one defined before it there (FTEF-19.20, FTEF-20.15).
     pub typedefs: Vec<(String, Span)>,
+    /// FTEF-19.94: the type each of the body's `typedef`s names, with where it is seen.
+    typedef_types: BodyTypedefs,
     /// The next think functions the body's `state` statements name, each with its span, which
     /// `QCC_PR_ParseState` declares as a header's (FTEF-20.5).
     pub next_thinks: Vec<(String, Span)>,
@@ -211,7 +213,36 @@ impl Type {
             body.lower_block(&block, cx, Flow::default());
         }
         body.written_types = written_types(fn_body.syntax(), cx);
+        // FTEF-19.94: a type a body's `typedef` names is that typedef's from it to its block's
+        // end.
+        for local in &mut body.locals {
+            local.ty = body.typedef_types.named(&local.ty, local.span.start);
+        }
+        for (at, ty) in &mut body.written_types {
+            *ty = body.typedef_types.named(ty, *at);
+        }
         body
+    }
+}
+
+/// FTEF-19.94: the types a body's `typedef`s name, each with its name and where it is seen.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+struct BodyTypedefs(Vec<(String, Span, Type)>);
+
+impl BodyTypedefs {
+    /// `ty`, at offset `at`, as the latest typedef of its name seen there names it, as
+    /// `QCC_TypeForName` takes a typedef of the function being compiled before a file's.
+    fn named(&self, ty: &Type, at: usize) -> Type {
+        let Type::Named(name) = ty else {
+            return ty.clone();
+        };
+        self.0
+            .iter()
+            .rev()
+            .find(|(typedef, seen, _)| {
+                typedef.as_str() == name.as_ref() && (seen.start..seen.end).contains(&at)
+            })
+            .map_or_else(|| ty.clone(), |(_, _, named)| named.clone())
     }
 }
 
@@ -241,6 +272,10 @@ pub(super) fn written_types(node: &SyntaxNode, cx: Cx<'_>) -> Vec<(usize, Type)>
 /// The parameter names come from the `FunctionType`'s `ParamList`; the semantic types come
 /// from the same list, matched by position to [`Type::from_ast`]'s view of the function
 /// type (QC-10.3). An FTEQCC parameter may have no name (FTEF-15.3); it declares nothing.
+/// FTEF-19.93: the name FTEQCC gives a body's unnamed parameter, before its index from 0
+/// (`QC_snprintfz(pr_parm_names[u], sizeof(pr_parm_names[u]), "$arg_%u", u);`).
+const UNNAMED_PARAM: &str = "$arg_";
+
 fn collect_params(
     fn_ty: &Type,
     fn_body: &ast::FunctionBody,
@@ -263,6 +298,11 @@ fn collect_params(
     // of function type also writes; FTEQCC keeps each parameter's own name.
     let qcc_names = (!cx.dialect.has_fteqcc_extensions()).then(|| param_list.qcc_parm_names());
     for (index, param) in param_list.params().enumerate() {
+        let param_type = |index: usize| {
+            fty.and_then(|f| f.params.get(index).cloned())
+                .or_else(|| param.ty().map(|t| cx.ty(&t)))
+                .unwrap_or(Type::Unknown)
+        };
         let name = match &qcc_names {
             Some(names) => names.get(index).cloned().flatten(),
             None => param.name(),
@@ -274,19 +314,25 @@ fn collect_params(
                 && param
                     .ty()
                     .is_some_and(|t| cx.ty(&t) == Type::Simple(SimpleType::Void));
-            if !lone_void {
-                unnamed.push((index.saturating_add(1), param.syntax().span()));
+            if lone_void {
+                continue;
+            }
+            unnamed.push((index.saturating_add(1), param.syntax().span()));
+            // FTEF-19.93, GMQ-23.3: FTEQCC names it `$arg_N` and GMQCC makes it a local as
+            // any parameter, so it takes its words before the parameters after it.
+            if qcc_names.is_none() {
+                out.push(RawParam {
+                    name: format!("{UNNAMED_PARAM}{index}"),
+                    span: param.syntax().span(),
+                    ty: param_type(index),
+                });
             }
             continue;
         };
-        let ty = fty
-            .and_then(|f| f.params.get(index).cloned())
-            .or_else(|| param.ty().map(|t| cx.ty(&t)))
-            .unwrap_or(Type::Unknown);
         out.push(RawParam {
             name: name_token.text_lossless(),
             span: name_token.span(),
-            ty,
+            ty: param_type(index),
         });
     }
 }
@@ -360,9 +406,21 @@ impl RawBody {
         for td in block_typedefs(block.syntax()) {
             self.diagnostics
                 .extend(typedef_diagnostics(&td, cx, TypedefScope::Body));
-            for name in td.declarators().filter_map(|d| d.name()) {
+            let base = td
+                .syntax()
+                .children()
+                .find_map(ast::Type::cast)
+                .map(|t| cx.ty(&t));
+            for declarator in td.declarators() {
+                let Some(name) = declarator.name() else {
+                    continue;
+                };
                 let seen = Span::new(name.span().start, block.syntax().span().end);
                 self.typedefs.push((name.text_lossless(), seen));
+                if let Some(base) = &base {
+                    let ty = declarator_type(base, &declarator, cx);
+                    self.typedef_types.0.push((name.text_lossless(), seen, ty));
+                }
             }
         }
     }
@@ -470,8 +528,8 @@ impl RawBody {
             | ast::Stmt::Continue(_)
             | ast::Stmt::Empty(_)
             | ast::Stmt::Label(_)
-            | ast::Stmt::Goto(_)
             | ast::Stmt::Exit(_) => {}
+            ast::Stmt::Goto(goto) => goto_conditions(goto.target(), cx, &mut self.uses),
             // FTEF-20.5: an `asm` statement's `local` declarations define locals; its operands are
             // code generation's (FTEF-19.63).
             ast::Stmt::Asm(asm) => {
@@ -665,4 +723,21 @@ fn block_typedefs(node: &qc_syntax::SyntaxNode) -> Vec<ast::TypedefDecl> {
 /// `QCC_PR_ParseDefs` assumes.
 pub(super) fn omitted_type() -> Type {
     Type::Named(std::rc::Rc::from(CScalar::Integer.name()))
+}
+
+/// GMQ-19.3: the uses of the conditions of a computed `goto`'s target, which are values; its
+/// arms name labels, and a plain `goto` has none.
+fn goto_conditions(target: Option<ast::Expr>, cx: Cx<'_>, uses: &mut Vec<RawUse>) {
+    match target {
+        Some(ast::Expr::Paren(paren)) => goto_conditions(paren.expr(), cx, uses),
+        Some(ast::Expr::Ternary(ternary)) => {
+            if let Some(condition) = ternary.condition() {
+                lower_expr(&condition, cx, uses);
+            }
+            let (a, b) = ternary.arms();
+            goto_conditions(a, cx, uses);
+            goto_conditions(b, cx, uses);
+        }
+        _ => {}
+    }
 }

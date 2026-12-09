@@ -2,7 +2,9 @@
 
 //! FTEF-19 Definitions as FTEQCC makes them: the tests that pin `docs/spec/dialect-fteqcc.md`, section FTEF-19.
 
-use qc_progs::opcode::Opcode::{Done, StoreF};
+use qc_progs::opcode::Opcode::{
+    AddF, Address, Done, LoadF, LoadFld, StoreF, StoreS, StoreV, StorepF,
+};
 use qc_progs::{Op, PROGS_DEF_SAVEGLOBAL, ProgsFile, Statement};
 
 use crate::CompileError;
@@ -582,6 +584,35 @@ fn stored_conversions_lower() {
     }
 }
 
+// spec FTEF-19.55: a float operand of a vector operator is cast to a vector, each component
+// the float, so a constant's operation folds over all three components
+#[test]
+fn a_float_operand_of_a_vector_operator_is_cast_to_each_component() {
+    let p = fte_progs("vector v, w;\nvoid() f = { v = '5 2 5' ^ 10; w = '1 2 3' ^ 6 ^ 3; };\n");
+    let stored: Vec<_> = body(&p, "f")
+        .iter()
+        .filter(|s| s.op == u32::from(StoreV.number()))
+        .map(|s| words(&p, s.a, 3))
+        .collect();
+    let expected = [[15.0_f32, 8.0, 15.0], [4.0, 7.0, 6.0]].map(|v| v.map(f32::to_bits).to_vec());
+    assert_eq!(stored, expected);
+}
+
+// spec FTEF-13.14: a character constant of a UTF-8 sequence, in an expression or a global's
+// initialiser, is the sequence's code, as the lexer reads the source's bytes
+#[test]
+fn a_utf8_character_constant_is_its_code() {
+    let p = fte_progs("float g, h = '\u{2211}';\nvoid() f = { g = '\u{2211}' + 0; };\n");
+    let f = body(&p, "f");
+    let store = f
+        .iter()
+        .find(|s| s.op == u32::from(StoreF.number()))
+        .unwrap();
+    let code = [8721.0_f32.to_bits()];
+    assert_eq!(words(&p, store.a, 1), code);
+    assert_eq!(words(&p, global(&p, "h"), 1), code);
+}
+
 // spec FTEF-19.69: the variant FTEQCC defines for an unknown name, after the error, is read as
 // nothing; the lowering stops at it.
 #[test]
@@ -589,4 +620,130 @@ fn unknown_names_are_not_lowered() {
     let source = "#pragma target fte\nfloat g;\nvoid() t = { g = g - (unknown * 0.5); };\n";
     let report = fteqcc_report(source.as_bytes());
     assert_eq!(report.lowered, 0, "{report:?}");
+}
+
+// spec FTEF-19.91: a `static` local's constant value is its initial value, converted to its
+// type, and the function stores nothing to it
+#[test]
+fn a_static_locals_value_is_its_initial_value() {
+    let p = fte_progs(
+        "float g; string t;\nvoid() f = { static float x = 5; static string s = \"a\"; \
+         static float y = 2i; g = x + y; t = s; };\n",
+    );
+    let (x, s, y) = (global(&p, "x"), global(&p, "s"), global(&p, "y"));
+    assert_eq!(words(&p, x, 1), [5.0_f32.to_bits()]);
+    assert_eq!(words(&p, y, 1), [2.0_f32.to_bits()]);
+    assert_eq!(string(&p, i32::try_from(words(&p, s, 1)[0]).unwrap()), "a");
+    assert_eq!(
+        body(&p, "f"),
+        [
+            st(AddF, x, y, global(&p, "g")),
+            st(StoreS, s, global(&p, "t"), 0),
+            st(Done, 0, 0, 0),
+        ]
+    );
+}
+
+// spec FTEF-19.94: a typedef in a body names its type to its block's end, before the file's
+// typedef of the name, and a definition made before it keeps its type
+#[test]
+fn a_bodys_typedef_names_its_type_in_its_block() {
+    let p = fte_progs(
+        "typedef string(float a) F; F g = #2; string s; vector r;\n\
+         void() f = { typedef float F; F a; a = 0; s = g(a); \
+         { typedef vector V; V v; v = '1 2 3'; r = v; } };\n",
+    );
+    let f = body(&p, "f");
+    let (a, v) = (global(&p, "a"), global(&p, "v"));
+    assert!(f.contains(&st(StoreF, a, 4, 0)), "{f:?}");
+    assert!(f.contains(&st(StoreV, v, global(&p, "r"), 0)), "{f:?}");
+}
+
+// spec FTEF-18.44: `...T` is a field of a field of a field, read through three times
+#[test]
+fn a_field_of_a_field_of_a_field_is_read_through() {
+    let p = fte_progs(
+        "entity self; .float f; ..float fp; ...float fpp; float g;\n\
+         void(entity e, ...float pp) t = { g = e.(e.(e.pp)); };\n",
+    );
+    let loads = body(&p, "t")
+        .iter()
+        .filter(|s| s.op == u32::from(LoadFld.number()) || s.op == u32::from(LoadF.number()))
+        .count();
+    assert_eq!(loads, 3);
+}
+
+// spec FTEF-19.92: a vector, a vector local and a `.vector` field declared through a typedef
+// have their components, as `QCC_PR_DummyDef` tests the type the typedef names.
+#[test]
+fn a_typedef_of_a_vector_has_its_components() {
+    let p = fte_progs(
+        "typedef vector T;\nT w;\n.T v;\nentity e;\n\
+         void() f = { local T l; w_y = 1; e.v_z = 2; l_x = 3; w = l; };\n",
+    );
+    let (w, l, e, v) = (
+        global(&p, "w"),
+        global(&p, "l"),
+        global(&p, "e"),
+        global(&p, "v"),
+    );
+    let f = body(&p, "f");
+    let (one, field, pointer, two, three) = (f[0].a, f[1].b, f[1].c, f[2].a, f[3].a);
+    // The `.vector` field's `v_z` is its third word.
+    assert_eq!(
+        words(&p, field, 1),
+        words(&p, v, 1).iter().map(|z| z + 2).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        f,
+        [
+            st(StoreF, one, w + 1, 0),
+            st(Address, e, field, pointer),
+            st(StorepF, two, pointer, 0),
+            st(StoreF, three, l, 0),
+            st(StoreV, l, w, 0),
+            st(Done, 0, 0, 0),
+        ]
+    );
+}
+
+// spec FTEF-19.92: a field of a typedef of a function type is called, and an array of fields
+// of a typedef of `entity` read and stored, as the type the typedef names
+#[test]
+fn a_field_of_a_typedef_is_a_field_of_its_type() {
+    let compiled = |types: &str| {
+        let source = format!(
+            "{types}\nentity e; vector v; float s;\n\
+             void() f = {{ v = e.ev(e); e.lw[s] = e; if (e.lw[s]) s = 1; }};\n"
+        );
+        body(&fte_progs(&source), "f")
+    };
+    let named = compiled("typedef vector(entity a) fn_t; typedef entity W; .fn_t ev; .W lw[4];");
+    assert!(named.len() > 8, "{named:?}");
+    assert_eq!(
+        named,
+        compiled(
+            "typedef vector(entity a) fn_t; typedef entity W; .vector(entity a) ev; .entity lw[4];"
+        )
+    );
+}
+
+// spec FTEF-19.93: an unnamed parameter of a body is the local `$arg_N`, before the parameters
+// after it
+#[test]
+fn an_unnamed_parameter_takes_its_words_before_the_next() {
+    let compiled = |first: &str| {
+        let progs = fte_progs(&format!(
+            "float g; float f(float{first}, float b) {{ g = b; return 1; }}\n"
+        ));
+        let names: Vec<String> = progs
+            .global_defs
+            .iter()
+            .map(|d| string(&progs, d.s_name))
+            .collect();
+        (body(&progs, "f"), names)
+    };
+    let (unnamed, names) = compiled("");
+    assert!(names.iter().any(|n| n == "$arg_0"), "{names:?}");
+    assert_eq!(unnamed, compiled(" a").0);
 }

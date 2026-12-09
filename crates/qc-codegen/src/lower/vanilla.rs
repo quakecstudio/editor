@@ -286,6 +286,7 @@ impl<'t> Vanilla<'t> {
             | Expr::Length
             | Expr::Autocvar
             | Expr::Spawn
+            | Expr::VaArg
             | Expr::Index
             | Expr::Empty
             | Expr::Braces

@@ -26,8 +26,11 @@ From the design document's Summary and goals (`GOAL-1` to `GOAL-6`):
 - One Rust codebase, signed native builds for macOS (Apple silicon), Windows and Linux, and no crashes
   in shipped code.
 
-Some goals are reached only after the MVP: GMQCC, CSQC and MenuQC are in the post-MVP backlog,
-and the map editor is Phases 5 to 7.
+Some goals are reached only after the MVP, in the post-MVP backlog: GMQCC, CSQC and MenuQC
+modules are now read, resolved and compiled ([L-02](https://github.com/quakecstudio/editor/issues/186),
+[L-09](https://github.com/quakecstudio/editor/issues/193),
+[L-90](https://github.com/quakecstudio/editor/issues/1169); [compatibility.md](compatibility.md)
+lists Xonotic's server, client and menu programs), and the map editor is Phases 5 to 7.
 
 ## Non-goals for v1
 
@@ -37,7 +40,7 @@ v1; where a later issue exists it is linked.
 | Non-goal | Status | Link |
 | --- | --- | --- |
 | Quake 2 and Quake 3 map formats, and writing Half-Life's | Not planned. The map editor reads and writes Quake .map (standard and Valve 220) and writes BSP29, BSP2 and .lit only. Reading Half-Life's BSP version 30 and WAD3 is planned for Phase 5, after the MVP (MAP-24) | [Design doc: Non-goals for v1](design/design-doc.md#summary-and-goals), [Map editor](design/design-doc.md#map-editor) |
-| GMQCC-only syntax | Read and resolved by the language model; not compiled yet | [L-10](https://github.com/quakecstudio/editor/issues/194) spec, [L-02](https://github.com/quakecstudio/editor/issues/186) language model, [L-90](https://github.com/quakecstudio/editor/issues/1169) compiler |
+| GMQCC-only syntax | Read, resolved and compiled: Xonotic's three programs compile, and GMQCC's own test programs print what GMQCC's do but for the differences `oracles/gmqcc/divergences.toml` lists | [L-10](https://github.com/quakecstudio/editor/issues/194) spec, [L-02](https://github.com/quakecstudio/editor/issues/186) language model, [L-90](https://github.com/quakecstudio/editor/issues/1169) compiler |
 | A web/WASM build | Planned after the MVP; the UI framework, egui, supports it ([ADR-0003](adr/0003-ui-framework.md)) | [L-07](https://github.com/quakecstudio/editor/issues/191) |
 | Japanese and Chinese input through a real input method, recorded | After the MVP; the editor takes IME events and is tested with synthetic ones (UI-4) | [P2-151](https://github.com/quakecstudio/editor/issues/644) |
 | Quake 2 or Quake 3 game code | Not planned. QuakeC Studio targets QuakeC (progs.dat, csprogs.dat, menu.dat) only | [Design doc: Non-goals for v1](design/design-doc.md#summary-and-goals) |

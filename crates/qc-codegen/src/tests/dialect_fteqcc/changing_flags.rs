@@ -1091,3 +1091,21 @@ fn a_default_declared_later_is_made_with_its_own_files_flags() {
         .unwrap();
     assert_ne!(words(&out, stored.a, 1), [0]);
 }
+
+// spec FTEF-21.48: an alias is a definition of its own name at the words of what it names, a
+// vector alias's components at the target's words
+#[test]
+fn an_alias_is_a_definition_at_its_targets_words() {
+    let p = fte_progs(
+        "#pragma flag enable attributes\nfloat a; vector v;\n\
+         [[alias(\"a\")]] float b;\n\
+         [[alias(\"v\")]] vector w;\n\
+         void() main = { b = 1; w_y = 2; };\n",
+    );
+    let (a, v) = (global(&p, "a"), global(&p, "v"));
+    assert_eq!(global(&p, "b"), a);
+    assert_eq!(global(&p, "w"), v);
+    assert_eq!(global(&p, "w_y"), v + 1);
+    let main = body(&p, "main");
+    assert_eq!((main[0].b, main[1].b), (a, v + 1), "{main:?}");
+}

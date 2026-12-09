@@ -3256,6 +3256,22 @@ declares parameters without names or with `optional` and `__out`.
   string...cmdargc) { float n = cmdargc; }` reads it. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
   `QCC_PR_ParseFunctionType`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseImmediateStatements`.
+- **FTEF-15.13** The bodies of a function `accumulate` marks are one function, its record made at
+  its first body and its code each body's statements in the order they are compiled, one `DONE`
+  after the last. `QCC_PR_ParseImmediateStatements` resumes the function at each body,
+  `QCC_PR_ResumeFunction(f);`, which copies the statements kept so far back (`memcpy(statements
+  +f->code, f->statements, ...)`), and keeps them again at its end (`f->statements =
+  qccHunkAlloc(...); ... numstatements = f->code;`); `QCC_PR_FinaliseFunctions` ends each
+  (`QCC_PR_Statement (&pr_opcodes[OP_DONE], ...)`). A later body names the first's parameters by
+  its own names, by position, and copies no parameter again: `mergeargs = !!f->firstlocal;` then
+  `for (u=0, p=0, arg=f->firstlocal ; u<type->num_parms; u++, arg =
+  arg->deftail->nextlocal) { QCC_PR_DummyDef(type->params[u].type, pr_parm_names[u], pr_scope,
+  0, arg, 0, true, GDF_PARAMETER); }`, the copy from the slots past the eighth being in the
+  other branch. So `entity f(entity t, ..., float j) { return t; }; __accumulate entity f(entity
+  t, ..., float j) { g = j; };`, `j` the ninth, is `STORE_F $parm8, j`, `RETURN t`, `STORE_F j,
+  g`, `DONE`, as the pinned FTEQCC compiles it (2026-12-08). Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ResumeFunction`, `QCC_PR_ParseImmediateStatements`, `QCC_PR_FinaliseFunctions`.
 ## FTEF-16 Statements and expressions
 
 **Source:** `qcc_pr_comp.c`, `QCC_PR_ParseStatement`, `QCC_PR_RefTerm`, `QCC_PR_ParseRefValue`
@@ -3901,6 +3917,16 @@ the pinned FTEQCC and compared.
   starts a FrikQCC-style label: `l: ; l: x;` defines `x`, and `l: ; l: ;` is the error `E0201`
   `invalid label name ";"` (`QCC_PR_ParseError(ERR_BADLABELNAME, "invalid label name \"%s\"",
   pr_token);`), which a `:` before any token that is no name is.
+- **FTEF-18.44** `...` before a type, with no `(` after it, is a field of a field of a field:
+  `QCC_PR_ParseType` reads `if (QCC_PR_PeekToken ("...") ) //this is getting stupid` as three
+  field levels, and a parameter list reads `...` then a type the same way (`if
+  (QCC_PR_CheckToken ("...")) { t = QCC_PR_ParseType(false, true, false); ... else { //its a
+  ... followed by a type... t = QCC_PR_FieldType(t); t = QCC_PR_FieldType(t); t =
+  QCC_PR_FieldType(t); }`), where `...` and no type is the variadic arguments (FTEF-15.3). So
+  `...float fpp;` is a global and `void try(entity e, ...float pp)` a parameter of that type.
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_ParseType` and `QCC_PR_ParseFunctionType`; checked against the pinned FTEQCC with
+  GMQCC's `tests/dots.qc` (2026-12-08).
 
 ## FTEF-19 Definitions as FTEQCC makes them
 
@@ -4730,6 +4756,50 @@ pinned FTEQCC gives it with every warning on but those `QCC_SetDefaultProperties
   with `[1, Z]` is `OP_STATE` of the frame and `Z`. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseState`, `QCC_SRef_IsNull`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-19.91** A `static` local's constant value (FTEF-19.70) is its initial value, converted
+  to its type, and the function stores nothing to it: `QCC_PR_GenerateInitializerType` writes
+  a static's value to its words as a global's (`if (basedef && (!basedef->scope ||
+  basedef->constant || basedef->isstatic))`). So `void() f = { static float x = 5; static
+  string s = "a"; static float y = 2i; g = x + y; t = s; };` gives `x` the word 5.0, `s` the
+  string "a" and `y` 2.0, and `f` is `ADD_F x, y, g` and `STORE_S s, t`. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_GenerateInitializerType`; checked against the pinned FTEQCC (2026-12-08).
+- **FTEF-19.92** A global, a local or a parameter whose type is a typedef of `vector` has its
+  components `_x`, `_y` and `_z` (QC-11.7), and so does a field of such a typedef: a field of
+  a typedef of a basic type is a field of that type. A typedef's type is the type it names,
+  and `QCC_PR_DummyDef` makes the components from it: `else if (type->type == ev_vector &&
+  !arraysize) { //do the vector thing. QC_snprintfz(newname, sizeof(newname), "%s_x",
+  def->name);`. So `typedef vector T; T w; .T v; entity e; void() f = { local T l; w_y = 1;
+  e.v_z = 2; l_x = 3; w = l; };` gives `f` `STORE_F 1, w_y`, `ADDRESS e, v_z`, `STOREP_F`,
+  `STORE_F 3, l_x` and `STORE_V l, w`, with `v_z` the field's third word. A field of a typedef
+  of a function type is a field of that function type, and an array of fields of a typedef of
+  `entity` one of `.entity`: `e.ev(e)` of `.fn_t ev` with `typedef vector(entity a) fn_t` calls
+  as `.vector(entity a) ev` does, and `e.lw[s]` of `.W lw[4]` with `typedef entity W` reads and
+  stores as `.entity lw[4]` does. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_DummyDef`; checked against the pinned FTEQCC (2026-12-08).
+- **FTEF-19.93** A parameter of a function with a body that has no name is still a parameter:
+  besides the warning (FTEF-19.1), `QC_snprintfz(pr_parm_names[u], sizeof(pr_parm_names[u]),
+  "$arg_%u", u);` names it, counted from 0, and `parm = QCC_PR_GetSRef (type->params[u].type,
+  pr_parm_names[u], pr_scope, 2, 0, 0);` makes it a local as any parameter. So its words come
+  before the parameters after it, which the engine copies into the locals by position:
+  `float f(float, float b) { g = b; return 1; }` has the locals `$arg_0` and then `b`, and `g =
+  b` reads the second. A lone `void` is no parameter (FTEF-15.3). Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseImmediateStatements`; checked against the pinned FTEQCC (2026-12-08).
+- **FTEF-19.94** A `typedef` in a function body names its type to the end of its block (after
+  it, the name is no type: `{ typedef vector V; } V v;` is "Unknown value \"V\"."), before a
+  file's typedef of the same name, and leaves the file's alone: it is made with
+  `type->scope = pr_scope;`, "Cannot redeclare typedef" is only for one of the same scope (`if
+  (old && old->scope == pr_scope)`), and `QCC_TypeForName` passes over a typedef of another
+  function (`while (t && t->scope) { if (t->scope == pr_scope) break; t =
+  pHash_GetNext(&typedeftable, name, t); }`). A definition made before it keeps the type it was
+  made with, so `typedef string(float a) F; F g = #2; void f() { typedef float F; F a; a = 0;
+  g(a); }` gives `a` a float and calls `g` with it. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseDefs`, and `engine/qclib/qcc_pr_lex.c`, `QCC_TypeForName`; checked against the
+  pinned FTEQCC with GMQCC's `tests/typedefs.qc` (2026-12-08).
+
 ## FTEF-20 Keywords
 
 **Source:** `qcc_pr_lex.c`, `QCC_PR_CheckKeyword`, `QCC_PR_CheckName`, `QCC_PR_ParseType` and
@@ -5384,6 +5454,18 @@ after it. The preprocessor cannot know the second: the block is the parser's.
   `pr_scope->name`, a member function's `CLASS::NAME`. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseImmediateStatements`, `QCC_UngenerateStatements`.
+- **FTEF-21.48** The definition `alias(TARGET)` gives is written at the words of what `TARGET`
+  names: `QCC_PR_DummyDef(type, name, externfnc?NULL:pr_scope, arraysize, def, 0, true,
+  gd_flags)` passes the target as its `rootsymbol`, whose offset it takes (`while (rootsymbol &&
+  rootsymbol->symbolheader != rootsymbol) { ofs += rootsymbol->ofs; ...}`, `def->ofs = ofs +
+  ...`), with the alias's own name and type, so it allocates nothing. A `vector` alias's
+  components are made with it, as any vector's (`else if (type->type == ev_vector && !arraysize)
+  { //do the vector thing.` `"%s_x"` and so on), each at its word of the target's storage: a
+  `[[alias("v")]] vector w;` gives `w_x`, `w_y` and `w_z`, reading `v`'s words. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseDefs` and `QCC_PR_DummyDef`; the pinned FTEQCC with `#pragma flag enable
+  attributes` runs GMQCC's `tests/aliases.qc` to the output it expects (2026-12-09).
+
 ## FTEF-22 The flags and the target the casts read
 
 **Source:** `qcc_pr_comp.c`, `QCC_TryEvaluateCast`, `QCC_EvaluateCast`, `QCC_SupplyConversion`,
@@ -6146,6 +6228,33 @@ as far as they report.
   statements are FTEQCC's. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_StatementFlags` (`OP_RSHIFT_I`), `QCC_CollapseStore`;
   checked against the pinned FTEQCC (2026-12-06).
+- **FTEF-27.29** `a >< b` on a target with no `OP_CROSS_V` takes a vector temporary first
+  (`var_c = QCC_GetTemp(type_vector);`), then makes each of its words, in order, the `OP_SUB_F`
+  of two `OP_MUL_F` of the operands' other words, stored to the word (`t =
+  QCC_PR_Statement(&pr_opcodes[OP_SUB_F], QCC_PR_Statement(&pr_opcodes[OP_MUL_F],
+  QCC_MakeSRef(var_a.sym, var_a.ofs+1, type_float), QCC_MakeSRef(var_b.sym, var_b.ofs+2,
+  type_float), NULL), QCC_PR_Statement(&pr_opcodes[OP_MUL_F], QCC_MakeSRef(var_a.sym,
+  var_a.ofs+2, type_float), QCC_MakeSRef(var_b.sym, var_b.ofs+1, type_float), NULL), NULL);
+  QCC_PR_StatementFlags(&pr_opcodes[OP_STORE_F], t, QCC_MakeSRef(var_c.sym, var_c.ofs+0,
+  type_float), NULL, flags&STFL_DISCARDRESULT);`, and so for words 1 and 2), the store folded
+  into the subtraction. The pinned build reads the two products in source order. So on id's
+  target `v = a >< b;` is `MUL_F a_y, b_z, t1`, `MUL_F a_z, b_y, t2`, `SUB_F t1, t2, c_x`, then
+  `a_z * b_x - a_x * b_z` to `c_y` and `a_x * b_y - a_y * b_x` to `c_z` the same way, and
+  `STORE_V c, v`. Xonotic's `lib/draw.qh` writes it. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_StatementFlags` (`OP_CROSS_V`); checked against the pinned FTEQCC (2026-12-08).
+- **FTEF-27.30** `a <=> b` of two floats on a target with no `OP_SPACESHIP_F` is "basically
+  just a subtraction-with-fsign": `var_a = QCC_PR_Statement(&pr_opcodes[OP_SUB_F], var_a, var_b,
+  NULL);`, then `OP_GT_F` of the difference and 0 into the value, an `IFNOT` of the difference's
+  `OP_LT_F` with 0 (`QCC_Generate_OP_IFNOT`, so `IFNOT_F` where the target has it or `iffloat`
+  is on, else `IFNOT_I`), and `OP_STORE_F` of -1 into the value, which the `IFNOT` jumps past:
+  -1, 0 or 1. FTEQCC holds the value in a local it names `ternary` (`//hack: make local, not
+  temp. this prevents assignment/temp folding...`) and its `OP_LT_F` takes the difference's
+  temporary; this port holds the value in a temporary of its own and gives the `OP_LT_F` its
+  own, the same statements otherwise. The `QCC_SRef_EvalConst(var_c)` fold reads the result
+  operand, which no caller passes, so constants are not folded. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_StatementFlags` (`OP_SPACESHIP_F`); checked against the pinned FTEQCC (2026-12-08).
 
 ## FTEF-28 The warnings of an emitted comparison
 
@@ -6419,6 +6528,14 @@ whether it is the result of a postfix `++` or `--`. The semantic model checks as
   packed member. A step of a constant is the error "++ operator on read-only value" first.
   Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_Term`, `QCC_DefToRef`;
   checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-29.26** A target in parentheses is the reference they hold, so `(e.f) = x;`,
+  `((e).f) = 2;`, `(x) = 3;` and `(e.f) += x;` are stored and updated as the same targets
+  without them: `QCC_PR_RefTerm` reads `(` and an expression as `r = QCC_PR_RefExpression(retbuf,
+  TOP_PRIORITY, 0); QCC_PR_Expect (")");` and returns `r`. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_RefTerm`; checked against the pinned FTEQCC (2026-12-08): `ADDRESS`, `STOREP_F`,
+  `ADDRESS`, `STOREP_F`, `STORE_F` for the first three, `LOAD_F`, `ADD_F`, `ADDRESS`, `STOREP_F`
+  for the last.
 ## FTEF-30 Terms
 
 **Source:** `qcc_pr_comp.c`, `QCC_PR_RefTerm`, `QCC_PR_GenerateLogicalTruth`,
@@ -6602,6 +6719,16 @@ reference are FTEF-31's.
   from `basictypenames[]`. The flags `ifvector` and `vectorlogic` are kept for it (FTEF-21.1).
   The conditional operator's test is checked; the statements' (FTEF-18) are the statement
   checks'.
+- **FTEF-30.22** `-Ftrue-empty-strings` (in any case, `-F` read with `strnicmp`) sets
+  `flag_brokenifstring`, which no row of `compiler_flag[]` names, so no `#pragma flag` sets it,
+  and `-Fno-true-empty-strings` clears it: `else if (!stricmp(arg, "true-empty-strings"))
+  flag_brokenifstring = state;` (`qccmain.c`). Under it a string's logical truth, logical not and
+  bitwise not test its word as an entity's are tested, `flag_brokenifstring?OP_NE_E:OP_NE_S` in
+  `QCC_PR_GenerateLogicalTruth` and `flag_brokenifstring?OP_NOT_ENT:OP_NOT_S` in
+  `QCC_PR_GenerateLogicalNot` and `QCC_PR_GenerateBitwiseNot` (`qcc_pr_comp.c`), so an empty
+  string, whose word is not 0, is true: `!""` is 0. GMQCC's test `tests/truth.qc` under
+  `-std=fteqcc -ftrue-empty-strings` prints `0 on !!on` for `""`.
+
 ## FTEF-31 References
 
 **Source:** `qcc_pr_comp.c`, `QCC_PR_ParseRefArrayPointer`, `QCC_RefToDef`,
@@ -7113,6 +7240,36 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   an address at a constant index is the immediate `QCC_MakeGAddress` makes, with no statement
   (FTEF-21.36). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GenerateAddressOf`; checked against the pinned FTEQCC
   (2026-12-06).
+- **FTEF-31.49** On a target with no `OP_LOADA_F`, such as id's, an element of an entity's array
+  of fields at an index that is no constant, `e.arr[i]` or `e.(arr[i])`, is the field the array's
+  `ArrayGet*` gives: `QCC_LoadFromArray` takes no opcode there (`if (accel == 2 &&
+  !QCC_OPCodeValid(&pr_opcodes[OP_LOADA_F])) accel = ...?3:1;`, then `accel =
+  QCC_OPCodeValid(&pr_opcodes[OP_LOADA_F])?2:0;`) and calls `QCC_PR_GetSRef(NULL,
+  qcva("ArrayGet*%s", QCC_GetSRefName(base)), ...)`. The entity's field is then read, stored or
+  updated at the call's value, which a call in the value is copied around: `x = e.arr[i]` is
+  `STORE_F i, PARM0; CALL1 ArrayGet*arr; LOAD_F e, RETURN`, `e.arr[i] = 3` `ADDRESS e, RETURN`
+  and `STOREP_F`, and `e.arr[i] += r()` copies `RETURN` before calling `r`. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_LoadFromArray`; checked against the pinned FTEQCC (2026-12-08).
+- **FTEF-31.50** A definition's name in parentheses, indexed, is the definition indexed:
+  `QCC_PR_RefTerm` gives the parenthesised expression's reference and indexes it as a name's
+  (`r = QCC_PR_RefExpression(retbuf, TOP_PRIORITY, 0); QCC_PR_Expect (")"); ... r =
+  QCC_PR_ParseRefArrayPointer(retbuf, r, true, true);`). So `(a)[0] = 1; g = (a)[1]; (a)[g] =
+  2; g = (a)[g]; (a)[g] += 2;` compiles to the statements `a[0] = 1; g = a[1]; a[g] = 2; g =
+  a[g]; a[g] += 2;` do, for an array of floats and of vectors alike. An element or a field in
+  parentheses is read first (FTEF-31.27, FTE-9.3). Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_RefTerm`; checked against the pinned FTEQCC (2026-12-08).
+- **FTEF-31.51** An element of an entity's array of fields of a class, `.W lw[4]` with `class W`, is
+  read and stored at an index that is no constant as an element of an array of `.entity` is
+  (FTEF-31.49): a class's type is an entity's (`QCC_PR_ParseEntClass`, with no parent class:
+  `fieldtype = type_entity;` ... `newt = QCC_PR_NewType(classname, fieldtype->type, true);`), so
+  `QCC_LoadFromArray` and `QCC_StoreToArray` treat it as one. So `e.lw[s] = e; if (e.lw[s] &&
+  e.lw[s] != e) s = 1;` compiles to the statements it does with `.entity lw[4]`. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_ParseEntClass`, and `engine/qclib/qcc_pr_comp.c`, `QCC_LoadFromArray`; checked against the
+  pinned FTEQCC (2026-12-08).
+
 ## FTEF-32 Calls
 
 **Source:** `qcc_pr_comp.c`, `QCC_PR_ParseFunctionCall`, `QCC_PR_GenerateFunctionCallRef`,
@@ -7462,6 +7619,92 @@ The semantic model checks calls in `crates/qc-sema/src/check/call.rs`.
   (FTEF-29.7). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseFunctionCall`; checked against the pinned
   FTEQCC's output with `-Tfte` (2026-12-07).
+- **FTEF-32.35** A function whose parameter list ends in `...NAME` (FTEF-15.3) is passed the
+  count of its arguments in the float global `__va_count`. Each call of it, once every argument
+  is stored and before the call, stores the count of the arguments it passes, the trailing
+  defaults included (`param[arg] = QCC_DefToRef(&parambuf[arg],
+  func.cast->params[arg].defltvalue); arg++;` in `QCC_PR_ParseFunctionCall`), to it: `if
+  (func.cast->vargcount) { QCC_sref_t va_passcount = QCC_PR_GetSRef(type_float, "__va_count",
+  NULL, true, 0, 0); QCC_FreeTemp(QCC_PR_StatementFlags (&pr_opcodes[OP_STORE_F],
+  QCC_MakeFloatConst(argcount), va_passcount, NULL, 0)); }`. The function first, after its
+  parameters are read and before the `__va_list` copies (FTE-18.6), subtracts the number of
+  its named parameters from it into the local NAME: `QCC_sref_t va_passcount =
+  QCC_PR_GetSRef(type_float, "__va_count", NULL, true, 0, 0); QCC_sref_t va_count =
+  QCC_PR_GetSRef(type_float, pr_parm_argcount_name, pr_scope, true, 0, GDF_SCANLOCAL);
+  QCC_sref_t numparms = QCC_MakeFloatConst(type->num_parms);` and `OP_SUB_F`. A function with a
+  bare `...` is passed no count, and `__va_count` is made only when named. So with `float f(float
+  a, float b = 5, ...count)`, `f` begins `SUB_F __va_count, 2, count`; `f(1);` is `STORE_F 1,
+  PARM0`, `STORE_F 5, PARM1`, `STORE_F 2, __va_count`, `CALL2 f`; `f(1, 2, 3);` stores 3 to
+  `__va_count` before `CALL3 f`; and `f(1, g());` is `CALL0 g`, `STORE_F 1, PARM0`, `STORE_F
+  RETURN, PARM1`, `STORE_F 2, __va_count`, `CALL2 f`. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_GenerateFunctionCallRef`, `QCC_PR_ParseFunctionCall`, `QCC_PR_ParseImmediateStatements`;
+  `engine/qclib/qcc_pr_lex.c`, `QCC_PR_ParseFunctionType`; checked against the pinned FTEQCC's
+  output (2026-12-08).
+- **FTEF-32.36** `va_arg(i, T)`, or `...(i, T)` (`//second for compat with gmqcc`), in a
+  variadic function reads the function's `__va_list` (FTE-18.6) at the word index `i * 3`, as
+  `T`: `idx = QCC_PR_Statement(&pr_opcodes[OP_MUL_F], idx, QCC_MakeFloatConst(3), NULL);` of a
+  float index, else `OP_MUL_I` of the index made an integer and `QCC_MakeIntConst(3)`, then
+  `return QCC_LoadFromArray(va_list, idx, type, false);`. `QCC_LoadFromArray` chooses the read
+  by the target: `OP_LOADA_*` where the index is no float or `T` is no vector (`if
+  (index.cast->type != ev_float || t->type != base.cast->type) accel = 2;`), else
+  `OP_FETCH_GBL_*`; without `OP_LOADA_F`, `OP_GLOAD_*` where the target has `OP_GLOAD_F`, else
+  `OP_FETCH_GBL_*`; and without `OP_FETCH_GBL_F`, `OP_LOADA_*` where the target has it, else
+  the call of the array's getter. `OP_LOADA_*` of `__va_list` takes the index made an integer
+  (`index = QCC_SupplyConversion(index, ev_integer, true);`); `OP_GLOAD_*` the number of
+  `__va_list`'s first global plus the integer index by `OP_ADD_I` (`QCC_DP_GlobalAddress`);
+  `OP_FETCH_GBL_*` the float index, a vector's divided by 3 first; and the getter,
+  `ArrayGet*__va_list`, the index divided by 3, since `__va_list` holds vectors (`if
+  (base.sym->type->type == ev_vector) { args[0] = QCC_PR_Statement(&pr_opcodes[OP_DIV_F],
+  QCC_SupplyConversion(index, ev_float, true), QCC_MakeFloatConst(3), NULL);`), its value
+  `RETURN` read as `T`. Each statement of a constant index folds. So `...(i, float)` is, on
+  id's target, `MUL_F i, 3, t`, `DIV_F t, 3, PARM0`, `CALL1 ArrayGet*__va_list` and `RETURN`;
+  `...(1, float)` `STORE_F 1, PARM0` and the call; with `-Tfte`, `s = ...(i, string);` is
+  `MUL_F i, 3, t`, `CONV_FTOI t, u`, `LOADA_S __va_list, u, s`, and `...(1, float)` `LOADA_F
+  __va_list, 3i`; with `-Tdp`, `...(i, float)` `MUL_F`, `CONV_FTOI`, `ADD_I` of the number
+  and `GLOAD_F`, and `...(i, vector)` the getter's call; with `-Th2`, `v = ...(i, vector);`
+  `MUL_F i, 3, t`, `DIV_F t, 3, u`, `FETCH_GBL_V __va_list, u, v`. One divergence: on
+  DarkPlaces' target FTEQCC drops the integer it converts the index to
+  (`QCC_SupplyConversion(index, ev_integer, true);` with its value unused), so `...(1, float)`
+  adds the float 3's bits to the number and reads a global outside the array; an index that is
+  a temporary is converted in place and read right. Ours adds the integer in both cases, which
+  reads the argument the source names. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseFunctionCall`, `QCC_LoadFromArray`,
+  `QCC_DP_GlobalAddress`; checked against the pinned FTEQCC's output on id's target and with
+  `-Tfte`, `-Tdp` and `-Th2` (2026-12-08).
+- **FTEF-32.37** Any term of function type may be called, a parenthesised one included: `lhsr
+  = QCC_PR_RefExpression (retbuf, priority-1, exprflags);` then `if (priority == FUNC_PRIORITY
+  && QCC_PR_CheckToken ("(") ) { ... lhsd = QCC_PR_ParseFunctionCall (lhsr);`, which reads the
+  function first (`func = QCC_RefToDef(funcref, true);`). So the callee `(x)` is `x`, and of
+  `(a, x)` the comma's left operand runs, its value discarded, then `x` is the function; a
+  function read from a field is loaded before the arguments. `(k = 1, e.th)(h(e));` is `STORE_F
+  1, k`, `LOAD_FNC e, th, t`, `STORE_F e, PARM0`, `CALL1 h`, `STORE_F RETURN, PARM0`, `CALL1 t`,
+  and `(e.th)(e);` `LOAD_FNC e, th, t`, `STORE_F e, PARM0`, `CALL1 t`. Xonotic calls
+  `(0, e.selfthink)(e)` so. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_RefExpression`, `QCC_PR_ParseFunctionCall`; checked
+  against the pinned FTEQCC (2026-12-08).
+- **FTEF-32.38** A body's parameters are its own first locals, taken by position, not by name:
+  `for (u=0, p=0, arg=f->firstlocal ; u<type->num_parms; u++, arg = arg->deftail->nextlocal)`
+  when a prototype's names are merged, and `PR_GenerateReturnOuts` walks them so: `for (i = 0,
+  parm = 0, local = pr.local_head.nextlocal; i < pr_scope->type->num_parms; i++)` ... `local =
+  local->deftail->nextlocal;`. A vector parameter's `_x`, `_y` and `_z` components are part of
+  its def, not parameters of their own. So a body whose prototype left its parameters unnamed
+  copies its ninth and later parameters from the extra parameter slots into its own locals in
+  order: `void f(float, float, float, float, float, float, float, float, float, float);`
+  then `void f(..., float co, float vo) { g = co + vo; }` is `STORE_F` from the ninth slot to
+  `co`, `STORE_F` from the tenth to `vo`, `ADD_F co, vo`, as with no prototype. Xonotic's
+  `Weapons_Draw` is declared so. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseImmediateStatements`, `PR_GenerateReturnOuts`;
+  checked against the pinned FTEQCC (2026-12-08).
+- **FTEF-32.39** A call whose callee is an expression that names no function, `(c ? f : g)(x)`,
+  calls the value the expression makes, made before the arguments: `QCC_PR_RefExpression` reads
+  the callee whole at the priority below, then `if (priority == FUNC_PRIORITY && QCC_PR_CheckToken ("(") ) { ... lhsd
+  = QCC_PR_ParseFunctionCall (lhsr);`, which takes it as `func = QCC_RefToDef(funcref, true);`.
+  So `(q ? sa : sb)(1);` is the conditional's `IFNOT`, its two stores to one temporary, then the
+  argument's store and `CALL1` of the temporary. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseFunctionCall` and `QCC_PR_RefExpression`; checked against the pinned FTEQCC with
+  GMQCC's `tests/ternary.qc` (2026-12-08).
 
 ## FTEF-33 Builtin argument checks
 
