@@ -29,6 +29,7 @@ use crate::builtins;
 use crate::collision::CONTENTS_WATER;
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID, MapSpec, bsp, node, plane};
 use qc_edict::system::SystemDefs;
+use qs_vfs::Hexen2Edition;
 
 /// The type `defs.qc` declares a system variable with.
 fn type_name(etype: Etype) -> &'static str {
@@ -149,6 +150,50 @@ pub(crate) fn compile_with_lines(source: &str) -> (Vec<u8>, Vec<i32>) {
     )
 }
 
+/// The progs `qc-codegen` writes for FTEQCC's Hexen II target from `source` after Hexen II
+/// 1.11's system definitions, `cvar`
+/// and an empty body for each entry point the source does not define, its header CRC set to 38488 so it loads as Hexen II 1.11's (H2-1.1).
+pub(crate) fn compile_hexen2(source: &str) -> Vec<u8> {
+    let defs = SystemDefs::HEXEN2_V111;
+    // H2-3.3: Hexen II's calls pass their first two arguments in the CALL's operands.
+    let mut text = String::from("#pragma target hexen2\n");
+    for var in defs.globals() {
+        writeln!(text, "{} {};", type_name(var.etype), var.name).unwrap();
+    }
+    text.push_str("void end_sys_globals;\n");
+    for var in defs.fields() {
+        writeln!(text, ".{} {};", type_name(var.etype), var.name).unwrap();
+    }
+    text.push_str("void end_sys_fields;\nfloat(string s) cvar = #45;\n");
+    // Each entry point the source does not define is empty, and so is `worldspawn`.
+    let entries = defs
+        .globals()
+        .iter()
+        .filter(|var| var.etype == Etype::Function);
+    for name in entries.map(|var| var.name).chain(["worldspawn"]) {
+        if !source.contains(&format!("void() {name} =")) {
+            writeln!(text, "void() {name} = {{}};").unwrap();
+        }
+    }
+    text.push_str(source);
+    let mut db = Db::new();
+    db.set_dialect(qc_sema::Dialect::Fteqcc);
+    db.set_file(FileId::new(0), PathBuf::from("t.qc"), text.into_bytes());
+    let input = ModuleInput {
+        compiled: vec![FileId::new(0)],
+        ..ModuleInput::default()
+    };
+    let compiled = compile_module(&mut db, &input, |_| "t.qc".to_owned())
+        .unwrap_or_else(|e| panic!("{source:?} did not compile: {e:?}"));
+    let mut bytes = qc_progs::write(&compiled.progs).unwrap();
+    bytes[PROGS_CRC_OFFSET..PROGS_CRC_OFFSET + 4]
+        .copy_from_slice(&qc_progs::H2_PROGS_V111_CRC.to_le_bytes());
+    bytes
+}
+
+/// Where the header's CRC is, after the version (PROGS-3.1).
+const PROGS_CRC_OFFSET: usize = 4;
+
 /// A floor at z = 0 for x below 100, and a pit floor at z = -30 past it; for the player's
 /// hull, 24 and -6, with the edge at x = 116.
 pub(crate) fn ledge() -> MapSpec {
@@ -206,7 +251,8 @@ pub(crate) struct Running {
 impl Running {
     /// Runs `count` frames of `frametime`.
     pub(crate) fn frames(&mut self, count: usize, frametime: f64) -> Result<(), WorldError> {
-        let progs = Progs::read(&self.progs).map_err(|e| WorldError::Progs(e.to_string()))?;
+        let progs = Progs::read_with(&self.progs, qc_progs::ReadOptions::UNCHECKED)
+            .map_err(|e| WorldError::Progs(e.to_string()))?;
         for _ in 0..count {
             self.world.frame(&progs, frametime)?;
         }
@@ -263,7 +309,8 @@ pub(crate) fn running_from(
     files: Vec<(String, Vec<u8>)>,
     options: LoadOptions,
 ) -> Running {
-    let progs = Progs::read(&progs_bytes).unwrap();
+    // Each game's progs is read as its own engine reads it, by its header CRC (H2-1.1).
+    let progs = Progs::read_with(&progs_bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
     let lump = format!("{{\n\"classname\" \"worldspawn\"\n}}\n{entities}");
     let mut map = bsp(spec);
     map.entity_lump = Box::leak(lump.into_bytes().into_boxed_slice());
@@ -2861,7 +2908,7 @@ fn the_progs_read_whether_the_game_is_registered() {
         void() StartFrame = { reg = cvar(\"registered\"); };\n";
     let read = |registration| {
         let options = LoadOptions {
-            registration,
+            edition: qs_vfs::GameEdition::Quake(registration),
             ..LoadOptions::default()
         };
         let mut run = running_with(&ledge(), source, "", Vec::new(), options);
@@ -2881,6 +2928,34 @@ fn the_progs_read_whether_the_game_is_registered() {
         read(qs_vfs::Registration::Shareware),
         Some(super::QcValue::Float(0.0))
     );
+}
+
+// spec H2-8.7: a Hexen II world's `registered` and `oem` are its edition's, set over the 0
+// they are registered at (H2-2.5)
+#[test]
+fn the_progs_read_the_hexen2_edition() {
+    let source = "float reg, oem;\n\
+        void() worldspawn = { reg = cvar(\"registered\"); oem = cvar(\"oem\"); };\n";
+    let read = |edition| {
+        let options = LoadOptions {
+            edition: qs_vfs::GameEdition::Hexen2(edition),
+            ..LoadOptions::default()
+        };
+        let mut run = running_from(&ledge(), compile_hexen2(source), "", Vec::new(), options);
+        run.frames(1, 0.1).unwrap();
+        let progs = Progs::read_with(&run.progs, qc_progs::ReadOptions::UNCHECKED).unwrap();
+        let globals = run.world.named_globals(&progs);
+        ["reg", "oem"].map(|name| {
+            globals
+                .iter()
+                .find(|g| g.name == name)
+                .map(|g| g.value.clone())
+        })
+    };
+    let float = |value| Some(super::QcValue::Float(value));
+    assert_eq!(read(Hexen2Edition::Registered), [float(1.0), float(0.0)]);
+    assert_eq!(read(Hexen2Edition::Oem), [float(0.0), float(1.0)]);
+    assert_eq!(read(Hexen2Edition::Demo), [float(0.0), float(0.0)]);
 }
 
 // spec PHYS-10.6: `restart` asks for this level again, whatever follows it, and the world

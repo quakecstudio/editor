@@ -72,6 +72,45 @@ impl Instruction {
             Self::Hexen2(opcode) => opcode.number(),
         }
     }
+
+    /// The operand that holds a jump, read as a signed short: `GOTO`'s a, `IF`'s, `IFNOT`'s,
+    /// `OP_SWITCH_F`'s and `OP_CASE`'s b, `OP_CASERANGE`'s c (H2-3.11).
+    const fn jump_operand(self) -> Option<Operand> {
+        match self {
+            Self::Id(Opcode::Goto) => Some(Operand::A),
+            Self::Id(Opcode::If | Opcode::IfNot)
+            | Self::Hexen2(Hexen2Opcode::SwitchF | Hexen2Opcode::Case) => Some(Operand::B),
+            Self::Hexen2(Hexen2Opcode::Caserange) => Some(Operand::C),
+            _ => None,
+        }
+    }
+
+    /// `statement`'s operands as Hexen II's VM reads a version 6 program's,
+    /// `PR_ConvertV6Stmts`: each 16-bit operand zero-extended, so a global past slot 32767 is
+    /// reached, but for the jump, which `(signed short)` sign-extends back (H2-3.11).
+    pub(crate) fn hexen2_v6_operands(self, statement: Statement) -> Statement {
+        let jump = self.jump_operand();
+        let widen = |operand: Operand, value: i32| {
+            if jump == Some(operand) {
+                return value;
+            }
+            i16::try_from(value).map_or(value, |short| i32::from(short.cast_unsigned()))
+        };
+        Statement {
+            a: widen(Operand::A, statement.a),
+            b: widen(Operand::B, statement.b),
+            c: widen(Operand::C, statement.c),
+            ..statement
+        }
+    }
+}
+
+/// A statement's operand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Operand {
+    A,
+    B,
+    C,
 }
 
 /// The run's switch, uHexen2's `case_type` and `switch_float`, locals of one

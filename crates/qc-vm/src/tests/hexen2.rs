@@ -92,6 +92,7 @@ struct Program {
     functions: Vec<Func>,
     globals: Vec<(usize, u32)>,
     crc: i32,
+    numglobals: usize,
 }
 
 impl Default for Program {
@@ -101,6 +102,7 @@ impl Default for Program {
             functions: Vec::new(),
             globals: Vec::new(),
             crc: H2_PROGS_V111_CRC,
+            numglobals: NUMGLOBALS,
         }
     }
 }
@@ -116,7 +118,7 @@ impl Program {
         ProgsBuilder::default()
             .statements(&self.statements)
             .functions(functions)
-            .numglobals(NUMGLOBALS)
+            .numglobals(self.numglobals)
             .entityfields(ENTITYFIELDS)
             .globals_init(&self.globals)
             .crc(self.crc)
@@ -996,4 +998,57 @@ fn hexen2_nested_run_has_its_own_switch() {
         .execute_program(&progs, ServerState::Active, &mut Nest, &mut NoObserver, 1)
         .unwrap_err();
     assert_eq!(error.kind, ErrorKind::CaseWithoutSwitch);
+}
+
+/// A global past slot 32767, which a version 6 operand reaches only zero-extended (H2-3.11).
+const HIGH: usize = 32_778;
+/// [`HIGH`] as the operand stores it, a signed short.
+const HIGH_OPERAND: i16 = -32_758;
+
+// spec H2-3.11: a version 6 program's operands are zero-extended, so an operand of -32758
+// stores to global 32778, where Quake's VM reads slot -32758 and fails; each jump's offset
+// stays signed, so GOTO's a, IF's, IFNOT's, SWITCH_F's and CASE's b and CASERANGE's c jump back
+#[test]
+fn hexen2_widens_version_6_operands_but_not_jumps() {
+    // 1 GOTO +3; 2 STORE_F 150 -> HIGH; 3 DONE; 4 the jump back to 2, or after a SWITCH_F
+    // the CASE or CASERANGE at 5.
+    let program = |jump: Vec<Stmt>, crc: i32| Program {
+        statements: [
+            vec![
+                Stmt::op("GOTO", 3, 0, 0),
+                Stmt::op("STORE_F", A, HIGH_OPERAND, 0),
+                Stmt::op("DONE", 0, 0, 0),
+            ],
+            jump,
+            vec![Stmt::op("DONE", 0, 0, 0)],
+        ]
+        .concat(),
+        globals: vec![(150, bits(7.0)), (161, bits(5.0)), (162, bits(8.0))],
+        crc,
+        numglobals: HIGH + 1,
+        ..Program::default()
+    };
+    let switch = h2(Hexen2Opcode::SwitchF, A, 1, 0);
+    for jump in [
+        vec![Stmt::op("GOTO", -2, 0, 0)],
+        vec![Stmt::op("IF", A, -2, 0)],
+        vec![Stmt::op("IFNOT", B, -2, 0)],
+        vec![h2(Hexen2Opcode::SwitchF, A, -2, 0)],
+        vec![switch, h2(Hexen2Opcode::Case, A, -3, 0)],
+        vec![switch, h2(Hexen2Opcode::Caserange, 161, 162, -3)],
+    ] {
+        let run = Run::of(&program(jump.clone(), H2_PROGS_V111_CRC));
+        run.result.clone().unwrap();
+        assert_eq!(run.global(HIGH).as_f32(), 7.0, "{jump:?}");
+    }
+    let quake = Run::of(&program(
+        vec![Stmt::op("GOTO", -2, 0, 0)],
+        qc_progs::PROGS_HEADER_CRC,
+    ));
+    assert_eq!(
+        quake.error(),
+        ErrorKind::Divergence(Divergence::GlobalOutOfRange {
+            slot: i32::from(HIGH_OPERAND)
+        })
+    );
 }

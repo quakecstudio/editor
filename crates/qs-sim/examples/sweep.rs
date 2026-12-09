@@ -123,16 +123,16 @@ fn run(
                 .map(LoadedFile::into_bytes)
         }))
     };
-    let registration = Vfs::new(StdFs, engine, ".")
+    let edition = Vfs::new(StdFs, engine, ".")
         .map_err(|e| format!("{e:?}"))?
-        .registration();
+        .edition();
     let options = LoadOptions {
         localization,
         // H2-6.1: only Hexen II loads strings.txt.
         host_strings: HostStrings::default(),
         builtins,
         carried: None,
-        registration,
+        edition,
         host: None,
         search_path: Vec::new(),
         packed_files: std::collections::BTreeSet::new(),

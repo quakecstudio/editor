@@ -10,7 +10,7 @@
 //! (entering), VM-16 (returning) and VM-18 (nested runs), the body of id's
 //! `PR_ExecuteProgram`, `PR_EnterFunction` and `PR_LeaveFunction`.
 
-use qc_progs::{Function, Game, Progs, Statement};
+use qc_progs::{Format, Function, Game, Progs, Statement};
 use qc_types::{PROGS_OFS_PARM0, PROGS_PARM_SLOTS};
 
 use crate::error::{Divergence, ErrorKind, RunError, StackEntry};
@@ -346,6 +346,11 @@ impl Machine {
                         opcode: statement.op,
                     },
                 ));
+            };
+            // H2-3.11: Hexen II's VM widens a version 6 program's operands.
+            let statement = match (game, progs.format()) {
+                (Game::Hexen2, Format::V6) => instruction.hexen2_v6_operands(statement),
+                _ => statement,
             };
 
             let control = match instruction {

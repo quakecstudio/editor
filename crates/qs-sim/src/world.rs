@@ -31,7 +31,7 @@ use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::{double_to_float, float_to_int};
 use qc_vm::{Machine, NoObserver, Observer, RunError, ServerState};
 use qs_bsp::Bsp;
-use qs_vfs::Registration;
+use qs_vfs::GameEdition;
 use std::collections::{BTreeMap, BTreeSet};
 
 use self::quakeworld::{KeptClients, Reconnect};
@@ -232,9 +232,9 @@ pub struct LoadOptions {
     /// What the level the player left carries into this one, `None` for a new game
     /// (PHYS-10.4).
     pub carried: Option<SpawnParms>,
-    /// Whether the install is the full game, which sets the `registered` setting the progs
-    /// read (FS-4.5).
-    pub registration: Registration,
+    /// The install's edition, whose settings the progs read: `registered` (FS-4.5), and for
+    /// Hexen II `oem` (H2-8.7).
+    pub edition: GameEdition,
     /// What the last level's host had, kept for this one: `None` for a new game, where the
     /// random source starts at 1 and the settings at their defaults (MOVE-6.3, PHYS-12.3).
     pub host: Option<HostState>,
@@ -649,10 +649,13 @@ impl World {
         engine.localization = options.localization;
         // H2-6.1: `Host_LoadStrings ();` after the progs, for each new map.
         engine.host_strings = options.host_strings;
-        // FS-4.5: `registered`, 0 until `COM_CheckRegistered` finds the full game.
-        engine
-            .cvars
-            .create("registered", options.registration.cvar());
+        // FS-4.5: `registered`, 0 until `COM_CheckRegistered` finds the full game. H2-8.7:
+        // Hexen II's `registered` and `oem`, registered at 0 (H2-2.5), which `FS_Init` sets.
+        for (name, value) in options.edition.settings() {
+            if !engine.cvars.set(name, value) {
+                engine.cvars.create(name, value);
+            }
+        }
         let model_checks = match game {
             Game::Quake | Game::Hexen2 => ModelChecks::default(),
             Game::QuakeWorld => ModelChecks::read(&files)?,

@@ -991,7 +991,7 @@ impl Args {
             },
             builtins,
             carried,
-            registration: vfs.registration(),
+            edition: vfs.edition(),
             host,
             // PHYS-13.7: `COM_Path_f`'s lines, an archive with its count of files.
             search_path: vfs

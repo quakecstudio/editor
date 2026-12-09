@@ -12,7 +12,9 @@
 use qs_pak::PakError;
 
 use crate::fixtures::{MemFs, pak, pak_matching, pak_with_extra, pop_lmp};
-use crate::{Element, H2_GAMENAME, Hexen2Edition, Hexen2Error, Registration, Vfs, VfsError};
+use crate::{
+    Element, GameEdition, H2_GAMENAME, Hexen2Edition, Hexen2Error, Registration, Vfs, VfsError,
+};
 
 /// One of Raven's paks, as `check_known_paks` identifies it (H2-8.5).
 #[derive(Clone, Copy)]
@@ -309,9 +311,9 @@ fn the_demo_finds_loose_files_under_directories() {
 #[test]
 fn the_demo_and_the_oem_game_are_recognised() {
     let vfs = open(demo(&[]), &[]).unwrap();
-    assert_eq!(vfs.hexen2_edition(), Some(Hexen2Edition::Demo));
+    assert_eq!(vfs.edition(), GameEdition::Hexen2(Hexen2Edition::Demo));
     assert_eq!(
-        Hexen2Edition::Demo.cvars(),
+        GameEdition::Hexen2(Hexen2Edition::Demo).settings(),
         [("registered", "0"), ("oem", "0")]
     );
     let oem = install(&[
@@ -319,10 +321,10 @@ fn the_demo_and_the_oem_game_are_recognised() {
         ("data1/pak2.pak", Raven::Oem2.pak(&[])),
     ]);
     let vfs = open(oem, &[]).unwrap();
-    assert_eq!(vfs.hexen2_edition(), Some(Hexen2Edition::Oem));
+    assert_eq!(vfs.edition(), GameEdition::Hexen2(Hexen2Edition::Oem));
     assert_eq!(vfs.registration(), Registration::Shareware);
     assert_eq!(
-        Hexen2Edition::Oem.cvars(),
+        GameEdition::Hexen2(Hexen2Edition::Oem).settings(),
         [("registered", "0"), ("oem", "1")]
     );
     // Either 1.11 pak alone is not the full game.
@@ -436,10 +438,13 @@ fn old_releases_fail() {
 #[test]
 fn the_registered_game_is_verified() {
     let vfs = open(registered(&[]), &[]).unwrap();
-    assert_eq!(vfs.hexen2_edition(), Some(Hexen2Edition::Registered));
+    assert_eq!(
+        vfs.edition(),
+        GameEdition::Hexen2(Hexen2Edition::Registered)
+    );
     assert_eq!(vfs.registration(), Registration::Registered);
     assert_eq!(
-        Hexen2Edition::Registered.cvars(),
+        GameEdition::Hexen2(Hexen2Edition::Registered).settings(),
         [("registered", "1"), ("oem", "0")]
     );
     let bare = install(&[

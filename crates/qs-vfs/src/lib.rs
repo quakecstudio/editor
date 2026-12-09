@@ -350,6 +350,33 @@ impl Registration {
     }
 }
 
+/// The edition the search path holds, as the settings the engine leaves for QuakeC report it:
+/// Quake's `registered` (FS-4.5), or Hexen II's `registered` and `oem` (H2-8.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameEdition {
+    /// Quake's full game or shareware episode.
+    Quake(Registration),
+    /// One of Hexen II's editions.
+    Hexen2(Hexen2Edition),
+}
+
+impl Default for GameEdition {
+    fn default() -> Self {
+        Self::Quake(Registration::default())
+    }
+}
+
+impl GameEdition {
+    /// The settings it sets, each a name and its text (FS-4.5, H2-8.7).
+    #[must_use]
+    pub fn settings(self) -> Vec<(&'static str, &'static str)> {
+        match self {
+            Self::Quake(registration) => vec![("registered", registration.cvar())],
+            Self::Hexen2(edition) => edition.cvars().to_vec(),
+        }
+    }
+}
+
 impl<H: HostFs> Vfs<H> {
     /// Builds the search path for the command-line `args` (the arguments after the program
     /// name), then checks for the registered game: id's `COM_InitFilesystem` followed by
@@ -510,6 +537,16 @@ impl<H: HostFs> Vfs<H> {
         }
     }
 
+    /// The edition the search path holds: Hexen II's when it was built by [`Vfs::hexen2`]
+    /// (H2-8.7), else Quake's registration (FS-4.2).
+    #[must_use]
+    pub const fn edition(&self) -> GameEdition {
+        match self.edition {
+            Some(edition) => GameEdition::Hexen2(edition),
+            None => GameEdition::Quake(self.registration()),
+        }
+    }
+
     /// Implements FS-4: the lookup of `gfx/pop.lmp` runs as registered (FS-4.1).
     fn com_check_registered(&mut self) -> Result<(), VfsError> {
         let pop = self.load(FS_POP_PATH.as_bytes())?;
@@ -530,12 +567,6 @@ impl<H: HostFs> Vfs<H> {
         }
         self.registered = true;
         Ok(())
-    }
-
-    /// Hexen II's edition, `None` for Quake's games (H2-8.7).
-    #[must_use]
-    pub const fn hexen2_edition(&self) -> Option<Hexen2Edition> {
-        self.edition
     }
 
     /// The host filesystem.

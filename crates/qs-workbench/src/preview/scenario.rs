@@ -212,7 +212,7 @@ pub fn play_on_game(words: &[String], scenario: &Scenario) -> Result<Report, Sce
     // the slots and settings its engine words choose (BOT-9.2).
     let host = HostWords::of(words);
     let options = LoadOptions {
-        registration: vfs.registration(),
+        edition: vfs.edition(),
         seed: scenario.seed,
         maxplayers: host.maxplayers,
         settings: host.settings,

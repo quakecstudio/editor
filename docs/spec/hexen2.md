@@ -234,6 +234,15 @@ statement's operands as in `vm.md`, `OFS_PARM0` is slot 4 and `OFS_PARM1` slot 7
   with `fucked case!` and `OP_CASERANGE` with `caserange fucked!`; uHexen2's `OP_CASE for %s
   not done yet!` cannot be reached, since only `OP_SWITCH_F` sets the switch.
 
+- **H2-3.11** A version 6 program's operands are read zero-extended: `PR_ConvertV6Stmts`
+  converts each with `v7ptr->a = (unsigned short)LittleShort(v6ptr->a);`, and so b and c,
+  "if we sign-extend them, most of the code will not work - we will have negative array
+  offsets in PR_ExecuteProgram()". Hexen II 1.11's `PROGS.DAT` has 49,080 globals, so its
+  operands reach past slot 32767, which Quake's VM, reading them signed, cannot (VM-1.4). A
+  jump's offset is sign-extended back, `if (is_progs_v6) jump_ofs = (signed short)jump_ofs;`:
+  `GOTO`'s a, `IF`'s, `IFNOT`'s, `OP_SWITCH_F`'s and `OP_CASE`'s b, and `OP_CASERANGE`'s c.
+  uHexen2's version 7 programs (H2-1.2) store 32-bit operands and are read as stored.
+
 ### Constants
 
 | Name | Value | Source |

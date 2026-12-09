@@ -229,7 +229,7 @@ impl Game {
             Server::QuakeWorld => MaxPlayers::new(i32::try_from(route.players).unwrap_or(1)),
         };
         let options = LoadOptions {
-            registration: self.vfs.registration(),
+            edition: self.vfs.edition(),
             maxplayers,
             settings: host.settings,
             ..LoadOptions::default()
