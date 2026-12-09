@@ -7917,11 +7917,10 @@ impl<'t> Fteqcc<'t, '_> {
                     .get(at)
                     .is_none_or(|param| self.same_type(arg.typed.ty.as_ref(), param));
             if same && self.is_field(arg)? {
-                let (entity, field) = self.field_of(arg, Gap::Expr(Expr::Member))?;
-                let entity = self.entity(entity)?;
+                let (entity, field) = self.field_place(arg, Gap::Expr(Expr::Member))?;
                 let load = BodyStatement {
                     a: Some(entity),
-                    b: Some(Name::Def(field, 0)),
+                    b: Some(field),
                     ..BodyStatement::bare(own_load(arg.typed.etype).ok_or(gap)?)
                 };
                 loads.push((load, self.copies.len(), (slot, register)));

@@ -383,6 +383,29 @@ fn a_field_argument_is_loaded_into_its_slot() {
     );
 }
 
+// spec FTE-18.11: a field a variable selects, `e.(f)`, is a field reference too, loaded straight
+// into its slot (the pinned FTEQCC gives these statements)
+#[test]
+fn a_selected_field_argument_is_loaded_into_its_slot() {
+    let p = fte_progs(
+        "entity e;\nfloat(float a, float b) r = #3;\nfloat x;\n\
+         void(.float f) t = { x = r(e.(f), e.(f)); };\n",
+    );
+    let (e, r) = (global(&p, "e"), global(&p, "r"));
+    let t = body(&p, "t");
+    let f = t[0].b;
+    assert_eq!(
+        t,
+        [
+            st(Opcode::LoadF, e, f, 4),
+            st(Opcode::LoadF, e, f, 7),
+            st(Call2, r, 0, 0),
+            st(StoreF, 1, global(&p, "x"), 0),
+            st(Done, 0, 0, 0)
+        ]
+    );
+}
+
 // spec FTE-18.12: a store of the temporary the statement before made writes that statement to
 // the target instead: a parameter slot, a local vector's component, a `?:`'s temporary; not
 // when another statement came between, nor for an element at a constant index
