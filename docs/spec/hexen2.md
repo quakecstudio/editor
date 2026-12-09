@@ -8,7 +8,7 @@ Hammer of Thyrion ([sezero/uhexen2](https://github.com/sezero/uhexen2) at commit
 `cdf6788628638b30fc5be9f739df5e547b381a03`), whose `engine/hexen2/` and `engine/h2shared/` files
 carry id's and Raven Software's copyright lines. Hexen II is a third game beside Quake and
 QuakeWorld, never a change to Quake's: where this spec is silent, Hexen II does what WinQuake
-does. Implemented by `crates/qc-progs` (`Game`), `crates/qc-edict` (`SystemDefs`), `crates/qc-vm` and `crates/qc-builtins` for L-91
+does. Implemented by `crates/qc-progs` (`Game`), `crates/qc-edict` (`SystemDefs`), `crates/qc-vm`, `crates/qc-builtins` and `crates/qs-vfs` (`Vfs::hexen2`) for L-91
 ([#1171](https://github.com/quakecstudio/editor/issues/1171)); the sections that follow the
 program file and its system definitions are added as the port reaches them.
 
@@ -569,3 +569,102 @@ its system globals and fields where H2-1 puts them.
   one is freed and `svc_end_effect` and the slot, 2 bytes, go to the reliable datagram.
   uHexen2 does not check the slot (`if (!sv.Effects[idx].type)` reads outside the array for
   one outside 0 to 255); QuakeC Studio takes such a slot as free.
+
+## H2-8 The search path
+
+**Source:** `engine/h2shared/quakefs.c`, `FS_Init`, `FS_AddGameDirectory`, `FS_LoadPackFile`,
+`check_known_paks`, `CheckRegistered`, `FS_Gamedir`, `FS_OpenFile`, the `pakdata`,
+`demo_pakdata`, `oem0_pakdata` and `old_pakdata` tables; `engine/h2shared/quakefs.h`, the
+`GAME_` flags; `engine/h2shared/hashindex.c`, `Hash_Add`; `engine/h2shared/hashindex.h`,
+`Hash_First`; `common/pakfile.h`, `MAX_FILES_IN_PACK`; `engine/h2shared/h2config.h`,
+`ENABLE_OLD_RETAIL` and `ENABLE_OLD_DEMO`, both 0
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). The `hexen2` build defines
+neither `H2MP` nor `H2W`.
+
+### Behaviour
+
+- **H2-8.1** The base directory is the value after the first `-basedir`, or the host's own
+  when `-basedir` is absent or ends the arguments; an empty value fails with `Bad argument to
+  -basedir`. The base game directory is `data1`, not `id1`.
+- **H2-8.2** `FS_AddGameDirectory` tries `pak0.pak` to `pak9.pak` and, "unlike Quake",
+  goes on past a missing one ("the mission pack has only pak3, hw has only pak4"). Each pak
+  goes above the last, and then the directory itself goes above its paks, "which, in turn,
+  will allow override files": a loose `progs.dat` in `data1` is read before the one in its
+  paks.
+- **H2-8.3** `FS_LoadPackFile` skips a file that is shorter than the pak header or does not
+  start with `PACK` (`is not a packfile, ignored`). It fails with `Invalid packfile %s
+  (dirlen: %i, dirofs: %i)` for a negative `dirlen` or `dirofs`, before it checks the count.
+  It skips a pak whose `dirlen / sizeof(dpackfile_t)` is 0 (`has no files, ignored`) or more
+  than `MAX_FILES_IN_PACK` (2048) (`has %i files (max. allowed is %i), ignored`), and fails
+  with `Error reading %s` when the directory cannot be read whole. Two cases are undefined in
+  C and fail in QuakeC Studio as PAK-2.6 and PAK-2.9 fail: a `dirlen` of 2048 entries and part
+  of another, which `fread` writes past `info[MAX_FILES_IN_PACK]`, and an entry name with no
+  zero in its 56 bytes, which `qerr_strlcpy` reads on past.
+- **H2-8.4** Within a pak a name is matched exactly (`strcmp`), and when two entries share
+  it the later one in the directory is found: `Hash_Add` puts each entry at the head of its
+  chain (`hi->indexChain[index] = hi->hash[h]; hi->hash[h] = index;`) and `Hash_First`
+  starts there. id's engine finds the first (PAK-2.11). A loose file is looked for under
+  every name, the shareware rule of FS-3.4 having no counterpart; FS-3.7 to FS-3.9 hold as
+  for Quake. QuakeC Studio has no user directory above each game directory, as uHexen2's
+  Windows build has none (`DO_USERDIRS` 0), since the app's own files live where `qs-paths`
+  puts them.
+- **H2-8.5** Each pak of `data1` and `portals` is checked against Raven's releases by its
+  number, file count and directory CRC (`check_known_paks`), which sets one flag: in
+  `data1`, pak0 of 696 files and CRC 34289 is `GAME_REGISTERED0`, pak1 of 523 and 2995
+  `GAME_REGISTERED1`, pak2 of 183 and 4807 `GAME_OEM2`; pak0 of 797 and 22780 is
+  `GAME_DEMO`, of 697 and 9787 `GAME_OEM0`, of 701 and 20870 `GAME_OLD_DEMO`, of 697 and
+  53062 `GAME_OLD_CDROM0`, of 697 and 43990 `GAME_OLD_OEM0`; pak1 of 525 and 47762
+  `GAME_OLD_CDROM1`; pak2 of 183 and 43596 `GAME_OLD_OEM2`; in `portals`, pak3 of 245 and
+  1478 is `GAME_PORTALS`. Any other pak of those two directories, a known pak in the other
+  directory (`Raven didn't ship like that`), a pak numbered 4 or more but pak4's `hw` cases
+  (H2-8.10), and every pak of a later game directory sets `GAME_MODIFIED`.
+- **H2-8.6** After `data1`, `GAME_REGISTERED0` and `GAME_REGISTERED1` together make the
+  registered game, `GAME_OEM0` and `GAME_OEM2` the OEM game, and the two old CD and two old
+  OEM paks their old releases. The install then fails with `Bad Hexen II installation: mixed
+  data from incompatible versions` when it mixes the 1.11 pak0 with the old pak1, the 1.11
+  pak1 with the old pak0, an OEM pak2 with a registered or demo game, or a full-game pak1
+  with a demo or OEM pak; then with `Old version of Hexen II demo isn't supported` for the
+  old demo; then with `You must patch your installation with Raven's 1.11 update` for any
+  old CD or OEM pak.
+- **H2-8.7** The registered game sets the setting `registered` to 1, the OEM game `oem` to
+  1, and the demo neither; with none of the three the install fails with `Unable to find a
+  proper Hexen II installation`. The registered game then reads `gfx/pop.lmp`, which must be
+  found and hold at least 256 bytes matching Quake's table (FS-4.2), else it fails with
+  `Unable to verify retail version data.`. A game that is not registered fails with `You must
+  have the full version of Hexen II to play modified games` when any pak set
+  `GAME_MODIFIED`.
+- **H2-8.8** The mission pack's directory `portals` is added after `data1` for `-portals`,
+  `-missionpack` or `-h2mp`, or when the first `-game`'s value is `portals` in any case.
+  Without the registered game this fails with `Portal of Praevus requires registered version
+  of Hexen II`, and with no `GAME_PORTALS` pak in it with `Missing or invalid mission pack
+  installation`.
+- **H2-8.9** Then the first `-game`, without the registered game, fails with `You must have
+  the full version of Hexen II to play modified games`, whether or not it has a value. Its
+  value, when it has one, goes to `FS_Gamedir`: one that is empty, `.`, or has `..`, `/`,
+  `\` or `:` in it fails with `gamedir should be a single directory name, not a path`;
+  `data1`, `portals` and `hw` in any case add nothing; any other is added as
+  `FS_AddGameDirectory` adds `data1`.
+- **H2-8.10** `hw`'s pak4, of 102 files and CRC 41062, or the old ones of 98 and 25864, is
+  `GAME_HEXENWORLD` only when it is in `hw`, which the `hexen2` build never adds as a base
+  directory; anywhere else a pak4 sets `GAME_MODIFIED` (H2-8.5).
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| The base game directory | `data1` | `FS_Init`, `FS_AddGameDirectory ("data1", true)` |
+| The mission pack's directory | `portals` | `FS_Init`, `FS_AddGameDirectory ("portals", true)` |
+| HexenWorld's directory | `hw` | `FS_Gamedir` |
+| Pak numbers tried | 0 to 9 | `FS_AddGameDirectory`, `for (i = 0; i < 10; i++)` |
+| `MAX_FILES_IN_PACK` | 2048 | `common/pakfile.h` |
+
+### Test vectors
+
+| Input | Expected | Statement |
+| --- | --- | --- |
+| `data1/pak0.pak` and `data1/pak1.pak` of 1.11, a loose `data1/progs.dat` | The loose file found first; registered | H2-8.2, H2-8.7 |
+| `data1/pak0.pak` and `data1/pak2.pak`, no `pak1.pak` | Both paks on the path | H2-8.2 |
+| A pak with the same name twice | The later entry found | H2-8.4 |
+| A modified pak0, no pak1 | `You must have the full version of Hexen II to play modified games` | H2-8.7 |
+| The demo's pak0 and `-game mod` | `You must have the full version of Hexen II to play modified games` | H2-8.9 |
+| The registered game and `-game ../x` | `gamedir should be a single directory name, not a path` | H2-8.9 |

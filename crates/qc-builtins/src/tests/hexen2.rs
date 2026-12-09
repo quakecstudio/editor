@@ -1267,7 +1267,9 @@ fn hexen2_match_angle_to_slope() {
     let slope = math::vectoangles(tilted);
     let ahead = hexen2_math::SlopeMatch::of(tilted, [0.0; 3]);
     assert_eq!(ahead.pitch, slope[0] - 90.0);
-    assert_eq!(ahead.roll, 0.0);
+    // old_right is (+0, -1, -0) and v_forward (1, 0, -0): the side's dot is +0, not below 0,
+    // so mod is -1 and the roll (1-1) * -45 * -1 is +0.
+    assert_eq!(ahead.roll.to_bits(), 0.0_f32.to_bits());
     // Facing 90 degrees away, the roll takes it, its sign from which side the slope is on.
     let left = hexen2_math::SlopeMatch::of(tilted, [0.0, 90.0, 0.0]);
     let right = hexen2_math::SlopeMatch::of(tilted, [0.0, -90.0, 0.0]);
@@ -1277,6 +1279,22 @@ fn hexen2_match_angle_to_slope() {
     assert_eq!(left.roll, -right.roll);
     // Facing yaw 90, old_right is +x, the slope's forward: mod -1, pitch 45 - 90, roll +45.
     assert!(left.roll > 0.0);
+    // A pitched, rolled actor at yaw 45 on a slope rising along +y: each dot reads all three
+    // components, the actor's forward having a z.
+    let actor = [30.0, 45.0, 20.0];
+    let rising = [0.0, 1.0, 1.0];
+    let got = hexen2_math::SlopeMatch::of(rising, actor);
+    let old = Axes::of_angles(actor);
+    let [rising_pitch, rising_yaw, _] = math::vectoangles(rising);
+    let new = Axes::of_angles([0.0, rising_yaw, 0.0]);
+    let [f0, f1, f2] = new.forward;
+    let facing = f0 * old.forward[0] + f1 * old.forward[1] + f2 * old.forward[2];
+    let across = f0 * old.right[0] + f1 * old.right[1] + f2 * old.right[2];
+    let side = if across < 0.0 { 1.0 } else { -1.0 };
+    let pitch = rising_pitch - 90.0;
+    assert!(facing > 0.5 && facing < 0.9, "{facing}");
+    assert_eq!(got.pitch, facing * pitch);
+    assert_eq!(got.roll, (1.0 - facing.abs()) * pitch * side);
     // The globals come from 'pitch 0, the slope's yaw, roll 0'.
     let axes = Axes::of_angles([0.0, slope[1], 0.0]);
     assert_eq!((ahead.v_right, ahead.v_up), (axes.right, axes.up));

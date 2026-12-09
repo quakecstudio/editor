@@ -160,11 +160,18 @@ pub(crate) fn pak(entries: &[(&str, &str)]) -> Vec<u8> {
 /// An archive that does not mark the game as modified (PAK-4.2): `entries` padded with empty
 /// entries to 339, and two extra directory bytes chosen so the directory CRC is 32981.
 pub(crate) fn unmodified_pak(entries: &[(&str, &str)]) -> Vec<u8> {
+    pak_matching(entries, PAK_PAK0_COUNT, PAK_PAK0_CRC)
+}
+
+/// An archive of `entries` padded with empty entries to `count`, and two extra directory
+/// bytes chosen so the directory CRC is `crc`: one of a release's paks, as a check that reads
+/// only the count and the CRC sees it.
+pub(crate) fn pak_matching(entries: &[(&str, &str)], count: usize, crc: u16) -> Vec<u8> {
     let mut all: Vec<(Vec<u8>, Vec<u8>)> = entries
         .iter()
         .map(|(name, data)| (name.as_bytes().to_vec(), data.as_bytes().to_vec()))
         .collect();
-    while all.len() < PAK_PAK0_COUNT {
+    while all.len() < count {
         all.push((format!("pad/{}", all.len()).into_bytes(), Vec::new()));
     }
     let refs: Vec<(&[u8], &[u8])> = all
@@ -172,15 +179,15 @@ pub(crate) fn unmodified_pak(entries: &[(&str, &str)]) -> Vec<u8> {
         .map(|(n, d)| (n.as_slice(), d.as_slice()))
         .collect();
     let plain = pak_with_extra(&refs, &[]);
-    let dir_start = plain.len() - PAK_PAK0_COUNT * 64;
-    let crc = crc_block(&plain[dir_start..]);
+    let dir_start = plain.len() - count * 64;
+    let start = crc_block(&plain[dir_start..]);
     for pair in 0..=u16::MAX {
         let [a, b] = pair.to_be_bytes();
-        if crc_process_byte(crc_process_byte(crc, a), b) == PAK_PAK0_CRC {
+        if crc_process_byte(crc_process_byte(start, a), b) == crc {
             return pak_with_extra(&refs, &[a, b]);
         }
     }
-    panic!("no two bytes reach the pak0 CRC");
+    panic!("no two bytes reach the CRC {crc}");
 }
 
 /// A `gfx/pop.lmp` holding id's `pop` table, then `trailing` bytes.

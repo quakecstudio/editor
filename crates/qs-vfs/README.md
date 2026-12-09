@@ -31,6 +31,10 @@ and deflate at one level, or stored when that is no smaller. Names must be relat
   QW-15.1 and QW-15.2 in [`quakeworld.md`](../../docs/spec/quakeworld.md): QuakeWorld's
   search path, `id1` then `qw`, and the game directory `COM_Gamedir` adds
   (`Vfs::quake_world`, ported from `QW/client/common.c`).
+  H2-8 in [`hexen2.md`](../../docs/spec/hexen2.md): Hexen II's search path, `data1`, the
+  mission pack's `portals` and a `-game` directory, each above its own paks, and the install
+  checked against Raven's releases (`Vfs::hexen2`, ported from uHexen2's
+  `engine/h2shared/quakefs.c`).
 - **Spec statements:** PAK-1.4 in [`pak.md`](../../docs/spec/pak.md), WAD-1.4 in
   [`wad2.md`](../../docs/spec/wad2.md), and RRE-1.10 in
   [`rerelease.md`](../../docs/spec/engine/rerelease.md).

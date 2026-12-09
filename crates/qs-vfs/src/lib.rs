@@ -21,6 +21,7 @@
 //! The behaviour is specified in `docs/spec/filesystem.md` (FS-1 to FS-5); archives are
 //! `qs-pak` (`docs/spec/pak.md`) and `gfx.wad` is checked with `qs-wad` (WAD-1.4).
 
+mod hexen2;
 mod host;
 mod quakeworld;
 pub mod zip;
@@ -39,6 +40,7 @@ use qs_pak::{Pak, PakError};
 use qs_wad::{Wad, WadError};
 use zip::Zip;
 
+pub use hexen2::{H2_GAMENAME, H2_MISSION_PACK, Hexen2Edition, Hexen2Error};
 pub use host::{DirEntry, EntryKind, HostFs, StdFs, find_entry};
 use host::{components, resolve};
 pub use quakeworld::{QW_GAMENAME, is_single_filename};
@@ -111,6 +113,8 @@ pub enum VfsError {
         /// What was wrong.
         error: WadError,
     },
+    /// Hexen II's search path could not be built (H2-8).
+    Hexen2(Hexen2Error),
     /// A loose file was found but could not be read.
     Io {
         /// The file's host path.
@@ -131,6 +135,7 @@ impl fmt::Display for VfsError {
             }
             Self::WadNotFound { name } => write!(f, "W_LoadWadFile: couldn't load {name}"),
             Self::Wad { name, error } => write!(f, "Wad file {name} {error}"),
+            Self::Hexen2(error) => error.fmt(f),
             Self::Io { path, kind } => write!(f, "{} could not be read: {kind}", path.display()),
         }
     }
@@ -306,6 +311,21 @@ pub struct Vfs<H> {
     modified: bool,
     proghack: bool,
     registered: bool,
+    /// Whose lookup rules [`Vfs::find`] follows.
+    rules: Rules,
+    /// Hexen II's edition, `None` for Quake's games (H2-8.7).
+    edition: Option<Hexen2Edition>,
+}
+
+/// Whose engine's lookup [`Vfs::find`] follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rules {
+    /// id's `COM_FindFile`: the first of two entries of one name (PAK-2.11), and the
+    /// shareware rule (FS-3.4).
+    Quake,
+    /// uHexen2's `FS_OpenFile`: the last of two entries of one name, and no shareware rule
+    /// (H2-8.4).
+    Hexen2,
 }
 
 /// Whether the game is the full one or the shareware episode (FS-4.2).
@@ -358,6 +378,8 @@ impl<H: HostFs> Vfs<H> {
             modified: false,
             proghack: false,
             registered: true,
+            rules: Rules::Quake,
+            edition: None,
         };
         vfs.com_init_filesystem(&args, default_basedir)?;
         vfs.com_check_registered()?;
@@ -510,6 +532,12 @@ impl<H: HostFs> Vfs<H> {
         Ok(())
     }
 
+    /// Hexen II's edition, `None` for Quake's games (H2-8.7).
+    #[must_use]
+    pub const fn hexen2_edition(&self) -> Option<Hexen2Edition> {
+        self.edition
+    }
+
     /// The host filesystem.
     #[must_use]
     pub const fn host(&self) -> &H {
@@ -571,12 +599,15 @@ impl<H: HostFs> Vfs<H> {
         let loose = self.loose_components(name);
         for (index, element) in self.elements.iter().enumerate().skip(start) {
             let location = match element {
-                Element::Archive(archive) => archive
-                    .pak
-                    .entries()
-                    .iter()
-                    .position(|entry| entry.name() == name)
-                    .map(Location::Entry),
+                Element::Archive(archive) => {
+                    let mut entries = archive.pak.entries().iter();
+                    let named = |entry: &qs_pak::Entry| entry.name() == name;
+                    match self.rules {
+                        Rules::Quake => entries.position(named),
+                        Rules::Hexen2 => entries.rposition(named),
+                    }
+                    .map(Location::Entry)
+                }
                 Element::Directory(directory) => loose.as_ref().and_then(|parts| {
                     let mut all: Vec<&str> =
                         directory.components.iter().map(String::as_str).collect();
@@ -600,7 +631,7 @@ impl<H: HostFs> Vfs<H> {
     /// has a `..` component (FS-3.8), or when it is not UTF-8.
     fn loose_components<'a>(&self, name: &'a [u8]) -> Option<Vec<&'a str>> {
         let has_separator = name.iter().any(|&b| b == b'/' || b == b'\\');
-        if !self.registered && has_separator {
+        if self.rules == Rules::Quake && !self.registered && has_separator {
             return None;
         }
         let name = core::str::from_utf8(name).ok()?;

@@ -59,6 +59,8 @@ impl<H: HostFs> Vfs<H> {
             modified: false,
             proghack: false,
             registered: true,
+            rules: crate::Rules::Quake,
+            edition: None,
         };
         vfs.com_add_game_directory(&basedir, FS_GAMENAME)?;
         vfs.com_add_game_directory(&basedir, QW_GAMENAME)?;
