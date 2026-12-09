@@ -829,8 +829,9 @@ impl<'a> Parser<'a> {
         let Some(tok) = self.nth(n) else {
             return false;
         };
-        // `..T`, a field of a field, is one token under FTEQCC (FTEF-18.18).
-        if matches!(tok.kind, K::Dot | K::DotDot) {
+        // `..T`, a field of a field, is one token under FTEQCC (FTEF-18.18), and `...T` three
+        // levels (FTEF-18.44).
+        if matches!(tok.kind, K::Dot | K::DotDot) || self.at_field_ellipsis(n) {
             return true;
         }
         if tok.kind != K::Name || self.type_word(n).is_none() {
@@ -1466,7 +1467,7 @@ impl<'a> Parser<'a> {
         let Some(tok) = self.current() else {
             return false;
         };
-        if matches!(tok.kind, K::Dot | K::DotDot) {
+        if matches!(tok.kind, K::Dot | K::DotDot) || self.at_field_ellipsis(0) {
             return true;
         }
         if tok.kind == K::LBracket && self.fteqcc() {
@@ -2612,6 +2613,8 @@ impl<'a> Parser<'a> {
             K::Dot => self.local_decl(false),
             // Only the FTEQCC lexer makes the `..` and `:` tokens.
             K::DotDot => self.local_decl(false),
+            // FTEF-18.44: `...T name;`.
+            K::Ellipsis if self.at_field_ellipsis(0) => self.local_decl(false),
             // FTEF-18.23: `:name`, the FrikQCC label.
             K::Colon => self.label_stmt(),
             // FTEF-16.16: `case` and `default` are statements of `QCC_PR_ParseStatement`'s,

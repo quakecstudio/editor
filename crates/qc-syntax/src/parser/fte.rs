@@ -535,6 +535,19 @@ impl Parser<'_> {
             self.bump();
             self.finish_node();
         }
+        if self.at_field_ellipsis(0) {
+            // FTEF-18.44: `...T`, a field of a field of a field: `QCC_PR_ParseType` takes `...`
+            // as three levels ("this is getting stupid"), unless a `(` follows it.
+            self.start_node(K::FieldType);
+            self.start_node(K::FieldType);
+            self.start_node(K::FieldType);
+            self.bump();
+            let inner = self.fte_type_at(place);
+            self.finish_node();
+            self.finish_node();
+            self.finish_node();
+            return inner.map(|_| TypeShape::FIELD.without_qcfuncs());
+        }
         if self.at(K::DotDot) {
             // `..T`, a field of a field: `QCC_PR_ParseType` takes `..` as two levels ("so we
             // don't end up with the user specifying '. .vector blah'"), as `.` and `.T`.
@@ -825,7 +838,9 @@ impl Parser<'_> {
         }
         let mut count = 0_usize;
         loop {
-            if self.at(K::Ellipsis) {
+            // FTEF-18.44: `...T name`, a parameter of a field of a field of a field type, where
+            // `QCC_PR_ParseType` reads a type after the `...`.
+            if self.at(K::Ellipsis) && !self.at_field_ellipsis(0) {
                 self.bump();
                 if self.at(K::Name) {
                     // `...count`: the name of the argument count (FTEF-15.3).
@@ -1404,6 +1419,23 @@ impl Parser<'_> {
                     | K::ColonColon
             )
         })
+    }
+
+    /// FTEF-18.44: whether the token `n` ahead is a `...` that opens a field of a field of a
+    /// field type, a type and no `(` after it: `QCC_PR_ParseType` reads `...float` so.
+    pub(super) fn at_field_ellipsis(&self, n: usize) -> bool {
+        let next = n.saturating_add(1);
+        self.fteqcc()
+            && self.nth(n).is_some_and(|t| t.kind == K::Ellipsis)
+            && self.nth(next).is_some_and(|t| match t.kind {
+                K::Dot | K::DotDot | K::Ellipsis => true,
+                K::Name => {
+                    self.type_word(next).is_some()
+                        || self.c_type_word(next)
+                        || self.declared_type(next)
+                }
+                _ => false,
+            })
     }
 
     /// Whether the token `n` ahead can start a parameter list's contents.

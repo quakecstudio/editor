@@ -1417,3 +1417,22 @@ fn a_body_after_an_unnamed_prototype_takes_its_parameters_by_position() {
     assert_eq!(prototyped.len(), 4, "{prototyped:?}");
     assert_eq!(prototyped, compiled(""));
 }
+
+// spec FTEF-32.39: a callee that names no function is the value its expression makes, made
+// before the arguments, and the call calls it; the conditional's arms store as FTEQCC's do
+#[test]
+fn a_conditional_callee_is_called_as_its_value() {
+    let p = fte_progs(
+        "void(float x) sa = {}; void(float x) sb = {}; float q;\n\
+         void() t = { (q ? sa : sb)(1); };\n",
+    );
+    let t = body(&p, "t");
+    let made = t[1].b;
+    assert_eq!(t[1], st(StoreF, global(&p, "sa"), made, 0), "{t:?}");
+    assert_eq!(
+        t[3],
+        st(Opcode::StoreFnc, global(&p, "sb"), made, 0),
+        "{t:?}"
+    );
+    assert_eq!(t[5], st(Call1, made, 0, 0), "{t:?}");
+}

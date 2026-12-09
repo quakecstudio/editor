@@ -2,7 +2,9 @@
 
 //! FTEF-19 Definitions as FTEQCC makes them: the tests that pin `docs/spec/dialect-fteqcc.md`, section FTEF-19.
 
-use qc_progs::opcode::Opcode::{AddF, Address, Done, StoreF, StoreS, StoreV, StorepF};
+use qc_progs::opcode::Opcode::{
+    AddF, Address, Done, LoadF, LoadFld, StoreF, StoreS, StoreV, StorepF,
+};
 use qc_progs::{Op, PROGS_DEF_SAVEGLOBAL, ProgsFile, Statement};
 
 use crate::CompileError;
@@ -582,6 +584,35 @@ fn stored_conversions_lower() {
     }
 }
 
+// spec FTEF-19.55: a float operand of a vector operator is cast to a vector, each component
+// the float, so a constant's operation folds over all three components
+#[test]
+fn a_float_operand_of_a_vector_operator_is_cast_to_each_component() {
+    let p = fte_progs("vector v, w;\nvoid() f = { v = '5 2 5' ^ 10; w = '1 2 3' ^ 6 ^ 3; };\n");
+    let stored: Vec<_> = body(&p, "f")
+        .iter()
+        .filter(|s| s.op == u32::from(StoreV.number()))
+        .map(|s| words(&p, s.a, 3))
+        .collect();
+    let expected = [[15.0_f32, 8.0, 15.0], [4.0, 7.0, 6.0]].map(|v| v.map(f32::to_bits).to_vec());
+    assert_eq!(stored, expected);
+}
+
+// spec FTEF-13.14: a character constant of a UTF-8 sequence, in an expression or a global's
+// initialiser, is the sequence's code, as the lexer reads the source's bytes
+#[test]
+fn a_utf8_character_constant_is_its_code() {
+    let p = fte_progs("float g, h = '\u{2211}';\nvoid() f = { g = '\u{2211}' + 0; };\n");
+    let f = body(&p, "f");
+    let store = f
+        .iter()
+        .find(|s| s.op == u32::from(StoreF.number()))
+        .unwrap();
+    let code = [8721.0_f32.to_bits()];
+    assert_eq!(words(&p, store.a, 1), code);
+    assert_eq!(words(&p, global(&p, "h"), 1), code);
+}
+
 // spec FTEF-19.69: the variant FTEQCC defines for an unknown name, after the error, is read as
 // nothing; the lowering stops at it.
 #[test]
@@ -611,6 +642,35 @@ fn a_static_locals_value_is_its_initial_value() {
             st(Done, 0, 0, 0),
         ]
     );
+}
+
+// spec FTEF-19.94: a typedef in a body names its type to its block's end, before the file's
+// typedef of the name, and a definition made before it keeps its type
+#[test]
+fn a_bodys_typedef_names_its_type_in_its_block() {
+    let p = fte_progs(
+        "typedef string(float a) F; F g = #2; string s; vector r;\n\
+         void() f = { typedef float F; F a; a = 0; s = g(a); \
+         { typedef vector V; V v; v = '1 2 3'; r = v; } };\n",
+    );
+    let f = body(&p, "f");
+    let (a, v) = (global(&p, "a"), global(&p, "v"));
+    assert!(f.contains(&st(StoreF, a, 4, 0)), "{f:?}");
+    assert!(f.contains(&st(StoreV, v, global(&p, "r"), 0)), "{f:?}");
+}
+
+// spec FTEF-18.44: `...T` is a field of a field of a field, read through three times
+#[test]
+fn a_field_of_a_field_of_a_field_is_read_through() {
+    let p = fte_progs(
+        "entity self; .float f; ..float fp; ...float fpp; float g;\n\
+         void(entity e, ...float pp) t = { g = e.(e.(e.pp)); };\n",
+    );
+    let loads = body(&p, "t")
+        .iter()
+        .filter(|s| s.op == u32::from(LoadFld.number()) || s.op == u32::from(LoadF.number()))
+        .count();
+    assert_eq!(loads, 3);
 }
 
 // spec FTEF-19.92: a vector, a vector local and a `.vector` field declared through a typedef

@@ -2072,11 +2072,9 @@ impl<'t> Fteqcc<'t, '_> {
                 .iter()
                 .any(|name| matches!(name, Some(Name::Jump(_))))
         });
-        let blocks = self
-            .body
-            .effects
-            .iter()
-            .any(|&(at, effect)| at >= from && matches!(effect, Effect::Block(_)));
+        let blocks = self.body.effects.iter().any(|&(at, effect)| {
+            at >= from && matches!(effect, Effect::Block(_) | Effect::BlockFor { .. })
+        });
         if jumps || blocks {
             return Err(gap.into());
         }
@@ -5313,15 +5311,22 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// FTEF-27.29: `a >< b` on a target with no `OP_CROSS_V`: a vector taken first, then each of
     /// its words the `OP_SUB_F` of two `OP_MUL_F` of the operands' other words, `a.y * b.z -
-    /// a.z * b.y`, `a.z * b.x - a.x * b.z` and `a.x * b.y - a.y * b.x`, in that order.
+    /// a.z * b.y`, `a.z * b.x - a.x * b.z` and `a.x * b.y - a.y * b.x`, in that order. The vector
+    /// is the value of the first `OP_SUB_F`, which writes its first word, taken before the
+    /// products' temporaries, so none of them is one of its words.
     fn cross(&mut self, (lhs, rhs): (Val, Val), gap: Gap) -> Lowered<Val> {
         if lhs.0 == Name::Return || rhs.0 == Name::Return {
             self.unfreed = Some(VECTOR_WORDS);
         }
-        let product = self.next();
-        self.body
-            .effects
-            .push((product, Effect::Block(VECTOR_WORDS)));
+        const FIRST_SUB: u32 = 2;
+        let product = self.next().saturating_add(FIRST_SUB);
+        self.body.effects.push((
+            self.next(),
+            Effect::BlockFor {
+                value: product,
+                words: VECTOR_WORDS,
+            },
+        ));
         for (word, (i, j)) in (0..).zip(CROSS_WORDS) {
             let first = self.made(
                 Op::MulF,
@@ -5341,6 +5346,26 @@ impl<'t> Fteqcc<'t, '_> {
             });
         }
         Ok((Name::Made(product), None))
+    }
+
+    /// FTEF-27.30: `a <=> b` on a target with no `OP_SPACESHIP_F`: the difference `a - b`, then
+    /// the value its `OP_GT_F` with 0, made -1 when its `OP_LT_F` with 0 is true.
+    fn spaceship(&mut self, at: &Node, (lhs, rhs): (Val, Val), gap: Gap) -> Lowered<Val> {
+        let difference = self.emit(at, None, Op::SubF, lhs, Some(rhs), gap)?;
+        let zero = self.make(Constant::float(0.0), gap)?;
+        let value = self.emit(at, None, Op::GtF, difference, Some(zero), gap)?;
+        let less = self.emit(at, None, Op::LtF, difference, Some(zero), gap)?;
+        let result = Opcode::of(Op::LtF).ok_or(gap)?.result_etype();
+        let branch = self.branch_op(at, result, Taken::WhenFails, gap)?;
+        let skip = self.jump(branch, Some(less.0));
+        let minus_one = self.make(Constant::float(-1.0), gap)?;
+        self.push(BodyStatement {
+            a: Some(minus_one.0),
+            b: Some(value.0),
+            ..BodyStatement::bare(Op::StoreF)
+        });
+        self.land(skip);
+        Ok((value.0, None))
     }
 
     /// FTE-19.7: `a ^ b` as `(a & ~b) | (b & ~a)` of the complement, `&` and `|` opcodes; for
@@ -5496,6 +5521,9 @@ impl<'t> Fteqcc<'t, '_> {
             // first; a call's value read so is freed not, and the next statement copies it.
             Emulation::ByWord(word_op) => self.by_word(word_op, (lhs, rhs.ok_or(gap)?), gap),
             Emulation::Expand(_) if op == Op::CrossV => self.cross((lhs, rhs.ok_or(gap)?), gap),
+            Emulation::Expand(_) if op == Op::SpaceshipF => {
+                self.spaceship(at, (lhs, rhs.ok_or(gap)?), gap)
+            }
             // FTE-19.7: `a ^ b` as `(a & ~b) | (b & ~a)`; for an `int`, the program's function
             // when it defines one, whose call is not covered yet.
             Emulation::Xor {
@@ -8021,10 +8049,14 @@ impl<'t> Fteqcc<'t, '_> {
             return self.literal(node);
         }
         self.intrinsic(callee);
-        if !matches!(
-            callee.kind,
-            Kind::Expr(Expr::Name | Expr::Member | Expr::Prior)
-        ) {
+        // FTEF-32.39: a callee that names no function, `(c ? f : g)`, is a value made first.
+        let computed = matches!(callee.kind, Kind::Expr(Expr::Ternary));
+        if !computed
+            && !matches!(
+                callee.kind,
+                Kind::Expr(Expr::Name | Expr::Member | Expr::Prior)
+            )
+        {
             return Err(gap.into());
         }
         // FTEF-32.22: `_("text")` is the `dotranslate_N` global of its literal, no call.
@@ -8093,7 +8125,9 @@ impl<'t> Fteqcc<'t, '_> {
         }
         // A function read from a field is loaded before the arguments.
         let bare = self.member_field(callee);
-        let called = if callee.kind == Kind::Expr(Expr::Prior) {
+        let called = if computed {
+            self.value(callee)?
+        } else if callee.kind == Kind::Expr(Expr::Prior) {
             Name::Prior
         } else if callee.kind == Kind::Expr(Expr::Member) {
             self.member(callee)?

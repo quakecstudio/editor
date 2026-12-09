@@ -3917,6 +3917,16 @@ the pinned FTEQCC and compared.
   starts a FrikQCC-style label: `l: ; l: x;` defines `x`, and `l: ; l: ;` is the error `E0201`
   `invalid label name ";"` (`QCC_PR_ParseError(ERR_BADLABELNAME, "invalid label name \"%s\"",
   pr_token);`), which a `:` before any token that is no name is.
+- **FTEF-18.44** `...` before a type, with no `(` after it, is a field of a field of a field:
+  `QCC_PR_ParseType` reads `if (QCC_PR_PeekToken ("...") ) //this is getting stupid` as three
+  field levels, and a parameter list reads `...` then a type the same way (`if
+  (QCC_PR_CheckToken ("...")) { t = QCC_PR_ParseType(false, true, false); ... else { //its a
+  ... followed by a type... t = QCC_PR_FieldType(t); t = QCC_PR_FieldType(t); t =
+  QCC_PR_FieldType(t); }`), where `...` and no type is the variadic arguments (FTEF-15.3). So
+  `...float fpp;` is a global and `void try(entity e, ...float pp)` a parameter of that type.
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_ParseType` and `QCC_PR_ParseFunctionType`; checked against the pinned FTEQCC with
+  GMQCC's `tests/dots.qc` (2026-12-08).
 
 ## FTEF-19 Definitions as FTEQCC makes them
 
@@ -4777,6 +4787,18 @@ pinned FTEQCC gives it with every warning on but those `QCC_SetDefaultProperties
   b` reads the second. A lone `void` is no parameter (FTEF-15.3). Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseImmediateStatements`; checked against the pinned FTEQCC (2026-12-08).
+- **FTEF-19.94** A `typedef` in a function body names its type to the end of its block (after
+  it, the name is no type: `{ typedef vector V; } V v;` is "Unknown value \"V\"."), before a
+  file's typedef of the same name, and leaves the file's alone: it is made with
+  `type->scope = pr_scope;`, "Cannot redeclare typedef" is only for one of the same scope (`if
+  (old && old->scope == pr_scope)`), and `QCC_TypeForName` passes over a typedef of another
+  function (`while (t && t->scope) { if (t->scope == pr_scope) break; t =
+  pHash_GetNext(&typedeftable, name, t); }`). A definition made before it keeps the type it was
+  made with, so `typedef string(float a) F; F g = #2; void f() { typedef float F; F a; a = 0;
+  g(a); }` gives `a` a float and calls `g` with it. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseDefs`, and `engine/qclib/qcc_pr_lex.c`, `QCC_TypeForName`; checked against the
+  pinned FTEQCC with GMQCC's `tests/typedefs.qc` (2026-12-08).
 
 ## FTEF-20 Keywords
 
@@ -6209,6 +6231,18 @@ as far as they report.
   `STORE_V c, v`. Xonotic's `lib/draw.qh` writes it. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_StatementFlags` (`OP_CROSS_V`); checked against the pinned FTEQCC (2026-12-08).
+- **FTEF-27.30** `a <=> b` of two floats on a target with no `OP_SPACESHIP_F` is "basically
+  just a subtraction-with-fsign": `var_a = QCC_PR_Statement(&pr_opcodes[OP_SUB_F], var_a, var_b,
+  NULL);`, then `OP_GT_F` of the difference and 0 into the value, an `IFNOT` of the difference's
+  `OP_LT_F` with 0 (`QCC_Generate_OP_IFNOT`, so `IFNOT_F` where the target has it or `iffloat`
+  is on, else `IFNOT_I`), and `OP_STORE_F` of -1 into the value, which the `IFNOT` jumps past:
+  -1, 0 or 1. FTEQCC holds the value in a local it names `ternary` (`//hack: make local, not
+  temp. this prevents assignment/temp folding...`) and its `OP_LT_F` takes the difference's
+  temporary; this port holds the value in a temporary of its own and gives the `OP_LT_F` its
+  own, the same statements otherwise. The `QCC_SRef_EvalConst(var_c)` fold reads the result
+  operand, which no caller passes, so constants are not folded. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_StatementFlags` (`OP_SPACESHIP_F`); checked against the pinned FTEQCC (2026-12-08).
 
 ## FTEF-28 The warnings of an emitted comparison
 
@@ -7640,6 +7674,15 @@ The semantic model checks calls in `crates/qc-sema/src/check/call.rs`.
   `Weapons_Draw` is declared so. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseImmediateStatements`, `PR_GenerateReturnOuts`;
   checked against the pinned FTEQCC (2026-12-08).
+- **FTEF-32.39** A call whose callee is an expression that names no function, `(c ? f : g)(x)`,
+  calls the value the expression makes, made before the arguments: `QCC_PR_RefExpression` reads
+  the callee whole at the priority below, then `if (priority == FUNC_PRIORITY && QCC_PR_CheckToken ("(") ) { ... lhsd
+  = QCC_PR_ParseFunctionCall (lhsr);`, which takes it as `func = QCC_RefToDef(funcref, true);`.
+  So `(q ? sa : sb)(1);` is the conditional's `IFNOT`, its two stores to one temporary, then the
+  argument's store and `CALL1` of the temporary. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseFunctionCall` and `QCC_PR_RefExpression`; checked against the pinned FTEQCC with
+  GMQCC's `tests/ternary.qc` (2026-12-08).
 
 ## FTEF-33 Builtin argument checks
 

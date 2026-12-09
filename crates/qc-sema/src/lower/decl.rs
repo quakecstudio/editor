@@ -1065,10 +1065,10 @@ impl LiteralValue {
             return None;
         };
         let token = literal.token()?;
-        let text = token.text_lossless();
         match literal.kind()? {
             ast::LiteralKind::Float | ast::LiteralKind::Vector => {
-                let lexed = qc_lexer::lex_flagged(text.as_bytes(), dialect, flags, &|_| None);
+                // The lexer reads the token's bytes, not their Latin-1 text (QC-1.1).
+                let lexed = qc_lexer::lex_flagged(token.text(), dialect, flags, &|_| None);
                 match lexed.tokens.as_slice() {
                     [token] => match token.kind {
                         qc_lexer::TokenKind::Float(value) => Some(Self::Float(value.to_bits())),

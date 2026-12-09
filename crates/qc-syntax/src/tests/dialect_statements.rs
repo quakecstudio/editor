@@ -476,6 +476,43 @@ fn functions_returning_functions_parse() {
     assert_eq!(params, ["string"]);
 }
 
+// spec FTEF-18.44: `...T` is a field of a field of a field, as a global, a local and a
+// parameter, a typedef's name included; `...` with no type after it stays the variadic arguments
+#[test]
+fn a_field_of_a_field_of_a_field_parses() {
+    let parsed = fte(
+        "typedef float F;\n...float a;\nvoid(entity e, ...F p) f = { ...float b; };\n\
+         void(float x, ...) g;\n",
+    );
+    assert!(
+        parsed.diagnostics().is_empty(),
+        "{:?}",
+        parsed.diagnostics()
+    );
+    let depth = |ty: ast::Type| {
+        let mut ty = Some(ty);
+        let mut levels = 0;
+        while let Some(ast::Type::Field(field)) = ty {
+            levels += 1;
+            ty = field.syntax().children().find_map(ast::Type::cast);
+        }
+        levels
+    };
+    let tree = parsed.tree().unwrap();
+    let fields: Vec<_> = tree
+        .syntax()
+        .descendants()
+        .filter(|node| {
+            node.parent()
+                .is_none_or(|p| p.kind() != SyntaxKind::FieldType)
+        })
+        .filter_map(ast::Type::cast)
+        .filter(|ty| matches!(ty, ast::Type::Field(_)))
+        .map(depth)
+        .collect();
+    assert_eq!(fields, [3, 3, 3]);
+}
+
 // spec FTEF-18.18: `..T` is a field of a field
 #[test]
 fn field_of_field_parses() {

@@ -36,22 +36,24 @@ impl Slots {
         match self {
             Self::CreationOrder(order) => order.statement(program, statement, index),
             Self::Overlapping(overlapping) => match statement.temp_words(index) {
-                Some(words) => overlapping.take(program, index.get(), words),
+                Some(words) => overlapping.take(program, (index.get(), index.get()), words),
                 None => Ok(()),
             },
         }
     }
 
-    /// A block of `words` words taken before the statement at `index`, whose value it is.
+    /// A block of `words` words taken before the statement at `at`, the value of the statement
+    /// `value`.
     pub(super) fn block(
         &mut self,
         program: &mut Program,
-        index: StatementIndex,
+        at: StatementIndex,
+        value: u32,
         words: u32,
     ) -> Result<(), Internal> {
         match self {
-            Self::CreationOrder(order) => order.block(program, index, words),
-            Self::Overlapping(overlapping) => overlapping.take(program, index.get(), words),
+            Self::CreationOrder(order) => order.block(program, value, words),
+            Self::Overlapping(overlapping) => overlapping.take(program, (at.get(), value), words),
         }
     }
 
@@ -113,15 +115,15 @@ impl CreationOrder {
         Ok(())
     }
 
-    /// A block of `words` words taken before the statement at `index`, whose value it is.
+    /// A block of `words` words, the value of the statement `value`.
     pub(super) fn block(
         &mut self,
         program: &mut Program,
-        index: StatementIndex,
+        value: u32,
         words: u32,
     ) -> Result<(), Internal> {
         let slot = program.allocate(words)?;
-        self.slots.insert(index.get(), slot);
+        self.slots.insert(value, slot);
         Ok(())
     }
 
@@ -166,8 +168,14 @@ impl Overlapping {
             }
         }
         for &(at, effect) in effects {
-            if let Effect::Block(_) = effect {
-                last.entry(at).or_insert(at);
+            match effect {
+                Effect::Block(_) => {
+                    last.entry(at).or_insert(at);
+                }
+                Effect::BlockFor { value, .. } => {
+                    last.entry(value).or_insert(value);
+                }
+                _ => {}
             }
         }
         let mut loops = Vec::new();
@@ -235,28 +243,34 @@ impl Overlapping {
         }
     }
 
-    /// The slot of `words` words the value made at `index` takes. Each takes the first of the
-    /// module's shared slots of its size that no value of this body holds at `index`, the
+    /// The slot of `words` words the value `value` takes at the statement `at`, its own or, for
+    /// a block taken ahead, an earlier one. Each takes the first of the
+    /// module's shared slots of its size that no value of this body holds at `at`, the
     /// operands of the statement that makes it included, or a new shared one after the last
     /// (`QCC_GetTemp`), and holds it to its last statement, as wide as the widest statement
     /// that writes it; a locked value then takes a slot
     /// of the function's block after its locals instead, as `QCC_RemapLockedTemps` moves it
     /// once the function ends, its shared one still taken.
-    fn take(&mut self, program: &mut Program, index: u32, words: u32) -> Result<(), Internal> {
+    fn take(
+        &mut self,
+        program: &mut Program,
+        (at, value): (u32, u32),
+        words: u32,
+    ) -> Result<(), Internal> {
         // A slot holds every word a statement writes to the value, so none reaches the next.
         let words = self
             .widest
-            .get(&index)
+            .get(&value)
             .map_or(words, |&wide| wide.max(words));
-        let end = self.last.get(&index).copied().unwrap_or(index);
-        let shared = self.shared_place(program, index, words, Some(end))?;
-        let slot = if self.locked.binary_search(&index).is_ok() {
+        let end = self.last.get(&value).copied().unwrap_or(value);
+        let shared = self.shared_place(program, at, words, Some(end))?;
+        let slot = if self.locked.binary_search(&value).is_ok() {
             program.locked_temp(words)?
         } else {
-            self.shared.insert(index);
+            self.shared.insert(value);
             shared
         };
-        self.slots.insert(index, slot);
+        self.slots.insert(value, slot);
         Ok(())
     }
 
@@ -335,7 +349,7 @@ mod tests {
             for &(at, effect) in effects {
                 if let (true, Effect::Block(words)) = (at == index, effect) {
                     slots
-                        .block(program, StatementIndex::new(index), words)
+                        .block(program, StatementIndex::new(index), index, words)
                         .unwrap();
                 }
             }
@@ -535,9 +549,7 @@ mod tests {
         order
             .statement(&mut program, &made(Op::MulVf, 0), StatementIndex::new(0))
             .unwrap();
-        order
-            .block(&mut program, StatementIndex::new(1), 2)
-            .unwrap();
+        order.block(&mut program, 1, 2).unwrap();
         let store = BodyStatement {
             b: Some(Name::MadeWord(1, 0)),
             ..BodyStatement::bare(Op::StoreF)

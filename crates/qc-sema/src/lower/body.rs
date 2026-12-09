@@ -47,6 +47,8 @@ pub(crate) struct RawBody {
     /// The names the body's `typedef`s define, each from where it stands to the end of its block;
     /// a local's type may be one defined before it there (FTEF-19.20, FTEF-20.15).
     pub typedefs: Vec<(String, Span)>,
+    /// FTEF-19.94: the type each of the body's `typedef`s names, with where it is seen.
+    typedef_types: BodyTypedefs,
     /// The next think functions the body's `state` statements name, each with its span, which
     /// `QCC_PR_ParseState` declares as a header's (FTEF-20.5).
     pub next_thinks: Vec<(String, Span)>,
@@ -211,7 +213,36 @@ impl Type {
             body.lower_block(&block, cx, Flow::default());
         }
         body.written_types = written_types(fn_body.syntax(), cx);
+        // FTEF-19.94: a type a body's `typedef` names is that typedef's from it to its block's
+        // end.
+        for local in &mut body.locals {
+            local.ty = body.typedef_types.named(&local.ty, local.span.start);
+        }
+        for (at, ty) in &mut body.written_types {
+            *ty = body.typedef_types.named(ty, *at);
+        }
         body
+    }
+}
+
+/// FTEF-19.94: the types a body's `typedef`s name, each with its name and where it is seen.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+struct BodyTypedefs(Vec<(String, Span, Type)>);
+
+impl BodyTypedefs {
+    /// `ty`, at offset `at`, as the latest typedef of its name seen there names it, as
+    /// `QCC_TypeForName` takes a typedef of the function being compiled before a file's.
+    fn named(&self, ty: &Type, at: usize) -> Type {
+        let Type::Named(name) = ty else {
+            return ty.clone();
+        };
+        self.0
+            .iter()
+            .rev()
+            .find(|(typedef, seen, _)| {
+                typedef.as_str() == name.as_ref() && (seen.start..seen.end).contains(&at)
+            })
+            .map_or_else(|| ty.clone(), |(_, _, named)| named.clone())
     }
 }
 
@@ -375,9 +406,21 @@ impl RawBody {
         for td in block_typedefs(block.syntax()) {
             self.diagnostics
                 .extend(typedef_diagnostics(&td, cx, TypedefScope::Body));
-            for name in td.declarators().filter_map(|d| d.name()) {
+            let base = td
+                .syntax()
+                .children()
+                .find_map(ast::Type::cast)
+                .map(|t| cx.ty(&t));
+            for declarator in td.declarators() {
+                let Some(name) = declarator.name() else {
+                    continue;
+                };
                 let seen = Span::new(name.span().start, block.syntax().span().end);
                 self.typedefs.push((name.text_lossless(), seen));
+                if let Some(base) = &base {
+                    let ty = declarator_type(base, &declarator, cx);
+                    self.typedef_types.0.push((name.text_lossless(), seen, ty));
+                }
             }
         }
     }

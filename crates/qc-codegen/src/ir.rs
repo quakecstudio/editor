@@ -223,6 +223,15 @@ pub enum Effect {
     /// or a struct's, the value of the statement it is made at: the words the statements after
     /// it write, `MadeWord` of that statement.
     Block(u32),
+    /// FTEF-27.29: a block of `words` words taken here, before statements that make values of
+    /// their own, as the value of the later statement `value` that writes its first word:
+    /// `MadeWord` of `value`.
+    BlockFor {
+        /// The statement whose value the block is.
+        value: u32,
+        /// Its words.
+        words: u32,
+    },
     /// The constant local the name names is given its aggregate initialiser's words at compile
     /// time, as a global is (FTEF-32.13).
     Constant(Name),

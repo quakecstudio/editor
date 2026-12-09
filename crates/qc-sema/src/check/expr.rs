@@ -396,12 +396,11 @@ impl<'e> Checker<'e> {
             }
             Some(ast::LiteralKind::Vector) => {
                 let flags = self.env.lex_flags_at(token.span().start);
-                let lexed = qc_lexer::lex_flagged(
-                    token.text_lossless().as_bytes(),
-                    qc_lexer::Dialect::Fteqcc,
-                    flags,
-                    &|_| None,
-                );
+                // The lexer reads the token's bytes, not their Latin-1 text (QC-1.1).
+                let lexed =
+                    qc_lexer::lex_flagged(token.text(), qc_lexer::Dialect::Fteqcc, flags, &|_| {
+                        None
+                    });
                 match lexed.tokens.first().map(|t| &t.kind) {
                     Some(qc_lexer::TokenKind::Vector(v)) => Value::constant(Constant::vector(*v)),
                     Some(_) | None => Value::of(Type::Simple(SimpleType::Vector)),
@@ -415,7 +414,7 @@ impl<'e> Checker<'e> {
                 // lexer reads.
                 if text.starts_with('\'') {
                     let lexed = qc_lexer::lex_flagged(
-                        text.as_bytes(),
+                        token.text(),
                         qc_lexer::Dialect::Fteqcc,
                         flags,
                         &|_| None,
@@ -817,6 +816,18 @@ impl<'e> Checker<'e> {
             .cast(self.cast_source(value), &row.value_type(), span)
         {
             return Err(Fatal);
+        }
+        // FTEF-19.55: a float or an integer cast to a vector is multiplied by `'1 1 1'`, a
+        // constant folded to the vector of it in each component.
+        let widen = match (operand.etype, row.etype()) {
+            (Etype::Float, Etype::Vector) => Some(Op::MulFv),
+            (Etype::Integer, Etype::Vector) => Some(Op::MulIv),
+            _ => None,
+        };
+        if let Some(op) = widen {
+            let ones = Value::constant(Constant::vector([1.0, 1.0, 1.0]));
+            let converted = self.emit(op, value, &ones, span)?;
+            return Ok(converted.known().is_some().then_some(converted));
         }
         // FTEF-27.8: the cast emits its conversion opcodes, which are folded, emitted or
         // emulated in turn.
