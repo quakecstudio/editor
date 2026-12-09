@@ -29,7 +29,7 @@ use crate::protocol::EntAlpha;
 use qc_builtins::math::q_atof;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
-use qc_progs::Game;
+use qc_progs::{Definitions, Game};
 use qc_types::{Etype, Slot};
 
 /// `SPAWNFLAG_NOT_EASY` (EDICT-8.4), id's `WinQuake/server.h`.
@@ -147,7 +147,7 @@ impl ParseRules {
     pub const fn of(game: qc_progs::Game) -> Self {
         match game {
             qc_progs::Game::QuakeWorld => Self::QuakeWorld,
-            qc_progs::Game::Quake => Self::Quake,
+            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => Self::Quake,
         }
     }
 
@@ -384,13 +384,19 @@ pub trait SpawnHost {
     /// The global at slot `slot`, for the `field` key type (EDICT-8.2). `None` out of range.
     fn global(&self, slot: GlobalOffset) -> Option<Slot>;
 
+    /// The system definitions the progs spawning the entities was compiled against (QW-1.2,
+    /// H2-1.1).
+    fn definitions(&self) -> Definitions;
+
     /// The game whose progs spawns the entities (QW-1), which decides how keys are read
     /// (QW-7.2).
-    fn game(&self) -> Game;
+    fn game(&self) -> Game {
+        self.definitions().game()
+    }
 
     /// The system definitions of the progs' game, where its system globals are (QW-1.5).
     fn defs(&self) -> SystemDefs {
-        SystemDefs::of(self.game())
+        SystemDefs::of(self.definitions())
     }
 
     /// Writes field slot `field` of edict `edict` (EDICT-8.2).
@@ -611,7 +617,7 @@ impl SpawnCounts {
 /// (EDICT-8.2), as it is in QuakeWorld's, which has no such trim (QW-7.2).
 fn key_as_read(game: Game, key: &[u8]) -> &[u8] {
     match game {
-        Game::Quake => trim_trailing_spaces(key),
+        Game::Quake | Game::Hexen2 => trim_trailing_spaces(key),
         Game::QuakeWorld => key,
     }
 }

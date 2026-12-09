@@ -295,23 +295,32 @@ mod tests {
 
     use qc_codegen::compile_module;
     use qc_edict::system::SystemDefs;
-    use qc_progs::Game;
+    use qc_progs::{Definitions, Game};
     use qc_sema::{Db, FileId, ModuleInput};
     use qc_types::Etype;
 
     use super::loads_only_under;
 
-    /// A program of `game`'s system definitions, each entry point empty, as our compiler
+    /// A program of system definitions `definitions`, each entry point empty, as our compiler
     /// writes it.
-    fn defs_progs(game: Game) -> Vec<u8> {
-        let defs = SystemDefs::of(game);
-        let mut source = defs.defs_source();
+    fn defs_progs(definitions: Definitions) -> Vec<u8> {
+        let defs = SystemDefs::of(definitions);
+        // FTE-24.6: Hexen II's definitions get its CRC on FTEQCC's Hexen II target.
+        let (dialect, mut source) = match definitions.game() {
+            Game::Hexen2 => (
+                qc_syntax::Dialect::Fteqcc,
+                "#pragma target hexen2\n".to_owned(),
+            ),
+            Game::Quake | Game::QuakeWorld => (qc_syntax::Dialect::Vanilla, String::new()),
+        };
+        source.push_str(&defs.defs_source());
         for var in defs.globals() {
             if var.etype == Etype::Function {
                 _ = writeln!(source, "void() {} = {{}};", var.name);
             }
         }
         let mut db = Db::new();
+        db.set_dialect(dialect);
         let mut input = ModuleInput::default();
         db.set_file(
             FileId::new(0),
@@ -327,8 +336,9 @@ mod tests {
     // header CRC under the other's
     #[test]
     fn a_program_loads_only_under_its_game() {
-        for game in Game::ALL {
-            let bytes = defs_progs(game);
+        for definitions in Definitions::ALL {
+            let game = definitions.game();
+            let bytes = defs_progs(definitions);
             assert!(loads_only_under(&bytes, game, "defs"), "{game:?}");
             for other in Game::ALL.into_iter().filter(|&other| other != game) {
                 assert!(

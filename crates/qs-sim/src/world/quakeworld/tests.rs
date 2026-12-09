@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use qc_codegen::compile_module;
 use qc_edict::system::SystemDefs;
-use qc_progs::{Game, Progs, ReadOptions};
+use qc_progs::{Definitions, Game, Progs, ReadOptions};
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::Etype;
 use qc_vm::convert::double_to_float;
@@ -47,7 +47,7 @@ pub(super) fn quake_world_progs() -> Vec<u8> {
 /// [`quake_world_progs`] with the source `rest` before `worldspawn` and `spawned` added to it;
 /// an entry point `rest` defines keeps its body.
 pub(super) fn quake_world_progs_with(spawned: &str, rest: &str) -> Vec<u8> {
-    let defs = SystemDefs::of(Game::QuakeWorld);
+    let defs = SystemDefs::of(Definitions::QuakeWorld);
     let mut bodies = format!(
         "string(string s) precache_model = #20;\n{rest}\n\
          void() worldspawn = {{ precache_model(\"progs/player.mdl\"); {spawned} }};\n",

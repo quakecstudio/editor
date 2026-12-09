@@ -427,7 +427,7 @@ impl Vis {
             row,
         };
         match game {
-            qc_progs::Game::Quake => {}
+            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => {}
             qc_progs::Game::QuakeWorld => vis.calc_phs(),
         }
         vis

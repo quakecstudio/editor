@@ -348,7 +348,7 @@ impl ClientSlot {
     /// An empty slot of `game`'s server.
     fn of(game: Game) -> Self {
         let lifecycle = match game {
-            Game::Quake => Lifecycle::Quake(QuakeFlags::default()),
+            Game::Quake | Game::Hexen2 => Lifecycle::Quake(QuakeFlags::default()),
             Game::QuakeWorld => Lifecycle::QuakeWorld(Box::default()),
         };
         Self {
@@ -757,7 +757,7 @@ impl SimCall<'_, '_, '_> {
         // PHYS-10.1: "`ent->v.team = (host_client->colors & 15) + 1;`"; QW-8.2: QuakeWorld's
         // `ent->v.team = 0;	// FIXME`.
         let team = match self.game() {
-            Game::Quake => (colors & COLOR_MASK).wrapping_add(1),
+            Game::Quake | Game::Hexen2 => (colors & COLOR_MASK).wrapping_add(1),
             Game::QuakeWorld => 0,
         };
         self.set_float(ent, "team", int_to_float(team));

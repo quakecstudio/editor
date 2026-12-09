@@ -27,8 +27,8 @@ mod tests;
 /// Which header CRC a read requires.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeaderCrc {
-    /// The CRC of `game`'s system definitions, refusing any other: [`crate::PROGS_HEADER_CRC`] for
-    /// Quake (PROGS-3.2), 54730 for QuakeWorld (QW-1.2).
+    /// A CRC of `game`'s system definitions, refusing any other: [`crate::PROGS_HEADER_CRC`] for
+    /// Quake (PROGS-3.2), 54730 for QuakeWorld (QW-1.2), one of Hexen II's three (H2-1.1).
     Of(Game),
     /// None: opens a mod whose system definitions differ from every game's (PROGS-15.8).
     Unchecked,
@@ -47,7 +47,7 @@ impl ReadOptions {
         header_crc: HeaderCrc::Unchecked,
     };
 
-    /// The header CRC of `game` required, as its engine requires it (PROGS-3.2, QW-1.2).
+    /// A header CRC of `game` required, as its engine requires it (PROGS-3.2, QW-1.2, H2-1.1).
     #[must_use]
     pub const fn of(game: Game) -> Self {
         Self {
@@ -102,12 +102,14 @@ pub enum ReadError {
         /// The stored version.
         version: i32,
     },
-    /// `crc` is not the game's: 5927 for Quake (PROGS-3.2), 54730 for QuakeWorld (QW-1.2).
+    /// `crc` is not the game's: 5927 for Quake (PROGS-3.2), 54730 for QuakeWorld (QW-1.2), one
+    /// of Hexen II's three (H2-1.1).
     HeaderCrc {
         /// The stored CRC.
         crc: i32,
     },
-    /// A version 7 `secondaryversion` other than FTE's 16-bit or 32-bit layout (PROGS-19.3).
+    /// A version 7 `secondaryversion` other than FTE's 16-bit or 32-bit layout or uHexen2's
+    /// (PROGS-19.6).
     UnsupportedFteLayout {
         /// The stored `secondaryversion`.
         secondaryversion: i32,
@@ -170,7 +172,7 @@ impl fmt::Display for ReadError {
             Self::UnsupportedFteLayout { secondaryversion } => write!(
                 f,
                 "progs.dat version 7 layout {secondaryversion:#010x} is not FTE's 16-bit or \
-                 32-bit layout"
+                 32-bit layout or uHexen2's"
             ),
             Self::Compressed { blockscompressed } => write!(
                 f,
@@ -356,7 +358,7 @@ impl<'a> Progs<'a> {
             version => return Err(ReadError::WrongVersion { version }),
         };
         if let HeaderCrc::Of(game) = options.header_crc
-            && header.crc != game.header_crc()
+            && game.definitions_of(header.crc).is_none()
         {
             return Err(ReadError::HeaderCrc { crc: header.crc });
         }
@@ -722,7 +724,7 @@ fn extent(
     Ok(start..end)
 }
 
-/// PROGS-19.2 to PROGS-19.3 and PROGS-21.4: the version 7 header and its layout.
+/// PROGS-19.2, PROGS-19.6 and PROGS-21.4: the version 7 header and its layout.
 fn fte_layout(bytes: &[u8], format: Format) -> Result<(Format, Option<FteHeader>), ReadError> {
     if format == Format::V6 {
         return Ok((format, None));
@@ -731,7 +733,7 @@ fn fte_layout(bytes: &[u8], format: Format) -> Result<(Format, Option<FteHeader>
         len: bytes.len(),
         needed: PROGS_FTE_HEADER_SIZE,
     })?;
-    let format = [Format::Fte16, Format::Fte32]
+    let format = [Format::Fte16, Format::Fte32, Format::Uhexen2]
         .into_iter()
         .find(|format| format.secondary_version() == Some(fte.secondaryversion))
         .ok_or(ReadError::UnsupportedFteLayout {

@@ -406,7 +406,7 @@ impl Setting {
 /// The settings `game`'s server registers (PHYS-12.1, QW-7.6).
 pub(crate) const fn server_settings(game: Game) -> &'static [(&'static str, &'static str)] {
     match game {
-        Game::Quake => &SERVER_SETTINGS,
+        Game::Quake | Game::Hexen2 => &SERVER_SETTINGS,
         Game::QuakeWorld => &QUAKEWORLD_SERVER_SETTINGS,
     }
 }
@@ -417,7 +417,7 @@ pub(crate) fn registered_settings(
     game: Game,
 ) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
     let client: &[(&str, &str)] = match game {
-        Game::Quake => &QUAKE_VIEW_SETTINGS,
+        Game::Quake | Game::Hexen2 => &QUAKE_VIEW_SETTINGS,
         Game::QuakeWorld => &QUAKEWORLD_CLIENT_SETTINGS,
     };
     server_settings(game)

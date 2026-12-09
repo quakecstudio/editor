@@ -21,7 +21,7 @@ use qc_progs::limits::LIMIT_MAX_EDICTS;
 use qc_types::{EntityRef, Slot};
 
 use crate::EdictNumber;
-use crate::system::{SysField, SystemDefs};
+use crate::system::SysField;
 use crate::{EDICT_FREED_NEXTTHINK, EDICT_REUSE_DELAY, EDICT_REUSE_GRACE, EdictLayout};
 
 /// The fields id's `ED_Free` sets to 0 (EDICT-7.1), at their Quake slots from EDICT-3.1 and
@@ -646,8 +646,9 @@ impl EdictStore {
             Allocation::Free(number)
         } else {
             match self.layout.game() {
-                // EDICT-6.2: if (i == MAX_EDICTS) Sys_Error("ED_Alloc: no free edicts").
-                Game::Quake => return Err(EdictError::NoFreeEdicts),
+                // EDICT-6.2: if (i == MAX_EDICTS) Sys_Error("ED_Alloc: no free edicts"); H2-2.1:
+                // Hexen II's Host_Error ("%s: no free edicts", __thisfunc__).
+                Game::Quake | Game::Hexen2 => return Err(EdictError::NoFreeEdicts),
                 // QW-2.2: i--; // step on whatever is the last edict
                 Game::QuakeWorld => {
                     Allocation::SteppedOn(EdictNumber::new(self.edicts.len().saturating_sub(1)))
@@ -673,7 +674,7 @@ impl EdictStore {
             self.record(EdictEvent::Freed(number));
         }
         // QW-1.5: each field by name, at the slot the progs' game gives it.
-        let defs = SystemDefs::of(self.layout.game());
+        let defs = self.layout.system_defs();
         let Some(edict) = self.edicts.get_mut(number.index()) else {
             return;
         };

@@ -14,7 +14,7 @@
 )]
 
 use qc_edict::EdictNumber;
-use qc_progs::Game;
+use qc_progs::Definitions;
 
 use crate::offsets::{FieldOffset, GlobalOffset};
 use qc_types::{Etype, Slot};
@@ -195,8 +195,8 @@ impl SpawnHost for RecordingHost {
             .find(|(n, _)| *n == name)
             .map(|&(_, index)| index)
     }
-    fn game(&self) -> Game {
-        Game::Quake
+    fn definitions(&self) -> Definitions {
+        Definitions::Quake
     }
 
     fn global(&self, _slot: GlobalOffset) -> Option<Slot> {

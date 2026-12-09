@@ -557,7 +557,7 @@ impl SimCall<'_, '_, '_> {
     /// QuakeWorld's (QW-6.2).
     fn gravity(&self) -> f32 {
         match self.game() {
-            Game::Quake => self.setting(Setting::Gravity),
+            Game::Quake | Game::Hexen2 => self.setting(Setting::Gravity),
             Game::QuakeWorld => self.sim.quakeworld.movevars.gravity,
         }
     }
@@ -588,7 +588,7 @@ impl SimCall<'_, '_, '_> {
     /// gravity is the level's (QW-6.2).
     pub(crate) fn add_gravity(&mut self, ent: usize, frametime: f64) {
         let scale = match self.game() {
-            Game::Quake => self
+            Game::Quake | Game::Hexen2 => self
                 .progs_field(ent, "gravity")
                 .map(Slot::as_f32)
                 .filter(|g| *g != 0.0)

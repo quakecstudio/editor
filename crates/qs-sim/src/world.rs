@@ -26,7 +26,7 @@ use qc_builtins::info::{InfoString, InfoTable};
 use qc_builtins::mock::{Cvars, EngineProfile, LevelState, Rng, SetString};
 use qc_edict::system::SystemDefs;
 use qc_edict::{Allocation, EdictNumber};
-use qc_progs::{Game, Progs};
+use qc_progs::{Definitions, Game, Progs};
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::{double_to_float, float_to_int};
 use qc_vm::{Machine, NoObserver, Observer, RunError, ServerState};
@@ -648,7 +648,7 @@ impl World {
             .cvars
             .create("registered", options.registration.cvar());
         let model_checks = match game {
-            Game::Quake => ModelChecks::default(),
+            Game::Quake | Game::Hexen2 => ModelChecks::default(),
             Game::QuakeWorld => ModelChecks::read(&files)?,
         };
         let messages = ServerMessages::new(bsp, progs.header().crc, maxplayers, game);
@@ -706,7 +706,7 @@ impl World {
         let setting = |name: &str| engine.cvars.value(name).unwrap_or(0.0);
         let (inhibit, deathmatch, coop) = match game {
             // DIFF-3.2: deathmatch is 0 under coop; the skill is `(int)(skill + 0.5)` clamped.
-            Game::Quake => {
+            Game::Quake | Game::Hexen2 => {
                 let coop = setting("coop");
                 let deathmatch = if coop == 0.0 {
                     setting("deathmatch")
@@ -745,7 +745,7 @@ impl World {
             (Game::Quake, Some(text)) if external != 0.0 => {
                 text.split(|&byte| byte == 0).next().unwrap_or_default()
             }
-            (Game::Quake | Game::QuakeWorld, _) => bsp.entities(),
+            (Game::Quake | Game::QuakeWorld | Game::Hexen2, _) => bsp.entities(),
         };
         world.map_text = entities.to_vec();
         // EDICT-4.1: the world's fields.
@@ -854,7 +854,7 @@ impl World {
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         for _ in 0..2 {
             match game {
-                Game::Quake => call.physics(SETTLE_FRAMETIME, &clients),
+                Game::Quake | Game::Hexen2 => call.physics(SETTLE_FRAMETIME, &clients),
                 // QW-7.3: QuakeWorld's physics take their time from its clock.
                 Game::QuakeWorld => call.physics_quakeworld(),
             }
@@ -1396,7 +1396,7 @@ impl World {
     pub fn archived_settings(&self) -> String {
         let cvars = &self.builtins.mock.engine().cvars;
         let own: &[&str] = match self.game() {
-            Game::Quake => &[],
+            Game::Quake | Game::Hexen2 => &[],
             Game::QuakeWorld => &QUAKEWORLD_ARCHIVED,
         };
         ARCHIVED
@@ -1696,7 +1696,7 @@ impl World {
 
     /// The system definitions of the progs' game (QW-1.5).
     pub(crate) fn defs(&self) -> SystemDefs {
-        SystemDefs::of(self.game())
+        self.machine.edicts().layout().system_defs()
     }
 
     /// The game whose progs the world runs (QW-1).
@@ -1829,8 +1829,8 @@ impl SpawnHost for Spawner<'_, '_> {
             .map_or(0.0, Slot::as_f32)
     }
 
-    fn game(&self) -> Game {
-        self.world.game()
+    fn definitions(&self) -> Definitions {
+        self.world.machine.edicts().layout().definitions()
     }
 
     fn spawn(&mut self, edict: EdictNumber, function: i32) -> Result<(), RunError> {
@@ -1862,7 +1862,7 @@ impl SpawnHost for Spawner<'_, '_> {
 
     fn flush_signon(&mut self) -> Result<(), SpawnError> {
         match self.world.game() {
-            Game::Quake => Ok(()),
+            Game::Quake | Game::Hexen2 => Ok(()),
             Game::QuakeWorld => self
                 .world
                 .builtins

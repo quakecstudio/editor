@@ -20,15 +20,17 @@ use qc_progs::limits::LIMIT_MAX_EDICTS;
 use qc_types::{EntityRef, Etype, PointerRef, Slot};
 
 use crate::system::{
-    QW_SYSTEM_FIELDS, QW_SYSTEM_GLOBALS, QwSysField, QwSysGlobal, SYSTEM_FIELDS, SYSTEM_GLOBALS,
-    SysField, SysGlobal, SysVar, SystemDefs,
+    H2_SYSTEM_FIELDS, H2_V103_SYSTEM_GLOBALS, H2_V111_SYSTEM_GLOBALS, H2_V112_SYSTEM_GLOBALS,
+    H2SysField, H2V103SysGlobal, H2V111SysGlobal, H2V112SysGlobal, QW_SYSTEM_FIELDS,
+    QW_SYSTEM_GLOBALS, QwSysField, QwSysGlobal, SYSTEM_FIELDS, SYSTEM_GLOBALS, SysField, SysGlobal,
+    SysVar, SystemDefs,
 };
 use crate::{
     Allocation, EDICT_FREED_NEXTTHINK, EDICT_HEADER_SIZE, EDICT_MAX_FIELDS, EDICT_SYS_FIELDS_END,
     EDICT_SYS_GLOBALS_END, EdictError, EdictEvent, EdictLayout, EdictStore, LayoutError,
     QW_EDICT_MAX_FIELDS,
 };
-use qc_progs::Game;
+use qc_progs::{Definitions, Game};
 
 /// The id 1.01 field count the spec's vectors use: 105 system fields, no mod fields.
 const FIELDS_105: usize = 105;
@@ -36,7 +38,7 @@ const FIELDS_105: usize = 105;
 const GLOBALS_128: usize = 128;
 
 fn layout_105() -> EdictLayout {
-    EdictLayout::new(FIELDS_105, GLOBALS_128, Game::Quake)
+    EdictLayout::new(FIELDS_105, GLOBALS_128, Definitions::Quake)
         .expect("105 fields and 128 globals are valid")
 }
 
@@ -367,7 +369,7 @@ fn system_globals_are_fixed_by_slot() {
 // is refused with a typed error.
 #[test]
 fn too_few_globals_is_refused() {
-    let err = EdictLayout::new(FIELDS_105, 91, Game::Quake).unwrap_err();
+    let err = EdictLayout::new(FIELDS_105, 91, Definitions::Quake).unwrap_err();
     assert_eq!(
         err,
         LayoutError::GlobalsTooFew {
@@ -376,7 +378,7 @@ fn too_few_globals_is_refused() {
         }
     );
     // 92 is enough.
-    assert!(EdictLayout::new(FIELDS_105, 92, Game::Quake).is_ok());
+    assert!(EdictLayout::new(FIELDS_105, 92, Definitions::Quake).is_ok());
 }
 
 // ---- EDICT-3: system fields ----
@@ -446,7 +448,7 @@ fn system_fields_end_at_105() {
 // refused with a typed error.
 #[test]
 fn too_few_fields_is_refused() {
-    let err = EdictLayout::new(104, GLOBALS_128, Game::Quake).unwrap_err();
+    let err = EdictLayout::new(104, GLOBALS_128, Definitions::Quake).unwrap_err();
     assert_eq!(
         err,
         LayoutError::FieldsTooFew {
@@ -454,7 +456,7 @@ fn too_few_fields_is_refused() {
             needed: EDICT_SYS_FIELDS_END
         }
     );
-    assert!(EdictLayout::new(105, GLOBALS_128, Game::Quake).is_ok());
+    assert!(EdictLayout::new(105, GLOBALS_128, Definitions::Quake).is_ok());
 }
 
 // spec EDICT-3.4: non-system fields the engine reads are found by exact name over the field
@@ -832,8 +834,8 @@ fn edict_error_messages() {
 #[test]
 fn too_many_fields_at_the_limit() {
     assert_eq!(EDICT_MAX_FIELDS, 894_760);
-    assert!(EdictLayout::new(EDICT_MAX_FIELDS, GLOBALS_128, Game::Quake).is_ok());
-    let err = EdictLayout::new(EDICT_MAX_FIELDS + 1, GLOBALS_128, Game::Quake).unwrap_err();
+    assert!(EdictLayout::new(EDICT_MAX_FIELDS, GLOBALS_128, Definitions::Quake).is_ok());
+    let err = EdictLayout::new(EDICT_MAX_FIELDS + 1, GLOBALS_128, Definitions::Quake).unwrap_err();
     assert_eq!(
         err,
         LayoutError::FieldsTooMany {
@@ -1088,8 +1090,11 @@ fn the_first_restore_copies_every_edict() {
 // No spec statement: `restore_from` a store of another layout copies it whole.
 #[test]
 fn restore_from_takes_another_layout() {
-    let mut wide =
-        EdictStore::new(EdictLayout::new(200, GLOBALS_128, Game::Quake).unwrap(), 4).unwrap();
+    let mut wide = EdictStore::new(
+        EdictLayout::new(200, GLOBALS_128, Definitions::Quake).unwrap(),
+        4,
+    )
+    .unwrap();
     wide.set_field(EdictNumber::new(3), 150, Slot::from_i32(8))
         .unwrap();
     let mut narrow = store(1);
@@ -1101,8 +1106,11 @@ fn restore_from_takes_another_layout() {
 // layout, its field count included.
 #[test]
 fn clone_from_takes_another_layout() {
-    let mut wide =
-        EdictStore::new(EdictLayout::new(200, GLOBALS_128, Game::Quake).unwrap(), 4).unwrap();
+    let mut wide = EdictStore::new(
+        EdictLayout::new(200, GLOBALS_128, Definitions::Quake).unwrap(),
+        4,
+    )
+    .unwrap();
     wide.set_field(EdictNumber::new(3), 150, Slot::from_i32(8))
         .unwrap();
     let mut narrow = store(1);
@@ -1162,7 +1170,7 @@ fn a_store_with_another_layout_keeps_its_edicts() {
     let b = old.alloc(5.0).unwrap().number();
     old.set_field(a, 0, Slot::from_f32(1.0)).unwrap();
     old.free(b, 7.0);
-    let wider = EdictLayout::new(FIELDS_105 + 3, GLOBALS_128, Game::Quake).unwrap();
+    let wider = EdictLayout::new(FIELDS_105 + 3, GLOBALS_128, Definitions::Quake).unwrap();
     let new = old.with_layout(wider).unwrap();
     assert_eq!(new.num_edicts(), old.num_edicts());
     assert_eq!(new.maxclients(), 1);
@@ -1291,8 +1299,8 @@ fn quake_world_fields_edit_quakes() {
 // by name and slot in that game's tables only
 #[test]
 fn each_game_has_its_own_system_definitions() {
-    let quake = SystemDefs::of(Game::Quake);
-    let qw = SystemDefs::of(Game::QuakeWorld);
+    let quake = SystemDefs::of(Definitions::Quake);
+    let qw = SystemDefs::of(Definitions::QuakeWorld);
     assert_eq!((quake, qw), (SystemDefs::QUAKE, SystemDefs::QUAKE_WORLD));
     assert_eq!(qw.globals(), QW_SYSTEM_GLOBALS);
     assert_eq!(qw.fields(), QW_SYSTEM_FIELDS);
@@ -1326,23 +1334,23 @@ fn a_layout_is_checked_against_its_games_definitions() {
         ),
         (EDICT_SYS_GLOBALS_END, EDICT_SYS_FIELDS_END)
     );
-    assert!(EdictLayout::new(102, 90, Game::QuakeWorld).is_ok());
+    assert!(EdictLayout::new(102, 90, Definitions::QuakeWorld).is_ok());
     assert_eq!(
-        EdictLayout::new(101, 90, Game::QuakeWorld),
+        EdictLayout::new(101, 90, Definitions::QuakeWorld),
         Err(LayoutError::FieldsTooFew {
             fields: 101,
             needed: 102
         })
     );
     assert_eq!(
-        EdictLayout::new(102, 89, Game::QuakeWorld),
+        EdictLayout::new(102, 89, Definitions::QuakeWorld),
         Err(LayoutError::GlobalsTooFew {
             globals: 89,
             needed: 90
         })
     );
     assert_eq!(
-        EdictLayout::new(102, 128, Game::Quake),
+        EdictLayout::new(102, 128, Definitions::Quake),
         Err(LayoutError::FieldsTooFew {
             fields: 102,
             needed: 105
@@ -1355,7 +1363,7 @@ fn a_layout_is_checked_against_its_games_definitions() {
 /// QuakeWorld's layout with no fields or globals of its own.
 fn qw_layout() -> EdictLayout {
     let qw = SystemDefs::QUAKE_WORLD;
-    EdictLayout::new(qw.fields_end(), qw.globals_end(), Game::QuakeWorld).unwrap()
+    EdictLayout::new(qw.fields_end(), qw.globals_end(), Definitions::QuakeWorld).unwrap()
 }
 
 // spec QW-1.5: a Quake-named system variable resolves to the slot of the same name in the
@@ -1460,9 +1468,9 @@ fn a_full_quake_world_array_steps_on_its_last_edict() {
 fn quake_world_field_bound_is_over_768_edicts() {
     assert_eq!(QW_EDICT_MAX_FIELDS, 699_026);
     let globals = SystemDefs::QUAKE_WORLD.globals_end();
-    assert!(EdictLayout::new(QW_EDICT_MAX_FIELDS, globals, Game::QuakeWorld).is_ok());
+    assert!(EdictLayout::new(QW_EDICT_MAX_FIELDS, globals, Definitions::QuakeWorld).is_ok());
     assert_eq!(
-        EdictLayout::new(QW_EDICT_MAX_FIELDS + 1, globals, Game::QuakeWorld),
+        EdictLayout::new(QW_EDICT_MAX_FIELDS + 1, globals, Definitions::QuakeWorld),
         Err(LayoutError::FieldsTooMany {
             fields: QW_EDICT_MAX_FIELDS + 1,
             most: QW_EDICT_MAX_FIELDS
@@ -1522,4 +1530,154 @@ fn a_store_keeps_its_game_across_a_reload() {
     );
     let qw = EdictStore::new(qw_layout(), 1).unwrap();
     assert!(qw.with_layout(qw_layout()).is_ok());
+}
+
+// ---- H2-1.3, H2-1.4, H2-2.1: Hexen II's system definitions and edict array ----
+
+/// The slot of global `name` in `defs`, if it has one.
+fn global_slot(defs: SystemDefs, name: &str) -> Option<usize> {
+    defs.global_by_name(name).map(|var| var.slot)
+}
+
+// spec H2-1.3: each version's globals from slot 28: 1.03 has no `randomclass`, only 1.12 has
+// `cl_playerclass` and it lacks `modelindex_assassin` to `modelindex_necromancer`; `parm3` is a
+// string after `parm16`, and the entry points end with `ClassChangeWeapon`
+#[test]
+fn hexen2_system_globals_per_version() {
+    let v103 = SystemDefs::of(Definitions::Hexen2V103);
+    let v111 = SystemDefs::of(Definitions::Hexen2V111);
+    let v112 = SystemDefs::of(Definitions::Hexen2V112);
+    assert_eq!(
+        (v103, v111, v112),
+        (
+            SystemDefs::HEXEN2_V103,
+            SystemDefs::HEXEN2_V111,
+            SystemDefs::HEXEN2_V112
+        )
+    );
+    assert_eq!(
+        [
+            H2_V103_SYSTEM_GLOBALS.len(),
+            H2_V111_SYSTEM_GLOBALS.len(),
+            H2_V112_SYSTEM_GLOBALS.len()
+        ],
+        [66, 67, 64]
+    );
+    let slots = |name| [v103, v111, v112].map(|defs| global_slot(defs, name));
+    assert_eq!(slots("self"), [Some(28); 3]);
+    assert_eq!(slots("deathmatch"), [Some(36); 3]);
+    assert_eq!(slots("randomclass"), [None, Some(37), Some(37)]);
+    assert_eq!(slots("coop"), [Some(37), Some(38), Some(38)]);
+    assert_eq!(slots("cl_playerclass"), [None, None, Some(40)]);
+    assert_eq!(slots("serverflags"), [Some(39), Some(40), Some(41)]);
+    assert_eq!(slots("crouch_cnt"), [Some(86), Some(87), Some(88)]);
+    assert_eq!(slots("modelindex_assassin"), [Some(87), Some(88), None]);
+    assert_eq!(slots("modelindex_necromancer"), [Some(90), Some(91), None]);
+    assert_eq!(slots("modelindex_sheep"), [Some(91), Some(92), Some(89)]);
+    assert_eq!(
+        slots("ClassChangeWeapon"),
+        [Some(103), Some(104), Some(101)]
+    );
+    assert_eq!(slots("SetNewParms"), [None; 3]);
+    assert_eq!(
+        slots("parm3").map(|slot| slot.map(|s| s - 15)),
+        slots("parm1")
+    );
+    assert_eq!(
+        slots("parm4").map(|slot| slot.map(|s| s - 2)),
+        slots("parm1")
+    );
+    assert_eq!(v111.global_by_name("parm3").unwrap().etype, Etype::String);
+    assert_eq!(v111.global_by_name("parm16").unwrap().etype, Etype::Float);
+    assert_eq!(
+        v111.global_by_name("msg_entity").unwrap().etype,
+        Etype::Entity
+    );
+    assert_eq!(
+        [v103, v111, v112].map(SystemDefs::globals_end),
+        [104, 105, 102]
+    );
+    // QW-1.5's lookup by Quake's name finds each at this version's slot.
+    assert_eq!(v103.global_slot(SysGlobal::Coop), Some(37));
+    assert_eq!(v112.global_slot(SysGlobal::Coop), Some(38));
+    assert_eq!(v111.global_slot(SysGlobal::Parm3), Some(62));
+    assert_eq!(v111.global_slot(SysGlobal::Setnewparms), None);
+    assert_eq!(H2V112SysGlobal::ClPlayerclass.slot(), 40);
+    assert_eq!(H2V103SysGlobal::Coop.slot(), 37);
+    assert_eq!(
+        H2V111SysGlobal::ClassChangeWeapon.name(),
+        "ClassChangeWeapon"
+    );
+    let source = v112.defs_source();
+    assert!(source.contains("float cl_playerclass;\n"));
+    assert!(source.contains("void() ClassChangeWeapon;\nvoid end_sys_globals;\n"));
+}
+
+// spec H2-1.4: the 138 system fields, slots 0 to 165, are the same in every version; a mod's own
+// start at 166
+#[test]
+fn hexen2_system_fields() {
+    let all = [
+        Definitions::Hexen2V103,
+        Definitions::Hexen2V111,
+        Definitions::Hexen2V112,
+    ]
+    .map(SystemDefs::of);
+    for defs in all {
+        assert_eq!(defs.fields(), H2_SYSTEM_FIELDS);
+        assert_eq!(defs.fields_end(), 166);
+    }
+    assert_eq!(H2_SYSTEM_FIELDS.len(), 138);
+    let h2 = SystemDefs::HEXEN2_V111;
+    let field = |name| h2.field_by_name(name).map(|var| (var.slot, var.etype));
+    assert_eq!(field("punchangle"), Some((25, Etype::Vector)));
+    assert_eq!(field("classname"), Some((28, Etype::String)));
+    assert_eq!(field("playerclass"), Some((59, Etype::Float)));
+    assert_eq!(field("movedir"), Some((130, Etype::Vector)));
+    assert_eq!(field("message"), Some((133, Etype::Float)));
+    assert_eq!(field("cameramode"), Some((162, Etype::Entity)));
+    assert_eq!(field("chainmoved"), Some((164, Etype::Function)));
+    assert_eq!(field("string_index"), Some((165, Etype::Float)));
+    assert_eq!(field("ammo_shells"), None);
+    assert_eq!(h2.field_slot(SysField::Message), Some(133));
+    assert_eq!(h2.field_slot(SysField::Nextthink), Some(50));
+    assert_eq!(h2.field_slot(SysField::AmmoShells), None);
+    assert_eq!(H2SysField::StringIndex.slot(), 165);
+    assert!(
+        h2.defs_source()
+            .ends_with(".float string_index;\nvoid end_sys_fields;\n")
+    );
+    let layout = EdictLayout::new(166, 105, Definitions::Hexen2V111).unwrap();
+    assert_eq!(layout.game(), Game::Hexen2);
+    assert_eq!(layout.definitions(), Definitions::Hexen2V111);
+    assert_eq!(layout.system_defs(), h2);
+    assert_eq!(
+        EdictLayout::new(165, 105, Definitions::Hexen2V111),
+        Err(LayoutError::FieldsTooFew {
+            fields: 165,
+            needed: 166
+        })
+    );
+    assert_eq!(
+        EdictLayout::new(166, 101, Definitions::Hexen2V112),
+        Err(LayoutError::GlobalsTooFew {
+            globals: 101,
+            needed: 102
+        })
+    );
+    assert!(EdictLayout::new(EDICT_MAX_FIELDS, 105, Definitions::Hexen2V111).is_ok());
+    assert!(EdictLayout::new(EDICT_MAX_FIELDS + 1, 105, Definitions::Hexen2V111).is_err());
+}
+
+// spec H2-2.1: Hexen II's array holds 600 edicts and, full with none free, alloc fails as
+// Quake's does
+#[test]
+fn hexen2_alloc_fails_at_600() {
+    let layout = EdictLayout::new(166, 105, Definitions::Hexen2V111).unwrap();
+    let mut store = EdictStore::new(layout, 1).unwrap();
+    for _ in 0..598 {
+        _ = store.alloc(10.0).expect("spawn below 600");
+    }
+    assert_eq!(store.num_edicts(), 600);
+    assert_eq!(store.alloc(10.0), Err(EdictError::NoFreeEdicts));
 }

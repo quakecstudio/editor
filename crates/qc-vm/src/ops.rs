@@ -12,7 +12,7 @@
 //! written out with the wrap, truncation or exact comparison the spec fixes.
 
 use qc_edict::EdictNumber;
-use qc_edict::system::{SysField, SysGlobal, SystemDefs};
+use qc_edict::system::{SysField, SysGlobal};
 use qc_progs::opcode::Opcode;
 use qc_progs::{Progs, Statement};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, PointerRef, Slot};
@@ -923,7 +923,7 @@ fn done(machine: &mut Machine, progs: &Progs<'_>, st: &Statement) -> Result<Cont
 fn state(machine: &mut Machine, progs: &Progs<'_>, st: &Statement) -> Result<Control, RunError> {
     // VM-17.4, QW-1.5: self, time, frame, think and nextthink at the slots of the progs' game,
     // progdefs.q1's for Quake.
-    let defs = SystemDefs::of(machine.edicts.layout().game());
+    let defs = machine.edicts.layout().system_defs();
     let global = |var: SysGlobal| {
         defs.global_slot(var)
             .and_then(|slot| i32::try_from(slot).ok())

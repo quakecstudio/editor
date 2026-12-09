@@ -654,6 +654,29 @@ mod mock_engine {
         assert_eq!(cvars.value("nope"), None);
     }
 
+    // spec H2-2.5: Hexen II's settings are Quake's four and `randomclass`, 0; its table has 114
+    // builtins under either profile
+    #[test]
+    fn hexen2_settings_and_builtin_table() {
+        use crate::mock::EngineProfile;
+        let game = qc_progs::Game::Hexen2;
+        let cvars = Cvars::of(game);
+        for (name, text) in [
+            ("skill", "1"),
+            ("deathmatch", "0"),
+            ("coop", "0"),
+            ("teamplay", "0"),
+            ("randomclass", "0"),
+        ] {
+            assert_eq!(cvars.text(name), Some(text), "{name}");
+        }
+        assert_eq!(cvars.sets("randomclass"), Some(0));
+        assert_eq!(Cvars::of(qc_progs::Game::Quake).text("randomclass"), None);
+        for profile in [EngineProfile::Id, EngineProfile::VkQuake] {
+            assert_eq!(profile.builtin_limit(game), Some(114), "{profile:?}");
+        }
+    }
+
     // spec QW-9.4: each set of a setting counts, whatever its text; QuakeWorld's settings start
     // empty and each serverinfo setting copies its sets into the serverinfo, another does not
     #[test]

@@ -99,6 +99,7 @@ mod exec;
 mod format_corpus;
 mod fteqcc_profile;
 mod fuzz;
+mod hexen2;
 mod host;
 mod keymap;
 mod layers;
@@ -182,6 +183,8 @@ enum Task {
     Compatibility(compatibility::Args),
     /// The app with the network denied and traced: no request with no provider (P4-16).
     Offline(offline::Args),
+    /// A Hexen II install's program files under our Hexen II game (L-91).
+    Hexen2(hexen2::Args),
     /// The server simulation differential: qs-sim against id's server on a route.
     SimDiff(sim_diff::Args),
     /// The view differential: the preview host's frames and sound against id's engine.
@@ -285,6 +288,7 @@ fn run(root: &Path, task: &Task, ci_steps: &[ci::Step]) -> bool {
         Task::Evals(args) => ("evals", evals::main(root, args)),
         Task::Compatibility(args) => ("compatibility", compatibility::main(root, args)),
         Task::Offline(args) => ("offline", offline::main(root, args)),
+        Task::Hexen2(args) => ("hexen2", hexen2::main(root, args)),
         Task::SimDiff(args) => ("sim-diff", sim_diff::main(root, args)),
         Task::ViewDiff(args) => ("view-diff", view_diff::main(root, args)),
         Task::Adr => return print_outcome("adr", adr::check(root)),

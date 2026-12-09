@@ -13,7 +13,7 @@
 
 use std::rc::Rc;
 
-use qc_progs::{Game, Progs, ReadOptions};
+use qc_progs::{Definitions, Game, Progs, ReadOptions};
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_sim::{ClientId, LoadOptions, MaxPlayers, QcValue, UserCmd, World, WorldError};
@@ -161,7 +161,7 @@ fn entity(value: &QcValue) -> usize {
 
 /// The progs of `source` for QuakeWorld.
 pub(super) fn quake_world(source: &str) -> Vec<u8> {
-    progs_with(Game::QuakeWorld, source)
+    progs_with(Definitions::QuakeWorld, source)
 }
 
 pub(super) fn read(bytes: &[u8]) -> Progs<'_> {
@@ -492,8 +492,9 @@ fn currents_stay_currents() {
         }
     }
     let text = source("pc = pointcontents('-100 0 64');", "float pc;");
-    for (game, contents) in [(Game::QuakeWorld, -9.0), (Game::Quake, -3.0)] {
-        let bytes = progs_with(game, &text);
+    for (definitions, contents) in [(Definitions::QuakeWorld, -9.0), (Definitions::Quake, -3.0)] {
+        let bytes = progs_with(definitions, &text);
+        let game = definitions.game();
         let progs = Progs::read_with(&bytes, ReadOptions::of(game)).unwrap();
         let world = settled(&progs, &bsp);
         assert_eq!(float(&global(&world, &progs, "pc")), contents, "{game:?}");
@@ -544,7 +545,7 @@ fn only_not_deathmatch_inhibits() {
 fn the_baselines_need_the_players_model() {
     let bsp_bytes = compiled(&map());
     let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
-    let bytes = progs_with(Game::QuakeWorld, "");
+    let bytes = progs_with(Definitions::QuakeWorld, "");
     let progs = read(&bytes);
     let mut world = World::load(
         &progs,

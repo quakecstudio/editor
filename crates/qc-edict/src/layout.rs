@@ -16,7 +16,7 @@
 
 use core::fmt;
 
-use qc_progs::{Game, Progs};
+use qc_progs::{Definitions, Game, Progs};
 use qc_types::{EntityRef, PointerRef};
 
 use crate::system::SystemDefs;
@@ -90,24 +90,28 @@ pub struct EdictLayout {
     entityfields: usize,
     /// The edict size in bytes, `96 + 4 * entityfields` (EDICT-1.1).
     edict_size: i32,
-    /// The game whose system definitions the progs was compiled against, which sets the
-    /// edict array's own rules (QW-2).
-    game: Game,
+    /// The system definitions the progs was compiled against, whose game sets the edict
+    /// array's own rules (QW-2, H2-1).
+    definitions: Definitions,
 }
 
 impl EdictLayout {
     /// The layout for a progs with `entityfields` field slots and `numglobals` global slots,
-    /// compiled against `game`'s system definitions.
+    /// compiled against `definitions`.
     ///
-    /// Implements EDICT-1.1, EDICT-2.4, EDICT-3.3 and EDICT-3.5, and QW-1.3 and QW-1.4 for
-    /// QuakeWorld's.
+    /// Implements EDICT-1.1, EDICT-2.4, EDICT-3.3 and EDICT-3.5, QW-1.3 and QW-1.4 for
+    /// QuakeWorld's, and H2-1.3 and H2-1.4 for Hexen II's.
     ///
     /// # Errors
     ///
     /// [`LayoutError`] when the progs cannot hold the system globals or fields, or its field
     /// count would overflow an entity value.
-    pub fn new(entityfields: usize, numglobals: usize, game: Game) -> Result<Self, LayoutError> {
-        let defs = SystemDefs::of(game);
+    pub fn new(
+        entityfields: usize,
+        numglobals: usize,
+        definitions: Definitions,
+    ) -> Result<Self, LayoutError> {
+        let defs = SystemDefs::of(definitions);
         if numglobals < defs.globals_end() {
             return Err(LayoutError::GlobalsTooFew {
                 globals: numglobals,
@@ -120,8 +124,8 @@ impl EdictLayout {
                 needed: defs.fields_end(),
             });
         }
-        let most = match game {
-            Game::Quake => EDICT_MAX_FIELDS,
+        let most = match definitions.game() {
+            Game::Quake | Game::Hexen2 => EDICT_MAX_FIELDS,
             Game::QuakeWorld => QW_EDICT_MAX_FIELDS,
         };
         if entityfields > most {
@@ -145,23 +149,23 @@ impl EdictLayout {
         Ok(Self {
             entityfields,
             edict_size,
-            game,
+            definitions,
         })
     }
 
     /// The layout for a loaded progs, id's `PR_LoadProgs` setting `pr_edict_size`.
     ///
     /// Implements EDICT-1.1 from the progs' `entityfields` and global slot count, against the
-    /// system definitions of the game its header CRC names, Quake's for a CRC no game has
-    /// (QW-1.2).
+    /// system definitions its header CRC names, Quake's for a CRC that names none (QW-1.2,
+    /// H2-1.1).
     ///
     /// # Errors
     ///
     /// [`LayoutError`] as for [`EdictLayout::new`].
     pub fn for_progs(progs: &Progs<'_>) -> Result<Self, LayoutError> {
         let header = progs.header();
-        let game = Game::of_header_crc(header.crc).unwrap_or_default();
-        let defs = SystemDefs::of(game);
+        let definitions = Definitions::of_header_crc(header.crc).unwrap_or(Definitions::Quake);
+        let defs = SystemDefs::of(definitions);
         let entityfields =
             usize::try_from(header.entityfields).map_err(|_| LayoutError::FieldsTooFew {
                 fields: 0,
@@ -172,13 +176,25 @@ impl EdictLayout {
                 globals: 0,
                 needed: defs.globals_end(),
             })?;
-        Self::new(entityfields, numglobals, game)
+        Self::new(entityfields, numglobals, definitions)
     }
 
-    /// The game whose system definitions the progs was compiled against (QW-1.2).
+    /// The game whose system definitions the progs was compiled against (QW-1.2, H2-1.1).
     #[must_use]
     pub const fn game(&self) -> Game {
-        self.game
+        self.definitions.game()
+    }
+
+    /// The system definitions the progs was compiled against (QW-1.2, H2-1.1).
+    #[must_use]
+    pub const fn definitions(&self) -> Definitions {
+        self.definitions
+    }
+
+    /// The system globals and fields of those definitions, where each sits (QW-1.5).
+    #[must_use]
+    pub const fn system_defs(&self) -> SystemDefs {
+        SystemDefs::of(self.definitions)
     }
 
     /// The field slots each edict has, id's `entityfields`.

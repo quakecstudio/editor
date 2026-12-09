@@ -457,7 +457,7 @@ impl<'s> Host<'s> {
 
     /// The system definitions of the loaded progs' game (QW-1.5, DIFF-12.31).
     fn defs(&self) -> SystemDefs {
-        SystemDefs::of(self.machine.edicts().layout().game())
+        self.machine.edicts().layout().system_defs()
     }
 
     /// The slot of system field `field` in the progs' game, `None` when it has none (QW-1.5).

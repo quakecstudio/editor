@@ -756,7 +756,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     /// The system definitions of the progs' game, where its system globals and fields are
     /// (QW-1.5).
     pub(crate) fn defs(&self) -> SystemDefs {
-        SystemDefs::of(self.game())
+        self.context.machine_view().edicts().layout().system_defs()
     }
 
     /// The game whose progs runs (QW-1).
@@ -771,7 +771,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
             self.string_text(self.entity_raw(ent, "model")).first() == Some(&INLINE_MODEL_PREFIX);
         match self.game() {
             Game::QuakeWorld if !inline => Ok(()),
-            Game::Quake | Game::QuakeWorld => self.link(ent, false),
+            Game::Quake | Game::QuakeWorld | Game::Hexen2 => self.link(ent, false),
         }
     }
 
@@ -779,7 +779,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     /// in Quake's (WORLD-2.2) and as itself in QuakeWorld's (QW-6.7).
     pub(crate) fn point_contents(&self, p: [f32; 3]) -> Result<i32, RunError> {
         let contents = match self.game() {
-            Game::Quake => self.sim.collision.point_contents(p),
+            Game::Quake | Game::Hexen2 => self.sim.collision.point_contents(p),
             Game::QuakeWorld => self.sim.collision.true_point_contents(p),
         };
         contents.map_err(|e| self.error(e))
@@ -1295,6 +1295,6 @@ pub(crate) fn field_slot(defs: SystemDefs, name: &str) -> Option<usize> {
 
 fn field(vm: &Vm<'_, '_, '_>, n: usize, name: &str) -> Option<Slot> {
     let edicts = vm.machine_view().edicts();
-    let slot = field_slot(SystemDefs::of(edicts.layout().game()), name)?;
+    let slot = field_slot(edicts.layout().system_defs(), name)?;
     edicts.field(EdictNumber::new(n), slot)
 }

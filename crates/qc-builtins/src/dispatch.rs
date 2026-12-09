@@ -21,7 +21,7 @@
 //! deterministic rules of `differential.md` (DIFF-6, DIFF-7).
 
 use qc_edict::EdictNumber;
-use qc_edict::system::{SysField, SysGlobal, SystemDefs};
+use qc_edict::system::{SysField, SysGlobal};
 use qc_progs::{Game, QW_LIMIT_MAX_CLIENTS};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
@@ -2490,7 +2490,11 @@ fn system_global_ofs(
     context: &mut Context<'_, '_>,
     global: SysGlobal,
 ) -> Result<i32, BuiltinError> {
-    SystemDefs::of(context.machine().edicts().layout().game())
+    context
+        .machine()
+        .edicts()
+        .layout()
+        .system_defs()
         .global_slot(global)
         .and_then(|slot| i32::try_from(slot).ok())
         .ok_or_else(|| BuiltinError::from(RuntimeError::NoSystemGlobal(global)))
@@ -2502,7 +2506,11 @@ fn system_field_slot(
     context: &mut Context<'_, '_>,
     field: SysField,
 ) -> Result<usize, BuiltinError> {
-    SystemDefs::of(context.machine().edicts().layout().game())
+    context
+        .machine()
+        .edicts()
+        .layout()
+        .system_defs()
         .field_slot(field)
         .ok_or_else(|| BuiltinError::from(RuntimeError::NoField(field)))
 }

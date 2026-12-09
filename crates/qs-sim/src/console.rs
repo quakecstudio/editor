@@ -157,11 +157,11 @@ const QUAKEWORLD_COMMANDS: [&str; 22] = [
 /// `strcmp` order, as QuakeSpasm's `Cmd_AddCommand` keeps its list, each once.
 fn command_names(game: Game) -> Vec<String> {
     let quake_world: &[&str] = match game {
-        Game::Quake => &[],
+        Game::Quake | Game::Hexen2 => &[],
         Game::QuakeWorld => &QUAKEWORLD_COMMANDS,
     };
     let client_world = match game {
-        Game::Quake => &[][..],
+        Game::Quake | Game::Hexen2 => &[][..],
         Game::QuakeWorld => &ClientCommand::QUAKEWORLD[..],
     };
     let mut names: Vec<String> = COMMANDS
@@ -208,7 +208,7 @@ impl ConsoleName {
     #[must_use]
     pub fn of(game: Game) -> Vec<Self> {
         let userinfo: &[(&str, &str)] = match game {
-            Game::Quake => &[],
+            Game::Quake | Game::Hexen2 => &[],
             Game::QuakeWorld => &USERINFO_SETTINGS,
         };
         let mut settings: Vec<(&'static str, &'static str)> =
@@ -832,7 +832,7 @@ impl World {
     /// QuakeWorld "`cl_warncmd.value || developer.value`" (QW-15.11).
     fn warns(&self) -> bool {
         match self.game() {
-            qc_progs::Game::Quake => true,
+            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => true,
             qc_progs::Game::QuakeWorld => {
                 let cvars = &self.builtins.mock.engine().cvars;
                 let on = |name| cvars.value(name).is_some_and(|value| value != 0.0);

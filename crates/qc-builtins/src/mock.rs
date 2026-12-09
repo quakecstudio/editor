@@ -67,12 +67,21 @@ impl Default for Cvars {
 }
 
 impl Cvars {
-    /// The settings a world of `game` starts from: Quake's four above, and none for
-    /// QuakeWorld's, whose server registers its own table (QW-7.6).
+    /// The settings a world of `game` starts from: Quake's four above, those four and
+    /// `randomclass` 0 for Hexen II (H2-2.5), and none for QuakeWorld's, whose server registers
+    /// its own table (QW-7.6).
     #[must_use]
     pub fn of(game: Game) -> Self {
         match game {
             Game::Quake => Self::default(),
+            Game::Hexen2 => {
+                let mut cvars = Self::default();
+                cvars
+                    .entries
+                    .push(("randomclass".to_owned(), "0".to_owned()));
+                cvars.sets.push(0);
+                cvars
+            }
             Game::QuakeWorld => Self {
                 entries: Vec::new(),
                 sets: Vec::new(),
@@ -300,12 +309,15 @@ pub enum EngineProfile {
 
 impl EngineProfile {
     /// The builtin numbers the engine's table has for a progs of `game`, as
-    /// [`qc_vm::Builtins::limit`] gives them (VM-14.7): QuakeWorld's 83 under any profile
-    /// (QW-3.1), and for Quake id's 79 (LIMIT-5.1) or none for vkQuake (BUILTIN-18.1).
+    /// [`qc_vm::Builtins::limit`] gives them (VM-14.7): QuakeWorld's 83 (QW-3.1) and Hexen II's
+    /// 114 (H2-2.3) under any profile, and for Quake id's 79 (LIMIT-5.1) or none for vkQuake
+    /// (BUILTIN-18.1).
     #[must_use]
     pub const fn builtin_limit(self, game: Game) -> Option<u32> {
         match (game, self) {
-            (Game::Quake, Self::Id) | (Game::QuakeWorld, _) => Some(game.num_builtins()),
+            (Game::Quake, Self::Id) | (Game::QuakeWorld | Game::Hexen2, _) => {
+                Some(game.num_builtins())
+            }
             (Game::Quake, Self::VkQuake) => None,
         }
     }
