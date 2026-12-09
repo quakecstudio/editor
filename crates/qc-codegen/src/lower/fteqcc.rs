@@ -80,6 +80,9 @@ type Val = (Name, Option<Constant>);
 /// [`VECTOR_WORDS`] as the float a vector array's index is scaled by (FTEF-31.2).
 const VECTOR_WORDS_FLOAT: f32 = 3.0;
 
+/// [`VECTOR_WORDS`] as the integer an integer index of `__va_list` is scaled by (FTEF-32.36).
+const VECTOR_WORDS_INT: i32 = 3;
+
 /// The function a body belongs to, as the lowering reads it.
 pub(crate) struct Function<'i> {
     /// Its type.
@@ -440,6 +443,29 @@ impl IndexWord {
             _ => None,
         }
     }
+}
+
+/// How `QCC_LoadFromArray` reads an array on a target (FTEF-32.36).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArrayRead {
+    /// FTE's `OP_LOADA_*`, at an integer index.
+    Loada,
+    /// DarkPlaces' `OP_GLOAD_*`, at the array's first global's number plus an integer index.
+    Gload,
+    /// Hexen II's `OP_FETCH_GBL_*`, at a float index.
+    Fetch,
+    /// A call of the array's `ArrayGet*`.
+    Getter,
+}
+
+/// An array's word index as FTEQCC carries it: a constant each statement of which folds, or
+/// a value (FTEF-32.36).
+#[derive(Clone, Copy, Debug)]
+enum WordIndex {
+    /// A constant.
+    Constant(Constant),
+    /// The value of a statement or a definition.
+    Value(Name),
 }
 
 /// What an update stores its value to.
@@ -2336,6 +2362,7 @@ impl<'t> Fteqcc<'t, '_> {
             }
             Kind::Expr(Expr::Call) => self.call(node, Gap::Discarded(Expr::Call)).map(drop),
             Kind::Expr(Expr::Spawn) => self.spawn(node).map(drop),
+            Kind::Expr(Expr::VaArg) => self.va_arg(node).map(drop),
             Kind::Expr(Expr::Ternary) if node.typed.etype == Some(Etype::Void) => {
                 self.void_ternary(node)
             }
@@ -3644,7 +3671,8 @@ impl<'t> Fteqcc<'t, '_> {
             // update's, copied out of `RETURN` first.
             Updated::Accessor(def, at, of) => {
                 let at = self.renamed(at, mark);
-                let read = self.getter_call(target, def, (at, of), IndexRead::Twice);
+                let read =
+                    self.getter_call(target, Name::ArrayGet(def), (at, of), IndexRead::Twice);
                 let read = if used == ValueUse::Read && postfix {
                     let copy = Name::Made(self.next());
                     self.push(BodyStatement {
@@ -4205,6 +4233,7 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Vector) => self.vector(node),
             Kind::Expr(Expr::Autocvar) => self.autocvar(node),
             Kind::Expr(Expr::Spawn) => self.spawn(node),
+            Kind::Expr(Expr::VaArg) => self.va_arg(node),
             Kind::Expr(Expr::Cast) => self.cast(node),
             Kind::Expr(Expr::Ternary) => self.ternary(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::Neg))) => self.negate(node),
@@ -5867,6 +5896,148 @@ impl<'t> Fteqcc<'t, '_> {
             self.body
                 .effects
                 .push((at, Effect::Make(Name::Def(def, 0))));
+        }
+    }
+
+    /// FTEF-32.36: `va_arg(i, T)` or `...(i, T)`: `QCC_LoadFromArray` of the function's
+    /// `__va_list` at the word index `i * 3`, `OP_MUL_F` of a float index and `OP_MUL_I` of an
+    /// integer one, read as `T`. `OP_LOADA_*` where the index is an integer or `T` no vector,
+    /// else `OP_FETCH_GBL_*`; `OP_GLOAD_*` where the target has no `OP_LOADA_*`, else
+    /// `OP_FETCH_GBL_*`; with neither, `OP_LOADA_*` where the target has it, else the call of
+    /// `ArrayGet*__va_list` at the index divided by 3. Statements of a constant index fold.
+    fn va_arg(&mut self, node: &Node) -> Lowered<Name> {
+        let gap = Gap::Expr(Expr::VaArg);
+        let [callee, index] = node.children.as_slice() else {
+            return Err(gap.into());
+        };
+        let (callee, index) = (self.node(*callee)?, self.node(*index)?);
+        self.intrinsic(callee);
+        let etype = node.typed.etype.ok_or(gap)?;
+        let word = IndexWord::of(index.typed.ty.as_ref()).ok_or(gap)?;
+        let value = self.value(index)?;
+        let at = match index.typed.constant {
+            Some(constant) => WordIndex::Constant(constant),
+            None => WordIndex::Value(value),
+        };
+        let at = match word {
+            IndexWord::Float => {
+                self.index_op(Op::MulF, at, Some(Constant::float(VECTOR_WORDS_FLOAT)), gap)?
+            }
+            IndexWord::Integer => {
+                self.index_op(Op::MulI, at, Some(Constant::int(VECTOR_WORDS_INT)), gap)?
+            }
+        };
+        let target = self.context_target(node);
+        let mut read = if word == IndexWord::Integer || etype != Etype::Vector {
+            ArrayRead::Loada
+        } else {
+            ArrayRead::Fetch
+        };
+        if read == ArrayRead::Loada && !target.valid(Op::LoadaF) {
+            read = if target.valid(Op::GloadF) {
+                ArrayRead::Gload
+            } else {
+                ArrayRead::Fetch
+            };
+        }
+        if read == ArrayRead::Fetch && !target.valid(Op::FetchGblF) {
+            read = if target.valid(Op::LoadaF) {
+                ArrayRead::Loada
+            } else {
+                ArrayRead::Getter
+            };
+        }
+        // The index made the integer or the float the read takes.
+        let conversion = match (read, word) {
+            (ArrayRead::Loada | ArrayRead::Gload, IndexWord::Float) => Some(Op::ConvFtoi),
+            (ArrayRead::Fetch | ArrayRead::Getter, IndexWord::Integer) => Some(Op::ConvItof),
+            _ => None,
+        };
+        let at = match conversion {
+            Some(op) => self.index_op(op, at, None, gap)?,
+            None => at,
+        };
+        match read {
+            ArrayRead::Loada => {
+                let load = array_load_op(etype).ok_or(gap)?;
+                let at = self.index_name(at, gap)?;
+                Ok(self.made(load, Name::VaList(0), at))
+            }
+            ArrayRead::Gload => {
+                let load = global_load_op(etype).ok_or(gap)?;
+                let at = self.index_name(at, gap)?;
+                let number = self.made(Op::AddI, Name::VaListNumber, at);
+                Ok(self.made_from(load, number))
+            }
+            ArrayRead::Fetch => {
+                let fetch = match etype {
+                    Etype::Float | Etype::Integer | Etype::Pointer | Etype::Field => Op::FetchGblF,
+                    Etype::Vector => Op::FetchGblV,
+                    Etype::String => Op::FetchGblS,
+                    Etype::Entity => Op::FetchGblE,
+                    Etype::Function => Op::FetchGblFnc,
+                    _ => return Err(gap.into()),
+                };
+                let at = if fetch == Op::FetchGblV {
+                    let three = Some(Constant::float(VECTOR_WORDS_FLOAT));
+                    self.index_op(Op::DivF, at, three, gap)?
+                } else {
+                    at
+                };
+                let at = self.index_name(at, gap)?;
+                Ok(self.made(fetch, Name::VaList(0), at))
+            }
+            ArrayRead::Getter => {
+                // The getter returns a vector, whose words hold a value of up to three.
+                if etype.words() > VECTOR_WORDS {
+                    return Err(gap.into());
+                }
+                let three = Some(Constant::float(VECTOR_WORDS_FLOAT));
+                let at = self.index_op(Op::DivF, at, three, gap)?;
+                let at = self.index_name(at, gap)?;
+                let value =
+                    self.getter_call(node, Name::VaListGet, (at, ArrayOf::Words), IndexRead::Once);
+                // `RETURN` holds the words of the type read.
+                self.live = Some(etype.words());
+                Ok(value)
+            }
+        }
+    }
+
+    /// FTEF-32.36: `op` of the word index `at` and `b`, folded where `at` is a constant, as
+    /// `QCC_PR_Statement` folds one, else into a temporary.
+    fn index_op(
+        &mut self,
+        op: Op,
+        at: WordIndex,
+        b: Option<Constant>,
+        gap: Gap,
+    ) -> Lowered<WordIndex> {
+        match at {
+            WordIndex::Constant(constant) => match fold(op, Some(constant), b, &mut Vec::new()) {
+                Some(Folded::Constant(folded)) => Ok(WordIndex::Constant(folded)),
+                _ => Err(gap.into()),
+            },
+            WordIndex::Value(value) => Ok(WordIndex::Value(match b {
+                Some(b) => {
+                    let b = Name::Immediate(b.immediate().ok_or(gap)?);
+                    self.made(op, value, b)
+                }
+                None => self.made_from(op, value),
+            })),
+        }
+    }
+
+    /// The name of the word index `at`: a constant's immediate, made where it is first named.
+    fn index_name(&mut self, at: WordIndex, gap: Gap) -> Lowered<Name> {
+        match at {
+            WordIndex::Value(value) => Ok(value),
+            WordIndex::Constant(constant) => {
+                let made = Name::Immediate(constant.immediate().ok_or(gap)?);
+                let at = self.next();
+                self.body.effects.push((at, Effect::Make(made)));
+                Ok(made)
+            }
         }
     }
 
@@ -8471,7 +8642,12 @@ impl<'t> Fteqcc<'t, '_> {
                 return Err(gap.into());
             }
             let at = self.value(index)?;
-            let component = self.getter_call(node, field, (at, ArrayOf::Words), IndexRead::Once);
+            let component = self.getter_call(
+                node,
+                Name::ArrayGet(field),
+                (at, ArrayOf::Words),
+                IndexRead::Once,
+            );
             return Ok(Some(self.made(Op::LoadF, entity, component)));
         }
         Ok(None)
@@ -9595,29 +9771,29 @@ impl<'t> Fteqcc<'t, '_> {
             .accessed(node, def, &[Op::LoadaF, Op::GloadF, Op::FetchGblF])
             .ok_or(gap)?;
         let at = self.accessor_index(node, index, of, gap)?;
-        Ok(self.getter_call(node, def, (at, of), IndexRead::Once))
+        Ok(self.getter_call(node, Name::ArrayGet(def), (at, of), IndexRead::Once))
     }
 
-    /// FTEF-19.78: the call of the array `def`'s `ArrayGet*` at the index `at`, a vector
+    /// FTEF-19.78: the call of an array's `ArrayGet*`, `getter`, at the index `at`, a vector
     /// array's divided back by 3: the index its own operand with `OP_CALL1H`, else stored to
     /// the getter's parameter, into the statement that made it when it is read once and that
     /// is the last; the value is the call's, live in `RETURN`.
     fn getter_call(
         &mut self,
         node: &Node,
-        def: DefId,
+        getter: Name,
         (mut at, of): (Name, ArrayOf),
         read: IndexRead,
     ) -> Name {
         if let ArrayOf::Wide(words) = of {
-            return self.getter_block(node, def, (at, words));
+            return self.getter_block(node, getter, (at, words));
         }
         let mut fold = read == IndexRead::Once;
         if of == ArrayOf::Vectors {
             at = self.made(Op::DivF, at, float_immediate(VECTOR_WORDS_FLOAT));
             fold = true;
         }
-        let getter = Some(Name::ArrayGet(def));
+        let getter = Some(getter);
         if self.context_target(node).valid(Op::Call1h) {
             if at == Name::Return {
                 self.live = None;
@@ -9645,13 +9821,13 @@ impl<'t> Fteqcc<'t, '_> {
         Name::Return
     }
 
-    /// FTE-13.12: an element of `words` words read by the array `def`'s `ArrayGet*` a word
+    /// FTE-13.12: an element of `words` words read by an array's `ArrayGet*`, `getter`, a word
     /// at a time into a block taken first, at the word index `at`: the index stored to the
     /// getter's parameter and read again for the next words, so never folded, each word's index
     /// `ADD_F` of the word into the parameter, or with `OP_CALL1H` each the call's own
     /// operand, and each call's value stored to its word.
-    fn getter_block(&mut self, node: &Node, def: DefId, (at, words): (Name, u32)) -> Name {
-        let getter = Some(Name::ArrayGet(def));
+    fn getter_block(&mut self, node: &Node, getter: Name, (at, words): (Name, u32)) -> Name {
+        let getter = Some(getter);
         let by_operands = self.context_target(node).valid(Op::Call1h);
         if at == Name::Return {
             self.live = None;

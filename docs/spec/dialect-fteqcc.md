@@ -7503,6 +7503,37 @@ The semantic model checks calls in `crates/qc-sema/src/check/call.rs`.
   `QCC_PR_GenerateFunctionCallRef`, `QCC_PR_ParseFunctionCall`, `QCC_PR_ParseImmediateStatements`;
   `engine/qclib/qcc_pr_lex.c`, `QCC_PR_ParseFunctionType`; checked against the pinned FTEQCC's
   output (2026-12-08).
+- **FTEF-32.36** `va_arg(i, T)`, or `...(i, T)` (`//second for compat with gmqcc`), in a
+  variadic function reads the function's `__va_list` (FTE-18.6) at the word index `i * 3`, as
+  `T`: `idx = QCC_PR_Statement(&pr_opcodes[OP_MUL_F], idx, QCC_MakeFloatConst(3), NULL);` of a
+  float index, else `OP_MUL_I` of the index made an integer and `QCC_MakeIntConst(3)`, then
+  `return QCC_LoadFromArray(va_list, idx, type, false);`. `QCC_LoadFromArray` chooses the read
+  by the target: `OP_LOADA_*` where the index is no float or `T` is no vector (`if
+  (index.cast->type != ev_float || t->type != base.cast->type) accel = 2;`), else
+  `OP_FETCH_GBL_*`; without `OP_LOADA_F`, `OP_GLOAD_*` where the target has `OP_GLOAD_F`, else
+  `OP_FETCH_GBL_*`; and without `OP_FETCH_GBL_F`, `OP_LOADA_*` where the target has it, else
+  the call of the array's getter. `OP_LOADA_*` of `__va_list` takes the index made an integer
+  (`index = QCC_SupplyConversion(index, ev_integer, true);`); `OP_GLOAD_*` the number of
+  `__va_list`'s first global plus the integer index by `OP_ADD_I` (`QCC_DP_GlobalAddress`);
+  `OP_FETCH_GBL_*` the float index, a vector's divided by 3 first; and the getter,
+  `ArrayGet*__va_list`, the index divided by 3, since `__va_list` holds vectors (`if
+  (base.sym->type->type == ev_vector) { args[0] = QCC_PR_Statement(&pr_opcodes[OP_DIV_F],
+  QCC_SupplyConversion(index, ev_float, true), QCC_MakeFloatConst(3), NULL);`), its value
+  `RETURN` read as `T`. Each statement of a constant index folds. So `...(i, float)` is, on
+  id's target, `MUL_F i, 3, t`, `DIV_F t, 3, PARM0`, `CALL1 ArrayGet*__va_list` and `RETURN`;
+  `...(1, float)` `STORE_F 1, PARM0` and the call; with `-Tfte`, `s = ...(i, string);` is
+  `MUL_F i, 3, t`, `CONV_FTOI t, u`, `LOADA_S __va_list, u, s`, and `...(1, float)` `LOADA_F
+  __va_list, 3i`; with `-Tdp`, `...(i, float)` `MUL_F`, `CONV_FTOI`, `ADD_I` of the number
+  and `GLOAD_F`, and `...(i, vector)` the getter's call; with `-Th2`, `v = ...(i, vector);`
+  `MUL_F i, 3, t`, `DIV_F t, 3, u`, `FETCH_GBL_V __va_list, u, v`. One divergence: on
+  DarkPlaces' target FTEQCC drops the integer it converts the index to
+  (`QCC_SupplyConversion(index, ev_integer, true);` with its value unused), so `...(1, float)`
+  adds the float 3's bits to the number and reads a global outside the array; an index that is
+  a temporary is converted in place and read right. Ours adds the integer in both cases, which
+  reads the argument the source names. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseFunctionCall`, `QCC_LoadFromArray`,
+  `QCC_DP_GlobalAddress`; checked against the pinned FTEQCC's output on id's target and with
+  `-Tfte`, `-Tdp` and `-Th2` (2026-12-08).
 
 ## FTEF-33 Builtin argument checks
 

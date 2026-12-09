@@ -84,6 +84,11 @@ pub enum Name {
     /// The global `__va_count` a call stores its arguments' count to for a function with
     /// `...NAME` (FTEF-32.35).
     VaCount,
+    /// The getter of the variadic function's `__va_list`, `ArrayGet*__va_list` (FTEF-32.36).
+    VaListGet,
+    /// The number of the variadic function's `__va_list`'s first global, an immediate the
+    /// writer relocates (FTEF-32.36).
+    VaListNumber,
     /// The default value of this parameter of the function the next `CALL` calls (FTE-18.7).
     Default(u8),
     /// The function's `ret*` local, which a bare `return` returns (FTE-18.10), named
@@ -156,6 +161,8 @@ impl Name {
             | Self::ParameterWord(..)
             | Self::VaList(_)
             | Self::VaCount
+            | Self::VaListGet
+            | Self::VaListNumber
             | Self::Default(_)
             | Self::RetLocal
             | Self::Prior
@@ -187,6 +194,8 @@ impl Name {
             | Self::Address(..)
             | Self::GlobalNumber(_)
             | Self::VaCount
+            | Self::VaListGet
+            | Self::VaListNumber
             | Self::RetLocal => true,
             Self::Parameter(slot) | Self::ParameterWord(slot, _) => *slot >= MAX_PARMS,
             Self::Made(_)

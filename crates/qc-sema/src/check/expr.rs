@@ -78,6 +78,9 @@ pub(super) struct Record {
     /// Each `spawn(Class)` written as its statements, by its span: `spawnfunc_Class`
     /// (FTEF-9.23), which the tree records as the call's definition.
     pub(super) spawns: HashMap<(usize, usize), DefId>,
+    /// Each call of the intrinsic `va_arg(index, TYPE)` or `...(index, TYPE)`, by its span
+    /// (FTEF-32.36), which the tree records as its kind.
+    pub(super) va_args: HashSet<(usize, usize)>,
     /// The jump the last [`Checker::branch`] chose by the condition's type, before a `NOT` it
     /// drops (FTEF-34.16) or a comparison with 0 it makes (FTEF-30.19): the jump the
     /// statement's node records, which the lowering shortens or compares as FTEQCC does.
@@ -226,6 +229,9 @@ impl<'e> Checker<'e> {
             ast::Expr::Call(call) if self.is_length(call) => tree::Intrinsic::Length,
             ast::Expr::Call(_) if autocvar.is_some() => tree::Intrinsic::Autocvar,
             ast::Expr::Call(_) if spawnfunc.is_some() => tree::Intrinsic::Spawn,
+            ast::Expr::Call(_) if self.record.va_args.contains(&(span.start, span.end)) => {
+                tree::Intrinsic::VaArg
+            }
             _ => tree::Intrinsic::Not,
         };
         let def = match expr {

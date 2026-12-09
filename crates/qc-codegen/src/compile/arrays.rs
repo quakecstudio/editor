@@ -123,6 +123,24 @@ impl Compiler<'_> {
         self.array_function(&array, access, span)
     }
 
+    /// FTEF-32.36: the getter of the variadic function's `__va_list`, `ArrayGet*__va_list`, an
+    /// array of vectors, made the first time its `va_arg` needs it.
+    pub(super) fn va_list_getter(&mut self, span: Span) -> Lowered<usize> {
+        let place = self.va_list.at(span)?;
+        let def = self.program.def(place).at(span)?;
+        let scope = self.scope.at(span)?;
+        let elem = ValueType::simple(Etype::Vector);
+        let array = Array {
+            place,
+            ofs: def.ofs,
+            words: elem.type_words(self.index),
+            elem,
+            count: def.count.at(span)?,
+            location: self.index.def(scope).at(span)?.location,
+        };
+        self.array_function(&array, Access::Get, span)
+    }
+
     /// The getter of `array`, `ArrayGet*NAME` of type `T(float)`, or its setter,
     /// `ArraySet*NAME` of type `void(float, T)`, made the first time a subscript by a value
     /// needs it (FTE-13.8, FTE-13.11).

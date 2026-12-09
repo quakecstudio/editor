@@ -198,6 +198,9 @@ pub enum Expr {
     /// `spawn(Class)` (FTEF-9.23): its definition `spawnfunc_Class`, called with the new entity
     /// as its helper, `self`; its callee the name `spawn`.
     Spawn,
+    /// The intrinsic `va_arg(index, TYPE)` or `...(index, TYPE)`, of the type written: its
+    /// children the callee and the index (FTEF-32.36).
+    VaArg,
     /// `e[i]` (FTE-13).
     Index,
     /// `f(args)`.
@@ -246,6 +249,7 @@ impl Expr {
             ast::Expr::Call(_) if length == Intrinsic::Length => Self::Length,
             ast::Expr::Call(_) if length == Intrinsic::Autocvar => Self::Autocvar,
             ast::Expr::Call(_) if length == Intrinsic::Spawn => Self::Spawn,
+            ast::Expr::Call(_) if length == Intrinsic::VaArg => Self::VaArg,
             ast::Expr::Index(_) => Self::Index,
             ast::Expr::Call(_) => Self::Call,
         }
@@ -272,6 +276,8 @@ pub enum Intrinsic {
     /// `spawn(Class)` in a function, which calls `spawnfunc_Class` with the new entity as
     /// `self`.
     Spawn,
+    /// `va_arg(index, TYPE)` or `...(index, TYPE)` (FTEF-32.36).
+    VaArg,
     /// Any other call.
     Not,
 }

@@ -504,6 +504,18 @@ impl<'a> Compiler<'a> {
             }
             Name::RetLocal => self.bare_return(span)?,
             Name::VaCount => self.va_count(span)?,
+            Name::VaListGet => {
+                let place = self.va_list_getter(span)?;
+                self.program.def(place).at(span)?.ofs
+            }
+            Name::VaListNumber => {
+                let list = self.va_list.at(span)?;
+                let place = self
+                    .program
+                    .address_immediate(list, Reloc::GlobalNumber, 0)
+                    .at(span)?;
+                self.program.def(place).at(span)?.ofs
+            }
             Name::Prior => {
                 let prior = self.prior.at(span)?;
                 self.program.def(prior).at(span)?.ofs

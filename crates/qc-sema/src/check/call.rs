@@ -927,6 +927,7 @@ impl Checker<'_> {
                     let message = "va_arg() intrinsic only works inside varadic functions";
                     return self.fatal(Code::E0346, span, message.to_owned()).map(Some);
                 }
+                self.record.va_args.insert((span.start, span.end));
                 Ok(Some(Value::of(ty)))
             }
             // FTEF-17.17: `autocvar(name, default[, "description"])` is the global
