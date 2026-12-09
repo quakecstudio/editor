@@ -373,7 +373,7 @@ impl Compiler<'_> {
         }
         if let Some(def) = self
             .program
-            .defs
+            .defs()
             .iter()
             .find(|def| def.name == NAME && def.scope.is_none() && def.id.is_none())
         {
@@ -638,7 +638,7 @@ impl Compiler<'_> {
             return false;
         }
         // A definition's word, an immediate's among them, is never a temporary.
-        let a_definitions = self.program.defs.iter().any(|def| {
+        let a_definitions = self.program.defs().iter().any(|def| {
             let words = def
                 .ty
                 .type_words(self.index)

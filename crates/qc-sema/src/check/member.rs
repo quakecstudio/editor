@@ -1268,17 +1268,8 @@ fn intrinsic_value(name: &str) -> Option<&str> {
 
 /// The text of the token after `node` in its tree, empty at the end.
 fn token_after(node: &qc_syntax::SyntaxNode) -> String {
-    next_token(node).map_or_default(|token| token.text_lossless())
-}
-
-/// The token after `node` in its tree, the one FTEQCC has read once it has read `node`.
-pub(super) fn next_token(node: &qc_syntax::SyntaxNode) -> Option<qc_syntax::SyntaxToken> {
-    let end = node.span().end;
-    node.ancestors()
-        .last()
-        .into_iter()
-        .flat_map(|root| root.tokens().collect::<Vec<_>>())
-        .find(|token| !token.kind().is_trivia() && token.span().start >= end)
+    node.next_token()
+        .map_or_default(|token| token.text_lossless())
 }
 
 /// GMQ-22.3: an element of an array of fields picked inside `e.( )`, `e.(arr[i])`.

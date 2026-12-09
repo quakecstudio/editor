@@ -488,7 +488,7 @@ impl ChainDef {
     /// The chain of `program`'s definitions.
     pub(crate) fn of(program: &Program) -> Vec<Self> {
         program
-            .defs
+            .defs()
             .iter()
             .enumerate()
             .map(|(place, def)| Self {

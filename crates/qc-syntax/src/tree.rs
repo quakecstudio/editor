@@ -383,6 +383,32 @@ impl SyntaxNode {
             })
     }
 
+    /// The first token that is not trivia at or after its end in its tree: the next one a
+    /// parser reads once it has read this node. Searched from the node outwards, so it costs
+    /// the depth of the tree times its width, not the size of the tree.
+    #[must_use]
+    pub fn next_token(&self) -> Option<SyntaxToken> {
+        let end = self.span().end;
+        std::iter::once(self.clone())
+            .chain(self.ancestors())
+            .find_map(|node| node.first_token_from(end))
+    }
+
+    /// The first token under it that is not trivia and starts at or after `end`.
+    fn first_token_from(&self, end: usize) -> Option<SyntaxToken> {
+        self.children_with_tokens()
+            .filter(|child| {
+                let span = child.span();
+                span.start >= end || span.end > end
+            })
+            .find_map(|child| match child {
+                SyntaxElement::Token(token) => {
+                    (!token.kind().is_trivia() && token.span().start >= end).then_some(token)
+                }
+                SyntaxElement::Node(node) => node.first_token_from(end),
+            })
+    }
+
     /// Its first child token of `kind`.
     #[must_use]
     pub fn token_of(&self, kind: SyntaxKind) -> Option<SyntaxToken> {

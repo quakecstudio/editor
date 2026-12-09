@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `cargo xtask codegen-corpus [--game <game>] <dir>...`: compiles every module of each
-//! codebase with `qc-codegen` under the FTEQCC profile (P2-07, COMP-3), as `fteqcc-profile`
-//! opens them, printing for each module that does not compile its first problem at its file and
+//! codebase with `qc-codegen` in the dialect its `quakec.toml` declares, or under the FTEQCC
+//! profile with none (P2-07, COMP-3), as `fteqcc-profile` opens them, printing for each module that does not compile its first problem at its file and
 //! line, and fails when any does not. With `--game`, each compiled program, and the program the
 //! codebase ships when it has one, must load under that game's definition and be refused under
 //! every other (QW-1.1, QW-1.2). With `--lowering`, it also prints how far the lowering of the
-//! typed tree covers each module's bodies, and each body it lowers to other statements than the
-//! checker's (ADR-0032, L-109).
+//! typed tree covers each module's bodies, and each body it could not read (ADR-0032, L-109).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -39,16 +38,23 @@ pub(crate) struct Args {
 pub(crate) fn main(_root: &Path, args: &Args) -> Result<bool, String> {
     let mut ok = true;
     for dir in &args.dirs {
+        let declared = dir.join("quakec.toml").is_file();
         let project = open(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let autoproto = dir
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(autoprototypes);
         for module in &project.modules {
+            // The dialect the project declares, as `compile_codebase` reads it.
+            let dialect = if declared {
+                module.dialect
+            } else {
+                Dialect::Fteqcc
+            };
             // One database a module: the lowering report and the compile read one analysis.
-            let (mut db, input) = database(module, Dialect::Fteqcc, autoproto)?;
+            let (mut db, input) = database(module, dialect, autoproto)?;
             if args.lowering {
-                ok &= print_lowering(dir, module, &mut db, &input);
+                ok &= print_lowering(dir, module, dialect, (&mut db, &input));
             }
             match compiled(module, &mut db, &input) {
                 Ok(built) => {
@@ -168,11 +174,16 @@ pub(crate) fn server_progs(dir: &Path, dialect: Dialect) -> Result<Vec<u8>, Stri
     qc_progs::write(&built.progs).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
-/// Prints how far the lowering of the typed tree covers the bodies of `module`, in the FTEQCC
-/// dialect, and each whose tree it could not read; whether none is.
-fn print_lowering(dir: &Path, module: &Module, db: &mut Db, input: &ModuleInput) -> bool {
+/// Prints how far the lowering of the typed tree covers the bodies of `module`, analysed in
+/// `db` from `input` in `dialect`, and each whose tree it could not read; whether none is.
+fn print_lowering(
+    dir: &Path,
+    module: &Module,
+    dialect: Dialect,
+    (db, input): (&mut Db, &ModuleInput),
+) -> bool {
     let analysis = db.analyze_module(input);
-    let report = qc_codegen::lowering_report(&analysis.index, Dialect::Fteqcc.into());
+    let report = qc_codegen::lowering_report(&analysis.index, dialect.into());
     println!(
         "lower {} {}: {} lowered, {} uncovered, {} incomplete",
         dir.display(),

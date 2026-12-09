@@ -189,3 +189,28 @@ fn diagnostics_include_lexical_ones_and_warnings() {
     let errors: Vec<Code> = parsed.errors().map(|d| d.code).collect();
     assert_eq!(errors, vec![Code::E0204, Code::E0103]);
 }
+
+/// The first token that is not trivia at or after `node`'s end, found by reading every token
+/// of the tree: what [`SyntaxNode::next_token`] must agree with.
+fn next_token_by_scan(node: &SyntaxNode) -> Option<crate::SyntaxToken> {
+    let end = node.span().end;
+    let root = node.ancestors().last().unwrap_or_else(|| node.clone());
+    root.tokens()
+        .find(|token| !token.kind().is_trivia() && token.span().start >= end)
+}
+
+#[test]
+fn the_next_token_of_every_node_is_the_first_after_it() {
+    for source in [
+        include_bytes!("sample.qc").as_slice(),
+        include_bytes!("sample_fteqcc.qc").as_slice(),
+        b"void() f = { switch (x) { case 1: break; } /* c */ };\n// end\n",
+        b"float a",
+        b"",
+    ] {
+        let root = parse(source).syntax();
+        for node in std::iter::once(root.clone()).chain(root.descendants()) {
+            assert_eq!(node.next_token(), next_token_by_scan(&node), "{node:?}");
+        }
+    }
+}
