@@ -7121,6 +7121,17 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   an address at a constant index is the immediate `QCC_MakeGAddress` makes, with no statement
   (FTEF-21.36). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GenerateAddressOf`; checked against the pinned FTEQCC
   (2026-12-06).
+- **FTEF-31.49** On a target with no `OP_LOADA_F`, such as id's, an element of an entity's array
+  of fields at an index that is no constant, `e.arr[i]` or `e.(arr[i])`, is the field the array's
+  `ArrayGet*` gives: `QCC_LoadFromArray` takes no opcode there (`if (accel == 2 &&
+  !QCC_OPCodeValid(&pr_opcodes[OP_LOADA_F])) accel = ...?3:1;`, then `accel =
+  QCC_OPCodeValid(&pr_opcodes[OP_LOADA_F])?2:0;`) and calls `QCC_PR_GetSRef(NULL,
+  qcva("ArrayGet*%s", QCC_GetSRefName(base)), ...)`. The entity's field is then read, stored or
+  updated at the call's value, which a call in the value is copied around: `x = e.arr[i]` is
+  `STORE_F i, PARM0; CALL1 ArrayGet*arr; LOAD_F e, RETURN`, `e.arr[i] = 3` `ADDRESS e, RETURN`
+  and `STOREP_F`, and `e.arr[i] += r()` copies `RETURN` before calling `r`. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_LoadFromArray`; checked against the pinned FTEQCC (2026-12-08).
 ## FTEF-32 Calls
 
 **Source:** `qcc_pr_comp.c`, `QCC_PR_ParseFunctionCall`, `QCC_PR_GenerateFunctionCallRef`,

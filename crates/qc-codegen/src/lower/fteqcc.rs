@@ -3538,6 +3538,10 @@ impl<'t> Fteqcc<'t, '_> {
             Updated::NarrowElement(def, offset, narrow)
         } else if let Some((word, bitfield)) = self.packed(target, gap)? {
             Updated::Packed(word, bitfield)
+        } else if let Some(entity) = self.member_element(target)? {
+            // FTEF-31.33: an element of an entity's array of fields is updated as its field.
+            let (entity, field) = self.element_field(target, entity, gap)?;
+            Updated::Field(entity, field)
         } else if let Some((def, index, of)) = self.accessed_element(target)? {
             // FTEF-29.14: the index first, then the value.
             Updated::Accessor(def, self.accessor_index(target, index, of, gap)?, of)
@@ -3584,7 +3588,9 @@ impl<'t> Fteqcc<'t, '_> {
         }
         let current = match place {
             Updated::Field(entity, field) => {
-                let entity = self.renamed(entity, mark);
+                // A field an array's getter gave is copied out of `RETURN` by a call the value
+                // makes.
+                let (entity, field) = (self.renamed(entity, mark), self.renamed(field, mark));
                 if IN_PLACE.contains(&op) {
                     let address = self.made(Op::Address, entity, field);
                     let makes = Opcode::of(op).is_some_and(Opcode::makes_value);
@@ -8498,7 +8504,7 @@ impl<'t> Fteqcc<'t, '_> {
             return self.rooted_load(node, entity, gap);
         }
         // FTEF-31.33: an element of an entity's array of fields.
-        if self.member_element(node)?.is_some() && self.context_target(node).valid(Op::LoadaFld) {
+        if self.member_element(node)?.is_some() {
             return self.loaded(node, gap);
         }
         // FTEF-31.34: an element of a struct field's member array at an index that is no
@@ -9158,6 +9164,22 @@ impl<'t> Fteqcc<'t, '_> {
         gap: Gap,
     ) -> Lowered<(Name, Name)> {
         let entity = self.entity(entity)?;
+        // FTEF-31.49: on a target with no `OP_LOADA_FLD` the field is the value of the array's
+        // `ArrayGet*` at the index.
+        if !self.context_target(node).valid(Op::LoadaFld) {
+            let element = match node.kind {
+                Kind::Expr(Expr::Member) => self.only_child(node)?,
+                _ => node,
+            };
+            let [base, index] = element.children.as_slice() else {
+                return Err(gap.into());
+            };
+            let (base, index) = (self.node(*base)?, self.node(*index)?);
+            let (_, array) = self.field_of(base, gap)?;
+            let mark = self.copies.len();
+            let field = self.array_get(element, array, index)?;
+            return Ok((self.renamed(entity, mark), field));
+        }
         let held = self.held_load(entity);
         let (def, Some((at, mut word)), _) = self.field_path(node, gap)? else {
             return Err(gap.into());

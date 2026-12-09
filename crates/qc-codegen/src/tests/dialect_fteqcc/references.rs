@@ -7,6 +7,7 @@ use qc_progs::opcode::Opcode::{Call1, Done, LoadF, StoreF};
 use qc_progs::{Op, ProgsFile, Statement};
 
 use crate::ir::Name;
+use crate::program::OFS_RETURN;
 use crate::tests;
 use crate::tests::fixtures::body_statements::Module;
 use crate::tests::fixtures::fteqcc::{
@@ -2024,4 +2025,53 @@ fn a_member_array_is_indexed_from_its_struct() {
     assert_eq!((h[1].b, h[5].b), (2, 2));
     assert_eq!(p.globals[usize::try_from(h[3].a).unwrap()].bits(), 4);
     assert_eq!(h[7].a, global(&p, "s"));
+}
+
+// spec FTEF-31.49: on id's target an element of an entity's array of fields at an index that is
+// no constant is the field `ArrayGet*` gives, read, stored and updated there
+#[test]
+fn a_field_array_element_on_ids_target_is_the_getters_field() {
+    let compiled = compile_fteqcc(
+        ".float arr[4];\nentity e;\nfloat i;\nfloat x;\nfloat() r = #5;\n\
+         void() read = { x = e.arr[i]; };\nvoid() write = { e.arr[i] = 3; };\n\
+         void() update = { e.arr[i] += r(); };\n",
+    )
+    .unwrap();
+    let progs = &compiled.progs;
+    let ops = |name: &str| body(progs, name).iter().map(|s| s.op).collect::<Vec<_>>();
+    let op = |o: Opcode| o as u32;
+    let getter = global(progs, "ArrayGet*arr");
+    let call = st(Call1, getter, 0, 0);
+    assert_eq!(body(progs, "read")[1], call);
+    assert_eq!(ops("read"), [op(StoreF), op(Call1), op(LoadF), op(Done)]);
+    assert_eq!(
+        ops("write"),
+        [
+            op(StoreF),
+            op(Call1),
+            op(Opcode::Address),
+            op(Opcode::StorepF),
+            op(Done)
+        ]
+    );
+    let update = body(progs, "update");
+    assert_eq!(
+        update.iter().map(|s| s.op).collect::<Vec<_>>(),
+        [
+            op(StoreF),
+            op(Call1),
+            op(StoreF),
+            op(Opcode::Call0),
+            op(LoadF),
+            op(Opcode::AddF),
+            op(Opcode::Address),
+            op(Opcode::StorepF),
+            op(Done)
+        ]
+    );
+    // The field `RETURN` held is copied before `r` is called, and read from the copy.
+    let copy = update[2];
+    assert_eq!(copy.a, i32::try_from(OFS_RETURN).unwrap());
+    assert_eq!(update[4].b, copy.b);
+    assert_eq!(update[6].b, copy.b);
 }
