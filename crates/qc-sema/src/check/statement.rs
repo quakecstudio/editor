@@ -75,6 +75,14 @@ impl Checker<'_> {
         self.record
             .tree
             .close(open, tree::Kind::Stmt(tree::Stmt::of(stmt)), span, typed);
+        let label = match stmt {
+            ast::Stmt::Label(s) => s.name(),
+            ast::Stmt::Goto(s) => s.label(),
+            _ => None,
+        };
+        if let Some(name) = label {
+            self.record.tree.name_label(name.text_lossless());
+        }
         self.emission.live_return = false;
         self.env.temps().release_all();
         // FTEF-24.10: a fatal error before the token ends the statement first.

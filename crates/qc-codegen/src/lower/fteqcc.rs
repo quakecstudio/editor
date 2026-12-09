@@ -188,6 +188,8 @@ impl Function<'_> {
             ret_local: RetLocal::Unused,
             this: self.this(),
             recovery,
+            labels: Vec::new(),
+            gotos: Vec::new(),
         };
         match lowering.body() {
             Ok(()) => Ok(lowering
@@ -245,6 +247,10 @@ struct Fteqcc<'t, 'f> {
     ret_local: RetLocal,
     /// What it does with a statement it cannot lower.
     recovery: Recovery,
+    /// Each label read, by its name, and the statement it stands at, in order (FTEF-18.23).
+    labels: Vec<(String, u32)>,
+    /// Each `goto` read, the jump and the label it names, set once the body is read.
+    gotos: Vec<(usize, String)>,
 }
 
 /// How far a body's lowering has got, to go back to when a statement is left out: the body's
@@ -260,6 +266,8 @@ struct Mark {
     /// The `case`s of each `switch`.
     switches: Vec<usize>,
     ret_local: RetLocal,
+    labels: usize,
+    gotos: usize,
 }
 
 /// Whether a body returned its `ret*` local (FTE-18.10).
@@ -551,6 +559,7 @@ impl<'t> Fteqcc<'t, '_> {
                 self.statement(node)?;
             }
         }
+        self.land_gotos()?;
         // FTEF-32.24: `QCC_PR_FinaliseFunction` writes the out parameters back before the
         // `ret*` local's `RETURN`, or else before the `DONE` of a body whose last statement is
         // neither a `RETURN` nor a `DONE` (`needsdone`).
@@ -1043,6 +1052,8 @@ impl<'t> Fteqcc<'t, '_> {
                 .collect(),
             switches: self.switches.iter().map(Vec::len).collect(),
             ret_local: self.ret_local,
+            labels: self.labels.len(),
+            gotos: self.gotos.len(),
         }
     }
 
@@ -1063,6 +1074,8 @@ impl<'t> Fteqcc<'t, '_> {
             cases.truncate(len);
         }
         self.ret_local = mark.ret_local;
+        self.labels.truncate(mark.labels);
+        self.gotos.truncate(mark.gotos);
     }
 
     /// `QCC_PR_ParseStatement`: the statements of `node`, each recorded at its start.
@@ -1211,7 +1224,21 @@ impl<'t> Fteqcc<'t, '_> {
                     at,
                 });
             }
-            Stmt::Return | Stmt::Label | Stmt::Goto | Stmt::Asm => {
+            // FTEF-18.23: a label stands at the next statement; the first of a name is kept,
+            // a later one being "Duplicate label".
+            Stmt::Label => {
+                let name = self.tree.label(node).ok_or(Gap::Stmt(stmt))?;
+                let at = self.next();
+                self.labels.push((name.to_owned(), at));
+            }
+            // FTEF-18.23, GMQ-19.1: `goto name;` is a `GOTO` to the label, which may stand after
+            // it.
+            Stmt::Goto => {
+                let name = self.tree.label(node).ok_or(Gap::Stmt(stmt))?;
+                let at = self.jump(Op::Goto, None);
+                self.gotos.push((at, name.to_owned()));
+            }
+            Stmt::Return | Stmt::Asm => {
                 return Err(Gap::Stmt(stmt).into());
             }
         }
@@ -2233,6 +2260,20 @@ impl<'t> Fteqcc<'t, '_> {
             ..BodyStatement::bare(op)
         });
         at
+    }
+
+    /// FTEF-34.12, GMQ-19.1: each `goto` jumps to the first label of its name. The check
+    /// refuses a `goto` with no such label, so one here is a tree no body has.
+    fn land_gotos(&mut self) -> Lowered<()> {
+        for (at, name) in std::mem::take(&mut self.gotos) {
+            let (_, to) = self
+                .labels
+                .iter()
+                .find(|(label, _)| *label == name)
+                .ok_or(Internal::Unlowered)?;
+            self.target(at, *to);
+        }
+        Ok(())
     }
 
     /// Sets the target of the jump at `at` to the next statement.

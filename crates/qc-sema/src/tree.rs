@@ -428,6 +428,9 @@ pub struct Tree {
     /// The expression with a type at each span, the last closed there: the outer one where a
     /// parenthesis or a cast shares its operand's span.
     typed_at: HashMap<(usize, usize), NodeId>,
+    /// The name each label and each `goto` names, by the statement's span (FTEF-18.23,
+    /// GMQ-19.1).
+    labels: HashMap<(usize, usize), String>,
     /// What the source sets in force where the body is.
     context: Context,
 }
@@ -506,6 +509,13 @@ impl Tree {
         self.nodes.get(id.0)
     }
 
+    /// The name the label or `goto` statement `node` names (FTEF-18.23, GMQ-19.1).
+    #[must_use]
+    pub fn label(&self, node: &Node) -> Option<&str> {
+        let span = node.span;
+        self.labels.get(&(span.start, span.end)).map(String::as_str)
+    }
+
     /// The type of the expression at `span`, the last one closed there with a type.
     #[must_use]
     pub fn type_at(&self, span: Span) -> Option<&Type> {
@@ -565,6 +575,14 @@ impl Builder {
         match self.open.last_mut() {
             Some(parent) => parent.push(id),
             None => self.tree.statements.push(id),
+        }
+    }
+
+    /// Gives the node last closed, a label or a `goto`, the label name `name` (FTEF-18.23).
+    pub(crate) fn name_label(&mut self, name: String) {
+        if let Some(last) = self.tree.nodes.last() {
+            let span = last.span;
+            self.tree.labels.insert((span.start, span.end), name);
         }
     }
 

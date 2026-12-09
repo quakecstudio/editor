@@ -23,6 +23,7 @@
 mod api;
 mod dialect_fteqcc;
 mod dialect_fteqcc_rerelease;
+mod dialect_gmqcc;
 mod differential;
 mod fixtures;
 mod language;
@@ -44,7 +45,16 @@ pub(crate) fn compile_source(source: &str) -> Result<Compiled, CompileError> {
 
 /// A program of the files `files`, compiled in that order.
 pub(crate) fn compile_files(files: &[(&str, &str)]) -> Result<Compiled, CompileError> {
+    compile_in(qc_sema::Dialect::Vanilla, files)
+}
+
+/// A program of the files `files`, compiled in that order in `dialect`.
+pub(crate) fn compile_in(
+    dialect: qc_sema::Dialect,
+    files: &[(&str, &str)],
+) -> Result<Compiled, CompileError> {
     let mut db = Db::new();
+    db.set_dialect(dialect);
     let mut input = ModuleInput::default();
     for (i, (name, text)) in files.iter().enumerate() {
         db.set_file(
@@ -60,37 +70,22 @@ pub(crate) fn compile_files(files: &[(&str, &str)]) -> Result<Compiled, CompileE
 
 /// A program of one file, `t.qc`, compiled under the FTEQCC profile.
 pub(crate) fn compile_fteqcc(source: &str) -> Result<Compiled, CompileError> {
-    let mut db = Db::new();
-    db.set_dialect(qc_sema::Dialect::Fteqcc);
-    db.set_file(
-        FileId::new(0),
-        PathBuf::from("t.qc"),
-        source.as_bytes().to_vec(),
-    );
-    let input = ModuleInput {
-        compiled: vec![FileId::new(0)],
-        ..ModuleInput::default()
-    };
-    compile_module(&mut db, &input, |_| "t.qc".to_owned())
+    compile_in(qc_sema::Dialect::Fteqcc, &[("t.qc", source)])
 }
 
 /// The progs of the files `files`, compiled in that order under the FTEQCC profile.
 pub(crate) fn fte_files(files: &[(&str, &str)]) -> ProgsFile {
-    let mut db = Db::new();
-    db.set_dialect(qc_sema::Dialect::Fteqcc);
-    let mut input = ModuleInput::default();
-    for (i, (name, text)) in files.iter().enumerate() {
-        db.set_file(
-            FileId::new(i),
-            PathBuf::from(name),
-            text.as_bytes().to_vec(),
-        );
-        input.compiled.push(FileId::new(i));
-    }
-    let names: Vec<String> = files.iter().map(|(n, _)| (*n).to_owned()).collect();
-    match compile_module(&mut db, &input, |id| names[id.index()].clone()) {
+    match compile_in(qc_sema::Dialect::Fteqcc, files) {
         Ok(compiled) => compiled.progs,
         Err(error) => panic!("{files:?} did not compile: {error:?}"),
+    }
+}
+
+/// The progs of a program of one file, `t.qc`, that must compile under the GMQCC profile.
+pub(crate) fn gmq_progs(source: &str) -> ProgsFile {
+    match compile_in(qc_sema::Dialect::Gmqcc, &[("t.qc", source)]) {
+        Ok(compiled) => compiled.progs,
+        Err(error) => panic!("{source:?} did not compile: {error:?}"),
     }
 }
 

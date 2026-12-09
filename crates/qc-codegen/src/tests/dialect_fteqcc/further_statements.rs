@@ -465,3 +465,23 @@ fn a_cycle_without_self_is_not_compiled() {
     let source = ".float frame;\nvoid() c = [++ 1 .. 5] {};\n";
     assert!(compile_fteqcc(source).is_err());
 }
+
+// spec FTEF-18.23: a label stands at the next statement, written `name:` or `:name`; FTEF-34.12:
+// a `goto` jumps to it, before or after
+#[test]
+fn goto_jumps_to_its_label() {
+    let out = fte_progs(
+        "float x;\nvoid() f = {\n\tgoto b;\n\t:a\n\tx = 1;\n\tb:\n\tx = 2;\n\tgoto a;\n};\n",
+    );
+    let f = body(&out, "f");
+    assert_eq!(f[0], st(Opcode::Goto, 2, 0, 0));
+    assert_eq!(f[3], st(Opcode::Goto, -2, 0, 0));
+    assert_eq!(f[4], st(Done, 0, 0, 0));
+}
+
+// spec FTEF-18.23: of two labels of one name the first is kept
+#[test]
+fn goto_takes_the_first_label_of_its_name() {
+    let out = fte_progs("float x;\nvoid() f = {\n\t:a\n\tx = 1;\n\t:a\n\tx = 2;\n\tgoto a;\n};\n");
+    assert_eq!(body(&out, "f")[2], st(Opcode::Goto, -2, 0, 0));
+}
