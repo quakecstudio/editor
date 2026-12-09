@@ -488,6 +488,17 @@ this should already be stringized").
   (!newline) { ftepp_out(ftepp, ftepp_tokval(ftepp), false); ftepp_next(ftepp); break; }`. So
   `= #__LINE__ - 1;` on line 2 is `= # 2 - 1;`, a builtin number written as an expression
   (GMQ-15.2). FTEQCC instead drops the `#` and expands the name after it (FTE-23.10).
+- **GMQ-21.11** Under this dialect `__VA_ARGS__##[N]` in a variadic macro's body is its variadic
+  argument `N` alone, counted from 0. `ftepp_define_body` reads `__VA_ARGS__`, then `subscript =
+  !!(ftepp_next(ftepp) == '#');`, then needs a second `#`, a `[`, a `TOKEN_INTCONST` and a `]`,
+  each with its own error: "expected `##` in __VA_ARGS__ for subscripting", "expected `[` for
+  subscripting of __VA_ARGS__", "expected index for __VA_ARGS__ subscript" and "expected `]` in
+  __VA_ARGS__ subscript". `ftepp_macro_expand` writes `ftepp_param_out(ftepp, &params[out->
+  constval.i + vararg_start]);`, the argument as `ftepp_macro_call_params` split it at each `,`
+  outside parentheses with the white space before it skipped, and refuses an index past the last
+  with "subscript of `[%u]` is out of bounds for `__VA_ARGS__`" (`if ((size_t)out->constval.i >=
+  varargs)`), so no variadic argument at all refuses every index. FTEQCC reads `##` after
+  `__VA_ARGS__` as a paste.
 
 ## GMQ-22 Arrays of fields
 

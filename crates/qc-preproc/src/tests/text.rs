@@ -1241,3 +1241,52 @@ fn gmqcc_mathdefs_define_the_math_constants() {
         "3 1"
     );
 }
+
+// spec GMQ-21.11: under GMQCC `__VA_ARGS__##[N]` in a body is the variadic argument N alone,
+// the arguments split at the commas outside parentheses with the white space before each dropped
+#[test]
+fn a_subscript_of_the_variadic_arguments_is_one_argument() {
+    let text = "#define M(f, ...) f __VA_ARGS__##[1]\nM(g, a, (b, c), d)\nM(g,x,  y)\n";
+    let out = run(text, Dialect::Gmqcc);
+    assert_eq!(touching(&out), "g (b, c) g y");
+    assert!(codes(&out).is_empty(), "{:?}", codes(&out));
+}
+
+// spec GMQ-21.11: an index past the last variadic argument, or a subscript written wrong, is
+// refused with GMQCC's message for each
+#[test]
+fn a_subscript_out_of_bounds_or_malformed_is_refused() {
+    let messages = |text: &str| -> Vec<String> {
+        run(text, Dialect::Gmqcc)
+            .diagnostics
+            .iter()
+            .map(|d| d.message.clone())
+            .collect()
+    };
+    assert_eq!(
+        messages("#define M(...) __VA_ARGS__##[2]\nM(a, b)\n"),
+        ["subscript of `[2]` is out of bounds for `__VA_ARGS__`"]
+    );
+    assert_eq!(
+        messages("#define M(...) __VA_ARGS__##[0]\nM()\n"),
+        ["subscript of `[0]` is out of bounds for `__VA_ARGS__`"]
+    );
+    for (body, message) in [
+        (
+            "__VA_ARGS__#[0]",
+            "expected `##` in __VA_ARGS__ for subscripting",
+        ),
+        (
+            "__VA_ARGS__##0",
+            "expected `[` for subscripting of __VA_ARGS__",
+        ),
+        (
+            "__VA_ARGS__##[x]",
+            "expected index for __VA_ARGS__ subscript",
+        ),
+        ("__VA_ARGS__##[0", "expected `]` in __VA_ARGS__ subscript"),
+    ] {
+        let text = format!("#define M(...) {body}\nM(a)\n");
+        assert_eq!(messages(&text), [message], "{body}");
+    }
+}

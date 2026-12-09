@@ -1037,6 +1037,106 @@ struct Writer<'a> {
     /// GMQ-21.6: each argument macro-expanded alone, as C replaces a parameter by, where the
     /// C preprocessor runs; empty under FTEQCC, which writes an argument as it is.
     expanded: &'a [Text],
+    /// GMQ-21.10: each `__VA_ARGS__##[N]` GMQCC refuses, and where it is.
+    subscripts: std::cell::RefCell<Vec<(SubscriptError, FileSpan)>>,
+}
+
+/// Why GMQCC refuses a `__VA_ARGS__` followed at once by `#` (GMQ-21.11): the errors of
+/// `ftepp_define_body` and `ftepp_macro_expand`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SubscriptError {
+    /// A `#` with no second `#` after it.
+    NoHashes,
+    /// `##` with no `[` after it.
+    NoOpen,
+    /// `##[` with no number after it.
+    NoIndex,
+    /// `##[N` with no `]` after it.
+    NoClose,
+    /// An index past the last variadic argument.
+    OutOfBounds(usize),
+}
+
+impl SubscriptError {
+    /// GMQCC's message.
+    pub(crate) fn message(self) -> String {
+        match self {
+            Self::NoHashes => "expected `##` in __VA_ARGS__ for subscripting".to_owned(),
+            Self::NoOpen => "expected `[` for subscripting of __VA_ARGS__".to_owned(),
+            Self::NoIndex => "expected index for __VA_ARGS__ subscript".to_owned(),
+            Self::NoClose => "expected `]` in __VA_ARGS__ subscript".to_owned(),
+            Self::OutOfBounds(index) => {
+                format!("subscript of `[{index}]` is out of bounds for `__VA_ARGS__`")
+            }
+        }
+    }
+}
+
+/// Reads the `##[N]` at `at` in a macro's body, as `ftepp_define_body` reads it after
+/// `__VA_ARGS__` (GMQ-21.11): the index or why it is refused, and where reading resumes.
+fn read_subscript(bytes: &[u8], at: usize) -> (Result<usize, SubscriptError>, usize) {
+    let hashes = at.saturating_add(1);
+    if byte_at(bytes, hashes) != Some(b'#') {
+        return (Err(SubscriptError::NoHashes), hashes);
+    }
+    let open = hashes.saturating_add(1);
+    if byte_at(bytes, open) != Some(b'[') {
+        return (Err(SubscriptError::NoOpen), open);
+    }
+    let first = open.saturating_add(1);
+    let digits = bytes
+        .get(first..)
+        .unwrap_or_default()
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    let close = first.saturating_add(digits);
+    let Some(index) = std::str::from_utf8(bytes.get(first..close).unwrap_or_default())
+        .ok()
+        .and_then(|text| text.parse::<usize>().ok())
+    else {
+        return (Err(SubscriptError::NoIndex), first);
+    };
+    if byte_at(bytes, close) != Some(b']') {
+        return (Err(SubscriptError::NoClose), close);
+    }
+    (Ok(index), close.saturating_add(1))
+}
+
+/// The ranges of the arguments `ftepp_macro_call_params` splits `bytes` into: at each `,`
+/// outside parentheses and strings, each with the white space before it left out (GMQ-21.11).
+fn split_arguments(bytes: &[u8]) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    let mut depth = 0_usize;
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        match byte {
+            b'"' | b'\'' => {
+                at = copied_string_end(bytes, at);
+                continue;
+            }
+            b'(' => depth = depth.saturating_add(1),
+            b')' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                ranges.push(start..at);
+                start = at.saturating_add(1);
+            }
+            _ => {}
+        }
+        at = at.saturating_add(1);
+    }
+    ranges.push(start..bytes.len());
+    for range in &mut ranges {
+        while bytes
+            .get(range.start)
+            .is_some_and(|&b| is_fteqcc_whitespace(b))
+            && range.start < range.end
+        {
+            range.start = range.start.saturating_add(1);
+        }
+    }
+    ranges
 }
 
 impl Writer<'_> {
@@ -1213,6 +1313,8 @@ impl Writer<'_> {
                     None if pasted => out.push_from(arg, 0..arg.bytes.len()),
                     None => self.argument(arg, &mut out),
                 }
+            } else if self.is_subscript(&word, at) {
+                at = self.write_subscript(&word, at, &mut out);
             } else if self.variadic == Variadic::Yes && word.token == b"__VA_ARGS__" {
                 // GMQ-21.8 reads the arguments as written; their expansion is written.
                 let rest = self.rest().map(|raw| {
@@ -1272,6 +1374,46 @@ impl Writer<'_> {
             }
         }
         Some(out)
+    }
+
+    /// Whether `word`, with `at` after it, starts a subscript of the variadic arguments, a
+    /// `__VA_ARGS__` followed at once by `#` where the C preprocessor runs (GMQ-21.11).
+    fn is_subscript(&self, word: &Word, at: usize) -> bool {
+        self.variadics == Variadics::Cpp
+            && self.variadic == Variadic::Yes
+            && word.token == b"__VA_ARGS__"
+            && byte_at(self.body.bytes(), at) == Some(b'#')
+    }
+
+    /// Writes the variadic argument `__VA_ARGS__##[N]` at `at` names (GMQ-21.11), or records
+    /// why GMQCC refuses it, and returns where reading resumes.
+    fn write_subscript(&self, word: &Word, at: usize, out: &mut Text) -> usize {
+        let (read, end) = read_subscript(self.body.bytes(), at);
+        let span = self.place(self.body, word.start..end);
+        let index = match read {
+            Ok(index) => index,
+            Err(error) => {
+                self.subscripts.borrow_mut().push((error, span));
+                return end;
+            }
+        };
+        let given = self.rest().and_then(|arg| {
+            let len = self.given_len(arg);
+            let ranges = split_arguments(arg.bytes().get(..len).unwrap_or_default());
+            ranges
+                .get(index)
+                .cloned()
+                .filter(|_| len > 0)
+                .map(|range| (arg, range))
+        });
+        match given {
+            Some((arg, range)) => out.push_from(arg, range),
+            None => self
+                .subscripts
+                .borrow_mut()
+                .push((SubscriptError::OutOfBounds(index), span)),
+        }
+        end
     }
 
     /// Writes `qcc_token` of `word`, read from the body: its bytes there, or for a string's
@@ -1719,8 +1861,12 @@ impl<L: Loader> Preprocessor<L> {
                         Variadics::Fteqcc
                     },
                     expanded: &expanded,
+                    subscripts: std::cell::RefCell::default(),
                 };
                 let written = writer.write().map(Rc::new);
+                for (error, at) in writer.subscripts.take() {
+                    run.report(Code::E0116, error.message(), at);
+                }
                 // FTEF-14.78: `if (!c->evil) QCC_PR_ParseWarning(0, "'#%s' is not a macro
                 // parameter in %s", qcc_token, c->name);`
                 if !mac.evil {
