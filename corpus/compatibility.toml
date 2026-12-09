@@ -73,7 +73,7 @@ issues = []
 
 [[gap]]
 codebase = "xonotic"
-behaviour = "Not compared: written for GMQCC and DarkPlaces. The language model reads and resolves GMQCC (#186); the compiler does not compile it."
+behaviour = "Compiled under GMQCC's dialect with the options Xonotic builds with (GMQ-1). Not compared module by module: GMQCC's own test programs, run by `cargo xtask oracles gmqcc`, print what GMQCC's do, but for the differences `oracles/gmqcc/divergences.toml` lists."
 issues = []
 
 # Engines that do other than id's on purpose, which the preview host does not follow (ADR-0005),
