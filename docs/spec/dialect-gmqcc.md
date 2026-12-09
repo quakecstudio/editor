@@ -15,9 +15,11 @@ The source is GMQCC's public documentation: its manual page `doc/gmqcc.1` in
 the MIT license (`LICENSE` at that commit: "Copyright (C) 2012, 2013, 2014, 2015 Dale Weiler,
 Wolfgang Bumiller", "Permission is hereby granted, free of charge, to any person obtaining a
 copy of this software ... to deal in the Software without restriction"), which allows use under
-GPL-3.0-or-later. It is not a registered porting upstream ([`../porting.md`](../porting.md#upstreams));
-these statements describe what GMQCC accepts, so that we parse and resolve it, and no code is
-ported from it. Each statement quotes the manual's text where the manual has it.
+GPL-3.0-or-later. It is a registered porting upstream ([`../porting.md`](../porting.md#upstreams)),
+ported under ADR-0017's clean-port policy: its behaviour, not its structure. GMQ-1 to GMQ-23
+describe what GMQCC accepts, so that we parse and resolve it; GMQ-24 on describe how it reads
+and compiles a program, from its code at that commit. Each statement quotes the manual's text
+where the manual has it, and the code where it does not.
 
 Where the manual is silent or disagrees with GMQCC's code, the statement says so and follows
 the code at the same commit (`main.cpp`, `opts.cpp`), or GMQCC's own tests in `tests/`, whose
@@ -471,3 +473,55 @@ _scores[MAX_SCORE];`, `#define scores(this) _scores[(this).m_id]`), used as
   as locals, `parser_addlocal(parser, me[e]->m_name, me[e])`, which `util_htset` writes over a
   local of the same name, and `parser_find_local` looks among the locals before
   `parser_find_param`.
+
+## GMQ-24 Operators and their priorities
+
+**Source:** `lexer.h`, `c_operators`; `lexer.cpp`, `lex_do`; `main.cpp`, `main`; `parser.cpp`,
+`parse_expression_leave`, at the commit above.
+
+### Behaviour
+
+- **GMQ-24.1** Under `-std=gmqcc` the operators are `c_operators` ("the standard decides which
+  set of operators to use": `if (OPTS_OPTION_U32(OPTION_STANDARD) == COMPILER_GMQCC) { operators
+  = c_operators; ...}`), not FTEQCC's `fte_operators`. Tightest first, with the table's
+  priorities: the postfix `++` and `--`, `.`, a call and `[` (17); the prefix `++` and `--`
+  (16); `**` and the prefix `!`, `~`, `+` and `-` (14); `*`, `/`, `%` and `><` (13); `+` and `-`
+  (12); `<<` and `>>` (11); `<`, `>`, `<=>`, `<=` and `>=` (10); `==` and `!=` (9); `&` (8); `^`
+  (7); `|` (6); `&&` (5); `||` (4); `?:` (3); `=` and the compound assignments (2); `,` (0). So
+  the bitwise operators bind more loosely than the comparisons, as in C, where FTEQCC's QuakeC
+  priorities put them with `*` (FTE-19.3), and `<=>` is a relational operator, where FTEQCC puts
+  it with `==` (FTEF-13.24).
+- **GMQ-24.2** `**` is one token wherever it is written: `if (ch == '*' || ch == '/') { ...
+  nextch = lex_getch(lex); if (nextch == '=' || nextch == '*') { lex_tokench(lex, nextch); }`.
+  It is never `*` and a dereference, as FTEQCC reads it without its `ssp` flag (FTEF-12.12), and
+  no warning is given.
+- **GMQ-24.3** `**`, `?:` and the assignments are right-associative (`ASSOC_RIGHT`), the other
+  binary operators left-associative. An operator waiting on the stack is applied before the one
+  just read only when it is tighter, or as tight and the new one is left-associative:
+  `(op->prec < olast->prec) || (op->assoc == ASSOC_LEFT && op->prec <= olast->prec)`. So `a ** b
+  ** c` is `a ** (b ** c)`, and since a prefix operator has the priority of `**`, `-a ** b` is
+  `-(a ** b)`, where `-a * b` is `(-a) * b`.
+
+## GMQ-25 Exponentiation's code
+
+**Source:** `parser.cpp`, `parse_expression_leave`, the `opid2('*', '*')` case; `fold.cpp`,
+`fold::op_exp` and `fold_can_1`; `intrin.cpp`, `intrin::func_self`, `intrin::func_try` and the
+`intrinsics` table; `parser.cpp`, `parse_variable`'s builtin numbering, at the commit above.
+
+### Behaviour
+
+- **GMQ-25.1** Both operands of `**` are floats, or it is the error "invalid types used in
+  exponentiation: T and U" (`if (NotSameType(TYPE_FLOAT)) { ... compile_error(ctx, "invalid
+  types used in exponentiation: %s and %s", ty1, ty2);`).
+- **GMQ-25.2** `**` of two constants, each a value with a value that is `const` and no function
+  (`fold_can_1`: `(X)->m_hasvalue && ((X)->m_cvq == CV_CONST) && ((X))->m_vtype !=
+  TYPE_FUNCTION`), is the float constant C's `powf` gives of them: `return
+  constgen_float((qcfloat_t)powf(immvalue_float(a), immvalue_float(b)), false);`.
+- **GMQ-25.3** Any other `a ** b` is a call of `pow` with `a` and `b`: `ast_call::make(...,
+  parser->m_intrin.func("pow"))` with the two operands as its arguments. `func_self` takes the
+  program's global `pow` when it is a function that a builtin number initialises (`if ((find =
+  parser_find_global(parser, name)) && ... m_vtype == TYPE_FUNCTION) for (auto &it :
+  m_parser->functions) if (... it->m_name == ... && it->m_builtin < 0) return find;`, where
+  `#N` sets `func->m_builtin = -builtin_num-1`); a `pow` with a body of its own is not taken.
+  Otherwise it takes GMQCC's own `pow`, the intrinsic whose alias is `pow` (`func_try(offsetof(
+  intrin_func_t, alias), name)`, the table's `{&intrin::pow_, "__builtin_pow", "pow", 2}`).

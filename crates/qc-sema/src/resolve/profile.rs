@@ -73,6 +73,11 @@ impl Profile {
         matches!(self.compiler, Compiler::Gmqcc)
     }
 
+    /// Whether the module is GMQCC's, whose code differs from FTEQCC's where GMQ-24 on say.
+    pub(in crate::resolve) const fn gmqcc(self) -> bool {
+        matches!(self.compiler, Compiler::Gmqcc)
+    }
+
     /// FTEQCC's language, which GMQCC's dialect builds on.
     const fn fteqcc(self) -> bool {
         matches!(self.compiler, Compiler::Fteqcc | Compiler::Gmqcc)

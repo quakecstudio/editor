@@ -479,7 +479,7 @@ impl Checker<'_> {
 
     /// The value of the call of the helper `function` of `operands`, `result` in the return
     /// global (FTE-19.11).
-    fn helper_value(
+    pub(super) fn helper_value(
         &mut self,
         function: DefId,
         operands: &[&Value],

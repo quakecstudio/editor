@@ -114,9 +114,7 @@ fn describe(db: &Db, error: &CompileError) -> String {
             })
             .collect::<Vec<_>>()
             .join("\n"),
-        CompileError::NotAnalysed(_)
-        | CompileError::Write(_)
-        | CompileError::Internal { .. } => {
+        CompileError::NotAnalysed(_) | CompileError::Write(_) | CompileError::Internal { .. } => {
             format!("{error:?}")
         }
     }

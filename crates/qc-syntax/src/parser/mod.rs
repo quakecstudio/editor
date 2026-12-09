@@ -57,35 +57,44 @@ pub(crate) const FTEQCC_MAX_NAME: usize = 256;
 /// `PR_Expression`'s and FTEQCC's without `flag_cpriority`, in id's numbering, one below
 /// FTEQCC's, or FTEQCC's C priorities, in its own numbering. Under both a binary operator of
 /// priority `p` takes a right operand of priority `p - 1`, an assignment one of its own, and a
-/// unary operand is of [`UNARY_PRIORITY`], below every binary operator.
+/// unary operand is of [`UNARY_PRIORITY`], below every binary operator. Or GMQCC's
+/// `-std=gmqcc` priorities (GMQ-24.1), C's in this numbering but for `**`, at
+/// [`UNARY_PRIORITY`] and right-associative, and `<=>`, among the relational operators.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Precedence(Priorities);
+enum Precedence {
+    /// QuakeC's, `flag_cpriority` off.
+    Qc,
+    /// C's, `flag_cpriority` on.
+    C,
+    /// GMQCC's `c_operators` (GMQ-24.1).
+    Gmqcc,
+}
+
+impl From<Priorities> for Precedence {
+    fn from(priorities: Priorities) -> Self {
+        match priorities {
+            Priorities::Qc => Self::Qc,
+            Priorities::C => Self::C,
+        }
+    }
+}
 
 impl Precedence {
     /// `TOP_PRIORITY`: the loosest binary operator priority,
     /// `priority_class[MAX_PRIORITY_CLASSES]`.
     const fn top(self) -> u8 {
-        match self.0 {
-            Priorities::Qc => 6,
-            Priorities::C => 13,
+        match self {
+            Self::Qc => 6,
+            Self::C | Self::Gmqcc => 13,
         }
     }
 
     /// `NOT_PRIORITY`, `priority_class[PC_UNARYNOT]`: the priority of the operand of `!`
     /// (QC-15.6) and `~` (FTE-19.4); under C's, [`UNARY_PRIORITY`].
     const fn not(self) -> u8 {
-        match self.0 {
-            Priorities::Qc => 4,
-            Priorities::C => UNARY_PRIORITY,
-        }
-    }
-
-    /// `ASSIGN_PRIORITY`, `priority_class[PC_STORE]`: the priority of `=` and the compound
-    /// assignments, the right-associative operators.
-    const fn assign(self) -> u8 {
-        match self.0 {
-            Priorities::Qc => 5,
-            Priorities::C => 13,
+        match self {
+            Self::Qc => 4,
+            Self::C | Self::Gmqcc => UNARY_PRIORITY,
         }
     }
 
@@ -95,9 +104,9 @@ impl Precedence {
     /// `priority_class[PC_LOGICAND] = 7;`, one above this numbering, whose `&&` and `||` are 6.
     /// Under C's it is looser than `||` and tighter than the assignments.
     const fn ternary(self) -> u8 {
-        match self.0 {
-            Priorities::Qc => 5,
-            Priorities::C => 12,
+        match self {
+            Self::Qc => 5,
+            Self::C | Self::Gmqcc => 12,
         }
     }
 
@@ -112,8 +121,8 @@ impl Precedence {
     /// `*^` and `><` (`PC_MULDIV`), and `<=>` in the class of `==` (`PC_EQUALITY`, FTEF-13.24).
     /// Under C's, each class at its C priority (FTEF-21.5).
     const fn binary(self, kind: K) -> Option<u8> {
-        match self.0 {
-            Priorities::Qc => match kind {
+        match self {
+            Self::Qc => match kind {
                 K::Star
                 | K::Slash
                 | K::Amp
@@ -139,7 +148,13 @@ impl Precedence {
                 _ => None,
             },
             // `priority_class[PC_MULDIV] = 2; ... priority_class[PC_STORE] = 13;`
-            Priorities::C => match kind {
+            // GMQ-24.1, GMQ-24.3: `**` with the prefix operators, `<=>` with `<`.
+            Self::Gmqcc => match kind {
+                K::StarCaret => Some(UNARY_PRIORITY),
+                K::Spaceship => Some(5),
+                _ => Self::C.binary(kind),
+            },
+            Self::C => match kind {
                 K::Star | K::Slash | K::Percent | K::StarCaret | K::Cross => Some(2),
                 K::Plus | K::Minus => Some(ADD_PRIORITY),
                 K::Shl | K::Shr => Some(4),
@@ -154,6 +169,12 @@ impl Precedence {
                 _ => None,
             },
         }
+    }
+
+    /// Whether a binary operator `kind` is right-associative, its right operand read at its
+    /// own priority: `=` and the compound assignments, and under GMQCC `**` (GMQ-24.3).
+    fn right_associative(self, kind: K) -> bool {
+        is_assignment(kind) || (self == Self::Gmqcc && kind == K::StarCaret)
     }
 }
 
@@ -3082,13 +3103,16 @@ impl<'a> Parser<'a> {
         expr
     }
 
-    /// The operator priorities at the current token (FTEF-21.4): under an FTEQCC dialect those
-    /// `QCC_PrioritiseOpcodes` set last, else QuakeC's.
+    /// The operator priorities at the current token (FTEF-21.4): under GMQCC its own
+    /// (GMQ-24.1), under an FTEQCC dialect those `QCC_PrioritiseOpcodes` set last, else
+    /// QuakeC's.
     fn precedence(&self) -> Precedence {
-        if self.fteqcc() {
-            Precedence(self.flags_ahead(0).priorities())
+        if self.dialect == Dialect::Gmqcc {
+            Precedence::Gmqcc
+        } else if self.fteqcc() {
+            Precedence::from(self.flags_ahead(0).priorities())
         } else {
-            Precedence(Priorities::Qc)
+            Precedence::Qc
         }
     }
 
@@ -3186,6 +3210,9 @@ impl<'a> Parser<'a> {
             }
             let precedence = self.precedence();
             let assign = self.current().map(|t| t.kind).is_some_and(is_assignment);
+            let right = self
+                .current()
+                .is_some_and(|t| precedence.right_associative(t.kind));
             levels = levels.saturating_add(1);
             if !self.enter() {
                 self.bump_error();
@@ -3205,7 +3232,7 @@ impl<'a> Parser<'a> {
             {
                 self.bump();
             }
-            let rhs_max = if priority == precedence.assign() {
+            let rhs_max = if right {
                 priority
             } else {
                 priority.saturating_sub(1)

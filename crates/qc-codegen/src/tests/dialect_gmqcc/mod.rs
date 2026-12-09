@@ -2,4 +2,5 @@
 
 //! The tests of `docs/spec/dialect-gmqcc.md`, a module per section.
 
+mod exponentiation;
 mod goto_and_labels;

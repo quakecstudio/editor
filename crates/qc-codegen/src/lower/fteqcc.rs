@@ -4241,7 +4241,9 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Internal::Unlowered.into());
         };
         let (lhs, rhs) = (self.node(*lhs)?, self.node(*rhs)?);
-        let op = node.typed.opcode.ok_or(gap)?;
+        let Some(op) = node.typed.opcode else {
+            return self.operator_without_opcode(node, [lhs, rhs], gap);
+        };
         if LOGIC.contains(&op) || matches!(op, Op::AndF | Op::OrF) {
             return self.logic(node, op, [lhs, rhs], gap);
         }
@@ -4255,6 +4257,25 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(self
             .emit(node, node.typed.constant, op, lhs, Some(rhs), gap)?
             .0)
+    }
+
+    /// A binary operator the check wrote as no opcode: a constant it folded to (GMQ-25.2), or
+    /// a call of the helper it chose, of the two operands (GMQ-25.3).
+    fn operator_without_opcode(
+        &mut self,
+        node: &Node,
+        [lhs, rhs]: [&Node; 2],
+        gap: Gap,
+    ) -> Lowered<Name> {
+        if let Some(constant) = node.typed.constant {
+            return Ok(self.make(constant, gap)?.0);
+        }
+        let helper = node.typed.helper.ok_or(gap)?;
+        let lhs_value = self.value(lhs)?;
+        let mark = self.copies.len();
+        let rhs_value = self.value(rhs)?;
+        let lhs_value = self.renamed(lhs_value, mark);
+        Ok(self.helper_call(node, helper, &[lhs_value, rhs_value]))
     }
 
     /// FTE-19.10, FTEF-27.6, FTEF-27.22: `&&` or `||`, `op` the check chose of its operands, as

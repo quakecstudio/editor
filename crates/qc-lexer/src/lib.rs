@@ -1741,6 +1741,12 @@ impl Lexer<'_> {
         let start = self.pos;
         let rest = self.text.get(start..).unwrap_or_default();
         let fteqcc = self.dialect.has_fteqcc_extensions();
+        // GMQ-24.2: under GMQCC `**` is always the one operator, with no warning.
+        if self.dialect == Dialect::Gmqcc && rest.starts_with(b"**") {
+            self.bump(2);
+            self.push(TokenKind::Punct(Punct::StarCaret), start);
+            return;
+        }
         if fteqcc && self.flags.has(LexFlag::Ssp) && rest.starts_with(b"**") {
             // FTEF-12.12: `strcpy (pr_token, "*^");` with F321's warning.
             self.bump(2);

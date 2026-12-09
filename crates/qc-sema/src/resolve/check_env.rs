@@ -675,6 +675,17 @@ impl Env for BodyEnv<'_, '_> {
         self.resolver.profile.field_array_accessors()
     }
 
+    fn gmqcc(&self) -> bool {
+        self.resolver.profile.gmqcc()
+    }
+
+    fn builtin(&self, def: DefId) -> bool {
+        self.resolver
+            .builtin_functions
+            .values()
+            .any(|&builtin| builtin == def)
+    }
+
     fn report(&mut self, code: Code, span: Span, message: String) {
         self.resolver.settle(span.start);
         let location = self.resolver.at(self.file, span);

@@ -602,8 +602,41 @@ impl<'e> Checker<'e> {
             _ => lhs,
         };
         let rhs = self.value(binary.rhs())?;
+        if binary.op() == Some(BinaryOp::Pow) && self.env.gmqcc() {
+            return Ok(self.power(binary, &lhs, &rhs));
+        }
         let value = self.operator(binary, &lhs, &rhs);
         Ok(value?.unwrap_or_else(Value::unknown))
+    }
+
+    /// GMQCC's `a ** b` (GMQ-25): of two floats, or "invalid types used in exponentiation"
+    /// (GMQ-25.1); of two constants, C's `powf` of them (GMQ-25.2); else a call of the program's
+    /// builtin `pow` (GMQ-25.3). With no such builtin it is GMQCC's own `pow`, which the model
+    /// does not make, so its value is not followed.
+    fn power(&mut self, binary: &ast::BinaryExpr, lhs: &Value, rhs: &Value) -> Value {
+        let span = binary
+            .op_token()
+            .map_or_else(|| binary.syntax().span(), |t| t.span());
+        let float = Type::Simple(SimpleType::Float);
+        if lhs.ty != float || rhs.ty != float {
+            let message = format!(
+                "invalid types used in exponentiation: {} and {}",
+                self.env.type_name(&lhs.ty),
+                self.env.type_name(&rhs.ty)
+            );
+            self.env.report(Code::E0302, span, message);
+            return Value::unknown();
+        }
+        if let (Some(a), Some(b)) = (lhs.known(), rhs.known()) {
+            let [a, ..] = a.words();
+            let [b, ..] = b.words();
+            return Value::constant(Constant::float(f32::from_bits(a).powf(f32::from_bits(b))));
+        }
+        let pow = self.env.helper("pow").filter(|&pow| self.env.builtin(pow));
+        match pow {
+            Some(pow) => self.helper_value(pow, &[lhs, rhs], &Value::of(float), span),
+            None => Value::unknown(),
+        }
     }
 
     /// The value of the binary operator `binary` of `lhs` and `rhs`; `None` when it is not

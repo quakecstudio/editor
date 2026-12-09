@@ -108,6 +108,10 @@ pub(crate) trait Env {
     /// GMQ-22.3: whether an element of an array of fields inside `e.( )` is the field the index
     /// names, as GMQCC's array accessor gives it.
     fn field_array_accessors(&self) -> bool;
+    /// Whether the module is GMQCC's, whose code differs from FTEQCC's where GMQ-24 on say.
+    fn gmqcc(&self) -> bool;
+    /// Whether the function `def` is a builtin, initialised with a builtin number.
+    fn builtin(&self, def: DefId) -> bool;
     /// Whether `ty` is a strict enum, `enum class`, whose values no cast takes (FTEF-19.10).
     fn strict_enum(&self, ty: &Type) -> bool;
     /// Whether the field `def` is the module's first, at offset 0 (FTEF-31.17).
