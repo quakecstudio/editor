@@ -590,7 +590,7 @@ impl Env for BodyEnv<'_, '_> {
         };
         let lexed = qc_lexer::lex_flagged(
             text.as_bytes(),
-            qc_lexer::Dialect::Fteqcc,
+            self.lex_dialect(),
             qc_lexer::LexFlags::default(),
             &|_| None,
         );

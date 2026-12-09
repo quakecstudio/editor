@@ -299,7 +299,10 @@ impl Vanilla<'_> {
             }),
             // QC-5: the vanilla dialect reads no compiler flag.
             qc_lexer::TokenKind::String(_) => Some(tree::Typed {
-                string: Some(lexed_string(token.text(), qc_lexer::LexFlags::default())?),
+                string: Some(lexed_string(
+                    token.text(),
+                    (qc_lexer::Dialect::Fteqcc, qc_lexer::LexFlags::default()),
+                )?),
                 ..tree::Typed::default()
             }),
             _ => None,

@@ -649,3 +649,24 @@ commit above. `tests/length.qc` (options `-std=gmqcc`).
 - **GMQ-28.2** Of an array it is the float constant of the elements its initialiser gives,
   `constgen_float(a->m_initlist.size(), false)`, not of the array's declared length: `float c[5]
   = { 5, 4, 3, 2, 1 };` is 5, `float b[] = { 1, 2, 3 };` 3, and an array with no initialiser 0.
+
+## GMQ-29 Digraphs and trigraphs
+
+**Source:** `lexer.cpp`, `lex_getch`, `lex_try_trigraph`, `lex_try_digraph` and `lex_do` (its
+`if (ch == '"')` branch), at the commit above; `tests/ngraphs.qc`.
+
+### Behaviour
+
+- **GMQ-29.1** Every character of the source is read through `lex_getch`, which reads `?` with
+  `lex_try_trigraph`: `??` followed by `=`, `/`, `'`, `(`, `)`, `!`, `<`, `>` or `-` is `#`, `\`,
+  `^`, `[`, `]`, `|`, `{`, `}` or `~`. This holds everywhere, in a string too, where `??/` is a
+  `\` that starts an escape: `"??/??/"` is the string of one `\`.
+- **GMQ-29.2** It reads `<`, `:` and `%` with `lex_try_digraph` unless `lex->flags.nodigraphs`
+  is set: `<:` is `[`, `:>` is `]`, `<%` is `{`, `%>` is `}` and `%:` is `#`. `lex_do` sets
+  `nodigraphs` while it reads a string, `lex->flags.nodigraphs = true;` before
+  `lex_finish_string(lex, '"')` and `false` after it, so `"<:"` is the two bytes; a `"` in a
+  comment opens no string, and a character constant or vector, `'...'`, reads digraphs.
+- **GMQ-29.3** A character read ahead that makes no n-graph is put back with `lex_ungetch`,
+  and `lex_getch` returns a character put back as it is, `return lex->peek[lex->peekpos];`, with
+  no translation: `???=` is `???=`, and `?<:>` is `?`, `<` and `]`. The tokens of the translated
+  text span the bytes of the source they were read from.

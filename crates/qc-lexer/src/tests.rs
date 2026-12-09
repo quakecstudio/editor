@@ -2432,3 +2432,78 @@ proptest! {
         }
     }
 }
+
+// spec GMQ-29.1: under GMQCC each trigraph is the byte it stands for, in a string too, and its
+// token spans the trigraph in the source; FTEQCC reads the bytes as they are
+#[test]
+fn a_trigraph_is_its_byte_under_gmqcc() {
+    let lexed = lex_with(b"a??(1??) \"??=??/??/\"", Dialect::Gmqcc);
+    let kinds: Vec<TokenKind> = lexed.tokens.iter().map(|t| t.kind.clone()).collect();
+    assert_eq!(
+        kinds,
+        [
+            name("a"),
+            punct(Punct::LBracket),
+            TokenKind::Float(1.0),
+            punct(Punct::RBracket),
+            string(b"#\\"),
+        ]
+    );
+    let spans: Vec<Span> = lexed.tokens.iter().map(|t| t.span).collect();
+    assert_eq!(
+        spans,
+        [
+            Span::new(0, 1),
+            Span::new(1, 4),
+            Span::new(4, 5),
+            Span::new(5, 8),
+            Span::new(9, 20),
+        ]
+    );
+    assert!(lexed.diagnostics.is_empty());
+    assert_ne!(
+        kinds_in(b"a??(1??)", Dialect::Fteqcc).get(1),
+        Some(&punct(Punct::LBracket))
+    );
+}
+
+// spec GMQ-29.2: under GMQCC a digraph is the byte it stands for outside a string, a comment's
+// `"` opening none, and is read as it is in a string
+#[test]
+fn a_digraph_is_its_byte_outside_strings_under_gmqcc() {
+    assert_eq!(
+        kinds_in(b"<% a<:1:> %>; %:", Dialect::Gmqcc),
+        [
+            punct(Punct::LBrace),
+            name("a"),
+            punct(Punct::LBracket),
+            TokenKind::Float(1.0),
+            punct(Punct::RBracket),
+            punct(Punct::RBrace),
+            punct(Punct::Semicolon),
+            punct(Punct::Hash),
+        ]
+    );
+    assert_eq!(
+        kinds_in(b"\"<:%>\" // \"\n<:", Dialect::Gmqcc),
+        [string(b"<:%>"), punct(Punct::LBracket)]
+    );
+}
+
+// spec GMQ-29.3: the bytes read ahead for an n-graph that is none are read again as they are,
+// so `???=` is no `?#`, and `?<:>` is `? < ]`, its `<` read again and its `:>` a digraph
+#[test]
+fn bytes_read_ahead_are_not_translated_again() {
+    assert_eq!(
+        kinds_in(b"\"???=\" \"?<:\"", Dialect::Gmqcc),
+        [string(b"???="), string(b"?<:")]
+    );
+    assert_eq!(
+        kinds_in(b"?<:>", Dialect::Gmqcc),
+        [
+            punct(Punct::Question),
+            punct(Punct::Less),
+            punct(Punct::RBracket)
+        ]
+    );
+}

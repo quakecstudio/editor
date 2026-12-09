@@ -391,16 +391,18 @@ impl<'e> Checker<'e> {
                     })
                     .collect();
                 let flags = self.env.lex_flags_at(token.span().start);
-                let joined = joined_string(literal.syntax(), self.function_name(), flags);
+                let joined = joined_string(
+                    literal.syntax(),
+                    self.function_name(),
+                    (self.env.lex_dialect(), flags),
+                );
                 Self::string_constant(&unquoted(&written), joined)
             }
             Some(ast::LiteralKind::Vector) => {
                 let flags = self.env.lex_flags_at(token.span().start);
                 // The lexer reads the token's bytes, not their Latin-1 text (QC-1.1).
                 let lexed =
-                    qc_lexer::lex_flagged(token.text(), qc_lexer::Dialect::Fteqcc, flags, &|_| {
-                        None
-                    });
+                    qc_lexer::lex_flagged(token.text(), self.env.lex_dialect(), flags, &|_| None);
                 match lexed.tokens.first().map(|t| &t.kind) {
                     Some(qc_lexer::TokenKind::Vector(v)) => Value::constant(Constant::vector(*v)),
                     Some(_) | None => Value::of(Type::Simple(SimpleType::Vector)),
@@ -413,12 +415,10 @@ impl<'e> Checker<'e> {
                 // FTEF-13.3: a character constant, `'0'`, is its character's code, which the
                 // lexer reads.
                 if text.starts_with('\'') {
-                    let lexed = qc_lexer::lex_flagged(
-                        token.text(),
-                        qc_lexer::Dialect::Fteqcc,
-                        flags,
-                        &|_| None,
-                    );
+                    let lexed =
+                        qc_lexer::lex_flagged(token.text(), self.env.lex_dialect(), flags, &|_| {
+                            None
+                        });
                     return match lexed.tokens.first().map(|t| &t.kind) {
                         Some(qc_lexer::TokenKind::Float(code)) => {
                             Value::constant(Constant::float(*code))

@@ -186,12 +186,21 @@ fn a_store_and_a_jump_make_no_value() {
 // a masked `a` is one byte in Quake's encoding and a private-use character under `utf8`
 #[test]
 fn a_string_literal_is_read_with_its_flags() {
-    use qc_lexer::{LexFlag, LexFlags};
+    use qc_lexer::{Dialect, LexFlag, LexFlags};
     let quake = LexFlags::default();
     let utf8 = quake.with(LexFlag::Utf8Strings, true);
     let text = b"\"\\ba\"";
-    assert_eq!(lexed_string(text, quake), Some(vec![0xe1]));
-    assert_eq!(lexed_string(text, utf8), Some(vec![0xee, 0x83, 0xa1]));
+    assert_eq!(
+        lexed_string(text, (Dialect::Fteqcc, quake)),
+        Some(vec![0xe1])
+    );
+    assert_eq!(
+        lexed_string(text, (Dialect::Fteqcc, utf8)),
+        Some(vec![0xee, 0x83, 0xa1])
+    );
     let acc = quake.with(LexFlag::Acc, true);
-    assert_eq!(lexed_string(b"\"a|b\"", acc), Some(b"a\nb".to_vec()));
+    assert_eq!(
+        lexed_string(b"\"a|b\"", (Dialect::Fteqcc, acc)),
+        Some(b"a\nb".to_vec())
+    );
 }

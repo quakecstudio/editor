@@ -40,7 +40,7 @@ mod tests;
 use std::rc::Rc;
 
 use qc_diag::{Code, Span};
-use qc_lexer::LexFlags;
+use qc_lexer::{Dialect, LexFlags};
 use qc_progs::OpcodeTarget;
 use qc_syntax::CompilerFlags;
 use qc_syntax::ast::{self, AstNode as _};
@@ -111,6 +111,14 @@ pub(crate) trait Env {
     fn unaliased(&self, ty: &Type) -> Type;
     /// Whether the module is GMQCC's, whose code differs from FTEQCC's where GMQ-24 on say.
     fn gmqcc(&self) -> bool;
+    /// The dialect a literal's text is read again in (GMQ-29).
+    fn lex_dialect(&self) -> Dialect {
+        if self.gmqcc() {
+            Dialect::Gmqcc
+        } else {
+            Dialect::Fteqcc
+        }
+    }
     /// Whether the function `def` is a builtin, initialised with a builtin number.
     fn builtin(&self, def: DefId) -> bool;
     /// Whether `ty` is a strict enum, `enum class`, whose values no cast takes (FTEF-19.10).

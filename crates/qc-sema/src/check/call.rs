@@ -822,7 +822,10 @@ impl Checker<'_> {
         }
         let text = value.text.as_deref()?;
         let flags = self.env.lex_flags_at(span.start);
-        lexed_string(format!("\"{text}\"").as_bytes(), flags)
+        lexed_string(
+            format!("\"{text}\"").as_bytes(),
+            (self.env.lex_dialect(), flags),
+        )
     }
 
     /// FTEF-32.10: the intrinsics a call of a function with no parameters stands for, by the
@@ -973,7 +976,9 @@ impl Checker<'_> {
                 // comment when it has none (`if (!d.sym->comment) d.sym->comment = desc;`).
                 if let (Some(def), Some(desc @ ast::Expr::Literal(_))) = (def, args.get(2)) {
                     let flags = self.env.lex_flags_at(desc.syntax().span().start);
-                    if let Some(text) = string_bytes(desc, self.function_name(), flags) {
+                    if let Some(text) =
+                        string_bytes(desc, self.function_name(), (self.env.lex_dialect(), flags))
+                    {
                         self.env.describe(def, text);
                     }
                 }
@@ -990,7 +995,7 @@ impl Checker<'_> {
                 };
                 if let Some(bytes) = args.first().and_then(|arg| {
                     let flags = self.env.lex_flags_at(arg.syntax().span().start);
-                    string_bytes(arg, self.function_name(), flags)
+                    string_bytes(arg, self.function_name(), (self.env.lex_dialect(), flags))
                 }) {
                     let path = String::from_utf8_lossy(&bytes);
                     self.env.record_path(list, &path, Naming::Used, span);
@@ -1187,12 +1192,19 @@ impl Checker<'_> {
         };
         let flags = self.env.lex_flags_at(arg.syntax().span().start);
         let bytes = match arg {
-            ast::Expr::Literal(_) => string_bytes(arg, self.function_name(), flags),
+            ast::Expr::Literal(_) => {
+                string_bytes(arg, self.function_name(), (self.env.lex_dialect(), flags))
+            }
             ast::Expr::Name(name) => name
                 .name()
                 .and_then(|t| self.env.reference(t.span().start))
                 .and_then(|def| self.env.string_text(def))
-                .and_then(|text| lexed_string(format!("\"{text}\"").as_bytes(), flags)),
+                .and_then(|text| {
+                    lexed_string(
+                        format!("\"{text}\"").as_bytes(),
+                        (self.env.lex_dialect(), flags),
+                    )
+                }),
             _ => None,
         };
         if let Some(bytes) = bytes {

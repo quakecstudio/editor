@@ -610,7 +610,7 @@ fn string_len(literal: &ast::Literal, cx: Cx<'_>) -> Option<u32> {
     }
     // FTEF-16.8: adjacent parts are one string.
     let flags = cx.lex_flags_at(literal.syntax().span().start);
-    let bytes = joined_string(literal.syntax(), NO_FUNCTION, flags)?;
+    let bytes = joined_string(literal.syntax(), NO_FUNCTION, (cx.dialect, flags))?;
     u32::try_from(bytes.len()).ok()
 }
 
