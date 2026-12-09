@@ -136,7 +136,9 @@ of each table's names, types and order has those CRCs.
   (`USE_MULTIPLE_PROGS`, "The boss levels used this trick in original Hexen II").
 - **H2-2.5** The settings a progs reads by `cvar` include Quake's `skill` (`"1"`),
   `deathmatch`, `coop` and `teamplay` (`"0"`), and `randomclass` (`"0"`): `cvar_t randomclass
-  = {"randomclass", "0", CVAR_NONE};`.
+  = {"randomclass", "0", CVAR_NONE};`. `engine/h2shared/quakefs.c` adds `cvar_t oem = {"oem",
+  "0", CVAR_ROM};` and `cvar_t registered = {"registered", "0", CVAR_ROM};`, which it sets to
+  `"1"` when it finds the registered or the Matrox OEM copy's paks; both start at `"0"`.
 
 ## H2-3 The VM
 
@@ -290,9 +292,181 @@ its system globals and fields where H2-1 puts them.
   - `v_factorrange(min, max)` (95) draws a factor component by component, x first,
     `(max - min) * num + min` in floats with `num` a `random` draw rounded to a float, and
     returns `v_factor` of it.
+- **H2-4.3** `remove(e)` (15), `PF_Remove`, frees no world and no client: `if (ed ==
+  sv.edicts)` and then `i = NUM_FOR_EDICT(ed); if (i <= SV_MAXCLIENTS)` each print a developer
+  message ("Tried to remove the world at %s in %s!", "Tried to remove a client ...") and
+  return; any other edict goes to `ED_Free` as id's does.
+- **H2-4.4** `findradius(org, rad)` (22), `PF_findradius`, squares `rad` in a float (`rad *=
+  rad;`) and for each edict that is not free and not `SOLID_NOT` takes `d = org[i] -
+  (ent->v.origin[i] + (ent->v.mins[i] + ent->v.maxs[i]) * 0.5)` axis by axis, x first, in
+  doubles stored in the float `d`, summing `d * d` in the float `lensq`; the edict is skipped
+  as soon as `lensq > rad`. There is no square root, so an edict id's `Length (eorg) > rad`
+  would keep can be dropped and the other way about, and an edict with a NaN distance stays in.
+  The chain is linked as id's is.
+- **H2-4.5** `ftos` (26) and `vtos` (27) format as id's do but write into the next of 16
+  buffers, `pr_string_temp[(STRINGTEMP_BUFFERS-1) & ++pr_string_tempindex]` with
+  `STRINGTEMP_BUFFERS` 16 and a `byte` index: the first call writes buffer 1, and a result
+  keeps its text until the sixteenth call after it, where id's keeps it until the next call.
+- **H2-4.6** `lightstyle(style, value)` (35), `PF_lightstyle`, reads both arguments and then
+  ends the server for a style outside the array, `if (style < 0 || style >= MAX_LIGHTSTYLES)
+  Host_Error("%s: style = %d", __thisfunc__, style);`, so the message is `PF_lightstyle: style
+  = n`; id's does not check.
+- **H2-4.7** `ChangeYaw()` (49), `PF_changeyaw`, turns `self` as id's does and returns the
+  turn it wanted before `yaw_speed` limits it: `G_FLOAT(OFS_RETURN) = 0;` when the yaw already
+  equals `ideal_yaw`, else `G_FLOAT(OFS_RETURN) = move;` after the wrap into -180 to 180.
+- **H2-4.8** The precache builtins read as id's do, with these differences. The error outside
+  the spawn functions names the function, `PR_RunError ("%s: Precache can only be done in
+  spawn functions", __thisfunc__)` (`PF_precache_sound` or `PF_precache_model`), and is not
+  raised while `ignore_precache` is set, which only the console's `create` command sets while it
+  runs a spawn function on a new edict (`Host_Create_f`). The model list has
+  `MAX_MODELS` 512 entries and the sound list `MAX_SOUNDS` 512 under the default protocol 19
+  (`PROTOCOL_VERSION (PROTOCOL_RAVEN_112)`; 256 under protocol 18, chosen by `-protocol 18`).
+  `precache_model2` (75), `precache_sound2` (76), `precache_sound4` (101) and
+  `precache_model4` (102) return without reading their argument when `registered` is 0, and
+  `precache_sound3` (96) and `precache_model3` (97) when both `registered` and `oem` are 0
+  (H2-2.5); 98 and 103 are `precache_file`.
+- **H2-4.9** `setmodel(e, m)` (3), `PF_setmodel`, is id's but for its message: a model not
+  precached is `PR_RunError ("no precache: %s", m)`, with no newline. The model it stores is
+  `PR_SetEngineString(*check)`, the precache list's string, where id's stores `m`; the two have
+  the same text, and QuakeC compares strings by their text, so no program sees the difference.
+- **H2-4.10** `makestatic(e)` (69), `PF_makestatic`, finds the model with `SV_ModelIndex`,
+  which gives 0 for an empty name and, for a name not precached, prints "SV_ModelIndex: model
+  %s not precached" and gives 0, where id's ends the program. Its `svc_spawnstatic` carries the
+  model as a short and, after frame, colormap and skin, the bytes `(int)(scale*100.0)&255`,
+  `drawflags` and `(int)(abslight*255.0)&255`: 18 bytes to id's 14.
+- **H2-4.11** `ambientsound(pos, samp, vol, atten)` (74), `PF_ambientsound`, looks the sample
+  up among the first `SV_MAXSOUNDS` entries and, under protocol 19, writes its number as a
+  short: 11 bytes to id's 10.
+- **H2-4.12** `sound(e, chan, samp, vol, atten)` (8), `PF_sound`, reads every argument first,
+  e by `G_EDICT` and the sample by `G_STRING`, and has `SV_StartSound` check them. A sample
+  equal to `misc/null.wav` ignoring case, `q_strcasecmp(sample,"misc/null.wav") == 0`, stops
+  the sound instead: `SV_StopSound` drops it when `sv.datagram.cursize > MAX_DATAGRAM-4`, else
+  takes `NUM_FOR_EDICT(entity)` and writes `svc_stopsound` and the channel short, 3 bytes. A
+  volume outside 0 to 255, an attenuation outside 0 to 4 and a channel outside 0 to 7 end the
+  server with `Host_Error` and id's texts, where id's ends the program with `Sys_Error`. The
+  sound is looked up from entry 1 to `MAX_SOUNDS`; a number of 256 or more is sent as
+  `SND_OVERFLOW` and the number less 256, in the same 13 bytes at most. The server's
+  datagram, reliable datagram and signon buffer each hold `NET_MAXMESSAGE` (16384) bytes,
+  where id's datagrams hold 1024 and its signon 8192; the tests for room in the datagram
+  still subtract from `MAX_DATAGRAM`, 1024.
+- **H2-4.13** `changelevel(s1, s2)` (70), `PF_changelevel`, takes a second argument, the spot
+  to start at. It marks the change issued before reading either string, and appends
+  `changelevel s1 s2` and a newline when `serverflags` has `SFL_NEW_UNIT` (16) or
+  `SFL_NEW_EPISODE` (32), else `changelevel2 s1 s2` and a newline.
+- **H2-4.14** `aim(e, org, speed)` (44) takes the shot's origin as its second argument and
+  the speed as its third, and `walkmove(yaw, dist, set_trace)` (32) a third, whether the move
+  sets the trace globals. Neither extra argument changes what the mock answers, which is id's
+  (`aim` a copy of `v_forward`, DIFF-7.4), so the mock runs id's builtins for both numbers;
+  what each argument does in the world is the simulation's.
+- **H2-4.15** `dprintf(s, f)` (60) and `dprintv(s, v)` (64) read their second argument and then
+  their first as a string, and print to the developer console with the first as the format
+  and the second as its one argument: `Con_DPrintf (G_STRING(OFS_PARM0),temp);`, `temp` being
+  `%d` of `f` when `f == (int)f`, else `%5.1f`, and `'%5.1f %5.1f %5.1f'` of `v`. Only a bad
+  string is observable; the mock keeps no console text.
+- **H2-4.16** `setclass(e, class)` (66), `PF_setclass`, takes `NUM_FOR_EDICT` of e and prints
+  "tried to change class of a non-client" and returns when it is not from 1 to `maxclients`.
+  Otherwise it sends the client `playerclass n` and sets e's `playerclass` field to `class`:
+  `e->v.playerclass = newclass;`.
+- **H2-4.17** `lightstylestatic(style, value)` (5), `PF_lightstylestatic`, holds the int
+  `value` from 0 to 25 (`if (value < 0) value = 0; else if (value > 'z'-'a') value =
+  'z'-'a';`) and sets the style to the one letter `styleDefs[value]`, `a` to `z`, sending it
+  to the clients when the server is active. uHexen2 does not check the style:
+  `sv.lightstyles[styleNumber] = styleString;` writes outside the array for one outside 0 to
+  63. QuakeC Studio ends the server for one instead, as `lightstyle` does (H2-4.6), with
+  `PF_lightstylestatic: style = n`.
+- **H2-4.18** `lightstylevalue(style)` (71), `PF_lightstylevalue`, returns 0 for a style
+  outside 0 to 63, else `(int)((float)d_lightstylevalue[style]/22.0)`, the brightness the
+  client's `R_AnimateLight` last gave the style: 256 for a style of no letters; for a style
+  starting `1`, `2` or `3`, the letters after it at 10, 20 or 30 a second, `v =
+  locusHz[c-'1'] % (cl_lightstyle[i].length-1); d_lightstylevalue[i] =
+  (cl_lightstyle[i].map[v+1]-'a')*22;`, or 256 when there are none; else the letters at 10 a
+  second, `(cl_lightstyle[i].map[v]-'a')*22` with `v = (int)(cl.time*10) %
+  cl_lightstyle[i].length`. The client keeps a style's first 63 bytes
+  (`q_strlcpy (cl_lightstyle[i].map, MSG_ReadString(), MAX_STYLESTRING);`), and a `char` is
+  signed. The value is the client's, so it depends on when the client last drew; the mock
+  takes it as `R_AnimateLight` gives it from the server's own styles at the server clock.
+- **H2-4.19** `AdvanceFrame(start, end)` (63), `PF_AdvanceFrame`, steps `self`'s `frame` in
+  floats: a frame below `start` or above `end` becomes `start`, returning 0; the frame `end`
+  becomes `start`, returning 1; any other goes up by one, returning 2 when it is then `end`,
+  else 0. With `start` above `end`, every frame but a NaN is outside, so the frame is set to
+  `start`.
+- **H2-4.20** `RewindFrame(start, end)` (65), `PF_RewindFrame`, is `AdvanceFrame` the other
+  way: a frame above `start` or below `end` becomes `start`, returning 0; `end` becomes
+  `start`, returning 1; any other goes down by one, returning 2 when it is then `end`, else 0.
+- **H2-4.21** `advanceweaponframe(start, end)` (83), `PF_advanceweaponframe`, steps `self`'s
+  `weaponframe` either way: outside the range (`(endframe > startframe && (weaponframe >
+  endframe || weaponframe < startframe)) || (endframe < startframe && (weaponframe <
+  endframe || weaponframe > startframe))`) it becomes `start`, returning `WF_CYCLE_STARTED`
+  1; `end` becomes `start`, returning `WF_CYCLE_WRAPPED` 2; otherwise it moves one toward
+  `end`, not at all when the two are equal, returning `WF_LAST_FRAME` 3 when it is then
+  `end`, else `WF_NORMAL_ADVANCE` 0.
 
 ### Constants
 
 | Name | Value | Source |
 | --- | --- | --- |
 | `H2_RINT_BIAS` | 0.1, a double | `pr_cmds.c`, `PF_rint` |
+| `H2_STRINGTEMP_BUFFERS` | 16 | `pr_cmds.c`, `STRINGTEMP_BUFFERS` |
+| `H2_MAX_MODELS` | 512 | `engine/hexen2/quakedef.h`, `MAX_MODELS` |
+| `H2_MAX_SOUNDS` | 512 | `quakedef.h`, `MAX_SOUNDS_H2MP` |
+| `H2_NET_MAXMESSAGE` | 16384 | `engine/hexen2/net.h`, `NET_MAXMESSAGE` |
+| `H2_STYLE_LETTERS` | 25 | `pr_cmds.c`, `PF_lightstylestatic`, `'z'-'a'` |
+| `H2_MAX_STYLESTRING` | 64 | `quakedef.h`, `MAX_STYLESTRING` |
+| `H2_LIGHT_STEP` | 22 | `r_light.c`, `R_AnimateLight`; `pr_cmds.c`, `PF_lightstylevalue` |
+| `H2_NO_STYLE` | 256 | `r_light.c`, `R_AnimateLight` |
+| `H2_STYLE_RATES` | 10, 20, 30 | `r_light.c`, `R_AnimateLight`, `locusHz` |
+
+## H2-5 Temporary edicts
+
+**Source:** `engine/h2shared/pr_edict.c`, `ED_Alloc_Temp`, `ED_Free`, `max_temp_edicts`;
+`engine/h2shared/progs.h`, `edict_t`; `engine/hexen2/sv_main.c`, `SV_SpawnServer`;
+`engine/h2shared/pr_cmds.c`, `PF_SpawnTemp` (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`).
+
+### Behaviour
+
+- **H2-5.1** The `max_temp_edicts` edicts after the client slots, 30 by default (`cvar_t
+  max_temp_edicts = {"max_temp_edicts", "30", CVAR_ARCHIVE};`), are temporary edicts. A new
+  map's server clears each, marks it free and gives it a `freetime` of -999: `ED_ClearEdict(ent);
+  ent->free = true; ent->freetime = -999;`. `num_edicts` starts past them (H2-2.1), and
+  `spawn` and the map's entities never take one.
+- **H2-5.2** `ED_Alloc_Temp` scans the temporary edicts in order and takes the first that is
+  free with `e->freetime < 2 || sv.time - e->freetime > 0.5`, as `ED_Alloc` judges (EDICT-6.3).
+  With none, it takes the one whose `alloctime` is least, the first of equals (`if (Least ==
+  NULL || e->alloctime < Least->alloctime)`), freeing it first, `ED_Free(Least);`, whether it
+  was in use or not. The edict taken is cleared, and its `alloctime`, a `float` in `edict_t`,
+  set to `sv.time`. `ED_Free` also sets `ed->alloctime = -1;`.
+- **H2-5.3** `SpawnTemp()` (93) returns the edict `ED_Alloc_Temp` takes.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `H2_MAX_TEMP_EDICTS` | 30 | `pr_edict.c`, `max_temp_edicts` |
+| `H2_TEMP_EDICT_FREETIME` | -999 | `sv_main.c`, `SV_SpawnServer` |
+| `H2_FREED_ALLOCTIME` | -1 | `pr_edict.c`, `ED_Free` |
+
+## H2-6 The strings file
+
+**Source:** `engine/h2shared/host_string.c`, `Host_LoadStrings`, `Host_GetString`;
+`engine/hexen2/sv_main.c`, `SV_SpawnServer`; `engine/h2shared/quakefs.c`, `FS_LoadFile`;
+`engine/h2shared/pr_cmds.c`, `PF_plaque_draw`, `PF_GetString`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`).
+
+### Behaviour
+
+- **H2-6.1** Each new map's server loads `strings.txt` from the game's search path after the
+  progs, `Host_LoadStrings();`. A missing file ends the server, `Host_Error ("%s: couldn't
+  load strings.txt", __thisfunc__)`, and so does one with no line,
+  `Host_LoadStrings: no string lines found`.
+- **H2-6.2** The file is read with a zero after it, so its text ends at its first zero byte.
+  The first `\r` or `\n` in it is the newline, and each newline ends a line; a file with
+  none has no line. The other of the two, wherever it is, moves the next line's start on by
+  one (`else { start++; }`), so a `\r\n` file's lines skip the `\n`. Every `\r` and `\n`
+  becomes a zero, so a line is the text from its start to the next `\r`, `\n` or the end.
+  Text after the last newline is no line. `host_string_count` is the number of lines.
+- **H2-6.3** `GetString(n)` (92) fails for `n` below 1 or above the count and `plaque_draw(to,
+  n)` (79) for `n` below 0 or above it ("0 means \"clear the plaquemessage\""), each with
+  `PR_RunError ("%s: unexpected index %d (host_string_count: %d)", __thisfunc__, idx,
+  host_string_count)`, `n` the float argument truncated. `GetString` returns line `n - 1` as
+  an engine string, the same value on every call; `plaque_draw` checks the index before it
+  reads `to`, then writes `svc_plaque` and the index as a short, 3 bytes, to `to`.

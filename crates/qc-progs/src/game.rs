@@ -41,6 +41,11 @@ pub const H2_LIMIT_MAX_STACK_DEPTH: usize = 64;
 /// the 100001st statement of a run, where id's `!--runaway` fails the 100000th (H2-3.2).
 pub const H2_LIMIT_RUNAWAY: u32 = 100_001;
 
+/// The temporary edicts Hexen II keeps after its client slots, the default of the setting
+/// `max_temp_edicts`, `cvar_t max_temp_edicts = {"max_temp_edicts", "30", CVAR_ARCHIVE};` in
+/// uHexen2's `engine/h2shared/pr_edict.c` (H2-5.1).
+pub const H2_MAX_TEMP_EDICTS: usize = 30;
+
 /// One set of system definitions a header CRC names: the globals and fields an engine and its
 /// QuakeC share.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -207,6 +212,16 @@ impl Game {
         match self {
             Self::Quake | Self::QuakeWorld => LIMIT_RUNAWAY,
             Self::Hexen2 => H2_LIMIT_RUNAWAY,
+        }
+    }
+
+    /// The temporary edicts kept after the client slots, which `spawn` passes over: Hexen II's
+    /// [`H2_MAX_TEMP_EDICTS`] (H2-5.1), none for Quake and QuakeWorld.
+    #[must_use]
+    pub const fn temp_edicts(self) -> usize {
+        match self {
+            Self::Quake | Self::QuakeWorld => 0,
+            Self::Hexen2 => H2_MAX_TEMP_EDICTS,
         }
     }
 }

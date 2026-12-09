@@ -3,7 +3,8 @@
 // Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_cmds.c, PF_random, PF_normalize, PF_vlen, PF_rint, PF_vhlen, PF_Cos, PF_Sin, PF_sqrt, PF_concatv, PF_v_factor, PF_v_factorrange
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/r_light.c, R_AnimateLight
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_cmds.c, PF_lightstylevalue, PF_findradius, PF_random, PF_normalize, PF_vlen, PF_rint, PF_vhlen, PF_Cos, PF_Sin, PF_sqrt, PF_concatv, PF_v_factor, PF_v_factorrange
 
 //! Hexen II's pure math builtins (H2-4.2), exact without an engine: those whose arithmetic
 //! differs from id's, and those id's table does not have. As in [`crate::math`], each gives
@@ -15,10 +16,15 @@ use core::f64::consts::PI;
 use qc_vm::H2_RAND_MAX;
 use qc_vm::convert::{double_to_float, double_to_int, int_to_float};
 
+use crate::mock::LIMIT_MAX_LIGHTSTYLES;
+
 /// What `PF_rint` adds before truncating, the double `0.1` (H2-4.2).
 ///
 /// `H2_RINT_BIAS` in H2-4 (`docs/spec/hexen2.md`).
 const H2_RINT_BIAS: f64 = 0.1;
+
+/// The double `0.5` that halves `mins + maxs` to the box's centre (H2-4.4).
+const BOX_CENTRE: f64 = 0.5;
 
 /// Degrees in a turn, for `PF_Cos` and `PF_Sin`'s `angle * M_PI * 2 / 360`.
 const DEGREES_PER_TURN: f64 = 360.0;
@@ -115,6 +121,94 @@ pub fn concatv(v: [f32; 3], range: [f32; 3]) -> [f32; 3] {
         }
     }
     result
+}
+
+/// Whether an edict whose box is `mins` to `maxs` about `origin` is within `findradius`'s
+/// radius of `org`, `rad_sq` being the radius squared in a float, `PF_findradius` (H2-4.4).
+///
+/// Each axis's distance to the box centre is taken as id's is, in doubles rounded to a float
+/// `d`; `d * d` is summed in floats x first, and the edict is out as soon as the sum is greater
+/// than `rad_sq`, so a NaN keeps it in.
+#[must_use]
+pub fn within_radius(
+    org: [f32; 3],
+    origin: [f32; 3],
+    mins: [f32; 3],
+    maxs: [f32; 3],
+    rad_sq: f32,
+) -> bool {
+    let mut lensq = 0.0_f32;
+    for (((o, centre), low), high) in org.into_iter().zip(origin).zip(mins).zip(maxs) {
+        let half = f64::from(low + high) * BOX_CENTRE;
+        let d = double_to_float(f64::from(o) - (f64::from(centre) + half));
+        lensq += d * d;
+        if lensq > rad_sq {
+            return false;
+        }
+    }
+    true
+}
+
+/// `MAX_STYLESTRING`: the client keeps a style's first 63 bytes and its terminator (H2-4.18).
+const H2_MAX_STYLESTRING: usize = 64;
+/// What `R_AnimateLight` gives a style with no letters, or a rate and none after it.
+const H2_NO_STYLE: i32 = 256;
+/// The brightness one letter step adds, `(map[v]-'a')*22`, and `lightstylevalue` divides by.
+const H2_LIGHT_STEP: i32 = 22;
+/// The rates in frames a second of a style starting `1`, `2` and `3`; a style without one
+/// animates at the first.
+const H2_STYLE_RATES: [f64; 3] = [10.0, 20.0, 30.0];
+
+/// `lightstylevalue(style)`, `PF_lightstylevalue` (H2-4.18), of the style strings `styles` at
+/// the client's time `time`: 0 for a style outside the array, else the value
+/// `R_AnimateLight` left over 22, truncated.
+#[must_use]
+pub fn lightstyle_value(styles: &[Option<String>], style: i32, time: f64) -> f32 {
+    let Some(map) = usize::try_from(style)
+        .ok()
+        .filter(|&i| i < LIMIT_MAX_LIGHTSTYLES)
+        .map(|i| styles.get(i).and_then(Option::as_deref).unwrap_or_default())
+    else {
+        return 0.0;
+    };
+    let value = animate_light(map.as_bytes(), time);
+    int_to_float(double_to_int(f64::from(value) / f64::from(H2_LIGHT_STEP)))
+}
+
+/// `d_lightstylevalue` of one style, `R_AnimateLight` (H2-4.18): the letter the clock picks,
+/// `(map[v]-'a')*22` with the `char` signed.
+fn animate_light(map: &[u8], time: f64) -> i32 {
+    let map = map
+        .get(..H2_MAX_STYLESTRING.saturating_sub(1))
+        .unwrap_or(map);
+    let letter = |i: usize| {
+        map.get(i).map_or(H2_NO_STYLE, |&c| {
+            i32::from(i8::from_ne_bytes([c]))
+                .saturating_sub(i32::from(b'a'))
+                .saturating_mul(H2_LIGHT_STEP)
+        })
+    };
+    let locus = |rate: f64| usize::try_from(double_to_int(time * rate)).unwrap_or(0);
+    let [default_rate, ..] = H2_STYLE_RATES;
+    match map.first() {
+        None => H2_NO_STYLE,
+        Some(&c @ b'1'..=b'3') => {
+            let rate = H2_STYLE_RATES
+                .get(usize::from(c.saturating_sub(b'1')))
+                .copied()
+                .unwrap_or(default_rate);
+            match map.len().checked_sub(1).filter(|&n| n > 0) {
+                Some(frames) => letter(
+                    locus(rate)
+                        .checked_rem(frames)
+                        .unwrap_or(0)
+                        .saturating_add(1),
+                ),
+                None => H2_NO_STYLE,
+            }
+        }
+        Some(_) => letter(locus(default_rate).checked_rem(map.len()).unwrap_or(0)),
+    }
 }
 
 /// The globals `makevectors` leaves, which `v_factor` and `v_factorrange` read.

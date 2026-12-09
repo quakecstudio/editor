@@ -18,7 +18,8 @@
 //!
 //! The class pure builtins (BUILTIN-4.1) need no engine; the class state, output and world
 //! builtins (BUILTIN-4.2 to BUILTIN-4.4) read and write the [`MockEngine`] fixture by the
-//! deterministic rules of `differential.md` (DIFF-6, DIFF-7).
+//! deterministic rules of `differential.md` (DIFF-6, DIFF-7). Hexen II's table is in
+//! [`hexen2`].
 
 use qc_edict::EdictNumber;
 use qc_edict::system::{SysField, SysGlobal};
@@ -30,6 +31,7 @@ use qs_bytes::atof::atof;
 
 use crate::error::{BuiltinError, FatalError, RuntimeError};
 use crate::info::{InfoTable, InfoValue};
+use crate::math;
 use crate::mock::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_FLY, BUILTIN_FL_NOTARGET, BUILTIN_FL_ONGROUND,
     BUILTIN_FL_SWIM, EngineProfile, LIMIT_MAX_DATAGRAM, MessageDest, MockEngine, Overflow,
@@ -42,7 +44,8 @@ use crate::userinfo::ClientCommand;
 use crate::userinfo::ClientSlot;
 use crate::{STRINGTEMP_LENGTH, STRINGTEMP_TEXT};
 use crate::{cstring, printf, strconv, strftime, vkstrings};
-use crate::{hexen2_math, math};
+
+mod hexen2;
 
 /// The builtin dispatch over a mock engine (DIFF-6, DIFF-7).
 ///
@@ -630,49 +633,6 @@ impl MockBuiltins {
     /// profile; `None` sends the number on to the table both games share. #48 is `PF_Fixme` in
     /// QuakeWorld's table, so `particle` is not there; `logfrag` (79) and `stof` (81) are
     /// QuakeWorld's own, and `infokey` (80) and `multicast` (82) the server's (QW-3.3).
-    /// The builtin `number` of Hexen II's table where it is not id's (H2-4.1), or `None` where
-    /// it is.
-    fn hexen2_builtin(
-        &mut self,
-        number: u32,
-        context: &mut Context<'_, '_>,
-    ) -> Option<Result<(), BuiltinError>> {
-        let result = match number {
-            // H2-4.2: the pure math builtins.
-            9 => read_parm_vector(context, PARM0)
-                .and_then(|v| write_return_vector(context, hexen2_math::normalize(v))),
-            12 => read_parm_vector(context, PARM0)
-                .and_then(|v| write_return_float(context, hexen2_math::vlen(v))),
-            36 => read_parm_float(context, PARM0)
-                .and_then(|f| write_return_float(context, hexen2_math::rint(f))),
-            50 => read_parm_vector(context, PARM0)
-                .and_then(|v| write_return_float(context, hexen2_math::vhlen(v))),
-            61 => read_parm_float(context, PARM0)
-                .and_then(|f| write_return_float(context, hexen2_math::cos(f))),
-            62 => read_parm_float(context, PARM0)
-                .and_then(|f| write_return_float(context, hexen2_math::sin(f))),
-            84 => read_parm_float(context, PARM0)
-                .and_then(|f| write_return_float(context, hexen2_math::sqrt(f))),
-            91 => read_parm_vector(context, PARM0).and_then(|v| {
-                let range = read_parm_vector(context, PARM1)?;
-                write_return_vector(context, hexen2_math::concatv(v, range))
-            }),
-            94 => read_axes(context).and_then(|axes| {
-                let factor = read_parm_vector(context, PARM0)?;
-                write_return_vector(context, axes.v_factor(factor))
-            }),
-            95 => read_axes(context).and_then(|axes| {
-                let min = read_parm_vector(context, PARM0)?;
-                let max = read_parm_vector(context, PARM1)?;
-                let draws =
-                    [(); qc_types::PROGS_VECTOR_SLOTS].map(|()| self.engine.rng.next_rand());
-                write_return_vector(context, axes.v_factorrange(min, max, draws))
-            }),
-            _ => return None,
-        };
-        Some(result)
-    }
-
     fn quake_world_builtin(
         &mut self,
         number: u32,
@@ -1990,22 +1950,25 @@ impl MockBuiltins {
     }
 
     /// Appends `len` bytes of a message to the destination, failing on overflow: by
-    /// QuakeWorld's buffers under its progs (QW-3.10), else by the profile's (BUILTIN-13.3).
+    /// QuakeWorld's buffers under its progs (QW-3.10), Hexen II's under its (H2-4.12), else by
+    /// the profile's (BUILTIN-13.3).
     fn write_bytes(
         &mut self,
         context: &Context<'_, '_>,
         dest: MessageDest,
         len: usize,
     ) -> Result<(), BuiltinError> {
-        if context.machine_view().edicts().layout().game() == Game::QuakeWorld {
-            return self
-                .engine
-                .append_quake_world_message(dest, len)
-                .map_err(|overflow| BuiltinError::from(overflow.fatal(len)));
-        }
-        self.engine
-            .append_message(dest, len)
-            .map_err(|Overflow| BuiltinError::from(FatalError::MessageOverflow))
+        let appended = match context.machine_view().edicts().layout().game() {
+            Game::QuakeWorld => {
+                return self
+                    .engine
+                    .append_quake_world_message(dest, len)
+                    .map_err(|overflow| BuiltinError::from(overflow.fatal(len)));
+            }
+            Game::Hexen2 => self.engine.append_hexen2_message(dest, len),
+            Game::Quake => self.engine.append_message(dest, len),
+        };
+        appended.map_err(|Overflow| BuiltinError::from(FatalError::MessageOverflow))
     }
 
     /// `WriteByte`, `WriteChar`, `WriteShort`, `WriteLong`, `WriteCoord` and `WriteAngle`
@@ -2169,7 +2132,7 @@ impl MockBuiltins {
     /// `yaw_speed`.
     fn b_changeyaw(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let self_num = checked_self(context)?;
-        self.change_yaw(context, self_num)
+        self.change_yaw(context, self_num).map(|_| ())
     }
 
     /// `movetogoal(step)` (DIFF-7.8): turns `self` as `ChangeYaw`, steps when within 45 degrees
@@ -2214,12 +2177,13 @@ impl MockBuiltins {
         write_field_vector(context, number, SysField::Origin, new)
     }
 
-    /// The `ChangeYaw` turn of BUILTIN-15.4 on edict `number`.
+    /// The `ChangeYaw` turn of BUILTIN-15.4 on edict `number`, returning the turn wanted
+    /// before `yaw_speed` limits it, 0 when `self` already faces `ideal_yaw` (H2-4.7).
     fn change_yaw(
         &mut self,
         context: &mut Context<'_, '_>,
         number: EdictNumber,
-    ) -> Result<(), BuiltinError> {
+    ) -> Result<f32, BuiltinError> {
         let angles_y = read_field_vector(context, number, SysField::Angles)?[1];
         let ideal = read_field_float(context, number, SysField::IdealYaw)?;
         let yaw_speed = read_field_float(context, number, SysField::YawSpeed)?;
@@ -2229,7 +2193,7 @@ impl MockBuiltins {
             reason = "spec BUILTIN-15.4: exact IEEE comparison of current and ideal_yaw"
         )]
         if current == ideal {
-            return Ok(());
+            return Ok(0.0);
         }
         let mut mv = ideal - current;
         // id tests `ideal_yaw > current` before each wrap; with the two unequal, that is
@@ -2239,6 +2203,7 @@ impl MockBuiltins {
         } else if mv <= -180.0 {
             mv += 360.0;
         }
+        let turn = mv;
         // id's `if (move > speed) move = speed` and `if (move < -speed) move = -speed`. A NaN
         // move fails both of id's tests and is left as it is.
         if mv > 0.0 {
@@ -2251,7 +2216,8 @@ impl MockBuiltins {
         if let Some(cell) = angles.get_mut(1) {
             *cell = new_y;
         }
-        write_field_vector(context, number, SysField::Angles, angles)
+        write_field_vector(context, number, SysField::Angles, angles)?;
+        Ok(turn)
     }
 
     /// `error(s)` (BUILTIN-16.1): a host error carrying the joined text (DIFF-8.2).
@@ -2630,15 +2596,6 @@ fn read_system_vector(
 }
 
 /// Writes vector system global `global` (`v_forward`, `v_right`, `v_up`) (BUILTIN-6.1).
-/// `v_forward`, `v_right` and `v_up`, which `makevectors` leaves (H2-4.2).
-fn read_axes(context: &mut Context<'_, '_>) -> Result<hexen2_math::Axes, BuiltinError> {
-    Ok(hexen2_math::Axes {
-        forward: read_system_vector(context, SysGlobal::VForward)?,
-        right: read_system_vector(context, SysGlobal::VRight)?,
-        up: read_system_vector(context, SysGlobal::VUp)?,
-    })
-}
-
 fn write_system_vector(
     context: &mut Context<'_, '_>,
     global: SysGlobal,

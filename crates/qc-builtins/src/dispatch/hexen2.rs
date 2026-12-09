@@ -1,0 +1,483 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1997-1998 Raven Software Corp.
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_cmds.c, pr_builtin, PF_setmodel, PF_sound, PF_Remove, PF_findradius, PF_ftos, PF_vtos, PF_SpawnTemp, PF_GetTempString, PF_lightstyle, PF_lightstylestatic, PF_lightstylevalue, PF_dprintf, PF_dprintv, PF_setclass, PF_plaque_draw, PF_GetString, PF_AdvanceFrame, PF_RewindFrame, PF_advanceweaponframe, PF_changeyaw, PF_makestatic, PF_changelevel, PF_ambientsound, PF_precache_sound, PF_precache_sound2, PF_precache_sound3, PF_precache_sound4, PF_precache_model, PF_precache_model2, PF_precache_model3, PF_precache_model4
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_main.c, SV_StartSound, SV_StopSound, SV_ModelIndex
+
+//! Hexen II's builtin table (H2-4): the numbers whose builtin is Hexen II's own, and those
+//! whose builtin shares id's name but not its body, each read as uHexen2's `PF_` function
+//! reads its arguments and writing what it writes to the [`MockEngine`] fixture.
+
+use qc_edict::EdictNumber;
+use qc_edict::system::{H2SysField, SysField, SysGlobal};
+use qc_types::Slot;
+use qc_vm::Context;
+use qc_vm::convert::float_to_int;
+
+use super::MockBuiltins;
+use super::{
+    BUILTIN_DATAGRAM_SLACK, MAX_ATTENUATION, PARM0, PARM1, PARM2, PARM3, PARM4, SOUND_MAX_VOLUME,
+    VOLUME_SCALE, checked_self, read_field, read_field_float, read_field_vector, read_parm_edict,
+    read_parm_edictnum, read_parm_float, read_parm_int, read_parm_raw, read_parm_vector,
+    read_system_global, read_system_vector, sound_flag_savings, write_field_float, write_field_int,
+    write_return_float, write_return_string, write_return_vector,
+};
+use crate::error::{BuiltinError, FatalError, RuntimeError};
+use crate::hexen2_frames::{FrameCycle, WeaponCycle};
+use crate::hexen2_math;
+use crate::hexen2_strings::StringsUser;
+use crate::math;
+use crate::mock::{LIMIT_MAX_DATAGRAM, MessageDest, Overflow, Precache};
+
+/// Bytes `SV_StopSound` writes, `svc_stopsound` and the channel short (H2-4.12).
+const H2_STOPSOUND_BYTES: usize = 1 + 2;
+/// The room `SV_StopSound` needs, `sv.datagram.cursize > MAX_DATAGRAM-4` (H2-4.12).
+const H2_STOPSOUND_SLACK: usize = 4;
+/// The highest sound channel, `channel > 7` failing (H2-4.12).
+const H2_MAX_CHANNEL: i32 = 7;
+/// The sample whose `sound` stops the channel, compared without case (H2-4.12).
+const H2_NULL_SOUND: &[u8] = b"misc/null.wav";
+/// Bytes Hexen II's `ambientsound` writes under protocol 19: `svc_spawnstaticsound`, three
+/// coordinates, the sound number as a short, volume and attenuation (H2-4.11).
+const H2_AMBIENTSOUND_BYTES: usize = 1 + 3 * 2 + 2 + 1 + 1;
+/// Bytes Hexen II's `makestatic` writes: `svc_spawnstatic`, the model short, frame,
+/// colormap, skin, scale, drawflags and abslight, then three coordinate and angle pairs
+/// (H2-4.10).
+const H2_MAKESTATIC_BYTES: usize = 1 + 2 + 6 + 3 * (2 + 1);
+/// `serverflags` bits `SFL_NEW_UNIT` (16) and `SFL_NEW_EPISODE` (32), which make
+/// `changelevel` start a new unit (H2-4.13).
+const H2_SFL_NEW_UNIT_OR_EPISODE: i32 = 48;
+/// The last of `lightstylestatic`'s letters, `'z'-'a'` (H2-4.17).
+const H2_STYLE_LETTERS: i32 = 25;
+/// Bytes `plaque_draw` writes, `svc_plaque` and the index short (H2-6.3).
+const H2_PLAQUE_BYTES: usize = 1 + 2;
+
+/// Who may run a Hexen II precache of the second, third or fourth set (H2-4.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Edition {
+    /// `precache_sound` and `precache_model`: every copy.
+    Any,
+    /// `precache_*2` and `precache_*4`: `registered` set.
+    Registered,
+    /// `precache_*3`: `registered` or `oem` set.
+    RegisteredOrOem,
+}
+
+impl MockBuiltins {
+    /// The builtin `number` of Hexen II's table where it is not id's (H2-4.1), or `None` where
+    /// it is.
+    pub(super) fn hexen2_builtin(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Option<Result<(), BuiltinError>> {
+        let result = match number {
+            3 => self.h2_setmodel(context),
+            8 => self.h2_sound(context),
+            15 => self.h2_remove(context),
+            19 => self.h2_precache(context, Precache::Sound, Edition::Any),
+            20 => self.h2_precache(context, Precache::Model, Edition::Any),
+            22 => self.h2_findradius(context),
+            26 => read_parm_float(context, PARM0).and_then(|f| {
+                let value = self
+                    .engine
+                    .strings
+                    .set_temp_ring(math::ftos(f).into_bytes());
+                write_return_string(context, value)
+            }),
+            27 => read_parm_vector(context, PARM0).and_then(|v| {
+                let value = self
+                    .engine
+                    .strings
+                    .set_temp_ring(math::vtos(v).into_bytes());
+                write_return_string(context, value)
+            }),
+            35 => self.h2_lightstyle(context),
+            49 => checked_self(context)
+                .and_then(|self_num| self.change_yaw(context, self_num))
+                .and_then(|turn| write_return_float(context, turn)),
+            69 => self.h2_makestatic(context),
+            70 => self.h2_changelevel(context),
+            74 => self.h2_ambientsound(context),
+            75 | 102 => self.h2_precache(context, Precache::Model, Edition::Registered),
+            76 | 101 => self.h2_precache(context, Precache::Sound, Edition::Registered),
+            96 => self.h2_precache(context, Precache::Sound, Edition::RegisteredOrOem),
+            97 => self.h2_precache(context, Precache::Model, Edition::RegisteredOrOem),
+            98 | 103 => self.b_precache_file(context),
+            93 => self.h2_spawn_temp(context),
+            5 => self.h2_lightstylestatic(context),
+            60 => read_parm_float(context, PARM1)
+                .and_then(|_| self.engine.read_parm_string(context, PARM0))
+                .map(|_| ()),
+            64 => read_parm_vector(context, PARM1)
+                .and_then(|_| self.engine.read_parm_string(context, PARM0))
+                .map(|_| ()),
+            66 => self.h2_setclass(context),
+            71 => read_parm_int(context, PARM0).and_then(|style| {
+                let value = hexen2_math::lightstyle_value(
+                    &self.engine.lightstyles,
+                    style,
+                    self.engine.clock,
+                );
+                write_return_float(context, value)
+            }),
+            79 => self.h2_plaque_draw(context),
+            92 => self.h2_get_string(context),
+            63 => step_frame(context, SysField::Frame, |frame, start, end| {
+                let (next, cycle) = FrameCycle::advance(frame, start, end);
+                (next, cycle.value())
+            }),
+            65 => step_frame(context, SysField::Frame, |frame, start, end| {
+                let (next, cycle) = FrameCycle::rewind(frame, start, end);
+                (next, cycle.value())
+            }),
+            83 => step_frame(context, SysField::Weaponframe, |frame, start, end| {
+                let (next, cycle) = WeaponCycle::advance(frame, start, end);
+                (next, cycle.value())
+            }),
+            // H2-4.2: the pure math builtins.
+            9 => read_parm_vector(context, PARM0)
+                .and_then(|v| write_return_vector(context, hexen2_math::normalize(v))),
+            12 => read_parm_vector(context, PARM0)
+                .and_then(|v| write_return_float(context, hexen2_math::vlen(v))),
+            36 => read_parm_float(context, PARM0)
+                .and_then(|f| write_return_float(context, hexen2_math::rint(f))),
+            50 => read_parm_vector(context, PARM0)
+                .and_then(|v| write_return_float(context, hexen2_math::vhlen(v))),
+            61 => read_parm_float(context, PARM0)
+                .and_then(|f| write_return_float(context, hexen2_math::cos(f))),
+            62 => read_parm_float(context, PARM0)
+                .and_then(|f| write_return_float(context, hexen2_math::sin(f))),
+            84 => read_parm_float(context, PARM0)
+                .and_then(|f| write_return_float(context, hexen2_math::sqrt(f))),
+            91 => read_parm_vector(context, PARM0).and_then(|v| {
+                let range = read_parm_vector(context, PARM1)?;
+                write_return_vector(context, hexen2_math::concatv(v, range))
+            }),
+            94 => read_axes(context).and_then(|axes| {
+                let factor = read_parm_vector(context, PARM0)?;
+                write_return_vector(context, axes.v_factor(factor))
+            }),
+            95 => read_axes(context).and_then(|axes| {
+                let min = read_parm_vector(context, PARM0)?;
+                let max = read_parm_vector(context, PARM1)?;
+                let draws =
+                    [(); qc_types::PROGS_VECTOR_SLOTS].map(|()| self.engine.rng.next_rand());
+                write_return_vector(context, axes.v_factorrange(min, max, draws))
+            }),
+            _ => return None,
+        };
+        Some(result)
+    }
+
+    /// `setmodel(e, m)`, `PF_setmodel` (H2-4.9): id's, but a model not precached is `no
+    /// precache: m` with no newline.
+    fn h2_setmodel(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        self.b_setmodel(context).map_err(|error| match error {
+            BuiltinError::Runtime(RuntimeError::NoPrecache { name }) => {
+                BuiltinError::from(RuntimeError::Hexen2NoPrecache { name })
+            }
+            other => other,
+        })
+    }
+
+    /// `sound(e, chan, samp, vol, atten)`, `PF_sound` and `SV_StartSound` (H2-4.12): every
+    /// argument read first, `misc/null.wav` stopping the channel, the range checks host errors.
+    fn h2_sound(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let entity = read_parm_edict(context, PARM0)?;
+        let channel = read_parm_int(context, PARM1)?;
+        let sample = self.engine.read_parm_string(context, PARM2)?;
+        let volume = float_to_int(read_parm_float(context, PARM3)? * VOLUME_SCALE);
+        let atten = read_parm_float(context, PARM4)?;
+        let unreliable = self.engine.buffers.unreliable;
+        if super::cstr(&sample).eq_ignore_ascii_case(H2_NULL_SOUND) {
+            // SV_StopSound: dropped when the datagram is nearly full, else NUM_FOR_EDICT.
+            if unreliable > LIMIT_MAX_DATAGRAM.saturating_sub(H2_STOPSOUND_SLACK) {
+                return Ok(());
+            }
+            num_for_edict(context, entity)?;
+            return self.write_bytes(context, MessageDest::Broadcast, H2_STOPSOUND_BYTES);
+        }
+        let host = |error: FatalError| BuiltinError::Host(error.to_string());
+        if !(0..=SOUND_MAX_VOLUME).contains(&volume) {
+            return Err(host(FatalError::SoundVolume { volume }));
+        }
+        if atten < 0.0 || atten > MAX_ATTENUATION {
+            return Err(host(FatalError::SoundAttenuation { atten }));
+        }
+        if !(0..=H2_MAX_CHANNEL).contains(&channel) {
+            return Err(host(FatalError::SoundChannel { channel }));
+        }
+        if unreliable > LIMIT_MAX_DATAGRAM.saturating_sub(BUILTIN_DATAGRAM_SLACK) {
+            return Ok(());
+        }
+        let name = String::from_utf8_lossy(super::cstr(&sample)).into_owned();
+        // From entry 1 to MAX_SOUNDS; a sound past 255 is sent as its overflow flag and the
+        // number less 256, in the same bytes.
+        if self
+            .engine
+            .precache_index(Precache::Sound, &name)
+            .filter(|&i| i >= 1)
+            .is_none()
+        {
+            return Ok(());
+        }
+        num_for_edict(context, entity)?;
+        let bytes =
+            super::BUILTIN_SOUND_MAX_BYTES.saturating_sub(sound_flag_savings(volume, atten));
+        self.write_bytes(context, MessageDest::Broadcast, bytes)
+    }
+
+    /// `remove(e)`, `PF_Remove` (H2-4.3): the world and the clients are refused with a
+    /// developer message, every other edict freed.
+    fn h2_remove(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let number = read_parm_edictnum(context, PARM0)?;
+        if number == EdictNumber::WORLD || number.index() <= context.machine().edicts().maxclients()
+        {
+            return Ok(());
+        }
+        let now = self.engine.clock;
+        context.machine().edicts_mut().free(number, now);
+        Ok(())
+    }
+
+    /// `SpawnTemp()`, `PF_SpawnTemp` (H2-5.3): a temporary edict, `ED_Alloc_Temp`'s.
+    fn h2_spawn_temp(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let now = self.engine.clock;
+        let number = context
+            .machine()
+            .edicts_mut()
+            .alloc_temp(now)
+            .ok_or(BuiltinError::Fatal(FatalError::NoFreeEdicts))?;
+        let value = number.to_i32().ok_or_else(super::invalid_entity)?;
+        super::write_return_edict(context, value)
+    }
+
+    /// `precache_sound(s)`, `precache_model(s)` and their numbered sets (H2-4.8): nothing for
+    /// a set the copy does not have, else id's checks with Hexen II's messages and lists.
+    fn h2_precache(
+        &mut self,
+        context: &mut Context<'_, '_>,
+        kind: Precache,
+        edition: Edition,
+    ) -> Result<(), BuiltinError> {
+        let set = |name: &str| self.engine.cvars.value(name).is_some_and(|v| v != 0.0);
+        let runs = match edition {
+            Edition::Any => true,
+            Edition::Registered => set("registered"),
+            Edition::RegisteredOrOem => set("registered") || set("oem"),
+        };
+        if !runs {
+            return Ok(());
+        }
+        if !matches!(context.server(), qc_vm::ServerState::Loading) {
+            return Err(BuiltinError::from(
+                RuntimeError::Hexen2PrecacheOutsideSpawn(kind),
+            ));
+        }
+        let value = read_parm_raw(context, PARM0)?;
+        let text = self.engine.resolve_string(context, value)?;
+        write_return_string(context, value)?;
+        if Self::bad_precache_string(&text) {
+            return Err(BuiltinError::from(RuntimeError::BadString));
+        }
+        let name = String::from_utf8_lossy(&text).into_owned();
+        self.engine
+            .precache_hexen2(kind, &name)
+            .map_err(|Overflow| {
+                BuiltinError::from(match kind {
+                    Precache::Sound => RuntimeError::SoundPrecacheOverflow,
+                    Precache::Model => RuntimeError::ModelPrecacheOverflow,
+                })
+            })
+    }
+
+    /// `findradius(org, rad)`, `PF_findradius` (H2-4.4): the squared distance summed axis by
+    /// axis in floats, an edict dropped as soon as the sum passes `rad * rad`.
+    fn h2_findradius(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let org = read_parm_vector(context, PARM0)?;
+        let rad = read_parm_float(context, PARM1)?;
+        let rad_sq = rad * rad;
+        let num_edicts = context.machine().edicts().num_edicts();
+        let mut chain = 0_i32;
+        for number in (1..num_edicts).map(EdictNumber::new) {
+            let is_free = context.machine().edicts().is_free(number).unwrap_or(true);
+            let solid = read_field_float(context, number, SysField::Solid).unwrap_or(0.0);
+            if is_free || solid == 0.0 {
+                continue;
+            }
+            let origin = read_field_vector(context, number, SysField::Origin)?;
+            let mins = read_field_vector(context, number, SysField::Mins)?;
+            let maxs = read_field_vector(context, number, SysField::Maxs)?;
+            if !hexen2_math::within_radius(org, origin, mins, maxs, rad_sq) {
+                continue;
+            }
+            let this = number.to_i32().ok_or_else(super::invalid_entity)?;
+            let value = context
+                .machine()
+                .edicts()
+                .edict_num(this)
+                .map_err(|_| super::invalid_entity())?;
+            write_field_int(context, number, SysField::Chain, chain)?;
+            chain = value.bits();
+        }
+        super::write_return_int(context, chain)
+    }
+
+    /// `lightstyle(style, value)`, `PF_lightstyle` (H2-4.6): a style outside the array is the
+    /// host error `PF_lightstyle: style = n`, after the value is read.
+    fn h2_lightstyle(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let style = read_parm_int(context, PARM0)?;
+        let value = self.engine.read_parm_string(context, PARM1)?;
+        let index = usize::try_from(style)
+            .ok()
+            .filter(|&n| n < self.engine.lightstyles.len())
+            .ok_or_else(|| BuiltinError::Host(format!("PF_lightstyle: style = {style}")))?;
+        self.engine.set_lightstyle(index, &value);
+        Ok(())
+    }
+
+    /// `lightstylestatic(style, value)`, `PF_lightstylestatic` (H2-4.17): the style set to the
+    /// one letter `a` plus `value`, held from 0 to 25.
+    fn h2_lightstylestatic(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let style = read_parm_int(context, PARM0)?;
+        let value = read_parm_int(context, PARM1)?.clamp(0, H2_STYLE_LETTERS);
+        let index = usize::try_from(style)
+            .ok()
+            .filter(|&n| n < self.engine.lightstyles.len())
+            .ok_or_else(|| BuiltinError::Host(format!("PF_lightstylestatic: style = {style}")))?;
+        let letter = u8::try_from(value)
+            .ok()
+            .and_then(|v| b'a'.checked_add(v))
+            .unwrap_or(b'a');
+        self.engine.set_lightstyle(index, &[letter]);
+        Ok(())
+    }
+
+    /// `setclass(e, class)`, `PF_setclass` (H2-4.16): a client's `playerclass` set, any other
+    /// edict refused with a console message.
+    fn h2_setclass(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let number = read_parm_edictnum(context, PARM0)?;
+        let class = read_parm_float(context, PARM1)?;
+        if number == EdictNumber::WORLD || number.index() > context.machine().edicts().maxclients()
+        {
+            return Ok(());
+        }
+        context
+            .machine()
+            .edicts_mut()
+            .set_field(
+                number,
+                H2SysField::Playerclass.slot(),
+                Slot::from_f32(class),
+            )
+            .map_err(|_| super::invalid_entity())
+    }
+
+    /// `plaque_draw(to, index)`, `PF_plaque_draw` (H2-6.3): the index checked, then the
+    /// destination read, then `svc_plaque` and the index as a short.
+    fn h2_plaque_draw(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let index = read_parm_int(context, PARM1)?;
+        self.engine
+            .host_strings
+            .check(StringsUser::PlaqueDraw, index)?;
+        let dest = self.write_dest(context)?;
+        self.write_bytes(context, dest, H2_PLAQUE_BYTES)
+    }
+
+    /// `GetString(index)`, `PF_GetString` (H2-6.3): line `index` of `strings.txt`, from 1.
+    fn h2_get_string(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let argument = read_parm_int(context, PARM0)?;
+        let value = self
+            .engine
+            .host_strings
+            .get_string(argument, &mut self.engine.strings)?;
+        write_return_string(context, value)
+    }
+
+    /// `makestatic(e)`, `PF_makestatic` (H2-4.10): a model not precached sends 0, and the
+    /// message carries the model as a short and Hexen II's scale, drawflags and abslight.
+    fn h2_makestatic(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let number = read_parm_edictnum(context, PARM0)?;
+        let model_value = read_field(context, number, SysField::Model)?.as_i32();
+        let _model = self.engine.resolve_string(context, model_value)?;
+        self.write_bytes(context, MessageDest::Init, H2_MAKESTATIC_BYTES)?;
+        let now = self.engine.clock;
+        context.machine().edicts_mut().free(number, now);
+        Ok(())
+    }
+
+    /// `changelevel(s1, s2)`, `PF_changelevel` (H2-4.13): once per map, marked before the
+    /// strings are read; `changelevel s1 s2` for a new unit or episode, else `changelevel2 s1
+    /// s2`.
+    fn h2_changelevel(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        if self.engine.changelevel_issued {
+            return Ok(());
+        }
+        self.engine.changelevel_issued = true;
+        let level = self.engine.read_parm_string(context, PARM0)?;
+        let start = self.engine.read_parm_string(context, PARM1)?;
+        let flags = float_to_int(read_system_global(context, SysGlobal::Serverflags)?.as_f32());
+        let verb: &[u8] = if flags & H2_SFL_NEW_UNIT_OR_EPISODE != 0 {
+            b"changelevel "
+        } else {
+            b"changelevel2 "
+        };
+        let mut command = verb.to_vec();
+        command.extend_from_slice(super::cstr(&level));
+        command.push(b' ');
+        command.extend_from_slice(super::cstr(&start));
+        command.push(b'\n');
+        self.engine.append_command(&command).or(Ok(()))
+    }
+
+    /// `ambientsound(pos, samp, vol, atten)`, `PF_ambientsound` (H2-4.11): id's, the sound
+    /// number a short.
+    fn h2_ambientsound(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let _pos = read_parm_vector(context, PARM0)?;
+        let samp = self.engine.read_parm_string(context, PARM1)?;
+        let _vol = read_parm_float(context, PARM2)?;
+        let _atten = read_parm_float(context, PARM3)?;
+        let name = String::from_utf8_lossy(&samp).into_owned();
+        if self.engine.precache_index(Precache::Sound, &name).is_none() {
+            return Ok(());
+        }
+        self.write_bytes(context, MessageDest::Init, H2_AMBIENTSOUND_BYTES)
+    }
+}
+
+/// `NUM_FOR_EDICT` of an entity `G_EDICT` already read: the fatal error for a number at or
+/// above `num_edicts` (BUILTIN-2.4).
+fn num_for_edict(context: &mut Context<'_, '_>, number: EdictNumber) -> Result<(), BuiltinError> {
+    if number.index() >= context.machine().edicts().num_edicts() {
+        return Err(super::num_for_edict_bad());
+    }
+    Ok(())
+}
+
+/// Steps `self`'s float `field` from the first argument toward the second by `step`, which
+/// gives the new value and the float to return (H2-4.19 to H2-4.21).
+fn step_frame(
+    context: &mut Context<'_, '_>,
+    field: SysField,
+    step: impl FnOnce(f32, f32, f32) -> (f32, f32),
+) -> Result<(), BuiltinError> {
+    let self_num = checked_self(context)?;
+    let start = read_parm_float(context, PARM0)?;
+    let end = read_parm_float(context, PARM1)?;
+    let frame = read_field_float(context, self_num, field)?;
+    let (next, result) = step(frame, start, end);
+    write_field_float(context, self_num, field, next)?;
+    write_return_float(context, result)
+}
+
+/// `v_forward`, `v_right` and `v_up`, which `makevectors` leaves (H2-4.2).
+fn read_axes(context: &mut Context<'_, '_>) -> Result<hexen2_math::Axes, BuiltinError> {
+    Ok(hexen2_math::Axes {
+        forward: read_system_vector(context, SysGlobal::VForward)?,
+        right: read_system_vector(context, SysGlobal::VRight)?,
+        up: read_system_vector(context, SysGlobal::VUp)?,
+    })
+}

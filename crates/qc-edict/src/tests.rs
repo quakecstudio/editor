@@ -30,7 +30,7 @@ use crate::{
     EDICT_SYS_GLOBALS_END, EdictError, EdictEvent, EdictLayout, EdictStore, LayoutError,
     QW_EDICT_MAX_FIELDS,
 };
-use qc_progs::{Definitions, Game};
+use qc_progs::{Definitions, Game, H2_MAX_TEMP_EDICTS};
 
 /// The id 1.01 field count the spec's vectors use: 105 system fields, no mod fields.
 const FIELDS_105: usize = 105;
@@ -1669,15 +1669,94 @@ fn hexen2_system_fields() {
     assert!(EdictLayout::new(EDICT_MAX_FIELDS + 1, 105, Definitions::Hexen2V111).is_err());
 }
 
-// spec H2-2.1: Hexen II's array holds 600 edicts and, full with none free, alloc fails as
-// Quake's does
+// spec H2-2.1: Hexen II's array holds 600 edicts, its search for a free edict starts past
+// the temporary edicts, and full with none free, alloc fails as Quake's does
 #[test]
 fn hexen2_alloc_fails_at_600() {
     let layout = EdictLayout::new(166, 105, Definitions::Hexen2V111).unwrap();
     let mut store = EdictStore::new(layout, 1).unwrap();
-    for _ in 0..598 {
+    assert_eq!(store.num_edicts(), 2 + H2_MAX_TEMP_EDICTS);
+    let first = store.alloc(10.0).unwrap().number();
+    assert_eq!(first.index(), 2 + H2_MAX_TEMP_EDICTS);
+    store.free(first, 10.0);
+    // A temporary edict is free and old enough, but spawn never looks at one.
+    assert_eq!(
+        store.alloc(10.0).unwrap().number().index(),
+        3 + H2_MAX_TEMP_EDICTS
+    );
+    while store.num_edicts() < 600 {
         _ = store.alloc(10.0).expect("spawn below 600");
     }
-    assert_eq!(store.num_edicts(), 600);
     assert_eq!(store.alloc(10.0), Err(EdictError::NoFreeEdicts));
+}
+
+// spec H2-5.1: a Hexen II map starts with 30 temporary edicts after the clients, each free
+// with a freetime of -999; Quake's starts with none
+#[test]
+fn hexen2_temporary_edicts_start_free() {
+    let layout = EdictLayout::new(166, 105, Definitions::Hexen2V111).unwrap();
+    let store = EdictStore::new(layout, 2).unwrap();
+    assert_eq!(H2_MAX_TEMP_EDICTS, 30);
+    assert_eq!(store.num_edicts(), 3 + 30);
+    for n in 0..store.num_edicts() {
+        let number = EdictNumber::new(n);
+        let temporary = (3..33).contains(&n);
+        assert_eq!(store.is_free(number), Some(temporary), "{n}");
+        let freetime = if temporary { -999.0 } else { 0.0 };
+        assert_eq!(store.freetime(number), Some(freetime), "{n}");
+    }
+    assert_eq!(store.is_free(EdictNumber::new(33)), Some(false));
+    let quake = EdictStore::new(layout_105(), 2).unwrap();
+    assert_eq!(quake.num_edicts(), 3);
+}
+
+// spec H2-5.2: alloc_temp takes the first reusable temporary edict, else steps on the one
+// taken longest ago, the first of equals; alloctime is the clock, -1 once freed
+#[test]
+fn hexen2_alloc_temp() {
+    let layout = EdictLayout::new(166, 105, Definitions::Hexen2V111).unwrap();
+    let mut store = EdictStore::new(layout, 1).unwrap();
+    let taken: Vec<usize> = (0..30)
+        .map(|n| store.alloc_temp(f64::from(n) + 5.0).unwrap().index())
+        .collect();
+    assert_eq!(taken, (2..32).collect::<Vec<_>>());
+    assert_eq!(store.alloctime(EdictNumber::new(2)), Some(5.0));
+    // None free: the least alloctime, edict 2, is stepped on.
+    assert_eq!(store.alloc_temp(40.0).unwrap().index(), 2);
+    assert_eq!(store.alloctime(EdictNumber::new(2)), Some(40.0));
+    assert_eq!(store.alloc_temp(41.0).unwrap().index(), 3);
+    // ED_Free sets alloctime to -1, so a freed edict no one may reuse yet is the least.
+    store.free(EdictNumber::new(10), 50.0);
+    assert_eq!(store.alloctime(EdictNumber::new(10)), Some(-1.0));
+    assert_eq!(store.alloc_temp(50.25).unwrap().index(), 10);
+    assert!(format!("{store:?}").contains("alloctime: 50.25"));
+    // Of two freed edicts, the first that may be reused is taken, not the first freed: one
+    // freed before 2 seconds, or more than half a second ago.
+    let reuse = |freed: [(usize, f64); 2], now: f64| {
+        let mut store = EdictStore::new(layout, 1).unwrap();
+        for n in 0..30 {
+            _ = store.alloc_temp(f64::from(n)).unwrap();
+        }
+        for (number, at) in freed {
+            store.free(EdictNumber::new(number), at);
+        }
+        store.alloc_temp(now).unwrap().index()
+    };
+    assert_eq!(reuse([(8, 2.0), (10, 1.5)], 2.0), 10);
+    assert_eq!(reuse([(8, 10.0), (10, 9.0)], 10.25), 10);
+    assert_eq!(reuse([(8, 10.0), (10, 9.0)], 10.5), 10);
+    assert_eq!(reuse([(8, 10.0), (10, 9.0)], 10.75), 8);
+    // Equal alloctimes: the first is taken.
+    let mut even = EdictStore::new(layout, 1).unwrap();
+    for _ in 0..30 {
+        _ = even.alloc_temp(5.0).unwrap();
+    }
+    assert_eq!(even.alloc_temp(5.0).unwrap().index(), 2);
+    // Stepped on at the same time, edict 2 is still the first of equals.
+    assert_eq!(even.alloc_temp(5.0).unwrap().index(), 2);
+    // Taken at 6, it is no longer least: edict 3 is.
+    assert_eq!(even.alloc_temp(6.0).unwrap().index(), 2);
+    assert_eq!(even.alloc_temp(7.0).unwrap().index(), 3);
+    let mut quake = EdictStore::new(layout_105(), 1).unwrap();
+    assert_eq!(quake.alloc_temp(5.0), None);
 }

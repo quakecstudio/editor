@@ -29,8 +29,8 @@ pub use fte_ops::{CallPassing, Op};
 pub use fte_target::{OpcodeTarget, Revision, TargetFormat};
 pub use game::{
     Definitions, Game, H2_LIMIT_MAX_STACK_DEPTH, H2_LIMIT_NUM_BUILTINS, H2_LIMIT_RUNAWAY,
-    H2_PROGS_V103_CRC, H2_PROGS_V111_CRC, H2_PROGS_V112_CRC, QW_LIMIT_MAX_CLIENTS,
-    QW_LIMIT_MAX_EDICTS, QW_LIMIT_NUM_BUILTINS, QW_PROGS_HEADER_CRC,
+    H2_MAX_TEMP_EDICTS, H2_PROGS_V103_CRC, H2_PROGS_V111_CRC, H2_PROGS_V112_CRC,
+    QW_LIMIT_MAX_CLIENTS, QW_LIMIT_MAX_EDICTS, QW_LIMIT_NUM_BUILTINS, QW_PROGS_HEADER_CRC,
 };
 pub use read::{HeaderCrc, Progs, ReadError, ReadOptions, StringSite, Table, TableIter};
 pub use records::{

@@ -7,7 +7,8 @@ use core::fmt;
 
 use qc_edict::system::{SysField, SysGlobal};
 
-use crate::mock::QW_MAX_MSGLEN;
+use crate::hexen2_strings::StringsUser;
+use crate::mock::{Precache, QW_MAX_MSGLEN};
 use crate::table::BUILTIN_FIXME_MESSAGE;
 
 /// How a builtin fails, before it is turned into a VM [`RunError`](qc_vm::RunError).
@@ -93,6 +94,24 @@ pub enum RuntimeError {
     },
     /// A precache outside the spawn functions (BUILTIN-10.1).
     PrecacheOutsideSpawn,
+    /// Hexen II's `setmodel` of a model that is not precached, its message with no newline
+    /// (H2-4.9).
+    Hexen2NoPrecache {
+        /// The model name.
+        name: String,
+    },
+    /// Hexen II's precache outside the spawn functions, its message naming the function
+    /// (H2-4.8).
+    Hexen2PrecacheOutsideSpawn(Precache),
+    /// Hexen II's `plaque_draw` or `GetString` of an index `strings.txt` does not have (H2-6.3).
+    Hexen2StringIndex {
+        /// The builtin that read the index.
+        builtin: StringsUser,
+        /// The index, the float argument truncated.
+        index: i32,
+        /// `host_string_count`.
+        count: usize,
+    },
     /// A precache whose name starts with a space or below (BUILTIN-10.2).
     BadString,
     /// A `precache_sound` of a new name into a full list (LIMIT-6.2).
@@ -142,6 +161,27 @@ impl fmt::Display for RuntimeError {
             Self::PrecacheOutsideSpawn => {
                 f.write_str("PF_Precache_*: Precache can only be done in spawn functions")
             }
+            Self::Hexen2NoPrecache { name } => write!(f, "no precache: {name}"),
+            Self::Hexen2PrecacheOutsideSpawn(kind) => write!(
+                f,
+                "{}: Precache can only be done in spawn functions",
+                match kind {
+                    Precache::Sound => "PF_precache_sound",
+                    Precache::Model => "PF_precache_model",
+                }
+            ),
+            Self::Hexen2StringIndex {
+                builtin,
+                index,
+                count,
+            } => write!(
+                f,
+                "{}: unexpected index {index} (host_string_count: {count})",
+                match builtin {
+                    StringsUser::PlaqueDraw => "PF_plaque_draw",
+                    StringsUser::GetString => "PF_GetString",
+                }
+            ),
             Self::BadString => f.write_str("Bad string"),
             Self::SoundPrecacheOverflow => f.write_str("PF_precache_sound: overflow"),
             Self::ModelPrecacheOverflow => f.write_str("PF_precache_model: overflow"),

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_edict.c, ED_Alloc, ED_Free, ED_ClearEdict, EDICT_NUM, NUM_FOR_EDICT
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_main.c, SV_SpawnServer
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/pr_edict.c, ED_Alloc
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_init.c, SV_SpawnServer
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_edict.c, ED_Alloc, ED_Alloc_Temp, ED_Free
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_main.c, SV_SpawnServer
 
 //! The edict array and the allocation, freeing and field access over it.
 //!
@@ -44,6 +47,13 @@ const FREE_ZEROED: [SysField; 9] = [
     SysField::Angles,
 ];
 
+/// The `freetime` Hexen II's `SV_SpawnServer` gives each temporary edict, `ent->freetime =
+/// -999;`, so each may be taken at once (H2-5.1).
+const H2_TEMP_EDICT_FREETIME: f32 = -999.0;
+
+/// The `alloctime` Hexen II's `ED_Free` leaves, `ed->alloctime = -1;` (H2-5.2).
+const H2_FREED_ALLOCTIME: f32 = -1.0;
+
 /// One edict: the header fields the store models and its field slots.
 ///
 /// EDICT-1.2: the free flag and `freetime` are the only header fields QuakeC reads, through
@@ -55,6 +65,9 @@ struct Edict {
     /// id's `edict_t.freetime`: the server time the edict was last freed, rounded to `f32`
     /// (EDICT-1.2, EDICT-7.1).
     freetime: f32,
+    /// Hexen II's `edict_t.alloctime`: the server time a temporary edict was taken, rounded to
+    /// `f32`, -1 once freed (H2-5.2); 0 for Quake and QuakeWorld, which have none.
+    alloctime: f32,
     /// The `entityfields` field slots, id's `edict_t.v` (EDICT-1.1).
     fields: Box<[Slot]>,
     /// Whether the edict may have been written since it was last made a copy of another, which
@@ -69,6 +82,7 @@ impl core::fmt::Debug for Edict {
         f.debug_struct("Edict")
             .field("free", &self.free)
             .field("freetime", &self.freetime)
+            .field("alloctime", &self.alloctime)
             .field("fields", &self.fields)
             .finish()
     }
@@ -82,6 +96,7 @@ impl Clone for Edict {
         Self {
             free: self.free,
             freetime: self.freetime,
+            alloctime: self.alloctime,
             fields: self.fields.clone(),
             // A new edict is no store's copy yet, so the first restore copies it.
             changed: true,
@@ -91,6 +106,7 @@ impl Clone for Edict {
     fn clone_from(&mut self, source: &Self) {
         self.free = source.free;
         self.freetime = source.freetime;
+        self.alloctime = source.alloctime;
         self.fields.clone_from(&source.fields);
         self.changed = false;
     }
@@ -102,6 +118,7 @@ impl Edict {
         Self {
             free: false,
             freetime: 0.0,
+            alloctime: 0.0,
             fields: vec![Slot::ZERO; entityfields].into_boxed_slice(),
             changed: true,
         }
@@ -353,9 +370,15 @@ impl EdictStore {
         // EDICT-1.10, QW-2.1: never fewer edicts than the game's own array.
         let capacity = capacity.max(EdictCapacity::of(layout.game()));
         let entityfields = layout.entityfields();
-        let edicts = vec![Edict::zeroed(entityfields); capacity.get()];
-        // EDICT-1.8, QW-2.1: the world and the client slots.
-        let num_edicts = layout.game().client_slots(maxclients).saturating_add(1);
+        let mut edicts = vec![Edict::zeroed(entityfields); capacity.get()];
+        // EDICT-1.8, QW-2.1: the world and the client slots; H2-5.1: then Hexen II's temporary
+        // edicts, each free with a freetime of -999.
+        let clients_end = layout.game().client_slots(maxclients).saturating_add(1);
+        let num_edicts = clients_end.saturating_add(layout.game().temp_edicts());
+        for edict in edicts.get_mut(clients_end..num_edicts).unwrap_or_default() {
+            edict.free = true;
+            edict.freetime = H2_TEMP_EDICT_FREETIME;
+        }
         Ok(Self {
             layout,
             edicts,
@@ -387,6 +410,7 @@ impl EdictStore {
             .map(|edict| Edict {
                 free: edict.free,
                 freetime: edict.freetime,
+                alloctime: edict.alloctime,
                 fields: vec![Slot::ZERO; entityfields].into_boxed_slice(),
                 changed: true,
             })
@@ -468,6 +492,13 @@ impl EdictStore {
     #[must_use]
     pub fn is_free(&self, number: EdictNumber) -> Option<bool> {
         self.edicts.get(number.index()).map(|edict| edict.free)
+    }
+
+    /// The server time Hexen II's temporary edict `number` was taken, `edict_t.alloctime`, -1
+    /// once freed (H2-5.2).
+    #[must_use]
+    pub fn alloctime(&self, number: EdictNumber) -> Option<f32> {
+        self.edicts.get(number.index()).map(|edict| edict.alloctime)
     }
 
     /// The server time edict `number` was last freed, id's `edict_t.freetime` (EDICT-1.2).
@@ -623,8 +654,11 @@ impl EdictStore {
     /// [`EdictError::NoFreeEdicts`] when `num_edicts` is already the array's size and no
     /// scanned edict qualifies (EDICT-6.2), in Quake.
     pub fn alloc(&mut self, now: f64) -> Result<Allocation, EdictError> {
-        // EDICT-6.1: for (i = maxclients + 1; i < num_edicts; i++); QW-2.1: MAX_CLIENTS + 1.
-        let start = self.client_slots().saturating_add(1);
+        // EDICT-6.1: for (i = maxclients + 1; i < num_edicts; i++); QW-2.1: MAX_CLIENTS + 1;
+        // H2-5.1: past Hexen II's temporary edicts.
+        let start = self
+            .temp_edicts_start()
+            .saturating_add(self.layout.game().temp_edicts());
         for number in (start..self.num_edicts).map(EdictNumber::new) {
             let qualifies = self.edicts.get(number.index()).is_some_and(|edict| {
                 // EDICT-6.3: e->freetime < 2 || sv.time - e->freetime > 0.5, the delay in
@@ -658,6 +692,57 @@ impl EdictStore {
         self.clear_edict(allocation.number());
         self.record(EdictEvent::Allocated(allocation.number()));
         Ok(allocation)
+    }
+
+    /// The first temporary edict, the one after the client slots (H2-5.1).
+    const fn temp_edicts_start(&self) -> usize {
+        self.client_slots().saturating_add(1)
+    }
+
+    /// Takes one of Hexen II's temporary edicts, `ED_Alloc_Temp`, for `SpawnTemp` (H2-5.2).
+    ///
+    /// Scans the temporary edicts in order and takes the first free one whose `freetime` is
+    /// below `EDICT_REUSE_GRACE` or more than `EDICT_REUSE_DELAY` seconds before `now`, as
+    /// [`Self::alloc`] does; failing that, it frees and takes the one with the least
+    /// `alloctime`, the first of equals, so one in use is stepped on. Either way the edict is
+    /// cleared and its `alloctime` set to `now`. Returns `None` for a game with no temporary
+    /// edicts.
+    pub fn alloc_temp(&mut self, now: f64) -> Option<EdictNumber> {
+        let start = self.temp_edicts_start();
+        let end = start.saturating_add(self.layout.game().temp_edicts());
+        let mut least: Option<(EdictNumber, f32)> = None;
+        let mut taken = None;
+        for number in (start..end).map(EdictNumber::new) {
+            let edict = self.edicts.get(number.index())?;
+            if edict.free
+                && (edict.freetime < EDICT_REUSE_GRACE
+                    || now - f64::from(edict.freetime) > EDICT_REUSE_DELAY)
+            {
+                taken = Some(number);
+                break;
+            }
+            if least.is_none_or(|(_, alloctime)| edict.alloctime < alloctime) {
+                least = Some((number, edict.alloctime));
+            }
+        }
+        let number = match taken {
+            Some(number) => number,
+            None => {
+                let (number, _) = least?;
+                self.free(number, now);
+                number
+            }
+        };
+        self.clear_edict(number);
+        self.record(EdictEvent::Allocated(number));
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "spec H2-5.2: alloctime is an f32, so storing the double clock rounds it"
+        )]
+        if let Some(edict) = self.edicts.get_mut(number.index()) {
+            edict.alloctime = now as f32;
+        }
+        Some(number)
     }
 
     /// Frees edict `number`, id's `ED_Free`, for the `remove` builtin (EDICT-7).
@@ -707,5 +792,7 @@ impl EdictStore {
         {
             edict.freetime = now as f32;
         }
+        // H2-5.2: ed->alloctime = -1.
+        edict.alloctime = H2_FREED_ALLOCTIME;
     }
 }

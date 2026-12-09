@@ -656,8 +656,8 @@ mod mock_engine {
         assert_eq!(cvars.value("nope"), None);
     }
 
-    // spec H2-2.5: Hexen II's settings are Quake's four and `randomclass`, 0; its table has 114
-    // builtins under either profile
+    // spec H2-2.5: Hexen II's settings are Quake's four and `randomclass`, `registered` and
+    // `oem`, 0; its table has 114 builtins under either profile
     #[test]
     fn hexen2_settings_and_builtin_table() {
         use crate::mock::EngineProfile;
@@ -669,10 +669,13 @@ mod mock_engine {
             ("coop", "0"),
             ("teamplay", "0"),
             ("randomclass", "0"),
+            ("registered", "0"),
+            ("oem", "0"),
         ] {
             assert_eq!(cvars.text(name), Some(text), "{name}");
         }
         assert_eq!(cvars.sets("randomclass"), Some(0));
+        assert_eq!(cvars.sets("oem"), Some(0));
         assert_eq!(Cvars::of(qc_progs::Game::Quake).text("randomclass"), None);
         for profile in [EngineProfile::Id, EngineProfile::VkQuake] {
             assert_eq!(profile.builtin_limit(game), Some(114), "{profile:?}");
