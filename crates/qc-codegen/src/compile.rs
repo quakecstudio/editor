@@ -112,6 +112,9 @@ pub(crate) struct Compiler<'a> {
     /// The compiler flags of the file being compiled, each from the byte it holds from
     /// (FTEF-21.1).
     flags: &'a [(usize, CompilerFlags)],
+    /// Each file's compiler flags, which a parameter default written in another file is read
+    /// with (FTEF-21.1, FTE-18.7).
+    file_flags: HashMap<FileId, &'a [(usize, CompilerFlags)]>,
     /// The default value of each parameter of each function declared so far, a value of the
     /// file it is written in (FTE-18.7).
     defaults: HashMap<DefId, Vec<Option<(FileId, &'a order::Value)>>>,
@@ -175,6 +178,7 @@ impl<'a> Compiler<'a> {
             dialect: Dialect::Vanilla,
             back_end: BackEnd::of(Dialect::Vanilla),
             flags: &[],
+            file_flags: HashMap::new(),
             array_functions: Vec::new(),
             joined: HashMap::new(),
             body_first: 0,
@@ -203,6 +207,7 @@ impl<'a> Compiler<'a> {
     ) -> Result<(), (Internal, FileId, Span)> {
         self.file = file;
         self.flags = &order.flags;
+        self.file_flags.insert(file, &order.flags);
         self.s_file = self
             .program
             .copy_string(name.as_bytes())
@@ -217,7 +222,7 @@ impl<'a> Compiler<'a> {
                 .map_err(|internal| (internal, file, span))?;
             let result = match &item.kind {
                 // FTEF-35.7: a declaration's `function NAME(...)`, not a typedef's.
-                ItemKind::ReaccFunction(function) => self.reacc_function(function, span),
+                ItemKind::ReaccFunction(function) => self.reacc_function(function),
                 ItemKind::Declaration(declaration) => self
                     .nested_enumerations(declaration)
                     .and_then(|()| self.declaration(declaration)),
@@ -244,6 +249,9 @@ impl<'a> Compiler<'a> {
         order: &'a FileOrder,
     ) -> Result<(), (Internal, FileId, Span)> {
         self.file = file;
+        // FTEF-21.1, FTE-18.7: with autoprototyping a body may call a function declared in a
+        // later file, whose defaults are made with that file's flags.
+        self.file_flags.insert(file, &order.flags);
         for item in &order.items {
             self.scope = None;
             // FTEF-9.29: a class's members are fields where it is declared.
@@ -253,7 +261,7 @@ impl<'a> Compiler<'a> {
                 .map_err(|internal| (internal, file, span))?;
             let result = match &item.kind {
                 // FTEF-35.7: a declaration's `function NAME(...)`, not a typedef's.
-                ItemKind::ReaccFunction(function) => self.reacc_function_def(function, span),
+                ItemKind::ReaccFunction(function) => self.reacc_function_def(function),
                 ItemKind::Declaration(declaration) => {
                     self.nested_enumerations(declaration).and_then(|()| {
                         declaration.declarators.iter().try_for_each(|declarator| {
@@ -1122,6 +1130,15 @@ impl<'a> Compiler<'a> {
     /// with a part that is `__FUNC__` is the semantic model's to read, which knows the
     /// function: it is no literal here.
     pub(super) fn literal_of(&self, value: &order::Value) -> Option<Literal> {
+        self.literal_in(self.flags, value)
+    }
+
+    /// [`Compiler::literal_of`] of a value of the file whose compiler flags are `flags`.
+    pub(super) fn literal_in(
+        &self,
+        flags: &[(usize, CompilerFlags)],
+        value: &order::Value,
+    ) -> Option<Literal> {
         let literal = match &value.form {
             ValueForm::Literal(text) => {
                 if self.scope.is_some() && text.function_part == FunctionPart::Present {
@@ -1132,15 +1149,26 @@ impl<'a> Compiler<'a> {
             ValueForm::Name { literal, .. } => literal.clone()?,
             ValueForm::Cast(_) | ValueForm::Translate(_) | ValueForm::Other => return None,
         };
-        Some(self.string_made(Literal::from(literal), value.span.start))
+        Some(self.string_made_in(flags, Literal::from(literal), value.span.start))
     }
 
-    /// FTEF-21.29: `literal` as the immediate made at offset `at` holds it: under FTEQCC's
-    /// `nullemptystr` in force there an empty string is [`Literal::NullString`].
+    /// FTEF-21.29: `literal` as the immediate made at offset `at` of the file being compiled
+    /// holds it: under FTEQCC's `nullemptystr` in force there an empty string is
+    /// [`Literal::NullString`].
     pub(super) fn string_made(&self, literal: Literal, at: usize) -> Literal {
+        self.string_made_in(self.flags, literal, at)
+    }
+
+    /// [`Compiler::string_made`] at offset `at` of the file whose compiler flags are `flags`.
+    fn string_made_in(
+        &self,
+        flags: &[(usize, CompilerFlags)],
+        literal: Literal,
+        at: usize,
+    ) -> Literal {
         let null = matches!(&literal, Literal::String(text) if text.is_empty())
             && self.dialect.has_fteqcc_extensions()
-            && CompilerFlags::at(self.flags, at).has(qc_preproc::FteFlag::Nullemptystr);
+            && CompilerFlags::at(flags, at).has(qc_preproc::FteFlag::Nullemptystr);
         if null { Literal::NullString } else { literal }
     }
 

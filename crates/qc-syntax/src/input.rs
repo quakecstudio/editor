@@ -8,9 +8,10 @@
 use std::borrow::Cow;
 
 use qc_lexer::{
-    Diagnostic, Dialect, LexFlag, LexFlags, Punct, Span, TokenKind, is_whitespace, latin1, lex_with,
+    Diagnostic, Dialect, LexFlag, LexFlags, Punct, Span, TokenKind, is_whitespace, lex_with,
 };
 use qc_preproc::{fte_directive_end, qcc_load_in_place, relex_from, skip_script_line};
+use qs_bytes::latin1;
 
 use crate::kind::SyntaxKind;
 

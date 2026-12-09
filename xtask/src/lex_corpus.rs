@@ -9,7 +9,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use qc_lexer::{LineIndex, lex};
+use qc_diag::LineIndex;
+use qc_lexer::lex;
 use qc_preproc::{FsLoader, Preprocessor};
 
 /// `cargo xtask lex-corpus <codebase directory>`.

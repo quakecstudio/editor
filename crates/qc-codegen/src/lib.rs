@@ -26,8 +26,8 @@
 //!
 //! # Layer
 //!
-//! L4 bridges. It depends on `qc-sema` (L3), `qc-preproc` (L2), and `qc-progs`, `qc-types`,
-//! `qc-diag` and `qs-bytes` (L0).
+//! L4 bridges. It depends on `qc-sema` (L3), `qc-preproc` (L2), and `qc-progs`, `qc-lno`,
+//! `qc-types`, `qc-diag`, `qs-bytes` and `qs-vfs` (L0).
 //!
 //! # Spec sections
 //!
@@ -262,7 +262,7 @@ pub enum CompileError {
     /// The module has errors: the preprocessor's, the parser's, the semantic model's or the
     /// compiler's. Nothing is emitted (QC-24.5, QC-24.6).
     Diagnostics(Vec<FileDiagnostic>),
-    /// The compiler lowers only the vanilla dialect; the FTEQCC subset is P2-07's.
+    /// The module's dialect, GMQCC, which the compiler does not compile.
     Dialect(Dialect),
     /// A compiled file of the input that [`Db::analyze_module`] did not read.
     NotAnalysed(FileId),
@@ -602,7 +602,13 @@ fn compile_lowered(
 ///
 /// # Errors
 ///
-/// [`CompileError::Dialect`] when `db` is not in the vanilla dialect; otherwise as [`compile`].
+/// - [`CompileError::Dialect`] when `db` is in the GMQCC dialect, which it does not compile.
+/// - [`CompileError::Diagnostics`] when the module has errors, the analysis's or the
+///   compiler's.
+/// - [`CompileError::NotAnalysed`] when a compiled file of `input` was not analysed.
+/// - [`CompileError::Write`] when the progs does not fit the version 6 format.
+/// - [`CompileError::Internal`] when the compiler meets a construct the semantic model should
+///   have refused, or a table grows past what an offset can hold.
 pub fn compile_module(
     db: &mut Db,
     input: &ModuleInput,

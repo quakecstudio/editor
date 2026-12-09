@@ -27,9 +27,7 @@ pub use flags::{LexFlag, LexFlags};
 pub use fte_string::fteqcc_string_bytes;
 // The diagnostic vocabulary lives in `qc-diag`; re-exported here so code written against
 // `qc_lexer::{Code, Diagnostic, Span}` keeps compiling.
-pub use qc_diag::{Code, Diagnostic, LineIndex, Severity, Span};
-// Latin-1 text is read and written by crates below the lexer too.
-pub use qs_bytes::{latin1, latin1_encode};
+pub use qc_diag::{Code, Diagnostic, Severity, Span};
 
 /// Longest token `qcc` holds, including its terminating NUL.
 ///
@@ -1465,7 +1463,7 @@ impl Lexer<'_> {
     fn push_name(&mut self, start: usize) {
         let span = Span::new(start, self.pos);
         self.check_length(span.end.saturating_sub(start), span);
-        let name: String = latin1(self.bytes(span));
+        let name: String = qs_bytes::latin1(self.bytes(span));
         let message = self.dialect.has_fteqcc_extensions()
             && matches!(
                 Directive::from_word(&name),
@@ -1582,7 +1580,7 @@ impl Lexer<'_> {
     }
 
     fn word_text(&self, span: Span) -> String {
-        latin1(self.bytes(span))
+        qs_bytes::latin1(self.bytes(span))
     }
 
     /// The next frame macro word on the line, as FTEQCC's `QCC_PR_LexMacroName` reads it

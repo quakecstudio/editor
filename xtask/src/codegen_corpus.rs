@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use qc_codegen::{CompileError, compile_module};
-use qc_lexer::LineIndex;
+use qc_diag::LineIndex;
 use qc_project::{Dialect, Module, open};
 use qc_sema::{Db, FileId, ModuleInput};
 

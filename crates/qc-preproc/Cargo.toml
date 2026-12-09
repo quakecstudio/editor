@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+qc-diag = { workspace = true }
 qc-lexer = { workspace = true }
 # `__TIME__` and `__DATE__`: the machine's time in its own time zone, or SOURCE_DATE_EPOCH's
 # in UTC (FTEF-14.83, FTEF-14.84).

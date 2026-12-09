@@ -6,8 +6,8 @@ literals, punctuation in id's order, and `$` commands (`$frame` lists and frame 
 references). Every lexical error is a diagnostic with its code, and lexing always runs to the
 end of the file. The diagnostic vocabulary itself, `Code`, `Diagnostic` and `Span`, lives in
 [`qc-diag`](../qc-diag/README.md) and is re-exported here, so code written against
-`qc_lexer::{Code, Diagnostic, Span}` keeps compiling; so is its `LineIndex`, and `qs-bytes`'
-`latin1` and `latin1_encode`.
+`qc_lexer::{Code, Diagnostic, Span}` keeps compiling. Its `LineIndex`, and `qs-bytes`' `latin1`
+and `latin1_encode`, are used from their own crates.
 
 `lex` lexes the vanilla dialect; `lex_with(source, dialect)` lexes a chosen `Dialect`. An
 FTEQCC dialect also lexes the FTEQCC punctuators `++`, `--`, `+=`, `-=`, `*=`, `/=`, `%`, `?`

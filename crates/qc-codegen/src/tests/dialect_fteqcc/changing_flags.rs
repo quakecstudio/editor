@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use qc_preproc::BuildFile;
 use qc_progs::opcode::Opcode;
 use qc_sema::{Db, FileId, ModuleInput};
+use qc_types::PROGS_OFS_PARM0;
 use qs_vfs::zip::Zip;
 
 use crate::tests;
@@ -1047,4 +1048,46 @@ fn the_debug_target_writes_the_source_files() {
     assert_eq!(debug, ["inc.qh", "top.qc", "progs.src"]);
     let left = names("#pragma target ftedebug\n#include \"inc.qh\"\n#pragma target fte\n");
     assert_eq!(left, Vec::<String>::new());
+}
+
+// spec FTEF-21.29: a parameter's default is the immediate its own file's flags make: an empty
+// string written where `nullemptystr` is off keeps its text, though the file whose call passes
+// it turned the flag on (FTE-18.7)
+#[test]
+fn a_default_is_made_with_its_own_files_flags() {
+    let out = tests::fte_files(&[
+        ("a.qc", "void(string s = \"\") f = {};\n"),
+        (
+            "b.qc",
+            "#pragma flag enable nullemptystr\nvoid() main = { f(); };\n",
+        ),
+    ]);
+    let main = body(&out, "main");
+    let stored = main
+        .iter()
+        .find(|s| s.b == i32::from(PROGS_OFS_PARM0))
+        .unwrap();
+    assert_ne!(words(&out, stored.a, 1), [0]);
+}
+
+// spec FTEF-21.29: with autoprototyping, a default of a function declared in a later file is
+// made with that file's flags, though the call that passes it is compiled first (FTE-18.7)
+#[test]
+fn a_default_declared_later_is_made_with_its_own_files_flags() {
+    let out = tests::fte_files(&[
+        (
+            "a.qc",
+            "#pragma autoproto\n#pragma flag enable nullemptystr\nvoid() main = { f(); };\n",
+        ),
+        (
+            "b.qc",
+            "#pragma flag disable nullemptystr\nvoid(string s = \"\") f = {};\n",
+        ),
+    ]);
+    let main = body(&out, "main");
+    let stored = main
+        .iter()
+        .find(|s| s.b == i32::from(PROGS_OFS_PARM0))
+        .unwrap();
+    assert_ne!(words(&out, stored.a, 1), [0]);
 }

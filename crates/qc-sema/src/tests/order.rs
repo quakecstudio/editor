@@ -3,6 +3,7 @@
 //! The declarations in compilation order (`order`, `Db::declarations`), what the code generator
 //! reads of each file in place of its syntax (ADR-0032, L-111).
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use qc_preproc::CommandLine;
@@ -358,8 +359,8 @@ fn aggregates_give_their_elements() {
     assert!(matches!(&c.elements[0], Element::Braces(inner) if inner.elements.len() == 2));
 }
 
-// spec FTEF-32.16: a body's own locals, those of a nested function left to it, each by where
-// its name starts; FTEF-18.2: the records it and its nested functions take
+// spec FTEF-32.16: a body's own locals, those of a nested function left to its own body, each
+// by where its name starts; FTEF-18.2: the records it and its nested functions take
 #[test]
 fn a_body_gives_its_locals_and_records() {
     let source = "void() f = {\nlocal float a;\nstatic float b = 2;\n\
@@ -368,7 +369,7 @@ fn a_body_gives_its_locals_and_records() {
     let body = body(&order, 0);
     let at = |name: &str| source.find(&format!(" {name}")).unwrap() + 1;
     assert_eq!(body.locals, [at("a"), at("b"), at("d"), at("g")]);
-    assert!(body.declarators.contains_key(&at("c")));
+    assert!(!body.declarators.contains_key(&at("c")));
     assert_eq!(body.records, 2);
     let b = &body.declarators[&at("b")];
     assert!(matches!(&b.init, Some(Init::Value(v)) if literal(v) == Some(Literal::Float(2.0))));
@@ -377,6 +378,36 @@ fn a_body_gives_its_locals_and_records() {
     };
     assert_eq!(nested.records, 1);
     assert_eq!(nested.locals, [at("c")]);
+    assert!(nested.declarators.contains_key(&at("c")));
+}
+
+// spec FTEF-32.16: each nested function's locals are its own body's alone, so a function nested
+// `DEPTH` deep is built once, at its own level, not again in every body around it
+#[test]
+fn nested_bodies_hold_only_their_own_locals() {
+    const DEPTH: usize = 24;
+    let mut source = String::new();
+    for level in 0..DEPTH {
+        writeln!(source, "void() f{level} = {{").unwrap();
+    }
+    source.push_str(&"};\n".repeat(DEPTH));
+    let order = fte(&source);
+    let mut body = body(&order, 0);
+    let mut levels = 1;
+    while let Some(declarator) = body.declarators.values().next() {
+        assert_eq!(
+            body.declarators.len(),
+            1,
+            "level {levels} holds another's locals"
+        );
+        assert_eq!(body.locals.len(), 1);
+        let Some(Init::Body(nested)) = &declarator.init else {
+            panic!("level {levels}'s local has no body");
+        };
+        body = nested;
+        levels += 1;
+    }
+    assert_eq!(levels, DEPTH);
 }
 
 // spec FTEF-32.12: the default of the first `autocvar(NAME, default)` call of each `NAME`

@@ -155,7 +155,9 @@ impl<'a> Compiler<'a> {
     ) -> Lowered<usize> {
         match &expr.form {
             ValueForm::Literal(_) => {
-                let literal = self.literal_of(expr).at(span)?;
+                // FTEF-21.1: read with the flags of the file it is written in.
+                let flags = self.file_flags.get(&file).copied().unwrap_or(self.flags);
+                let literal = self.literal_in(flags, expr).at(span)?;
                 self.program.immediate(&literal).at(span)
             }
             ValueForm::Name { name, .. } => {

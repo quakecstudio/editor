@@ -25,11 +25,8 @@ impl Compiler<'_> {
 
     /// FTEF-35.7: under `-Fautoproto`, the first pass makes `function NAME(...)`'s definition
     /// and nothing more (`if (autoprototype || dostrip) { ... return; }`).
-    pub(super) fn reacc_function_def(
-        &mut self,
-        function: &ReaccFunction,
-        span: Span,
-    ) -> Lowered<()> {
+    pub(super) fn reacc_function_def(&mut self, function: &ReaccFunction) -> Lowered<()> {
+        let span = function.span;
         let name = function.name.as_ref().at(span)?;
         let id = self.declared(name)?;
         self.program.get_def(self.index, id).at(name.span).map(drop)
@@ -50,7 +47,8 @@ impl Compiler<'_> {
     /// `numfunctions` has once its record is written, and the record: `#N` a builtin,
     /// `first_statement` `-N`, and `external N` `first_statement` `N`, with no parameters or
     /// locals.
-    pub(super) fn reacc_function(&mut self, function: &ReaccFunction, span: Span) -> Lowered<()> {
+    pub(super) fn reacc_function(&mut self, function: &ReaccFunction) -> Lowered<()> {
+        let span = function.span;
         let name = function.name.as_ref().at(span)?;
         let id = self.declared(name)?;
         let place = self.program.get_def(self.index, id).at(name.span)?;

@@ -131,8 +131,8 @@ pub enum Init {
 pub struct Body {
     /// Its span.
     pub span: Span,
-    /// Every declarator of its local declarations, nested functions' included, by where its
-    /// name starts.
+    /// The declarators of its own local declarations, by where each name starts; a nested
+    /// function's are in its own body.
     pub declarators: HashMap<usize, Declarator>,
     /// Where the names of its own locals' declarators start, in order, nested functions' left
     /// out (FTEF-32.16).
@@ -270,6 +270,8 @@ pub struct Enumerator {
 /// reacc's `TYPE function NAME(...)` (FTEF-35.7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReaccFunction {
+    /// Its span.
+    pub span: Span,
     /// Its name; `None` where the parser left it out.
     pub name: Option<Name>,
     /// Its record's `first_statement`, `-N` for `#N` and `N` for `external N`; `None` where
@@ -375,21 +377,31 @@ impl Reader<'_> {
         });
         // With `qcfuncs` off the type takes no list, and the last list before the declarator's
         // name is the function's (FTEF-21.7, FTEF-18.15).
-        let params = declarator
+        let names = |list: ast::ParamList| {
+            let names = if self.dialect == Dialect::Vanilla {
+                list.qcc_parm_names()
+            } else {
+                list.params().map(|param| param.name()).collect()
+            };
+            names
+                .iter()
+                .map(|name| name.as_ref().map(Name::of))
+                .collect()
+        };
+        // A function type with no list of its own declares no parameter; only a type that is
+        // no function type, a typedef's, leaves them to the model (FTEF-7.5).
+        let params = match declarator
             .params()
             .or_else(|| declarator.prefix_params().pop())
-            .or_else(function_params)
-            .map(|list| {
-                let names = if self.dialect == Dialect::Vanilla {
-                    list.qcc_parm_names()
-                } else {
-                    list.params().map(|param| param.name()).collect()
-                };
-                names
-                    .iter()
-                    .map(|name| name.as_ref().map(Name::of))
-                    .collect()
-            });
+        {
+            Some(list) => Some(names(list)),
+            None => match ty {
+                Some(ast::Type::Function(function)) => {
+                    Some(function.params().map_or_default(names))
+                }
+                _ => None,
+            },
+        };
         let mut size_literals = Vec::new();
         for suffix in declarator.array_suffixes() {
             size_literals.extend(
@@ -430,27 +442,15 @@ impl Reader<'_> {
         }
     }
 
-    /// The body `body`: its declarators, its own locals, its `autocvar` defaults and its
-    /// records.
+    /// The body `body`: its own locals' declarators, its `autocvar` defaults and its records.
+    /// A nested function's locals are its own body's, built once, where it is declared.
     fn body(self, body: &ast::FunctionBody) -> Body {
         let root = body.syntax();
-        let mut declarators = HashMap::new();
         let mut autocvars = HashMap::new();
         let mut records: usize = 0;
         for node in root.descendants() {
             if node.kind() == SyntaxKind::FunctionBody {
                 records = records.saturating_add(1);
-                continue;
-            }
-            if let Some(local) = ast::LocalDecl::cast(node.clone()) {
-                let ty = local.ty();
-                for declarator in local.declarators() {
-                    if let Some(name) = declarator.name() {
-                        declarators
-                            .entry(name.span().start)
-                            .or_insert_with(|| self.declarator(&declarator, ty.as_ref()));
-                    }
-                }
                 continue;
             }
             let Some(call) = ast::CallExpr::cast(node) else {
@@ -469,7 +469,9 @@ impl Reader<'_> {
             }
         }
         // FTEF-32.16: the body's own locals, those of nested functions left to them.
-        let locals = root
+        let mut declarators = HashMap::new();
+        let mut locals = Vec::new();
+        let own = root
             .descendants()
             .filter_map(ast::LocalDecl::cast)
             .filter(|local| {
@@ -479,14 +481,19 @@ impl Reader<'_> {
                     .skip(1)
                     .take_while(|node| node != root)
                     .any(|node| node.kind() == SyntaxKind::FunctionBody)
-            })
-            .flat_map(|local| {
-                local
-                    .declarators()
-                    .filter_map(|declarator| declarator.name().map(|name| name.span().start))
-                    .collect::<Vec<_>>()
-            })
-            .collect();
+            });
+        for local in own {
+            let ty = local.ty();
+            for declarator in local.declarators() {
+                if let Some(name) = declarator.name() {
+                    let at = name.span().start;
+                    locals.push(at);
+                    declarators
+                        .entry(at)
+                        .or_insert_with(|| self.declarator(&declarator, ty.as_ref()));
+                }
+            }
+        }
         Body {
             span: root.span(),
             declarators,
@@ -657,6 +664,7 @@ impl Reader<'_> {
 
     fn reacc_function(function: &ast::ReaccFunction) -> ReaccFunction {
         ReaccFunction {
+            span: function.syntax().span(),
             name: function.name().as_ref().map(Name::of),
             first_statement: function.number().map(|(token, how)| {
                 let number = how.of(&token.text_lossless());
