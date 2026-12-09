@@ -168,7 +168,7 @@ fn check(level: &Level, what: &str) {
     );
     let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
     let hulls = HullSet::new(&bsp);
-    let [h0, h1, h2, _] = bsp.models[0].headnode;
+    let [h0, h1, h2, ..] = bsp.models[0].headnode;
     let hull = hulls.hull(1, [h0, h1, h2]);
     let stand = |place: usize| level.rooms[place].stand.map(|at| at as f32);
     for (place, _) in level.rooms.iter().enumerate() {

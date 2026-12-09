@@ -285,6 +285,93 @@ pub const BSP_EDGE_SIZE: usize = 4;
 pub const BSP_SURFEDGE_SIZE: usize = 4;
 /// Bytes in a model, `sizeof(dmodel_t)` (BSP-15.1).
 pub const BSP_MODEL_SIZE: usize = 64;
+/// Hulls per model in Hexen II's maps, its `MAX_MAP_HULLS` (H2-10.1).
+pub const BSP_H2_MAX_MAP_HULLS: usize = 8;
+/// Bytes in a Hexen II model, its `sizeof(dmodel_t)` (H2-10.1).
+pub const BSP_H2_MODEL_SIZE: usize = 80;
+/// The head nodes a [`Model`] has room for: Hexen II's eight, of which Quake's maps fill
+/// four (BSP-15.1, H2-10.1).
+pub const BSP_HEADNODE_SLOTS: usize = BSP_H2_MAX_MAP_HULLS;
+/// Hexen II's hull 2, the scorpion's, from `Mod_MakeHulls` (H2-10.3).
+pub const BSP_H2_HULL2_MINS: [f32; 3] = [-24.0, -24.0, -20.0];
+/// Hexen II's hull 2, the scorpion's (H2-10.3).
+pub const BSP_H2_HULL2_MAXS: [f32; 3] = [24.0, 24.0, 20.0];
+/// Hexen II's hull 3, the crouching player's (H2-10.3).
+pub const BSP_H2_HULL3_MINS: [f32; 3] = [-16.0, -16.0, -12.0];
+/// Hexen II's hull 3, the crouching player's (H2-10.3).
+pub const BSP_H2_HULL3_MAXS: [f32; 3] = [16.0, 16.0, 16.0];
+/// Hexen II's hull 4, the hydra's, outside the HexenWorld build (H2-10.3).
+pub const BSP_H2_HULL4_MINS: [f32; 3] = [-8.0, -8.0, -8.0];
+/// Hexen II's hull 4, the hydra's (H2-10.3).
+pub const BSP_H2_HULL4_MAXS: [f32; 3] = [8.0, 8.0, 8.0];
+/// Hexen II's hull 5, the golem's (H2-10.3).
+pub const BSP_H2_HULL5_MINS: [f32; 3] = [-48.0, -48.0, -50.0];
+/// Hexen II's hull 5, the golem's (H2-10.3).
+pub const BSP_H2_HULL5_MAXS: [f32; 3] = [48.0, 48.0, 50.0];
+/// Quake's hulls with a head node to check, 0 to 2: hull 3 is not used (BSP-11.3).
+const QUAKE_CHECKED_HULLS: usize = 3;
+/// Hexen II's hulls with a head node to check, 0 to 5, the ones with a size (H2-10.2).
+const H2_CHECKED_HULLS: usize = 6;
+/// Where a model's head nodes start, after its bounds and origin (BSP-15.1, H2-10.1).
+const MODEL_HEADNODE_OFFSET: usize = 36;
+/// Bytes in each head node and in each of the counts after them.
+const MODEL_INT: usize = 4;
+
+/// Which game's BSP29 a map is (H2-10): the same version number, with Quake's 4 hulls per
+/// model or Hexen II's 8.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BspFormat {
+    /// id's `dmodel_t` of 4 head nodes (BSP-15.1).
+    #[default]
+    Quake,
+    /// Raven's `dmodel_t` of 8 head nodes (H2-10.1).
+    Hexen2,
+}
+
+impl BspFormat {
+    /// `sizeof(dmodel_t)` (BSP-15.1, H2-10.1).
+    #[must_use]
+    pub const fn model_size(self) -> usize {
+        match self {
+            Self::Quake => BSP_MODEL_SIZE,
+            Self::Hexen2 => BSP_H2_MODEL_SIZE,
+        }
+    }
+
+    /// `MAX_MAP_HULLS`: the head nodes each model stores (BSP-15.1, H2-10.1).
+    #[must_use]
+    pub const fn hulls(self) -> usize {
+        match self {
+            Self::Quake => BSP_MAX_MAP_HULLS,
+            Self::Hexen2 => BSP_H2_MAX_MAP_HULLS,
+        }
+    }
+
+    /// The hulls a model's head nodes must name, the ones the server collides with: 0 to 2
+    /// (BSP-11.3), or 0 to 5 (H2-10.2).
+    const fn checked_hulls(self) -> usize {
+        match self {
+            Self::Quake => QUAKE_CHECKED_HULLS,
+            Self::Hexen2 => H2_CHECKED_HULLS,
+        }
+    }
+
+    /// The box `hull` collides, `Mod_LoadClipnodes`' or Hexen II's `Mod_MakeHulls`'
+    /// `clip_mins` and `clip_maxs` (BSP-11.3, H2-10.3); `None` for hull 0, the point hull, and
+    /// a hull the format gives no size.
+    #[must_use]
+    pub const fn hull_box(self, hull: usize) -> Option<([f32; 3], [f32; 3])> {
+        match (self, hull) {
+            (Self::Quake | Self::Hexen2, 1) => Some((BSP_HULL1_MINS, BSP_HULL1_MAXS)),
+            (Self::Quake, 2) => Some((BSP_HULL2_MINS, BSP_HULL2_MAXS)),
+            (Self::Hexen2, 2) => Some((BSP_H2_HULL2_MINS, BSP_H2_HULL2_MAXS)),
+            (Self::Hexen2, 3) => Some((BSP_H2_HULL3_MINS, BSP_H2_HULL3_MAXS)),
+            (Self::Hexen2, 4) => Some((BSP_H2_HULL4_MINS, BSP_H2_HULL4_MAXS)),
+            (Self::Hexen2, 5) => Some((BSP_H2_HULL5_MINS, BSP_H2_HULL5_MAXS)),
+            _ => None,
+        }
+    }
+}
 
 /// Bytes in a `2PSB` node, QuakeSpasm's `dl1node_t` (BSP-17).
 pub const BSP_2PSB_NODE_SIZE: usize = 32;
@@ -1005,8 +1092,9 @@ pub struct Model {
     pub maxs: [f32; 3],
     /// Read and not used (BSP-15.5).
     pub origin: [f32; 3],
-    /// The first node of hull 0 and clipnode of hulls 1 to 3.
-    pub headnode: [i32; BSP_MAX_MAP_HULLS],
+    /// The first node of hull 0 and clipnode of hulls 1 to 3, or to 7 in a Hexen II map;
+    /// the rest 0 (BSP-15.1, H2-10.1).
+    pub headnode: [i32; BSP_HEADNODE_SLOTS],
     /// Leaves with visibility, not counting leaf 0.
     pub visleafs: i32,
     /// The first face drawn for it.
@@ -1124,7 +1212,7 @@ impl<'a> Bsp<'a> {
                 mins: [0.0; 3],
                 maxs: [0.0; 3],
                 origin: [0.0; 3],
-                headnode: [BSP_CONTENTS_EMPTY; BSP_MAX_MAP_HULLS],
+                headnode: [BSP_CONTENTS_EMPTY; BSP_HEADNODE_SLOTS],
                 visleafs: 0,
                 firstface: 0,
                 numfaces: 0,
@@ -1161,6 +1249,21 @@ impl<'a> Bsp<'a> {
     pub fn read_with_wads(
         bytes: &'a [u8],
         loader: BspLoader,
+        wads: &[qs_wad::MapWad<'a>],
+    ) -> Result<Self, BspError> {
+        Self::read_format(bytes, loader, BspFormat::Quake, wads)
+    }
+
+    /// [`Bsp::read_with_wads`] for a map of `format`: Hexen II's models are 80 bytes with 8
+    /// head nodes (H2-10.1).
+    ///
+    /// # Errors
+    ///
+    /// As [`Bsp::read`], the model lump's size checked against `format`'s models.
+    pub fn read_format(
+        bytes: &'a [u8],
+        loader: BspLoader,
+        format: BspFormat,
         wads: &[qs_wad::MapWad<'a>],
     ) -> Result<Self, BspError> {
         let header = bytes.get(..BSP_HEADER_SIZE).ok_or(BspError::TooShort)?;
@@ -1230,7 +1333,7 @@ impl<'a> Bsp<'a> {
         bsp.mod_load_nodes(&reader, loader)?;
         bsp.mod_load_clipnodes(&reader, loader)?;
         bsp.entity_lump = reader.lump(LumpId::Entities);
-        bsp.mod_load_submodels(&reader)?;
+        bsp.mod_load_submodels(&reader, format)?;
         Ok(bsp)
     }
 
@@ -1883,25 +1986,46 @@ impl<'a> Bsp<'a> {
         Ok(())
     }
 
-    /// id's `Mod_LoadSubmodels` with `RadiusFromBounds` (BSP-15).
-    fn mod_load_submodels(&mut self, reader: &Reader<'a>) -> Result<(), BspError> {
+    /// id's `Mod_LoadSubmodels` with `RadiusFromBounds` (BSP-15), for models of `format`
+    /// (H2-10.1).
+    fn mod_load_submodels(
+        &mut self,
+        reader: &Reader<'a>,
+        format: BspFormat,
+    ) -> Result<(), BspError> {
         let mut models = Vec::new();
-        for (element, chunk) in reader.elements(LumpId::Models, BSP_MODEL_SIZE)?.enumerate() {
+        let counts = MODEL_HEADNODE_OFFSET.saturating_add(format.hulls().saturating_mul(MODEL_INT));
+        let at_count = |n: usize| counts.saturating_add(n.saturating_mul(MODEL_INT));
+        for (element, chunk) in reader
+            .elements(LumpId::Models, format.model_size())?
+            .enumerate()
+        {
             let mins = vec3_at(chunk, 0).map(|value| value - 1.0);
             let maxs = vec3_at(chunk, 12).map(|value| value + 1.0);
-            let headnode = [36, 40, 44, 48].map(|at| i32_at(chunk, at));
+            let mut headnode = [0; BSP_HEADNODE_SLOTS];
+            for (hull, head) in headnode.iter_mut().take(format.hulls()).enumerate() {
+                *head = i32_at(
+                    chunk,
+                    MODEL_HEADNODE_OFFSET.saturating_add(hull.saturating_mul(MODEL_INT)),
+                );
+            }
             let (firstface, numfaces) = range(
-                i64::from(i32_at(chunk, 56)),
-                i64::from(i32_at(chunk, 60)),
+                i64::from(i32_at(chunk, at_count(1))),
+                i64::from(i32_at(chunk, at_count(2))),
                 self.faces.len(),
                 LumpId::Models,
                 element,
             )?;
-            // Hull 3 is not used (BSP-11.3), so only hulls 0 to 2 must name a node.
-            let [hull0, hull1, hull2, _] = headnode;
-            let heads_ok = child_ok(hull0, self.nodes.len(), None)
-                && child_ok(hull1, self.clipnodes.len(), None)
-                && child_ok(hull2, self.clipnodes.len(), None);
+            // Only the hulls the server collides with must name a node: Quake's hull 3 is not
+            // used (BSP-11.3), nor Hexen II's 6 and 7, which have no size (H2-10.2).
+            let heads_ok = headnode
+                .iter()
+                .take(format.checked_hulls())
+                .enumerate()
+                .all(|(hull, &head)| match hull {
+                    0 => child_ok(head, self.nodes.len(), None),
+                    _ => child_ok(head, self.clipnodes.len(), None),
+                });
             if !heads_ok {
                 return Err(BspError::BadIndex {
                     lump: LumpId::Models,
@@ -1921,7 +2045,7 @@ impl<'a> Bsp<'a> {
                 maxs,
                 origin: vec3_at(chunk, 24),
                 headnode,
-                visleafs: i32_at(chunk, 52),
+                visleafs: i32_at(chunk, at_count(0)),
                 firstface,
                 numfaces,
                 radius: length(corner),

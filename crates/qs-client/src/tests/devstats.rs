@@ -3,7 +3,7 @@
 //! QuakeSpasm's developer statistics as the client takes them (VIEW-7.9 to VIEW-7.13).
 
 use qs_bsp::{
-    BSP_HEADER_LUMPS, BSP_MAX_MAP_HULLS, BSP_NUM_AMBIENTS, Bsp, BspVersion, Leaf, Lump, Model,
+    BSP_HEADER_LUMPS, BSP_HEADNODE_SLOTS, BSP_NUM_AMBIENTS, Bsp, BspVersion, Leaf, Lump, Model,
     Node, Plane,
 };
 use qs_mdl::mdl::{MDL_MAGIC, MDL_VERSION, Mdl};
@@ -190,7 +190,7 @@ fn halves() -> Bsp<'static> {
         mins,
         maxs,
         origin: [0.0; 3],
-        headnode: [0; BSP_MAX_MAP_HULLS],
+        headnode: [0; BSP_HEADNODE_SLOTS],
         visleafs: 0,
         firstface: 0,
         numfaces: 0,

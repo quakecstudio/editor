@@ -693,13 +693,6 @@ magic-number	crates/qs-bsp/src/lib.rs	Bsp::mod_load_planes:16
 magic-number	crates/qs-bsp/src/lib.rs	Bsp::mod_load_submodels:12
 magic-number	crates/qs-bsp/src/lib.rs	Bsp::mod_load_submodels:24
 magic-number	crates/qs-bsp/src/lib.rs	Bsp::mod_load_submodels:3
-magic-number	crates/qs-bsp/src/lib.rs	Bsp::mod_load_submodels:36
-magic-number	crates/qs-bsp/src/lib.rs	Bsp::mod_load_submodels:40
-magic-number	crates/qs-bsp/src/lib.rs	Bsp::mod_load_submodels:44
-magic-number	crates/qs-bsp/src/lib.rs	Bsp::mod_load_submodels:48
-magic-number	crates/qs-bsp/src/lib.rs	Bsp::mod_load_submodels:52
-magic-number	crates/qs-bsp/src/lib.rs	Bsp::mod_load_submodels:56
-magic-number	crates/qs-bsp/src/lib.rs	Bsp::mod_load_submodels:60
 magic-number	crates/qs-bsp/src/lib.rs	Bsp::mod_load_texinfo:0.32
 magic-number	crates/qs-bsp/src/lib.rs	Bsp::mod_load_texinfo:0.49
 magic-number	crates/qs-bsp/src/lib.rs	Bsp::mod_load_texinfo:0.99

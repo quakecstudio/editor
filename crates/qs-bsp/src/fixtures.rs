@@ -83,7 +83,8 @@ pub(crate) struct LeafSpec {
 pub(crate) struct ModelSpec {
     pub(crate) mins: [f32; 3],
     pub(crate) maxs: [f32; 3],
-    pub(crate) headnode: [i32; 4],
+    /// Written as given: 4 for Quake's models, 8 for Hexen II's.
+    pub(crate) headnode: Vec<i32>,
     pub(crate) visleafs: i32,
     pub(crate) firstface: i32,
     pub(crate) numfaces: i32,
@@ -172,7 +173,7 @@ impl Default for BspSpec {
                 ModelSpec {
                     mins: [0.0; 3],
                     maxs: [64.0, 64.0, 0.0],
-                    headnode: [0; 4],
+                    headnode: vec![0; 4],
                     visleafs: 1,
                     firstface: 0,
                     numfaces: 1,
@@ -180,7 +181,7 @@ impl Default for BspSpec {
                 ModelSpec {
                     mins: [0.0; 3],
                     maxs: [64.0, 64.0, 8.0],
-                    headnode: [0; 4],
+                    headnode: vec![0; 4],
                     visleafs: 0,
                     firstface: 0,
                     numfaces: 1,

@@ -328,7 +328,7 @@ impl Collision {
 }
 
 fn brush(set: usize, model: &qs_bsp::Model) -> BrushModel {
-    let [h0, h1, h2, _] = model.headnode;
+    let [h0, h1, h2, ..] = model.headnode;
     BrushModel {
         set,
         heads: [h0, h1, h2],

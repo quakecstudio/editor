@@ -8,7 +8,7 @@ Hammer of Thyrion ([sezero/uhexen2](https://github.com/sezero/uhexen2) at commit
 `cdf6788628638b30fc5be9f739df5e547b381a03`), whose `engine/hexen2/` and `engine/h2shared/` files
 carry id's and Raven Software's copyright lines. Hexen II is a third game beside Quake and
 QuakeWorld, never a change to Quake's: where this spec is silent, Hexen II does what WinQuake
-does. Implemented by `crates/qc-progs` (`Game`), `crates/qc-edict` (`SystemDefs`), `crates/qc-vm`, `crates/qc-builtins`, `crates/qs-vfs` (`Vfs::hexen2`) and `crates/qs-install` (`Title::Hexen2`) for L-91
+does. Implemented by `crates/qc-progs` (`Game`), `crates/qc-edict` (`SystemDefs`), `crates/qc-vm`, `crates/qc-builtins`, `crates/qs-vfs` (`Vfs::hexen2`), `crates/qs-install` (`Title::Hexen2`) and `crates/qs-bsp` (`BspFormat::Hexen2`) for L-91
 ([#1171](https://github.com/quakecstudio/editor/issues/1171)); the sections that follow the
 program file and its system definitions are added as the port reaches them.
 
@@ -703,3 +703,50 @@ names; the sizes and MD5 checksums in the comments beside `pakdata`, `demo_pakda
   `pak0.pak` and `pak2.pak` are the OEM 1.10 rows; and the demo when `pak0.pak` is the 1.11
   demo's, the editions H2-8.7 finds by directory CRC. It reports no missing file: H2-8 says
   what is wrong with an install when the game starts.
+
+## H2-10 The map format
+
+**Source:** `common/bspfile.h`, `MAX_MAP_HULLS`, `dmodel_t`; `engine/h2shared/sv_model.c`,
+`Mod_LoadSubmodels`, `Mod_MakeHulls`, `Mod_LoadBrushModel`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`).
+
+| Offset | Size | Type | Field |
+| --- | --- | --- | --- |
+| 0 | 12 | `float[3]` | `mins` |
+| 12 | 12 | `float[3]` | `maxs` |
+| 24 | 12 | `float[3]` | `origin` |
+| 36 | 32 | `int[8]` | `headnode` |
+| 68 | 4 | `int` | `visleafs` |
+| 72 | 4 | `int` | `firstface` |
+| 76 | 4 | `int` | `numfaces` |
+
+### Behaviour
+
+- **H2-10.1** Hexen II's maps are BSP29 with Quake's lumps (BSP-1) but for the models:
+  `#define MAX_MAP_HULLS 8`, so `dmodel_t`, `int headnode[MAX_MAP_HULLS];` among Quake's
+  other fields, is 80 bytes, and `Mod_LoadSubmodels` reads all eight head nodes,
+  `for (j = 0; j < MAX_MAP_HULLS; j++) out->headnode[j] = LittleLong (in->headnode[j]);`.
+  The version number is Quake's, so the file does not say which game it is for: the reader
+  is told. A model lump whose size is not a multiple of the game's model size fails to load
+  with BSP-1.4's error, `Host_Error ("%s: funny lump size in %s", ...)` in uHexen2.
+- **H2-10.2** `Mod_LoadBrushModel` gives hull 0 `bm->headnode[0]` and hulls 1 to 7
+  `bm->headnode[j]` and checks none of them. This reader requires the head nodes of hulls 0
+  to 5, the hulls `Mod_MakeHulls` sizes, to name a node or clipnode, as it requires Quake's
+  hulls 0 to 2, hull 3 being unused (BSP-11.3); hulls 6 and 7 have no size, so their head
+  nodes are not checked.
+- **H2-10.3** `Mod_MakeHulls` sizes hull 1, the player's, (-16, -16, -24) to (16, 16, 32)
+  as Quake's; hull 2, `//scorpion`, (-24, -24, -20) to (24, 24, 20); hull 3, `//crouch`,
+  (-16, -16, -12) to (16, 16, 16); hull 4, `//hydra`, (-8, -8, -8) to (8, 8, 8) outside the
+  HexenWorld build (`#ifdef H2W`, (-40, -40, -42) to (40, 40, 42)); and hull 5, `//golem`,
+  (-48, -48, -50) to (48, 48, 50).
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `BSP_H2_MAX_MAP_HULLS` | 8 | `common/bspfile.h`, `MAX_MAP_HULLS` |
+| `BSP_H2_MODEL_SIZE` | 80 | `common/bspfile.h`, `sizeof(dmodel_t)` |
+| `BSP_H2_HULL2_MINS`, `BSP_H2_HULL2_MAXS` | (-24, -24, -20), (24, 24, 20) | `engine/h2shared/sv_model.c`, `Mod_MakeHulls` |
+| `BSP_H2_HULL3_MINS`, `BSP_H2_HULL3_MAXS` | (-16, -16, -12), (16, 16, 16) | `engine/h2shared/sv_model.c`, `Mod_MakeHulls` |
+| `BSP_H2_HULL4_MINS`, `BSP_H2_HULL4_MAXS` | (-8, -8, -8), (8, 8, 8) | `engine/h2shared/sv_model.c`, `Mod_MakeHulls` |
+| `BSP_H2_HULL5_MINS`, `BSP_H2_HULL5_MAXS` | (-48, -48, -50), (48, 48, 50) | `engine/h2shared/sv_model.c`, `Mod_MakeHulls` |
