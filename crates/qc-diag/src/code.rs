@@ -672,11 +672,13 @@ pub enum Code {
     W0326,
     /// "NAME differs in case from the file it opens, STORED" (QCD-7.16).
     W0402,
+    /// What GMQCC says of its settings file, which it calls an error and builds on (QCD-7.122).
+    W0403,
 }
 
 impl Code {
     /// Every code, in order.
-    pub const ALL: [Self; 297] = [
+    pub const ALL: [Self; 298] = [
         Self::E0101,
         Self::E0102,
         Self::E0103,
@@ -974,6 +976,7 @@ impl Code {
         Self::W0325,
         Self::W0326,
         Self::W0402,
+        Self::W0403,
     ];
 
     /// The code as written in messages, such as `E0101`.
@@ -1151,6 +1154,7 @@ impl Code {
             Self::W0312 => "W0312",
             Self::W0313 => "W0313",
             Self::W0402 => "W0402",
+            Self::W0403 => "W0403",
             Self::W0314 => "W0314",
             Self::W0315 => "W0315",
             Self::W0316 => "W0316",
@@ -1389,7 +1393,8 @@ impl Code {
             | Self::W0263
             | Self::W0264
             | Self::W0265
-            | Self::W0402 => false,
+            | Self::W0402
+            | Self::W0403 => false,
             Self::E0101
             | Self::E0102
             | Self::E0103

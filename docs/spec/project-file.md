@@ -204,6 +204,11 @@ command = "+hook"
   Quake-Tools@`c0d1b91c74eb654365ac7755bc837e497caaca73`, `qcc/qcc.c`, `main`; `qcc/cmdlib.c`,
   `CheckParm`; fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`, `engine/qclib/qccmain.c`,
   `QCC_PR_CommandLinePrecompilerOptions`, `QCC_main`; `engine/qclib/qcctui.c`, `main`.
+- **PRJ-2.19** A GMQCC module reads GMQCC's settings file in its source's directory, where GMQCC
+  runs: the file the last `-config=FILE` of its options names, or `gmqcc.ini`, else `gmqcc.cfg`
+  (GMQ-35.1). Each setting is the option that makes it, after the module's options, and GMQCC's
+  message of the file is the warning `W0403` at the line it names, in the file it names
+  (`QCD-7.122`); a module with no such file reads nothing more.
 
 ## PRJ-3 Modules and output paths
 

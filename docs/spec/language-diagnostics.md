@@ -565,6 +565,8 @@ differs from what it appears to say, most of them listed by id itself in the `qc
 - **QCD-7.16** `W0402` "NAME differs in case from the file it opens, STORED": a list entry,
   `#include` or `#includelist` entry opened a file whose stored name differs in case from the
   name, so a case-sensitive file system would not open it (PRJ-7.2).
+- **QCD-7.122** `W0403` "TEXT": what GMQCC says of its settings file, `FILE:LINE:0: error: TEXT`,
+  which it prints and builds on (GMQ-35.3, PRJ-2.19).
 - **QCD-7.17** `W0311` "NAME is builtin #N, which ENGINE does not have": a call of a builtin
   the project's target engine lacks, at the callee's name (ENGT-4.1).
 - **QCD-7.18** `W0203` "Missing semicolon at end of definition": under an FTEQCC profile, a

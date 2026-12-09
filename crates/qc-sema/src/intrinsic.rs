@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2012, 2013, 2014, 2015 Dale Weiler, Wolfgang Bumiller
+// Copyright (C) 2026 QuakeC Studio contributors
 
 //! GMQCC's intrinsics (GMQ-33): the functions `intrin.cpp` builds as a program names them, each
 //! `__builtin_NAME`, most also found by an alias, the bare `NAME`, when the program has no
@@ -413,28 +415,22 @@ pub struct IntrinsicFiles {
     pub definitions: String,
 }
 
-/// Why an intrinsic a module names is not made.
+/// An intrinsic a module names that is not made: one it calls, `name`, is no builtin of the
+/// program's and no intrinsic (GMQ-33.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Unmade {
-    /// "need function `NAME', compiler depends on it for `__builtin_X'" (GMQ-33.4).
-    Missing { name: String, from: Intrinsic },
-    /// `__builtin_atanh`, whose body returns nothing, which its generation reports: "failed to
-    /// generate function __builtin_atanh" (GMQ-33.8).
-    Failed(Intrinsic),
+pub(crate) struct Unmade {
+    name: String,
+    from: Intrinsic,
 }
 
 impl Unmade {
-    /// GMQCC's message.
+    /// GMQCC's message, "need function `NAME', compiler depends on it for `__builtin_X'".
     pub(crate) fn message(&self) -> String {
-        match self {
-            Self::Missing { name, from } => format!(
-                "need function `{name}', compiler depends on it for `{PREFIX}{}'",
-                from.short()
-            ),
-            Self::Failed(intrinsic) => {
-                format!("failed to generate function {}", intrinsic.name())
-            }
-        }
+        format!(
+            "need function `{}', compiler depends on it for `{PREFIX}{}'",
+            self.name,
+            self.from.short()
+        )
     }
 }
 
@@ -456,10 +452,6 @@ impl IntrinsicFiles {
                     continue;
                 }
                 made.insert(intrinsic);
-                if intrinsic == Intrinsic::Atanh {
-                    unmade.push((root, Unmade::Failed(intrinsic)));
-                    continue;
-                }
                 for &name in intrinsic.dependencies() {
                     if builtin(name) {
                         continue;
@@ -468,7 +460,7 @@ impl IntrinsicFiles {
                         Some(dependency) => stack.push(dependency),
                         None => unmade.push((
                             root,
-                            Unmade::Missing {
+                            Unmade {
                                 name: name.to_owned(),
                                 from: intrinsic,
                             },

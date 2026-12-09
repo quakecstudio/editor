@@ -228,8 +228,8 @@ fn a_return_without_value_warns_with_no_error() {
 }
 
 // spec GMQ-34.7: a statement after its block ends that starts no label is "unreachable
-// statement", a warning, and is made of nothing; a local with no value, `;` and a block of
-// neither are no statements
+// statement", a warning, and is made of nothing; a local with no value, a `const` local with
+// a constant value, a `static` local, `;` and a block of none of them are no statements
 // spec QCD-7.121: W0326 "unreachable statement"
 #[test]
 fn a_statement_after_the_end_is_unreachable() {
@@ -239,12 +239,17 @@ fn a_statement_after_the_end_is_unreachable() {
         diagnostics("float f() {\n return 1;\n float y = 2, z = 3;\n}"),
         [unreachable(Code::W0326), unreachable(Code::W0326),]
     );
+    let stored = "float f(float a) { return 1; const float x = a; }";
+    assert_eq!(diagnostics(stored), one);
     let ended = "float f(float x) { if (x) return 1; else return 2; return 3; }";
     assert_eq!(diagnostics(ended), one);
     for none in [
         "float f(float a) {\n return 1;\n float y;\n}",
         "float f(float a) {\n return 1;\n { }\n}",
         "float f(float a) {\n return 1;\n { float q; }\n}",
+        "float f() { return 1; const float x = 1; }",
+        "float f() { return 1; const float x = 1 + 2; }",
+        "float f() { return 1; static float x = 1; }",
     ] {
         assert_eq!(diagnostics(none), [], "{none}");
     }
@@ -408,4 +413,15 @@ fn an_accumulated_body_reports_in_its_own_file() {
         .map(|d| (d.file, d.diagnostic.code))
         .collect();
     assert_eq!(found, [(crate::FileId::new(1), Code::W0326)]);
+}
+
+// spec GMQ-34.8: `-debug`, `-dump` and `-dumpfin` leave a block named as it is without them
+#[test]
+fn the_dump_options_leave_the_names() {
+    for option in ["-debug", "-dump", "-dumpfin"] {
+        let entry = compiled("float f() { }", &[option]);
+        assert_eq!(entry, fails("entry"), "{option}");
+        let merged = compiled("float f(float a) { if (a) return 1; }", &[option]);
+        assert_eq!(merged, fails(""), "{option}");
+    }
 }

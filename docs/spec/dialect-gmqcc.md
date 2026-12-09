@@ -583,6 +583,11 @@ _scores[MAX_SCORE];`, `#define scores(this) _scores[(this).m_id]`), used as
   `(op->prec < olast->prec) || (op->assoc == ASSOC_LEFT && op->prec <= olast->prec)`. So `a ** b
   ** c` is `a ** (b ** c)`, and since a prefix operator has the priority of `**`, `-a ** b` is
   `-(a ** b)`, where `-a * b` is `(-a) * b`.
+- **GMQ-24.4** A call, `.` and `[` are one left-associative priority in every standard's table
+  (`{ ".", 2, opid1('.'), ASSOC_LEFT, 17, 0, false}, { "(", 0, opid1('('), ASSOC_LEFT, 17, 0,
+  false}, /* function call */`), so a field or an element read from a call's value is called:
+  `fe().th();` of an `entity() fe` and a `.void() th` calls `th` of the entity `fe` returns, where
+  FTEQCC ends the expression before the second `(` (FTEF-32.40).
 
 ## GMQ-25 Exponentiation's code
 
@@ -823,9 +828,11 @@ WARN_MISSING_RETURN_VALUES, true)`, at the commit above. GMQCC's test `exponenti
   reached from its first block (GMQ-34.2): "control reaches end of non-void function
   (`__builtin_atanh`) via entry", at the place the program first names it, whatever it is called
   with. GMQCC makes it there (`m_parser->functions.push_back(func)`), so it is generated after
-  the function that first names it and before the next (GMQ-34.1); under `-std=gmqcc` the error
-  fails it, "failed to generate function __builtin_atanh", and no function after it is
-  generated.
+  the function that first names it and before the next (GMQ-34.1), each of its findings reported
+  at that place; under `-std=gmqcc` the error fails it, "failed to generate function
+  __builtin_atanh", and no function after it is generated. A report that does not fail it
+  (`-Wno-error`, `-Wno-missing-return-values`) leaves it a function of the program, with the
+  intrinsics it calls.
 
 ## GMQ-34 Code generation's checks
 
@@ -897,6 +904,49 @@ first, with `-std=gmqcc` and the options it names.
   stops any function being generated (GMQ-34.1).
 - **GMQ-34.7** A statement of a block after the block has ended that does not start a label (a
   label, or a block whose first statement starts one) is "unreachable statement"
-  (`unreachable-code`; `QCD-4.91`, `QCD-7.121`) and makes no code. A local with no value, `;`
-  and a block of neither are no statements of a block; each local given a value is one.
+  (`unreachable-code`; `QCD-4.91`, `QCD-7.121`) and makes no code. A local with no value, a
+  `const` local whose value is a constant, a `static` local (`parse_variable` makes their values
+  initial values, no expression), `;` and a block of none of them are no statements of a block;
+  each other local given a value is one, reported where its statement starts.
   `float f() { return 1; float y = 2, z = 3; }` reports two.
+- **GMQ-34.8** Divergence: with `-debug`, `-dump` or `-dumpfin`, `ast_function::makeLabel` names
+  each block and value GMQCC's IR makes `PREFIX` and a count of them all
+  (`if (!OPTS_OPTION_BOOL(OPTION_DUMP) && !OPTS_OPTION_BOOL(OPTION_DUMPFIN) &&
+  !OPTS_OPTION_BOOL(OPTION_DEBUG)) { return nullptr; }`), so "via LABEL" names a block such as
+  `endif12`. The count numbers GMQCC's own IR, which these options print for GMQCC's developers
+  and which our compiler does not make; our report names the block as it is without them.
+
+## GMQ-35 The settings file
+
+**Source:** `opts.cpp`, `opts_ini_init`, `opts_ini_parse`, `opts_ini_load`, `opts_ini_bool`,
+`opts_ini_next`; `opts.def`; `main.cpp`, `options_parse` (`-config=`), at the commit above.
+
+### Behaviour
+
+- **GMQ-35.1** After its command line GMQCC reads one settings file in the directory it runs in:
+  the one the last `-config=FILE` names (`options_long_gcc("config", ...)`, only `-config=FILE`),
+  else `gmqcc.ini`, else `gmqcc.cfg` (`if (!(ini = fopen((file = "gmqcc.ini"), "r"))) if (!(ini
+  = fopen((file = "gmqcc.cfg"), "r"))) return;`). Its settings come after the command line's.
+- **GMQ-35.2** A line, its spaces trimmed (a byte-order mark first skipped), that starts `;` or
+  `#` is a comment; `[NAME]` starts a section; `NAME = VALUE` or `NAME : VALUE`, `VALUE` ending
+  at a `;` after a space, is a setting of the section. A setting whose name is one of `opts.def`'s,
+  written exactly so (`DARKPLACES_STRING_TABLE_BUG`, not `darkplaces-string-table-bug`), sets it:
+  under `[flags]` a flag, as `-fNAME`; under `[warnings]` a warning, as `-WNAME`; under `[errors]`
+  a warning's error, as `-Werror-NAME`; under `[optimizations]` an optimization, as `-ONAME`. The
+  value `true`, or a number (`strtol`) that is not 0, sets it on, and anything else off, as the
+  option's `no-` form.
+- **GMQ-35.3** GMQCC prints `FILE:LINE:0: error: TEXT` of the file when a line is a setting, or
+  is none of the forms above, and builds on: `LINE` is the first such line, since a setting's
+  load always returns its text (`vec_push(error, '\0'); return error;`), empty when it has no
+  problem; `TEXT` is the last setting's: "invalid_section `NAME`" of a section other than
+  `includes`, `flags`, `warnings` and `optimizations` (so of `[errors]` with a name it does not
+  have), or "invalid_variable `NAME` in section: `SECTION`". A file with neither prints nothing.
+- **GMQ-35.4** Under `[includes]`, a line names a file, read as the first is, its settings in their
+  place; `FILE` is then the last file opened, and `TEXT` "failed to open file `NAME' for
+  inclusion" of one that is not. The included file is read with the include's text as its error
+  handle (`opts_ini_parse(file, &opts_ini_load, &error, parse_file)`), so the include's text is
+  the included file's last setting's, and the "expected something" appended after it shows only
+  when the included file had a line of no setting and no setting.
+- **GMQ-35.5** Divergence: a file that includes one being read makes GMQCC read it again without
+  end; we read nothing more of it.
+

@@ -1078,7 +1078,6 @@ impl Sources<'_> {
             builtin_functions: HashMap::new(),
             intrinsics: options.intrinsics,
             wanted_intrinsics: Vec::new(),
-            failed_intrinsics: Vec::new(),
             gmqcc: options.gmqcc,
             generation: Vec::new(),
             members: files
@@ -1314,8 +1313,6 @@ struct Resolver<'a> {
     /// Each GMQCC intrinsic the module names that no file declares, where it is first named
     /// (GMQ-33.1).
     wanted_intrinsics: Vec<(Intrinsic, Location)>,
-    /// Each intrinsic named whose code fails to generate, by the one named (GMQ-33.8).
-    failed_intrinsics: Vec<(Intrinsic, Intrinsic)>,
     /// Under GMQCC, what the command line sets for its code generation's checks (GMQ-34).
     gmqcc: qc_preproc::GmqccCodegen,
     /// The functions GMQCC generates, in the order it made them (GMQ-34.1).

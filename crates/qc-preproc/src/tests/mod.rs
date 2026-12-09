@@ -1122,6 +1122,7 @@ mod directives;
 mod flags;
 mod fteqcc;
 mod gmqcc_codegen;
+mod gmqcc_config;
 mod graph;
 mod lines;
 mod load;

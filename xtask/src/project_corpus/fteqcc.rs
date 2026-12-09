@@ -299,6 +299,7 @@ mod tests {
             fixed: Vec::new(),
             options: Vec::new(),
             graph,
+            settings_files: Vec::new(),
         };
         let reported = reported_entries(&module);
         assert_eq!(

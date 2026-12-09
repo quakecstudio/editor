@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2012, 2013, 2014, 2015 Dale Weiler, Wolfgang Bumiller
+// Copyright (C) 2026 QuakeC Studio contributors
 
 //! What GMQCC's code generation reports of a function's blocks (GMQ-34): a statement no block
 //! reaches, and the end of a function that returns a value reached with none. It generates the
 //! functions in the order the program defines them and stops at the first that fails.
+
+use std::collections::HashMap;
 
 use qc_diag::{Code, Span};
 use qc_preproc::{DeadCodeFolding, GmqccCodegen, GmqccReport, LogicJumps};
@@ -11,9 +15,9 @@ use qc_syntax::ast::BinaryOp;
 use super::{MAX_TYPEDEF_DEPTH, Resolver};
 use crate::cast::ConstType;
 use crate::check::TypedBody;
-use crate::intrinsic::{Intrinsic, Unmade};
+use crate::intrinsic::Intrinsic;
 use crate::symbol::{DefId, FileId, Location};
-use crate::tree::{Expr, IfTest, Init, Kind, Node, NodeId, Outcome, Stmt, Tree};
+use crate::tree::{Expr, IfTest, Kind, Node, NodeId, Outcome, Stmt, Tree};
 use crate::ty::{SimpleType, Type};
 
 /// A function GMQCC generates, in the order its parser made them (`parser->functions`).
@@ -21,7 +25,7 @@ use crate::ty::{SimpleType, Type};
 pub(in crate::resolve) enum Generated {
     /// A function the program defines with a body, in its compiled file.
     Body(DefId, FileId),
-    /// An intrinsic, made where the program first names it (GMQ-33.1).
+    /// An intrinsic, made where the program first names it (GMQ-33.1, GMQ-34.1).
     Intrinsic(Intrinsic, Location),
 }
 
@@ -81,8 +85,8 @@ impl Block {
 /// What generating one function found, in order.
 #[derive(Debug, PartialEq, Eq)]
 enum Finding {
-    /// "unreachable statement", at the statement of the function's body at that index.
-    Unreachable(usize, Span),
+    /// "unreachable statement", at the statement in that file.
+    Unreachable(FileId, Span),
     /// "control reaches end of non-void function (`NAME`) via LABEL".
     EndReached(String),
 }
@@ -90,8 +94,8 @@ enum Finding {
 /// GMQ-34.2 to GMQ-34.5: one function's code, block by block.
 struct Blocks<'t> {
     tree: &'t Tree,
-    /// Which of the function's bodies `tree` is.
-    body: usize,
+    /// The file `tree` is in.
+    file: FileId,
     options: GmqccCodegen,
     block: Block,
     /// For each loop and switch a statement is in, whether a `break` left it.
@@ -106,13 +110,17 @@ impl<'t> Blocks<'t> {
     /// `[[accumulate]]` body's going on from the end of the one before; and what its end
     /// reports: reached with no `return` and no `return =` (`m_return_value`) in a function that
     /// returns a value, when the last block is `entry` or a jump goes to it.
-    fn generate(trees: &[&'t Tree], options: GmqccCodegen, value: Returns) -> Vec<Finding> {
-        let Some(&first) = trees.first() else {
+    fn generate(
+        bodies: &[(FileId, &'t Tree)],
+        options: GmqccCodegen,
+        value: Returns,
+    ) -> Vec<Finding> {
+        let Some(&(file, first)) = bodies.first() else {
             return Vec::new();
         };
         let mut blocks = Self {
             tree: first,
-            body: 0,
+            file,
             options,
             block: Block {
                 name: BlockName::Entry,
@@ -124,9 +132,9 @@ impl<'t> Blocks<'t> {
             findings: Vec::new(),
         };
         let mut returns_set = false;
-        for (body, &tree) in trees.iter().enumerate() {
+        for &(file, tree) in bodies {
             blocks.tree = tree;
-            blocks.body = body;
+            blocks.file = file;
             blocks.statements(tree.statements());
             returns_set |= tree.assigns_return();
         }
@@ -154,8 +162,8 @@ impl<'t> Blocks<'t> {
 
     /// `ast_block::codegen`: each statement, but one after a block's end that starts no label,
     /// which is "unreachable statement" and made of nothing. A statement that makes no
-    /// expression, `;`, a local with no value or a block of none, is no statement of the
-    /// block's.
+    /// expression, `;`, a local whose value is not stored or a block of none, is no statement
+    /// of the block's.
     fn statements(&mut self, ids: &[NodeId]) {
         for &id in ids {
             let Some(node) = self.node(id) else { continue };
@@ -166,12 +174,12 @@ impl<'t> Blocks<'t> {
             if node.kind == Kind::Stmt(Stmt::Local) {
                 let tree = self.tree;
                 for local in node.children.iter().filter_map(|&id| tree.node(id)) {
-                    if matches!(local.kind, Kind::Local(Init::Absent)) {
+                    if !matches!(local.kind, Kind::Local(init) if init.is_stored()) {
                         continue;
                     }
                     if self.block.ended == Ended::Final {
                         self.findings
-                            .push(Finding::Unreachable(self.body, node.span));
+                            .push(Finding::Unreachable(self.file, node.span));
                     } else {
                         self.expressions(&local.children);
                     }
@@ -180,7 +188,7 @@ impl<'t> Blocks<'t> {
             }
             if self.block.ended == Ended::Final && !self.starts_a_label(node) {
                 self.findings
-                    .push(Finding::Unreachable(self.body, node.span));
+                    .push(Finding::Unreachable(self.file, node.span));
                 continue;
             }
             self.statement(node);
@@ -192,8 +200,9 @@ impl<'t> Blocks<'t> {
         match node.kind {
             Kind::Stmt(Stmt::Empty) => false,
             Kind::Stmt(Stmt::Local) => node.children.iter().any(|&id| {
-                self.node(id)
-                    .is_some_and(|local| !matches!(local.kind, Kind::Local(Init::Absent)))
+                self.node(id).is_some_and(
+                    |local| matches!(local.kind, Kind::Local(init) if init.is_stored()),
+                )
             }),
             Kind::Stmt(Stmt::Block) => node
                 .children
@@ -516,6 +525,15 @@ enum Returns {
     Value,
 }
 
+/// Where a function's findings are reported.
+#[derive(Clone, Copy)]
+enum Reported {
+    /// At its own places: its definition, and each statement where it is.
+    Own,
+    /// All at one place: an intrinsic's, where the program first names it (GMQ-33.8).
+    At(Location),
+}
+
 /// How generating a function ended.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Generation {
@@ -541,24 +559,36 @@ impl Resolver<'_> {
             return;
         }
         let generation = std::mem::take(&mut self.generation);
-        let mut made: Vec<DefId> = Vec::new();
+        let mut files: HashMap<DefId, Vec<FileId>> = HashMap::new();
+        for generated in &generation {
+            if let Generated::Body(def, file) = *generated {
+                files.entry(def).or_default().push(file);
+            }
+        }
+        let mut earlier: HashMap<DefId, Vec<usize>> = HashMap::new();
+        for (at, &(owner, _)) in self.index.earlier_bodies.iter().enumerate() {
+            earlier.entry(owner).or_default().push(at);
+        }
         for &generated in &generation {
             let outcome = match generated {
-                // An `[[accumulate]]` body adds to the function its first body made.
-                Generated::Body(def, _) if made.contains(&def) => Generation::Done,
-                Generated::Body(def, _) => {
-                    made.push(def);
-                    let files: Vec<FileId> = generation
-                        .iter()
-                        .filter_map(|g| match *g {
-                            Generated::Body(owner, file) if owner == def => Some(file),
-                            Generated::Body(..) | Generated::Intrinsic(..) => None,
-                        })
-                        .collect();
-                    self.generate_body(def, &files)
-                }
+                Generated::Body(def, _) => match files.remove(&def) {
+                    Some(files) => {
+                        let earlier = earlier.get(&def).map_or(&[][..], Vec::as_slice);
+                        self.generate_body(def, &files, earlier, Reported::Own)
+                    }
+                    // An `[[accumulate]]` body adds to the function its first body made, and an
+                    // intrinsic's body is made where the program first names it.
+                    None => Generation::Done,
+                },
                 Generated::Intrinsic(intrinsic, location) => {
-                    self.generate_intrinsic(intrinsic, location)
+                    let def = self.intrinsic_def(intrinsic);
+                    match def.and_then(|def| Some((def, files.remove(&def)?))) {
+                        Some((def, files)) => {
+                            let earlier = earlier.get(&def).map_or(&[][..], Vec::as_slice);
+                            self.generate_body(def, &files, earlier, Reported::At(location))
+                        }
+                        None => Generation::Done,
+                    }
                 }
             };
             if outcome == Generation::Failed {
@@ -567,13 +597,24 @@ impl Resolver<'_> {
         }
     }
 
-    /// Generates the function `def`, whose bodies are in `files`, in order.
-    fn generate_body(&mut self, def: DefId, files: &[FileId]) -> Generation {
+    /// Generates the function `def`, whose bodies are in `files`, in order: those of
+    /// `earlier_bodies` at `earlier`, then its last; each finding reported where `reported`
+    /// says.
+    fn generate_body(
+        &mut self,
+        def: DefId,
+        files: &[FileId],
+        earlier: &[usize],
+        reported: Reported,
+    ) -> Generation {
         let Some(definition) = self.index.def(def) else {
             return Generation::Done;
         };
         let name = definition.name.clone();
-        let location = definition.location;
+        let location = match reported {
+            Reported::Own => definition.location,
+            Reported::At(location) => location,
+        };
         let returns = match &definition.ty {
             Type::Function(function) => {
                 match self.resolved_deep(&function.ret, MAX_TYPEDEF_DEPTH) {
@@ -583,22 +624,25 @@ impl Resolver<'_> {
             }
             _ => Returns::Void,
         };
-        let trees: Vec<&Tree> = self
-            .index
-            .earlier_bodies
+        let bodies: Vec<(FileId, &Tree)> = earlier
             .iter()
-            .filter(|&&(owner, _)| owner == def)
+            .filter_map(|&at| self.index.earlier_bodies.get(at))
             .map(|(_, body)| body)
             .chain(self.index.bodies.get(&def))
             .map(TypedBody::tree)
+            .zip(files)
+            .map(|(tree, &file)| (file, tree))
             .collect();
-        let findings = Blocks::generate(&trees, self.gmqcc, returns);
+        let findings = Blocks::generate(&bodies, self.gmqcc, returns);
         for finding in findings {
             let (report, codes, at, message) = match finding {
-                Finding::Unreachable(body, span) => (
+                Finding::Unreachable(file, span) => (
                     self.gmqcc.unreachable_code,
                     (Code::E0387, Code::W0326),
-                    self.at(files.get(body).copied().unwrap_or(FileId::new(0)), span),
+                    match reported {
+                        Reported::Own => self.at(file, span),
+                        Reported::At(location) => location,
+                    },
                     "unreachable statement".to_owned(),
                 ),
                 Finding::EndReached(label) => (
@@ -613,27 +657,6 @@ impl Resolver<'_> {
                 self.report(Code::E0384, location, message);
                 return Generation::Failed;
             }
-        }
-        Generation::Done
-    }
-
-    /// GMQ-33.8: an intrinsic whose code fails to generate, `atanh`'s, reports its end reached at
-    /// the place the program first names it.
-    fn generate_intrinsic(&mut self, intrinsic: Intrinsic, location: Location) -> Generation {
-        let Some(&(_, failing)) = self
-            .failed_intrinsics
-            .iter()
-            .find(|&&(root, _)| root == intrinsic)
-        else {
-            return Generation::Done;
-        };
-        let name = failing.name();
-        let message = format!("control reaches end of non-void function (`{name}`) via entry");
-        let report = self.gmqcc.missing_return_values;
-        let codes = (Code::E0385, Code::W0324);
-        if self.gmqcc_report(report, codes, location, message) == Generation::Failed {
-            self.report(Code::E0384, location, Unmade::Failed(failing).message());
-            return Generation::Failed;
         }
         Generation::Done
     }

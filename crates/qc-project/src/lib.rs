@@ -27,6 +27,7 @@ pub use graph::{
 pub use manifest::{Action, ActionFault, Binding, Impulse, ManifestError, Task, tasks};
 use options::{CompilerOptions, OptionError};
 pub use qc_lexer::Code;
+use qc_preproc::GmqccConfig;
 pub use qc_preproc::{FileRules, FsLoader, Loader, MemoryLoader, normalize};
 
 use std::collections::VecDeque;
@@ -194,6 +195,55 @@ pub struct Module {
     pub options: Vec<String>,
     /// The files it compiles, in order.
     pub graph: FileGraph,
+    /// Under GMQCC, each settings file it looks for or reads (PRJ-2.19): editing one changes
+    /// its options.
+    pub settings_files: Vec<PathBuf>,
+}
+
+impl Module {
+    /// GMQ-35, PRJ-2.19: under GMQCC, the settings file GMQCC reads in its source's directory,
+    /// where it runs, after its command line: each setting an option after the module's own, and
+    /// GMQCC's message of the file a warning at its line.
+    fn read_gmqcc_config<L: Loader>(&mut self, loader: &mut L) {
+        if self.dialect != Dialect::Gmqcc {
+            return;
+        }
+        let dir = self
+            .src
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .to_path_buf();
+        let mut looked = Vec::new();
+        let found = GmqccConfig::file_of(&self.options)
+            .into_iter()
+            .find_map(|name| {
+                let path = normalize(&dir.join(&name));
+                let text = loader.load(&path);
+                looked.push(path);
+                Some((name, text.ok()?))
+            });
+        let Some((name, text)) = found else {
+            self.settings_files = looked;
+            return;
+        };
+        let mut open = |file: &str| {
+            let path = normalize(&dir.join(file));
+            let text = loader.load(&path).ok();
+            looked.push(path);
+            text
+        };
+        let config = GmqccConfig::read(&name, &text, &mut open);
+        self.settings_files = looked;
+        self.options.extend(config.options);
+        if let Some(message) = config.message {
+            self.graph.diagnostics.push(Diagnostic {
+                code: Code::W0403,
+                message: message.text,
+                file: normalize(&dir.join(message.file)),
+                line: u32::try_from(message.line).unwrap_or(u32::MAX),
+            });
+        }
+    }
 }
 
 /// An opened project.
@@ -519,7 +569,11 @@ fn from_manifest<L: Loader>(
             fixed: module.fixed,
             options,
             graph,
+            settings_files: Vec::new(),
         });
+        if let Some(module) = out.last_mut() {
+            module.read_gmqcc_config(loader);
+        }
     }
     Ok(Project {
         root: root.to_path_buf(),
@@ -624,7 +678,11 @@ fn bare<L: Loader>(
             fixed: Vec::new(),
             options: opening.options.to_vec(),
             graph,
+            settings_files: Vec::new(),
         });
+        if let Some(module) = modules.last_mut() {
+            module.read_gmqcc_config(loader);
+        }
     }
     Project {
         root: root.to_path_buf(),

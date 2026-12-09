@@ -32,6 +32,7 @@ mod fte_pragma;
 mod fte_print;
 pub(crate) mod fte_tables;
 mod fte_warning;
+mod gmqcc_config;
 mod gmqcc_options;
 mod source;
 
@@ -56,6 +57,7 @@ pub use fte_pragma::FlagSettings;
 pub use fte_print::{MessageStyle, Verbosity};
 pub use fte_tables::{FteFlag, is_opcode_name};
 pub use fte_warning::{FteWarning, WarningAction, WarningSettings};
+pub use gmqcc_config::{GMQCC_CONFIG_FILES, GmqccConfig, GmqccConfigMessage};
 pub use gmqcc_options::{DeadCodeFolding, GmqccCodegen, GmqccReport, LogicJumps};
 pub use source::TextOrigin;
 pub use source::{

@@ -10,6 +10,7 @@ mod exponentiation;
 mod goto_and_labels;
 mod intrinsics;
 mod length_operator;
+mod operators;
 mod output_format;
 mod parameter_names;
 mod ternaries;

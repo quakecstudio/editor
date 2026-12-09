@@ -947,6 +947,7 @@ impl<'a> Resolver<'a> {
                     }
                     self.use_defs.insert(use_.span.start, def);
                     self.index.refs.push(Reference { location, def });
+                    self.name_intrinsic(def, location);
                 }
                 Found::Nothing => {}
                 Found::Intrinsic => {

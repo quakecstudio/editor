@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2012, 2013, 2014, 2015 Dale Weiler, Wolfgang Bumiller
+// Copyright (C) 2026 QuakeC Studio contributors
 
 //! The GMQCC intrinsics a module names (GMQ-33): a name no definition has that is an
 //! intrinsic's is the intrinsic's function once its file declares it, and until then is wanted,
@@ -6,8 +8,9 @@
 
 use qc_diag::{Code, Span};
 
+use super::generation::Generated;
 use super::{Found, ModuleIndex, Resolver};
-use crate::intrinsic::{DEBUG_TYPESTRING, Intrinsic, IntrinsicFiles, Intrinsics, Spelling, Unmade};
+use crate::intrinsic::{DEBUG_TYPESTRING, Intrinsic, IntrinsicFiles, Intrinsics, Spelling};
 use crate::symbol::{DefId, FileId, Location};
 
 impl Resolver<'_> {
@@ -64,15 +67,31 @@ impl Resolver<'_> {
     pub(in crate::resolve) fn want_intrinsic(&mut self, intrinsic: Intrinsic, location: Location) {
         if self.wanted_intrinsics.iter().all(|&(i, _)| i != intrinsic) {
             self.wanted_intrinsics.push((intrinsic, location));
-            // GMQ-34.1: made where it is first named, generated after the function naming it.
-            self.generation
-                .push(super::generation::Generated::Intrinsic(intrinsic, location));
         }
     }
 
-    /// GMQ-33.1, GMQ-33.4, GMQ-33.8: the files that make each wanted intrinsic and those it
-    /// calls, `func_self` taking the program's builtin of a name first; or the errors of those
-    /// it cannot make, each at the place its intrinsic is first named.
+    /// GMQ-34.1: a reference at `location` to `def`, the function of an intrinsic, makes it
+    /// there the first time, so it is generated after the function naming it.
+    pub(in crate::resolve) fn name_intrinsic(&mut self, def: DefId, location: Location) {
+        if !self.profile.gmqcc() {
+            return;
+        }
+        let Some(intrinsic) = self.intrinsic_of(def) else {
+            return;
+        };
+        let named = self
+            .generation
+            .iter()
+            .any(|g| matches!(*g, Generated::Intrinsic(i, _) if i == intrinsic));
+        if !named {
+            self.generation
+                .push(Generated::Intrinsic(intrinsic, location));
+        }
+    }
+
+    /// GMQ-33.1, GMQ-33.4: the files that make each wanted intrinsic and those it calls,
+    /// `func_self` taking the program's builtin of a name first; or the errors of those it
+    /// cannot make, each at the place its intrinsic is first named.
     pub(in crate::resolve) fn make_intrinsics(&mut self) {
         if self.wanted_intrinsics.is_empty() {
             return;
@@ -89,14 +108,8 @@ impl Resolver<'_> {
                 .iter()
                 .find(|&&(i, _)| i == root)
                 .map(|&(_, location)| location);
-            match why {
-                // GMQ-33.8: reported when its code is generated (GMQ-34.1).
-                Unmade::Failed(failing) => self.failed_intrinsics.push((root, failing)),
-                Unmade::Missing { .. } => {
-                    if let Some(location) = location {
-                        self.report(Code::E0383, location, why.message());
-                    }
-                }
+            if let Some(location) = location {
+                self.report(Code::E0383, location, why.message());
             }
         }
         if !files.declarations.is_empty() {

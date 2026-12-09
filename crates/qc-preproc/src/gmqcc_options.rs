@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2012, 2013, 2014, 2015 Dale Weiler, Wolfgang Bumiller
+// Copyright (C) 2026 QuakeC Studio contributors
 
 //! What GMQCC's preprocessor reads from its command line (GMQ-30): the standard `-std=` selects
 //! and its `-f` flags, for the macros `ftepp_create` defines before the first file.
