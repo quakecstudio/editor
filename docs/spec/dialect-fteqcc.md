@@ -4730,6 +4730,25 @@ pinned FTEQCC gives it with every warning on but those `QCC_SetDefaultProperties
   with `[1, Z]` is `OP_STATE` of the frame and `Z`. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseState`, `QCC_SRef_IsNull`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-19.91** A `static` local's constant value (FTEF-19.70) is its initial value, converted
+  to its type, and the function stores nothing to it: `QCC_PR_GenerateInitializerType` writes
+  a static's value to its words as a global's (`if (basedef && (!basedef->scope ||
+  basedef->constant || basedef->isstatic))`). So `void() f = { static float x = 5; static
+  string s = "a"; static float y = 2i; g = x + y; t = s; };` gives `x` the word 5.0, `s` the
+  string "a" and `y` 2.0, and `f` is `ADD_F x, y, g` and `STORE_S s, t`. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_GenerateInitializerType`; checked against the pinned FTEQCC (2026-12-08).
+- **FTEF-19.92** A global, a local or a parameter whose type is a typedef of `vector` has its
+  components `_x`, `_y` and `_z` (QC-11.7), and so does a field of such a typedef: a field of
+  a typedef of a basic type is a field of that type. A typedef's type is the type it names,
+  and `QCC_PR_DummyDef` makes the components from it: `else if (type->type == ev_vector &&
+  !arraysize) { //do the vector thing. QC_snprintfz(newname, sizeof(newname), "%s_x",
+  def->name);`. So `typedef vector T; T w; .T v; entity e; void() f = { local T l; w_y = 1;
+  e.v_z = 2; l_x = 3; w = l; };` gives `f` `STORE_F 1, w_y`, `ADDRESS e, v_z`, `STOREP_F`,
+  `STORE_F 3, l_x` and `STORE_V l, w`, with `v_z` the field's third word. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_DummyDef`; checked against the pinned FTEQCC (2026-12-08).
+
 ## FTEF-20 Keywords
 
 **Source:** `qcc_pr_lex.c`, `QCC_PR_CheckKeyword`, `QCC_PR_CheckName`, `QCC_PR_ParseType` and
@@ -6146,6 +6165,21 @@ as far as they report.
   statements are FTEQCC's. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_StatementFlags` (`OP_RSHIFT_I`), `QCC_CollapseStore`;
   checked against the pinned FTEQCC (2026-12-06).
+- **FTEF-27.29** `a >< b` on a target with no `OP_CROSS_V` takes a vector temporary first
+  (`var_c = QCC_GetTemp(type_vector);`), then makes each of its words, in order, the `OP_SUB_F`
+  of two `OP_MUL_F` of the operands' other words, stored to the word (`t =
+  QCC_PR_Statement(&pr_opcodes[OP_SUB_F], QCC_PR_Statement(&pr_opcodes[OP_MUL_F],
+  QCC_MakeSRef(var_a.sym, var_a.ofs+1, type_float), QCC_MakeSRef(var_b.sym, var_b.ofs+2,
+  type_float), NULL), QCC_PR_Statement(&pr_opcodes[OP_MUL_F], QCC_MakeSRef(var_a.sym,
+  var_a.ofs+2, type_float), QCC_MakeSRef(var_b.sym, var_b.ofs+1, type_float), NULL), NULL);
+  QCC_PR_StatementFlags(&pr_opcodes[OP_STORE_F], t, QCC_MakeSRef(var_c.sym, var_c.ofs+0,
+  type_float), NULL, flags&STFL_DISCARDRESULT);`, and so for words 1 and 2), the store folded
+  into the subtraction. The pinned build reads the two products in source order. So on id's
+  target `v = a >< b;` is `MUL_F a_y, b_z, t1`, `MUL_F a_z, b_y, t2`, `SUB_F t1, t2, c_x`, then
+  `a_z * b_x - a_x * b_z` to `c_y` and `a_x * b_y - a_y * b_x` to `c_z` the same way, and
+  `STORE_V c, v`. Xonotic's `lib/draw.qh` writes it. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_StatementFlags` (`OP_CROSS_V`); checked against the pinned FTEQCC (2026-12-08).
 
 ## FTEF-28 The warnings of an emitted comparison
 
@@ -7132,6 +7166,16 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   and `STOREP_F`, and `e.arr[i] += r()` copies `RETURN` before calling `r`. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_LoadFromArray`; checked against the pinned FTEQCC (2026-12-08).
+- **FTEF-31.50** A definition's name in parentheses, indexed, is the definition indexed:
+  `QCC_PR_RefTerm` gives the parenthesised expression's reference and indexes it as a name's
+  (`r = QCC_PR_RefExpression(retbuf, TOP_PRIORITY, 0); QCC_PR_Expect (")"); ... r =
+  QCC_PR_ParseRefArrayPointer(retbuf, r, true, true);`). So `(a)[0] = 1; g = (a)[1]; (a)[g] =
+  2; g = (a)[g]; (a)[g] += 2;` compiles to the statements `a[0] = 1; g = a[1]; a[g] = 2; g =
+  a[g]; a[g] += 2;` do, for an array of floats and of vectors alike. An element or a field in
+  parentheses is read first (FTEF-31.27, FTE-9.3). Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_RefTerm`; checked against the pinned FTEQCC (2026-12-08).
+
 ## FTEF-32 Calls
 
 **Source:** `qcc_pr_comp.c`, `QCC_PR_ParseFunctionCall`, `QCC_PR_GenerateFunctionCallRef`,
@@ -7534,6 +7578,17 @@ The semantic model checks calls in `crates/qc-sema/src/check/call.rs`.
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseFunctionCall`, `QCC_LoadFromArray`,
   `QCC_DP_GlobalAddress`; checked against the pinned FTEQCC's output on id's target and with
   `-Tfte`, `-Tdp` and `-Th2` (2026-12-08).
+- **FTEF-32.37** Any term of function type may be called, a parenthesised one included: `lhsr
+  = QCC_PR_RefExpression (retbuf, priority-1, exprflags);` then `if (priority == FUNC_PRIORITY
+  && QCC_PR_CheckToken ("(") ) { ... lhsd = QCC_PR_ParseFunctionCall (lhsr);`, which reads the
+  function first (`func = QCC_RefToDef(funcref, true);`). So the callee `(x)` is `x`, and of
+  `(a, x)` the comma's left operand runs, its value discarded, then `x` is the function; a
+  function read from a field is loaded before the arguments. `(k = 1, e.th)(h(e));` is `STORE_F
+  1, k`, `LOAD_FNC e, th, t`, `STORE_F e, PARM0`, `CALL1 h`, `STORE_F RETURN, PARM0`, `CALL1 t`,
+  and `(e.th)(e);` `LOAD_FNC e, th, t`, `STORE_F e, PARM0`, `CALL1 t`. Xonotic calls
+  `(0, e.selfthink)(e)` so. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_RefExpression`, `QCC_PR_ParseFunctionCall`; checked
+  against the pinned FTEQCC (2026-12-08).
 
 ## FTEF-33 Builtin argument checks
 

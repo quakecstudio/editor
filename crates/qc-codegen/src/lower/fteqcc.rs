@@ -80,6 +80,10 @@ type Val = (Name, Option<Constant>);
 /// [`VECTOR_WORDS`] as the float a vector array's index is scaled by (FTEF-31.2).
 const VECTOR_WORDS_FLOAT: f32 = 3.0;
 
+/// FTEF-27.29: the words of `a` and `b` each word of `a >< b` multiplies, `a[i] * b[j] - a[j] *
+/// b[i]`, in the order of the product's words.
+const CROSS_WORDS: [(u32, u32); 3] = [(1, 2), (2, 0), (0, 1)];
+
 /// [`VECTOR_WORDS`] as the integer an integer index of `__va_list` is scaled by (FTEF-32.36).
 const VECTOR_WORDS_INT: i32 = 3;
 
@@ -946,6 +950,19 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(node)
     }
 
+    /// The indexed value of an element, `base` its node: a definition's name in parentheses
+    /// is the definition (FTEF-31.50); an element or a field in parentheses stays one, since
+    /// it is read first (FTEF-31.27, FTE-9.3).
+    fn index_base(&self, base: NodeId) -> Lowered<&'t Node> {
+        let node = self.node(base)?;
+        let inner = self.unparenthesised(node)?;
+        Ok(if inner.kind == Kind::Expr(Expr::Name) {
+            inner
+        } else {
+            node
+        })
+    }
+
     /// Whether a value of type `ty` is of type `param` as `typecmp` reads it (FTEF-30.3): the
     /// same type once a typedef is read as its base, a class or struct by its name; a type the
     /// tree does not give is any.
@@ -965,7 +982,7 @@ impl<'t> Fteqcc<'t, '_> {
         let (Kind::Expr(Expr::Index), [base, _]) = (node.kind, node.children.as_slice()) else {
             return Ok(false);
         };
-        let base = self.node(*base)?;
+        let base = self.index_base(*base)?;
         let (Kind::Expr(Expr::Index), [_, index]) = (base.kind, base.children.as_slice()) else {
             return Ok(false);
         };
@@ -1385,12 +1402,16 @@ impl<'t> Fteqcc<'t, '_> {
                 Ok(())
             }
             Init::Other => self.aggregate(node, def, store),
-            // FTEF-34.20: a constant local's constant value is its initial value, stored by no
-            // statement: a number's the words it folded to, a string's its literal's text.
+            // FTEF-34.20, FTEF-19.91: a constant or `static` local's constant value is its initial
+            // value, converted to its type and stored by no statement: a number's the words it
+            // folded to, a string's its literal's text.
             Init::Value => {
                 let value_node = self.only_child(node)?;
-                self.value(value_node)?;
-                let constant = value_node.typed.constant.ok_or(gap)?;
+                let value = self.value(value_node)?;
+                let constant = self
+                    .converted(node, value_node, value, etype, gap)?
+                    .1
+                    .ok_or(gap)?;
                 let local = Name::Def(def, 0);
                 let effect = match constant.immediate() {
                     Some(words) => Effect::Value(local, words),
@@ -2588,7 +2609,7 @@ impl<'t> Fteqcc<'t, '_> {
             }
             // FTEF-5.6: an element of a row is stored by the setter when any index of the
             // chain is no constant.
-            let base_node = self.node(*base)?;
+            let base_node = self.index_base(*base)?;
             let chained =
                 base_node.kind == Kind::Expr(Expr::Index) && self.indexed_by_value(base_node)?;
             if self.node(*index)?.typed.constant.is_none() || chained {
@@ -3943,7 +3964,7 @@ impl<'t> Fteqcc<'t, '_> {
         let [base, index] = element.children.as_slice() else {
             return Err(Internal::Unlowered.into());
         };
-        let base = self.node(*base)?;
+        let base = self.index_base(*base)?;
         if self.node(*index)?.typed.constant.is_none() || self.is_field(base)? {
             return Err(gap.into());
         }
@@ -5225,6 +5246,38 @@ impl<'t> Fteqcc<'t, '_> {
         Ok((Name::Made(first), None))
     }
 
+    /// FTEF-27.29: `a >< b` on a target with no `OP_CROSS_V`: a vector taken first, then each of
+    /// its words the `OP_SUB_F` of two `OP_MUL_F` of the operands' other words, `a.y * b.z -
+    /// a.z * b.y`, `a.z * b.x - a.x * b.z` and `a.x * b.y - a.y * b.x`, in that order.
+    fn cross(&mut self, (lhs, rhs): (Val, Val), gap: Gap) -> Lowered<Val> {
+        if lhs.0 == Name::Return || rhs.0 == Name::Return {
+            self.unfreed = Some(VECTOR_WORDS);
+        }
+        let product = self.next();
+        self.body
+            .effects
+            .push((product, Effect::Block(VECTOR_WORDS)));
+        for (word, (i, j)) in (0..).zip(CROSS_WORDS) {
+            let first = self.made(
+                Op::MulF,
+                lhs.0.word(i).ok_or(gap)?,
+                rhs.0.word(j).ok_or(gap)?,
+            );
+            let second = self.made(
+                Op::MulF,
+                lhs.0.word(j).ok_or(gap)?,
+                rhs.0.word(i).ok_or(gap)?,
+            );
+            self.push(BodyStatement {
+                a: Some(first),
+                b: Some(second),
+                c: Some(Name::MadeWord(product, word)),
+                ..BodyStatement::bare(Op::SubF)
+            });
+        }
+        Ok((Name::Made(product), None))
+    }
+
     /// FTE-19.7: `a ^ b` as `(a & ~b) | (b & ~a)` of the complement, `&` and `|` opcodes; for
     /// an `int`, the program's function `helper` when it defines one, whose call is not
     /// covered yet.
@@ -5377,6 +5430,7 @@ impl<'t> Fteqcc<'t, '_> {
             // FTE-19.12: a vector operator as the float one of each word, into a vector taken
             // first; a call's value read so is freed not, and the next statement copies it.
             Emulation::ByWord(word_op) => self.by_word(word_op, (lhs, rhs.ok_or(gap)?), gap),
+            Emulation::Expand(_) if op == Op::CrossV => self.cross((lhs, rhs.ok_or(gap)?), gap),
             // FTE-19.7: `a ^ b` as `(a & ~b) | (b & ~a)`; for an `int`, the program's function
             // when it defines one, whose call is not covered yet.
             Emulation::Xor {
@@ -6413,7 +6467,7 @@ impl<'t> Fteqcc<'t, '_> {
             let [base, at] = operand.children.as_slice() else {
                 return Err(gap.into());
             };
-            let (base, at) = (self.node(*base)?, self.node(*at)?);
+            let (base, at) = (self.index_base(*base)?, self.node(*at)?);
             let pointer = self.value(base)?;
             let read = (self.value(at)?, at.typed.constant);
             let from = at.typed.etype.ok_or(gap)?;
@@ -6468,7 +6522,7 @@ impl<'t> Fteqcc<'t, '_> {
         else {
             return Ok(None);
         };
-        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let (base, index) = (self.index_base(*base)?, self.node(*index)?);
         let (Some(def), Some(constant)) = (base.typed.def, index.typed.constant) else {
             return Ok(None);
         };
@@ -6495,7 +6549,7 @@ impl<'t> Fteqcc<'t, '_> {
         else {
             return Ok(None);
         };
-        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let (base, index) = (self.index_base(*base)?, self.node(*index)?);
         let (Some(narrow), Some(def)) = (self.narrow(operand), base.typed.def) else {
             return Ok(None);
         };
@@ -6631,7 +6685,7 @@ impl<'t> Fteqcc<'t, '_> {
         let [base, index] = node.children.as_slice() else {
             return Ok(None);
         };
-        let base = self.node(*base)?;
+        let base = self.index_base(*base)?;
         let qccx = self
             .tree
             .context()
@@ -7498,7 +7552,7 @@ impl<'t> Fteqcc<'t, '_> {
         let [base, index] = node.children.as_slice() else {
             return Ok(None);
         };
-        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let (base, index) = (self.index_base(*base)?, self.node(*index)?);
         let (Some(narrow), Some(def)) = (self.narrow(node), base.typed.def) else {
             return Ok(None);
         };
@@ -7864,6 +7918,26 @@ impl<'t> Fteqcc<'t, '_> {
         made
     }
 
+    /// FTEF-32.37: the function a call's callee names: one in parentheses is the function they
+    /// hold, and the last operand of a comma the function, its operands before it run first.
+    fn callee(&mut self, mut node: &'t Node) -> Lowered<&'t Node> {
+        loop {
+            match node.kind {
+                Kind::Expr(Expr::Paren) => node = self.only_child(node)?,
+                Kind::Expr(Expr::Binary(Some(BinaryOp::Comma))) => {
+                    let [left, right] = node.children.as_slice() else {
+                        return Err(Internal::Unlowered.into());
+                    };
+                    self.discarded(self.node(*left)?)?;
+                    // FTEF-18.5: the value discarded is freed, which no call copies.
+                    self.live = None;
+                    node = self.node(*right)?;
+                }
+                _ => return Ok(node),
+            }
+        }
+    }
+
     /// FTEF-32.27: a call of a function by its name, each argument of its parameter's type
     /// stored to its slot by its size, then `OP_CALLn` of the function; the call's value is in
     /// `RETURN`; each parameter after the arguments the call passes is given its default, an
@@ -7879,7 +7953,7 @@ impl<'t> Fteqcc<'t, '_> {
         let [callee, args @ ..] = node.children.as_slice() else {
             return Err(Internal::Unlowered.into());
         };
-        let callee = self.node(*callee)?;
+        let callee = self.callee(self.node(*callee)?)?;
         // FTEF-32.32, FTEF-32.17: a builtin of constants folds, its value a constant and no
         // call, once its arguments' statements are emitted: `floor(0 & f())` still calls `f`.
         if node.typed.opcode.is_none() && node.typed.constant.is_some() {
@@ -8668,7 +8742,7 @@ impl<'t> Fteqcc<'t, '_> {
         if self.element_component_by_functions(node)? {
             return Err(gap.into());
         }
-        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let (base, index) = (self.index_base(*base)?, self.node(*index)?);
         // FTEF-31.40: an element of an array of 8- or 16-bit integers at an index that is no
         // constant is read through its address.
         if index.typed.constant.is_none()
@@ -9378,7 +9452,7 @@ impl<'t> Fteqcc<'t, '_> {
             let [base, index] = element.children.as_slice() else {
                 return Err(gap.into());
             };
-            let (base, index) = (self.node(*base)?, self.node(*index)?);
+            let (base, index) = (self.index_base(*base)?, self.node(*index)?);
             let (_, array) = self.field_of(base, gap)?;
             let mark = self.copies.len();
             let field = self.array_get(element, array, index)?;
@@ -9599,7 +9673,7 @@ impl<'t> Fteqcc<'t, '_> {
         else {
             return Ok(None);
         };
-        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let (base, index) = (self.index_base(*base)?, self.node(*index)?);
         let Some(def) = base
             .typed
             .def
@@ -9924,7 +9998,7 @@ impl<'t> Fteqcc<'t, '_> {
         let [base, index] = element.children.as_slice() else {
             return Err(Internal::Unlowered.into());
         };
-        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let (base, index) = (self.index_base(*base)?, self.node(*index)?);
         // FTEF-5.2: an element of a row is the array's, at the chain's index.
         let def = match base.kind {
             Kind::Expr(Expr::Name) => base.typed.def,

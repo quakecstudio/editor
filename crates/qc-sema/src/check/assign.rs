@@ -1633,6 +1633,15 @@ impl Checker<'_> {
         if !is_static && self.constant_local_value(declarator, &value) {
             return Ok(tree::Init::Value);
         }
+        // FTEF-19.91: a `static` local's constant value is its initial value, converted to its
+        // type, and no statement.
+        if is_static
+            && declarator.array_suffixes().next().is_none()
+            && value.known().is_some()
+            && self.narrow_local(&ty, 0).is_none()
+        {
+            return Ok(tree::Init::Value);
+        }
         let mut init_kind = tree::Init::Other;
         if !self.global && !is_static && declarator.array_suffixes().next().is_none() {
             // Stored as the function runs, converted to the local's type.

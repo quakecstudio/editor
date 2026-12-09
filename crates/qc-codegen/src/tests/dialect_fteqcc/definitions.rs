@@ -2,7 +2,7 @@
 
 //! FTEF-19 Definitions as FTEQCC makes them: the tests that pin `docs/spec/dialect-fteqcc.md`, section FTEF-19.
 
-use qc_progs::opcode::Opcode::{Done, StoreF};
+use qc_progs::opcode::Opcode::{AddF, Address, Done, StoreF, StoreS, StoreV, StorepF};
 use qc_progs::{Op, PROGS_DEF_SAVEGLOBAL, ProgsFile, Statement};
 
 use crate::CompileError;
@@ -589,4 +589,60 @@ fn unknown_names_are_not_lowered() {
     let source = "#pragma target fte\nfloat g;\nvoid() t = { g = g - (unknown * 0.5); };\n";
     let report = fteqcc_report(source.as_bytes());
     assert_eq!(report.lowered, 0, "{report:?}");
+}
+
+// spec FTEF-19.91: a `static` local's constant value is its initial value, converted to its
+// type, and the function stores nothing to it
+#[test]
+fn a_static_locals_value_is_its_initial_value() {
+    let p = fte_progs(
+        "float g; string t;\nvoid() f = { static float x = 5; static string s = \"a\"; \
+         static float y = 2i; g = x + y; t = s; };\n",
+    );
+    let (x, s, y) = (global(&p, "x"), global(&p, "s"), global(&p, "y"));
+    assert_eq!(words(&p, x, 1), [5.0_f32.to_bits()]);
+    assert_eq!(words(&p, y, 1), [2.0_f32.to_bits()]);
+    assert_eq!(string(&p, i32::try_from(words(&p, s, 1)[0]).unwrap()), "a");
+    assert_eq!(
+        body(&p, "f"),
+        [
+            st(AddF, x, y, global(&p, "g")),
+            st(StoreS, s, global(&p, "t"), 0),
+            st(Done, 0, 0, 0),
+        ]
+    );
+}
+
+// spec FTEF-19.92: a vector, a vector local and a `.vector` field declared through a typedef
+// have their components, as `QCC_PR_DummyDef` tests the type the typedef names.
+#[test]
+fn a_typedef_of_a_vector_has_its_components() {
+    let p = fte_progs(
+        "typedef vector T;\nT w;\n.T v;\nentity e;\n\
+         void() f = { local T l; w_y = 1; e.v_z = 2; l_x = 3; w = l; };\n",
+    );
+    let (w, l, e, v) = (
+        global(&p, "w"),
+        global(&p, "l"),
+        global(&p, "e"),
+        global(&p, "v"),
+    );
+    let f = body(&p, "f");
+    let (one, field, pointer, two, three) = (f[0].a, f[1].b, f[1].c, f[2].a, f[3].a);
+    // The `.vector` field's `v_z` is its third word.
+    assert_eq!(
+        words(&p, field, 1),
+        words(&p, v, 1).iter().map(|z| z + 2).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        f,
+        [
+            st(StoreF, one, w + 1, 0),
+            st(Address, e, field, pointer),
+            st(StorepF, two, pointer, 0),
+            st(StoreF, three, l, 0),
+            st(StoreV, l, w, 0),
+            st(Done, 0, 0, 0),
+        ]
+    );
 }

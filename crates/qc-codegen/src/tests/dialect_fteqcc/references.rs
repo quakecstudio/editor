@@ -2075,3 +2075,22 @@ fn a_field_array_element_on_ids_target_is_the_getters_field() {
     assert_eq!(update[4].b, copy.b);
     assert_eq!(update[6].b, copy.b);
 }
+
+// spec FTEF-31.50: a definition's name in parentheses, indexed, is the definition indexed: an
+// array of floats or of vectors, read, stored and updated at a constant or a variable index.
+#[test]
+fn a_parenthesised_definition_is_indexed_as_its_name() {
+    for (element, value) in [("float", "1"), ("vector", "'1 2 3'")] {
+        let statements = |base: &str| {
+            format!(
+                "{element} g; float i; {element} a[3];\nvoid() f = {{ {base}[0] = {value}; \
+                 g = {base}[1]; {base}[i] = {value}; g = {base}[i]; {base}[i] += {value}; \
+                 {base}[1] -= {value}; }};\n"
+            )
+        };
+        let (parenthesised, plain) = (fte_progs(&statements("(a)")), fte_progs(&statements("a")));
+        let parens = body(&parenthesised, "f");
+        assert!(parens.len() > 6, "{parens:?}");
+        assert_eq!(parens, body(&plain, "f"), "{element}");
+    }
+}

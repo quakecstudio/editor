@@ -108,7 +108,9 @@ impl Resolver<'_> {
             .index
             .def(before)
             .zip(self.index.def(def))
-            .is_some_and(|(b, d)| b.name == format!("{}_x", d.name) && d.ty.component().is_some());
+            .is_some_and(|(b, d)| {
+                b.name == format!("{}_x", d.name) && self.component(&d.ty).is_some()
+            });
         !x_component
     }
 

@@ -346,6 +346,18 @@ impl Resolver<'_> {
     /// Keeps the type the named type `ty` stands for, a typedef's or an enum's base, for
     /// [`ModuleIndex::alias`].
     fn record_alias(&mut self, ty: &Type) {
+        // FTEF-19.92: a field of a typedef of a basic type is a field of that type, as
+        // FTEQCC's field type holds the type the typedef names.
+        if let Type::Field(inner) = ty {
+            if let base @ Type::Simple(_) = self.resolved(inner)
+                && base != **inner
+            {
+                self.index
+                    .aliases
+                    .insert(ty.clone(), Type::Field(base.into()));
+            }
+            return;
+        }
         let Type::Named(name) = ty else {
             return;
         };

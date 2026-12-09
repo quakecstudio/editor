@@ -1339,7 +1339,7 @@ impl<'a> Resolver<'a> {
         }
         // QC-11.7: a new vector local or parameter has its components too.
         if facts.array.is_none()
-            && let Some(component) = ty.component()
+            && let Some(component) = self.component(ty)
         {
             for suffix in COMPONENTS {
                 let component_name = format!("{name}{suffix}");

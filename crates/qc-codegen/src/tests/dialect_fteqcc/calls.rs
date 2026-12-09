@@ -1363,3 +1363,38 @@ fn a_variadic_argument_on_hexen2s_target_is_fetched() {
     assert_eq!(statement_names(&g), ["FETCH_GBL_F", "RETURN", "DONE"]);
     assert_eq!(g[0].b, immediate(&p, 3.0));
 }
+
+// spec FTEF-32.37: a callee in parentheses is the function they hold, and a comma's last
+// operand the function, its operands before it run first; the function is loaded before the
+// arguments
+#[test]
+fn a_callee_in_parentheses_or_after_a_comma_is_called() {
+    let p = fte_progs(
+        "entity e; .void(entity) th; entity(entity x) h = #2; float k;\n\
+         void() f = { (k = 1, e.th)(h(e)); };\nvoid() g = { (e.th)(e); };\n",
+    );
+    let (e, th, h) = (global(&p, "e"), global(&p, "th"), global(&p, "h"));
+    let f = body(&p, "f");
+    assert_eq!(f[0], st(StoreF, immediate(&p, 1.0), global(&p, "k"), 0));
+    assert_eq!(f[1].op, u32::from(Opcode::LoadFnc.number()));
+    assert_eq!((f[1].a, f[1].b), (e, th));
+    assert_eq!(
+        f[2..],
+        [
+            st(StoreF, e, 4, 0),
+            st(Call1, h, 0, 0),
+            st(StoreF, 1, 4, 0),
+            st(Call1, f[1].c, 0, 0),
+            st(Done, 0, 0, 0),
+        ]
+    );
+    let g = body(&p, "g");
+    assert_eq!(
+        g[1..],
+        [
+            st(StoreF, e, 4, 0),
+            st(Call1, g[0].c, 0, 0),
+            st(Done, 0, 0, 0),
+        ]
+    );
+}

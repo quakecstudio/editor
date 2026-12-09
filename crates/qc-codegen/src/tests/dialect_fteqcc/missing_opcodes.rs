@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use qc_progs::Op;
 use qc_progs::opcode::Opcode;
-use qc_progs::opcode::Opcode::{BitAnd, Call2, DivF, Done, Goto, IfNot, StoreF, StoreV};
+use qc_progs::opcode::Opcode::{BitAnd, Call2, DivF, Done, Goto, IfNot, StoreF, StoreV, SubF};
 use qc_sema::{Db, FileId, ModuleInput};
 
 use crate::ir::Name;
@@ -800,4 +800,23 @@ fn a_build_reads_the_target_a_pragma_sets() {
     assert!(!refused("#pragma target fte\n", adds));
     assert!(!refused("", &format!("#pragma target fte\n{adds}")));
     assert!(refused("", adds));
+}
+
+// spec FTEF-27.29: on a target with no `OP_CROSS_V`, `a >< b` is a vector taken first and each
+// of its words `MUL_F`, `MUL_F` and `SUB_F` of the operands' other words, in word order
+#[test]
+fn a_cross_product_is_expanded_word_by_word() {
+    let p = fte_progs("vector a, b, v;\nvoid() f = { v = a >< b; };\n");
+    let (a, b, v) = (global(&p, "a"), global(&p, "b"), global(&p, "v"));
+    let f = body(&p, "f");
+    let product = f[2].c;
+    let words = [(1, 2), (2, 0), (0, 1)];
+    for (at, (i, j)) in (0..).zip(words) {
+        let step = &f[at * 3..at * 3 + 3];
+        assert_eq!((step[0].op, step[0].a, step[0].b), (1, a + i, b + j));
+        assert_eq!((step[1].op, step[1].a, step[1].b), (1, a + j, b + i));
+        let word = product + i32::try_from(at).unwrap();
+        assert_eq!(step[2], st(SubF, step[0].c, step[1].c, word));
+    }
+    assert_eq!(f[9..], [st(StoreV, product, v, 0), st(Done, 0, 0, 0)]);
 }
