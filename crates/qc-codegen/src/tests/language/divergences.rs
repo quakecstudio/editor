@@ -70,7 +70,7 @@ fn a_generated_body_records_each_statements_origin() {
 #[test]
 fn an_included_files_statements_map_to_its_own_lines() {
     let mut db = Db::new();
-    db.set_dialect(qc_syntax::Dialect::Fteqcc);
+    db.set_dialect(qc_sema::Dialect::Fteqcc);
     let main = "#include \"defs.qc\"\nvoid() h =\n{\n\ta = 2;\n};\n";
     let defs = "float a;\n\nvoid() f =\n{\n\ta = 1;\n\n\ta = 3;\n};\n";
     for (i, (name, text)) in [("t.qc", main), ("defs.qc", defs)].into_iter().enumerate() {

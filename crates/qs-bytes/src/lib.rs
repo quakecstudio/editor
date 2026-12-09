@@ -2,7 +2,8 @@
 
 //! What every reader of id's little-endian formats (progs.dat, PAK, WAD2, BSP, MDL) shares:
 //! fixed-size reads from a file's bytes ([`read_array`]) and id's 16-bit CRC ([`crc`]); and C's
-//! reading of a number from text ([`atof`]), which both the engine's builtins and FTEQCC call.
+//! reading of a number from text ([`atof`]), which both the engine's builtins and FTEQCC call;
+//! and QuakeC's Latin-1 text, one character per byte ([`latin1`], [`latin1_encode`], QC-1.1).
 
 pub mod atof;
 pub mod crc;
@@ -22,6 +23,23 @@ pub const fn is_c_space(byte: u8) -> bool {
     /// Form feed, `\f`.
     const FF: u8 = 0x0c;
     matches!(byte, b' ' | b'\t' | b'\n' | VT | FF | b'\r')
+}
+
+/// The text of `bytes` read as Latin-1, each byte the character of its code (QC-1.1), as a
+/// name or a directive's word is read.
+#[must_use]
+pub fn latin1(bytes: &[u8]) -> String {
+    bytes.iter().copied().map(char::from).collect()
+}
+
+/// The bytes of `text`, each character the byte of its code (QC-1.1): a name the syntax tree
+/// gave as one `char` per byte, written back as Latin-1; a character past 255, which no source
+/// byte makes, is `?`.
+#[must_use]
+pub fn latin1_encode(text: &str) -> Vec<u8> {
+    text.chars()
+        .map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?'))
+        .collect()
 }
 
 #[cfg(test)]

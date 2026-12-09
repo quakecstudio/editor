@@ -133,7 +133,7 @@ void() idle = {};
 /// The lowering report of `source`, one file under the FTEQCC dialect.
 pub(in crate::tests) fn fteqcc_report(source: &[u8]) -> crate::LoweringReport {
     let mut db = Db::new();
-    db.set_dialect(qc_syntax::Dialect::Fteqcc);
+    db.set_dialect(qc_sema::Dialect::Fteqcc);
     db.set_file(FileId::new(0), PathBuf::from("t.qc"), source.to_vec());
     let input = ModuleInput {
         compiled: vec![FileId::new(0)],
@@ -149,14 +149,14 @@ pub(in crate::tests) fn fteqcc_report(source: &[u8]) -> crate::LoweringReport {
         let function = lower::Function { ty, def: id, index };
         let lowered = Body::lowered(
             typed,
-            qc_syntax::Dialect::Fteqcc,
+            qc_sema::Dialect::Fteqcc,
             &function,
             lower::Recovery::Refuse,
         );
         bodies.push((def.name.clone(), lowered));
     }
     expect_lowered(&bodies);
-    crate::lowering_report(index, qc_syntax::Dialect::Fteqcc)
+    crate::lowering_report(index, qc_sema::Dialect::Fteqcc)
 }
 
 /// How the FTEQCC lowering of one body ended.
@@ -172,7 +172,7 @@ pub(in crate::tests) enum Outcome {
 /// whatever the checker recorded.
 pub(in crate::tests) fn fteqcc_outcome(source: &str, name: &str) -> Outcome {
     let mut db = Db::new();
-    db.set_dialect(qc_syntax::Dialect::Fteqcc);
+    db.set_dialect(qc_sema::Dialect::Fteqcc);
     db.set_file(
         FileId::new(0),
         PathBuf::from("t.qc"),

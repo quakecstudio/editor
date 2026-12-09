@@ -6,9 +6,10 @@
 //! Each function body's typed tree, which the semantic model records as it checks it
 //! (`qc_sema::TypedBody`), is lowered here into the intermediate layer ([`ir`], `lower/`): the
 //! statements `qcc` or FTEQCC emits for it, in order, emulations included, with operands that
-//! name values. This crate reads each compiled
-//! file's declarations, the expansion the semantic model read (QC-9.16), in the order `qcc`'s
-//! parser meets them, and takes the definition each name is from the semantic model (QC-12). It
+//! name values. This crate reads each compiled file's declarations, the expansion the semantic
+//! model read (QC-9.16), in the order `qcc`'s parser meets them, as the semantic model gives
+//! them (`qc_sema::order`), and takes the definition each name is from the model (QC-12); it
+//! reads no syntax (ADR-0032). It
 //! builds what `qcc` builds, in the same order: the definition list and the global area, where
 //! each definition is placed when first met (QC-21), literals shared by value (QC-20), each
 //! body written from the layer by the passes its dialect's profile chooses (`back_end.rs`:
@@ -25,8 +26,8 @@
 //!
 //! # Layer
 //!
-//! L4 bridges. It depends on `qc-sema` (L3), `qc-syntax` and `qc-lexer` (L2), and `qc-progs`,
-//! `qc-types` and `qc-diag` (L0).
+//! L4 bridges. It depends on `qc-sema` (L3), `qc-preproc` (L2), and `qc-progs`, `qc-types`,
+//! `qc-diag` and `qs-bytes` (L0).
 //!
 //! # Spec sections
 //!
@@ -56,17 +57,16 @@ mod tests;
 
 use std::collections::HashMap;
 
-use qc_diag::{Severity, Span};
-use qc_lexer::LineIndex;
+use qc_diag::{LineIndex, Severity, Span};
 use qc_lno::LnoFile;
 use qc_preproc::{BuildFile, FileKind};
 use qc_progs::{Format, ProgsFile, TableId, WriteError};
-use qc_sema::lower::{FileDecls, lower_file};
+use qc_sema::lower::FileDecls;
+use qc_sema::order::FileOrder;
 use qc_sema::{
-    Db, FileBuild, FileDiagnostic, FileId, ModuleIndex, ModuleInput, ResolveOptions,
+    Db, Dialect, FileBuild, FileDiagnostic, FileId, ModuleIndex, ModuleInput, ResolveOptions,
     resolve_module, resolve_module_at_targets,
 };
-use qc_syntax::{Dialect, Parse};
 
 use crate::compile::Compiler;
 use crate::names::Names;
@@ -80,14 +80,14 @@ pub use precache::Precache;
 pub(crate) use precache::Precaches;
 pub use report::after_writing;
 
-/// One compiled file: the name its functions record (`s_file`, QC-25.4) and its syntax tree,
-/// the text the compiler reads after preprocessing (QC-9.16).
-#[derive(Clone, Copy, Debug)]
-pub struct Unit<'a> {
+/// One compiled file: the name its functions record (`s_file`, QC-25.4) and its declarations in
+/// compilation order, as the semantic model reads the text the compiler reads after
+/// preprocessing (QC-9.16).
+struct Unit<'a> {
     /// The file's name as the progs records it.
-    pub name: &'a str,
-    /// The parse of its text.
-    pub parse: &'a Parse,
+    name: &'a str,
+    /// Its declarations.
+    order: FileOrder,
 }
 
 /// A compiled program.
@@ -322,49 +322,9 @@ pub enum Internal {
     Incomplete(qc_sema::Omission),
 }
 
-/// Compiles `units`, a module's files in compilation order (QC-23.3), each already
-/// preprocessed, under the vanilla profile.
-///
-/// The files are lowered and resolved by the semantic model (`qc_sema::lower_file`,
-/// `qc_sema::resolve_module`); a parser or semantic error stops here. Every diagnostic is at a
-/// span of its unit's text, the unit its [`FileId`] numbers.
-///
-/// # Errors
-///
-/// [`CompileError::Diagnostics`] when the module has errors, [`CompileError::Internal`] when a
-/// construct cannot be lowered.
-pub fn compile(units: &[Unit<'_>]) -> Result<Compiled, CompileError> {
-    let decls: Vec<FileDecls> = units
-        .iter()
-        .map(|u| lower_file(u.parse, Dialect::Vanilla))
-        .collect();
-    let vanilla = ResolveOptions {
-        dialect: Dialect::Vanilla,
-        ..ResolveOptions::default()
-    };
-    // Each unit is indexed by line once, the first time a statement comes from it.
-    let mut lines: HashMap<FileId, LineIndex> = HashMap::new();
-    compile_lowered(
-        units,
-        &decls,
-        &[],
-        vanilla,
-        SourceNumber::NONE,
-        |file, at| {
-            let Some(unit) = units.get(file.index()) else {
-                return 0;
-            };
-            let index = lines
-                .entry(file)
-                .or_insert_with(|| LineIndex::new(&unit.parse.syntax().text()));
-            line_at(index, at)
-        },
-    )
-}
-
-/// [`compile`] of units whose parses are lowered already, `decls[i]` from `units[i]`, each read
-/// at the output targets and frame rates `builds[i]` gives (FTEF-25, FTEF-14.88), or at id's when
-/// there are none.
+/// Compiles `units`, a module's files in compilation order (QC-23.3), whose declarations are
+/// lowered already, `decls[i]` from `units[i]`, each read at the output targets and frame rates
+/// `builds[i]` gives (FTEF-25, FTEF-14.88). The parser's errors and the module's stop here.
 #[expect(
     clippy::too_many_lines,
     reason = "one pass from the lowered files to the written progs, in qcc's order"
@@ -384,7 +344,7 @@ fn compile_lowered(
     };
     let mut errors: Vec<FileDiagnostic> = Vec::new();
     for (i, unit) in units.iter().enumerate() {
-        errors.extend(unit.parse.diagnostics().iter().map(|d| FileDiagnostic {
+        errors.extend(unit.order.diagnostics.iter().map(|d| FileDiagnostic {
             file: FileId::new(i),
             diagnostic: d.clone(),
         }));
@@ -420,7 +380,7 @@ fn compile_lowered(
     if resolve.dialect.has_fteqcc_extensions() && resolve.autoproto {
         for (i, unit) in units.iter().enumerate() {
             compiler
-                .prototype_file(FileId::new(i), unit.parse)
+                .prototype_file(FileId::new(i), &unit.order)
                 .map_err(|(internal, file, span)| CompileError::Internal {
                     file,
                     span,
@@ -433,7 +393,7 @@ fn compile_lowered(
     }
     for (i, unit) in units.iter().enumerate() {
         compiler
-            .compile_file(FileId::new(i), unit.name, unit.parse)
+            .compile_file(FileId::new(i), unit.name, &unit.order)
             .map_err(|(internal, file, span)| CompileError::Internal {
                 file,
                 span,
@@ -663,9 +623,9 @@ pub fn compile_module(
     let mut units = Vec::with_capacity(input.compiled.len());
     let mut decls = Vec::with_capacity(input.compiled.len());
     for (&id, name) in input.compiled.iter().zip(&names) {
-        let parse = db.expanded_parse(id).ok_or(CompileError::NotAnalysed(id))?;
+        let order = db.declarations(id).ok_or(CompileError::NotAnalysed(id))?;
         let lowered = db.expanded_decls(id).ok_or(CompileError::NotAnalysed(id))?;
-        units.push(Unit { name, parse });
+        units.push(Unit { name, order });
         decls.push(lowered.clone());
     }
     // L-25, COMP-2: each file is built at the targets its analysis read it at, its

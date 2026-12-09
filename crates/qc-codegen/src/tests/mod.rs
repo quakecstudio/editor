@@ -61,7 +61,7 @@ pub(crate) fn compile_files(files: &[(&str, &str)]) -> Result<Compiled, CompileE
 /// A program of one file, `t.qc`, compiled under the FTEQCC profile.
 pub(crate) fn compile_fteqcc(source: &str) -> Result<Compiled, CompileError> {
     let mut db = Db::new();
-    db.set_dialect(qc_syntax::Dialect::Fteqcc);
+    db.set_dialect(qc_sema::Dialect::Fteqcc);
     db.set_file(
         FileId::new(0),
         PathBuf::from("t.qc"),
@@ -77,7 +77,7 @@ pub(crate) fn compile_fteqcc(source: &str) -> Result<Compiled, CompileError> {
 /// The progs of the files `files`, compiled in that order under the FTEQCC profile.
 pub(crate) fn fte_files(files: &[(&str, &str)]) -> ProgsFile {
     let mut db = Db::new();
-    db.set_dialect(qc_syntax::Dialect::Fteqcc);
+    db.set_dialect(qc_sema::Dialect::Fteqcc);
     let mut input = ModuleInput::default();
     for (i, (name, text)) in files.iter().enumerate() {
         db.set_file(

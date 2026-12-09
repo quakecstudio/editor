@@ -149,6 +149,8 @@ the preprocessor (`Db::analyze_module`, `ModuleInput`), and the dialect the proj
   and a `TypedBody` per function, the body's typed tree with each expression's type, the
   definition a name resolves to, the conversion applied, its constant and the opcode chosen for
   it, and the `Omission` the checker does not follow, if any.
+- Each compiled file's declarations in compilation order (`Db::declarations`, `order`), with
+  what the code generator reads of each, so it reads no syntax (ADR-0032, L-111).
 - Every diagnostic of the program that does not need a progs to decide, the emission
   diagnostics included (E0320, E0321, E0345, W0235 to W0238, with the `temp_N` they name),
   each at a span of its source file. The checker raises those from a model of FTEQCC's
@@ -182,6 +184,13 @@ computed only for literals.
 - `ModuleIndex::definition_at`, `references`, `references_at` (`nav`): go-to-definition and
   find-references, a later declaration naming the definition it declares again.
 - `FileDecls`, `lower_file` (`lower`): the per-file raw declarations the resolver joins.
+- `FileOrder` and its `Item`s (`order`, `Db::declarations`): a file's declarations in the order
+  `qcc`'s parser meets them, each with what the code generator reads of it: names at the spans
+  the model resolved, literals as the lexer reads them with the flags in force (FTEF-12.12), a
+  body's locals and `autocvar` defaults, aggregates, builtins, `enum` items and reacc's
+  definitions (L-111).
+- `Dialect` and `CScalar`, re-exported from `qc-syntax`, which `ResolveOptions` and `Scalar`
+  name.
 - `TypedBody::tree` and `Tree`, `Node`, `Kind`, `Typed` (`tree`): the typed tree of a checked
   body, each statement and expression with its type, its constant, the definition a name
   resolves to and the opcode chosen for it, which the code generator is to read in place of the

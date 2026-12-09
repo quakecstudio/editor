@@ -128,7 +128,7 @@ fn boolean_casts_lower() {
 
 /// The module index of `source`, one file in `dialect`, and its code as its readers take it
 /// ([`crate::Code::of`]).
-fn code_of(source: &str, dialect: qc_syntax::Dialect) -> (ModuleIndex, crate::Code) {
+fn code_of(source: &str, dialect: qc_sema::Dialect) -> (ModuleIndex, crate::Code) {
     let mut db = Db::new();
     db.set_dialect(dialect);
     db.set_file(
@@ -160,7 +160,7 @@ fn def_named(index: &ModuleIndex, name: &str) -> qc_sema::DefId {
 #[test]
 fn a_body_with_an_error_keeps_the_statements_it_can_lower() {
     let source = "float a, b;\nvoid() t = { a = 1; b = nosuch; a = 2; };\n";
-    for dialect in [qc_syntax::Dialect::Vanilla, qc_syntax::Dialect::Fteqcc] {
+    for dialect in [qc_sema::Dialect::Vanilla, qc_sema::Dialect::Fteqcc] {
         let (index, code) = code_of(source, dialect);
         let a = def_named(&index, "a");
         let body = code.body(def_named(&index, "t")).unwrap();
@@ -187,11 +187,11 @@ fn a_body_with_an_error_keeps_the_statements_it_can_lower() {
 fn a_statement_left_out_takes_what_it_made() {
     let alone = code_of(
         "float a;\nvoid() t = { a = 2; };\n",
-        qc_syntax::Dialect::Fteqcc,
+        qc_sema::Dialect::Fteqcc,
     );
     let (index, code) = code_of(
         "float a;\nvoid() t = { do { a = 1; break; } while (nosuch); a = 2; };\n",
-        qc_syntax::Dialect::Fteqcc,
+        qc_sema::Dialect::Fteqcc,
     );
     let statements = |index: &ModuleIndex, code: &crate::Code| {
         code.body(def_named(index, "t"))

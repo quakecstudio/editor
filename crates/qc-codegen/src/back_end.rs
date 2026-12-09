@@ -5,7 +5,7 @@
 //! locals and temporaries are laid out among the globals. A pass another compiler needs, such as
 //! GMQCC's layout, is another variant here.
 
-use qc_syntax::Dialect;
+use qc_sema::Dialect;
 
 /// How each value a body's statements make is given its slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,7 +58,7 @@ impl BackEnd {
 
 #[cfg(test)]
 mod tests {
-    use qc_syntax::Dialect;
+    use qc_sema::Dialect;
 
     use super::{Allocation, BackEnd, Layout};
 

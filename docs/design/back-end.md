@@ -63,7 +63,12 @@ A body the checker left incomplete, or one with a construct the FTEQCC lowering 
 where the body makes it, each value given its slot by the allocation pass, each name resolved to
 its global. The code generator's own work beside the bodies is declarations and global
 initialisers (their values from `ModuleIndex::initial_value`), the array functions FTEQCC
-synthesises, precaches, and writing the progs and its `.lno`.
+synthesises, precaches, and writing the progs and its `.lno`. It reads the declarations from the
+semantic model, each file's in the order it writes them (`qc_sema::order::FileOrder`,
+`Db::declarations`): each declarator's name at the span the model resolved, its initialiser's
+literal as the lexer read it with the flags in force there, a body's locals and `autocvar`
+defaults, an aggregate's elements, a builtin's number and engine name, an `enum`'s items and
+reacc's definitions. It depends on neither `qc-syntax` nor `qc-lexer` (L-111).
 
 What FTEQCC makes of a class is the model's too. A virtual member's body defines the function
 `CLASS::NAME`, a definition the resolver declares (`ModuleIndex::virtual_function`), which the
@@ -170,8 +175,9 @@ generated programs of seed 1 before and after each one.
    fragments it read are removed; allocation and layout are passes the profile chooses. Done
    (#685).
 3. **The boundary of ADR-0032.** The checker records a typed tree of each body (L-108),
-   `qc-codegen` lowers the tree (L-109) and owns `ir`, and the checker's emission is deleted
-   (L-110). Done.
+   `qc-codegen` lowers the tree (L-109) and owns `ir`, the checker's emission is deleted
+   (L-110), and `qc-codegen` reads each file's declarations from the model instead of the
+   syntax (L-111). Done.
 4. **Profile passes.** The FTEQCC behaviours the lowering still makes as it generates, the
    folding of a store into the statement that made its value (`opt_assignments`, FTE-18.12) and
    the return global's copies (FTE-18.13), move into passes over the layer, one behaviour per

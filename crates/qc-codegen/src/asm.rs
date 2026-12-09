@@ -215,7 +215,7 @@ impl Compiled {
                     .and_then(|at| progs.functions.get(at))
                     .and_then(|f| string_of(progs, f.s_name))
                     .unwrap_or_default();
-                format!("{}()", qc_lexer::latin1(name))
+                format!("{}()", qs_bytes::latin1(name))
             }
             Some(Etype::Field) => {
                 let target = int(0);
@@ -291,7 +291,7 @@ fn quoted(progs: &ProgsFile, ofs: i32) -> String {
         }
     }
     out.push(b'"');
-    qc_lexer::latin1(&out)
+    qs_bytes::latin1(&out)
 }
 
 /// The string at `ofs` of the program's string table, up to its NUL.

@@ -6,7 +6,8 @@ literals, punctuation in id's order, and `$` commands (`$frame` lists and frame 
 references). Every lexical error is a diagnostic with its code, and lexing always runs to the
 end of the file. The diagnostic vocabulary itself, `Code`, `Diagnostic` and `Span`, lives in
 [`qc-diag`](../qc-diag/README.md) and is re-exported here, so code written against
-`qc_lexer::{Code, Diagnostic, Span}` keeps compiling. A line index is also provided.
+`qc_lexer::{Code, Diagnostic, Span}` keeps compiling; so is its `LineIndex`, and `qs-bytes`'
+`latin1` and `latin1_encode`.
 
 `lex` lexes the vanilla dialect; `lex_with(source, dialect)` lexes a chosen `Dialect`. An
 FTEQCC dialect also lexes the FTEQCC punctuators `++`, `--`, `+=`, `-=`, `*=`, `/=`, `%`, `?`
@@ -34,7 +35,7 @@ The crates above read a few rules from here so that each is written once: `Direc
 `Pragma` name the preprocessor's directives (QC-9.1, FTEF-14.52) and FTEQCC's pragmas
 (FTEF-12.11), `is_name_start` and `is_name_char` the bytes of a name (QC-3.1),
 `is_fteqcc_whitespace` FTEQCC's `qcc_iswhite` (FTEF-13.15), `int_to_f32` C's `(float)` of an
-integer and `latin1` a byte string's text.
+integer.
 
 Written from [`docs/spec/language.md`](../../docs/spec/language.md), not ported; the spec's
 test vectors were recorded against id's `qcc` at the pinned commit, and the tests here check

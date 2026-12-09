@@ -42,6 +42,7 @@ use crate::expand::{
     settings_at,
 };
 use crate::lower::{FileDecls, lower_file};
+use crate::order::FileOrder;
 use crate::resolve::{
     FileDiagnostic, FilePlace, FileSource, FirstPass, ModuleIndex, ResolveOptions, Sources,
     resolve_module,
@@ -657,6 +658,15 @@ impl Db {
         self.expanded
             .get(&(file, false))
             .map(|expanded| &expanded.parse)
+    }
+
+    /// The declarations of compiled file `file`'s expansion in the order it writes them, with
+    /// what the code generator reads of each (ADR-0032), at the spans of
+    /// [`Db::expanded_decls`]; `None` before a module that compiles it has been analysed.
+    #[must_use]
+    pub fn declarations(&self, file: FileId) -> Option<FileOrder> {
+        self.expanded_parse(file)
+            .map(|parse| FileOrder::of(parse, self.dialect()))
     }
 
     /// Where each span of compiled file `file`'s expansion came from, as

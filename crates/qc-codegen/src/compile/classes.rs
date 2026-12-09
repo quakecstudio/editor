@@ -7,9 +7,9 @@
 //! every file, and this writes it after the array functions, lowered as any body.
 
 use qc_diag::Span;
-use qc_lexer::latin1_encode;
 use qc_progs::Function;
 use qc_sema::{DefId, FileId, Location};
+use qs_bytes::latin1_encode;
 
 use super::{Abort, At, Compiler, Lowered, operand_index};
 use crate::Internal;

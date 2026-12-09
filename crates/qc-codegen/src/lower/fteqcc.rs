@@ -15,6 +15,7 @@ use crate::ir::{
 };
 use qc_preproc::FteFlag;
 use qc_progs::{Op, OpcodeTarget, TargetFormat};
+use qc_sema::CScalar;
 use qc_sema::tree::{
     Accessor, Animated, BinaryOp, ConstType, Constant, Expr, IfTest, Init, Kind, Node, NodeId,
     Outcome, Step as PostfixStep, Stmt, Tree, UnaryOp,
@@ -25,7 +26,6 @@ use qc_sema::{
     Opcode, SimpleType, StructShape, Type, conversion_opcodes, emulation, fold, held_load,
     slot_load,
 };
-use qc_syntax::c_scalar::CScalar;
 
 use super::zeroes::Zeroes;
 use super::{Body, BodyMark, Recovery};

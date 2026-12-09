@@ -10,9 +10,10 @@
 //! as-you-type error in the editor is the same value as the one a full build reports
 //! (COMP-2).
 //!
-//! This crate owns three things and nothing else: [`Span`], a byte range in one file;
-//! [`Code`], the diagnostic codes of `docs/spec/language-diagnostics.md` with the format rule
-//! QCD-1.1; and [`Diagnostic`], the code, message and primary span of QCD-1.3. It depends on
+//! This crate owns four things and nothing else: [`Span`], a byte range in one file;
+//! [`LineIndex`], the line of a byte offset (QC-1.2); [`Code`], the diagnostic codes of
+//! `docs/spec/language-diagnostics.md` with the format rule QCD-1.1; and [`Diagnostic`], the
+//! code, message and primary span of QCD-1.3. It depends on
 //! no other crate and sits at the bottom of the stack so every layer can share its one
 //! diagnostic type.
 //!
@@ -27,8 +28,10 @@
 //! to QCD-8 of `docs/spec/language-diagnostics.md`. Written from the spec, not ported.
 
 mod code;
+mod lines;
 
 pub use code::{Code, Severity};
+pub use lines::LineIndex;
 
 use std::ops::Range;
 

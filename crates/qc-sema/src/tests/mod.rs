@@ -36,6 +36,7 @@ mod fixtures;
 mod incremental;
 mod language;
 mod language_diagnostics;
+mod order;
 mod project_file;
 mod recorded;
 

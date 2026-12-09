@@ -977,7 +977,7 @@ fn zipped(compiled: &Compiled) -> Vec<(String, Vec<u8>)> {
 /// `top.qc`, which includes `inc.qh`, built with the module's source `progs.src`.
 fn with_sources(top: &str) -> Compiled {
     let mut db = Db::new();
-    db.set_dialect(qc_syntax::Dialect::Fteqcc);
+    db.set_dialect(qc_sema::Dialect::Fteqcc);
     db.set_file(
         FileId::new(0),
         PathBuf::from("top.qc"),

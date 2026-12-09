@@ -819,7 +819,7 @@ pub(super) fn inner_dims(declarator: &ast::Declarator, cx: Cx<'_>) -> Vec<InnerD
 
 /// The qualifiers of the `Qualifier` children of `node` (FTEF-15.1), and of its attribute lists
 /// (FTEF-21.9), in order.
-pub(super) fn qualifiers_of(node: &SyntaxNode) -> Vec<Qualifier> {
+pub(crate) fn qualifiers_of(node: &SyntaxNode) -> Vec<Qualifier> {
     let mut out = Vec::new();
     for child in node.children() {
         match child.kind() {

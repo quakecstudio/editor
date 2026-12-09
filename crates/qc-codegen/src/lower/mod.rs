@@ -16,8 +16,8 @@ use std::collections::HashMap;
 
 use crate::ir::{BodyStatement, Effect, Name, StatementIndex, StringIndex};
 use qc_progs::Op;
+use qc_sema::Dialect;
 use qc_sema::{DefId, ModuleIndex, SpawnFunction, TypedBody};
-use qc_syntax::Dialect;
 
 use crate::Internal;
 

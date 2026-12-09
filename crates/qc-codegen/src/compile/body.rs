@@ -10,11 +10,8 @@
 
 use crate::ir::{BodyStatement, Effect, Name, StatementIndex};
 use qc_diag::Span;
+use qc_sema::order::{self, Init, ValueForm};
 use qc_sema::{DefId, FileId};
-use qc_syntax::ast::{self, AstNode as _};
-
-use std::collections::HashMap;
-use std::rc::Rc;
 
 use super::allocate::{CreationOrder, Overlapping, Slots};
 use super::arrays::Access;
@@ -24,10 +21,11 @@ use crate::back_end::Allocation;
 use crate::lower::Body;
 use crate::program::{Literal, OFS_RETURN, Reloc, ValueType, operand};
 
-impl Compiler<'_> {
+impl<'a> Compiler<'a> {
     /// Writes `body`'s statements as the code of the function being compiled, `named` the span
     /// of its name, the origin of the statements before its first source statement. `syntax` is
-    /// the body's text, none for a class's spawn function (FTEF-9.27).
+    /// the body as the semantic model reads its declarations, none for a class's spawn function
+    /// (FTEF-9.27).
     ///
     /// [`Internal::Unwritable`] for a body [`writable`] refuses, and
     /// [`Internal::DefaultUnknown`] for one whose calls pass a default the semantic model did
@@ -35,7 +33,7 @@ impl Compiler<'_> {
     pub(super) fn write_body(
         &mut self,
         body: &Body,
-        syntax: Option<&ast::FunctionBody>,
+        syntax: Option<&'a order::Body>,
         named: Span,
     ) -> Lowered<()> {
         // A bare `return` names the `ret*` local under FTEQCC (FTE-18.10); id's `qcc` writes
@@ -46,16 +44,20 @@ impl Compiler<'_> {
         if !self.defaults_kept(body) {
             return Err(Internal::DefaultUnknown).at(named);
         }
-        let syntax = Rc::new(syntax.map_or_default(BodySyntax::of));
-        self.writing = Some(Rc::clone(&syntax));
-        let written = self.write_statements(body, &syntax, named);
+        self.writing = syntax;
+        let written = self.write_statements(body, syntax, named);
         self.writing = None;
         written
     }
 
     /// The statements of `body`, whose syntax is `syntax`, written in turn with what the body
     /// makes between them.
-    fn write_statements(&mut self, body: &Body, syntax: &BodySyntax, named: Span) -> Lowered<()> {
+    fn write_statements(
+        &mut self,
+        body: &Body,
+        syntax: Option<&'a order::Body>,
+        named: Span,
+    ) -> Lowered<()> {
         let generated = body.statements();
         // QC-21.5: the allocation pass the profile chooses (ADR-0020).
         let mut slots = match self.back_end.allocation {
@@ -148,20 +150,22 @@ impl Compiler<'_> {
     pub(super) fn constant_place(
         &mut self,
         file: FileId,
-        expr: &ast::Expr,
+        expr: &order::Value,
         span: Span,
     ) -> Lowered<usize> {
-        match expr {
-            ast::Expr::Literal(_) => {
+        match &expr.form {
+            ValueForm::Literal(_) => {
                 let literal = self.literal_of(expr).at(span)?;
                 self.program.immediate(&literal).at(span)
             }
-            ast::Expr::Name(name) => {
-                let token = name.name().at(span)?;
-                let id = self.names.def(file, token.span(), None).at(span)?;
+            ValueForm::Name { name, .. } => {
+                let name = name.as_ref().at(span)?;
+                let id = self.names.def(file, name.span, None).at(span)?;
                 self.program.get_def(self.index, id).at(span)
             }
-            _ => Err(Internal::Unlowered).at(span),
+            ValueForm::Cast(_) | ValueForm::Translate(_) | ValueForm::Other => {
+                Err(Internal::Unlowered).at(span)
+            }
         }
     }
 
@@ -170,30 +174,23 @@ impl Compiler<'_> {
     /// it each time the function runs, else a `static` local's value, set now.
     fn nested_local(
         &mut self,
-        syntax: &BodySyntax,
+        syntax: Option<&'a order::Body>,
         local: DefId,
         span: Span,
     ) -> Lowered<Option<usize>> {
         let at = self.index.def(local).at(span)?.location.span.start;
-        let declarator = syntax.declarators.get(&at).cloned().at(span)?;
-        let name = declarator.name().at(span)?;
-        let decl = declarator
-            .syntax()
-            .parent()
-            .and_then(ast::LocalDecl::cast)
-            .at(span)?;
-        let Some(ast::Initializer::Body(nested_body)) = declarator.initializer() else {
+        let declarator = syntax.and_then(|body| body.declarators.get(&at)).at(span)?;
+        let name = declarator.name.as_ref().at(span)?;
+        let Some(Init::Body(nested_body)) = &declarator.init else {
             return Err(Internal::Unlowered).at(span);
         };
         let nested = !self.index.is_static(local);
         let written = Written {
-            ty: decl.ty(),
             wrap: false,
             nested,
         };
         let place = self.program.get_def(self.index, local).at(span)?;
-        let word =
-            self.register_nested(written, &declarator, &name, (local, place), &nested_body)?;
+        let word = self.register_nested(written, declarator, name, (local, place), nested_body)?;
         if !nested {
             let ofs = self.program.def(place).at(span)?.ofs;
             self.program.set_words(ofs, &[word]).at(span)?;
@@ -217,7 +214,7 @@ impl Compiler<'_> {
         effect: Effect,
         index: u32,
         (body, slots, loops): (&Body, &mut Slots, &mut Vec<usize>),
-        (syntax, span): (&BodySyntax, Span),
+        (syntax, span): (Option<&'a order::Body>, Span),
     ) -> Lowered<()> {
         let name = match effect {
             Effect::Make(name) => name,
@@ -273,31 +270,35 @@ impl Compiler<'_> {
     /// FTEF-32.13, QC-11.10: the local `local` of the body `syntax` holds its initialiser's
     /// words at compile time, as a global does: a constant's aggregate, or under id's `qcc` any
     /// local's literal.
-    fn constant_local(&mut self, syntax: &BodySyntax, local: Name, span: Span) -> Lowered<()> {
+    fn constant_local(
+        &mut self,
+        syntax: Option<&order::Body>,
+        local: Name,
+        span: Span,
+    ) -> Lowered<()> {
         let Name::Def(id, _) = local else {
             return Err(Internal::Unlowered).at(span);
         };
         let at = self.index.def(id).at(span)?.location.span.start;
         let initializer = syntax
-            .declarators
-            .get(&at)
-            .and_then(ast::Declarator::initializer)
+            .and_then(|body| body.declarators.get(&at))
+            .and_then(|declarator| declarator.init.as_ref())
             .at(span)?;
         let place = self.program.get_def(self.index, id).at(span)?;
         let aggregate = match initializer {
-            ast::Initializer::Aggregate(aggregate) => aggregate,
-            ast::Initializer::Value(expr) => {
-                let literal = self.literal_of(&expr).at(span)?;
+            Init::Aggregate(aggregate) => aggregate,
+            Init::Value(expr) => {
+                let literal = self.literal_of(expr).at(span)?;
                 self.program.initialise(place, &literal).at(span)?;
                 return Ok(());
             }
-            ast::Initializer::Body(_) | ast::Initializer::Builtin(_) => {
+            Init::Body(_) | Init::Builtin(_) => {
                 return Err(Internal::Unlowered).at(span);
             }
         };
         let def = self.program.def(place).at(span)?;
         let (ty, count) = (def.ty.clone(), def.count);
-        let words = self.aggregate_words(&ty, count, &aggregate)?;
+        let words = self.aggregate_words(&ty, count, aggregate)?;
         self.program.initialise_words(place, &words).at(span)?;
         Ok(())
     }
@@ -306,7 +307,12 @@ impl Compiler<'_> {
     /// body `syntax` reads holds the call's default when nothing initialised it before. Which of
     /// the body's calls of `NAME` gives it does not matter: a call whose default differs from
     /// the value the cvar already has is an error (QCD-4.69).
-    fn autocvar_default(&mut self, syntax: &BodySyntax, cvar: Name, span: Span) -> Lowered<()> {
+    fn autocvar_default(
+        &mut self,
+        syntax: Option<&order::Body>,
+        cvar: Name,
+        span: Span,
+    ) -> Lowered<()> {
         let Name::Def(id, _) = cvar else {
             return Err(Internal::Unlowered).at(span);
         };
@@ -321,8 +327,8 @@ impl Compiler<'_> {
         let words = match self.index.initial_value(id) {
             Some(folded) => folded.words().to_vec(),
             None => {
-                let default = syntax.autocvars.get(&name).cloned().at(span)?;
-                self.value_words(&ty, &default)?
+                let default = syntax.and_then(|body| body.autocvars.get(&name)).at(span)?;
+                self.value_words(&ty, default)?
             }
         };
         self.program.initialise_words(place, &words).at(span)?;
@@ -374,7 +380,7 @@ impl Compiler<'_> {
         generated: &[BodyStatement],
         at: usize,
         slot: u8,
-    ) -> Option<(FileId, ast::Expr)> {
+    ) -> Option<(FileId, &'a order::Value)> {
         let call = generated
             .get(at..)?
             .iter()
@@ -382,15 +388,12 @@ impl Compiler<'_> {
         let Some(Name::Def(callee, _)) = call.a else {
             return None;
         };
-        let (file, mut default) = self
-            .defaults
-            .get(&callee)?
-            .get(usize::from(slot))?
-            .clone()?;
-        while let ast::Expr::Cast(cast) = &default {
-            default = cast.operand()?;
+        let (file, mut default) = (*self.defaults.get(&callee)?.get(usize::from(slot))?)?;
+        while let ValueForm::Cast(cast) = &default.form {
+            default = cast.as_deref()?;
         }
-        matches!(default, ast::Expr::Literal(_) | ast::Expr::Name(_)).then_some((file, default))
+        matches!(default.form, ValueForm::Literal(_) | ValueForm::Name { .. })
+            .then_some((file, default))
     }
 
     /// What a bare `return` of the function being compiled is (FTE-18.10, QC-13.8): the
@@ -525,8 +528,7 @@ impl Compiler<'_> {
             }
             // FTEF-18.2: the nested function's number, its immediate made as it is stored.
             Name::Nested(local) => {
-                let syntax = self.writing.clone().at(span)?;
-                let place = self.nested_local(&syntax, local, span)?.at(span)?;
+                let place = self.nested_local(self.writing, local, span)?.at(span)?;
                 self.program.def(place).at(span)?.ofs
             }
             Name::Default(slot) => {
@@ -534,7 +536,7 @@ impl Compiler<'_> {
                     .map_err(|_| Internal::TooLarge)
                     .at(span)?;
                 let (file, default) = self.default_of(body.statements(), at, slot).at(span)?;
-                let place = self.constant_place(file, &default, span)?;
+                let place = self.constant_place(file, default, span)?;
                 self.program.def(place).at(span)?.ofs
             }
         };
@@ -601,49 +603,6 @@ impl Body {
 /// to `CALL8H`; `None` for any other opcode.
 pub(super) fn call_count(op: qc_progs::Op) -> Option<usize> {
     op.call().map(|(count, _)| count)
-}
-
-/// What the writer looks up in a body's syntax, read in one pass over it: each declarator by
-/// where its name starts, and the default of the first `autocvar(NAME, default)` call of each
-/// `NAME`.
-#[derive(Default)]
-pub(super) struct BodySyntax {
-    declarators: HashMap<usize, ast::Declarator>,
-    autocvars: HashMap<String, ast::Expr>,
-}
-
-impl BodySyntax {
-    /// The declarators and `autocvar` defaults of `body`, nested functions' included.
-    fn of(body: &ast::FunctionBody) -> Self {
-        let mut declarators = HashMap::new();
-        let mut autocvars = HashMap::new();
-        for node in body.syntax().descendants() {
-            if let Some(declarator) = ast::Declarator::cast(node.clone()) {
-                if let Some(name) = declarator.name() {
-                    declarators.entry(name.span().start).or_insert(declarator);
-                }
-                continue;
-            }
-            let Some(call) = ast::CallExpr::cast(node) else {
-                continue;
-            };
-            let is_autocvar = matches!(call.callee(), Some(ast::Expr::Name(callee))
-                if callee.name().is_some_and(|t| t.text_lossless() == "autocvar"));
-            let args: Vec<ast::Expr> = call.args().map_or_default(|a| a.args().collect());
-            if let (true, Some(ast::Expr::Name(first)), Some(default)) =
-                (is_autocvar, args.first(), args.get(1))
-                && let Some(token) = first.name()
-            {
-                autocvars
-                    .entry(token.text_lossless())
-                    .or_insert_with(|| default.clone());
-            }
-        }
-        Self {
-            declarators,
-            autocvars,
-        }
-    }
 }
 
 #[cfg(test)]
