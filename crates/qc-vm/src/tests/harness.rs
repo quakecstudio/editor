@@ -112,6 +112,8 @@ pub(crate) struct ProgsBuilder {
     pub(crate) functions: Vec<Func>,
     pub(crate) strings: Vec<u8>,
     pub(crate) globals_init: Vec<(usize, u32)>,
+    /// The header CRC, which names the game's system definitions (H2-1.1): Quake's by default.
+    pub(crate) crc: i32,
 }
 
 impl Default for ProgsBuilder {
@@ -128,6 +130,7 @@ impl Default for ProgsBuilder {
             }],
             strings: vec![0],
             globals_init: Vec::new(),
+            crc: qc_progs::PROGS_HEADER_CRC,
         }
     }
 }
@@ -150,6 +153,16 @@ impl ProgsBuilder {
 
     pub(crate) fn strings(mut self, strings: Vec<u8>) -> Self {
         self.strings = strings;
+        self
+    }
+
+    pub(crate) fn crc(mut self, crc: i32) -> Self {
+        self.crc = crc;
+        self
+    }
+
+    pub(crate) fn entityfields(mut self, entityfields: i32) -> Self {
+        self.entityfields = entityfields;
         self
     }
 
@@ -206,7 +219,7 @@ impl ProgsBuilder {
         let num_functions = 1 + self.functions.len();
         let header: [i32; 15] = [
             6,
-            5927,
+            self.crc,
             ofs_statements,
             i32::try_from(num_statements).unwrap(),
             ofs_globaldefs,

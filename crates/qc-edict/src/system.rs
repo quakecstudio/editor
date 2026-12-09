@@ -777,6 +777,23 @@ system_vars! {
     StringIndex = ("string_index", 165, Float),
 }
 
+/// A system global of Hexen II's that Quake has none of the name of, found by name in the
+/// definitions a progs has, since its slot differs between Hexen II's versions (H2-1.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hexen2Global {
+    /// `cycle_wrapped`, which `OP_CSTATE` and `OP_CWSTATE` set (H2-3.5).
+    CycleWrapped,
+}
+
+impl Hexen2Global {
+    /// Its name in uHexen2's `progdefs.h`.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::CycleWrapped => "cycle_wrapped",
+        }
+    }
+}
+
 /// A game's system globals and fields, the slots its engine and QuakeC share.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SystemDefs {
@@ -920,6 +937,13 @@ impl SystemDefs {
     #[must_use]
     pub fn field_slot(self, field: SysField) -> Option<usize> {
         self.field_slots.get(field.slot()).copied().flatten()
+    }
+
+    /// The slot these definitions give the Hexen II global `global`, or `None` for a game
+    /// without it, Quake's and QuakeWorld's (H2-1.3).
+    #[must_use]
+    pub const fn hexen2_global_slot(self, global: Hexen2Global) -> Option<usize> {
+        slot_named(self.globals, global.name())
     }
 
     /// The system globals in slot order.

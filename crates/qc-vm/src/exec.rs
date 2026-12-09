@@ -10,11 +10,11 @@
 //! (entering), VM-16 (returning) and VM-18 (nested runs), the body of id's
 //! `PR_ExecuteProgram`, `PR_EnterFunction` and `PR_LeaveFunction`.
 
-use qc_progs::opcode::Opcode;
 use qc_progs::{Function, Game, Progs, Statement};
 use qc_types::{PROGS_OFS_PARM0, PROGS_PARM_SLOTS};
 
 use crate::error::{Divergence, ErrorKind, RunError, StackEntry};
+use crate::hexen2::{Instruction, Switch};
 use crate::machine::{Frame, Machine};
 use crate::ops::{self, Control};
 
@@ -72,6 +72,13 @@ pub trait Builtins {
     /// Required, as [`Builtins::engine_string`] is, so a dispatch that wraps another passes its
     /// limit on rather than falling back to id's.
     fn limit(&self, game: Game) -> Option<u32>;
+
+    /// One draw of the engine's C `rand()`, from 0 to
+    /// [`H2_RAND_MAX`](crate::H2_RAND_MAX), which Hexen II's `RAND` opcodes take (H2-3.7);
+    /// `None`, the default, for a host with no engine, where those opcodes fail (H2-3.7).
+    fn rand(&mut self) -> Option<u32> {
+        None
+    }
 }
 
 /// A [`Builtins`] that has no builtins: every call fails as `Bad builtin call number` would be
@@ -289,6 +296,9 @@ impl Machine {
         // its own cleared trace flag.
         let exit_depth = self.stack.len();
         let mut runaway = self.runaway;
+        let game = self.edicts.layout().game();
+        // H2-3.10: the run's switch starts unset, its own and not a nested run's.
+        let mut switch = Switch::Unset;
         self.trace_flag = false;
 
         // VM-15: enter the function. An error entering the run's own function is before its first
@@ -327,8 +337,9 @@ impl Machine {
                 return Err(self.run_error(progs, ErrorKind::Interrupted));
             }
 
-            // VM-3.4: an opcode above 65 fails with Bad opcode.
-            let Some(opcode) = Opcode::from_number(statement.op) else {
+            // VM-3.4: an opcode above 65 fails with Bad opcode; above 104 in Hexen II's VM
+            // (H2-3.1).
+            let Some(instruction) = Instruction::decode(statement.op, game) else {
                 return Err(self.run_error(
                     progs,
                     ErrorKind::BadOpcode {
@@ -337,21 +348,32 @@ impl Machine {
                 ));
             };
 
-            let control = ops::execute_statement(
-                self, progs, server, builtins, observer, opcode, &statement,
-            )?;
+            let control = match instruction {
+                Instruction::Id(opcode) => ops::execute_statement(
+                    self, progs, server, builtins, observer, opcode, &statement,
+                )?,
+                Instruction::Hexen2(opcode) => {
+                    self.execute_hexen2(progs, server, builtins, opcode, &statement, &mut switch)?
+                }
+            };
             match control {
                 Control::Next { builtin } => {
                     observer.step(
                         self,
                         step_function,
                         step_statement,
-                        opcode.number(),
+                        instruction.number(),
                         builtin,
                     );
                 }
                 Control::Jump(target) => {
-                    observer.step(self, step_function, step_statement, opcode.number(), None);
+                    observer.step(
+                        self,
+                        step_function,
+                        step_statement,
+                        instruction.number(),
+                        None,
+                    );
                     // VM-13: the jump sets the next statement to target - 1, so the loop's +1
                     // lands on it. A jump out of range is caught on the next iteration (VM-3.3,
                     // VM-13.5).
@@ -362,7 +384,13 @@ impl Machine {
                     // the frame) before the step record, so the restore is in the RETURN step's
                     // change set (TRACE-3.1); id does the leave as part of OP_DONE.
                     leave_function(self, progs);
-                    observer.step(self, step_function, step_statement, opcode.number(), None);
+                    observer.step(
+                        self,
+                        step_function,
+                        step_statement,
+                        instruction.number(),
+                        None,
+                    );
                     if self.stack.len() == exit_depth {
                         observer.exit(self);
                         return Ok(());
@@ -412,7 +440,9 @@ pub(crate) fn enter_function(
         statement: machine.xstatement,
         function: machine.xfunction,
     });
-    if machine.stack.len() >= crate::LIMIT_MAX_STACK_DEPTH {
+    let game = machine.edicts.layout().game();
+    // H2-3.2: Hexen II's depth is 64.
+    if machine.stack.len() >= game.max_stack_depth() {
         return Err(machine.run_error(progs, ErrorKind::StackOverflow));
     }
 
@@ -433,7 +463,12 @@ pub(crate) fn enter_function(
         .checked_add(locals)
         .filter(|used| *used <= crate::LIMIT_LOCALSTACK_SIZE);
     let Some(new_used) = new_used else {
-        return Err(machine.run_error(progs, ErrorKind::LocalsStackOverflow));
+        // H2-3.2: Hexen II's message names EnterFunction.
+        let kind = match game {
+            Game::Quake | Game::QuakeWorld => ErrorKind::LocalsStackOverflow,
+            Game::Hexen2 => ErrorKind::EnterFunctionLocalsOverflow,
+        };
+        return Err(machine.run_error(progs, kind));
     };
 
     // VM-15.2: save the callee's locals slots, from parm_start up, onto the local stack.

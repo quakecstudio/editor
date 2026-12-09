@@ -23,6 +23,8 @@ and the argument count of the last call. `Machine::execute_program` is id's
   return slots, and the stack-depth and local-stack limits (VM-14 to VM-16, LIMIT-2, LIMIT-3);
 - builtin dispatch through the `Builtins` trait (VM-14.7, LIMIT-5);
 - nested runs a builtin starts (VM-18);
+- Hexen II's VM, for a program of Hexen II's definitions: its 39 opcodes past id's, its
+  `CALL` and `STATE`, its call depth and runaway count (H2-3), in the `hexen2` module;
 - structured errors with a QuakeC stack trace, returned as `RunError` values, never panics
   (VM-19); each divergence where id's C is undefined is a `Divergence` variant (VM-19.7).
 
@@ -44,12 +46,14 @@ runner can compare this VM against the id VM oracle statement by statement.
   VM-12, VM-13, VM-14, VM-15, VM-16, VM-17, VM-18, VM-19](../../docs/spec/vm.md) (the whole
   statement loop, opcodes, calls, returns, STATE, nested runs and errors) and
   [LIMIT-2, LIMIT-3, LIMIT-4, LIMIT-5](../../docs/spec/limits.md) (call depth, local stack,
-  runaway guard, builtin numbers).
+  runaway guard, builtin numbers), and [H2-3](../../docs/spec/hexen2.md) (Hexen II's VM).
 
 Ported from `id-Software/Quake` at commit
 `bf4ac424ce754894ac8f1dae6a3981954bc9852d`: `WinQuake/pr_exec.c`
 (`PR_ExecuteProgram`, `PR_EnterFunction`, `PR_LeaveFunction`, `PR_RunError`,
-`PR_StackTrace`), with the structures of `WinQuake/pr_comp.h` and `WinQuake/progs.h`.
+`PR_StackTrace`), with the structures of `WinQuake/pr_comp.h` and `WinQuake/progs.h`; the
+`hexen2` module from `sezero/uhexen2` at commit `cdf6788628638b30fc5be9f739df5e547b381a03`:
+`engine/h2shared/pr_exec.c` (`PR_ExecuteProgram`).
 
 ## Tests
 

@@ -331,6 +331,11 @@ impl Builtins for SimBuiltins {
         }
     }
 
+    /// The engine's `rand()`, which `random` draws from too (H2-3.7).
+    fn rand(&mut self) -> Option<u32> {
+        self.mock.rand()
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one match over the builtins the world intercepts reads best whole"

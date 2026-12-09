@@ -8,7 +8,7 @@ Hammer of Thyrion ([sezero/uhexen2](https://github.com/sezero/uhexen2) at commit
 `cdf6788628638b30fc5be9f739df5e547b381a03`), whose `engine/hexen2/` and `engine/h2shared/` files
 carry id's and Raven Software's copyright lines. Hexen II is a third game beside Quake and
 QuakeWorld, never a change to Quake's: where this spec is silent, Hexen II does what WinQuake
-does. Implemented by `crates/qc-progs` (`Game`) and `crates/qc-edict` (`SystemDefs`) for L-91
+does. Implemented by `crates/qc-progs` (`Game`), `crates/qc-edict` (`SystemDefs`) and `crates/qc-vm` for L-91
 ([#1171](https://github.com/quakecstudio/editor/issues/1171)); the sections that follow the
 program file and its system definitions are added as the port reaches them.
 
@@ -137,3 +137,108 @@ of each table's names, types and order has those CRCs.
 - **H2-2.5** The settings a progs reads by `cvar` include Quake's `skill` (`"1"`),
   `deathmatch`, `coop` and `teamplay` (`"0"`), and `randomclass` (`"0"`): `cvar_t randomclass
   = {"randomclass", "0", CVAR_NONE};`.
+
+## H2-3 The VM
+
+**Source:** `engine/h2shared/pr_exec.c`, `PR_ExecuteProgram`, `EnterFunction`, `pr_opnames`,
+`MAX_STACK_DEPTH`; `common/pr_comp.h`, the `OP_` enum; `engine/hexen2/quakedef.h`,
+`HX_FRAME_TIME` (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`).
+
+Hexen II's VM is id's (VM-1 to VM-19) with 39 more opcodes, a deeper call stack, its own
+`STATE` and arguments passed in a `CALL`'s operands. In what follows a, b and c are the
+statement's operands as in `vm.md`, `OFS_PARM0` is slot 4 and `OFS_PARM1` slot 7.
+
+### Behaviour
+
+- **H2-3.1** Opcodes 66 to 104 are Hexen II's, in `common/pr_comp.h`'s order: `OP_MULSTORE_F`,
+  `OP_MULSTORE_V`, `OP_MULSTOREP_F`, `OP_MULSTOREP_V`, `OP_DIVSTORE_F`, `OP_DIVSTOREP_F`,
+  `OP_ADDSTORE_F`, `OP_ADDSTORE_V`, `OP_ADDSTOREP_F`, `OP_ADDSTOREP_V`, `OP_SUBSTORE_F`,
+  `OP_SUBSTORE_V`, `OP_SUBSTOREP_F`, `OP_SUBSTOREP_V`, `OP_FETCH_GBL_F`, `OP_FETCH_GBL_V`,
+  `OP_FETCH_GBL_S`, `OP_FETCH_GBL_E`, `OP_FETCH_GBL_FNC`, `OP_CSTATE`, `OP_CWSTATE`,
+  `OP_THINKTIME`, `OP_BITSET`, `OP_BITSETP`, `OP_BITCLR`, `OP_BITCLRP`, `OP_RAND0`, `OP_RAND1`,
+  `OP_RAND2`, `OP_RANDV0`, `OP_RANDV1`, `OP_RANDV2`, `OP_SWITCH_F`, `OP_SWITCH_V`,
+  `OP_SWITCH_S`, `OP_SWITCH_E`, `OP_SWITCH_FNC`, `OP_CASE`, `OP_CASERANGE`. FTEQCC numbers
+  them the same. An opcode above 104 fails as VM-3.4's does (`default: ... PR_RunError("Bad
+  opcode %i", st->op);`); a Quake or QuakeWorld program still fails above 65.
+- **H2-3.2** The call stack is 64 deep (`#define MAX_STACK_DEPTH 64 /* was 32 */`), entering a
+  function failing with `stack overflow` when the depth reaches it, as VM-15.1. A run fails
+  with `runaway loop error` at its 100001st statement (`if (++profile > 100000)`), one later
+  than id's (LIMIT-4.1). Two messages differ from id's: a builtin number not below the table's
+  prints it, `PR_RunError("Bad builtin call number %d", i)` with `i = -newf->first_statement`,
+  and a full local stack names `EnterFunction`, `PR_RunError ("%s: locals stack overflow",
+  __thisfunc__)`.
+- **H2-3.3** `CALL1` to `CALL8` pass their first two arguments in operands b and c, before
+  anything else the call does, even for a null function: `case OP_CALL2: ... VectorCopy(c->vector,
+  G_VECTOR(OFS_PARM1)); case OP_CALL1: VectorCopy(b->vector, G_VECTOR(OFS_PARM0)); case
+  OP_CALL0: ...`, falling through from `OP_CALL8`. So `CALL2` and above copy c's three slots to
+  `OFS_PARM1` and then b's to `OFS_PARM0`, `CALL1` only b's, `CALL0` nothing; each copy goes
+  slot by slot, x first. The rest of the call is VM-14's.
+- **H2-3.4** `STATE` sets `self`'s `nextthink` to `(float)((double)time + 0.05)`
+  (`HX_FRAME_TIME`), then its `frame` to a whatever `frame` holds, then its `think` to b:
+  `ed->v.nextthink = *sv_globals.time + HX_FRAME_TIME; ed->v.frame = a->_float; ed->v.think =
+  b->function;`. Unlike VM-17.2 it writes the frame even when it is equal.
+- **H2-3.5** `OP_CSTATE` and `OP_CWSTATE` step `self`'s `frame` and `weaponframe` respectively.
+  Each sets `nextthink` as H2-3.4 does, `think` to the running function's index (`ed->v.think
+  = pr_xfunction - pr_functions;`) and the global `cycle_wrapped` to 0.0, then reads a and b as
+  ints, `startFrame = (int)a->_float; endFrame = (int)b->_float;` (VM-9.1's conversion). With
+  `startFrame <= endFrame` it counts up: a frame below `startFrame` or above `endFrame` becomes
+  `startFrame`; otherwise it adds 1.0 and, past `endFrame`, sets `cycle_wrapped` to 1.0 and
+  becomes `startFrame`. Otherwise it counts down the same way: a frame above `startFrame` or
+  below `endFrame` becomes `startFrame`; otherwise it subtracts 1.0 and, below `endFrame`, wraps
+  to `startFrame`. Each comparison is the float frame against the int converted to float, so a
+  NaN frame steps to NaN. A `self` that names no edict is undefined in the C (`PROG_TO_EDICT`
+  unchecked); this spec fails it as VM-17.4 does.
+- **H2-3.6** `OP_THINKTIME` sets entity a's `nextthink` to `time + b`, a float sum: `ed->v.nextthink
+  = *sv_globals.time + b->_float;`. On the world while the server is active it fails with
+  `assignment to world entity`, as `ADDRESS` does (VM-12.2). An a that names no edict is
+  undefined in the C; this spec fails it.
+- **H2-3.7** The `RAND` opcodes write `OFS_RETURN` from the engine's `rand()`, each draw scaled to
+  a double from 0 to 1 by `rand() * (1.0 / RAND_MAX)`. `OP_RAND0` writes the draw, `OP_RAND1`
+  the draw times a, and `OP_RAND2` `a + draw * (b - a)` when `a < b`, else `b + draw * (a - b)`,
+  the difference a float and the rest doubles, each result rounded to a float. `OP_RANDV0`,
+  `OP_RANDV1` and `OP_RANDV2` do the same for each component of a vector, x first, one draw per
+  component, each component of a and b read after the one before it is written. `RAND_MAX` is
+  the C library's; this spec takes `H2_RAND_MAX`, the 15-bit draw the mock engine makes
+  (DIFF-6.2), as the C library Raven built Hexen II with has. A host with no `rand()` fails the
+  opcode.
+- **H2-3.8** The stores write their result back to b, or through the pointer in b as
+  `STOREP` does (VM-12.4, VM-12.5), and the pointer forms to c too:
+  - `MULSTORE_F`, `DIVSTORE_F`, `ADDSTORE_F`, `SUBSTORE_F`: `b = b * a`, `b / a`, `b + a`,
+    `b - a`, on floats.
+  - `MULSTORE_V`: `b[i] *= a` for each component of b in turn, a read again each time.
+  - `ADDSTORE_V`, `SUBSTORE_V`: `b[i] = b[i] + a[i]` or `b[i] - a[i]`, component by component.
+  - `MULSTOREP_F`, `DIVSTOREP_F`, `ADDSTOREP_F`, `SUBSTOREP_F`: `c = (*b = *b op a)`.
+  - `ADDSTOREP_V`, `SUBSTOREP_V`: `c[i] = (*b[i] = *b[i] op a[i])`, component by component.
+  - `MULSTOREP_V` multiplies each of the three field slots by a but writes every result to c's
+    x: `c->vector[0] = (ptr->vector[0] *= a->_float); c->vector[0] = (ptr->vector[1] *=
+    a->_float); c->vector[0] = (ptr->vector[2] *= a->_float);`, so c's x ends as the z result
+    and its y and z are not written.
+  - `BITSET` and `BITCLR`: `b = (int)b | (int)a` and `b = (int)b & ~((int)a)`, back to a
+    float; `BITSETP` and `BITCLRP` the same on the field the pointer in b names, with nothing
+    written to c.
+- **H2-3.9** `OP_FETCH_GBL_F`, `_S`, `_E` and `_FNC` copy element `(int)b` of the global array at
+  a to c, and `OP_FETCH_GBL_V` the three slots of vector element `(int)b`, at `a + 3 * (int)b`.
+  The array's last index is the int in the slot before it: `if (i < 0 || i > G_INT(st->a - 1))
+  PR_RunError("array index out of bounds: %d", i);`.
+- **H2-3.10** A run's switch starts unset; it is a local of `PR_ExecuteProgram`, so a nested run
+  (VM-18) has its own (`int case_type = -1; float switch_float = 0;`). `OP_SWITCH_F` sets it to
+  a's float and jumps by b, as `IF` does (VM-13). `OP_SWITCH_V`, `_S`, `_E` and `_FNC` fail with
+  `<name> not done yet!`, the name from `pr_opnames` such as `OP_SWITCH_V`, so they never set
+  it. `OP_CASE` jumps by b when the switched float equals a, an exact float comparison, and
+  `OP_CASERANGE` by c when it is from a to b, inclusive. With the switch unset `OP_CASE` fails
+  with `fucked case!` and `OP_CASERANGE` with `caserange fucked!`; uHexen2's `OP_CASE for %s
+  not done yet!` cannot be reached, since only `OP_SWITCH_F` sets the switch.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `H2_LIMIT_MAX_STACK_DEPTH` | 64 | `pr_exec.c`, `MAX_STACK_DEPTH` |
+| `H2_LIMIT_RUNAWAY` | 100001 | `pr_exec.c`, `++profile > 100000`, in LIMIT-4.1's terms |
+| `H2_FRAME_TIME` | 0.05, a double | `quakedef.h`, `HX_FRAME_TIME` |
+| `H2_RAND_MAX` | 0x7fff | the mock engine's draw (DIFF-6.2) |
+
+### Test vectors
+
+`crates/qc-vm/src/tests/hexen2.rs` runs each opcode on a hand-built Hexen II 1.11 program, with
+its system globals and fields where H2-1 puts them.

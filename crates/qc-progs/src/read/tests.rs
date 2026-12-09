@@ -1152,6 +1152,7 @@ fn a_header_crc_names_its_definitions() {
 // spec H2-2.2: Hexen II's server has at most 16 client slots, `maxclients` of them
 // spec H2-2.3: Hexen II's builtin table has 114 entries
 // spec H2-2.4: Hexen II's server loads `progs.dat`
+// spec H2-3.2: Hexen II's call stack is 64 deep and its runaway count one more than id's
 #[test]
 fn hexen2_server_limits() {
     let h2 = Game::Hexen2;
@@ -1161,6 +1162,18 @@ fn hexen2_server_limits() {
     assert_eq!(h2.num_builtins(), 114);
     assert_eq!(H2_LIMIT_NUM_BUILTINS, 114);
     assert_eq!(h2.progs_files(), ["progs.dat"]);
+    assert_eq!(
+        Game::ALL.map(Game::max_stack_depth),
+        [32, 32, crate::H2_LIMIT_MAX_STACK_DEPTH]
+    );
+    assert_eq!(
+        Game::ALL.map(Game::runaway),
+        [100_000, 100_000, crate::H2_LIMIT_RUNAWAY]
+    );
+    assert_eq!(
+        (crate::H2_LIMIT_MAX_STACK_DEPTH, crate::H2_LIMIT_RUNAWAY),
+        (64, 100_001)
+    );
 }
 
 // spec PROGS-14.1: tables give exactly what was stored; out-of-range indices give None.

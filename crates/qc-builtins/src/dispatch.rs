@@ -2242,6 +2242,12 @@ impl Builtins for MockBuiltins {
     fn engine_string(&self, value: i32) -> Option<&[u8]> {
         self.engine.strings.text(value)
     }
+
+    /// The mock's `rand()`, the draw `random` takes (DIFF-6.2), for Hexen II's `RAND` opcodes
+    /// (H2-3.7).
+    fn rand(&mut self) -> Option<u32> {
+        Some(self.engine.rng.next_rand())
+    }
 }
 
 // ===== class pure: math and strings (BUILTIN-6, BUILTIN-7) =====

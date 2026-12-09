@@ -161,6 +161,8 @@ impl Machine {
         let edicts = EdictStore::with_capacity(layout, maxclients, capacity)?;
         let mut globals: Vec<Slot> = progs.globals().iter().collect();
         globals.extend(std::iter::repeat_n(Slot::ZERO, GLOBAL_SLACK));
+        // LIMIT-4.1: id's count; one more for Hexen II (H2-3.2).
+        let runaway = edicts.layout().game().runaway();
         Ok(Self {
             globals,
             edicts,
@@ -171,7 +173,7 @@ impl Machine {
             xstatement: 0,
             argc: 0,
             trace_flag: false,
-            runaway: crate::LIMIT_RUNAWAY,
+            runaway,
         })
     }
 

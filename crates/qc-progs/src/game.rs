@@ -4,7 +4,9 @@
 //! definitions (QW-1, H2-1).
 
 use crate::PROGS_HEADER_CRC;
-use crate::limits::{LIMIT_MAX_CLIENTS, LIMIT_MAX_EDICTS, LIMIT_NUM_BUILTINS};
+use crate::limits::{
+    LIMIT_MAX_CLIENTS, LIMIT_MAX_EDICTS, LIMIT_MAX_STACK_DEPTH, LIMIT_NUM_BUILTINS, LIMIT_RUNAWAY,
+};
 
 /// The header CRC of QuakeWorld's `QW/server/progdefs.h`, `PROGHEADER_CRC` (QW-1.2).
 pub const QW_PROGS_HEADER_CRC: i32 = 54730;
@@ -30,6 +32,14 @@ pub const H2_PROGS_V112_CRC: i32 = 26905;
 /// Entries in Hexen II's builtin table, `pr_numbuiltins` over `engine/h2shared/pr_cmds.c`'s
 /// `pr_builtin` without `H2W` (H2-2.3).
 pub const H2_LIMIT_NUM_BUILTINS: u32 = 114;
+
+/// The call depth Hexen II's VM fails at, `MAX_STACK_DEPTH` in uHexen2's
+/// `engine/h2shared/pr_exec.c`, "was 32" (H2-3.2).
+pub const H2_LIMIT_MAX_STACK_DEPTH: usize = 64;
+
+/// The runaway count of Hexen II's VM in [`Game::runaway`]'s terms: `++profile > 100000` fails
+/// the 100001st statement of a run, where id's `!--runaway` fails the 100000th (H2-3.2).
+pub const H2_LIMIT_RUNAWAY: u32 = 100_001;
 
 /// One set of system definitions a header CRC names: the globals and fields an engine and its
 /// QuakeC share.
@@ -176,6 +186,27 @@ impl Game {
             Self::Quake => LIMIT_NUM_BUILTINS,
             Self::QuakeWorld => QW_LIMIT_NUM_BUILTINS,
             Self::Hexen2 => H2_LIMIT_NUM_BUILTINS,
+        }
+    }
+
+    /// The call depth its VM fails with `stack overflow` at: 32 for Quake and QuakeWorld
+    /// (LIMIT-2.1), 64 for Hexen II (H2-3.2).
+    #[must_use]
+    pub const fn max_stack_depth(self) -> usize {
+        match self {
+            Self::Quake | Self::QuakeWorld => LIMIT_MAX_STACK_DEPTH,
+            Self::Hexen2 => H2_LIMIT_MAX_STACK_DEPTH,
+        }
+    }
+
+    /// The count a run's runaway counter starts from, the run failing at the statement that
+    /// brings it to 0: id's 100000 for Quake and QuakeWorld (LIMIT-4.1), one more for Hexen II
+    /// (H2-3.2).
+    #[must_use]
+    pub const fn runaway(self) -> u32 {
+        match self {
+            Self::Quake | Self::QuakeWorld => LIMIT_RUNAWAY,
+            Self::Hexen2 => H2_LIMIT_RUNAWAY,
         }
     }
 }

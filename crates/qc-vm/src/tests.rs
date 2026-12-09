@@ -16,6 +16,7 @@
 
 mod adversarial;
 mod harness;
+mod hexen2;
 mod host_errors;
 mod string_opcodes;
 mod vectors;

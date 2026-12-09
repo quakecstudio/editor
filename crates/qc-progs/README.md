@@ -20,7 +20,8 @@ of `pr_opcodes[]`) and the opcodes each output target has (`fte_target`: `Target
   (QuakeWorld's program file and header CRC, `Game`) in
   [`quakeworld.md`](../../docs/spec/quakeworld.md), and H2-1.1, H2-1.2 and H2-2.1 to H2-2.4
   (Hexen II's three header CRCs as `Definitions`, uHexen2's version 7 layout, and its server's
-  limits) in [`hexen2.md`](../../docs/spec/hexen2.md).
+  limits) and H2-3.1 and H2-3.2 (its opcodes, `Hexen2Opcode`, and its VM's limits) in
+  [`hexen2.md`](../../docs/spec/hexen2.md).
 - **Not this crate's:** PROGS-4, which is in `qs-bytes`, PROGS-16 to PROGS-18, which are in
   `qc-types`, and PROGS-5 (generating
   the `progdefs.h` CRC), PROGS-6.2 and PROGS-10.3, which belong to the compiler, the server and

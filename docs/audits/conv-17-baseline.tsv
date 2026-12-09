@@ -170,7 +170,6 @@ free-fn-on-type	crates/qc-vm/src/ops.rs	state
 free-fn-on-type	crates/qc-vm/src/ops.rs	store_scalar
 free-fn-on-type	crates/qc-vm/src/ops.rs	store_vector
 free-fn-on-type	crates/qc-vm/src/ops.rs	storep_scalar
-free-fn-on-type	crates/qc-vm/src/ops.rs	storep_target
 free-fn-on-type	crates/qc-vm/src/ops.rs	storep_vector
 free-fn-on-type	crates/qc-vm/src/ops.rs	string_cmp
 free-fn-on-type	crates/qc-vm/src/ops.rs	vector_binop
