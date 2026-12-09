@@ -196,13 +196,10 @@ fn animate_light(map: &[u8], time: f64) -> i32 {
                 .get(usize::from(c.saturating_sub(b'1')))
                 .copied()
                 .unwrap_or(default_rate);
-            match map.len().checked_sub(1).filter(|&n| n > 0) {
-                Some(frames) => letter(
-                    locus(rate)
-                        .checked_rem(frames)
-                        .unwrap_or(0)
-                        .saturating_add(1),
-                ),
+            // No letters after the rate leave nothing to pick: no remainder of 0 frames.
+            let frames = map.len().saturating_sub(1);
+            match locus(rate).checked_rem(frames) {
+                Some(v) => letter(v.saturating_add(1)),
                 None => H2_NO_STYLE,
             }
         }

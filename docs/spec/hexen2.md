@@ -139,6 +139,9 @@ of each table's names, types and order has those CRCs.
   = {"randomclass", "0", CVAR_NONE};`. `engine/h2shared/quakefs.c` adds `cvar_t oem = {"oem",
   "0", CVAR_ROM};` and `cvar_t registered = {"registered", "0", CVAR_ROM};`, which it sets to
   `"1"` when it finds the registered or the Matrox OEM copy's paks; both start at `"0"`.
+  `engine/hexen2/sv_main.c` adds the effect settings `cvar_t sv_ce_scale = {"sv_ce_scale",
+  "0", CVAR_ARCHIVE};` and `cvar_t sv_ce_max_size = {"sv_ce_max_size", "0", CVAR_ARCHIVE};`
+  (H2-7.3).
 
 ## H2-3 The VM
 
@@ -527,3 +530,42 @@ its system globals and fields where H2-1 puts them.
   host_string_count)`, `n` the float argument truncated. `GetString` returns line `n - 1` as
   an engine string, the same value on every call; `plaque_draw` checks the index before it
   reads `to`, then writes `svc_plaque` and the index as a short, 3 bytes, to `to`.
+
+## H2-7 Client effects
+
+**Source:** `engine/hexen2/sv_effect.c`, `SV_ClearEffects`, `SV_ParseEffect`, `SV_SendEffect`;
+`engine/hexen2/effects.h`, `MAX_EFFECTS`, the `CE_` numbers, `struct EffectT`;
+`engine/h2shared/pr_cmds.c`, `PF_starteffect`, `PF_endeffect`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`).
+
+### Behaviour
+
+- **H2-7.1** The server keeps `MAX_EFFECTS` (256) effect slots, `sv.Effects`, each an `int`
+  type, 0 when free, and a `float` `expire_time`, 0 for none; a new map clears them all.
+- **H2-7.2** `starteffect(type, ...)` (88) runs `SV_ParseEffect`. The type is the first
+  argument as a `byte` (`byte effect; effect = G_FLOAT(OFS_PARM0);`, the low byte of the int
+  conversion on x86). It takes the first slot that is free or whose `expire_time` is set and
+  not after `sv.time` (`!sv.Effects[idx].type || (sv.Effects[idx].expire_time &&
+  sv.Effects[idx].expire_time <= sv.time)`), failing with `MAX_EFFECTS reached` when none
+  is. It clears the slot, sets its type, returns the slot's number as a float, and reads the
+  type's arguments. `expire_time` becomes `sv.time + 1` for the smoke kinds (4, 20 to 23,
+  26, 27, 35, 37, 42, 46, 59, 60, 62), the explosion, spark and flash kinds (5 to 17 but 18,
+  19, 24, 25, 28 to 34, 36, 45, 47 to 54, 56 to 58, 61), `CE_TELEPORTERPUFFS` (38) and
+  `CE_TELEPORTERBODY` (39); `sv.time + 10` for `CE_BONESHARD` (40) and `CE_BONESHRAPNEL`
+  (41); `sv.time + 3` for `CE_CHUNK` (55); and stays 0 for `CE_RAIN` (1), `CE_FOUNTAIN` (2),
+  `CE_QUAKE` (3), `CE_RIDER_DEATH` (18), `CE_SNOW` (43) and `CE_GRAVITYWELL` (44). Any other
+  type fails with `SV_ParseEffect: bad type` after the slot has taken it and the return is
+  written, so the slot stays taken.
+- **H2-7.3** `SV_SendEffect` then writes `svc_start_effect`, the slot, the type and the
+  type's fields to the reliable datagram, under protocol 19: 35 bytes for rain, 23 for snow,
+  21 for a fountain, 13 for a quake, 29 for smoke (the frame float is sent above protocol 18,
+  `if (sv_protocol > PROTOCOL_RAVEN_111)`), 9 for an explosion, spark, flash, rider death or
+  teleporter puffs, 15 for a gravity well, 25 for a teleporter body, 45 for a bone missile
+  and 17 for a chunk. With `sv_ce_scale` above 0 every type but rain, snow, a fountain, a
+  rider death and a gravity well goes instead to the datagram of each active client within
+  the type's distance times the scale, which the mock does not keep.
+- **H2-7.4** `endeffect(e, slot)` (89) reads both arguments and uses the second, truncated:
+  `idx = G_FLOAT(OFS_PARM0); idx = G_FLOAT(OFS_PARM1);`. A free slot is left alone; a taken
+  one is freed and `svc_end_effect` and the slot, 2 bytes, go to the reliable datagram.
+  uHexen2 does not check the slot (`if (!sv.Effects[idx].type)` reads outside the array for
+  one outside 0 to 255); QuakeC Studio takes such a slot as free.

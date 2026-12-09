@@ -3,7 +3,7 @@
 // Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_cmds.c, pr_builtin, PF_setmodel, PF_sound, PF_Remove, PF_findradius, PF_ftos, PF_vtos, PF_SpawnTemp, PF_GetTempString, PF_lightstyle, PF_lightstylestatic, PF_lightstylevalue, PF_dprintf, PF_dprintv, PF_setclass, PF_plaque_draw, PF_GetString, PF_AdvanceFrame, PF_RewindFrame, PF_advanceweaponframe, PF_makevectors, PF_particle2, PF_particle3, PF_particle4, PF_rain_go, PF_particleexplosion, PF_doWhiteFlash, PF_UpdateSoundPos, PF_StopSound, PF_updateInfoPlaque, PF_setpuzzlemodel, PF_precache_puzzle_model, PF_matchAngleToSlope, PF_tracearea, PF_movestep, PF_changeyaw, PF_makestatic, PF_changelevel, PF_ambientsound, PF_precache_sound, PF_precache_sound2, PF_precache_sound3, PF_precache_sound4, PF_precache_model, PF_precache_model2, PF_precache_model3, PF_precache_model4
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_cmds.c, pr_builtin, PF_setmodel, PF_sound, PF_Remove, PF_findradius, PF_ftos, PF_vtos, PF_SpawnTemp, PF_GetTempString, PF_lightstyle, PF_lightstylestatic, PF_lightstylevalue, PF_dprintf, PF_dprintv, PF_setclass, PF_plaque_draw, PF_GetString, PF_AdvanceFrame, PF_RewindFrame, PF_advanceweaponframe, PF_makevectors, PF_particle2, PF_particle3, PF_particle4, PF_rain_go, PF_particleexplosion, PF_doWhiteFlash, PF_UpdateSoundPos, PF_StopSound, PF_updateInfoPlaque, PF_setpuzzlemodel, PF_precache_puzzle_model, PF_matchAngleToSlope, PF_tracearea, PF_movestep, PF_starteffect, PF_endeffect, PF_changeyaw, PF_makestatic, PF_changelevel, PF_ambientsound, PF_precache_sound, PF_precache_sound2, PF_precache_sound3, PF_precache_sound4, PF_precache_model, PF_precache_model2, PF_precache_model3, PF_precache_model4
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_main.c, SV_StartSound, SV_StopSound, SV_ModelIndex, SV_StartParticle2, SV_StartParticle3, SV_StartParticle4, SV_UpdateSoundPos
 
 //! Hexen II's builtin table (H2-4): the numbers whose builtin is Hexen II's own, and those
@@ -26,6 +26,7 @@ use super::{
     write_return_string, write_return_vector, write_system_vector,
 };
 use crate::error::{BuiltinError, FatalError, Puzzle, RuntimeError};
+use crate::hexen2_effects::{EffectSend, H2_END_EFFECT_BYTES};
 use crate::hexen2_frames::{FrameCycle, WeaponCycle};
 use crate::hexen2_math;
 use crate::hexen2_strings::StringsUser;
@@ -162,6 +163,14 @@ impl MockBuiltins {
             90 => self.h2_precache_puzzle_model(context),
             99 => self.h2_match_angle_to_slope(context),
             33 => h2_tracearea(context),
+            88 => self.h2_starteffect(context),
+            89 => read_parm_float(context, PARM0).and_then(|_| {
+                let slot = read_parm_int(context, PARM1)?;
+                if !self.engine.effects.end(slot) {
+                    return Ok(());
+                }
+                self.write_bytes(context, MessageDest::All, H2_END_EFFECT_BYTES)
+            }),
             82 => h2_movestep(context),
             5 => self.h2_lightstylestatic(context),
             60 => read_parm_float(context, PARM1)
@@ -400,6 +409,26 @@ impl MockBuiltins {
             SysField::Angles,
             [matched.pitch, yaw, matched.roll],
         )
+    }
+
+    /// `starteffect(type, ...)`, `PF_starteffect` and `SV_ParseEffect` (H2-7.2, H2-7.3): the
+    /// type a byte of the float, a slot taken and returned, then the message sent.
+    fn h2_starteffect(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let [kind, ..] = float_to_int(read_parm_float(context, PARM0)?).to_le_bytes();
+        let ce_scale = self.engine.cvars.value("sv_ce_scale").unwrap_or(0.0);
+        let started = self.engine.effects.start(kind, self.engine.clock, ce_scale);
+        let slot = match started {
+            Ok((slot, _)) => slot.index(),
+            Err(RuntimeError::Hexen2BadEffect { slot }) => slot,
+            Err(error) => return Err(BuiltinError::from(error)),
+        };
+        write_return_float(context, int_to_float(i32::try_from(slot).unwrap_or(0)))?;
+        match started? {
+            (_, EffectSend::Reliable { bytes }) => {
+                self.write_bytes(context, MessageDest::All, bytes)
+            }
+            (_, EffectSend::Clients) => Ok(()),
+        }
     }
 
     /// `remove(e)`, `PF_Remove` (H2-4.3): the world and the clients are refused with a

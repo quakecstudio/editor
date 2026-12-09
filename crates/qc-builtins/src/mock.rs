@@ -23,6 +23,7 @@ use qc_progs::Game;
 
 use crate::error::FatalError;
 use crate::files::Files;
+use crate::hexen2_effects::Effects;
 use crate::hexen2_objectives::Objectives;
 use crate::hexen2_strings::HostStrings;
 use crate::info::{HighChars, INFO_VALUE_BUFFERS, InfoTable, QuakeWorldInfo};
@@ -70,7 +71,8 @@ impl Default for Cvars {
 
 impl Cvars {
     /// The settings a world of `game` starts from: Quake's four above, those four and
-    /// `randomclass`, `registered` and `oem` 0 for Hexen II (H2-2.5), and none for QuakeWorld's, whose server registers
+    /// `randomclass`, `registered`, `oem`, `sv_ce_scale` and `sv_ce_max_size` 0 for Hexen II
+    /// (H2-2.5), and none for QuakeWorld's, whose server registers
     /// its own table (QW-7.6).
     #[must_use]
     pub fn of(game: Game) -> Self {
@@ -78,7 +80,13 @@ impl Cvars {
             Game::Quake => Self::default(),
             Game::Hexen2 => {
                 let mut cvars = Self::default();
-                for name in ["randomclass", "registered", "oem"] {
+                for name in [
+                    "randomclass",
+                    "registered",
+                    "oem",
+                    "sv_ce_scale",
+                    "sv_ce_max_size",
+                ] {
                     cvars.entries.push((name.to_owned(), "0".to_owned()));
                     cvars.sets.push(0);
                 }
@@ -566,6 +574,8 @@ pub struct MockEngine {
     pub host_strings: HostStrings,
     /// Hexen II's mission pack objectives (H2-4.24).
     pub objectives: Objectives,
+    /// Hexen II's effect slots, `sv.Effects` (H2-7).
+    pub effects: Effects,
     /// The server clock `sv.time`, a `double` (DIFF-3.2): 1.0 at map start.
     ///
     /// `spawn` and `remove` read it for the edict reuse policy and `freetime` (EDICT-6,
@@ -928,6 +938,7 @@ impl MockEngine {
             localization: Localization::default(),
             host_strings: HostStrings::default(),
             objectives: Objectives::default(),
+            effects: Effects::default(),
             clock: 1.0,
         }
     }

@@ -108,6 +108,13 @@ pub enum RuntimeError {
     Hexen2PuzzleOverflow(Puzzle),
     /// Hexen II's `precache_puzzle_model` outside the spawn functions (H2-4.27).
     Hexen2PuzzleOutsideSpawn,
+    /// Hexen II's `starteffect` with every effect slot taken (H2-7.2).
+    Hexen2EffectsFull,
+    /// Hexen II's `starteffect` of a type no effect has, which the slot keeps (H2-7.2).
+    Hexen2BadEffect {
+        /// The slot that took the type.
+        slot: usize,
+    },
     /// Hexen II's `updateInfoPlaque` of an objective past 63 (H2-4.24).
     Hexen2BadObjective {
         /// The index, the float argument as an `unsigned int`.
@@ -191,6 +198,8 @@ impl fmt::Display for RuntimeError {
             Self::Hexen2PuzzleOutsideSpawn => f.write_str(
                 "PF_precache_puzzle_model: Precache can only be done in spawn functions",
             ),
+            Self::Hexen2EffectsFull => f.write_str("MAX_EFFECTS reached"),
+            Self::Hexen2BadEffect { .. } => f.write_str("SV_ParseEffect: bad type"),
             Self::Hexen2BadObjective { index } => {
                 write!(f, "PF_updateInfoPlaque: bad objective index {index}")
             }

@@ -38,6 +38,7 @@ mod cstring;
 mod dispatch;
 mod error;
 pub mod files;
+pub mod hexen2_effects;
 pub mod hexen2_frames;
 pub mod hexen2_math;
 pub mod hexen2_objectives;

@@ -21,6 +21,7 @@ use qc_vm::{H2_RAND_MAX, Machine, NoObserver, ServerState};
 use qc_edict::EdictNumber;
 use qc_progs::{Game, ReadOptions};
 
+use crate::hexen2_effects::{EffectSend, Effects, H2_MAX_EFFECTS};
 use crate::hexen2_frames::{FrameCycle, WeaponCycle};
 use crate::hexen2_math::{self, Axes};
 use crate::hexen2_objectives::Objectives;
@@ -1121,6 +1122,7 @@ fn hexen2_advance_weapon_frame() {
     assert_eq!(WeaponCycle::advance(5.0, 3.0, 6.0), (6.0, LastFrame));
     assert_eq!(WeaponCycle::advance(6.0, 6.0, 3.0), (5.0, NormalAdvance));
     assert_eq!(WeaponCycle::advance(4.0, 6.0, 3.0), (3.0, LastFrame));
+    assert_eq!(WeaponCycle::advance(3.0, 6.0, 3.0), (6.0, CycleWrapped));
     // Equal start and end: the range is no range, and the end wraps to itself.
     assert_eq!(WeaponCycle::advance(9.0, 4.0, 4.0), (9.0, NormalAdvance));
     assert_eq!(WeaponCycle::advance(4.0, 4.0, 4.0), (4.0, CycleWrapped));
@@ -1513,5 +1515,121 @@ fn hexen2_movestep() {
             assert_eq!(f.ret().as_i32(), 0);
         }
         assert_eq!(f.field(me, "absmin", 0).as_f32(), 0.0, "not linked");
+    }
+}
+
+// spec H2-7.1: the effect slots start free, 256 of them
+#[test]
+fn hexen2_effect_slots() {
+    let mut effects = Effects::default();
+    for n in 0..H2_MAX_EFFECTS {
+        let (slot, _) = effects.start(18, 0.0, 0.0).unwrap();
+        assert_eq!(slot.index(), n);
+        assert_eq!(effects.kind(slot), Some(18));
+    }
+    assert_eq!(
+        effects.start(18, 0.0, 0.0).unwrap_err().to_string(),
+        "MAX_EFFECTS reached"
+    );
+}
+
+// spec H2-7.2: starteffect takes the first slot free or expired, the type a byte of the
+// float, the expiry by kind; a bad type keeps its slot
+#[test]
+fn hexen2_starteffect_slots() {
+    let mut effects = Effects::default();
+    // Lasting kinds hold their slot; brief ones free it a second on.
+    for kind in [1, 2, 3, 18, 43, 44] {
+        _ = effects.start(kind, 5.0, 0.0).unwrap();
+    }
+    let (smoke, _) = effects.start(4, 5.0, 0.0).unwrap();
+    assert_eq!(smoke.index(), 6);
+    assert_eq!(effects.start(15, 5.5, 0.0).unwrap().0.index(), 7);
+    assert_eq!(effects.start(15, 6.0, 0.0).unwrap().0.index(), 6);
+    for (kind, life) in [(40, 10.0), (55, 3.0), (39, 1.0), (38, 1.0), (62, 1.0)] {
+        let mut one = Effects::default();
+        _ = one.start(kind, 5.0, 0.0).unwrap();
+        assert_eq!(one.start(18, 5.0 + life - 0.25, 0.0).unwrap().0.index(), 1);
+        assert_eq!(
+            one.start(18, 5.0 + life, 0.0).unwrap().0.index(),
+            0,
+            "{kind}"
+        );
+    }
+    let mut bad = Effects::default();
+    for kind in [0, 63, 255] {
+        let error = bad.start(kind, 0.0, 0.0).unwrap_err();
+        assert_eq!(error.to_string(), "SV_ParseEffect: bad type");
+    }
+    // A bad type 0 leaves slot 0 free, so 63 takes it and 255 slot 1, and both keep them.
+    assert_eq!(bad.start(18, 0.0, 0.0).unwrap().0.index(), 2);
+
+    let mut f = Fixture::new(88, 1, &[], 0);
+    f.parm(0, Slot::from_f32(256.0 + 15.0));
+    f.run(ServerState::Active).unwrap();
+    assert_eq!(f.ret().as_f32(), 0.0);
+    assert_eq!(f.engine().effects.start(18, 0.0, 0.0).unwrap().0.index(), 1);
+    f.parm(0, Slot::from_f32(99.0));
+    assert_eq!(f.error(ServerState::Active), "SV_ParseEffect: bad type");
+    assert_eq!(f.ret().as_f32(), 2.0);
+}
+
+// spec H2-7.3: the start message's bytes by kind go to the reliable datagram, or, with
+// sv_ce_scale above 0, to the clients near enough for all but five kinds
+#[test]
+fn hexen2_starteffect_messages() {
+    for (kind, bytes) in [
+        (1, 35),
+        (43, 23),
+        (2, 21),
+        (3, 13),
+        (4, 29),
+        (46, 29),
+        (15, 9),
+        (10, 9),
+        (18, 9),
+        (38, 9),
+        (44, 15),
+        (39, 25),
+        (40, 45),
+        (55, 17),
+    ] {
+        let mut effects = Effects::default();
+        let (_, send) = effects.start(kind, 0.0, 0.0).unwrap();
+        assert_eq!(send, EffectSend::Reliable { bytes }, "{kind}");
+        let tested = !matches!(kind, 1 | 43 | 2 | 18 | 44);
+        let (_, scaled) = effects.start(kind, 0.0, 1.0).unwrap();
+        let expected = if tested {
+            EffectSend::Clients
+        } else {
+            EffectSend::Reliable { bytes }
+        };
+        assert_eq!(scaled, expected, "{kind}");
+    }
+    let mut f = Fixture::new(88, 1, &[], 0);
+    f.parm(0, Slot::from_f32(55.0));
+    f.run(ServerState::Active).unwrap();
+    assert_eq!(f.engine().buffers.reliable, 17);
+    f.engine().cvars.set("sv_ce_scale", "1");
+    f.run(ServerState::Active).unwrap();
+    assert_eq!(f.engine().buffers.reliable, 17);
+}
+
+// spec H2-7.4: endeffect frees a taken slot and sends 2 bytes; a free slot, or one outside
+// the array, is left alone
+#[test]
+fn hexen2_endeffect() {
+    let mut f = Fixture::new(89, 2, &[], 0);
+    let (slot, _) = f.engine().effects.start(18, 0.0, 0.0).unwrap();
+    f.parm(0, Slot::from_f32(7.0)).parm(1, Slot::from_f32(0.5));
+    f.run(ServerState::Active).unwrap();
+    assert_eq!(f.engine().effects.kind(slot), Some(0));
+    assert_eq!(f.engine().buffers.reliable, 2);
+    f.run(ServerState::Active).unwrap();
+    assert_eq!(f.engine().buffers.reliable, 2);
+    for outside in [-1.0, 256.0] {
+        f.parm(1, Slot::from_f32(outside));
+        f.run(ServerState::Active).unwrap();
+        assert_eq!(f.engine().buffers.reliable, 2);
     }
 }
