@@ -101,9 +101,9 @@ pub const RET_LOCAL: &str = "ret*";
 pub use lower::{Binum, FileDecls, LiteralValue};
 pub use resolve::InitialValue;
 pub use resolve::{
-    ExpandedField, FieldExpansion, FileBuild, FileDiagnostic, MemberShape, ModuleIndex,
-    RecordShape, ResolveOptions, Scalar, ShapeKind, SpawnFunction, StructShape, resolve_module,
-    resolve_module_at_targets,
+    AliasKind, AliasOf, ExpandedField, FieldExpansion, FileBuild, FileDiagnostic, MemberShape,
+    ModuleIndex, RecordShape, ResolveOptions, Scalar, ShapeKind, SpawnFunction, StructShape,
+    resolve_module, resolve_module_at_targets,
 };
 pub use resolve::{MergedDef, MergedPart, MergedPlace, MergedProgs, MergedType};
 pub use symbol::{DefId, DefKind, Definition, FileId, Location, Reference};

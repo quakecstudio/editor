@@ -16,6 +16,9 @@ use crate::tree::{SyntaxElement, SyntaxNode, SyntaxToken};
 /// `QCC_PR_ParseInitializerType_Internal` (`qcc_pr_comp.c`,
 /// fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e) copies at most 255 (FTE-23.6).
 const FTEQCC_MAX_ENGINE_NAME: usize = 255;
+/// GMQCC's length operator, a name its lexer makes an operator (`else if (!strcmp(v,
+/// "_length")) { lex->tok.ttype = TOKEN_OPERATOR; }`, GMQ-28.1).
+pub const LENGTH_OPERATOR: &str = "_length";
 
 /// A typed view of a node.
 pub trait AstNode: Sized {
@@ -1905,6 +1908,9 @@ pub enum UnaryOp {
     Deref,
     /// `@e` under `qccx`: the operand read as a string (FTEF-19.26).
     AsString,
+    /// GMQCC's `_length e`: a constant string's length or an initialised array's elements
+    /// (GMQ-28.1).
+    Length,
 }
 
 impl UnaryExpr {
@@ -1920,6 +1926,7 @@ impl UnaryExpr {
             K::Amp => Some(UnaryOp::AddressOf),
             K::Star => Some(UnaryOp::Deref),
             K::At => Some(UnaryOp::AsString),
+            K::Name if t.text() == LENGTH_OPERATOR.as_bytes() => Some(UnaryOp::Length),
             _ => None,
         })
     }

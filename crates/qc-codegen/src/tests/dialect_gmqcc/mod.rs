@@ -6,6 +6,7 @@ mod arrays_of_fields;
 mod attributes;
 mod exponentiation;
 mod goto_and_labels;
+mod length_operator;
 mod output_format;
 mod parameter_names;
 mod ternaries;

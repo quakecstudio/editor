@@ -4340,6 +4340,12 @@ impl<'t> Fteqcc<'t, '_> {
             }
             // FTEF-16.7: `+e` is the operand unchanged.
             Kind::Expr(Expr::Unary(Some(UnaryOp::Plus))) => self.value(self.only_child(node)?),
+            // GMQ-28.1: `_length e` is the float constant the check made of it.
+            Kind::Expr(Expr::Unary(Some(UnaryOp::Length))) => {
+                let gap = Gap::Expr(Expr::Unary(Some(UnaryOp::Length)));
+                let length = node.typed.constant.ok_or(gap)?;
+                Ok(self.make(length, gap)?.0)
+            }
             // FTEF-30.11: `sizeof(TYPE)` is an unsigned constant, its immediate.
             Kind::Expr(Expr::Sizeof) if node.typed.constant.is_some() && self.of_type(node)? => {
                 self.literal(node)

@@ -2,7 +2,7 @@
 
 //! GMQ-16 Attributes: the tests that pin `docs/spec/dialect-gmqcc.md`, section GMQ-16.
 
-use qc_progs::opcode::Opcode::{Call1, Done, Return, StoreEnt, StoreF};
+use qc_progs::opcode::Opcode::{Call1, Done, Return, StoreEnt, StoreF, StoreV};
 
 use crate::tests::{body, global, gmq_std_progs, st, string, words};
 
@@ -68,4 +68,30 @@ fn a_later_body_names_the_first_bodys_parameters() {
             st(Done, 0, 0, 0),
         ]
     );
+}
+
+// spec GMQ-16.3: an alias reads and writes the definition it names, a vector alias's
+// components the target's
+// spec GMQ-16.6: an alias is no definition of its own, its name the target's
+#[test]
+fn an_alias_is_the_other_name_of_its_target() {
+    let out = gmq_std_progs(
+        "float a; vector v;\n\
+         [[alias(\"a\")]] float b;\n\
+         [[alias(\"v\")]] vector w;\n\
+         void main() { b = 1; w_y = 2; w = '1 2 3'; }\n",
+    );
+    let names: Vec<String> = out
+        .global_defs
+        .iter()
+        .map(|d| string(&out, d.s_name))
+        .collect();
+    for alias in ["b", "w", "w_x", "w_y", "w_z"] {
+        assert!(!names.iter().any(|n| n == alias), "{alias} in {names:?}");
+    }
+    let main = body(&out, "main");
+    let (a, v) = (global(&out, "a"), global(&out, "v"));
+    assert_eq!(main[0].b, a, "{main:?}");
+    assert_eq!(main[1].b, v + 1, "{main:?}");
+    assert_eq!((main[2].op, main[2].b), (u32::from(StoreV.number()), v));
 }

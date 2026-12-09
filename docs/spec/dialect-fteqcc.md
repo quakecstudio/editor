@@ -5454,6 +5454,18 @@ after it. The preprocessor cannot know the second: the block is the parser's.
   `pr_scope->name`, a member function's `CLASS::NAME`. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseImmediateStatements`, `QCC_UngenerateStatements`.
+- **FTEF-21.48** The definition `alias(TARGET)` gives is written at the words of what `TARGET`
+  names: `QCC_PR_DummyDef(type, name, externfnc?NULL:pr_scope, arraysize, def, 0, true,
+  gd_flags)` passes the target as its `rootsymbol`, whose offset it takes (`while (rootsymbol &&
+  rootsymbol->symbolheader != rootsymbol) { ofs += rootsymbol->ofs; ...}`, `def->ofs = ofs +
+  ...`), with the alias's own name and type, so it allocates nothing. A `vector` alias's
+  components are made with it, as any vector's (`else if (type->type == ev_vector && !arraysize)
+  { //do the vector thing.` `"%s_x"` and so on), each at its word of the target's storage: a
+  `[[alias("v")]] vector w;` gives `w_x`, `w_y` and `w_z`, reading `v`'s words. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseDefs` and `QCC_PR_DummyDef`; the pinned FTEQCC with `#pragma flag enable
+  attributes` runs GMQCC's `tests/aliases.qc` to the output it expects (2026-12-09).
+
 ## FTEF-22 The flags and the target the casts read
 
 **Source:** `qcc_pr_comp.c`, `QCC_TryEvaluateCast`, `QCC_EvaluateCast`, `QCC_SupplyConversion`,

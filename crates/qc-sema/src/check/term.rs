@@ -22,7 +22,7 @@ use crate::check::member;
 use crate::check::pointer::{Pointee, int, opaque_int};
 use crate::check::reference::{expected_after, in_definition};
 use crate::check::truth::Test;
-use crate::check::{Constness, RefStore, Reference, Value};
+use crate::check::{Constness, RefStore, Reference, Sym, Value};
 use crate::symbol::DefId;
 use crate::ty::{SimpleType, Type};
 
@@ -55,7 +55,8 @@ impl Checker<'_> {
             UnaryOp::PreIncrement
             | UnaryOp::PreDecrement
             | UnaryOp::AddressOf
-            | UnaryOp::AsString => operand,
+            | UnaryOp::AsString
+            | UnaryOp::Length => operand,
             UnaryOp::BitNot | UnaryOp::Neg | UnaryOp::Plus | UnaryOp::Deref => {
                 let operand_span = unary.operand().map_or(span, |e| e.syntax().span());
                 self.read(operand, operand_span)?
@@ -92,7 +93,40 @@ impl Checker<'_> {
                 self.fatal(Code::E0330, span, message.to_owned())
             }
             UnaryOp::AddressOf => self.address_term(operand, span),
+            UnaryOp::Length => self.length_operator(&operand, span),
         }
+    }
+
+    /// GMQ-28.1, GMQ-28.2: GMQCC's `_length e`, the float constant of a constant string's
+    /// bytes or of the elements an array's initialiser gives (`fold::op_length`); a string
+    /// that is no initialised constant is "operand of length operator not a valid constant
+    /// expression", any other type "invalid type for length operator: T".
+    fn length_operator(&mut self, operand: &Value, span: Span) -> Checked {
+        let count = if operand.is_array_head() {
+            operand
+                .sym
+                .def()
+                .and_then(|def| self.env.initialised_elements(def))
+                .unwrap_or(0)
+        } else if self.etype_of(&operand.ty) == Some(Etype::String) {
+            let bytes = match (&operand.bytes, operand.sym) {
+                (Some(bytes), _) => Some(bytes.len()),
+                (None, Sym::Def(def, ..)) => self.env.string_bytes(def).map(|b| b.len()),
+                (None, _) => None,
+            };
+            let Some(bytes) = bytes else {
+                let message = "operand of length operator not a valid constant expression";
+                return self.fatal(Code::E0334, span, message.to_owned());
+            };
+            bytes
+        } else {
+            let message = format!(
+                "invalid type for length operator: {}",
+                operand.ty.fteqcc_name()
+            );
+            return self.fatal(Code::E0334, span, message);
+        };
+        Ok(Value::constant(Constant::float(count_f32(count))))
     }
 
     /// `!e`, which `ast::NotExpr` holds: `QCC_PR_GenerateLogicalNot(e, "Type mismatch: !%s")`.
@@ -676,4 +710,13 @@ fn first_token(node: &qc_syntax::SyntaxNode) -> Option<qc_syntax::SyntaxToken> {
         qc_syntax::SyntaxElement::Token(t) if !t.kind().is_trivia() => Some(t),
         qc_syntax::SyntaxElement::Token(_) | qc_syntax::SyntaxElement::Node(_) => None,
     })
+}
+
+/// C's `(qcfloat_t)` of a count, `constgen_float(strlen(...))` (GMQ-28.1).
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "spec GMQ-28.1: C's conversion of a size_t to float rounds"
+)]
+const fn count_f32(count: usize) -> f32 {
+    count as f32
 }

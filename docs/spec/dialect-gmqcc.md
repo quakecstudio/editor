@@ -292,6 +292,15 @@ defines `QCC_SUPPORT_ACCUMULATE`, `QCC_SUPPORT_ERASEABLE` and `QCC_SUPPORT_ALIAS
   the same parameters, by position, by its own names. Xonotic's constructors are so:
   `CONSTRUCTOR(DamageText, ...)` gives `return = this;` in one body and the constructor's
   statements in an accumulated one.
+- **GMQ-16.6** An alias is no definition of its own: `parse_variable` adds it to no global table
+  (`if (!(var->m_flags & AST_FLAG_ALIAS)) { parser_addglobal(...) } else { ast_expression *find =
+  parser_find_global(parser, var->m_desc); ... util_htset(parser->aliases, var->m_name.c_str(),
+  find);`), and `parser_find_global` reads `parser->aliases` before the globals, so a use of its
+  name is a use of the target. A `vector` alias's components are the other names of the
+  target's (`/* generate aliases for vector components */` `util_htset(parser->aliases,
+  me[0]->m_name.c_str(), parser_find_global(parser, buffer[0]))`, `buffer[0]` being
+  `"%s_x"` of the target's name). Source: `parser.cpp`, `parse_variable` and
+  `parser_find_global`, at the commit above.
 
 ## GMQ-17 `noref`
 
@@ -592,3 +601,25 @@ globals.
   (`stmt.o1.u1 = instr->_m_ops[0]->codeAddress();`) and a jump's as `int16_t`. So a global from
   32768 to 65535 is written as its low 16 bits, where id's `short` reads it as that global less
   65536, as FTEQCC's version 6 writes it (FTE-24.2); GMQCC prints nothing of it.
+
+## GMQ-28 The length operator
+
+**Source:** `lexer.cpp`, `lex_do`'s identifiers; `lexer.h`, `c_operators`; `parser.cpp`,
+`parse_expression_leave`, the `opid3('l', 'e', 'n')` case; `fold.cpp`, `fold::op_length`, at the
+commit above. `tests/length.qc` (options `-std=gmqcc`).
+
+### Behaviour
+
+- **GMQ-28.1** `_length` is an operator, not a name (`else if (!strcmp(v, "_length")) {
+  lex->tok.ttype = TOKEN_OPERATOR; }`): a prefix of one operand above every other operator but
+  `(` (`{ "_length", 1, opid3('l','e','n'), ASSOC_RIGHT, 98, OP_PREFIX, true}`), so `_length a`
+  and `_length(a)` are one. Of a string it is the float constant of its bytes,
+  `constgen_float(strlen(immvalue_string(a)), false)`; the string must be a value that is
+  `const` (`!(((ast_value*)exprs[0])->m_hasvalue && ((ast_value*)exprs[0])->m_cvq ==
+  CV_CONST)` is "operand of length operator not a valid constant expression"), a literal or a
+  `const string`. An operand neither a string nor an array is "invalid type for length operator:
+  T". `tests/length.qc`: `_length a` of `const string a = "hello world"` and `_length "hello
+  world"` each print 11.
+- **GMQ-28.2** Of an array it is the float constant of the elements its initialiser gives,
+  `constgen_float(a->m_initlist.size(), false)`, not of the array's declared length: `float c[5]
+  = { 5, 4, 3, 2, 1 };` is 5, `float b[] = { 1, 2, 3 };` 3, and an array with no initialiser 0.

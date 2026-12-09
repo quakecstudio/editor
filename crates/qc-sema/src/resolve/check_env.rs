@@ -581,6 +581,32 @@ impl Env for BodyEnv<'_, '_> {
         }
     }
 
+    fn string_bytes(&self, def: DefId) -> Option<Vec<u8>> {
+        if !self.constant(def) {
+            return None;
+        }
+        let Some(LiteralValue::String(text)) = self.resolver.literals.get(&def) else {
+            return None;
+        };
+        let lexed = qc_lexer::lex_flagged(
+            text.as_bytes(),
+            qc_lexer::Dialect::Fteqcc,
+            qc_lexer::LexFlags::default(),
+            &|_| None,
+        );
+        let mut bytes = Vec::new();
+        for token in &lexed.tokens {
+            if let qc_lexer::TokenKind::String(part) = &token.kind {
+                bytes.extend_from_slice(part);
+            }
+        }
+        Some(bytes)
+    }
+
+    fn initialised_elements(&self, def: DefId) -> Option<usize> {
+        self.resolver.facts.get(def.index())?.elements
+    }
+
     fn accessor(&self, ty: &Type, member: &str) -> Option<AccessorFacts> {
         let mut current = self.resolver.resolved(ty);
         for _ in 0..MAX_TYPEDEF_DEPTH {

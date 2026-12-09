@@ -203,6 +203,32 @@ pub struct ModuleIndex {
     pub(crate) body_params: HashMap<(DefId, usize), Vec<DefId>>,
     /// Where each global declared at file level was first made, `def->s_line` (FTEF-21.41).
     pub(crate) made_places: HashMap<DefId, Location>,
+    /// The definitions the attribute `alias` gives, each with what it names (FTEF-21.9,
+    /// GMQ-16.3).
+    pub(crate) def_aliases: HashMap<DefId, AliasOf>,
+}
+
+/// What a definition the attribute `alias` gives names (FTEF-21.9, GMQ-16.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AliasOf {
+    /// The definition whose storage it names.
+    pub target: DefId,
+    /// The word of the target's storage it starts at: a vector alias's component's, where the
+    /// target has no component of the name.
+    pub word: u32,
+    /// Whether it is a definition of its own or the target's name.
+    pub kind: AliasKind,
+}
+
+/// How a compiler makes a definition the attribute `alias` gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AliasKind {
+    /// FTEQCC: a definition of its own name and type at the target's offset
+    /// (`QCC_PR_DummyDef(type, name, ..., def, 0, true, gd_flags)`, FTEF-21.48).
+    Record,
+    /// GMQCC: another name of the target, with no definition of its own
+    /// (`util_htset(parser->aliases, var->m_name.c_str(), find)`, GMQ-16.6).
+    Name,
 }
 
 /// A C scalar as a progs holds it (FTEF-19.81).
@@ -438,6 +464,13 @@ impl ModuleIndex {
     #[must_use]
     pub fn accumulates(&self, def: DefId) -> bool {
         self.accumulated.contains(&def)
+    }
+
+    /// What the definition `def` names, when the attribute `alias` gives it (FTEF-21.9,
+    /// GMQ-16.3).
+    #[must_use]
+    pub fn alias_of(&self, def: DefId) -> Option<AliasOf> {
+        self.def_aliases.get(&def).copied()
     }
 
     /// The parameters the body of the function `def` that starts at byte `start` of its file
@@ -1181,6 +1214,8 @@ struct Facts {
     saved: bool,
     /// FTEQCC's `def->arraysize`: `None` for no array (FTEF-19.8).
     array: Option<ArrayDim>,
+    /// The elements its braced initialiser gives, GMQCC's `m_initlist.size()` (GMQ-28.2).
+    elements: Option<usize>,
     /// The parameters of its function type (FTEF-19.6).
     params: Vec<RawParamInfo>,
     /// Under the vanilla profile, a `.vector` field's component, of `qcc`'s `type_floatfield`

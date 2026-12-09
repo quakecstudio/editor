@@ -970,6 +970,9 @@ impl<'a> Resolver<'a> {
             f.accumulate |= decl.has(&Qualifier::Accumulate);
             // FTEQCC's `noref` marks a definition referenced too (`def->referenced = true;`).
             f.referenced |= decl.is_noref();
+            if let Some(aggregate) = &decl.aggregate {
+                f.elements = Some(aggregate.init.elements.len());
+            }
         }
         if decl.has(&Qualifier::Accumulate) {
             self.index.accumulated.insert(def);

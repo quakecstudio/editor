@@ -27,8 +27,8 @@ use crate::resolve::aggregate::{AggregateSite, Initialised};
 use crate::resolve::check_env::{BodyEnv, FunctionName};
 use crate::resolve::types::ExpansionScope;
 use crate::resolve::{
-    COMPONENTS, DeclFacts, Enclosing, Found, Holder, Origin, Pending, Redeclaration, Resolver,
-    Scope, ScopedFacts,
+    AliasKind, AliasOf, COMPONENTS, DeclFacts, Enclosing, Found, Holder, Origin, Pending,
+    Redeclaration, Resolver, Scope, ScopedFacts,
 };
 use crate::symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
 use crate::ty::{SimpleType, Type};
@@ -658,6 +658,56 @@ impl<'a> Resolver<'a> {
         });
         if let (Some(scope), Some(f)) = (scope, self.fact_mut(id)) {
             f.scope_start = Some(scope.at);
+        }
+        let kind_of_alias = if self.profile.gmqcc() {
+            AliasKind::Name
+        } else {
+            AliasKind::Record
+        };
+        self.index.def_aliases.insert(
+            id,
+            AliasOf {
+                target: found,
+                word: 0,
+                kind: kind_of_alias,
+            },
+        );
+        // FTEF-21.48: `QCC_PR_DummyDef` makes a vector's `_x`, `_y` and `_z` at its words, an
+        // alias's too; GMQ-16.6: GMQCC makes each the other name of the target's component.
+        if let Some(component) = self.component(ty) {
+            for (word, suffix) in (0..).zip(COMPONENTS) {
+                let target_name = format!("{target}{suffix}");
+                let found_component = match scope {
+                    Some(scope) => self.lookup_in_scope(scope, &target_name),
+                    None => self.lookup_global(&target_name),
+                };
+                let of = found_component.map_or(
+                    AliasOf {
+                        target: found,
+                        word,
+                        kind: kind_of_alias,
+                    },
+                    |component| AliasOf {
+                        target: component,
+                        word: 0,
+                        kind: kind_of_alias,
+                    },
+                );
+                let component_id = self.push_def(Definition {
+                    name: format!("{name}{suffix}"),
+                    ty: component.clone(),
+                    kind,
+                    location,
+                    owner: scope.map(|s| s.owner),
+                    initialized: false,
+                    member_of: None,
+                    generated: false,
+                });
+                if let (Some(scope), Some(f)) = (scope, self.fact_mut(component_id)) {
+                    f.scope_start = Some(scope.at);
+                }
+                self.index.def_aliases.insert(component_id, of);
+            }
         }
         if initialized {
             self.report(

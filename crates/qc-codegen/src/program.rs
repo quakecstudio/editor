@@ -25,8 +25,8 @@ use qc_progs::{Function, Statement};
 use qc_sema::CScalar;
 use qc_sema::order::Literal as Lexed;
 use qc_sema::{
-    DefId, DefKind, FieldExpansion, FileId, FunctionType, MergedProgs, ModuleIndex, SimpleType,
-    Type,
+    AliasKind, AliasOf, DefId, DefKind, FieldExpansion, FileId, FunctionType, MergedProgs,
+    ModuleIndex, SimpleType, Type,
 };
 use qc_types::Etype;
 
@@ -873,6 +873,9 @@ impl Program {
         if let Some(place) = self.place(id) {
             return Ok(place);
         }
+        if let Some(alias) = index.alias_of(id) {
+            return self.attribute_alias(index, id, alias);
+        }
         // FTEF-14.95: a declaration of a merged definition's name is that definition.
         if let Some(at) = index.merge_claim(id)
             && let Some(place) = self.claim(index, id, at)?
@@ -1343,6 +1346,44 @@ impl Program {
             scope: definition.owner,
             initialized: true,
             constant: true,
+            count: None,
+            id: Some(id),
+        });
+        self.places.insert(id, place);
+        Ok(place)
+    }
+
+    /// The definition `id` that the attribute `alias` gives (FTEF-21.48, GMQ-16.6): under
+    /// FTEQCC a definition of its own name and type at the words of what it names
+    /// (`QCC_PR_DummyDef(type, name, ..., def, 0, true, gd_flags)`), under GMQCC what it names
+    /// itself, which has no other definition (GMQ-16.6).
+    fn attribute_alias(
+        &mut self,
+        index: &ModuleIndex,
+        id: DefId,
+        alias: AliasOf,
+    ) -> Result<usize, Internal> {
+        let target = self.get_def_typed(index, alias.target, None)?;
+        if alias.kind == AliasKind::Name {
+            self.places.insert(id, target);
+            return Ok(target);
+        }
+        let definition = index.def(id).ok_or(Internal::NoDefinition)?;
+        let ofs = self
+            .store
+            .def(target)
+            .ok_or(Internal::NoDefinition)?
+            .ofs
+            .checked_add(alias.word)
+            .ok_or(Internal::TooLarge)?;
+        let place = self.store.defs().len();
+        self.store.push(Def {
+            name: definition.name.clone(),
+            ty: ValueType::Of(definition.ty.clone()),
+            ofs,
+            scope: definition.owner,
+            initialized: true,
+            constant: index.is_constant(id),
             count: None,
             id: Some(id),
         });

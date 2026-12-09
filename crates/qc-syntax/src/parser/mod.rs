@@ -29,6 +29,7 @@ mod reacc;
 pub use reacc::ReaccBlock;
 use reacc::ReaccSite;
 
+use crate::ast::LENGTH_OPERATOR;
 use crate::flags::{self, Block, Linkage};
 use crate::input::{Input, Piece, Text, Tok};
 use crate::kind::SyntaxKind as K;
@@ -3527,6 +3528,14 @@ impl<'a> Parser<'a> {
                     tail = Tail::Void;
                 }
                 (K::CastExpr, false)
+            }
+            // GMQ-28.1: GMQCC's `_length e`, a prefix operator above every other
+            // (`{ "_length", 1, opid3('l','e','n'), ASSOC_RIGHT, 98, OP_PREFIX, true}`).
+            K::Name if self.dialect == Dialect::Gmqcc && tok.text == LENGTH_OPERATOR => {
+                self.start_node(K::UnaryExpr);
+                self.bump();
+                self.operand(UNARY_PRIORITY, false);
+                (K::UnaryExpr, false)
             }
             // FTEF-19.26: under `qccx`, `@e` is `e` read as a string (`QCC_PR_RefTerm`, `if
             // (flag_qccx && QCC_PR_CheckToken ("@"))`), its operand of `UNARY_PRIORITY`.

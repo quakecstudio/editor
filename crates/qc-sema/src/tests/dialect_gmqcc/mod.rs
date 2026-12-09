@@ -4,5 +4,6 @@
 
 mod arrays_of_fields;
 mod exponentiation;
+mod length_operator;
 mod parameter_names;
 mod variadic_arguments;
