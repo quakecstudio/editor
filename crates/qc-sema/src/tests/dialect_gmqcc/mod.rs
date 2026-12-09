@@ -4,6 +4,7 @@
 
 mod arrays_of_fields;
 mod builtin_numbers;
+mod enumerations;
 mod exponentiation;
 mod goto_and_labels;
 mod length_operator;

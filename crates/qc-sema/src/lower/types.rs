@@ -45,6 +45,45 @@ pub(crate) struct EnumItem {
     pub enum_name: Option<String>,
     /// Where the `:` before its base is written, when it is (FTEF-19.85).
     pub colon: Option<Span>,
+    /// Under GMQCC, how `parse_enum` counts the enum's values (GMQ-31); `None` under FTEQCC.
+    pub gmqcc: Option<GmqccEnum>,
+}
+
+/// The attribute after a GMQCC enum's `:`, which `parse_enum` reads in place of a base type
+/// (GMQ-31.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum GmqccAttribute {
+    /// No `:`: the values count up from 0.
+    Counted,
+    /// `: flag`: each value is the one before it doubled, from 2.
+    Flag,
+    /// `: reverse`: the values count down to 0.
+    Reverse,
+    /// Any other word, "invalid attribute `%s` for enumeration".
+    Invalid(String),
+}
+
+impl GmqccAttribute {
+    /// The attribute the word `word` after the `:` names.
+    fn named(word: &str) -> Self {
+        match word {
+            "flag" => Self::Flag,
+            "reverse" => Self::Reverse,
+            word => Self::Invalid(word.to_owned()),
+        }
+    }
+}
+
+/// A name of a GMQCC enum: the enum's attribute, the name's place in it and how many names it
+/// has, which `: reverse` counts from (GMQ-31).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GmqccEnum {
+    /// The enum's attribute.
+    pub attribute: GmqccAttribute,
+    /// The name's place, from 0.
+    pub position: usize,
+    /// The number of names.
+    pub count: usize,
 }
 
 /// The kind of type a type's name names (FTEF-7.2).
@@ -830,6 +869,20 @@ pub(super) fn lower_enum(en: &ast::EnumDecl, cx: Cx<'_>, out: &mut Vec<RawDecl>)
         .name()
         .map(|t| t.text_lossless())
         .filter(|_| legacy_word.is_none());
+    // GMQ-31.2: under GMQCC the word after `:` is the enum's attribute, and its values are
+    // floats.
+    let gmqcc = (cx.dialect == Dialect::Gmqcc).then(|| match &base_node {
+        Some(node) if colon => {
+            GmqccAttribute::named(String::from_utf8_lossy(&node.syntax().text()).trim())
+        }
+        _ => GmqccAttribute::Counted,
+    });
+    let base = if gmqcc.is_some() {
+        Type::Simple(SimpleType::Float)
+    } else {
+        base
+    };
+    let count = en.enumerators().count();
     for (index, node) in en.enumerators().enumerate() {
         let Some(token) = node.child_tokens().find(|t| t.kind() == SyntaxKind::Name) else {
             continue;
@@ -865,6 +918,11 @@ pub(super) fn lower_enum(en: &ast::EnumDecl, cx: Cx<'_>, out: &mut Vec<RawDecl>)
             first: index == 0,
             enum_name: enum_name.clone(),
             colon: colon_at,
+            gmqcc: gmqcc.clone().map(|attribute| GmqccEnum {
+                attribute,
+                position: index,
+                count,
+            }),
         });
         out.push(decl);
     }

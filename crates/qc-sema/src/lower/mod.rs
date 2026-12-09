@@ -23,8 +23,8 @@ pub(crate) use decl::{
 pub use decl::{Binum, LiteralValue, Qualifier, ValueKind};
 pub(crate) use expr::{MemberBase, RawUse, UseKind};
 pub(crate) use types::{
-    EnumItem, IntConst, MemberKind, MemberStorage, Qualification, RawClass, RawMember, RawStruct,
-    StructMember, StructOrigin, StructScope, TypeKind,
+    EnumItem, GmqccAttribute, GmqccEnum, IntConst, MemberKind, MemberStorage, Qualification,
+    RawClass, RawMember, RawStruct, StructMember, StructOrigin, StructScope, TypeKind,
 };
 
 use qc_diag::{Diagnostic, Span};

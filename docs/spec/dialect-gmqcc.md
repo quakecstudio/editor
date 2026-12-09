@@ -708,3 +708,26 @@ commit above. `tests/length.qc` (options `-std=gmqcc`).
   `util_strtocmd`, upper case with `_` for `-`, and `-fno-NAME` clears what `-fNAME` sets; the
   last one wins. A module's own defines (`-D`) come after these, so one of them may give a name
   another body.
+
+## GMQ-31 Enumerations
+
+**Source:** `parser.cpp`, `parse_enum`, at the commit above. `tests/enum.qc`.
+
+### Behaviour
+
+- **GMQ-31.1** `enum` is followed by `{` or `:`, else "expected `{` or `:` after `enum`
+  keyword", so an enum has no name. Each name is a constant float made and added as a global
+  before its value is read: `var->m_constval.vfloat = (flag) ? (num *= 2) : (num ++);
+  parser_addglobal(parser, var->m_name, var);`, then `parse_expression_leave`. So a value may
+  name the item it gives a value to, which then holds the count: `__ = (__ - 1)` first in an
+  enum is -1. The count `num` starts at 0. A value after `=` must be a constant, "constant value
+  or expression expected", and the count goes on from it: `num = (var->m_constval.vfloat =
+  asvalue->m_constval.vfloat) + 1;`. A `,` may end the list, and an empty list is allowed.
+- **GMQ-31.2** After `:` the word is the enum's attribute, not a base type: `flag` starts the
+  count at 1 (`num = 1;`) and doubles it before each name with no value, so the names are 2, 4,
+  8 and on; `reverse` numbers the names down to 0 once they are all read, `values[i]->
+  m_constval.vfloat = values.size() - i - 1;`, whatever value was written; any other word is
+  "invalid attribute `%s` for enumeration". The names are floats under every attribute.
+- **GMQ-31.3** A name already a field or a global (`parser_find_field`, then
+  `parser_find_global`) is "value `%s` has already been declared here: %s:%i", with the file and
+  line of the earlier one. FTEQCC makes each name anew (FTEF-17.10).

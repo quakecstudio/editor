@@ -1898,6 +1898,11 @@ impl<'a> Parser<'a> {
             return;
         }
         if self.expect(K::LBrace, "{") {
+            // GMQ-31.1: GMQCC's `parse_enum` allows an empty enum.
+            if self.dialect == Dialect::Gmqcc && self.at(K::RBrace) {
+                self.bump();
+                return;
+            }
             // `while(1) { name = QCC_PR_ParseName(); ...; if (QCC_PR_CheckToken("}")) break;
             // QCC_PR_Expect(","); if (QCC_PR_CheckToken("}")) break; }`: at least one name, and
             // a `,` may end the list (FTEF-19.37).
