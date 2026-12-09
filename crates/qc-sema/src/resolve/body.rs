@@ -235,10 +235,12 @@ impl<'a> Resolver<'a> {
             .and_then(|d| d.ty.type_name())
             .and_then(|n| self.typedef_params.get(&self.type_key(n)).cloned())
             .unwrap_or_default();
+        let mut own = Vec::new();
         for param in body.params.iter().chain(&typedef_params) {
             self.settle(param.span.start);
             let location = self.at(file, param.span);
             let def = self.declare_scoped(scope, &param.name, &param.ty, DefKind::Param, location);
+            own.extend(def);
             // QC-13.5: `PR_ParseImmediateStatements` stops at a parameter whose global lies
             // below the one before it, "bad parm order".
             if self.profile.checks_parameter_order()
@@ -248,6 +250,10 @@ impl<'a> Resolver<'a> {
                 self.report(Code::E0404, location, "bad parm order".to_owned());
             }
             previous = def;
+        }
+        if let Some(syntax) = &body.syntax {
+            let start = ast::AstNode::syntax(syntax).span().start;
+            self.index.body_params.insert((owner, start), own);
         }
         // FTEF-15.3: the variadic arguments' count is a `float` local after the parameters.
         if let Some((name, span)) = &body.arg_count {

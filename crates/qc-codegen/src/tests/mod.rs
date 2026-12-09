@@ -53,9 +53,22 @@ pub(crate) fn compile_in(
     dialect: qc_sema::Dialect,
     files: &[(&str, &str)],
 ) -> Result<Compiled, CompileError> {
+    compile_with(dialect, files, &[])
+}
+
+/// The files `files` compiled in that order in `dialect`, with the command line `args`.
+pub(crate) fn compile_with(
+    dialect: qc_sema::Dialect,
+    files: &[(&str, &str)],
+    args: &[&str],
+) -> Result<Compiled, CompileError> {
     let mut db = Db::new();
     db.set_dialect(dialect);
-    let mut input = ModuleInput::default();
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    let mut input = ModuleInput {
+        command_line: qc_preproc::CommandLine::new(&args),
+        ..ModuleInput::default()
+    };
     for (i, (name, text)) in files.iter().enumerate() {
         db.set_file(
             FileId::new(i),
@@ -84,6 +97,19 @@ pub(crate) fn fte_files(files: &[(&str, &str)]) -> ProgsFile {
 /// The progs of a program of one file, `t.qc`, that must compile under the GMQCC profile.
 pub(crate) fn gmq_progs(source: &str) -> ProgsFile {
     match compile_in(qc_sema::Dialect::Gmqcc, &[("t.qc", source)]) {
+        Ok(compiled) => compiled.progs,
+        Err(error) => panic!("{source:?} did not compile: {error:?}"),
+    }
+}
+
+/// The progs of a program of one file, `t.qc`, that must compile as a GMQCC project's module
+/// is compiled, with `-std=gmqcc` (PRJ-4.14).
+pub(crate) fn gmq_std_progs(source: &str) -> ProgsFile {
+    match compile_with(
+        qc_sema::Dialect::Gmqcc,
+        &[("t.qc", source)],
+        &["-std=gmqcc"],
+    ) {
         Ok(compiled) => compiled.progs,
         Err(error) => panic!("{source:?} did not compile: {error:?}"),
     }

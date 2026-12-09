@@ -21,8 +21,8 @@ use qc_sema::{DefId, ModuleIndex, SpawnFunction, TypedBody};
 
 use crate::Internal;
 
-pub(crate) use fteqcc::Function;
 pub use fteqcc::Gap;
+pub(crate) use fteqcc::{Function, Part, RetLocal};
 pub(crate) use vanilla::vanilla;
 
 /// How far the lowering of the typed tree covers a module's bodies (ADR-0032, L-109): how many
@@ -52,7 +52,7 @@ pub fn lowering_report(index: &ModuleIndex, dialect: Dialect) -> LoweringReport 
         ) else {
             continue;
         };
-        let function = Function { ty, def: id, index };
+        let function = Function::whole(ty, id, index, typed.start());
         match Body::lowered(typed, dialect, &function, Recovery::Refuse) {
             Ok(_) => report.lowered = report.lowered.saturating_add(1),
             Err(Internal::Uncovered(gap)) => {
@@ -84,7 +84,7 @@ impl Code {
             let (Some(typed), Some(ty)) = (index.body(id), index.function_type(&def.ty)) else {
                 continue;
             };
-            let function = Function { ty, def: id, index };
+            let function = Function::whole(ty, id, index, typed.start());
             if let Ok(body) = Body::lowered(typed, dialect, &function, Recovery::LeaveOut) {
                 bodies.insert(id, body);
             }
@@ -218,6 +218,21 @@ impl Body {
         self.strings.truncate(mark.strings);
         self.translated.truncate(mark.translated);
         self.origins.truncate(mark.origins);
+    }
+
+    /// Whether it names the `ret*` local, which a `return` or `return =` does (FTE-18.10): a
+    /// later part of an accumulated function returns it at the function's end (FTEF-15.5).
+    pub(crate) fn ret_local(&self) -> RetLocal {
+        let names = |name: &Option<Name>| *name == Some(Name::RetLocal);
+        if self
+            .statements
+            .iter()
+            .any(|s| names(&s.a) || names(&s.b) || names(&s.c))
+        {
+            RetLocal::Returned
+        } else {
+            RetLocal::Unused
+        }
     }
 
     /// Its statements, in order.

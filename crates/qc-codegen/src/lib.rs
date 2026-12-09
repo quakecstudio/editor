@@ -398,6 +398,14 @@ fn compile_lowered(
                 internal,
             })?;
     }
+    // FTEF-15.5, GMQ-16.2: each function `accumulate` marks, its bodies one after another.
+    compiler
+        .accumulated_functions()
+        .map_err(|(internal, file, span)| CompileError::Internal {
+            file,
+            span,
+            internal,
+        })?;
     // FTEF-32.23: every function has its number now.
     compiler
         .program

@@ -255,7 +255,9 @@ Xonotic: `common/notifications/all.qc`, `Local_Notification(..., ...count)`;
 ## GMQ-16 Attributes
 
 **Source:** `doc/gmqcc.1`, COMPILE WARNINGS, `-Wunknown-attribute`, and COMPILE FLAGS,
-`-fdefault-eraseable`; `tests/accumulate.qc`, `tests/aliases.qc`. Xonotic: `lib/compiler.qh`
+`-fdefault-eraseable`; `tests/accumulate.qc`, `tests/aliases.qc`; `parser.cpp`,
+`parse_function_body` and `parse_variable`; `ast.cpp`, `ast_function::generateFunction`; at the
+commit above. Xonotic: `lib/compiler.qh`
 defines `QCC_SUPPORT_ACCUMULATE`, `QCC_SUPPORT_ERASEABLE` and `QCC_SUPPORT_ALIAS`, and
 `lib/_all.inc` then defines `ACCUMULATE` as `[[accumulate]]`, `ERASEABLE` as `[[eraseable]]` and
 `ALIAS(var)` as `[[alias(var)]]`.
@@ -278,6 +280,18 @@ defines `QCC_SUPPORT_ACCUMULATE`, `QCC_SUPPORT_ERASEABLE` and `QCC_SUPPORT_ALIAS
   `-fdefault-eraseable`: it "permits the compiler to remove unused functions, variables and
   statements. This is equivlant to putting [[eraseable]] on all definitions", and `[[noerase]]`
   prevents it.
+- **GMQ-16.5** The bodies of an accumulated function are one function. `parse_function_body`
+  makes it at the first body, `func = ast_function::make(var->m_context, var->m_name, var);`, and
+  at a later one takes it again, `func = var->m_constval.vfunc;`, adding the body's block,
+  `func->m_blocks.emplace_back(block);`. `generateFunction` writes the blocks one after another,
+  `for (auto &it : m_blocks) { if (!it->codegen(this, false, &dummy)) return false; }`, and the
+  function's end after the last: a `return x` in a body ends the function, and a value given by
+  `return = x` is returned at the end. Its parameters are the function type's, made once
+  (GMQ-23.3); a later declaration renames them, `for (i = 0; i < proto->m_type_params.size();
+  ++i) proto->m_type_params[i]->m_name = var->m_type_params[i]->m_name;`, so each body names
+  the same parameters, by position, by its own names. Xonotic's constructors are so:
+  `CONSTRUCTOR(DamageText, ...)` gives `return = this;` in one body and the constructor's
+  statements in an accumulated one.
 
 ## GMQ-17 `noref`
 

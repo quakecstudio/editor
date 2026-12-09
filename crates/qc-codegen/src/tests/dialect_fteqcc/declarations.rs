@@ -82,3 +82,34 @@ fn a_weak_body_after_the_functions_own_writes_no_statement() {
     );
     assert_eq!(before.statements.len(), 8);
 }
+
+// spec FTEF-15.13: an accumulated function is one record, its bodies' statements one after
+// another with one `DONE` after the last; a later body names the first's parameters and copies
+// none again, as the pinned FTEQCC compiles it
+#[test]
+fn accumulated_bodies_are_one_function() {
+    let params = "entity t, float a, vector b, float c, float d, float e, float h, float i, \
+                  float j";
+    let out = fte_progs(&format!(
+        "float g; entity f({params}) {{ return t; }}; \
+         __accumulate entity f({params}) {{ g = j; }};\n"
+    ));
+    let records = out
+        .functions
+        .iter()
+        .filter(|f| string(&out, f.s_name) == "f")
+        .count();
+    assert_eq!(records, 1);
+    let f = body(&out, "f");
+    let (parm8, g) = (global(&out, "$parm8"), global(&out, "g"));
+    let j = f[0].b;
+    assert_eq!(
+        f,
+        [
+            st(StoreF, parm8, j, 0),
+            st(Opcode::Return, f[1].a, 0, 0),
+            st(StoreF, j, g, 0),
+            st(Done, 0, 0, 0),
+        ]
+    );
+}

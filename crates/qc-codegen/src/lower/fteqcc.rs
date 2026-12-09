@@ -30,7 +30,6 @@ use qc_sema::{
 use super::zeroes::Zeroes;
 use super::{Body, BodyMark, Recovery};
 use crate::Internal;
-use crate::program::COMPONENTS;
 
 /// The parameter slots the engine copies a call's arguments to (FTEF-32.26); a parameter past
 /// them is copied by the body's first statements.
@@ -96,6 +95,50 @@ pub(crate) struct Function<'i> {
     pub(crate) def: DefId,
     /// The module it is in.
     pub(crate) index: &'i ModuleIndex,
+    /// Where the body starts in its file: which of the function's bodies it is.
+    pub(crate) start: usize,
+    /// Which part of the function's code the body is (FTEF-15.5, GMQ-16.2).
+    pub(crate) part: Part,
+    /// Whether a part before it returned the `ret*` local, which the last part returns
+    /// (FTE-18.10).
+    pub(crate) ret_local: RetLocal,
+}
+
+/// Which part of its function's code a body is: the whole of it, or one of the bodies of a
+/// function `accumulate` marks, which run one after another as one function (FTEF-15.5,
+/// GMQ-16.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// The function's only body.
+    Whole,
+    /// The first of several: it copies the parameters past the engine's slots.
+    First,
+    /// One between the first and the last.
+    Middle,
+    /// The last: the function's `DONE` follows it.
+    Last,
+}
+
+impl Part {
+    /// The part at `at` of `count` bodies.
+    pub(crate) const fn of(at: usize, count: usize) -> Self {
+        match (at, count) {
+            (_, 0 | 1) => Self::Whole,
+            (0, _) => Self::First,
+            _ if at.saturating_add(1) == count => Self::Last,
+            _ => Self::Middle,
+        }
+    }
+
+    /// Whether the function's code starts with it, so it copies the parameters.
+    const fn opens(self) -> bool {
+        matches!(self, Self::Whole | Self::First)
+    }
+
+    /// Whether the function's code ends with it, so its `DONE` follows it.
+    const fn closes(self) -> bool {
+        matches!(self, Self::Whole | Self::Last)
+    }
 }
 
 /// What the lowering does not cover yet, which stopped it.
@@ -174,7 +217,25 @@ enum ValueUse {
 /// A part of a body lowered, or why the lowering stopped.
 type Lowered<T> = Result<T, Stop>;
 
-impl Function<'_> {
+impl<'i> Function<'i> {
+    /// The function `def` of type `ty` in `index`, whose body starting at `start` is the whole
+    /// of its code.
+    pub(crate) const fn whole(
+        ty: &'i FunctionType,
+        def: DefId,
+        index: &'i ModuleIndex,
+        start: usize,
+    ) -> Self {
+        Self {
+            ty,
+            def,
+            index,
+            start,
+            part: Part::Whole,
+            ret_local: RetLocal::Unused,
+        }
+    }
+
     /// The statements FTEQCC emits for the function's body whose typed tree is `tree`, each
     /// statement it cannot lower dealt with as `recovery` says; refused, the [`Gap`] of the
     /// first construct the lowering does not cover yet, or of an opcode the target lacks.
@@ -193,7 +254,7 @@ impl Function<'_> {
             copies: Vec::new(),
             switches: Vec::new(),
             loops: Vec::new(),
-            ret_local: RetLocal::Unused,
+            ret_local: self.ret_local,
             this: self.this(),
             recovery,
             labels: Vec::new(),
@@ -220,27 +281,9 @@ impl Function<'_> {
     }
 
     /// The body's own parameters in order, each its local, as its definition names them: a
-    /// prototype's type may name none (FTEF-32.38). A vector's components, which follow it
-    /// (QC-11.7), are not among them.
-    fn own_parameters(&self) -> Vec<DefId> {
-        let mut own: Vec<DefId> = Vec::new();
-        for id in self.index.params(self.def) {
-            let Some(def) = self.index.def(id) else {
-                continue;
-            };
-            let component = own
-                .last()
-                .and_then(|&last| self.index.def(last))
-                .is_some_and(|last| {
-                    COMPONENTS
-                        .iter()
-                        .any(|suffix| def.name == format!("{}{suffix}", last.name))
-                });
-            if !component {
-                own.push(id);
-            }
-        }
-        own
+    /// prototype's type may name none (FTEF-32.38).
+    fn own_parameters(&self) -> &'i [DefId] {
+        self.index.body_params(self.def, self.start)
     }
 }
 
@@ -295,9 +338,10 @@ struct Mark {
 }
 
 /// Whether a body returned its `ret*` local (FTE-18.10).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RetLocal {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RetLocal {
     /// No bare `return` in a function that returns a value.
+    #[default]
     Unused,
     /// A bare `return` returned it.
     Returned,
@@ -594,10 +638,13 @@ enum NotBefore {
 impl<'t> Fteqcc<'t, '_> {
     /// `QCC_PR_ParseFunctionBody`: the body's statements, then its `DONE` (QC-13.7).
     fn body(&mut self) -> Lowered<()> {
-        self.extra_parameters()?;
-        self.arg_count()?;
-        if self.function.ty.variadic {
-            self.variadic_prologue();
+        let part = self.function.part;
+        if part.opens() {
+            self.extra_parameters()?;
+            self.arg_count()?;
+            if self.function.ty.variadic {
+                self.variadic_prologue();
+            }
         }
         for &id in self.tree.statements() {
             let node = self.node(id)?;
@@ -608,6 +655,11 @@ impl<'t> Fteqcc<'t, '_> {
             }
         }
         self.land_gotos()?;
+        // FTEF-15.5, GMQ-16.2: the next part runs on from this one, and the function's end
+        // follows its last.
+        if !part.closes() {
+            return Ok(());
+        }
         // FTEF-32.24: `QCC_PR_FinaliseFunction` writes the out parameters back before the
         // `ret*` local's `RETURN`, or else before the `DONE` of a body whose last statement is
         // neither a `RETURN` nor a `DONE` (`needsdone`).
@@ -637,13 +689,7 @@ impl<'t> Fteqcc<'t, '_> {
     fn return_outs(&mut self) -> Lowered<()> {
         let gap = Gap::Frame;
         let function = self.function;
-        let target = self.tree.context().target_at(
-            function
-                .index
-                .body_start(function.def)
-                .map_or(0, |location| location.span.start),
-        );
-        let mut locals = None;
+        let target = self.tree.context().target_at(function.start);
         let mut slot: u32 = 0;
         for (at, (param, label)) in function
             .ty
@@ -669,10 +715,7 @@ impl<'t> Fteqcc<'t, '_> {
             if slot > ENGINE_SLOTS {
                 return Err(gap.into());
             }
-            let local = *locals
-                .get_or_insert_with(|| function.own_parameters())
-                .get(at)
-                .ok_or(gap)?;
+            let local = *function.own_parameters().get(at).ok_or(gap)?;
             let held = u8::try_from(held).map_err(|_| Internal::TooLarge)?;
             let etype = function.index.etype(param).ok_or(gap)?;
             if self.copied_by_size(param) {
@@ -6142,14 +6185,8 @@ impl<'t> Fteqcc<'t, '_> {
     /// parameter takes a slot for each three of its words, and at least one.
     fn extra_parameters(&mut self) -> Lowered<()> {
         let function = self.function;
-        let start = function
-            .index
-            .body_start(function.def)
-            .map_or(0, |location| location.span.start);
-        let target = self.tree.context().target_at(start);
+        let target = self.tree.context().target_at(function.start);
         let mut slot: u32 = 0;
-        // Read once, at the first parameter past the engine's slots.
-        let mut locals = None;
         for (at, param) in function.ty.params.iter().enumerate() {
             let first = slot;
             // A type of no known size is a word, as any but a vector or a struct is.
@@ -6163,10 +6200,7 @@ impl<'t> Fteqcc<'t, '_> {
                 continue;
             }
             let words = words.ok_or(Gap::Frame)?;
-            let local = *locals
-                .get_or_insert_with(|| function.own_parameters())
-                .get(at)
-                .ok_or(Gap::Frame)?;
+            let local = *function.own_parameters().get(at).ok_or(Gap::Frame)?;
             for (op, word) in target.store_pieces(words) {
                 let from = first.saturating_add(word.checked_div(VECTOR_WORDS).unwrap_or(0));
                 if from < ENGINE_SLOTS {

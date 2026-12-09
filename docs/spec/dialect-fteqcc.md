@@ -3256,6 +3256,22 @@ declares parameters without names or with `optional` and `__out`.
   string...cmdargc) { float n = cmdargc; }` reads it. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
   `QCC_PR_ParseFunctionType`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseImmediateStatements`.
+- **FTEF-15.13** The bodies of a function `accumulate` marks are one function, its record made at
+  its first body and its code each body's statements in the order they are compiled, one `DONE`
+  after the last. `QCC_PR_ParseImmediateStatements` resumes the function at each body,
+  `QCC_PR_ResumeFunction(f);`, which copies the statements kept so far back (`memcpy(statements
+  +f->code, f->statements, ...)`), and keeps them again at its end (`f->statements =
+  qccHunkAlloc(...); ... numstatements = f->code;`); `QCC_PR_FinaliseFunctions` ends each
+  (`QCC_PR_Statement (&pr_opcodes[OP_DONE], ...)`). A later body names the first's parameters by
+  its own names, by position, and copies no parameter again: `mergeargs = !!f->firstlocal;` then
+  `for (u=0, p=0, arg=f->firstlocal ; u<type->num_parms; u++, arg =
+  arg->deftail->nextlocal) { QCC_PR_DummyDef(type->params[u].type, pr_parm_names[u], pr_scope,
+  0, arg, 0, true, GDF_PARAMETER); }`, the copy from the slots past the eighth being in the
+  other branch. So `entity f(entity t, ..., float j) { return t; }; __accumulate entity f(entity
+  t, ..., float j) { g = j; };`, `j` the ninth, is `STORE_F $parm8, j`, `RETURN t`, `STORE_F j,
+  g`, `DONE`, as the pinned FTEQCC compiles it (2026-12-08). Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ResumeFunction`, `QCC_PR_ParseImmediateStatements`, `QCC_PR_FinaliseFunctions`.
 ## FTEF-16 Statements and expressions
 
 **Source:** `qcc_pr_comp.c`, `QCC_PR_ParseStatement`, `QCC_PR_RefTerm`, `QCC_PR_ParseRefValue`

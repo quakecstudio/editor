@@ -70,7 +70,7 @@ pub(crate) enum Reloc {
 }
 
 /// The `_x`, `_y` and `_z` suffixes of a vector's components (QC-11.7).
-pub(crate) const COMPONENTS: [&str; 3] = ["_x", "_y", "_z"];
+const COMPONENTS: [&str; 3] = ["_x", "_y", "_z"];
 
 /// FTEQCC's `MEMBERFIELDNAME`, `"__m%s"`: what a class member's entity field is named after its
 /// class's `CLASS::`, `CLASS::__mNAME` (FTEF-9.29).
@@ -816,6 +816,35 @@ impl Program {
     /// Where definition `id` is in the list, once the compiler has made it.
     pub(crate) fn place(&self, id: DefId) -> Option<usize> {
         self.places.get(&id).copied()
+    }
+
+    /// FTEF-15.5, GMQ-16.2: the definition `id` held where `of` is, and a vector's components
+    /// where its components are: a later body of a function `accumulate` marks names the first
+    /// body's parameters by its own names (`QCC_PR_DummyDef(type->params[u].type,
+    /// pr_parm_names[u], pr_scope, 0, arg, 0, true, GDF_PARAMETER)`).
+    pub(crate) fn alias_parameter(
+        &mut self,
+        index: &ModuleIndex,
+        id: DefId,
+        of: DefId,
+    ) -> Result<(), Internal> {
+        let place = self.place(of).ok_or(Internal::Unallocated)?;
+        self.alias_def(index, id, place)?;
+        if self
+            .def(place)
+            .is_some_and(|def| def.ty.etype() == Etype::Vector)
+        {
+            for suffix in COMPONENTS {
+                let (Some(own), Some(first)) =
+                    (component(index, id, suffix), component(index, of, suffix))
+                else {
+                    return Err(Internal::NoDefinition);
+                };
+                let place = self.place(first).ok_or(Internal::Unallocated)?;
+                self.alias_def(index, own, place)?;
+            }
+        }
+        Ok(())
     }
 
     /// The definition at `place` in the list.

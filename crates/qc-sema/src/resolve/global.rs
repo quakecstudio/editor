@@ -971,6 +971,9 @@ impl<'a> Resolver<'a> {
             // FTEQCC's `noref` marks a definition referenced too (`def->referenced = true;`).
             f.referenced |= decl.is_noref();
         }
+        if decl.has(&Qualifier::Accumulate) {
+            self.index.accumulated.insert(def);
+        }
         if decl.has(&Qualifier::Used) {
             self.index.kept.insert(def);
         }

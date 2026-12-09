@@ -146,7 +146,7 @@ pub(in crate::tests) fn fteqcc_report(source: &[u8]) -> crate::LoweringReport {
         let (Some(typed), Type::Function(ty)) = (index.body(id), &def.ty) else {
             continue;
         };
-        let function = lower::Function { ty, def: id, index };
+        let function = lower::Function::whole(ty, id, index, typed.start());
         let lowered = Body::lowered(
             typed,
             qc_sema::Dialect::Fteqcc,
@@ -190,9 +190,10 @@ pub(in crate::tests) fn fteqcc_outcome(source: &str, name: &str) -> Outcome {
     let qc_sema::Type::Function(ty) = &def.ty else {
         panic!("{name} is no function");
     };
-    let function = lower::Function { ty, def: id, index };
+    let typed = index.body(id).unwrap();
+    let function = lower::Function::whole(ty, id, index, typed.start());
     function
-        .fteqcc(index.body(id).unwrap().tree(), lower::Recovery::Refuse)
+        .fteqcc(typed.tree(), lower::Recovery::Refuse)
         .unwrap()
         .map_or_else(Outcome::Refused, |_| Outcome::Lowered)
 }

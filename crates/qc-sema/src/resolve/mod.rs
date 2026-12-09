@@ -196,6 +196,11 @@ pub struct ModuleIndex {
     pub(crate) arg_counts: HashMap<DefId, DefId>,
     /// The definitions declared `static`, `def->isstatic` (FTEF-21.41).
     pub(crate) statics: HashSet<DefId>,
+    /// The functions `accumulate` marks, whose bodies are one function (FTEF-15.5, GMQ-16.2).
+    pub(crate) accumulated: HashSet<DefId>,
+    /// Each body's own parameters in order, by its function and where it starts in its file
+    /// (FTEF-32.38): a vector's components are not among them.
+    pub(crate) body_params: HashMap<(DefId, usize), Vec<DefId>>,
     /// Where each global declared at file level was first made, `def->s_line` (FTEF-21.41).
     pub(crate) made_places: HashMap<DefId, Location>,
 }
@@ -426,6 +431,23 @@ impl ModuleIndex {
     #[must_use]
     pub fn is_static(&self, def: DefId) -> bool {
         self.statics.contains(&def)
+    }
+
+    /// Whether `accumulate` marks the function `def`, so that its bodies, in the order they
+    /// are compiled, are one function (FTEF-15.5, GMQ-16.2).
+    #[must_use]
+    pub fn accumulates(&self, def: DefId) -> bool {
+        self.accumulated.contains(&def)
+    }
+
+    /// The parameters the body of the function `def` that starts at byte `start` of its file
+    /// declares, in order, each its local (FTEF-32.38, FTEF-19.93); a vector's components,
+    /// which follow it (QC-11.7), are not among them.
+    #[must_use]
+    pub fn body_params(&self, def: DefId, start: usize) -> &[DefId] {
+        self.body_params
+            .get(&(def, start))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Where the last body of the function `def` starts (FTEF-21.41).
