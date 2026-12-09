@@ -1,0 +1,13 @@
+# The GMQCC oracle (L-90): graphitemaster/gmqcc at the commit docs/porting.md pins, fetched as
+# GitHub's archive of that commit and checked by the SHA-256 of the files inside it (`tree`:
+# one line `<path> <SHA-256>` per regular file, its path without the archive's top directory,
+# sorted, joined by newlines), as maps.toml pins ericw-tools. cargo xtask oracles gmqcc builds
+# its compiler and its qcvm and runs the GMQCC tests differential; nothing of it is committed
+# (LIC-7). README.md, "The GMQCC oracle", describes the build.
+
+[gmqcc]
+id = "gmqcc"
+repo = "graphitemaster/gmqcc"
+commit = "888ad563c7ff825ef049105adc9142e46a7cfb83"
+tree = "b6e64094e0819aae009fb0f58527c895a88a1891803c2210423ea08eadd8b3ae"
+into = ""

@@ -94,6 +94,17 @@ pub struct Declaration {
     pub declarators: Vec<Declarator>,
 }
 
+/// A parameter of a declarator's list, as a body of it declares it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Param {
+    /// One with a name.
+    Named(Name),
+    /// One the list leaves unnamed, at the span of its type: outside the vanilla profile the
+    /// model declares it there (FTEF-19.93, GMQ-23.3); a lone `void` is no parameter
+    /// (FTEF-15.3), so the model declares nothing for it.
+    Unnamed(Span),
+}
+
 /// A declarator, file-level or local.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Declarator {
@@ -106,7 +117,7 @@ pub struct Declarator {
     /// `pr_parm_names` under the vanilla profile, each parameter's own name otherwise, from the
     /// list after its name, the last list before it (FTEF-21.7) or its type's; `None` when it
     /// has none, a typedef'd function type's (FTEF-7.5).
-    pub params: Option<Vec<Option<Name>>>,
+    pub params: Option<Vec<Param>>,
     /// The literals its array sizes write, in order (FTE-13.16).
     pub size_literals: Vec<Value>,
     /// Its initialiser.
@@ -385,7 +396,11 @@ impl Reader<'_> {
             };
             names
                 .iter()
-                .map(|name| name.as_ref().map(Name::of))
+                .zip(list.params())
+                .map(|(name, param)| match name {
+                    Some(name) => Param::Named(Name::of(name)),
+                    None => Param::Unnamed(param.syntax().span()),
+                })
                 .collect()
         };
         // A function type with no list of its own declares no parameter; only a type that is

@@ -4745,9 +4745,22 @@ pinned FTEQCC gives it with every warning on but those `QCC_SetDefaultProperties
   !arraysize) { //do the vector thing. QC_snprintfz(newname, sizeof(newname), "%s_x",
   def->name);`. So `typedef vector T; T w; .T v; entity e; void() f = { local T l; w_y = 1;
   e.v_z = 2; l_x = 3; w = l; };` gives `f` `STORE_F 1, w_y`, `ADDRESS e, v_z`, `STOREP_F`,
-  `STORE_F 3, l_x` and `STORE_V l, w`, with `v_z` the field's third word. Source:
+  `STORE_F 3, l_x` and `STORE_V l, w`, with `v_z` the field's third word. A field of a typedef
+  of a function type is a field of that function type, and an array of fields of a typedef of
+  `entity` one of `.entity`: `e.ev(e)` of `.fn_t ev` with `typedef vector(entity a) fn_t` calls
+  as `.vector(entity a) ev` does, and `e.lw[s]` of `.W lw[4]` with `typedef entity W` reads and
+  stores as `.entity lw[4]` does. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_DummyDef`; checked against the pinned FTEQCC (2026-12-08).
+- **FTEF-19.93** A parameter of a function with a body that has no name is still a parameter:
+  besides the warning (FTEF-19.1), `QC_snprintfz(pr_parm_names[u], sizeof(pr_parm_names[u]),
+  "$arg_%u", u);` names it, counted from 0, and `parm = QCC_PR_GetSRef (type->params[u].type,
+  pr_parm_names[u], pr_scope, 2, 0, 0);` makes it a local as any parameter. So its words come
+  before the parameters after it, which the engine copies into the locals by position:
+  `float f(float, float b) { g = b; return 1; }` has the locals `$arg_0` and then `b`, and `g =
+  b` reads the second. A lone `void` is no parameter (FTEF-15.3). Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseImmediateStatements`; checked against the pinned FTEQCC (2026-12-08).
 
 ## FTEF-20 Keywords
 
@@ -7175,6 +7188,15 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   parentheses is read first (FTEF-31.27, FTE-9.3). Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_RefTerm`; checked against the pinned FTEQCC (2026-12-08).
+- **FTEF-31.51** An element of an entity's array of fields of a class, `.W lw[4]` with `class W`, is
+  read and stored at an index that is no constant as an element of an array of `.entity` is
+  (FTEF-31.49): a class's type is an entity's (`QCC_PR_ParseEntClass`, with no parent class:
+  `fieldtype = type_entity;` ... `newt = QCC_PR_NewType(classname, fieldtype->type, true);`), so
+  `QCC_LoadFromArray` and `QCC_StoreToArray` treat it as one. So `e.lw[s] = e; if (e.lw[s] &&
+  e.lw[s] != e) s = 1;` compiles to the statements it does with `.entity lw[4]`. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_ParseEntClass`, and `engine/qclib/qcc_pr_comp.c`, `QCC_LoadFromArray`; checked against the
+  pinned FTEQCC (2026-12-08).
 
 ## FTEF-32 Calls
 
@@ -7589,6 +7611,19 @@ The semantic model checks calls in `crates/qc-sema/src/check/call.rs`.
   `(0, e.selfthink)(e)` so. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_RefExpression`, `QCC_PR_ParseFunctionCall`; checked
   against the pinned FTEQCC (2026-12-08).
+- **FTEF-32.38** A body's parameters are its own first locals, taken by position, not by name:
+  `for (u=0, p=0, arg=f->firstlocal ; u<type->num_parms; u++, arg = arg->deftail->nextlocal)`
+  when a prototype's names are merged, and `PR_GenerateReturnOuts` walks them so: `for (i = 0,
+  parm = 0, local = pr.local_head.nextlocal; i < pr_scope->type->num_parms; i++)` ... `local =
+  local->deftail->nextlocal;`. A vector parameter's `_x`, `_y` and `_z` components are part of
+  its def, not parameters of their own. So a body whose prototype left its parameters unnamed
+  copies its ninth and later parameters from the extra parameter slots into its own locals in
+  order: `void f(float, float, float, float, float, float, float, float, float, float);`
+  then `void f(..., float co, float vo) { g = co + vo; }` is `STORE_F` from the ninth slot to
+  `co`, `STORE_F` from the tenth to `vo`, `ADD_F co, vo`, as with no prototype. Xonotic's
+  `Weapons_Draw` is declared so. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseImmediateStatements`, `PR_GenerateReturnOuts`;
+  checked against the pinned FTEQCC (2026-12-08).
 
 ## FTEF-33 Builtin argument checks
 

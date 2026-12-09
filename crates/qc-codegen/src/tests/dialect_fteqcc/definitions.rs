@@ -646,3 +646,44 @@ fn a_typedef_of_a_vector_has_its_components() {
         ]
     );
 }
+
+// spec FTEF-19.92: a field of a typedef of a function type is called, and an array of fields
+// of a typedef of `entity` read and stored, as the type the typedef names
+#[test]
+fn a_field_of_a_typedef_is_a_field_of_its_type() {
+    let compiled = |types: &str| {
+        let source = format!(
+            "{types}\nentity e; vector v; float s;\n\
+             void() f = {{ v = e.ev(e); e.lw[s] = e; if (e.lw[s]) s = 1; }};\n"
+        );
+        body(&fte_progs(&source), "f")
+    };
+    let named = compiled("typedef vector(entity a) fn_t; typedef entity W; .fn_t ev; .W lw[4];");
+    assert!(named.len() > 8, "{named:?}");
+    assert_eq!(
+        named,
+        compiled(
+            "typedef vector(entity a) fn_t; typedef entity W; .vector(entity a) ev; .entity lw[4];"
+        )
+    );
+}
+
+// spec FTEF-19.93: an unnamed parameter of a body is the local `$arg_N`, before the parameters
+// after it
+#[test]
+fn an_unnamed_parameter_takes_its_words_before_the_next() {
+    let compiled = |first: &str| {
+        let progs = fte_progs(&format!(
+            "float g; float f(float{first}, float b) {{ g = b; return 1; }}\n"
+        ));
+        let names: Vec<String> = progs
+            .global_defs
+            .iter()
+            .map(|d| string(&progs, d.s_name))
+            .collect();
+        (body(&progs, "f"), names)
+    };
+    let (unnamed, names) = compiled("");
+    assert!(names.iter().any(|n| n == "$arg_0"), "{names:?}");
+    assert_eq!(unnamed, compiled(" a").0);
+}

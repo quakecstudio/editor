@@ -30,6 +30,7 @@ use qc_sema::{
 use super::zeroes::Zeroes;
 use super::{Body, BodyMark, Recovery};
 use crate::Internal;
+use crate::program::COMPONENTS;
 
 /// The parameter slots the engine copies a call's arguments to (FTEF-32.26); a parameter past
 /// them is copied by the body's first statements.
@@ -218,12 +219,28 @@ impl Function<'_> {
             .map(|(id, _)| id)
     }
 
-    /// The function's parameters, each its local, by name.
-    fn parameters(&self) -> std::collections::HashMap<&str, DefId> {
-        self.index
-            .params(self.def)
-            .filter_map(|id| Some((self.index.def(id)?.name.as_str(), id)))
-            .collect()
+    /// The body's own parameters in order, each its local, as its definition names them: a
+    /// prototype's type may name none (FTEF-32.38). A vector's components, which follow it
+    /// (QC-11.7), are not among them.
+    fn own_parameters(&self) -> Vec<DefId> {
+        let mut own: Vec<DefId> = Vec::new();
+        for id in self.index.params(self.def) {
+            let Some(def) = self.index.def(id) else {
+                continue;
+            };
+            let component = own
+                .last()
+                .and_then(|&last| self.index.def(last))
+                .is_some_and(|last| {
+                    COMPONENTS
+                        .iter()
+                        .any(|suffix| def.name == format!("{}{suffix}", last.name))
+                });
+            if !component {
+                own.push(id);
+            }
+        }
+        own
     }
 }
 
@@ -628,7 +645,13 @@ impl<'t> Fteqcc<'t, '_> {
         );
         let mut locals = None;
         let mut slot: u32 = 0;
-        for (param, label) in function.ty.params.iter().zip(function.ty.labels.0.iter()) {
+        for (at, (param, label)) in function
+            .ty
+            .params
+            .iter()
+            .zip(function.ty.labels.0.iter())
+            .enumerate()
+        {
             let held = slot;
             let words = self
                 .element_words(Some(param))
@@ -646,10 +669,9 @@ impl<'t> Fteqcc<'t, '_> {
             if slot > ENGINE_SLOTS {
                 return Err(gap.into());
             }
-            let name = label.name.as_deref().ok_or(gap)?;
             let local = *locals
-                .get_or_insert_with(|| function.parameters())
-                .get(name)
+                .get_or_insert_with(|| function.own_parameters())
+                .get(at)
                 .ok_or(gap)?;
             let held = u8::try_from(held).map_err(|_| Internal::TooLarge)?;
             let etype = function.index.etype(param).ok_or(gap)?;
@@ -6141,16 +6163,9 @@ impl<'t> Fteqcc<'t, '_> {
                 continue;
             }
             let words = words.ok_or(Gap::Frame)?;
-            let name = function
-                .ty
-                .labels
-                .0
-                .get(at)
-                .and_then(|label| label.name.as_deref())
-                .ok_or(Gap::Frame)?;
             let local = *locals
-                .get_or_insert_with(|| function.parameters())
-                .get(name)
+                .get_or_insert_with(|| function.own_parameters())
+                .get(at)
                 .ok_or(Gap::Frame)?;
             for (op, word) in target.store_pieces(words) {
                 let from = first.saturating_add(word.checked_div(VECTOR_WORDS).unwrap_or(0));
@@ -7789,10 +7804,12 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let field = self.function.index.def(def).ok_or(gap)?;
         // FTEF-9.3: a class's member is a field typed by the value it holds, a field of a
-        // field type among them.
+        // field type among them; FTEF-19.92: a typedef stands for the type it names.
+        let index = self.function.index;
+        let base_of = |ty| index.alias(ty).unwrap_or(ty);
         let held = match &field.ty {
-            Type::Field(held) if **held == *ty => true,
-            own => field.kind == DefKind::Field && own == ty,
+            Type::Field(held) if base_of(held) == base_of(ty) => true,
+            own => field.kind == DefKind::Field && base_of(own) == base_of(ty),
         };
         if !held || base.typed.etype != Some(Etype::Entity) {
             return Err(gap.into());
@@ -7816,7 +7833,10 @@ impl<'t> Fteqcc<'t, '_> {
             own if field.kind == DefKind::Field && field.member_of.is_some() => own,
             _ => return None,
         };
-        (node.typed.ty.as_ref() == Some(held)).then_some((Entity::This(this), def))
+        let index = self.function.index;
+        let base_of = |ty| index.alias(ty).unwrap_or(ty);
+        (node.typed.ty.as_ref().map(base_of) == Some(base_of(held)))
+            .then_some((Entity::This(this), def))
     }
 
     /// Whether the chain from `entity`'s field to `node` has an index that is no constant, so
@@ -9701,13 +9721,16 @@ impl<'t> Fteqcc<'t, '_> {
         index.array_len(def)?;
         // A vector array's index is divided by 3: the array's own type decides (`if
         // (base.sym->type->type == ev_vector)`), whatever the type read from it.
-        let vectors = index.def(def)?.ty == Type::Simple(SimpleType::Vector);
-        match node.typed.ty.as_ref()? {
+        // FTEF-19.92: a typedef stands for the type it names; FTEF-9.3: a class is an entity.
+        let base_of = |ty| index.alias(ty).unwrap_or(ty);
+        let vectors = *base_of(&index.def(def)?.ty) == Type::Simple(SimpleType::Vector);
+        match base_of(node.typed.ty.as_ref()?) {
             Type::Simple(SimpleType::Vector) if vectors => Some(ArrayOf::Vectors),
             Type::Simple(SimpleType::Vector) => Some(ArrayOf::Wide(VECTOR_WORDS)),
             Type::Simple(SimpleType::Float | SimpleType::String | SimpleType::Entity)
             | Type::Field(_)
             | Type::Function(_) => Some(ArrayOf::Words),
+            Type::Named(_) if node.typed.etype == Some(Etype::Entity) => Some(ArrayOf::Words),
             // FTE-13.12: a struct of more than one word, a word at a time.
             ty if !vectors => self
                 .shape_of(ty)

@@ -241,6 +241,10 @@ pub(super) fn written_types(node: &SyntaxNode, cx: Cx<'_>) -> Vec<(usize, Type)>
 /// The parameter names come from the `FunctionType`'s `ParamList`; the semantic types come
 /// from the same list, matched by position to [`Type::from_ast`]'s view of the function
 /// type (QC-10.3). An FTEQCC parameter may have no name (FTEF-15.3); it declares nothing.
+/// FTEF-19.93: the name FTEQCC gives a body's unnamed parameter, before its index from 0
+/// (`QC_snprintfz(pr_parm_names[u], sizeof(pr_parm_names[u]), "$arg_%u", u);`).
+const UNNAMED_PARAM: &str = "$arg_";
+
 fn collect_params(
     fn_ty: &Type,
     fn_body: &ast::FunctionBody,
@@ -263,6 +267,11 @@ fn collect_params(
     // of function type also writes; FTEQCC keeps each parameter's own name.
     let qcc_names = (!cx.dialect.has_fteqcc_extensions()).then(|| param_list.qcc_parm_names());
     for (index, param) in param_list.params().enumerate() {
+        let param_type = |index: usize| {
+            fty.and_then(|f| f.params.get(index).cloned())
+                .or_else(|| param.ty().map(|t| cx.ty(&t)))
+                .unwrap_or(Type::Unknown)
+        };
         let name = match &qcc_names {
             Some(names) => names.get(index).cloned().flatten(),
             None => param.name(),
@@ -274,19 +283,25 @@ fn collect_params(
                 && param
                     .ty()
                     .is_some_and(|t| cx.ty(&t) == Type::Simple(SimpleType::Void));
-            if !lone_void {
-                unnamed.push((index.saturating_add(1), param.syntax().span()));
+            if lone_void {
+                continue;
+            }
+            unnamed.push((index.saturating_add(1), param.syntax().span()));
+            // FTEF-19.93, GMQ-23.3: FTEQCC names it `$arg_N` and GMQCC makes it a local as
+            // any parameter, so it takes its words before the parameters after it.
+            if qcc_names.is_none() {
+                out.push(RawParam {
+                    name: format!("{UNNAMED_PARAM}{index}"),
+                    span: param.syntax().span(),
+                    ty: param_type(index),
+                });
             }
             continue;
         };
-        let ty = fty
-            .and_then(|f| f.params.get(index).cloned())
-            .or_else(|| param.ty().map(|t| cx.ty(&t)))
-            .unwrap_or(Type::Unknown);
         out.push(RawParam {
             name: name_token.text_lossless(),
             span: name_token.span(),
-            ty,
+            ty: param_type(index),
         });
     }
 }

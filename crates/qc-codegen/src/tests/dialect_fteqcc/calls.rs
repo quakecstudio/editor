@@ -1398,3 +1398,22 @@ fn a_callee_in_parentheses_or_after_a_comma_is_called() {
         ]
     );
 }
+
+// spec FTEF-32.38: a body's parameters are its first locals by position, so a prototype that
+// left them unnamed still copies the slots past the engine's eight into the body's own names
+#[test]
+fn a_body_after_an_unnamed_prototype_takes_its_parameters_by_position() {
+    let compiled = |prototype: &str| {
+        let source = format!(
+            "typedef vector WepSet; float g;\n{prototype}\n\
+             void Wd(entity p, WepSet w, vector a, vector b, float c, float d, float e, \
+             float f, float co, float vo) {{ g = co + vo; }}\n"
+        );
+        body(&fte_progs(&source), "Wd")
+    };
+    let prototyped = compiled(
+        "void Wd(entity, WepSet, vector, vector, float, float, float, float, float, float);",
+    );
+    assert_eq!(prototyped.len(), 4, "{prototyped:?}");
+    assert_eq!(prototyped, compiled(""));
+}

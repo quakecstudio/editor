@@ -979,8 +979,18 @@ impl<'a> Compiler<'a> {
             }
             return Ok(());
         };
-        for name in names.iter().flatten() {
-            self.declare(name)?;
+        for param in names {
+            match param {
+                order::Param::Named(name) => {
+                    self.declare(name)?;
+                }
+                // FTEF-19.93, GMQ-23.3: an unnamed parameter the model declared takes its words.
+                order::Param::Unnamed(span) => {
+                    if let Some(id) = self.names.def(self.file, *span, self.scope) {
+                        self.program.get_def(self.index, id).at(*span)?;
+                    }
+                }
+            }
         }
         Ok(())
     }

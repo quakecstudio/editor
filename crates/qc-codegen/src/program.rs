@@ -70,7 +70,7 @@ pub(crate) enum Reloc {
 }
 
 /// The `_x`, `_y` and `_z` suffixes of a vector's components (QC-11.7).
-const COMPONENTS: [&str; 3] = ["_x", "_y", "_z"];
+pub(crate) const COMPONENTS: [&str; 3] = ["_x", "_y", "_z"];
 
 /// FTEQCC's `MEMBERFIELDNAME`, `"__m%s"`: what a class member's entity field is named after its
 /// class's `CLASS::`, `CLASS::__mNAME` (FTEF-9.29).

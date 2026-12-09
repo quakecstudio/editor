@@ -2,7 +2,10 @@
 
 //! The tests of `docs/spec/dialect-gmqcc.md`, a module per section.
 
+mod arrays_of_fields;
 mod exponentiation;
 mod goto_and_labels;
+mod output_format;
+mod parameter_names;
 mod ternaries;
 mod variadic_arguments;

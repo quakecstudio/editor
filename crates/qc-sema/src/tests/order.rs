@@ -15,7 +15,7 @@ use crate::expand::ModuleInput;
 use crate::lower::Qualifier;
 use crate::order::{
     Body, Declaration, Declarator, Element, Enumeration, FileOrder, FunctionPart, Init, ItemKind,
-    Literal, Name, ReaccDef, ReaccFunction, Value, ValueForm,
+    Literal, Param, ReaccDef, ReaccFunction, Value, ValueForm,
 };
 
 /// A file for [`declarations`] to read: its text, the dialect and the command line it is
@@ -98,11 +98,14 @@ fn literal(value: &Value) -> Option<Literal> {
     }
 }
 
-/// The text of each name of `names`.
-fn texts(names: &[Option<Name>]) -> Vec<Option<&str>> {
-    names
+/// The text of each parameter of `params`, `None` for one with no name.
+fn texts(params: &[Param]) -> Vec<Option<&str>> {
+    params
         .iter()
-        .map(|name| name.as_ref().map(|name| name.text.as_str()))
+        .map(|param| match param {
+            Param::Named(name) => Some(name.text.as_str()),
+            Param::Unnamed(_) => None,
+        })
         .collect()
 }
 
@@ -262,6 +265,20 @@ fn parameters_are_named_by_the_dialect() {
         texts(declarator(&order, 1).params.as_ref().unwrap()),
         [Some("p")]
     );
+}
+
+// spec FTEF-19.93: an unnamed parameter is given at the span of its type, where the model
+// declares it
+#[test]
+fn an_unnamed_parameter_is_given_at_its_type() {
+    let text = "float h(float, float p) {};\n";
+    let order = fte(text);
+    let params = declarator(&order, 0).params.as_ref().unwrap();
+    assert_eq!(texts(params), [None, Some("p")]);
+    let Some(Param::Unnamed(span)) = params.first() else {
+        panic!("{params:?}");
+    };
+    assert_eq!(text.get(span.start..span.end), Some("float"));
 }
 
 // spec FTEF-7.5: a definition of a typedef'd function type writes no parameter list of its own

@@ -457,6 +457,7 @@ mod tests {
                 "Novum/vkQuake",
                 "zed-industries/zed",
                 "ericwa/ericw-tools",
+                "graphitemaster/gmqcc",
             ]
         );
         let firsts: Vec<&str> = upstreams.iter().map(|u| u.copyrights[0].as_str()).collect();
@@ -472,13 +473,14 @@ mod tests {
                 QS_ID,
                 ZED_COPYRIGHT,
                 "Copyright (C) 1996-1997 Id Software, Inc.",
+                "Copyright (C) 2012, 2013, 2014, 2015 Dale Weiler, Wolfgang Bumiller",
             ]
         );
         let counts: Vec<usize> = upstreams.iter().map(|u| u.copyrights.len()).collect();
         // QuakeSpasm's row lists its three common lines and bgmusic.c's two, ericw-tools' its
         // two common lines and the two of its light's files (docs/porting.md).
         // FTEQW's row for `iqm/` lists Lee Salzman's line and its own (ADR-0030).
-        assert_eq!(counts, [1, 1, 1, 2, 5, 5, 6, 1, 4]);
+        assert_eq!(counts, [1, 1, 1, 2, 5, 5, 6, 1, 4, 1]);
         assert!(upstreams[5].copyrights.contains(&SPIKE.to_owned()));
         assert!(super::upstreams("## Upstreams\n| `a/b` | `not a copyright` |\n").is_err());
         assert!(super::upstreams("# no table\n").is_err());

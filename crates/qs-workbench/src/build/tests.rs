@@ -496,3 +496,108 @@ fn verbose_prints_the_statistics() {
         pragma.printed
     );
 }
+
+/// A workbench over a GMQCC project in `root`: `quakec.toml` and each `(name, text)` file.
+fn gmqcc_project(root: &Path, files: &[(&str, &str)]) -> Workbench<MemoryLoader> {
+    let mut loader = MemoryLoader::new();
+    for (name, text) in files {
+        loader.insert(root.join(name), text.as_bytes().to_vec());
+    }
+    let mut workbench = Workbench::new(loader, Config::default());
+    workbench.open_project(root).unwrap();
+    workbench
+}
+
+// No spec statement: a GMQCC module with an error gets the same diagnostics from the build as
+// from the editor's check (COMP-2).
+#[test]
+fn a_gmqcc_modules_errors_are_the_checks() {
+    let dir = root("gmqcc-error");
+    let mut workbench = gmqcc_project(
+        &dir,
+        &[
+            (
+                "quakec.toml",
+                "[project]\ndialect = \"gmqcc\"\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
+            ),
+            ("progs.src", "progs.dat\nworld.qc\n"),
+            (
+                "world.qc",
+                "void worldspawn() {\n  float x = 1;\n  missing = x;\n  x += \"a\";\n}\n",
+            ),
+        ],
+    );
+    let built = workbench.build().unwrap();
+    assert!(!built[0].built);
+    let errors = |problems: &[Reported]| {
+        let mut out: Vec<_> = problems
+            .iter()
+            .filter(|p| p.gravity == Gravity::Error)
+            .map(|p| (p.code.clone(), p.message.clone(), p.place.clone()))
+            .collect();
+        out.sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
+        out
+    };
+    let from_build = errors(&built[0].problems);
+    assert!(!from_build.is_empty());
+    assert!(
+        from_build.iter().all(|(code, ..)| code != "internal"),
+        "{from_build:?}"
+    );
+    assert_eq!(from_build, errors(&workbench.check().unwrap()));
+}
+
+// spec PRJ-3.2: a GMQCC project's server, client and menu modules are each written, and no
+// problem says the compiler stopped
+#[test]
+fn a_gmqcc_project_builds_its_three_modules() {
+    let dir = root("gmqcc-three");
+    let mut workbench = gmqcc_project(
+        &dir,
+        &[
+            (
+                "quakec.toml",
+                "[project]\ndialect = \"gmqcc\"\n\
+                 [[module]]\nkind = \"ssqc\"\nsrc = \"server/progs.src\"\n\
+                 [[module]]\nkind = \"csqc\"\nsrc = \"client/progs.src\"\n\
+                 [[module]]\nkind = \"menuqc\"\nsrc = \"menu/progs.src\"\n",
+            ),
+            ("server/progs.src", "../progs.dat\nmain.qc\n"),
+            (
+                "server/main.qc",
+                "entity self;\nvoid main() {}\nvoid worldspawn() { float x = 2; x *= 3; }\n",
+            ),
+            ("client/progs.src", "../csprogs.dat\nmain.qc\n"),
+            (
+                "client/main.qc",
+                "float time;\nvoid CSQC_Init(float apilevel) { local vector v = '1 2 3'; \
+                 time = v.y; }\n",
+            ),
+            ("menu/progs.src", "../menu.dat\nmain.qc\n"),
+            (
+                "menu/main.qc",
+                "float frame;\nvoid m_init() { for (float i = 0; i < 3; ++i) frame += i; }\n",
+            ),
+        ],
+    );
+    let built = workbench.build().unwrap();
+    assert_eq!(built.len(), 3);
+    let names: Vec<_> = built
+        .iter()
+        .map(|m| m.output.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["progs.dat", "csprogs.dat", "menu.dat"]);
+    for module in &built {
+        assert!(module.built, "{}: {:?}", module.name, module.problems);
+        assert!(module.output.is_file(), "{}", module.output.display());
+        assert!(
+            module
+                .problems
+                .iter()
+                .all(|p| !p.message.contains("the compiler stopped")),
+            "{}: {:?}",
+            module.name,
+            module.problems
+        );
+    }
+}

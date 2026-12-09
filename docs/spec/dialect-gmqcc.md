@@ -462,12 +462,14 @@ _scores[MAX_SCORE];`, `#define scores(this) _scores[(this).m_id]`), used as
   exprs[0]->m_next->m_vtype == TYPE_ARRAY`), and a global array of fields gets accessor functions
   that give the field (`parse_variable`'s `"%s##SETF"`, made by `parser_create_array_accessor`).
   Only an element is picked: the array named alone, `e.(arr)`, is its head as under FTEQCC. The
-  model does not follow the body that reads such an element.
+  model reads and compiles such an element as FTEQCC's does on id's target (FTEF-31.49), so
+  `g = e.(fs[0]); g = e.(fs[h]); e.(fs[h]) = 2; e.(fs[1]) += g;` gives the statements the
+  FTEQCC dialect gives.
 
 ## GMQ-23 Parameter names
 
 **Source:** `parser.cpp`, `parse_parameter_list`, `parse_function_body`, `parser_find_param` and
-`parser_find_local`, at the commit above.
+`parser_find_local`; `ast.cpp`, `ast_function::generateFunction`; at the commit above.
 
 ### Behaviour
 
@@ -485,6 +487,14 @@ _scores[MAX_SCORE];`, `#define scores(this) _scores[(this).m_id]`), used as
   as locals, `parser_addlocal(parser, me[e]->m_name, me[e])`, which `util_htset` writes over a
   local of the same name, and `parser_find_local` looks among the locals before
   `parser_find_param`.
+- **GMQ-23.3** A parameter of a function with a body that has no name is a local as any
+  parameter: `ast_function::generateFunction` makes one for each of the function type's
+  parameters, named or not, `for (auto &it : m_function_type->m_type_params) { ... if
+  (!m_builtin) { if (!it->generateLocal(m_ir_func, true)) return false; } }`. So its words come
+  before the later parameters'. Xonotic's mutator hooks are so: `bool
+  __Mutator_Send_##name(int params(_MUTATOR_HANDLE_PARAMS, _MUTATOR_HANDLE_NOP))` leaves its
+  first parameter, an `int`, unnamed. The model names it as FTEQCC does (FTEF-19.93), a name no
+  source can write.
 
 ## GMQ-24 Operators and their priorities
 
@@ -554,3 +564,17 @@ _scores[MAX_SCORE];`, `#define scores(this) _scores[(this).m_id]`), used as
   generates the condition, then an on-true and an on-false block, each jumping to the merge
   block, and the `if` that chooses between them (`ir_block_create_if(cond_out, m_context,
   condval, ontrue, onfalse)`). Its value, of no type, is never read.
+
+## GMQ-27 The file GMQCC writes
+
+**Source:** `gmqcc.h`, `operand_t`; `code.cpp`, `code_create_header`; `ir.cpp`,
+`gen_blocks_recursive`, at the commit above. Xonotic: its `server` module has more than 32767
+globals.
+
+### Behaviour
+
+- **GMQ-27.1** GMQCC writes version 6 (`code_header->version = 6;`) and each operand as the 16
+  bits of a `union operand_t { int16_t s1; uint16_t u1; };`, a global's offset as `uint16_t`
+  (`stmt.o1.u1 = instr->_m_ops[0]->codeAddress();`) and a jump's as `int16_t`. So a global from
+  32768 to 65535 is written as its low 16 bits, where id's `short` reads it as that global less
+  65536, as FTEQCC's version 6 writes it (FTE-24.2); GMQCC prints nothing of it.

@@ -105,9 +105,6 @@ pub(crate) trait Env {
     /// `ty` through its typedefs: a typedef of a function type is that function type
     /// (FTEF-7.6).
     fn unaliased(&self, ty: &Type) -> Type;
-    /// GMQ-22.3: whether an element of an array of fields inside `e.( )` is the field the index
-    /// names, as GMQCC's array accessor gives it.
-    fn field_array_accessors(&self) -> bool;
     /// Whether the module is GMQCC's, whose code differs from FTEQCC's where GMQ-24 on say.
     fn gmqcc(&self) -> bool;
     /// Whether the function `def` is a builtin, initialised with a builtin number.
@@ -953,8 +950,6 @@ pub enum Omission {
     Braces,
     /// The element at a constant index of a member array that starts at no word of its field.
     MemberArrayElement,
-    /// A field picked from an array of fields by a parenthesised index (GMQ-22.3).
-    PickedField,
     /// A frame cycle whose `self`, frame field or function is not defined (FTEF-18.43).
     FrameCycle,
 }

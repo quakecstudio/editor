@@ -64,6 +64,11 @@ Rules that are easy to miss:
   `qs-map-light` (ADR-0025). A port keeps every `Copyright` line of the upstream file's header;
   `vis/flow.cc` and `vis/vis.cc` have none, so a port of them keeps `vis/main.cc`'s id line. The
   id dialect and id-exact output stay proved against id's tools.
+- GMQCC (`graphitemaster/gmqcc`) is portable for the GMQCC dialect's code generation under the
+  same policy. It is MIT: its files carry no header, so a port keeps `LICENSE`'s line,
+  `Copyright (C) 2012, 2013, 2014, 2015 Dale Weiler, Wolfgang Bumiller`, and the MIT notice stays
+  in `crates/qc-codegen/LICENSE-gmqcc.txt`. Its oracle builds the pinned commit; its `tests/`
+  programs are fetched by commit, never committed.
 - Never commit id's C. Oracles fetch it by commit and checksum.
 - Keep the behaviour, not the C: no globals (they become an explicit context), errors as
   `Err` values, every wrap, truncation and float comparison written out with the `#[expect]`

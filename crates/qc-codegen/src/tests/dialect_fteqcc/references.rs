@@ -2094,3 +2094,19 @@ fn a_parenthesised_definition_is_indexed_as_its_name() {
         assert_eq!(parens, body(&plain, "f"), "{element}");
     }
 }
+
+// spec FTEF-31.51: an element of an entity's array of fields of a class, at an index that is
+// no constant, is read and stored as an array of `.entity`'s
+#[test]
+fn an_array_of_fields_of_a_class_is_one_of_entities() {
+    let compiled = |held: &str| {
+        let source = format!(
+            "class W {{ }};\n.{held} lw[4]; entity e; float s;\n\
+             void() f = {{ e.lw[s] = e; if (e.lw[s] && e.lw[s] != e) s = 1; }};\n"
+        );
+        body(&fte_progs(&source), "f")
+    };
+    let class = compiled("W");
+    assert!(class.len() > 8, "{class:?}");
+    assert_eq!(class, compiled("entity"));
+}

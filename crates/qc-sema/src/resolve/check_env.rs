@@ -671,10 +671,6 @@ impl Env for BodyEnv<'_, '_> {
         self.resolver.profile.fteqcc_diagnostics()
     }
 
-    fn field_array_accessors(&self) -> bool {
-        self.resolver.profile.field_array_accessors()
-    }
-
     fn gmqcc(&self) -> bool {
         self.resolver.profile.gmqcc()
     }

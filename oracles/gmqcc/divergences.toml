@@ -1,0 +1,3 @@
+# The GMQCC tests whose output under qc-codegen differs from GMQCC's, each with the spec
+# statement that says why (cargo xtask oracles gmqcc; oracles/README.md, "The GMQCC oracle").
+# A test listed here that prints the same fails the run, so the list only shrinks.

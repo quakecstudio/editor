@@ -535,6 +535,9 @@ fn compile_lowered(
         } else {
             write::wrap_short_operands(&mut progs);
         }
+    } else if compiler.dialect == Dialect::Gmqcc {
+        // GMQ-27.1: GMQCC writes version 6, each operand as its low 16 bits.
+        write::wrap_short_operands(&mut progs);
     }
     // PROGS-22.4: a table or operand past the version 6 format's integers is refused here,
     // not when the caller writes the file.
