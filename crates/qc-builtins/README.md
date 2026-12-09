@@ -50,7 +50,7 @@ nothing higher.
   localization [RRE-1](../../docs/spec/engine/rerelease.md) (`localization`), and the mock
   engine of [DIFF-6, DIFF-7](../../docs/spec/differential.md), and QuakeWorld's table and its
   `logfrag` and `stof`, [QW-3](../../docs/spec/quakeworld.md), and Hexen II's table size and
-  settings, [H2-2.3 and H2-2.5](../../docs/spec/hexen2.md). BUILTIN-17, the rerelease's
+  settings, [H2-2.3, H2-2.5 and H2-4](../../docs/spec/hexen2.md), Hexen II's own table and its math builtins in `hexen2_math`. BUILTIN-17, the rerelease's
   prototypes, is not implemented here: no code or test cites it, and its statements are in the
   coverage baseline.
 - **Not this crate's:** RRE-1.10, the localization file's lookup on the search path, which

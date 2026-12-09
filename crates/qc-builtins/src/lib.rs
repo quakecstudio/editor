@@ -38,6 +38,7 @@ mod cstring;
 mod dispatch;
 mod error;
 pub mod files;
+pub mod hexen2_math;
 pub mod info;
 pub mod localization;
 pub mod math;

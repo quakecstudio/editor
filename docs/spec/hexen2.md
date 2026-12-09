@@ -8,7 +8,7 @@ Hammer of Thyrion ([sezero/uhexen2](https://github.com/sezero/uhexen2) at commit
 `cdf6788628638b30fc5be9f739df5e547b381a03`), whose `engine/hexen2/` and `engine/h2shared/` files
 carry id's and Raven Software's copyright lines. Hexen II is a third game beside Quake and
 QuakeWorld, never a change to Quake's: where this spec is silent, Hexen II does what WinQuake
-does. Implemented by `crates/qc-progs` (`Game`), `crates/qc-edict` (`SystemDefs`) and `crates/qc-vm` for L-91
+does. Implemented by `crates/qc-progs` (`Game`), `crates/qc-edict` (`SystemDefs`), `crates/qc-vm` and `crates/qc-builtins` for L-91
 ([#1171](https://github.com/quakecstudio/editor/issues/1171)); the sections that follow the
 program file and its system definitions are added as the port reaches them.
 
@@ -242,3 +242,57 @@ statement's operands as in `vm.md`, `OFS_PARM0` is slot 4 and `OFS_PARM1` slot 7
 
 `crates/qc-vm/src/tests/hexen2.rs` runs each opcode on a hand-built Hexen II 1.11 program, with
 its system globals and fields where H2-1 puts them.
+
+## H2-4 The builtins
+
+**Source:** `engine/h2shared/pr_cmds.c`, `pr_builtin` and the `PF_` functions it names;
+`engine/h2shared/mathlib.h`, `DotProductDBL`, `VectorLengthDBL`, `M_PI`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`), against id's
+`WinQuake/pr_cmds.c` at the commit in `builtins.md`.
+
+### Behaviour
+
+- **H2-4.1** Hexen II's table (H2-2.3) keeps id's builtin at 1 to 4, 6 to 32, 34 to 41, 43 to
+  49, 51 to 59, 67 to 70, 72 to 74, 77 and 78, under id's name (`SV_MoveToGoal` at 67), and
+  has its own at 5 (`lightstylestatic`), 33 (`tracearea`), 42 (`particle2`), 50 (`vhlen`), 60
+  (`dprintf`), 61 (`Cos`), 62 (`Sin`), 63 (`AdvanceFrame`), 64 (`dprintv`), 65
+  (`RewindFrame`), 66 (`setclass`), 71 (`lightstylevalue`), 75 and 76 (`precache_model2`,
+  `precache_sound2`), and 79 to 106 (`plaque_draw`, `rain_go`, `particleexplosion`,
+  `movestep`, `advanceweaponframe`, `sqrt`, `particle3`, `particle4`, `setpuzzlemodel`,
+  `starteffect`, `endeffect`, `precache_puzzle_model`, `concatv`, `GetString`, `SpawnTemp`,
+  `v_factor`, `v_factorrange`, `precache_sound3`, `precache_model3`, `precache_file`,
+  `matchAngleToSlope`, `updateInfoPlaque`, `precache_sound4`, `precache_model4`,
+  `precache_file`, `doWhiteFlash`, `UpdateSoundPos`, `StopSound`); 0, 39 and 107 to 113 are
+  `PF_Fixme`. Of the builtins id's table also has, 26 have id's body word for word
+  (`setorigin`, `vectoyaw`, `Spawn`, `bprint`, `dprint`, `coredump`, `traceon`, `traceoff`,
+  `eprint`, `floor`, `ceil`, `checkbottom`, `pointcontents`, `fabs`, `nextent`, `particle`,
+  `vectoangles`, the eight `Write` builtins and `precache_file`); each other is id's where
+  this spec does not say otherwise.
+- **H2-4.2** The math builtins round as uHexen2 writes them, `float` operations in floats and a
+  `double` making the expression double, each result rounded to a float:
+  - `random` (7) is `rand() * (1.0 / RAND_MAX)`, with `RAND_MAX` the `H2_RAND_MAX` of H2-3.7,
+    where id's is `(rand() & 0x7fff) / ((float)0x7fff)`; the two give the same float for every
+    draw from 0 to `H2_RAND_MAX`, so Hexen II's `random` is id's (BUILTIN-6.6).
+  - `normalize` (9) and `vlen` (12) take the length in doubles, `VectorLengthDBL`, "so that 64
+    bit/sse2 builds' precision matches that of x87": each component made a double before it
+    is squared; `normalize` gives 0 for a zero length and otherwise multiplies each component
+    by the double `1 / length`.
+  - `rint` (36) adds or subtracts the double 0.1, not 0.5, before truncating: `(f > 0) ?
+    (int)(f + 0.1) : (int)(f - 0.1)`, so 2.5 is 2 and 2.95 is 3.
+  - `vhlen` (50) is the length of x and y, `sqrt((double)x * x + (double)y * y)`.
+  - `Cos` (61) and `Sin` (62) take degrees: `angle = angle * M_PI * 2 / 360;` stored in a
+    float, then the double `cos` or `sin` of it.
+  - `sqrt` (83) is the double square root of its float.
+  - `concatv(v, range)` (90) holds each component of v between `-range` and `range`, testing
+    the low bound first.
+  - `v_factor(f)` (93) is `v_right * f_x + v_forward * f_y + v_up * f_z`, each component a
+    float sum from the left.
+  - `v_factorrange(min, max)` (94) draws a factor component by component, x first,
+    `(max - min) * num + min` in floats with `num` a `random` draw rounded to a float, and
+    returns `v_factor` of it.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `H2_RINT_BIAS` | 0.1, a double | `pr_cmds.c`, `PF_rint` |

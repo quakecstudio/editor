@@ -11,6 +11,8 @@
     reason = "test code: a failed lookup is a test failure"
 )]
 
+mod hexen2;
+
 use crate::math;
 use crate::table::{self, BUILTIN_MAX_NUMBER, Class};
 use qc_vm::convert::float_to_int;

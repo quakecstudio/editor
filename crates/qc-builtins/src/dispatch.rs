@@ -30,7 +30,6 @@ use qs_bytes::atof::atof;
 
 use crate::error::{BuiltinError, FatalError, RuntimeError};
 use crate::info::{InfoTable, InfoValue};
-use crate::math;
 use crate::mock::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_FLY, BUILTIN_FL_NOTARGET, BUILTIN_FL_ONGROUND,
     BUILTIN_FL_SWIM, EngineProfile, LIMIT_MAX_DATAGRAM, MessageDest, MockEngine, Overflow,
@@ -43,6 +42,7 @@ use crate::userinfo::ClientCommand;
 use crate::userinfo::ClientSlot;
 use crate::{STRINGTEMP_LENGTH, STRINGTEMP_TEXT};
 use crate::{cstring, printf, strconv, strftime, vkstrings};
+use crate::{hexen2_math, math};
 
 /// The builtin dispatch over a mock engine (DIFF-6, DIFF-7).
 ///
@@ -80,11 +80,21 @@ impl MockBuiltins {
     /// Dispatches one builtin, returning a [`BuiltinError`] the caller maps to a [`RunError`].
     fn dispatch(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         // QW-3.2: the game decides the table; a profile only extends Quake's.
-        if context.machine_view().edicts().layout().game() == Game::QuakeWorld {
-            return match self.quake_world_builtin(number, context) {
-                Some(result) => result,
-                None => self.shared_builtin(number, context),
-            };
+        match context.machine_view().edicts().layout().game() {
+            Game::QuakeWorld => {
+                return match self.quake_world_builtin(number, context) {
+                    Some(result) => result,
+                    None => self.shared_builtin(number, context),
+                };
+            }
+            // H2-4.1: Hexen II's table, which keeps id's builtin where it is id's.
+            Game::Hexen2 => {
+                return match self.hexen2_builtin(number, context) {
+                    Some(result) => result,
+                    None => self.shared_builtin(number, context),
+                };
+            }
+            Game::Quake => {}
         }
         if self.engine.profile == EngineProfile::VkQuake
             && let Some(result) = self.vkquake_extension(number, context)
@@ -620,6 +630,49 @@ impl MockBuiltins {
     /// profile; `None` sends the number on to the table both games share. #48 is `PF_Fixme` in
     /// QuakeWorld's table, so `particle` is not there; `logfrag` (79) and `stof` (81) are
     /// QuakeWorld's own, and `infokey` (80) and `multicast` (82) the server's (QW-3.3).
+    /// The builtin `number` of Hexen II's table where it is not id's (H2-4.1), or `None` where
+    /// it is.
+    fn hexen2_builtin(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Option<Result<(), BuiltinError>> {
+        let result = match number {
+            // H2-4.2: the pure math builtins.
+            9 => read_parm_vector(context, PARM0)
+                .and_then(|v| write_return_vector(context, hexen2_math::normalize(v))),
+            12 => read_parm_vector(context, PARM0)
+                .and_then(|v| write_return_float(context, hexen2_math::vlen(v))),
+            36 => read_parm_float(context, PARM0)
+                .and_then(|f| write_return_float(context, hexen2_math::rint(f))),
+            50 => read_parm_vector(context, PARM0)
+                .and_then(|v| write_return_float(context, hexen2_math::vhlen(v))),
+            61 => read_parm_float(context, PARM0)
+                .and_then(|f| write_return_float(context, hexen2_math::cos(f))),
+            62 => read_parm_float(context, PARM0)
+                .and_then(|f| write_return_float(context, hexen2_math::sin(f))),
+            83 => read_parm_float(context, PARM0)
+                .and_then(|f| write_return_float(context, hexen2_math::sqrt(f))),
+            90 => read_parm_vector(context, PARM0).and_then(|v| {
+                let range = read_parm_vector(context, PARM1)?;
+                write_return_vector(context, hexen2_math::concatv(v, range))
+            }),
+            93 => read_axes(context).and_then(|axes| {
+                let factor = read_parm_vector(context, PARM0)?;
+                write_return_vector(context, axes.v_factor(factor))
+            }),
+            94 => read_axes(context).and_then(|axes| {
+                let min = read_parm_vector(context, PARM0)?;
+                let max = read_parm_vector(context, PARM1)?;
+                let draws =
+                    [(); qc_types::PROGS_VECTOR_SLOTS].map(|()| self.engine.rng.next_rand());
+                write_return_vector(context, axes.v_factorrange(min, max, draws))
+            }),
+            _ => return None,
+        };
+        Some(result)
+    }
+
     fn quake_world_builtin(
         &mut self,
         number: u32,
@@ -2577,6 +2630,15 @@ fn read_system_vector(
 }
 
 /// Writes vector system global `global` (`v_forward`, `v_right`, `v_up`) (BUILTIN-6.1).
+/// `v_forward`, `v_right` and `v_up`, which `makevectors` leaves (H2-4.2).
+fn read_axes(context: &mut Context<'_, '_>) -> Result<hexen2_math::Axes, BuiltinError> {
+    Ok(hexen2_math::Axes {
+        forward: read_system_vector(context, SysGlobal::VForward)?,
+        right: read_system_vector(context, SysGlobal::VRight)?,
+        up: read_system_vector(context, SysGlobal::VUp)?,
+    })
+}
+
 fn write_system_vector(
     context: &mut Context<'_, '_>,
     global: SysGlobal,
