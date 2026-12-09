@@ -4,7 +4,8 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/r_light.c, R_AnimateLight
-// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_cmds.c, PF_lightstylevalue, PF_findradius, PF_random, PF_normalize, PF_vlen, PF_rint, PF_vhlen, PF_Cos, PF_Sin, PF_sqrt, PF_concatv, PF_v_factor, PF_v_factorrange
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/mathlib.c, AngleVectors
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_cmds.c, PF_lightstylevalue, PF_findradius, PF_random, PF_normalize, PF_vlen, PF_rint, PF_vhlen, PF_Cos, PF_Sin, PF_sqrt, PF_concatv, PF_v_factor, PF_v_factorrange, PF_makevectors, PF_matchAngleToSlope
 
 //! Hexen II's pure math builtins (H2-4.2), exact without an engine: those whose arithmetic
 //! differs from id's, and those id's table does not have. As in [`crate::math`], each gives
@@ -16,6 +17,7 @@ use core::f64::consts::PI;
 use qc_vm::H2_RAND_MAX;
 use qc_vm::convert::{double_to_float, double_to_int, int_to_float};
 
+use crate::math::{AngleTrig, DEGREES_PER_TURN, vectoangles};
 use crate::mock::LIMIT_MAX_LIGHTSTYLES;
 
 /// What `PF_rint` adds before truncating, the double `0.1` (H2-4.2).
@@ -25,9 +27,6 @@ const H2_RINT_BIAS: f64 = 0.1;
 
 /// The double `0.5` that halves `mins + maxs` to the box's centre (H2-4.4).
 const BOX_CENTRE: f64 = 0.5;
-
-/// Degrees in a turn, for `PF_Cos` and `PF_Sin`'s `angle * M_PI * 2 / 360`.
-const DEGREES_PER_TURN: f64 = 360.0;
 
 /// `rand() * (1.0 / RAND_MAX)`, a double from 0 to 1 (H2-4.2).
 fn unit(draw: u32) -> f64 {
@@ -222,7 +221,90 @@ pub struct Axes {
     pub up: [f32; 3],
 }
 
+/// The degrees `matchAngleToSlope` takes from `vectoangles`' pitch (H2-4.23).
+const H2_SLOPE_PITCH: f32 = 90.0;
+
+/// `DotProduct`, `x[0]*y[0] + x[1]*y[1] + x[2]*y[2]` in floats from the left.
+fn dot(x: [f32; 3], y: [f32; 3]) -> f32 {
+    let [x0, x1, x2] = x;
+    let [y0, y1, y2] = y;
+    x0 * y0 + x1 * y1 + x2 * y2
+}
+
+/// What `matchAngleToSlope(slope, actor)` leaves (H2-4.23): `OFS_RETURN`, the globals
+/// `v_right` and `v_up`, and the actor's new pitch and roll.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SlopeMatch {
+    /// `vectoangles(slope)`, which it leaves in `OFS_RETURN`.
+    pub angles: [f32; 3],
+    /// `v_right` from the second `AngleVectors`.
+    pub v_right: [f32; 3],
+    /// `v_up` from the second `AngleVectors`.
+    pub v_up: [f32; 3],
+    /// The actor's `angles_x`.
+    pub pitch: f32,
+    /// The actor's `angles_z`.
+    pub roll: f32,
+}
+
+impl SlopeMatch {
+    /// `PF_matchAngleToSlope` of the slope's direction `slope` for an actor at `angles`
+    /// (H2-4.23): the slope's pitch less 90 shared between the actor's pitch and roll by how
+    /// far the slope's yaw is from the actor's facing.
+    #[must_use]
+    pub fn of(slope: [f32; 3], angles: [f32; 3]) -> Self {
+        let old = Axes::of_angles(angles);
+        let returned = vectoangles(slope);
+        let [slope_pitch, slope_yaw, _] = returned;
+        let pitch = slope_pitch - H2_SLOPE_PITCH;
+        let new = Axes::of_angles([0.0, slope_yaw, 0.0]);
+        let side = if dot(new.forward, old.right) < 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        let facing = dot(new.forward, old.forward);
+        Self {
+            angles: returned,
+            v_right: new.right,
+            v_up: new.up,
+            pitch: facing * pitch,
+            roll: (1.0 - facing.abs()) * pitch * side,
+        }
+    }
+}
+
 impl Axes {
+    /// Hexen II's `AngleVectors` of `angles` (H2-4.22): id's sines, cosines, `forward` and
+    /// `up`, and `right` as `-1 * (sr*sp*cy + cr*-sy)`, `-1 * (sr*sp*sy + cr*cy)` and
+    /// `-1 * (sr*cp)`, the sum negated where id negates each term.
+    #[must_use]
+    pub fn of_angles(angles: [f32; 3]) -> Self {
+        let trig = AngleTrig::of(angles);
+        let AngleTrig {
+            sy,
+            cy,
+            sp,
+            cp,
+            sr,
+            cr,
+        } = trig;
+        #[expect(
+            clippy::neg_multiply,
+            reason = "spec H2-4.22: uHexen2's -1 * (...) form; the sign of a zero sum is its"
+        )]
+        let right = [
+            -1.0 * ((sr * sp * cy) + (cr * -sy)),
+            -1.0 * ((sr * sp * sy) + (cr * cy)),
+            -1.0 * (sr * cp),
+        ];
+        Self {
+            forward: trig.forward(),
+            right,
+            up: trig.up(),
+        }
+    }
+
     /// `v_right * factor[0] + v_forward * factor[1] + v_up * factor[2]`, each component a float
     /// sum from the left (`PF_v_factor`, H2-4.2).
     #[must_use]

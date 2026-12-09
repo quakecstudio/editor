@@ -40,6 +40,7 @@ mod error;
 pub mod files;
 pub mod hexen2_frames;
 pub mod hexen2_math;
+pub mod hexen2_objectives;
 pub mod hexen2_strings;
 pub mod info;
 pub mod localization;
@@ -60,6 +61,6 @@ mod properties;
 mod tests;
 
 pub use dispatch::{INLINE_MODEL_PREFIX, MockBuiltins};
-pub use error::{BuiltinError, FatalError, RuntimeError};
+pub use error::{BuiltinError, FatalError, Puzzle, RuntimeError};
 pub use mock::{EngineProfile, MockEngine, Precache, PrecacheRoom, Unimplemented};
 pub use table::{BUILTIN_MAX_NUMBER, Builtin, BuiltinNumber, Class};

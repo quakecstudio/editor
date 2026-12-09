@@ -23,6 +23,7 @@ use qc_progs::Game;
 
 use crate::error::FatalError;
 use crate::files::Files;
+use crate::hexen2_objectives::Objectives;
 use crate::hexen2_strings::HostStrings;
 use crate::info::{HighChars, INFO_VALUE_BUFFERS, InfoTable, QuakeWorldInfo};
 use crate::localization::Localization;
@@ -563,6 +564,8 @@ pub struct MockEngine {
     pub localization: Localization,
     /// Hexen II's `strings.txt`, none unless the host loads it (H2-6.1).
     pub host_strings: HostStrings,
+    /// Hexen II's mission pack objectives (H2-4.24).
+    pub objectives: Objectives,
     /// The server clock `sv.time`, a `double` (DIFF-3.2): 1.0 at map start.
     ///
     /// `spawn` and `remove` read it for the edict reuse policy and `freetime` (EDICT-6,
@@ -924,6 +927,7 @@ impl MockEngine {
             string_buffers: StringBuffers::default(),
             localization: Localization::default(),
             host_strings: HostStrings::default(),
+            objectives: Objectives::default(),
             clock: 1.0,
         }
     }

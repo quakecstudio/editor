@@ -23,6 +23,7 @@ use qc_progs::{Game, ReadOptions};
 
 use crate::hexen2_frames::{FrameCycle, WeaponCycle};
 use crate::hexen2_math::{self, Axes};
+use crate::hexen2_objectives::Objectives;
 use crate::hexen2_strings::{HostStrings, StringsError};
 use crate::mock::{
     Cvars, EngineStrings, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_NET_MAXMESSAGE, MessageDest, MockEngine,
@@ -1222,4 +1223,295 @@ fn hexen2_strings_builtins() {
         );
     }
     assert!(plaque(9.0, 1.0).0.is_err());
+}
+
+// spec H2-4.22: makevectors negates each sum of v_right, so a zero sum is -0 where id's is +0
+#[test]
+fn hexen2_makevectors() {
+    let axes = Axes::of_angles([0.0; 3]);
+    assert_eq!(axes.right, [0.0, -1.0, 0.0]);
+    assert!(axes.right[0].is_sign_negative());
+    let (_, id_right, _) = math::makevectors([0.0; 3]);
+    assert!(id_right[0].is_sign_positive());
+    // Away from zero the two agree.
+    let ang = [30.0, 45.0, 10.0];
+    let (forward, right, up) = math::makevectors(ang);
+    let axes = Axes::of_angles(ang);
+    assert_eq!((axes.forward, axes.right, axes.up), (forward, right, up));
+
+    let mut f = Fixture::new(1, 1, &[], 0);
+    f.parm_v(0, [0.0; 3]);
+    f.run(ServerState::Active).unwrap();
+    let global = |f: &Fixture, g: SysGlobal| {
+        let slot = i32::try_from(SystemDefs::HEXEN2_V111.global_slot(g).unwrap()).unwrap();
+        [0, 1, 2].map(|i| f.machine.global(slot + i).unwrap().as_f32())
+    };
+    let right = global(&f, SysGlobal::VRight);
+    assert_eq!(right, [0.0, -1.0, 0.0]);
+    assert!(right[0].is_sign_negative());
+    assert_eq!(global(&f, SysGlobal::VForward), [1.0, 0.0, -0.0]);
+    assert_eq!(global(&f, SysGlobal::VUp), [0.0, 0.0, 1.0]);
+}
+
+// spec H2-4.23: matchAngleToSlope shares the slope's pitch less 90 between the actor's pitch
+// and roll by how its facing meets the slope's yaw, and leaves vectoangles and the globals
+#[test]
+fn hexen2_match_angle_to_slope() {
+    // A slope facing the actor: all the pitch, none of the roll.
+    let facing = hexen2_math::SlopeMatch::of([0.0, 0.0, 1.0], [0.0; 3]);
+    assert_eq!(facing.angles, math::vectoangles([0.0, 0.0, 1.0]));
+    assert_eq!(facing.pitch, 0.0);
+    let tilted = [1.0, 0.0, 1.0];
+    let slope = math::vectoangles(tilted);
+    let ahead = hexen2_math::SlopeMatch::of(tilted, [0.0; 3]);
+    assert_eq!(ahead.pitch, slope[0] - 90.0);
+    assert_eq!(ahead.roll, 0.0);
+    // Facing 90 degrees away, the roll takes it, its sign from which side the slope is on.
+    let left = hexen2_math::SlopeMatch::of(tilted, [0.0, 90.0, 0.0]);
+    let right = hexen2_math::SlopeMatch::of(tilted, [0.0, -90.0, 0.0]);
+    // cos(90) in floats is -4.4e-8, not 0, so a sliver of the pitch stays.
+    assert!(left.pitch.abs() < 1e-5);
+    assert!((left.roll.abs() - (90.0 - slope[0])).abs() < 1e-4);
+    assert_eq!(left.roll, -right.roll);
+    // Facing yaw 90, old_right is +x, the slope's forward: mod -1, pitch 45 - 90, roll +45.
+    assert!(left.roll > 0.0);
+    // The globals come from 'pitch 0, the slope's yaw, roll 0'.
+    let axes = Axes::of_angles([0.0, slope[1], 0.0]);
+    assert_eq!((ahead.v_right, ahead.v_up), (axes.right, axes.up));
+
+    let mut f = Fixture::new(99, 2, &[], 0);
+    let actor = f.spawn();
+    f.set_field(actor, "angles", &[5.0, 90.0, 7.0]);
+    let value = f
+        .machine
+        .edicts()
+        .edict_num(i32::try_from(actor).unwrap())
+        .unwrap();
+    f.parm_v(0, tilted).parm(1, Slot::from(value));
+    f.run(ServerState::Active).unwrap();
+    let expected = hexen2_math::SlopeMatch::of(tilted, [5.0, 90.0, 7.0]);
+    let angles = [0, 1, 2].map(|i| f.field(actor, "angles", i).as_f32());
+    assert_eq!(angles, [expected.pitch, 90.0, expected.roll]);
+    let returned = [0, 1, 2].map(|i| f.machine.global(1 + i).unwrap().as_f32());
+    assert_eq!(returned, expected.angles);
+}
+
+// spec H2-4.24: updateInfoPlaque flips objective bits 0 to 63 across the two masks, unless
+// forced on and set or forced off and clear; 64 and above fail
+#[test]
+fn hexen2_update_info_plaque() {
+    let mut objectives = Objectives::default();
+    objectives.update(3, 0).unwrap();
+    objectives.update(33, 0).unwrap();
+    assert_eq!(objectives.masks(), [1 << 3, 1 << 1]);
+    objectives.update(3, 1).unwrap();
+    assert_eq!(objectives.masks()[0], 1 << 3);
+    objectives.update(3, 0).unwrap();
+    assert_eq!(objectives.masks()[0], 0);
+    objectives.update(3, 2).unwrap();
+    assert_eq!(objectives.masks()[0], 0);
+    objectives.update(3, 1).unwrap();
+    assert_eq!(objectives.masks()[0], 1 << 3);
+    objectives.update(3, 2).unwrap();
+    assert_eq!(objectives.masks()[0], 0);
+    objectives.update(31, 0).unwrap();
+    objectives.update(63, 0).unwrap();
+    assert_eq!(objectives.masks(), [1 << 31, (1 << 31) | (1 << 1)]);
+    objectives.set_masks([0, 0x8000_0000]);
+    assert_eq!(objectives.masks(), [0, 0x8000_0000]);
+
+    let mut f = Fixture::new(100, 2, &[], 0);
+    f.parm(0, Slot::from_f32(40.0)).parm(1, Slot::from_f32(0.0));
+    f.run(ServerState::Active).unwrap();
+    assert_eq!(f.engine().objectives.masks(), [0, 1 << 8]);
+    for (index, shown) in [(64.0, 64), (-1.0, u32::MAX)] {
+        f.parm(0, Slot::from_f32(index));
+        assert_eq!(
+            f.error(ServerState::Active),
+            format!("PF_updateInfoPlaque: bad objective index {shown}")
+        );
+    }
+}
+
+// spec H2-4.25: the particle builtins write 35, 14 and 12 bytes when the datagram has room;
+// rain_go and particleexplosion always write; doWhiteFlash goes to the reliable datagram
+#[test]
+fn hexen2_effects() {
+    let effect = |number: u32, unreliable: usize| {
+        let mut f = Fixture::new(number, 6, &[], 0);
+        f.engine().buffers.unreliable = unreliable;
+        f.run(ServerState::Active).unwrap();
+        let buffers = f.engine().buffers;
+        (buffers.unreliable - unreliable, buffers.reliable)
+    };
+    for (number, bytes, slack) in [(42, 35, 36), (85, 14, 15), (86, 12, 13)] {
+        assert_eq!(effect(number, 0), (bytes, 0), "{number}");
+        assert_eq!(effect(number, 1024 - slack), (bytes, 0), "{number}");
+        assert_eq!(effect(number, 1025 - slack), (0, 0), "{number}");
+    }
+    for (number, bytes) in [(80, 19), (81, 13)] {
+        assert_eq!(effect(number, 0), (bytes, 0), "{number}");
+        assert_eq!(effect(number, 2000), (bytes, 0), "{number}");
+    }
+    assert_eq!(effect(104, 0), (0, 5));
+}
+
+// spec H2-4.26: UpdateSoundPos and StopSound end the server for a channel outside 0 to 7,
+// then write 9 and 3 bytes when the datagram has room, NUM_FOR_EDICT first
+#[test]
+fn hexen2_sound_channels() {
+    let run = |number: u32, entity: i32, channel: f32, unreliable: usize| {
+        let mut f = Fixture::new(number, 2, &[], 1);
+        f.engine().buffers.unreliable = unreliable;
+        let value = f.machine.edicts().edict_num(entity).unwrap();
+        f.parm(0, Slot::from(value))
+            .parm(1, Slot::from_f32(channel));
+        let result = f.run(ServerState::Active).map_err(|e| e.message());
+        (result, f.engine().buffers.unreliable - unreliable)
+    };
+    for (number, name, bytes) in [(105, "PF_UpdateSoundPos", 9), (106, "PF_StopSound", 3)] {
+        assert_eq!(run(number, 1, 7.0, 0), (Ok(()), bytes));
+        assert_eq!(run(number, 1, 0.0, 1020), (Ok(()), bytes));
+        assert_eq!(run(number, 1, 0.0, 1021), (Ok(()), 0));
+        for channel in [8.0, -1.0] {
+            assert_eq!(
+                run(number, 1, channel, 0).0,
+                Err(format!("{name}: channel = {channel}"))
+            );
+        }
+        assert_eq!(
+            run(number, 500, 1.0, 0).0,
+            Err(FatalError::BadPointer.to_string())
+        );
+        assert_eq!(run(number, 500, 1.0, 1021), (Ok(()), 0));
+    }
+}
+
+// spec H2-4.27: the puzzle builtins name models/puzzle/<name>.mdl; setpuzzlemodel adds a
+// missing one at any state, precache_puzzle_model only while loading
+#[test]
+fn hexen2_puzzle_models() {
+    let mut f = Fixture::new(90, 1, &["key", " bad"], 0);
+    f.parm_s(0, 0);
+    f.run(ServerState::Loading).unwrap();
+    assert_eq!(f.ret().as_i32(), f.strings[0]);
+    let names = f.engine().precache_names(Precache::Model).to_vec();
+    assert_eq!(names.last().unwrap(), "models/puzzle/key.mdl");
+    f.run(ServerState::Loading).unwrap();
+    assert_eq!(
+        f.engine().precache_names(Precache::Model).len(),
+        names.len()
+    );
+    assert_eq!(
+        f.error(ServerState::Active),
+        "PF_precache_puzzle_model: Precache can only be done in spawn functions"
+    );
+    f.parm_s(0, 1);
+    assert_eq!(f.error(ServerState::Loading), "Bad string");
+    // A name already listed is found before the list is counted.
+    f.engine()
+        .model_precache
+        .resize(H2_MAX_MODELS, "m".to_owned());
+    f.parm_s(0, 0);
+    f.run(ServerState::Loading).unwrap();
+    let mut full = Fixture::new(90, 1, &["key"], 0);
+    full.engine()
+        .model_precache
+        .resize(H2_MAX_MODELS, "m".to_owned());
+    full.parm_s(0, 0);
+    assert_eq!(
+        full.error(ServerState::Loading),
+        "PF_precache_puzzle_model: overflow"
+    );
+
+    let mut f = Fixture::new(87, 2, &["gem"], 0);
+    let piece = f.spawn();
+    let value = f
+        .machine
+        .edicts()
+        .edict_num(i32::try_from(piece).unwrap())
+        .unwrap();
+    f.parm(0, Slot::from(value)).parm_s(1, 0);
+    f.run(ServerState::Active).unwrap();
+    let index = f.engine().precache_names(Precache::Model).len() - 1;
+    assert_eq!(
+        f.engine().precache_names(Precache::Model)[index],
+        "models/puzzle/gem.mdl"
+    );
+    let model = f.field(piece, "model", 0).as_i32();
+    assert_eq!(
+        f.engine().strings.text(model).unwrap(),
+        b"models/puzzle/gem.mdl"
+    );
+    assert_eq!(
+        f.field(piece, "modelindex", 0).as_f32(),
+        f32::from(u16::try_from(index).unwrap())
+    );
+    f.run(ServerState::Active).unwrap();
+    assert_eq!(f.engine().precache_names(Precache::Model).len(), index + 1);
+    let mut g = Fixture::new(87, 2, &["other"], 0);
+    g.engine()
+        .model_precache
+        .resize(H2_MAX_MODELS, "m".to_owned());
+    g.parm(0, Slot::from(value)).parm_s(1, 0);
+    assert_eq!(g.error(ServerState::Active), "PF_setpuzzlemodel: overflow");
+}
+
+// spec H2-4.28: tracearea reads its six arguments, forent by G_EDICT, and sets the nine trace
+// globals as the mock's traceline does
+#[test]
+fn hexen2_tracearea() {
+    let mut f = Fixture::new(33, 6, &[], 0);
+    let world = f.machine.edicts().edict_num(0).unwrap();
+    f.parm_v(1, [4.0, 5.0, 6.0]).parm(5, Slot::from(world));
+    f.run(ServerState::Active).unwrap();
+    let global = |f: &Fixture, g: SysGlobal| {
+        let slot = i32::try_from(SystemDefs::HEXEN2_V111.global_slot(g).unwrap()).unwrap();
+        f.machine.global(slot).unwrap()
+    };
+    let endpos = SystemDefs::HEXEN2_V111
+        .global_slot(SysGlobal::TraceEndpos)
+        .unwrap();
+    let end = [0, 1, 2].map(|i| {
+        f.machine
+            .global(i32::try_from(endpos).unwrap() + i)
+            .unwrap()
+            .as_f32()
+    });
+    assert_eq!(end, [4.0, 5.0, 6.0]);
+    assert_eq!(global(&f, SysGlobal::TraceFraction).as_f32(), 1.0);
+    assert_eq!(global(&f, SysGlobal::TraceInopen).as_f32(), 1.0);
+    f.parm(5, Slot::from_i32(3));
+    assert_eq!(f.error(ServerState::Active), "invalid entity");
+}
+
+// spec H2-4.29: movestep moves self by the whole vector without linking and returns an int,
+// 1 when self may move and 0, unmoved, when it may not
+#[test]
+fn hexen2_movestep() {
+    for (flags, moved) in [(512.0, true), (1.0, true), (0.0, false)] {
+        let mut f = Fixture::new(82, 4, &[], 0);
+        let me = f.spawn();
+        f.set_field(me, "flags", &[flags])
+            .set_field(me, "origin", &[1.0, 2.0, 3.0]);
+        let value = f
+            .machine
+            .edicts()
+            .edict_num(i32::try_from(me).unwrap())
+            .unwrap();
+        f.set_global(SysGlobal::SelfEntity, Slot::from(value));
+        f.parm(0, Slot::from_f32(10.0))
+            .parm(1, Slot::from_f32(-4.0))
+            .parm(2, Slot::from_f32(0.5));
+        f.run(ServerState::Active).unwrap();
+        let origin = [0, 1, 2].map(|i| f.field(me, "origin", i).as_f32());
+        if moved {
+            assert_eq!(origin, [11.0, -2.0, 3.5], "{flags}");
+            assert_eq!(f.ret().as_i32(), 1, "{flags}");
+        } else {
+            assert_eq!(origin, [1.0, 2.0, 3.0]);
+            assert_eq!(f.ret().as_i32(), 0);
+        }
+        assert_eq!(f.field(me, "absmin", 0).as_f32(), 0.0, "not linked");
+    }
 }

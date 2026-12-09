@@ -280,7 +280,6 @@ magic-number	crates/qc-builtins/src/dispatch.rs	read_field_vector:3
 magic-number	crates/qc-builtins/src/math.rs	anglemod:360.0
 magic-number	crates/qc-builtins/src/math.rs	anglemod:65535
 magic-number	crates/qc-builtins/src/math.rs	anglemod:65536.0
-magic-number	crates/qc-builtins/src/math.rs	makevectors:360.0
 magic-number	crates/qc-builtins/src/math.rs	q_atof:10
 magic-number	crates/qc-builtins/src/math.rs	q_atof:10.0
 magic-number	crates/qc-builtins/src/math.rs	q_atof:16.0

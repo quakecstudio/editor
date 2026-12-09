@@ -2010,20 +2010,7 @@ impl MockBuiltins {
         let _nomonsters = read_parm_float(context, PARM2)?;
         // forent is read with the G_EDICT check (BUILTIN-2.9), though the mock ignores it.
         let _forent = read_parm_edict(context, PARM3)?;
-        write_system_global_float(context, SysGlobal::TraceAllsolid, 0.0)?;
-        write_system_global_float(context, SysGlobal::TraceStartsolid, 0.0)?;
-        write_system_global_float(context, SysGlobal::TraceFraction, 1.0)?;
-        write_system_vector(context, SysGlobal::TraceEndpos, v2)?;
-        write_system_vector(context, SysGlobal::TracePlaneNormal, [0.0, 0.0, 0.0])?;
-        write_system_global_float(context, SysGlobal::TracePlaneDist, 0.0)?;
-        let world = context
-            .machine()
-            .edicts()
-            .edict_num(0)
-            .map_err(|_| invalid_entity())?;
-        write_system_global(context, SysGlobal::TraceEnt, Slot::from(world))?;
-        write_system_global_float(context, SysGlobal::TraceInopen, 1.0)?;
-        write_system_global_float(context, SysGlobal::TraceInwater, 0.0)
+        write_empty_trace(context, v2)
     }
 
     /// `pointcontents(v)` (DIFF-7.2): returns -1 (`CONTENTS_EMPTY`).
@@ -3030,6 +3017,25 @@ fn can_move(context: &mut Context<'_, '_>, number: EdictNumber) -> Result<bool, 
     Ok([BUILTIN_FL_ONGROUND, BUILTIN_FL_FLY, BUILTIN_FL_SWIM]
         .iter()
         .any(|flag| flags & flag != 0))
+}
+
+/// The trace globals of a trace through the mock's empty world to `end` (DIFF-7.1): nothing
+/// hit, the whole way, in the open.
+fn write_empty_trace(context: &mut Context<'_, '_>, end: [f32; 3]) -> Result<(), BuiltinError> {
+    write_system_global_float(context, SysGlobal::TraceAllsolid, 0.0)?;
+    write_system_global_float(context, SysGlobal::TraceStartsolid, 0.0)?;
+    write_system_global_float(context, SysGlobal::TraceFraction, 1.0)?;
+    write_system_vector(context, SysGlobal::TraceEndpos, end)?;
+    write_system_vector(context, SysGlobal::TracePlaneNormal, [0.0, 0.0, 0.0])?;
+    write_system_global_float(context, SysGlobal::TracePlaneDist, 0.0)?;
+    let world = context
+        .machine()
+        .edicts()
+        .edict_num(0)
+        .map_err(|_| invalid_entity())?;
+    write_system_global(context, SysGlobal::TraceEnt, Slot::from(world))?;
+    write_system_global_float(context, SysGlobal::TraceInopen, 1.0)?;
+    write_system_global_float(context, SysGlobal::TraceInwater, 0.0)
 }
 
 /// Reads the global `self` with the `G_EDICT` check (BUILTIN-2.9): a `self` that names no edict

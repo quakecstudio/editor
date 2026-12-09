@@ -103,6 +103,16 @@ pub enum RuntimeError {
     /// Hexen II's precache outside the spawn functions, its message naming the function
     /// (H2-4.8).
     Hexen2PrecacheOutsideSpawn(Precache),
+    /// Hexen II's `setpuzzlemodel` or `precache_puzzle_model` with the model list full
+    /// (H2-4.27).
+    Hexen2PuzzleOverflow(Puzzle),
+    /// Hexen II's `precache_puzzle_model` outside the spawn functions (H2-4.27).
+    Hexen2PuzzleOutsideSpawn,
+    /// Hexen II's `updateInfoPlaque` of an objective past 63 (H2-4.24).
+    Hexen2BadObjective {
+        /// The index, the float argument as an `unsigned int`.
+        index: u32,
+    },
     /// Hexen II's `plaque_draw` or `GetString` of an index `strings.txt` does not have (H2-6.3).
     Hexen2StringIndex {
         /// The builtin that read the index.
@@ -170,6 +180,20 @@ impl fmt::Display for RuntimeError {
                     Precache::Model => "PF_precache_model",
                 }
             ),
+            Self::Hexen2PuzzleOverflow(puzzle) => write!(
+                f,
+                "{}: overflow",
+                match puzzle {
+                    Puzzle::Set => "PF_setpuzzlemodel",
+                    Puzzle::Precache => "PF_precache_puzzle_model",
+                }
+            ),
+            Self::Hexen2PuzzleOutsideSpawn => f.write_str(
+                "PF_precache_puzzle_model: Precache can only be done in spawn functions",
+            ),
+            Self::Hexen2BadObjective { index } => {
+                write!(f, "PF_updateInfoPlaque: bad objective index {index}")
+            }
             Self::Hexen2StringIndex {
                 builtin,
                 index,
@@ -291,3 +315,12 @@ impl fmt::Display for FatalError {
 }
 
 impl core::error::Error for BuiltinError {}
+
+/// The two builtins that name a puzzle piece's model (H2-4.27).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Puzzle {
+    /// `setpuzzlemodel`, 87.
+    Set,
+    /// `precache_puzzle_model`, 90.
+    Precache,
+}
