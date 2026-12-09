@@ -131,7 +131,8 @@ pub enum Init {
 pub struct Body {
     /// Its span.
     pub span: Span,
-    /// Every declarator in it, nested functions' included, by where its name starts.
+    /// Every declarator of its local declarations, nested functions' included, by where its
+    /// name starts.
     pub declarators: HashMap<usize, Declarator>,
     /// Where the names of its own locals' declarators start, in order, nested functions' left
     /// out (FTEF-32.16).
@@ -148,18 +149,18 @@ pub struct Builtin {
     /// Its span.
     pub span: Span,
     /// Its number, `None` when it has none (FTE-17.5).
-    pub number: Option<BuiltinNumber>,
+    pub number: Option<Number>,
     /// FTEQCC's engine name for it, read with the flags it was lexed with (FTE-23.17,
     /// FTEF-12.12).
     pub engine_name: Option<String>,
 }
 
-/// A builtin's number as written.
+/// A number a builtin or a reacc function's record is given, as written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BuiltinNumber {
+pub struct Number {
     /// The span of its token.
     pub span: Span,
-    /// The `binum` it reads as; `None` for one it does not read.
+    /// The number it reads as; `None` for one it does not read.
     pub value: Option<i32>,
 }
 
@@ -271,9 +272,9 @@ pub struct Enumerator {
 pub struct ReaccFunction {
     /// Its name; `None` where the parser left it out.
     pub name: Option<Name>,
-    /// Its record's `first_statement`, `-N` for `#N` and `N` for `external N`, at the span of
-    /// its number; `None` where the parser left the number out.
-    pub first_statement: Option<(Option<i32>, Span)>,
+    /// Its record's `first_statement`, `-N` for `#N` and `N` for `external N`; `None` where
+    /// the parser left the number out.
+    pub first_statement: Option<Number>,
 }
 
 /// Another of reacc's definitions (FTEF-35.4, FTEF-35.5).
@@ -421,7 +422,7 @@ impl Reader<'_> {
         let span = builtin.syntax().span();
         Builtin {
             span,
-            number: builtin.number().map(|token| BuiltinNumber {
+            number: builtin.number().map(|token| Number {
                 span: token.span(),
                 value: qc_syntax::builtin_binum(&token.text_lossless(), self.dialect),
             }),
@@ -663,7 +664,10 @@ impl Reader<'_> {
                     ReaccNumber::Builtin => number.and_then(i32::checked_neg),
                     ReaccNumber::External => number,
                 };
-                (first, token.span())
+                Number {
+                    span: token.span(),
+                    value: first,
+                }
             }),
         }
     }

@@ -54,8 +54,8 @@ impl Compiler<'_> {
         let name = function.name.as_ref().at(span)?;
         let id = self.declared(name)?;
         let place = self.program.get_def(self.index, id).at(name.span)?;
-        let (first_statement, at) = function.first_statement.at(span)?;
-        let first_statement = first_statement.at(at)?;
+        let number = function.first_statement.at(span)?;
+        let first_statement = number.value.at(number.span)?;
         let s_name = self
             .program
             .copy_string(&latin1_encode(&name.text))

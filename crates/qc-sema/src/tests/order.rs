@@ -435,7 +435,7 @@ void function ex(); external 12;
             _ => None,
         })
         .collect();
-    let first = |n: usize| functions[n].first_statement.unwrap().0;
+    let first = |n: usize| functions[n].first_statement.unwrap().value;
     assert_eq!(functions.len(), 2);
     assert_eq!(first(0), Some(-7));
     assert_eq!(first(1), Some(12));
