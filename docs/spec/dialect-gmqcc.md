@@ -670,3 +670,30 @@ commit above. `tests/length.qc` (options `-std=gmqcc`).
   and `lex_getch` returns a character put back as it is, `return lex->peek[lex->peekpos];`, with
   no translation: `???=` is `???=`, and `?<:>` is `?`, `<` and `]`. The tokens of the translated
   text span the bytes of the source they were read from.
+
+## GMQ-30 The preprocessor's own macros
+
+**Source:** `ftepp.cpp`, `ftepp_create`, `ftepp_add_macro` and `ftepp_math_constants`;
+`main.cpp`, `options_parse` (`-std=` and `case 'f':`); `gmqcc.h`, `GMQCC_VERSION_MAJOR` 0 and
+`GMQCC_VERSION_MINOR` 3; at the commit above. `tests/pmacros.qc`.
+
+### Behaviour
+
+- **GMQ-30.1** Before the first file `ftepp_create` defines `GMQCC` with no body
+  (`ftepp_add_define(ftepp, nullptr, "GMQCC");`), then by the standard `-std=` selected one of
+  `__STD_FTEQCC__` (`fte` or `fteqcc`), `__STD_GMQCC__` (`gmqcc` or `default`), `__STD_QCCX__`
+  (`qccx`) or `__STD_QCC__` (`qcc`), also with no body. With no `-std=` the standard is `qcc`:
+  `main` starts with `opts_init("progs.dat", COMPILER_QCC, (1024 << 3));`. A later `-std=`
+  replaces an earlier one.
+- **GMQ-30.2** It defines `__STD_VERSION_MAJOR__` and `__STD_VERSION_MINOR__` as strings: `"1"`
+  and `"0"` for `fteqcc` and `qcc`, and GMQCC's own version, `"0"` and `"3"`
+  (`util_snprintf(major, 32, "\"%d\"", GMQCC_VERSION_MAJOR);`), for `gmqcc` and `qccx`. Then
+  `__NULL__` as `nil`: `ftepp_add_macro(ftepp, "__NULL__", "nil");`.
+- **GMQ-30.3** Under `-fftepp-mathdefs`, `if (OPTS_FLAG(FTEPP_MATHDEFS))`, it defines each math
+  constant of `ftepp_math_constants` not yet defined: `M_E`, `M_LOG2E`, `M_LOG10E`, `M_LN2`,
+  `M_LN10`, `M_PI`, `M_PI_2`, `M_PI_4`, `M_1_PI`, `M_2_PI`, `M_2_SQRTPI`, `M_SQRT2`,
+  `M_SQRT1_2` and `M_TAU`, each as the decimal text the table gives (`M_PI` is
+  `3.14159265358979323846`). A `-f` flag is the option's text after `-f` put through
+  `util_strtocmd`, upper case with `_` for `-`, and `-fno-NAME` clears what `-fNAME` sets; the
+  last one wins. A module's own defines (`-D`) come after these, so one of them may give a name
+  another body.

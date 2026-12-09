@@ -1175,3 +1175,69 @@ fn gmqcc_argument_rules_at_their_edges() {
     let (_, codes) = run("#define D(x, \\\n x) [x]\n");
     assert!(codes.contains(&Code::E0115), "{codes:?}");
 }
+
+/// The text of `source` preprocessed alone under GMQCC with the command line `args`.
+fn gmqcc_text(source: &str, args: &[&str]) -> String {
+    let mut loader = MemoryLoader::new();
+    loader.insert("a.qc", source.as_bytes());
+    let mut pp = Preprocessor::new(loader)
+        .with_dialect(Dialect::Gmqcc)
+        .with_command_line(crate::CommandLine::new(args))
+        .with_defines(&[]);
+    touching(&pp.preprocess_file(Path::new("a.qc")).unwrap())
+}
+
+// spec GMQ-30.1: GMQCC defines `GMQCC` and its standard's macro, `qcc`'s before any `-std=`, the
+// last `-std=` deciding
+#[test]
+fn gmqcc_defines_its_name_and_its_standard() {
+    let text = "#ifdef GMQCC\ng\n#endif\n#ifdef __STD_QCC__\nq\n#endif\n\
+                #ifdef __STD_GMQCC__\nm\n#endif\n#ifdef __STD_FTEQCC__\nf\n#endif\n\
+                #ifdef __STD_QCCX__\nx\n#endif\n";
+    assert_eq!(gmqcc_text(text, &[]), "g q");
+    assert_eq!(gmqcc_text(text, &["-std=gmqcc"]), "g m");
+    assert_eq!(gmqcc_text(text, &["-std=default"]), "g m");
+    assert_eq!(gmqcc_text(text, &["-std=qccx", "-std=fte"]), "g f");
+    assert_eq!(gmqcc_text(text, &["-std=qccx", "-std=nonsense"]), "g x");
+}
+
+// spec GMQ-30.2: the standard's version is two strings, `"1"` and `"0"` for `qcc` and
+// `fteqcc`, GMQCC's `"0"` and `"3"` for `gmqcc` and `qccx`; `__NULL__` is `nil`
+#[test]
+fn gmqcc_defines_its_version_and_null() {
+    let text = "__STD_VERSION_MAJOR__ __STD_VERSION_MINOR__ __NULL__";
+    assert_eq!(gmqcc_text(text, &["-std=fteqcc"]), r#""1" "0" nil"#);
+    assert_eq!(gmqcc_text(text, &["-std=gmqcc"]), r#""0" "3" nil"#);
+    assert_eq!(gmqcc_text(text, &["-std=qccx"]), r#""0" "3" nil"#);
+    assert_eq!(gmqcc_text(text, &[]), r#""1" "0" nil"#);
+}
+
+// spec GMQ-30.3: `-fftepp-mathdefs`, in any case, defines the math constants, `-fno-` clears it,
+// the last flag winning; a module's `-D` comes after them
+#[test]
+fn gmqcc_mathdefs_define_the_math_constants() {
+    // The bodies read as the floats they are.
+    let text = "M_PI M_TAU M_SQRT1_2";
+    assert_eq!(gmqcc_text(text, &[]), "M_PI M_TAU M_SQRT1_2");
+    assert_eq!(
+        gmqcc_text(text, &["-fftepp-mathdefs"]),
+        "3.1415927 6.2831855 0.70710677"
+    );
+    assert_eq!(
+        gmqcc_text(text, &["-fFTEPP-MATHDEFS", "-fno-ftepp-mathdefs"]),
+        "M_PI M_TAU M_SQRT1_2"
+    );
+    let mut loader = MemoryLoader::new();
+    loader.insert("a.qc", b"M_PI GMQCC".as_slice());
+    let mut pp = Preprocessor::new(loader)
+        .with_dialect(Dialect::Gmqcc)
+        .with_command_line(crate::CommandLine::new(&["-fftepp-mathdefs"]))
+        .with_defines(&[
+            ("M_PI".to_owned(), "3".to_owned()),
+            ("GMQCC".to_owned(), "1".to_owned()),
+        ]);
+    assert_eq!(
+        touching(&pp.preprocess_file(Path::new("a.qc")).unwrap()),
+        "3 1"
+    );
+}
