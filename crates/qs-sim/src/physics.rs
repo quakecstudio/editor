@@ -15,12 +15,13 @@ use qc_vm::{ErrorKind, LIMIT_RUNAWAY, RunError};
 
 use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::collision::{
-    CONTENTS_EMPTY, CONTENTS_WATER, MoveKind, Solid, Trace, test_entity_position,
+    CONTENTS_EMPTY, CONTENTS_WATER, FL_MONSTER, MoveKind, Solid, Trace, test_entity_position,
 };
 use crate::messages::{LERP_FINISH_STEPS, TENTH_STEPS, ThinkInterval, ThinkMark};
 use crate::protocol::q_rint;
 use crate::settings::Setting;
 
+pub(crate) mod hexen2;
 pub(crate) mod quakeworld;
 
 /// `STOP_EPSILON` (PHYS-6.2).
@@ -33,6 +34,8 @@ const BUMPS: usize = 4;
 const FLOOR_NORMAL: f32 = 0.7;
 /// `backoff = 1.5` for `MOVETYPE_BOUNCE` (PHYS-4.3).
 const BOUNCE: f32 = 1.5;
+/// `backoff = 2.0` for Hexen II's `MOVETYPE_BOUNCEMISSILE` (H2-12.7).
+const H2_BOUNCE_MISSILE: f32 = 2.0;
 /// A bouncer lands below this upward speed (PHYS-4.3).
 const LAND_SPEED: f32 = 60.0;
 /// `sv_gravity*-0.1`: a fall faster than this lands with a sound (PHYS-5.1).
@@ -59,6 +62,15 @@ pub(crate) enum MoveType {
     FlyMissile,
     /// `MOVETYPE_BOUNCE`.
     Bounce,
+    /// Hexen II's `MOVETYPE_BOUNCEMISSILE`, "bounce w/o gravity" (H2-12.1); in Quake, a bad
+    /// movetype.
+    BounceMissile,
+    /// Hexen II's `MOVETYPE_FOLLOW`, which its server calls a bad movetype (H2-12.1).
+    Follow,
+    /// Hexen II's `MOVETYPE_PUSHPULL`, "pushable/pullable object", moved as a step (H2-12.1).
+    PushPull,
+    /// Hexen II's `MOVETYPE_SWIM`, "should keep the object in water" (H2-12.1).
+    Swim,
     /// Any other value.
     Other(f32),
 }
@@ -73,6 +85,11 @@ const MOVETYPE_PUSH: f32 = 7.0;
 const MOVETYPE_NOCLIP: f32 = 8.0;
 const MOVETYPE_FLYMISSILE: f32 = 9.0;
 const MOVETYPE_BOUNCE: f32 = 10.0;
+/// Hexen II's `movetype` values (H2-12.1).
+const MOVETYPE_BOUNCEMISSILE: f32 = 11.0;
+const MOVETYPE_FOLLOW: f32 = 12.0;
+const MOVETYPE_PUSHPULL: f32 = 13.0;
+const MOVETYPE_SWIM: f32 = 14.0;
 
 impl MoveType {
     pub(crate) fn from_float(value: f32) -> Self {
@@ -87,6 +104,10 @@ impl MoveType {
             () if whole(MOVETYPE_NOCLIP) => Self::Noclip,
             () if whole(MOVETYPE_FLYMISSILE) => Self::FlyMissile,
             () if whole(MOVETYPE_BOUNCE) => Self::Bounce,
+            () if whole(MOVETYPE_BOUNCEMISSILE) => Self::BounceMissile,
+            () if whole(MOVETYPE_FOLLOW) => Self::Follow,
+            () if whole(MOVETYPE_PUSHPULL) => Self::PushPull,
+            () if whole(MOVETYPE_SWIM) => Self::Swim,
             () => Self::Other(value),
         }
     }
@@ -103,6 +124,10 @@ impl MoveType {
             Self::Noclip => MOVETYPE_NOCLIP,
             Self::FlyMissile => MOVETYPE_FLYMISSILE,
             Self::Bounce => MOVETYPE_BOUNCE,
+            Self::BounceMissile => MOVETYPE_BOUNCEMISSILE,
+            Self::Follow => MOVETYPE_FOLLOW,
+            Self::PushPull => MOVETYPE_PUSHPULL,
+            Self::Swim => MOVETYPE_SWIM,
             Self::Other(value) => value,
         }
     }
@@ -158,9 +183,17 @@ impl SimCall<'_, '_, '_> {
         self.set_time(self.clock());
         let start = self.global("StartFrame").as_i32();
         self.run(start)?;
+        let hexen2 = self.game() == Game::Hexen2;
+        // H2-12.6: `sv_player`, the last client `SV_RunClients` ran.
+        let sv_player = clients
+            .iter()
+            .rposition(|&active| active)
+            .map_or(0, |c| c.saturating_add(1));
         let mut n = 0;
         while n < self.context.machine_view().edicts().num_edicts() {
             if !self.is_free(n) {
+                // H2-12.2: the chain is read before the entity moves.
+                let chain = if hexen2 { self.chain_start(n) } else { None };
                 if self.global("force_retouch").as_f32() != 0.0 {
                     self.link(n, true)?;
                 }
@@ -169,7 +202,7 @@ impl SimCall<'_, '_, '_> {
                     // PHYS-8.1: an unconnected slot does nothing.
                     (Some(slot), _) => {
                         if clients.get(slot).copied().unwrap_or(false) {
-                            self.physics_client(n, frametime)?;
+                            self.physics_client(n, frametime, sv_player)?;
                         }
                     }
                     (None, MoveType::Push) => self.physics_pusher(n, frametime)?,
@@ -182,16 +215,28 @@ impl SimCall<'_, '_, '_> {
                         None,
                         MoveType::Toss | MoveType::Bounce | MoveType::Fly | MoveType::FlyMissile,
                     ) => self.physics_toss(n, frametime)?,
-                    (None, other) => {
-                        let value = match other {
-                            MoveType::Walk => 3,
-                            MoveType::Other(v) => float_to_int(v),
-                            _ => 0,
-                        };
+                    // H2-12.1
+                    (None, MoveType::PushPull) if hexen2 => self.physics_step(n, frametime)?,
+                    (None, MoveType::BounceMissile | MoveType::Swim) if hexen2 => {
+                        self.physics_toss(n, frametime)?;
+                    }
+                    (
+                        None,
+                        other @ (MoveType::Walk
+                        | MoveType::BounceMissile
+                        | MoveType::Follow
+                        | MoveType::PushPull
+                        | MoveType::Swim
+                        | MoveType::Other(_)),
+                    ) => {
+                        let value = float_to_int(other.to_float());
                         return Err(self.context.run_error(ErrorKind::Fatal {
                             message: format!("SV_Physics: bad movetype {value}"),
                         }));
                     }
+                }
+                if let Some(chain) = chain {
+                    self.move_chain(n, chain)?;
                 }
                 self.mark_send_interval(n);
             }
@@ -304,8 +349,15 @@ impl SimCall<'_, '_, '_> {
         } else {
             double_to_float(frametime)
         };
+        // H2-12.5: a Hexen II pusher with an angular velocity turns.
+        let turning =
+            self.game() == Game::Hexen2 && self.vector(ent, "avelocity").iter().any(|&v| v != 0.0);
         if movetime != 0.0 {
-            self.push_move(ent, movetime)?;
+            if turning {
+                self.push_rotate(ent, movetime)?;
+            } else {
+                self.push_move(ent, movetime)?;
+            }
         }
         if thinktime > oldltime && thinktime <= self.float(ent, "ltime") {
             self.set_float(ent, "nextthink", 0.0);
@@ -402,8 +454,11 @@ impl SimCall<'_, '_, '_> {
         Ok(())
     }
 
-    /// `SV_PushEntity` (PHYS-3.6).
+    /// `SV_PushEntity` (PHYS-3.6), Hexen II's its own (H2-12.4).
     pub(crate) fn push_entity(&mut self, ent: usize, push: [f32; 3]) -> Result<Trace, RunError> {
+        if self.game() == Game::Hexen2 {
+            return self.push_entity_hexen2(ent, push);
+        }
         let origin = self.vector(ent, "origin");
         let end = add(origin, push);
         let kind = if self.movetype(ent) == MoveType::FlyMissile {
@@ -461,7 +516,11 @@ impl SimCall<'_, '_, '_> {
         }
         self.check_velocity(ent);
         let movetype = self.movetype(ent);
-        if !matches!(movetype, MoveType::Fly | MoveType::FlyMissile) {
+        // H2-12.7: nor do Hexen II's bouncing missiles and swimmers fall.
+        if !matches!(
+            movetype,
+            MoveType::Fly | MoveType::FlyMissile | MoveType::BounceMissile | MoveType::Swim
+        ) {
             self.add_gravity(ent, frametime);
         }
         let t = double_to_float(frametime);
@@ -477,15 +536,25 @@ impl SimCall<'_, '_, '_> {
         if whole || self.is_free(ent) {
             return Ok(());
         }
-        let overbounce = if movetype == MoveType::Bounce {
-            BOUNCE
-        } else {
-            1.0
+        let overbounce = match movetype {
+            MoveType::Bounce => BOUNCE,
+            // H2-12.7: "Solid phased missiles don't bounce on monsters or players".
+            MoveType::BounceMissile => {
+                let through = trace.ent.is_some_and(|hit| {
+                    self.flags(hit) & FL_MONSTER != 0 || self.movetype(hit) == MoveType::Walk
+                });
+                if self.solid(ent) == Solid::Other(hexen2::H2_SOLID_PHASE) && through {
+                    return Ok(());
+                }
+                H2_BOUNCE_MISSILE
+            }
+            _ => 1.0,
         };
         let (velocity, _) =
             clip_velocity(self.vector(ent, "velocity"), trace.plane.normal, overbounce);
         self.set_vector(ent, "velocity", velocity);
         if trace.plane.normal[2] > FLOOR_NORMAL
+            && movetype != MoveType::BounceMissile
             && (velocity[2] < LAND_SPEED || movetype != MoveType::Bounce)
         {
             let flags = self.flags(ent) | FL_ONGROUND;
@@ -514,15 +583,20 @@ impl SimCall<'_, '_, '_> {
             reason = "spec PHYS-4.4: id compares watertype as a float"
         )]
         let was_empty = watertype == empty;
+        // H2-12.8
+        let splash = match self.game() {
+            Game::Quake | Game::QuakeWorld => "misc/h2ohit1.wav",
+            Game::Hexen2 => "misc/hith2o.wav",
+        };
         if cont <= CONTENTS_WATER {
             if was_empty {
-                self.sound(ent, "misc/h2ohit1.wav");
+                self.sound(ent, splash);
             }
             self.set_float(ent, "watertype", cont_f);
             self.set_float(ent, "waterlevel", 1.0);
         } else {
             if !was_empty {
-                self.sound(ent, "misc/h2ohit1.wav");
+                self.sound(ent, splash);
             }
             self.set_float(ent, "watertype", empty);
             self.set_float(ent, "waterlevel", cont_f);
@@ -545,8 +619,16 @@ impl SimCall<'_, '_, '_> {
             self.check_velocity(ent);
             self.fly_move(ent, double_to_float(frametime), &mut None)?;
             self.link(ent, true)?;
-            if self.flags(ent) & FL_ONGROUND != 0 && hitsound {
-                self.sound(ent, "demon/dland2.wav");
+            // H2-12.9: Hexen II's lands with its own sound, and a monster lands silently.
+            let landing = match self.game() {
+                Game::Quake | Game::QuakeWorld => Some("demon/dland2.wav"),
+                Game::Hexen2 => (self.flags(ent) & FL_MONSTER == 0).then_some("fx/thngland.wav"),
+            };
+            if let Some(landing) = landing
+                && self.flags(ent) & FL_ONGROUND != 0
+                && hitsound
+            {
+                self.sound(ent, landing);
             }
         }
         self.run_think(ent, frametime)?;
@@ -562,8 +644,12 @@ impl SimCall<'_, '_, '_> {
         }
     }
 
-    /// `SV_CheckVelocity` (PHYS-6.3).
+    /// `SV_CheckVelocity` (PHYS-6.3), Hexen II's its own (H2-12.3).
     pub(crate) fn check_velocity(&mut self, ent: usize) {
+        if self.game() == Game::Hexen2 {
+            self.check_velocity_hexen2(ent);
+            return;
+        }
         let velocity = self.vector(ent, "velocity");
         let origin = self.vector(ent, "origin");
         let max = self.setting(Setting::MaxVelocity);

@@ -830,3 +830,136 @@ names; the sizes and MD5 checksums in the comments beside `pakdata`, `demo_pakda
 | `H2_MOVE_PHASE` | 4 | `engine/hexen2/world.h`, `MOVE_PHASE` |
 | `PENTACLE_SIZE` | 8 | `engine/hexen2/world.c`, `SV_HullForEntity` |
 | `HALF_PLAYER_HEIGHT` | 28 | `engine/hexen2/world.c`, `SV_HullForEntity` |
+
+## H2-12 The server frame
+
+**Source:** `engine/hexen2/sv_phys.c`, `SV_Physics`, `SV_Physics_Client`, `SV_CheckVelocity`,
+`SV_PushEntity`, `SV_PushRotate` (the one under `/* NEW */`; the one before it is in `#if 0`),
+`SV_Physics_Pusher`, `SV_FlyExtras`, `SV_Physics_Toss`, `SV_CheckWaterTransition`,
+`SV_Physics_Step` (the one outside `#ifdef QUAKE2`); `engine/hexen2/sv_user.c`,
+`SV_RunClients`; `engine/hexen2/progdefs.h` and `server.h`, the `MOVETYPE_`, `SOLID_` and `FL_`
+values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything else is Quake's
+(PHYS-1 to PHYS-12). A world running Hexen II's progs (H2-1.1) moves this way.
+
+### Behaviour
+
+- **H2-12.1** `SV_Physics` runs `SV_Physics_Step` for `MOVETYPE_STEP` and
+  `MOVETYPE_PUSHPULL` (13), and `SV_Physics_Toss` for `MOVETYPE_TOSS`, `MOVETYPE_BOUNCE`,
+  `MOVETYPE_BOUNCEMISSILE` (11), `MOVETYPE_FLY`, `MOVETYPE_FLYMISSILE` and `MOVETYPE_SWIM`
+  (14). `MOVETYPE_FOLLOW` (12) is run only under `#ifdef QUAKE2`, so it is, with every other
+  value, `Sys_Error ("%s: bad movetype %i", __thisfunc__, (int)ent->v.movetype)`. In Quake
+  the four values are bad movetypes (PHYS-1.2).
+- **H2-12.2** Before an entity's physics, when its `movechain` is not the world, `SV_Physics`
+  keeps its origin and angles. After them, when either changed (`VectorCompare`, the floats
+  compared), it walks the chain, `for (c = 0; c < 10; c++)  // chain a max of 10 objects`:
+  a free entity ends the walk; each other one moves by the change of origin, turns by the
+  change of angles when `(int)ent2->v.flags & FL_MOVECHAIN_ANGLE`, and, when the origin moved
+  and its `chainmoved` is set, runs it with `self` the chained entity and `other` the one that
+  moved; then the walk goes to its `movechain`, ending at the world.
+- **H2-12.3** `SV_CheckVelocity` makes each NaN component of the velocity and the origin 0
+  (`IS_NAN`), then `w = VectorLength(ent->v.velocity); if (w > sv_maxvelocity.value)` scales
+  the velocity by `sv_maxvelocity.value/w` (`// sv_maxvelocity fix by Maddes`), so a fast
+  diagonal keeps its direction where Quake bounds each component (PHYS-6.3). `VectorLength` is
+  `sqrt` of the float dot product, taken in `double` and stored in the `float` `w`.
+- **H2-12.4** `SV_PushEntity` traces `MOVETYPE_FLYMISSILE` and `MOVETYPE_BOUNCEMISSILE` as
+  `MOVE_MISSILE`, then `SOLID_TRIGGER` and `SOLID_NOT` as `MOVE_NOMONSTERS`, then
+  `MOVETYPE_SWIM` as `MOVE_WATER` (H2-11.6), and the rest as `MOVE_NORMAL`. An entity that is
+  not `SOLID_PHASE` (5) goes to the trace's end, except a `MOVETYPE_BOUNCE` one whose trace is
+  `allsolid` or `startsolid`: it stays where it was, and the trace returns at once with
+  `fraction` 0, linking and touching nothing. A `SOLID_PHASE` entity whose trace hit an
+  entity with `FL_MONSTER` or `MOVETYPE_WALK` (`// Go through MONSTERS and PLAYERS`) is traced
+  again as `MOVE_PHASE`, set at the first trace's end to touch what it hit (`SV_Impact`), then
+  set at the second trace's end; otherwise it goes to the trace's end. Then, as in Quake, it
+  links with its triggers and touches what the trace that stands hit (PHYS-3.6).
+- **H2-12.5** `SV_Physics_Pusher` moves a pusher whose `avelocity` is not 0 with
+  `SV_PushRotate`: it moves and turns the pusher by `velocity` and `avelocity` times the move
+  time, adds the time to `ltime` and links it; then every entity from 1 that is not free and
+  not `MOVETYPE_PUSH`, `MOVETYPE_NONE`, `MOVETYPE_FOLLOW` or `MOVETYPE_NOCLIP`, and that stands
+  on the pusher (`FL_ONGROUND` and its `groundentity`) or whose box meets the moved box and is
+  in solid (`SV_TestEntityPosition`), loses `FL_ONGROUND` unless it is `MOVETYPE_WALK` and is
+  pushed. The push is `move3`: the move plus the change the turn gives the vector from the
+  pusher's new origin to the centre of the entity's box (`// Use center of model, like in
+  QUAKE!!!!`), turned by `AngleVectors` of the negated turn. Up to 13 tries, `t` 0 to 12,
+  each first takes back the last `testmove` (all but tries 0 and 4), sets the next
+  `testmove` from the `switch`, and, but for try 3, pushes the entity by `move3`, not by
+  `testmove`, with the pusher `SOLID_NOT` (`//THIS IS VERY BAD BAD HACK...`) and adds the
+  turn's yaw to the entity's; try 8 scales the vector to the centre by the move time, which
+  tries 9 to 12 read. The tries stop when the entity is out of solid. One still in solid
+  does not block when `mins[0] == maxs[0]`, nor when it is `SOLID_NOT` or `SOLID_TRIGGER`
+  (`// corpse`), whose `mins[0]` and `mins[1]` become 0 and `maxs` its `mins`; any other
+  goes back where it was, the pusher goes back to its origin and angles and takes the time
+  back from `ltime`, its `blocked` runs with `self` the pusher and `other` the entity, and
+  every entity moved goes back, its yaw less the turn's, and is linked without its triggers.
+- **H2-12.6** `SV_Physics_Client` runs `MOVETYPE_FLY` and `MOVETYPE_SWIM` players with
+  `SV_RunThink`, `SV_CheckWater`, `SV_FlyMove` and `SV_FlyExtras`; its bad movetype is
+  `SV_Physics_Client: bad movetype N`, and `SV_WalkMove` tests `sv_nostep.integer`.
+  `SV_FlyExtras` sets `FL_ONGROUND` (`// Jumping makes you loose this flag so reset it`); while
+  the vertical speed is within -6 to 6 it adds `hoverz`, and when the sum reaches 6 or -6 sets
+  `hoverz` to -0.4 or 0.4 and adds it again; otherwise it subtracts `sv_player->v.velocity[2]
+  * .1`, the product in `double`. `sv_player` is the global `SV_RunClients` sets to each
+  active client in turn, the last active client by the time `SV_Physics` runs.
+- **H2-12.7** `SV_Physics_Toss` adds no gravity to `MOVETYPE_BOUNCEMISSILE` or
+  `MOVETYPE_SWIM`, as to `MOVETYPE_FLY` and `MOVETYPE_FLYMISSILE`. A `MOVETYPE_BOUNCEMISSILE`
+  that hit something bounces with a backoff of 2 and never stops on the ground, except that a
+  `SOLID_PHASE` one that hit a monster or a walker (`// Solid phased missiles don't bounce on
+  monsters or players`) returns before its velocity is clipped or its water checked.
+- **H2-12.8** `SV_CheckWaterTransition` sounds `misc/hith2o.wav` where Quake's sounds
+  `misc/h2ohit1.wav` (PHYS-4.4).
+- **H2-12.9** `SV_Physics_Step`'s landing sound is `fx/thngland.wav` where Quake's is
+  `demon/dland2.wav`, and an entity with `FL_MONSTER` lands without it (PHYS-5.1).
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `MOVETYPE_BOUNCEMISSILE` | 11 | `engine/hexen2/server.h` |
+| `MOVETYPE_FOLLOW` | 12 | `engine/hexen2/server.h` |
+| `MOVETYPE_PUSHPULL` | 13 | `engine/hexen2/server.h` |
+| `MOVETYPE_SWIM` | 14 | `engine/hexen2/server.h` |
+| `H2_SOLID_PHASE` | 5 | `engine/hexen2/server.h`, `SOLID_PHASE` |
+| `FL_MOVECHAIN_ANGLE` | 32768 | `engine/hexen2/server.h` |
+| `MAX_CHAIN` | 10 | `engine/hexen2/sv_phys.c`, `SV_Physics` |
+| `ROTATE_TRIES` | 13 | `engine/hexen2/sv_phys.c`, `SV_PushRotate` |
+| `HOVER_INC` | 0.4 | `engine/hexen2/sv_phys.c`, `hoverinc` |
+| `HOVER_BAND` | 6 | `engine/hexen2/sv_phys.c`, `SV_FlyExtras` |
+| `H2_BOUNCE_MISSILE` | 2 | `engine/hexen2/sv_phys.c`, `SV_Physics_Toss` |
+
+## H2-13 The server's messages
+
+**Source:** `engine/hexen2/protocol.h`, `PROTOCOL_RAVEN_112`, `PROTOCOL_VERSION`, `svc_*`,
+`entity_state_t`; `engine/h2shared/msg_io.c`, `MSG_WriteCoord`, `MSG_WriteAngle`,
+`MSG_WriteAngle16`; `engine/hexen2/sv_main.c`, `SV_CreateBaseline`, `SV_ConnectClient`,
+`SV_SaveSpawnparms`; `engine/hexen2/host_cmd.c`, `Host_Spawn_f`; `engine/h2shared/cvar.c`,
+`Cvar_Set` (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything else is
+Quake's (NET-1 to NET-7, PHYS-10).
+
+### Behaviour
+
+- **H2-13.1** A Hexen II server speaks `#define PROTOCOL_VERSION (PROTOCOL_RAVEN_112)`, 19,
+  whatever `sv_protocol` says. `MSG_WriteCoord` writes the short `(int)(f * 8.0f + 0.5f)` when
+  `f >= 0`, else `(int)(f * 8.0f - 0.5f)`, all in floats; `MSG_WriteAngle` the byte
+  `(int)(f*(256.0f/360.0f) + 0.5f) & 255`, or `- 0.5f` for a negative angle
+  (`// LordHavoc: round to nearest value, rather than rounding toward zero`); and
+  `MSG_WriteAngle16` the short `(int)(f*(65536.0f/360.0f) + 0.5f) & 65535` the same way.
+- **H2-13.2** `SV_CreateBaseline` makes a baseline for each edict not free that is a client's
+  slot or has a `modelindex`. A client's slot has model 0 (`//SV_ModelIndex("models/paladin.mdl");`)
+  and its own number as its colormap; any other edict colormap 0 and `SV_ModelIndex` of its
+  model. `entity_state_t` keeps the frame, skin, colormap, `scale`, `drawflags` and `abslight`
+  as bytes: `scale = (int)(svent->v.scale*100.0)&255`, `abslight = (int)(svent->v.abslight*255.0)&255`
+  (in `double`), and the frame, skin and drawflags the float converted to an `int` and kept to
+  its low byte. The signon gets `svc_spawnbaseline` (22), the edict as a short, the model as a
+  short, then the frame, colormap, skin, scale, drawflags and abslight as bytes, then each
+  axis's coordinate and angle (H2-13.1).
+- **H2-13.3** `SV_ConnectClient` runs no `SetNewParms`: a new client's parms are the zeros its
+  `memset` left (`//	PR_ExecuteProgram (*sv_globals.SetNewParms);`), and a loaded game's are
+  the ones it saved. `SV_SaveSpawnparms` keeps `serverflags` but runs no `SetChangeParms`, so
+  each client carries the parms it had. `Host_Spawn_f` clears the client's edict and runs
+  `ClientConnect` and `PutClientInServer` only `if (!ent->v.stats_restored || deathmatch.integer)`,
+  `integer` being `(int) var->value`; it sets `team` and `netname` as Quake's does, and not the
+  colormap (`//ent->v.colormap = NUM_FOR_EDICT(ent);`).
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `H2_PROTOCOL_VERSION` | 19 | `engine/hexen2/protocol.h`, `PROTOCOL_RAVEN_112` |

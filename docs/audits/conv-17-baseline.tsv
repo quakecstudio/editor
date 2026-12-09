@@ -935,7 +935,6 @@ magic-number	crates/qs-sim/src/movement.rs	SimCall::point:3
 magic-number	crates/qs-sim/src/movement.rs	step:360.0
 magic-number	crates/qs-sim/src/physics.rs	SimCall::fly_move:3
 magic-number	crates/qs-sim/src/physics.rs	SimCall::fly_move:7
-magic-number	crates/qs-sim/src/physics.rs	SimCall::physics:3
 magic-number	crates/qs-sim/src/physics.rs	SimCall::physics_toss:3
 magic-number	crates/qs-sim/src/physics.rs	SimCall::push_move:4.0
 magic-number	crates/qs-sim/src/physics.rs	clip_velocity:3

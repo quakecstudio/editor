@@ -1,0 +1,432 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Hexen II's server frame (H2-12) and its world's errors (H2-11), run on Hexen II's progs.
+
+#![expect(
+    clippy::float_cmp_const,
+    reason = "test code: the flags are compared exactly"
+)]
+
+use qs_bsp::BspFormat;
+
+use super::{
+    P, PLAYER_SIZE, Running, bsp_file, compile_hexen2, entity, ledge, plane, pool, run_on,
+    running_from,
+};
+use crate::LoadOptions;
+use crate::fixtures::{MapSpec, node};
+
+/// The builtins these tests call, at Hexen II's numbers (`pr_cmds.c`, `pr_builtins`).
+const H2_BUILTINS: &str = "\
+void(entity e, vector o) setorigin = #2;
+void(entity e, string m) setmodel = #3;
+void(entity e, vector min, vector max) setsize = #4;
+entity() spawn = #14;
+void(vector v1, vector v2, float nomonsters, entity forent) traceline = #16;
+string(string s) precache_model = #20;
+void() droptofloor = #34;
+";
+
+/// `FL_ONGROUND`.
+const ON_GROUND: f32 = 512.0;
+
+/// The first map entity's edict: after the world, the client's slot and the 30 temporary
+/// edicts (H2-2.1).
+const FIRST: usize = 32;
+
+/// [`ledge`] read as a Hexen II map.
+fn hexen2_ledge() -> MapSpec {
+    MapSpec {
+        format: BspFormat::Hexen2,
+        ..ledge()
+    }
+}
+
+/// Hexen II's progs of `source` on `spec`, with `entities` and the model files `files`.
+fn hexen2_on(
+    spec: &MapSpec,
+    source: &str,
+    entities: &str,
+    files: Vec<(String, Vec<u8>)>,
+) -> Running {
+    let progs = compile_hexen2(&format!("{H2_BUILTINS}{source}"));
+    running_from(spec, progs, entities, files, LoadOptions::default())
+}
+
+/// Hexen II's progs of `source` on the ledge.
+fn hexen2_run(source: &str, entities: &str) -> Running {
+    hexen2_on(&hexen2_ledge(), source, entities, Vec::new())
+}
+
+// spec H2-12.1: Hexen II steps a MOVETYPE_PUSHPULL entity, tosses MOVETYPE_BOUNCEMISSILE and
+// MOVETYPE_SWIM, and stops at MOVETYPE_FOLLOW as at any bad movetype; Quake stops at all four
+// spec H2-12.7: a bouncing missile feels no gravity, leaves a floor at twice its speed into
+// it and does not land; a swimmer feels no gravity
+#[test]
+fn hexen2_movetypes() {
+    let source = format!(
+        "void() pushable = {{ self.movetype = 13; self.solid = 3; {PLAYER_SIZE} \
+         setorigin(self, self.origin); }};\n\
+         void() ball = {{ self.movetype = 11; self.solid = 2; {PLAYER_SIZE} \
+         self.velocity = '0 0 -400'; setorigin(self, self.origin); }};\n\
+         void() fish = {{ self.movetype = 14; self.solid = 2; self.velocity = '10 0 0'; }};\n"
+    );
+    let entities = [
+        entity("pushable", "50 0 100", ""),
+        entity("ball", "-50 0 40", ""),
+        entity("fish", "-500 0 100", ""),
+    ]
+    .concat();
+    let mut run = hexen2_run(&source, &entities);
+    run.frames(1, 0.1).unwrap();
+    let w = &run.world;
+    assert_eq!(w.vector(FIRST + 1, "velocity"), [0.0, 0.0, 400.0]);
+    assert_eq!(w.float(FIRST + 1, "flags"), 0.0);
+    // Out of water, a swimmer's move ends where it started (H2-11.6).
+    assert_eq!(w.vector(FIRST + 2, "velocity"), [10.0, 0.0, 0.0]);
+    assert_eq!(w.vector(FIRST + 2, "origin"), [-500.0, 0.0, 100.0]);
+    run.frames(10, 0.1).unwrap();
+    assert_eq!(run.world.float(FIRST, "flags"), ON_GROUND);
+    assert!((run.world.vector(FIRST, "origin")[2] - 24.031_25).abs() < 1e-3);
+    for movetype in ["11", "12", "13", "14"] {
+        let keys = format!("\"movetype\" \"{movetype}\"\n");
+        let odd = entity("odd", "0 0 0", &keys);
+        let error = if movetype == "12" {
+            hexen2_run("void() odd = { };\n", &odd)
+                .frames(1, 0.1)
+                .unwrap_err()
+        } else {
+            run_on(&ledge(), "void() odd = { };\n", &odd)
+                .frames(1, 0.1)
+                .unwrap_err()
+        };
+        let message = format!("SV_Physics: bad movetype {movetype}");
+        assert!(error.to_string().contains(&message), "{error}");
+    }
+}
+
+// spec H2-12.2: what an entity moves or turns, its chain of up to ten moves and, flagged
+// FL_MOVECHAIN_ANGLE, turns by; chainmoved runs only when it moved, with self the chained
+// entity and other the mover
+#[test]
+fn hexen2_move_chains() {
+    let source = "void() moved = { self.frags = self.frags + 1; self.enemy = other; };\n\
+        void() leader = { local entity a, b; self.movetype = 8; self.velocity = '100 0 0'; \
+        self.avelocity = '0 90 0'; a = spawn(); a.flags = 32768; a.chainmoved = moved; \
+        self.movechain = a; b = spawn(); a.movechain = b; };\n\
+        void() turner = { local entity c; self.movetype = 8; self.avelocity = '0 90 0'; \
+        c = spawn(); c.flags = 32768; c.chainmoved = moved; self.movechain = c; };\n";
+    let entities = [
+        entity("leader", "0 0 50", ""),
+        entity("turner", "0 0 50", ""),
+    ]
+    .concat();
+    let mut run = hexen2_run(source, &entities);
+    run.frames(1, 0.1).unwrap();
+    let w = &run.world;
+    assert_eq!(w.vector(FIRST, "origin"), [10.0, 0.0, 50.0]);
+    assert_eq!(w.vector(FIRST + 1, "origin"), [10.0, 0.0, 0.0]);
+    assert_eq!(w.vector(FIRST + 1, "angles"), [0.0, 9.0, 0.0]);
+    assert_eq!(w.float(FIRST + 1, "frags"), 1.0);
+    assert_eq!(w.entity_field(FIRST + 1, "enemy"), w.entity_value(FIRST));
+    assert_eq!(w.vector(FIRST + 2, "origin"), [10.0, 0.0, 0.0]);
+    assert_eq!(w.vector(FIRST + 2, "angles"), [0.0; 3]);
+    assert_eq!(w.vector(FIRST + 4, "origin"), [0.0; 3]);
+    assert_eq!(w.vector(FIRST + 4, "angles"), [0.0, 9.0, 0.0]);
+    assert_eq!(w.float(FIRST + 4, "frags"), 0.0);
+}
+
+// spec H2-12.3: Hexen II scales a velocity longer than sv_maxvelocity down to it, keeping its
+// direction, where Quake bounds each axis
+#[test]
+fn hexen2_bounds_the_speed_not_each_axis() {
+    let source = "void() dart = { self.movetype = 5; self.velocity = '3000 4000 0'; };\n";
+    let dart = entity("dart", "-500 0 100", "");
+    let mut run = hexen2_run(source, &dart);
+    run.frames(1, 0.1).unwrap();
+    assert_eq!(run.world.vector(FIRST, "velocity"), [1200.0, 1600.0, 0.0]);
+    let mut run = run_on(&ledge(), source, &dart);
+    run.frames(1, 0.1).unwrap();
+    assert_eq!(run.world.vector(2, "velocity"), [2000.0, 2000.0, 0.0]);
+}
+
+// spec H2-12.4: a SOLID_PHASE missile goes through a monster, touching it, where another stops
+// at it; a bouncer that starts in solid stays where it is
+#[test]
+fn hexen2_phased_missiles_pass_monsters() {
+    let source = format!(
+        "void() hit = {{ self.frags = self.frags + 1; }};\n\
+         void() missile = {{ self.movetype = 9; self.solid = self.health; self.touch = hit; \
+         self.velocity = '1000 0 0'; setorigin(self, self.origin); }};\n\
+         void() bouncer = {{ self.movetype = 11; self.solid = 5; self.touch = hit; \
+         self.velocity = '1000 0 0'; setorigin(self, self.origin); }};\n\
+         void() monster = {{ self.solid = 3; self.flags = 32; self.touch = hit; {PLAYER_SIZE} \
+         setorigin(self, self.origin); }};\n\
+         void() stuck = {{ self.movetype = 10; self.solid = 2; self.velocity = '100 0 0'; \
+         setorigin(self, self.origin); }};\n"
+    );
+    for (solid, x, monster_touched) in [("5", -400.0, 1.0), ("2", -481.0, 1.0)] {
+        let entities = [
+            entity(
+                "missile",
+                "-500 0 100",
+                &format!("\"health\" \"{solid}\"\n"),
+            ),
+            entity("monster", "-450 0 100", ""),
+        ]
+        .concat();
+        let mut run = hexen2_run(&source, &entities);
+        run.frames(1, 0.1).unwrap();
+        let w = &run.world;
+        assert!(
+            (w.vector(FIRST, "origin")[0] - x).abs() < 0.1,
+            "{solid}: {:?}",
+            w.vector(FIRST, "origin")
+        );
+        assert_eq!(w.float(FIRST + 1, "frags"), monster_touched, "{solid}");
+        assert!(w.float(FIRST, "frags") >= 1.0, "{solid}");
+    }
+    let entities = [
+        entity("bouncer", "-500 0 100", ""),
+        entity("monster", "-450 0 100", ""),
+    ]
+    .concat();
+    let mut run = hexen2_run(&source, &entities);
+    run.frames(1, 0.1).unwrap();
+    assert_eq!(run.world.vector(FIRST, "velocity"), [1000.0, 0.0, 0.0]);
+    assert!((run.world.vector(FIRST, "origin")[0] + 400.0).abs() < 0.1);
+    let stuck = entity("stuck", "0 0 -50", "");
+    let mut run = hexen2_run(&source, &stuck);
+    run.frames(1, 0.1).unwrap();
+    assert_eq!(run.world.vector(FIRST, "origin"), [0.0, 0.0, -50.0]);
+}
+
+/// A Hexen II pusher, the box BSP at 300 0 50, turning at `avelocity`, with a rider on it at
+/// `rider_x`.
+fn turntable(avelocity: &str, rider_x: &str) -> Running {
+    let crate_box = MapSpec {
+        planes: vec![
+            plane([0.0, 0.0, 1.0], 10.0, 2),
+            plane([0.0, 0.0, 1.0], 34.0, 2),
+        ],
+        nodes: vec![node(0, [-2, -1])],
+        ..MapSpec::default()
+    };
+    let bytes = bsp_file(&crate_box, [-8.0; 3], [8.0; 3]);
+    let source = format!(
+        "void() worldspawn = {{ precache_model(\"maps/b_box.bsp\"); }};\n\
+         void() table = {{ self.solid = 4; self.movetype = 7; \
+         setmodel(self, \"maps/b_box.bsp\"); setorigin(self, self.origin); \
+         self.avelocity = '{avelocity}'; self.nextthink = 100; }};\n\
+         void() rider = {{ self.solid = 3; self.movetype = 4; {PLAYER_SIZE} \
+         setorigin(self, self.origin); droptofloor(); }};\n"
+    );
+    let entities = [
+        entity("table", "300 0 50", ""),
+        entity("rider", &format!("{rider_x} 0 200"), ""),
+    ]
+    .concat();
+    hexen2_on(
+        &hexen2_ledge(),
+        &source,
+        &entities,
+        vec![("maps/b_box.bsp".to_owned(), bytes)],
+    )
+}
+
+// spec H2-12.5: a pusher with an angular velocity turns, and what rides it is carried round
+// its origin and turned on yaw with it
+#[test]
+fn hexen2_turning_pushers_carry_their_riders() {
+    let mut run = turntable("0 90 0", "310");
+    assert_eq!(run.world.float(FIRST + 1, "flags"), ON_GROUND);
+    let z = run.world.vector(FIRST + 1, "origin")[2];
+    run.frames(1, 0.1).unwrap();
+    let w = &run.world;
+    assert_eq!(w.vector(FIRST, "angles"), [0.0, 9.0, 0.0]);
+    assert!((w.float(FIRST, "ltime") - 0.1).abs() < 1e-6);
+    let [x, y, after] = w.vector(FIRST + 1, "origin");
+    // Ten units out, turned 9 degrees: 10 cos 9 and 10 sin 9.
+    assert!((x - 309.877).abs() < 1e-2, "{x}");
+    assert!((y - 1.564).abs() < 1e-2, "{y}");
+    assert!((after - z).abs() < 1e-2, "{z} {after}");
+    assert_eq!(w.vector(FIRST + 1, "angles"), [0.0, 9.0, 0.0]);
+}
+
+// spec H2-12.8: Hexen II's splash is misc/hith2o.wav
+#[test]
+fn hexen2_splashes_with_its_own_sound() {
+    let source = format!(
+        "void() monster = {{ self.movetype = 4; self.solid = 3; {PLAYER_SIZE} \
+         setorigin(self, self.origin); }};\n"
+    );
+    let spec = MapSpec {
+        format: BspFormat::Hexen2,
+        ..pool()
+    };
+    let mut run = hexen2_on(&spec, &source, &entity("monster", "0 0 60", ""), Vec::new());
+    run.frames(10, 0.1).unwrap();
+    let sounds = run.world.take_sounds();
+    let splashes = sounds
+        .iter()
+        .filter(|s| s.sample == "misc/hith2o.wav")
+        .count();
+    assert_eq!(splashes, 1, "{sounds:?}");
+}
+
+// spec H2-12.9: Hexen II lands with fx/thngland.wav, and a monster lands without it
+#[test]
+fn hexen2_lands_with_its_own_sound() {
+    let source = format!(
+        "void() thing = {{ self.movetype = 4; self.solid = 3; {PLAYER_SIZE} \
+         setorigin(self, self.origin); }};\n"
+    );
+    let entities = [
+        entity("thing", "50 0 100", ""),
+        entity("thing", "-50 0 100", "\"flags\" \"32\"\n"),
+    ]
+    .concat();
+    let mut run = hexen2_run(&source, &entities);
+    run.frames(10, 0.1).unwrap();
+    assert_eq!(run.world.float(FIRST, "flags"), ON_GROUND);
+    let sounds = run.world.take_sounds();
+    let landed = |n| {
+        sounds
+            .iter()
+            .any(|s| s.sample == "fx/thngland.wav" && s.entity == n)
+    };
+    assert!(landed(FIRST), "{sounds:?}");
+    assert!(!landed(FIRST + 1), "{sounds:?}");
+    assert!(!sounds.iter().any(|s| s.sample == "demon/dland2.wav"));
+}
+
+// spec H2-11.4: a trigger in the clipping list stops the server, naming its classname
+#[test]
+fn hexen2_names_a_trigger_in_the_clip_list() {
+    let source = format!(
+        "void() snare = {{ self.solid = 2; {PLAYER_SIZE} setorigin(self, self.origin); \
+         self.solid = 1; }};\n\
+         void() trace = {{ traceline('-100 0 50', '100 0 50', 0, self); }};\n\
+         void() tracer = {{ self.think = trace; self.nextthink = 0.05; }};\n"
+    );
+    let entities = [entity("snare", "0 0 50", ""), entity("tracer", "0 0 0", "")].concat();
+    let error = hexen2_run(&source, &entities).frames(1, 0.1).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Trigger in clipping list (snare)"),
+        "{error}"
+    );
+}
+
+/// A Hexen II player on the ledge, put in at 0 0 100 with movetype `movetype`, and `pre` run
+/// before each of its moves.
+fn hexen2_player(movetype: &str, pre: &str) -> Running {
+    let source = format!(
+        "void() PutClientInServer = {{ self.health = 100; self.solid = 3; \
+         self.movetype = {movetype}; {PLAYER_SIZE} setorigin(self, '0 0 100'); }};\n\
+         void() PlayerPreThink = {{ {pre} }};\n"
+    );
+    let mut run = hexen2_run(&source, "");
+    run.connect();
+    run
+}
+
+// spec H2-12.6: a flying player is on the ground; slow, it hovers, turning back at 6 either
+// way by 0.4; fast, it slows by a tenth of sv_player's vertical speed; a bad movetype names
+// SV_Physics_Client
+#[test]
+fn hexen2_flying_players_hover() {
+    let mut run = hexen2_player("5", "self.velocity = '0 0 4'; self.hoverz = 0;");
+    super::moved(&mut run, crate::UserCmd::default(), 1, 0.1);
+    let w = &run.world;
+    assert_eq!(w.float(P, "flags"), ON_GROUND);
+    assert_eq!(w.vector(P, "velocity")[2], 4.0);
+    let mut run = hexen2_player("14", "self.velocity = '0 0 4'; self.hoverz = 3;");
+    super::moved(&mut run, crate::UserCmd::default(), 1, 0.1);
+    let w = &run.world;
+    assert_eq!(w.float(P, "hoverz"), -0.4);
+    assert!((w.vector(P, "velocity")[2] - 6.6).abs() < 1e-5);
+    let mut run = hexen2_player("5", "self.velocity = '0 0 -4'; self.hoverz = -3;");
+    super::moved(&mut run, crate::UserCmd::default(), 1, 0.1);
+    let w = &run.world;
+    assert_eq!(w.float(P, "hoverz"), 0.4);
+    assert!((w.vector(P, "velocity")[2] + 6.6).abs() < 1e-5);
+    let mut run = hexen2_player("5", "self.velocity = '0 0 100';");
+    super::moved(&mut run, crate::UserCmd::default(), 1, 0.1);
+    assert_eq!(run.world.vector(P, "velocity")[2], 90.0);
+    let mut run = hexen2_player("7", "");
+    run.world
+        .set_command(crate::ClientId::FIRST, crate::UserCmd::default());
+    let error = run.frames(1, 0.1).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("SV_Physics_Client: bad movetype 7"),
+        "{error}"
+    );
+}
+
+// spec H2-13.2: a Hexen II baseline is svc_spawnbaseline with the model as a short, then the
+// frame, colormap, skin, scale, drawflags and abslight bytes; a client's slot has model 0
+// and its own colormap
+// spec H2-13.1: the coordinates and angles round as uHexen2's writers do
+#[test]
+fn hexen2_baselines_carry_the_look() {
+    let source = "void() worldspawn = { precache_model(\"maps/b_box.bsp\"); };\n\
+        void() thing = { setmodel(self, \"maps/b_box.bsp\"); };\n";
+    let keys = "\"angles\" \"0 90 0\"\n\"frame\" \"258\"\n\"skin\" \"1\"\n\"scale\" \"1.5\"\n\
+        \"drawflags\" \"3\"\n\"abslight\" \"0.5\"\n";
+    let bytes = bsp_file(&MapSpec::default(), [-8.0; 3], [8.0; 3]);
+    let mut run = hexen2_on(
+        &hexen2_ledge(),
+        source,
+        &entity("thing", "0.0625 0 -1", keys),
+        vec![("maps/b_box.bsp".to_owned(), bytes)],
+    );
+    run.connect();
+    let signon = run.world.builtins.messages.signon.bytes().to_vec();
+    let thing = signon
+        .windows(3)
+        .position(|w| w == [22, 32, 0])
+        .expect("the thing's baseline");
+    let [_, _, _, model_lo, model_hi, rest @ ..] = &signon[thing..] else {
+        panic!("short baseline");
+    };
+    assert_ne!([*model_lo, *model_hi], [0, 0]);
+    // frame 258 kept to its low byte, colormap 0, skin 1, scale 150, drawflags 3, abslight
+    // 127; then x 0.0625 rounded to 1, angle 0; y 0, angle 64; z -1 is -8, angle 0.
+    assert_eq!(
+        rest[..15],
+        [2, 0, 1, 150, 3, 127, 1, 0, 0, 0, 0, 64, 0xf8, 0xff, 0][..]
+    );
+    let client = signon
+        .windows(3)
+        .position(|w| w == [22, 1, 0])
+        .expect("the client's baseline");
+    assert_eq!(signon[client + 3..client + 7], [0, 0, 0, 1]);
+}
+
+// spec H2-13.3: a new Hexen II client's parms are zeros and no SetNewParms runs; its spawn
+// sets no colormap; a level change runs no SetChangeParms and keeps the parms; a player whose
+// stats were restored keeps its edict and runs no entry point
+#[test]
+fn hexen2_clients_keep_their_parms() {
+    let source = "void() SetNewParms = { parm1 = 5; };\n\
+        void() SetChangeParms = { parm1 = 9; };\n\
+        void() ClientConnect = { self.frags = parm1 + 1; };\n\
+        void() PutClientInServer = { self.health = 100; };\n";
+    let mut run = hexen2_run(source, "");
+    run.connect();
+    assert_eq!(run.world.float(P, "frags"), 1.0);
+    assert_eq!(run.world.float(P, "colormap"), 0.0);
+    let progs = qc_progs::Progs::read_with(&run.progs, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    let parms = run.world.save_spawn_parms(&progs).unwrap();
+    assert_eq!(parms.parms(), [0.0; 16]);
+    let mut run = hexen2_run(source, "");
+    run.world.set_float_field(P, "stats_restored", 1.0);
+    run.world.set_float_field(P, "health", 7.0);
+    run.connect();
+    assert_eq!(run.world.float(P, "frags"), 0.0);
+    assert_eq!(run.world.float(P, "health"), 7.0);
+}

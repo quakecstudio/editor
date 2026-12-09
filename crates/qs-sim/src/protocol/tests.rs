@@ -154,3 +154,27 @@ fn a_version_keeps_the_flags() {
     assert_eq!(changed.version(), ProtocolVersion::FitzQuake);
     assert_eq!(changed.flags(), Protocol::RMQ.flags());
 }
+
+// spec H2-13.1: Hexen II speaks 19, rounding coordinates and angles half away from zero in
+// floats
+#[test]
+fn hexen2_protocol_rounds_in_floats() {
+    let h2 = Protocol::HEXEN2;
+    assert_eq!(h2.version().number(), 19);
+    assert_eq!(
+        Protocol::new(ProtocolVersion::Hexen2, ProtocolFlags::INT32_COORD),
+        h2
+    );
+    assert_eq!(h2.coord(0.0625), WireCoord::Short(1));
+    assert_eq!(Protocol::NETQUAKE.coord(0.0625), WireCoord::Short(0));
+    assert_eq!(h2.coord(1.06), WireCoord::Short(8));
+    assert_eq!(h2.coord(-0.0625), WireCoord::Short(-1));
+    assert_eq!(h2.coord(0.0), WireCoord::Short(0));
+    assert_eq!(h2.angle(90.0), WireAngle::Byte(64));
+    assert_eq!(h2.angle(0.8), WireAngle::Byte(1));
+    assert_eq!(h2.angle(-0.8), WireAngle::Byte(255));
+    assert_eq!(h2.angle(-0.5), WireAngle::Byte(0));
+    assert_eq!(h2.angle16(90.0), WireAngle::Short(16384));
+    assert_eq!(h2.angle16(-0.003), WireAngle::Short(65535));
+    assert_eq!(h2.angle16(0.003), WireAngle::Short(1));
+}

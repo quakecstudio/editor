@@ -4,6 +4,7 @@
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2007-2008 Kristian Duske
 // Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_main.c, SV_SpawnServer, SV_SaveSpawnparms
@@ -13,6 +14,8 @@
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/host.c, Host_Init, Host_ServerFrame
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/sv_main.c, SV_Init, SV_SpawnServer
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_main.c, CL_SignonReply
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_main.c, SV_SaveSpawnparms
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/host_cmd.c, Host_Spawn_f
 
 //! A map's world: the progs' VM with a map's entities spawned in it, as `SV_SpawnServer` spawns
 //! them (EDICT-4.1, EDICT-8, EDICT-11.4), and what each entity in use shows.
@@ -737,8 +740,13 @@ impl World {
             // QW-7.1: QuakeWorld's server has no skill or coop and sets no such globals.
             Game::QuakeWorld => (Inhibit::QuakeWorld, 0.0, 0.0),
         };
-        // NET-6.11: `SV_SpawnServer`'s `sv.protocol = sv_protocol;`.
-        let protocol = Protocol::new(world.protocol, Protocol::RMQ.flags());
+        // NET-6.11: `SV_SpawnServer`'s `sv.protocol = sv_protocol;`; H2-13.1: a Hexen II
+        // server speaks only its own.
+        let protocol = if world.game() == Game::Hexen2 {
+            Protocol::HEXEN2
+        } else {
+            Protocol::new(world.protocol, Protocol::RMQ.flags())
+        };
         world.builtins.messages.set_protocol(protocol);
         // BSP-19.1: QuakeSpasm's `Mod_LoadEntities` takes the `.ent` file's text, read as the
         // C string `ED_LoadFromFile` parses, while `external_ents` is set; QuakeWorld's server
@@ -1327,6 +1335,21 @@ impl World {
             return call.spawn_message(id).map_err(WorldError::Frame);
         }
         let ent = id.edict();
+        // H2-13.3: a Hexen II player whose stats a level change restored keeps its edict and
+        // runs no entry point, but under `deathmatch.integer`.
+        let restored = call.game() == Game::Hexen2
+            && call.float(ent, "stats_restored") != 0.0
+            && float_to_int(
+                call.sim
+                    .mock
+                    .engine()
+                    .cvars
+                    .value("deathmatch")
+                    .unwrap_or(0.0),
+            ) == 0;
+        if restored {
+            return call.spawn_message(id).map_err(WorldError::Frame);
+        }
         call.clear_client_edict(id, name, colors);
         for (n, parm) in (1..=16).zip(parms) {
             call.set_global(&format!("parm{n}"), parm);
@@ -1491,12 +1514,22 @@ impl World {
                 clients.push(None);
                 continue;
             }
-            let value = call.value_of(id.edict());
-            call.set_global("self", Slot::from_i32(value));
-            let change = call.global("SetChangeParms").as_i32();
-            call.run(change).map_err(WorldError::Frame)?;
-            let parms: [Slot; NUM_SPAWN_PARMS] =
-                core::array::from_fn(|n| call.global(&format!("parm{}", n.saturating_add(1))));
+            // H2-13.3: Hexen II's runs no `SetChangeParms`, so each client keeps its parms.
+            let parms: [Slot; NUM_SPAWN_PARMS] = if call.game() == Game::Hexen2 {
+                call.sim
+                    .messages
+                    .clients
+                    .get(id)
+                    .map_or([Slot::from_i32(0); NUM_SPAWN_PARMS], |slot| {
+                        slot.spawn_parms
+                    })
+            } else {
+                let value = call.value_of(id.edict());
+                call.set_global("self", Slot::from_i32(value));
+                let change = call.global("SetChangeParms").as_i32();
+                call.run(change).map_err(WorldError::Frame)?;
+                core::array::from_fn(|n| call.global(&format!("parm{}", n.saturating_add(1))))
+            };
             if let Some(slot) = call.sim.messages.clients.get_mut(id) {
                 slot.spawn_parms = parms;
             }

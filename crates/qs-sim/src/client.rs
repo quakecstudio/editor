@@ -5,12 +5,14 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_user.c, SV_ClientThink, SV_AirMove, SV_WaterMove, SV_WaterJump, SV_UserFriction, SV_Accelerate, SV_AirAccelerate, DropPunchAngle, SV_ReadClientMove
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_phys.c, SV_Physics_Client, SV_WalkMove, SV_CheckWater, SV_CheckStuck, SV_WallFriction, SV_TryUnstick
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/view.c, V_CalcRoll
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_phys.c, SV_Physics_Client, SV_WalkMove
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/mathlib.c, AngleVectors, Length
 
 //! The player (`docs/spec/engine/physics.md` PHYS-8 and PHYS-9): what the client asks for each
 //! frame, and how the server moves the player for it.
 
 use qc_builtins::math::vector_normalize;
+use qc_progs::Game;
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int};
 use qc_vm::{ErrorKind, RunError};
@@ -26,6 +28,9 @@ const AIR_SPEED: f32 = 30.0;
 const STEPSIZE: f32 = 18.0;
 /// `FL_WATERJUMP` (PHYS-8.2).
 const FL_WATERJUMP: i32 = 2048;
+/// Hexen II's `MOVETYPE_FLY` and `MOVETYPE_SWIM`, the client movetypes that hover (H2-12.6).
+const H2_MOVETYPE_FLY: i32 = 5;
+const H2_MOVETYPE_SWIM: i32 = 14;
 /// How far `SV_UserFriction` looks ahead for an edge (PHYS-9.3).
 const EDGE_AHEAD: f32 = 16.0;
 /// How far below the feet the edge is looked for (PHYS-9.3).
@@ -390,8 +395,15 @@ impl SimCall<'_, '_, '_> {
         );
     }
 
-    /// `SV_Physics_Client` for a connected client (PHYS-8.1, PHYS-8.2).
-    pub(crate) fn physics_client(&mut self, ent: usize, frametime: f64) -> Result<(), RunError> {
+    /// `SV_Physics_Client` for a connected client (PHYS-8.1, PHYS-8.2); Hexen II's flies or
+    /// swims with `SV_FlyExtras` for `sv_player` (H2-12.6).
+    pub(crate) fn physics_client(
+        &mut self,
+        ent: usize,
+        frametime: f64,
+        sv_player: usize,
+    ) -> Result<(), RunError> {
+        let hexen2 = self.game() == Game::Hexen2;
         let value = self.value_of(ent);
         self.set_time(self.clock());
         self.set_global("self", Slot::from_i32(value));
@@ -417,11 +429,19 @@ impl SimCall<'_, '_, '_> {
                 self.walk_move(ent, frametime)?;
             }
             6 | 10 => self.physics_toss(ent, frametime)?,
-            5 => {
+            5 if !hexen2 => {
                 if !self.run_think(ent, frametime)? {
                     return Ok(());
                 }
                 self.fly_move(ent, t, &mut None)?;
+            }
+            H2_MOVETYPE_FLY | H2_MOVETYPE_SWIM if hexen2 => {
+                if !self.run_think(ent, frametime)? {
+                    return Ok(());
+                }
+                self.check_water(ent)?;
+                self.fly_move(ent, t, &mut None)?;
+                self.fly_extras(ent, sv_player);
             }
             8 => {
                 if !self.run_think(ent, frametime)? {
@@ -432,8 +452,14 @@ impl SimCall<'_, '_, '_> {
                 self.set_vector(ent, "origin", origin);
             }
             other => {
+                // H2-12.6: uHexen2 names the function as it is spelled.
+                let function = if hexen2 {
+                    "SV_Physics_Client"
+                } else {
+                    "SV_Physics_client"
+                };
                 return Err(self.context.run_error(ErrorKind::Fatal {
-                    message: format!("SV_Physics_client: bad movetype {other}"),
+                    message: format!("{function}: bad movetype {other}"),
                 }));
             }
         }
@@ -580,8 +606,14 @@ impl SimCall<'_, '_, '_> {
         if self.movetype(ent) != MoveType::Walk {
             return Ok(());
         }
-        // PHYS-12.2: `if (sv_nostep.value) return;`.
-        if self.setting(Setting::NoStep) != 0.0 {
+        // PHYS-12.2: `if (sv_nostep.value) return;`; H2-12.6: Hexen II's reads
+        // `sv_nostep.integer`, the value truncated.
+        let nostep = self.setting(Setting::NoStep);
+        let stepping_off = match self.game() {
+            Game::Hexen2 => float_to_int(nostep) != 0,
+            Game::Quake | Game::QuakeWorld => nostep != 0.0,
+        };
+        if stepping_off {
             return Ok(());
         }
         if self.flags(ent) & FL_WATERJUMP != 0 {

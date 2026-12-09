@@ -366,6 +366,14 @@ fn hexen2_clips_each_entity_for_its_own_move_ent() {
     let host = linked(&with_platform(BspFormat::Hexen2), vec![named, crouching]);
     let trace = boxed(&host, PLAYER, onto, MoveKind::Normal, None);
     assert_eq!(trace.endpos, [0.0, 0.0, 236.03125]);
+    // Each entity's own hull and flags, so a monster's box is kept in place for it.
+    let monster = Body {
+        flags: FL_MONSTER,
+        hull: 3.0,
+        ..body()
+    };
+    let own = Mover::default().for_entity(&monster);
+    assert_eq!((own.hull, own.flags), (3.0, FL_MONSTER));
 }
 
 // spec H2-11.4: the touch and clip walks go down an area node's back before its front
@@ -542,6 +550,15 @@ fn hexen2_clips_a_turned_brush_model_in_its_frame() {
         "{:?}",
         down.plane
     );
+    // Pitched past a degree, the floor rises across a long move just above it; pitched by
+    // exactly one degree either way, the model is not turned and the move misses it.
+    let skim = ([0.0, 0.0, 1.0], [500.0, 0.0, 1.0]);
+    let pitched = through_turned(BspFormat::Hexen2, [-1.5, 0.0, 0.0], skim);
+    assert!(pitched.fraction < 1.0, "{pitched:?}");
+    for pitch in [1.0, -1.0] {
+        let level = through_turned(BspFormat::Hexen2, [pitch, 0.0, 0.0], skim);
+        assert_eq!(level.fraction, 1.0, "{pitch}");
+    }
 }
 
 // spec H2-11.6: Hexen II's progs pass MOVE_WATER as 3 and MOVE_PHASE as 4

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2016      Spike
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/net_main.c, MaxPlayers_f
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/host.c, Host_FindMaxClients, SV_DropClient
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_main.c, SV_ConnectClient, SV_CheckForNewClients
 // Ported from Novum/vkQuake@27789d7333a46674474d871137bb71e056719628: Quake/pr_ext.c, PF_spawnclient, PF_dropclient, PF_clienttype
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_main.c, SV_ConnectClient
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/host_cmd.c, Host_Spawn_f
 
 //! The server's client slots, `svs.clients` (NET-7): how many there are, which one a client
 //! is, and what the server keeps for each, `client_t`.
@@ -609,6 +612,10 @@ impl SimCall<'_, '_, '_> {
         let parms = match parms {
             ConnectParms::Saved => saved,
             ConnectParms::Carried(carried) => carried,
+            // H2-13.3: Hexen II's `SV_ConnectClient` leaves the parms the `memset` cleared.
+            ConnectParms::New if self.game() == Game::Hexen2 => {
+                [Slot::from_i32(0); NUM_SPAWN_PARMS]
+            }
             ConnectParms::New => {
                 let new_parms = self.global("SetNewParms").as_i32();
                 self.run(new_parms)?;
@@ -751,9 +758,11 @@ impl SimCall<'_, '_, '_> {
                 Slot::from_i32(0),
             );
         }
-        // `ent->v.colormap = NUM_FOR_EDICT(ent);`
-        let colormap = i32::try_from(ent).map_or(0.0, int_to_float);
-        self.set_float(ent, "colormap", colormap);
+        // `ent->v.colormap = NUM_FOR_EDICT(ent);`, which Hexen II's comments out (H2-13.3).
+        if self.game() != Game::Hexen2 {
+            let colormap = i32::try_from(ent).map_or(0.0, int_to_float);
+            self.set_float(ent, "colormap", colormap);
+        }
         // PHYS-10.1: "`ent->v.team = (host_client->colors & 15) + 1;`"; QW-8.2: QuakeWorld's
         // `ent->v.team = 0;	// FIXME`.
         let team = match self.game() {

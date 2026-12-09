@@ -276,7 +276,7 @@ impl Running {
     }
 
     pub(crate) fn connect(&mut self) {
-        let progs = Progs::read(&self.progs).unwrap();
+        let progs = Progs::read_with(&self.progs, qc_progs::ReadOptions::UNCHECKED).unwrap();
         self.world.connect(&progs).unwrap();
     }
 }
@@ -343,19 +343,24 @@ pub(crate) fn entity(classname: &str, origin: &str, keys: &str) -> String {
 }
 
 impl World {
+    /// The slot of system field `name` in this world's progs, Quake's or Hexen II's.
+    fn slot(&self, name: &str) -> usize {
+        builtins::field_slot(self.machine.edicts().layout().system_defs(), name).unwrap()
+    }
+
     pub(crate) fn set_float_field(&mut self, n: usize, name: &str, value: f32) {
-        self.set_field(n, field_slot(name), Slot::from_f32(value));
+        self.set_field(n, self.slot(name), Slot::from_f32(value));
     }
 
     pub(crate) fn float(&self, n: usize, name: &str) -> f32 {
         self.machine
             .edicts()
-            .field(EdictNumber::new(n), field_slot(name))
+            .field(EdictNumber::new(n), self.slot(name))
             .map_or(f32::NAN, Slot::as_f32)
     }
 
     pub(crate) fn vector(&self, n: usize, name: &str) -> [f32; 3] {
-        let first = field_slot(name);
+        let first = self.slot(name);
         [0, 1, 2].map(|i| {
             self.machine
                 .edicts()
@@ -367,7 +372,7 @@ impl World {
     pub(crate) fn entity_field(&self, n: usize, name: &str) -> i32 {
         self.machine
             .edicts()
-            .field(EdictNumber::new(n), field_slot(name))
+            .field(EdictNumber::new(n), self.slot(name))
             .map_or(-1, Slot::as_i32)
     }
 
@@ -2979,6 +2984,7 @@ fn restart_asks_for_this_level_again() {
 mod clients;
 mod debug;
 mod engine;
+mod hexen2;
 mod host;
 
 // spec QW-2.2: spawn's edict is unlinked, as ED_Alloc unlinks the edict it steps on: here an

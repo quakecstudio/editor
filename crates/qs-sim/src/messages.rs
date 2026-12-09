@@ -506,6 +506,8 @@ pub(crate) struct Baseline {
     /// FitzQuake's `baseline.alpha` and `baseline.scale` (NET-6.4).
     alpha: EntAlpha,
     scale: EntScale,
+    /// Hexen II's bytes beside them (H2-13.2).
+    hexen2: hexen2::Hexen2Look,
 }
 
 /// The server's message state: the three shared buffers, the client slots, the baselines
@@ -1130,6 +1132,13 @@ impl SimCall<'_, '_, '_> {
             if !client && n != 0 && self.float(n, "modelindex") == 0.0 {
                 continue;
             }
+            if self.game() == Game::Hexen2 {
+                let baseline = self.hexen2_baseline(n)?;
+                if let Some(slot) = baselines.get_mut(n) {
+                    *slot = baseline;
+                }
+                continue;
+            }
             let (colormap, modelindex) = if client {
                 (i32::try_from(n).unwrap_or(0), player.clone()?)
             } else {
@@ -1160,6 +1169,7 @@ impl SimCall<'_, '_, '_> {
                 effects: 0,
                 alpha,
                 scale,
+                hexen2: hexen2::Hexen2Look::default(),
             };
             // QW-3.10: QuakeWorld's baseline has no protocol to fit and no high bytes to drop.
             if self.game() == Game::QuakeWorld {
@@ -2119,6 +2129,7 @@ pub struct ClientMessages {
     pub packets: Vec<Vec<u8>>,
 }
 
+mod hexen2;
 mod quakeworld;
 pub(crate) use self::quakeworld::{EntityState, PRINT_HIGH, PrecacheList, Redirect, RedirectTo};
 
