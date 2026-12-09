@@ -242,6 +242,8 @@ impl Expr {
             ast::Expr::Field(_) => Self::Member,
             ast::Expr::Not(_) => Self::Not,
             ast::Expr::Ternary(_) => Self::Ternary,
+            // GMQ-28.1: GMQCC's `_length e` is the length FTEQCC's `_length(e)` is.
+            ast::Expr::Unary(unary) if unary.op() == Some(UnaryOp::Length) => Self::Length,
             ast::Expr::Unary(unary) => Self::Unary(unary.op()),
             ast::Expr::Cast(_) => Self::Cast,
             ast::Expr::Vector(_) => Self::Vector,

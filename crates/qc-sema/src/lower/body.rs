@@ -528,8 +528,8 @@ impl RawBody {
             | ast::Stmt::Continue(_)
             | ast::Stmt::Empty(_)
             | ast::Stmt::Label(_)
-            | ast::Stmt::Goto(_)
             | ast::Stmt::Exit(_) => {}
+            ast::Stmt::Goto(goto) => goto_conditions(goto.target(), cx, &mut self.uses),
             // FTEF-20.5: an `asm` statement's `local` declarations define locals; its operands are
             // code generation's (FTEF-19.63).
             ast::Stmt::Asm(asm) => {
@@ -723,4 +723,21 @@ fn block_typedefs(node: &qc_syntax::SyntaxNode) -> Vec<ast::TypedefDecl> {
 /// `QCC_PR_ParseDefs` assumes.
 pub(super) fn omitted_type() -> Type {
     Type::Named(std::rc::Rc::from(CScalar::Integer.name()))
+}
+
+/// GMQ-19.3: the uses of the conditions of a computed `goto`'s target, which are values; its
+/// arms name labels, and a plain `goto` has none.
+fn goto_conditions(target: Option<ast::Expr>, cx: Cx<'_>, uses: &mut Vec<RawUse>) {
+    match target {
+        Some(ast::Expr::Paren(paren)) => goto_conditions(paren.expr(), cx, uses),
+        Some(ast::Expr::Ternary(ternary)) => {
+            if let Some(condition) = ternary.condition() {
+                lower_expr(&condition, cx, uses);
+            }
+            let (a, b) = ternary.arms();
+            goto_conditions(a, cx, uses);
+            goto_conditions(b, cx, uses);
+        }
+        _ => {}
+    }
 }

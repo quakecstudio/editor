@@ -183,6 +183,11 @@ impl Layout {
         self.labels.push((name, at));
     }
 
+    /// Whether a label `name` was read so far (GMQ-19.3).
+    pub(super) fn has_label(&self, name: &str) -> bool {
+        self.labels.iter().any(|(label, _)| label == name)
+    }
+
     /// `goto name;`.
     pub(super) fn goto(&mut self, name: String, line: u32) {
         let at = self.push(Step::Goto, None, line);

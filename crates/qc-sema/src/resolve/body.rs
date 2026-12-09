@@ -461,6 +461,38 @@ impl<'a> Resolver<'a> {
         (size, rest)
     }
 
+    /// GMQ-15.2: GMQCC's builtin number written as an expression, `parse_expression_leave`
+    /// of a constant, folded before the definition is made, its names resolved at global
+    /// scope; the uses of `uses` outside it, which are resolved later.
+    pub(in crate::resolve) fn fold_builtin_number<'u>(
+        &mut self,
+        file: FileId,
+        decl: &'u RawDecl,
+        uses: Vec<&'u RawUse>,
+    ) -> Vec<&'u RawUse> {
+        let Some(expr) = decl.builtin_expr.clone() else {
+            return uses;
+        };
+        let within = expr.syntax().span();
+        let (number_uses, rest): (Vec<&RawUse>, Vec<&RawUse>) = uses
+            .into_iter()
+            .partition(|u| u.span.start >= within.start && u.span.end <= within.end);
+        let number_uses: Vec<RawUse> = number_uses.into_iter().cloned().collect();
+        let read = SizeRead {
+            reader: SizeReader::BuiltinNumber,
+            flags: decl.flags,
+            written: &[],
+        };
+        let at = expr
+            .syntax()
+            .parent()
+            .map_or(within.start, |builtin| builtin.span().start);
+        if let Some(number) = self.fold_size(file, &expr, &number_uses, &read) {
+            self.index.builtin_numbers.insert((file, at), number);
+        }
+        rest
+    }
+
     /// FTEF-19.62, FTEF-6.36: the integer the size expression `expr` folds to, its names
     /// `uses` resolved at global scope, read as `read` says.
     pub(in crate::resolve) fn fold_size(

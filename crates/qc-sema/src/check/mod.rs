@@ -1011,6 +1011,9 @@ pub(crate) enum SizeReader {
     /// integer, or a float or double with no fraction, else "Value is not an integer constant"
     /// (FTEF-6.36).
     IntConstExpr,
+    /// GMQCC's builtin number written as an expression (GMQ-15.2): an integer, or a float
+    /// truncated to one, neither below 0.
+    BuiltinNumber,
 }
 
 impl SizeReader {
@@ -1026,6 +1029,20 @@ impl SizeReader {
                 return c
                     .eval_int()
                     .ok_or((Code::E0360, "Unable to evaluate to numeric constant"));
+            }
+            Self::BuiltinNumber => {
+                let number = match c.ty {
+                    ConstType::Integer => Some(c.i()),
+                    // `builtin_num = number->m_constval.vfloat;` truncates before `modff`.
+                    ConstType::Float => c.eval_int(),
+                    _ => {
+                        return Err((Code::E0209, "builtin number must be an integer constant"));
+                    }
+                };
+                return number.filter(|&n| n >= 0).ok_or((
+                    Code::E0209,
+                    "builtin number must be an integer greater than zero",
+                ));
             }
             Self::IntConstExpr => match c.ty {
                 ConstType::Integer | ConstType::Uint => Some(c.i()),
@@ -1043,6 +1060,10 @@ impl SizeReader {
         match self {
             Self::DefArray => (Code::E0366, "Array length is not a constant"),
             Self::IntConstExpr => (Code::E0262, "Value is not an integer constant"),
+            Self::BuiltinNumber => (
+                Code::E0209,
+                "builtin number must be a compile time constant",
+            ),
         }
     }
 }
@@ -1051,7 +1072,9 @@ impl SizeReader {
 /// scope by `reader` and folded. The size, when it is one.
 pub(crate) fn array_length(env: &mut dyn Env, expr: &ast::Expr, reader: SizeReader) -> Option<u32> {
     let mut checker = expr::Checker::new(env);
-    checker.global = true;
+    // GMQ-15.2: GMQCC builds a builtin number's expression without writing a statement, so
+    // nothing in it is an error of global scope; only its value is judged.
+    checker.global = reader != SizeReader::BuiltinNumber;
     checker.array_length(expr, reader).ok().flatten()
 }
 

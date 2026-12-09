@@ -974,6 +974,12 @@ impl Builtin {
         })
     }
 
+    /// GMQCC's builtin number written as a constant expression (GMQ-15.2).
+    #[must_use]
+    pub fn expression(&self) -> Option<Expr> {
+        child(&self.0)
+    }
+
     /// The builtin number: a float literal or frame macro reference.
     #[must_use]
     pub fn number(&self) -> Option<SyntaxToken> {
@@ -1147,6 +1153,40 @@ impl GotoStmt {
     #[must_use]
     pub fn label(&self) -> Option<SyntaxToken> {
         self.0.token_of(K::Name)
+    }
+
+    /// GMQCC's computed `goto (c) ? a : b;`: the expression choosing the label (GMQ-19.3).
+    #[must_use]
+    pub fn target(&self) -> Option<Expr> {
+        child(&self.0)
+    }
+
+    /// The labels it may jump to: its label, or each label its computed target names
+    /// (GMQ-19.3).
+    #[must_use]
+    pub fn labels(&self) -> Vec<SyntaxToken> {
+        fn arms(expr: &Expr, out: &mut Vec<SyntaxToken>) {
+            match expr {
+                Expr::Paren(paren) => {
+                    if let Some(inner) = paren.expr() {
+                        arms(&inner, out);
+                    }
+                }
+                Expr::Ternary(ternary) => {
+                    let (a, b) = ternary.arms();
+                    for arm in [a, b].into_iter().flatten() {
+                        arms(&arm, out);
+                    }
+                }
+                Expr::Name(name) => out.extend(name.name()),
+                _ => {}
+            }
+        }
+        let mut out: Vec<SyntaxToken> = self.label().into_iter().collect();
+        if let Some(target) = self.target() {
+            arms(&target, &mut out);
+        }
+        out
     }
 }
 

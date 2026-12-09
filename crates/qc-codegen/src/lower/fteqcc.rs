@@ -1342,17 +1342,49 @@ impl<'t> Fteqcc<'t, '_> {
             }
             // FTEF-18.23, GMQ-19.1: `goto name;` is a `GOTO` to the label, which may stand after
             // it.
-            Stmt::Goto => {
-                let name = self.tree.label(node).ok_or(Gap::Stmt(stmt))?;
-                let at = self.jump(Op::Goto, None);
-                self.gotos.push((at, name.to_owned()));
-            }
+            Stmt::Goto => match node.children.as_slice() {
+                [target] => self.computed_goto(self.node(*target)?)?,
+                _ => {
+                    let name = self.tree.label(node).ok_or(Gap::Stmt(stmt))?;
+                    let at = self.jump(Op::Goto, None);
+                    self.gotos.push((at, name.to_owned()));
+                }
+            },
             Stmt::Return | Stmt::Asm => {
                 return Err(Gap::Stmt(stmt).into());
             }
         }
         self.live = None;
         Ok(())
+    }
+
+    /// GMQ-19.3: a computed `goto`'s target: a ternary the jump the check chose on its condition
+    /// to its second arm, each arm a computed `goto` (a constant condition, which the check
+    /// folded, has only the arm it takes); a name a `GOTO` to its label.
+    fn computed_goto(&mut self, node: &Node) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::Goto);
+        match (node.kind, node.children.as_slice()) {
+            (Kind::Expr(Expr::Ternary), [_, taken]) => self.computed_goto(self.node(*taken)?),
+            (Kind::Expr(Expr::Ternary), [condition, then, otherwise]) => {
+                let op = node.typed.opcode.ok_or(gap)?;
+                let test = self.test(
+                    self.node(*condition)?,
+                    op,
+                    NotBefore::Droppable,
+                    LiveCall::Copied,
+                )?;
+                self.computed_goto(self.node(*then)?)?;
+                self.land(test);
+                self.computed_goto(self.node(*otherwise)?)
+            }
+            (Kind::Expr(Expr::Name), []) => {
+                let name = self.tree.label(node).ok_or(gap)?;
+                let at = self.jump(Op::Goto, None);
+                self.gotos.push((at, name.to_owned()));
+                Ok(())
+            }
+            _ => Err(gap.into()),
+        }
     }
 
     /// FTEF-32.4: a local's declarator: the local made where the next statement goes, then
@@ -4340,11 +4372,10 @@ impl<'t> Fteqcc<'t, '_> {
             }
             // FTEF-16.7: `+e` is the operand unchanged.
             Kind::Expr(Expr::Unary(Some(UnaryOp::Plus))) => self.value(self.only_child(node)?),
-            // GMQ-28.1: `_length e` is the float constant the check made of it.
-            Kind::Expr(Expr::Unary(Some(UnaryOp::Length))) => {
-                let gap = Gap::Expr(Expr::Unary(Some(UnaryOp::Length)));
-                let length = node.typed.constant.ok_or(gap)?;
-                Ok(self.make(length, gap)?.0)
+            // FTEF-30.11, GMQ-28.1: `_length(e)` and GMQCC's `_length e` are the constant the
+            // check made of them.
+            Kind::Expr(Expr::Length) if let Some(length) = node.typed.constant => {
+                Ok(self.make(length, Gap::Expr(Expr::Length))?.0)
             }
             // FTEF-30.11: `sizeof(TYPE)` is an unsigned constant, its immediate.
             Kind::Expr(Expr::Sizeof) if node.typed.constant.is_some() && self.of_type(node)? => {

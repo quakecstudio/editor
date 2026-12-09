@@ -82,6 +82,9 @@ pub struct RawDecl {
     pub size_expr: Option<ast::Expr>,
     /// The types the size expression's casts and `sizeof`s write, by where each starts.
     pub size_types: Vec<(usize, Type)>,
+    /// GMQCC's builtin number written as an expression, which the check stage folds
+    /// (GMQ-15.2).
+    pub builtin_expr: Option<ast::Expr>,
     /// For an aggregate initialiser, the first token inside its braces and its span: a
     /// two-dimensional array needs a `{` there (FTEF-19.8).
     pub aggregate_first: Option<(String, Span)>,
@@ -354,6 +357,7 @@ impl RawDecl {
             inner_dims: Vec::new(),
             size_expr: None,
             size_types: Vec::new(),
+            builtin_expr: None,
             aggregate_first: None,
             aggregate: None,
             params: Vec::new(),
@@ -1310,6 +1314,10 @@ impl Type {
                 super::body::written_types(expr.syntax(), cx)
             });
             raw.aggregate = raw_aggregate(&declarator, init.as_ref(), cx);
+            raw.builtin_expr = match &init {
+                Some(ast::Initializer::Builtin(builtin)) => builtin.expression(),
+                _ => None,
+            };
             if let Some(ast::Initializer::Aggregate(agg)) = &init {
                 raw.aggregate_first =
                     agg.syntax()
@@ -1358,8 +1366,8 @@ impl Type {
     }
 }
 
-/// The names a value or aggregate initialiser uses, in source order (FTE-10.2, QC-12.5); a
-/// body's and a builtin's are none.
+/// The names a value or aggregate initialiser uses, in source order (FTE-10.2, QC-12.5), and
+/// those of GMQCC's builtin number written as an expression (GMQ-15.1); a body's are none.
 pub(super) fn lower_initializer_uses(
     init: Option<&ast::Initializer>,
     cx: Cx<'_>,
@@ -1368,7 +1376,12 @@ pub(super) fn lower_initializer_uses(
     match init {
         Some(ast::Initializer::Value(expr)) => lower_expr(expr, cx, uses),
         Some(ast::Initializer::Aggregate(agg)) => lower_aggregate(agg, cx, uses),
-        Some(ast::Initializer::Body(_) | ast::Initializer::Builtin(_)) | None => {}
+        Some(ast::Initializer::Builtin(builtin)) => {
+            if let Some(expr) = builtin.expression() {
+                lower_expr(&expr, cx, uses);
+            }
+        }
+        Some(ast::Initializer::Body(_)) | None => {}
     }
 }
 

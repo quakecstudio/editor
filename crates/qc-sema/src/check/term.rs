@@ -632,7 +632,12 @@ impl Checker<'_> {
                     let message = "_length(string) requires an initialised constant".to_owned();
                     self.fatal(Code::E0334, span, message)
                 }
-                (None, Constness::Known(_) | Constness::Opaque) => Ok(member::length()),
+                // `QCC_SRef_EvalConst(d)` of a constant definition is its string.
+                (None, Constness::Known(_) | Constness::Opaque) => Ok(value
+                    .sym
+                    .def()
+                    .and_then(|def| self.env.string_bytes(def))
+                    .map_or_else(member::length, |bytes| length(bytes.len()))),
             },
             Some(Etype::Vector) => Ok(length(3)),
             _ => {

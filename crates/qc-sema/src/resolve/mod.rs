@@ -206,6 +206,9 @@ pub struct ModuleIndex {
     /// The definitions the attribute `alias` gives, each with what it names (FTEF-21.9,
     /// GMQ-16.3).
     pub(crate) def_aliases: HashMap<DefId, AliasOf>,
+    /// GMQCC's builtin numbers written as expressions, folded, by the file and the start of
+    /// the builtin initialiser (GMQ-15.2).
+    pub(crate) builtin_numbers: HashMap<(FileId, usize), u32>,
 }
 
 /// What a definition the attribute `alias` gives names (FTEF-21.9, GMQ-16.3).
@@ -464,6 +467,13 @@ impl ModuleIndex {
     #[must_use]
     pub fn accumulates(&self, def: DefId) -> bool {
         self.accumulated.contains(&def)
+    }
+
+    /// The builtin number GMQCC's builtin initialiser at `at` of `file` folds to, when it is
+    /// written as an expression (GMQ-15.2).
+    #[must_use]
+    pub fn builtin_number(&self, file: FileId, at: usize) -> Option<u32> {
+        self.builtin_numbers.get(&(file, at)).copied()
     }
 
     /// What the definition `def` names, when the attribute `alias` gives it (FTEF-21.9,
@@ -1554,6 +1564,12 @@ impl<'a> Resolver<'a> {
                 if let Some(size) = size {
                     self.folded_sizes.insert(decl.span.start, size);
                 }
+                // GMQ-15.2: a builtin number written as an expression is folded too.
+                let uses = if last {
+                    self.fold_builtin_number(file_id, decl, uses)
+                } else {
+                    uses
+                };
                 let pending = self.declare_top_level(file_id, decl);
                 // FTEF-14.93: a body or a builtin makes a function.
                 if proto.is_none()

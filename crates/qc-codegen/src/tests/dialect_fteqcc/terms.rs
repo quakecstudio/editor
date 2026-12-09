@@ -468,3 +468,20 @@ fn integer_nots_lower() {
         assert_eq!(report.lowered, 4, "{pragma}: {report:?}");
     }
 }
+
+// spec FTEF-30.11: `_length(e)` is the integer constant of a defined array's length, a
+// constant string's bytes and a vector's 3
+#[test]
+fn length_is_an_integer_immediate() {
+    let p = fte_progs(
+        "float arr[4]; const string s = \"abc\"; vector v; __int n;\n\
+         void() f = { n = _length(arr); n = _length(s); n = _length(v); };\n",
+    );
+    let n = global(&p, "n");
+    let stored: Vec<u32> = body(&p, "f")
+        .iter()
+        .filter(|s| s.b == n)
+        .map(|s| words(&p, s.a, 1)[0])
+        .collect();
+    assert_eq!(stored, [4, 3, 3]);
+}

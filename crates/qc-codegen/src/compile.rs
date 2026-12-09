@@ -728,6 +728,14 @@ impl<'a> Compiler<'a> {
                 let whole = builtin.span;
                 let number = match builtin.number {
                     Some(number) => number.value.at(number.span)?,
+                    // GMQ-15.2: GMQCC's number written as an expression, which the model
+                    // folded.
+                    None if let Some(folded) =
+                        self.index.builtin_number(self.file, whole.start) =>
+                    {
+                        i32::try_from(folded)
+                            .map_err(|_| Abort::Internal(Internal::TooLarge, whole))?
+                    }
                     // FTE-17.5: FTEQCC binds builtin 0 when it reads a string or a name in
                     // place of the number; the parser refuses any other builtin without one.
                     None => 0,

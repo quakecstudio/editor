@@ -1799,7 +1799,12 @@ impl Parser<'_> {
     pub(super) fn goto_stmt(&mut self) {
         self.start_node(K::GotoStmt);
         self.bump_as(K::GotoKw);
-        self.name();
+        // GMQ-19.3: GMQCC's computed `goto`, an expression after `goto (`.
+        if self.dialect == qc_lexer::Dialect::Gmqcc && self.at(K::LParen) {
+            self.expression();
+        } else {
+            self.name();
+        }
         self.end_statement();
         self.finish_node();
     }

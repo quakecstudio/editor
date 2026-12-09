@@ -155,10 +155,13 @@ impl Checker<'_> {
                     self.emission.layout.label(name.text_lossless());
                 }
             }
-            ast::Stmt::Goto(s) => {
-                let name = s.label().map_or_default(|t| t.text_lossless());
-                self.emission.layout.goto(name, line);
-            }
+            ast::Stmt::Goto(s) => match s.target() {
+                Some(target) => self.computed_goto(&target, line)?,
+                None => {
+                    let name = s.label().map_or_default(|t| t.text_lossless());
+                    self.emission.layout.goto(name, line);
+                }
+            },
             ast::Stmt::Thinktime(s) => self.thinktime(s, line)?,
             ast::Stmt::Exit(_) => {
                 self.jump(Step::Done, None, line);
@@ -323,6 +326,74 @@ impl Checker<'_> {
         if let Some(op) = self.record.branch_chosen.take() {
             self.record.opcodes.insert((span.start, span.end), op);
         }
+    }
+
+    /// GMQ-19.3: GMQCC's computed `goto`, `parse_goto_computed`: a ternary is an `if` of its
+    /// condition whose arms are each a computed `goto` (`new ast_ifthen(parser_ctx(parser),
+    /// cond, on_true, on_false)`), a constant condition taking the one arm; a name is a `goto`
+    /// to the label, which must be read already (`parser_find_label`), else "unexpected
+    /// identifier: NAME"; anything else is "invalid goto expression".
+    fn computed_goto(&mut self, target: &ast::Expr, line: u32) -> Result<(), Fatal> {
+        let span = target.syntax().span();
+        match target {
+            ast::Expr::Paren(paren) => match paren.expr() {
+                Some(inner) => self.computed_goto(&inner, line),
+                None => self.invalid_goto(span),
+            },
+            ast::Expr::Ternary(ternary) => {
+                let (Some(a), Some(b)) = ternary.arms() else {
+                    return self.invalid_goto(span);
+                };
+                let open = self.record.tree.open();
+                let condition = ternary.condition();
+                let condition_span = condition.as_ref().map_or(span, |c| c.syntax().span());
+                let value = self.condition(condition.as_ref())?;
+                match self.constant_zero(&value) {
+                    Some(zero) => self.computed_goto(if zero { &b } else { &a }, line)?,
+                    None => {
+                        self.branch(&value, Jump::IfNot, condition_span)?;
+                        self.record_jump(span);
+                        let otherwise = self.jump(Step::Branch, None, line);
+                        self.computed_goto(&a, line)?;
+                        let here = self.here();
+                        self.emission.layout.patch(otherwise, here);
+                        self.computed_goto(&b, line)?;
+                    }
+                }
+                let typed = tree::Typed {
+                    opcode: self.record.opcodes.get(&(span.start, span.end)).copied(),
+                    ..tree::Typed::default()
+                };
+                let kind = tree::Kind::Expr(tree::Expr::Ternary);
+                self.record.tree.close(open, kind, span, typed);
+                Ok(())
+            }
+            ast::Expr::Name(name) => {
+                let Some(label) = name.name().map(|token| token.text_lossless()) else {
+                    return self.invalid_goto(span);
+                };
+                if !self.emission.layout.has_label(&label) {
+                    let message = format!("unexpected identifier: {label}");
+                    self.env.report(Code::E0301, span, message);
+                    return self.invalid_goto(span);
+                }
+                let open = self.record.tree.open();
+                self.emission.layout.goto(label.clone(), line);
+                let kind = tree::Kind::Expr(tree::Expr::Name);
+                self.record
+                    .tree
+                    .close(open, kind, span, tree::Typed::default());
+                self.record.tree.name_label(label);
+                Ok(())
+            }
+            _ => self.invalid_goto(span),
+        }
+    }
+
+    /// GMQ-19.3: "invalid goto expression", which ends the statement.
+    fn invalid_goto(&mut self, span: Span) -> Result<(), Fatal> {
+        let message = "invalid goto expression".to_owned();
+        self.fatal(Code::E0308, span, message).map(drop)
     }
 
     /// FTEF-34.2: `if (e)`, `if not (e)` and `if !(e)`, whose constant condition generates no
@@ -1110,8 +1181,8 @@ fn own_jumps(body: &ast::FunctionBody) -> (Vec<String>, Vec<String>) {
     for node in body.syntax().descendants().filter(own) {
         if let Some(label) = ast::LabelStmt::cast(node.clone()).and_then(|s| s.name()) {
             labels.push(label.text_lossless());
-        } else if let Some(goto) = ast::GotoStmt::cast(node).and_then(|s| s.label()) {
-            gotos.push(goto.text_lossless());
+        } else if let Some(goto) = ast::GotoStmt::cast(node) {
+            gotos.extend(goto.labels().iter().map(|label| label.text_lossless()));
         }
     }
     (labels, gotos)

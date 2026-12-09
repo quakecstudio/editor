@@ -1083,6 +1083,20 @@ fn an_empty_line_after_a_continued_define_ends_it_under_gmqcc() {
     assert_eq!(touching(&out), r#"x1 "1" x #define D 1 D"#);
 }
 
+// spec GMQ-21.10: under GMQCC a `#` that does not start a line stays, and the macro after it is
+// expanded as anywhere else; FTEQCC drops the `#` and expands the name
+#[test]
+fn a_hash_before_a_macro_stays_under_gmqcc() {
+    let text = "#define N 3\nvoid p() = #N - 1;\n";
+    let mut loader = MemoryLoader::new();
+    loader.insert("a.qc", text.as_bytes());
+    let mut pp = Preprocessor::new(loader).with_dialect(Dialect::Gmqcc);
+    let out = pp.preprocess_file(Path::new("a.qc")).unwrap();
+    assert_eq!(touching(&out), "void p() = # 3 - 1;");
+    let (fteqcc, _) = fte(text);
+    assert_eq!(fteqcc, "void p() = 3 - 1;");
+}
+
 // spec GMQ-21.6: under GMQCC each argument is macro-expanded alone before it replaces its
 // parameter, as C's do, so a nested paste is of the expanded text: `P2(P2(x,y),z)` is `xyz`;
 // P99's emptiness test, which Xonotic's `MUTATOR_CALLHOOK` uses, then works

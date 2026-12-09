@@ -2246,9 +2246,20 @@ impl<'a> Parser<'a> {
         // FTE-23.1: FTEQCC's lexer reads a `#` as a token only right before `"`, `-`, a digit,
         // `)` or `,`; before anything else it is a macro use, an error with no such macro, as
         // the preprocessor has already read a macro's (FTE-23.10). The parser reports only the
-        // first error of a declaration, so this one is reported.
-        if self.fteqcc() && !colon && !self.hash_token_follows(opener) {
+        // first error of a declaration, so this one is reported. GMQCC's `#` is a token before
+        // anything (GMQ-21.10).
+        if self.dialect == Dialect::Fteqcc && !colon && !self.hash_token_follows(opener) {
             self.error(Code::E0209, "Bad builtin immediate");
+        }
+        // GMQ-15.2: under GMQCC a builtin number is a constant expression; one literal before
+        // the declaration's end stays the number token it is everywhere else.
+        let ends = self
+            .nth(1)
+            .is_some_and(|t| matches!(t.kind, K::Semicolon | K::Comma));
+        if self.dialect == Dialect::Gmqcc && !(self.at(K::FloatLit) && ends) {
+            self.expression();
+            self.finish_node();
+            return;
         }
         let number = self.current().map(|t| (t.kind, t.value));
         let binum = self

@@ -244,13 +244,21 @@ Xonotic: `common/notifications/all.qc`, `Local_Notification(..., ...count)`;
 ## GMQ-15 Builtin numbers
 
 **Source:** `doc/gmqcc.1`, COMPILE FLAGS, `-fexpressions-for-builtins`; on under `-std=gmqcc`
-(GMQ-1.4).
+(GMQ-1.4). `parser.cpp`, `parse_variable`, at the commit above.
 
 ### Behaviour
 
 - **GMQ-15.1** A builtin's number may be any constant expression. The manual: "Usually
   builtin-numbers are just immediate constants. With this flag expressions can be used, as long
   as they are compile-time constant"; its example `void printB() = #2-1;`.
+- **GMQ-15.2** `parse_variable` (`parser.cpp`) reads the number with `parse_expression_leave`.
+  One that is no constant value is "builtin number must be a compile time constant". An integer
+  is its value, and a float is converted to `int` first, `builtin_num =
+  number->m_constval.vfloat;`, so `#2.7` is builtin 2: the `modff` that follows sees an integer,
+  and its fraction is always 0. Any other type is "builtin number must be an integer constant",
+  and a number below 0 is "builtin number must be an integer greater than zero". 0 is accepted.
+  The source's own test is `tests/exprforbuiltins.qc`, `void print(string, ...) = #__LINE__ -
+  1;` on line 2.
 
 ## GMQ-16 Attributes
 
@@ -341,6 +349,19 @@ operator. Xonotic: `lib/compiler.qh` defines `QCC_SUPPORT_POW`.
 - **GMQ-19.2** `goto` may take a conditional choice between two labels.
   `tests/goto.qc`: `goto (x == y) ? label_1 : label_2;` goes to `label_2` while `x` is 1 and `y`
   is 2.
+- **GMQ-19.3** A computed `goto` is `goto` before a `(`: `parse_goto` reads an expression in which a
+  name may be a label (`parse_expression(parser, false, true)`, `with_labels`), and
+  `parse_goto_computed` makes of it a `goto` of a label, or of a ternary an `if` of its
+  condition whose two arms are each computed `goto`s again (`return new
+  ast_ifthen(parser_ctx(parser), cond, on_true, on_false);`); parentheses are passed through.
+  A label is found only once read (`var = parser_find_label(parser, parser_tokval(parser));`,
+  the labels the function has read so far), so a label after the `goto` is "unexpected
+  identifier: NAME" and then "invalid goto expression", as is an expression that is neither a
+  label nor a ternary of them (`goto (x + 1);`). A constant condition takes the one arm, as an
+  `if`'s does. Source: `parser.cpp`, `parse_goto`, `parse_goto_computed` and
+  `parse_sya_operand`, at the commit above; the pinned GMQCC prints those errors for `goto (x) ?
+  later : later; :later;` and `goto (x + 1);`, and runs `goto (x == 1) ? a1 : (x == 2) ? a2 :
+  a3;` to `a2` with `x` 2 (2026-12-09).
 
 ## GMQ-20 The corpus inventory
 
@@ -462,6 +483,11 @@ this should already be stringized").
   ` #define D 1`, is `E` as `x #define D 1`; FTEQCC keeps the line break there, "#define hacks
   however, require that it becomes foo\nbar\nmoo" (FTEF-14.24), and the line runs as a
   directive when `E` expands.
+- **GMQ-21.10** Under this dialect a `#` that does not start a line is written out as it is, and
+  a name after it is expanded as anywhere else: `ftepp_preprocess` reads `case '#': if
+  (!newline) { ftepp_out(ftepp, ftepp_tokval(ftepp), false); ftepp_next(ftepp); break; }`. So
+  `= #__LINE__ - 1;` on line 2 is `= # 2 - 1;`, a builtin number written as an expression
+  (GMQ-15.2). FTEQCC instead drops the `#` and expands the name after it (FTE-23.10).
 
 ## GMQ-22 Arrays of fields
 
