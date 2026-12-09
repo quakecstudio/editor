@@ -262,8 +262,6 @@ pub enum CompileError {
     /// The module has errors: the preprocessor's, the parser's, the semantic model's or the
     /// compiler's. Nothing is emitted (QC-24.5, QC-24.6).
     Diagnostics(Vec<FileDiagnostic>),
-    /// The module's dialect, GMQCC, which the compiler does not compile.
-    Dialect(Dialect),
     /// A compiled file of the input that [`Db::analyze_module`] did not read.
     NotAnalysed(FileId),
     /// The progs does not fit the version 6 format: more globals, statements or strings than
@@ -602,7 +600,6 @@ fn compile_lowered(
 ///
 /// # Errors
 ///
-/// - [`CompileError::Dialect`] when `db` is in the GMQCC dialect, which it does not compile.
 /// - [`CompileError::Diagnostics`] when the module has errors, the analysis's or the
 ///   compiler's.
 /// - [`CompileError::NotAnalysed`] when a compiled file of `input` was not analysed.
@@ -614,9 +611,6 @@ pub fn compile_module(
     input: &ModuleInput,
     name_of: impl Fn(FileId) -> String,
 ) -> Result<Compiled, CompileError> {
-    if db.dialect() == Dialect::Gmqcc {
-        return Err(CompileError::Dialect(db.dialect()));
-    }
     let analysis = db.analyze_module(input);
     let (errors, warnings): (Vec<FileDiagnostic>, Vec<FileDiagnostic>) = analysis
         .diagnostics()
@@ -825,7 +819,7 @@ fn locate(db: &Db, input: &ModuleInput, error: CompileError) -> CompileError {
                 internal,
             }
         }
-        CompileError::Dialect(_) | CompileError::NotAnalysed(_) | CompileError::Write(_) => error,
+        CompileError::NotAnalysed(_) | CompileError::Write(_) => error,
     }
 }
 

@@ -28,7 +28,7 @@ fn errors_are_located_in_the_source() {
 }
 
 #[test]
-fn the_vanilla_and_fteqcc_dialects_are_compiled_and_gmqcc_is_not() {
+fn every_dialect_is_compiled() {
     let compiled = |dialect: Dialect| {
         let mut db = Db::new();
         db.set_dialect(dialect);
@@ -45,10 +45,7 @@ fn the_vanilla_and_fteqcc_dialects_are_compiled_and_gmqcc_is_not() {
     };
     assert!(compiled(Dialect::Vanilla).is_ok());
     assert!(compiled(Dialect::Fteqcc).is_ok());
-    assert_eq!(
-        compiled(Dialect::Gmqcc),
-        Err(CompileError::Dialect(Dialect::Gmqcc))
-    );
+    assert!(compiled(Dialect::Gmqcc).is_ok());
 }
 
 // spec QC-25.4: each function's record names its file as the build names it, and a parse error
