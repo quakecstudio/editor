@@ -32,7 +32,9 @@ fail on a case-sensitive file system says so on macOS and Windows too (PRJ-7). A
 opens its files by DOS rules, as PreQCC does (`dialect = "preqcc"`, PRJ-2.17), opens a name in
 any case on every host, ends each file at its first Ctrl-Z and gives no W0402 (PRJ-7.4). A
 module's `fixed` names keep the value its `defines` give them: a file's `#define`, `#append` or
-`#undef` of one changes nothing (PRJ-5.19).
+`#undef` of one changes nothing (PRJ-5.19). A GMQCC module reads GMQCC's settings file,
+`gmqcc.ini`, in its source's directory, each setting an option after the module's own and
+GMQCC's message of the file warning W0403 (PRJ-2.19, GMQ-35).
 
 Written from the spec, not ported. Output paths follow
 [ADR-0008](../../docs/adr/0008-game-directories.md): `build/<mod>/progs.dat` and so on, in the

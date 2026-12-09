@@ -212,6 +212,27 @@ impl Checker<'_> {
             return Ok(());
         }
         let Some(expr) = s.value() else {
+            // GMQ-34.6: GMQCC's `parse_return`, "return without value" before any `return =`.
+            if self.env.gmqcc() {
+                if !void
+                    && ret != Type::Unknown
+                    && !self.returned
+                    && !self.env.return_assigned_before()
+                {
+                    let message = "return without value".to_owned();
+                    match self.env.missing_return_values() {
+                        qc_preproc::GmqccReport::Off => {}
+                        qc_preproc::GmqccReport::Warning => {
+                            self.env.report(Code::W0325, span, message);
+                        }
+                        qc_preproc::GmqccReport::Werror | qc_preproc::GmqccReport::Error => {
+                            self.env.report(Code::E0386, span, message);
+                        }
+                    }
+                }
+                self.jump(Step::Return, None, line);
+                return Ok(());
+            }
             if !void && ret != Type::Unknown {
                 let message = format!("'{name}' returned nothing, expected {ret_name}");
                 if large {
@@ -813,26 +834,10 @@ impl Checker<'_> {
             self.jump(Step::Branch, Some(at), line);
             return Ok(());
         }
-        let op = match etype {
-            Etype::Float => Op::EqF,
-            Etype::Entity => Op::EqE,
-            Etype::Vector => Op::EqV,
-            Etype::String => Op::EqS,
-            Etype::Function | Etype::Field => Op::EqFnc,
-            Etype::Pointer => Op::EqP,
-            Etype::Integer | Etype::Uint => Op::EqI,
-            Etype::Int64 | Etype::Uint64 => Op::EqI64,
-            Etype::Double => Op::EqD,
-            Etype::Variant
-            | Etype::Struct
-            | Etype::Union
-            | Etype::Void
-            | Etype::Boolean
-            | Etype::Enum => {
-                return self
-                    .fatal(Code::E0343, span, "Bad switch type".to_owned())
-                    .map(drop);
-            }
+        let Some(op) = etype.switch_eq() else {
+            return self
+                .fatal(Code::E0343, span, "Bad switch type".to_owned())
+                .map(drop);
         };
         self.emit(op, value, case, span)?;
         self.jump(Step::Branch, Some(at), line);
@@ -850,18 +855,10 @@ impl Checker<'_> {
         at: Mark,
     ) -> Result<(), Fatal> {
         let line = self.env.line(span);
-        let (ge, le, and) = match etype {
-            Etype::Float => (Op::GeF, Op::LeF, Op::AndF),
-            Etype::Double => (Op::GeD, Op::LeD, Op::AndF),
-            Etype::Integer => (Op::GeI, Op::LeI, Op::AndI),
-            Etype::Uint => (Op::GeU, Op::LeU, Op::AndI),
-            Etype::Int64 => (Op::GeI64, Op::LeI64, Op::AndI),
-            Etype::Uint64 => (Op::GeU64, Op::LeU64, Op::AndI),
-            _ => {
-                let message = "switch caserange MUST be a float or integer".to_owned();
-                self.env.report(Code::W0260, span, message);
-                return Ok(());
-            }
+        let Some((ge, le, and)) = etype.case_range() else {
+            let message = "switch caserange MUST be a float or integer".to_owned();
+            self.env.report(Code::W0260, span, message);
+            return Ok(());
         };
         let above = self.emit(ge, value, min, span)?;
         let below = self.emit(le, value, max, span)?;
@@ -1111,6 +1108,11 @@ impl Checker<'_> {
         } else {
             PendingReturn::Unset
         };
+        // GMQ-34.1: GMQCC's code generation reports a function's end, and its statements no
+        // block reaches, in place of FTEQCC's.
+        if self.env.gmqcc() {
+            return;
+        }
         let line = self.env.line(span);
         let layout = std::mem::take(&mut self.emission.layout);
         let name = self.function.name.clone();

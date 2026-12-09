@@ -392,6 +392,10 @@ impl<'a> Resolver<'a> {
                 locals: &body.locals,
                 naming,
             };
+            // GMQ-34.1: GMQCC makes the function when its body starts.
+            env.resolver
+                .generation
+                .push(super::generation::Generated::Body(owner, file));
             let typed = check_body(&mut env, syntax);
             if let Some(earlier) = self.index.bodies.insert(owner, typed) {
                 self.index.earlier_bodies.push((owner, earlier));
@@ -943,6 +947,7 @@ impl<'a> Resolver<'a> {
                     }
                     self.use_defs.insert(use_.span.start, def);
                     self.index.refs.push(Reference { location, def });
+                    self.name_intrinsic(def, location);
                 }
                 Found::Nothing => {}
                 Found::Intrinsic => {

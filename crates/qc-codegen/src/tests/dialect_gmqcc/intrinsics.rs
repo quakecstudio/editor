@@ -4,7 +4,7 @@
 
 use qc_progs::ProgsFile;
 
-use crate::tests::{body, gmq_std_progs, immediate, immediate_string, string};
+use crate::tests::{body, compile_with, gmq_std_progs, immediate, immediate_string, string};
 
 /// Whether `progs` has a function with code named `name`.
 fn has_function(progs: &ProgsFile, name: &str) -> bool {
@@ -77,5 +77,26 @@ fn debug_typestring_is_the_type_s_string() {
     );
     for text in ["float", "void()", "vector", ".float", "float[3]"] {
         immediate_string(&out, text);
+    }
+}
+
+// spec GMQ-33.8: `atanh`'s end reached fails it under `-std=gmqcc`; as a warning, the program is
+// written with its function, and the one it calls
+#[test]
+fn atanh_is_written_when_its_end_only_warns() {
+    let text = "float x;\nvoid f() { x = __builtin_atanh(x); };\n";
+    let files = [("t.qc", text)];
+    let failed = compile_with(qc_sema::Dialect::Gmqcc, &files, &["-std=gmqcc"]);
+    assert!(failed.is_err());
+    for args in [
+        ["-std=gmqcc", "-Wno-error"],
+        ["-std=gmqcc", "-Wno-missing-return-values"],
+    ] {
+        let written = compile_with(qc_sema::Dialect::Gmqcc, &files, &args);
+        let Ok(written) = written else {
+            panic!("{args:?}: {written:?}");
+        };
+        assert!(has_function(&written.progs, "__builtin_atanh"), "{args:?}");
+        assert!(has_function(&written.progs, "__builtin_log"), "{args:?}");
     }
 }

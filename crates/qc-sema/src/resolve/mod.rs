@@ -56,6 +56,7 @@ mod aggregate;
 mod body;
 mod check_env;
 mod crc;
+mod generation;
 mod global;
 mod init;
 mod intrinsics;
@@ -846,6 +847,9 @@ pub struct ResolveOptions {
     /// Whether the module's first file declares the GMQCC intrinsics it names (GMQ-33.1),
     /// whose definitions are intrinsics, folded as GMQCC folds them.
     pub intrinsics: Intrinsics,
+    /// Under GMQCC, what the command line sets for the checks its code generation makes
+    /// (GMQ-34).
+    pub gmqcc: qc_preproc::GmqccCodegen,
 }
 
 /// Resolves a module from its files' lowered declarations, in compilation order (QC-23.3).
@@ -1074,6 +1078,8 @@ impl Sources<'_> {
             builtin_functions: HashMap::new(),
             intrinsics: options.intrinsics,
             wanted_intrinsics: Vec::new(),
+            gmqcc: options.gmqcc,
+            generation: Vec::new(),
             members: files
                 .iter()
                 .flat_map(|f| f.members.iter().cloned())
@@ -1307,6 +1313,10 @@ struct Resolver<'a> {
     /// Each GMQCC intrinsic the module names that no file declares, where it is first named
     /// (GMQ-33.1).
     wanted_intrinsics: Vec<(Intrinsic, Location)>,
+    /// Under GMQCC, what the command line sets for its code generation's checks (GMQ-34).
+    gmqcc: qc_preproc::GmqccCodegen,
+    /// The functions GMQCC generates, in the order it made them (GMQ-34.1).
+    generation: Vec<generation::Generated>,
     /// The field names of every struct and accessor the module defines (FTE-14.1, FTEF-6,
     /// FTEF-10).
     members: HashSet<String>,
@@ -1656,6 +1666,7 @@ impl<'a> Resolver<'a> {
     fn finish(mut self) -> ModuleIndex {
         self.check_undefined_functions();
         self.make_intrinsics();
+        self.generate_functions();
         self.record_shapes();
         let parents: HashMap<DefId, DefId> = self
             .class_names

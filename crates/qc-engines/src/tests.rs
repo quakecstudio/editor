@@ -26,7 +26,11 @@ fn module(dialect: Dialect, files: &[&str]) -> (Vec<Parse>, ModuleIndex) {
         .iter()
         .map(|f| qc_syntax::parse_with(f.as_bytes(), dialect))
         .collect();
-    let lowered: Vec<_> = parses.iter().map(|p| lower_file(p, dialect)).collect();
+    let lowered: Vec<_> = parses
+        .iter()
+        .enumerate()
+        .map(|(i, p)| lower_file(p, dialect, qc_sema::FileId::new(i)))
+        .collect();
     let options = ResolveOptions {
         dialect,
         ..ResolveOptions::default()

@@ -331,6 +331,31 @@ fn a_call_of_a_call_ends_the_expression() {
     );
 }
 
+// spec FTEF-32.40: a field or an element read from a call's value is called no further, unless
+// it is in parentheses; read, it is a value as any
+#[test]
+fn a_call_of_a_call_s_field_ends_the_expression() {
+    let program = |statement: &str| {
+        diags(&format!(
+            "#pragma target fte\nentity self; .void() th; .float fl;\n\
+             entity() fe = {{ return self; }};\n\
+             class C {{ void C(void); virtual void Draw(void); }};\n\
+             void C::C(void) {{}}\nvoid C::Draw(void) {{}}\n\
+             C() fc = {{ return (C)self; }};\nvoid() t = {{ {statement} }};\n"
+        ))
+    };
+    for refused in ["fe().th();", "fc().Draw();"] {
+        assert_eq!(
+            program(refused),
+            [d(Code::E0204, "expected ;, found (")],
+            "{refused}"
+        );
+    }
+    for accepted in ["float x = fe().fl;", "(fe().th)();", "self.th();"] {
+        assert_eq!(program(accepted), [], "{accepted}");
+    }
+}
+
 // spec FTEF-32.9: an argument left empty passes its parameter's default, freeing its reference
 // once too often
 // spec QCD-4.76: E0375 "Default value not specified for implicit argument N"

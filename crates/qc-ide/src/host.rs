@@ -226,6 +226,8 @@ pub struct AnalysisHost<L> {
     /// What the open project's file gives for the mod's own files: its title (PRJ-2.15), its
     /// actions (PRJ-2.16) and the file itself.
     mod_files: ModFiles,
+    /// The GMQCC settings files the project's modules look for or read (PRJ-2.19).
+    settings_files: Vec<PathBuf>,
 }
 
 /// What a project's `quakec.toml` gives for the files a mod ships beside its programs.
@@ -276,6 +278,7 @@ impl<L: Loader> AnalysisHost<L> {
             overlays: HashMap::new(),
             base: None,
             mod_files: ModFiles::default(),
+            settings_files: Vec::new(),
         }
     }
 
@@ -359,9 +362,15 @@ impl<L: Loader> AnalysisHost<L> {
             return Ok(());
         }
         let mut old = std::mem::take(&mut self.modules);
+        self.settings_files.clear();
         let result = match opened {
             Ok(Some((project, manifest_text))) => {
                 self.add_project(&project, &mut old);
+                self.settings_files = project
+                    .modules
+                    .iter()
+                    .flat_map(|module| module.settings_files.iter().cloned())
+                    .collect();
                 self.mod_files = ModFiles {
                     manifest: project.manifest,
                     manifest_text,
@@ -385,7 +394,7 @@ impl<L: Loader> AnalysisHost<L> {
         let orphans: Vec<PathBuf> = self
             .overlays
             .keys()
-            .filter(|path| !is_project_file(path) && !self.is_compiled(path))
+            .filter(|path| !self.shapes_project(path) && !self.is_compiled(path))
             .cloned()
             .collect();
         for path in orphans {
@@ -526,6 +535,12 @@ impl<L: Loader> AnalysisHost<L> {
         }
     }
 
+    /// Whether editing `path` changes the project's modules, their files or their options: a
+    /// project file, or a module's GMQCC settings file (PRJ-2.19).
+    fn shapes_project(&self, path: &Path) -> bool {
+        is_project_file(path) || self.settings_files.iter().any(|file| file == path)
+    }
+
     /// Whether a project module compiles `path`.
     fn is_compiled(&self, path: &Path) -> bool {
         self.modules
@@ -545,7 +560,7 @@ impl<L: Loader> AnalysisHost<L> {
     pub fn set_overlay(&mut self, path: &Path, text: &[u8]) -> Result<(), ProjectError> {
         let path = normalize(path);
         let before = self.overlays.insert(path.clone(), text.to_vec());
-        if is_project_file(&path) {
+        if self.shapes_project(&path) {
             return self.reload();
         }
         let before = before.or_else(|| self.loader.load(&path).ok());
@@ -590,7 +605,7 @@ impl<L: Loader> AnalysisHost<L> {
         }
         self.modules
             .retain(|m| !(m.origin == Origin::Unlisted && m.files.first() == Some(&path)));
-        if is_project_file(&path) {
+        if self.shapes_project(&path) {
             return self.reload();
         }
         let text = self.loader.load(&path).unwrap_or_default();

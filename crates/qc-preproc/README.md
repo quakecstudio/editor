@@ -105,9 +105,16 @@ ends, as the preprocessor reads on after it, and `relex_from` lexes the text fro
 the preprocessor does; the syntax tree groups its directive lines with them (`fte_line.rs`,
 FTEF-14.51).
 
+`GmqccCodegen` reads GMQCC's command line for its code generation's checks (GMQ-34.1), and
+`GmqccConfig` reads the settings file GMQCC reads after it, `gmqcc.ini` (GMQ-35), each setting
+written as the option that makes it. GMQCC
+(graphitemaster/gmqcc@`888ad563c7ff825ef049105adc9142e46a7cfb83`) is ported here behaviour only,
+under ADR-0017, its MIT notice kept in [`LICENSE-gmqcc.txt`](LICENSE-gmqcc.txt).
+
 - **Layer:** L2 syntax. It depends on `qc-lexer`, and on `qc-progs` for the opcodes and targets its pragmas choose.
 - **Spec sections:** QC-8 and QC-9 in [`language.md`](../../docs/spec/language.md); FTEF-14 in
-  [`dialect-fteqcc.md`](../../docs/spec/dialect-fteqcc.md); the directive codes QCD-8 of
+  [`dialect-fteqcc.md`](../../docs/spec/dialect-fteqcc.md); GMQ-35 in
+  [`dialect-gmqcc.md`](../../docs/spec/dialect-gmqcc.md); the directive codes QCD-8 of
   [`language-diagnostics.md`](../../docs/spec/language-diagnostics.md); the loaders' case rules
   PRJ-7 in [`project-file.md`](../../docs/spec/project-file.md). A readiness run attributes only
   these sections to the crate, and every active statement of each is cited by a test here.
@@ -115,7 +122,8 @@ FTEF-14.51).
   reader of an FTEQCC or GMQCC file, PRJ-5.13 to PRJ-5.15 (`FteFileReader`), and the `#!` first
   line of a module's source, PRJ-4.10 (`qcc_load_as`), in
   [`project-file.md`](../../docs/spec/project-file.md).
-- **Also cited here, in sections another crate completes:** QC-27.5 (the `,`/`;` and
+- **Also cited here, in sections another crate completes:** GMQ-34.1 (GMQCC's options for its
+  code generation's checks), QC-27.5 (the `,`/`;` and
   frame-count divergence), QCD-2.6 and QCD-6.4 (the unknown-frame and frame-limit codes
   `qc-lexer` defines), QCD-2.8 and QCD-7.25 to QCD-7.27 (FTEQCC's frame macro diagnostics,
   FTEF-18.29), QCD-7.31 (the W0109 form of F303, FTEF-14.46), and QCD-7.2 (the W0102 "macro

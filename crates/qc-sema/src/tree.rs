@@ -324,6 +324,16 @@ pub enum Init {
     Other,
 }
 
+impl Init {
+    /// Whether the value is stored to the local as the function runs, an expression of its
+    /// block's: not when there is none, nor a `const` local's constant or a `static` local's
+    /// value, which is its initial value (`parse_variable`, GMQ-34.7).
+    #[must_use]
+    pub const fn is_stored(self) -> bool {
+        !matches!(self, Self::Absent | Self::Value | Self::StaticBody)
+    }
+}
+
 /// What a node is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -515,6 +525,15 @@ impl Tree {
     #[must_use]
     pub fn node(&self, id: NodeId) -> Option<&Node> {
         self.nodes.get(id.0)
+    }
+
+    /// Whether the body has a `return =` (FTEF-18.7), which under GMQCC gives the function's
+    /// end its value (`m_return_value`, GMQ-34.2).
+    #[must_use]
+    pub fn assigns_return(&self) -> bool {
+        self.nodes
+            .iter()
+            .any(|node| node.kind == Kind::Stmt(Stmt::ReturnSet))
     }
 
     /// The name the label or `goto` statement `node` names (FTEF-18.23, GMQ-19.1).

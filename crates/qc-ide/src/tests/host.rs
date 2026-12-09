@@ -360,3 +360,38 @@ fn a_directive_edit_while_the_project_does_not_open_keeps_the_analysis() {
     let text = "#include \"b.qh\"\nfloat x;\nvoid() f = { x = 1; };\n";
     assert!(host.set_overlay(&path("a.qc"), text.as_bytes()).is_ok());
 }
+
+// spec PRJ-2.19: a GMQCC module's settings file, as it is typed, sets the module's options:
+// editing it reads the project again
+#[test]
+fn editing_a_gmqcc_settings_file_reads_the_project_again() {
+    const GMQCC: &[(&str, &str)] = &[
+        (
+            "quakec.toml",
+            "[project]\ndialect = \"gmqcc\"\n\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
+        ),
+        ("gmqcc.ini", "[warnings]\nMISSING_RETURN_VALUES = 0\n"),
+    ];
+    let mut host = host(&ProjectSpec {
+        files: &[("a.qc", "float f() { };\n")],
+        extra: GMQCC,
+        ..ProjectSpec::default()
+    });
+    let codes = |host: &mut AnalysisHost<MemoryLoader>, file: &str| {
+        host.diagnostics(&path(file))
+            .iter()
+            .map(|d| d.code)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(codes(&mut host, "a.qc"), []);
+    assert_eq!(codes(&mut host, "gmqcc.ini"), [qc_diag::Code::W0403]);
+    host.set_overlay(&path("gmqcc.ini"), b"; none\n".as_ref())
+        .unwrap();
+    assert_eq!(
+        codes(&mut host, "a.qc"),
+        [qc_diag::Code::E0384, qc_diag::Code::E0385]
+    );
+    assert_eq!(codes(&mut host, "gmqcc.ini"), []);
+    host.remove_overlay(&path("gmqcc.ini")).unwrap();
+    assert_eq!(codes(&mut host, "a.qc"), []);
+}
