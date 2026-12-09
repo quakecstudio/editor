@@ -22,7 +22,7 @@ fn errors(text: &str) -> Vec<(Code, String)> {
 // spec GMQ-25.1: both operands of `**` are floats, or it is "invalid types used in exponentiation"
 #[test]
 fn exponentiation_takes_floats() {
-    let floats = "float x;\nvoid f() { x = x ** 2; };\n";
+    let floats = "float sqrt(float x) = #13;\nfloat x;\nvoid f() { x = x ** 2; };\n";
     assert_eq!(errors(floats), []);
     let vector = "vector v;\nfloat x;\nvoid f() { x = v ** 2; };\n";
     assert_eq!(

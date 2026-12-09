@@ -8092,6 +8092,10 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Internal::Unlowered.into());
         };
         let callee = self.callee(self.node(*callee)?)?;
+        // GMQ-33.6: `__builtin_debug_typestring(x)` is a string constant; `x` makes no code.
+        if node.typed.opcode.is_none() && node.typed.string.is_some() {
+            return self.literal(node);
+        }
         // FTEF-32.32, FTEF-32.17: a builtin of constants folds, its value a constant and no
         // call, once its arguments' statements are emitted: `floor(0 & f())` still calls `f`.
         if node.typed.opcode.is_none() && node.typed.constant.is_some() {

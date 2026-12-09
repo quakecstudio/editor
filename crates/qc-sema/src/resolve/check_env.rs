@@ -4,6 +4,7 @@
 //! definitions and types, the flags in force and the reporting under the warning settings.
 
 use crate::file_lists::Naming;
+use crate::intrinsic::Intrinsic;
 use crate::resolve::Init;
 use std::collections::HashMap;
 
@@ -706,6 +707,19 @@ impl Env for BodyEnv<'_, '_> {
             .builtin_functions
             .values()
             .any(|&builtin| builtin == def)
+    }
+
+    fn intrinsic(&mut self, intrinsic: Intrinsic, span: Span) -> Option<DefId> {
+        let def = self.resolver.intrinsic_def(intrinsic);
+        if def.is_none() {
+            let location = self.resolver.at(self.file, span);
+            self.resolver.want_intrinsic(intrinsic, location);
+        }
+        def
+    }
+
+    fn intrinsic_of(&self, def: DefId) -> Option<Intrinsic> {
+        self.resolver.intrinsic_of(def)
     }
 
     fn report(&mut self, code: Code, span: Span, message: String) {

@@ -47,6 +47,7 @@ use qc_syntax::ast::{self, AstNode as _};
 
 use crate::cast::{ConstType, Literal, Source};
 use crate::file_lists::Naming;
+use crate::intrinsic::Intrinsic;
 use crate::lower::LiteralValue;
 use crate::resolve::{AccessorFacts, FieldExpansion, Layout};
 use crate::symbol::{DefId, Definition};
@@ -121,6 +122,11 @@ pub(crate) trait Env {
     }
     /// Whether the function `def` is a builtin, initialised with a builtin number.
     fn builtin(&self, def: DefId) -> bool;
+    /// GMQ-33.1: the function of the GMQCC intrinsic `intrinsic`, which the code at `span`
+    /// calls; until the intrinsics' file declares it, noted as wanted and `None`.
+    fn intrinsic(&mut self, intrinsic: Intrinsic, span: Span) -> Option<DefId>;
+    /// GMQ-33.3: the GMQCC intrinsic `def` is the function of, which a call folds.
+    fn intrinsic_of(&self, def: DefId) -> Option<Intrinsic>;
     /// Whether `ty` is a strict enum, `enum class`, whose values no cast takes (FTEF-19.10).
     fn strict_enum(&self, ty: &Type) -> bool;
     /// Whether the field `def` is the module's first, at offset 0 (FTEF-31.17).

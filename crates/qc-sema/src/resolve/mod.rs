@@ -42,6 +42,7 @@ use crate::check::TypedBody;
 use crate::check::constant::Constant;
 use crate::expand::{MergeMark, OriginMap, ProtoPlan};
 use crate::file_lists::FileLists;
+use crate::intrinsic::{Intrinsic, IntrinsicFiles, Intrinsics};
 use crate::lower::{
     ArrayDim, BuiltinFunction, FileDecls, LiteralValue, RawBody, RawDecl, RawParam, RawParamInfo,
     RawUse, RawValue, StructMember, StructOrigin,
@@ -57,6 +58,7 @@ mod check_env;
 mod crc;
 mod global;
 mod init;
+mod intrinsics;
 mod merge;
 
 pub use merge::{MergedDef, MergedPart, MergedPlace, MergedProgs, MergedType};
@@ -154,6 +156,9 @@ pub struct ModuleIndex {
     pub(crate) class_names: HashMap<String, DefId>,
     /// Each FTEQCC class's parent, by the classes' type-name definitions.
     pub(crate) class_parents: HashMap<DefId, DefId>,
+    /// The files that make the GMQCC intrinsics the module names and no file declares
+    /// (GMQ-33.1), which a module is analysed again with.
+    pub(crate) intrinsic_files: Option<IntrinsicFiles>,
     /// FTEF-9.29: the function `CLASS::NAME` a body of each virtual member defines, by the
     /// member.
     pub(crate) virtual_functions: HashMap<DefId, DefId>,
@@ -838,6 +843,9 @@ pub struct ResolveOptions {
     /// for `extern` functions (FTEF-22.5); `None` when the module was not preprocessed, which
     /// checks none.
     pub target: Option<TargetFormat>,
+    /// Whether the module's first file declares the GMQCC intrinsics it names (GMQ-33.1),
+    /// whose definitions are intrinsics, folded as GMQCC folds them.
+    pub intrinsics: Intrinsics,
 }
 
 /// Resolves a module from its files' lowered declarations, in compilation order (QC-23.3).
@@ -1064,6 +1072,8 @@ impl Sources<'_> {
             literals: HashMap::new(),
             integer_items: HashMap::new(),
             builtin_functions: HashMap::new(),
+            intrinsics: options.intrinsics,
+            wanted_intrinsics: Vec::new(),
             members: files
                 .iter()
                 .flat_map(|f| f.members.iter().cloned())
@@ -1292,6 +1302,11 @@ struct Resolver<'a> {
     /// For each builtin number and engine name, the definition whose builtin function FTEQCC
     /// made first with them: the one a redeclaration with them reuses (FTE-23.17).
     builtin_functions: HashMap<BuiltinFunction, DefId>,
+    /// Whether the first file declares the GMQCC intrinsics (GMQ-33.1).
+    intrinsics: Intrinsics,
+    /// Each GMQCC intrinsic the module names that no file declares, where it is first named
+    /// (GMQ-33.1).
+    wanted_intrinsics: Vec<(Intrinsic, Location)>,
     /// The field names of every struct and accessor the module defines (FTE-14.1, FTEF-6,
     /// FTEF-10).
     members: HashSet<String>,
@@ -1640,6 +1655,7 @@ impl<'a> Resolver<'a> {
 
     fn finish(mut self) -> ModuleIndex {
         self.check_undefined_functions();
+        self.make_intrinsics();
         self.record_shapes();
         let parents: HashMap<DefId, DefId> = self
             .class_names

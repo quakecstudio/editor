@@ -915,6 +915,13 @@ impl<'a> Resolver<'a> {
                 }
                 (found, _) => found,
             };
+            // GMQ-33.2: under GMQCC a name no definition has may name an intrinsic.
+            let found = match found {
+                Found::Unknown if use_.scope.is_none() && self.profile.gmqcc() => {
+                    self.gmqcc_intrinsic(&use_.name, location)
+                }
+                found => found,
+            };
             match found {
                 Found::Def(def) => {
                     if let Some(f) = self.fact_mut(def) {

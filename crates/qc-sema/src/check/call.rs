@@ -23,6 +23,7 @@ use crate::check::reference::expected_after;
 use crate::check::term::string_immediate;
 use crate::check::{Constness, CvarValue, ParamFacts, PathList, RefStore, Reference, Sym, Value};
 use crate::file_lists::Naming;
+use crate::intrinsic::DEBUG_TYPESTRING;
 use crate::tree;
 use crate::ty::{FunctionType, ParamLabels, Passing, SimpleType, Type, VarargCount, VarargFloats};
 use crate::{MAX_PARMS, VECTOR_WORDS, VECTOR_WORDS_FLOAT, VECTOR_WORDS_INT};
@@ -357,6 +358,21 @@ impl Checker<'_> {
             .iter()
             .map(|value| value.and_then(Value::known))
             .collect();
+        // GMQ-33.3: a call of an intrinsic of constant arguments is C's `<math.h>` of them.
+        if let Some(intrinsic) = func.sym.def().and_then(|def| self.env.intrinsic_of(def)) {
+            let floats: Option<Vec<f32>> = constants
+                .iter()
+                .map(|constant| {
+                    constant.map(|c| {
+                        let [word, ..] = c.words();
+                        f32::from_bits(word)
+                    })
+                })
+                .collect();
+            if let Some(folded) = floats.and_then(|floats| intrinsic.fold(&floats)) {
+                return Ok(Value::constant(Constant::float(folded)));
+            }
+        }
         if let Some(folded) = fold::builtin_call(&name, &constants, floats) {
             return Ok(Value::constant(folded));
         }
@@ -844,6 +860,27 @@ impl Checker<'_> {
         Ok(value)
     }
 
+    /// GMQ-33.6: `__builtin_debug_typestring(x)`, the string constant `ast_type_to_string`
+    /// writes of `x`'s type, of which no code is made; with any other number of arguments the
+    /// error "intrinsic __builtin_debug_typestring requires exactly 1 parameter".
+    fn debug_typestring(&mut self, args: &[ast::Expr], span: Span) -> Checked {
+        let [arg] = args else {
+            let message = format!("intrinsic {DEBUG_TYPESTRING} requires exactly 1 parameter");
+            return self.fatal(Code::E0204, span, message);
+        };
+        let reference = self.expr(arg)?;
+        let mut text = reference.ty.gmqcc_name();
+        if let Some(count) = reference
+            .sym
+            .def()
+            .and_then(|def| self.env.array_length(def))
+        {
+            text = format!("{text}[{count}]");
+        }
+        let bytes = text.clone().into_bytes();
+        Ok(Self::string_constant(&text, Some(bytes)))
+    }
+
     /// [`Checker::intrinsic`]'s value, before it is known whether the call was one.
     fn intrinsic_value(
         &mut self,
@@ -880,6 +917,7 @@ impl Checker<'_> {
                 Ok(Some(string()))
             }
             "randomv" => self.randomv(args, call).map(Some),
+            DEBUG_TYPESTRING if self.env.gmqcc() => self.debug_typestring(args, span).map(Some),
             "entnum" => {
                 // `(e / 1i) / (nextent(world) / 1i)`, by the `nextent` builtin.
                 let entity = self.value(args.first().cloned())?;

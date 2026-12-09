@@ -38,7 +38,8 @@ progs (QC-26).
   (`compile/reacc.rs`); and the CRC `#forcecrc` and `CodeSys` force, FTEF-12.5 and FTEF-35.3.
   Under the GMQCC profile, the code GMQCC writes where it differs from FTEQCC's, of
   [`dialect-gmqcc.md`](../../docs/spec/dialect-gmqcc.md): GMQ-13, GMQ-15, GMQ-16, GMQ-19,
-  GMQ-22, GMQ-23 and GMQ-25 to GMQ-28, and the values of GMQ-31's enums.
+  GMQ-22, GMQ-23 and GMQ-25 to GMQ-28, the values of GMQ-31's enums, and GMQ-33's
+  intrinsics, folded or made as functions from the files the semantic model writes.
 - **Ported from:** id-Software/Quake-Tools@`c0d1b91c74eb654365ac7755bc837e497caaca73`,
   `qcc/pr_comp.c` (`PR_CompileFile`, `PR_ParseDefs`, `PR_ParseImmediateStatements`,
   `PR_ParseState`, `PR_ParseStatement`, `PR_Expression`, `PR_Term`, `PR_ParseValue`,

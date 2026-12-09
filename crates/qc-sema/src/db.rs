@@ -33,7 +33,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use qc_diag::{Code, Diagnostic};
+use qc_diag::{Code, Diagnostic, Severity};
 use qc_syntax::Parse;
 
 use crate::expand::ModuleMacro;
@@ -41,6 +41,7 @@ use crate::expand::{
     Files, MergeMark, ModuleInput, OriginMap, Preprocessed, ProtoPlan, Rendered, preprocess,
     settings_at,
 };
+use crate::intrinsic::Intrinsics;
 use crate::lower::{FileDecls, lower_file};
 use crate::order::FileOrder;
 use crate::resolve::{
@@ -48,6 +49,14 @@ use crate::resolve::{
     resolve_module,
 };
 use crate::symbol::{FileId, Location};
+
+/// The ids of the files that make the GMQCC intrinsics a module names (GMQ-33.1), their
+/// declarations and their definitions, past any a caller gives a file of its module graph.
+const INTRINSIC_FILES: [FileId; 2] = [FileId::new(usize::MAX - 1), FileId::new(usize::MAX)];
+
+/// The paths of the intrinsics' files, which a diagnostic or a function's `s_file` names.
+const INTRINSIC_DECLARATIONS: &str = "<gmqcc intrinsics>";
+const INTRINSIC_DEFINITIONS: &str = "<gmqcc intrinsic definitions>";
 
 /// How many times each memoized query actually ran, as opposed to being served from cache.
 ///
@@ -76,6 +85,9 @@ pub struct ModuleAnalysis {
     /// The options the module was resolved with, which a compiler resolving the expansion
     /// again uses too.
     pub options: ResolveOptions,
+    /// The files compiled, in order: the input's, and under GMQCC the intrinsics' files
+    /// before and after them when the module names any (GMQ-33.1).
+    pub compiled: Vec<FileId>,
 }
 
 impl ModuleAnalysis {
@@ -386,6 +398,7 @@ impl Db {
             case_insensitive: false,
             qcfuncs_off: false,
             target: None,
+            intrinsics: Intrinsics::Undeclared,
         };
         let index = Rc::new(resolve_module(&lowered, options));
         self.module = Some(Memo {
@@ -425,19 +438,80 @@ impl Db {
     /// edit re-parses only the files whose expansion it changed. The analysis is shared with
     /// the memo, not copied: a module's index is large, and an editor asks for it at every
     /// pause in typing.
+    ///
+    /// GMQ-33.1: under GMQCC, a module that names intrinsics no file declares is analysed
+    /// again with the files that make them, their declarations before its first file and their
+    /// definitions after its last; [`ModuleAnalysis::compiled`] lists the files then read.
     pub fn analyze_module(&mut self, input: &ModuleInput) -> Rc<ModuleAnalysis> {
-        let max_revision = self
-            .paths
-            .keys()
-            .map(|&f| self.file_revision(f))
-            .max()
-            .unwrap_or(Revision(0));
+        let max_revision = self.input_revision();
         if let Some(memo) = &self.analysis
             && memo.value.0 == *input
             && memo.computed_at >= max_revision
         {
             return Rc::clone(&memo.value.1);
         }
+        let mut analysis = self.analyze(input, Intrinsics::Undeclared);
+        let files = analysis.index.intrinsic_files().cloned();
+        match files {
+            Some(files) => {
+                let [declarations, definitions] = INTRINSIC_FILES;
+                self.set_intrinsic_file(declarations, INTRINSIC_DECLARATIONS, files.declarations);
+                self.set_intrinsic_file(definitions, INTRINSIC_DEFINITIONS, files.definitions);
+                let mut compiled = Vec::with_capacity(input.compiled.len().saturating_add(2));
+                compiled.push(declarations);
+                compiled.extend(input.compiled.iter().copied());
+                compiled.push(definitions);
+                let with_intrinsics = ModuleInput {
+                    compiled,
+                    ..input.clone()
+                };
+                analysis = self.analyze(&with_intrinsics, Intrinsics::DeclaredFirst);
+                // The intrinsics' own warnings, of names their parameters hide, are GMQCC's
+                // code's, which it does not print.
+                let own = |d: &FileDiagnostic| {
+                    INTRINSIC_FILES.contains(&d.file)
+                        && d.diagnostic.code.severity() == Severity::Warning
+                };
+                analysis.syntax.retain(|d| !own(d));
+                analysis.index.diagnostics.retain(|d| !own(d));
+            }
+            None => {
+                for file in INTRINSIC_FILES {
+                    self.paths.remove(&file);
+                    self.files.remove(&file);
+                }
+            }
+        }
+        let analysis = Rc::new(analysis);
+        self.analysis = Some(Memo {
+            value: (input.clone(), Rc::clone(&analysis)),
+            computed_at: max_revision,
+        });
+        analysis
+    }
+
+    /// The latest revision of a file with a path, the intrinsics' files aside, which the
+    /// analysis makes itself.
+    fn input_revision(&self) -> Revision {
+        self.paths
+            .keys()
+            .filter(|file| !INTRINSIC_FILES.contains(file))
+            .map(|&f| self.file_revision(f))
+            .max()
+            .unwrap_or(Revision(0))
+    }
+
+    /// Sets the intrinsics' file `file`, at `path`, to `text`, unless it has it already, so an
+    /// unchanged one is not read again.
+    fn set_intrinsic_file(&mut self, file: FileId, path: &str, text: String) {
+        if self.paths.contains_key(&file) && self.file_text(file) == text.as_bytes() {
+            return;
+        }
+        self.set_file(file, PathBuf::from(path), text.into_bytes());
+    }
+
+    /// The module `input` analysed once, with its first file declaring the intrinsics or not.
+    fn analyze(&mut self, input: &ModuleInput, intrinsics: Intrinsics) -> ModuleAnalysis {
         // FTEF-19.27: the prelude's files are the source form's `progs.src`, parsed as a
         // module's source; a file that is one no longer, or newly, is parsed again.
         let sources: HashSet<FileId> = input.prelude.iter().copied().collect();
@@ -565,18 +639,16 @@ impl Db {
             case_insensitive: command_line_flags.is_on(qc_preproc::FteFlag::Caseinsensitive),
             qcfuncs_off: !command_line_flags.is_on(qc_preproc::FteFlag::Qcfuncs),
             target: Some(preprocessed.target),
+            intrinsics,
         };
-        let analysis = Rc::new(ModuleAnalysis {
+        let analysis = ModuleAnalysis {
             index: sources.resolve_mapped(&decls, options),
             syntax,
             options,
-        });
+            compiled: input.compiled.clone(),
+        };
         self.macros = preprocessed.macros;
         self.remember_origins(input, preprocessed.files);
-        self.analysis = Some(Memo {
-            value: (input.clone(), Rc::clone(&analysis)),
-            computed_at: max_revision,
-        });
         analysis
     }
 

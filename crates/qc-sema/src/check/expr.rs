@@ -22,6 +22,7 @@ use crate::check::emulate::conversion_opcodes;
 use crate::check::etype::Etype;
 use crate::check::opcodes::{OpType, candidates, row};
 use crate::check::statement::Case;
+use crate::intrinsic::Intrinsic;
 use crate::tree;
 
 use crate::check::flow::Layout;
@@ -357,7 +358,7 @@ impl<'e> Checker<'e> {
     }
 
     /// A string constant whose text is `text` and whose bytes, if they were read, are `bytes`.
-    fn string_constant(text: &str, bytes: Option<Vec<u8>>) -> Value {
+    pub(super) fn string_constant(text: &str, bytes: Option<Vec<u8>>) -> Value {
         Value {
             text: Some(text.into()),
             bytes: bytes.map(Rc::from),
@@ -616,8 +617,8 @@ impl<'e> Checker<'e> {
 
     /// GMQCC's `a ** b` (GMQ-25): of two floats, or "invalid types used in exponentiation"
     /// (GMQ-25.1); of two constants, C's `powf` of them (GMQ-25.2); else a call of the program's
-    /// builtin `pow` (GMQ-25.3). With no such builtin it is GMQCC's own `pow`, which the model
-    /// does not make, so its value is not followed.
+    /// builtin `pow` (GMQ-25.3). With no such builtin it is a call of GMQCC's own `pow`, the
+    /// intrinsic (GMQ-33.1).
     fn power(&mut self, binary: &ast::BinaryExpr, lhs: &Value, rhs: &Value) -> Value {
         let span = binary
             .op_token()
@@ -637,7 +638,11 @@ impl<'e> Checker<'e> {
             let [b, ..] = b.words();
             return Value::constant(Constant::float(f32::from_bits(a).powf(f32::from_bits(b))));
         }
-        let pow = self.env.helper("pow").filter(|&pow| self.env.builtin(pow));
+        let pow = self
+            .env
+            .helper("pow")
+            .filter(|&pow| self.env.builtin(pow))
+            .or_else(|| self.env.intrinsic(Intrinsic::Pow, span));
         match pow {
             Some(pow) => self.helper_value(pow, &[lhs, rhs], &Value::of(float), span),
             None => Value::unknown(),

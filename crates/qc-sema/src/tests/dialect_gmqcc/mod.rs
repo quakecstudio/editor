@@ -7,6 +7,7 @@ mod builtin_numbers;
 mod enumerations;
 mod exponentiation;
 mod goto_and_labels;
+mod intrinsics;
 mod length_operator;
 mod other_standards;
 mod parameter_names;

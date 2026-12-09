@@ -756,3 +756,62 @@ those standards. The pinned FTEQCC (`fte-team/fteqw` at
   ("expected ;, found [" at `__VA_ARGS__##[0]`) and `perl-logic.qc` ("Unknown value
   \"__builtin_debug_typestring\""); id's qcc refuses `fieldparams.qc`'s builtins file,
   `defs.qh:6:"..." is not a type`. GMQCC's own dialect accepts each (GMQ-21.11, GMQ-30, GMQ-31).
+
+## GMQ-33 Intrinsics
+
+**Source:** `intrin.cpp`, the `intrinsics` table, `intrin::value`, `intrin::func_self`,
+`intrin::func_try`, `intrin::do_fold` and each intrinsic's builder; `parser.cpp`,
+`parse_sya_operand` (the identifier's lookup) and `parser_close_call` (the fold and
+`debug_typestring`); `fold.cpp`, `fold::intrinsic`; `ast.cpp`, `ast_type_to_string_impl` and
+`ast_function::generateFunction`; `main.cpp`, `-std=gmqcc`'s `opts_set(opts.werror,
+WARN_MISSING_RETURN_VALUES, true)`, at the commit above. GMQCC's test `exponentiation`.
+
+### Behaviour
+
+- **GMQ-33.1** GMQCC builds each intrinsic the first time a program names it, as a function
+  `__builtin_NAME` of floats whose code is the AST its builder makes (`value->m_intrinsic =
+  true;`, `m_parser->functions.push_back(func)`), and every intrinsic that code calls with it.
+  The intrinsics are `isfinite`, `isinf`, `isnan`, `isnormal`, `signbit`, `acosh`, `asinh`,
+  `atanh`, `exp`, `exp2`, `expm1`, `mod`, `pow`, `fabs`, `log`, `log10`, `log2`, `logb`,
+  `lshift`, `rshift`, `epsilon`, `nan`, `inf` and `ln`. A call in an intrinsic's code
+  (`func_self(name, from)`) takes the program's global of that name when it is a function a
+  builtin number initialises (`it->m_builtin < 0`), then the intrinsic so named, then the one
+  whose alias it is. What each computes is its builder's code, not the comment above it:
+  `fabs` is `x <= 0 ? -x : x`; `epsilon` starts from 0 and halves it while `1 + eps * 2 != 1`,
+  so it returns 0; `inf` is `0 / 1`, so 0; `nan` is `0 / 0`; `mod` is `a - b * (sign *
+  floor(sign * (a / b)))`, `sign` -1 when `a / b < 0` and 1 else; `pow(b, e)` is 1 at `e == 0`,
+  `b` at `e == 1`, `1 / pow(b, -e)` below 0, `pow(b, e / 2)` squared from 1 up, and below 1 a
+  search halving between 0 and 1 by `sqrt` until `fabs(mid - e) > 0.00001` fails; `exp` sums
+  `(acc *= x / i)` from 1 for `i` from 1 below 200; `ln(power, base)`, the continued fraction of
+  the logarithm, starts with `if (power <= 0 || base <= 0) return nan();`, takes `1 / power` and
+  multiplies the sign by -1 twice when `power < 1` (so a logarithm below 1 is positive:
+  `log2(0.5)` is 1), takes `1 / base` when `base < 1`, and stops when `whole <= 1 + eps`;
+  `log`, `log10` and `log2` are `ln(x, 2.7182818284590452354)`, `ln(x, 10)` and `ln(x, 2)`;
+  `logb` is `log_variant("log2", 2)`, the same function as `log2`; `lshift` and `rshift` are
+  `floor(a * pow(2, b))` and `floor(a / pow(2, b))`. Here the intrinsics a module names are
+  written as QuakeC in two files the module is compiled with: their declarations before its
+  first file and their functions after its last, the module analysed again with them.
+- **GMQ-33.2** A name no definition, field or label has is looked up among the intrinsics:
+  `__builtin_NAME` by its name, and any name by the alias the table gives it (`isfinite` to
+  `logb`; `lshift`, `rshift`, `epsilon`, `nan`, `inf` and `ln` have none), which warns "using
+  implicitly defined builtin `__builtin_NAME' for `NAME'" (`WARN_BUILTINS`). `**` with no
+  builtin `pow` calls the intrinsic `pow` (GMQ-25.3).
+- **GMQ-33.3** A call of an intrinsic whose arguments are all constants, as many as the table
+  gives it, is the float C's `<math.h>` gives of them (`fold_can_1`, `do_fold`,
+  `fold::intrinsic`): `isfinite`, `isinf`, `isnan`, `isnormal` and `signbit` 1 or 0, `acoshf`,
+  `asinhf`, `(float)atanh`, `expf`, `exp2f`, `expm1f`, `fmodf`, `powf`, `fabsf`, `0.0f / 0.0f`,
+  the float epsilon and `1.0f / 0.0f`. So `__builtin_epsilon()`, `__builtin_nan()` and
+  `__builtin_inf()` written in a program are always folded, and differ from what the functions
+  return when `ln` calls them. The `log`s, `ln` and the shifts are not folded.
+- **GMQ-33.4** A call in an intrinsic's code that finds no function is the error "need function
+  `NAME', compiler depends on it for `__builtin_FROM'" (`QCD-4.87`), FROM the intrinsic whose
+  code calls it, as `pow` and `acosh` do `sqrt` in a program with no builtin `sqrt`.
+- **GMQ-33.5** `atanh`'s code, `0.5 * log((1 + x) / (1 - x));`, returns nothing, and
+  `-std=gmqcc` makes a function's end reached with no value an error, so naming `atanh` is the
+  error "failed to generate function __builtin_atanh" (`QCD-4.88`) whatever it is called with.
+- **GMQ-33.6** `__builtin_debug_typestring(x)` is the string constant `ast_type_to_string` writes
+  of `x`'s type, and makes no code of `x`: a simple type's name (`void`, `string`, `float`,
+  `vector`, `entity`), `.` and a field's type, `*(` a pointer's `)`, a function's return type and
+  its parameters' types in parentheses with `, ` between, and an array's element type and `[N]`.
+  With other than one argument it is the error "intrinsic __builtin_debug_typestring requires
+  exactly 1 parameter".

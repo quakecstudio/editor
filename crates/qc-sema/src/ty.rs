@@ -225,6 +225,32 @@ impl std::hash::Hash for ParamLabels {
 }
 
 impl Type {
+    /// GMQ-33.6: GMQCC's `ast_type_to_string` of a value of this type: a simple type's
+    /// `type_name`, `.` and a field's type, `*(` a pointer's `)`, and a function's return type
+    /// and its parameters' types in parentheses, `, ` between.
+    #[must_use]
+    pub fn gmqcc_name(&self) -> String {
+        match self {
+            Self::Simple(simple) => match simple {
+                SimpleType::Void => "void",
+                SimpleType::Float => "float",
+                SimpleType::Vector => "vector",
+                SimpleType::String => "string",
+                SimpleType::Entity => "entity",
+            }
+            .to_owned(),
+            Self::Field(inner) => format!(".{}", inner.gmqcc_name()),
+            Self::Pointer(inner) => format!("*({})", inner.gmqcc_name()),
+            Self::Function(function) => {
+                let params: Vec<String> = function.params.iter().map(Self::gmqcc_name).collect();
+                format!("{}({})", function.ret.gmqcc_name(), params.join(", "))
+            }
+            Self::Named(name) if name.as_ref() == "__variant" => "(variant)".to_owned(),
+            Self::Named(name) => name.to_string(),
+            Self::Unknown => "(null)".to_owned(),
+        }
+    }
+
     /// FTE-18.9: whether a parameter of the type is a variant or a field of one, which an
     /// argument is stored to by three words, its `size`.
     #[must_use]

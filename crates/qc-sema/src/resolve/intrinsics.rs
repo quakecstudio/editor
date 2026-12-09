@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The GMQCC intrinsics a module names (GMQ-33): a name no definition has that is an
+//! intrinsic's is the intrinsic's function once its file declares it, and until then is wanted,
+//! so the module is analysed again with the files that make it.
+
+use qc_diag::{Code, Span};
+
+use super::{Found, ModuleIndex, Resolver};
+use crate::intrinsic::{DEBUG_TYPESTRING, Intrinsic, IntrinsicFiles, Intrinsics, Spelling, Unmade};
+use crate::symbol::{DefId, FileId, Location};
+
+impl Resolver<'_> {
+    /// GMQ-33.2: what `name`, which no definition has, is under GMQCC (`intrin::func` in
+    /// `parse_sya_operand`): an intrinsic's function, with the warning "using implicitly
+    /// defined builtin" when it is named by its alias; or, before its file declares it, wanted
+    /// and not checked; or unknown.
+    pub(in crate::resolve) fn gmqcc_intrinsic(&mut self, name: &str, location: Location) -> Found {
+        // GMQ-33.6: `__builtin_debug_typestring`, which a call reads as its argument's type.
+        if name == DEBUG_TYPESTRING {
+            return Found::Intrinsic;
+        }
+        let Some((intrinsic, spelling)) = Intrinsic::called(name) else {
+            return Found::Unknown;
+        };
+        let Some(def) = self.intrinsic_def(intrinsic) else {
+            self.want_intrinsic(intrinsic, location);
+            return Found::Nothing;
+        };
+        if spelling == Spelling::Alias {
+            let message =
+                format!("using implicitly defined builtin `__builtin_{name}' for `{name}'");
+            self.report(Code::W0323, location, message);
+        }
+        Found::Def(def)
+    }
+
+    /// The file that declares the intrinsics, as a definition's location names it: the
+    /// module's first.
+    fn intrinsics_file(&self) -> Option<FileId> {
+        match self.intrinsics {
+            Intrinsics::Undeclared => None,
+            Intrinsics::DeclaredFirst => Some(self.at(FileId::new(0), Span::new(0, 0)).file),
+        }
+    }
+
+    /// The function of `intrinsic`, if the intrinsics' file declares it.
+    pub(in crate::resolve) fn intrinsic_def(&self, intrinsic: Intrinsic) -> Option<DefId> {
+        let file = self.intrinsics_file()?;
+        let def = self.lookup_global(&intrinsic.name())?;
+        (self.index.def(def)?.location.file == file).then_some(def)
+    }
+
+    /// The intrinsic `def` is the function of, declared by the intrinsics' file.
+    pub(in crate::resolve) fn intrinsic_of(&self, def: DefId) -> Option<Intrinsic> {
+        let definition = self.index.def(def)?;
+        if Some(definition.location.file) != self.intrinsics_file() {
+            return None;
+        }
+        Intrinsic::of_function(&definition.name)
+    }
+
+    /// Notes that the module names `intrinsic` at `location`, the first place kept.
+    pub(in crate::resolve) fn want_intrinsic(&mut self, intrinsic: Intrinsic, location: Location) {
+        if self.wanted_intrinsics.iter().all(|&(i, _)| i != intrinsic) {
+            self.wanted_intrinsics.push((intrinsic, location));
+        }
+    }
+
+    /// GMQ-33.1, GMQ-33.4, GMQ-33.5: the files that make each wanted intrinsic and those it
+    /// calls, `func_self` taking the program's builtin of a name first; or the errors of those
+    /// it cannot make, each at the place its intrinsic is first named.
+    pub(in crate::resolve) fn make_intrinsics(&mut self) {
+        if self.wanted_intrinsics.is_empty() {
+            return;
+        }
+        let wanted: Vec<Intrinsic> = self.wanted_intrinsics.iter().map(|&(i, _)| i).collect();
+        let builtin = |name: &str| {
+            self.lookup_global(name)
+                .is_some_and(|def| self.builtin_functions.values().any(|&b| b == def))
+        };
+        let (files, unmade) = IntrinsicFiles::make(&wanted, &builtin);
+        for (root, why) in unmade {
+            let location = self
+                .wanted_intrinsics
+                .iter()
+                .find(|&&(i, _)| i == root)
+                .map(|&(_, location)| location);
+            if let Some(location) = location {
+                let code = match why {
+                    Unmade::Missing { .. } => Code::E0383,
+                    Unmade::Failed(_) => Code::E0384,
+                };
+                self.report(code, location, why.message());
+            }
+        }
+        if !files.declarations.is_empty() {
+            self.index.intrinsic_files = Some(files);
+        }
+    }
+}
+
+impl ModuleIndex {
+    /// The files that make the GMQCC intrinsics the module names and no file declares
+    /// (GMQ-33.1); `None` when it names none, or none can be made.
+    #[must_use]
+    pub fn intrinsic_files(&self) -> Option<&IntrinsicFiles> {
+        self.intrinsic_files.as_ref()
+    }
+}

@@ -20,6 +20,7 @@ qc-codegen = { workspace = true }
 qc-project = { workspace = true }
 qc-diag = { workspace = true }
 qc-edict = { workspace = true }
+qc-preproc = { workspace = true }
 qc-progs = { workspace = true }
 qc-sema = { workspace = true }
 qc-syntax = { workspace = true }

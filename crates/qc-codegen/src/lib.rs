@@ -637,6 +637,17 @@ pub fn compile_module(
     name_of: impl Fn(FileId) -> String,
 ) -> Result<Compiled, CompileError> {
     let analysis = db.analyze_module(input);
+    // GMQ-33.1: the files the analysis compiled, the intrinsics' among them, which are named by
+    // their paths.
+    let given = &input.compiled;
+    let name_of = |id: FileId| match db.file_path(id) {
+        Some(path) if !given.contains(&id) => path.to_string_lossy().into_owned(),
+        Some(_) | None => name_of(id),
+    };
+    let input = &ModuleInput {
+        compiled: analysis.compiled.clone(),
+        ..input.clone()
+    };
     let (errors, warnings): (Vec<FileDiagnostic>, Vec<FileDiagnostic>) = analysis
         .diagnostics()
         .cloned()

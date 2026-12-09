@@ -10,6 +10,7 @@ mod command_surfaces;
 mod compile_profile;
 mod deep_nesting;
 mod diagnostics_unified;
+mod gmqcc_intrinsics;
 mod inventory;
 mod jump_ledge;
 mod map_entities;

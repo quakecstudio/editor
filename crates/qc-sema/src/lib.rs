@@ -72,6 +72,7 @@ pub mod db;
 pub mod expand;
 mod file_lists;
 mod immediate;
+pub mod intrinsic;
 pub mod lower;
 pub mod nav;
 pub mod order;
