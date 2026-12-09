@@ -17,7 +17,6 @@ mod atof;
 mod directive;
 mod flags;
 mod fte_string;
-mod lines;
 
 #[cfg(test)]
 mod tests;
@@ -26,7 +25,6 @@ pub use atof::atof;
 pub use directive::{Directive, Pragma};
 pub use flags::{LexFlag, LexFlags};
 pub use fte_string::fteqcc_string_bytes;
-pub use lines::LineIndex;
 // The diagnostic vocabulary lives in `qc-diag`; re-exported here so code written against
 // `qc_lexer::{Code, Diagnostic, Span}` keeps compiling.
 pub use qc_diag::{Code, Diagnostic, Severity, Span};
@@ -628,23 +626,6 @@ fn c_atoi(text: &[u8]) -> i32 {
     }
     let [a, b, c, d, ..] = value.to_le_bytes();
     i32::from_le_bytes([a, b, c, d])
-}
-
-/// The text of `bytes` read as Latin-1, each byte the character of its code (QC-1.1), as a
-/// name or a directive's word is read.
-#[must_use]
-pub fn latin1(bytes: &[u8]) -> String {
-    bytes.iter().copied().map(char::from).collect()
-}
-
-/// The bytes of `text`, each character the byte of its code (QC-1.1): a name the syntax tree
-/// gave as one `char` per byte, written back as Latin-1; a character past 255, which no source
-/// byte makes, is `?`.
-#[must_use]
-pub fn latin1_encode(text: &str) -> Vec<u8> {
-    text.chars()
-        .map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?'))
-        .collect()
 }
 
 /// Whether `b` may start a name: an ASCII letter or `_` (QC-3.1).
@@ -1482,7 +1463,7 @@ impl Lexer<'_> {
     fn push_name(&mut self, start: usize) {
         let span = Span::new(start, self.pos);
         self.check_length(span.end.saturating_sub(start), span);
-        let name: String = latin1(self.bytes(span));
+        let name: String = qs_bytes::latin1(self.bytes(span));
         let message = self.dialect.has_fteqcc_extensions()
             && matches!(
                 Directive::from_word(&name),
@@ -1599,7 +1580,7 @@ impl Lexer<'_> {
     }
 
     fn word_text(&self, span: Span) -> String {
-        latin1(self.bytes(span))
+        qs_bytes::latin1(self.bytes(span))
     }
 
     /// The next frame macro word on the line, as FTEQCC's `QCC_PR_LexMacroName` reads it

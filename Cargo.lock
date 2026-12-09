@@ -3505,12 +3505,10 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "proptest",
  "qc-diag",
- "qc-lexer",
  "qc-lno",
  "qc-preproc",
  "qc-progs",
  "qc-sema",
- "qc-syntax",
  "qc-types",
  "qs-bytes",
  "qs-vfs",
@@ -3595,6 +3593,7 @@ version = "2026.11.5"
 dependencies = [
  "jiff",
  "proptest",
+ "qc-diag",
  "qc-lexer",
  "qc-progs",
  "qs-bytes",
@@ -3645,6 +3644,7 @@ dependencies = [
  "proptest",
  "qc-lexer",
  "qc-preproc",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -6459,6 +6459,7 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "qc-builtins",
  "qc-codegen",
+ "qc-diag",
  "qc-edict",
  "qc-entities",
  "qc-ide",

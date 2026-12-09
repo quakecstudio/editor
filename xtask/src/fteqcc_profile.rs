@@ -28,7 +28,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use qc_lexer::LineIndex;
+use qc_diag::LineIndex;
 use qc_project::{Dialect, Module, open};
 use qc_sema::{Db, FileId, Location, ModuleInput};
 use qc_syntax::parse_with;

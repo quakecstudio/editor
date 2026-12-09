@@ -773,7 +773,7 @@ fn a_statement_the_target_lacks_refuses_the_body() {
 fn a_build_reads_the_target_a_pragma_sets() {
     let refused = |root: &str, file: &str| {
         let mut db = Db::new();
-        db.set_dialect(qc_syntax::Dialect::Fteqcc);
+        db.set_dialect(qc_sema::Dialect::Fteqcc);
         for (i, (name, text)) in [("progs.src", root), ("a.qc", file)]
             .into_iter()
             .enumerate()

@@ -1018,7 +1018,7 @@ impl Builtin {
             joined
         };
         let kept = bytes.get(..FTEQCC_MAX_ENGINE_NAME).unwrap_or(&bytes);
-        Some(qc_lexer::latin1(kept))
+        Some(qs_bytes::latin1(kept))
     }
 }
 

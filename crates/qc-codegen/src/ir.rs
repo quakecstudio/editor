@@ -84,7 +84,7 @@ pub enum Name {
     /// The default value of this parameter of the function the next `CALL` calls (FTE-18.7).
     Default(u8),
     /// The function's `ret*` local, which a bare `return` returns (FTE-18.10), named
-    /// [`Name::RET_LOCAL`].
+    /// [`qc_sema::RET_LOCAL`].
     RetLocal,
     /// The function a `__wrap` body wraps, its `prior` (FTEF-15.11).
     Prior,

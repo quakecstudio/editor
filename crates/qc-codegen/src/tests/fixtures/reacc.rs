@@ -16,7 +16,7 @@ use crate::{CompileError, Compiled, compile_module};
 /// `t.qc` compiled under the FTEQCC profile with `-Facc`.
 pub(in crate::tests) fn reacc(source: &str) -> Result<Compiled, CompileError> {
     let mut db = Db::new();
-    db.set_dialect(qc_syntax::Dialect::Fteqcc);
+    db.set_dialect(qc_sema::Dialect::Fteqcc);
     db.set_file(
         FileId::new(0),
         PathBuf::from("t.qc"),

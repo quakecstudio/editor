@@ -413,6 +413,7 @@ name = "qc-preproc"
 version = "2026.11.5"
 dependencies = [
  "jiff",
+ "qc-diag",
  "qc-lexer",
  "qc-progs",
  "qs-bytes",
@@ -457,6 +458,7 @@ version = "2026.11.5"
 dependencies = [
  "qc-lexer",
  "qc-preproc",
+ "qs-bytes",
 ]
 
 [[package]]

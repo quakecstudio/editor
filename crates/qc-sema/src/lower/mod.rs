@@ -35,6 +35,7 @@ use qc_syntax::{CompilerFlags, Dialect, Keyword, Keywords, Parse, SyntaxKind, Sy
 
 use crate::ty::{FunctionType, Type, TypeContext, VarargFloats};
 
+pub(crate) use decl::qualifiers_of;
 use decl::{decl_base, lower_declaration};
 use types::{
     BlockStruct, InnerDim, anonymous_tag, lower_enum, lower_struct, nested_type, record_fields,

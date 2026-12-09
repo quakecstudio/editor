@@ -16,8 +16,8 @@ use std::collections::HashMap;
 
 use crate::ir::{BodyStatement, Effect, Name, StatementIndex, StringIndex};
 use qc_progs::Op;
+use qc_sema::Dialect;
 use qc_sema::{DefId, ModuleIndex, SpawnFunction, TypedBody};
-use qc_syntax::Dialect;
 
 use crate::Internal;
 
@@ -76,7 +76,7 @@ pub struct Code {
 impl Code {
     /// The bodies of `index`, read in `dialect`: each written from source, a body with an error
     /// included, with each statement the lowering cannot lower left out
-    /// ([`Recovery::LeaveOut`]), and each class's spawn function (FTEF-9.27).
+    /// (`Recovery::LeaveOut`), and each class's spawn function (FTEF-9.27).
     #[must_use]
     pub fn of(index: &ModuleIndex, dialect: Dialect) -> Self {
         let mut bodies = HashMap::new();

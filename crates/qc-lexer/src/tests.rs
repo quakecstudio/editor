@@ -12,7 +12,9 @@ use std::fmt::Write as _;
 
 use proptest::prelude::*;
 
-use super::{Code, LineIndex, Punct, QC_MAX_TOKEN, Span, TokenKind, atof, lex};
+use qc_diag::LineIndex;
+
+use super::{Code, Punct, QC_MAX_TOKEN, Span, TokenKind, atof, lex};
 use super::{Dialect, FTEQCC_MAX_WORD, lex_with};
 
 /// The token kinds a dialect lexer produces.

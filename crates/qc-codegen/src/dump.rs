@@ -13,8 +13,8 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use qc_diag::LineIndex;
 use qc_diag::Span;
-use qc_lexer::LineIndex;
 use qc_preproc::{CompilerFlags, FteFlag, qcc_lex_comment};
 use qc_progs::{Op, OpcodeTarget, ProgsFile};
 use qc_sema::{Db, DefId, DefKind, FileId, Location, ModuleIndex, ModuleInput, ModuleMacro, c_g};

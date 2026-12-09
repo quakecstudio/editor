@@ -143,7 +143,7 @@ const BASE: &str = "void() foo = #1;\nfloat x;\n.float health;\nvector v;\n\
 /// `top.qc`, compiled under the FTEQCC profile with the build's files `files`.
 fn merge_build(top: &str, files: &[(&str, Vec<u8>)]) -> Result<Compiled, CompileError> {
     let mut db = Db::new();
-    db.set_dialect(qc_syntax::Dialect::Fteqcc);
+    db.set_dialect(qc_sema::Dialect::Fteqcc);
     db.set_file(
         FileId::new(0),
         PathBuf::from("top.qc"),

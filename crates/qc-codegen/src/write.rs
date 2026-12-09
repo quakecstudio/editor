@@ -19,7 +19,7 @@ use std::fmt::Write as _;
 
 use crate::Internal;
 use crate::program::{Def, Program, RESERVED_OFS, ValueType};
-use qc_lexer::latin1_encode;
+use qs_bytes::latin1_encode;
 
 /// `PR_WriteProgdefs` (QC-25.5, QC-25.6): the text of `progdefs.h` and the CRC of it up to the
 /// `#define` line, which is appended with that CRC.

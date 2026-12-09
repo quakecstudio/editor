@@ -4,11 +4,11 @@
 //
 // Ported from id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73: qcc/pr_comp.c, PR_CompileFile, PR_ParseDefs, PR_ParseImmediateStatements, PR_ParseState, PR_ParseStatement, PR_Expression, PR_Term, PR_ParseValue, PR_ParseFunctionCall
 
-//! Lowering a resolved module's syntax trees to statements (QC-13 to QC-22).
+//! Lowering a resolved module's declarations to statements (QC-13 to QC-22).
 //!
 //! `qcc` emits code while it parses: each construct's statements in the order the parser meets
-//! its parts. This module walks each file's tree in that order, with the definition every name
-//! is taken from the semantic model, and builds the [`Program`] as id's `PR_CompileFile`,
+//! its parts. This module reads each file's declarations in that order, as the semantic model
+//! gives them (`qc_sema::order`), with the definition every name is taken from the model, and builds the [`Program`] as id's `PR_CompileFile`,
 //! `PR_ParseDefs`, `PR_ParseImmediateStatements`, `PR_ParseStatement` and `PR_Expression` do. The
 //! type rules of expressions, which the semantic model does not check, are this module's
 //! (QC-16 to QC-19): an operator's operands select its opcode by their basic types, a call's
@@ -16,17 +16,18 @@
 
 use crate::back_end::{BackEnd, Layout};
 use crate::lower::{Body, Function as LoweredFunction, Recovery};
-use qc_lexer::latin1_encode;
+use qs_bytes::latin1_encode;
 use std::collections::HashMap;
 
 use crate::ir;
 use qc_diag::Span;
+use qc_preproc::CompilerFlags;
 use qc_progs::Function;
 use qc_sema::lower::Qualifier;
-use qc_sema::{DefId, DefKind, FileDiagnostic, FileId, ModuleIndex, Type};
-use qc_syntax::ast::{self, AstNode};
-use qc_syntax::c_scalar::CScalar;
-use qc_syntax::{Dialect, Parse, SyntaxKind, SyntaxToken};
+use qc_sema::order::{
+    self, Declaration, Declarator, Enumeration, FileOrder, FunctionPart, Init, ItemKind, ValueForm,
+};
+use qc_sema::{CScalar, DefId, DefKind, Dialect, FileDiagnostic, FileId, ModuleIndex, Type};
 use qc_types::Etype;
 
 use crate::Internal;
@@ -99,9 +100,9 @@ pub(crate) struct Compiler<'a> {
     scope: Option<DefId>,
     /// Where the body being compiled starts, which of its function's bodies it is.
     body_start: Option<usize>,
-    /// The syntax of the body being written from the semantic model, whose declarations a name
-    /// or an effect of the model refers the writer to.
-    writing: Option<std::rc::Rc<body::BodySyntax>>,
+    /// The body being written from the semantic model, whose declarations a name or an effect
+    /// of the model refers the writer to.
+    writing: Option<&'a order::Body>,
     /// The end of the last `local` declaration's globals, `locals_end` (QC-21.4).
     locals_end: u32,
     /// The dialect the files are read in, whose lexer reads each literal and builtin number.
@@ -110,13 +111,13 @@ pub(crate) struct Compiler<'a> {
     pub(crate) back_end: BackEnd,
     /// The compiler flags of the file being compiled, each from the byte it holds from
     /// (FTEF-21.1).
-    flags: Vec<(usize, qc_syntax::CompilerFlags)>,
-    /// The lexer flags of the file being compiled, each from the byte it holds from, which
-    /// read a builtin's engine name (FTEF-12.12).
-    lex_flags: Vec<(usize, qc_lexer::LexFlags)>,
-    /// The default value of each parameter of each function declared so far, an expression of
-    /// the file it is written in (FTE-18.7).
-    defaults: HashMap<DefId, Vec<Option<(FileId, ast::Expr)>>>,
+    flags: &'a [(usize, CompilerFlags)],
+    /// Each file's compiler flags, which a parameter default written in another file is read
+    /// with (FTEF-21.1, FTE-18.7).
+    file_flags: HashMap<FileId, &'a [(usize, CompilerFlags)]>,
+    /// The default value of each parameter of each function declared so far, a value of the
+    /// file it is written in (FTE-18.7).
+    defaults: HashMap<DefId, Vec<Option<(FileId, &'a order::Value)>>>,
     /// Whether the module is compiled with FTEQCC's `-Fautoproto` (FTE-22.3, FTE-18.8).
     pub(crate) autoproto: bool,
     /// Where a call of the functions the compiler writes itself passes its arguments: as the
@@ -145,19 +146,19 @@ pub(crate) struct Compiler<'a> {
     /// Each file's `s_file`, which a getter's function record takes from its array's file.
     s_files: HashMap<FileId, i32>,
     /// The functions defined in the body being compiled, compiled after it (FTEF-18.2).
-    nested: Vec<Nested>,
+    nested: Vec<Nested<'a>>,
     /// The record number the next nested function of the body being compiled takes
     /// (FTEF-18.2).
     next_nested: usize,
 }
 
 /// A function defined in another's body, compiled once that one is (FTEF-18.2).
-struct Nested {
+struct Nested<'a> {
     written: Written,
-    declarator: ast::Declarator,
-    name: SyntaxToken,
+    declarator: &'a Declarator,
+    name: &'a order::Name,
     def: (DefId, usize),
-    body: ast::FunctionBody,
+    body: &'a order::Body,
 }
 
 impl<'a> Compiler<'a> {
@@ -176,8 +177,8 @@ impl<'a> Compiler<'a> {
             locals_end: 0,
             dialect: Dialect::Vanilla,
             back_end: BackEnd::of(Dialect::Vanilla),
-            flags: Vec::new(),
-            lex_flags: Vec::new(),
+            flags: &[],
+            file_flags: HashMap::new(),
             array_functions: Vec::new(),
             joined: HashMap::new(),
             body_first: 0,
@@ -202,46 +203,35 @@ impl<'a> Compiler<'a> {
         &mut self,
         file: FileId,
         name: &str,
-        parse: &Parse,
+        order: &'a FileOrder,
     ) -> Result<(), (Internal, FileId, Span)> {
         self.file = file;
-        self.flags = parse.flags().to_vec();
-        self.lex_flags = parse.lex_flags().to_vec();
+        self.flags = &order.flags;
+        self.file_flags.insert(file, &order.flags);
         self.s_file = self
             .program
             .copy_string(name.as_bytes())
             .map_err(|i| (i, file, Span::new(0, 0)))?;
         self.s_files.insert(file, self.s_file);
-        let Some(tree) = parse.tree() else {
-            return Ok(());
-        };
-        for item in tree.items() {
+        for item in &order.items {
             self.scope = None;
             // FTEF-9.29: a class's members are fields where it is declared.
-            let span = item.span();
+            let span = item.span;
             self.program
                 .make_class_fields(self.index, file, span.end)
                 .map_err(|internal| (internal, file, span))?;
-            // FTEF-35.7: a declaration's `function NAME(...)`, not a typedef's.
-            let reacc = ast::Declaration::cast(item.clone())
-                .and_then(|d| d.syntax().children().find_map(ast::ReaccFunction::cast));
-            let result = if let Some(function) = reacc {
-                self.reacc_function(&function)
-            } else if let Some(declaration) = ast::Declaration::cast(item.clone()) {
-                self.nested_enumerations(&declaration)
-                    .and_then(|()| self.declaration(&declaration))
-            } else if let Some(enumeration) = ast::EnumDecl::cast(item.clone()) {
-                self.enumeration(&enumeration)
-            } else if let Some(typedef) = ast::TypedefDecl::cast(item.clone()) {
-                // FTE-15.5: `typedef enum { ... } NAME;` defines its items as an `enum` does.
-                typedef
-                    .syntax()
-                    .children()
-                    .filter_map(ast::EnumDecl::cast)
-                    .try_for_each(|enumeration| self.enumeration(&enumeration))
-            } else {
+            let result = match &item.kind {
+                // FTEF-35.7: a declaration's `function NAME(...)`, not a typedef's.
+                ItemKind::ReaccFunction(function) => self.reacc_function(function),
+                ItemKind::Declaration(declaration) => self
+                    .nested_enumerations(declaration)
+                    .and_then(|()| self.declaration(declaration)),
+                ItemKind::Enumerations(enumerations) => enumerations
+                    .iter()
+                    .try_for_each(|enumeration| self.enumeration(enumeration)),
                 // FTEF-35.4, FTEF-35.5: reacc's block definitions.
-                self.reacc_item(&item)
+                ItemKind::ReaccDef(def) => self.reacc_item(def, span),
+                ItemKind::Other => Ok(()),
             };
             if let Err(Abort::Internal(internal, span)) = result {
                 return Err((internal, file, span));
@@ -256,49 +246,39 @@ impl<'a> Compiler<'a> {
     pub(crate) fn prototype_file(
         &mut self,
         file: FileId,
-        parse: &Parse,
+        order: &'a FileOrder,
     ) -> Result<(), (Internal, FileId, Span)> {
         self.file = file;
-        let Some(tree) = parse.tree() else {
-            return Ok(());
-        };
-        for item in tree.items() {
+        // FTEF-21.1, FTE-18.7: with autoprototyping a body may call a function declared in a
+        // later file, whose defaults are made with that file's flags.
+        self.file_flags.insert(file, &order.flags);
+        for item in &order.items {
             self.scope = None;
             // FTEF-9.29: a class's members are fields where it is declared.
-            let span = item.span();
+            let span = item.span;
             self.program
                 .make_class_fields(self.index, file, span.end)
                 .map_err(|internal| (internal, file, span))?;
-            // FTEF-35.7: a declaration's `function NAME(...)`, not a typedef's.
-            let reacc = ast::Declaration::cast(item.clone())
-                .and_then(|d| d.syntax().children().find_map(ast::ReaccFunction::cast));
-            let result = if let Some(function) = reacc {
-                self.reacc_function_def(&function)
-            } else if let Some(declaration) = ast::Declaration::cast(item.clone()) {
-                self.nested_enumerations(&declaration).and_then(|()| {
-                    declaration.declarators().try_for_each(|declarator| {
-                        let name = declarator.name().at(declaration.syntax().span())?;
-                        let id = self.declared(&name)?;
-                        self.record_defaults(id, declaration.ty().as_ref(), &declarator);
-                        self.array_size_immediates(&declarator)?;
-                        self.program
-                            .get_def(self.index, id)
-                            .at(name.span())
-                            .map(drop)
+            let result = match &item.kind {
+                // FTEF-35.7: a declaration's `function NAME(...)`, not a typedef's.
+                ItemKind::ReaccFunction(function) => self.reacc_function_def(function),
+                ItemKind::Declaration(declaration) => {
+                    self.nested_enumerations(declaration).and_then(|()| {
+                        declaration.declarators.iter().try_for_each(|declarator| {
+                            let name = declarator.name.as_ref().at(declaration.span)?;
+                            let id = self.declared(name)?;
+                            self.record_defaults(id, declarator);
+                            self.array_size_immediates(declarator)?;
+                            self.program.get_def(self.index, id).at(name.span).map(drop)
+                        })
                     })
-                })
-            } else if let Some(enumeration) = ast::EnumDecl::cast(item.clone()) {
-                self.enumeration(&enumeration)
-            } else if let Some(typedef) = ast::TypedefDecl::cast(item.clone()) {
-                // FTE-15.5: `typedef enum { ... } NAME;` defines its items as an `enum` does.
-                typedef
-                    .syntax()
-                    .children()
-                    .filter_map(ast::EnumDecl::cast)
-                    .try_for_each(|enumeration| self.enumeration(&enumeration))
-            } else {
+                }
+                ItemKind::Enumerations(enumerations) => enumerations
+                    .iter()
+                    .try_for_each(|enumeration| self.enumeration(enumeration)),
                 // FTEF-35.4, FTEF-35.5: reacc's block definitions.
-                self.reacc_def(&item).map(drop)
+                ItemKind::ReaccDef(def) => self.reacc_def(def).map(drop),
+                ItemKind::Other => Ok(()),
             };
             if let Err(Abort::Internal(internal, span)) = result {
                 return Err((internal, file, span));
@@ -309,41 +289,34 @@ impl<'a> Compiler<'a> {
 
     /// FTE-18.7: the default values the parameters of function `id` are declared with, from
     /// the declarator's own list or its type's, kept with the file they are written in.
-    fn record_defaults(&mut self, id: DefId, ty: Option<&ast::Type>, declarator: &ast::Declarator) {
-        let list = declarator.params().or_else(|| match ty {
-            Some(ast::Type::Function(function)) => function.params(),
-            _ => None,
-        });
-        let Some(list) = list else {
+    fn record_defaults(&mut self, id: DefId, declarator: &'a Declarator) {
+        let Some(list) = &declarator.defaults else {
             return;
         };
         // FTE-18.8: with autoprototyping a default the first pass did not find initialised, any
         // but a literal or a field, is no default.
-        let kept = |value: &ast::Expr| {
+        let kept = |value: &order::Value| {
             !self.autoproto || {
-                let mut value = value.clone();
-                while let ast::Expr::Cast(cast) = &value {
-                    match cast.operand() {
-                        Some(operand) => value = operand,
-                        None => break,
-                    }
+                let mut value = value;
+                while let ValueForm::Cast(Some(operand)) = &value.form {
+                    value = operand;
                 }
-                match &value {
-                    ast::Expr::Literal(_) => true,
-                    ast::Expr::Name(name) => name
-                        .name()
-                        .and_then(|token| self.names.def(self.file, token.span(), None))
+                match &value.form {
+                    ValueForm::Literal(_) => true,
+                    ValueForm::Name { name, .. } => name
+                        .as_ref()
+                        .and_then(|name| self.names.def(self.file, name.span, None))
                         .and_then(|id| self.index.def(id))
                         .is_some_and(|def| def.kind == DefKind::Field),
                     _ => false,
                 }
             }
         };
-        let defaults: Vec<Option<(FileId, ast::Expr)>> = list
-            .params()
-            .map(|param| {
-                param
-                    .default_value()
+        let defaults: Vec<Option<(FileId, &'a order::Value)>> = list
+            .iter()
+            .map(|value| {
+                value
+                    .as_ref()
                     .filter(|value| kept(value))
                     .map(|value| (self.file, value))
             })
@@ -354,74 +327,64 @@ impl<'a> Compiler<'a> {
     }
 
     /// The definition a top-level declarator's name `name` makes or redeclares.
-    fn declared(&self, name: &SyntaxToken) -> Lowered<DefId> {
-        match self.names.def(self.file, name.span(), None) {
+    fn declared(&self, name: &order::Name) -> Lowered<DefId> {
+        match self.names.def(self.file, name.span, None) {
             Some(id) => Ok(id),
             None => self
                 .names
-                .global(&name.text_lossless())
-                .ok_or_else(|| Abort::Internal(Internal::Unresolved, name.span())),
+                .global(&name.text)
+                .ok_or(Abort::Internal(Internal::Unresolved, name.span)),
         }
     }
 
-    /// The definition the name token `token` is (QC-12).
-    fn def_of(&self, token: &SyntaxToken) -> Lowered<DefId> {
+    /// The definition the name `name` is (QC-12).
+    fn def_of(&self, name: &order::Name) -> Lowered<DefId> {
         self.names
-            .def(self.file, token.span(), self.scope)
-            .ok_or_else(|| Abort::Internal(Internal::Unresolved, token.span()))
+            .def(self.file, name.span, self.scope)
+            .ok_or(Abort::Internal(Internal::Unresolved, name.span))
     }
 
     /// FTEF-32.16: `QCC_UnmarshalLocals` finalises each `static` local and each initialised
     /// constant one with the globals, before the locals it lays out: so they are made here,
     /// before the body's parameters, and the body's own locals of nested functions are left to
     /// those functions.
-    fn hoist_static_locals(&mut self, body: &ast::FunctionBody) -> Lowered<()> {
-        let root = body.syntax();
-        for local in root.descendants().filter_map(ast::LocalDecl::cast) {
-            let nested = local
-                .syntax()
-                .ancestors()
-                .skip(1)
-                .take_while(|node| node != root)
-                .any(|node| node.kind() == SyntaxKind::FunctionBody);
-            if nested {
+    fn hoist_static_locals(&mut self, body: &order::Body) -> Lowered<()> {
+        for at in &body.locals {
+            let Some(declarator) = body.declarators.get(at) else {
+                continue;
+            };
+            let Some(name) = &declarator.name else {
+                continue;
+            };
+            let init = &declarator.init;
+            let id = self.def_of(name)?;
+            // Written `static` or made so by `#pragma defaultstatic` (FTEF-21.14).
+            let is_static = self.index.is_static(id);
+            // A nested function's local is stored at run time (FTEF-18.2), a static one's
+            // word holds its record's number, so only the static takes storage now.
+            if matches!(init, Some(Init::Body(_))) && !is_static {
                 continue;
             }
-            for declarator in local.declarators() {
-                let init = declarator.initializer();
-                let Some(name) = declarator.name() else {
-                    continue;
-                };
-                let id = self.def_of(&name)?;
-                // Written `static` or made so by `#pragma defaultstatic` (FTEF-21.14).
-                let is_static = self.index.is_static(id);
-                // A nested function's local is stored at run time (FTEF-18.2), a static one's
-                // word holds its record's number, so only the static takes storage now.
-                if matches!(init, Some(ast::Initializer::Body(_))) && !is_static {
-                    continue;
-                }
-                if is_static || (init.is_some() && self.index.is_constant(id)) {
-                    let place = self.program.get_def(self.index, id).at(name.span())?;
-                    // A `static` local's aggregate is its initial value, as a global's is.
-                    if let (true, Some(ast::Initializer::Aggregate(aggregate))) = (is_static, &init)
-                    {
-                        let span = aggregate.syntax().span();
-                        let def = self.program.def(place).at(span)?;
-                        let (ty, count) = (def.ty.clone(), def.count);
-                        let words = self.aggregate_words(&ty, count, aggregate)?;
-                        self.program.initialise_words(place, &words).at(span)?;
-                    }
+            if is_static || (init.is_some() && self.index.is_constant(id)) {
+                let place = self.program.get_def(self.index, id).at(name.span)?;
+                // A `static` local's aggregate is its initial value, as a global's is.
+                if let (true, Some(Init::Aggregate(aggregate))) = (is_static, init) {
+                    let span = aggregate.span;
+                    let def = self.program.def(place).at(span)?;
+                    let (ty, count) = (def.ty.clone(), def.count);
+                    let words = self.aggregate_words(&ty, count, aggregate)?;
+                    self.program.initialise_words(place, &words).at(span)?;
                 }
             }
         }
         Ok(())
     }
 
-    /// The place in the list of the definition `token` names, made now if it is new: the
+    /// The place in the list of the definition `name` names, made now if it is new: the
     /// allocating `PR_GetDef` a declaration calls (QC-11, QC-21.2).
-    fn declare(&mut self, token: &SyntaxToken) -> Lowered<usize> {
-        let id = self.def_of(token)?;
-        self.program.get_def(self.index, id).at(token.span())
+    fn declare(&mut self, name: &order::Name) -> Lowered<usize> {
+        let id = self.def_of(name)?;
+        self.program.get_def(self.index, id).at(name.span)
     }
 
     /// The type of `value` as an operator reads it.
@@ -441,25 +404,22 @@ impl<'a> Compiler<'a> {
 
     /// `PR_ParseDefs` at file level (QC-11): each name is made or found, and an initialiser
     /// defines a function (QC-13) or stores a constant (QC-11.6).
-    fn declaration(&mut self, declaration: &ast::Declaration) -> Lowered<()> {
+    fn declaration(&mut self, declaration: &'a Declaration) -> Lowered<()> {
         let written = Written {
-            ty: declaration.ty(),
-            wrap: Qualifier::Wrap.declares(declaration.syntax()),
+            wrap: declaration.qualifiers.contains(&Qualifier::Wrap),
             nested: false,
         };
-        if let Some(ty) = declaration.ty()
-            && let Some(expansion) = self.index.field_expansion(self.file, ty.syntax().span())
+        if let Some(ty) = declaration.ty
+            && let Some(expansion) = self.index.field_expansion(self.file, ty)
         {
-            self.program
-                .expand_fields(self.index, expansion)
-                .at(ty.syntax().span())?;
+            self.program.expand_fields(self.index, expansion).at(ty)?;
         }
-        for declarator in declaration.declarators() {
-            let name = declarator.name().at(declaration.syntax().span())?;
-            let id = self.declared(&name)?;
-            self.record_defaults(id, declaration.ty().as_ref(), &declarator);
-            self.array_size_immediates(&declarator)?;
-            let place = self.program.get_def(self.index, id).at(name.span())?;
+        for declarator in &declaration.declarators {
+            let name = declarator.name.as_ref().at(declaration.span)?;
+            let id = self.declared(name)?;
+            self.record_defaults(id, declarator);
+            self.array_size_immediates(declarator)?;
+            let place = self.program.get_def(self.index, id).at(name.span)?;
             // FTEF-15.5: a weak definition of what is already initialised, and a weak wrap of
             // what is not, is read and left out, its body's statements with it ("if weak,
             // only use the first non-weak version of the function ... ignore the code and
@@ -473,16 +433,16 @@ impl<'a> Compiler<'a> {
                 .and_then(|place| self.program.def(place))
                 .is_some_and(|def| def.initialized || self.program.word(def.ofs) != 0);
             if self.dialect.has_fteqcc_extensions()
-                && declarator.initializer().is_some()
-                && Qualifier::Weak.declares(declaration.syntax())
+                && declarator.init.is_some()
+                && declaration.qualifiers.contains(&Qualifier::Weak)
                 && (initialised || written.wrap)
             {
                 continue;
             }
-            match declarator.initializer() {
+            match &declarator.init {
                 None => {}
-                Some(ast::Initializer::Value(expr)) => {
-                    let span = expr.syntax().span();
+                Some(Init::Value(expr)) => {
+                    let span = expr.span;
                     // FTEF-19.79: under FTEQCC a definition already initialised keeps its value
                     // when initialised again: the model has judged a differing value (FTE-22.6),
                     // and one of a `#pragma noref 1` definition is dropped without a word.
@@ -493,7 +453,7 @@ impl<'a> Compiler<'a> {
                     }
                     // A literal is stored as it is (QC-20); under FTEQCC an expression is the
                     // value the semantic model folded it to (FTEF-34.9).
-                    if let Some(other) = self.field_alias(place, &expr)? {
+                    if let Some(other) = self.field_alias(place, expr)? {
                         self.program
                             .alias_field(self.index, place, other)
                             .at(span)?;
@@ -501,15 +461,15 @@ impl<'a> Compiler<'a> {
                         // FTEF-19.81: a 64-bit integer's or a double's two words, as the
                         // model folded them.
                         self.program.initialise_words(place, &words).at(span)?;
-                    } else if let Some(words) = self.scalar_literal(place, &expr) {
+                    } else if let Some(words) = self.scalar_literal(place, expr) {
                         self.program.initialise_words(place, &words).at(span)?;
-                    } else if let Some(literal) = self.translated_literal(&expr) {
+                    } else if let Some(literal) = self.translated_literal(expr) {
                         // FTEF-32.22: the string itself, and a `dotranslate_N` record of it.
                         self.program.initialise(place, &literal).at(span)?;
                         self.program
                             .alias_translation(place, (self.file, span.start))
                             .at(span)?;
-                    } else if let Some(literal) = self.literal_of(&expr) {
+                    } else if let Some(literal) = self.literal_of(expr) {
                         self.program.initialise(place, &literal).at(span)?;
                         // FTE-15.9: the literal's `IMMEDIATE` record follows the constant's.
                         if self.dialect.has_fteqcc_extensions() && self.constant(place) {
@@ -532,38 +492,38 @@ impl<'a> Compiler<'a> {
                         // FTEF-19.58: a constant of the same type named, a string's or a
                         // vector's, gives its words.
                         let ty = self.program.def(place).at(span)?.ty.clone();
-                        let words = self.constant_words(&ty, &expr)?;
+                        let words = self.constant_words(&ty, expr)?;
                         self.program.initialise_words(place, &words).at(span)?;
                     }
                 }
-                Some(ast::Initializer::Body(body)) => {
+                Some(Init::Body(body)) => {
                     // FTEF-9.29: a virtual member's body is the function `CLASS::NAME`.
                     let place = match self.index.virtual_function(id) {
                         Some(function) => {
-                            self.program.get_def(self.index, function).at(name.span())?
+                            self.program.get_def(self.index, function).at(name.span)?
                         }
                         None => place,
                     };
                     self.function(
-                        (&written, &declarator),
-                        &name,
+                        (&written, declarator),
+                        name,
                         (id, place),
-                        FunctionInit::Body(&body),
+                        FunctionInit::Body(body),
                     )?;
                 }
-                Some(ast::Initializer::Builtin(builtin)) => {
+                Some(Init::Builtin(builtin)) => {
                     self.function(
-                        (&written, &declarator),
-                        &name,
+                        (&written, declarator),
+                        name,
                         (id, place),
-                        FunctionInit::Builtin(&builtin),
+                        FunctionInit::Builtin(builtin),
                     )?;
                 }
-                Some(ast::Initializer::Aggregate(aggregate)) => {
-                    let span = aggregate.syntax().span();
+                Some(Init::Aggregate(aggregate)) => {
+                    let span = aggregate.span;
                     let def = self.program.def(place).at(span)?;
                     let (ty, count) = (def.ty.clone(), def.count);
-                    let words = self.aggregate_words(&ty, count, &aggregate)?;
+                    let words = self.aggregate_words(&ty, count, aggregate)?;
                     self.program.initialise_words(place, &words).at(span)?;
                 }
             }
@@ -574,29 +534,21 @@ impl<'a> Compiler<'a> {
     /// FTE-13.16: under FTEQCC an array's size is read as an expression
     /// (`QCC_PR_IntConstExpr`), so each literal in it is an immediate made before the array's
     /// globals, in the order written.
-    fn array_size_immediates(&mut self, declarator: &ast::Declarator) -> Lowered<()> {
+    fn array_size_immediates(&mut self, declarator: &Declarator) -> Lowered<()> {
         if !self.dialect.has_fteqcc_extensions() {
             return Ok(());
         }
-        for suffix in declarator.array_suffixes() {
-            for node in suffix.descendants() {
-                let Some(expr) = ast::Expr::cast(node) else {
-                    continue;
-                };
-                if !matches!(expr, ast::Expr::Literal(_)) {
-                    continue;
-                }
-                if let Some(literal) = self.literal_of(&expr) {
-                    self.program.immediate(&literal).at(expr.syntax().span())?;
-                }
+        for value in &declarator.size_literals {
+            if let Some(literal) = self.literal_of(value) {
+                self.program.immediate(&literal).at(value.span)?;
             }
         }
         Ok(())
     }
 
-    /// FTEF-19.76: under FTEQCC, the field `expr` names when the definition at `place`, a
+    /// FTEF-19.76: under FTEQCC, the field `value` names when the definition at `place`, a
     /// field, is defined with it as its value; `None` for any other value.
-    fn field_alias(&mut self, place: usize, expr: &ast::Expr) -> Lowered<Option<usize>> {
+    fn field_alias(&mut self, place: usize, value: &order::Value) -> Lowered<Option<usize>> {
         let is_field = |program: &Program, place: usize| {
             program
                 .def(place)
@@ -605,42 +557,40 @@ impl<'a> Compiler<'a> {
         if !self.dialect.has_fteqcc_extensions() || !is_field(&self.program, place) {
             return Ok(None);
         }
-        let ast::Expr::Name(name) = expr else {
+        let ValueForm::Name { name, .. } = &value.form else {
             return Ok(None);
         };
-        let token = name.name().at(expr.syntax().span())?;
-        let other = self.declare(&token)?;
+        let name = name.as_ref().at(value.span)?;
+        let other = self.declare(name)?;
         Ok(is_field(&self.program, other).then_some(other))
     }
 
     /// FTEF-8.9: the items of each enum written inside `declaration`'s type, a parameter's
     /// `enumflags:float{A, B}` among them, defined with their values before the declaration,
     /// as FTEQCC defines them where it reads the type.
-    fn nested_enumerations(&mut self, declaration: &ast::Declaration) -> Lowered<()> {
+    fn nested_enumerations(&mut self, declaration: &Declaration) -> Lowered<()> {
         declaration
-            .syntax()
-            .descendants()
-            .filter_map(ast::EnumDecl::cast)
-            .try_for_each(|enumeration| self.enumeration(&enumeration))
+            .enumerations
+            .iter()
+            .try_for_each(|enumeration| self.enumeration(enumeration))
     }
 
     /// FTE-15.5: an `enum`'s items, each a constant global made in turn and initialised with
     /// its value.
-    fn enumeration(&mut self, enumeration: &ast::EnumDecl) -> Lowered<()> {
-        let span = enumeration.syntax().span();
-        if enumeration.declarators().next().is_some() {
-            return Err(Abort::Internal(Internal::Unsupported, span));
-        }
-        for item in enumeration.enumerators() {
-            let name = item
-                .child_tokens()
-                .find(|t| t.kind() == qc_syntax::SyntaxKind::Name)
-                .at(item.span())?;
+    fn enumeration(&mut self, enumeration: &Enumeration) -> Lowered<()> {
+        let items = match enumeration {
+            Enumeration::Items(items) => items,
+            Enumeration::Declared(span) => {
+                return Err(Abort::Internal(Internal::Unsupported, *span));
+            }
+        };
+        for item in items {
+            let name = item.name.as_ref().at(item.span)?;
             // FTE-15.9: under FTEQCC a float item's value is made an immediate first
             // (`QCC_MakeFloatConst`, one shared by value) and the item a name for its global,
             // so the `IMMEDIATE` record comes before the item's and the two share the slot.
-            let id = self.def_of(&name)?;
-            let value = self.index.initial_value(id).at(name.span())?;
+            let id = self.def_of(name)?;
+            let value = self.index.initial_value(id).at(name.span)?;
             if self.dialect.has_fteqcc_extensions()
                 && self.program.place(id).is_none()
                 && let [word] = value.words()
@@ -649,16 +599,16 @@ impl<'a> Compiler<'a> {
                 let immediate = self
                     .program
                     .immediate(&Literal::Float(f32::from_bits(*word)))
-                    .at(name.span())?;
+                    .at(name.span)?;
                 self.program
                     .alias_def(self.index, id, immediate)
-                    .at(name.span())?;
+                    .at(name.span)?;
                 continue;
             }
-            let place = self.declare(&name)?;
+            let place = self.declare(name)?;
             self.program
                 .initialise_words(place, value.words())
-                .at(name.span())?;
+                .at(name.span)?;
         }
         Ok(())
     }
@@ -687,12 +637,12 @@ impl<'a> Compiler<'a> {
     )]
     fn function(
         &mut self,
-        (written, declarator): (&Written, &ast::Declarator),
-        name: &SyntaxToken,
+        (written, declarator): (&Written, &Declarator),
+        name: &order::Name,
         (id, place): (DefId, usize),
-        init: FunctionInit<'_>,
+        init: FunctionInit<'a>,
     ) -> Lowered<()> {
-        let span = name.span();
+        let span = name.span;
         let def = self.program.def(place).at(span)?.clone();
         let function_type = def.ty.function().at(span)?.clone();
         self.set_line(span);
@@ -706,7 +656,7 @@ impl<'a> Compiler<'a> {
             .at(span)?;
         self.scope = Some(id);
         self.body_start = match init {
-            FunctionInit::Body(body) => Some(body.syntax().span().start),
+            FunctionInit::Body(body) => Some(body.span.start),
             FunctionInit::Builtin(_) => None,
         };
         // FTEF-32.16: a body's static locals and its initialised constant ones take storage
@@ -746,26 +696,24 @@ impl<'a> Compiler<'a> {
         let first_statement = match init {
             FunctionInit::Builtin(builtin) => {
                 // QC-13.3: `#n` is builtin `n`; no parameter or local storage is made.
-                let whole = builtin.syntax().span();
-                let number = match builtin.number() {
-                    Some(token) => qc_syntax::builtin_binum(&token.text_lossless(), self.dialect)
-                        .at(token.span())?,
+                let whole = builtin.span;
+                let number = match builtin.number {
+                    Some(number) => number.value.at(number.span)?,
                     // FTE-17.5: FTEQCC binds builtin 0 when it reads a string or a name in
                     // place of the number; the parser refuses any other builtin without one.
                     None => 0,
                 };
                 // FTE-23.17: FTEQCC names a builtin's function after its engine name, when it
                 // has one, read with the lexer flags it was lexed with (FTEF-12.12).
-                let flags = qc_lexer::LexFlags::at(&self.lex_flags, whole.start);
-                if let Some(name) = builtin.engine_name(flags) {
-                    record_name = name;
+                if let Some(name) = &builtin.engine_name {
+                    record_name.clone_from(name);
                 }
                 number
                     .checked_neg()
                     .ok_or(Abort::Internal(Internal::TooLarge, whole))?
             }
             FunctionInit::Body(body) => {
-                self.parameters(written.ty.as_ref(), declarator, span)?;
+                self.parameters(declarator, span)?;
                 // FTE-21.10: FTEQCC's record counts the parameters among the locals, so a call
                 // that enters the function again restores them; id's `qcc` counts only up to
                 // the last `local` declaration (QC-21.4).
@@ -834,8 +782,7 @@ impl<'a> Compiler<'a> {
             let record = wrapped.unwrap_or(self.program.functions.len());
             // FTEF-21.34: `allowuninit` where the body ends shares its block with the others'.
             let sharing = if self.dialect.has_fteqcc_extensions()
-                && qc_syntax::CompilerFlags::at(&self.flags, span.end)
-                    .has(qc_preproc::FteFlag::Allowuninit)
+                && CompilerFlags::at(self.flags, span.end).has(qc_preproc::FteFlag::Allowuninit)
             {
                 Locals::Shared
             } else {
@@ -876,10 +823,10 @@ impl<'a> Compiler<'a> {
         // of the records, so a nested function's follow its outer function's.
         for nested in std::mem::take(&mut self.nested) {
             self.function(
-                (&nested.written, &nested.declarator),
-                &nested.name,
+                (&nested.written, nested.declarator),
+                nested.name,
                 nested.def,
-                FunctionInit::Body(&nested.body),
+                FunctionInit::Body(nested.body),
             )?;
         }
         Ok(())
@@ -933,26 +880,21 @@ impl<'a> Compiler<'a> {
     fn register_nested(
         &mut self,
         written: Written,
-        declarator: &ast::Declarator,
-        name: &SyntaxToken,
+        declarator: &'a Declarator,
+        name: &'a order::Name,
         (id, place): (DefId, usize),
-        body: &ast::FunctionBody,
+        body: &'a order::Body,
     ) -> Lowered<u32> {
-        let span = name.span();
+        let span = name.span;
         let number = self.next_nested;
-        let records = body
-            .syntax()
-            .descendants()
-            .filter(|node| node.kind() == SyntaxKind::FunctionBody)
-            .count();
-        self.next_nested = number.checked_add(records).at(span)?;
+        self.next_nested = number.checked_add(body.records).at(span)?;
         let word = u32::from_ne_bytes(operand_index(number).at(span)?.to_ne_bytes());
         self.nested.push(Nested {
             written,
-            declarator: declarator.clone(),
-            name: name.clone(),
+            declarator,
+            name,
             def: (id, place),
-            body: body.clone(),
+            body,
         });
         Ok(word)
     }
@@ -1002,44 +944,25 @@ impl<'a> Compiler<'a> {
     /// The parameters of a body, made at the next globals in order (QC-13.11, QC-13.5): the
     /// names id's qcc gives them from the defining declaration's type, or after the name of
     /// FTEQCC's C-style definition `float f(float x) { ... }` (FTE-17.1).
-    fn parameters(
-        &mut self,
-        ty: Option<&ast::Type>,
-        declarator: &ast::Declarator,
-        span: Span,
-    ) -> Lowered<()> {
-        // With `qcfuncs` off the type takes no list, and the last list before the declarator's
-        // name is the function's (FTEF-21.7, FTEF-18.15).
-        let list = match (declarator.params(), declarator.prefix_params().pop(), ty) {
-            (Some(list), _, _) | (None, Some(list), _) => list,
-            (None, None, Some(ast::Type::Function(function))) => match function.params() {
-                Some(list) => list,
-                None => return Ok(()),
-            },
+    fn parameters(&mut self, declarator: &Declarator, span: Span) -> Lowered<()> {
+        let Some(names) = &declarator.params else {
             // FTEF-7.5: a definition of a typedef'd function type has the typedef's
             // parameters, which the semantic model declared for it.
-            (None, None, _) => {
-                let function = self
-                    .scope
-                    .filter(|&scope| {
-                        self.index
-                            .def(scope)
-                            .is_some_and(|def| self.index.function_type(&def.ty).is_some())
-                    })
-                    .ok_or(Abort::Internal(Internal::Unlowered, span))?;
-                for id in self.index.params(function) {
-                    self.program.get_def(self.index, id).at(span)?;
-                }
-                return Ok(());
+            let function = self
+                .scope
+                .filter(|&scope| {
+                    self.index
+                        .def(scope)
+                        .is_some_and(|def| self.index.function_type(&def.ty).is_some())
+                })
+                .ok_or(Abort::Internal(Internal::Unlowered, span))?;
+            for id in self.index.params(function) {
+                self.program.get_def(self.index, id).at(span)?;
             }
+            return Ok(());
         };
-        let names = if self.dialect == Dialect::Vanilla {
-            list.qcc_parm_names()
-        } else {
-            list.params().map(|param| param.name()).collect()
-        };
-        for name in names.into_iter().flatten() {
-            self.declare(&name)?;
+        for name in names.iter().flatten() {
+            self.declare(name)?;
         }
         Ok(())
     }
@@ -1070,21 +993,12 @@ impl<'a> Compiler<'a> {
 
     /// FTEF-32.22: under FTEQCC, the string literal `expr` translates, when it is
     /// `_("...")`.
-    fn translated_literal(&self, expr: &ast::Expr) -> Option<Literal> {
-        let ast::Expr::Call(call) = expr else {
+    fn translated_literal(&self, value: &order::Value) -> Option<Literal> {
+        let ValueForm::Translate(only) = &value.form else {
             return None;
         };
-        let ast::Expr::Name(name) = call.callee()? else {
-            return None;
-        };
-        (self.dialect.has_fteqcc_extensions() && name.name()?.text_lossless() == "_")
-            .then_some(())?;
-        let list = call.args()?;
-        let mut args = list.args();
-        let (Some(only), None) = (args.next(), args.next()) else {
-            return None;
-        };
-        match self.literal_of(&only)? {
+        self.dialect.has_fteqcc_extensions().then_some(())?;
+        match self.literal_of(only)? {
             Literal::NullString => Some(Literal::String(Vec::new())),
             literal @ Literal::String(_) => Some(literal),
             Literal::Float(_) | Literal::Vector(_) => None,
@@ -1139,7 +1053,7 @@ impl<'a> Compiler<'a> {
     /// integer of 32 bits by C's conversion of that float (`QCC_SupplyConversion` of a
     /// constant), one of 64 bits and a double from the literal's own text, two words, the low
     /// one first.
-    fn scalar_literal(&self, place: usize, expr: &ast::Expr) -> Option<Vec<u32>> {
+    fn scalar_literal(&self, place: usize, expr: &order::Value) -> Option<Vec<u32>> {
         let ValueType::Of(ty) = &self.program.def(place)?.ty else {
             return None;
         };
@@ -1149,16 +1063,14 @@ impl<'a> Compiler<'a> {
     /// FTE-15.8, FTEF-19.81: the words the number literal `expr` converts to as a value of
     /// the C scalar type `ty`, a global's or an aggregate's item's; `None` for any other type
     /// or expression.
-    pub(super) fn scalar_literal_of(&self, ty: &Type, expr: &ast::Expr) -> Option<Vec<u32>> {
+    pub(super) fn scalar_literal_of(&self, ty: &Type, expr: &order::Value) -> Option<Vec<u32>> {
         let Some(Literal::Float(value)) = self.literal_of(expr) else {
             return None;
         };
-        let text = match expr {
-            ast::Expr::Literal(literal) => literal.syntax().text(),
-            _ => return None,
+        let ValueForm::Literal(literal) = &expr.form else {
+            return None;
         };
-        let text = String::from_utf8_lossy(&text);
-        let text = text.trim();
+        let text = literal.text.as_str();
         // The literal as a whole number, decimal or hexadecimal, when it is written as one.
         let whole = text
             .strip_prefix("0x")
@@ -1213,27 +1125,50 @@ impl<'a> Compiler<'a> {
         self.joined.get(&value.ofs) == Some(&self.program.statements.len().saturating_sub(1))
     }
 
-    /// The literal `expr` is ([`literal_of`]). FTEF-14.81: inside a function a string with a
-    /// part that is `__FUNC__` is the semantic model's to read, which knows the function: it
-    /// is no literal here.
-    pub(super) fn literal_of(&self, expr: &ast::Expr) -> Option<Literal> {
-        let names_function = matches!(expr, ast::Expr::Literal(literal)
-            if literal.syntax().child_tokens().any(|part| part.kind() == SyntaxKind::Name));
-        if self.scope.is_some() && names_function {
-            return None;
-        }
-        // FTEF-12.12: read with the flags it was lexed with.
-        let at = expr.syntax().span().start;
-        let flags = qc_lexer::LexFlags::at(&self.lex_flags, at);
-        literal_of(expr, self.dialect, flags).map(|literal| self.string_made(literal, at))
+    /// The literal `value` is (QC-11.3; QC-27.8 refuses any other), as the semantic model read
+    /// it with the flags it was lexed with (FTEF-12.12). FTEF-14.81: inside a function a string
+    /// with a part that is `__FUNC__` is the semantic model's to read, which knows the
+    /// function: it is no literal here.
+    pub(super) fn literal_of(&self, value: &order::Value) -> Option<Literal> {
+        self.literal_in(self.flags, value)
     }
 
-    /// FTEF-21.29: `literal` as the immediate made at offset `at` holds it: under FTEQCC's
-    /// `nullemptystr` in force there an empty string is [`Literal::NullString`].
+    /// [`Compiler::literal_of`] of a value of the file whose compiler flags are `flags`.
+    pub(super) fn literal_in(
+        &self,
+        flags: &[(usize, CompilerFlags)],
+        value: &order::Value,
+    ) -> Option<Literal> {
+        let literal = match &value.form {
+            ValueForm::Literal(text) => {
+                if self.scope.is_some() && text.function_part == FunctionPart::Present {
+                    return None;
+                }
+                text.value.clone()?
+            }
+            ValueForm::Name { literal, .. } => literal.clone()?,
+            ValueForm::Cast(_) | ValueForm::Translate(_) | ValueForm::Other => return None,
+        };
+        Some(self.string_made_in(flags, Literal::from(literal), value.span.start))
+    }
+
+    /// FTEF-21.29: `literal` as the immediate made at offset `at` of the file being compiled
+    /// holds it: under FTEQCC's `nullemptystr` in force there an empty string is
+    /// [`Literal::NullString`].
     pub(super) fn string_made(&self, literal: Literal, at: usize) -> Literal {
+        self.string_made_in(self.flags, literal, at)
+    }
+
+    /// [`Compiler::string_made`] at offset `at` of the file whose compiler flags are `flags`.
+    fn string_made_in(
+        &self,
+        flags: &[(usize, CompilerFlags)],
+        literal: Literal,
+        at: usize,
+    ) -> Literal {
         let null = matches!(&literal, Literal::String(text) if text.is_empty())
             && self.dialect.has_fteqcc_extensions()
-            && qc_syntax::CompilerFlags::at(&self.flags, at).has(qc_preproc::FteFlag::Nullemptystr);
+            && CompilerFlags::at(flags, at).has(qc_preproc::FteFlag::Nullemptystr);
         if null { Literal::NullString } else { literal }
     }
 
@@ -1344,11 +1279,10 @@ impl<'a> Compiler<'a> {
     }
 }
 
-/// What a function's declaration writes besides its declarator: its type, whether it is a
-/// `wrap` definition (FTEF-15.11), and whether it is a nested function with no name of its own
+/// What a function's declaration writes besides its declarator: whether it is a `wrap`
+/// definition (FTEF-15.11), and whether it is a nested function with no name of its own
 /// (FTEF-18.2).
 struct Written {
-    ty: Option<ast::Type>,
     wrap: bool,
     nested: bool,
 }
@@ -1357,9 +1291,9 @@ struct Written {
 #[derive(Clone, Copy)]
 enum FunctionInit<'t> {
     /// `= { ... }` or `= [frame, next] { ... }`.
-    Body(&'t ast::FunctionBody),
+    Body(&'t order::Body),
     /// `= #n`.
-    Builtin(&'t ast::Builtin),
+    Builtin(&'t order::Builtin),
 }
 
 /// The elements of a variadic function's `__va_list` (FTE-18.6: `int maxvacount = 24;`).
@@ -1394,88 +1328,4 @@ fn branch(from: usize, to: usize) -> Result<i32, Internal> {
 /// A statement or function index as the `i32` a record stores.
 fn operand_index(index: usize) -> Result<i32, Internal> {
     i32::try_from(index).map_err(|_| Internal::TooLarge)
-}
-
-/// The literal an initialiser is (QC-11.3; QC-27.8 refuses any other).
-fn literal_of(expr: &ast::Expr, dialect: Dialect, flags: qc_lexer::LexFlags) -> Option<Literal> {
-    match expr {
-        ast::Expr::Literal(literal) => literal_of_token(literal, dialect, flags),
-        // FTEF-14.82: outside every function `__FUNC__` is the string "<NO FUNCTION>".
-        ast::Expr::Name(name)
-            if dialect.has_fteqcc_extensions()
-                && name.scope().is_none()
-                && name
-                    .name()
-                    .is_some_and(|t| qc_sema::is_function_name(&t.text_lossless())) =>
-        {
-            Some(Literal::String(qc_sema::NO_FUNCTION.as_bytes().to_vec()))
-        }
-        ast::Expr::Paren(_)
-        | ast::Expr::Name(_)
-        | ast::Expr::Not(_)
-        | ast::Expr::Binary(_)
-        | ast::Expr::Field(_)
-        | ast::Expr::Call(_)
-        | ast::Expr::Postfix(_)
-        | ast::Expr::Ternary(_)
-        | ast::Expr::Index(_)
-        | ast::Expr::Unary(_)
-        | ast::Expr::Cast(_)
-        | ast::Expr::Vector(_)
-        | ast::Expr::Sizeof(_) => None,
-    }
-}
-
-/// A literal's value as the lexer reads its text (QC-4 to QC-6) with the FTEQCC compiler flags
-/// `flags` it was lexed with (FTEF-12.12), whose `macroinstrings` the preprocessor has applied;
-/// a frame macro reference is the number the preprocessor wrote in its place (QC-8.5).
-fn literal_of_token(
-    literal: &ast::Literal,
-    dialect: Dialect,
-    flags: qc_lexer::LexFlags,
-) -> Option<Literal> {
-    let flags = flags.with(qc_lexer::LexFlag::MacroInStrings, false);
-    let lex = |text: &[u8]| qc_lexer::lex_flagged(text, dialect, flags, &|_| None);
-    // FTEF-16.8: a string's adjacent parts are one string.
-    if literal.kind() == Some(ast::LiteralKind::String) {
-        let mut joined = Vec::new();
-        for part in literal.syntax().child_tokens() {
-            if part.kind().is_trivia() {
-                continue;
-            }
-            // FTEF-14.81: a part that is `__FUNC__`, outside every function
-            // ([`Compiler::literal_of`]).
-            if part.kind() == SyntaxKind::Name {
-                joined.extend_from_slice(qc_sema::NO_FUNCTION.as_bytes());
-                continue;
-            }
-            let lexed = lex(part.text());
-            let [
-                qc_lexer::Token {
-                    kind: qc_lexer::TokenKind::String(bytes),
-                    ..
-                },
-            ] = lexed.tokens.as_slice()
-            else {
-                return None;
-            };
-            joined.extend_from_slice(bytes);
-        }
-        return Some(Literal::String(joined));
-    }
-    let token = literal.token()?;
-    let lexed = lex(token.text());
-    let [token] = lexed.tokens.as_slice() else {
-        return None;
-    };
-    match &token.kind {
-        qc_lexer::TokenKind::Float(value) => Some(Literal::Float(*value)),
-        qc_lexer::TokenKind::Vector(value) => Some(Literal::Vector(*value)),
-        qc_lexer::TokenKind::String(bytes) => Some(Literal::String(bytes.clone())),
-        qc_lexer::TokenKind::Name(_)
-        | qc_lexer::TokenKind::Punct(_)
-        | qc_lexer::TokenKind::FrameRef(_)
-        | qc_lexer::TokenKind::Frames(_)
-        | qc_lexer::TokenKind::FrameCommand(_) => None,
-    }
 }

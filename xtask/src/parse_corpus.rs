@@ -13,7 +13,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use qc_lexer::{Dialect, LineIndex};
+use qc_diag::LineIndex;
+use qc_lexer::Dialect;
 use qc_syntax::parse_with;
 use qc_syntax::recovery::check_deletions_with;
 

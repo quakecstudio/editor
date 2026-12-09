@@ -34,5 +34,6 @@ and `Code` live here, and `qc-lexer` re-exports them, so code written against
   and whether each is an error or a warning. `Code::ALL` lists them in order; `Code::as_str`
   gives the written form (`E0101`); `Code::is_error` and `Code::severity` give the severity.
 - `Span`: a byte range `start..end` in one source file, with `range` and `contains`.
+- `LineIndex`: the 1-based line of a byte offset, where only LF starts a line (QC-1.2).
 - `Diagnostic`: a code, a message and a primary span (QCD-1.3), with `is_error` and
   `severity`.

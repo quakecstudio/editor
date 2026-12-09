@@ -14,13 +14,13 @@
 //! stores the word.
 
 use qc_diag::Span;
-use qc_lexer::latin1_encode;
-use qc_preproc::FteFlag;
+use qc_preproc::{CompilerFlags, FteFlag};
 use qc_progs::opcode::Opcode;
 use qc_progs::{CallPassing, Function, Op};
+use qc_sema::order::{Aggregate, Element, Value as Written};
 use qc_sema::{DefId, FileId, FunctionType, Location, SimpleType, StructShape, Type};
-use qc_syntax::ast::{self, AstNode};
 use qc_types::Etype;
+use qs_bytes::latin1_encode;
 
 use super::{Abort, At, CScalar, Compiler, Lowered, Value, ValueKind, operand_index};
 use crate::Internal;
@@ -360,8 +360,8 @@ impl Compiler<'_> {
 
     /// The flags in force once every file is read, which the array functions FTEQCC emits
     /// after them read.
-    pub(crate) fn end_flags(&self) -> qc_syntax::CompilerFlags {
-        qc_syntax::CompilerFlags::at(&self.flags, usize::MAX)
+    pub(crate) fn end_flags(&self) -> CompilerFlags {
+        CompilerFlags::at(self.flags, usize::MAX)
     }
 
     /// The global `__ext__fasttrackarrays`, the program's own or the one the first setter that
@@ -662,25 +662,25 @@ impl Compiler<'_> {
         &mut self,
         ty: &ValueType,
         count: Option<u32>,
-        aggregate: &ast::AggregateInit,
+        aggregate: &Aggregate,
     ) -> Lowered<Vec<u32>> {
-        let span = aggregate.syntax().span();
+        let span = aggregate.span;
         let size = ty.type_words(self.index);
         let total = size.checked_mul(count.unwrap_or(1)).at(span)?;
         let mut words =
             vec![0; usize::try_from(total).map_err(|_| Abort::Internal(Internal::TooLarge, span))?];
         match count {
             Some(count) => {
-                let items: Vec<_> = aggregate.syntax().children().collect();
+                let items = &aggregate.elements;
                 if u32::try_from(items.len()).ok().is_none_or(|n| n > count) {
                     return Err(Abort::Internal(Internal::Unsupported, span));
                 }
-                for (k, item) in (0_u32..).zip(&items) {
+                for (k, item) in (0_u32..).zip(items) {
                     let at = k.checked_mul(size).at(span)?;
                     self.item_words(ty, item, &mut words, at)?;
                 }
             }
-            None => self.item_words(ty, aggregate.syntax(), &mut words, 0)?,
+            None => self.braces_words(ty, aggregate, &mut words, 0)?,
         }
         Ok(words)
     }
@@ -689,29 +689,60 @@ impl Compiler<'_> {
     fn item_words(
         &mut self,
         ty: &ValueType,
-        item: &qc_syntax::SyntaxNode,
+        item: &Element,
         words: &mut [u32],
         at: u32,
     ) -> Lowered<()> {
-        let span = item.span();
+        let value = match item {
+            Element::Braces(aggregate) => return self.braces_words(ty, aggregate, words, at),
+            Element::Value(value) => value,
+            Element::Other(span) => return Err(Abort::Internal(Internal::Unlowered, *span)),
+        };
+        let span = value.span;
+        // A struct's value is braces.
+        if let ValueType::Of(t) = ty
+            && self.index.struct_shape(t).is_some()
+        {
+            return Err(Abort::Internal(Internal::Unlowered, span));
+        }
+        let named = self.program.named_functions();
+        let value = self.value_words(ty, value)?;
+        self.program.named_functions_at(named, at);
+        let start = usize::try_from(at).map_err(|_| Abort::Internal(Internal::TooLarge, span))?;
+        let end = start.checked_add(value.len()).at(span)?;
+        words.get_mut(start..end).at(span)?.copy_from_slice(&value);
+        Ok(())
+    }
+
+    /// Writes the value the braces `aggregate` give a `ty`, a struct, into `words` from word
+    /// `at`.
+    fn braces_words(
+        &mut self,
+        ty: &ValueType,
+        aggregate: &Aggregate,
+        words: &mut [u32],
+        at: u32,
+    ) -> Lowered<()> {
+        let span = aggregate.span;
+        let ValueType::Of(t) = ty else {
+            return Err(Abort::Internal(Internal::Unlowered, span));
+        };
         // FTEF-5.2: an array type's braces are its one member's elements, each at its index
         // times the element's words.
-        if let ValueType::Of(t) = ty
-            && let Some(member) = self
-                .index
-                .struct_shape(t)
-                .and_then(StructShape::array_member)
-                .cloned()
+        if let Some(member) = self
+            .index
+            .struct_shape(t)
+            .and_then(StructShape::array_member)
+            .cloned()
         {
-            let aggregate = ast::AggregateInit::cast(item.clone()).at(span)?;
             let count = member.count();
             let element = ValueType::Of(member.ty);
             let size = element.type_words(self.index);
-            let items: Vec<_> = aggregate.syntax().children().collect();
+            let items = &aggregate.elements;
             if u32::try_from(items.len()).ok().is_none_or(|n| n > count) {
                 return Err(Abort::Internal(Internal::Unsupported, span));
             }
-            for (k, value) in (0_u32..).zip(&items) {
+            for (k, value) in (0_u32..).zip(items) {
                 let to = k
                     .checked_mul(size)
                     .and_then(|w| w.checked_add(at))
@@ -720,50 +751,38 @@ impl Compiler<'_> {
             }
             return Ok(());
         }
-        if let ValueType::Of(t) = ty
-            && let Some(shape) = self.index.struct_shape(t).cloned()
-        {
-            let aggregate = ast::AggregateInit::cast(item.clone()).at(span)?;
-            // FTEF-19.83: designated braces give each member they name its value, where it
-            // is in the struct; a member they do not name holds 0.
-            let names = aggregate.designated_names();
-            if !names.is_empty() {
-                for (name, value) in names.iter().zip(aggregate.syntax().children()) {
-                    let member = shape.members.iter().find(|m| m.name == *name).at(span)?;
-                    if member.elements.is_some() {
-                        return Err(Abort::Internal(Internal::Unsupported, span));
-                    }
-                    let to = at.checked_add(member.word).at(span)?;
-                    self.item_words(&ValueType::Of(member.ty.clone()), &value, words, to)?;
-                }
-                return Ok(());
-            }
-            if aggregate.syntax().children().count() > shape.members.len() {
-                return Err(Abort::Internal(Internal::Unsupported, span));
-            }
-            for (member, value) in shape.members.iter().zip(aggregate.syntax().children()) {
+        let shape = self.index.struct_shape(t).cloned().at(span)?;
+        // FTEF-19.83: designated braces give each member they name its value, where it is in
+        // the struct; a member they do not name holds 0.
+        let names = &aggregate.designated;
+        if !names.is_empty() {
+            for (name, value) in names.iter().zip(&aggregate.elements) {
+                let member = shape.members.iter().find(|m| m.name == *name).at(span)?;
                 if member.elements.is_some() {
                     return Err(Abort::Internal(Internal::Unsupported, span));
                 }
                 let to = at.checked_add(member.word).at(span)?;
-                self.item_words(&ValueType::Of(member.ty.clone()), &value, words, to)?;
+                self.item_words(&ValueType::Of(member.ty.clone()), value, words, to)?;
             }
             return Ok(());
         }
-        let expr = ast::Expr::cast(item.clone()).at(span)?;
-        let named = self.program.named_functions();
-        let value = self.value_words(ty, &expr)?;
-        self.program.named_functions_at(named, at);
-        let start = usize::try_from(at).map_err(|_| Abort::Internal(Internal::TooLarge, span))?;
-        let end = start.checked_add(value.len()).at(span)?;
-        words.get_mut(start..end).at(span)?.copy_from_slice(&value);
+        if aggregate.elements.len() > shape.members.len() {
+            return Err(Abort::Internal(Internal::Unsupported, span));
+        }
+        for (member, value) in shape.members.iter().zip(&aggregate.elements) {
+            if member.elements.is_some() {
+                return Err(Abort::Internal(Internal::Unsupported, span));
+            }
+            let to = at.checked_add(member.word).at(span)?;
+            self.item_words(&ValueType::Of(member.ty.clone()), value, words, to)?;
+        }
         Ok(())
     }
 
     /// The words a value `expr` given to a definition of type `ty` at compile time holds: a
     /// literal's, a null's (zeros), or a constant's (FTE-13.10).
-    pub(super) fn value_words(&mut self, ty: &ValueType, expr: &ast::Expr) -> Lowered<Vec<u32>> {
-        let span = expr.syntax().span();
+    pub(super) fn value_words(&mut self, ty: &ValueType, expr: &Written) -> Lowered<Vec<u32>> {
+        let span = expr.span;
         // FTEF-34.9: what the semantic model folded the item to, converted to its type, is the
         // value, whatever it is written as.
         if let Some(folded) = self.index.item_value(self.file, span.start) {
@@ -796,8 +815,8 @@ impl Compiler<'_> {
     /// FTE-13.10: the words of an initialiser's value that is no literal but a constant of type
     /// `ty`, a constant's name or an expression that folds with no statement, as
     /// `QCC_PR_GenerateInitializerType` copies `QCC_SRef_EvalConst`.
-    pub(super) fn constant_words(&mut self, ty: &ValueType, expr: &ast::Expr) -> Lowered<Vec<u32>> {
-        let span = expr.syntax().span();
+    pub(super) fn constant_words(&mut self, ty: &ValueType, expr: &Written) -> Lowered<Vec<u32>> {
+        let span = expr.span;
         let place = self.constant_place(self.file, expr, span)?;
         let value = self.def_value(place, span)?;
         // FTEF-32.23: a function named before its body is 0 for now, its number filled in

@@ -74,6 +74,7 @@ mod file_lists;
 mod immediate;
 pub mod lower;
 pub mod nav;
+pub mod order;
 pub mod resolve;
 pub mod symbol;
 pub mod tree;
@@ -107,6 +108,9 @@ pub use resolve::{
 pub use resolve::{MergedDef, MergedPart, MergedPlace, MergedProgs, MergedType};
 pub use symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
 pub use ty::{FunctionType, SimpleType, Type, VarargFloats};
+// The dialect and the C scalars name parts of the model's own API (`ResolveOptions`, `Scalar`).
+pub use qc_syntax::Dialect;
+pub use qc_syntax::c_scalar::CScalar;
 
 #[cfg(test)]
 mod constants {

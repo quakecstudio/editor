@@ -8,9 +8,11 @@ COMP-1).
 The semantic model gives each function body a typed tree (`qc_sema::TypedBody`), and this
 crate lowers it into its intermediate layer (`ir`, `lower/`,
 [`docs/design/back-end.md`](../../docs/design/back-end.md)): the statements `qcc` or FTEQCC
-emits for it, in order, emulations included, with operands that name values. It reads each compiled file's declarations, the expansion
-`qc_sema::Db::analyze_module` read (QC-9.16), in the order `qcc`'s parser meets them, and takes
-the definition each name is from the semantic model (QC-12). It builds what `qcc` builds, in
+emits for it, in order, emulations included, with operands that name values. It reads each
+compiled file's declarations, the expansion `qc_sema::Db::analyze_module` read (QC-9.16), in
+the order `qcc`'s parser meets them, as the semantic model gives them (`qc_sema::order`,
+`Db::declarations`), and takes the definition each name is from the model (QC-12); it reads no
+syntax (ADR-0032). It builds what `qcc` builds, in
 the same order: the definition list and the global area, each definition placed when first met
 (QC-21), literals shared by value (QC-20), each body written from the layer by the passes its
 dialect's profile chooses (`back_end.rs`: allocation by creation order, QC-21.5, or FTEQCC's
@@ -21,8 +23,8 @@ and the progs tables (QC-25). The type rules of expressions and their errors are
 model's (QC-16 to QC-19, QCD-4). The precache lists `qcc -copy` reads are kept beside the
 progs (QC-26).
 
-- **Layer:** L4 bridges. It depends on `qc-sema` (L3), `qc-syntax` and `qc-lexer` (L2), and
-  `qc-progs`, `qc-lno`, `qc-types` and `qc-diag` (L0).
+- **Layer:** L4 bridges. It depends on `qc-sema` (L3), `qc-preproc` (L2) for the compiler
+  flags, and `qc-progs`, `qc-lno`, `qc-types`, `qc-diag`, `qs-bytes` and `qs-vfs` (L0).
 - **Spec sections:** QC-13 to QC-22, QC-25, QC-26 and the code-generation divergences of QC-27
   (QC-27.11 to QC-27.13, QC-27.17 to QC-27.19) of
   [`language.md`](../../docs/spec/language.md); QCD-4.2 to QCD-4.7 of
@@ -48,8 +50,9 @@ progs (QC-26).
 
 ## Input
 
-A module of a `qc_sema::Db` with no errors: its `ModuleIndex` and each function's
-`TypedBody`, and the dialect it compiles under, which chooses the lowering (`lower/vanilla.rs`
+A module of a `qc_sema::Db` with no errors: its `ModuleIndex`, each function's `TypedBody`,
+each compiled file's declarations in compilation order (`qc_sema::order::FileOrder`), and the
+dialect it compiles under, which chooses the lowering (`lower/vanilla.rs`
 or `lower/fteqcc.rs`) and the passes (`back_end.rs`).
 
 ## Output
@@ -67,8 +70,6 @@ or `lower/fteqcc.rs`) and the passes (`back_end.rs`).
   dialect, vanilla or FTEQCC, each file named in the progs as `name_of` says (the name `progs.src` lists it by,
   QC-27.17); a preprocessor, parser, semantic or compiler error stops it, with every
   diagnostic at a span of its source file.
-- `compile(units)`: the same for files already preprocessed, each a `Unit` of a name
-  and a parse.
 - `Compiled`: the `qc_progs::ProgsFile`, the text of `progdefs.h`, its CRC, the precache lists,
   the `.lno` line map (`qc_lno::LnoFile`, QC-27.19) and the warnings. `qc_progs::write` writes
   the progs and `LnoFile::write` the line map.

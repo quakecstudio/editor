@@ -7,8 +7,8 @@
 
 use std::ops::Deref;
 
+use qc_sema::Dialect;
 use qc_sema::{Db, DefId, DefKind, FileId, ModuleIndex};
-use qc_syntax::Dialect;
 
 use crate::ir::{Effect, Name};
 use crate::lower::{Body, Code};

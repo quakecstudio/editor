@@ -6,12 +6,12 @@
 use std::path::PathBuf;
 
 use proptest::prelude::*;
+use qc_sema::Dialect;
 use qc_sema::{Db, FileId, ModuleInput};
-use qc_syntax::Dialect;
 
 use crate::tests;
 use crate::tests::compile_source;
-use crate::{CompileError, Unit, compile, compile_module};
+use crate::{CompileError, compile_module};
 
 // spec QC-9.7: a compiler error is at the span of the source file it came from, after the
 // preprocessor's lines and through a macro's use.
@@ -51,21 +51,27 @@ fn the_vanilla_and_fteqcc_dialects_are_compiled_and_gmqcc_is_not() {
     );
 }
 
+// spec QC-25.4: each function's record names its file as the build names it, and a parse error
+// stops the build
 #[test]
-fn units_compile_without_a_database() {
-    let parse = qc_syntax::parse_with(b"float a;\nvoid() f = { a = 1; };\n", Dialect::Vanilla);
-    let units = [Unit {
-        name: "u.qc",
-        parse: &parse,
-    }];
-    let compiled = compile(&units).unwrap();
-    assert_eq!(tests::string(&compiled.progs, 1), "u.qc");
-    let bad = qc_syntax::parse_with(b"float a;\nvoid() f = { a = ; };\n", Dialect::Vanilla);
-    let units = [Unit {
-        name: "u.qc",
-        parse: &bad,
-    }];
-    assert!(matches!(compile(&units), Err(CompileError::Diagnostics(_))));
+fn files_are_named_as_the_build_names_them() {
+    let compiled = |source: &[u8]| {
+        let mut db = Db::new();
+        db.set_file(FileId::new(0), PathBuf::from("t.qc"), source.to_vec());
+        let input = ModuleInput {
+            compiled: vec![FileId::new(0)],
+            ..ModuleInput::default()
+        };
+        compile_module(&mut db, &input, |_| "u.qc".to_owned())
+    };
+    let progs = compiled(b"float a;\nvoid() f = { a = 1; };\n")
+        .unwrap()
+        .progs;
+    assert_eq!(tests::string(&progs, 1), "u.qc");
+    assert!(matches!(
+        compiled(b"float a;\nvoid() f = { a = ; };\n"),
+        Err(CompileError::Diagnostics(_))
+    ));
 }
 
 /// Words a vanilla program is made of, to build token soup from.

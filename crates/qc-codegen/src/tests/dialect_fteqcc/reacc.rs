@@ -276,7 +276,7 @@ fn underscored_reacc_keywords_need_no_acc() {
 /// The files `files`, in order, compiled under the FTEQCC profile with `-Facc`.
 fn reacc_files(files: &[(&str, &str)]) -> ProgsFile {
     let mut db = Db::new();
-    db.set_dialect(qc_syntax::Dialect::Fteqcc);
+    db.set_dialect(qc_sema::Dialect::Fteqcc);
     let mut compiled = Vec::new();
     for (index, (name, text)) in files.iter().enumerate() {
         let id = FileId::new(index);

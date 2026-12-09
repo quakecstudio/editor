@@ -611,7 +611,7 @@ impl<'a> Resolver<'a> {
         let classname = self
             .lookup_global("classname")
             .filter(|&id| self.index.def(id).is_some_and(|d| d.kind == DefKind::Field))
-            .map(|classname| (classname, qc_lexer::latin1_encode(&name)));
+            .map(|classname| (classname, qs_bytes::latin1_encode(&name)));
         let mut table = Vec::new();
         // `QCC_PR_EmitClassFunctionTable` recurses to the root before it reads a class.
         for owner in chain.iter().rev() {

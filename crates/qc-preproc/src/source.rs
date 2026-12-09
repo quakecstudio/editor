@@ -9,7 +9,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
-use qc_lexer::{LineIndex, Span};
+use qc_diag::LineIndex;
+use qc_lexer::Span;
 
 /// Index of a file in a [`SourceMap`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

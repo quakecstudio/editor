@@ -22,11 +22,12 @@ use std::rc::Rc;
 
 use qc_progs::opcode::Opcode;
 use qc_progs::{Function, Statement};
+use qc_sema::CScalar;
+use qc_sema::order::Literal as Lexed;
 use qc_sema::{
     DefId, DefKind, FieldExpansion, FileId, FunctionType, MergedProgs, ModuleIndex, SimpleType,
     Type,
 };
-use qc_syntax::c_scalar::CScalar;
 use qc_types::Etype;
 
 use crate::Internal;
@@ -209,6 +210,16 @@ pub(crate) enum Literal {
     /// FTEF-21.29: an empty string under FTEQCC's `nullemptystr`, `QCC_CopyString`'s `return
     /// !flag_nullemptystr;`: string offset 0.
     NullString,
+}
+
+impl From<Lexed> for Literal {
+    fn from(literal: Lexed) -> Self {
+        match literal {
+            Lexed::Float(value) => Self::Float(value),
+            Lexed::Vector(value) => Self::Vector(value),
+            Lexed::String(bytes) => Self::String(bytes),
+        }
+    }
 }
 
 impl Literal {

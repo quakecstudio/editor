@@ -19,7 +19,7 @@ use crate::{Compiled, DumpFile, compile_module};
 /// `t.qc`, `source`, compiled under the FTEQCC profile for the id target with `args`.
 pub(in crate::tests) fn dump_build(source: &str, args: &[&str]) -> Compiled {
     let mut db = Db::new();
-    db.set_dialect(qc_syntax::Dialect::Fteqcc);
+    db.set_dialect(qc_sema::Dialect::Fteqcc);
     db.set_file(
         FileId::new(0),
         PathBuf::from("t.qc"),
