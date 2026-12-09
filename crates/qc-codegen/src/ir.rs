@@ -81,6 +81,9 @@ pub enum Name {
     ParameterWord(u8, u32),
     /// A word of the variadic function's `__va_list` (FTE-18.6).
     VaList(u32),
+    /// The global `__va_count` a call stores its arguments' count to for a function with
+    /// `...NAME` (FTEF-32.35).
+    VaCount,
     /// The default value of this parameter of the function the next `CALL` calls (FTE-18.7).
     Default(u8),
     /// The function's `ret*` local, which a bare `return` returns (FTE-18.10), named
@@ -152,6 +155,7 @@ impl Name {
             Self::Parameter(_)
             | Self::ParameterWord(..)
             | Self::VaList(_)
+            | Self::VaCount
             | Self::Default(_)
             | Self::RetLocal
             | Self::Prior
@@ -182,6 +186,7 @@ impl Name {
             | Self::Nested(_)
             | Self::Address(..)
             | Self::GlobalNumber(_)
+            | Self::VaCount
             | Self::RetLocal => true,
             Self::Parameter(slot) | Self::ParameterWord(slot, _) => *slot >= MAX_PARMS,
             Self::Made(_)

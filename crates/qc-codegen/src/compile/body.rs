@@ -503,6 +503,7 @@ impl<'a> Compiler<'a> {
                     .at(span)?
             }
             Name::RetLocal => self.bare_return(span)?,
+            Name::VaCount => self.va_count(span)?,
             Name::Prior => {
                 let prior = self.prior.at(span)?;
                 self.program.def(prior).at(span)?.ofs

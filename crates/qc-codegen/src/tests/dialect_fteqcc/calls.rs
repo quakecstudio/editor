@@ -5,7 +5,9 @@
 use qc_diag::Code;
 use qc_progs::Statement;
 use qc_progs::opcode::Opcode;
-use qc_progs::opcode::Opcode::{AddF, BitAnd, Call1, Call2, Done, MulF, StoreF, StoreS, StoreV};
+use qc_progs::opcode::Opcode::{
+    AddF, BitAnd, Call1, Call2, Done, MulF, StoreF, StoreS, StoreV, SubF,
+};
 
 use crate::CompileError;
 use crate::tests::fixtures::fteqcc::{
@@ -1194,4 +1196,61 @@ fn element_arguments_load_late() {
          void() w = { fa[1] = fa[k]; f3(1, 2, fa[1]); };\n";
     let report = fteqcc_report(source.as_bytes());
     assert_eq!(report.lowered, 3, "{report:?}");
+}
+
+// spec FTEF-32.35: a function with `...NAME` takes its named parameters' number from
+// `__va_count` into NAME first, and each call of it stores its arguments' count, the trailing
+// defaults it passes included, to `__va_count` after every argument and before the call.
+#[test]
+fn a_counted_variadic_call_passes_its_count() {
+    let p = fte_progs(
+        "float() g = { return 4; };\n\
+         float f(float a, float b = 5, ...count) = { return count; };\n\
+         void() main = { f(1); f(1, 2, 3); f(1, g()); };\n",
+    );
+    let count = global(&p, "__va_count");
+    let (one, two, three, five) = (
+        immediate(&p, 1.0),
+        immediate(&p, 2.0),
+        immediate(&p, 3.0),
+        immediate(&p, 5.0),
+    );
+    let f = body(&p, "f");
+    let local = f[0].c;
+    assert_eq!(f[0], st(SubF, count, two, local));
+    assert_eq!(f[1].op, u32::from(StoreV.number()));
+    assert_eq!(f[25], st(Opcode::Return, local, 0, 0));
+    let main = body(&p, "main");
+    let g = global(&p, "g");
+    let f = global(&p, "f");
+    let expected = [
+        st(StoreF, one, 4, 0),
+        st(StoreF, five, 7, 0),
+        st(StoreF, two, count, 0),
+        st(Call2, f, 0, 0),
+        st(StoreF, one, 4, 0),
+        st(StoreF, two, 7, 0),
+        st(StoreF, three, 10, 0),
+        st(StoreF, three, count, 0),
+        st(Opcode::Call3, f, 0, 0),
+        st(Opcode::Call0, g, 0, 0),
+        st(StoreF, one, 4, 0),
+        st(StoreF, 1, 7, 0),
+        st(StoreF, two, count, 0),
+        st(Call2, f, 0, 0),
+        st(Done, 0, 0, 0),
+    ];
+    assert_eq!(main, expected);
+}
+
+// spec FTEF-32.35: a function with `...` and no name is passed no count.
+#[test]
+fn an_uncounted_variadic_call_passes_no_count() {
+    let p = fte_progs("float f(float a, ...) = { return a; };\nvoid() main = { f(1, 2); };\n");
+    assert!(
+        !p.global_defs
+            .iter()
+            .any(|d| string(&p, d.s_name) == "__va_count")
+    );
+    assert_eq!(body(&p, "main")[2].op, u32::from(Call2.number()));
 }

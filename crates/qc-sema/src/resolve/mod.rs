@@ -191,6 +191,9 @@ pub struct ModuleIndex {
     pub(crate) type_names: Vec<DefId>,
     /// Where the last body of each function starts (FTEF-21.41).
     pub(crate) body_starts: HashMap<DefId, Location>,
+    /// The local each function with `...NAME` holds its variadic arguments' count in, by the
+    /// function (FTEF-15.3).
+    pub(crate) arg_counts: HashMap<DefId, DefId>,
     /// The definitions declared `static`, `def->isstatic` (FTEF-21.41).
     pub(crate) statics: HashSet<DefId>,
     /// Where each global declared at file level was first made, `def->s_line` (FTEF-21.41).
@@ -429,6 +432,13 @@ impl ModuleIndex {
     #[must_use]
     pub fn body_start(&self, def: DefId) -> Option<Location> {
         self.body_starts.get(&def).copied()
+    }
+
+    /// The local the function `def` holds its variadic arguments' count in, `...NAME`
+    /// (FTEF-15.3, FTEF-32.35).
+    #[must_use]
+    pub fn arg_count(&self, def: DefId) -> Option<DefId> {
+        self.arg_counts.get(&def).copied()
     }
 
     /// The lists of sounds, models, textures and files the program names (FTEF-17.19).

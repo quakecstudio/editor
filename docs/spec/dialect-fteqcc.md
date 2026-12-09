@@ -7481,6 +7481,28 @@ The semantic model checks calls in `crates/qc-sema/src/check/call.rs`.
   (FTEF-29.7). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseFunctionCall`; checked against the pinned
   FTEQCC's output with `-Tfte` (2026-12-07).
+- **FTEF-32.35** A function whose parameter list ends in `...NAME` (FTEF-15.3) is passed the
+  count of its arguments in the float global `__va_count`. Each call of it, once every argument
+  is stored and before the call, stores the count of the arguments it passes, the trailing
+  defaults included (`param[arg] = QCC_DefToRef(&parambuf[arg],
+  func.cast->params[arg].defltvalue); arg++;` in `QCC_PR_ParseFunctionCall`), to it: `if
+  (func.cast->vargcount) { QCC_sref_t va_passcount = QCC_PR_GetSRef(type_float, "__va_count",
+  NULL, true, 0, 0); QCC_FreeTemp(QCC_PR_StatementFlags (&pr_opcodes[OP_STORE_F],
+  QCC_MakeFloatConst(argcount), va_passcount, NULL, 0)); }`. The function first, after its
+  parameters are read and before the `__va_list` copies (FTE-18.6), subtracts the number of
+  its named parameters from it into the local NAME: `QCC_sref_t va_passcount =
+  QCC_PR_GetSRef(type_float, "__va_count", NULL, true, 0, 0); QCC_sref_t va_count =
+  QCC_PR_GetSRef(type_float, pr_parm_argcount_name, pr_scope, true, 0, GDF_SCANLOCAL);
+  QCC_sref_t numparms = QCC_MakeFloatConst(type->num_parms);` and `OP_SUB_F`. A function with a
+  bare `...` is passed no count, and `__va_count` is made only when named. So with `float f(float
+  a, float b = 5, ...count)`, `f` begins `SUB_F __va_count, 2, count`; `f(1);` is `STORE_F 1,
+  PARM0`, `STORE_F 5, PARM1`, `STORE_F 2, __va_count`, `CALL2 f`; `f(1, 2, 3);` stores 3 to
+  `__va_count` before `CALL3 f`; and `f(1, g());` is `CALL0 g`, `STORE_F 1, PARM0`, `STORE_F
+  RETURN, PARM1`, `STORE_F 2, __va_count`, `CALL2 f`. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_GenerateFunctionCallRef`, `QCC_PR_ParseFunctionCall`, `QCC_PR_ParseImmediateStatements`;
+  `engine/qclib/qcc_pr_lex.c`, `QCC_PR_ParseFunctionType`; checked against the pinned FTEQCC's
+  output (2026-12-08).
 
 ## FTEF-33 Builtin argument checks
 

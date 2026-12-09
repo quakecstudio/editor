@@ -254,7 +254,10 @@ impl<'a> Resolver<'a> {
             self.settle(span.start);
             let location = self.at(file, *span);
             let float = Type::Simple(SimpleType::Float);
-            self.declare_scoped(scope, name, &float, DefKind::Local, location);
+            if let Some(count) = self.declare_scoped(scope, name, &float, DefKind::Local, location)
+            {
+                self.index.arg_counts.insert(owner, count);
+            }
         }
         // The body's name uses, the state header's first: its frame and next function.
         self.use_defs.clear();

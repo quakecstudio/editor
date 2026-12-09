@@ -5,3 +5,4 @@
 mod exponentiation;
 mod goto_and_labels;
 mod ternaries;
+mod variadic_arguments;

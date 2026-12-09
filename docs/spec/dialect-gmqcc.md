@@ -218,6 +218,18 @@ Xonotic: `common/notifications/all.qc`, `Local_Notification(..., ...count)`;
   `void nbva(float a, string...count)` and expects "You gave me 3 additional parameters", and
   `...(0, string)` gives "Hello": the count excludes the named parameters, and index 0 is the
   first variadic argument.
+- **GMQ-13.3** A call of a variadic function that is not a builtin stores the count of its
+  arguments to the float global `reserved:va_count` before the call (`if ((fun->m_flags &
+  AST_FLAG_VARIADIC) && !(funval->m_hasvalue && funval->m_constval.vfunc->m_builtin)) {
+  call->m_va_count = parser->m_fold.constgen_float((qcfloat_t)paramcount, false); }` in
+  `parser_close_call`; `ir_block_create_store_op(..., INSTR_STORE_F, builder->get_va_count(),
+  va_count)` in `ast_call::codegen`), and a function that names its count begins by
+  subtracting its fixed parameters' number from it into the count (`ast_function::generateFunction`:
+  `ir_block_create_binop(m_curblock, m_context, makeLabel("va_count"), INSTR_SUB_F,
+  ir->get_va_count(), fixed)` and `INSTR_STORE_F` to it). Only a function that names its count
+  reads the global, so our compiler stores it, as FTEQCC does, only for the calls of such a
+  function, as `__va_count`, after the arguments (FTEF-32.35): the count each function reads is
+  the same.
 
 ## GMQ-14 Short-circuit logic
 

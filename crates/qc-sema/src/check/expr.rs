@@ -27,8 +27,8 @@ use crate::tree;
 use crate::check::flow::Layout;
 use crate::check::{Constness, Env, FunctionFacts, Reference, Sym, TypedBody, Value};
 use crate::symbol::{DefId, DefKind};
-use crate::ty::VarargFloats;
 use crate::ty::{FunctionType, ParamLabels, SimpleType, Type};
+use crate::ty::{VarargCount, VarargFloats};
 
 /// The checker of one body.
 pub(super) struct Checker<'e> {
@@ -752,6 +752,7 @@ impl<'e> Checker<'e> {
                             variadic: false,
                             labels: ParamLabels::default(),
                             varargs: VarargFloats::Floats,
+                            count: VarargCount::Uncounted,
                         }
                         .into(),
                     ),

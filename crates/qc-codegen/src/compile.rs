@@ -129,6 +129,8 @@ pub(crate) struct Compiler<'a> {
     ret_local: Option<usize>,
     /// The `$parmN` globals made for the parameter slots past the eighth (FTE-18.6).
     extra_parms: HashMap<usize, u32>,
+    /// The global `__va_count`, made the first time a body names it (FTEF-32.35).
+    va_count: Option<u32>,
     /// The `__va_list` of the variadic function being written, made before its parameters
     /// as FTEQCC's static is (FTE-18.6).
     va_list: Option<usize>,
@@ -184,6 +186,7 @@ impl<'a> Compiler<'a> {
             body_first: 0,
             prior: None,
             extra_parms: HashMap::new(),
+            va_count: None,
             va_list: None,
             body_return: None,
             ret_local: None,
@@ -851,6 +854,21 @@ impl<'a> Compiler<'a> {
             .at(span)?;
         let slot = self.program.def(made).at(span)?.ofs;
         self.extra_parms.insert(u, slot);
+        Ok(slot)
+    }
+
+    /// FTEF-32.35: the float global `__va_count`, made the first time a body names it
+    /// (`QCC_PR_GetSRef(type_float, "__va_count", NULL, true, 0, 0)`).
+    pub(super) fn va_count(&mut self, span: Span) -> Lowered<u32> {
+        if let Some(slot) = self.va_count {
+            return Ok(slot);
+        }
+        let made = self
+            .program
+            .generated("__va_count", ValueType::simple(Etype::Float), 1)
+            .at(span)?;
+        let slot = self.program.def(made).at(span)?.ofs;
+        self.va_count = Some(slot);
         Ok(slot)
     }
 

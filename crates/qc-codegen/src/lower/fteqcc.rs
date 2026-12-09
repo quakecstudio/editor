@@ -20,7 +20,7 @@ use qc_sema::tree::{
     Accessor, Animated, BinaryOp, ConstType, Constant, Expr, IfTest, Init, Kind, Node, NodeId,
     Outcome, Step as PostfixStep, Stmt, Tree, UnaryOp,
 };
-use qc_sema::ty::{Passing, VarargFloats};
+use qc_sema::ty::{Passing, VarargCount, VarargFloats};
 use qc_sema::{
     Bitfield, DefId, DefKind, Emulation, Etype, Folded, FunctionType, MemberShape, ModuleIndex,
     Opcode, SimpleType, StructShape, Type, conversion_opcodes, emulation, fold, held_load,
@@ -548,6 +548,7 @@ impl<'t> Fteqcc<'t, '_> {
     /// `QCC_PR_ParseFunctionBody`: the body's statements, then its `DONE` (QC-13.7).
     fn body(&mut self) -> Lowered<()> {
         self.extra_parameters()?;
+        self.arg_count()?;
         if self.function.ty.variadic {
             self.variadic_prologue();
         }
@@ -5943,6 +5944,22 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(())
     }
 
+    /// FTEF-32.35: in a function with `...NAME`, `SUB_F` of the named parameters' number from
+    /// `__va_count` into the local NAME, after the parameters are read.
+    fn arg_count(&mut self) -> Lowered<()> {
+        let Some(count) = self.function.index.arg_count(self.function.def) else {
+            return Ok(());
+        };
+        let named = u16::try_from(self.function.ty.params.len()).map_err(|_| Internal::TooLarge)?;
+        self.push(BodyStatement {
+            a: Some(Name::VaCount),
+            b: Some(float_immediate(f32::from(named))),
+            c: Some(Name::Def(count, 0)),
+            ..BodyStatement::bare(Op::SubF)
+        });
+        Ok(())
+    }
+
     /// FTE-18.6: `STORE_V` of each of the parameter slots after the named ones to its element
     /// of the function's `__va_list`.
     fn variadic_prologue(&mut self) {
@@ -7970,6 +7987,7 @@ impl<'t> Fteqcc<'t, '_> {
             (args.len()..args.len().saturating_add(defaulted), next_slot),
         )
         .ok_or(gap)?;
+        let after_count = after.len();
         // FTEF-9.26: `self` kept and the object made `self` before the arguments are passed,
         // an argument that names `self` the kept one.
         let kept = newself.map(|(this, object)| {
@@ -8052,6 +8070,17 @@ impl<'t> Fteqcc<'t, '_> {
             if let Some((value, mark)) = register {
                 *operand = Some(unswapped(self.renamed(value, mark)));
             }
+        }
+        // FTEF-32.35: a function with `...NAME` is passed its arguments' count, defaults
+        // included, in `__va_count`, once every argument is stored.
+        if function.count == VarargCount::Counted {
+            let count = u16::try_from(args.len().saturating_add(after_count))
+                .map_err(|_| Internal::TooLarge)?;
+            self.push(BodyStatement {
+                a: Some(float_immediate(f32::from(count))),
+                b: Some(Name::VaCount),
+                ..BodyStatement::bare(Op::StoreF)
+            });
         }
         if operand.contains(&Some(Name::Return)) {
             self.live = None;

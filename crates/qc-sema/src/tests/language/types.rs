@@ -15,7 +15,8 @@ use crate::symbol::{DefId, FileId};
 use crate::tests;
 use crate::tests::{FILE, d, index_of};
 use crate::ty::{
-    FROM_AST_CALLS, FunctionType, ParamLabels, SimpleType, Type, TypeContext, VarargFloats,
+    FROM_AST_CALLS, FunctionType, ParamLabels, SimpleType, Type, TypeContext, VarargCount,
+    VarargFloats,
 };
 
 // spec QC-10.10: function types compare structurally with parameter names excluded, also
@@ -146,6 +147,7 @@ fn function_type_lowers() {
             variadic: false,
             labels: ParamLabels::default(),
             varargs: VarargFloats::Floats,
+            count: VarargCount::Uncounted,
         }))
     );
 }

@@ -107,6 +107,9 @@ pub struct FunctionType {
     /// How a float passed past the parameters is passed (FTEF-21.37), which `typecmp` does
     /// not compare.
     pub varargs: VarargFloats,
+    /// Whether the variadic arguments' count is passed, `...NAME` (FTEF-32.35), which
+    /// `typecmp` does not compare.
+    pub count: VarargCount,
 }
 
 impl PartialEq for FunctionType {
@@ -136,6 +139,17 @@ pub enum VarargFloats {
     Floats,
     /// Converted to a double, as C promotes it.
     Doubles,
+}
+
+/// Whether a call passes a variadic function the number of its arguments, FTEQCC's
+/// `vargcount` (FTEF-32.35): set by a name after `...`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VarargCount {
+    /// No count is passed.
+    #[default]
+    Uncounted,
+    /// The count is stored to `__va_count` before the call.
+    Counted,
 }
 
 /// Which way a parameter's value passes between a call and the function, FTEQCC's
@@ -232,6 +246,7 @@ impl Type {
             variadic: false,
             labels: ParamLabels::default(),
             varargs: VarargFloats::Floats,
+            count: VarargCount::Uncounted,
         }))
     }
 
@@ -414,6 +429,11 @@ impl Type {
             variadic,
             labels,
             varargs: context(list.syntax().span().end).varargs,
+            count: if list.count_name().is_some() {
+                VarargCount::Counted
+            } else {
+                VarargCount::Uncounted
+            },
         }))
     }
 

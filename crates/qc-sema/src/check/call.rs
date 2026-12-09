@@ -24,7 +24,7 @@ use crate::check::term::string_immediate;
 use crate::check::{Constness, CvarValue, ParamFacts, PathList, RefStore, Reference, Sym, Value};
 use crate::file_lists::Naming;
 use crate::tree;
-use crate::ty::{FunctionType, ParamLabels, Passing, SimpleType, Type, VarargFloats};
+use crate::ty::{FunctionType, ParamLabels, Passing, SimpleType, Type, VarargCount, VarargFloats};
 use crate::{MAX_PARMS, VECTOR_WORDS, VECTOR_WORDS_FLOAT, VECTOR_WORDS_INT};
 use qc_syntax::c_scalar::CScalar;
 
@@ -1261,6 +1261,7 @@ impl FunctionType {
             variadic: true,
             labels: ParamLabels::default(),
             varargs: VarargFloats::Floats,
+            count: VarargCount::Uncounted,
         }
     }
 

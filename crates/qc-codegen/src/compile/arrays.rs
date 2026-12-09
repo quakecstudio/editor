@@ -18,7 +18,7 @@ use qc_preproc::{CompilerFlags, FteFlag};
 use qc_progs::opcode::Opcode;
 use qc_progs::{CallPassing, Function, Op};
 use qc_sema::order::{Aggregate, Element, Value as Written};
-use qc_sema::{DefId, FileId, FunctionType, Location, SimpleType, StructShape, Type};
+use qc_sema::{DefId, FileId, FunctionType, Location, SimpleType, StructShape, Type, VarargCount};
 use qc_types::Etype;
 use qs_bytes::latin1_encode;
 
@@ -154,6 +154,7 @@ impl Compiler<'_> {
                 variadic: false,
                 labels: Default::default(),
                 varargs: qc_sema::VarargFloats::Floats,
+                count: VarargCount::Uncounted,
             }
             .into(),
         ));

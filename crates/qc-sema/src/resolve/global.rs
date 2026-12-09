@@ -108,6 +108,7 @@ impl<'a> Resolver<'a> {
                 variadic: func.variadic,
                 labels: func.labels.clone(),
                 varargs: func.varargs,
+                count: func.count,
             })),
             Type::Unknown | Type::Simple(_) | Type::Named(_) => ty,
         }
