@@ -156,6 +156,7 @@ fn leaf(contents: i32) -> Leaf {
 pub(crate) fn floor(entities: &'static [u8]) -> Bsp<'static> {
     Bsp {
         version: BspVersion::Bsp29,
+        format: qs_bsp::BspFormat::Quake,
         lumps: [Lump::default(); BSP_HEADER_LUMPS],
         bytes: &[],
         entity_lump: entities,

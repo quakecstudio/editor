@@ -44,6 +44,7 @@ const LIGHTMAP: [usize; 2] = [5, 3];
 fn bsp<'a>(spec: &MapSpec, lighting: &'a [u8]) -> Bsp<'a> {
     Bsp {
         version: BspVersion::Bsp29,
+        format: qs_bsp::BspFormat::Quake,
         lumps: [Lump::default(); BSP_HEADER_LUMPS],
         bytes: &[],
         entity_lump: b"",

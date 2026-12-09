@@ -800,7 +800,7 @@ impl<'a> PlayerMove<'a> {
                     .sets()
                     .get(model.set)
                     .ok_or(CollisionError::PushWithoutBsp)?;
-                Ok(PhysHull::Brush(set.hull(1, model.heads)))
+                Ok(PhysHull::Brush(set.hull(1, &model.heads)))
             }
             Shape::Box { mins, maxs } => Ok(PhysHull::Box(BoxHull::new(
                 sub(mins, PLAYER_MAXS),
@@ -820,7 +820,7 @@ impl<'a> PlayerMove<'a> {
             .sets()
             .get(world.set)
             .ok_or(CollisionError::PushWithoutBsp)?;
-        let hull = set.hull(0, world.heads);
+        let hull = set.hull(0, &world.heads);
         hull.point_contents(hull.first, p)
             .map_err(CollisionError::in_player_move)
     }

@@ -910,7 +910,6 @@ magic-number	crates/qs-sim/src/client.rs	wire_angle:256.0
 magic-number	crates/qs-sim/src/client.rs	wire_angle:360
 magic-number	crates/qs-sim/src/client.rs	wire_angle:360.0
 magic-number	crates/qs-sim/src/collision.rs	Collision::new:3
-magic-number	crates/qs-sim/src/collision.rs	Collision::true_point_contents:3
 magic-number	crates/qs-sim/src/collision/area.rs	Area::create:0.5
 magic-number	crates/qs-sim/src/collision/area.rs	box_on_plane_side:3
 magic-number	crates/qs-sim/src/collision/area.rs	sv_move:3

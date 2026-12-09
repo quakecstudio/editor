@@ -8,14 +8,17 @@
 //! The server owns the entities; this module reads them through [`Host`], which also runs a
 //! trigger's touch, so a touch that moves or removes entities changes the area as id's does.
 //!
-//! Implements WORLD-1 to WORLD-7.
+//! A Hexen II map, read with [`BspFormat::Hexen2`](qs_bsp::BspFormat), is clipped as
+//! uHexen2's `world.c` clips (H2-11).
+//!
+//! Implements WORLD-1 to WORLD-7, H2-11.
 
 mod area;
 mod hull;
 mod trace;
 
 use qc_vm::RunError;
-use qs_bsp::{Bsp, Submodel};
+use qs_bsp::{BSP_HEADNODE_SLOTS, Bsp, Submodel};
 
 pub use area::{
     AREA_DEPTH, Area, FL_ITEM, FL_MONSTER, LeafTree, MAX_ENT_LEAFS, MoveKind, box_on_plane_side,
@@ -23,9 +26,10 @@ pub use area::{
 };
 pub use hull::{
     BoxHull, BrushModel, CONTENTS_CURRENT_0, CONTENTS_CURRENT_DOWN, CONTENTS_EMPTY, CONTENTS_SOLID,
-    CONTENTS_WATER, ClipNode, EntityHull, HULL1, HULL2, Hull, HullSet, Plane, hull_for_entity,
+    CONTENTS_WATER, ClipNode, EntityHull, HULL1, HULL2, Hull, HullSet, Mover, Plane,
+    hull_for_entity,
 };
-pub use trace::{DIST_EPSILON, Trace, TracePlane, clip_move_to_entity, recursive_hull_check};
+pub use trace::{DIST_EPSILON, Trace, TracePlane, recursive_hull_check};
 
 /// Why a query of the world failed.
 #[derive(Debug)]
@@ -37,8 +41,12 @@ pub enum CollisionError {
     SolidBspWithoutPush,
     /// `Sys_Error ("MOVETYPE_PUSH with a non bsp model")` (WORLD-1.4).
     PushWithoutBsp,
-    /// `Sys_Error ("Trigger in clipping list")` (WORLD-7.2).
-    TriggerInClipList,
+    /// `Sys_Error ("Trigger in clipping list")` (WORLD-7.2), which Hexen II follows with the
+    /// trigger's classname (H2-11.4).
+    TriggerInClipList(Option<String>),
+    /// Hexen II's `move_ent->v.hull - 1`, an index past the eight hulls, which C reads outside
+    /// the model's `hulls` (H2-11.2).
+    NoSuchHull(i32),
     /// A trigger's touch failed.
     Touch(Box<RunError>),
 }
@@ -49,7 +57,11 @@ impl core::fmt::Display for CollisionError {
             Self::BadNode(message) => f.write_str(message),
             Self::SolidBspWithoutPush => f.write_str("SOLID_BSP without MOVETYPE_PUSH"),
             Self::PushWithoutBsp => f.write_str("MOVETYPE_PUSH with a non bsp model"),
-            Self::TriggerInClipList => f.write_str("Trigger in clipping list"),
+            Self::TriggerInClipList(None) => f.write_str("Trigger in clipping list"),
+            Self::TriggerInClipList(Some(classname)) => {
+                write!(f, "Trigger in clipping list ({classname})")
+            }
+            Self::NoSuchHull(index) => write!(f, "hull {index} is past the eight hulls"),
             Self::Touch(error) => write!(f, "a touch failed: {}", error.message()),
         }
     }
@@ -70,7 +82,8 @@ impl CollisionError {
             other @ (Self::BadNode(_)
             | Self::SolidBspWithoutPush
             | Self::PushWithoutBsp
-            | Self::TriggerInClipList
+            | Self::TriggerInClipList(_)
+            | Self::NoSuchHull(_)
             | Self::Touch(_)) => other,
         }
     }
@@ -139,6 +152,12 @@ pub struct Body {
     pub owner: Option<usize>,
     /// `touch`, a function number.
     pub touch: i32,
+    /// `angles`, which turn a Hexen II brush model's hull (H2-11.5).
+    pub angles: [f32; 3],
+    /// Hexen II's `hull`, the hull it asks to be clipped with, 0 for none (H2-11.2).
+    pub hull: f32,
+    /// `spawnflags`, of which Hexen II reads the world's (H2-11.2).
+    pub spawnflags: f32,
 }
 
 /// The server the world queries: its entities, and the touch of a trigger.
@@ -149,6 +168,8 @@ pub trait Host {
     fn collision_mut(&mut self) -> &mut Collision;
     /// Entity `n`, or `None` past the last edict.
     fn body(&self, n: usize) -> Option<Body>;
+    /// Entity `n`'s classname, which Hexen II's errors name (H2-11.4).
+    fn classname(&self, n: usize) -> String;
     /// Sets entity `n`'s `absmin` and `absmax` (WORLD-6.2).
     fn set_abs(&mut self, n: usize, absmin: [f32; 3], absmax: [f32; 3]);
     /// Runs trigger `trigger`'s touch with `other` as `other`, saving and restoring `self` and
@@ -259,6 +280,14 @@ impl Collision {
         &self.sets
     }
 
+    /// The game whose rules the world is clipped by, its map's (H2-11).
+    #[must_use]
+    pub fn format(&self) -> qs_bsp::BspFormat {
+        self.sets
+            .first()
+            .map_or(qs_bsp::BspFormat::Quake, HullSet::format)
+    }
+
     /// The area nodes.
     #[must_use]
     pub const fn area(&self) -> &Area {
@@ -290,14 +319,7 @@ impl Collision {
     ///
     /// The errors of [`Hull::point_contents`].
     pub fn point_contents(&self, p: [f32; 3]) -> Result<i32, CollisionError> {
-        let contents = self.true_point_contents(p)?;
-        Ok(
-            if (CONTENTS_CURRENT_DOWN..=CONTENTS_CURRENT_0).contains(&contents) {
-                CONTENTS_WATER
-            } else {
-                contents
-            },
-        )
+        Ok(hull::currents_as_water(self.true_point_contents(p)?))
     }
 
     /// `SV_TruePointContents`: the contents of `p` in the world's hull 0 (WORLD-2.2).
@@ -312,8 +334,8 @@ impl Collision {
             .get(1)
             .copied()
             .flatten()
-            .map_or([0; 3], |m| m.heads);
-        let hull = set.hull(0, world);
+            .map_or([0; BSP_HEADNODE_SLOTS], |m| m.heads);
+        let hull = set.hull(0, &world);
         hull.point_contents(0, p)
     }
 
@@ -328,10 +350,9 @@ impl Collision {
 }
 
 fn brush(set: usize, model: &qs_bsp::Model) -> BrushModel {
-    let [h0, h1, h2, ..] = model.headnode;
     BrushModel {
         set,
-        heads: [h0, h1, h2],
+        heads: model.headnode,
         mins: model.mins,
         maxs: model.maxs,
     }

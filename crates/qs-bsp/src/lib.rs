@@ -890,6 +890,33 @@ impl Plane {
             }
         }
     }
+
+    /// [`Plane::distance`] as Hexen II's engine works it out for a general plane,
+    /// `DotProductDBL (plane->normal, p) - plane->dist`: the dot product and the difference
+    /// in double, stored in a float (H2-11.3).
+    #[must_use]
+    pub fn distance_double(&self, p: [f32; 3]) -> f32 {
+        match usize::try_from(self.plane_type)
+            .ok()
+            .and_then(|axis| p.get(axis))
+        {
+            Some(&value) => value - self.dist,
+            None => {
+                let [a, b, c] = self.normal.map(f64::from);
+                let [x, y, z] = p.map(f64::from);
+                narrow(a * x + b * y + c * z - f64::from(self.dist))
+            }
+        }
+    }
+}
+
+/// A `double` stored in a `float`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "spec H2-11.3: the double distance is stored in a float"
+)]
+const fn narrow(value: f64) -> f32 {
+    value as f32
 }
 
 /// A texture's place in an animation (BSP-4.9).
@@ -1120,6 +1147,8 @@ pub struct MapChecksums {
 pub struct Bsp<'a> {
     /// The format.
     pub version: BspVersion,
+    /// The game whose models it was read as: Quake's, or Hexen II's with 8 hulls (H2-10.1).
+    pub format: BspFormat,
     /// The directory.
     pub lumps: [Lump; BSP_HEADER_LUMPS],
     /// The whole file as read, which the directory's lumps lie in; empty for a BSP made in
@@ -1192,6 +1221,7 @@ impl<'a> Bsp<'a> {
     pub fn empty(entities: &'a [u8]) -> Self {
         Self {
             version: BspVersion::Bsp29,
+            format: BspFormat::Quake,
             lumps: [Lump::default(); BSP_HEADER_LUMPS],
             bytes: &[],
             entity_lump: entities,
@@ -1301,6 +1331,7 @@ impl<'a> Bsp<'a> {
         };
         let mut bsp = Self {
             version,
+            format,
             lumps,
             bytes,
             entity_lump: &[],

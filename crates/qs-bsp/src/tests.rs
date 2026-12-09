@@ -2152,3 +2152,45 @@ fn hexen2_hull_boxes() {
         assert_eq!(quake.hull_box(hull), None, "hull {hull}");
     }
 }
+
+// spec H2-11.3: Hexen II's distance from a general plane is the dot product less the distance
+// in doubles, stored in a float; from an axial plane it is Quake's
+#[test]
+fn hexen2_distance_in_double() {
+    let slanted = Plane {
+        normal: [
+            f32::from_bits(0x3f19_999a),
+            f32::from_bits(0x3f4c_cccd),
+            0.5,
+        ],
+        dist: 0.25,
+        plane_type: 3,
+        signbits: 0,
+    };
+    let p = [
+        f32::from_bits(0x3e12_4925),
+        f32::from_bits(0xbddb_6db8),
+        0.5,
+    ];
+    let [a, b, c] = slanted.normal.map(f64::from);
+    let [x, y, z] = p.map(f64::from);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "test code: the double stored in a float, as C stores it"
+    )]
+    let expected = (a * x + b * y + c * z - f64::from(slanted.dist)) as f32;
+    assert_eq!(slanted.distance_double(p), expected);
+    assert_ne!(slanted.distance_double(p), slanted.distance(p));
+    for plane_type in 0..3 {
+        let axial = Plane {
+            normal: [0.0; 3],
+            dist: 2.0,
+            plane_type,
+            signbits: 0,
+        };
+        let at = [3.0, 5.0, 11.0];
+        assert_eq!(axial.distance_double(at), axial.distance(at));
+        let axis = usize::try_from(plane_type).unwrap();
+        assert_eq!(axial.distance_double(at), at[axis] - 2.0);
+    }
+}

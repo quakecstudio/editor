@@ -3,18 +3,23 @@
 // Copyright (C) 1996-2001 Id Software, Inc.
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/world.c, SV_CreateAreaNode, SV_ClearWorld, SV_UnlinkEdict, SV_TouchLinks, SV_FindTouchedLeafs, SV_LinkEdict, SV_ClipToLinks, SV_MoveBounds, SV_Move, SV_TestEntityPosition
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/common.c, ClearLink, RemoveLink, InsertLinkBefore
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/mathlib.c, BoxOnPlaneSide
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_refrag.c, R_SplitEntityOnNode
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/world.c, SV_UnlinkEdict, SV_TouchLinks, SV_LinkEdict, SV_ClipToLinks, SV_Move
 
 //! Area nodes (WORLD-5), linking entities into them and touching triggers (WORLD-6), and
 //! moving a box past the entities linked in them (WORLD-7).
 
-use super::hull::{CONTENTS_SOLID, Plane, add, sub};
-use super::trace::{Trace, clip_move_to_entity};
+use qc_progs::Game;
+use qs_bsp::BspFormat;
+
+use super::hull::{CONTENTS_SOLID, Mover, Plane, add, sub};
+use super::trace::Trace;
 use super::{CollisionError, Host, Solid};
 
 /// `AREA_DEPTH`: the depth of the leaf area nodes (WORLD-5.1).
@@ -81,6 +86,9 @@ pub struct Area {
     nodes: Vec<AreaNode>,
     /// Each entity's node and list.
     links: Vec<Option<(usize, List)>>,
+    /// Hexen II's `sv_link_next`: while a `SV_TouchLinks` follows it, the entity its loop
+    /// goes to next, `None` for the end of the list (H2-11.7).
+    link_next: Option<Option<usize>>,
 }
 
 impl Area {
@@ -90,6 +98,7 @@ impl Area {
         let mut area = Self {
             nodes: Vec::new(),
             links: Vec::new(),
+            link_next: None,
         };
         area.create(0, mins, maxs);
         area
@@ -182,11 +191,18 @@ impl Area {
         }
     }
 
-    /// `SV_UnlinkEdict`: takes `entity` out of its list, if it is in one (WORLD-6.8).
+    /// `SV_UnlinkEdict`: takes `entity` out of its list, if it is in one (WORLD-6.8); the
+    /// entity a Hexen II touch loop goes to next moves on past it (H2-11.7).
     pub fn unlink(&mut self, entity: usize) {
-        let Some((node, list)) = self.links.get_mut(entity).and_then(Option::take) else {
+        let Some((node, list)) = self.links.get(entity).copied().flatten() else {
             return;
         };
+        if self.link_next == Some(Some(entity)) {
+            self.link_next = Some(self.after(node, list, entity));
+        }
+        if let Some(link) = self.links.get_mut(entity) {
+            *link = None;
+        }
         if let Some(items) = self.list_mut(node, list) {
             items.retain(|&e| e != entity);
         }
@@ -355,9 +371,24 @@ pub fn link_edict<H: Host + ?Sized>(
     if body.free {
         return Ok(());
     }
-    // WORLD-6.2
-    let mut absmin = add(body.origin, body.mins);
-    let mut absmax = add(body.origin, body.maxs);
+    // WORLD-6.2; H2-11.5: a turned Hexen II brush model's box holds it at any angle.
+    let turned = host.collision().format() == BspFormat::Hexen2
+        && body.solid == Solid::Bsp
+        && body.angles.iter().any(|&angle| angle != 0.0);
+    let (mut absmin, mut absmax) = if turned {
+        let reach = body
+            .mins
+            .iter()
+            .zip(&body.maxs)
+            .flat_map(|(min, max)| [min.abs(), max.abs()])
+            .fold(0.0_f32, |reach, v| if v > reach { v } else { reach });
+        (
+            body.origin.map(|o| o - reach),
+            body.origin.map(|o| o + reach),
+        )
+    } else {
+        (add(body.origin, body.mins), add(body.origin, body.maxs))
+    };
     if body.flags & FL_ITEM != 0 {
         let [x, y, z] = absmin;
         absmin = [x - ITEM_REACH, y - ITEM_REACH, z];
@@ -405,15 +436,24 @@ pub fn link_edict<H: Host + ?Sized>(
 }
 
 /// `SV_TouchLinks`: runs the touch of every trigger in `node` and the nodes below it whose box
-/// overlaps `ent`'s (WORLD-6.6, WORLD-6.7).
+/// overlaps `ent`'s (WORLD-6.6, WORLD-6.7); Hexen II's follows `sv_link_next` (H2-11.7) and
+/// goes down the back first (H2-11.4).
 fn touch_links<H: Host + ?Sized>(
     host: &mut H,
     ent: usize,
     node: usize,
 ) -> Result<(), CollisionError> {
+    let hexen2 = host.collision().format() == BspFormat::Hexen2;
+    if hexen2 {
+        host.collision_mut().area.link_next = Some(None);
+    }
     let mut current = host.collision().area.listed(node, true).first().copied();
     while let Some(touch) = current {
         let next = host.collision().area.after(node, List::Triggers, touch);
+        let area = &mut host.collision_mut().area;
+        if area.link_next.is_some() {
+            area.link_next = Some(next);
+        }
         if touch != ent
             && let (Some(trigger), Some(body)) = (host.body(touch), host.body(ent))
             && trigger.touch != 0
@@ -422,8 +462,15 @@ fn touch_links<H: Host + ?Sized>(
         {
             host.touch(touch, ent)?;
         }
-        // WORLD-6.7: the next entity, when it is still in this list.
-        current = next.filter(|&n| host.collision().area.contains(node, List::Triggers, n));
+        // H2-11.7: the entity `sv_link_next` names while it is followed; WORLD-6.7: else the
+        // next entity, when it is still in this list.
+        current = match host.collision().area.link_next {
+            Some(tracked) if hexen2 => tracked,
+            _ => next.filter(|&n| host.collision().area.contains(node, List::Triggers, n)),
+        };
+    }
+    if hexen2 {
+        host.collision_mut().area.link_next = None;
     }
     let Some((axis, dist, [front, back])) =
         host.collision().area.nodes.get(node).and_then(|n| n.split)
@@ -433,10 +480,20 @@ fn touch_links<H: Host + ?Sized>(
     let Some(body) = host.body(ent) else {
         return Ok(());
     };
-    if axis.of(body.absmax) > dist {
+    let (to_front, to_back) = (axis.of(body.absmax) > dist, axis.of(body.absmin) < dist);
+    if hexen2 {
+        if to_back {
+            touch_links(host, ent, back)?;
+        }
+        if to_front {
+            touch_links(host, ent, front)?;
+        }
+        return Ok(());
+    }
+    if to_front {
         touch_links(host, ent, front)?;
     }
-    if axis.of(body.absmin) < dist {
+    if to_back {
         touch_links(host, ent, back)?;
     }
     Ok(())
@@ -449,26 +506,49 @@ fn overlaps((amin, amax): ([f32; 3], [f32; 3]), (bmin, bmax): ([f32; 3], [f32; 3
 }
 
 /// The kind of move `SV_Move` makes (WORLD-7).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MoveKind {
     /// `MOVE_NORMAL`.
+    #[default]
     Normal,
     /// `MOVE_NOMONSTERS`: only brush models stop it.
     NoMonsters,
     /// `MOVE_MISSILE`: monsters are hit with a ±15 box.
     Missile,
+    /// Hexen II's `MOVE_WATER`: a move that would leave water does not move (H2-11.6).
+    Water,
+    /// Hexen II's `MOVE_PHASE`: only brush models stop it, hit with a missile's box (H2-11.6).
+    Phase,
 }
 
+/// Hexen II's `MOVE_WATER` (H2-11.6).
+const H2_MOVE_WATER: i32 = 3;
+/// Hexen II's `MOVE_PHASE` (H2-11.6).
+const H2_MOVE_PHASE: i32 = 4;
+
 impl MoveKind {
-    /// The kind a progs passes: 1 is `MOVE_NOMONSTERS`, 2 `MOVE_MISSILE`, anything else
-    /// `MOVE_NORMAL`, as id compares the int.
+    /// The kind a progs of `game` passes: 1 is `MOVE_NOMONSTERS`, 2 `MOVE_MISSILE`, in Hexen II
+    /// 3 `MOVE_WATER` and 4 `MOVE_PHASE` (H2-11.6), anything else `MOVE_NORMAL`, as id compares
+    /// the int.
     #[must_use]
-    pub const fn from_int(value: i32) -> Self {
-        match value {
-            1 => Self::NoMonsters,
-            2 => Self::Missile,
+    pub const fn from_int(value: i32, game: Game) -> Self {
+        match (value, game) {
+            (1, _) => Self::NoMonsters,
+            (2, _) => Self::Missile,
+            (H2_MOVE_WATER, Game::Hexen2) => Self::Water,
+            (H2_MOVE_PHASE, Game::Hexen2) => Self::Phase,
             _ => Self::Normal,
         }
+    }
+
+    /// Whether only brush models stop it (WORLD-7.2, H2-11.6).
+    const fn brushes_only(self) -> bool {
+        matches!(self, Self::NoMonsters | Self::Phase)
+    }
+
+    /// Whether monsters are hit with the ±15 box (WORLD-7.1, H2-11.6).
+    const fn wide_against_monsters(self) -> bool {
+        matches!(self, Self::Missile | Self::Phase)
     }
 }
 
@@ -483,7 +563,7 @@ struct MoveClip {
     start: [f32; 3],
     end: [f32; 3],
     trace: Trace,
-    kind: MoveKind,
+    mover: Mover,
     pass: Option<usize>,
 }
 
@@ -492,7 +572,7 @@ struct MoveClip {
 ///
 /// # Errors
 ///
-/// The errors of [`clip_move_to_entity`], and [`CollisionError::TriggerInClipList`].
+/// The errors of [`Mover::clip_move_to_entity`], and [`CollisionError::TriggerInClipList`].
 pub fn sv_move<H: Host + ?Sized>(
     host: &H,
     (start, mins, maxs, end): ([f32; 3], [f32; 3], [f32; 3], [f32; 3]),
@@ -501,13 +581,16 @@ pub fn sv_move<H: Host + ?Sized>(
 ) -> Result<Trace, CollisionError> {
     let world = host.body(0).ok_or(CollisionError::PushWithoutBsp)?;
     let collision = host.collision();
-    let trace = clip_move_to_entity(
+    // H2-11.4: the world is clipped with `passedict` as `move_ent`.
+    let passed = pass.and_then(|p| host.body(p));
+    let mover = Mover::of(kind, passed.as_ref(), world.spawnflags);
+    let trace = mover.clip_move_to_entity(
         (0, &world),
         collision.model(world.modelindex),
         &collision.sets,
         (start, mins, maxs, end),
     )?;
-    let (mins2, maxs2) = if kind == MoveKind::Missile {
+    let (mins2, maxs2) = if kind.wide_against_monsters() {
         ([-MISSILE_BOX; 3], [MISSILE_BOX; 3])
     } else {
         (mins, maxs)
@@ -536,7 +619,7 @@ pub fn sv_move<H: Host + ?Sized>(
         start,
         end,
         trace,
-        kind,
+        mover,
         pass,
     };
     clip.clip_to_links(host, 0)?;
@@ -561,9 +644,11 @@ impl MoveClip {
                 continue;
             }
             if touch.solid == Solid::Trigger {
-                return Err(CollisionError::TriggerInClipList);
+                let classname =
+                    (collision.format() == BspFormat::Hexen2).then(|| host.classname(number));
+                return Err(CollisionError::TriggerInClipList(classname));
             }
-            if self.kind == MoveKind::NoMonsters && touch.solid != Solid::Bsp {
+            if self.mover.kind.brushes_only() && touch.solid != Solid::Bsp {
                 continue;
             }
             if !overlaps((self.boxmins, self.boxmaxs), (touch.absmin, touch.absmax)) {
@@ -589,7 +674,8 @@ impl MoveClip {
             } else {
                 (self.mins, self.maxs)
             };
-            let trace = clip_move_to_entity(
+            // H2-11.4: each entity is clipped as its own `move_ent`.
+            let trace = self.mover.for_entity(&touch).clip_move_to_entity(
                 (number, &touch),
                 collision.model(touch.modelindex),
                 &collision.sets,
@@ -611,10 +697,21 @@ impl MoveClip {
         else {
             return Ok(());
         };
-        if axis.of(self.boxmaxs) > dist {
+        let (to_front, to_back) = (axis.of(self.boxmaxs) > dist, axis.of(self.boxmins) < dist);
+        // H2-11.4: Hexen II goes down the back first.
+        if collision.format() == BspFormat::Hexen2 {
+            if to_back {
+                self.clip_to_links(host, back)?;
+            }
+            if to_front {
+                self.clip_to_links(host, front)?;
+            }
+            return Ok(());
+        }
+        if to_front {
             self.clip_to_links(host, front)?;
         }
-        if axis.of(self.boxmins) < dist {
+        if to_back {
             self.clip_to_links(host, back)?;
         }
         Ok(())

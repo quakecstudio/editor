@@ -1484,8 +1484,7 @@ impl<'a> Ground<'a> {
 
     /// Hull `index` of brush model `model`, and its first node.
     fn hull(&self, index: usize, model: usize) -> Option<(Hull<'_>, i32)> {
-        let heads = self.bsp.models.get(model)?.headnode;
-        let heads = [heads[0], heads[1], heads[2]];
+        let heads = &self.bsp.models.get(model)?.headnode;
         Some((self.hulls.hull(index, heads), *heads.get(index)?))
     }
 

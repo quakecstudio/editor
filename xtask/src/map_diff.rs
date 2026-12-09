@@ -496,7 +496,7 @@ fn compare(ours: &Compiled, theirs: &Compiled, traces: usize) -> Result<Comparis
         let (Some(set_a), Some(set_b)) = (ca.sets().first(), cb.sets().first()) else {
             return Err("a BSP has no hulls".to_owned());
         };
-        let (hull_a, hull_b) = (set_a.hull(hull, ha), set_b.hull(hull, hb));
+        let (hull_a, hull_b) = (set_a.hull(hull, &ha), set_b.hull(hull, &hb));
         for _ in 0..traces {
             let line = (points.within(mins, maxs), points.within(mins, maxs));
             count.0 = count.0.saturating_add(1);

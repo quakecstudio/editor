@@ -950,7 +950,11 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         let v2 = self.context.parm_vector(PARM1);
         let kind = float_to_int(self.context.parm_float(PARM2));
         let pass = self.context.parm_edict(PARM3)?;
-        let trace = self.trace((v1, [0.0; 3], [0.0; 3], v2), MoveKind::from_int(kind), pass)?;
+        let trace = self.trace(
+            (v1, [0.0; 3], [0.0; 3], v2),
+            MoveKind::from_int(kind, self.game()),
+            pass,
+        )?;
         let truth = |b: bool| Slot::from_f32(if b { 1.0 } else { 0.0 });
         self.set_global("trace_allsolid", truth(trace.allsolid));
         self.set_global("trace_startsolid", truth(trace.startsolid));
@@ -1267,7 +1271,15 @@ impl Host for SimCall<'_, '_, '_> {
             flags: self.flags(n),
             owner: Some(self.entity(n, "owner")),
             touch: field(&self.context, n, "touch").map_or(0, Slot::as_i32),
+            angles: self.vector(n, "angles"),
+            hull: self.float(n, "hull"),
+            spawnflags: self.float(n, "spawnflags"),
         })
+    }
+
+    fn classname(&self, n: usize) -> String {
+        let value = field(&self.context, n, "classname").map_or(0, Slot::as_i32);
+        String::from_utf8_lossy(&self.string_text(value)).into_owned()
     }
 
     fn set_abs(&mut self, n: usize, absmin: [f32; 3], absmax: [f32; 3]) {

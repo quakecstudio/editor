@@ -3,8 +3,8 @@
 //! Test maps: a BSP built from a spec of its planes, nodes, leaves and clipnodes.
 
 use qs_bsp::{
-    BSP_HEADER_LUMPS, BSP_HEADNODE_SLOTS, BSP_NUM_AMBIENTS, Bsp, BspVersion, ClipNode, Leaf, Lump,
-    Model, Node, Plane,
+    BSP_HEADER_LUMPS, BSP_HEADNODE_SLOTS, BSP_NUM_AMBIENTS, Bsp, BspFormat, BspVersion, ClipNode,
+    Leaf, Lump, Model, Node, Plane,
 };
 
 pub(crate) const CONTENTS_EMPTY: i32 = -1;
@@ -66,6 +66,8 @@ pub(crate) struct MapSpec {
     /// The bounds of each brush model after the world's, `*1` first; each uses the world's
     /// nodes and clipnodes.
     pub(crate) submodels: Vec<([f32; 3], [f32; 3])>,
+    /// The game the map is for.
+    pub(crate) format: BspFormat,
 }
 
 impl Default for MapSpec {
@@ -85,6 +87,7 @@ impl Default for MapSpec {
             visibility: Vec::new(),
             visofs: Vec::new(),
             submodels: Vec::new(),
+            format: BspFormat::Quake,
         }
     }
 }
@@ -92,6 +95,7 @@ impl Default for MapSpec {
 pub(crate) fn bsp(spec: &MapSpec) -> Bsp<'static> {
     Bsp {
         version: BspVersion::Bsp29,
+        format: spec.format,
         lumps: [Lump::default(); BSP_HEADER_LUMPS],
         bytes: &[],
         entity_lump: b"",

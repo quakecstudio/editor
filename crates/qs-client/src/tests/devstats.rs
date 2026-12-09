@@ -198,6 +198,7 @@ fn halves() -> Bsp<'static> {
     };
     Bsp {
         version: BspVersion::Bsp29,
+        format: qs_bsp::BspFormat::Quake,
         lumps: [Lump::default(); BSP_HEADER_LUMPS],
         bytes: &[],
         entity_lump: b"",

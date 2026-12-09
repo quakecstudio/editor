@@ -7,14 +7,15 @@
     reason = "test code: a failed unwrap, index or overflow is a failed test"
 )]
 
+use qc_progs::Game;
 use qs_bsp::{Bsp, Model};
 
 use crate::fixtures::{MapSpec, bsp, node, plane};
 
 use super::{
     Body, BoxHull, CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision, CollisionError,
-    FL_ITEM, FL_MONSTER, Host, MoveKind, Solid, Trace, box_on_plane_side, clip_move_to_entity,
-    hull_for_entity, link_edict, recursive_hull_check, sv_move, test_entity_position,
+    FL_ITEM, FL_MONSTER, Host, MoveKind, Mover, Solid, Trace, box_on_plane_side, hull_for_entity,
+    link_edict, recursive_hull_check, sv_move, test_entity_position,
 };
 
 fn body() -> Body {
@@ -32,6 +33,9 @@ fn body() -> Body {
         flags: 0,
         owner: None,
         touch: 0,
+        angles: [0.0; 3],
+        hull: 0.0,
+        spawnflags: 0.0,
     }
 }
 
@@ -54,6 +58,8 @@ enum Effect {
     Unlink(usize),
     /// Puts this entity at the end of the trigger list of `node`.
     Append(usize, usize),
+    /// Links this entity with its triggers.
+    Link(usize),
 }
 
 struct TestHost {
@@ -87,6 +93,10 @@ impl Host for TestHost {
         self.bodies.get(n).copied()
     }
 
+    fn classname(&self, n: usize) -> String {
+        format!("entity {n}")
+    }
+
     fn set_abs(&mut self, n: usize, absmin: [f32; 3], absmax: [f32; 3]) {
         let body = &mut self.bodies[n];
         body.absmin = absmin;
@@ -105,6 +115,7 @@ impl Host for TestHost {
             match effect {
                 Effect::Unlink(n) => self.collision.unlink(n),
                 Effect::Append(n, node) => self.collision.area.insert_at(n, node, true),
+                Effect::Link(n) => link_edict(self, n, true)?,
             }
         }
         Ok(())
@@ -118,7 +129,7 @@ fn link(host: &mut TestHost, n: usize) {
 fn trace_world(spec: &MapSpec, hull: usize, from: [f32; 3], to: [f32; 3]) -> Trace {
     let collision = Collision::new(&bsp(spec));
     let model = collision.model(1.0).copied().unwrap();
-    let hull = collision.sets()[0].hull(hull, model.heads);
+    let hull = collision.sets()[0].hull(hull, &model.heads);
     let mut trace = Trace::new(to);
     recursive_hull_check(&hull, hull.first, (from, to), &mut trace).unwrap();
     trace
@@ -142,13 +153,13 @@ fn hulls_1_and_2_are_the_clipnodes() {
     let collision = Collision::new(&bsp(&MapSpec::default()));
     let heads = collision.model(1.0).unwrap().heads;
     let set = &collision.sets()[0];
-    let hull1 = set.hull(1, heads);
+    let hull1 = set.hull(1, &heads);
     let at = |p| hull1.point_contents(hull1.first, p).unwrap();
     assert_eq!(at([0.0, 0.0, 23.0]), CONTENTS_SOLID);
     assert_eq!(at([0.0, 0.0, 24.0]), CONTENTS_EMPTY);
     assert_eq!(hull1.clip_mins, [-16.0, -16.0, -24.0]);
-    assert_eq!(set.hull(2, heads).clip_mins, [-32.0, -32.0, -24.0]);
-    assert_eq!(set.hull(0, heads).clip_mins, [0.0; 3]);
+    assert_eq!(set.hull(2, &heads).clip_mins, [-32.0, -32.0, -24.0]);
+    assert_eq!(set.hull(0, &heads).clip_mins, [0.0; 3]);
     assert_eq!((hull1.first, hull1.last), (0, 0));
 }
 
@@ -187,7 +198,8 @@ fn hull_for_entity_picks_by_width() {
     let mut ent = world();
     ent.origin = [5.0, 6.0, 7.0];
     let pick = |mins: [f32; 3], maxs: [f32; 3]| {
-        let (hull, offset) = hull_for_entity(&ent, model, sets, (mins, maxs)).unwrap();
+        let (hull, offset) =
+            hull_for_entity(&ent, model, sets, (mins, maxs), &Mover::default()).unwrap();
         (hull.hull().clip_mins, offset)
     };
     assert_eq!(pick([0.0; 3], [0.0; 3]), ([0.0; 3], [5.0, 6.0, 7.0]));
@@ -212,7 +224,8 @@ fn hull_for_entity_picks_by_width() {
         origin: [1.0, 2.0, 3.0],
         ..body()
     };
-    let (hull, offset) = hull_for_entity(&boxed, None, sets, ([-4.0; 3], [4.0; 3])).unwrap();
+    let (hull, offset) =
+        hull_for_entity(&boxed, None, sets, ([-4.0; 3], [4.0; 3]), &Mover::default()).unwrap();
     assert_eq!(offset, [1.0, 2.0, 3.0]);
     let hull = hull.hull();
     // The box is -16 - 4 to 16 + 4.
@@ -248,12 +261,19 @@ fn solid_bsp_needs_a_pusher_and_a_brush_model() {
             &not_pushing,
             collision.model(1.0),
             sets,
-            ([0.0; 3], [0.0; 3])
+            ([0.0; 3], [0.0; 3]),
+            &Mover::default()
         ),
         Err(CollisionError::SolidBspWithoutPush)
     ));
     assert!(matches!(
-        hull_for_entity(&world(), None, sets, ([0.0; 3], [0.0; 3])),
+        hull_for_entity(
+            &world(),
+            None,
+            sets,
+            ([0.0; 3], [0.0; 3]),
+            &Mover::default()
+        ),
         Err(CollisionError::PushWithoutBsp)
     ));
     assert_eq!(
@@ -275,10 +295,10 @@ fn solid_bsp_needs_a_pusher_and_a_brush_model() {
 #[test]
 fn a_bad_node_is_an_error() {
     let collision = Collision::new(&bsp(&MapSpec::default()));
-    let hull = collision.sets()[0].hull(0, [0; 3]);
+    let hull = collision.sets()[0].hull(0, &[0; 3]);
     let error = hull.point_contents(1, [0.0; 3]).unwrap_err();
     assert_eq!(error.to_string(), "SV_HullPointContents: bad node number");
-    let below_first = collision.sets()[0].hull(0, [1, 0, 0]);
+    let below_first = collision.sets()[0].hull(0, &[1, 0, 0]);
     assert!(below_first.point_contents(0, [0.0; 3]).is_err());
     // A cycle ends instead of walking for ever.
     let looped = MapSpec {
@@ -454,7 +474,7 @@ fn a_check_through_a_bad_node_fails() {
         ..MapSpec::default()
     };
     let collision = Collision::new(&bsp(&spec));
-    let hull = collision.sets()[0].hull(0, [0; 3]);
+    let hull = collision.sets()[0].hull(0, &[0; 3]);
     let mut trace = Trace::new([0.0; 3]);
     let line = ([0.0, 0.0, 5.0], [0.0, 0.0, 6.0]);
     let error = recursive_hull_check(&hull, 0, line, &mut trace).unwrap_err();
@@ -464,7 +484,7 @@ fn a_check_through_a_bad_node_fails() {
         ..MapSpec::default()
     };
     let collision = Collision::new(&bsp(&looped));
-    let hull = collision.sets()[0].hull(0, [0; 3]);
+    let hull = collision.sets()[0].hull(0, &[0; 3]);
     assert!(recursive_hull_check(&hull, 0, line, &mut trace).is_err());
 }
 
@@ -478,13 +498,14 @@ fn a_move_clipped_to_a_box_entity() {
         ..body()
     };
     let clip = |start, end| {
-        clip_move_to_entity(
-            (3, &ent),
-            None,
-            collision.sets(),
-            (start, [0.0; 3], [0.0; 3], end),
-        )
-        .unwrap()
+        Mover::default()
+            .clip_move_to_entity(
+                (3, &ent),
+                None,
+                collision.sets(),
+                (start, [0.0; 3], [0.0; 3], end),
+            )
+            .unwrap()
     };
     let hit = clip([0.0; 3], [200.0, 0.0, 0.0]);
     assert_eq!(hit.ent, Some(3));
@@ -506,18 +527,19 @@ fn a_move_clipped_to_a_box_entity() {
     // A brush entity moved by its origin.
     let mut lift = world();
     lift.origin = [0.0, 0.0, 100.0];
-    let on_lift = clip_move_to_entity(
-        (4, &lift),
-        collision.model(1.0),
-        collision.sets(),
-        (
-            [0.0, 0.0, 101.03125],
-            [0.0; 3],
-            [0.0; 3],
-            [0.0, 0.0, 99.03125],
-        ),
-    )
-    .unwrap();
+    let on_lift = Mover::default()
+        .clip_move_to_entity(
+            (4, &lift),
+            collision.model(1.0),
+            collision.sets(),
+            (
+                [0.0, 0.0, 101.03125],
+                [0.0; 3],
+                [0.0; 3],
+                [0.0, 0.0, 99.03125],
+            ),
+        )
+        .unwrap();
     assert_eq!(on_lift.fraction, 0.5);
     assert_eq!(on_lift.endpos, [0.0, 0.0, 100.03125]);
 }
@@ -1218,10 +1240,10 @@ fn solid_values_read_as_id_compares_them() {
     assert_eq!(Solid::from_float(3.0), Solid::SlideBox);
     assert_eq!(Solid::from_float(4.0), Solid::Bsp);
     assert_eq!(Solid::from_float(4.5), Solid::Other(4.5));
-    assert_eq!(MoveKind::from_int(1), MoveKind::NoMonsters);
-    assert_eq!(MoveKind::from_int(2), MoveKind::Missile);
-    assert_eq!(MoveKind::from_int(0), MoveKind::Normal);
-    assert_eq!(MoveKind::from_int(7), MoveKind::Normal);
+    assert_eq!(MoveKind::from_int(1, Game::Quake), MoveKind::NoMonsters);
+    assert_eq!(MoveKind::from_int(2, Game::Quake), MoveKind::Missile);
+    assert_eq!(MoveKind::from_int(0, Game::Quake), MoveKind::Normal);
+    assert_eq!(MoveKind::from_int(7, Game::Quake), MoveKind::Normal);
     assert_eq!(CollisionError::BadNode("x").to_string(), "x");
 }
 
@@ -1449,7 +1471,7 @@ fn a_second_bsp_is_its_own_brush_model() {
     collision.add_brush(5, &bsp(&raised));
     let model = *collision.model(5.0).unwrap();
     assert_eq!(model.set, 1);
-    let hull = collision.sets()[model.set].hull(0, model.heads);
+    let hull = collision.sets()[model.set].hull(0, &model.heads);
     assert_eq!(
         hull.point_contents(hull.first, [0.0, 0.0, 49.0]).unwrap(),
         CONTENTS_SOLID
@@ -1491,9 +1513,11 @@ fn a_rebuilt_map_keeps_the_model_list_and_other_bsps() {
     assert_eq!(rebuilt.model(7.0).unwrap().mins, [16.0; 3]);
     let item = *rebuilt.model(5.0).unwrap();
     assert_ne!(item.set, 0, "the item keeps hulls of its own");
-    let hull = rebuilt.sets()[item.set].hull(0, item.heads);
+    let hull = rebuilt.sets()[item.set].hull(0, &item.heads);
     assert_eq!(
         hull.point_contents(hull.first, [0.0, 0.0, 49.0]).unwrap(),
         CONTENTS_SOLID
     );
 }
+
+mod hexen2;

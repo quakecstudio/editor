@@ -759,3 +759,74 @@ names; the sizes and MD5 checksums in the comments beside `pakdata`, `demo_pakda
 | `BSP_H2_HULL3_MINS`, `BSP_H2_HULL3_MAXS` | (-16, -16, -12), (16, 16, 16) | `engine/h2shared/sv_model.c`, `Mod_MakeHulls` |
 | `BSP_H2_HULL4_MINS`, `BSP_H2_HULL4_MAXS` | (-8, -8, -8), (8, 8, 8) | `engine/h2shared/sv_model.c`, `Mod_MakeHulls` |
 | `BSP_H2_HULL5_MINS`, `BSP_H2_HULL5_MAXS` | (-48, -48, -50), (48, 48, 50) | `engine/h2shared/sv_model.c`, `Mod_MakeHulls` |
+
+## H2-11 The world
+
+**Source:** `engine/hexen2/world.c`, `SV_HullForEntity`, `SV_UnlinkEdict`, `SV_TouchLinks`,
+`SV_LinkEdict`, `SV_HullPointContents`, `SV_RecursiveHullCheck`, `SV_ClipMoveToEntity`,
+`SV_ClipToLinks`, `SV_Move`; `engine/hexen2/world.h`, `MOVE_WATER`, `MOVE_PHASE`;
+`engine/h2shared/sv_model.c`, `Mod_MakeHulls`, `Mod_LoadBrushModel`;
+`engine/h2shared/mathlib.h`, `DotProductDBL`, `VectorNegate`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything else is Quake's
+(WORLD-1 to WORLD-7). The world of a map read as Hexen II's (H2-10.1) is clipped this way.
+
+### Behaviour
+
+- **H2-11.1** Hull 0 walks the drawing nodes, and hulls 1 to 5 the clipnodes, each from the
+  model's head node for it (H2-10.2) with the box H2-10.3 gives it. `Mod_MakeHulls` sets up
+  no clipnodes or planes for hulls 6 and 7, so a walk of them from a clipnode reads through a
+  null pointer in C; here it fails as a walk outside its hull does (WORLD-2.1). A walk that
+  starts at a contents value reads nothing and returns it.
+- **H2-11.2** `SV_HullForEntity (ent, mins, maxs, offset, move_ent)` picks a brush model's hull
+  from `move_ent`, the entity the move is for: when `move_ent->v.hull` is not 0,
+  `idx = move_ent->v.hull-1;` (the float less one, truncated) names the hull. Otherwise the
+  box's size picks it: `size[0] < 3` hull 0, `(size[0] <= 8) && ((int)(sv.edicts->v.spawnflags) & 1)`
+  hull 4 (`// Pentacles`), `size[0] <= 32 && size[2] <= 28` hull 3 (`// Half Player`),
+  `size[0] <= 32` hull 1 (`// Full Player`), else hull 5 (`// Golem`); hull 2 is only ever
+  named. The offset is `clip_mins` less `mins`, and when `(int)move_ent->v.flags & FL_MONSTER`
+  and `offset[0] != 0 || offset[1] != 0`, both are set to 0, so a monster's box is not moved
+  across. An index outside 0 to 7 reads outside the model's `hulls` in C (`if (!hull)` never
+  holds); here it is an error, `hull N is past the eight hulls`. Quake's choice is WORLD-1.4.
+- **H2-11.3** `SV_HullPointContents` and `SV_RecursiveHullCheck` place a point against a plane
+  that is not axial with `DotProductDBL(plane->normal, p) - plane->dist`, each product and
+  sum in `double`, the result stored in a `float`; an axial plane's `p[plane->type] - plane->dist`
+  is Quake's. An impact on the back of a plane takes `VectorNegate (plane->normal, ...)`,
+  `-(a)[0]` and so on, so a zero component is -0 where Quake's subtraction from the origin
+  gives +0 (WORLD-3.7).
+- **H2-11.4** `SV_Move` clips the world with `passedict` as `move_ent`, and `SV_ClipToLinks`
+  clips each entity with that entity as its own `move_ent`:
+  `SV_ClipMoveToEntity (touch, clip->start, ..., clip->end, touch)`. `SV_ClipToLinks` and
+  `SV_TouchLinks` go down an area node's back child before its front one: `if (clip->boxmins[node->axis] < node->dist) SV_ClipToLinks(node->children[1], clip); node = node->children[0];`
+  (`// order reversed to reduce code` in `SV_TouchLinks`). A trigger in the clipping list is
+  `Sys_Error ("Trigger in clipping list (%s)", PR_GetString(touch->v.classname))`.
+- **H2-11.5** A `SOLID_BSP` entity with any angle not 0 links with a box of
+  `origin` less and plus the largest of `fabs(mins[i])` and `fabs(maxs[i])` on every axis,
+  before the item or edge widening (WORLD-6.2). `SV_ClipMoveToEntity` turns a `SOLID_BSP`
+  entity's move into its frame when `fabs(ent->v.angles[i]) > 1` for some axis:
+  `AngleVectors (ent->v.angles, forward, right, up)` (H2-4.22), then each point becomes
+  `DotProduct (temp, forward)`, `-DotProduct (temp, right)` and `DotProduct (temp, up)`. A
+  trace that moved (`trace.fraction != 1`) turns its end and its plane's normal back with the
+  vectors of the negated angles, before the offset is added back.
+- **H2-11.6** `#define MOVE_WATER 3` and `#define MOVE_PHASE 4`. After the hull check, a move
+  of `MOVE_WATER`, which is kept in the file's `move_type`, so every clip of that `SV_Move`
+  takes it, whose `SV_PointContents (trace.endpos)` (WORLD-2.2) is not `CONTENTS_WATER` ends
+  where it started: `trace.endpos` is the start in the hull's frame and `trace.fraction` 0.
+  `MOVE_PHASE` skips every entity but a `SOLID_BSP` one, as `MOVE_NOMONSTERS` does, and hits
+  monsters with the ±15 box, as `MOVE_MISSILE` does (WORLD-7.1, WORLD-7.2).
+- **H2-11.7** `SV_TouchLinks` points the global `sv_link_next` at its loop's next link
+  (`sv_link_next = &lnext;`) and clears it after the loop of each node, and `SV_UnlinkEdict`
+  moves it on, `if (sv_link_next && *sv_link_next == &ent->area) *sv_link_next = ent->area.next;`,
+  so a touch that unlinks the next trigger does not end the loop: it goes on to the trigger
+  after that one. A touch that links an entity with its triggers runs another `SV_TouchLinks`,
+  which takes the global and clears it, so the first loop's next link is no longer moved on for
+  the rest of that touch; then, as in Quake, the loop goes on to its next trigger only while it
+  is still in the list (WORLD-6.7), where C would read the unlinked link.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `H2_MOVE_WATER` | 3 | `engine/hexen2/world.h`, `MOVE_WATER` |
+| `H2_MOVE_PHASE` | 4 | `engine/hexen2/world.h`, `MOVE_PHASE` |
+| `PENTACLE_SIZE` | 8 | `engine/hexen2/world.c`, `SV_HullForEntity` |
+| `HALF_PLAYER_HEIGHT` | 28 | `engine/hexen2/world.c`, `SV_HullForEntity` |
