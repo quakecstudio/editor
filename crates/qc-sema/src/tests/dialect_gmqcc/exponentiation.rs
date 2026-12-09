@@ -24,6 +24,9 @@ fn errors(text: &str) -> Vec<(Code, String)> {
 fn exponentiation_takes_floats() {
     let floats = "float sqrt(float x) = #13;\nfloat x;\nvoid f() { x = x ** 2; };\n";
     assert_eq!(errors(floats), []);
+    let typedef =
+        "float sqrt(float x) = #13;\ntypedef float real;\nreal x;\nvoid f() { x = x ** 2; };\n";
+    assert_eq!(errors(typedef), []);
     let vector = "vector v;\nfloat x;\nvoid f() { x = v ** 2; };\n";
     assert_eq!(
         errors(vector),

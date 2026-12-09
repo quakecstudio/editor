@@ -165,13 +165,15 @@ impl Template {
         })
     }
 
-    /// The dialect the template's `-std=` names, id's when it names none, as GMQCC's `main.cpp`
-    /// starts with `opts_init("progs.dat", COMPILER_QCC, (1024 << 3))`; `fte` is `fteqcc`
-    /// there (`!strcmp(argarg, "fte") || !strcmp(argarg, "fteqcc")`).
+    /// The dialect the template's last `-std=` names, each setting `OPTION_STANDARD` over the
+    /// one before; id's when it names none, as GMQCC's `main.cpp` starts with
+    /// `opts_init("progs.dat", COMPILER_QCC, (1024 << 3))`; `fte` is `fteqcc` there
+    /// (`!strcmp(argarg, "fte") || !strcmp(argarg, "fteqcc")`).
     fn dialect(&self) -> Dialect {
         match self
             .compile
             .iter()
+            .rev()
             .find_map(|arg| arg.strip_prefix("-std="))
         {
             Some("gmqcc" | "default") => Dialect::Gmqcc,
@@ -527,7 +529,8 @@ mod tests {
     }
 
     // spec GMQ-32.1: a test naming `-std=fteqcc` or `-std=fte` is compiled under FTEQCC's
-    // dialect, and one naming `-std=qcc` or no standard under id's, the compilers GMQCC emulates
+    // dialect, and one naming `-std=qcc` or no standard under id's, the compilers GMQCC emulates;
+    // the last `-std=` is the one that counts
     #[test]
     fn a_template_s_standard_picks_the_real_compiler_s_dialect() {
         let dialect = |options: &str| {
@@ -540,6 +543,8 @@ mod tests {
         assert_eq!(dialect("-std=qcc"), Dialect::Vanilla);
         assert_eq!(dialect("-O2"), Dialect::Vanilla);
         assert_eq!(dialect("-std=default"), Dialect::Gmqcc);
+        assert_eq!(dialect("-std=gmqcc -std=fteqcc"), Dialect::Fteqcc);
+        assert_eq!(dialect("-std=fteqcc -std=qcc"), Dialect::Vanilla);
     }
 
     #[test]

@@ -111,7 +111,10 @@ impl Checker<'_> {
         } else if self.etype_of(&operand.ty) == Some(Etype::String) {
             let bytes = match (&operand.bytes, operand.sym) {
                 (Some(bytes), _) => Some(bytes.len()),
-                (None, Sym::Def(def, ..)) => self.env.string_bytes(def).map(|b| b.len()),
+                (None, Sym::Def(def, ..)) => {
+                    let flags = self.env.lex_flags_at(span.start);
+                    self.env.string_bytes(def, flags).map(|b| b.len())
+                }
                 (None, _) => None,
             };
             let Some(bytes) = bytes else {
@@ -637,7 +640,10 @@ impl Checker<'_> {
                 (None, Constness::Known(_) | Constness::Opaque) => Ok(value
                     .sym
                     .def()
-                    .and_then(|def| self.env.string_bytes(def))
+                    .and_then(|def| {
+                        self.env
+                            .string_bytes(def, self.env.lex_flags_at(span.start))
+                    })
                     .map_or_else(member::length, |bytes| length(bytes.len()))),
             },
             Some(Etype::Vector) => Ok(length(3)),

@@ -139,7 +139,8 @@ impl<'a> Compiler<'a> {
     }
 
     /// Writes the body `body` of the function being compiled as the part `part` of its code,
-    /// with the `ret*` local as the parts before it left it, and returns how it leaves it.
+    /// with the `ret*` local as the parts before it left it, and returns how the parts so far
+    /// leave it.
     pub(super) fn write_part(
         &mut self,
         body: &'a order::Body,
@@ -153,7 +154,12 @@ impl<'a> Compiler<'a> {
         let function = self.lowered_function(part).at(span)?;
         let lowered = Body::lowered(typed, self.dialect, &function, Recovery::Refuse).at(span)?;
         self.write_body(&lowered, Some(body), span)?;
-        Ok(lowered.ret_local())
+        // FTEF-15.5: the `ret*` local a part before returned stays the function's to return at
+        // its end, though this part does not name it.
+        Ok(match part.1 {
+            RetLocal::Returned => RetLocal::Returned,
+            RetLocal::Unused => lowered.ret_local(),
+        })
     }
 
     /// The bodies `init` writes, each with its file.

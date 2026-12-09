@@ -37,6 +37,15 @@ fn the_length_of_a_string_is_its_bytes() {
     assert_eq!(f[1], st(StoreF, immediate(&out, 3.0), global(&out, "y"), 0));
 }
 
+// spec GMQ-28.1: `_length` counts the source's bytes, so `é` written in UTF-8 is two of them
+#[test]
+fn the_length_of_a_string_counts_its_source_bytes() {
+    assert_eq!(
+        lengths("const string e = \"a\u{e9}b\";\n", &["e", "(\"\u{e9}\")"]),
+        [4.0, 2.0]
+    );
+}
+
 // spec GMQ-28.2: `_length` of an array is the elements its initialiser gives, not its length
 #[test]
 fn the_length_of_an_array_is_its_initialisers_elements() {

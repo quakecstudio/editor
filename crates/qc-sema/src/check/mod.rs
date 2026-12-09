@@ -68,8 +68,9 @@ pub(crate) trait Env {
     fn field_expansion(&self, span: Span) -> Option<&FieldExpansion>;
     /// The text of a string constant definition, its quotes removed (FTEF-33.1).
     fn string_text(&self, def: DefId) -> Option<String>;
-    /// The bytes of a string constant definition, its escapes read (GMQ-28.1).
-    fn string_bytes(&self, def: DefId) -> Option<Vec<u8>>;
+    /// The bytes of a string constant definition, its escapes read with `flags` (GMQ-28.1):
+    /// its text's Latin-1 bytes, as the lexer read them (QC-1.1).
+    fn string_bytes(&self, def: DefId, flags: qc_lexer::LexFlags) -> Option<Vec<u8>>;
     /// The elements the braced initialiser of an array definition gives (GMQ-28.2).
     fn initialised_elements(&self, def: DefId) -> Option<usize>;
     /// The accessor member `member` (empty for the indexer) of the accessor or class `ty`

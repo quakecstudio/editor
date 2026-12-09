@@ -838,8 +838,9 @@ impl Checker<'_> {
         }
         let text = value.text.as_deref()?;
         let flags = self.env.lex_flags_at(span.start);
+        // QC-1.1: the lexer reads the string's Latin-1 bytes, not its text's UTF-8.
         lexed_string(
-            format!("\"{text}\"").as_bytes(),
+            &qs_bytes::latin1_encode(&format!("\"{text}\"")),
             (self.env.lex_dialect(), flags),
         )
     }

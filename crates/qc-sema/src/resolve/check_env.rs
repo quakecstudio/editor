@@ -582,7 +582,7 @@ impl Env for BodyEnv<'_, '_> {
         }
     }
 
-    fn string_bytes(&self, def: DefId) -> Option<Vec<u8>> {
+    fn string_bytes(&self, def: DefId, flags: qc_lexer::LexFlags) -> Option<Vec<u8>> {
         if !self.constant(def) {
             return None;
         }
@@ -590,9 +590,9 @@ impl Env for BodyEnv<'_, '_> {
             return None;
         };
         let lexed = qc_lexer::lex_flagged(
-            text.as_bytes(),
+            &qs_bytes::latin1_encode(text),
             self.lex_dialect(),
-            qc_lexer::LexFlags::default(),
+            flags,
             &|_| None,
         );
         let mut bytes = Vec::new();

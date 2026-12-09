@@ -815,3 +815,7 @@ WARN_MISSING_RETURN_VALUES, true)`, at the commit above. GMQCC's test `exponenti
   its parameters' types in parentheses with `, ` between, and an array's element type and `[N]`.
   With other than one argument it is the error "intrinsic __builtin_debug_typestring requires
   exactly 1 parameter".
+- **GMQ-33.7** An intrinsic's code is the AST its builder makes (`new ast_value(ctx(), "x",
+  TYPE_FLOAT)`), which the preprocessor never reads, so no macro of the program changes a name
+  in it. Here the intrinsics are compiled from source: their declarations name no parameter, and
+  their definitions, the module's last file, start with an `#undef` of every word they use.

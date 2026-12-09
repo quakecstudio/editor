@@ -4748,16 +4748,6 @@ impl<'t> Fteqcc<'t, '_> {
         );
     }
 
-    /// FTEF-30.3: `c ? a : b`, the jump the check chose past `a` when `c` does not hold, `a`
-    /// stored by its size to a temporary, a `GOTO` past `b`, and `b` stored by its type to the
-    /// same temporary, which is the value. An integer arm is made a float first where the
-    /// target has no `OP_STORE_IF`, a truth value not; FTEF-30.18: a float first arm and an
-    /// integer last, the last made a float; an integer first and a float last, the first's
-    /// store `OP_STORE_IF`; two integers of one width, the same words. An arm made by the
-    /// statement before its store is made in the temporary instead (FTEF-30.13); a call's
-    /// value in the first arm is copied out of `RETURN` first (FTE-18.13). Arms of other types,
-    /// one of more words than a vector's or copied by its size, and `c ?: b` are not covered
-    /// yet.
     /// GMQ-26.1: `c ? a : b` of two arms of no value, its value unused: the condition tested,
     /// then one arm run, its value dropped, as `ast_ternary::codegen` runs it.
     fn void_ternary(&mut self, node: &Node) -> Lowered<()> {
@@ -4780,6 +4770,16 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(())
     }
 
+    /// FTEF-30.3: `c ? a : b`, the jump the check chose past `a` when `c` does not hold, `a`
+    /// stored by its size to a temporary, a `GOTO` past `b`, and `b` stored by its type to the
+    /// same temporary, which is the value. An integer arm is made a float first where the
+    /// target has no `OP_STORE_IF`, a truth value not; FTEF-30.18: a float first arm and an
+    /// integer last, the last made a float; an integer first and a float last, the first's
+    /// store `OP_STORE_IF`; two integers of one width, the same words. An arm made by the
+    /// statement before its store is made in the temporary instead (FTEF-30.13); a call's
+    /// value in the first arm is copied out of `RETURN` first (FTE-18.13). Arms of other types,
+    /// one of more words than a vector's or copied by its size, and `c ?: b` are not covered
+    /// yet.
     fn ternary(&mut self, node: &Node) -> Lowered<Name> {
         let gap = Gap::Expr(Expr::Ternary);
         let (condition, first, last) = match node.children.as_slice() {

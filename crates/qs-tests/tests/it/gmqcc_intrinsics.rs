@@ -22,7 +22,8 @@ use qc_vm::{Machine, NoObserver, ServerState};
 use crate::shape_stairs::system_defs;
 
 /// Each intrinsic called with a variable, so none is folded, its value kept in a global; `floor`
-/// is id's builtin, which `mod` calls.
+/// is id's builtin, which `mod` calls. The macros at the end name the intrinsics' parameters and
+/// locals.
 const PROGRAM: &str = "\
 float floor(float v) = #37;
 float r_exp, r_mod, r_mod_neg, r_log, r_log10, r_log2, r_isnan, r_isinf, r_fabs, r_signbit;
@@ -51,6 +52,10 @@ void() PutClientInServer = {};
 void() ClientDisconnect = {};
 void() SetNewParms = {};
 void() SetChangeParms = {};
+#define x 2
+#define sign 0
+#define base 10
+#define div *
 ";
 
 /// The text at `ofs` of the string table.
@@ -74,6 +79,7 @@ fn ofs(progs: &ProgsFile, name: &str) -> i32 {
 // truncation, `ln`'s continued fraction with its sign multiplied twice, so `log2(0.5)` is 1
 // spec GMQ-33.2: `mod`, an alias, calls the intrinsic
 // spec GMQ-33.3: `__builtin_epsilon()` of no arguments is folded to the float epsilon
+// spec GMQ-33.7: a macro of the program never replaces a word of an intrinsic's code
 #[test]
 fn each_intrinsic_returns_what_its_code_computes() {
     let mut db = Db::new();

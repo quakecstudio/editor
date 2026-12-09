@@ -364,16 +364,32 @@ impl Intrinsic {
         Some(format!("{}{{\n    {body}\n}}\n", self.signature()))
     }
 
-    /// Its declaration, with no body: a float function of its parameters.
+    /// The head of its definition: a float function of its parameters.
     fn signature(self) -> String {
-        let params = match self {
-            Self::Epsilon | Self::Nan | Self::Inf => "",
-            Self::Mod | Self::Lshift | Self::Rshift => "float a, float b",
-            Self::Pow => "float b, float e",
-            Self::Ln => "float power, float base",
-            _ => "float x",
-        };
-        format!("float {}({params})", self.name())
+        let params: Vec<String> = self
+            .parameters()
+            .iter()
+            .map(|name| format!("float {name}"))
+            .collect();
+        format!("float {}({})", self.name(), params.join(", "))
+    }
+
+    /// Its declaration, with no body and no parameter names: a name the program's macros
+    /// replace is not written before the program's first file (GMQ-33.7).
+    fn declaration(self) -> String {
+        let params = vec!["float"; self.parameters().len()];
+        format!("float {}({});\n", self.name(), params.join(", "))
+    }
+
+    /// The names of its parameters.
+    const fn parameters(self) -> &'static [&'static str] {
+        match self {
+            Self::Epsilon | Self::Nan | Self::Inf => &[],
+            Self::Mod | Self::Lshift | Self::Rshift => &["a", "b"],
+            Self::Pow => &["b", "e"],
+            Self::Ln => &["power", "base"],
+            _ => &["x"],
+        }
     }
 }
 
@@ -474,11 +490,29 @@ impl IntrinsicFiles {
         }
         for intrinsic in order {
             if let Some(source) = intrinsic.source(&callee) {
-                files.declarations.push_str(&intrinsic.signature());
-                files.declarations.push_str(";\n");
+                files.declarations.push_str(&intrinsic.declaration());
                 files.definitions.push_str(&source);
             }
         }
+        files.definitions.insert_str(0, &files.undefines());
         (files, unmade)
+    }
+
+    /// GMQ-33.7: an `#undef` of every word the definitions name, so no macro of the program
+    /// replaces one, as none reaches the AST GMQCC builds. The definitions are the last file,
+    /// so nothing after them loses a macro.
+    fn undefines(&self) -> String {
+        let words: BTreeSet<&str> = self
+            .definitions
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .filter(|word| word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
+            .collect();
+        let mut undefines = String::new();
+        for word in words {
+            undefines.push_str("#undef ");
+            undefines.push_str(word);
+            undefines.push('\n');
+        }
+        undefines
     }
 }
