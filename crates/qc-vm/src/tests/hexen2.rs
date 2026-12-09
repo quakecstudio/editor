@@ -1041,6 +1041,18 @@ fn hexen2_widens_version_6_operands_but_not_jumps() {
         run.result.clone().unwrap();
         assert_eq!(run.global(HIGH).as_f32(), 7.0, "{jump:?}");
     }
+    // ADD_F reads a and writes c past slot 32767 too.
+    let add = Run::of(&Program {
+        statements: vec![
+            Stmt::op("ADD_F", HIGH_OPERAND, A, HIGH_OPERAND + 1),
+            Stmt::op("DONE", 0, 0, 0),
+        ],
+        globals: vec![(150, bits(2.0)), (HIGH, bits(3.0))],
+        numglobals: HIGH + 2,
+        ..Program::default()
+    });
+    add.result.clone().unwrap();
+    assert_eq!(add.global(HIGH + 1).as_f32(), 5.0);
     let quake = Run::of(&program(
         vec![Stmt::op("GOTO", -2, 0, 0)],
         qc_progs::PROGS_HEADER_CRC,
