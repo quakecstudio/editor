@@ -393,10 +393,10 @@ uHexen2's own HexenC, `gamecode/hc/h2` at the pinned commit, is the check that o
 builds Hexen II's game: `cargo xtask codegen-corpus --option -Thexen2 <gamecode/hc/h2>` compiles
 it, and with that `progs.dat` loose in a copy of the install's `data1` (which uHexen2 reads before
 its paks), `cargo xtask oracles engine --game hexen2` on `demo1.route` and `sim-diff` on the same
-copy run the route. The shipped 1.11 `PROGS.DAT` is not built from this source, so the reference
-is uHexen2's own `hcc` build of it. On 2026-12-10 every float field of every entity agreed
-with `hcc`'s build on all 540 frames, and `sim-diff` reported all 540 frames the same in uHexen2
-and `qs-sim`.
+copy run the route. On 2026-12-10 every float field of every entity agreed on all 540 frames
+with the run of the shipped 1.11 `PROGS.DAT` and with that of uHexen2's own `hcc` build of the
+same source, compared field by field from each run's `--record`, and `sim-diff` reported all 540
+frames the same in uHexen2 and `qs-sim`.
 
 ## FTEQCC and the rerelease
 
