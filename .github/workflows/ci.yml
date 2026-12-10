@@ -746,7 +746,7 @@ jobs:
       - name: Compile the HexenC codebases with qc-codegen
         if: env.CI_PATH == 'full' && github.event_name != 'push' && runner.os == 'Linux'
         run: |
-          cargo xtask codegen-corpus --option -Thexen2 \
+          cargo xtask codegen-corpus \
             "$QS_TEST_ASSETS/codebase/hexen2" \
             "$QS_TEST_ASSETS/codebase/hexen2-portals" \
             "$QS_TEST_ASSETS/codebase/hexenworld" \

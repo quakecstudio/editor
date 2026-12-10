@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The project file `cargo xtask corpus fetch hexenworld` writes into uHexen2's gamecode/hc/hw (the
+# hexenworld codebase's `project` in corpus/manifest.toml). Raven's HexenC is built for Hexen II's
+# formats, FTEQCC's `-Thexen2` (FTE-24.4), which its progs.src does not ask for itself.
+
+[project]
+name = "HexenWorld"
+mod = "hw"
+dialect = "fteqcc"
+
+[[module]]
+name = "progs"
+kind = "ssqc"
+src = "progs.src"
+output = "build/hwprogs.dat"
+options = ["-Thexen2"]
