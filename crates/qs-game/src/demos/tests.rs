@@ -1195,6 +1195,9 @@ fn the_mission_packs_t9_is_its_intro() {
     use qs_client::Intro;
     let mut host = Host::connected("intro");
     host.recorded("t9", 2);
+    // The name is matched in any case; the file is found as the file system finds it, so on
+    // a file system with case the upper-case name needs its own file.
+    host.recorded("T9", 2);
     for (pack, line, intro) in [
         (qs_vfs::MissionPack::Present, "playdemo T9", Intro::Playing),
         (
