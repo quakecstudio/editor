@@ -1982,3 +1982,83 @@ follows.
   "`anglemod((e->origin[0] + e->origin[1])*0.8 + (108*cl.time))`" (`R_RotateForEntity2`), which
   the client sets as the entity's yaw. An entity with `EF_NODRAW` (0x80) is relinked, its
   effects and trail included, but not drawn.
+
+## H2-21 The client's effects
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`, `engine/hexen2/cl_effect.c`
+(`CL_ParseEffect`, `CL_FreeEffect`, `CL_EndEffect`, `CL_LinkEntity`, `CL_UpdateEffects`,
+`NewEffectEntity`, `FreeEffectEntity`) and `engine/hexen2/effects.h` (`EffectT`). H2-18.10 reads
+an effect; this section is what the client makes of it.
+
+- **H2-21.1** The effects' and the streams' models are loaded by name with
+  "`Mod_ForName("models/...", true)`", which fails the game with `Host_Error` when one is
+  missing. The client loads the 102 names `cl_effect.c` and `cl_tent.c` give after the server's
+  precache, each not already in the list, those the game has; an effect that needs one the game
+  lacks is an error.
+- **H2-21.2** The effects draw from one pool of `MAX_EFFECT_ENTITIES` (256) entities.
+  `NewEffectEntity` gives none "`if (cl_numvisedicts == MAX_VISEDICTS)`" or when every one is
+  in use; otherwise the first free one, cleared. An effect that cannot have each entity it needs
+  sets `ImmediateFree`: the entities it took are given back and its type set to `CE_NONE`.
+- **H2-21.3** `CL_ParseEffect` makes each type's entities at the effect's origin. A smoke, an
+  explosion, a spark, a flash, the teleporter's body and a bone shard take one: its sprite or
+  model by type, `DRF_TRANSLUCENT` (128) for the smokes but the red cloud, the acid muzzle flash
+  and the first flame wall, which keep their own: the muzzle flash
+  `DRF_TRANSLUCENT | MLS_ABSLIGHT` at 51, the flame stream the same at 255 with the message's
+  frame, the ghost the same at 127, `CE_ONFIRE` one of three flame walls by
+  "`float rdm = rand() & 3;`" (below 1, below 2, else), translucent at 255 with the message's
+  frame. `CE_YELLOWRED_FLASH` is translucent, `CE_ACID_EXPL` `MLS_ABSLIGHT` at 255 and
+  `CE_LSHOCK` `MLS_TORCH` (3), its roll 90 and its scale 255. The four forward and back flashes
+  are translucent. The teleporter's body is `SCALE_TYPE_XYONLY | DRF_TRANSLUCENT` at scale 100
+  with the message's skin. `CE_TELEPORTERPUFFS` takes eight translucent `telesmk2.spr`, the
+  `i`-th at velocity `10*cos, 10*sin, 0` of `45 * i` degrees ("`q_sincosdeg`", the GL build's
+  `sin` of the float `ang*M_PI*2 / 360`). `CE_CHUNK` takes `numChunks`, at most 16, after
+  "`aveScale = 30 + 100 * (numChunks / 40.0)`" of the count read; each chunk draws, in order,
+  its speed "`.80 + ((rand() % 4) / 10.0)`" times the source velocity in double, then
+  "`(rand() % 140) - 70`" on each axis, its angles `rand() % 360` each, its scale
+  `aveScale + (rand() % 40)` as an `int`, and "`final = (rand() % 100) * .01`", a float the
+  type's model table compares against double bounds; ice also draws its frame `rand() % 2` and
+  is `DRF_TRANSLUCENT | MLS_ABSLIGHT` at 127. Clear glass and webs are translucent; clear glass
+  skin 1, red glass 2, webs 3, brown stone and bone 1. Last, three spins of
+  "`(rand() % 850) - 425`" on each axis, chunk `i` taking spin `i % 3`.
+- **H2-21.4** `CL_UpdateEffects` runs after `R_UpdateParticles`, each effect in slot order,
+  "`if (!frametime) return;`" for `frametime = cl.time - cl.oldtime`. The rain adds the frame's
+  time to `next_time` and at `wait` runs `R_RainEffect` from the low corner at the top, its
+  direction's first two `(int)`, and zeroes it. The snow does so at 0.10 when
+  `VectorNormalizeFast` of the effect's middle at the view's height less `r_origin` (the last
+  frame drawn's view origin) is below 1024. The fountain runs `R_RunParticleEffect2` with
+  `pt_fastgrav` from its position over the box `-3, -3, 2` to `3, 3, 10` along `vright`,
+  `vforward` and `vup`, each times the move direction's axis, times 15. The quake runs
+  `R_RunQuakeEffect`. The rider's death adds the frame's time and at 1 takes a stage and 1 off;
+  its particles turn on the circle of 30 at `q_sincosrad (time_amount * 2 * M_PI)`, with
+  `stage + 1` through stage 6 and 0 after; at stage 7 `cl.cshifts[CSHIFT_BONUS]` becomes white
+  at 256, and past 13 the effect is freed. The gravity well adds twice the frame's time, less 1
+  once at 1, is freed once its lifetime is below `cl.time`, and otherwise runs
+  `GravityWellParticle (rand() % 8, ...)` on the same circle.
+- **H2-21.5** A smoke adds the frame's time and moves by `frametime / framelength` of its
+  velocity, `framelength` 0 read as `HX_FRAME_TIME` (0.05), and steps a frame each
+  `framelength`. An explosion or spark steps a frame each `HX_FRAME_TIME`, `CE_BG_CIRCLE_EXP`
+  each twice that, its float time compared to and lessened by the double. Each is freed at its
+  model's `numframes`. The vorpal shock swaps skins 0 and 1 and loses 10 of its scale a frame,
+  freed at 10. A flash runs forward and at `numframes - 1` turns back a frame, freed at frame 0
+  or below once back. The puffs step the first's frame at `HX_FRAME_TIME`, are freed at its
+  `numframes`, and otherwise each moves by `frametime / .05` of its velocity on that frame. The
+  teleporter's body loses 15 of its scale each `HX_FRAME_TIME`, turns 45 degrees of yaw a frame
+  and is freed at 10. A bone shard turns by its angular velocity and moves by its velocity, each
+  times the frame's time, never freed here. A chunk effect takes the frame's time from 4 and is
+  freed below 0; each chunk moves by its velocity, and where the leaf it reaches is not
+  `CONTENTS_EMPTY` goes back and stops, else spins; under `frametime * 3` left its scale is
+  "`ent->scale *= .7`"; gravity takes `frametime * 500` from its velocity. Flesh leaves the
+  blood shot trail, ice the ice trail and acid and green flesh the acid ball's, each only while
+  moving; the meteor leaves smoke whether it moves or not. Each entity not freed joins the
+  visible list while it has room, `CL_LinkEntity`.
+- **H2-21.6** "`if (cl.Effects[idx].type) CL_FreeEffect(idx);`": an effect started in a slot in
+  use frees the one there first. `CL_FreeEffect`, which `svc_end_effect` runs, gives back the
+  effect's entities and clears the slot.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `MAX_EFFECT_ENTITIES` | 256 | `cl_effect.c` |
+| `HX_FRAME_TIME` | 0.05 | `engine/hexen2/quakedef.h` |
+| `DRF_TRANSLUCENT`, `MLS_ABSLIGHT`, `MLS_TORCH`, `SCALE_TYPE_XYONLY` | 128, 7, 3, 8 | `engine/hexen2/quakedef.h` |

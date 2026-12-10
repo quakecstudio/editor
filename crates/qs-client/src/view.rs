@@ -121,6 +121,8 @@ const DAMAGE_MIXED_COLOR: [i32; 3] = [220, 50, 50];
 const DAMAGE_BLOOD_COLOR: [i32; 3] = [255, 0, 0];
 /// `V_BonusFlash_f`'s shift (VIEW-4.2).
 const BONUS_SHIFT: Shift = Shift::new([215, 186, 69], 50);
+/// Hexen II's rider death at its seventh stage: white at 256 (H2-21.5).
+const RIDER_SHIFT: Shift = Shift::new([255, 255, 255], 256);
 /// `V_SetContentsColor`'s shifts: empty, lava, slime and water (VIEW-4.3).
 const EMPTY_SHIFT: Shift = Shift::new([130, 80, 50], 0);
 const LAVA_SHIFT: Shift = Shift::new([255, 80, 0], 150);
@@ -928,6 +930,12 @@ impl ViewState {
     /// `V_BonusFlash_f` (VIEW-4.2).
     pub fn bonus_flash(&mut self) {
         self.shifts[CSHIFT_BONUS] = BONUS_SHIFT;
+    }
+
+    /// Hexen II's rider death at its seventh stage, `cl.cshifts[CSHIFT_BONUS]` white at 256
+    /// (H2-21.5).
+    pub fn rider_flash(&mut self) {
+        self.shifts[CSHIFT_BONUS] = RIDER_SHIFT;
     }
 
     /// `V_SetContentsColor` (VIEW-4.3, VIEW-5.5): Quake's, or QuakeWorld's, which gives

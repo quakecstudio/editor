@@ -299,7 +299,7 @@ impl Client {
             .set_up_player_prediction(PlayerPrediction::Moved, life)
             .map_err(|e| ParseError::Predict(e.to_string()))?;
         self.emit_entities(models, rand, &mut events)?;
-        self.finish_frame(rand, &mut events);
+        self.finish_frame(rand, &mut events)?;
         Ok(events)
     }
 

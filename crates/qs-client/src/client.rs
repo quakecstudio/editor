@@ -38,9 +38,10 @@ pub use self::quakeworld::{
 };
 
 pub use self::hexen2::{
-    BE_ON, ClientEffect, DynamicLightSettings, ExtraLights, H2_MAX_MODELS, H2_MAX_SOUNDS,
-    H2_MAX_STATIC_ENTITIES, Hexen2, Hexen2Entity, IntermissionScreen, LightColors, Looks, Stream,
-    StreamKind, StreamOwner, StringLine,
+    BE_ON, Chunks, ClientEffect, DynamicLightSettings, EffectEntity, EffectEntityId, EffectRun,
+    ExtraLights, FlashWay, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_MAX_STATIC_ENTITIES, Hexen2,
+    Hexen2Entity, IntermissionScreen, LightColors, Looks, Stream, StreamKind, StreamOwner,
+    StringLine,
 };
 use self::hexen2::{H2_EF_NODRAW, H2_ROTATE_PHASE, H2_ROTATE_SPEED};
 
@@ -1606,7 +1607,7 @@ impl Client {
                 self.read_message(packet, models, rand, &mut events)?;
             }
         }
-        self.finish_frame(rand, &mut events);
+        self.finish_frame(rand, &mut events)?;
         Ok(events)
     }
 
@@ -1619,9 +1620,17 @@ impl Client {
     }
 
     /// The frame's work once its messages are read: the relink, the temporary entities, the
-    /// lights, the particles, the palette and the centre print, for the `events` they
-    /// raised.
-    fn finish_frame(&mut self, rand: &mut dyn Random, events: &mut Vec<Event>) {
+    /// lights, the particles, Hexen II's client effects, the palette and the centre print,
+    /// for the `events` they raised.
+    ///
+    /// # Errors
+    ///
+    /// What Hexen II's client effects return.
+    fn finish_frame(
+        &mut self,
+        rand: &mut dyn Random,
+        events: &mut Vec<Event>,
+    ) -> Result<(), ParseError> {
         self.relink_entities(rand);
         let tempents = self.update_temp_entities(rand);
         if self.quake_world.is_none() {
@@ -1641,6 +1650,8 @@ impl Client {
             };
             h2.particles
                 .update(rand, (self.time, frametime, self.gravity), &contents);
+            // H2-21.4: `CL_UpdateEffects` after `R_UpdateParticles`.
+            self.update_effects_hexen2(rand)?;
         } else {
             self.particles.update(self.time, frametime, self.gravity);
         }
@@ -1658,6 +1669,7 @@ impl Client {
         if self.screen_settings.developer != 0.0 {
             events.extend(warnings.into_iter().map(Event::Print));
         }
+        Ok(())
     }
 
     /// `CL_ReadFromServer`'s devstats once the temporary entities are built (VIEW-7.10): the
@@ -1780,6 +1792,10 @@ impl Client {
             .is_some_and(|qw| !qw.cam_draw_view_model());
         if watching || self.items & IT_INVISIBILITY != 0 || self.stats[stat::HEALTH] <= 0 {
             refdef.weapon.model = ModelIndex::NONE;
+        }
+        if let Some(h2) = self.hexen2.as_deref_mut() {
+            // H2-21.4: `r_origin`, which the next frame's snow reads.
+            h2.set_view_origin(refdef.origin);
         }
         let weapon_poses = if refdef.weapon.model == ModelIndex::NONE {
             None

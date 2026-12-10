@@ -58,12 +58,15 @@ use crate::view::{AXES, FULL_TURN, HALF_TURN};
 /// `((int)p->color) & 0x01ff`: a particle's colour as GL draws it (H2-19.12).
 const H2_PARTICLE_COLOR_MASK: i32 = 0x01ff;
 
+mod effect_run;
 mod effects;
 mod frames;
 mod relink;
 #[cfg(test)]
 mod tests;
 
+pub use self::effect_run::{Chunks, EffectEntity, EffectEntityId, EffectRun, FlashWay};
+use self::effect_run::{EffectSlot, H2_MAX_EFFECT_ENTITIES};
 pub use self::effects::{ClientEffect, Stream, StreamKind, StreamOwner};
 use self::frames::{Build, Frame};
 pub use self::relink::{DynamicLightSettings, ExtraLights, LightColors};
@@ -304,6 +307,10 @@ pub struct Hexen2 {
     intermission: Option<IntermissionScreen>,
     /// The particles, `r_part.c`'s (H2-19).
     pub(super) particles: Hexen2Particles,
+    /// `EffectEntities` and `EntityUsed`: the entities the effects draw (H2-21.2).
+    effect_entities: Vec<Option<EffectEntity>>,
+    /// `r_origin`, the last frame's view origin, which the snow reads (H2-21.4).
+    view_origin: [f32; AXES],
 }
 
 impl Hexen2 {
@@ -340,6 +347,8 @@ impl Hexen2 {
             plaque: None,
             intermission: None,
             particles: Hexen2Particles::default(),
+            effect_entities: vec![None; H2_MAX_EFFECT_ENTITIES],
+            view_origin: [0.0; AXES],
         }
     }
 
@@ -945,15 +954,15 @@ impl Client {
                 }
                 SVC_SET_VIEW_FLAGS => h2.view_drawflags |= r.byte_u8(),
                 SVC_CLEAR_VIEW_FLAGS => h2.view_drawflags &= !r.byte_u8(),
-                SVC_START_EFFECT => h2.read_effect(&mut r)?,
-                SVC_END_EFFECT => {
-                    let index = r.byte();
-                    if let Some(slot) = usize::try_from(index)
-                        .ok()
-                        .and_then(|i| h2.effects.get_mut(i))
-                    {
-                        *slot = ClientEffect::default();
+                SVC_START_EFFECT => {
+                    if let Some(index) = h2.read_effect(&mut r)? {
+                        self.start_effect(h2, index, rand)?;
                     }
+                }
+                // H2-21.6: `CL_EndEffect`.
+                SVC_END_EFFECT => {
+                    let index = usize::try_from(r.byte()).unwrap_or(usize::MAX);
+                    h2.free_effect(EffectSlot::new(index));
                 }
                 SVC_PLAQUE => {
                     let index = r.short();
@@ -1061,6 +1070,7 @@ impl Client {
             return Ok(());
         };
         self.load_precaches(models, model_names, sound_names, events)?;
+        self.load_client_models(models);
         h2.slot_mut(0);
         Ok(())
     }

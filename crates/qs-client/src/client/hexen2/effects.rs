@@ -19,6 +19,7 @@ use super::super::{
     TE_LIGHTNING3, TE_SPIKE, TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE, WIZSPIKE_EFFECT,
 };
 use super::Hexen2;
+use super::effect_run::{EffectRun, EffectSlot};
 use crate::message::Reader;
 use crate::models::Random;
 use crate::view::AXES;
@@ -126,26 +127,34 @@ pub struct ClientEffect {
     pub kind: u8,
     /// Its parameters.
     pub params: Option<EffectParams>,
+    /// What it keeps while it runs (H2-21).
+    pub run: EffectRun,
 }
 
 impl Hexen2 {
     /// `CL_ParseEffect` (H2-18.10): the slot and the type, then what the type's shape reads,
     /// the smoke's frame only under a protocol above 18.
-    pub(super) fn read_effect(&mut self, r: &mut Reader<'_>) -> Result<(), ParseError> {
-        let index = r.byte();
+    pub(super) fn read_effect(
+        &mut self,
+        r: &mut Reader<'_>,
+    ) -> Result<Option<EffectSlot>, ParseError> {
+        let index = usize::try_from(r.byte()).unwrap_or(usize::MAX);
+        // H2-21.6: "`if (cl.Effects[idx].type) CL_FreeEffect(idx);`"
+        if self.effects.get(index).is_some_and(|e| e.kind != 0) {
+            self.free_effect(EffectSlot::new(index));
+        }
         let kind = r.byte_u8();
         let shape = EffectShape::of(kind).ok_or_else(|| ParseError::Effect(i32::from(kind)))?;
         let params = r.effect_params(shape, self.protocol);
-        if let Some(slot) = usize::try_from(index)
-            .ok()
-            .and_then(|i| self.effects.get_mut(i))
-        {
-            *slot = ClientEffect {
-                kind,
-                params: Some(params),
-            };
-        }
-        Ok(())
+        let Some(slot) = self.effects.get_mut(index) else {
+            return Ok(None);
+        };
+        *slot = ClientEffect {
+            kind,
+            params: Some(params),
+            run: EffectRun::Idle,
+        };
+        Ok(Some(EffectSlot::new(index)))
     }
 
     /// `NewStream`: the stream of `entity` with `tag`, else one free or ended by `time`.

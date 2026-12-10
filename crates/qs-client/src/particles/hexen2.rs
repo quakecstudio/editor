@@ -881,7 +881,7 @@ fn q_rsqrt(x: f32) -> f32 {
 
 /// `VectorNormalizeFast (v)` (H2-19.11): `v` times `Q_rsqrt` of its dot product, and
 /// `Q_sqrt` of it as the length.
-fn normalize_fast(v: [f32; 3]) -> ([f32; 3], f32) {
+pub(crate) fn normalize_fast(v: [f32; 3]) -> ([f32; 3], f32) {
     let [x, y, z] = v;
     let d = x * x + y * y + z * z;
     let inverse = q_rsqrt(d);
@@ -890,7 +890,7 @@ fn normalize_fast(v: [f32; 3]) -> ([f32; 3], f32) {
 
 /// `q_sincosrad (ang, ...)` of the GL build: the double sine and cosine of the float angle,
 /// each kept in a float.
-fn sin_cos(angle: f32) -> (f32, f32) {
+pub(crate) fn sin_cos(angle: f32) -> (f32, f32) {
     let a = f64::from(angle);
     (double_to_float(a.sin()), double_to_float(a.cos()))
 }
