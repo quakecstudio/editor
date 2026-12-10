@@ -4,6 +4,7 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/quakefs.c, FS_Init, FS_AddGameDirectory, FS_LoadPackFile, check_known_paks, CheckRegistered, FS_Gamedir, FS_OpenFile
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_edict.c, PR_GetProgFilename
 
 //! Hexen II's search path (H2-8): `data1`, the mission pack's `portals`, then a `-game`
 //! directory, each directory above its own paks, and the install checked against Raven's
@@ -39,6 +40,21 @@ const PAK_NUMBERS: core::ops::Range<u8> = 0..10;
 
 /// The options that ask for the mission pack (H2-8.8).
 const MISSION_PACK_OPTIONS: [&str; 3] = ["-portals", "-missionpack", "-h2mp"];
+
+/// The server's program file with no `maplist.txt` entry, `def_progname` (H2-2.4).
+const DEFAULT_PROGS: &str = "progs.dat";
+
+/// The file naming each map's program file (H2-2.4).
+const MAPLIST: &str = "maplist.txt";
+
+/// `PR_GetProgFilename`'s line buffer, `char build[256]`: `fgets` reads one byte less (H2-2.4).
+const MAPLIST_LINE: usize = 255;
+
+/// `finalprogname[MAX_QPATH]`, which `q_strlcpy` fills to one byte less (H2-2.4).
+const PROGS_NAME_MAX: usize = 63;
+
+/// `atoi`'s base.
+const DECIMAL: i64 = 10;
 
 /// What `FS_Gamedir` refuses in a directory's name (H2-8.9).
 const PATH_PARTS: [&str; 4] = ["..", "/", "\\", ":"];
@@ -458,6 +474,28 @@ impl<H: HostFs> Vfs<H> {
         }
     }
 
+    /// `PR_GetProgFilename` (H2-2.4): the program file `maplist.txt` names for `map`, or
+    /// `progs.dat` when the list is missing, comes from a game directory below `progs.dat`'s,
+    /// does not read, or names no program for the map.
+    #[must_use]
+    pub fn hexen2_progs(&self, map: &str) -> String {
+        let Some(list) = self.find(MAPLIST.as_bytes()) else {
+            return DEFAULT_PROGS.to_owned();
+        };
+        let ids = self.path_ids();
+        let id = |file: &crate::FileRef| ids.get(file.element()).copied();
+        // `else if (FS_FileExists(def_progname, &id0) && id1 < id0)`.
+        if let Some(progs) = self.find(DEFAULT_PROGS.as_bytes())
+            && id(&list) < id(&progs)
+        {
+            return DEFAULT_PROGS.to_owned();
+        }
+        let Ok(bytes) = self.read(&list) else {
+            return DEFAULT_PROGS.to_owned();
+        };
+        maplist_progs(&bytes, map).unwrap_or_else(|| DEFAULT_PROGS.to_owned())
+    }
+
     /// `CheckRegistered` (H2-8.7): `gfx/pop.lmp` holds Quake's table.
     fn check_registered(&self) -> Result<(), VfsError> {
         let pop = self.load(FS_POP_PATH.as_bytes())?;
@@ -476,6 +514,94 @@ impl<H: HostFs> Vfs<H> {
         } else {
             Err(Hexen2Error::Unverified.into())
         }
+    }
+}
+
+/// `PR_GetProgFilename`'s reading of `maplist.txt` (H2-2.4): `fgets` lines of at most 255
+/// bytes; the first a count, `atoi`, that must be above 0; then that many entries, each cut at
+/// its first CR or LF with its tabs made spaces and its trailing spaces dropped, split at its
+/// first space into a map name and, after the spaces, a program file. The first entry whose
+/// name is `map` without case gives the file, cut to 63 bytes; `None` for none, or for a list
+/// that ends early.
+fn maplist_progs(bytes: &[u8], map: &str) -> Option<String> {
+    let mut lines = FgetsLines {
+        rest: bytes,
+        size: MAPLIST_LINE,
+    };
+    let entries = atoi(lines.next()?);
+    for _ in 0..usize::try_from(entries).ok().filter(|&n| n > 0)? {
+        let line = lines.next()?;
+        let line = line
+            .iter()
+            .position(|&b| b == b'\r' || b == b'\n')
+            .map_or(line, |end| line.get(..end).unwrap_or(line));
+        let line: Vec<u8> = line
+            .iter()
+            .map(|&b| if b == b'\t' { b' ' } else { b })
+            .collect();
+        // `while (--test > &build[0])`: the first byte is never dropped.
+        let keep = line
+            .iter()
+            .rposition(|&b| b != b' ')
+            .map_or(1, |last| last.saturating_add(1))
+            .min(line.len());
+        let line = line.get(..keep).unwrap_or_default();
+        let Some(space) = line.iter().position(|&b| b == b' ') else {
+            continue;
+        };
+        let (name, progs) = line.split_at(space);
+        if !name.eq_ignore_ascii_case(map.as_bytes()) {
+            continue;
+        }
+        let progs = progs.trim_ascii_start();
+        let progs = progs.get(..PROGS_NAME_MAX).unwrap_or(progs);
+        return Some(String::from_utf8_lossy(progs).into_owned());
+    }
+    None
+}
+
+/// C's `atoi`: leading white space, a sign, then digits, 0 for none.
+fn atoi(text: &[u8]) -> i64 {
+    let text = text.trim_ascii_start();
+    let (sign, digits) = match text.split_first() {
+        Some((b'-', rest)) => (-1, rest),
+        Some((b'+', rest)) => (1, rest),
+        _ => (1, text),
+    };
+    let value = digits
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .fold(0_i64, |n, &d| {
+            n.saturating_mul(DECIMAL)
+                .saturating_add(i64::from(d.wrapping_sub(b'0')))
+        });
+    value.saturating_mul(sign)
+}
+
+/// The lines `fgets` reads with a buffer of `size + 1`: each up to and with its newline, or
+/// `size` bytes, whichever is first.
+struct FgetsLines<'a> {
+    rest: &'a [u8],
+    size: usize,
+}
+
+impl<'a> Iterator for FgetsLines<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<&'a [u8]> {
+        if self.rest.is_empty() {
+            return None;
+        }
+        let end = self
+            .rest
+            .iter()
+            .take(self.size)
+            .position(|&b| b == b'\n')
+            .map_or(self.size, |at| at.saturating_add(1))
+            .min(self.rest.len());
+        let (line, rest) = self.rest.split_at(end);
+        self.rest = rest;
+        Some(line)
     }
 }
 

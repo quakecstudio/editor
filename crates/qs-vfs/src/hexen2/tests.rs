@@ -618,3 +618,99 @@ fn hexenworld_s_pak_in_data1_is_modified() {
         hexen2_error(Hexen2Error::ModifiedNotRegistered)
     );
 }
+
+/// The registered game with `maplist.txt` holding `list` in `data1`, and `more`.
+fn listed(list: &str, more: &[(&str, Vec<u8>)]) -> Vfs<MemFs> {
+    let mut files = vec![("data1/maplist.txt", list.as_bytes().to_vec())];
+    files.extend(more.iter().cloned());
+    open(registered(&files), &[]).unwrap()
+}
+
+// spec H2-2.4: with no maplist.txt the server loads progs.dat; a list's entry for the map,
+// compared without case, after its tabs become spaces and its CR, LF and trailing spaces go,
+// names the program file after the spaces that follow the name
+#[test]
+fn maplist_names_each_maps_progs() {
+    assert_eq!(
+        open(registered(&[]), &[]).unwrap().hexen2_progs("rick3"),
+        "progs.dat"
+    );
+    let vfs = listed(
+        "3\nrick3 progs2.dat\nEIDOLON\t \tboss.dat  \r\nmeso9   far.dat\n",
+        &[],
+    );
+    assert_eq!(vfs.hexen2_progs("rick3"), "progs2.dat");
+    assert_eq!(vfs.hexen2_progs("eidolon"), "boss.dat");
+    assert_eq!(vfs.hexen2_progs("meso9"), "far.dat");
+    assert_eq!(vfs.hexen2_progs("demo1"), "progs.dat");
+    assert_eq!(vfs.hexen2_progs("rick"), "progs.dat");
+}
+
+// spec H2-2.4: the count must read above 0 and bounds the entries read; an entry with no
+// space is passed over; a list that ends before the count names nothing more
+#[test]
+fn maplist_reads_its_count() {
+    for list in [
+        "0\nrick3 p.dat\n",
+        "-1\nrick3 p.dat\n",
+        "x\nrick3 p.dat\n",
+        "",
+    ] {
+        assert_eq!(
+            listed(list, &[]).hexen2_progs("rick3"),
+            "progs.dat",
+            "{list:?}"
+        );
+    }
+    assert_eq!(
+        listed(" +2\nrick3\nrick3 p.dat\n", &[]).hexen2_progs("rick3"),
+        "p.dat"
+    );
+    assert_eq!(
+        listed("1\nrick3\nrick3 p.dat\n", &[]).hexen2_progs("rick3"),
+        "progs.dat"
+    );
+    assert_eq!(
+        listed("5\nmeso9 a.dat\n", &[]).hexen2_progs("meso9"),
+        "a.dat"
+    );
+    assert_eq!(
+        listed("5\nmeso9 a.dat\n", &[]).hexen2_progs("rick3"),
+        "progs.dat"
+    );
+}
+
+// spec H2-2.4: fgets reads a line of at most 255 bytes, so a longer line is two entries, and
+// the program's name is cut to 63 bytes; a line's first byte is never dropped as trailing, so
+// a line of one space names the empty map
+#[test]
+fn maplist_reads_lines_as_fgets_does() {
+    let long = format!("2\n{}rick3 p.dat\n", "x".repeat(255));
+    assert_eq!(listed(&long, &[]).hexen2_progs("rick3"), "p.dat");
+    let one = format!("1\n{}rick3 p.dat\n", "x".repeat(255));
+    assert_eq!(listed(&one, &[]).hexen2_progs("rick3"), "progs.dat");
+    let name = "n".repeat(70);
+    let vfs = listed(&format!("1\nrick3 {name}\n"), &[]);
+    assert_eq!(vfs.hexen2_progs("rick3"), "n".repeat(63));
+    assert_eq!(listed("1\n \n", &[]).hexen2_progs(""), "");
+}
+
+// spec H2-2.4: a maplist.txt from a game directory below progs.dat's is ignored; one at or
+// above it is read
+#[test]
+fn maplist_below_the_progs_is_ignored() {
+    let game = |files: &[(&str, &str)]| {
+        let files: Vec<(&str, Vec<u8>)> = files
+            .iter()
+            .map(|(path, text)| (*path, text.as_bytes().to_vec()))
+            .collect();
+        open(registered(&files), &["-game", "mod"]).unwrap()
+    };
+    let list = "1\nrick3 p.dat\n";
+    let vfs = game(&[("data1/maplist.txt", list), ("mod/progs.dat", "mod-progs")]);
+    assert_eq!(vfs.hexen2_progs("rick3"), "progs.dat");
+    let vfs = game(&[("mod/maplist.txt", list), ("mod/progs.dat", "mod-progs")]);
+    assert_eq!(vfs.hexen2_progs("rick3"), "p.dat");
+    let vfs = game(&[("mod/maplist.txt", list)]);
+    assert_eq!(vfs.hexen2_progs("rick3"), "p.dat");
+}

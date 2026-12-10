@@ -133,7 +133,17 @@ of each table's names, types and order has those CRCs.
   unless `maplist.txt`, from a search path no lower than `progs.dat`'s, names another for the
   map: its first line is a count, and each line after is a map name, spaces, and a program
   file, the first whose map name is the server's, compared without case, giving its file
-  (`USE_MULTIPLE_PROGS`, "The boss levels used this trick in original Hexen II").
+  (`USE_MULTIPLE_PROGS`, "The boss levels used this trick in original Hexen II"). The list is
+  read with `FS_fgets (build, sizeof(build), &FH)` into `char build[256]`, so a line longer
+  than 255 bytes is read as two; the count is `atoi(build)`, and `if (entries <= 0)` the list
+  names nothing, nor does it when a line is missing before the count is read. Each entry is
+  cut at its first `'\r'` or `'\n'`, its tabs made spaces, its trailing spaces dropped down to
+  but not including its first byte (`while (--test > &build[0])`), and split at its first
+  space, `strchr(build, ' ')`; an entry with none is passed over. The file is the rest after
+  the spaces, `q_strlcpy(finalprogname, test, sizeof(finalprogname))` into
+  `finalprogname[MAX_QPATH]`, so at most 63 bytes. A `maplist.txt` whose game directory's
+  `path_id` is below `progs.dat`'s is ignored, `"ignored %s from a gamedir with lower
+  priority\n"`.
 - **H2-2.5** The settings a progs reads by `cvar` include Quake's `skill` (`"1"`),
   `deathmatch`, `coop` and `teamplay` (`"0"`), and `randomclass` (`"0"`): `cvar_t randomclass
   = {"randomclass", "0", CVAR_NONE};`. `engine/h2shared/quakefs.c` adds `cvar_t oem = {"oem",
@@ -762,6 +772,13 @@ names; the sizes and MD5 checksums in the comments beside `pakdata`, `demo_pakda
   (-16, -16, -12) to (16, 16, 16); hull 4, `//hydra`, (-8, -8, -8) to (8, 8, 8) outside the
   HexenWorld build (`#ifdef H2W`, (-40, -40, -42) to (40, 40, 42)); and hull 5, `//golem`,
   (-48, -48, -50) to (48, 48, 50).
+- **H2-10.4** `Mod_LoadEntities` (`engine/h2shared/sv_model.c` and `gl_model.c` alike), while
+  `external_ents` is set (`cvar_t external_ents = {"external_ents", "1", CVAR_ARCHIVE};`),
+  tries one file, the map's name with `COM_StripExtension` and `.ent` added, printing
+  `Con_DPrintf("trying to load %s\n", entfilename);`: there is no name with the lump's CRC
+  (BSP-19.1). It ignores a file whose `path_id` is below the map's, `"ignored %s from a
+  gamedir with lower priority\n"`, and otherwise takes it, `"Loaded external entity file
+  %s\n"`, both through `Con_DPrintf`, as BSP-19.2 and BSP-19.4 say for QuakeSpasm.
 
 ### Constants
 

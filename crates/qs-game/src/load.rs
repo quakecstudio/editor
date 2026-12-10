@@ -10,8 +10,8 @@ use qc_lno::LnoFile;
 use qc_progs::{Progs, ReadOptions};
 use qs_bsp::wads::{wad_files, wad_key};
 use qs_bsp::{
-    Bsp, BspLoader, BspVersion, ConsolePrint, FoundLit, LitChoice, PathId, VisFile, VisMiss,
-    ent_file_names, mod_load_lighting,
+    BSP_ENT_EXTENSION, Bsp, BspFormat, BspLoader, BspVersion, ConsolePrint, FoundLit, LitChoice,
+    PathId, VisFile, VisMiss, companion_name, ent_file_names, mod_load_lighting,
 };
 use qs_bytes::crc::crc_block;
 use qs_client::{
@@ -223,16 +223,16 @@ impl Describer {
         (self.rank)(name).and_then(|element| self.path_ids.get(element).copied())
     }
 
-    /// The `.ent` file's text QuakeSpasm's `Mod_LoadEntities` takes for the BSP `bsp_name`
-    /// whose entity lump is `lump`: the first of `<map>@<crc>.ent` and `<map>.ent` found, and
-    /// none when that one is from a game directory of lower priority than the BSP's, for the
-    /// second is then not tried (BSP-19.1, BSP-19.2); with the lines it prints on the way
+    /// The `.ent` file's text `search`'s `Mod_LoadEntities` takes for the BSP `bsp_name`
+    /// whose entity lump is `lump`: the first of [`EntSearch::names`] found, and none when
+    /// that one is from a game directory of lower priority than the BSP's, for the second is
+    /// then not tried (BSP-19.1, BSP-19.2, H2-10.4); with the lines it prints on the way
     /// (BSP-19.4).
-    fn external_entities(&self, bsp_name: &str, lump: &[u8]) -> EntFile {
+    fn external_entities(&self, search: EntSearch, bsp_name: &str, lump: &[u8]) -> EntFile {
         let mut printed = Vec::new();
         let mut found = None;
-        for name in ent_file_names(bsp_name, lump) {
-            printed.push((ConsolePrint::Verbose, format!("trying to load {name}")));
+        for name in search.names(bsp_name, lump) {
+            printed.push((search.trying(), format!("trying to load {name}")));
             if let Some(text) = self.read(&name) {
                 found = Some((name, text));
                 break;
@@ -452,6 +452,35 @@ impl Describer {
             instances,
             printed,
         })
+    }
+}
+
+/// Whose `Mod_LoadEntities` looks for a map's `.ent` file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EntSearch {
+    /// QuakeSpasm's: `<map>@<crc>.ent`, then `<map>.ent`, each name a verbose line
+    /// (BSP-19.1, BSP-19.4).
+    QuakeSpasm,
+    /// uHexen2's: `<map>.ent` alone, its name a developer line (H2-10.4).
+    Hexen2,
+}
+
+impl EntSearch {
+    /// The names it tries for the BSP `bsp_name` whose entity lump is `lump`, in order.
+    fn names(self, bsp_name: &str, lump: &[u8]) -> Vec<String> {
+        match self {
+            Self::QuakeSpasm => ent_file_names(bsp_name, lump).to_vec(),
+            Self::Hexen2 => vec![companion_name(bsp_name, BSP_ENT_EXTENSION)],
+        }
+    }
+
+    /// How it prints each name it tries: QuakeSpasm's `Con_DPrintf2`, uHexen2's
+    /// `Con_DPrintf`.
+    const fn trying(self) -> ConsolePrint {
+        match self {
+            Self::QuakeSpasm => ConsolePrint::Verbose,
+            Self::Hexen2 => ConsolePrint::Developer,
+        }
     }
 }
 
@@ -1027,13 +1056,15 @@ impl Args {
         }
         let gamedir = self.quake_world_gamedir(host.as_ref(), &mut startup);
         self.warn_after_startup(host.as_ref(), &mut startup);
-        // QW-15.1: QuakeWorld's search path, `id1`, `qw` and the gamedir; else Quake's.
+        // QW-15.1: QuakeWorld's search path, `id1`, `qw` and the gamedir; H2-8: Hexen II's,
+        // `data1` and the mission pack; else Quake's.
         let open = || -> Result<Vfs<StdFs>, Error> {
             match self.definition {
                 GameDefinition::Quake => Vfs::new(StdFs, &engine, "."),
                 GameDefinition::QuakeWorld => {
                     Vfs::quake_world(StdFs, &engine, ".", gamedir.as_deref())
                 }
+                GameDefinition::Hexen2 => Vfs::hexen2(StdFs, &engine, "."),
             }
             .map_err(|e| Error::Load(format!("{e:?}")))
         };
@@ -1053,18 +1084,28 @@ impl Args {
             .with_gamma(gamma);
         let name = format!("maps/{map}.bsp");
         let bytes = read(&name)?;
-        let bsp =
-            Bsp::read(&bytes, BspLoader::default()).map_err(|e| Error::Load(e.message(&name)))?;
+        // H2-10.1: Hexen II's maps are BSP29 with eight hulls in each model.
+        let bsp = match self.definition {
+            GameDefinition::Quake | GameDefinition::QuakeWorld => {
+                Bsp::read(&bytes, BspLoader::default())
+            }
+            GameDefinition::Hexen2 => {
+                Bsp::read_format(&bytes, BspLoader::default(), BspFormat::Hexen2, &[])
+            }
+        }
+        .map_err(|e| Error::Load(e.message(&name)))?;
         // QW-13.8: the map's `checksum2`, which a QuakeWorld client sends with `prespawn`.
         let map_checksum2 = bsp.map_checksums().checksum2;
-        // QW-1.1: QuakeWorld's server reads `qwprogs.dat`, and `progs.dat` without one.
-        let progs_name = if self.definition == GameDefinition::QuakeWorld
-            && vfs.find(b"qwprogs.dat").is_some()
-        {
-            "qwprogs.dat"
-        } else {
-            "progs.dat"
+        // QW-1.1: QuakeWorld's server reads `qwprogs.dat`, and `progs.dat` without one; H2-2.4:
+        // Hexen II's the one `maplist.txt` names for the map.
+        let progs_name = match self.definition {
+            GameDefinition::QuakeWorld if vfs.find(b"qwprogs.dat").is_some() => {
+                "qwprogs.dat".to_owned()
+            }
+            GameDefinition::Quake | GameDefinition::QuakeWorld => "progs.dat".to_owned(),
+            GameDefinition::Hexen2 => vfs.hexen2_progs(&map),
         };
+        let progs_name = progs_name.as_str();
         let mut progs_bytes = read(progs_name)?;
         // RRE-4.1: QuakeSpasm gives the rerelease's named functions their builtins as it loads the
         // progs, and RRE-4.2 its table then runs to 92.
@@ -1115,10 +1156,15 @@ impl Args {
             rank: ranker()?,
             path_ids: vfs.path_ids(),
         };
-        // BSP-19.1: Quake's server spawns from the `.ent` file QuakeSpasm finds, and
-        // QuakeWorld's from the lump.
+        // BSP-19.1: Quake's server spawns from the `.ent` file QuakeSpasm finds, H2-10.4:
+        // Hexen II's from uHexen2's, and QuakeWorld's from the lump.
         let ent_file = match self.definition {
-            GameDefinition::Quake => Some(describer.external_entities(&name, bsp.entity_lump)),
+            GameDefinition::Quake => {
+                Some(describer.external_entities(EntSearch::QuakeSpasm, &name, bsp.entity_lump))
+            }
+            GameDefinition::Hexen2 => {
+                Some(describer.external_entities(EntSearch::Hexen2, &name, bsp.entity_lump))
+            }
             GameDefinition::QuakeWorld => None,
         };
         let (external_entities, ent_printed) =
@@ -1126,9 +1172,20 @@ impl Args {
         let options = LoadOptions {
             external_entities,
             localization: text.map_or_default(|text| Localization::loc_load_file(&text)),
-            // H2-6.1: only Hexen II's server loads strings.txt.
+            // H2-6.1: only Hexen II's server loads strings.txt, and fails without a line of it.
             host_strings: match self.definition {
                 GameDefinition::Quake | GameDefinition::QuakeWorld => HostStrings::default(),
+                GameDefinition::Hexen2 => {
+                    let bytes = vfs
+                        .load(HEXEN2_STRINGS.as_bytes())
+                        .ok()
+                        .flatten()
+                        .ok_or_else(|| {
+                            Error::Load("Host_LoadStrings: couldn't load strings.txt".to_owned())
+                        })?;
+                    HostStrings::parse(&bytes.into_bytes())
+                        .map_err(|e| Error::Load(e.to_string()))?
+                }
             },
             builtins,
             carried,
@@ -1527,6 +1584,9 @@ impl Start {
 
 /// A Hexen II saved game's description, beside its `.gip` files (H2-16.8).
 const HEXEN2_INFO: &str = "info.dat";
+
+/// Hexen II's strings file, `Host_LoadStrings`' `"strings.txt"` (H2-6.1).
+const HEXEN2_STRINGS: &str = "strings.txt";
 
 /// How a level is entered: Hexen II's start spot (H2-16.1) and how its clients come to a
 /// level the hub may keep (H2-16.7). The default is a level spawned anew with no spot.
