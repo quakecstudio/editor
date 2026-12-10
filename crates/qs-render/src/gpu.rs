@@ -19,12 +19,12 @@ use crate::mesh::{
     Animation, Batch, Image, LightmapPatch, LitWater, MapMesh, ModelIndex, Surface, TextureIndex,
     frame, mip_levels,
 };
-use crate::particles::{ParticleVertex, particle_texture};
+use crate::particles::{ParticleFrame, ParticleVertex, particle_texture};
 use crate::skybox::Skybox;
 use crate::sprite::SpriteVertex;
 use crate::surfaces::{Fullbrights, Surfaces};
 use crate::{CHANNEL_MAX, RGB, RGBA_BYTES};
-use qs_client::TextureUpload;
+use qs_client::{ParticleTexture, TextureUpload};
 
 /// The world bind group's skybox binding, the shader's `@binding(3)` (REND-8.2).
 const SKYBOX_BINDING: u32 = 3;
@@ -106,9 +106,12 @@ pub struct MapRenderer {
     sprite_pipelines: [RenderPipeline; 2],
     /// Each sprite frame image.
     frames: Vec<BindGroup>,
-    /// The pipeline of particles and the particle texture (PART-3.2).
+    /// The pipeline of particles, Quake's particle texture and Hexen II's (PART-3.2, H2-19.13).
     particle_pipeline: RenderPipeline,
-    particle_texture: BindGroup,
+    quake_particles: BindGroup,
+    hexen2_particles: BindGroup,
+    /// Which of the two this frame's particles are drawn with.
+    particle_texture: ParticleTexture,
     /// The 2D layer's pipelines: pictures with the alpha test, and blends (HUD-1, VIEW-4.6).
     flat_pipelines: [RenderPipeline; 2],
     /// Each picture, and the white texel for fills and blends.
@@ -972,7 +975,8 @@ impl MapRenderer {
             })
             .collect();
         // The particles' texture is `TEXPREF_LINEAR` in QuakeSpasm, linear in GLQuake.
-        let particle_texture = unmipped(&particle_texture(), &linear);
+        let quake_particles = unmipped(&particle_texture(ParticleTexture::Quake), &linear);
+        let hexen2_particles = unmipped(&particle_texture(ParticleTexture::Hexen2), &linear);
         let white = plain(&Image {
             width: 1,
             height: 1,
@@ -1032,7 +1036,9 @@ impl MapRenderer {
             sprite_pipelines,
             frames,
             particle_pipeline,
-            particle_texture,
+            quake_particles,
+            hexen2_particles,
+            particle_texture: ParticleTexture::Quake,
             flat_pipelines,
             pics,
             white,
@@ -1356,7 +1362,11 @@ impl MapRenderer {
         }
         pass.set_pipeline(&self.particle_pipeline);
         pass.set_vertex_buffer(0, slice);
-        pass.set_bind_group(1, &self.particle_texture, &[]);
+        let texture = match self.particle_texture {
+            ParticleTexture::Quake => &self.quake_particles,
+            ParticleTexture::Hexen2 => &self.hexen2_particles,
+        };
+        pass.set_bind_group(1, texture, &[]);
         pass.set_bind_group(2, &self.model_group, &[0]);
         pass.draw(0..eye.particle_count, 0..1);
     }
@@ -1907,8 +1917,8 @@ pub struct MapCallback {
     pub weapon: ModelFrame,
     /// The sprites (REND-11).
     pub sprites: SpriteFrame,
-    /// The particles (PART-3.2).
-    pub particles: Vec<ParticleVertex>,
+    /// The particles (PART-3.2), and the texture both views draw theirs with.
+    pub particles: ParticleFrame,
     /// The 2D layer: the view blend, then the status bar and the centre print.
     pub flat: FlatFrame,
     /// Each of the mesh's models' placements, the world's first; `None` for one not drawn.
@@ -1969,7 +1979,10 @@ impl MapCallback {
         renderer.set_models(device, queue, &self.models);
         renderer.set_weapon(device, queue, &self.weapon);
         renderer.first.set_sprites(device, queue, &self.sprites);
-        renderer.first.set_particles(device, queue, &self.particles);
+        renderer
+            .first
+            .set_particles(device, queue, &self.particles.vertices);
+        renderer.particle_texture = self.particles.texture;
         renderer.views = match &self.second {
             Some(second) => {
                 renderer.write_view(queue, &renderer.second, &second.view);
@@ -2121,7 +2134,7 @@ mod tests {
     use crate::look::Look;
     use crate::mesh::tests::{MapSpec, bsp, palette, samples};
     use crate::mesh::{Image, LightmapPatch, LitWater, MeshBuilder, Placement};
-    use crate::particles::ParticleVertex;
+    use crate::particles::{ParticleFrame, ParticleVertex};
     use crate::picture::tests::{TgaSpec, solid, tga};
     use crate::skybox::Skybox;
     use crate::sprite::SpriteVertex;
@@ -2192,7 +2205,7 @@ mod tests {
             models: ModelFrame::default(),
             weapon: ModelFrame::default(),
             sprites: SpriteFrame::default(),
-            particles: Vec::new(),
+            particles: ParticleFrame::default(),
             flat: FlatFrame::default(),
             placements: Vec::new(),
             lightmap: Vec::new(),
@@ -2890,7 +2903,7 @@ mod tests {
             texture: [0.1875, 0.1875],
             color: [0.0, 1.0, 0.0, 1.0],
         };
-        callback.particles = vec![
+        callback.particles.vertices = vec![
             corner(-50.0, -50.0),
             corner(200.0, -50.0),
             corner(-50.0, 200.0),
@@ -3153,7 +3166,7 @@ mod tests {
             models: ModelFrame::default(),
             weapon: ModelFrame::default(),
             sprites: SpriteFrame::default(),
-            particles: Vec::new(),
+            particles: ParticleFrame::default(),
             flat: FlatFrame::default(),
             placements: Vec::new(),
             lightmap,

@@ -39,6 +39,7 @@ use crate::gpu::{
 use crate::look::{Canvases, Look};
 use crate::md5::Md5Model;
 use crate::mesh::{Image, LitWater, MapMesh, Palette, Placement};
+use crate::particles::ParticleFrame;
 use crate::skybox::{SkyKeys, Skybox, sky_parse_worldspawn};
 use crate::sprite::{Eye, SpriteEntity, SpriteError, SpriteModel, angle_vectors};
 use crate::styles::{LightStyles, StyleLerp};
@@ -921,7 +922,11 @@ impl Play {
             SecondView {
                 view: view_from(both.odd.origin, both.odd.angles, Rows::Odd),
                 sprites: sprites_for(&eye),
-                particles: self.palette.particle_triangles(&scene.particles, &eye),
+                particles: self.palette.particle_triangles(
+                    &scene.particles,
+                    scene.particle_texture,
+                    &eye,
+                ),
             }
         });
         MapCallback {
@@ -929,7 +934,14 @@ impl Play {
             models,
             weapon,
             sprites: sprites_for(&eye),
-            particles: self.palette.particle_triangles(&scene.particles, &eye),
+            particles: ParticleFrame {
+                vertices: self.palette.particle_triangles(
+                    &scene.particles,
+                    scene.particle_texture,
+                    &eye,
+                ),
+                texture: scene.particle_texture,
+            },
             flat,
             placements,
             lightmap,

@@ -127,10 +127,20 @@ pub enum ParticleShade {
     Translucent,
 }
 
+/// Which particle texture a frame's particles are drawn with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ParticleTexture {
+    /// GLQuake's 8 by 8 dot, the whole texture to each particle (PART-3.2).
+    #[default]
+    Quake,
+    /// Hexen II's 16 by 16 dot and flakes, a corner of it to each particle (H2-19.13).
+    Hexen2,
+}
+
 /// A particle's shape (H2-19.12).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ParticleSprite {
-    /// The dot of the particle texture.
+    /// The dot: Quake's whole texture, or Hexen II's first corner of it.
     #[default]
     Dot,
     /// A Hexen II snowflake of this `count`, whose tenth is its scale and which picks its
@@ -163,6 +173,8 @@ pub struct Scene {
     pub lights: Vec<DynamicLight>,
     /// The live particles (PART-3).
     pub particles: Vec<SceneParticle>,
+    /// The texture they are drawn with.
+    pub particle_texture: ParticleTexture,
     /// Each light style's string (CLIENT-1.4, REND-5), empty when unset.
     pub lightstyles: Vec<Vec<u8>>,
     /// Each client slot's colours, shirt high and trousers low, `cl.scores[i].colors`

@@ -1910,6 +1910,20 @@ GL one. `R_ParticleExplosion2` and `R_BlobExplosion` are defined but nothing cal
   `d_8to24TranslucentTable[color - 256]`. A snowflake is drawn at the scale `count / 10` (an
   int division) and, by its count, from the particle texture's fourth corner at 69 or more,
   its third at 40, its second at 30, else its first.
+- **H2-19.13** The particle's triangle (`R_DrawParticles`) is the particle's origin and the
+  origin plus `1.5 * vup` and `1.5 * vright` times the scale, which is the base (1, or a
+  snowflake's `count / 10`) nearer than 20 units along `vpn` and the base plus 0.004 a unit
+  beyond. Its corners take `ptex_coord[i]`: `{1, 0}, {1, 0.5}, {0.5, 0}` for the first,
+  `{0, 1}, {0.5, 1}, {0, 0.5}` for the second, `{0, 0}, {0.815, 0}, {0, 0.815}` for the third
+  and `{1, 1}, {1, 0.18}, {0.18, 1}` for the fourth. `R_InitParticleTexture`
+  (`engine/hexen2/gl_rmisc.c`) makes the texture 16 by 16, white, with `dottexture[x][y] * 255`
+  as the alpha of `data[y][x]`: four drawings of a dot and flakes, one in each quarter.
+- **H2-19.14** `VID_InitPalette` (`engine/h2shared/gl_vidsdl.c`) builds
+  `d_8to24TranslucentTable` from the palette: entry `i * 16 + p`, for `i` and `p` 0 to 15, is
+  the palette's colour `ColorIndex[i]` with the alpha `ColorPercent[15 - p]`, where
+  `ColorIndex` is `0, 31, 47, 63, 79, 95, 111, 127, 143, 159, 175, 191, 199, 207, 223, 231` and
+  `ColorPercent` is `25, 51, 76, 102, 114, 127, 140, 153, 165, 178, 191, 204, 216, 229, 237,
+  247`. A palette colour is drawn with `glColor3ubv`, opaque.
 
 ### Constants
 

@@ -10,8 +10,8 @@
 use crate::look::{Canvases, FovAdapt, Look};
 use qs_client::{
     Anchor, BarLayout, ConsoleHold, CrosshairSettings, DevStats, Dialect, DynamicLight, EntAlpha,
-    EntScale, EntitySlot, Hud, HudItem, LmpX, ModelIndex, Placed, Refdef, Row, Sbar, Scene,
-    SceneEntity, SceneParticle, ScreenPic, Stereo, StereoEye, ViewSize, Weapon,
+    EntScale, EntitySlot, Hud, HudItem, LmpX, ModelIndex, ParticleTexture, Placed, Refdef, Row,
+    Sbar, Scene, SceneEntity, SceneParticle, ScreenPic, Stereo, StereoEye, ViewSize, Weapon,
 };
 use qs_wad::{WAD_MAGIC, WAD_TYP_QPIC};
 
@@ -452,7 +452,19 @@ fn a_frame_carries_the_lights_the_particles_and_the_world() {
     };
     let callback = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
     assert!(!callback.lightmap.is_empty());
-    assert_eq!(callback.particles.len(), 3);
+    assert_eq!(callback.particles.vertices.len(), 3);
+    assert_eq!(callback.particles.texture, ParticleTexture::Quake);
+    let hexen2 = Scene {
+        particle_texture: ParticleTexture::Hexen2,
+        ..scene.clone()
+    };
+    let drawn = play.frame(&hexen2, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert_eq!(drawn.particles.texture, ParticleTexture::Hexen2);
+    assert_eq!(
+        drawn.particles.vertices[0].texture,
+        [1.0, 0.0],
+        "Hexen II's first corner"
+    );
     assert_eq!(callback.placements.len(), 1);
     assert!(callback.placements[0].is_some());
     assert!(callback.models.draws.is_empty(), "no model 7");
@@ -506,7 +518,7 @@ fn the_id_look_draws_two_views() {
     };
     assert_ne!(
         corners(&second.particles),
-        corners(&callback.particles),
+        corners(&callback.particles.vertices),
         "each faces its eye"
     );
     assert_eq!(second.view.rect, callback.view.rect);

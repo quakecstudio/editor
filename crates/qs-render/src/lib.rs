@@ -58,7 +58,7 @@ pub use mesh::{
     MeshBuilder, MeshError, ModelIndex, Palette, Placement, Surface, TextureIndex, Vertex, frame,
 };
 pub use offscreen::{Offscreen, OffscreenError, Pixels};
-pub use particles::ParticleVertex;
+pub use particles::{ParticleFrame, ParticleVertex};
 pub use pick::Hit;
 pub use picture::PictureFormat;
 pub use play::{FogState, Pics, Play, PlayError, PlayerColors, ReadPixels, Stamps};
