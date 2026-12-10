@@ -1348,9 +1348,13 @@ impl Args {
                 &self.base_dir_name(),
             );
             client
-        } else if let qs_vfs::GameEdition::Hexen2 { edition, .. } = vfs.edition() {
+        } else if let qs_vfs::GameEdition::Hexen2 {
+            edition,
+            mission_pack,
+        } = vfs.edition()
+        {
             // H2-18: Hexen II's client, reading protocol 19 with its edition's intermissions.
-            Client::hexen2(edition)
+            Client::hexen2(edition, mission_pack)
         } else {
             Client::new(played)
         };

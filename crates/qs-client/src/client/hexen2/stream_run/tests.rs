@@ -10,7 +10,7 @@
 )]
 
 use qs_sim::{Message, Overflow};
-use qs_vfs::Hexen2Edition;
+use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::MAX_STREAM_ENTITIES;
 use crate::client::{Client, ModelIndex, ParseError, SVC_SERVERINFO, SVC_TEMP_ENTITY, SVC_TIME};
@@ -73,7 +73,7 @@ fn one(build: impl FnOnce(&mut Message)) -> Vec<u8> {
 }
 
 fn connected(models: &mut dyn Models) -> Client {
-    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent);
     let info = one(|m| {
         m.write_byte(SVC_SERVERINFO);
         m.write_long(19);

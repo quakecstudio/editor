@@ -36,7 +36,9 @@ use crate::gpu::{
     ModelDepth, ModelFrame, ModelPlacement, PLAYER_SKINS, PlayerSkin, PlayerSlot, Rows, SecondView,
     SkinKey, SkinLevels, SpriteDraw, SpriteFrame, SpritePass, View, ViewRect, ViewSetup,
 };
-use crate::hexen2::{Facing, Looks, ModelGame, Rotates, SkinBlend, SkinUpload, Stretch, Turn};
+use crate::hexen2::{
+    ClassColors, ClassKey, Facing, Looks, ModelGame, Rotates, SkinBlend, SkinUpload, Stretch, Turn,
+};
 use crate::look::{Canvases, Look};
 use crate::md5::Md5Model;
 use crate::mesh::{Image, LitWater, MapMesh, Palette, Placement};
@@ -420,8 +422,14 @@ pub struct Play {
     pub gamma: f32,
     /// QuakeSpasm's screen settings, which its look reads (REND-13.10).
     pub canvases: Canvases,
+    /// Hexen II's `gl_playermip.integer`, which a player's class skin is shrunk by (H2-22.9).
+    pub player_mip: i32,
     /// Each player slot's translated skin (REND-4.13).
     player_skins: PlayerSkins,
+    /// Hexen II's `gfx/player.lmp`, read with the models (H2-22.9).
+    class_colors: Option<ClassColors>,
+    /// Each class model's precache index, `player_models` (H2-22.9).
+    class_models: [Option<usize>; CLASS_MODELS.len()],
     /// The skybox the worldspawn names (REND-8.2), and the box once read.
     sky: SkyKeys,
     skybox: Option<Skybox>,
@@ -436,6 +444,18 @@ pub enum PlayerColors {
     /// `gl_nocolors` set: each player is drawn in its model's own skin.
     Off,
 }
+
+/// Hexen II's `player_models`, by class from 1: the models a player wears its class's colours
+/// on, whose last single skins are `player_8bit_texels` (H2-22.9).
+const CLASS_MODELS: [&str; 5] = [
+    "models/paladin.mdl",
+    "models/crusader.mdl",
+    "models/necro.mdl",
+    "models/assassin.mdl",
+    "models/succubus.mdl",
+];
+/// `gfx/player.lmp`, Hexen II's `playerTranslation` (H2-22.9).
+const CLASS_COLORS_LUMP: &str = "gfx/player.lmp";
 
 /// Quake's `MAX_SCOREBOARD`: the player slots whose skins Quake translates (REND-4.13).
 const QUAKE_PLAYER_SKINS: usize = 16;
@@ -455,14 +475,27 @@ impl PlayerSkins {
         model: &AliasModel,
         palette: &Palette,
     ) -> Option<PlayerSkin> {
+        self.made(slot, key, SkinLevels::Mipmapped, || {
+            model.translated(key.skin, key.colors, palette)
+        })
+    }
+
+    /// Slot `slot`'s skin made by `make` from `key`, made again only when `key` is not what
+    /// the slot holds; `None` when `make` makes nothing.
+    fn made(
+        &mut self,
+        slot: usize,
+        key: SkinKey,
+        levels: SkinLevels,
+        make: impl FnOnce() -> Option<Image>,
+    ) -> Option<PlayerSkin> {
         let held = self.0.get_mut(slot)?;
         if held.as_ref().is_none_or(|skin| skin.key != key) {
-            let image = model.translated(key.skin, key.colors, palette)?;
             *held = Some(PlayerSkin {
                 slot: PlayerSlot::new(slot),
                 key,
-                image: Arc::new(image),
-                levels: SkinLevels::Mipmapped,
+                image: Arc::new(make()?),
+                levels,
             });
         }
         held.clone()
@@ -478,7 +511,6 @@ impl PlayerSkins {
         model: &AliasModel,
         palette: &Palette,
     ) -> Option<PlayerSkin> {
-        let held = self.0.get_mut(slot)?;
         let key = SkinKey {
             model: model_index,
             skin: 0,
@@ -486,16 +518,11 @@ impl PlayerSkins {
             upload: Some(texture.upload),
             // REND-13.15: GLQuakeWorld's look draws no glow.
             glow: None,
+            class: None,
         };
-        if held.as_ref().is_none_or(|skin| skin.key != key) {
-            *held = Some(PlayerSkin {
-                slot: PlayerSlot::new(slot),
-                key,
-                image: Arc::new(model.player_texture(texture, palette)?),
-                levels: SkinLevels::Single,
-            });
-        }
-        held.clone()
+        self.made(slot, key, SkinLevels::Single, || {
+            model.player_texture(texture, palette)
+        })
     }
 }
 
@@ -526,7 +553,10 @@ impl Play {
             gamma: 1.0,
             contrast: 1.0,
             canvases: Canvases::default(),
+            player_mip: 0,
             player_skins: PlayerSkins::default(),
+            class_colors: None,
+            class_models: [None; CLASS_MODELS.len()],
             colors: PlayerColors::Worn,
             sky,
             skybox: None,
@@ -554,6 +584,13 @@ impl Play {
         self.skins.clear();
         self.skin_splits.clear();
         self.frames.clear();
+        // H2-22.9: `R_Init` reads `gfx/player.lmp` as `playerTranslation`, and
+        // `CL_ParseServerInfo` finds `player_models`.
+        self.class_colors = match self.model_game {
+            ModelGame::Quake => None,
+            ModelGame::Hexen2 => read(CLASS_COLORS_LUMP).map(ClassColors::new),
+        };
+        self.class_models = CLASS_MODELS.map(|class| names.iter().position(|n| n == class));
         for name in names {
             let shading = Shading::of(name.as_str());
             let replacement = match self.md5_replacement(name, read, rank) {
@@ -814,6 +851,7 @@ impl Play {
                                     colors: scene.colors.get(slot).copied().unwrap_or(0),
                                     upload: None,
                                     glow,
+                                    class: None,
                                 };
                                 self.player_skins.wear(slot, key, model, &self.palette)
                             }),
@@ -830,6 +868,39 @@ impl Play {
                                     model,
                                     &self.palette,
                                 )
+                            }),
+                        // H2-22.9: a player on a class model wears its class's colours.
+                        Wearing::Classes(classes) => player
+                            .filter(|_| {
+                                entity.colormap != 0
+                                    && self.class_models.contains(&Some(entity.model.get()))
+                            })
+                            .and_then(|slot| {
+                                let skin = (*classes.get(slot)?)?;
+                                let colors = scene.colors.get(slot).copied().unwrap_or(0);
+                                let mip = self.player_mip;
+                                let key = SkinKey {
+                                    model: entity.model.get(),
+                                    skin: 0,
+                                    colors,
+                                    upload: None,
+                                    glow: None,
+                                    class: Some(ClassKey { skin, mip }),
+                                };
+                                let table =
+                                    self.class_colors.as_ref()?.table(skin.class, colors)?;
+                                let texels = usize::from(skin.texels)
+                                    .checked_sub(1)
+                                    .and_then(|class| *self.class_models.get(class)?)
+                                    .and_then(|n| match self.models.get(n) {
+                                        Some(Model::Alias(texels, _)) => Some(texels.base_texels()),
+                                        _ => None,
+                                    })
+                                    .unwrap_or_default();
+                                let palette = &self.palette;
+                                self.player_skins.made(slot, key, SkinLevels::Single, || {
+                                    model.class_texture(texels, &table, mip, palette)
+                                })
                             }),
                     };
                     if let (Some(skin), Some(draw)) = (worn, models.draws.last_mut()) {

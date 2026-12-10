@@ -14,7 +14,7 @@ use std::sync::Arc;
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 
 use crate::alias::AliasVertex;
-use crate::hexen2::SkinBlend;
+use crate::hexen2::{ClassKey, SkinBlend};
 use crate::look::Look;
 use crate::mesh::{
     Animation, Batch, Image, LightmapPatch, LitWater, MapMesh, ModelIndex, Surface, TextureIndex,
@@ -417,6 +417,9 @@ pub struct SkinKey {
     /// The model skin image drawn this frame whose fullbright glow is added over the
     /// translated skin, by its index among the renderer's skins (REND-13.23); `None` for none.
     pub glow: Option<usize>,
+    /// For a Hexen II player's skin, its class and `gl_playermip` (H2-22.9); `None` for the
+    /// other games'.
+    pub class: Option<ClassKey>,
 }
 
 /// A client's slot among the player skins, 0 to 15, a player entity's number less 1
@@ -2816,6 +2819,7 @@ mod tests {
                 colors,
                 upload: None,
                 glow: None,
+                class: None,
             },
             image: image.clone(),
             levels: super::SkinLevels::Mipmapped,

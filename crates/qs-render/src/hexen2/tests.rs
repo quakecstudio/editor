@@ -4,12 +4,14 @@
 #![expect(
     clippy::unwrap_used,
     clippy::float_cmp_const,
-    reason = "test code: a failed unwrap is a failed test; the values are computed as the port does"
+    clippy::indexing_slicing,
+    reason = "test code: a failed unwrap or index is a failed test; the values are computed as \
+              the port does"
 )]
 
 use qs_client::DrawLooks;
 
-use super::{Looks, Rotates, Stretch, Turn, narrow};
+use super::{ClassColors, Looks, Rotates, Stretch, Turn, narrow};
 use crate::mesh::Palette;
 
 const SCALE_TYPE_XYONLY: i32 = 8;
@@ -290,4 +292,68 @@ fn a_facing_model_pitches_after_it_turns() {
     // y turned by the yaw to -x, which "-angles[0]" about y, -90 degrees, takes to -z.
     let moved = turn.place([0.0; 3], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
     assert_eq!(moved.map(f32::round).map(|c| c + 0.0), [0.0, 0.0, -1.0]);
+}
+
+/// `gfx/player.lmp`'s rows: the first, then 14 for each of classes 2, 3 and the rest.
+const LMP_ROWS: usize = 1 + 3 * 14;
+/// The first byte of class 2's rows after the first, whose `color_offsets` entry is 0.
+const CRUSADER: usize = 256;
+
+/// A `gfx/player.lmp` of all 255, with `marks` set: (byte, value).
+fn lmp(marks: &[(usize, u8)]) -> ClassColors {
+    let mut bytes = vec![255; LMP_ROWS * 256];
+    for &(at, value) in marks {
+        bytes[at] = value;
+    }
+    ClassColors::new(bytes)
+}
+
+// spec H2-22.9: R_TranslatePlayerSkin's table moves each index its class's shirt row marks
+// (not 255) to the chosen colour's row, 1 to 10, then each its trousers row marks, which wins;
+// a colour of 0 or over 10 moves none
+#[test]
+fn a_class_translates_its_marked_indices() {
+    // Crusader: index 5 is marked in both rows, index 6 in the shirt's only.
+    let colors = lmp(&[
+        (CRUSADER + 5, 0),
+        (CRUSADER + 6, 0),
+        (CRUSADER + 256 + 5, 0),
+        // Colour 4's row, the shirt's choice, and colour 2's, the trousers'.
+        (CRUSADER + 512 + 3 * 256 + 5, 40),
+        (CRUSADER + 512 + 3 * 256 + 6, 41),
+        (CRUSADER + 512 + 256 + 5, 20),
+    ]);
+    let table = colors.table(2, 0x42).unwrap();
+    assert_eq!((table[5], table[6], table[7]), (20, 41, 7));
+    // No trousers: the shirt keeps index 5.
+    assert_eq!(colors.table(2, 0x40).unwrap()[5], 40);
+    let identity: Vec<u8> = (0..=255).collect();
+    for none in [0x00, 0xb0, 0xbb, 0xff] {
+        assert_eq!(
+            colors.table(2, none).unwrap().to_vec(),
+            identity,
+            "{none:#x}"
+        );
+    }
+    // Paladin's rows start 28 rows on.
+    let paladin = lmp(&[
+        (CRUSADER + 28 * 256 + 9, 0),
+        (CRUSADER + 28 * 256 + 512 + 9, 33),
+    ]);
+    assert_eq!(paladin.table(1, 0x10).unwrap()[9], 33);
+    assert_eq!(paladin.table(2, 0x10).unwrap()[9], 9);
+}
+
+// spec H2-22.9: a class outside color_offsets, or a row past the file's end, which C reads
+// past, gives no table; colours that read no row need none
+#[test]
+fn a_class_or_row_out_of_range_gives_no_table() {
+    let colors = lmp(&[]);
+    assert!(colors.table(0, 0x11).is_none());
+    assert!(colors.table(6, 0x11).is_none());
+    assert!(colors.table(5, 0x11).is_some());
+    let short = ClassColors::new(vec![255; 3 * 256]);
+    assert!(short.table(2, 0x11).is_none());
+    assert_eq!(short.table(2, 0).unwrap()[200], 200);
+    assert!(ClassColors::new(Vec::new()).table(2, 0).is_some());
 }

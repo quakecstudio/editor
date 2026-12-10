@@ -2180,6 +2180,31 @@ QuakeSpasm look its RGBA build.
   turned "`glRotatef_fp (-angles[0], 0, 1, 0)`", then "`glRotatef_fp (angles[1], 0, 0, 1)`",
   then "`glRotatef_fp (-e->angles[2], 1, 0, 0)`", so a vertex is rolled, then yawed, then
   pitched. Its shading still reads the entity's own yaw.
+- **H2-22.9** A player wears its class's colours (`engine/hexen2/gl_rmisc.c`,
+  `R_TranslatePlayerSkin`; `gl_rmain.c`, `R_DrawAliasModel`). `R_Init` reads
+  "`playerTranslation = (byte *)FS_LoadHunkFile ("gfx/player.lmp", NULL)`". The table starts as
+  every index itself; "`top = (cl.scores[playernum].colors & 0xf0) >> 4`" and "`bottom =
+  (cl.scores[playernum].colors & 15)`", each "`if (top > 10) top = 0;`", then "`top -= 1`";
+  "`colorA = playerTranslation + 256 + color_offsets[playerclass-1]`", "`colorB = colorA +
+  256`", "`sourceA = colorB + 256 + (top * 256)`" and `sourceB` the same with `bottom`; for each
+  index "`if (top >= 0 && (*colorA != 255)) translate[i] = *sourceA;`" then "`if (bottom >= 0 &&
+  (*colorB != 255)) translate[i] = *sourceB;`". The texels are "`player_8bit_texels
+  [playerclass-1]`" "`if (playerclass >= 1 && playerclass <= s)`", else the first class's, for
+  `s` "`(gameflags & GAME_PORTALS) ? MAX_PLAYER_CLASS : MAX_PLAYER_CLASS -
+  PORTALS_EXTRA_CLASSES`"; a class model's texels are its last single skin after
+  `Mod_FloodFillSkin` (`h2shared/gl_model.c`, `Mod_LoadAllSkins`, by the model's name). They are
+  scaled as GLQuakeWorld's (QW-25.6) with "`inwidth = paliashdr->skinwidth`" and "`inheight =
+  paliashdr->skinheight`" of the entity's model, to 512 by 256 each "`>>=
+  gl_playermip.integer`", `gl_playermip` registered "`{"gl_playermip", "0", CVAR_NONE}`", and
+  uploaded opaque as one level. `R_DrawAliasModel` binds it "`if (e->colormap != vid.colormap &&
+  !gl_nocolors.integer)`" for an entity whose model is one of `player_models` (paladin, crusader,
+  necro, assassin, succubus) and whose number less 1 is a client slot. A slot of class 0 is not
+  translated (`CL_NewTranslation`'s "`if (!cl.scores[slot].playerclass) return;`"). Where C
+  reads past an array (a class of 0 or above 5 in `color_offsets`, a row past the end of a short
+  `gfx/player.lmp`) the player wears the model's own skin, as it does with no `gfx/player.lmp`,
+  which C stops on (`Sys_Error`). The texture is made again when the colours, the class or
+  `gl_playermip` change; C reads `gl_playermip` only when the colours or the model change. A
+  class model the map did not precache has no texels here (0 for each); C keeps the last loaded.
 
 ### Constants
 
@@ -2191,3 +2216,5 @@ QuakeSpasm look its RGBA build.
 | `DRF_TRANSLUCENT` | 128 | `engine/hexen2/quakedef.h` |
 | `ColorIndex` | 0, 31, 47, 63, 79, 95, 111, 127, 143, 159, 175, 191, 199, 207, 223, 231 | `engine/h2shared/gl_vidsdl.c` |
 | `ColorPercent` | 25, 51, 76, 102, 114, 127, 140, 153, 165, 178, 191, 204, 216, 229, 237, 247 | `engine/h2shared/gl_vidsdl.c` |
+| `color_offsets` | `2*14*256`, 0, `1*14*256`, `2*14*256`, `2*14*256` | `engine/hexen2/gl_rmisc.c` |
+| `MAX_PLAYER_CLASS`, `PORTALS_EXTRA_CLASSES` | 5, 1 | `engine/hexen2/quakedef.h` |

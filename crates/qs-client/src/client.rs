@@ -1125,7 +1125,7 @@ impl Client {
                 client
             }
             None => match self.hexen2.as_deref() {
-                Some(h2) => Self::hexen2(h2.edition()),
+                Some(h2) => Self::hexen2(h2.edition(), h2.mission_pack()),
                 None => Self::new(self.game),
             },
         }
@@ -1884,10 +1884,11 @@ impl Client {
             },
             lightstyles: self.lightstyles.clone(),
             colors: self.scores.iter().map(|score| score.colors).collect(),
-            wearing: self
-                .quake_world
-                .as_deref()
-                .map_or(Wearing::Colors, QuakeWorld::wearing),
+            wearing: match (self.quake_world.as_deref(), self.hexen2.as_deref()) {
+                (Some(qw), _) => qw.wearing(),
+                (None, Some(h2)) => h2.wearing(),
+                (None, None) => Wearing::Colors,
+            },
         }
     }
 

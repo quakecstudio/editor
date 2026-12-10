@@ -29,7 +29,7 @@ use qs_sim::protocol::hexen2::{
     SVC_SKYBOX, SVC_SOUND_UPDATE_POS, SVC_START_EFFECT, SVC_TOGGLE_STATBAR, SVC_UPDATE_INV,
     SVC_UPDATE_KINGOFHILL, SVC_UPDATECLASS,
 };
-use qs_vfs::Hexen2Edition;
+use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::{
     CLIENT_MAX_BEAMS, CLIENT_MAX_DLIGHTS, CLIENT_MAX_TEMP_ENTITIES, PARTICLE_DIRECTION_STEP,
@@ -52,7 +52,7 @@ use crate::message::{Reader, StringEnd};
 use crate::models::{Models, Random};
 use crate::particles::EXPLOSION_PARTICLES;
 use crate::particles::hexen2::{H2_TRANSLUCENT, Hexen2ParticleType, Hexen2Particles};
-use crate::scene::{DrawLooks, ParticleShade, ParticleSprite, SceneParticle};
+use crate::scene::{ClassSkin, DrawLooks, ParticleShade, ParticleSprite, SceneParticle, Wearing};
 use crate::view::{AXES, FULL_TURN, HALF_TURN};
 
 /// `((int)p->color) & 0x01ff`: a particle's colour as GL draws it (H2-19.12).
@@ -311,6 +311,8 @@ pub struct Hexen2 {
     view_colorshade: u8,
     /// Each score's `playerclass`.
     classes: Vec<u8>,
+    /// Whether the game has Portal of Praevus, `GAME_PORTALS` (H2-8.8).
+    mission_pack: MissionPack,
     /// `cl.Effects`.
     effects: Vec<ClientEffect>,
     /// `cl_Streams`.
@@ -327,11 +329,16 @@ pub struct Hexen2 {
     view_origin: [f32; AXES],
 }
 
+/// `MAX_PLAYER_CLASS` and `PORTALS_EXTRA_CLASSES`: the classes with the mission pack, and how
+/// many of them only it has (H2-22.9).
+const MAX_PLAYER_CLASS: u8 = 5;
+const PORTALS_EXTRA_CLASSES: u8 = 1;
+
 impl Hexen2 {
-    /// A client of `edition` that has read nothing, `CL_ClearState` with protocol 19
-    /// (H2-18.7).
+    /// A client of `edition`, with or without the mission pack, that has read nothing,
+    /// `CL_ClearState` with protocol 19 (H2-18.7).
     #[must_use]
-    pub fn new(edition: Hexen2Edition) -> Self {
+    pub fn new(edition: Hexen2Edition, mission_pack: MissionPack) -> Self {
         Self {
             protocol: PROTOCOL_RAVEN_112,
             king_of_hill: 0,
@@ -356,6 +363,7 @@ impl Hexen2 {
             view_drawflags: 0,
             view_colorshade: 0,
             classes: Vec::new(),
+            mission_pack,
             effects: vec![ClientEffect::default(); H2_MAX_EFFECTS],
             streams: [Stream::default(); MAX_STREAMS],
             plaque: None,
@@ -375,7 +383,7 @@ impl Hexen2 {
         Self {
             king_of_hill: self.king_of_hill,
             particles,
-            ..Self::new(self.edition)
+            ..Self::new(self.edition, self.mission_pack)
         }
     }
 
@@ -451,6 +459,38 @@ impl Hexen2 {
     #[must_use]
     pub const fn view_looks(&self) -> (u8, u8) {
         (self.view_drawflags, self.view_colorshade)
+    }
+
+    /// Whether the game has the mission pack (H2-8.8).
+    #[must_use]
+    pub const fn mission_pack(&self) -> MissionPack {
+        self.mission_pack
+    }
+
+    /// How the players wear their colours (H2-22.9): each slot's class skin, its texels
+    /// "`if (playerclass >= 1 && playerclass <= s)`" its class's, else the first class's, for
+    /// `s` "`MAX_PLAYER_CLASS`" with the mission pack and one fewer without.
+    #[must_use]
+    pub fn wearing(&self) -> Wearing {
+        let classes = match self.mission_pack {
+            MissionPack::Present => MAX_PLAYER_CLASS,
+            MissionPack::Absent => MAX_PLAYER_CLASS - PORTALS_EXTRA_CLASSES,
+        };
+        Wearing::Classes(
+            self.classes
+                .iter()
+                .map(|&class| {
+                    (class != 0).then(|| ClassSkin {
+                        class,
+                        texels: if (1..=classes).contains(&class) {
+                            class
+                        } else {
+                            1
+                        },
+                    })
+                })
+                .collect(),
+        )
     }
 
     /// Score `n`'s player class.
@@ -625,9 +665,9 @@ impl Client {
     /// A Hexen II client of `edition` with nothing connected (H2-18), keeping to uHexen2's
     /// limits.
     #[must_use]
-    pub fn hexen2(edition: Hexen2Edition) -> Self {
+    pub fn hexen2(edition: Hexen2Edition, mission_pack: MissionPack) -> Self {
         let mut client = Self::with_limits(MissionPacks::Standard, ClientLimits::HEXEN2);
-        client.hexen2 = Some(Box::new(Hexen2::new(edition)));
+        client.hexen2 = Some(Box::new(Hexen2::new(edition, mission_pack)));
         client
     }
 

@@ -11,7 +11,7 @@
 )]
 
 use qc_builtins::math::anglemod;
-use qs_vfs::Hexen2Edition;
+use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::{
     DynamicLightSettings, EF_BRIGHTLIGHT, EF_DARKFIELD, EF_DARKLIGHT, EF_DIMLIGHT, EF_FIREBALL,
@@ -38,7 +38,7 @@ const TIME: f32 = 2.0;
 /// A Hexen II client at [`TIME`] whose slot 1 has `effects` and model 1, of `flags`, at
 /// `[10, 20, 30]` facing along +y, under `lights`.
 fn client(effects: i32, flags: i32, lights: DynamicLightSettings) -> Client {
-    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent);
     c.time = TIME;
     c.view_settings.lights = lights;
     c.models = vec![

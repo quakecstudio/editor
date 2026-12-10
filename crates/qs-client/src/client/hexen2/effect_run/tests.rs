@@ -11,7 +11,7 @@
 
 use qs_sim::protocol::hexen2::{SVC_END_EFFECT, SVC_START_EFFECT};
 use qs_sim::{Message, Overflow};
-use qs_vfs::Hexen2Edition;
+use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::super::Hexen2;
 use super::{EffectRun, FlashWay, H2_CLIENT_MODELS, H2_MAX_EFFECT_ENTITIES};
@@ -96,7 +96,7 @@ fn one(build: impl FnOnce(&mut Message)) -> Vec<u8> {
 
 /// A client that has read a serverinfo of [`SERVER_MODELS`] with `models`.
 fn connected(models: &mut dyn Models) -> Client {
-    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent);
     let info = one(|m| {
         m.write_byte(SVC_SERVERINFO);
         m.write_long(19);

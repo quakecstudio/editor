@@ -21,7 +21,7 @@ use qs_sim::protocol::hexen2::{
     SVC_UPDATE_KINGOFHILL, SVC_UPDATECLASS,
 };
 use qs_sim::{Message, Overflow};
-use qs_vfs::Hexen2Edition;
+use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::super::{
     Footing, SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT, SVC_SERVERINFO,
@@ -108,7 +108,7 @@ fn read(c: &mut Client, bytes: Vec<u8>) -> Result<Vec<Event>, ParseError> {
 
 /// A client of the registered game that has read a coop serverinfo for two clients.
 fn connected() -> Client {
-    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent);
     read(&mut c, serverinfo(19, 2, 0, None)).unwrap();
     c
 }
@@ -227,14 +227,14 @@ fn hexen2_reads_its_own_commands() {
 // under a protocol above 18, sets the clients and loads the precaches
 #[test]
 fn hexen2_serverinfo_reads_the_king_of_the_hill() {
-    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent);
     let events = read(&mut c, serverinfo(19, 2, 1, Some(5))).unwrap();
     assert!(events.iter().any(|e| matches!(e, Event::NewMap { .. })));
     assert_eq!(h2(&c).king_of_hill(), 5);
     assert_eq!(c.maxclients, 2);
     assert_eq!(h2(&c).class(1), Some(0));
     assert_eq!(c.levelname, b"Blackmarsh");
-    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent);
     read(&mut c, serverinfo(18, 1, 1, None)).unwrap();
     assert_eq!(c.levelname, b"Blackmarsh", "protocol 18 sends no king");
     assert_eq!(h2(&c).king_of_hill(), 0);
@@ -244,7 +244,7 @@ fn hexen2_serverinfo_reads_the_king_of_the_hill() {
 // and the rest of the serverinfo not read, with no error; the clear keeps the king of the hill
 #[test]
 fn hexen2_serverinfo_prints_what_it_refuses() {
-    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent);
     let events = read(
         &mut c,
         one(|m| {
@@ -258,7 +258,7 @@ fn hexen2_serverinfo_prints_what_it_refuses() {
         [b"\nServer returned version 15, not 19 or 20\n".to_vec()]
     );
     for maxclients in [0, 17] {
-        let mut c = Client::hexen2(Hexen2Edition::Registered);
+        let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent);
         let events = read(
             &mut c,
             one(|m| {
@@ -310,10 +310,10 @@ fn hexen2_serverinfo_holds_511_models() {
             m.write_byte(0);
         })
     };
-    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent);
     let events = read(&mut c, info(&names(511))).unwrap();
     assert!(events.iter().any(|e| matches!(e, Event::NewMap { .. })));
-    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent);
     let mut bytes = info(&names(512));
     // What follows the 512th name is not read, so it may not be there.
     bytes.truncate(bytes.len() - 2);
@@ -415,7 +415,7 @@ impl Random for HalfRand {
 // the same model again keeps its sync
 #[test]
 fn hexen2_update_syncs_a_new_model() {
-    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent);
     c.frame(
         FRAME,
         &[serverinfo(19, 2, 0, None)],
@@ -1010,7 +1010,7 @@ fn hexen2_view_plaque_music_and_intermission() {
         );
     }
     assert_eq!(read(&mut c, finale(12)), Err(ParseError::Intermission(12)));
-    let mut oem = Client::hexen2(Hexen2Edition::Oem);
+    let mut oem = Client::hexen2(Hexen2Edition::Oem, MissionPack::Absent);
     read(&mut oem, serverinfo(19, 1, 0, None)).unwrap();
     read(&mut oem, finale(1)).unwrap();
     assert_eq!(oem.intermission, 9);
@@ -1388,7 +1388,7 @@ fn hexen2_temporary_entities_run_hexen2_particles() {
 // 511 the translucent table's less 256, past 511 masked; a snowflake's size kept
 #[test]
 fn hexen2_scene_particles() {
-    let mut h = Hexen2::new(Hexen2Edition::Registered);
+    let mut h = Hexen2::new(Hexen2Edition::Registered, MissionPack::Absent);
     let mut rand = NoRand;
     h.particles
         .run_effect2(&mut rand, (0.0, [0.0; 3]), ([0.0; 3], [0.0; 3]), (7, 0, 1));

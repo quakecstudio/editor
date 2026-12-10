@@ -622,7 +622,7 @@ impl Demos {
                         // H2-18: a Hexen II client stays one, of its edition.
                         Played::Quake(_) => {
                             *client = match client.hexen2_state() {
-                                Some(h2) => Client::hexen2(h2.edition()),
+                                Some(h2) => Client::hexen2(h2.edition(), h2.mission_pack()),
                                 None => Client::new(client.game()),
                             };
                         }

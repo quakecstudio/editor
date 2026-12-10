@@ -805,6 +805,99 @@ fn quakeworld_players_wear_their_textures() {
     assert!(off.player_skins.is_empty());
 }
 
+// spec H2-22.9: a Hexen II player's entity on a class model, with a colormap, wears its slot's
+// class skin: the texels of the class it names, scaled from this model's skin size to 512 by
+// 256 shifted down by gl_playermip, through its class's table, as one level, made again when
+// the mip changes; another model, colormap 0, a class-0 slot or no gfx/player.lmp wear none
+#[test]
+fn hexen2_players_wear_their_class_colours() {
+    use qs_client::{ClassSkin, Wearing};
+    let mut play = play();
+    play.model_game = crate::ModelGame::Hexen2;
+    let skin = |texel| {
+        mdl(&MdlSpec {
+            skins: vec![SkinSpec::Single(
+                core::iter::once(0).chain([texel; 15]).collect(),
+            )],
+            ..MdlSpec::default()
+        })
+    };
+    let (paladin, crusader) = (skin(20), skin(30));
+    // Paladin's shirt row marks 20, colour 4 moves it to 99; the crusader's marks 30 to 77.
+    let mut lmp = vec![255_u8; 43 * 256];
+    lmp[29 * 256 + 20] = 0;
+    lmp[34 * 256 + 20] = 99;
+    lmp[256 + 30] = 0;
+    lmp[6 * 256 + 30] = 77;
+    let names = [
+        String::new(),
+        "models/paladin.mdl".to_owned(),
+        "models/crusader.mdl".to_owned(),
+        "models/other.mdl".to_owned(),
+    ];
+    let read = |name: &str| match name {
+        "models/paladin.mdl" | "models/other.mdl" => Some(paladin.clone()),
+        "models/crusader.mdl" => Some(crusader.clone()),
+        "gfx/player.lmp" => Some(lmp.clone()),
+        _ => None,
+    };
+    play.load_models(&names, &read, &|_| Some(0)).unwrap();
+    let lighting = samples(&[50]);
+    let bsp = bsp(&MapSpec::default(), &lighting);
+    let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
+    let entity = |entity, model, colormap| SceneEntity {
+        entity: EntitySlot::new(entity),
+        model: ModelIndex::new(model),
+        colormap,
+        ..SceneEntity::default()
+    };
+    let class = |class, texels| Some(ClassSkin { class, texels });
+    let mut scene = Scene {
+        maxclients: 3,
+        colors: vec![0x40, 0x40, 0x40],
+        wearing: Wearing::Classes(vec![class(1, 1), class(2, 2), None]),
+        entities: vec![entity(1, 1, 1), entity(2, 2, 2), entity(3, 1, 3)],
+        ..Scene::default()
+    };
+    // The second texel of the first row: 512 wide from 4, so x 128.
+    let texel = |image: &crate::Image| image.rgba[128 * 4];
+    let first = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    let worn: Vec<(usize, u8)> = first
+        .player_skins
+        .iter()
+        .map(|s| (s.slot.get(), texel(&s.image)))
+        .collect();
+    assert_eq!(
+        worn,
+        [(0, palette().rgba(99)[0]), (1, palette().rgba(77)[0])]
+    );
+    let skin = &first.player_skins[0];
+    assert_eq!(skin.levels, crate::SkinLevels::Single);
+    assert_eq!((skin.image.width, skin.image.height), (512, 256));
+    // Slot 2 draws the paladin's texels by the crusader's table, which leaves 20.
+    scene.wearing = Wearing::Classes(vec![class(1, 1), class(2, 1), None]);
+    let other = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert_eq!(texel(&other.player_skins[1].image), palette().rgba(20)[0]);
+    play.player_mip = 1;
+    let shrunk = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    let image = &shrunk.player_skins[0].image;
+    assert_eq!((image.width, image.height), (256, 128));
+    for (entities, why) in [
+        (vec![entity(1, 3, 1)], "another model"),
+        (vec![entity(1, 1, 0)], "colormap 0"),
+        (vec![entity(3, 1, 3)], "a class-0 slot"),
+    ] {
+        scene.entities = entities;
+        let none = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+        assert!(none.player_skins.is_empty(), "{why}");
+    }
+    let read = |name: &str| (name != "gfx/player.lmp").then(|| paladin.clone());
+    play.load_models(&names, &read, &|_| Some(0)).unwrap();
+    scene.entities = vec![entity(1, 1, 1)];
+    let missing = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert!(missing.player_skins.is_empty());
+}
+
 // spec REND-8.1: the worldspawn's `skyfog` is the fog's share of the sky
 // spec REND-8.2: the skybox the worldspawn names is read through the game's files and given
 // to the renderer; a map naming none, or one with no face, keeps the layers

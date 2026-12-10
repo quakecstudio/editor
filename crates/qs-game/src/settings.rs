@@ -3,6 +3,7 @@
 //! The client's settings as the preview host reads them each frame (CON-7.4): what the console
 //! and the options menu set, turned into what the view, the frame and the mixer use.
 
+use qc_vm::convert::float_to_int;
 use qs_client::{
     CenterWrap, CrosshairSettings, DynamicLightSettings, IdleSettings, LcdSettings, ScreenSettings,
     ViewSettings,
@@ -50,6 +51,8 @@ pub(crate) struct DrawingSettings {
     pub(crate) canvases: Canvases,
     /// `r_wateralpha` where the game registers it, Hexen II (H2-22.4).
     pub(crate) water_alpha: Option<f32>,
+    /// `gl_playermip.integer`, Hexen II's (H2-22.9).
+    pub(crate) player_mip: i32,
 }
 
 impl DrawingSettings {
@@ -59,6 +62,7 @@ impl DrawingSettings {
         let setting = |name: &str| setting(name).unwrap_or(0.0);
         Self {
             water_alpha,
+            player_mip: float_to_int(setting("gl_playermip")),
             canvases: Canvases::read(setting),
             // "`if (!r_lerplightstyles.value) f = 0.0;`" and "`if (r_lerplightstyles.value <
             // 2.f && ...) n = k;`".
@@ -95,6 +99,7 @@ impl DrawingSettings {
         play.water = self.water;
         play.colors = self.colors;
         play.canvases = self.canvases;
+        play.player_mip = self.player_mip;
         if let Some(alpha) = self.water_alpha {
             play.water_alpha = alpha;
         }

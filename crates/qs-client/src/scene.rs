@@ -213,6 +213,21 @@ pub enum Wearing {
     /// texture, `playertextures + i`, as `R_TranslatePlayerSkin` last made it; the model's own
     /// skin while it has made none.
     Textures(Vec<Option<PlayerTexture>>),
+    /// Hexen II's (H2-22.9): a player's entity, 1 to `maxclients`, with a colormap, of one of
+    /// the class models, draws its slot's class skin in its [`Scene::colors`]; `None` for a
+    /// slot of class 0, which `CL_NewTranslation` leaves untranslated.
+    Classes(Vec<Option<ClassSkin>>),
+}
+
+/// A Hexen II player's skin as `R_TranslatePlayerSkin` makes it (H2-22.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClassSkin {
+    /// `cl.scores[playernum].playerclass`, whose `color_offsets[playerclass-1]` the colours
+    /// are translated by, 1 on.
+    pub class: u8,
+    /// Which class's `player_8bit_texels` it is drawn from, 1 to 5: its own class within the
+    /// classes the game has, else 1.
+    pub texels: u8,
 }
 
 /// Which of `R_TranslatePlayerSkin`'s uploads a texture is, a new one each time it runs

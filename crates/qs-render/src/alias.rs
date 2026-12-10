@@ -457,44 +457,42 @@ impl AliasModel {
     pub fn player_texture(&self, texture: &PlayerTexture, palette: &Palette) -> Option<Image> {
         let (original, inwidth): (&[u8], usize) = match &texture.source {
             SkinSource::Pic(pic) => (pic.texels(), SKIN_WIDTH),
-            SkinSource::Base => (
-                self.base
-                    .and_then(|image| self.texels.get(image))
-                    .map_or(&[][..], Vec::as_slice),
-                PLAYER_TEXELS_WIDTH,
-            ),
+            SkinSource::Base => (self.base_texels(), PLAYER_TEXELS_WIDTH),
         };
-        let shift = u32::try_from(texture.mip).ok();
-        let shrunk = |size: usize| shift.and_then(|s| size.checked_shr(s)).filter(|&n| n > 0);
-        let (width, height) = (shrunk(PLAYER_TEXTURE.0)?, shrunk(PLAYER_TEXTURE.1)?);
-        let table = translation(texture.colors);
-        let fracstep = (PLAYER_TEXELS_WIDTH << FRAC_BITS).checked_div(width)?;
-        let mut rgba = Vec::with_capacity(
-            width
-                .saturating_mul(height)
-                .saturating_mul(crate::RGBA_BYTES),
+        palette.resampled(
+            original,
+            inwidth,
+            (PLAYER_TEXELS_WIDTH, PLAYER_TEXELS_HEIGHT),
+            &translation(texture.colors),
+            texture.mip,
+        )
+    }
+
+    /// Hexen II's `R_TranslatePlayerSkin` texture (H2-22.9): `texels`, a class model's last
+    /// single skin, read this model's skin wide and high, through `table` and `palette`,
+    /// scaled as [`Self::player_texture`] scales QuakeWorld's; `None` for a shift that leaves
+    /// no texel.
+    pub(crate) fn class_texture(
+        &self,
+        texels: &[u8],
+        table: &[u8; PALETTE_SIZE],
+        mip: i32,
+        palette: &Palette,
+    ) -> Option<Image> {
+        let image = self.images.first()?;
+        let size = (
+            usize::try_from(image.width).ok()?,
+            usize::try_from(image.height).ok()?,
         );
-        for i in 0..height {
-            let row = i
-                .saturating_mul(PLAYER_TEXELS_HEIGHT)
-                .checked_div(height)
-                .unwrap_or(0)
-                .saturating_mul(inwidth);
-            let mut frac = fracstep >> 1;
-            for _ in 0..width {
-                let texel = original
-                    .get(row.saturating_add(frac >> FRAC_BITS))
-                    .copied()
-                    .unwrap_or(0);
-                rgba.extend(palette.rgba(table.get(usize::from(texel)).copied().unwrap_or(texel)));
-                frac = frac.saturating_add(fracstep);
-            }
-        }
-        Some(Image {
-            width: u32::try_from(width).ok()?,
-            height: u32::try_from(height).ok()?,
-            rgba,
-        })
+        palette.resampled(texels, size.0, size, table, mip)
+    }
+
+    /// The last single skin's 8-bit texels, GLQuakeWorld's and Hexen II's
+    /// `player_8bit_texels` (QW-25.6, H2-22.9); empty for a model with none.
+    pub(crate) fn base_texels(&self) -> &[u8] {
+        self.base
+            .and_then(|image| self.texels.get(image))
+            .map_or(&[][..], Vec::as_slice)
     }
 
     /// Whether the model turns on its own, `EF_ROTATE` (REND-4.9).
@@ -802,12 +800,12 @@ pub(crate) fn rotate_for_entity(origin: [f32; 3], turn: [f32; 3], position: [f32
 const TOP_RANGE: usize = 16;
 const BOTTOM_RANGE: usize = 96;
 /// The palette's colours.
-const PALETTE_SIZE: usize = 256;
+pub(crate) const PALETTE_SIZE: usize = 256;
 /// A player's colours: the shirt in the high nibble, the trousers in the low, each naming a
 /// row of 16 (REND-4.13, CLIENT-1.6).
-const TOP_COLOR_MASK: i32 = 0xf0;
-const BOTTOM_COLOR_MASK: i32 = 0x0f;
-const COLOR_ROW_SHIFT: i32 = 4;
+pub(crate) const TOP_COLOR_MASK: i32 = 0xf0;
+pub(crate) const BOTTOM_COLOR_MASK: i32 = 0x0f;
+pub(crate) const COLOR_ROW_SHIFT: i32 = 4;
 const COLOR_ROW_LENGTH: u8 = 16;
 /// The rows from 128 on run backwards ("the artists made some backwards ranges").
 const BACKWARDS_ROWS: u8 = 128;
@@ -842,6 +840,52 @@ fn translation(colors: i32) -> [u8; PALETTE_SIZE] {
 }
 
 impl Palette {
+    /// `R_TranslatePlayerSkin`'s scaling, QuakeWorld's (QW-25.6) and Hexen II's (H2-22.9):
+    /// the top-left `region` of `original`, rows `inwidth` long, through `table`, scaled to
+    /// 512 by 256 shifted down by `mip`, each row from `inwidth*(i*inheight/scaled_height)`
+    /// and each texel at `frac>>16` from `fracstep >> 1` by `fracstep =
+    /// tinwidth*0x10000/scaled_width`. A texel past `original` is 0. `None` for a shift that
+    /// leaves no texel, which id's division by zero stops on.
+    fn resampled(
+        &self,
+        original: &[u8],
+        inwidth: usize,
+        region: (usize, usize),
+        table: &[u8; PALETTE_SIZE],
+        mip: i32,
+    ) -> Option<Image> {
+        let shift = u32::try_from(mip).ok();
+        let shrunk = |size: usize| shift.and_then(|s| size.checked_shr(s)).filter(|&n| n > 0);
+        let (width, height) = (shrunk(PLAYER_TEXTURE.0)?, shrunk(PLAYER_TEXTURE.1)?);
+        let fracstep = (region.0 << FRAC_BITS).checked_div(width)?;
+        let mut rgba = Vec::with_capacity(
+            width
+                .saturating_mul(height)
+                .saturating_mul(crate::RGBA_BYTES),
+        );
+        for i in 0..height {
+            let row = i
+                .saturating_mul(region.1)
+                .checked_div(height)
+                .unwrap_or(0)
+                .saturating_mul(inwidth);
+            let mut frac = fracstep >> 1;
+            for _ in 0..width {
+                let texel = original
+                    .get(row.saturating_add(frac >> FRAC_BITS))
+                    .copied()
+                    .unwrap_or(0);
+                rgba.extend(self.rgba(table.get(usize::from(texel)).copied().unwrap_or(texel)));
+                frac = frac.saturating_add(fracstep);
+            }
+        }
+        Some(Image {
+            width: u32::try_from(width).ok()?,
+            height: u32::try_from(height).ok()?,
+            rgba,
+        })
+    }
+
     /// Each skin image, its 8-bit texels and each skin's four slots (REND-4.1, REND-4.2).
     fn skin_images(
         &self,
