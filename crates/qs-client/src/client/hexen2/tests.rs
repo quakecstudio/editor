@@ -24,16 +24,16 @@ use qs_sim::{BarCommand, Message, Overflow};
 use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::super::{
-    Footing, SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT, SVC_SERVERINFO,
-    SVC_SETANGLE, SVC_SETPAUSE, SVC_SIGNONNUM, SVC_SOUND, SVC_SPAWNBASELINE, SVC_SPAWNSTATIC,
-    SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_TEMP_ENTITY, SVC_UPDATENAME, SVC_UPDATESTAT,
-    SVC_VERSION, TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE, TE_LAVASPLASH, TE_LIGHTNING1, TE_SPIKE,
-    TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE,
+    Footing, SVC_CENTERPRINT, SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT,
+    SVC_SERVERINFO, SVC_SETANGLE, SVC_SETPAUSE, SVC_SIGNONNUM, SVC_SOUND, SVC_SPAWNBASELINE,
+    SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_TEMP_ENTITY, SVC_UPDATENAME,
+    SVC_UPDATESTAT, SVC_VERSION, TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE, TE_LAVASPLASH,
+    TE_LIGHTNING1, TE_SPIKE, TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE,
 };
-use super::{BE_ON, Hexen2, StreamKind, StringLine};
+use super::{BE_ON, Hexen2, Intro, StreamKind, StringLine};
 use crate::client::{BarTexts, Client, Event, ParseError, SoundRef, stat};
 use crate::console::KeyDest;
-use crate::hud::{Anchor, HudItem, Placed, Showing};
+use crate::hud::{Anchor, Hexen2Screen, HudItem, Placed, Showing};
 use crate::models::{ModelInfo, Models, Random};
 use crate::particles::hexen2::{Hexen2ParticleError, Hexen2ParticleType};
 use crate::scene::{ParticleShade, ParticleSprite, SceneParticle};
@@ -1641,4 +1641,40 @@ fn hexen2_objectives_follow_the_keys() {
     assert_eq!(h2(&c).bar().objectives(), Showing::Shown);
     c.bar_command(BarCommand::HideObjectives, KeyDest::Menu);
     assert_eq!(h2(&c).bar().objectives(), Showing::Hidden);
+}
+
+// spec H2-24.6: while the intro plays its prints are read and dropped, its centre print is a
+// plaque at the bottom, and a new serverinfo keeps it playing
+#[test]
+fn hexen2_intro_drops_prints_and_plaques_the_centre_print() {
+    let mut c = connected();
+    c.hexen2_state_mut().unwrap().set_intro(Intro::Playing);
+    let events = read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_PRINT);
+            m.write_string(b"hidden\n");
+            m.write_byte(SVC_CENTERPRINT);
+            m.write_string(b"hi");
+        }),
+    )
+    .unwrap();
+    assert!(prints(&events).is_empty());
+    let hud = c.hud([320, 200], KeyDest::Game);
+    assert_eq!(
+        hud.center,
+        Hexen2Screen { screen: [320, 200] }.bottom_plaque(b"hi")
+    );
+    read(&mut c, serverinfo(19, 2, 0, None)).unwrap();
+    assert_eq!(h2(&c).intro(), Intro::Playing);
+    c.hexen2_state_mut().unwrap().set_intro(Intro::Absent);
+    let events = read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_PRINT);
+            m.write_string(b"shown\n");
+        }),
+    )
+    .unwrap();
+    assert_eq!(prints(&events), [b"shown\n".to_vec()]);
 }

@@ -276,6 +276,17 @@ impl IntermissionScreen {
     }
 }
 
+/// Whether the mission pack's intro, the demo `t9`, is playing, `intro_playing` (H2-24.6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Intro {
+    /// No intro is playing.
+    #[default]
+    Absent,
+    /// It is: its prints are dropped and its centre prints are drawn as plaques at the
+    /// bottom of the screen.
+    Playing,
+}
+
 /// A Hexen II client's own state (H2-18): what `client_state_t` and `cl_parse.c`'s globals
 /// hold beyond Quake's.
 #[derive(Clone, Debug, PartialEq)]
@@ -319,6 +330,8 @@ pub struct Hexen2 {
     classes: Vec<u8>,
     /// Whether the game has Portal of Praevus, `GAME_PORTALS` (H2-8.8).
     mission_pack: MissionPack,
+    /// `intro_playing`, a global `CL_ClearState` keeps.
+    intro: Intro,
     /// `cl.Effects`.
     effects: Vec<ClientEffect>,
     /// `cl_Streams`.
@@ -380,6 +393,7 @@ impl Hexen2 {
             view_colorshade: 0,
             classes: Vec::new(),
             mission_pack,
+            intro: Intro::Absent,
             effects: vec![ClientEffect::default(); H2_MAX_EFFECTS],
             streams: [Stream::default(); MAX_STREAMS],
             plaque: None,
@@ -410,6 +424,7 @@ impl Hexen2 {
             bar,
             texts: self.texts.clone(),
             bar_settings: self.bar_settings,
+            intro: self.intro,
             ..Self::new(self.edition, self.mission_pack)
         }
     }
@@ -515,6 +530,18 @@ impl Hexen2 {
     #[must_use]
     pub const fn mission_pack(&self) -> MissionPack {
         self.mission_pack
+    }
+
+    /// Whether the mission pack's intro is playing (H2-24.6).
+    #[must_use]
+    pub const fn intro(&self) -> Intro {
+        self.intro
+    }
+
+    /// Start or end the mission pack's intro (H2-24.6): `CL_PlayDemo_f` sets it for `t9`,
+    /// `CL_StopPlayback` clears it.
+    pub const fn set_intro(&mut self, intro: Intro) {
+        self.intro = intro;
     }
 
     /// Each picture an intermission draws over the screen (H2-24.5), `Draw_CachePicNoTrans`'s.
@@ -849,7 +876,13 @@ impl Client {
                     events.push(Event::Disconnect);
                     return Ok(());
                 }
-                SVC_PRINT => events.push(Event::Print(r.string())),
+                SVC_PRINT => {
+                    let text = r.string();
+                    // H2-24.6: "`if (intro_playing) { MSG_ReadString (); break; }`".
+                    if h2.intro == Intro::Absent {
+                        events.push(Event::Print(text));
+                    }
+                }
                 SVC_CENTERPRINT => events.push(Event::CenterPrint(r.string())),
                 SVC_STUFFTEXT => stuffed.extend_from_slice(&r.string()),
                 SVC_DAMAGE => {

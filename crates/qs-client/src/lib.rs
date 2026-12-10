@@ -41,7 +41,7 @@ pub use client::{
     DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame, DemoFrameError, DemoMessage,
     DemoPace, DemoRecorder, DemoState, DemoTrack, DynamicLightSettings, EffectEntity,
     EffectEntityId, EffectRun, Event, ExtraLights, FlashWay, H2_MAX_MODELS, H2_MAX_SOUNDS,
-    H2_MAX_STATIC_ENTITIES, Hexen2, Hexen2Entity, Hud, IntermissionScreen, LerpSettings,
+    H2_MAX_STATIC_ENTITIES, Hexen2, Hexen2Entity, Hud, IntermissionScreen, Intro, LerpSettings,
     LightColors, Looks, MissionPack, MissionPacks, ModelIndex, ParseError, PlayerNum,
     QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH,
     Score, Scores, SkinFault, SkinPic, SoundRef, SoundStart, Stage, Stream, StreamKind,

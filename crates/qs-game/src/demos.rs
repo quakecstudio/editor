@@ -3,6 +3,7 @@
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2007-2008 Kristian Duske
 // Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_demo.c, CL_StopPlayback, CL_Stop_f, CL_Record_f, CL_PlayDemo_f, CL_FinishTimeDemo, CL_TimeDemo_f
@@ -10,6 +11,7 @@
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_main.c, CL_NextDemo
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_parse.c, CL_ParseServerMessage
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cmd.c, Cmd_ForwardToServer
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/cl_demo.c, CL_StopPlayback, CL_PlayDemo_f
 
 //! The host's demo commands (CLIENT-10): `record`, `stop`, `playdemo` and `timedemo`, over
 //! `qs-client`'s recorder and playing client. The host has no state without a map, so a
@@ -20,9 +22,10 @@ use std::path::{Path, PathBuf};
 
 use qs_client::{
     Client, Demo, DemoError, DemoFrameError, DemoPace, DemoRecorder, DemoState, DemoTrack, Event,
-    Models, ParseError, QuakeWorldDemo, Random,
+    Hexen2, Intro, Models, ParseError, QuakeWorldDemo, Random,
 };
 use qs_sim::ClientCommand;
+use qs_vfs::MissionPack;
 
 use crate::args::Args;
 use crate::game::Game;
@@ -144,6 +147,21 @@ struct Playing {
     /// count and clock.
     frames: u32,
     second: Option<f64>,
+    /// Whether it is the mission pack's intro, `intro_playing` (H2-24.6).
+    intro: Intro,
+}
+
+/// The mission pack's intro demo, "`q_strcasecmp(name, \"t9\") == 0`" (H2-24.6).
+const INTRO_DEMO: &str = "t9";
+
+impl Playing {
+    /// `CL_StopPlayback`'s "`if (intro_playing) M_ToggleMenu_f();`" (H2-24.6): an intro
+    /// that stops opens the menu.
+    fn stopped(&self, game: &mut Game) {
+        if self.intro == Intro::Playing {
+            game.world_mut().console("togglemenu\n");
+        }
+    }
 }
 
 /// The host's demos: one being recorded, one being played.
@@ -437,7 +455,10 @@ impl Demos {
         // "disconnect from server": a demo being played stops, one being recorded ends.
         // The map to go back to is the one before the first of a loop's demos.
         let back = match (self.playing.take(), self.resume.take()) {
-            (Some(playing), _) => playing.back,
+            (Some(playing), _) => {
+                playing.stopped(host.game);
+                playing.back
+            }
             (None, Some(back)) => back,
             (None, None) => {
                 if self.recorder.recording() {
@@ -480,6 +501,13 @@ impl Demos {
             }
         };
         self.forcetrack = demo.forcetrack();
+        // H2-24.6: with the mission pack, `t9` as typed is its intro.
+        let intro = match host.client.hexen2_state().map(Hexen2::mission_pack) {
+            Some(MissionPack::Present) if word(words, 1).eq_ignore_ascii_case(INTRO_DEMO) => {
+                Intro::Playing
+            }
+            _ => Intro::Absent,
+        };
         self.playing = Some(Playing {
             demo: Played::Quake(demo),
             pace,
@@ -487,6 +515,7 @@ impl Demos {
             back,
             frames: 0,
             second: None,
+            intro,
         });
         host.game.world_mut().console(&format!("map {map}\n"));
         Started::Demo
@@ -524,6 +553,7 @@ impl Demos {
             back,
             frames: 0,
             second: None,
+            intro: Intro::Absent,
         });
         host.game.world_mut().console(&format!("map {map}\n"));
         Started::Demo
@@ -675,8 +705,10 @@ impl Demos {
     ) -> Result<Vec<Event>, DemoFrameError> {
         // RRE-5.2: a centre print among the messages is kept as `scr_usekfont` says now.
         client.set_center_wrap(HostSettings::center_wrap(|name| game.world().setting(name)));
+        self.show_intro(client);
         let mut events =
             self.read_frame(client, (frametime, realtime, packets), (models, rand), game)?;
+        self.show_intro(client);
         // "`if ( (cls.demoplayback || cls.demorecording) && (cls.forcetrack != -1) )
         // BGM_PlayCDtrack ((byte)cls.forcetrack, true);`".
         let forced = self.playing.is_some() || self.recorder.recording();
@@ -688,6 +720,18 @@ impl Demos {
             }
         }
         Ok(events)
+    }
+
+    /// The client's `intro_playing` (H2-24.6), the demo playing's: kept across the maps the
+    /// demo loads, and cleared once it stops.
+    fn show_intro(&self, client: &mut Client) {
+        if let Some(hexen2) = client.hexen2_state_mut() {
+            hexen2.set_intro(
+                self.playing
+                    .as_ref()
+                    .map_or_default(|playing| playing.intro),
+            );
+        }
     }
 
     /// [`Demos::frame`]'s messages, read.
@@ -818,6 +862,7 @@ impl Demos {
         let Some(playing) = self.playing.take() else {
             return;
         };
+        playing.stopped(game);
         if playing.pace == DemoPace::EveryFrame {
             // "the first frame didn't count".
             let frames = playing.frames.saturating_sub(1);
@@ -907,6 +952,7 @@ impl Demos {
         let Some(playing) = self.playing.take() else {
             return;
         };
+        playing.stopped(host.game);
         self.leave(&playing.back, host.client, host.game);
     }
 }

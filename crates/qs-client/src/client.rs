@@ -40,8 +40,8 @@ pub use self::quakeworld::{
 pub use self::hexen2::{
     BE_ON, BarSettings, BarTexts, Chunks, ClientEffect, DynamicLightSettings, EffectEntity,
     EffectEntityId, EffectRun, ExtraLights, FlashWay, H2_MAX_MODELS, H2_MAX_SOUNDS,
-    H2_MAX_STATIC_ENTITIES, Hexen2, Hexen2Entity, IntermissionScreen, LightColors, Looks, Stream,
-    StreamKind, StreamOwner, StringLine,
+    H2_MAX_STATIC_ENTITIES, Hexen2, Hexen2Entity, IntermissionScreen, Intro, LightColors, Looks,
+    Stream, StreamKind, StreamOwner, StringLine,
 };
 use self::hexen2::{BarFrame, H2_EF_NODRAW, H2_ROTATE_PHASE, H2_ROTATE_SPEED};
 use crate::hud::Hexen2Screen;
@@ -1243,12 +1243,18 @@ impl Client {
     /// are the game's, `Sbar_Draw`, the plaque and the objectives.
     fn hexen2_hud(&mut self, screen: [i32; 2], dest: KeyDest) -> Option<Hexen2Hud> {
         let viewsize = float_to_int(self.view_settings.viewsize);
-        let center = match (dest, self.center.showing()) {
-            (KeyDest::Game, Some(text)) => Hexen2Screen { screen }.center_string(text),
-            _ => Vec::new(),
-        };
         let since = self.time - self.completed_time;
         let hexen2 = self.hexen2.as_deref_mut()?;
+        // H2-24.6: the intro's centre print is a plaque at the bottom.
+        let center = match (dest, self.center.showing(), hexen2.intro()) {
+            (KeyDest::Game, Some(text), Intro::Absent) => {
+                Hexen2Screen { screen }.center_string(text)
+            }
+            (KeyDest::Game, Some(text), Intro::Playing) => {
+                Hexen2Screen { screen }.bottom_plaque(text)
+            }
+            _ => Vec::new(),
+        };
         let frame = BarFrame {
             screen,
             time: self.time,

@@ -1182,3 +1182,45 @@ fn a_quake_world_timedemo_says_its_speed() {
     // two frames on: "`(host_framecount - cls.td_startframe) - 1`".
     assert_eq!(printed, ["1 frames   1.0 seconds   1.0 fps\n"]);
 }
+
+/// The host's client swapped for Hexen II's, with or without the mission pack.
+fn hexen2_client(mission_pack: qs_vfs::MissionPack) -> Client {
+    Client::hexen2(qs_vfs::Hexen2Edition::Registered, mission_pack)
+}
+
+// spec H2-24.6: with the mission pack, `playdemo t9`, as typed and in any case, is the intro;
+// the client's prints and centre prints follow it, and when it stops the menu opens
+#[test]
+fn the_mission_packs_t9_is_its_intro() {
+    use qs_client::Intro;
+    let mut host = Host::connected("intro");
+    host.recorded("t9", 2);
+    for (pack, line, intro) in [
+        (qs_vfs::MissionPack::Present, "playdemo T9", Intro::Playing),
+        (
+            qs_vfs::MissionPack::Present,
+            "playdemo t9.dem",
+            Intro::Absent,
+        ),
+        (qs_vfs::MissionPack::Absent, "playdemo t9", Intro::Absent),
+    ] {
+        host.client = hexen2_client(pack);
+        host.say(line);
+        let playing = host.demos.playing.as_ref().unwrap();
+        assert_eq!(playing.intro, intro, "{line} with {pack:?}");
+        host.demos.show_intro(&mut host.client);
+        assert_eq!(host.client.hexen2_state().unwrap().intro(), intro);
+        host.starts_playing();
+        host.say("stopdemo");
+        host.demos.show_intro(&mut host.client);
+        assert_eq!(host.client.hexen2_state().unwrap().intro(), Intro::Absent);
+        host.game.frame(FRAME);
+        let commands = host.game.world_mut().take_client_commands();
+        assert_eq!(
+            commands.contains(&qs_sim::ClientCommand::ToggleMenu),
+            intro == Intro::Playing,
+            "{line} with {pack:?}"
+        );
+        assert_eq!(host.asked(), Some(("test".to_owned(), Connection::New)));
+    }
+}

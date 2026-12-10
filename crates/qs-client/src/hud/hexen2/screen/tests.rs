@@ -244,3 +244,20 @@ fn a_story_lasts_its_time() {
         Lasted::Showing
     );
 }
+
+// spec H2-24.6: the intro's centre print is a plaque whose lines end two rows above the
+// screen's last whole row, boxed as the plaque is; an empty one draws nothing.
+#[test]
+fn the_bottom_plaque_sits_above_the_last_rows() {
+    assert!(SMALL.bottom_plaque(b"").is_empty());
+    let mut expected = boxed(32, 160, 30, 3);
+    expected.extend([high(152, 176, b'h'), high(160, 176, b'i')]);
+    assert_eq!(SMALL.bottom_plaque(b"hi"), expected);
+    // 487 / 8 is 60 whole rows: two lines end two rows above, from row 56.
+    let mut expected = boxed(32, 448 - 16, 30, 4);
+    expected.extend([high(156, 448, b'a'), high(156, 456, b'b')]);
+    assert_eq!(
+        Hexen2Screen { screen: [640, 487] }.bottom_plaque(b"a@b"),
+        expected
+    );
+}

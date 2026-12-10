@@ -3,7 +3,7 @@
 // Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/gl_screen.c, FindTextBreaks, SCR_DrawCenterString, UpdateInfoMessage, Plaque_Draw, Info_Plaque_Draw, I_Print, SB_IntermissionOverlay
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/gl_screen.c, FindTextBreaks, SCR_DrawCenterString, UpdateInfoMessage, Plaque_Draw, Info_Plaque_Draw, Bottom_Plaque_Draw, I_Print, SB_IntermissionOverlay
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/cl_string.c, CL_LoadInfoStrings, CL_GetInfoString
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/menu.c, M_Print
 
@@ -217,6 +217,8 @@ pub enum Lasted {
 enum Plaque {
     /// `Plaque_Draw`'s, broken at 26 in a box 30 wide at 32.
     Message,
+    /// `Bottom_Plaque_Draw`'s, the intro's centre print: `Message`'s, at the bottom.
+    Bottom,
     /// `Info_Plaque_Draw`'s, broken at 30 in a box 34 wide at 15, at most 26 lines.
     Objectives,
 }
@@ -225,7 +227,7 @@ impl Plaque {
     /// The width its message is broken at.
     const fn width(self) -> usize {
         match self {
-            Self::Message => PLAQUE_WIDTH,
+            Self::Message | Self::Bottom => PLAQUE_WIDTH,
             Self::Objectives => INFO_WIDTH,
         }
     }
@@ -233,7 +235,7 @@ impl Plaque {
     /// Its box's left edge.
     const fn box_x(self) -> i32 {
         match self {
-            Self::Message => PLAQUE_BOX_X,
+            Self::Message | Self::Bottom => PLAQUE_BOX_X,
             Self::Objectives => INFO_BOX_X,
         }
     }
@@ -260,6 +262,19 @@ impl Hexen2Screen {
             .saturating_mul(CHAR)
             .checked_div(2)
             .unwrap_or(0)
+    }
+
+    /// The first row of `lines` ending two rows above the last whole row: "`by =
+    /// (((vid.height) / 8) - lines - 2) * 8`".
+    fn bottom_row(self, lines: usize) -> i32 {
+        let [_, height] = self.screen;
+        let lines = i32::try_from(lines).unwrap_or(i32::MAX);
+        height
+            .checked_div(CHAR)
+            .unwrap_or(0)
+            .saturating_sub(lines)
+            .saturating_sub(2)
+            .saturating_mul(CHAR)
     }
 
     /// A line's left edge centred on the 40 columns: "`(40-strlen(temp)) * 8 / 2`".
@@ -307,6 +322,13 @@ impl Hexen2Screen {
         self.boxed(message, Plaque::Message)
     }
 
+    /// `Bottom_Plaque_Draw` (H2-24.6): the intro's centre print as a plaque whose last line
+    /// is two rows above the screen's last whole row.
+    #[must_use]
+    pub fn bottom_plaque(self, message: &[u8]) -> Vec<Placed> {
+        self.boxed(message, Plaque::Bottom)
+    }
+
     /// `Info_Plaque_Draw` (H2-24.4): nothing without objectives or for an empty `message`;
     /// else broken at 30 in a box 34 wide at 15, at most 26 lines.
     #[must_use]
@@ -329,7 +351,12 @@ impl Hexen2Screen {
             // "`Con_DPrintf("%s: line overflow error\n", ...); lines = MAXLINES-1;`"
             breaks.0.truncate(MAX_LINES.saturating_sub(1));
         }
-        let y = Self::first_row(breaks.count()).saturating_add(self.centring_y());
+        let y = match plaque {
+            Plaque::Message | Plaque::Objectives => {
+                Self::first_row(breaks.count()).saturating_add(self.centring_y())
+            }
+            Plaque::Bottom => self.bottom_row(breaks.count()),
+        };
         let mut out = Vec::new();
         let box_width = i32::try_from(width.saturating_add(BOX_MARGIN)).unwrap_or(i32::MAX);
         let lines = i32::try_from(breaks.count().saturating_add(2)).unwrap_or(i32::MAX);

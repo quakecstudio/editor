@@ -2396,7 +2396,9 @@ held. H2-18.10 reads the fields it draws.
 `SCR_CheckDrawCenterString`, `UpdateInfoMessage`, `Plaque_Draw`, `Info_Plaque_Draw`,
 `I_Print`, `SB_IntermissionOverlay`, `SCR_UpdateScreen`), `engine/hexen2/cl_string.c`
 (`CL_LoadInfoStrings`, `CL_GetInfoString`), `engine/hexen2/cl_input.c` (`IN_infoPlaqueDown`,
-`IN_infoPlaqueUp`), `engine/hexen2/cl_main.c` (`CL_SetupIntermission`) and
+`IN_infoPlaqueUp`), `engine/hexen2/cl_main.c` (`CL_SetupIntermission`),
+`engine/hexen2/cl_demo.c` (`CL_PlayDemo_f`, `CL_StopPlayback`), `engine/hexen2/cl_parse.c`
+(`CL_ParseServerMessage`'s `svc_print`), `Bottom_Plaque_Draw` and
 `engine/hexen2/menu.c` (`M_Print`). Hexen II lays its centre print, its plaques and its
 intermission stories out on a 40 by 25 grid of the 320 by 200 screen, centred on a larger
 one, each message broken into lines by one function. The GL build is the authority:
@@ -2447,6 +2449,14 @@ one, each message broken into lines by one function. The GL build is the authori
   `INTERMISSION_NOT_CONNECTED` and `INTERMISSION_NO_MESSAGE` are the menu's, never a
   server's. With `FULLSCREEN_INTERMISSIONS` the GL build does not draw the view under the
   deathmatch scores; we draw the scores over the last view.
+- **H2-24.6** With the mission pack, `CL_PlayDemo_f` plays the demo named `t9` as its intro,
+  "`if (q_strcasecmp(name, \"t9\") == 0) intro_playing = true;`", the name compared as typed,
+  before "`.dem`" is added. While it plays `svc_print` is read and dropped, "`if
+  (intro_playing) { MSG_ReadString (); break; }`", and `SCR_CheckDrawCenterString` draws the
+  centre print with `Bottom_Plaque_Draw`: nothing for an empty one, else broken at 26 from
+  "`by = (((vid.height) / 8) - lines - 2) * 8`" in H2-24.3's box and lines. `CL_ClearState`
+  keeps it. `CL_StopPlayback` ends it, "`if (intro_playing) M_ToggleMenu_f();`", for a demo
+  that ends, is stopped, or gives way to another.
 
 ### Constants
 
