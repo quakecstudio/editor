@@ -24,9 +24,10 @@
 use qc_progs::{Game, Progs};
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::float_to_int;
+use qs_bytes::stdio::format_f;
 
 use crate::clients::{ClientId, SlotKind};
-use crate::host_commands::{COLOR_MASK, COLOR_ROW, MAX_COLOR, Words, atoi, tokenize};
+use crate::host_commands::{COLOR_MASK, COLOR_ROW, ClassRequest, MAX_COLOR, Words, atoi, tokenize};
 use crate::input::Button;
 use crate::offsets::FieldOffset;
 use crate::physics::MoveType;
@@ -161,7 +162,7 @@ fn command_names(game: Game) -> Vec<String> {
     let own: &[&str] = match game {
         Game::Quake => &[],
         // H2-16.6: Hexen II's own level command.
-        Game::Hexen2 => &["changelevel2"],
+        Game::Hexen2 => &["changelevel2", "playerclass"],
         Game::QuakeWorld => &QUAKEWORLD_COMMANDS,
     };
     let client_world = match game {
@@ -613,6 +614,11 @@ impl World {
 
     /// `Cmd_ExecuteString (text, src_command)` (PHYS-13.1): the first word, ASCII
     /// case-insensitively, a command, else an alias, else a setting, else unknown.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match arm per console command, as the engine's command table, reads best \
+                  whole"
+    )]
     pub(crate) fn execute_line(&mut self, progs: &Progs<'_>, line: &[u8]) -> Flow {
         let words = tokenize(line, ParseRules::of(self.game()));
         let Some(first) = words.argv.first().cloned() else {
@@ -716,6 +722,7 @@ impl World {
                 self.color_quake_world(self.console_client, &words);
             }
             "color" => self.color(&words),
+            "playerclass" if self.game() == Game::Hexen2 => self.player_class(&words),
             "status" => self.status(progs),
             "kick" => {
                 // A `ClientDisconnect` that stops is reported where the command was typed.
@@ -1065,6 +1072,46 @@ impl World {
             .set("_cl_color", &format!("{player_colour}.000000"));
         if self.builtins.messages.clients.is_active(ClientId::FIRST) {
             self.forward(words, Forward::Named);
+        }
+    }
+
+    /// H2-13.18: Hexen II's `Host_Class_f` typed at the console, `cmd_source == src_command`:
+    /// read as from a client (H2-13.6); a class taken is `_cl_playerclass` by
+    /// `Cvar_SetValue`, the progs' `cl_playerclass` while the server is active, and is
+    /// forwarded to the server once connected. Another local player's is forwarded as typed.
+    fn player_class(&mut self, words: &Words) {
+        if self.console_client != ClientId::FIRST {
+            if words.argv.len() > 1 {
+                self.forward(words, Forward::Named);
+            }
+            return;
+        }
+        let engine = self.builtins.mock.engine();
+        let active = engine.server_active;
+        let request = ClassRequest::read(
+            words,
+            self.builtins.messages.hexen2.mission_pack,
+            active.then_some(self.builtins.messages.crc),
+        );
+        match request {
+            ClassRequest::Show => {
+                let current = engine.cvars.value("_cl_playerclass").unwrap_or(0.0);
+                self.print(ClassRequest::shown(current));
+            }
+            ClassRequest::Refused(line) => self.print(line),
+            ClassRequest::Class(class) => {
+                self.builtins
+                    .mock
+                    .engine_mut()
+                    .cvars
+                    .set("_cl_playerclass", &format_f(f64::from(class)));
+                if active {
+                    self.set_global("cl_playerclass", Slot::from_f32(class));
+                }
+                if self.builtins.messages.clients.is_active(ClientId::FIRST) {
+                    self.forward(words, Forward::Named);
+                }
+            }
         }
     }
 

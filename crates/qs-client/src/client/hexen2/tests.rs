@@ -1678,3 +1678,41 @@ fn hexen2_intro_drops_prints_and_plaques_the_centre_print() {
     .unwrap();
     assert_eq!(prints(&events), [b"shown\n".to_vec()]);
 }
+
+// spec H2-18.1: a recorded frame and a demo's frame read Hexen II's messages as a live frame
+// does
+#[test]
+fn hexen2_recorded_and_demo_frames_read_protocol_19() {
+    use crate::client::{Demo, DemoPace, DemoRecorder};
+    let mut recorded = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent);
+    let mut recorder = DemoRecorder::new();
+    recorded
+        .frame_recorded(
+            FRAME,
+            &[serverinfo(19, 1, 0, None)],
+            &mut recorder,
+            &mut AnyModel,
+            &mut NoRand,
+        )
+        .unwrap();
+    assert_eq!(recorded.levelname, b"Blackmarsh");
+    let message = serverinfo(19, 1, 0, None);
+    let mut bytes = b"-1\n".to_vec();
+    bytes.extend_from_slice(&i32::try_from(message.len()).unwrap().to_le_bytes());
+    bytes.extend_from_slice(&[0; 12]);
+    bytes.extend_from_slice(&message);
+    // A message of no length ends the demo.
+    bytes.extend_from_slice(&[0; 16]);
+    let mut demo = Demo::open(bytes).unwrap();
+    let mut playing = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent);
+    playing
+        .demo_frame(
+            FRAME,
+            &mut demo,
+            DemoPace::Timed,
+            &mut AnyModel,
+            &mut NoRand,
+        )
+        .unwrap();
+    assert_eq!(playing.levelname, b"Blackmarsh");
+}

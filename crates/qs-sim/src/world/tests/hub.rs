@@ -803,3 +803,41 @@ fn hexen2_each_client_restores_its_own_edict() {
     assert_eq!(next.world.float(P, "health"), 33.0);
     assert_eq!(next.world.float(P + 1, "health"), 0.0);
 }
+
+// spec H2-13.18: `playerclass` typed at the console sets `_cl_playerclass` and, the server
+// active, the progs' `cl_playerclass`; with no argument it names the class, and it refuses one
+// out of range as a client's command does
+#[test]
+fn hexen2_console_sets_the_player_class() {
+    let progs_bytes = compile_hexen2_as(
+        SystemDefs::HEXEN2_V112,
+        H2_PROGS_V112_CRC,
+        &format!("{H2_BUILTINS}{SOURCE}"),
+    );
+    let mut run = running_from(
+        &hexen2_ledge(),
+        progs_bytes,
+        "",
+        Vec::new(),
+        LoadOptions::default(),
+    );
+    let mut typed = |text: &str| {
+        run.world.console(text);
+        let bytes = run.progs.clone();
+        run.world.execute_console(&progs(&bytes));
+        run.world
+            .take_console_output()
+            .iter()
+            .map(|line| String::from_utf8_lossy(line).into_owned())
+            .collect::<Vec<_>>()
+            .concat()
+    };
+    assert_eq!(typed("playerclass 3\n"), "");
+    assert_eq!(
+        typed("playerclass\n"),
+        "\"playerclass\" is 3 (\"Necromancer\")"
+    );
+    assert_eq!(typed("playerclass 9\n"), "Invalid player class.");
+    assert_eq!(run.world.setting_text("_cl_playerclass"), Some("3.000000"));
+    assert_eq!(float_global(&run, "cl_playerclass"), 3.0);
+}

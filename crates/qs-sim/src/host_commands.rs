@@ -65,6 +65,60 @@ const H2_MAX_PLAYER_CLASS: f32 = 5.0;
 /// `CLASS_DEMON`, the mission pack's class (H2-13.6).
 const H2_CLASS_DEMON: f32 = 5.0;
 
+/// What `Host_Class_f`'s words ask for, from a client (H2-13.6) or at the console
+/// (H2-13.18): the class shown, a refusal to print, or the class to take.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ClassRequest {
+    /// No argument: the line naming `cl_playerclass.integer`.
+    Show,
+    /// The line printed in place of the change.
+    Refused(&'static [u8]),
+    /// The class asked for.
+    Class(f32),
+}
+
+impl ClassRequest {
+    /// `Host_Class_f`'s reading of `words` (H2-13.6): one word, or with more the rest of the
+    /// line, by `atof`; a class below 0 or above 5 refused, and the Demoness, 5, without the
+    /// mission pack, or with a server active (`active_crc`) whose progs is not 1.12.
+    pub(crate) fn read(words: &Words, mission_pack: MissionPack, active_crc: Option<i32>) -> Self {
+        let text = match words.argv.len() {
+            0 | 1 => return Self::Show,
+            2 => words.argv.get(1).cloned().unwrap_or_default(),
+            _ => words.args.clone(),
+        };
+        let class = c_atof(&text);
+        if !(0.0..=H2_MAX_PLAYER_CLASS).contains(&class) {
+            return Self::Refused(b"Invalid player class.\n");
+        }
+        #[expect(
+            clippy::float_cmp_const,
+            reason = "spec H2-13.6: `newClass == CLASS_DEMON` compares the float exactly"
+        )]
+        if class == H2_CLASS_DEMON {
+            if mission_pack == MissionPack::Absent {
+                return Self::Refused(b"That class is only available in the mission pack.\n");
+            }
+            if active_crc.is_some_and(|crc| crc != H2_PROGS_V112_CRC) {
+                return Self::Refused(b"progs.dat in use doesn't support that class.\n");
+            }
+        }
+        Self::Class(class)
+    }
+
+    /// The line `Host_Class_f` prints with no argument: `"playerclass" is %d ("%s")` of
+    /// `cl_playerclass.integer` and its name, or `unknown` outside 1 to 5.
+    pub(crate) fn shown(current: f32) -> String {
+        let class = ftoi(current);
+        let name = usize::try_from(class)
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|n| H2_CLASS_NAMES.get(n))
+            .unwrap_or(&"unknown");
+        format!("\"playerclass\" is {class} (\"{name}\")\n")
+    }
+}
+
 /// The longest name `Host_Name_f` keeps: `newName[15] = 0`.
 const NAME_LENGTH: usize = 15;
 /// `Host_Say`'s `text[64]` and the 2 bytes it keeps for the line feed and the terminator.
@@ -426,49 +480,26 @@ impl SimCall<'_, '_, '_> {
     /// and its edict take it, `ClassChangeWeapon` runs with `self` the client, and
     /// `svc_updateclass` goes to every client.
     fn player_class(&mut self, ent: usize, words: &Words) -> Result<(), RunError> {
-        let text = match words.argv.len() {
-            0 | 1 => {
-                let current = self.sim.mock.engine().cvars.value("_cl_playerclass");
-                let class = ftoi(current.unwrap_or(0.0));
-                let name = usize::try_from(class)
-                    .ok()
-                    .and_then(|n| n.checked_sub(1))
-                    .and_then(|n| H2_CLASS_NAMES.get(n))
-                    .unwrap_or(&"unknown");
-                let line = format!("\"playerclass\" is {class} (\"{name}\")\n");
-                self.sim.console_out.extend_from_slice(line.as_bytes());
-                return Ok(());
-            }
-            2 => words.argv.get(1).cloned().unwrap_or_default(),
-            _ => words.args.clone(),
-        };
-        let mut class = c_atof(&text);
-        if !(0.0..=H2_MAX_PLAYER_CLASS).contains(&class) {
-            self.sim
-                .console_out
-                .extend_from_slice(b"Invalid player class.\n");
-            return Ok(());
-        }
-        #[expect(
-            clippy::float_cmp_const,
-            reason = "spec H2-13.6: `newClass == CLASS_DEMON` compares the float exactly"
-        )]
-        if class == H2_CLASS_DEMON {
-            let refusal: Option<&[u8]> =
-                if self.sim.messages.hexen2.mission_pack == MissionPack::Absent {
-                    Some(b"That class is only available in the mission pack.\n")
-                } else if self.sim.mock.engine().server_active
-                    && self.sim.messages.crc != H2_PROGS_V112_CRC
-                {
-                    Some(b"progs.dat in use doesn't support that class.\n")
-                } else {
-                    None
-                };
-            if let Some(refusal) = refusal {
-                self.sim.console_out.extend_from_slice(refusal);
-                return Ok(());
-            }
-        }
+        let active_crc = self
+            .sim
+            .mock
+            .engine()
+            .server_active
+            .then_some(self.sim.messages.crc);
+        let mut class =
+            match ClassRequest::read(words, self.sim.messages.hexen2.mission_pack, active_crc) {
+                ClassRequest::Show => {
+                    let current = self.sim.mock.engine().cvars.value("_cl_playerclass");
+                    let line = ClassRequest::shown(current.unwrap_or(0.0));
+                    self.sim.console_out.extend_from_slice(line.as_bytes());
+                    return Ok(());
+                }
+                ClassRequest::Refused(line) => {
+                    self.sim.console_out.extend_from_slice(line);
+                    return Ok(());
+                }
+                ClassRequest::Class(class) => class,
+            };
         let Some(id) = ClientId::of_edict(ent) else {
             return Ok(());
         };

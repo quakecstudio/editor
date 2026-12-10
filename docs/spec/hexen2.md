@@ -1253,6 +1253,16 @@ values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything e
 | `H2_SVC_PARTICLE_EXPLOSION` | 45 | `engine/hexen2/protocol.h`, `svc_particle_explosion` |
 | `H2_SVC_SOUND_UPDATE_POS` | 53 | `engine/hexen2/protocol.h`, `svc_sound_update_pos` |
 
+- **H2-13.18** `playerclass` typed at the console (`cmd_source == src_command`) reads its
+  words as from a client (H2-13.6), the same lines printed and the same classes refused; a
+  class taken is then `Cvar_SetValue ("_cl_playerclass", newClass)`, the progs'
+  `cl_playerclass` too while the server is active (`if (sv.active && sv_globals.cl_playerclass)
+  *sv_globals.cl_playerclass = newClass;`), and the command is forwarded to the server once
+  connected (`if (cls.state == ca_connected) Cmd_ForwardToServer ();`), where the client keeps
+  the class it has. So `playerclass 2` then `map demo1` begins the game as the Crusader:
+  `CL_SignonReply` sends the new `_cl_playerclass` to a client `SV_ConnectClient` cleared. The
+  setting is written as `%f` writes it. Source: sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03,
+  `engine/hexen2/host_cmd.c`, `Host_Class_f`.
 ## H2-14 Monster movement and the world's builtins
 
 **Source:** `engine/hexen2/sv_move.c`, `SV_CheckBottom`, `set_move_trace`, `SV_movestep`,

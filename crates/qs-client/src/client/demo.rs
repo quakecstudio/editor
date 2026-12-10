@@ -570,6 +570,7 @@ impl Client {
         if self.quake_world.is_some() {
             return self.frame(frametime, packets, models, rand);
         }
+        self.screen_error()?;
         self.advance(frametime);
         let mut events = Vec::new();
         let nop = u8::try_from(SVC_NOP).unwrap_or_default();

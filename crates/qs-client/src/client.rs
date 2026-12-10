@@ -1703,27 +1703,29 @@ impl Client {
         if self.quake_world.is_some() {
             return self.frame_quakeworld(frametime, packets, models, rand);
         }
-        // H2-24.5: a `Host_Error` the last screen raised.
-        if let Some(error) = self
-            .hexen2
-            .as_deref_mut()
-            .and_then(Hexen2::take_screen_error)
-        {
-            return Err(error);
-        }
+        self.screen_error()?;
         self.advance(frametime);
         let mut events = Vec::new();
         for packet in packets {
             // VIEW-7.4: "`cl.last_received_message = realtime;`" for each message read.
             self.screen.received();
-            if self.hexen2.is_some() {
-                self.read_message_hexen2(packet, models, rand, &mut events)?;
-            } else {
-                self.read_message(packet, models, rand, &mut events)?;
-            }
+            self.read_message(packet, models, rand, &mut events)?;
         }
         self.finish_frame(rand, &mut events)?;
         Ok(events)
+    }
+
+    /// H2-24.5: a `Host_Error` the last screen raised, which stops the next frame, recorded or
+    /// not.
+    fn screen_error(&mut self) -> Result<(), ParseError> {
+        match self
+            .hexen2
+            .as_deref_mut()
+            .and_then(Hexen2::take_screen_error)
+        {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     /// The start of a frame: the clock advances by `frametime`.
@@ -2112,12 +2114,29 @@ impl Client {
 
     // ---- reading a message (CLIENT-1.4) ----
 
+    /// `CL_ParseServerMessage`: one packet's commands, by Hexen II's reader for its client
+    /// (H2-18.1), else by Quake's (CLIENT-1.4); a live frame, a recorded one and a demo's read
+    /// alike.
+    fn read_message(
+        &mut self,
+        bytes: &[u8],
+        models: &mut dyn Models,
+        rand: &mut dyn Random,
+        events: &mut Vec<Event>,
+    ) -> Result<(), ParseError> {
+        if self.hexen2.is_some() {
+            self.read_message_hexen2(bytes, models, rand, events)
+        } else {
+            self.read_message_quake(bytes, models, rand, events)
+        }
+    }
+
     /// `CL_ParseServerMessage`: one packet's commands (CLIENT-1.4).
     #[expect(
         clippy::too_many_lines,
         reason = "one match arm per server command, in protocol.h's order, reads best whole"
     )]
-    fn read_message(
+    fn read_message_quake(
         &mut self,
         bytes: &[u8],
         models: &mut dyn Models,

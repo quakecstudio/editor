@@ -1951,7 +1951,7 @@ impl World {
         builtins::field_slot(self.defs(), name)
     }
 
-    fn set_global(&mut self, name: &str, value: Slot) {
+    pub(crate) fn set_global(&mut self, name: &str, value: Slot) {
         if let Some(slot) = self
             .defs()
             .global_by_name(name)
