@@ -19,7 +19,7 @@ use crate::fixtures::{MapSpec, node};
 use crate::world::WorldError;
 
 /// The builtins these tests call, at Hexen II's numbers (`pr_cmds.c`, `pr_builtins`).
-const H2_BUILTINS: &str = "\
+pub(crate) const H2_BUILTINS: &str = "\
 void(entity e, vector o) setorigin = #2;
 void(entity e, string m) setmodel = #3;
 void(entity e, vector min, vector max) setsize = #4;

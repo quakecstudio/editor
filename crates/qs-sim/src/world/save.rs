@@ -180,19 +180,7 @@ impl World {
     /// while an active client's health is 0 or less, and
     /// [`SaveError::BadValue`] for a value that names nothing.
     pub fn save_game(&self, progs: &Progs<'_>) -> Result<Vec<u8>, SaveError> {
-        if !self.is_spawned(ClientId::FIRST) {
-            return Err(SaveError::NotPlaying);
-        }
-        // PHYS-10.5: `if (svs.maxclients != 1)`.
-        if self.maxplayers().is_multiplayer() {
-            return Err(SaveError::Multiplayer);
-        }
-        let clients = &self.builtins.messages.clients;
-        for (id, slot) in clients.iter() {
-            if slot.is_active() && self.field(id.edict(), "health").as_f32() <= 0.0 {
-                return Err(SaveError::DeadPlayer);
-            }
-        }
+        self.check_savable()?;
         let mut bytes = Vec::new();
         let line = |out: &mut Vec<u8>, text: &[u8]| {
             out.extend_from_slice(text);
@@ -293,6 +281,24 @@ impl World {
             slot.spawn_parms = save.parms.map(Slot::from_f32);
         }
         self.builtins.loaded = true;
+        Ok(())
+    }
+
+    /// `Host_Savegame_f`'s refusals (PHYS-10.5, H2-16.8): no client in the game, more than one
+    /// client slot (`if (svs.maxclients != 1)`), or an active client whose health is 0 or less.
+    pub(super) fn check_savable(&self) -> Result<(), SaveError> {
+        if !self.is_spawned(ClientId::FIRST) {
+            return Err(SaveError::NotPlaying);
+        }
+        if self.maxplayers().is_multiplayer() {
+            return Err(SaveError::Multiplayer);
+        }
+        let clients = &self.builtins.messages.clients;
+        for (id, slot) in clients.iter() {
+            if slot.is_active() && self.field(id.edict(), "health").as_f32() <= 0.0 {
+                return Err(SaveError::DeadPlayer);
+            }
+        }
         Ok(())
     }
 

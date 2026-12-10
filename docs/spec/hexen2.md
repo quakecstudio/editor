@@ -1484,6 +1484,26 @@ levels are grouped in units: leaving a level for another of its unit writes the 
   `RestoreClients` as written, and each further local player is restored from the
   `clients.gip` the level was arrived with, as id's restores every active client in one
   call.
+- **H2-16.8** A saved game is a directory in the user directory. `Host_Savegame_f` refuses a
+  name that starts with `.` or has `..` (`"Invalid save name.\n"`), with the refusals of
+  PHYS-10.5; it writes the level, `SaveGamestate (false)`, removes the directory's `.gip`
+  files and `clients.gip`, copies every `.gip` file, and writes `info.dat`: `%i` the version,
+  the comment, the first client's 16 spawn parms `%f`, `%d` `current_skill`, the map, `%f`
+  the time, `%d` `svs.maxclients`, `%f` each of `deathmatch`, `coop`, `teamplay`,
+  `randomclass` and `_cl_playerclass`, and `%u` `info_mask` and `info_mask2`, a line each.
+  `Host_Loadgame_f` empties the hub, reads `info.dat` with the same directives (the skill
+  `%f`, `current_skill = (int)(tempf + 0.1);`, "so we can load 1.06 save files"), sets
+  `deathmatch`, `coop`, `teamplay` and `randomclass` to 0 and then each of the five read that
+  is not below 0, `if (tempf >= 0)`; a mask that does not read keeps its value and fails the
+  load only `if (gameflags & GAME_PORTALS)`. Any other field that does not read fails it,
+  `"The game could not be loaded properly!"`. It then copies the `.gip` files to the hub,
+  `LoadGamestate(mapname, NULL, 2)` (a missing `<map>.gip` stops it), `SV_SaveSpawnparms ()`,
+  sets `_cl_playerclass` and the progs' `cl_playerclass` to edict 1's `playerclass`, pauses
+  the server and marks the game loaded, so the client enters with no spawn function.
+  `info_mask` and `info_mask2` are host globals: `Host_Map_f` sets them (H2-13.14) and a level
+  change keeps them. QuakeC Studio reads every field before it sets any, so a load that fails
+  changes no setting, and keeps the host's player count, as a saved game is only written with
+  one (`if (svs.maxclients != 1)`).
 
 ### Constants
 

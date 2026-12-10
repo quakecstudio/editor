@@ -3,6 +3,7 @@
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2007-2008 Kristian Duske
 // Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cmd.c, Cbuf_Execute, Cbuf_InsertText, Cmd_ExecuteString, Cmd_Wait_f, Cmd_Echo_f, Cmd_Alias_f, Cmd_Exec_f, Cmd_StuffCmds_f, Cmd_ForwardToServer
@@ -14,6 +15,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_screen.c, SCR_SizeUp_f, SCR_SizeDown_f
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cmd.c, Cmd_List_f, Cmd_AddCommand
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/sv_main.c, SV_Protocol_f
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/host_cmd.c, Host_Changelevel_f, Host_Changelevel2_f, Host_Restart_f, Host_Savegame_f
 
 //! The console (PHYS-13): id's command buffer and `Cmd_ExecuteString` for text from the console
 //! or the progs' `localcmd`, with one table of commands: `cmd.c`'s, the settings, the commands
@@ -708,7 +710,7 @@ impl World {
             "map" if words.argv.len() >= 2 => return Flow::Host(HostCommand::Map(arg(1))),
             "map" => {}
             // H2-16.6: Hexen II's level commands take a start spot after the map.
-            "changelevel" | "changelevel2" | "restart" if self.game() == Game::Hexen2 => {
+            "changelevel" | "changelevel2" | "restart" | "save" if self.game() == Game::Hexen2 => {
                 return self.hexen2_level_command(&name, &words);
             }
             "changelevel" if words.argv.len() == 2 => {
@@ -1072,7 +1074,8 @@ impl World {
         }
     }
 
-    /// Hexen II's `Host_Changelevel_f`, `Host_Changelevel2_f` and `Host_Restart_f` (H2-16.6):
+    /// Hexen II's `Host_Savegame_f` name checks (H2-16.8), and its `Host_Changelevel_f`,
+    /// `Host_Changelevel2_f` and `Host_Restart_f` (H2-16.6):
     /// `changelevel` and `changelevel2` take the map and, after it, a start spot, and print
     /// their use with no map; `restart restore`, the word in any case, restores the level's
     /// kept state, any other `restart` spawns the map.
@@ -1089,6 +1092,19 @@ impl World {
                 .get(1)
                 .is_some_and(|w| w.eq_ignore_ascii_case(b"restore"));
         match (name, word(1)) {
+            // H2-16.8: `if (*p == '.' || strstr(p, ".."))`.
+            ("save", Some(save)) if words.argv.len() == 2 => {
+                if save.starts_with('.') || save.contains("..") {
+                    self.print("Invalid save name.\n");
+                    Flow::Next
+                } else {
+                    Flow::Host(HostCommand::Save(save))
+                }
+            }
+            ("save", _) => {
+                self.print("save <savename> : save a game\n");
+                Flow::Next
+            }
             ("restart", _) if restore => Flow::Host(HostCommand::Restart(RestartFrom::Saved)),
             ("restart", _) => Flow::Host(HostCommand::Restart(RestartFrom::Map)),
             ("changelevel2", Some(map)) => {

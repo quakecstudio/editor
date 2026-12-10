@@ -328,6 +328,9 @@ pub struct HostState {
     quakeworld: QuakeWorldServer,
     /// Hexen II's levels and clients kept between the levels of a unit (H2-16.7).
     hub: hub::Hub,
+    /// Hexen II's `info_mask` and `info_mask2`, host globals a level change keeps; `None`
+    /// for a new game, whose `Host_Map_f` sets them (H2-13.14, H2-16.8).
+    objectives: Option<[u32; 2]>,
 }
 
 impl HostState {
@@ -654,6 +657,7 @@ impl World {
         let aliases = options.host.as_ref().map_or_default(|h| h.aliases.clone());
         // H2-16.7: the hub's levels and clients stay in the user directory between levels.
         let hub = options.host.as_ref().map_or_default(|h| h.hub.clone());
+        let objectives = options.host.as_ref().and_then(|h| h.objectives);
         let quakeworld = match &options.host {
             Some(host) => QuakeWorldServer {
                 files: options.files,
@@ -803,7 +807,10 @@ impl World {
                 } else {
                     0
                 };
-                engine.objectives.set_masks([0, second]);
+                // H2-16.8: a level after the first keeps the host's `info_mask`s.
+                engine
+                    .objectives
+                    .set_masks(objectives.unwrap_or([0, second]));
                 let play = if ftoi(deathmatch) != 0 {
                     Hexen2Play::Deathmatch
                 } else if ftoi(coop) != 0 {
@@ -1258,6 +1265,7 @@ impl World {
             protocol: self.protocol,
             quakeworld: self.builtins.quakeworld.clone(),
             hub: self.hub.clone(),
+            objectives: Some(engine.objectives.masks()),
         }
     }
 
@@ -2134,7 +2142,9 @@ pub use fire::{
     Callback, FIRE_MAX_SECONDS, FIRE_SECONDS, FireBy, FireError, FireOptions, FireTrace, TraceEnd,
     TraceEvent,
 };
-pub use hub::{Arrival, GamestateScope, Hub, RestoreMode, SaveStamp, SavedLevel};
+pub use hub::{
+    Arrival, GamestateScope, Hexen2Save, Hub, ObjectiveMasks, RestoreMode, SaveStamp, SavedLevel,
+};
 pub use inspect::{NamedValue, QcValue};
 pub use map_entities::MapPlace;
 pub use qc_edict::Tracking;

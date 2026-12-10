@@ -12,8 +12,8 @@ use qs_bsp::ConsolePrint;
 use qs_render::{Camera, Degrees, Look, SurfaceEffect, SurfaceSettings, Surfaces, TEXTURE_MODE};
 use qs_sim::debug::BreakpointEdit;
 use qs_sim::{
-    Arrival, EdictChange, EditError, HostCommand, HostState, MapPlace, RestartFrom, SaveStamp,
-    SpawnParms, World, WorldError,
+    Arrival, EdictChange, EditError, Hexen2Save, HostCommand, HostState, MapPlace, RestartFrom,
+    SaveStamp, SpawnParms, World, WorldError,
 };
 use serde_json::{Map, Value, json};
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -574,7 +574,7 @@ impl Game {
             }),
             // PHYS-13.6: a new game, carrying nothing.
             HostCommand::Map(map) if self.world.game() != GameKind::QuakeWorld => {
-                host.clear_hub();
+                host.new_game();
                 HostAction::Level(NextLevel {
                     map,
                     carried: None,
@@ -659,6 +659,21 @@ impl Game {
             .ok()?;
         match saved {
             Ok(text) => Some(text),
+            Err(error) => {
+                self.console_line(&format!("{error}\n"));
+                None
+            }
+        }
+    }
+
+    /// Hexen II's game saved, `save_hexen2_game` (H2-16.8): the saved game, or why there is
+    /// none, printed to the console as `Host_Savegame_f` prints it.
+    pub(crate) fn save_hexen2(&mut self) -> Option<Hexen2Save> {
+        let saved = self
+            .with_progs(|game, progs| game.world.save_hexen2_game(progs, &local_stamp()))
+            .ok()?;
+        match saved {
+            Ok(save) => Some(save),
             Err(error) => {
                 self.console_line(&format!("{error}\n"));
                 None

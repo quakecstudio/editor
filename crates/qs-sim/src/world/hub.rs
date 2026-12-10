@@ -3,7 +3,8 @@
 // Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/host_cmd.c, Host_SavegameComment, SaveGamestate, RestoreClients, LoadGamestate
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/host_cmd.c, Host_SavegameComment, SaveGamestate, RestoreClients, LoadGamestate, Host_Changelevel2_f, Host_Restart_f, Host_Savegame_f, Host_Loadgame_f
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_main.c, SV_SpawnServer, SV_SaveSpawnparms
 
 //! Hexen II's level states (H2-16): `SaveGamestate` writes a level, or its clients, as text
 //! when the game leaves a level of a unit, and `LoadGamestate` puts it back when the game
@@ -64,7 +65,48 @@ pub enum Arrival {
     Unit,
     /// `restart restore`: `LoadGamestate (mapname, startspot, 3)`.
     Restore,
+    /// `load` of a saved game: `LoadGamestate (mapname, NULL, 2)` (H2-16.8).
+    Load,
 }
+
+/// A Hexen II saved game (H2-16.8): the directory `Host_Savegame_f` writes, `info.dat` and
+/// each level the hub kept, `<map>.gip`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hexen2Save {
+    /// `info.dat`.
+    pub info: Vec<u8>,
+    /// Each `.gip` file's text by its name.
+    pub files: BTreeMap<String, Vec<u8>>,
+}
+
+/// Whether a saved game's objective masks must read, `if (gameflags & GAME_PORTALS)`: the
+/// mission pack's must (H2-16.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjectiveMasks {
+    /// Portals of Praevus: a mask that does not read fails the load.
+    Required,
+    /// The original game: a mask that does not read keeps the one before.
+    Optional,
+}
+
+/// The extension of a level state's file.
+const GIP: &str = ".gip";
+
+/// The settings `Host_Loadgame_f` reads after the time and the player count, in order, each
+/// set when it is not below 0.
+const LOADED_SETTINGS: [&str; 5] = [
+    "deathmatch",
+    "coop",
+    "teamplay",
+    "randomclass",
+    "_cl_playerclass",
+];
+
+/// The settings `Host_Loadgame_f` sets to 0 before it reads them.
+const CLEARED_SETTINGS: [&str; 4] = ["deathmatch", "coop", "teamplay", "randomclass"];
+
+/// `current_skill = (int)(tempf + 0.1);`: what a 1.06 save's float skill is rounded by.
+const SKILL_ROUNDING: f32 = 0.1;
 
 /// The clients' state a level restores each client from as it enters (H2-16.7), and
 /// `RestoreClients`' `time_diff`.
@@ -75,10 +117,81 @@ pub(crate) struct Arriving {
 }
 
 impl super::HostState {
-    /// `Host_RemoveGIPFiles`: every level and the clients the hub kept, gone, as a new game,
-    /// a loaded one and a disconnect have it (H2-16.7).
-    pub fn clear_hub(&mut self) {
+    /// `Host_Map_f`: a new game, `Host_RemoveGIPFiles` emptying the hub (H2-16.7) and the
+    /// objectives set anew (H2-13.14, H2-16.8).
+    pub fn new_game(&mut self) {
         self.hub = Hub::default();
+        self.objectives = None;
+    }
+
+    /// `Host_Loadgame_f` (H2-16.8): the hub emptied, `info.dat` read (the version, the
+    /// comment, 16 parms, the skill, the map, the time, the player count, `deathmatch`,
+    /// `coop`, `teamplay`, `randomclass`, `_cl_playerclass` and the two objective masks), the
+    /// skill set as `(int)(tempf + 0.1)`, the four play settings set to 0 and then to each
+    /// read that is not below 0, the masks read, and the save's `.gip` files put in the hub.
+    /// Returns the map, whose kept level [`World::arrive`] restores.
+    ///
+    /// # Errors
+    ///
+    /// [`SaveError::Version`] for a version other than 5 and [`SaveError::Unreadable`] for
+    /// any other field that does not read, the masks only when `masks` says they must.
+    pub fn load_hexen2_game(
+        &mut self,
+        save: &Hexen2Save,
+        masks: ObjectiveMasks,
+    ) -> Result<String, SaveError> {
+        self.hub = Hub::default();
+        let mut scan = Scan::new(&save.info);
+        read_version(&mut scan)?;
+        let mut fields = vec![scan.scanf(b"%s\n")];
+        for _ in 0..NUM_SPAWN_PARMS {
+            fields.push(scan.scanf(b"%f\n"));
+        }
+        let skill = scan.scanf(b"%f\n");
+        let map = scan.scanf(b"%s\n");
+        fields.push(scan.scanf(b"%f\n"));
+        fields.push(scan.scanf(b"%d\n"));
+        let settings: Vec<_> = LOADED_SETTINGS
+            .iter()
+            .map(|name| (*name, scan.scanf(b"%f\n")))
+            .collect();
+        let info_masks = [scan.scanf(b"%u\n"), scan.scanf(b"%u\n")];
+        let (Some(Conversion::Float(skill)), Some(Conversion::Word(map))) =
+            (skill.first(), map.first())
+        else {
+            return Err(SaveError::Unreadable);
+        };
+        let unread = fields.iter().any(|field| field.len() != 1)
+            || settings.iter().any(|(_, field)| field.len() != 1)
+            || (masks == ObjectiveMasks::Required && info_masks.iter().any(|m| m.len() != 1));
+        if unread {
+            return Err(SaveError::Unreadable);
+        }
+        let skill = float_to_int(skill + SKILL_ROUNDING);
+        self.cvars.set("skill", &skill.to_string());
+        for name in CLEARED_SETTINGS {
+            self.cvars.set(name, "0");
+        }
+        for (name, field) in &settings {
+            if let [Conversion::Float(value)] = field.as_slice()
+                && *value >= 0.0
+            {
+                self.cvars.set(name, &format_f(f64::from(*value)));
+            }
+        }
+        let mut objectives = self.objectives.unwrap_or_default();
+        for (mask, read) in objectives.iter_mut().zip(&info_masks) {
+            if let [Conversion::Unsigned(value)] = read.as_slice() {
+                *mask = *value;
+            }
+        }
+        self.objectives = Some(objectives);
+        for (name, text) in &save.files {
+            if let Some(level) = name.strip_suffix(GIP) {
+                self.hub.levels.insert(level.to_owned(), text.clone());
+            }
+        }
+        Ok(String::from_utf8_lossy(map).into_owned())
     }
 
     /// The state the hub kept of the level `map`, `<map>.gip`; `None` for none.
@@ -369,7 +482,13 @@ impl World {
                 self.restore_level(progs, state, RestoreMode::Restart)?;
                 0.0
             }
-            (None, _) => self.time() - self.hub.left_at,
+            (Some(state), Arrival::Load) => {
+                self.restore_level(progs, state, RestoreMode::Loadgame)?;
+                return self.loaded_hexen2_game(progs);
+            }
+            // `LoadGamestate (mapname, NULL, 2)` with no file: `Host_Error`.
+            (None, Arrival::Load) => return Err(SaveError::Unreadable),
+            (None, Arrival::Unit | Arrival::Restore) => self.time() - self.hub.left_at,
         };
         self.arriving = self
             .hub
@@ -377,6 +496,83 @@ impl World {
             .clone()
             .map(|clients| Arriving { clients, time_diff });
         Ok(())
+    }
+
+    /// `Host_Loadgame_f` after `LoadGamestate (mapname, NULL, 2)` (H2-16.8):
+    /// `SV_SaveSpawnparms ()`, which keeps `serverflags`; edict 1's `playerclass` as
+    /// `_cl_playerclass` and the progs' `cl_playerclass`; the server paused and the game
+    /// loaded, so the client enters with no spawn function.
+    fn loaded_hexen2_game(&mut self, progs: &Progs<'_>) -> Result<(), SaveError> {
+        let kept = self
+            .save_spawn_parms(progs)
+            .map_err(|error| SaveError::Run(error.to_string()))?;
+        self.carried = Some(kept);
+        let class = self.field(ClientId::FIRST.edict(), "playerclass");
+        self.builtins
+            .mock
+            .engine_mut()
+            .cvars
+            .set("_cl_playerclass", &format_f(f64::from(class.as_f32())));
+        self.set_global("cl_playerclass", class);
+        self.builtins.paused = true;
+        self.builtins.loaded = true;
+        self.arriving = None;
+        Ok(())
+    }
+
+    /// `Host_Savegame_f` (H2-16.8): refused as [`World::save_game`] refuses; else the level
+    /// kept in the hub, `SaveGamestate (false)`, the hub's `clients.gip` removed, and the
+    /// saved game made of the hub's levels and `info.dat`: the version, the comment with
+    /// `stamp`, the first client's 16 parms, the skill `%d`, the map, the time, the player
+    /// count `%d`, `deathmatch`, `coop`, `teamplay`, `randomclass` and `_cl_playerclass`, and
+    /// the two objective masks `%u`.
+    ///
+    /// # Errors
+    ///
+    /// [`SaveError::NotPlaying`], [`SaveError::Multiplayer`] and [`SaveError::DeadPlayer`]
+    /// for a game that cannot be saved, and [`SaveError`] for a level that does not write.
+    pub fn save_hexen2_game(
+        &mut self,
+        progs: &Progs<'_>,
+        stamp: &SaveStamp,
+    ) -> Result<Hexen2Save, SaveError> {
+        self.check_savable()?;
+        let level = self.save_gamestate(progs, GamestateScope::Level(stamp))?;
+        self.hub.levels.insert(self.map.clone(), level);
+        self.hub.clients = None;
+        let mut info = format!("{SAVEGAME_VERSION}\n").into_bytes();
+        info.extend_from_slice(&self.hexen2_comment(progs, stamp));
+        info.push(b'\n');
+        let parms = self
+            .builtins
+            .messages
+            .clients
+            .get(ClientId::FIRST)
+            .map_or([Slot::ZERO; NUM_SPAWN_PARMS], |slot| slot.spawn_parms);
+        let cvars = &self.builtins.mock.engine().cvars;
+        let setting = |name: &str| format_f(f64::from(cvars.value(name).unwrap_or(0.0)));
+        let mut lines: Vec<String> = parms
+            .iter()
+            .map(|parm| format_f(f64::from(parm.as_f32())))
+            .collect();
+        lines.push(float_to_int(cvars.value("skill").unwrap_or(0.0)).to_string());
+        lines.push(self.map.clone());
+        lines.push(format_f(self.time()));
+        lines.push(self.maxplayers().get().to_string());
+        lines.extend(LOADED_SETTINGS.iter().map(|name| setting(name)));
+        let masks = self.builtins.mock.engine().objectives.masks();
+        lines.extend(masks.iter().map(u32::to_string));
+        for line in lines {
+            info.extend_from_slice(line.as_bytes());
+            info.push(b'\n');
+        }
+        let files = self
+            .hub
+            .levels
+            .iter()
+            .map(|(map, text)| (format!("{map}{GIP}"), text.clone()))
+            .collect();
+        Ok(Hexen2Save { info, files })
     }
 
     /// `RestoreClients` for client `id` as it enters a level it arrived at (H2-16.5,

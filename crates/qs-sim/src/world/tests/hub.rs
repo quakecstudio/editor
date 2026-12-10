@@ -10,14 +10,19 @@
     reason = "test code: a failed unwrap or index is a failed test; the text sliced is ASCII"
 )]
 
-use qc_progs::{Progs, ReadOptions};
+use qc_edict::system::SystemDefs;
+use qc_progs::{H2_PROGS_V112_CRC, Progs, ReadOptions};
 use qc_types::{PROGS_OFS_PARM0, Slot};
 use qc_vm::convert::double_to_float;
+use qs_bytes::stdio::format_f;
+use std::collections::BTreeMap;
 
-use super::hexen2::{FIRST, hexen2_ledge, hexen2_run, hexen2_with};
-use super::{P, Running, entity, ledge, player};
+use super::hexen2::{FIRST, H2_BUILTINS, hexen2_ledge, hexen2_run, hexen2_with};
+use super::{P, Running, compile_hexen2_as, entity, ledge, player, running_from};
 use crate::LoadOptions;
-use crate::world::hub::{Arrival, GamestateScope, Hub, RestoreMode, SaveStamp, SavedLevel};
+use crate::world::hub::{
+    Arrival, GamestateScope, Hexen2Save, Hub, ObjectiveMasks, RestoreMode, SaveStamp, SavedLevel,
+};
 use crate::world::{HostCommand, RestartFrom, SaveError};
 
 /// What these tests' levels run: a world named `Hub`, a `thing` whose `health` a think
@@ -399,8 +404,9 @@ fn the_hub_is_hexen2s_and_clears() {
     assert_ne!(host.hub, Hub::default());
     host.set_skill(3.0);
     assert_eq!(host.cvars.value("skill"), Some(3.0));
-    host.clear_hub();
+    host.new_game();
     assert_eq!(host.hub, Hub::default());
+    assert_eq!(host.objectives, None);
 }
 
 // spec H2-16.4: a header or edict that does not read stops the load: another version, a
@@ -552,4 +558,248 @@ fn hexen2_startspot_and_comment() {
         text.lines().nth(1),
         Some("H_ub_________________01/02/2026_10:30__")
     );
+}
+
+// spec H2-16.8: save writes the level to the hub, drops clients.gip, and gives info.dat (the
+// version, the comment, 16 parms, the skill, the map, the time, the player count, five
+// settings and the two masks) with every level the hub kept
+#[test]
+fn hexen2_save_game() {
+    let mut run = level();
+    run.frames(3, 0.1).unwrap();
+    leave_unit(&mut run);
+    run.world
+        .builtins
+        .mock
+        .engine_mut()
+        .objectives
+        .set_masks([5, 7]);
+    let bytes = run.progs.clone();
+    let save = run
+        .world
+        .save_hexen2_game(&progs(&bytes), &stamp())
+        .unwrap();
+    assert_eq!(save.files.keys().collect::<Vec<_>>(), ["test.gip"]);
+    let info = String::from_utf8(save.info).unwrap();
+    let lines: Vec<&str> = info.lines().collect();
+    assert_eq!(lines.len(), 29, "{info}");
+    assert_eq!(lines[0], "5");
+    assert_eq!(lines[1], "Hub__________________01/02/2026_10:30__");
+    assert_eq!(lines[2], "0.000000");
+    assert_eq!(
+        &lines[18..22],
+        ["1", "test", &format_f(run.world.time()), "1"]
+    );
+    assert_eq!(lines[26], "1.000000", "_cl_playerclass");
+    assert_eq!(&lines[27..], ["5", "7"]);
+    // clients.gip is gone: a restart restore puts the player in anew.
+    let mut again = next_level(SOURCE, "", &mut run);
+    again
+        .world
+        .arrive(&progs(&bytes), None, Arrival::Restore)
+        .unwrap();
+    again.connect();
+    assert_eq!(again.world.float(P, "health"), 100.0);
+    run.world.set_float_field(P, "health", 0.0);
+    assert_eq!(
+        run.world.save_hexen2_game(&progs(&bytes), &stamp()),
+        Err(SaveError::DeadPlayer)
+    );
+}
+
+// spec H2-16.8: load empties the hub, reads info.dat into the settings and masks and puts the
+// save's levels in the hub; then the level is restored, edict 1's class is the client's, the
+// server pauses and the player enters with no spawn function
+#[test]
+fn hexen2_load_game() {
+    let v112 = |source: &str, entities: &str, options: LoadOptions| {
+        let progs = compile_hexen2_as(
+            SystemDefs::HEXEN2_V112,
+            H2_PROGS_V112_CRC,
+            &format!("{H2_BUILTINS}{source}"),
+        );
+        running_from(&hexen2_ledge(), progs, entities, Vec::new(), options)
+    };
+    let mut run = v112(
+        SOURCE,
+        &entity("thing", "0 0 64", ""),
+        LoadOptions::default(),
+    );
+    run.connect();
+    run.frames(3, 0.1).unwrap();
+    run.world.set_float_field(P, "health", 44.0);
+    run.world.set_float_field(P, "playerclass", 3.0);
+    run.world
+        .builtins
+        .mock
+        .engine_mut()
+        .objectives
+        .set_masks([5, 7]);
+    let bytes = run.progs.clone();
+    let save = run
+        .world
+        .save_hexen2_game(&progs(&bytes), &stamp())
+        .unwrap();
+    let mut host = run.world.host_state();
+    host.objectives = Some([1, 1]);
+    let map = host
+        .load_hexen2_game(&save, ObjectiveMasks::Required)
+        .unwrap();
+    assert_eq!(map, "test");
+    assert_eq!(host.objectives, Some([5, 7]));
+    assert_eq!(host.cvars.text("skill"), Some("1"));
+    assert_eq!(host.cvars.value("deathmatch"), Some(0.0));
+    let state = SavedLevel::read(host.saved_level("test").unwrap()).unwrap();
+    let options = LoadOptions {
+        host: Some(host),
+        ..LoadOptions::default()
+    };
+    let mut next = v112(SOURCE, "", options);
+    next.world
+        .arrive(&progs(&bytes), Some(&state), Arrival::Load)
+        .unwrap();
+    assert!(next.world.builtins.paused);
+    assert_eq!(next.world.setting_text("_cl_playerclass"), Some("3.000000"));
+    assert_eq!(float_global(&next, "cl_playerclass"), 3.0);
+    assert_eq!(next.world.builtins.mock.engine().objectives.masks(), [5, 7]);
+    next.connect();
+    assert_eq!(next.world.float(P, "health"), 44.0, "no PutClientInServer");
+    assert_eq!(
+        next.world.arrive(&progs(&bytes), None, Arrival::Load),
+        Err(SaveError::Unreadable)
+    );
+}
+
+// spec H2-16.8: info.dat's fields must read, the masks only for the mission pack; a setting
+// below 0 is left at 0, a mask that does not read keeps the one before, and a float skill is
+// rounded as (int)(tempf + 0.1)
+#[test]
+fn hexen2_load_game_info() {
+    let parms = "0\n".repeat(16);
+    let info = |tail: &str| Hexen2Save {
+        info: format!("5\nc\n{parms}1.95\ndemo1\n3\n1\n-1\n1\n2\n0\n4\n{tail}").into_bytes(),
+        files: [
+            ("demo1.gip".to_owned(), b"5\n".to_vec()),
+            ("x.txt".to_owned(), Vec::new()),
+        ]
+        .into_iter()
+        .collect(),
+    };
+    let mut host = level().world.host_state();
+    host.objectives = Some([8, 9]);
+    assert_eq!(
+        host.clone()
+            .load_hexen2_game(&info("1\n"), ObjectiveMasks::Required),
+        Err(SaveError::Unreadable)
+    );
+    let map = host
+        .load_hexen2_game(&info("1\n"), ObjectiveMasks::Optional)
+        .unwrap();
+    assert_eq!(map, "demo1");
+    assert_eq!(host.cvars.text("skill"), Some("2"));
+    assert_eq!(host.cvars.value("deathmatch"), Some(0.0));
+    assert_eq!(host.cvars.value("coop"), Some(1.0));
+    assert_eq!(host.cvars.value("teamplay"), Some(2.0));
+    assert_eq!(host.cvars.value("_cl_playerclass"), Some(4.0));
+    assert_eq!(host.objectives, Some([1, 9]));
+    assert_eq!(host.saved_level("demo1"), Some(&b"5\n"[..]));
+    assert_eq!(host.saved_level("x.txt"), None);
+    for bad in ["4\n", "5\nc\n", &format!("5\nc\n{parms}1\ndemo1\n3\n1\n")] {
+        let save = Hexen2Save {
+            info: bad.as_bytes().to_vec(),
+            files: BTreeMap::new(),
+        };
+        let expected = if bad == "4\n" {
+            SaveError::Version(4)
+        } else {
+            SaveError::Unreadable
+        };
+        assert_eq!(
+            host.load_hexen2_game(&save, ObjectiveMasks::Optional),
+            Err(expected),
+            "{bad}"
+        );
+    }
+}
+
+// spec H2-16.8: a level change keeps the objectives; a new game sets them as Host_Map_f does
+#[test]
+fn hexen2_objectives_carry_over_a_level_change() {
+    let mut first = level();
+    first
+        .world
+        .builtins
+        .mock
+        .engine_mut()
+        .objectives
+        .set_masks([3, 4]);
+    let next = next_level(SOURCE, "", &mut first);
+    assert_eq!(next.world.builtins.mock.engine().objectives.masks(), [3, 4]);
+    let mut host = first.world.host_state();
+    host.new_game();
+    let options = LoadOptions {
+        host: Some(host),
+        ..LoadOptions::default()
+    };
+    let fresh = hexen2_with(&hexen2_ledge(), SOURCE, "", Vec::new(), options);
+    assert_eq!(
+        fresh.world.builtins.mock.engine().objectives.masks(),
+        [0, 0]
+    );
+}
+
+// spec H2-16.8: Hexen II refuses a save name that starts with a dot or has two, and prints
+// save's use with no single name
+#[test]
+fn hexen2_save_names() {
+    let mut run = level();
+    for (name, said) in [
+        (".x", "Invalid save name."),
+        ("a..b", "Invalid save name."),
+        ("a b", "save <savename> : save a game"),
+    ] {
+        run.world.console(&format!("save {name}\n"));
+        let bytes = run.progs.clone();
+        run.world.execute_console(&progs(&bytes));
+        let printed: Vec<String> = run
+            .world
+            .take_console_output()
+            .iter()
+            .map(|line| String::from_utf8_lossy(line).into_owned())
+            .collect();
+        assert_eq!(printed, [said]);
+        assert_eq!(run.world.take_host_command(), None);
+    }
+    run.world.console("save s1\n");
+    let bytes = run.progs.clone();
+    run.world.execute_console(&progs(&bytes));
+    assert_eq!(
+        run.world.take_host_command(),
+        Some(HostCommand::Save("s1".to_owned()))
+    );
+}
+
+// spec H2-16.7: a client entering reads its own edict alone from the clients the level was
+// arrived with
+#[test]
+fn hexen2_each_client_restores_its_own_edict() {
+    let two = LoadOptions {
+        maxplayers: crate::MaxPlayers::new(2),
+        ..LoadOptions::default()
+    };
+    let things = entity("thing", "0 0 64", "");
+    let mut first = hexen2_with(&hexen2_ledge(), SOURCE, &things, Vec::new(), two);
+    first.connect();
+    first.connect();
+    first.world.set_float_field(P, "health", 33.0);
+    first.world.set_float_field(P + 1, "health", 22.0);
+    leave_unit(&mut first);
+    let mut next = next_level(SOURCE, &things, &mut first);
+    let bytes = next.progs.clone();
+    next.world
+        .arrive(&progs(&bytes), None, Arrival::Unit)
+        .unwrap();
+    next.connect();
+    assert_eq!(next.world.float(P, "health"), 33.0);
+    assert_eq!(next.world.float(P + 1, "health"), 0.0);
 }

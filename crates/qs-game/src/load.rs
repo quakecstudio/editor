@@ -30,8 +30,8 @@ use qs_sim::quakeworld_client::Collision;
 use qs_sim::rerelease::patch_builtins;
 use qs_sim::spawn::LoadError;
 use qs_sim::{
-    Arrival, ClientId, HostState, LoadOptions, Room, SaveGame, SavedLevel, SpawnParms, World,
-    WorldError,
+    Arrival, ClientId, Hexen2Save, HostState, LoadOptions, ObjectiveMasks, Room, SaveGame,
+    SavedLevel, SpawnParms, World, WorldError,
 };
 use qs_vfs::zip::Zip;
 use qs_vfs::{Element, FS_GAMENAME, LoadedFile, QW_GAMENAME, StdFs, Vfs};
@@ -678,6 +678,14 @@ impl Args {
                 }
                 acted
             }
+            HostAction::Save(name) if game.world().game() == qc_progs::Game::Hexen2 => {
+                self.save_hexen2(game, &name);
+                Acted::Stay
+            }
+            HostAction::Load(name) if game.world().game() == qc_progs::Game::Hexen2 => {
+                let acted = self.load_hexen2(game, &name, (demos, client));
+                Self::loaded_or_stayed(acted, game, (demos, client))
+            }
             HostAction::Save(name) => {
                 let path = self.save_path(&name);
                 game.console_line(&format!("Saving game to {}...\n", path.display()));
@@ -703,9 +711,7 @@ impl Args {
                         return Acted::Stay;
                     }
                 };
-                let mut host = game.world().host_state();
-                // H2-16.7: `Host_Loadgame_f` empties Hexen II's hub.
-                host.clear_hub();
+                let host = game.world().host_state();
                 // `Host_Loadgame_f`: "`CL_Disconnect_f ();`" first.
                 demos.before_level(Connection::New, game, client);
                 let recorder = Some(demos.recorder());
@@ -726,6 +732,119 @@ impl Args {
             }
             HostAction::Quit => Acted::Quit,
         }
+    }
+
+    /// Hexen II's `Host_Savegame_f` (H2-16.8): the game saved to the directory `name` in the
+    /// game directory, its old `.gip` files removed, then each level the hub kept and
+    /// `info.dat` written; what fails is printed.
+    fn save_hexen2(&self, game: &mut Game, name: &str) {
+        let Some(save) = game.save_hexen2() else {
+            return;
+        };
+        let dir = self.hexen2_save_dir(name);
+        if std::fs::create_dir_all(&dir).is_err() {
+            game.console_line("Unable to create save directory\n");
+            return;
+        }
+        game.console_line(&format!("Saving game to {}...\n", dir.display()));
+        let written = Self::remove_gip_files(&dir).and_then(|()| {
+            save.files
+                .iter()
+                .try_for_each(|(file, text)| std::fs::write(dir.join(file), text))?;
+            std::fs::write(dir.join(HEXEN2_INFO), &save.info)
+        });
+        if written.is_err() {
+            game.console_line("Host_Savegame_f: The game could not be saved properly!\n");
+        }
+    }
+
+    /// Hexen II's `Host_Loadgame_f` (H2-16.8): `info.dat` and the `.gip` files of the
+    /// directory `name` read, the host's hub replaced by them, and the saved map loaded with
+    /// its level restored.
+    fn load_hexen2(
+        &self,
+        game: &mut Game,
+        name: &str,
+        (demos, client): (&mut Demos, &mut Client),
+    ) -> Acted {
+        let dir = self.hexen2_save_dir(name);
+        game.console_line(&format!("Loading game from {}...\n", dir.display()));
+        let Ok(info) = std::fs::read(dir.join(HEXEN2_INFO)) else {
+            game.console_line("Host_Loadgame_f: ERROR: couldn't open savefile\n");
+            return Acted::Stay;
+        };
+        let files = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let file = entry.file_name().into_string().ok()?;
+                let text = file
+                    .ends_with(".gip")
+                    .then(|| std::fs::read(entry.path()).ok())??;
+                Some((file, text))
+            })
+            .collect();
+        let save = Hexen2Save { info, files };
+        let masks = if self.is_portals() {
+            ObjectiveMasks::Required
+        } else {
+            ObjectiveMasks::Optional
+        };
+        let mut host = game.world().host_state();
+        let map = match host.load_hexen2_game(&save, masks) {
+            Ok(map) => map,
+            Err(error) => {
+                game.console_line(&format!("{error}\n"));
+                return Acted::Stay;
+            }
+        };
+        // `Host_Loadgame_f`: "`CL_Disconnect();`" first.
+        demos.before_level(Connection::New, game, client);
+        let entry = Entry {
+            spot: None,
+            arrival: Some(Arrival::Load),
+        };
+        match self.load_map(
+            &map,
+            None,
+            Start::Kept(Box::new(host)),
+            (None, None, entry),
+            Some(demos.recorder()),
+        ) {
+            Ok(loaded) => Acted::Load(Box::new(loaded)),
+            Err(error) => {
+                game.console_line(&format!("{error}\n"));
+                Acted::Stay
+            }
+        }
+    }
+
+    /// `FS_MakePath (FS_USERDIR, ..., name)`: a Hexen II saved game's directory, under the
+    /// game directory.
+    fn hexen2_save_dir(&self, name: &str) -> PathBuf {
+        let mut path = self.game_dir().into_os_string();
+        path.push("/");
+        path.push(name);
+        PathBuf::from(path)
+    }
+
+    /// `Host_RemoveGIPFiles (savename)`: every `.gip` file in `dir` removed.
+    fn remove_gip_files(dir: &Path) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)?.flatten() {
+            if entry.file_name().to_string_lossy().ends_with(".gip") {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the game played is Hexen II's mission pack, `gameflags & GAME_PORTALS`: its
+    /// directory is `portals`.
+    fn is_portals(&self) -> bool {
+        self.game_dir()
+            .file_name()
+            .is_some_and(|dir| dir.eq_ignore_ascii_case("portals"))
     }
 
     /// Loads `next`, its spawning watched by `watched`'s breakpoints when given (WORLD-9.7);
@@ -1405,6 +1524,9 @@ impl Start {
         }
     }
 }
+
+/// A Hexen II saved game's description, beside its `.gip` files (H2-16.8).
+const HEXEN2_INFO: &str = "info.dat";
 
 /// How a level is entered: Hexen II's start spot (H2-16.1) and how its clients come to a
 /// level the hub may keep (H2-16.7). The default is a level spawned anew with no spot.

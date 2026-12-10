@@ -155,7 +155,12 @@ pub(crate) fn compile_with_lines(source: &str) -> (Vec<u8>, Vec<i32>) {
 /// 1.11's system definitions, `cvar`
 /// and an empty body for each entry point the source does not define, its header CRC set to 38488 so it loads as Hexen II 1.11's (H2-1.1).
 pub(crate) fn compile_hexen2(source: &str) -> Vec<u8> {
-    let defs = SystemDefs::HEXEN2_V111;
+    compile_hexen2_as(SystemDefs::HEXEN2_V111, qc_progs::H2_PROGS_V111_CRC, source)
+}
+
+/// [`compile_hexen2`] after `defs`, the header's CRC set to `crc`: the mission pack's with its
+/// 1.12 definitions and CRC.
+pub(crate) fn compile_hexen2_as(defs: SystemDefs, crc: i32, source: &str) -> Vec<u8> {
     // H2-3.3: Hexen II's calls pass their first two arguments in the CALL's operands.
     let mut text = String::from("#pragma target hexen2\n");
     for var in defs.globals() {
@@ -187,8 +192,7 @@ pub(crate) fn compile_hexen2(source: &str) -> Vec<u8> {
     let compiled = compile_module(&mut db, &input, |_| "t.qc".to_owned())
         .unwrap_or_else(|e| panic!("{source:?} did not compile: {e:?}"));
     let mut bytes = qc_progs::write(&compiled.progs).unwrap();
-    bytes[PROGS_CRC_OFFSET..PROGS_CRC_OFFSET + 4]
-        .copy_from_slice(&qc_progs::H2_PROGS_V111_CRC.to_le_bytes());
+    bytes[PROGS_CRC_OFFSET..PROGS_CRC_OFFSET + 4].copy_from_slice(&crc.to_le_bytes());
     bytes
 }
 
