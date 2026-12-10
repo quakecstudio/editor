@@ -157,8 +157,9 @@ fn compare(
         return Ok(false);
     }
     println!(
-        "ok    sim-diff {}: {frames} frames the same in id's server and qs-sim",
-        script.display()
+        "ok    sim-diff {}: {frames} frames the same in {} and qs-sim",
+        script.display(),
+        server.server_name()
     );
     Ok(true)
 }

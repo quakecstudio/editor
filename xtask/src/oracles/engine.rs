@@ -60,6 +60,15 @@ impl Game {
         }
     }
 
+    /// The oracle's server, as a report names it: id's, id's `qwsv` or uHexen2's.
+    pub(crate) const fn server_name(self) -> &'static str {
+        match self {
+            Self::Quake => "id's server",
+            Self::QuakeWorld => "id's qwsv",
+            Self::Hexen2 => "uHexen2's server",
+        }
+    }
+
     /// Where the run whose trace is `trace` writes its signon schedule: QuakeWorld's only.
     pub(crate) fn signon(self, trace: &Path) -> Option<PathBuf> {
         match self {
