@@ -21,7 +21,9 @@ use qc_vm::{H2_RAND_MAX, Machine, NoObserver, ServerState};
 use qc_edict::EdictNumber;
 use qc_progs::{Game, ReadOptions};
 
-use crate::hexen2_effects::{EffectSend, Effects, H2_MAX_EFFECTS};
+use crate::hexen2_effects::{
+    EFFECT_ARGUMENTS, Effect, EffectArguments, EffectParams, EffectSend, Effects, H2_MAX_EFFECTS,
+};
 use crate::hexen2_frames::{FrameCycle, WeaponCycle};
 use crate::hexen2_math::{self, Axes};
 use crate::hexen2_objectives::Objectives;
@@ -1536,17 +1538,23 @@ fn hexen2_movestep() {
     }
 }
 
+/// `starteffect`'s arguments after the type, all zeros.
+const ARGUMENTS: EffectArguments = [[0.0; 3]; EFFECT_ARGUMENTS];
+
 // spec H2-7.1: the effect slots start free, 256 of them
 #[test]
 fn hexen2_effect_slots() {
     let mut effects = Effects::default();
     for n in 0..H2_MAX_EFFECTS {
-        let (slot, _) = effects.start(18, 0.0, 0.0).unwrap();
+        let (slot, _) = effects.start(18, &ARGUMENTS, 0.0, 0.0).unwrap();
         assert_eq!(slot.index(), n);
         assert_eq!(effects.kind(slot), Some(18));
     }
     assert_eq!(
-        effects.start(18, 0.0, 0.0).unwrap_err().to_string(),
+        effects
+            .start(18, &ARGUMENTS, 0.0, 0.0)
+            .unwrap_err()
+            .to_string(),
         "MAX_EFFECTS reached"
     );
 }
@@ -1558,35 +1566,58 @@ fn hexen2_starteffect_slots() {
     let mut effects = Effects::default();
     // Lasting kinds hold their slot; brief ones free it a second on.
     for kind in [1, 2, 3, 18, 43, 44] {
-        _ = effects.start(kind, 5.0, 0.0).unwrap();
+        _ = effects.start(kind, &ARGUMENTS, 5.0, 0.0).unwrap();
     }
-    let (smoke, _) = effects.start(4, 5.0, 0.0).unwrap();
+    let (smoke, _) = effects.start(4, &ARGUMENTS, 5.0, 0.0).unwrap();
     assert_eq!(smoke.index(), 6);
-    assert_eq!(effects.start(15, 5.5, 0.0).unwrap().0.index(), 7);
-    assert_eq!(effects.start(15, 6.0, 0.0).unwrap().0.index(), 6);
+    assert_eq!(
+        effects.start(15, &ARGUMENTS, 5.5, 0.0).unwrap().0.index(),
+        7
+    );
+    assert_eq!(
+        effects.start(15, &ARGUMENTS, 6.0, 0.0).unwrap().0.index(),
+        6
+    );
     for (kind, life) in [(40, 10.0), (55, 3.0), (39, 1.0), (38, 1.0), (62, 1.0)] {
         let mut one = Effects::default();
-        _ = one.start(kind, 5.0, 0.0).unwrap();
-        assert_eq!(one.start(18, 5.0 + life - 0.25, 0.0).unwrap().0.index(), 1);
+        _ = one.start(kind, &ARGUMENTS, 5.0, 0.0).unwrap();
         assert_eq!(
-            one.start(18, 5.0 + life, 0.0).unwrap().0.index(),
+            one.start(18, &ARGUMENTS, 5.0 + life - 0.25, 0.0)
+                .unwrap()
+                .0
+                .index(),
+            1
+        );
+        assert_eq!(
+            one.start(18, &ARGUMENTS, 5.0 + life, 0.0)
+                .unwrap()
+                .0
+                .index(),
             0,
             "{kind}"
         );
     }
     let mut bad = Effects::default();
     for kind in [0, 63, 255] {
-        let error = bad.start(kind, 0.0, 0.0).unwrap_err();
+        let error = bad.start(kind, &ARGUMENTS, 0.0, 0.0).unwrap_err();
         assert_eq!(error.to_string(), "SV_ParseEffect: bad type");
     }
     // A bad type 0 leaves slot 0 free, so 63 takes it and 255 slot 1, and both keep them.
-    assert_eq!(bad.start(18, 0.0, 0.0).unwrap().0.index(), 2);
+    assert_eq!(bad.start(18, &ARGUMENTS, 0.0, 0.0).unwrap().0.index(), 2);
 
     let mut f = Fixture::new(88, 1, &[], 0);
     f.parm(0, Slot::from_f32(256.0 + 15.0));
     f.run(ServerState::Active).unwrap();
     assert_eq!(f.ret().as_f32(), 0.0);
-    assert_eq!(f.engine().effects.start(18, 0.0, 0.0).unwrap().0.index(), 1);
+    assert_eq!(
+        f.engine()
+            .effects
+            .start(18, &ARGUMENTS, 0.0, 0.0)
+            .unwrap()
+            .0
+            .index(),
+        1
+    );
     f.parm(0, Slot::from_f32(99.0));
     assert_eq!(f.error(ServerState::Active), "SV_ParseEffect: bad type");
     assert_eq!(f.ret().as_f32(), 2.0);
@@ -1613,10 +1644,10 @@ fn hexen2_starteffect_messages() {
         (55, 17),
     ] {
         let mut effects = Effects::default();
-        let (_, send) = effects.start(kind, 0.0, 0.0).unwrap();
+        let (_, send) = effects.start(kind, &ARGUMENTS, 0.0, 0.0).unwrap();
         assert_eq!(send, EffectSend::Reliable { bytes }, "{kind}");
         let tested = !matches!(kind, 1 | 43 | 2 | 18 | 44);
-        let (_, scaled) = effects.start(kind, 0.0, 1.0).unwrap();
+        let (_, scaled) = effects.start(kind, &ARGUMENTS, 0.0, 1.0).unwrap();
         let expected = if tested {
             EffectSend::Clients
         } else {
@@ -1633,12 +1664,166 @@ fn hexen2_starteffect_messages() {
     assert_eq!(f.engine().buffers.reliable, 17);
 }
 
+// spec H2-7.2: each kind keeps the arguments SV_ParseEffect copies, its ints and bytes
+// truncated, the mission pack's smoke with framelength 0.05 and its frame, a bone missile's
+// angular velocity its velocity; a bad type keeps none
+// spec H2-7.3: the kinds sent to each client are tested at their own distance
+#[test]
+fn hexen2_starteffect_keeps_its_arguments() {
+    let mut arguments = ARGUMENTS;
+    for (n, argument) in arguments.iter_mut().enumerate() {
+        let n = f32::from(u8::try_from(n).unwrap());
+        *argument = [n + 0.75, n + 10.0, n + 20.0];
+    }
+    fn held(kind: u8, arguments: &EffectArguments) -> (bool, Effect) {
+        let mut effects = Effects::default();
+        let started = effects.start(kind, arguments, 0.0, 0.0);
+        let slot = effects.returned(0.0).unwrap();
+        (started.is_ok(), effects.effect(slot).unwrap())
+    }
+    let [_, p1, p2, p3, p4, _, _, _] = arguments;
+    assert_eq!(
+        held(1, &arguments).1.params(),
+        Some(EffectParams::Rain {
+            min_org: p1,
+            max_org: p2,
+            e_size: p3,
+            dir: p4,
+            color: 5,
+            count: 6,
+            wait: 7.75,
+        })
+    );
+    assert_eq!(
+        held(43, &arguments).1.params(),
+        Some(EffectParams::Snow {
+            min_org: p1,
+            max_org: p2,
+            flags: 3,
+            dir: p4,
+            count: 5,
+        })
+    );
+    assert_eq!(
+        held(2, &arguments).1.params(),
+        Some(EffectParams::Fountain {
+            pos: p1,
+            angle: p2,
+            movedir: p3,
+            color: 4,
+            count: 5,
+        })
+    );
+    assert_eq!(
+        held(3, &arguments).1.params(),
+        Some(EffectParams::Quake {
+            origin: p1,
+            radius: 2.75,
+        })
+    );
+    assert_eq!(
+        held(4, &arguments).1.params(),
+        Some(EffectParams::Smoke {
+            origin: p1,
+            velocity: p2,
+            framelength: 3.75,
+            frame: 0.0,
+        })
+    );
+    assert_eq!(
+        held(42, &arguments).1.params(),
+        Some(EffectParams::Smoke {
+            origin: p1,
+            velocity: p2,
+            framelength: 0.05,
+            frame: 3.75,
+        })
+    );
+    for kind in [10, 18, 38] {
+        assert_eq!(
+            held(kind, &arguments).1.params(),
+            Some(EffectParams::Burst { origin: p1 })
+        );
+    }
+    assert_eq!(
+        held(44, &arguments).1.params(),
+        Some(EffectParams::GravityWell {
+            origin: p1,
+            color: 2,
+            lifetime: 3.75,
+        })
+    );
+    assert_eq!(
+        held(39, &arguments).1.params(),
+        Some(EffectParams::TeleporterBody {
+            origin: p1,
+            velocity: p2,
+            skin: 3.75,
+        })
+    );
+    assert_eq!(
+        held(41, &arguments).1.params(),
+        Some(EffectParams::Missile {
+            origin: p1,
+            velocity: p2,
+            angle: p3,
+            avelocity: p2,
+        })
+    );
+    arguments[2][0] = 258.0;
+    assert_eq!(
+        held(55, &arguments).1.params(),
+        Some(EffectParams::Chunk {
+            origin: p1,
+            kind: 2,
+            src_vel: p3,
+            count: 4,
+        })
+    );
+    let (started, bad) = held(99, &arguments);
+    assert!(!started);
+    assert_eq!((bad.kind(), bad.params()), (99, None));
+    for (kind, distance) in [
+        (3, Some(700.0)),
+        (4, Some(250.0)),
+        (15, Some(250.0)),
+        (38, Some(350.0)),
+        (39, Some(350.0)),
+        (40, Some(600.0)),
+        (55, Some(600.0)),
+        (1, None),
+        (43, None),
+        (2, None),
+        (18, None),
+        (44, None),
+        (99, None),
+    ] {
+        let test = held(kind, &arguments).1.test();
+        assert_eq!(test.map(|(_, d)| d), distance, "{kind}");
+        if let Some((origin, _)) = test {
+            assert_eq!(origin, p1, "{kind}");
+        }
+    }
+    let mut effects = Effects::default();
+    assert_eq!(effects.returned(256.0), None);
+    assert_eq!(effects.returned(-1.0), None);
+    for kind in [18, 44, 4] {
+        _ = effects.start(kind, &arguments, 0.0, 0.0);
+    }
+    _ = effects.end(1);
+    let held: Vec<_> = effects
+        .held()
+        .map(|(slot, effect)| (slot.index(), effect.kind()))
+        .collect();
+    assert_eq!(held, [(0, 18), (2, 4)]);
+}
+
 // spec H2-7.4: endeffect frees a taken slot and sends 2 bytes; a free slot, or one outside
 // the array, is left alone
 #[test]
 fn hexen2_endeffect() {
     let mut f = Fixture::new(89, 2, &[], 0);
-    let (slot, _) = f.engine().effects.start(18, 0.0, 0.0).unwrap();
+    let (slot, _) = f.engine().effects.start(18, &ARGUMENTS, 0.0, 0.0).unwrap();
     f.parm(0, Slot::from_f32(7.0)).parm(1, Slot::from_f32(0.5));
     f.run(ServerState::Active).unwrap();
     assert_eq!(f.engine().effects.kind(slot), Some(0));

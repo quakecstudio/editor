@@ -7,6 +7,8 @@
     reason = "test code: a missing message is a failed test"
 )]
 
+use std::fmt::Write as _;
+
 use qc_builtins::hexen2_strings::HostStrings;
 use qs_vfs::{GameEdition, Hexen2Edition, MissionPack};
 
@@ -838,6 +840,68 @@ const SU_VELOCITY1: i16 = 32;
 const SU_WEAPON: i16 = 16_384;
 const SU_IDEALROLL: i16 = 256;
 
+// spec H2-13.14: each view field that differs from the last sent sets its own bit, the punch
+// and the velocity each axis, written in their order; FL_ONGROUND sets the ground's; the turn
+// adds each view field in order, one each third client data, round again after the twelfth
+#[test]
+fn hexen2_clientdata_sends_each_view_field() {
+    let entities = entity("thing", "10 20 30", "");
+    let mut run = hexen2_with(
+        &hexen2_ledge(),
+        SCENE,
+        &entities,
+        Vec::new(),
+        hexen2_host(&[]),
+    );
+    run.connect();
+    sent(&mut run);
+    with_call(&mut run, |call| {
+        call.set_vector(1, "punchangle", [1.0, 2.0, 3.0]);
+        call.set_vector(1, "velocity", [16.0, 32.0, 48.0]);
+    });
+    // The second client data, the spawn's the first.
+    let (data, _) = clientdata(&mut run);
+    assert_eq!(data, [15, 252, 0, 1, 1, 2, 2, 3, 3]);
+    // The third: nothing changed, the turn's ideal pitch.
+    let (data, _) = clientdata(&mut run);
+    assert_eq!(data, [15, 2, 0, 0]);
+    for (name, value) in [
+        ("idealpitch", 5.0),
+        ("idealroll", 6.0),
+        ("weaponframe", 7.0),
+        ("armorvalue", 8.0),
+    ] {
+        run.world.set_float_field(1, name, value);
+    }
+    with_call(&mut run, |call| {
+        call.set_vector(1, "view_ofs", [0.0, 0.0, 9.0])
+    });
+    let (data, _) = clientdata(&mut run);
+    // SU_VIEWHEIGHT, SU_IDEALPITCH, SU_IDEALROLL, SU_WEAPONFRAME and SU_ARMOR.
+    assert_eq!(data, [15, 3, 49, 9, 5, 6, 7, 8]);
+    // On the ground, SV_SetIdealPitch levels the ideal pitch to 0, which is sent too.
+    run.world.set_float_field(1, "flags", 8.0 + 512.0);
+    let (data, _) = clientdata(&mut run);
+    assert_eq!(data, [15, 2, 4, 0]);
+    let mut turn = Vec::new();
+    for n in 6..=41 {
+        let (data, _) = clientdata(&mut run);
+        let mut r = Reader::new(&data);
+        assert_eq!(r.byte(), 15);
+        let bits = r.short();
+        assert_eq!(bits & SU_ONGROUND, SU_ONGROUND, "{n}");
+        if n % 3 == 0 {
+            turn.push(bits & !SU_ONGROUND);
+        } else {
+            assert_eq!(bits, SU_ONGROUND, "{n}");
+        }
+    }
+    assert_eq!(turn, [256, 32, 64, 128, 4, 8, 16, 4096, 8192, 16_384, 1, 2]);
+}
+
+/// `SU_ONGROUND`.
+const SU_ONGROUND: i16 = 1024;
+
 // spec H2-13.14: the spawn message's client data sends every view field, then the whole
 // inventory, its eight bytes of bits all set; after that only what differs from the last
 // sent, a field in turn each third time, and svc_update_inv on the client's message only for
@@ -937,4 +1001,290 @@ fn hexen2_ideal_pitch_skips_flyers() {
         assert_eq!(run.world.float(1, "idealpitch"), pitch, "{movetype}");
         assert_eq!(run.world.float(1, "hull"), 3.0);
     }
+}
+
+/// The message builtins of Hexen II's that write what Quake's do not, a precache of `a.wav`
+/// then 260 more sounds, and a static entity and an ambient sound in the signon.
+fn message_builtins() -> String {
+    let precaches: String = (0..260).fold(String::new(), |mut all, n| {
+        write!(all, "precache_sound(\"s{n}.wav\"); ").unwrap();
+        all
+    });
+    format!(
+        "string(string s) precache_sound = #19;
+entity(entity e) nextent = #47;
+void(entity e, float chan, string samp, float vol, float atten) sound = #8;
+void(entity e, float chan) updateSoundPos = #105;
+void(entity e, float chan) stopSound = #106;
+void(vector org, vector dmin, vector dmax, float color, float effect, float count) particle2 = #42;
+void(vector org, vector box, float color, float effect, float count) particle3 = #85;
+void(vector org, float radius, float color, float effect, float count) particle4 = #86;
+void(vector mn, vector mx, vector size, vector dir, float color, float count) rain_go = #80;
+void(vector org, float color, float radius, float counter) particleexplosion = #81;
+void() doWhiteFlash = #104;
+float(float type, ...) starteffect = #88;
+void(float to, float slot) endeffect = #89;
+void(vector pos, string samp, float vol, float atten) ambientsound = #74;
+void(float to, float index) plaque_draw = #79;
+void(float style, float value) lightstylestatic = #5;
+void(entity e) makestatic = #69;
+float smoke;
+void() worldspawn = {{ precache_sound(\"a.wav\"); {precaches}
+    local entity e; e = spawn(); setmodel(e, \"maps/test.bsp\"); e.frame = 2; e.colormap = 3;
+    e.skin = 1; e.scale = 0.5; e.drawflags = 4; e.abslight = 0.5; setorigin(e, '8 16 24');
+    e.angles = '0 90 0'; makestatic(e); ambientsound('8 16 24', \"s259.wav\", 0.5, 2); }};
+void() noises = {{ local entity c; c = nextent(world);
+    sound(c, 3, \"a.wav\", 0.5, 2); sound(c, 1, \"s259.wav\", 1, 1);
+    sound(c, 2, \"misc/null.wav\", 1, 1); updateSoundPos(c, 4); stopSound(c, 5); }};
+void() bursts = {{ particle2('1 2 3', '0.5 0 0', '0 0 0.25', 300, 4, 5);
+    particle3('1 2 3', '7 8 9.9', 300, 4, 5); particle4('1 2 3', 12.7, 300, 4, 5);
+    rain_go('8 16 24', '32 40 48', '1 2 3', '45.9 90 0', 300, 7);
+    particleexplosion('1 2 3', 300, 400, 500); doWhiteFlash(); plaque_draw(2, 0);
+    lightstylestatic(3, 30); }};
+void() start_effects = {{ starteffect(3, '8 0 0', 300); smoke = starteffect(4, '8 0 0', '1 2 3', 0.5);
+    starteffect(18, '8 0 0'); starteffect(4, '1000 0 0', '1 2 3', 0.5); }};
+void() end_effects = {{ endeffect(0, smoke); endeffect(0, smoke); }};
+"
+    )
+}
+
+/// Runs progs function `name` once.
+fn call_named(run: &mut Running, name: &str) {
+    with_call(run, |call| {
+        let progs = call.context.progs();
+        let function = progs
+            .functions()
+            .iter()
+            .position(|f| progs.string(f.s_name) == Some(name.as_bytes()))
+            .unwrap();
+        call.run(i32::try_from(function).unwrap()).unwrap();
+    });
+}
+
+/// The server's unreliable datagram, emptied, and its reliable one.
+fn server_datagrams(run: &mut Running) -> (Vec<u8>, Vec<u8>) {
+    let messages = &mut run.world.builtins.messages;
+    (messages.datagram.take(), messages.reliable_datagram.take())
+}
+
+/// Sound `name`'s precache entry.
+fn sound_index(run: &Running, name: &str) -> u8 {
+    let engine = run.world.builtins.mock.engine();
+    let index = engine
+        .precache_index(qc_builtins::Precache::Sound, name)
+        .unwrap();
+    u8::try_from(index & 255).unwrap()
+}
+
+/// `8 16 24` and `1 2 3` as coordinates.
+const COORDS_8_16_24: [u8; 6] = [64, 0, 128, 0, 192, 0];
+const COORDS_1_2_3: [u8; 6] = [8, 0, 16, 0, 24, 0];
+
+// spec H2-13.16: sound sends its number less 256 with SND_OVERFLOW past 255, the entity and
+// channel a short; misc/null.wav stops the channel; updatesoundpos and stopsound send the
+// entity and channel, the first with the entity's centre
+#[test]
+fn hexen2_sounds() {
+    let mut run = scene(&[], &message_builtins());
+    server_datagrams(&mut run);
+    call_named(&mut run, "noises");
+    let (datagram, _) = server_datagrams(&mut run);
+    let a = sound_index(&run, "a.wav");
+    let s259 = sound_index(&run, "s259.wav");
+    // The client's centre, its origin 0 0 40.
+    let centre = [0, 0, 0, 0, 64, 1];
+    let mut expected = vec![6, 3, 127, 128, 11, 0, a];
+    expected.extend(centre);
+    expected.extend([6, 4, 9, 0, s259]);
+    expected.extend(centre);
+    expected.extend([16, 10, 0, 53, 12, 0]);
+    expected.extend(centre);
+    expected.extend([16, 13, 0]);
+    assert_eq!(datagram, expected);
+    assert!(sound_index(&run, "s259.wav") < 10, "s259.wav is past 255");
+}
+
+// spec H2-13.16: particle2's floats, particle3's bytes and particle4's radius byte, each then
+// the colour short, the count and the effect; rain_go's corner, size and the direction's ints
+// as angles; particleexplosion's shorts; the white flash and the plaque reliable; a static
+// lightstyle to each client
+#[test]
+fn hexen2_particles_and_flashes() {
+    let mut run = scene(&[], &message_builtins());
+    server_datagrams(&mut run);
+    sent(&mut run);
+    call_named(&mut run, "bursts");
+    let (datagram, reliable) = server_datagrams(&mut run);
+    let mut expected = vec![34];
+    expected.extend(COORDS_1_2_3);
+    for f in [0.5_f32, 0.0, 0.0, 0.0, 0.0, 0.25] {
+        expected.extend(f.to_le_bytes());
+    }
+    expected.extend([44, 1, 5, 4, 38]);
+    expected.extend(COORDS_1_2_3);
+    expected.extend([7, 8, 9, 44, 1, 5, 4, 39]);
+    expected.extend(COORDS_1_2_3);
+    expected.extend([12, 44, 1, 5, 4, 21]);
+    // The minimum's x and y and the maximum's z, 8 16 48.
+    expected.extend([64, 0, 128, 0, 128, 1]);
+    expected.extend(COORDS_1_2_3);
+    // 45 and 90 degrees.
+    expected.extend([32, 64, 44, 1, 7, 0, 45]);
+    expected.extend(COORDS_1_2_3);
+    expected.extend([44, 1, 144, 1, 244, 1]);
+    assert_eq!(datagram, expected);
+    assert_eq!(reliable, b"\x09wf\n\x00\x2c\x00\x00");
+    let message = run
+        .world
+        .builtins
+        .messages
+        .clients
+        .get_mut(ClientId::FIRST)
+        .unwrap()
+        .message
+        .take();
+    assert_eq!(message, b"\x0c\x03z\x00", "the last style, z");
+}
+
+// spec H2-13.16: makestatic sends the model a short, the frame, colormap and skin, the scale,
+// drawflags and abslight bytes, then each axis's coordinate and angle; ambientsound's sound
+// is a short
+#[test]
+fn hexen2_statics() {
+    let run = scene(&[], &message_builtins());
+    let signon = run.world.builtins.messages.signon.bytes();
+    let mut stat = vec![20, 1, 0, 2, 3, 1, 50, 4, 127];
+    for (coord, angle) in [([64, 0], 0), ([128, 0], 64), ([192, 0], 0)] {
+        stat.extend(coord);
+        stat.push(angle);
+    }
+    assert!(signon.windows(stat.len()).any(|w| w == stat), "{signon:?}");
+    let s259 = sound_index(&run, "s259.wav");
+    let mut ambient = vec![29];
+    ambient.extend(COORDS_8_16_24);
+    ambient.extend([s259, 1, 127, 128]);
+    assert!(
+        signon.windows(ambient.len()).any(|w| w == ambient),
+        "{signon:?}"
+    );
+}
+
+/// The effects [`message_builtins`]' `start_effects` starts, in slots 0 to 3.
+fn effect_bytes(slot: u8) -> Vec<u8> {
+    let at_8 = [64, 0, 0, 0, 0, 0];
+    let mut bytes = vec![42, slot];
+    match slot {
+        0 => {
+            bytes.push(3);
+            bytes.extend(at_8);
+            bytes.extend(300.0_f32.to_le_bytes());
+        }
+        1 | 3 => {
+            bytes.push(4);
+            if slot == 1 {
+                bytes.extend(at_8);
+            } else {
+                bytes.extend([64, 31, 0, 0, 0, 0]);
+            }
+            for f in [1.0_f32, 2.0, 3.0, 0.5, 0.0] {
+                bytes.extend(f.to_le_bytes());
+            }
+        }
+        _ => {
+            bytes.push(18);
+            bytes.extend(at_8);
+        }
+    }
+    bytes
+}
+
+// spec H2-13.17: an effect started goes to the reliable datagram; with sv_ce_scale above 0 a
+// kind tested goes to each active client within its distance times the scale, on its own
+// datagram, which the next datagram carries after the server's and empties; endeffect of a
+// taken slot sends svc_end_effect; a spawning client is sent every effect held
+#[test]
+fn hexen2_effects_go_where_they_are_seen() {
+    let mut run = scene(&[], &message_builtins());
+    server_datagrams(&mut run);
+    call_named(&mut run, "start_effects");
+    let (_, reliable) = server_datagrams(&mut run);
+    assert_eq!(reliable, [0, 1, 2, 3].map(effect_bytes).concat());
+    call_named(&mut run, "end_effects");
+    assert_eq!(
+        server_datagrams(&mut run).1,
+        [43, 1],
+        "the second end finds it free"
+    );
+    let held = with_call(&mut run, |call| call.hexen2_update_effects()).unwrap();
+    assert_eq!(held, [0, 2, 3].map(effect_bytes).concat());
+    // The spawn message carries them after the stats, before svc_setangle.
+    sent(&mut run);
+    with_call(&mut run, |call| call.spawn_message(ClientId::FIRST)).unwrap();
+    let spawn = run
+        .world
+        .builtins
+        .messages
+        .clients
+        .get_mut(ClientId::FIRST)
+        .unwrap()
+        .message
+        .take();
+    let at = spawn
+        .windows(held.len())
+        .position(|w| w == held)
+        .expect("the effects");
+    assert_eq!(spawn.get(at + held.len()), Some(&10), "svc_setangle");
+
+    let mut run = scene(&[("sv_ce_scale", "1")], &message_builtins());
+    server_datagrams(&mut run);
+    call_named(&mut run, "start_effects");
+    let (_, reliable) = server_datagrams(&mut run);
+    assert_eq!(reliable, effect_bytes(2), "the rider's death is not tested");
+    let own = [0, 1].map(effect_bytes).concat();
+    let hexen2 = |run: &mut Running| {
+        run.world
+            .builtins
+            .messages
+            .clients
+            .get_mut(ClientId::FIRST)
+            .unwrap()
+            .hexen2_mut()
+            .unwrap()
+            .datagram
+            .bytes()
+            .to_vec()
+    };
+    assert_eq!(hexen2(&mut run), own, "the far smoke is not sent");
+    let datagram = with_call(&mut run, |call| call.client_datagram(ClientId::FIRST)).unwrap();
+    assert!(datagram.ends_with(&own));
+    assert!(hexen2(&mut run).is_empty());
+
+    // A quarter of the distance: the quake's 175 reaches the client, 40.8 away, and the
+    // smoke's 62.5 does too; with sv_ce_max_size 10 the first fills the datagram.
+    let mut run = scene(
+        &[("sv_ce_scale", "0.25"), ("sv_ce_max_size", "10")],
+        &message_builtins(),
+    );
+    call_named(&mut run, "start_effects");
+    assert_eq!(hexen2(&mut run), effect_bytes(0));
+    let mut run = scene(&[("sv_ce_scale", "0.1")], &message_builtins());
+    call_named(&mut run, "start_effects");
+    assert_eq!(hexen2(&mut run), effect_bytes(0), "25 does not reach 40.8");
+}
+
+// spec H2-13.15: the datagrams and the signon hold 16384 bytes, a client's message 20000
+#[test]
+fn hexen2_buffers_are_its_own() {
+    let mut run = scene(&[], "");
+    let messages = &mut run.world.builtins.messages;
+    assert_eq!(
+        [
+            messages.datagram.max(),
+            messages.reliable_datagram.max(),
+            messages.signon.max()
+        ],
+        [16_384; 3]
+    );
+    let slot = messages.clients.get_mut(ClientId::FIRST).unwrap();
+    assert_eq!(slot.message.max(), 20_000);
 }

@@ -26,7 +26,7 @@ use super::{
     write_return_string, write_return_vector, write_system_vector,
 };
 use crate::error::{BuiltinError, FatalError, Puzzle, RuntimeError};
-use crate::hexen2_effects::{EffectSend, H2_END_EFFECT_BYTES};
+use crate::hexen2_effects::{EffectArguments, EffectSend, H2_END_EFFECT_BYTES};
 use crate::hexen2_frames::{FrameCycle, WeaponCycle};
 use crate::hexen2_math;
 use crate::hexen2_strings::StringsUser;
@@ -415,8 +415,15 @@ impl MockBuiltins {
     /// type a byte of the float, a slot taken and returned, then the message sent.
     fn h2_starteffect(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let [kind, ..] = float_to_int(read_parm_float(context, PARM0)?).to_le_bytes();
+        let mut arguments = EffectArguments::default();
+        for (n, argument) in (0..).zip(&mut arguments) {
+            *argument = read_parm_vector(context, n)?;
+        }
         let ce_scale = self.engine.cvars.value("sv_ce_scale").unwrap_or(0.0);
-        let started = self.engine.effects.start(kind, self.engine.clock, ce_scale);
+        let started = self
+            .engine
+            .effects
+            .start(kind, &arguments, self.engine.clock, ce_scale);
         let slot = match started {
             Ok((slot, _)) => slot.index(),
             Err(RuntimeError::Hexen2BadEffect { slot }) => slot,

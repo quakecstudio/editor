@@ -35,6 +35,7 @@ use crate::collision::{
 };
 use crate::debug::{Debugger, Watch};
 use crate::host_commands::atoi;
+use crate::messages::hexen2::{ChannelSound, Particles};
 use crate::messages::{BIT_MASK, BYTE_SHIFT};
 use crate::messages::{SVC_CENTERPRINT, SVC_PRINT, ServerMessages, Vis, WRITE_BYTE, WRITE_ENTITY};
 use crate::physics::MoveType;
@@ -93,12 +94,13 @@ const PARTICLE: u32 = 48;
 /// `PF_aim`: the start's height above the origin and the straight trace's length (WORLD-8.8).
 const AIM_EYE: f32 = 20.0;
 const AIM_RANGE: f32 = 2048.0;
-/// A builtin's parameters, `OFS_PARM0` to `OFS_PARM4`, by number.
+/// A builtin's parameters, `OFS_PARM0` to `OFS_PARM5`, by number.
 pub(crate) const PARM0: u16 = 0;
 pub(crate) const PARM1: u16 = 1;
 pub(crate) const PARM2: u16 = 2;
 pub(crate) const PARM3: u16 = 3;
 pub(crate) const PARM4: u16 = 4;
+pub(crate) const PARM5: u16 = 5;
 /// `centerprint` (BUILTIN-11.2).
 pub(crate) const CENTERPRINT: u32 = 73;
 /// `dprint`, a console print, which a user command's redirect sends its client (QW-13.2).
@@ -265,6 +267,63 @@ impl SimBuiltins {
         }
     }
 
+    /// Hexen II's builtins whose bytes are not Quake's (H2-13.16, H2-13.17), `None` for the
+    /// others: the mock runs each, and its bytes follow when the mock's buffer grew, as
+    /// Quake's do (NET-5.1).
+    fn hexen2_message(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Option<Result<(), RunError>> {
+        if !matches!(
+            number,
+            SOUND
+                | AMBIENTSOUND
+                | H2_LIGHTSTYLESTATIC
+                | H2_PARTICLE2
+                | H2_PLAQUE_DRAW
+                | H2_RAIN_GO
+                | H2_PARTICLEEXPLOSION
+                | H2_PARTICLE3
+                | H2_PARTICLE4
+                | H2_STARTEFFECT
+                | H2_ENDEFFECT
+                | H2_WHITE_FLASH
+                | H2_UPDATESOUNDPOS
+                | H2_STOPSOUND
+        ) {
+            return None;
+        }
+        let before = self.mock.engine().buffers;
+        if let Err(error) = self.mock.call(number, context) {
+            return Some(Err(error));
+        }
+        let after = self.mock.engine().buffers;
+        let mut call = SimCall::new(context, self);
+        let unreliable = after.unreliable > before.unreliable;
+        match number {
+            SOUND if unreliable => call.hexen2_sound(),
+            H2_STOPSOUND if unreliable => call.hexen2_channel_sound_call(ChannelSound::Stop),
+            H2_UPDATESOUNDPOS if unreliable => {
+                call.hexen2_channel_sound_call(ChannelSound::Position);
+            }
+            H2_PARTICLE2 if unreliable => call.hexen2_particles(Particles::Box),
+            H2_PARTICLE3 if unreliable => call.hexen2_particles(Particles::Cube),
+            H2_PARTICLE4 if unreliable => call.hexen2_particles(Particles::Ball),
+            H2_RAIN_GO if unreliable => call.hexen2_rain(),
+            H2_PARTICLEEXPLOSION if unreliable => call.hexen2_particle_explosion(),
+            H2_WHITE_FLASH if after.reliable > before.reliable => call.hexen2_white_flash(),
+            H2_ENDEFFECT if after.reliable > before.reliable => call.hexen2_end_effect(),
+            AMBIENTSOUND if after.signon > before.signon => call.hexen2_ambientsound(),
+            H2_LIGHTSTYLESTATIC => call.hexen2_lightstyle_static(),
+            // A MSG_ONE write is not counted by the mock: mirror it on success.
+            H2_PLAQUE_DRAW => call.hexen2_plaque(),
+            H2_STARTEFFECT => return Some(call.hexen2_start_effect()),
+            _ => {}
+        }
+        Some(Ok(()))
+    }
+
     /// QuakeSpasm's builtins 79 to 92 (RRE-4.2): `finaleFinished`, `CheckPlayerEXFlags` and
     /// `walkpathtogoal` return 0, `localsound` sends its sound (RRE-2.1), and the rest are
     /// `PF_Fixme`'s "unimplemented builtin".
@@ -313,6 +372,23 @@ fn brush_model_bounds(name: &str, bsp: &Bsp<'_>) -> Vec<(String, ModelBounds)> {
 const fn f32_of(value: i32) -> f32 {
     value as f32
 }
+
+/// Hexen II's message builtins whose bytes are not Quake's (H2-4, H2-13.16, H2-13.17):
+/// `lightstylestatic`, `particle2`, `plaque_draw`, `rain_go`, `particleexplosion`,
+/// `particle3`, `particle4`, `starteffect`, `endeffect`, `doWhiteFlash`, `UpdateSoundPos` and
+/// `StopSound`.
+const H2_LIGHTSTYLESTATIC: u32 = 5;
+const H2_PARTICLE2: u32 = 42;
+const H2_PLAQUE_DRAW: u32 = 79;
+const H2_RAIN_GO: u32 = 80;
+const H2_PARTICLEEXPLOSION: u32 = 81;
+const H2_PARTICLE3: u32 = 85;
+const H2_PARTICLE4: u32 = 86;
+const H2_STARTEFFECT: u32 = 88;
+const H2_ENDEFFECT: u32 = 89;
+const H2_WHITE_FLASH: u32 = 104;
+const H2_UPDATESOUNDPOS: u32 = 105;
+const H2_STOPSOUND: u32 = 106;
 
 /// `finaleFinished`, the first of the rerelease's builtins (RRE-4.2).
 const FINALE_FINISHED: u32 = 79;
@@ -384,6 +460,11 @@ impl Builtins for SimBuiltins {
             self.mock.call(number, context)?;
             return SimCall::new(context, self).quake_world_message(number, signon);
         }
+        if Vm::Builtin(context).machine_view().edicts().layout().game() == Game::Hexen2
+            && let Some(result) = self.hexen2_message(number, context)
+        {
+            return result;
+        }
         match number {
             // WORLD-8.1: the mock sets the fields; the world links.
             SETORIGIN | SETSIZE => {
@@ -429,6 +510,8 @@ impl Builtins for SimBuiltins {
                 let mut call = SimCall::new(context, self);
                 let bytes = if quake_world {
                     call.static_bytes_quakeworld(ent)?
+                } else if call.game() == Game::Hexen2 {
+                    call.hexen2_static_bytes()?
                 } else {
                     call.static_bytes()?
                 };

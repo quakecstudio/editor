@@ -25,7 +25,7 @@ pub(crate) use self::connection::{Connection, Driver, Link, NO_PING, Phase};
 use crate::builtins::{PARM0, SimCall};
 use crate::client::UserCmd;
 use crate::host_commands::COLOR_MASK;
-use crate::messages::hexen2::{EntityFrames, SentView};
+use crate::messages::hexen2::{ClientDatagram, EntityFrames, SentView};
 use crate::messages::{
     Message, NET_MAX_MSGLEN, Overflow, SVC_DISCONNECT, SVC_UPDATECOLORS, SVC_UPDATEFRAGS,
     SVC_UPDATENAME,
@@ -229,6 +229,8 @@ pub(crate) struct Hexen2Client {
     /// What the client was sent of its own edict, `old_v`, `send_all_v` and the objectives
     /// (H2-13.14).
     pub(crate) view: SentView,
+    /// `client->datagram`, which `SV_SendEffect` fills (H2-13.17).
+    pub(crate) datagram: ClientDatagram,
 }
 
 /// Quake's `client_t` `active` and `spawned` (NET-7.2).

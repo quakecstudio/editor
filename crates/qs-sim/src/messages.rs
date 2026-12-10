@@ -1452,6 +1452,12 @@ impl SimCall<'_, '_, '_> {
         ]
         .map(|(stat, name)| (stat, float_to_int(self.global(name).as_f32())));
         let angles = self.vector(client.edict(), "angles");
+        // H2-13.17: Hexen II's `SV_UpdateEffects`, after the stats.
+        let effects = if self.game() == Game::Hexen2 {
+            self.hexen2_update_effects()?
+        } else {
+            Vec::new()
+        };
         // NET-7.5: every slot's name, frags and colours, the slot's own among them.
         // H2-13.6: and Hexen II's class, after the name.
         let scores: Vec<(Vec<u8>, Option<f32>, i32, i32)> = self
@@ -1501,6 +1507,7 @@ impl SimCall<'_, '_, '_> {
                 message.write_byte(stat);
                 message.write_long(value);
             }
+            message.write_bytes(&effects);
             message.write_byte(SVC_SETANGLE);
             message.write_angle(angles[0]);
             message.write_angle(angles[1]);
@@ -1647,6 +1654,20 @@ impl SimCall<'_, '_, '_> {
         let datagram = &self.sim.messages.datagram;
         if msg.len().saturating_add(datagram.len()) < msg.max() {
             msg.write_bytes(datagram.bytes());
+        }
+        // H2-13.17: then Hexen II's own datagram, if there is room, which is emptied.
+        if let Some(hexen2) = self
+            .sim
+            .messages
+            .clients
+            .get_mut(id)
+            .and_then(|slot| slot.hexen2_mut())
+        {
+            let own = hexen2.datagram.bytes();
+            if msg.len().saturating_add(own.len()) < msg.max() {
+                msg.write_bytes(own);
+            }
+            hexen2.datagram.clear();
         }
         Ok(msg.take())
     }
@@ -2153,19 +2174,26 @@ impl BufferSizes {
     /// Id's under 15; QuakeSpasm's under 666 and 999, "`#define MAX_DATAGRAM 64000`", "`#define
     /// MAX_MSGLEN 64000`" and "`#define SIGNON_SIZE 31500`", so that no message its larger
     /// encodings make is cut short where id's engine kept it whole.
+    ///
+    /// Hexen II's 19 has uHexen2's (H2-13.15): `datagram_buf[NET_MAXMESSAGE]` for the datagrams
+    /// and the signon, and `msgbuf[MAX_MSGLEN]` with `MAX_MSGLEN 20000`.
     const fn of(protocol: Protocol) -> Self {
-        if protocol.is_netquake() {
-            Self {
+        match protocol.version() {
+            ProtocolVersion::NetQuake => Self {
                 datagram: NET_MAX_DATAGRAM,
                 msglen: NET_MAX_MSGLEN,
                 signon: NET_SIGNON_SIZE,
-            }
-        } else {
-            Self {
+            },
+            ProtocolVersion::Hexen2 => Self {
+                datagram: hexen2::H2_NET_MAXMESSAGE,
+                msglen: hexen2::H2_MAX_MSGLEN,
+                signon: hexen2::H2_NET_MAXMESSAGE,
+            },
+            ProtocolVersion::FitzQuake | ProtocolVersion::Rmq => Self {
                 datagram: FITZ_MAX_DATAGRAM,
                 msglen: FITZ_MAX_MSGLEN,
                 signon: FITZ_SIGNON_SIZE,
-            }
+            },
         }
     }
 }

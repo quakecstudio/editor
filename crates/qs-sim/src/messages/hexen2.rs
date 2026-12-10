@@ -12,16 +12,19 @@ use qc_vm::RunError;
 use qc_vm::convert::{double_to_int, float_to_int, int_to_float};
 
 use super::{
-    BIT_MASK, BYTE_SHIFT, Baseline, Message, ORIGIN_TOLERANCE, SVC_SPAWNBASELINE, U_ANGLE1,
-    U_ANGLE2, U_ANGLE3, U_FRAME, U_LONGENTITY, U_MODEL, U_MOREBITS, U_NOLERP, U_ORIGIN1, U_SIGNAL,
+    BIT_MASK, BYTE_SHIFT, Baseline, Message, ORIGIN_TOLERANCE, Overflow, SVC_SPAWNBASELINE,
+    U_ANGLE1, U_ANGLE2, U_ANGLE3, U_FRAME, U_LONGENTITY, U_MODEL, U_MOREBITS, U_NOLERP, U_ORIGIN1,
+    U_SIGNAL,
 };
 use crate::ClientId;
 use crate::builtins::SimCall;
 
+mod builtins;
 mod clientdata;
 use crate::physics::MoveType;
-use crate::protocol::{EntAlpha, EntScale};
+use crate::protocol::{EntAlpha, EntScale, Protocol};
 use crate::spawn::Music;
+pub(crate) use builtins::{ChannelSound, Particles};
 use clientdata::UpdateRotation;
 pub(crate) use clientdata::{Inventory, SentView};
 use qs_vfs::MissionPack;
@@ -37,6 +40,11 @@ pub(super) const H2_KING_OF_HILL: i32 = 0;
 
 /// `svc_reference`: `[byte] frame [byte] sequence` (H2-13.10).
 const H2_SVC_REFERENCE: i32 = 47;
+/// `NET_MAXMESSAGE`, the size of `sv.datagram`, `sv.reliable_datagram`, `sv.signon` and each
+/// client's datagram (H2-13.15).
+pub(super) use qc_builtins::mock::H2_NET_MAXMESSAGE;
+/// `MAX_MSGLEN`, "for mission pack tibet2": a client's reliable message (H2-13.15).
+pub(super) const H2_MAX_MSGLEN: usize = 20000;
 /// `svc_clear_edicts`: `[byte] count`, then each edict as a short (H2-13.12).
 const H2_SVC_CLEAR_EDICTS: i32 = 48;
 
@@ -216,6 +224,35 @@ enum NeedBuild {
 enum ClientSignon {
     Loading,
     SignedOn,
+}
+
+/// A Hexen II client's own datagram, `client->datagram`, `NET_MAXMESSAGE` bytes that may not
+/// overflow, which `SV_SendEffect` fills and `SV_SendClientDatagram` sends and empties
+/// (H2-13.15, H2-13.17).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClientDatagram(Message);
+
+impl Default for ClientDatagram {
+    fn default() -> Self {
+        Self(Message::new(H2_NET_MAXMESSAGE, Overflow::Fatal).with_protocol(Protocol::HEXEN2))
+    }
+}
+
+impl ClientDatagram {
+    /// Its bytes, `cursize` of them.
+    pub(crate) fn bytes(&self) -> &[u8] {
+        self.0.bytes()
+    }
+
+    /// Appends `bytes`, `SZ_Write`.
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        self.0.write_bytes(bytes);
+    }
+
+    /// `SZ_Clear`.
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
 }
 
 impl EntityFrames {

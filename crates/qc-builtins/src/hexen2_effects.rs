@@ -9,7 +9,7 @@
 //! Hexen II's client effects, `sv.Effects` (H2-7): the slots `starteffect` fills and
 //! `endeffect` frees, and the size of the message each sends.
 
-use qc_vm::convert::double_to_float;
+use qc_vm::convert::{double_to_float, float_to_int};
 
 use crate::error::RuntimeError;
 
@@ -73,8 +73,12 @@ enum Shape {
     Fountain,
     /// `CE_QUAKE` 3.
     Quake,
-    /// The smoke kinds: an origin, a velocity, a frame length and, under protocol 19, a frame.
+    /// The smoke kinds: an origin, a velocity, the frame length its third argument and the
+    /// frame 0.
     Smoke,
+    /// The mission pack's smoke kinds: an origin, a velocity, the frame length 0.05 and the
+    /// frame its third argument.
+    MissionSmoke,
     /// An origin alone: the explosions, sparks and flashes, and `CE_TELEPORTERPUFFS` 38.
     Burst,
     /// `CE_RIDER_DEATH` 18: an origin, held until `endeffect`.
@@ -96,7 +100,8 @@ impl Shape {
             1 => Self::Rain,
             2 => Self::Fountain,
             3 => Self::Quake,
-            4 | 20..=23 | 26 | 27 | 35 | 37 | 42 | 46 | 59 | 60 | 62 => Self::Smoke,
+            4 | 20..=23 | 26 | 27 | 35 | 37 => Self::Smoke,
+            42 | 46 | 59 | 60 | 62 => Self::MissionSmoke,
             5..=17 | 19 | 24 | 25 | 28..=34 | 36 | 38 | 45 | 47..=54 | 56..=58 | 61 => Self::Burst,
             18 => Self::RiderDeath,
             39 => Self::TeleporterBody,
@@ -118,7 +123,7 @@ impl Shape {
             | Self::Quake
             | Self::RiderDeath
             | Self::GravityWell => None,
-            Self::Smoke | Self::Burst | Self::TeleporterBody => Some(BRIEF),
+            Self::Smoke | Self::MissionSmoke | Self::Burst | Self::TeleporterBody => Some(BRIEF),
             Self::Missile => Some(MISSILE_LIFE),
             Self::Chunk => Some(CHUNK_LIFE),
         }
@@ -140,7 +145,7 @@ impl Shape {
             Self::Snow => SNOW_BYTES,
             Self::Fountain => FOUNTAIN_BYTES,
             Self::Quake => QUAKE_BYTES,
-            Self::Smoke => SMOKE_BYTES,
+            Self::Smoke | Self::MissionSmoke => SMOKE_BYTES,
             Self::Burst | Self::RiderDeath => BURST_BYTES,
             Self::GravityWell => GRAVITY_WELL_BYTES,
             Self::TeleporterBody => TELEPORTER_BODY_BYTES,
@@ -150,12 +155,235 @@ impl Shape {
     }
 }
 
-/// One slot of `sv.Effects`: its type, 0 when free, and when it expires, 0 for never.
+/// One slot of `sv.Effects`: its type, 0 when free, when it expires, 0 for never, and what
+/// `SV_ParseEffect` stored, `None` for a type it calls bad.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Slot {
     kind: u8,
     expire_time: f32,
+    params: Option<EffectParams>,
 }
+
+/// `OFS_PARM0` to `OFS_PARM7`, as `starteffect` reads them: each a vector, `G_FLOAT` its
+/// first component (H2-7.2).
+pub type EffectArguments = [[f32; 3]; EFFECT_ARGUMENTS];
+
+/// The parameters `starteffect` reads, `OFS_PARM0` to `OFS_PARM7`.
+pub const EFFECT_ARGUMENTS: usize = 8;
+
+/// The mission pack's smoke frame length, `framelength = 0.05` (H2-7.2).
+const MISSION_SMOKE_FRAMELENGTH: f32 = 0.05;
+
+/// What `SV_ParseEffect` stores of an effect in its slot's union, and `SV_SendEffect` sends
+/// (H2-7.2, H2-7.3): the floats it copies, and the `int` and `unsigned char` fields as C
+/// converts the float to them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EffectParams {
+    /// `CE_RAIN`: `Rain.min_org`, `max_org`, `e_size`, `dir`, `color`, `count` and `wait`.
+    Rain {
+        min_org: [f32; 3],
+        max_org: [f32; 3],
+        e_size: [f32; 3],
+        dir: [f32; 3],
+        color: i32,
+        count: i32,
+        wait: f32,
+    },
+    /// `CE_SNOW`: `Rain.min_org`, `max_org`, `flags`, `dir` and `count`.
+    Snow {
+        min_org: [f32; 3],
+        max_org: [f32; 3],
+        flags: i32,
+        dir: [f32; 3],
+        count: i32,
+    },
+    /// `CE_FOUNTAIN`: `Fountain.pos`, `angle`, `movedir`, `color` and `cnt`.
+    Fountain {
+        pos: [f32; 3],
+        angle: [f32; 3],
+        movedir: [f32; 3],
+        color: i32,
+        count: i32,
+    },
+    /// `CE_QUAKE`: `Quake.origin` and `radius`.
+    Quake { origin: [f32; 3], radius: f32 },
+    /// The smoke kinds: `Smoke.origin`, `velocity`, `framelength` and `frame`.
+    Smoke {
+        origin: [f32; 3],
+        velocity: [f32; 3],
+        framelength: f32,
+        frame: f32,
+    },
+    /// An origin alone: the explosions, sparks and flashes, `CE_RIDER_DEATH` and
+    /// `CE_TELEPORTERPUFFS`.
+    Burst { origin: [f32; 3] },
+    /// `CE_GRAVITYWELL`: `RD.origin`, `color` and `lifetime`.
+    GravityWell {
+        origin: [f32; 3],
+        color: i32,
+        lifetime: f32,
+    },
+    /// `CE_TELEPORTERBODY`: `Teleporter.origin`, `velocity[0]` and `skinnum`.
+    TeleporterBody {
+        origin: [f32; 3],
+        velocity: [f32; 3],
+        skin: f32,
+    },
+    /// `CE_BONESHARD` and `CE_BONESHRAPNEL`: `Missile.origin`, `velocity`, `angle` and
+    /// `avelocity`, which `SV_ParseEffect` copies from the velocity's argument.
+    Missile {
+        origin: [f32; 3],
+        velocity: [f32; 3],
+        angle: [f32; 3],
+        avelocity: [f32; 3],
+    },
+    /// `CE_CHUNK`: `Chunk.origin`, `type`, `srcVel` and `numChunks`.
+    Chunk {
+        origin: [f32; 3],
+        kind: u8,
+        src_vel: [f32; 3],
+        count: u8,
+    },
+}
+
+impl EffectParams {
+    /// What `SV_ParseEffect` stores for `shape` from `arguments` (H2-7.2).
+    fn parse(shape: Shape, arguments: &EffectArguments) -> Self {
+        let [_, p1, p2, p3, p4, p5, p6, p7] = *arguments;
+        let float = |v: [f32; 3]| v[0];
+        let int = |v: [f32; 3]| float_to_int(v[0]);
+        let byte = |v: [f32; 3]| float_to_int(v[0]).to_le_bytes()[0];
+        match shape {
+            Shape::Rain => Self::Rain {
+                min_org: p1,
+                max_org: p2,
+                e_size: p3,
+                dir: p4,
+                color: int(p5),
+                count: int(p6),
+                wait: float(p7),
+            },
+            Shape::Snow => Self::Snow {
+                min_org: p1,
+                max_org: p2,
+                flags: int(p3),
+                dir: p4,
+                count: int(p5),
+            },
+            Shape::Fountain => Self::Fountain {
+                pos: p1,
+                angle: p2,
+                movedir: p3,
+                color: int(p4),
+                count: int(p5),
+            },
+            Shape::Quake => Self::Quake {
+                origin: p1,
+                radius: float(p2),
+            },
+            Shape::Smoke => Self::Smoke {
+                origin: p1,
+                velocity: p2,
+                framelength: float(p3),
+                frame: 0.0,
+            },
+            Shape::MissionSmoke => Self::Smoke {
+                origin: p1,
+                velocity: p2,
+                framelength: MISSION_SMOKE_FRAMELENGTH,
+                frame: float(p3),
+            },
+            Shape::Burst | Shape::RiderDeath => Self::Burst { origin: p1 },
+            Shape::GravityWell => Self::GravityWell {
+                origin: p1,
+                color: int(p2),
+                lifetime: float(p3),
+            },
+            Shape::TeleporterBody => Self::TeleporterBody {
+                origin: p1,
+                velocity: p2,
+                skin: float(p3),
+            },
+            Shape::Missile => Self::Missile {
+                origin: p1,
+                velocity: p2,
+                angle: p3,
+                avelocity: p2,
+            },
+            Shape::Chunk => Self::Chunk {
+                origin: p1,
+                kind: byte(p2),
+                src_vel: p3,
+                count: byte(p4),
+            },
+        }
+    }
+}
+
+/// An effect held in a slot: its type and what `SV_ParseEffect` stored (H2-7.2).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Effect {
+    kind: u8,
+    params: Option<EffectParams>,
+}
+
+impl Effect {
+    /// Its type, the `CE_` number.
+    #[must_use]
+    pub const fn kind(self) -> u8 {
+        self.kind
+    }
+
+    /// What `SV_ParseEffect` stored, `None` for a type `SV_SendEffect` calls bad.
+    #[must_use]
+    pub const fn params(self) -> Option<EffectParams> {
+        self.params
+    }
+
+    /// `SV_SendEffect`'s `TestO1` and `TestDistance` (H2-7.3): where a client must be near,
+    /// and how near before `sv_ce_scale`, for a kind sent to each client; `None` for the
+    /// kinds always sent to the reliable datagram.
+    #[must_use]
+    pub fn test(self) -> Option<([f32; 3], f32)> {
+        let shape = Shape::of(self.kind)?;
+        if !shape.tested() {
+            return None;
+        }
+        let distance = match shape {
+            Shape::Quake => QUAKE_TEST_DISTANCE,
+            Shape::TeleporterBody => TELEPORTER_TEST_DISTANCE,
+            Shape::Burst if self.kind == CE_TELEPORTERPUFFS => TELEPORTER_TEST_DISTANCE,
+            Shape::Missile | Shape::Chunk => MISSILE_TEST_DISTANCE,
+            _ => NEAR_TEST_DISTANCE,
+        };
+        let origin = match self.params? {
+            EffectParams::Quake { origin, .. }
+            | EffectParams::Smoke { origin, .. }
+            | EffectParams::Burst { origin }
+            | EffectParams::GravityWell { origin, .. }
+            | EffectParams::TeleporterBody { origin, .. }
+            | EffectParams::Missile { origin, .. }
+            | EffectParams::Chunk { origin, .. } => origin,
+            EffectParams::Rain { .. }
+            | EffectParams::Snow { .. }
+            | EffectParams::Fountain { .. } => {
+                return None;
+            }
+        };
+        Some((origin, distance))
+    }
+}
+
+/// `CE_TELEPORTERPUFFS`, a burst tested at the teleporter's distance (H2-7.3).
+const CE_TELEPORTERPUFFS: u8 = 38;
+/// `TestDistance` of `CE_QUAKE` (H2-7.3).
+const QUAKE_TEST_DISTANCE: f32 = 700.0;
+/// `TestDistance` of the smoke, the explosions, the sparks and the flashes (H2-7.3).
+const NEAR_TEST_DISTANCE: f32 = 250.0;
+/// `TestDistance` of the teleporter's puffs and body (H2-7.3).
+const TELEPORTER_TEST_DISTANCE: f32 = 350.0;
+/// `TestDistance` of the bone missiles and the chunks (H2-7.3).
+const MISSILE_TEST_DISTANCE: f32 = 600.0;
 
 /// A slot of `sv.Effects`, 0 to 255 (H2-7.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,6 +435,7 @@ impl Effects {
     pub fn start(
         &mut self,
         kind: u8,
+        arguments: &EffectArguments,
         now: f64,
         ce_scale: f32,
     ) -> Result<(EffectSlot, EffectSend), RuntimeError> {
@@ -223,7 +452,11 @@ impl Effects {
             .and_then(Shape::life)
             .map_or(0.0, |life| double_to_float(now + life));
         if let Some(slot) = self.slots.get_mut(index) {
-            *slot = Slot { kind, expire_time };
+            *slot = Slot {
+                kind,
+                expire_time,
+                params: shape.map(|shape| EffectParams::parse(shape, arguments)),
+            };
         }
         let shape = shape.ok_or(RuntimeError::Hexen2BadEffect { slot: index })?;
         let send = if ce_scale > 0.0 && shape.tested() {
@@ -255,5 +488,35 @@ impl Effects {
     #[must_use]
     pub fn kind(&self, slot: EffectSlot) -> Option<u8> {
         self.slots.get(slot.0).map(|held| held.kind)
+    }
+
+    /// The slot `starteffect` returned as `value`, `None` for a value no slot has.
+    #[must_use]
+    pub fn returned(&self, value: f32) -> Option<EffectSlot> {
+        usize::try_from(float_to_int(value))
+            .ok()
+            .filter(|&index| index < self.slots.len())
+            .map(EffectSlot)
+    }
+
+    /// The effect in `slot`, `None` when it is free (H2-7.1).
+    #[must_use]
+    pub fn effect(&self, slot: EffectSlot) -> Option<Effect> {
+        self.slots
+            .get(slot.0)
+            .filter(|held| held.kind != 0)
+            .map(|held| Effect {
+                kind: held.kind,
+                params: held.params,
+            })
+    }
+
+    /// Every slot holding an effect, in order, as `SV_UpdateEffects` sends them (H2-13.17):
+    /// one that has expired too, until a new effect takes its slot.
+    pub fn held(&self) -> impl Iterator<Item = (EffectSlot, Effect)> + '_ {
+        (0..self.slots.len()).filter_map(|index| {
+            let slot = EffectSlot(index);
+            self.effect(slot).map(|effect| (slot, effect))
+        })
     }
 }

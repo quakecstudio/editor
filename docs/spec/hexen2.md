@@ -572,7 +572,12 @@ its system globals and fields where H2-1 puts them.
   (41); `sv.time + 3` for `CE_CHUNK` (55); and stays 0 for `CE_RAIN` (1), `CE_FOUNTAIN` (2),
   `CE_QUAKE` (3), `CE_RIDER_DEATH` (18), `CE_SNOW` (43) and `CE_GRAVITYWELL` (44). Any other
   type fails with `SV_ParseEffect: bad type` after the slot has taken it and the return is
-  written, so the slot stays taken.
+  written, so the slot stays taken. The slot keeps its type's arguments, read from
+  `OFS_PARM1` on: a vector as it is, a float to an `int` or `unsigned char` field as C
+  converts it; the smoke kinds 4, 20 to 23, 26, 27, 35 and 37 take the frame length from the
+  third and frame 0, the mission pack's 42, 46, 59, 60 and 62 the frame length 0.05 and the
+  frame from the third; a bone missile's angular velocity is its velocity's argument,
+  `VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Missile.avelocity)`.
 - **H2-7.3** `SV_SendEffect` then writes `svc_start_effect`, the slot, the type and the
   type's fields to the reliable datagram, under protocol 19: 35 bytes for rain, 23 for snow,
   21 for a fountain, 13 for a quake, 29 for smoke (the frame float is sent above protocol 18,
@@ -580,7 +585,7 @@ its system globals and fields where H2-1 puts them.
   teleporter puffs, 15 for a gravity well, 25 for a teleporter body, 45 for a bone missile
   and 17 for a chunk. With `sv_ce_scale` above 0 every type but rain, snow, a fountain, a
   rider death and a gravity well goes instead to the datagram of each active client within
-  the type's distance times the scale, which the mock does not keep.
+  the type's distance times the scale (H2-13.17).
 - **H2-7.4** `endeffect(e, slot)` (89) reads both arguments and uses the second, truncated:
   `idx = G_FLOAT(OFS_PARM0); idx = G_FLOAT(OFS_PARM1);`. A free slot is left alone; a taken
   one is freed and `svc_end_effect` and the slot, 2 bytes, go to the reliable datagram.
@@ -947,6 +952,13 @@ values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything e
 `client_t`, `FL_*`; `engine/hexen2/protocol.h`, `U_*`, `entity_state2_t`,
 `client_frames_t`, `client_state2_t`, `SC1_*`, `SC2_*`; `SV_WriteClientdataToMessage`;
 `engine/hexen2/sv_user.c`, `SV_SetIdealPitch`; `engine/hexen2/host_cmd.c`, `Host_Map_f`;
+`engine/hexen2/server.h`, `datagram_buf`, `msgbuf`, `signon_buf`; `engine/hexen2/net.h`,
+`NET_MAXMESSAGE`; `engine/hexen2/quakedef.h`, `MAX_MSGLEN`, `MAX_SOUNDS_OLD`;
+`engine/hexen2/sv_main.c`, `SV_StartSound`, `SV_StopSound`, `SV_UpdateSoundPos`,
+`SV_StartParticle2`, `SV_StartParticle3`, `SV_StartParticle4`; `engine/hexen2/sv_effect.c`,
+`SV_SendEffect`, `SV_UpdateEffects`; `engine/h2shared/pr_cmds.c`, `PF_rain_go`,
+`PF_particleexplosion`, `PF_doWhiteFlash`, `PF_plaque_draw`, `PF_lightstylestatic`,
+`PF_ambientsound`, `PF_makestatic`, `PF_starteffect`, `PF_endeffect`;
 `engine/hexen2/host.c`,
 `Host_InitLocal`; `engine/h2shared/pr_edict.c`, `ED_ParseEdict`, `ED_LoadFromFile`, `PR_Init`;
 `engine/hexen2/server.h`, `SPAWNFLAG_*`; `engine/h2shared/cvar.c`, `Cvar_Set`
@@ -1121,6 +1133,51 @@ values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything e
   fields. `Host_Spawn_f` writes the client data to the client's message, so the inventory
   follows it there. `Host_Map_f` starts a new game's objectives at 0, and the second mask at
   `0x80000000` `if (!coop.integer && deathmatch.integer)`.
+- **H2-13.15** Hexen II's buffers are not Quake's: `sv.datagram`, `sv.reliable_datagram`,
+  `sv.signon` and each client's own `datagram` hold `NET_MAXMESSAGE` (16384) bytes, a
+  client's reliable message `MAX_MSGLEN` (20000, "for mission pack tibet2"), and
+  `SV_SendClientDatagram` builds its datagram in a `NET_MAXMESSAGE` buffer. The builtins
+  still check `MAX_DATAGRAM` (1024) before they write (H2-4.12).
+- **H2-13.16** Hexen II's message builtins write, once the mock has taken the call:
+  `sound` (8), `SV_StartSound`, `svc_sound`, a field mask with `SND_VOLUME`,
+  `SND_ATTENUATION` and `SND_OVERFLOW` (1<<2) for a sound at or past `MAX_SOUNDS_OLD` (256),
+  which is sent less 256; the volume and attenuation bytes as flagged; the short
+  `(ent<<3) | channel`; the sound's byte; the entity's centre. `misc/null.wav`, in any case,
+  is `SV_StopSound` instead. `StopSound` (106) is `svc_stopsound` (16) and the same short;
+  `UpdateSoundPos` (105) `svc_sound_update_pos` (53), the short and the entity's centre.
+  `particle2` (42) is `svc_particle2` (34), the origin, `dmin` and `dmax` as six floats, the
+  colour as a short, then the count and the effect bytes; `particle3` (85) `svc_particle3`
+  (38) with the box as three bytes; `particle4` (86) `svc_particle4` (39) with the radius as a
+  byte. `rain_go` (80) is `svc_raineffect` (21), the minimum's x and y and the maximum's z,
+  the size, the direction's x and y truncated to ints and written as angles, the colour and
+  the count as shorts; `particleexplosion` (81) `svc_particle_explosion` (45), the origin and
+  the colour, radius and counter as shorts; all to the datagram. `doWhiteFlash` (104) is
+  `svc_stufftext` of `"wf\n"` to the reliable datagram, and `plaque_draw(to, index)` (79)
+  `svc_plaque` (44) and the index as a short to the buffer `to` names. `lightstylestatic` (5)
+  sends `svc_lightstyle`, the style and its letter's string to each client once the server
+  is active, as `lightstyle` does (BUILTIN-12.6). Under protocol 19 `ambientsound` (74)
+  sends the sound's entry as a short, and `makestatic` (69) `svc_spawnstatic`, the model's
+  entry as a short, the frame, colormap and skin, `(int)(scale*100.0)&255`, the drawflags and
+  `(int)(abslight*255.0)&255` as bytes, then each axis's coordinate and angle.
+- **H2-13.17** `SV_SendEffect` writes `svc_start_effect` (42), the slot, the type and the
+  fields `SV_ParseEffect` stored (H2-7.2): rain's four vectors as coordinates, the colour and
+  count as shorts and the wait as a float; snow's two vectors, the flags byte, the direction
+  and the count byte; a fountain's position, three angles, the direction, the colour short
+  and the count byte; a quake's origin and radius float; smoke's origin, the velocity, frame
+  length and frame as floats; an origin alone for the explosions, sparks, flashes, rider
+  death and teleporter puffs; a gravity well's origin, colour short and lifetime float; a
+  teleporter body's origin, velocity and skin floats; a bone missile's origin then the
+  velocity, angle and angular velocity floats; a chunk's origin, type byte, source velocity
+  and count byte. Started, it goes to the reliable datagram; with `sv_ce_scale` above 0, a
+  kind tested goes instead to the datagram of each active client whose origin is within the
+  kind's `TestDistance` times the scale of the effect's origin, as squared floats (700 for a
+  quake, 250 for the smoke, explosions, sparks and flashes, 350 for the teleporter's puffs
+  and body, 600 for the bone missiles and chunks), skipping a client whose datagram holds
+  more than `sv_ce_max_size` bytes when that is above 0. `SV_SendClientDatagram` writes the
+  client's datagram after the server's when it fits, then empties it. `endeffect` of a taken
+  slot sends `svc_end_effect` (43) and the slot to the reliable datagram. `Host_Spawn_f`
+  sends every slot holding a type, an expired one too, after the stats, `SV_UpdateEffects
+  (&host_client->message)`, never tested.
 
 ### Constants
 
@@ -1145,3 +1202,14 @@ values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything e
 | `H2_SVC_UPDATE_INV` | 49 | `engine/hexen2/protocol.h`, `svc_update_inv` |
 | `H2_SU_IDEALROLL` | 1<<8 | `engine/hexen2/protocol.h` |
 | `H2_DEATHMATCH_OBJECTIVES` | 0x80000000 | `engine/hexen2/host_cmd.c`, `Host_Map_f` |
+| `H2_NET_MAXMESSAGE` | 16384 | `engine/hexen2/net.h`, `NET_MAXMESSAGE` |
+| `H2_MAX_MSGLEN` | 20000 | `engine/hexen2/quakedef.h`, `MAX_MSGLEN` |
+| `H2_SND_OVERFLOW` | 1<<2 | `engine/hexen2/protocol.h`, `SND_OVERFLOW` |
+| `H2_MAX_SOUNDS_OLD` | 256 | `engine/hexen2/quakedef.h`, `MAX_SOUNDS_OLD` |
+| `H2_SVC_STOPSOUND` | 16 | `engine/hexen2/protocol.h`, `svc_stopsound` |
+| `H2_SVC_RAINEFFECT` | 21 | `engine/hexen2/protocol.h`, `svc_raineffect` |
+| `H2_SVC_PARTICLE2`, `3`, `4` | 34, 38, 39 | `engine/hexen2/protocol.h` |
+| `H2_SVC_START_EFFECT`, `H2_SVC_END_EFFECT` | 42, 43 | `engine/hexen2/protocol.h` |
+| `H2_SVC_PLAQUE` | 44 | `engine/hexen2/protocol.h`, `svc_plaque` |
+| `H2_SVC_PARTICLE_EXPLOSION` | 45 | `engine/hexen2/protocol.h`, `svc_particle_explosion` |
+| `H2_SVC_SOUND_UPDATE_POS` | 53 | `engine/hexen2/protocol.h`, `svc_sound_update_pos` |
