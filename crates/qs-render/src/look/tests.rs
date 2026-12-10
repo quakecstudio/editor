@@ -304,6 +304,24 @@ fn quakespasms_bar_lines_follow_the_bars_alpha_and_scale() {
     );
 }
 
+// spec H2-23.3: Hexen II's sb_lines is 36 below viewsize 110 and 0 from it or in an
+// intermission; its view is the integer viewsize's share of the screen, at most all of it,
+// all of it in an intermission, at least 96 wide, centred in the height above sb_lines
+#[test]
+fn hexen2s_view_leaves_36_lines_for_its_bar() {
+    let canvases = Canvases::default();
+    let lines = |size| Look::QuakeSpasm.bar_lines((size, BarLayout::Hexen2), 640, &canvases);
+    assert_eq!(lines(ViewSize::Playing(109.9)), 36);
+    assert_eq!(lines(ViewSize::Playing(110.0)), 0);
+    assert_eq!(lines(ViewSize::Intermission(50.0)), 0);
+    let rect = |size| Look::GlQuake.view_rect([640, 480], (size, BarLayout::Hexen2), &canvases);
+    assert_eq!(rect(ViewSize::Playing(100.0)), [0, 0, 640, 444]);
+    assert_eq!(rect(ViewSize::Playing(50.9)), [160, 102, 320, 240]);
+    assert_eq!(rect(ViewSize::Playing(120.0)), [0, 0, 640, 480]);
+    assert_eq!(rect(ViewSize::Intermission(50.0)), [0, 0, 640, 480]);
+    assert_eq!(rect(ViewSize::Playing(10.0)), [272, 186, 96, 72]);
+}
+
 // spec REND-13.6: with fov_adapt 0 QuakeSpasm keeps fov_x
 #[test]
 fn fov_adapt_zero_keeps_the_view() {

@@ -266,7 +266,7 @@ pub(crate) const QUAKE_VIEW_SETTINGS: [(&str, &str); 4] = [
 
 /// uHexen2's GL client's dynamic-light settings, `engine/hexen2/gl_rmain.c`, with their
 /// defaults (H2-20.3, H2-20.4).
-pub(crate) const HEXEN2_CLIENT_SETTINGS: [(&str, &str); 7] = [
+pub(crate) const HEXEN2_CLIENT_SETTINGS: [(&str, &str); 11] = [
     ("gl_colored_dynamic_lights", "0"),
     ("gl_extra_dynamic_lights", "0"),
     // H2-22.4: `gl_rmain.c`'s `{"r_wateralpha", "0.33", CVAR_ARCHIVE}`.
@@ -278,6 +278,13 @@ pub(crate) const HEXEN2_CLIENT_SETTINGS: [(&str, &str); 7] = [
     ("gl_glows", "0"),
     ("gl_other_glows", "0"),
     ("gl_missile_glows", "1"),
+    // H2-23.8: `sbar.c`'s `{"dm_mode", "1", CVAR_ARCHIVE}`, `{"sbtrans", "0", CVAR_ARCHIVE}`,
+    // `{"dmtrans", "0", CVAR_ARCHIVE}` and `{"barspeed", "5", CVAR_NONE}`, as `Sbar_Init`
+    // registers them.
+    ("dm_mode", "1"),
+    ("sbtrans", "0"),
+    ("dmtrans", "0"),
+    ("barspeed", "5"),
 ];
 
 /// The settings QuakeWorld's client registers that its frame reads (QW-14.9 to QW-14.15,
@@ -390,13 +397,16 @@ pub(crate) const QUAKEWORLD_ARCHIVED: [&str; 5] = [
 /// The settings Hexen II's GL client archives besides [`ARCHIVED`], `engine/hexen2/gl_rmain.c`'s
 /// "`{"gl_colored_dynamic_lights", "0", CVAR_ARCHIVE}`" and
 /// "`{"gl_extra_dynamic_lights", "0", CVAR_ARCHIVE}`" (H2-20.4).
-pub(crate) const HEXEN2_ARCHIVED: [&str; 6] = [
+pub(crate) const HEXEN2_ARCHIVED: [&str; 9] = [
     "gl_colored_dynamic_lights",
     "gl_extra_dynamic_lights",
     "r_wateralpha",
     "gl_glows",
     "gl_other_glows",
     "gl_missile_glows",
+    "dm_mode",
+    "sbtrans",
+    "dmtrans",
 ];
 
 /// A setting the server's own code reads.

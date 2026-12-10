@@ -309,6 +309,27 @@ pub enum HudItem {
         /// The character.
         ch: u8,
     },
+    /// Hexen II's `Draw_Character` of `ch + 256`, a character of the console font's second
+    /// half, as `M_Print` writes and the small deathmatch overlay marks the viewer's frags
+    /// (H2-23.1); Quake's `num &= 255` draws it as `ch`.
+    HighChar {
+        /// Its left edge.
+        x: i32,
+        /// Its top edge.
+        y: i32,
+        /// The character, before the 256 is added.
+        ch: u8,
+    },
+    /// Hexen II's `Draw_SmallCharacter`: a character of the `tinyfont` lump, which the status
+    /// bar writes its numbers and words in (H2-23.1).
+    SmallChar {
+        /// Its left edge.
+        x: i32,
+        /// Its top edge.
+        y: i32,
+        /// The character.
+        ch: u8,
+    },
     /// The console's background, `gfx/conback.lmp` across the screen with its top at
     /// `lines - height`, translucent when `lines` is at most three quarters of `height`
     /// (CON-3.2).
@@ -1427,8 +1448,13 @@ impl CenterPrint {
     }
 }
 
+mod hexen2;
 mod quakeworld;
 
+pub use self::hexen2::{
+    Armor, BAR_BUMP_HEIGHT, BAR_TOP_HEIGHT, BAR_TOTAL_HEIGHT, BarOutcome, BarState, BarValues,
+    Hexen2Bar, INVENTORY_SLOTS, Inventory, PuzzleNames, Showing,
+};
 pub use self::quakeworld::{
     Autocam, BarPlayer, Board, HudSwap, PingRequest, QuakeWorldBar, Rows, Sbar,
 };

@@ -16,9 +16,7 @@ use qs_client::DrawLooks;
 
 use qs_client::ClassSkin;
 
-use crate::alias::{
-    BOTTOM_COLOR_MASK, COLOR_ROW_SHIFT, PALETTE_SIZE, TOP_COLOR_MASK, normalize, rotate_for_entity,
-};
+use crate::alias::{normalize, rotate_for_entity};
 use crate::mesh::Palette;
 use crate::vector::sub;
 use crate::{AXES, RGBA_BYTES};
@@ -78,24 +76,6 @@ const HOLE_INDEX: u8 = 0;
 /// "`trans[i] |= MASK_a`" and "`p = (int)(255 * r_wateralpha.value) & 0xff`".
 const FULL_ALPHA: u8 = 255;
 const ALPHA_SCALE: f32 = 255.0;
-
-/// `color_offsets`: each class's first row in `gfx/player.lmp` after the first, in bytes
-/// (H2-22.9).
-const CLASS_COLOR_OFFSETS: [usize; 5] = [2 * 14 * 256, 0, 14 * 256, 2 * 14 * 256, 2 * 14 * 256];
-/// "`if (top > 10) top = 0;`": the colours a class's rows hold (H2-22.9).
-const CLASS_COLORS: usize = 10;
-/// The rows of a class in `gfx/player.lmp` before its colours' rows: "`colorA = playerTranslation
-/// + 256 + ...`", "`colorB = colorA + 256`" and "`sourceA = colorB + 256 + ...`" (H2-22.9).
-const SHIRT_ROW: usize = 1;
-const TROUSERS_ROW: usize = 2;
-const FIRST_COLOR_ROW: usize = 3;
-/// "`*colorA != 255`": the index a class's row leaves untranslated (H2-22.9).
-const UNTRANSLATED: u8 = 255;
-
-/// Hexen II's `playerTranslation`, `gfx/player.lmp`: for each class, which of its skin's
-/// indices the shirt and the trousers take and the colours they take (H2-22.9).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ClassColors(Vec<u8>);
 
 /// What a Hexen II player's translated skin is made from (H2-22.9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -432,57 +412,6 @@ impl Looks {
     }
 }
 
-impl ClassColors {
-    /// The table read from `gfx/player.lmp`'s bytes.
-    #[must_use]
-    pub(crate) const fn new(lmp: Vec<u8>) -> Self {
-        Self(lmp)
-    }
-
-    /// `R_TranslatePlayerSkin`'s `translate` for `class` in `colors` (H2-22.9): every index
-    /// itself, but where the class's shirt row is not 255 its chosen colour's row, then where
-    /// its trousers row is not 255 theirs, a colour over 10 or 0 none. `None` for a class
-    /// outside `color_offsets` or a row past the file's end, which C reads past its array.
-    pub(crate) fn table(&self, class: u8, colors: i32) -> Option<[u8; PALETTE_SIZE]> {
-        let offset = *CLASS_COLOR_OFFSETS.get(usize::from(class).checked_sub(1)?)?;
-        let row = |n: usize| {
-            let start = PALETTE_SIZE.checked_mul(n)?.checked_add(offset)?;
-            self.0.get(start..start.checked_add(PALETTE_SIZE)?)
-        };
-        // "`top -= 1`" after "`if (top > 10) top = 0;`": a colour from 1 to 10 names a row.
-        let chosen = |color: i32| {
-            let color = usize::try_from(color).ok()?;
-            (1..=CLASS_COLORS)
-                .contains(&color)
-                .then_some(color)?
-                .checked_sub(1)
-        };
-        let colored = |marks: usize, color: Option<usize>| match color {
-            Some(color) => Some(Some((
-                row(marks)?,
-                row(FIRST_COLOR_ROW.checked_add(color)?)?,
-            ))),
-            None => Some(None),
-        };
-        let shirt = colored(
-            SHIRT_ROW,
-            chosen((colors & TOP_COLOR_MASK) >> COLOR_ROW_SHIFT),
-        )?;
-        let trousers = colored(TROUSERS_ROW, chosen(colors & BOTTOM_COLOR_MASK))?;
-        let mut table = [0_u8; PALETTE_SIZE];
-        for (i, entry) in (0..=u8::MAX).zip(table.iter_mut()) {
-            *entry = i;
-            for (marks, source) in shirt.iter().chain(&trousers) {
-                let i = usize::from(i);
-                if marks.get(i).is_some_and(|&m| m != UNTRANSLATED) {
-                    *entry = source.get(i).copied().unwrap_or(*entry);
-                }
-            }
-        }
-        Some(table)
-    }
-}
-
 impl Palette {
     /// `RTint`, `GTint` and `BTint` of `colorshade` (H2-22.2): the colour of
     /// `ColorIndex[shade / 16]` over the alpha `ColorPercent[15 - shade % 16]`; white for 0.
@@ -551,8 +480,10 @@ impl Palette {
     }
 }
 
+mod fonts;
 mod glow;
 
+pub(crate) use fonts::{CONCHARS_SIZE, Glyphs, SMALL_SIZE};
 pub(crate) use glow::{Glow, GlowAt};
 pub use glow::{GlowSetting, GlowVertex, Glows};
 

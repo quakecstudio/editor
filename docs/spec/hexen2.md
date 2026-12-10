@@ -2260,3 +2260,131 @@ QuakeSpasm look its RGBA build.
 | `color_offsets` | `2*14*256`, 0, `1*14*256`, `2*14*256`, `2*14*256` | `engine/hexen2/gl_rmisc.c` |
 | `MAX_PLAYER_CLASS`, `PORTALS_EXTRA_CLASSES` | 5, 1 | `engine/hexen2/quakedef.h` |
 | `MAX_EXTRA_TEXTURES` | 156, "`255-100+1`" | `engine/h2shared/glquake.h` |
+
+## H2-23 The status bar
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`, `engine/hexen2/sbar.c`
+(`Sbar_Init`, `Sbar_Draw`, `SetChainPosition`, `DrawFullScreenInfo`, `DrawLowerBar`,
+`CalcAC`, `Sbar_DrawNum`, `Sbar_DeathmatchOverlay`, `Sbar_SmallDeathmatchOverlay`,
+`FindColor`, `Sbar_PuzzlePieceOverlay`, `DrawActiveRings`, `DrawActiveArtifacts`,
+`DrawArtifactInventory`, `DrawBarArtifactIcon`, `DrawBarArtifactNumber`, `SB_InvChanged`,
+`SB_InvReset`, `Inv_Update`, `SB_ViewSizeChanged` and the bar's commands),
+`engine/hexen2/cl_string.c` (`CL_LoadPuzzleStrings`, `CL_FindPuzzleString`),
+`engine/h2shared/gl_draw.c` (`Draw_Init`, `Draw_Character`, `Draw_SmallCharacter`) and
+`engine/h2shared/gl_screen.c` (`SCR_CalcRefdef`). Hexen II replaces Quake's bar (HUD-1) with
+one that slides up from the bottom of the screen: a top half of health, manas, armour class
+and the current artifact, and a lower half of the class's stats shown while `+showinfo` is
+held. H2-18.10 reads the fields it draws.
+
+- **H2-23.1** `Draw_Init` loads Hexen II's own 8 by 8 font from `gfx/menu/conchars.lmp`, a
+  256 by 128 image of 32 by 16 cells, failing without it ("`gfx/menu/conchars.lmp: bad
+  size.`" when it is another size), and the status bar's small font from `gfx.wad`'s
+  `tinyfont`, 128 by 32 of 16 by 4 cells; index 0 of each becomes 255, transparent.
+  `Draw_Character` takes "`num &= 511`", skips 32, and finds "`row = num >> 5; col = num &
+  31`": its second 256 characters are a second font, which `Draw_String` reaches through a
+  byte past 127 as a negative `char`. `Draw_SmallCharacter` maps a character below 32 or past
+  `'_'` (except `a` to `z`, less 64) to 0, which it does not draw, and the rest less 32, at
+  "`row = num >> 4; col = num & 15`".
+- **H2-23.2** `Sbar_Draw` draws, in order: the inventory (H2-23.4), the rings in use down the
+  screen's right edge 50 from it and 33 apart (turning, water, flight; regeneration's is
+  commented out), the tome of power, haste and invincibility in use along the top from 50 left
+  of the right edge, a column further left when a ring is shown, each animated at "`frame = 1 +
+  ((int)(cl.time * 16) & 15)`"; then the overlays (H2-23.6, H2-23.7); then the bar moved
+  (H2-23.3) and drawn at "`x+((vid.width-320)>>1)`", "`y+(vid.height-(int)BarHeight)`": the
+  three bumps at -23 and -8, then, unless H2-23.3's full-screen info replaces them,
+  `topbar1` and `topbar2`, each mana "`%03d`" held to 0 and `max_mana` in the small font with
+  its vial at "`26-(int)((mana*18.0)/(float)maxMana+0.5)`" when not 0, the health by
+  `Sbar_DrawNum` (at most 3 digits, the last ones, "`x += ((digits-l)*13)/2`" when fewer,
+  `num_minus` for '-', and -99 below -99), the chain and gem at "`45+((int)ChainPosition&7)`"
+  and "`45+(int)ChainPosition`", the armour class by `CalcAC` in 2 digits, the lower bar when
+  "`BarHeight > BAR_TOP_HEIGHT`", and the current artifact at 144, 3 with its count by
+  `DrawBarArtifactNumber` (the tens of 10 or more 4 to the left). `CalcAC` adds, for each
+  armour piece above 0, the class's `AmuletAC`, `BracerAC`, `BreastplateAC` or `HelmetAC`, then
+  "`a += cl.v.armor_amulet/5`" into the `int`, cutting it at each step; a class outside 1 to 5
+  takes index 1, and its mission-pack test "`playerClass > MAX_PLAYER_CLASS -
+  PORTALS_EXTRA_CLASSES`" never holds for an index of at most 4. The host loads every picture
+  the bar may draw before the first frame, as `Draw_CachePic` would on each first draw.
+- **H2-23.3** `BarHeight` and `BarTargetHeight` start at `BAR_TOP_HEIGHT`, 46. Each frame the
+  bar moves "`delta = ((BarTargetHeight-BarHeight)*BarSpeed.value) * host_frametime`", at
+  least 0.5, never past its target. `SetChainPosition` puts the gem at "`(health*195)/
+  maxHealth`", health held to 0 and the most, at once or eased at 5 times the distance a
+  second, at least 0.5, and does nothing within 0.1. `SCR_CalcRefdef` runs
+  `SB_ViewSizeChanged`, "`if (cl.intermission || (scr_viewsize.integer > 110))
+  BarHeight = BarTargetHeight = 0.0-BAR_BUMP_HEIGHT; else BarHeight = BarTargetHeight =
+  BAR_TOP_HEIGHT;`", whenever the view size or the intermission changes, and sets "`if
+  (scr_viewsize.integer >= 110) sb_lines = 0; else sb_lines = 36;`", 0 in an intermission;
+  the view is "`size = scr_viewsize.integer > 100 ? 100.0 : scr_viewsize.integer`" of the
+  screen, all of it in an intermission, at least 96 wide ("`size = 96.0 / vid.width`"), at
+  most the height above `sb_lines`, centred across and in that height. A bar below 0 at a view
+  size of at most 120 draws `DrawFullScreenInfo` instead, at "`y = BarHeight-37`": the mana
+  icons, each mana "`%03d`", the health and the current artifact at 288, the chain placed at
+  once.
+- **H2-23.4** `cl.inv_order` lists the artifacts held, `cnt_torch` to `cnt_invincibility`.
+  An `svc_update_inv` with a bit of `SC1_INV` runs `SB_InvChanged`: the artifacts still held
+  keep their order, the new ones follow in slot order; a selection past the count becomes the
+  last ("`cl.inv_count-1`", -1 for none), a count with no selection selects the first, and
+  either, or the selected artifact gone, runs "`Inv_Update(true)`"; then the start becomes 0
+  for a count of at most 1, the selection when it is past the count, or when the selection is
+  6 icons or more after it. `Inv_Update` sends, when the inventory is open or forced,
+  "`cl.v.inventory = cl.inv_order[cl.inv_selected] + 1`" (0 with nothing) as `clc_inv_select`
+  with the next move, and unforced closes it. `DrawArtifactInventory` closes it through
+  "`Inv_Update(false)`" past "`InventoryHideTime`" or with nothing held; open, it draws up to
+  6 icons 33 apart from 64, at -37 or "`BarHeight-34`" below 0, from "`(cl.inv_startpos + i)
+  % cl.inv_count`", `artisel` at 9, -12 over the selected one, each with its count.
+  `CL_ClearState`'s `SB_InvReset` empties and closes it.
+- **H2-23.5** `DrawLowerBar` draws `btmbar1` and `btmbar2` at 46, then for the class
+  (`cl_playerclass`, 1 outside 1 to 5 and for the mission pack's class without the pack) its
+  name, "`int`", "`wis`", "`dex`", "`str`" and "`lvl`" in "`%02d`" and "`exp`" in
+  "`%06d`", "`abilities`", and the abilities its flags hold (`FL_SPECIAL_ABILITY1` and `2`)
+  from `strings.txt` line "`ABILITIES_STR_INDEX+(playerClass-1)*2`" and the next, when
+  "`i+1 < host_string_count`"; its portrait `cport<class>`; each armour piece held with
+  "`+%d`"; each ring held with its health bar "`26 * (ringhealth/(float)100)`" wide, the
+  health at most 100; and the puzzle pieces held, four to a row from 194, 31 apart, at 51 and
+  82.
+- **H2-23.6** `+showdm` in deathmatch draws `Sbar_DeathmatchOverlay`: `gfx/menu/title8.lmp`
+  centred, then each named player by frags from y 62 down, 10 apart, while "`y+10 <
+  vid.height`", at "`x = ((vid.width - 320)>>1) + 80`": two fills 40 by 4 in their colours,
+  the frags "`%3i`" in characters, character 130 12 to the left of the king of the hill and
+  12 8 to the left of the viewer, and the name at 64. Without `+showdm`, `dm_mode` not 0 draws
+  `Sbar_SmallDeathmatchOverlay`, "`if (DMMode.integer > 2) DMMode.integer = 2;`": with 1 up to
+  8 players from 46 down at 10, with 2 up to 4 from "`vid.height - BAR_TOP_HEIGHT`" and only
+  "`if (BarHeight != BAR_TOP_HEIGHT)`" fails; fills 28 by 4, the viewer's frags in the font's
+  second half, the king's mark at 30. `FindColor` gives class 0 the colours 0, else at the last
+  index the class's shirt and trouser rows of `gfx/player.lmp` mark, the chosen colour's entry
+  there or the mark itself for colour 0 or over 10; with no index marked the caller's last
+  colours stay.
+- **H2-23.7** `CL_LoadPuzzleStrings` reads `puzzles.txt`: "`j = atoi(puzzle_strings)`",
+  nothing below 1, at most 256; after the first line it reads "`while (count <= j)`" lines of a
+  short name, spaces or tabs and a full name, its trailing spaces cut, skipping a line with no
+  full name. `CL_FindPuzzleString` matches the short name with "`q_strcasecmp`".
+  `+showdm` out of deathmatch draws `Sbar_PuzzlePieceOverlay`: each piece held at 32 apart from
+  40, the first 4 at 10 with the full name ("`Unknown`" when not listed, at most 39 bytes) at
+  45, the rest at "`310-32`" with the name below, ending at "`310-32-3`".
+- **H2-23.8** `Sbar_Init` adds the client commands `+showinfo` (raise the bar to
+  `BAR_TOTAL_HEIGHT`, 144, with `misc/barmovup.wav`, not while held or in an intermission),
+  `-showinfo` (back to H2-23.3's rest with `misc/barmovdn.wav`), `+showdm`, `-showdm`,
+  `invleft` and `invright` (with an artifact and out of an intermission: open a closed
+  inventory, else move the selection, scrolling the 6 icons at either end; hide it 4 seconds
+  later, "`INVENTORY_DISPLAY_TIME`", with `misc/invmove.wav`), `invuse` (send the selection,
+  close, "`in_impulse = 23`", `misc/invuse.wav`), `invdrop` (the same with 44 and no sound),
+  `invoff` (close) and `toggle_dm` (`dm_mode`'s integer 0, 1, 2 round, the setting
+  unchanged), and the settings `barspeed` 5, `dm_mode` 1, `sbtrans` 0 and `dmtrans` 0, the
+  last three archived. `sbtrans` and `dmtrans` set `trans_level`, which the GL build does not
+  read. `ShowInfoDown_f`'s "`cls.state < ca_connected`" never holds here: a client is a
+  connection. We advance the bar's state while the console covers the screen, where
+  "`if (scr_con_current == vid.height) return;`" does not; a split-screen seat plays no bar
+  sound.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `BAR_TOP_HEIGHT`, `BAR_BUMP_HEIGHT`, `BAR_TOTAL_HEIGHT` | 46, 23, "`BAR_TOP_HEIGHT+BAR_BOTTOM_HEIGHT`" (98) | `engine/hexen2/sbar.c` |
+| `INVENTORY_DISPLAY_TIME`, `INV_MAX_ICON` | 4, 6 | `engine/hexen2/sbar.c` |
+| `MAX_INVENTORY` | 15 | `engine/hexen2/quakedef.h` |
+| `ABILITIES_STR_INDEX` | 400 | `engine/hexen2/quakedef.h` |
+| `AmuletAC`, `BracerAC`, `BreastplateAC`, `HelmetAC` | 8 4 2 6 6, 6 8 4 2 2, 2 6 8 4 4, 4 2 6 8 8 | `engine/hexen2/sbar.c` |
+| `RING_FLIGHT`, `RING_WATER`, `RING_TURNING` | 1, 2, 8 | `engine/hexen2/sbar.c` |
+| `ART_HASTE`, `ART_INVINCIBILITY`, `ART_TOMEOFPOWER` | 1, 2, 4 | `engine/hexen2/quakedef.h` |
+| `FL_SPECIAL_ABILITY1`, `FL_SPECIAL_ABILITY2` | 4194304, 8388608 | `engine/hexen2/server.h` |
+| `SC1_INV` | `0x01fffc00` | `engine/hexen2/protocol.h` |

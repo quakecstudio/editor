@@ -22,13 +22,14 @@ use qc_edict::SoundEntity;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qs_sim::protocol::hexen2::{
     InvWire, MAX_CLIENT_STATES, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UQE_113,
-    SC1_FIELDS, SC2_FIELDS, SC2_OBJECTIVES, SND_OVERFLOW, SND_OVERFLOW2, SU_IDEALROLL,
+    SC1_FIELDS, SC1_INV, SC2_FIELDS, SC2_OBJECTIVES, SND_OVERFLOW, SND_OVERFLOW2, SU_IDEALROLL,
     SVC_CLEAR_EDICTS, SVC_CLEAR_VIEW_FLAGS, SVC_END_EFFECT, SVC_MIDI_NAME, SVC_MOD_NAME,
     SVC_PARTICLE_EXPLOSION, SVC_PARTICLE2, SVC_PARTICLE3, SVC_PARTICLE4, SVC_PLAQUE,
     SVC_RAINEFFECT, SVC_REFERENCE, SVC_SET_VIEW_FLAGS, SVC_SET_VIEW_TINT, SVC_SETANGLE_INTERPOLATE,
     SVC_SKYBOX, SVC_SOUND_UPDATE_POS, SVC_START_EFFECT, SVC_TOGGLE_STATBAR, SVC_UPDATE_INV,
     SVC_UPDATE_KINGOFHILL, SVC_UPDATECLASS,
 };
+use qs_sim::{BarCommand, UserCmd};
 use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::{
@@ -48,6 +49,7 @@ use super::{
     Score, SoundRef, SoundStart, U_SIGNAL, U_SIGNAL_BITS, VELOCITY_STEP, stat,
 };
 use crate::entity::Entity;
+use crate::hud::{BarOutcome, BarState};
 use crate::message::{Reader, StringEnd};
 use crate::models::{Models, Random};
 use crate::particles::EXPLOSION_PARTICLES;
@@ -58,6 +60,7 @@ use crate::view::{AXES, FULL_TURN, HALF_TURN};
 /// `((int)p->color) & 0x01ff`: a particle's colour as GL draws it (H2-19.12).
 const H2_PARTICLE_COLOR_MASK: i32 = 0x01ff;
 
+mod bar;
 mod effect_run;
 mod effects;
 mod frames;
@@ -66,6 +69,8 @@ mod stream_run;
 #[cfg(test)]
 mod tests;
 
+pub(super) use self::bar::BarFrame;
+pub use self::bar::{BarSettings, BarTexts};
 pub use self::effect_run::{Chunks, EffectEntity, EffectEntityId, EffectRun, FlashWay};
 use self::effect_run::{EffectSlot, H2_MAX_EFFECT_ENTITIES};
 pub use self::effects::{ClientEffect, Stream, StreamKind, StreamOwner};
@@ -327,6 +332,14 @@ pub struct Hexen2 {
     effect_entities: Vec<Option<EffectEntity>>,
     /// `r_origin`, the last frame's view origin, which the snow reads (H2-21.4).
     view_origin: [f32; AXES],
+    /// The status bar's state and `cl`'s inventory (H2-23).
+    bar: BarState,
+    /// What `Inv_Update` sent last, which the next move carries, `clc_inv_select`.
+    selection: Option<u8>,
+    /// The files the status bar reads.
+    texts: BarTexts,
+    /// The settings the status bar reads.
+    bar_settings: BarSettings,
 }
 
 /// `MAX_PLAYER_CLASS` and `PORTALS_EXTRA_CLASSES`: the classes with the mission pack, and how
@@ -371,6 +384,10 @@ impl Hexen2 {
             particles: Hexen2Particles::default(),
             effect_entities: vec![None; H2_MAX_EFFECT_ENTITIES],
             view_origin: [0.0; AXES],
+            bar: BarState::new(),
+            selection: None,
+            texts: BarTexts::default(),
+            bar_settings: BarSettings::default(),
         }
     }
 
@@ -380,9 +397,15 @@ impl Hexen2 {
     fn cleared(&self) -> Self {
         let mut particles = self.particles.clone();
         particles.clear();
+        // `sbar.c`'s statics outlast `cl`; `SB_InvReset` empties `cl`'s inventory.
+        let mut bar = self.bar.clone();
+        bar.reset_inventory();
         Self {
             king_of_hill: self.king_of_hill,
             particles,
+            bar,
+            texts: self.texts.clone(),
+            bar_settings: self.bar_settings,
             ..Self::new(self.edition, self.mission_pack)
         }
     }
@@ -618,6 +641,13 @@ impl Hexen2 {
                 }
             }
         }
+        // H2-23.4: "`if ((sc1 & SC1_INV) || (sc2 & SC2_INV)) SB_InvChanged();`", whose
+        // `SC2_INV` is 0.
+        if sc1 & SC1_INV != 0 {
+            let counts = self.bar_values().counts;
+            self.bar.inventory_changed(&counts);
+            self.send_selection();
+        }
     }
 }
 
@@ -675,6 +705,36 @@ impl Client {
     #[must_use]
     pub fn hexen2_state(&self) -> Option<&Hexen2> {
         self.hexen2.as_deref()
+    }
+
+    /// Its Hexen II state to change, `None` for a client of another game.
+    pub fn hexen2_state_mut(&mut self) -> Option<&mut Hexen2> {
+        self.hexen2.as_deref_mut()
+    }
+
+    /// Hexen II's status bar's settings (H2-23.8); nothing for another game's client.
+    pub fn set_bar_settings(&mut self, settings: BarSettings) {
+        if let Some(hexen2) = self.hexen2.as_deref_mut() {
+            hexen2.set_bar_settings(settings);
+        }
+    }
+
+    /// One of Hexen II's status bar commands (H2-23.8); nothing for another game's client,
+    /// which does not register them.
+    pub fn bar_command(&mut self, command: BarCommand) -> BarOutcome {
+        let viewsize = float_to_int(self.view_settings.viewsize);
+        let (time, intermission) = (self.time, self.intermission);
+        self.hexen2
+            .as_deref_mut()
+            .map_or_default(|hexen2| hexen2.bar_command(command, (time, intermission), viewsize))
+    }
+
+    /// The move's `clc_inv_select` (H2-17.6): the inventory slot the status bar sent since
+    /// the last move, taken, into `cmd`.
+    pub fn select_into(&mut self, cmd: &mut UserCmd) {
+        if let Some(selection) = self.hexen2.as_deref_mut().and_then(Hexen2::take_selection) {
+            cmd.inventory = Some(selection);
+        }
     }
 
     /// `CL_EntityNum` with the Hexen II slot beside it.

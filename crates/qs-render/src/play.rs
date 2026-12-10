@@ -21,9 +21,9 @@ use std::sync::Arc;
 
 use qs_bsp::{Bsp, Submodel};
 use qs_client::{
-    Anchor, BarLayout, Crosshair, DevStat, DevStats, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud,
-    HudItem, LightColor, LmpX, NET_GRAPH_SIZE, PlayerTexture, Row, Scene, SceneEntity, ScreenPic,
-    ViewSize, Wearing,
+    Anchor, BarLayout, ClassColors, Crosshair, DevStat, DevStats, EntAlpha, EntitySlot,
+    HUD_SBAR_HEIGHT, Hud, HudItem, LightColor, LmpX, NET_GRAPH_SIZE, PlayerTexture, Row, Scene,
+    SceneEntity, ScreenPic, ViewSize, Wearing,
 };
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
@@ -37,8 +37,8 @@ use crate::gpu::{
     SkinKey, SkinLevels, SpriteDraw, SpriteFrame, SpritePass, View, ViewRect, ViewSetup,
 };
 use crate::hexen2::{
-    ClassColors, ClassKey, Facing, GlowAt, Glows, Looks, ModelGame, Rotates, SkinBlend, SkinTexels,
-    SkinUpload, Stretch, Turn,
+    CONCHARS_SIZE, ClassKey, Facing, GlowAt, Glows, Glyphs, Looks, ModelGame, Rotates, SMALL_SIZE,
+    SkinBlend, SkinTexels, SkinUpload, Stretch, Turn,
 };
 use crate::look::{Canvases, Look};
 use crate::md5::Md5Model;
@@ -65,22 +65,20 @@ const CHAR_SIDE: f32 = 8.0;
 /// nibble, its column its low (WAD-4.2).
 const GLYPHS_ACROSS: usize = 16;
 const GLYPH_SIDE: usize = 8;
-const GLYPH_ROW_SHIFT: u8 = 4;
-const GLYPH_COLUMN_MASK: u8 = 0x0f;
 /// A 2D quad's vertices, two triangles.
 const QUAD_VERTICES: u32 = 6;
 /// The screen before the window says its size, 640 by 480.
 const DEFAULT_SCREEN: [i32; 2] = [640, 480];
-/// `frow = row*0.0625`: a character's share of the 16 by 16 `conchars` grid.
-const CHAR_CELL: f32 = 0.0625;
-/// The character `Draw_Character` does not draw, the space.
-const SPACE: u8 = 32;
 /// `if (y <= -8) return`: a character wholly above the screen is not drawn (HUD-1.7).
 const CHAR_OFF_TOP: i32 = -8;
 /// The palette index a picture does not draw, `GL_LoadPicTexture`'s alpha (HUD-1).
 const PIC_TRANSPARENT: u8 = 255;
 /// The name the console characters are kept under among the pictures.
 const CONCHARS: &str = "conchars";
+/// Hexen II's status bar font, `W_GetLumpName("tinyfont")` (H2-23.1).
+const SMALL_CHARS: &str = "tinyfont";
+/// `Draw_Init`'s error for a console font of the wrong size.
+const HEXEN2_CONCHARS_SIZE_ERROR: &str = "gfx/menu/conchars.lmp: bad size.";
 /// The net graph's texture, `netgraphtexture` (QW-17.2).
 const NET_GRAPH: &str = "netgraph";
 /// Its texels, "`ngraph_texels[NET_GRAPHHEIGHT][NET_TIMINGS]`".
@@ -183,6 +181,9 @@ pub struct Pics {
     /// `draw_chars`, the `conchars` lump's palette indices, which the remote screenshot's
     /// text reads (QW-18.4).
     draw_chars: Vec<u8>,
+    /// The grid the console font's characters are cut from, Hexen II's once its font is
+    /// added (H2-23.1).
+    glyphs: Glyphs,
 }
 
 impl Pics {
@@ -193,6 +194,7 @@ impl Pics {
             names: Vec::new(),
             images: Vec::new(),
             draw_chars: Vec::new(),
+            glyphs: Glyphs::Quake,
         }
     }
 
@@ -215,7 +217,12 @@ impl Pics {
             let Ok(data) = wad.data(lump) else {
                 continue;
             };
-            if name == CONCHARS {
+            // H2-23.1: Hexen II's status bar font, a lump of no header.
+            if name == SMALL_CHARS {
+                if let Some(image) = palette.font_image(data, SMALL_SIZE) {
+                    self.add(&name, image);
+                }
+            } else if name == CONCHARS {
                 if let Ok(chars) = Conchars::parse(data) {
                     data.clone_into(&mut self.draw_chars);
                     self.add(&name, palette.conchars_image(&chars));
@@ -256,6 +263,30 @@ impl Pics {
     ) -> Result<(), PlayError> {
         let pic = QPic::parse(bytes).map_err(|e| PlayError::Wad(format!("{path}: {e:?}")))?;
         self.add(path, palette.pic_image(&pic));
+        Ok(())
+    }
+
+    /// Adds Hexen II's console font, `gfx/menu/conchars.lmp` (`bytes`), as the console's
+    /// characters, cut from its grid of 32 a row (H2-23.1).
+    ///
+    /// # Errors
+    ///
+    /// [`PlayError::Wad`] for a file of another size than 256 by 128, `Draw_Init`'s
+    /// "`gfx/menu/conchars.lmp: bad size.`".
+    pub fn add_hexen2_conchars(
+        &mut self,
+        bytes: &[u8],
+        palette: &Palette,
+    ) -> Result<(), PlayError> {
+        let [width, height] = CONCHARS_SIZE;
+        if bytes.len() != width.saturating_mul(height) {
+            return Err(PlayError::Wad(HEXEN2_CONCHARS_SIZE_ERROR.to_owned()));
+        }
+        let image = palette
+            .font_image(bytes, CONCHARS_SIZE)
+            .ok_or_else(|| PlayError::Wad(HEXEN2_CONCHARS_SIZE_ERROR.to_owned()))?;
+        self.add(CONCHARS, image);
+        self.glyphs = Glyphs::Hexen2;
         Ok(())
     }
 
@@ -1210,7 +1241,7 @@ impl Play {
         // QuakeWorld's is placed on the screen itself (QW-16.1).
         let width = match hud.bar_layout {
             BarLayout::Centred => BarWidth::Centred,
-            BarLayout::Across | BarLayout::QuakeWorld(_) => BarWidth::Screen,
+            BarLayout::Across | BarLayout::QuakeWorld(_) | BarLayout::Hexen2 => BarWidth::Screen,
         };
         // QW-17.1: "`if (r_netgraph.value) R_NetGraph ();`" after `SCR_TileClear`.
         for placed in &hud.net_graph {
@@ -1518,7 +1549,7 @@ impl Play {
         // QW-16.1: QuakeWorld's `Sbar_Draw` clears right of its bar itself, in its order.
         let quake_bar = match hud.bar_layout {
             BarLayout::Centred | BarLayout::Across => !hud.bar.is_empty(),
-            BarLayout::QuakeWorld(_) => false,
+            BarLayout::QuakeWorld(_) | BarLayout::Hexen2 => false,
         };
         if sb_lines != 0 && quake_bar {
             match self.look {
@@ -1790,20 +1821,26 @@ impl Play {
                     );
                 }
             }
-            HudItem::Char { x, y, ch } => {
+            HudItem::Char { x, y, ch }
+            | HudItem::HighChar { x, y, ch }
+            | HudItem::SmallChar { x, y, ch } => {
                 // `Draw_Character`: the space is not drawn, nor a character above the screen
-                // once its canvas places it (HUD-1.7).
+                // once its canvas places it (HUD-1.7); H2-23.1: Hexen II's fonts' cells.
                 let y = *y;
-                if *ch == SPACE || canvas.above_screen(y) {
+                if canvas.above_screen(y) {
                     return;
                 }
-                let Some((pic, _)) = self.pics.get(CONCHARS) else {
+                let (font, texture) = match item {
+                    HudItem::SmallChar { .. } => (SMALL_CHARS, Glyphs::small(*ch)),
+                    HudItem::HighChar { .. } => {
+                        (CONCHARS, self.pics.glyphs.cell(Glyphs::high(*ch)))
+                    }
+                    _ => (CONCHARS, self.pics.glyphs.cell(u16::from(*ch))),
+                };
+                let (Some(texture), Some((pic, _))) = (texture, self.pics.get(font)) else {
                     return;
                 };
-                let row = f32::from(ch >> GLYPH_ROW_SHIFT) * CHAR_CELL;
-                let column = f32::from(ch & GLYPH_COLUMN_MASK) * CHAR_CELL;
                 let at = [f32_of_i32(*x), f32_of_i32(y)];
-                let texture = [[column, row], [column + CHAR_CELL, row + CHAR_CELL]];
                 flat.quad(
                     Some(pic),
                     FlatBlend::AlphaTest,

@@ -5,8 +5,8 @@
 
 use qc_vm::convert::float_to_int;
 use qs_client::{
-    CenterWrap, CrosshairSettings, DynamicLightSettings, IdleSettings, LcdSettings, ScreenSettings,
-    ViewSettings,
+    BarSettings, CenterWrap, CrosshairSettings, DynamicLightSettings, IdleSettings, LcdSettings,
+    ScreenSettings, ViewSettings,
 };
 use qs_render::{
     Canvases, GlowSetting, Glows, LitWater, Look, ModelDepth, Play, PlayerColors, StyleLerp,
@@ -38,6 +38,8 @@ pub(crate) struct HostSettings {
     pub(crate) teamplay: f32,
     /// The later engines' drawing settings (CON-7.6).
     pub(crate) drawing: DrawingSettings,
+    /// Hexen II's status bar's settings (H2-23.8).
+    pub(crate) bar: BarSettings,
 }
 
 /// The later engines' drawing settings as the host reads them each frame (CON-7.6): Ironwail's
@@ -173,6 +175,12 @@ impl HostSettings {
             },
             // VIEW-7.1: `screen.c`'s and `console.c`'s.
             screen: ScreenSettings::read(setting),
+            // H2-23.8: `cl_playerclass.integer`, `dm_mode` and `barspeed`.
+            bar: BarSettings {
+                class: float_to_int(setting("_cl_playerclass")),
+                dm_mode: setting("dm_mode"),
+                barspeed: setting("barspeed"),
+            },
             frame_gamma: gamma,
             contrast: setting("contrast"),
             volume: setting("volume"),

@@ -808,12 +808,12 @@ pub(crate) fn rotate_for_entity(origin: [f32; 3], turn: [f32; 3], position: [f32
 const TOP_RANGE: usize = 16;
 const BOTTOM_RANGE: usize = 96;
 /// The palette's colours.
-pub(crate) const PALETTE_SIZE: usize = 256;
+const PALETTE_SIZE: usize = 256;
 /// A player's colours: the shirt in the high nibble, the trousers in the low, each naming a
 /// row of 16 (REND-4.13, CLIENT-1.6).
-pub(crate) const TOP_COLOR_MASK: i32 = 0xf0;
-pub(crate) const BOTTOM_COLOR_MASK: i32 = 0x0f;
-pub(crate) const COLOR_ROW_SHIFT: i32 = 4;
+const TOP_COLOR_MASK: i32 = 0xf0;
+const BOTTOM_COLOR_MASK: i32 = 0x0f;
+const COLOR_ROW_SHIFT: i32 = 4;
 const COLOR_ROW_LENGTH: u8 = 16;
 /// The rows from 128 on run backwards ("the artists made some backwards ranges").
 const BACKWARDS_ROWS: u8 = 128;

@@ -512,6 +512,33 @@ pub enum ClientCommand {
     Download(Vec<Vec<u8>>),
     /// QuakeWorld's `rerecord <demoname>`, `CL_ReRecord_f`, with the command's words (QW-26.4).
     ReRecord(Vec<Vec<u8>>),
+    /// One of Hexen II's status bar commands, `Sbar_Init`'s (H2-23.8).
+    Bar(BarCommand),
+}
+
+/// Hexen II's status bar commands, which `Sbar_Init` registers (H2-23.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarCommand {
+    /// `+showinfo`, `ShowInfoDown_f`: the bar raised to its lower half.
+    ShowInfo,
+    /// `-showinfo`, `ShowInfoUp_f`.
+    HideInfo,
+    /// `+showdm`, `ShowDMDown_f`: the deathmatch or puzzle overlay.
+    ShowDm,
+    /// `-showdm`, `ShowDMUp_f`.
+    HideDm,
+    /// `invleft`, `InvLeft_f`.
+    InvLeft,
+    /// `invright`, `InvRight_f`.
+    InvRight,
+    /// `invuse`, `InvUse_f`.
+    InvUse,
+    /// `invdrop`, `InvDrop_f`.
+    InvDrop,
+    /// `invoff`, `InvOff_f`.
+    InvOff,
+    /// `toggle_dm`, `ToggleDM_f`.
+    ToggleDm,
 }
 
 impl ClientCommand {
@@ -531,6 +558,20 @@ impl ClientCommand {
         ("bf", Self::BonusFlash),
         ("+showscores", Self::ShowScores),
         ("-showscores", Self::HideScores),
+    ];
+
+    /// The client commands Hexen II's `Sbar_Init` adds to Quake's, in its order (H2-23.8).
+    pub const HEXEN2: [(&'static str, Self); 10] = [
+        ("+showinfo", Self::Bar(BarCommand::ShowInfo)),
+        ("-showinfo", Self::Bar(BarCommand::HideInfo)),
+        ("+showdm", Self::Bar(BarCommand::ShowDm)),
+        ("-showdm", Self::Bar(BarCommand::HideDm)),
+        ("invleft", Self::Bar(BarCommand::InvLeft)),
+        ("invright", Self::Bar(BarCommand::InvRight)),
+        ("invuse", Self::Bar(BarCommand::InvUse)),
+        ("invdrop", Self::Bar(BarCommand::InvDrop)),
+        ("invoff", Self::Bar(BarCommand::InvOff)),
+        ("toggle_dm", Self::Bar(BarCommand::ToggleDm)),
     ];
 
     /// The client commands QuakeWorld's `Sbar_Init`, `SCR_Init` and `CL_Init` add to Quake's

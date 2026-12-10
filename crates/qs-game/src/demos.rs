@@ -308,7 +308,8 @@ impl Demos {
             | ClientCommand::StopUpload
             | ClientCommand::Skins
             | ClientCommand::AllSkins(_)
-            | ClientCommand::Download(_) => {}
+            | ClientCommand::Download(_)
+            | ClientCommand::Bar(_) => {}
         }
         Started::Nothing
     }

@@ -58,8 +58,8 @@ pub use qc_builtins::mock::EngineProfile;
 pub use qc_edict::EdictNumber;
 pub use spawn::ParseRules;
 pub use world::{
-    Arrival, BOT_NAMES, Body, BotChange, BotSkill, CLIENT_EDICT, Callback, Change, ChangeKind,
-    Cheats, ClientCommand, EdictChange, EditError, Entity, EvalError, FIRE_MAX_SECONDS,
+    Arrival, BOT_NAMES, BarCommand, Body, BotChange, BotSkill, CLIENT_EDICT, Callback, Change,
+    ChangeKind, Cheats, ClientCommand, EdictChange, EditError, Entity, EvalError, FIRE_MAX_SECONDS,
     FIRE_SECONDS, FileRefused, Files, FireBy, FireError, FireOptions, FireTrace, GamestateScope,
     Hexen2Save, HostCommand, HostState, Hub, KeyFocus, LineHit, LoadOptions, MapPlace, MemoryFiles,
     Migration, NamedValue, ObjectiveMasks, QcValue, RawState, Reason, RestartFrom, RestoreMode,

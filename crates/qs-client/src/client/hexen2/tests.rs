@@ -1522,3 +1522,41 @@ fn hexen2_slots_wear_their_class_skins() {
         Wearing::Classes(vec![None, skin(1, 1), skin(4, 4), skin(5, 5), skin(6, 1)])
     );
 }
+
+// spec H2-23.4: an svc_update_inv that sends a count runs SB_InvChanged, whose forced
+// Inv_Update sets cl.v.inventory and sends clc_inv_select with the next move, once.
+#[test]
+fn hexen2_inventory_counts_choose_the_selection() {
+    let mut c = connected();
+    read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_UPDATE_INV);
+            // The second byte of sc1: bit 10, cnt_torch.
+            m.write_byte(2);
+            m.write_byte(0x04);
+            m.write_byte(3);
+        }),
+    )
+    .unwrap();
+    assert_eq!(h2(&c).inventory("cnt_torch"), Some(3.0));
+    assert_eq!(h2(&c).inventory("inventory"), Some(1.0));
+    let mut cmd = qs_sim::UserCmd::default();
+    c.select_into(&mut cmd);
+    assert_eq!(cmd.inventory, Some(1));
+    let mut next = qs_sim::UserCmd::default();
+    c.select_into(&mut next);
+    assert_eq!(next.inventory, None, "sent once");
+    read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_UPDATE_INV);
+            m.write_byte(1);
+            m.write_byte(0x01);
+            m.write_short(90);
+        }),
+    )
+    .unwrap();
+    c.select_into(&mut next);
+    assert_eq!(next.inventory, None, "health alone is no inventory change");
+}

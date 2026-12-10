@@ -15,7 +15,8 @@ use qs_bsp::{
 };
 use qs_bytes::crc::crc_block;
 use qs_client::{
-    Client, DemoRecorder, Event, MENU_SAVEGAMES, ModelInfo, Models, QuakeWorld, Random,
+    BarTexts, ClassColors, Client, DemoRecorder, Event, Hexen2Bar, MENU_SAVEGAMES, ModelInfo,
+    Models, PuzzleNames, QuakeWorld, Random,
 };
 use qs_mdl::mdl::Mdl;
 use qs_mdl::spr::Sprite;
@@ -1171,24 +1172,26 @@ impl Args {
         };
         let (external_entities, ent_printed) =
             ent_file.map_or_default(|file| (file.text, file.printed));
+        // H2-6.1: only Hexen II's server loads strings.txt, and fails without a line of it.
+        let host_strings = match self.definition {
+            GameDefinition::Quake | GameDefinition::QuakeWorld => HostStrings::default(),
+            GameDefinition::Hexen2 => {
+                let bytes = vfs
+                    .load(HEXEN2_STRINGS.as_bytes())
+                    .ok()
+                    .flatten()
+                    .ok_or_else(|| {
+                        Error::Load("Host_LoadStrings: couldn't load strings.txt".to_owned())
+                    })?;
+                HostStrings::parse(&bytes.into_bytes()).map_err(|e| Error::Load(e.to_string()))?
+            }
+        };
+        // H2-23.2: the status bar reads the same lines, `Host_GetString`'s.
+        let bar_strings: Vec<Vec<u8>> = host_strings.lines().map(<[u8]>::to_vec).collect();
         let options = LoadOptions {
             external_entities,
             localization: text.map_or_default(|text| Localization::loc_load_file(&text)),
-            // H2-6.1: only Hexen II's server loads strings.txt, and fails without a line of it.
-            host_strings: match self.definition {
-                GameDefinition::Quake | GameDefinition::QuakeWorld => HostStrings::default(),
-                GameDefinition::Hexen2 => {
-                    let bytes = vfs
-                        .load(HEXEN2_STRINGS.as_bytes())
-                        .ok()
-                        .flatten()
-                        .ok_or_else(|| {
-                            Error::Load("Host_LoadStrings: couldn't load strings.txt".to_owned())
-                        })?;
-                    HostStrings::parse(&bytes.into_bytes())
-                        .map_err(|e| Error::Load(e.to_string()))?
-                }
-            },
+            host_strings,
             builtins,
             carried,
             edition: vfs.edition(),
@@ -1446,6 +1449,28 @@ impl Args {
                     .map_err(|e| Error::Load(e.to_string()))?;
             }
         }
+        if let Some(hexen2) = client.hexen2_state_mut() {
+            // H2-23.1: Hexen II's own font, which `Draw_Init` fails without.
+            pics.add_hexen2_conchars(&read(HEXEN2_CONCHARS)?, &palette)
+                .map_err(|e| Error::Load(e.to_string()))?;
+            // H2-23.7: `CL_LoadPuzzleStrings`, nothing without the file.
+            let puzzles = read(HEXEN2_PUZZLES).map_or_else(
+                |_| PuzzleNames::default(),
+                |bytes| PuzzleNames::parse(&bytes),
+            );
+            // H2-23.2: the bar's pictures, each one `Draw_CachePic` would find.
+            for lmp in Hexen2Bar::pictures(&puzzles) {
+                if let Ok(bytes) = read(&lmp) {
+                    pics.add_lmp(&lmp, &bytes, &palette)
+                        .map_err(|e| Error::Load(e.to_string()))?;
+                }
+            }
+            hexen2.set_bar_texts(BarTexts {
+                strings: bar_strings,
+                puzzles,
+                class_colors: read(HEXEN2_PLAYER_COLORS).ok().map(ClassColors::new),
+            });
+        }
         // BSP-19.1: the client reads the world's keys from the text the server spawned.
         let mut play = Play::new(palette.clone(), pics, game.world().map_text());
         play.look = look;
@@ -1596,6 +1621,12 @@ const HEXEN2_INFO: &str = "info.dat";
 
 /// Hexen II's strings file, `Host_LoadStrings`' `"strings.txt"` (H2-6.1).
 const HEXEN2_STRINGS: &str = "strings.txt";
+/// Hexen II's font, `Draw_Init`'s `char_texture` (H2-23.1).
+const HEXEN2_CONCHARS: &str = "gfx/menu/conchars.lmp";
+/// `CL_LoadPuzzleStrings`' file (H2-23.7).
+const HEXEN2_PUZZLES: &str = "puzzles.txt";
+/// `playerTranslation`, which `FindColor` reads (H2-23.6).
+const HEXEN2_PLAYER_COLORS: &str = "gfx/player.lmp";
 
 /// How a level is entered: Hexen II's start spot (H2-16.1) and how its clients come to a
 /// level the hub may keep (H2-16.7). The default is a level spawned anew with no spot.

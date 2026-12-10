@@ -165,7 +165,8 @@ fn command_names(game: Game) -> Vec<String> {
         Game::QuakeWorld => &QUAKEWORLD_COMMANDS,
     };
     let client_world = match game {
-        Game::Quake | Game::Hexen2 => &[][..],
+        Game::Quake => &[][..],
+        Game::Hexen2 => &ClientCommand::HEXEN2[..],
         Game::QuakeWorld => &ClientCommand::QUAKEWORLD[..],
     };
     let mut names: Vec<String> = COMMANDS
@@ -350,6 +351,17 @@ fn float_text(value: f32) -> String {
 }
 
 impl World {
+    /// Hexen II's status bar command `name`, for a world of Hexen II's (H2-23.8).
+    fn hexen2_client_command(&self, name: &str) -> Option<ClientCommand> {
+        if self.game() != qc_progs::Game::Hexen2 {
+            return None;
+        }
+        ClientCommand::HEXEN2
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, command)| command.clone())
+    }
+
     /// Text for the console's buffer, `Cbuf_AddText`: run by the next
     /// [`World::execute_console`].
     pub fn console(&mut self, text: &str) {
@@ -654,7 +666,11 @@ impl World {
                 return Flow::Next;
             }
         }
-        if let Some(command) = words.client_command(&name) {
+        // H2-23.8: Hexen II's status bar commands besides the client's.
+        if let Some(command) = self
+            .hexen2_client_command(&name)
+            .or_else(|| words.client_command(&name))
+        {
             self.client_commands.push(command);
             return Flow::Next;
         }

@@ -293,6 +293,14 @@ impl SeatView {
                 self.print(&events, realtime);
             }
             ClientCommand::Impulse(n) => self.input.set_impulse(*n),
+            // H2-23.8: Hexen II's status bar keys and their impulses; a seat has no sound of
+            // its own, so the bar's sounds are not played.
+            ClientCommand::Bar(command) => {
+                let outcome = self.seat.client_mut().bar_command(*command);
+                if let Some(impulse) = outcome.impulse {
+                    self.input.set_impulse(impulse);
+                }
+            }
             // VIEW-2.1, VIEW-4.2, VIEW-4.9: the view's commands, this player's.
             ClientCommand::CenterView => self.seat.client_mut().start_pitch_drift(),
             ClientCommand::BonusFlash => self.seat.client_mut().bonus_flash(),
@@ -348,7 +356,9 @@ impl SeatView {
         let [pitch, yaw, _] = client.viewangles();
         let mut angles = [pitch, yaw, 0.0];
         let motion = core::mem::take(&mut self.motion);
-        let (cmd, drift) = self.input.frame(&settings, seconds, &mut angles, motion);
+        let (mut cmd, drift) = self.input.frame(&settings, seconds, &mut angles, motion);
+        // H2-17.6: the inventory slot the status bar chose rides with the move.
+        client.select_into(&mut cmd);
         client.set_viewangles(angles);
         if drift.stop {
             client.stop_pitch_drift();
@@ -371,6 +381,7 @@ impl SeatView {
         }
         client.set_teamplay(read.teamplay);
         client.set_screen_settings(read.screen);
+        client.set_bar_settings(read.bar);
         client.set_layout(shared.mesh.look.layout());
         let mut scene = client.scene();
         // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.

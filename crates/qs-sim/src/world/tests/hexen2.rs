@@ -566,6 +566,8 @@ fn hexen2_loaded(settings: &[(&str, &str)]) -> Running {
 // spec H2-22.4: and r_wateralpha, 0.33 by default, archived
 // spec H2-22.9: and gl_playermip, 0 by default, not archived
 // spec H2-22.11: and gl_glows, gl_other_glows and gl_missile_glows, 0, 0 and 1, archived
+// spec H2-23.8: and the status bar's dm_mode 1, sbtrans 0 and dmtrans 0, archived, and
+// barspeed 5, not archived
 #[test]
 fn hexen2_registers_its_light_settings() {
     let run = hexen2_loaded(&[("gl_extra_dynamic_lights", "1")]);
@@ -577,14 +579,54 @@ fn hexen2_registers_its_light_settings() {
     assert_eq!(w.setting("gl_glows"), Some(0.0));
     assert_eq!(w.setting("gl_other_glows"), Some(0.0));
     assert_eq!(w.setting("gl_missile_glows"), Some(1.0));
+    assert_eq!(w.setting("dm_mode"), Some(1.0));
+    assert_eq!(w.setting("sbtrans"), Some(0.0));
+    assert_eq!(w.setting("dmtrans"), Some(0.0));
+    assert_eq!(w.setting("barspeed"), Some(5.0));
     let text = w.archived_settings();
     assert!(
         text.ends_with(
             "gl_colored_dynamic_lights \"0\"\ngl_extra_dynamic_lights \"1\"\nr_wateralpha \"0.33\"\n\
-             gl_glows \"0\"\ngl_other_glows \"0\"\ngl_missile_glows \"1\"\n"
+             gl_glows \"0\"\ngl_other_glows \"0\"\ngl_missile_glows \"1\"\n\
+             dm_mode \"1\"\nsbtrans \"0\"\ndmtrans \"0\"\n"
         ),
         "{text}"
     );
+}
+
+// spec H2-23.8: Hexen II's console runs the status bar's commands as the client's, by name
+// and without case, and lists them for completion
+#[test]
+fn hexen2_runs_the_bars_commands() {
+    use crate::world::{BarCommand, ClientCommand};
+    let mut run = hexen2_loaded(&[]);
+    let progs = qc_progs::Progs::read_with(&run.progs, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    for (name, command) in ClientCommand::HEXEN2 {
+        run.world
+            .console(&format!("{}\n", name.to_ascii_uppercase()));
+        run.world.execute_console(&progs);
+        assert_eq!(run.world.take_client_commands(), [command], "{name}");
+    }
+    assert_eq!(
+        ClientCommand::HEXEN2.map(|(name, _)| name),
+        [
+            "+showinfo",
+            "-showinfo",
+            "+showdm",
+            "-showdm",
+            "invleft",
+            "invright",
+            "invuse",
+            "invdrop",
+            "invoff",
+            "toggle_dm",
+        ]
+    );
+    assert_eq!(run.world.complete("toggle_").as_deref(), Some("toggle_dm"));
+    assert!(matches!(
+        ClientCommand::HEXEN2[0].1,
+        ClientCommand::Bar(BarCommand::ShowInfo)
+    ));
 }
 
 // spec H2-13.8: Hexen II's skill is the setting truncated, its coop and deathmatch read as

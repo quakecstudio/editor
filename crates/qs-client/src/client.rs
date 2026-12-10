@@ -24,7 +24,7 @@
 //! Implements CLIENT-1 to CLIENT-7, with PART and VIEW through their modules.
 
 use qc_builtins::math::{anglemod, makevectors, vector_normalize};
-use qc_vm::convert::{double_to_float, double_to_int, int_to_float};
+use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 
 use qc_edict::SoundEntity;
 
@@ -38,12 +38,12 @@ pub use self::quakeworld::{
 };
 
 pub use self::hexen2::{
-    BE_ON, Chunks, ClientEffect, DynamicLightSettings, EffectEntity, EffectEntityId, EffectRun,
-    ExtraLights, FlashWay, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_MAX_STATIC_ENTITIES, Hexen2,
-    Hexen2Entity, IntermissionScreen, LightColors, Looks, Stream, StreamKind, StreamOwner,
-    StringLine,
+    BE_ON, BarSettings, BarTexts, Chunks, ClientEffect, DynamicLightSettings, EffectEntity,
+    EffectEntityId, EffectRun, ExtraLights, FlashWay, H2_MAX_MODELS, H2_MAX_SOUNDS,
+    H2_MAX_STATIC_ENTITIES, Hexen2, Hexen2Entity, IntermissionScreen, LightColors, Looks, Stream,
+    StreamKind, StreamOwner, StringLine,
 };
-use self::hexen2::{H2_EF_NODRAW, H2_ROTATE_PHASE, H2_ROTATE_SPEED};
+use self::hexen2::{BarFrame, H2_EF_NODRAW, H2_ROTATE_PHASE, H2_ROTATE_SPEED};
 
 pub use demo::{
     DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame, DemoFrameError,
@@ -744,6 +744,9 @@ pub enum BarLayout {
     Across,
     /// QuakeWorld's `sbar.c`, its items placed on the 2D layer itself, solid or heads-up.
     QuakeWorld(Sbar),
+    /// Hexen II's `sbar.c`, its items placed on the 2D layer itself, which leaves the view
+    /// "`sb_lines = 36`" below size 110 (H2-23.3).
+    Hexen2,
 }
 
 impl BarLayout {
@@ -753,7 +756,7 @@ impl BarLayout {
     pub const fn heads_up(self) -> bool {
         match self {
             Self::QuakeWorld(Sbar::HeadsUp) => true,
-            Self::Centred | Self::Across | Self::QuakeWorld(Sbar::Solid) => false,
+            Self::Centred | Self::Across | Self::QuakeWorld(Sbar::Solid) | Self::Hexen2 => false,
         }
     }
 }
@@ -1199,6 +1202,27 @@ impl Client {
         self.teamplay = teamplay;
     }
 
+    /// Hexen II's `sbar.c` (H2-23), drawn in every branch of its screen but the
+    /// intermission's; `None` for another game's client.
+    fn hexen2_bar(&mut self, screen: [i32; 2]) -> Option<Vec<Placed>> {
+        let viewsize = float_to_int(self.view_settings.viewsize);
+        let hexen2 = self.hexen2.as_deref_mut()?;
+        if self.intermission != 0 {
+            hexen2.resize_bar(viewsize, self.intermission);
+            return Some(Vec::new());
+        }
+        Some(hexen2.status_bar(&BarFrame {
+            screen,
+            time: self.time,
+            frametime: self.host_frametime,
+            gametype: self.gametype,
+            scores: self.scores.get(..self.maxclients).unwrap_or(&self.scores),
+            viewentity: self.viewentity,
+            viewsize,
+            intermission: self.intermission,
+        }))
+    }
+
     /// The status bar, the overlays and the centre print for this frame (HUD-1 to HUD-6),
     /// laid out on `screen`, the 2D layer's width and height in pixels it is drawn on, as
     /// `SCR_UpdateScreen` picks them by the intermission and whether `dest`, where the keys
@@ -1220,8 +1244,10 @@ impl Client {
         // QW-17.1: the net graph after `SCR_TileClear`, before every branch.
         let net_graph = self.quakeworld_net_graph(screen, view_size.bar_lines());
         let quake_world = self.quakeworld_bar(screen, dest);
+        let hexen2_bar = self.hexen2_bar(screen);
         let bar_layout = match &quake_world {
             Some((sbar, _, _)) => BarLayout::QuakeWorld(*sbar),
+            None if hexen2_bar.is_some() => BarLayout::Hexen2,
             None if self.gametype == HUD_GAME_DEATHMATCH => BarLayout::Across,
             None => BarLayout::Centred,
         };
@@ -1263,7 +1289,22 @@ impl Client {
             (KeyDest::Game, INTERMISSION_LEVEL_END | INTERMISSION_FINALE) => None,
             _ => Some((self.view_settings.crosshair, dialect)),
         };
+        let quake_bar = |input: &HudInput<'_>| match &hexen2_bar {
+            Some(items) => items.clone(),
+            None => input.status_bar(height),
+        };
         let (bar, overlay, center) = match (dest, self.intermission, quake_world) {
+            // H2-23: Hexen II's screen draws its bar in each branch but the intermission's,
+            // which the bar is not drawn in.
+            (_, intermission, None) if hexen2_bar.is_some() && intermission != 0 => {
+                (Vec::new(), Vec::new(), Vec::new())
+            }
+            (KeyDest::Game, _, None) if hexen2_bar.is_some() => {
+                (quake_bar(&input), Vec::new(), center())
+            }
+            (KeyDest::Console | KeyDest::Menu, _, None) if hexen2_bar.is_some() => {
+                (quake_bar(&input), Vec::new(), Vec::new())
+            }
             // QW-16.10: QuakeWorld's screen has no cutscene's branch.
             (KeyDest::Game, INTERMISSION_LEVEL_END, Some((_, bar, overlay))) => {
                 (bar, overlay, Vec::new())
@@ -1288,7 +1329,7 @@ impl Client {
         // screen drawn within the command, before the host's frame counts.
         if plaque == Plaque::Shown {
             return Hud {
-                bar: input.status_bar(height),
+                bar: quake_bar(&input),
                 overlay: Vec::new(),
                 center: Vec::new(),
                 bar_layout,
