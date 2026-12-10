@@ -426,7 +426,7 @@ impl Builtins for SimBuiltins {
             MAKESTATIC => {
                 // NET-5.1: the static's bytes are read before the mock frees the edict.
                 let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                let call = SimCall::new(context, self);
+                let mut call = SimCall::new(context, self);
                 let bytes = if quake_world {
                     call.static_bytes_quakeworld(ent)?
                 } else {

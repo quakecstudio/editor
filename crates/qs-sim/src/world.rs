@@ -1149,6 +1149,10 @@ impl World {
                 let now = call.clock();
                 if let Some(slot) = call.sim.messages.clients.get_mut(id) {
                     slot.record_ping(now);
+                    // H2-13.13: `clc_frame`, which comes with each move.
+                    if let Some(hexen2) = slot.hexen2_mut() {
+                        hexen2.entities.read_acknowledgement();
+                    }
                 }
                 call.read_move(ent, &cmd)
             }

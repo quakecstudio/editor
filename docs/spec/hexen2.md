@@ -487,8 +487,9 @@ its system globals and fields where H2-1 puts them.
 
 ## H2-5 Temporary edicts
 
-**Source:** `engine/h2shared/pr_edict.c`, `ED_Alloc_Temp`, `ED_Free`, `max_temp_edicts`;
-`engine/h2shared/progs.h`, `edict_t`; `engine/hexen2/sv_main.c`, `SV_SpawnServer`;
+**Source:** `engine/h2shared/pr_edict.c`, `ED_Alloc_Temp`, `ED_Free`, `ED_ClearEdict`,
+`max_temp_edicts`; `engine/h2shared/progs.h`, `edict_t`; `engine/hexen2/sv_main.c`,
+`SV_SpawnServer`; `engine/hexen2/host.c`, `SV_DropClient`;
 `engine/h2shared/pr_cmds.c`, `PF_SpawnTemp` (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`).
 
 ### Behaviour
@@ -505,6 +506,13 @@ its system globals and fields where H2-1 puts them.
   was in use or not. The edict taken is cleared, and its `alloctime`, a `float` in `edict_t`,
   set to `sv.time`. `ED_Free` also sets `ed->alloctime = -1;`.
 - **H2-5.3** `SpawnTemp()` (93) returns the edict `ED_Alloc_Temp` takes.
+- **H2-5.4** `ED_ClearEdict` clears the edict's baseline with its fields, `memset
+  (&e->baseline, 0, sizeof(e->baseline));` (`#ifndef H2W`), so each edict `ED_Alloc` or
+  `ED_Alloc_Temp` takes, and each temporary edict a new map clears, has a baseline of zeros,
+  its `ClearCount` included (H2-13.11). `SV_DropClient` runs it on the client's edict
+  (`ED_ClearEdict(host_client->edict);`), where Quake's leaves the body. The store counts the
+  clearings of each edict, and the server keeps with each baseline the count it was made at:
+  a baseline whose edict has been cleared since is all zeros.
 
 ### Constants
 
@@ -932,7 +940,12 @@ values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything e
 `MSG_WriteAngle16`; `engine/hexen2/sv_main.c`, `SV_CreateBaseline`, `SV_ConnectClient`,
 `SV_SaveSpawnparms`, `SV_SendServerinfo`, `SV_GetLevelname`, `SV_Init`, `SV_SpawnServer`;
 `engine/hexen2/host_cmd.c`, `Host_Spawn_f`, `Host_Class_f`; `engine/hexen2/sv_user.c`,
-`SV_ReadClientMessage`; `engine/hexen2/cl_main.c`, `CL_SignonReply`; `engine/hexen2/host.c`,
+`SV_ReadClientMessage`; `engine/hexen2/cl_main.c`, `CL_SignonReply`, `CL_ClearState`;
+`engine/hexen2/sv_main.c`, `SV_PrepareClientEntities`, `SV_ModelIndex`,
+`SV_SendClientDatagram`; `engine/hexen2/cl_parse.c`, `CL_ParseServerMessage`,
+`CL_ParseUpdate`; `engine/hexen2/cl_input.c`, `CL_SendMove`; `engine/hexen2/server.h`,
+`client_t`, `FL_*`; `engine/hexen2/protocol.h`, `U_*`, `entity_state2_t`,
+`client_frames_t`, `client_state2_t`; `engine/hexen2/host.c`,
 `Host_InitLocal`; `engine/h2shared/pr_edict.c`, `ED_ParseEdict`, `ED_LoadFromFile`, `PR_Init`;
 `engine/hexen2/server.h`, `SPAWNFLAG_*`; `engine/h2shared/cvar.c`, `Cvar_Set`
 (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything else is Quake's
@@ -1013,6 +1026,68 @@ values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything e
   (`SPAWNFLAG_NOT_DEMON is NOT used`), `SPAWNFLAG_NOT_THEIF` (0x800) for 4, none for another
   number. Then, by the skill, `SPAWNFLAG_NOT_EASY` (0x1000) at 0, `SPAWNFLAG_NOT_MEDIUM`
   (0x2000) at 1 and `SPAWNFLAG_NOT_HARD` (0x4000) at 2 and above.
+- **H2-13.9** Hexen II's `SV_ModelIndex` of a name not precached is no error: it prints
+  `"%s: model %s not precached\n"` with `SV_ModelIndex` and the name, and returns 0.
+- **H2-13.10** `SV_SendClientDatagram` writes the entities with `SV_PrepareClientEntities`
+  where Quake's has `SV_WriteEntitiesToClient`. Each client has `client_state2_t`'s seven
+  frames, `frames[0]` the reference, of at most `MAX_CLIENT_STATES` (150) entries in edict
+  order, and the bytes `current_frame`, `last_frame`, `current_sequence` and `last_sequence`,
+  all 0 after `SV_ConnectClient`'s `memset`s. First the frame moves on: when `last_sequence !=
+  current_sequence`, `current_frame++`, at most `MAX_FRAMES+1`, 6; else when `last_frame` is
+  `CLIENT_FRAME_INIT` (255), 0 or 6, `current_frame = 1` and `current_sequence++`, a byte
+  that wraps; else when `last_frame` is from 1 to `current_frame`, `frames[last_frame]`
+  becomes the reference, each of its entries with `ENT_CLEARED` counts in its edict's
+  `ClearCount[client_num]`, `++` below `CLEAR_LIMIT` (2), and at 2 set to 3 with the flag
+  dropped, then `current_frame = 1` and `current_sequence++`; else `current_frame++`, at most
+  6. The frame `current_frame` is emptied for the build, `last_frame` set to
+  `CLIENT_FRAME_RESET` (254), and `svc_reference` (47) written with `current_frame` and
+  `current_sequence`.
+- **H2-13.11** The update rates: `sv_update_player`, `sv_update_monsters`,
+  `sv_update_missiles` and `sv_update_misc`, each `integer` when not 0, send their kind in a
+  sequence when `current_sequence % n == 0`, and at 0 never. The client sees from its
+  `cameramode` edict's origin when the field is set, else from `origin + view_ofs`, through
+  `SV_FatPVS`. Each edict from 1 to `num_edicts - 1` is removed when its `effects ==
+  EF_NODRAW` (128), compared as a float, and, unless it is the client's own, when it has no
+  `modelindex` or an empty model, or touches no leaf of the PVS. One not removed is ignored by
+  its kind, `flagtest = (long)ent->v.flags`: `FL_CLIENT` (8) the player's rate, else
+  `FL_MONSTER` (32) the monsters', else `MOVETYPE_FLYMISSILE`, `MOVETYPE_BOUNCEMISSILE` or
+  `MOVETYPE_BOUNCE` the missiles', else the misc rate. An edict the reference holds and is
+  removed goes into the remove list; one it does not hold, removed or ignored, is skipped;
+  otherwise its entry starts from the reference's, or else from its baseline with no flags.
+  When its `ClearCount[client_num]` is below 2 that entry is zeroed but for the edict number,
+  the reference's own entry when it is one. The entry is copied into the build, and an
+  ignored edict goes no further. `SV_CreateBaseline` sets each `ClearCount` it makes a
+  baseline for to 99 (`memset (svent->baseline.ClearCount, 99, ...)`), and a baseline cleared
+  (H2-5.4) has them 0, so a new edict is sent cleared until the client has acknowledged two
+  frames that sent it. An ignored edict past the 150th entry has its entry written past the
+  array in `uHexen2`, which is undefined; ours keeps it.
+- **H2-13.12** An update's bits, against the entry: `U_ORIGIN1` to `U_ORIGIN3` when `miss =
+  ent->v.origin[i] - ref_ent->origin[i]`, a float, is below -0.1 or above 0.1 in double;
+  `U_ANGLE1` to `U_ANGLE3` when the angle differs; `U_NOLERP` for `MOVETYPE_STEP`;
+  `U_COLORMAP` (1<<19), `U_SKIN` (1<<16, the skin or the drawflags), `U_FRAME` and
+  `U_EFFECTS` (1<<17) when the entry's byte differs from the float field, and the entry keeps
+  the field's low byte; a `flagtest & 0xff000000` is the error `Invalid flags setting for
+  class %s` with the classname; the model is `modelindex`, or with `FL_CLASS_DEPENDENT`
+  (2097152) and a model, `SV_ModelIndex` (H2-13.9) of the model's name with its byte at
+  `strlen - 5` replaced by `client->playerclass + 48`, and `U_MODEL` when it differs from the
+  entry's short; `U_SCALE` (1<<18) when `(int)(scale * 100.0) & 255` or `(int)(abslight *
+  255.0) & 255` differs; and `U_CLEAR_ENT` (1<<11), the entry flagged `ENT_CLEARED`, while
+  the `ClearCount` is below 2. An edict with no bits that the reference holds is not written;
+  otherwise `U_LONGENTITY` from edict 256, `U_MOREBITS` when the bits are 256 or more and
+  `U_MOREBITS2` (1<<15) at 65536 or more, then the byte `bits | U_SIGNAL`, the second and
+  third bytes when flagged, the edict as a short or a byte, the model as a short, the frame,
+  the colormap, the skin and the drawflags, the effects, each axis's coordinate then angle,
+  and the scale and the abslight, each as a byte of the field. The loop ends once the build
+  holds 150 entries; then `svc_clear_edicts` (48), the count of the remove list as a byte and
+  each edict as a short. A model name shorter than 5 bytes is written before its buffer in
+  `uHexen2`, which is undefined; ours leaves the name as it is.
+- **H2-13.13** The client, after `CL_ClearState` (`reference_frame` 199, `need_build` 2),
+  reads `svc_reference`: when `need_build` is 2, or the sequence differs from the last one it
+  read, `reference_frame` becomes the frame and `need_build` 1; otherwise `need_build` 0. Once
+  it has read an entity update (`cls.signon = SIGNONS`, `CL_ParseUpdate`), `CL_SendMove`
+  sends `clc_frame` with `reference_frame` and its sequence before each move, and
+  `SV_ReadClientMessage` sets `last_frame` and `last_sequence` from them. The simulation
+  models the local client this way, reading the datagram as soon as it is sent.
 
 ### Constants
 
@@ -1025,3 +1100,12 @@ values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything e
 | `H2_PROGS_V112_CRC` | 26905 | `engine/hexen2/progdefs.h`, `PROGS_V112_CRC` |
 | `H2_MAX_PLAYER_CLASS` | 5 | `engine/hexen2/quakedef.h`, `MAX_PLAYER_CLASS` |
 | `H2_SKILL_MAX` | 4 | `engine/hexen2/sv_main.c`, `SV_SpawnServer` |
+| `H2_SVC_REFERENCE` | 47 | `engine/hexen2/protocol.h`, `svc_reference` |
+| `H2_SVC_CLEAR_EDICTS` | 48 | `engine/hexen2/protocol.h`, `svc_clear_edicts` |
+| `MAX_CLIENT_STATES` | 150 | `engine/hexen2/protocol.h` |
+| `FRAME_TOO_LATE` | 6 | `engine/hexen2/protocol.h`, `MAX_FRAMES` + 1 |
+| `CLEAR_LIMIT` | 2 | `engine/hexen2/protocol.h` |
+| `CLIENT_FRAME_INIT`, `CLIENT_FRAME_RESET` | 255, 254 | `engine/hexen2/sv_main.c` |
+| `CL_CLEARED_REFERENCE` | 199 | `engine/hexen2/cl_main.c`, `CL_ClearState` |
+| `BASELINE_CLEAR_COUNT` | 99 | `engine/hexen2/sv_main.c`, `SV_CreateBaseline` |
+| `FL_CLASS_DEPENDENT` | 2097152 | `engine/hexen2/server.h` |

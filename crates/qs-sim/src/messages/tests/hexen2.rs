@@ -10,9 +10,14 @@
 use qc_builtins::hexen2_strings::HostStrings;
 use qs_vfs::{GameEdition, Hexen2Edition, MissionPack};
 
+use qc_progs::{Progs, ReadOptions};
+
 use super::Reader;
 use crate::ClientId;
 use crate::LoadOptions;
+use crate::builtins::SimCall;
+use crate::messages::hexen2::EntityFrames;
+use crate::messages::{NET_MAX_DATAGRAM, Overflow};
 use crate::world::tests::hexen2::{FIRST, hexen2_ledge, hexen2_with};
 use crate::world::tests::{Running, entity, ledge, running_with};
 
@@ -237,4 +242,443 @@ fn hexen2_demoness_needs_progs_112() {
     run.world.client_command(ClientId::FIRST, "playerclass 5");
     run.frames(1, 0.1).unwrap();
     assert!(updates_class(&sent(&mut run), 5));
+}
+
+/// The client's place, in the open above the floor, and a thing on the floor that the
+/// tests change: model 1, the map's own, with a frame, skin, scale, light and drawflags.
+const SCENE: &str = "\
+void() PutClientInServer = { self.flags = 8; self.view_ofs = '0 0 20'; \
+    setorigin(self, '0 0 40'); };
+void() thing = { setmodel(self, \"maps/test.bsp\"); self.frame = 3; self.skin = 1; \
+    self.scale = 0.5; self.abslight = 0.25; self.drawflags = 4; self.colormap = 2; \
+    self.effects = 8; self.angles = '0 90 0'; };
+";
+
+/// The thing's edict.
+const THING: usize = FIRST;
+
+/// One entity update of a Hexen II datagram: the edict, its bits and the bytes after them.
+#[derive(Debug, PartialEq)]
+struct Update {
+    number: usize,
+    bits: i32,
+    fields: Vec<u8>,
+}
+
+/// What `SV_PrepareClientEntities` wrote: the frame and the sequence, the updates and the
+/// edicts removed.
+#[derive(Debug, PartialEq)]
+struct Prepared {
+    frame: u8,
+    sequence: u8,
+    updates: Vec<Update>,
+    removed: Vec<i16>,
+}
+
+impl Prepared {
+    /// The update of edict `number`.
+    fn of(&self, number: usize) -> Option<&Update> {
+        self.updates.iter().find(|update| update.number == number)
+    }
+}
+
+/// The bytes each field Hexen II's update bits name takes, in the order they are written.
+const FIELDS: [(i32, usize); 13] = [
+    (1 << 10, 2),
+    (1 << 6, 1),
+    (1 << 19, 1),
+    (1 << 16, 2),
+    (1 << 17, 1),
+    (1 << 1, 2),
+    (1 << 8, 1),
+    (1 << 2, 2),
+    (1 << 4, 1),
+    (1 << 3, 2),
+    (1 << 9, 1),
+    (1 << 18, 2),
+    (0, 0),
+];
+
+/// Reads what [`prepare`] wrote.
+fn read_prepared(bytes: &[u8]) -> Prepared {
+    let mut r = Reader::new(bytes);
+    assert_eq!(r.byte(), 47, "svc_reference");
+    let (frame, sequence) = (r.byte(), r.byte());
+    let mut updates = Vec::new();
+    loop {
+        let first = r.byte();
+        if first == 48 {
+            break;
+        }
+        assert_ne!(first & 128, 0, "U_SIGNAL");
+        let mut bits = i32::from(first & 127);
+        if bits & 1 != 0 {
+            bits |= i32::from(r.byte()) << 8;
+        }
+        if bits & (1 << 15) != 0 {
+            bits |= i32::from(r.byte()) << 16;
+        }
+        let number = if bits & (1 << 14) != 0 {
+            usize::try_from(r.short()).unwrap()
+        } else {
+            usize::from(r.byte())
+        };
+        let mut fields = Vec::new();
+        for (bit, size) in FIELDS {
+            if bits & bit != 0 {
+                for _ in 0..size {
+                    fields.push(r.byte());
+                }
+            }
+        }
+        updates.push(Update {
+            number,
+            bits,
+            fields,
+        });
+    }
+    let count = r.byte();
+    let removed = (0..count).map(|_| r.short()).collect();
+    assert!(r.done());
+    Prepared {
+        frame,
+        sequence,
+        updates,
+        removed,
+    }
+}
+
+/// The scene with `settings`, its client connected.
+fn scene(settings: &[(&str, &str)], more: &str) -> Running {
+    let source = format!("{SCENE}{more}");
+    let entities = entity("thing", "10 20 30", "");
+    connected(&source, &entities, hexen2_host(settings))
+}
+
+/// Runs `body` on a call into `run`'s world.
+fn with_call<T>(run: &mut Running, body: impl FnOnce(&mut SimCall<'_, '_, '_>) -> T) -> T {
+    let progs = Progs::read_with(&run.progs, ReadOptions::UNCHECKED).unwrap();
+    run.world.with_call(&progs, body)
+}
+
+/// Client 0's entities, `SV_PrepareClientEntities` run once.
+fn prepare(run: &mut Running) -> Prepared {
+    let mut msg = run
+        .world
+        .builtins
+        .messages
+        .message(NET_MAX_DATAGRAM, Overflow::Fatal);
+    with_call(run, |call| call.hexen2_entities(ClientId::FIRST, &mut msg)).unwrap();
+    read_prepared(&msg.take())
+}
+
+/// Client 0's frames.
+fn frames(run: &mut Running) -> &mut EntityFrames {
+    &mut run
+        .world
+        .builtins
+        .messages
+        .clients
+        .get_mut(ClientId::FIRST)
+        .and_then(|slot| slot.hexen2_mut())
+        .unwrap()
+        .entities
+}
+
+/// The client's move arrives with its `clc_frame`.
+fn acknowledge(run: &mut Running) {
+    frames(run).read_acknowledgement();
+}
+
+/// Bits of the updates.
+const U_MOREBITS: i32 = 1;
+const U_ORIGIN3: i32 = 1 << 3;
+const U_FRAME: i32 = 1 << 6;
+const U_CLEAR_ENT: i32 = 1 << 11;
+const U_LONGENTITY: i32 = 1 << 14;
+const U_MOREBITS2: i32 = 1 << 15;
+const U_EFFECTS: i32 = 1 << 17;
+const U_COLORMAP: i32 = 1 << 19;
+
+// spec H2-13.10: a client that acknowledged nothing starts a sequence at frame 1; frames
+// unacknowledged move on to the sixth and stay there; an acknowledged frame starts the next
+// sequence; an acknowledgement of frame 0, 6 or 255 starts it too, one of another frame
+// moves the frame on; the sequence is a byte
+// spec H2-13.13: the client acknowledges the first frame of each sequence it reads, once it
+// has read an update
+#[test]
+fn hexen2_entities_follow_the_acknowledged_frame() {
+    let mut run = scene(&[], "");
+    let mut seen = Vec::new();
+    for _ in 0..7 {
+        let prepared = prepare(&mut run);
+        seen.push((prepared.frame, prepared.sequence));
+    }
+    assert_eq!(
+        seen,
+        [(1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (6, 1)]
+    );
+    acknowledge(&mut run);
+    let prepared = prepare(&mut run);
+    assert_eq!((prepared.frame, prepared.sequence), (1, 2));
+    acknowledge(&mut run);
+    assert_eq!(
+        (frames(&mut run).last_frame, frames(&mut run).last_sequence),
+        (1, 2)
+    );
+    for (last_frame, current_frame, expected) in [
+        (0, 3, (1, 3)),
+        (6, 3, (1, 3)),
+        (255, 3, (1, 3)),
+        (254, 3, (4, 2)),
+        (254, 6, (6, 2)),
+        (4, 3, (4, 2)),
+        (3, 3, (1, 3)),
+    ] {
+        let state = frames(&mut run);
+        state.last_frame = last_frame;
+        state.current_frame = current_frame;
+        state.last_sequence = 2;
+        state.current_sequence = 2;
+        let prepared = prepare(&mut run);
+        assert_eq!(
+            (prepared.frame, prepared.sequence),
+            expected,
+            "{last_frame} {current_frame}"
+        );
+    }
+    let state = frames(&mut run);
+    state.last_frame = 0;
+    state.last_sequence = 255;
+    state.current_sequence = 255;
+    assert_eq!(prepare(&mut run).sequence, 0);
+    // A client not yet signed on sends no acknowledgement.
+    let mut run = scene(&[("sv_update_player", "0"), ("sv_update_misc", "0")], "");
+    let prepared = prepare(&mut run);
+    assert!(prepared.updates.is_empty());
+    acknowledge(&mut run);
+    assert_eq!(frames(&mut run).last_frame, 254);
+}
+
+// spec H2-13.12: an update sends what differs from the reference frame, or the baseline for
+// an edict the client does not have, its bytes in order; an edict unchanged is not sent; one
+// no longer visible goes in svc_clear_edicts
+// spec H2-13.11: an edict with EF_NODRAW is removed, the client's own edict always sent
+#[test]
+fn hexen2_entities_send_what_changed() {
+    let mut run = scene(&[], "");
+    let prepared = prepare(&mut run);
+    // The client's origin moved and its colormap is not its baseline's own number.
+    let client = prepared.of(1).unwrap();
+    assert_eq!(
+        client.bits,
+        U_MOREBITS | U_MOREBITS2 | U_ORIGIN3 | U_COLORMAP
+    );
+    assert_eq!(client.fields, [0, 64, 1]);
+    let thing = prepared.of(THING).unwrap();
+    assert_eq!(
+        thing.bits,
+        U_MOREBITS | U_MOREBITS2 | U_COLORMAP | U_EFFECTS
+    );
+    assert_eq!(thing.fields, [2, 8]);
+    assert!(prepared.removed.is_empty());
+    acknowledge(&mut run);
+    let prepared = prepare(&mut run);
+    assert!(prepared.updates.is_empty(), "{prepared:?}");
+    run.world.set_float_field(THING, "frame", 260.0);
+    acknowledge(&mut run);
+    let prepared = prepare(&mut run);
+    assert_eq!(prepared.of(THING).unwrap().bits, U_FRAME);
+    // The frame's byte, 260 & 255.
+    assert_eq!(prepared.of(THING).unwrap().fields, [4]);
+    acknowledge(&mut run);
+    // A byte kept is not the float it came from: 260 is sent each frame.
+    assert_eq!(prepare(&mut run).of(THING).unwrap().bits, U_FRAME);
+    run.world.set_float_field(THING, "effects", 128.0);
+    acknowledge(&mut run);
+    let prepared = prepare(&mut run);
+    assert_eq!(prepared.removed, [i16::try_from(THING).unwrap()]);
+    assert_eq!(prepared.of(THING), None);
+    acknowledge(&mut run);
+    let prepared = prepare(&mut run);
+    assert!(prepared.removed.is_empty(), "removed once");
+}
+
+/// Clears the thing's edict, as a new allocation would, and gives it its model and place
+/// again.
+fn clear_thing(run: &mut Running) {
+    with_call(run, |call| {
+        call.context
+            .machine()
+            .edicts_mut()
+            .clear_edict(qc_edict::EdictNumber::new(THING));
+        let model = call.entity_raw(0, "model");
+        call.set_entity_raw(THING, "model", model);
+        call.set_float(THING, "modelindex", 1.0);
+        call.set_vector(THING, "origin", [10.0, 20.0, 30.0]);
+    });
+}
+
+// spec H2-13.11: an edict cleared since its baseline is sent whole and cleared, from zeros,
+// until the client has acknowledged it twice; after that the reference stands, and an edict
+// that comes back into view starts from its baseline, all zeros once it was cleared
+// spec H2-5.4: clearing an edict clears its baseline
+#[test]
+fn hexen2_entities_clear_new_edicts() {
+    let mut run = scene(&[], "");
+    prepare(&mut run);
+    acknowledge(&mut run);
+    clear_thing(&mut run);
+    // The origin's three coordinates and the model, from zeros.
+    let whole = U_MOREBITS | U_CLEAR_ENT | (1 << 10) | (1 << 1) | (1 << 2) | U_ORIGIN3;
+    for _ in 0..2 {
+        let prepared = prepare(&mut run);
+        assert_eq!(prepared.of(THING).unwrap().bits, whole, "{prepared:?}");
+        assert_eq!(
+            prepared.of(THING).unwrap().fields,
+            [1, 0, 80, 0, 160, 0, 240, 0]
+        );
+        acknowledge(&mut run);
+    }
+    for _ in 0..3 {
+        let prepared = prepare(&mut run);
+        assert_eq!(prepared.of(THING), None, "{prepared:?}");
+        acknowledge(&mut run);
+    }
+    run.world.set_float_field(THING, "effects", 128.0);
+    prepare(&mut run);
+    acknowledge(&mut run);
+    run.world.set_float_field(THING, "effects", 0.0);
+    let prepared = prepare(&mut run);
+    assert_eq!(
+        prepared.of(THING).unwrap().bits,
+        U_MOREBITS | (1 << 10) | (1 << 1) | (1 << 2) | U_ORIGIN3
+    );
+    // Unacknowledged, the cleared edict stays cleared in each frame.
+    let mut run = scene(&[], "");
+    clear_thing(&mut run);
+    for _ in 0..4 {
+        let bits = prepare(&mut run).of(THING).unwrap().bits;
+        assert_ne!(bits & U_CLEAR_ENT, 0);
+    }
+}
+
+// spec H2-13.11: sv_update_player, sv_update_monsters, sv_update_missiles and sv_update_misc
+// send their kind of edict in each sequence their value divides, none at 0; an edict not sent
+// keeps its entry, and one the client has none of gets none
+#[test]
+fn hexen2_entities_send_each_kind_at_its_rate() {
+    let mut run = scene(&[("sv_update_misc", "2")], "");
+    let prepared = prepare(&mut run);
+    assert_eq!(prepared.sequence, 1);
+    assert!(prepared.of(1).is_some());
+    assert_eq!(prepared.of(THING), None);
+    acknowledge(&mut run);
+    let prepared = prepare(&mut run);
+    assert_eq!(prepared.sequence, 2);
+    assert!(prepared.of(THING).is_some());
+    run.world.set_float_field(THING, "frame", 9.0);
+    acknowledge(&mut run);
+    let prepared = prepare(&mut run);
+    assert_eq!((prepared.sequence, prepared.of(THING)), (3, None));
+    assert!(prepared.removed.is_empty());
+    acknowledge(&mut run);
+    let prepared = prepare(&mut run);
+    assert_eq!(prepared.of(THING).unwrap().bits, U_FRAME);
+    for (flags, movetype, setting) in [
+        (32.0, 0.0, "sv_update_monsters"),
+        (0.0, 9.0, "sv_update_missiles"),
+        (0.0, 11.0, "sv_update_missiles"),
+        (0.0, 10.0, "sv_update_missiles"),
+        (8.0, 9.0, "sv_update_player"),
+    ] {
+        let mut run = scene(&[(setting, "0")], "");
+        run.world.set_float_field(THING, "flags", flags);
+        run.world.set_float_field(THING, "movetype", movetype);
+        let prepared = prepare(&mut run);
+        assert_eq!(prepared.of(THING), None, "{setting}");
+        let mut run = scene(&[("sv_update_misc", "0")], "");
+        run.world.set_float_field(THING, "flags", flags);
+        run.world.set_float_field(THING, "movetype", movetype);
+        let prepared = prepare(&mut run);
+        assert!(prepared.of(THING).is_some(), "{setting}");
+    }
+}
+
+// spec H2-13.12: a flag in the top byte is the error naming the class; a class-dependent
+// model takes the client's class as its fifth byte from the end
+// spec H2-13.9: a model not precached prints its name and is 0
+#[test]
+fn hexen2_entities_check_flags_and_classes() {
+    let mut run = scene(&[], "");
+    run.world.set_float_field(THING, "flags", 16_777_216.0);
+    let mut msg = run
+        .world
+        .builtins
+        .messages
+        .message(NET_MAX_DATAGRAM, Overflow::Fatal);
+    let error = with_call(&mut run, |call| {
+        call.hexen2_entities(ClientId::FIRST, &mut msg)
+    })
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Invalid flags setting for class thing"),
+        "{error}"
+    );
+    let mut run = scene(&[("_cl_playerclass", "2")], "");
+    run.world.set_float_field(THING, "flags", 2_097_152.0);
+    run.world.take_console_output();
+    let prepared = prepare(&mut run);
+    assert_eq!(
+        run.world.take_console_output().concat(),
+        b"SV_ModelIndex: model maps/tes2.bsp not precached"
+    );
+    let thing = prepared.of(THING).unwrap();
+    assert_ne!(thing.bits & (1 << 10), 0);
+    assert_eq!(thing.fields.get(..2), Some(&[0, 0][..]));
+}
+
+// spec H2-13.12: an edict from 256 on is sent as a short; a frame keeps at most 150 entries
+#[test]
+fn hexen2_entities_fill_one_frame() {
+    let spawn = |hidden: u32, shown: u32| {
+        format!(
+            "void() worldspawn = {{ local float i; local entity e; \
+             while (i < {total}) {{ e = spawn(); setmodel(e, \"maps/test.bsp\"); \
+             if (i < {hidden}) e.effects = 128; i = i + 1; }} }};\n",
+            total = hidden + shown,
+        )
+    };
+    let mut run = scene(&[], &spawn(223, 30));
+    let prepared = prepare(&mut run);
+    // The client, the 30 shown, 255 to 284 as worldspawn spawned them first, and the thing.
+    assert_eq!(prepared.updates.len(), 32);
+    assert_eq!(prepared.of(254), None);
+    assert_eq!(prepared.of(255).unwrap().bits & U_LONGENTITY, 0);
+    assert_ne!(prepared.of(256).unwrap().bits & U_LONGENTITY, 0);
+    assert_eq!(prepared.updates.last().unwrap().number, THING + 253);
+    let mut run = scene(&[], &spawn(0, 200));
+    let prepared = prepare(&mut run);
+    assert_eq!(prepared.updates.len(), 150);
+    acknowledge(&mut run);
+    let prepared = prepare(&mut run);
+    assert!(prepared.updates.is_empty());
+}
+
+// spec H2-5.4: a client dropped from a Hexen II server has its edict cleared; Quake's keeps it
+#[test]
+fn hexen2_dropped_clients_are_cleared() {
+    let mut run = scene(&[], "");
+    let progs = Progs::read_with(&run.progs, ReadOptions::UNCHECKED).unwrap();
+    assert_eq!(run.world.vector(1, "origin"), [0.0, 0.0, 40.0]);
+    run.world.disconnect(&progs, ClientId::FIRST).unwrap();
+    assert_eq!(run.world.vector(1, "origin"), [0.0; 3]);
+    let source = "void() PutClientInServer = { self.origin = '0 0 40'; };\n";
+    let mut run = running_with(&ledge(), source, "", Vec::new(), LoadOptions::default());
+    run.connect();
+    let progs = Progs::read_with(&run.progs, ReadOptions::UNCHECKED).unwrap();
+    run.world.disconnect(&progs, ClientId::FIRST).unwrap();
+    assert_eq!(run.world.vector(1, "origin"), [0.0, 0.0, 40.0]);
 }

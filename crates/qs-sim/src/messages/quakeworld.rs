@@ -886,8 +886,9 @@ impl SimCall<'_, '_, '_> {
     /// # Errors
     ///
     /// `SV_ModelIndex`'s for a model not precached.
-    pub(crate) fn static_bytes_quakeworld(&self, n: usize) -> Result<Vec<u8>, RunError> {
-        let model = self.model_index(&self.string_text(self.entity_raw(n, "model")))?;
+    pub(crate) fn static_bytes_quakeworld(&mut self, n: usize) -> Result<Vec<u8>, RunError> {
+        let name = self.string_text(self.entity_raw(n, "model"));
+        let model = self.model_index(&name)?;
         let mut msg = Msg::of(SVC_SPAWNSTATIC)
             .byte(model)
             .byte(float_to_int(self.float(n, "frame")))
@@ -1813,7 +1814,8 @@ impl SimCall<'_, '_, '_> {
             _ => id.edict(),
         };
         let mut stats = [0_i32; MAX_CL_STATS];
-        let weapon = self.model_index(&self.string_text(self.entity_raw(ent, "weaponmodel")))?;
+        let weaponmodel = self.string_text(self.entity_raw(ent, "weaponmodel"));
+        let weapon = self.model_index(&weaponmodel)?;
         let serverflags = float_to_int(self.global("serverflags").as_f32());
         let items =
             float_to_int(self.float(ent, "items")) | serverflags.wrapping_shl(SERVERFLAGS_SHIFT);

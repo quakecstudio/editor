@@ -25,6 +25,7 @@ pub(crate) use self::connection::{Connection, Driver, Link, NO_PING, Phase};
 use crate::builtins::{PARM0, SimCall};
 use crate::client::UserCmd;
 use crate::host_commands::COLOR_MASK;
+use crate::messages::hexen2::EntityFrames;
 use crate::messages::{
     Message, NET_MAX_MSGLEN, Overflow, SVC_DISCONNECT, SVC_UPDATECOLORS, SVC_UPDATEFRAGS,
     SVC_UPDATENAME,
@@ -223,6 +224,8 @@ pub(crate) struct Hexen2Client {
     pub(crate) flags: QuakeFlags,
     /// `float playerclass`, which the client's `playerclass` command sets (H2-13.6).
     pub(crate) playerclass: f32,
+    /// What the client was sent of the edicts, and what it acknowledged (H2-13.10).
+    pub(crate) entities: EntityFrames,
 }
 
 /// Quake's `client_t` `active` and `spawned` (NET-7.2).
@@ -762,6 +765,13 @@ impl SimCall<'_, '_, '_> {
             slot.old_frags = DROPPED_FRAGS;
             // `NET_Close`: what the connection sent and the server has not read goes with it.
             slot.commands.clear();
+        }
+        // H2-5.4: Hexen II's `ED_ClearEdict(host_client->edict);`.
+        if self.game() == Game::Hexen2 {
+            self.context
+                .machine()
+                .edicts_mut()
+                .clear_edict(EdictNumber::new(id.edict()));
         }
         if let Some(active) = self.sim.mock.engine_mut().clients_active.get_mut(id.slot()) {
             *active = false;

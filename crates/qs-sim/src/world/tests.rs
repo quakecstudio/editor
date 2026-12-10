@@ -26,6 +26,7 @@ use qs_bsp::{Bsp, BspLoader, ClipNode};
 use super::{LoadOptions, World, WorldError};
 use crate::UserCmd;
 use crate::builtins;
+use crate::builtins::SimCall;
 use crate::collision::CONTENTS_WATER;
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID, MapSpec, bsp, node, plane};
 use qc_edict::system::SystemDefs;
@@ -343,6 +344,19 @@ pub(crate) fn entity(classname: &str, origin: &str, keys: &str) -> String {
 }
 
 impl World {
+    /// Runs `body` on a call into this world, its progs `progs`.
+    pub(crate) fn with_call<T>(
+        &mut self,
+        progs: &Progs<'_>,
+        body: impl FnOnce(&mut SimCall<'_, '_, '_>) -> T,
+    ) -> T {
+        body(&mut SimCall::frame(
+            &mut self.machine,
+            progs,
+            &mut self.builtins,
+        ))
+    }
+
     /// The slot of system field `name` in this world's progs, Quake's or Hexen II's.
     fn slot(&self, name: &str) -> usize {
         builtins::field_slot(self.machine.edicts().layout().system_defs(), name).unwrap()

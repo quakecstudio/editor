@@ -686,22 +686,25 @@ impl SimCall<'_, '_, '_> {
     }
 
     /// `SV_ModelIndex`: 0 for an empty name, else the precache entry; a name not precached
-    /// is the fatal error (NET-2.1).
-    fn model_index(&self, name: &[u8]) -> Result<i32, RunError> {
+    /// is the fatal error (NET-2.1), and in Hexen II a line on the console and 0 (H2-13.9).
+    fn model_index(&mut self, name: &[u8]) -> Result<i32, RunError> {
         if name.is_empty() {
             return Ok(0);
         }
         let text = String::from_utf8_lossy(name).into_owned();
-        self.sim
+        let index = self
+            .sim
             .mock
             .engine()
             .precache_index(Precache::Model, &text)
-            .and_then(|i| i32::try_from(i).ok())
-            .ok_or_else(|| {
-                self.context.run_error(qc_vm::ErrorKind::Builtin {
-                    message: format!("SV_ModelIndex: model {text} not precached"),
-                })
-            })
+            .and_then(|i| i32::try_from(i).ok());
+        match index {
+            Some(index) => Ok(index),
+            None if self.game() == Game::Hexen2 => Ok(self.hexen2_model_not_precached(name)),
+            None => Err(self.context.run_error(qc_vm::ErrorKind::Builtin {
+                message: format!("SV_ModelIndex: model {text} not precached"),
+            })),
+        }
     }
 
     /// The centre of edict `n`: `origin + 0.5 * (mins + maxs)` (BUILTIN-12.3, NET-4.1).
@@ -991,7 +994,7 @@ impl SimCall<'_, '_, '_> {
 
     /// `makestatic`'s bytes to the signon buffer (BUILTIN-12.8), read from the edict before
     /// the mock frees it; none for a static QuakeSpasm does not send (NET-6.5).
-    pub(crate) fn static_bytes(&self) -> Result<Vec<u8>, RunError> {
+    pub(crate) fn static_bytes(&mut self) -> Result<Vec<u8>, RunError> {
         let ent = self.edict_of(self.context.parm_raw(PARM0));
         let model = self.string_text(self.entity_raw(ent, "model"));
         let modelindex = self.model_index(&model)?;
@@ -1117,7 +1120,6 @@ impl SimCall<'_, '_, '_> {
     /// model, into the signon buffer.
     pub(crate) fn create_baselines(&mut self) -> Result<(), RunError> {
         let count = self.context.machine_view().edicts().num_edicts();
-        let player = self.model_index(b"progs/player.mdl");
         let mut baselines = vec![Baseline::default(); count];
         for n in 0..count {
             if self
@@ -1146,12 +1148,13 @@ impl SimCall<'_, '_, '_> {
                 continue;
             }
             let (colormap, modelindex) = if client {
-                (i32::try_from(n).unwrap_or(0), player.clone()?)
-            } else {
                 (
-                    0,
-                    self.model_index(&self.string_text(self.entity_raw(n, "model")))?,
+                    i32::try_from(n).unwrap_or(0),
+                    self.model_index(b"progs/player.mdl")?,
                 )
+            } else {
+                let model = self.string_text(self.entity_raw(n, "model"));
+                (0, self.model_index(&model)?)
             };
             let protocol = self.sim.messages.protocol;
             // NET-6.4: a client's alpha and scale are the defaults, another's its own.
@@ -1548,7 +1551,7 @@ impl SimCall<'_, '_, '_> {
             }
             // NET-7.3: a bot is sent no datagram.
             if slot.is_spawned() && slot.kind == SlotKind::Local {
-                let datagram = self.client_datagram(id.edict())?;
+                let datagram = self.client_datagram(id)?;
                 let time = double_to_float(self.clock());
                 if let Some(slot) = self.sim.messages.clients.get_mut(id) {
                     slot.send_packet(datagram);
@@ -1621,14 +1624,20 @@ impl SimCall<'_, '_, '_> {
         }
     }
 
-    /// `SV_SendClientDatagram` (NET-1.5): the datagram for the client of edict `client`.
-    fn client_datagram(&mut self, client: usize) -> Result<Vec<u8>, RunError> {
+    /// `SV_SendClientDatagram` (NET-1.5): the datagram for the client `id`, whose entities
+    /// Hexen II's server prepares as its own (H2-13.10).
+    fn client_datagram(&mut self, id: ClientId) -> Result<Vec<u8>, RunError> {
+        let client = id.edict();
         let datagram = self.sim.messages.sizes().datagram;
         let mut msg = self.sim.messages.message(datagram, Overflow::Fatal);
         msg.write_byte(SVC_TIME);
         msg.write_float(double_to_float(self.clock()));
         self.write_clientdata(client, &mut msg)?;
-        self.write_entities(client, &mut msg);
+        if self.game() == Game::Hexen2 {
+            self.hexen2_entities(id, &mut msg)?;
+        } else {
+            self.write_entities(client, &mut msg);
+        }
         // VIEW-7.11: QuakeSpasm's `stats:` label, where the entities end.
         let size = PacketSize {
             size: i32::try_from(msg.len()).unwrap_or(i32::MAX),

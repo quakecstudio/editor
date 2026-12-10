@@ -15,7 +15,7 @@
               the f64-to-f32 casts reproduce the engine's rounding"
 )]
 
-use crate::{EdictNumber, Tracking};
+use crate::{Clearings, EdictNumber, Tracking};
 use qc_progs::limits::LIMIT_MAX_EDICTS;
 use qc_types::{EntityRef, Etype, PointerRef, Slot};
 
@@ -715,6 +715,29 @@ fn clear_edict_zeroes_fields_and_clears_free() {
             .iter()
             .all(|s| *s == Slot::ZERO)
     );
+}
+
+// spec H2-5.4: every clearing of an edict counts, by an allocation or by itself; freeing does
+// not, and a copy keeps the count
+#[test]
+fn clearings_count_each_clearing() {
+    let mut store = store(1);
+    let two = EdictNumber::new(2);
+    assert_eq!(store.clearings(two), Some(Clearings::default()));
+    assert_eq!(store.clearings(EdictNumber::new(LIMIT_MAX_EDICTS)), None);
+    _ = store.alloc(1.0).expect("spawn edict 2");
+    let first = store.clearings(two).unwrap();
+    assert_ne!(first, Clearings::default());
+    store.free(two, 1.0);
+    assert_eq!(store.clearings(two), Some(first));
+    store.clear_edict(two);
+    let second = store.clearings(two).unwrap();
+    assert_ne!(second, first);
+    let mut copy = store.clone();
+    assert_eq!(copy.clearings(two), Some(second));
+    copy.clear_edict(two);
+    copy.clone_from(&store);
+    assert_eq!(copy.clearings(two), Some(second));
 }
 
 // ---- store housekeeping ----

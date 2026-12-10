@@ -70,9 +70,24 @@ struct Edict {
     alloctime: f32,
     /// The `entityfields` field slots, id's `edict_t.v` (EDICT-1.1).
     fields: Box<[Slot]>,
+    /// How many times [`EdictStore::clear_edict`] cleared it (H2-5.4).
+    clearings: Clearings,
     /// Whether the edict may have been written since it was last made a copy of another, which
     /// [`EdictStore::restore_from`] reads to copy only what changed.
     changed: bool,
+}
+
+/// How many times `ED_ClearEdict` has cleared an edict, which Hexen II's server reads to see
+/// that the edict's baseline was cleared with it (H2-5.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Clearings(u32);
+
+impl Clearings {
+    /// The count after one more clearing, wrapping as a counter of clearings may.
+    #[must_use]
+    const fn next(self) -> Self {
+        Self(self.0.wrapping_add(1))
+    }
 }
 
 // Written out to leave `changed` out: it says how the edict came to hold what it holds, and
@@ -83,6 +98,7 @@ impl core::fmt::Debug for Edict {
             .field("free", &self.free)
             .field("freetime", &self.freetime)
             .field("alloctime", &self.alloctime)
+            .field("clearings", &self.clearings)
             .field("fields", &self.fields)
             .finish()
     }
@@ -97,6 +113,7 @@ impl Clone for Edict {
             free: self.free,
             freetime: self.freetime,
             alloctime: self.alloctime,
+            clearings: self.clearings,
             fields: self.fields.clone(),
             // A new edict is no store's copy yet, so the first restore copies it.
             changed: true,
@@ -107,6 +124,7 @@ impl Clone for Edict {
         self.free = source.free;
         self.freetime = source.freetime;
         self.alloctime = source.alloctime;
+        self.clearings = source.clearings;
         self.fields.clone_from(&source.fields);
         self.changed = false;
     }
@@ -119,6 +137,7 @@ impl Edict {
             free: false,
             freetime: 0.0,
             alloctime: 0.0,
+            clearings: Clearings::default(),
             fields: vec![Slot::ZERO; entityfields].into_boxed_slice(),
             changed: true,
         }
@@ -411,6 +430,7 @@ impl EdictStore {
                 free: edict.free,
                 freetime: edict.freetime,
                 alloctime: edict.alloctime,
+                clearings: edict.clearings,
                 fields: vec![Slot::ZERO; entityfields].into_boxed_slice(),
                 changed: true,
             })
@@ -499,6 +519,14 @@ impl EdictStore {
     #[must_use]
     pub fn alloctime(&self, number: EdictNumber) -> Option<f32> {
         self.edicts.get(number.index()).map(|edict| edict.alloctime)
+    }
+
+    /// How many times [`Self::clear_edict`] has cleared edict `number` (H2-5.4).
+    ///
+    /// Returns `None` for a number the array does not hold.
+    #[must_use]
+    pub fn clearings(&self, number: EdictNumber) -> Option<Clearings> {
+        self.edicts.get(number.index()).map(|edict| edict.clearings)
     }
 
     /// The server time edict `number` was last freed, id's `edict_t.freetime` (EDICT-1.2).
@@ -626,10 +654,12 @@ impl EdictStore {
     /// Sets everything in edict `number` to zero and clears its free flag, id's `ED_ClearEdict`.
     ///
     /// Implements EDICT-6.5: `memset(&e->v, 0, entityfields * 4); e->free = false`. The header
-    /// is otherwise left as it was, including `freetime` (EDICT-6.5). Does nothing for a
-    /// number the array does not hold.
+    /// is otherwise left as it was, including `freetime` (EDICT-6.5); the edict's
+    /// [`Clearings`] counts one more, for Hexen II's baseline, which it clears too (H2-5.4).
+    /// Does nothing for a number the array does not hold.
     pub fn clear_edict(&mut self, number: EdictNumber) {
         if let Some(edict) = self.edicts.get_mut(number.index()) {
+            edict.clearings = edict.clearings.next();
             edict.fields.fill(Slot::ZERO);
             edict.free = false;
             edict.changed = true;
