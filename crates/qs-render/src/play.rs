@@ -1029,11 +1029,18 @@ impl Play {
                 *value *= scale;
             }
         }
+        // REND-14.2: the entity's alpha, unless it is the default; H2-22.6: Hexen II's from
+        // its draw flags, and its light.
+        let looks = entity.looks.map(Looks);
+        let alpha = match looks {
+            Some(looks) => looks.brush_alpha(self.water_alpha),
+            None => (entity.alpha != EntAlpha::DEFAULT).then(|| entity.alpha.decode()),
+        };
         *slot = Some(ModelPlacement {
             matrix,
             depth: self.zfix,
-            // REND-14.2: the entity's alpha, unless it is the default.
-            alpha: (entity.alpha != EntAlpha::DEFAULT).then(|| entity.alpha.decode()),
+            alpha,
+            light: looks.and_then(Looks::brush_light),
         });
     }
 

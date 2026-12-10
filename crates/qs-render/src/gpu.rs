@@ -290,6 +290,9 @@ pub struct ModelPlacement {
     pub depth: ModelDepth,
     /// Its entity's alpha, `None` for `ENTALPHA_DEFAULT` (REND-14.2).
     pub alpha: Option<f32>,
+    /// Hexen II's light given its faces in place of their lightmaps, `None` for the
+    /// lightmaps (H2-22.6).
+    pub light: Option<f32>,
 }
 
 impl ModelPlacement {
@@ -303,6 +306,7 @@ impl ModelPlacement {
         ],
         depth: ModelDepth::AsDrawn,
         alpha: None,
+        light: None,
     };
 
     /// Which pass draws its lit faces (REND-14.1).
@@ -1467,8 +1471,11 @@ impl MapRenderer {
 /// `Fog_SetupFrame`: `glFogf (GL_FOG_DENSITY, Fog_GetDensity () / 64.0)` (REND-10.4).
 const REND_FOG_DENSITY_SCALE: f32 = 64.0;
 
+/// `model.depth.w` for a model lit by its lightmaps: below any given light (H2-22.6).
+const LIGHTMAPPED: f32 = -1.0;
+
 /// Each placement at its [`MODEL_STRIDE`]: its matrix column by column, then its depth bias,
-/// its alpha, 1 when the alpha is the entity's own, and a zero.
+/// its alpha, 1 when the alpha is the entity's own, and its given light or [`LIGHTMAPPED`].
 fn model_bytes(placements: &[ModelPlacement]) -> Vec<u8> {
     let stride = usize::try_from(MODEL_STRIDE).unwrap_or(256);
     let mut bytes = vec![0; placements.len().saturating_mul(stride)];
@@ -1482,7 +1489,7 @@ fn model_bytes(placements: &[ModelPlacement]) -> Vec<u8> {
                 placement.depth.bias(),
                 placement.alpha.unwrap_or(1.0),
                 if placement.alpha.is_some() { 1.0 } else { 0.0 },
-                0.0,
+                placement.light.unwrap_or(LIGHTMAPPED),
             ])
             .flat_map(f32::to_ne_bytes)
             .collect();
@@ -2555,6 +2562,17 @@ mod tests {
         let bytes = model_bytes(&[ModelPlacement::WORLD]);
         assert_eq!(f32::from_ne_bytes(bytes[0..4].try_into().unwrap()), 1.0);
         assert_eq!(f32::from_ne_bytes(bytes[60..64].try_into().unwrap()), 1.0);
+        // spec H2-22.6: then the given light, or below 0 for the lightmaps.
+        let light = |light| {
+            let bytes = model_bytes(&[ModelPlacement {
+                light,
+                ..ModelPlacement::WORLD
+            }]);
+            f32::from_ne_bytes(bytes[76..80].try_into().unwrap())
+        };
+        assert_eq!(light(Some(0.5)), 0.5);
+        assert_eq!(light(Some(0.0)), 0.0);
+        assert!(light(None) < 0.0);
     }
 
     // spec REND-1.16: of a brush entity's face flush with the world's, the entity's is seen as
@@ -2651,6 +2669,53 @@ mod tests {
             "{:?}",
             seen(&water, Some(0.5))
         );
+    }
+
+    // spec H2-22.6: a Hexen II brush entity's given light takes its lightmap's place, the
+    // texture times it, whatever the lightmap holds
+    #[test]
+    fn a_given_light_replaces_the_lightmap() {
+        let state = egui_kittest::wgpu::create_render_state(
+            egui_kittest::wgpu::default_wgpu_setup(),
+            egui_wgpu::RendererOptions::default(),
+        );
+        let palette = palette();
+        let seen = |sample: u8, light: Option<f32>| {
+            let lighting = samples(&[sample]);
+            let mut builder = MeshBuilder::new(&palette, Look::GlQuake);
+            builder
+                .add(
+                    &bsp(&seen_from_above(), &lighting),
+                    &[Placement::WORLD, Placement::WORLD],
+                )
+                .unwrap();
+            let mesh = builder.finish();
+            let renderer = MapRenderer::new(
+                &state.device,
+                &state.queue,
+                FORMATS,
+                &mesh,
+                &Assets::default(),
+            );
+            let callback = MapCallback {
+                placements: vec![
+                    None,
+                    Some(ModelPlacement {
+                        light,
+                        ..ModelPlacement::WORLD
+                    }),
+                ],
+                ..frame()
+            };
+            pixel(&render(&state, renderer, &callback, BLACK), 32, 32)
+        };
+        let dark = seen(0, None);
+        let full = seen(0, Some(1.0));
+        assert_ne!(dark, full);
+        assert_eq!(seen(255, Some(1.0)), full);
+        assert_eq!(seen(255, Some(0.0)), seen(0, Some(0.0)));
+        let half = seen(0, Some(0.5));
+        assert!(half[2] > dark[2] && half[2] < full[2], "{half:?} {full:?}");
     }
 
     // spec REND-2.7: lit water is drawn darkened by its lightmap, and at its texture's colour

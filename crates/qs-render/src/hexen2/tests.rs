@@ -199,3 +199,28 @@ fn a_colour_shade_tints_by_its_row_over_its_alpha() {
     // Row 2 is ColorIndex[2], 47; step 0 is ColorPercent[15], 247.
     assert_eq!(palette.tint(32), [47.0 / 247.0, 50.0 / 247.0, 0.0]);
 }
+
+// spec H2-22.6: a brush entity's MLS_ABSLIGHT lights it at abslight / 255 with no lightmap, a
+// DRF_TRANSLUCENT one at 1 and r_wateralpha, any other by its lightmaps with no alpha of its own
+#[test]
+fn a_brush_entitys_looks_give_its_light_and_alpha() {
+    let absolute = looks(DrawLooks {
+        drawflags: MLS_ABSLIGHT | DRF_TRANSLUCENT,
+        abslight: 51,
+        ..DrawLooks::default()
+    });
+    assert_eq!(absolute.brush_light(), Some(0.2));
+    assert_eq!(absolute.brush_alpha(0.33), Some(0.33));
+    let translucent = looks(DrawLooks {
+        drawflags: DRF_TRANSLUCENT,
+        abslight: 51,
+        ..DrawLooks::default()
+    });
+    assert_eq!(translucent.brush_light(), Some(1.0));
+    let torch = looks(DrawLooks {
+        drawflags: MLS_TORCH,
+        ..DrawLooks::default()
+    });
+    assert_eq!(torch.brush_light(), None);
+    assert_eq!(torch.brush_alpha(0.33), None);
+}

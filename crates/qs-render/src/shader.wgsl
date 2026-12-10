@@ -60,6 +60,9 @@ const SKY_NEGATIVE: f32 = 0.0;
 const SKY_LEVEL: f32 = 0.0;
 // REND-14.2: `depth.z` above this when a brush entity's alpha is its own, not the default.
 const NO_OWN_ALPHA: f32 = 0.0;
+// H2-22.6: `depth.w` at or above this is Hexen II's light given a brush entity's faces in place
+// of their lightmaps; below it, the lightmaps.
+const GIVEN_LIGHT: f32 = 0.0;
 // Every surface is drawn opaque: the sky's alpha layer is blended in the shader (REND-2.3).
 const OPAQUE: f32 = 1.0;
 // The w of a position, which makes it a point the view matrix moves.
@@ -144,7 +147,8 @@ fn fogged(colour: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 @group(1) @binding(2) var second: texture_2d<f32>;
 // The model's matrix: where a brush entity stands now (REND-1.9); the world's moves nothing.
 // Then its depth bias in `depth.x`: Ironwail's `gl_Position.z += ZBIAS` for a brush entity
-// (REND-1.16), 0 for the world, which only its lit faces take.
+// (REND-1.16), 0 for the world, which only its lit faces take; its alpha in `depth.y` and
+// whether it is its own in `depth.z` (REND-14.2); Hexen II's given light in `depth.w` (H2-22.6).
 struct Model {
     matrix: mat4x4<f32>,
     depth: vec4<f32>,
@@ -201,7 +205,12 @@ fn fragment(input: Out) -> @location(0) vec4<f32> {
     if colour.a < FENCE_ALPHA_TEST {
         discard;
     }
-    let light = textureSample(lightmap, lightmap_sampler, input.light).rgb * view.look.x;
+    var light = textureSample(lightmap, lightmap_sampler, input.light).rgb * view.look.x;
+    // H2-22.6: "`glColor4f_fp(intensity, intensity, intensity, alpha_val)`" under
+    // `GL_MODULATE`, with no lightmap.
+    if (model.depth.w >= GIVEN_LIGHT) {
+        light = vec3<f32>(model.depth.w);
+    }
     // REND-13.24: "result += texture2D(FullbrightTex, ...)", then "clamp(result, 0.0, 1.0)".
     let glow = textureSample(second, surface_sampler, input.texture).rgb;
     let lit = clamp(colour.rgb * light + glow, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -225,6 +234,10 @@ fn turbulent(input: Out) -> @location(0) vec4<f32> {
     let light = textureSample(lightmap, lightmap_sampler, input.light).rgb * view.look.x;
     if (input.light.x >= LIGHTMAP_START && view.look.z > UNLIT) {
         colour = clamp(colour * light, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    // H2-22.6: a Hexen II brush entity's water is modulated by its given light.
+    if (model.depth.w >= GIVEN_LIGHT) {
+        colour = colour * model.depth.w;
     }
     // REND-14.2: `GL_WaterAlphaForEntitySurface`, the entity's alpha unless it is the
     // default, then the water's.

@@ -2138,6 +2138,16 @@ QuakeSpasm look its RGBA build.
   draws it with `R_DrawAliasModel`, whose `MLS_*` and `EF_ROTATE` light (H2-22.1) and colour
   shade (H2-22.2) still apply, from the view's `drawflags` and `colorshade`
   (`svc_set_view_flags`, `svc_clear_view_flags`, `svc_set_view_tint`).
+- **H2-22.6** `R_RenderBrushPoly` draws a brush entity's faces with
+  "`glColor4f_fp(intensity, intensity, intensity, alpha_val)`": `intensity` is
+  "`(float)e->abslight / 255.0f`" when "`(e->drawflags & MLS_ABSLIGHT) == MLS_ABSLIGHT`", else
+  1, and `alpha_val` is "`r_wateralpha.value`" for `DRF_TRANSLUCENT`, else 1. Either flag
+  draws the faces under `GL_MODULATE` with no lightmap (`DrawGLPoly` in place of
+  `DrawGLPolyMTex`, and "`if (!Translucent && (e->drawflags & MLS_ABSLIGHT) != MLS_ABSLIGHT
+  ...) R_BlendLightmaps`"); its water (`EmitWaterPolys`) takes the same colour. Without either,
+  the faces take their lightmaps as Quake's (REND-1.7). A `DRF_TRANSLUCENT` brush entity is on
+  the translucent list (H2-22.4), drawn in our alpha pass. The world's water is blended at
+  `r_wateralpha` too (`R_DrawWaterSurfaces`), as Quake's water alpha is (REND-9.1).
 
 ### Constants
 

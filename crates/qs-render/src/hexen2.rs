@@ -35,6 +35,8 @@ const SCALE_ORIGIN_BOTTOM: i32 = 32;
 const SCALE_ORIGIN_TOP: i32 = 64;
 /// `DRF_TRANSLUCENT`.
 const DRF_TRANSLUCENT: i32 = 128;
+/// "`intensity = (float)e->abslight / 255.0f`": a brush entity's full absolute light.
+const ABSLIGHT_FULL: f32 = 255.0;
 /// "`if (e->scale != 0 && e->scale != 100)`", "`(float)e->scale / 100.0f`".
 const FULL_SCALE: i32 = 100;
 const SCALE_PERCENT: f32 = 100.0;
@@ -163,6 +165,25 @@ impl Looks {
             stretch.lift = narrow(phase.sin() * FLOAT_HEIGHT);
         }
         stretch
+    }
+
+    /// A brush entity's light in place of its lightmaps (H2-22.6): `MLS_ABSLIGHT`'s
+    /// "`(float)e->abslight / 255.0f`", else 1 for a `DRF_TRANSLUCENT` one; `None` for the
+    /// lightmaps.
+    pub(crate) fn brush_light(self) -> Option<f32> {
+        if self.0.drawflags & MLS_MASKIN == MLS_ABSLIGHT {
+            Some(widen(self.0.abslight) / ABSLIGHT_FULL)
+        } else if self.0.drawflags & DRF_TRANSLUCENT != 0 {
+            Some(1.0)
+        } else {
+            None
+        }
+    }
+
+    /// A brush entity's alpha (H2-22.6): `r_wateralpha` for a `DRF_TRANSLUCENT` one, else
+    /// none of its own.
+    pub(crate) fn brush_alpha(self, water_alpha: f32) -> Option<f32> {
+        (self.0.drawflags & DRF_TRANSLUCENT != 0).then_some(water_alpha)
     }
 
     /// The alpha of a `DRF_TRANSLUCENT` entity, `r_wateralpha`, else 1 (H2-22.4).
