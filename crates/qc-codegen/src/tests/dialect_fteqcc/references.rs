@@ -1756,6 +1756,54 @@ fn vector_fields_at_a_variable_index_lower() {
     );
 }
 
+// spec FTEF-31.20: a value of another basic type stored to an element at an index that is no
+// constant, or to a member of one, is converted as soon as it is read, a constant where it is
+// made, then stored through `OP_GLOBALADDRESS` of the array as the pinned FTEQCC writes it
+#[test]
+fn converted_values_are_stored_at_an_index() {
+    let p = fte_progs(
+        "#pragma target fte\nint ia[8]; string sa[4]; int i; string s;\n\
+         typedef struct { int count; float x; } item_t; item_t items[4];\n\
+         void() a = { ia[i] = 0.0; };\nvoid() b = { sa[i] = 0i; };\n\
+         void() c = { items[i].count = 0.0; };\nvoid() d = { ia[i] = s[1]; };\n",
+    );
+    let ops = |name: &str| -> Vec<u32> { body(&p, name).iter().map(|s| s.op).collect() };
+    let numbers = |list: &[Op]| -> Vec<u32> {
+        list.iter()
+            .map(|op| u32::try_from(op.number()).unwrap())
+            .collect()
+    };
+    assert_eq!(
+        ops("a"),
+        numbers(&[Op::Boundcheck, Op::Globaladdress, Op::StorepI, Op::Done])
+    );
+    assert_eq!(
+        ops("b"),
+        numbers(&[Op::Boundcheck, Op::Globaladdress, Op::StorepS, Op::Done])
+    );
+    assert_eq!(
+        ops("c"),
+        numbers(&[
+            Op::Boundcheck,
+            Op::MulI,
+            Op::Globaladdress,
+            Op::StorepI,
+            Op::Done
+        ])
+    );
+    assert_eq!(
+        ops("d"),
+        numbers(&[
+            Op::Boundcheck,
+            Op::LoadpC,
+            Op::ConvFtoi,
+            Op::Globaladdress,
+            Op::StorepI,
+            Op::Done
+        ])
+    );
+}
+
 // spec FTEF-31.24: on a target with `OP_BOUNDCHECK` an index that is no constant is made an
 // integer and checked against the array's length.
 // spec FTEF-31.7: the index is scaled by the element's words, a struct's as it is laid out.
@@ -2139,4 +2187,46 @@ fn an_array_has_a_length_prefix_only_with_fetches() {
     };
     assert_eq!(before("fte"), 3);
     assert_eq!(before("id"), 4.0_f32.to_bits());
+}
+
+// spec FTEF-31.19: an index of an enum's type is read as the type the enum stands for, a float
+// made an integer, and the element loaded at it
+#[test]
+fn an_enum_index_is_its_base_type_s() {
+    let p = fte_progs(
+        "#pragma target fte\nentity self;\n\
+         typedef enum { MODE_A, MODE_B, MODE_C } mode_t;\n\
+         string g_modes[] = { \"a\", \"b\", \"c\" };\n\
+         class S { void S(void); mode_t m_mode; };\nvoid S::S(void) {}\n\
+         string() l = { S s = (S)self; return (g_modes[s.m_mode]); };\n",
+    );
+    let number = |op: Op| u32::try_from(op.number()).unwrap();
+    let ops: Vec<u32> = body(&p, "l").iter().map(|s| s.op).collect();
+    assert_eq!(
+        ops,
+        [
+            Op::StoreEnt,
+            Op::LoadF,
+            Op::ConvFtoi,
+            Op::Boundcheck,
+            Op::LoadaS,
+            Op::Return,
+            Op::Done
+        ]
+        .map(number)
+    );
+}
+
+// spec FTEF-24.5: a function member of a struct a pointer points at is loaded through the
+// pointer, `OP_LOADP_FNC`, and called
+#[test]
+fn a_function_member_through_a_pointer_is_loaded_and_called() {
+    let p = fte_progs(
+        "#pragma target fte\nentity self;\n\
+         struct { float x; void(void) m_call; } g_seats[4], *pSeat;\n\
+         void() e = { pSeat->m_call(); };\n",
+    );
+    let number = |op: Op| u32::try_from(op.number()).unwrap();
+    let ops: Vec<u32> = body(&p, "e").iter().map(|s| s.op).collect();
+    assert_eq!(ops, [Op::LoadpFnc, Op::Call0, Op::Done].map(number));
 }

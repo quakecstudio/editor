@@ -39,6 +39,14 @@ impl FileId {
     pub const fn index(self) -> usize {
         self.0
     }
+
+    /// FTEF-6.12: the tag of a struct or union with none whose keyword stands at `at` in this
+    /// file, a type of its own that no program can name: `{}`, the file and the offset, so two
+    /// files' at one offset are two types.
+    #[must_use]
+    pub(crate) fn anonymous_tag(self, at: usize) -> String {
+        format!("{{}}{}:{at}", self.0)
+    }
 }
 
 /// A stable handle to a [`Definition`] within one module's resolved index.

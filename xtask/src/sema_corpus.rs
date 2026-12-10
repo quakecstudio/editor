@@ -472,7 +472,7 @@ mod tests {
     #[test]
     fn types_are_written_as_quakec_writes_them() {
         let parse = qc_syntax::parse(b"void(...) f;\nfloat(float a) g;\n.vector v;\n");
-        let lowered = lower_file(&parse, qc_syntax::Dialect::Vanilla);
+        let lowered = lower_file(&parse, qc_syntax::Dialect::Vanilla, qc_sema::FileId::new(0));
         let index = qc_sema::resolve_module(&[lowered], qc_sema::ResolveOptions::default());
         let written: Vec<_> = index.defs().iter().map(|d| type_name(&d.ty)).collect();
         assert_eq!(

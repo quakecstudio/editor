@@ -932,6 +932,16 @@ inheritance, bitfields and nested members.
   `ADD_I p, 16`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_StoreToPointer`, `QCC_PR_Statement_SmallStore`; checked
   against the pinned FTEQCC on `fte`, `fte_5529` and `fte_5768` (2026-12-06).
+- **FTEF-6.56** The constant 0 a field store writes from the zero vector (FTEF-6.34) is the
+  value as it is stored, after its conversion to the field's type: `QCC_StoreSRefToRef` takes
+  `pbool nullsrc = QCC_SRef_IsNull(source);`, which holds only for a source typed
+  `ev_integer`, `ev_uint`, `ev_float` or `ev_pointer` (`if (ref.cast->type == ev_integer ||
+  ref.cast->type == ev_uint || ref.cast->type == ev_float || ref.cast->type == ev_pointer)`).
+  A 0 stored to an `__int64` or `__uint64` field is made a 64-bit constant first, so it is
+  stored as any value: in a class's member function `m_u = 0i;`, `m_u = 0;` and
+  `m_u = __NULL__;` of a `__uint64 m_u` are each `STOREF_I64 this, m_u` of the 64-bit 0. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_StoreSRefToRef`, `QCC_SRef_IsNull`; checked against the pinned FTEQCC (2026-12-09).
 ## FTEF-7 `typedef` of any type
 
 **Source:** `qcc_pr_lex.c`, `QCC_TypeForName` and the typedef path (`ev_typedef`,
@@ -6536,6 +6546,13 @@ whether it is the result of a postfix `++` or `--`. The semantic model checks as
   `QCC_PR_RefTerm`; checked against the pinned FTEQCC (2026-12-08): `ADDRESS`, `STOREP_F`,
   `ADDRESS`, `STOREP_F`, `STORE_F` for the first three, `LOAD_F`, `ADD_F`, `ADDRESS`, `STOREP_F`
   for the last.
+- **FTEF-29.27** A call's value is a target: `QCC_PR_GenerateFunctionCallRef` returns it as
+  `retval = QCC_GetAliasTemp(QCC_MakeSRefForce(&def_ret, 0, t->aux_type));`, a temporary that
+  names `RETURN`, so `f() = x;` calls `f`, then stores `x` to `RETURN` by the call's type, and the
+  assignment's value is `x`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GenerateFunctionCallRef`; checked against the pinned
+  FTEQCC (2026-12-09): `e.origin = e.GetSpawnVector("origin") = neworg;` is the call, `STORE_V`
+  of `neworg` to `RETURN`, then `STOREF_V` of `neworg` to the field.
 ## FTEF-30 Terms
 
 **Source:** `qcc_pr_comp.c`, `QCC_PR_RefTerm`, `QCC_PR_GenerateLogicalTruth`,
@@ -7714,6 +7731,16 @@ The semantic model checks calls in `crates/qc-sema/src/check/call.rs`.
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseFunctionCall` and `QCC_PR_RefExpression`; checked against the pinned FTEQCC with
   GMQCC's `tests/ternary.qc` (2026-12-08).
+- **FTEF-32.40** A field or an element read from a call's value is called no further either:
+  after a call, `QCC_PR_RefExpression` reads only what `QCC_PR_ParseRefArrayPointer` takes,
+  `lhsd = QCC_PR_ParseFunctionCall (lhsr); lhsr = QCC_DefToRef(&rhsbuf, lhsd); lhsr =
+  QCC_PR_ParseRefArrayPointer(retbuf, lhsr, true, true);`, its fields and elements, and the
+  `(` after them ends the expression as FTEF-32.8's does. `fe().th();` of an `entity() fe` and a
+  `.void() th` is "expected ;, found (", as is a class's method called on a call's value,
+  `fc().Draw();`; `float x = fe().fl;` reads the field, and in parentheses, `(fe().th)();`, the
+  field's function is called. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_RefExpression`; checked against the pinned FTEQCC
+  (2026-12-09).
 
 ## FTEF-33 Builtin argument checks
 

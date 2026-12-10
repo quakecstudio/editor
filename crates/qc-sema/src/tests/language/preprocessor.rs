@@ -489,7 +489,7 @@ fn rules_on_touching_tokens_read_a_macro_s_tokens_as_written() {
         let rendered = rendered(text, Dialect::Fteqcc);
         let parse = qc_syntax::parse_preprocessed(rendered.as_bytes(), Dialect::Fteqcc);
         let errors: Vec<Code> = parse.errors().map(|d| d.code).collect();
-        let function = lower_file(&parse, Dialect::Fteqcc)
+        let function = lower_file(&parse, Dialect::Fteqcc, crate::FileId::new(0))
             .decls
             .into_iter()
             .find(|decl| decl.name == "f")

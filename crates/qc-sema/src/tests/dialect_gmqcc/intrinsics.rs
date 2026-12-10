@@ -170,17 +170,37 @@ fn an_intrinsic_needs_its_functions() {
     );
 }
 
-// spec GMQ-33.5: naming `atanh` fails to generate it, whatever it is called with
-// spec QCD-4.88: E0384 "failed to generate function NAME"
+// spec GMQ-33.8: naming `atanh` fails to generate it, whatever it is called with, its end
+// reached where it is first named
+// spec QCD-4.92: E0384 "failed to generate function NAME"
 #[test]
 fn atanh_fails_to_generate() {
-    let text = "float x;\nvoid f() { x = __builtin_atanh(0); };\n";
+    let text = "float x;\nvoid f() { x = __builtin_atanh(0); };\nfloat g() { };\n";
+    let reached = "control reaches end of non-void function (`__builtin_atanh`) via entry";
     assert_eq!(
         diagnostics(text),
-        [(
-            Code::E0384,
-            "failed to generate function __builtin_atanh".to_owned()
-        )]
+        [
+            (Code::E0385, reached.to_owned()),
+            (
+                Code::E0384,
+                "failed to generate function __builtin_atanh".to_owned()
+            )
+        ]
+    );
+    let (mut db, mut input) = expansion_module(&[("a.qc", text)], &["a.qc"], Dialect::Gmqcc);
+    input.command_line = CommandLine::new(&["-std=gmqcc", "-Wno-error"]);
+    let warned: Vec<_> = db
+        .analyze_module(&input)
+        .diagnostics()
+        .map(|d| (d.diagnostic.code, d.diagnostic.message.clone()))
+        .collect();
+    let g = "control reaches end of non-void function (`g`) via entry";
+    assert_eq!(
+        warned,
+        [
+            (Code::W0324, reached.to_owned()),
+            (Code::W0324, g.to_owned())
+        ]
     );
 }
 

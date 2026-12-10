@@ -69,6 +69,7 @@ fn module_input_from_a_graph() {
         fixed: Vec::new(),
         options: Vec::new(),
         graph,
+        settings_files: Vec::new(),
     };
     let input = ModuleInput::from_module(&module);
     assert_eq!(input.include_dirs, [PathBuf::from("lib")]);
@@ -123,6 +124,7 @@ fn a_module_s_defines_hold_from_its_first_file() {
         fixed: Vec::new(),
         options: Vec::new(),
         graph: FileGraph::default(),
+        settings_files: Vec::new(),
     };
     let input = ModuleInput::from_module(&module);
     assert_eq!(input.defines, [("X".to_owned(), "1".to_owned())]);

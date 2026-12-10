@@ -1093,6 +1093,51 @@ fn calls_lower_on_every_target() {
     }
 }
 
+// spec FTEF-27.26: an argument of `random` that is not a float is made one as soon as it is read,
+// before the next argument, as the pinned FTEQCC writes it: `random(0, iv)` is `OP_CONV_ITOF` of
+// `iv` then `OP_RAND2`, and a constant argument is converted where it is
+#[test]
+fn random_makes_its_arguments_floats() {
+    let p = fte_progs(
+        "#pragma target fte\nfloat g; int iv;\n\
+         void() a = { g = random(0, iv); };\nvoid() c = { g = random(iv, 3i); };\n",
+    );
+    for name in ["a", "c"] {
+        let ops: Vec<u32> = body(&p, name).iter().map(|s| s.op).collect();
+        assert_eq!(
+            ops,
+            [
+                u32::try_from(qc_progs::Op::ConvItof.number()).unwrap(),
+                u32::try_from(qc_progs::Op::Rand2.number()).unwrap(),
+                u32::try_from(qc_progs::Op::Done.number()).unwrap(),
+            ],
+            "{name}"
+        );
+    }
+}
+
+// spec FTE-18.11: an integer, `__uint` or pointer field passed as an argument is loaded once
+// every argument is read, by `OP_LOAD_I` or `OP_LOAD_P` as any read of the field is, as the
+// pinned FTEQCC writes it
+// spec FTEF-24.2: a field's load is its basic type's `OP_LOAD_*`
+#[test]
+fn integer_and_pointer_fields_are_loaded_as_arguments() {
+    use qc_progs::Op::{Call1h, Call2h, Done, LoadF, LoadI, LoadP};
+    let p = fte_progs(
+        "#pragma target fte\nentity ent; .int mi; .float mf; .__uint mu; .float *mp;\n\
+         void(int a, float b) f2 = #1; void(__uint a) fu = #3; void(float *p) fp = #4;\n\
+         void() u = { f2(ent.mi, ent.mf); };\nvoid() v = { fu(ent.mu); fp(ent.mp); };\n",
+    );
+    let ops = |name: &str| -> Vec<u32> { body(&p, name).iter().map(|s| s.op).collect() };
+    let numbers = |list: &[qc_progs::Op]| -> Vec<u32> {
+        list.iter()
+            .map(|op| u32::try_from(op.number()).unwrap())
+            .collect()
+    };
+    assert_eq!(ops("u"), numbers(&[LoadI, LoadF, Call2h, Done]));
+    assert_eq!(ops("v"), numbers(&[LoadI, Call1h, LoadP, Call1h, Done]));
+}
+
 // spec FTEF-32.27: each argument is stored to its slot by its parameter's size, the call's
 // value in `RETURN` of its return type's words.
 // spec FTEF-29.21: an argument of another basic type than its parameter's is converted first.

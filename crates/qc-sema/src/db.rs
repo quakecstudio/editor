@@ -361,7 +361,7 @@ impl Db {
         }
         let parse = self.parse(file);
         self.bump(Query::Lower);
-        let value = lower_file(&parse, self.dialect);
+        let value = lower_file(&parse, self.dialect, file);
         self.lowerings.insert(
             file,
             Memo {
@@ -399,6 +399,7 @@ impl Db {
             qcfuncs_off: false,
             target: None,
             intrinsics: Intrinsics::Undeclared,
+            gmqcc: qc_preproc::GmqccCodegen::default(),
         };
         let index = Rc::new(resolve_module(&lowered, options));
         self.module = Some(Memo {
@@ -640,6 +641,7 @@ impl Db {
             qcfuncs_off: !command_line_flags.is_on(qc_preproc::FteFlag::Qcfuncs),
             target: Some(preprocessed.target),
             intrinsics,
+            gmqcc: qc_preproc::GmqccCodegen::of(&input.command_line),
         };
         let analysis = ModuleAnalysis {
             index: sources.resolve_mapped(&decls, options),
@@ -864,7 +866,7 @@ impl Db {
             before,
         );
         self.bump(Query::Lower);
-        let decls = lower_file(&parse, self.dialect);
+        let decls = lower_file(&parse, self.dialect, file);
         let value = ExpandedFile {
             text: text.to_vec(),
             flags: rendered.flags.clone(),

@@ -1,4 +1,7 @@
 Draw: Ok(Body { statements: [
     BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [] })
-t: Err(Uncovered(Expr(Member)))
+t: Ok(Body { statements: [
+    BodyStatement { op: StoreF, a: Some(Def(DefId(2), 0)), b: Some(Parameter(0)), c: None },
+    BodyStatement { op: Call1, a: Some(Def(DefId(4), 0)), b: None, c: None },
+    BodyStatement { op: Done, a: None, b: None, c: None }], effects: [], strings: [], translated: [], origins: [(0, 101)] })
 u: Err(Uncovered(Expr(Member)))

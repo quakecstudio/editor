@@ -73,6 +73,7 @@ fn a_gmqcc_source_form_root_is_compiled() {
         fixed: Vec::new(),
         options: Vec::new(),
         graph: graph.clone(),
+        settings_files: Vec::new(),
     };
     let gmqcc = ModuleInput::from_module(&module(qc_project::Dialect::Gmqcc));
     assert!(gmqcc.prelude.is_empty());
@@ -98,6 +99,7 @@ fn a_gmqcc_module_reads_gmqcc_code() {
         fixed: Vec::new(),
         options: Vec::new(),
         graph: FileGraph::default(),
+        settings_files: Vec::new(),
     };
     let gmqcc = ModuleInput::from_module(&spec(qc_project::Dialect::Gmqcc));
     assert_eq!(gmqcc.command_line, CommandLine::new(&["-std=gmqcc"]));

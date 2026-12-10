@@ -1053,3 +1053,79 @@ fn a_bare_project_takes_options_in_its_dialect() {
     .unwrap();
     assert_eq!(project.modules[0].src, Path::new("bare/sub/progs.src"));
 }
+
+// spec PRJ-2.19: a GMQCC module reads `gmqcc.ini` in its source's directory, or the file
+// `-config=FILE` names, each setting an option after its own, its message a warning at its line
+// spec QCD-7.122: W0403 is a warning with GMQCC's text of its settings file
+#[test]
+fn a_gmqcc_module_reads_its_settings_file() {
+    let manifest = "[[module]]\nkind = \"ssqc\"\nsrc = \"qc/progs.src\"\ndialect = \"gmqcc\"\n\
+        options = [\"-Wall\"]\n";
+    let files = [
+        ("proj/qc/progs.src", "x.dat\na.qc\n"),
+        ("proj/qc/a.qc", ""),
+        (
+            "proj/qc/gmqcc.ini",
+            "[warnings]\nMISSING_RETURN_VALUES = 0\nBOGUS = 1\n",
+        ),
+    ];
+    let project = open_manifest(manifest, &files).unwrap();
+    let module = &project.modules[0];
+    assert_eq!(module.options, ["-Wall", "-Wno-missing-return-values"]);
+    let warned: Vec<_> = module
+        .graph
+        .diagnostics
+        .iter()
+        .map(|d| (d.code, d.message.as_str(), d.file.as_path(), d.line))
+        .collect();
+    assert_eq!(
+        warned,
+        [(
+            crate::Code::W0403,
+            "invalid_variable `BOGUS` in section: `warnings`",
+            Path::new("proj/qc/gmqcc.ini"),
+            2
+        )]
+    );
+    assert!(!crate::Code::W0403.is_error());
+
+    let named = "[[module]]\nkind = \"ssqc\"\nsrc = \"qc/progs.src\"\ndialect = \"gmqcc\"\n\
+        options = [\"-config=other.cfg\"]\n";
+    let other = [
+        ("proj/qc/progs.src", "x.dat\na.qc\n"),
+        ("proj/qc/a.qc", ""),
+        ("proj/qc/gmqcc.ini", "[flags]\nLNO = 1\n"),
+        ("proj/qc/gmqcc.cfg", "[flags]\nUTF8 = 1\n"),
+        ("proj/qc/other.cfg", "[flags]\nFTEPP = 0\n"),
+    ];
+    let project = open_manifest(named, &other).unwrap();
+    assert_eq!(
+        project.modules[0].options,
+        ["-config=other.cfg", "-fno-ftepp"]
+    );
+    let fallback = [
+        ("proj/qc/progs.src", "x.dat\na.qc\n"),
+        ("proj/qc/a.qc", ""),
+        ("proj/qc/gmqcc.cfg", "[flags]\nUTF8 = 1\n"),
+    ];
+    let gmqcc = "[[module]]\nkind = \"ssqc\"\nsrc = \"qc/progs.src\"\ndialect = \"gmqcc\"\n";
+    let project = open_manifest(gmqcc, &fallback).unwrap();
+    assert_eq!(project.modules[0].options, ["-futf8"]);
+    let bare = [
+        ("proj/progs.src", "x.dat\na.qc\n"),
+        ("proj/a.qc", ""),
+        ("proj/gmqcc.ini", "[flags]\nUTF8 = 1\n"),
+    ];
+    let opening = Opening {
+        options: &[],
+        bare_dialect: Dialect::Gmqcc,
+    };
+    let project = opening
+        .open_dir(&mut loader(&bare), Path::new("proj"))
+        .unwrap();
+    assert_eq!(project.modules[0].options, ["-futf8"]);
+    let fteqcc = "[[module]]\nkind = \"ssqc\"\nsrc = \"qc/progs.src\"\ndialect = \"fteqcc\"\n";
+    let project = open_manifest(fteqcc, &fallback).unwrap();
+    assert!(project.modules[0].options.is_empty());
+    assert!(project.modules[0].graph.diagnostics.is_empty());
+}

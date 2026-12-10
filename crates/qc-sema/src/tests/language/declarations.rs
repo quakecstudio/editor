@@ -323,7 +323,7 @@ fn a_vector_local_component_reuses_a_global_silently() {
 #[test]
 fn an_unknown_type_is_no_vanilla_mismatch() {
     let parse = qc_syntax::parse_with(b"float x;\nfloat x;\n", Dialect::Vanilla);
-    let lowered = lower_file(&parse, Dialect::Vanilla);
+    let lowered = lower_file(&parse, Dialect::Vanilla, crate::FileId::new(0));
     for unknown in [0, 1] {
         let mut file = lowered.clone();
         file.decls[unknown].ty = Type::Unknown;

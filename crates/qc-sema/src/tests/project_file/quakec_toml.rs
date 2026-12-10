@@ -37,6 +37,7 @@ fn a_preqcc_module_reads_with_preqcc_rules() {
         fixed: vec!["QUAKE_WORLD".to_owned()],
         options: Vec::new(),
         graph: FileGraph::default(),
+        settings_files: Vec::new(),
     };
     let preqcc = ModuleInput::from_module(&spec(qc_project::Dialect::Preqcc));
     assert_eq!(preqcc.command_line, CommandLine::new(&["-std=preqcc"]));

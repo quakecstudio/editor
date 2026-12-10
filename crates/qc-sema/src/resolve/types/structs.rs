@@ -104,10 +104,7 @@ impl<'a> Resolver<'a> {
                 };
                 (own, tag.to_owned())
             }
-            None if st.body && st.scope.block_end().is_some() => {
-                let anonymous = format!("{{}}{}", st.at);
-                (anonymous.clone(), anonymous)
-            }
+            None if st.body && st.scope.block_end().is_some() => (st.tag.clone(), st.tag.clone()),
             None => return,
         };
         let Some(def) = self.struct_defs.get(&self.type_key(&declared)).cloned() else {
@@ -204,7 +201,7 @@ impl<'a> Resolver<'a> {
         // A struct with no tag is keyed by where its keyword stands (FTEF-6.12).
         let key = name
             .map(|n| self.type_key(n))
-            .or_else(|| st.body.then(|| self.type_key(&format!("{{}}{}", st.at))));
+            .or_else(|| st.body.then(|| self.type_key(&st.tag)));
         let known = key.as_ref().and_then(|k| self.struct_defs.get(k)).cloned();
         let sized = name.is_some_and(|n| self.sized_type_named(n));
         if let Some(def) = &known

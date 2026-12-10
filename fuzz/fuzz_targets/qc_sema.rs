@@ -105,7 +105,8 @@ fuzz_target!(|data: &[u8]| {
         .collect();
     let lowered: Vec<_> = parses
         .iter()
-        .map(|parse| lower_file(parse, dialect))
+        .enumerate()
+        .map(|(i, parse)| lower_file(parse, dialect, qc_sema::FileId::new(i)))
         .collect();
     // The struct update keeps the build when `ResolveOptions` gains a field.
     let options = ResolveOptions {

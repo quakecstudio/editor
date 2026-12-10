@@ -443,8 +443,18 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
 - **QCD-4.87** `E0383` "need function `NAME', compiler depends on it for `__builtin_FROM'": under
   GMQCC, an intrinsic the program names whose code calls a function the program has no builtin
   of and no intrinsic is (GMQ-33.4).
-- **QCD-4.88** `E0384` "failed to generate function NAME": under GMQCC, the intrinsic
-  `__builtin_atanh` named, whose code returns no value (GMQ-33.5).
+- **QCD-4.88** **Withdrawn** 2026-12-09: it limited `E0384` to the intrinsic
+  `__builtin_atanh`, which GMQCC reports as any function whose generation fails; replaced by
+  QCD-4.92.
+- **QCD-4.89** `E0385` "control reaches end of non-void function (`NAME`) via LABEL": under
+  GMQCC, a function that returns a value whose end its code reaches, the warning
+  `missing-return-values` an error (GMQ-34.2).
+- **QCD-4.90** `E0386` "return without value": under GMQCC, `return;` in a function that returns
+  a value, the warning `missing-return-values` an error (GMQ-34.6).
+- **QCD-4.91** `E0387` "unreachable statement": under GMQCC, a statement no block reaches, the
+  warning `unreachable-code` an error (GMQ-34.7).
+- **QCD-4.92** `E0384` "failed to generate function NAME": under GMQCC, a function whose
+  generation an error stopped, after which no function is generated (GMQ-34.1, GMQ-33.8).
 
 ## QCD-5 Project, limit and fatal errors
 
@@ -555,6 +565,8 @@ differs from what it appears to say, most of them listed by id itself in the `qc
 - **QCD-7.16** `W0402` "NAME differs in case from the file it opens, STORED": a list entry,
   `#include` or `#includelist` entry opened a file whose stored name differs in case from the
   name, so a case-sensitive file system would not open it (PRJ-7.2).
+- **QCD-7.122** `W0403` "TEXT": what GMQCC says of its settings file, `FILE:LINE:0: error: TEXT`,
+  which it prints and builds on (GMQ-35.3, PRJ-2.19).
 - **QCD-7.17** `W0311` "NAME is builtin #N, which ENGINE does not have": a call of a builtin
   the project's target engine lacks, at the callee's name (ENGT-4.1).
 - **QCD-7.18** `W0203` "Missing semicolon at end of definition": under an FTEQCC profile, a
@@ -851,6 +863,13 @@ differs from what it appears to say, most of them listed by id itself in the `qc
   its command line gives (FTEF-14.89, FTEF-14.91) (`dialect-fteqcc.md`).
 - **QCD-7.118** `W0323` "using implicitly defined builtin `__builtin_NAME' for `NAME'": under
   GMQCC, a name no definition has that is an intrinsic's alias (GMQ-33.2).
+- **QCD-7.119** `W0324` "control reaches end of non-void function (`NAME`) via LABEL": under
+  GMQCC, a function that returns a value whose end its code reaches, the warning
+  `missing-return-values` no error (GMQ-34.2).
+- **QCD-7.120** `W0325` "return without value": under GMQCC, `return;` in a function that returns
+  a value, the warning `missing-return-values` no error (GMQ-34.6).
+- **QCD-7.121** `W0326` "unreachable statement": under GMQCC, a statement no block reaches, the
+  warning `unreachable-code` no error (GMQ-34.7).
 
 ## QCD-8 Preprocessor errors
 
