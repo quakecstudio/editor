@@ -442,6 +442,7 @@ fn a_frame_carries_the_lights_the_particles_and_the_world() {
         particles: vec![SceneParticle {
             origin: [1.0, 2.0, 3.0],
             color: 4,
+            ..SceneParticle::default()
         }],
         entities: vec![SceneEntity {
             model: ModelIndex::new(7),
@@ -487,6 +488,7 @@ fn the_id_look_draws_two_views() {
         particles: vec![SceneParticle {
             origin: [50.0, 2.0, 3.0],
             color: 4,
+            ..SceneParticle::default()
         }],
         ..Scene::default()
     };

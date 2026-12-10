@@ -16,6 +16,8 @@ use qs_mdl::mdl::MDL_VERTEX_NORMALS;
 
 use crate::models::Random;
 
+pub(crate) mod hexen2;
+
 /// `MAX_PARTICLES` (PART-1.1).
 pub const PART_MAX_PARTICLES: usize = 2048;
 /// `ABSOLUTE_MIN_PARTICLES` (PART-1.1).

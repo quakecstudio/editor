@@ -27,11 +27,14 @@ use super::super::{
     Footing, SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT, SVC_SERVERINFO,
     SVC_SETANGLE, SVC_SETPAUSE, SVC_SIGNONNUM, SVC_SOUND, SVC_SPAWNBASELINE, SVC_SPAWNSTATIC,
     SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_TEMP_ENTITY, SVC_UPDATENAME, SVC_UPDATESTAT,
-    SVC_VERSION, TE_LIGHTNING1, TE_SPIKE, TE_WIZSPIKE,
+    SVC_VERSION, TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE, TE_LAVASPLASH, TE_LIGHTNING1, TE_SPIKE,
+    TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE,
 };
-use super::{BE_ON, Hexen2, ParticleRequest, StreamKind, StringLine};
+use super::{BE_ON, Hexen2, StreamKind, StringLine};
 use crate::client::{Client, Event, ParseError, SoundRef, stat};
 use crate::models::{ModelInfo, Models, Random};
+use crate::particles::hexen2::{Hexen2ParticleError, Hexen2ParticleType};
+use crate::scene::{ParticleShade, ParticleSprite, SceneParticle};
 
 /// Every model is there, a brush model.
 struct AnyModel;
@@ -413,8 +416,13 @@ impl Random for HalfRand {
 #[test]
 fn hexen2_update_syncs_a_new_model() {
     let mut c = Client::hexen2(Hexen2Edition::Registered);
-    c.frame(FRAME, &[serverinfo(19, 2, 0, None)], &mut SyncedModels, &mut HalfRand)
-        .unwrap();
+    c.frame(
+        FRAME,
+        &[serverinfo(19, 2, 0, None)],
+        &mut SyncedModels,
+        &mut HalfRand,
+    )
+    .unwrap();
     let model = |c: &mut Client, n: i32| {
         c.frame(
             FRAME,
@@ -509,6 +517,17 @@ fn hexen2_clientdata_keeps_what_is_not_sent() {
     assert_eq!(c.mvelocity[0], [0.0, 0.0, 48.0]);
     assert_eq!(c.onground, Footing::OnGround);
     assert!(c.inwater);
+    // SU_VELOCITY2 alone.
+    read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_CLIENTDATA);
+            m.write_short(1 << 6);
+            m.write_byte(2);
+        }),
+    )
+    .unwrap();
+    assert_eq!(c.mvelocity[0], [0.0, 32.0, 48.0]);
 }
 
 // spec H2-18.5: a static entity reads the baseline's fields and draws as them; the 257th is
@@ -754,6 +773,7 @@ fn hexen2_frames_hold_150_states() {
         read(&mut c, update(1 << 14, n, |_| {})).unwrap();
     }
     assert_eq!(c.signon, 4);
+    assert_eq!(h2(&c).frames[1].count, 150, "the 151st is not counted");
     read(&mut c, reference(2, 2)).unwrap();
     let base = h2(&c).base_entities();
     assert_eq!(base.len(), 150);
@@ -895,6 +915,10 @@ fn hexen2_interpolates_the_view_angles() {
         [22.5, 157.5, 180.0]
     );
     // 270 stays 270, so the turn to 0 is the long way round; a delta past 180 turns back.
+    // 200 arrives as 142/256 of a turn, 199.6875; from 10 the delta is past 180, so the view
+    // turns back the short way.
+    let [x, _, _] = interpolate([10.0, 0.0, 0.0], [200.0, 0.0, 0.0]);
+    assert_eq!(x, 10.0 - 170.3125 / 8.0);
     let [x, y, z] = interpolate([270.0, 0.0, -800.0], [0.0, 200.0, 0.0]);
     assert_eq!(x, 281.25);
     assert!((y + 20.039_062).abs() < 1e-4, "{y}");
@@ -1119,7 +1143,8 @@ fn hexen2_reads_effects() {
 }
 
 // spec H2-18.11: svc_particle2 to 4, the rain and the coloured explosion are read in their
-// layouts and kept for the frame
+// layouts
+// spec H2-19.3: each runs its effect with the type the server names
 #[test]
 fn hexen2_reads_particle_requests() {
     let mut c = connected();
@@ -1172,49 +1197,73 @@ fn hexen2_reads_particle_requests() {
         }),
     )
     .unwrap();
+    let particles = h2(&c).particles().active();
+    let of = |kind: Hexen2ParticleType| particles.iter().filter(|p| p.kind == kind).count();
+    assert_eq!(particles.len(), 20 + 12 + 15 + 18 + 21);
+    assert_eq!(of(Hexen2ParticleType::Blob), 20, "svc_particle2's effect 7");
     assert_eq!(
-        h2(&c).particle_requests(),
-        [
-            ParticleRequest::Box {
-                origin: [1.0, 2.0, 3.0],
-                min: [-1.0, -2.0, -3.0],
-                max: [4.0, 5.0, 6.0],
-                color: 300,
-                effect: 7,
-                count: 20,
-            },
-            ParticleRequest::Cube {
-                origin: [0.0; 3],
-                size: [8, 9, 10],
-                color: 11,
-                effect: 13,
-                count: 12,
-            },
-            ParticleRequest::Sphere {
-                origin: [0.0; 3],
-                radius: 40,
-                color: 14,
-                effect: 16,
-                count: 15,
-            },
-            ParticleRequest::Rain {
-                origin: [0.0; 3],
-                size: [64.0, 64.0, 8.0],
-                x_dir: 45,
-                y_dir: -90,
-                color: 17,
-                count: 18,
-            },
-            ParticleRequest::Explosion {
-                origin: [0.0; 3],
-                color: 19,
-                radius: 20,
-                counter: 21,
-            },
-        ]
+        of(Hexen2ParticleType::Fireball),
+        12,
+        "svc_particle3's effect 13"
     );
+    assert_eq!(
+        of(Hexen2ParticleType::Test),
+        15,
+        "svc_particle4's effect 16"
+    );
+    assert_eq!(of(Hexen2ParticleType::Rain), 18);
+    assert_eq!(of(Hexen2ParticleType::ColoredExplode), 10);
+    assert_eq!(of(Hexen2ParticleType::ColoredExplode2), 11);
+    let blob = particles[0];
+    assert_eq!(blob.color, 300.0);
+    // `org + ((rand() & 8) - 4)` at dmin; the clock, back at the message's time 0, has not
+    // moved.
+    assert_eq!(blob.origin, [-3.0, -2.0, -1.0]);
+    assert_eq!(blob.velocity, [-1.0, -2.0, -3.0]);
+    let rain = particles
+        .iter()
+        .find(|p| p.kind == Hexen2ParticleType::Rain)
+        .unwrap();
+    assert_eq!((rain.color, rain.velocity), (17.0, [45.0, -90.0, -256.0]));
+    let explosion = particles.last().unwrap();
+    assert_eq!(explosion.color, 19.0);
     read(&mut c, Vec::new()).unwrap();
-    assert!(h2(&c).particle_requests().is_empty(), "one frame's");
+    assert_eq!(h2(&c).particles().active().len(), 86, "they live on");
+}
+
+// spec H2-19.4: an explosion of radius 0 stops the client as C's `% 0` would
+// spec H2-19.6: rain in a box under a unit across does too
+#[test]
+fn hexen2_particle_effects_that_divide_by_zero_fail() {
+    let mut c = connected();
+    let rain = one(|m| {
+        m.write_byte(SVC_RAINEFFECT);
+        for v in [0.0, 0.0, 0.0, 0.5, 64.0, 8.0] {
+            m.write_coord(v);
+        }
+        m.write_angle(0.0);
+        m.write_angle(0.0);
+        m.write_short(1);
+        m.write_short(1);
+    });
+    assert_eq!(
+        read(&mut c, rain),
+        Err(ParseError::Particle(Hexen2ParticleError::EmptyBox))
+    );
+    let mut c = connected();
+    let explosion = one(|m| {
+        m.write_byte(SVC_PARTICLE_EXPLOSION);
+        for v in [0.0; 3] {
+            m.write_coord(v);
+        }
+        for s in [1, 0, 1] {
+            m.write_short(s);
+        }
+    });
+    assert_eq!(
+        read(&mut c, explosion),
+        Err(ParseError::Particle(Hexen2ParticleError::ZeroRadius))
+    );
 }
 
 fn stream(kind: i32, entity: i32, flags: i32, source: [f32; 3]) -> Vec<u8> {
@@ -1297,6 +1346,89 @@ fn hexen2_reads_temporary_entities_and_streams() {
     assert_eq!(
         read(&mut c, stream(4, 0, 0, [0.0; 3])),
         Err(ParseError::TempEntity(4))
+    );
+}
+
+// spec H2-18.12: the temporary entities run Hexen II's particles: the spikes and the gunshot
+// R_RunParticleEffect with counts 10, 20, 20, 30 and 20 whatever their colour, the explosion
+// 1024 with Quake's light and sound, the lava and teleport splashes theirs
+#[test]
+fn hexen2_temporary_entities_run_hexen2_particles() {
+    let count = |kind: i32| {
+        let mut c = connected();
+        let events = read(
+            &mut c,
+            one(|m| {
+                m.write_byte(SVC_TEMP_ENTITY);
+                m.write_byte(kind);
+                for _ in 0..3 {
+                    m.write_coord(0.0);
+                }
+            }),
+        )
+        .unwrap();
+        let particles = h2(&c).particles().active();
+        let colors = particles.iter().map(|p| p.color).fold(0.0_f32, f32::max);
+        (particles.len(), colors, events.len(), c.dlights[0].radius)
+    };
+    assert_eq!(count(TE_SPIKE), (10, 284.0, 1, 0.0));
+    assert_eq!(count(TE_SUPERSPIKE), (20, 284.0, 1, 0.0));
+    assert_eq!(count(TE_GUNSHOT), (20, 284.0, 0, 0.0));
+    assert_eq!(count(TE_WIZSPIKE), (30, 284.0, 0, 0.0));
+    assert_eq!(count(TE_KNIGHTSPIKE), (20, 284.0, 0, 0.0));
+    assert_eq!(count(TE_EXPLOSION), (1024, 416.0, 1, 350.0));
+    assert_eq!(count(TE_LAVASPLASH), (1024, 224.0, 0, 0.0));
+    assert_eq!(count(TE_TELEPORT), (8 * 8 * 14, 7.0, 0, 0.0));
+}
+
+// spec H2-19.12: the scene's particles, newest first: a colour to 255 the palette's, 256 to
+// 511 the translucent table's less 256, past 511 masked; a snowflake's size kept
+#[test]
+fn hexen2_scene_particles() {
+    let mut h = Hexen2::new(Hexen2Edition::Registered);
+    let mut rand = NoRand;
+    h.particles
+        .run_effect2(&mut rand, (0.0, [0.0; 3]), ([0.0; 3], [0.0; 3]), (7, 0, 1));
+    h.particles.run_effect2(
+        &mut rand,
+        (0.0, [0.0; 3]),
+        ([0.0; 3], [0.0; 3]),
+        (300, 0, 1),
+    );
+    h.particles.run_effect2(
+        &mut rand,
+        (0.0, [0.0; 3]),
+        ([0.0; 3], [0.0; 3]),
+        (513, 0, 1),
+    );
+    h.particles
+        .snow(
+            &mut rand,
+            (0.0, [0.0; 3], [8.0, 8.0, 8.0]),
+            (Default::default(), [0.0; 3]),
+            1,
+            &|_| -1,
+        )
+        .unwrap();
+    let scene = h.scene_particles();
+    let looks: Vec<_> = scene.iter().map(|p| (p.color, p.shade, p.sprite)).collect();
+    assert_eq!(
+        looks,
+        [
+            (18, ParticleShade::Translucent, ParticleSprite::Flake(69)),
+            (1, ParticleShade::Palette, ParticleSprite::Dot),
+            (44, ParticleShade::Translucent, ParticleSprite::Dot),
+            (7, ParticleShade::Palette, ParticleSprite::Dot),
+        ]
+    );
+    assert_eq!(
+        scene[1],
+        SceneParticle {
+            origin: [-4.0; 3],
+            color: 1,
+            shade: ParticleShade::Palette,
+            sprite: ParticleSprite::Dot,
+        }
     );
 }
 

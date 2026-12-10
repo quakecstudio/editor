@@ -39,8 +39,7 @@ pub use self::quakeworld::{
 
 pub use self::hexen2::{
     BE_ON, ClientEffect, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_MAX_STATIC_ENTITIES, Hexen2,
-    Hexen2Entity, IntermissionScreen, Looks, ParticleRequest, Stream, StreamKind, StreamOwner,
-    StringLine,
+    Hexen2Entity, IntermissionScreen, Looks, Stream, StreamKind, StreamOwner, StringLine,
 };
 
 pub use demo::{
@@ -58,6 +57,7 @@ use crate::hud::{
 };
 use crate::message::Reader;
 use crate::models::{FrameInfo, ModelInfo, ModelKind, Models, Random, flags};
+use crate::particles::hexen2::Hexen2ParticleError;
 use crate::particles::{EXPLOSION_PARTICLES, PART_GRAVITY, Particles, Trail, TrailSpacing};
 use crate::scene::{
     DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle, WHITE_LIGHT, Wearing,
@@ -69,6 +69,7 @@ use crate::view::{
     AXES, Contents, CrosshairSettings, Dialect, Drift, DriftRules, FULL_TURN, Footing, HALF_TURN,
     Hit, Refdef, ViewInput, ViewSettings, ViewSize, ViewState,
 };
+use qs_bsp::BSP_CONTENTS_SOLID;
 use qs_sim::collision::Collision;
 use qs_sim::protocol::{
     B_ALPHA, B_LARGEFRAME, B_LARGEMODEL, B_SCALE, EntAlpha, EntScale, FOURTH_SHIFT, HIGH_SHIFT,
@@ -243,6 +244,8 @@ const EXPLOSION_LIGHT_RADIUS: f32 = 350.0;
 const EXPLOSION_LIGHT_TIME: f32 = 0.5;
 /// How fast an explosion's light fades.
 const EXPLOSION_LIGHT_DECAY: f32 = 300.0;
+/// An explosion's sound.
+const EXPLOSION_SOUND: &str = "weapons/r_exp3.wav";
 /// The beam models `CL_ParseBeam` is given for `TE_LIGHTNING1` to `TE_LIGHTNING3` and
 /// `TE_BEAM`: [`CLIENT_BEAM_MODELS`] indices plus 1.
 const LIGHTNING1_MODEL: usize = 1;
@@ -485,6 +488,8 @@ pub enum ParseError {
     /// Hexen II's `CL_ParseServerMessage: Server is protocol <n> instead of 19 or 20`
     /// (H2-18.1).
     ServerProtocol(i32),
+    /// A Hexen II effect that stops uHexen2 (H2-19.4, H2-19.6).
+    Particle(Hexen2ParticleError),
     /// Hexen II's `CL_ParseEffect: bad type` (H2-18.10).
     Effect(i32),
     /// Hexen II's `CL_SetupIntermission: Bad intermission number <n>` (H2-18.9).
@@ -523,6 +528,7 @@ impl core::fmt::Display for ParseError {
                 f,
                 "CL_ParseServerMessage: Server is protocol {v} instead of 19 or 20"
             ),
+            Self::Particle(error) => write!(f, "{error}"),
             Self::Effect(n) => write!(f, "CL_ParseEffect: bad type ({n})"),
             Self::Intermission(n) => {
                 write!(f, "CL_SetupIntermission: Bad intermission number {n}")
@@ -1587,7 +1593,6 @@ impl Client {
             return self.frame_quakeworld(frametime, packets, models, rand);
         }
         self.advance(frametime);
-        self.start_frame_hexen2();
         let mut events = Vec::new();
         for packet in packets {
             // VIEW-7.4: "`cl.last_received_message = realtime;`" for each message read.
@@ -1622,7 +1627,20 @@ impl Client {
         self.finish_quakeworld();
         self.decay_lights();
         let frametime = self.time - self.oldtime;
-        self.particles.update(self.time, frametime, self.gravity);
+        if let Some(h2) = self.hexen2.as_deref_mut() {
+            // H2-19.6: `Mod_PointInLeaf (p->org, cl.worldmodel)->contents`; a point the walk
+            // cannot place is not empty.
+            let world = self.world.as_ref();
+            let contents = |p: [f32; 3]| {
+                world
+                    .and_then(|w| w.point_contents(p).ok())
+                    .unwrap_or(BSP_CONTENTS_SOLID)
+            };
+            h2.particles
+                .update(rand, (self.time, frametime, self.gravity), &contents);
+        } else {
+            self.particles.update(self.time, frametime, self.gravity);
+        }
         self.update_palette();
         for event in events.iter() {
             if let Event::CenterPrint(text) = event {
@@ -1814,15 +1832,20 @@ impl Client {
                     color: l.color,
                 })
                 .collect(),
-            particles: self
-                .particles
-                .active()
-                .iter()
-                .map(|p| SceneParticle {
-                    origin: p.origin,
-                    color: u8::try_from(p.color & PALETTE_MASK).unwrap_or(0),
-                })
-                .collect(),
+            particles: self.hexen2.as_deref().map_or_else(
+                || {
+                    self.particles
+                        .active()
+                        .iter()
+                        .map(|p| SceneParticle {
+                            origin: p.origin,
+                            color: u8::try_from(p.color & PALETTE_MASK).unwrap_or(0),
+                            ..SceneParticle::default()
+                        })
+                        .collect()
+                },
+                Hexen2::scene_particles,
+            ),
             lightstyles: self.lightstyles.clone(),
             colors: self.scores.iter().map(|score| score.colors).collect(),
             wearing: self
@@ -2646,16 +2669,6 @@ impl Client {
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
         let time = self.time;
-        let sound = |name: &'static str, pos: [f32; 3]| {
-            Event::Sound(SoundStart {
-                entity: SoundEntity::TEMPORARY,
-                channel: 0,
-                sound: SoundRef::Name(name),
-                origin: pos,
-                volume: 1.0,
-                attenuation: 1.0,
-            })
-        };
         match kind {
             TE_WIZSPIKE | TE_KNIGHTSPIKE | TE_SPIKE | TE_SUPERSPIKE | TE_GUNSHOT => {
                 let pos = [r.coord(), r.coord(), r.coord()];
@@ -2668,20 +2681,9 @@ impl Client {
                 self.particles
                     .run_effect(rand, time, pos, [0.0; AXES], color, count);
                 match kind {
-                    TE_WIZSPIKE => events.push(sound("wizard/hit.wav", pos)),
-                    TE_KNIGHTSPIKE => events.push(sound("hknight/hit.wav", pos)),
-                    TE_SPIKE | TE_SUPERSPIKE => {
-                        if rand.rand().checked_rem(RICOCHET_ODDS).unwrap_or(0) != 0 {
-                            events.push(sound("weapons/tink1.wav", pos));
-                        } else {
-                            let name = match rand.rand() & RICOCHET_MASK {
-                                1 => "weapons/ric1.wav",
-                                2 => "weapons/ric2.wav",
-                                _ => "weapons/ric3.wav",
-                            };
-                            events.push(sound(name, pos));
-                        }
-                    }
+                    TE_WIZSPIKE => events.push(Self::temp_sound("wizard/hit.wav", pos)),
+                    TE_KNIGHTSPIKE => events.push(Self::temp_sound("hknight/hit.wav", pos)),
+                    TE_SPIKE | TE_SUPERSPIKE => events.push(Self::ricochet(rand, pos)),
                     _ => {}
                 }
             }
@@ -2695,17 +2697,13 @@ impl Client {
                     self.particles
                         .explosion2(rand, time, pos, color_start, color_length);
                 }
-                let dl = self.alloc_dlight(0);
-                dl.origin = pos;
-                dl.radius = EXPLOSION_LIGHT_RADIUS;
-                dl.die = time + EXPLOSION_LIGHT_TIME;
-                dl.decay = EXPLOSION_LIGHT_DECAY;
-                events.push(sound("weapons/r_exp3.wav", pos));
+                self.explosion_light(pos);
+                events.push(Self::temp_sound(EXPLOSION_SOUND, pos));
             }
             TE_TAREXPLOSION => {
                 let pos = [r.coord(), r.coord(), r.coord()];
                 self.particles.blob_explosion(rand, time, pos);
-                events.push(sound("weapons/r_exp3.wav", pos));
+                events.push(Self::temp_sound(EXPLOSION_SOUND, pos));
             }
             TE_LIGHTNING1 | TE_LIGHTNING2 | TE_LIGHTNING3 | TE_BEAM => {
                 let model = match kind {
@@ -2727,6 +2725,44 @@ impl Client {
             other => return Err(ParseError::TempEntity(other)),
         }
         Ok(())
+    }
+
+    /// A temporary entity's sound at `pos`: entity -1, channel 0, full volume and
+    /// attenuation 1 (CLIENT-6.1).
+    fn temp_sound(name: &'static str, pos: [f32; 3]) -> Event {
+        Event::Sound(SoundStart {
+            entity: SoundEntity::TEMPORARY,
+            channel: 0,
+            sound: SoundRef::Name(name),
+            origin: pos,
+            volume: 1.0,
+            attenuation: 1.0,
+        })
+    }
+
+    /// A spike's hit (CLIENT-6.1, H2-18.12): `tink1` when `rand() % 5`, else `ric1`, `ric2`
+    /// or `ric3` by `rand() & 3`.
+    fn ricochet(rand: &mut dyn Random, pos: [f32; 3]) -> Event {
+        if rand.rand().checked_rem(RICOCHET_ODDS).unwrap_or(0) != 0 {
+            return Self::temp_sound("weapons/tink1.wav", pos);
+        }
+        let name = match rand.rand() & RICOCHET_MASK {
+            1 => "weapons/ric1.wav",
+            2 => "weapons/ric2.wav",
+            _ => "weapons/ric3.wav",
+        };
+        Self::temp_sound(name, pos)
+    }
+
+    /// An explosion's light at `pos` (CLIENT-6.1, H2-18.12): radius 350, half a second,
+    /// fading 300 a second.
+    fn explosion_light(&mut self, pos: [f32; 3]) {
+        let die = self.time + EXPLOSION_LIGHT_TIME;
+        let dl = self.alloc_dlight(0);
+        dl.origin = pos;
+        dl.radius = EXPLOSION_LIGHT_RADIUS;
+        dl.die = die;
+        dl.decay = EXPLOSION_LIGHT_DECAY;
     }
 
     /// `CL_ParseBeam (m)` (CLIENT-6.2).

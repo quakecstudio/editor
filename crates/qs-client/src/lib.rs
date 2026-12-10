@@ -39,9 +39,9 @@ pub use client::{
     DemoFrame, DemoFrameError, DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack, Event,
     H2_MAX_MODELS, H2_MAX_SOUNDS, H2_MAX_STATIC_ENTITIES, Hexen2, Hexen2Entity, Hud,
     IntermissionScreen, LerpSettings, Looks, MissionPack, MissionPacks, ModelIndex, ParseError,
-    ParticleRequest, PlayerNum, QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings,
-    Role, SKIN_HEIGHT, SKIN_WIDTH, Score, Scores, SkinFault, SkinPic, SoundRef, SoundStart, Stage,
-    Stream, StreamKind, StreamOwner, StringLine, stat,
+    PlayerNum, QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT,
+    SKIN_WIDTH, Score, Scores, SkinFault, SkinPic, SoundRef, SoundStart, Stage, Stream, StreamKind,
+    StreamOwner, StringLine, stat,
 };
 pub use console::{
     CON_CURSOR_SPEED, CON_HISTORY, CON_MAX_LINE, CON_NUM_TIMES, CON_TEXTSIZE,
@@ -63,7 +63,13 @@ pub use menu::{
     MenuKey, MenuSettings, MenuState, save_comment,
 };
 pub use message::Reader;
-pub use models::{FrameInfo, ModelInfo, ModelKind, Models, Random, SYNCTYPE_RAND, flags};
+pub use models::{
+    CLIENT_RAND_MAX, FrameInfo, ModelInfo, ModelKind, Models, Random, SYNCTYPE_RAND, flags,
+};
+pub use particles::hexen2::{
+    H2_FLAKE, H2_HAPPY_SNOW, H2_MAX_PARTICLES, H2_TRANSLUCENT, Hexen2Particle, Hexen2ParticleError,
+    Hexen2ParticleType, Hexen2Particles, Hexen2Trail, SnowFlags,
+};
 pub use particles::{
     PART_ABSOLUTE_MIN_PARTICLES, PART_ENTITY_PARTICLES, PART_GRAVITY, PART_GRAVITY_SCALE,
     PART_MAX_PARTICLES, PART_RAMP1, PART_RAMP2, PART_RAMP3, Particle, ParticleType, Particles,
@@ -72,8 +78,8 @@ pub use particles::{
 pub use qc_edict::SoundEntity;
 pub use qs_sim::protocol::{EntAlpha, EntScale};
 pub use scene::{
-    DynamicLight, EntitySlot, PlayerTexture, PoseBlend, Scene, SceneEntity, SceneParticle,
-    SkinSource, TextureUpload, WHITE_LIGHT, Wearing,
+    DynamicLight, EntitySlot, ParticleShade, ParticleSprite, PlayerTexture, PoseBlend, Scene,
+    SceneEntity, SceneParticle, SkinSource, TextureUpload, WHITE_LIGHT, Wearing,
 };
 pub use screen::{Row, ScreenPic, ScreenSettings};
 pub use view::{

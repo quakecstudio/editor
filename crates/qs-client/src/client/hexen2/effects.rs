@@ -5,9 +5,8 @@
 //
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/cl_effect.c, CL_ParseEffect
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/cl_tent.c, CL_ParseTEnt, ParseStream, NewStream
-// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/r_part.c, R_ParseParticleEffect2, R_ParseParticleEffect3, R_ParseParticleEffect4
 
-//! Hexen II's effects, streams and particle requests as its client reads them (H2-18.10 to
+//! Hexen II's effects, streams and temporary entities as its client reads them (H2-18.10,
 //! H2-18.12).
 
 use qc_builtins::hexen2_effects::{EffectParams, EffectShape};
@@ -15,9 +14,9 @@ use qc_vm::convert::double_to_float;
 use qs_sim::protocol::hexen2::PROTOCOL_RAVEN_111;
 
 use super::super::{
-    Client, Event, KNIGHTSPIKE_EFFECT, ParseError, TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE,
-    TE_LAVASPLASH, TE_LIGHTNING1, TE_LIGHTNING2, TE_LIGHTNING3, TE_SPIKE, TE_SUPERSPIKE,
-    TE_TELEPORT, TE_WIZSPIKE, WIZSPIKE_EFFECT,
+    Client, EXPLOSION_SOUND, Event, GUNSHOT_EFFECT, KNIGHTSPIKE_EFFECT, ParseError, SPIKE_EFFECT,
+    TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE, TE_LAVASPLASH, TE_LIGHTNING1, TE_LIGHTNING2,
+    TE_LIGHTNING3, TE_SPIKE, TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE, WIZSPIKE_EFFECT,
 };
 use super::Hexen2;
 use crate::message::Reader;
@@ -41,74 +40,6 @@ const TE_STREAM_COLORBEAM: i32 = 29;
 const TE_STREAM_ICECHUNKS: i32 = 30;
 const TE_STREAM_GAZE: i32 = 31;
 const TE_STREAM_FAMINE: i32 = 32;
-
-/// The particles a message asked for, which `r_part.c` runs (H2-18.11).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum ParticleRequest {
-    /// `svc_particle2`, `R_RunParticleEffect2`.
-    Box {
-        /// `org`.
-        origin: [f32; AXES],
-        /// `dmin` and `dmax`.
-        min: [f32; AXES],
-        max: [f32; AXES],
-        /// The colour short.
-        color: i32,
-        /// The `ptype_t` byte.
-        effect: i32,
-        /// The count byte.
-        count: i32,
-    },
-    /// `svc_particle3`, `R_RunParticleEffect3`.
-    Cube {
-        /// `org`.
-        origin: [f32; AXES],
-        /// The box's bytes.
-        size: [i32; AXES],
-        /// The colour short.
-        color: i32,
-        /// The `ptype_t` byte.
-        effect: i32,
-        /// The count byte.
-        count: i32,
-    },
-    /// `svc_particle4`, `R_RunParticleEffect4`.
-    Sphere {
-        /// `org`.
-        origin: [f32; AXES],
-        /// The radius byte.
-        radius: i32,
-        /// The colour short.
-        color: i32,
-        /// The `ptype_t` byte.
-        effect: i32,
-        /// The count byte.
-        count: i32,
-    },
-    /// `svc_raineffect`, `R_RainEffect`.
-    Rain {
-        /// `org`.
-        origin: [f32; AXES],
-        /// `e_size`.
-        size: [f32; AXES],
-        /// `x_dir` and `y_dir`, each an angle kept in an `int`.
-        x_dir: i32,
-        y_dir: i32,
-        /// The colour short.
-        color: i32,
-        /// The count short.
-        count: i32,
-    },
-    /// `svc_particle_explosion`, `R_ColoredParticleExplosion`.
-    Explosion {
-        /// `org`.
-        origin: [f32; AXES],
-        /// The colour, radius and counter shorts.
-        color: i32,
-        radius: i32,
-        counter: i32,
-    },
-}
 
 /// The model of a `TE_STREAM_*`, which `ParseStream` loads (H2-18.12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,9 +243,10 @@ impl Reader<'_> {
 }
 
 impl Client {
-    /// Hexen II's `CL_ParseTEnt` (H2-18.12): Quake's spikes, gunshot, explosion, lava splash
-    /// and teleport; the wizard's and knight's spikes with no sound; the lightning read and
-    /// dropped; the streams; any other type an error.
+    /// Hexen II's `CL_ParseTEnt` (H2-18.12): its own particles for Quake's spikes, gunshot,
+    /// explosion, lava splash and teleport, with Quake's sounds and light, the wizard's and
+    /// knight's spikes with no sound; the lightning read and dropped; the streams; any other
+    /// type an error.
     pub(super) fn temp_entity_hexen2(
         &mut self,
         h2: &mut Hexen2,
@@ -323,34 +255,47 @@ impl Client {
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
         let kind = r.byte();
+        let time = self.time;
         match kind {
-            TE_SPIKE | TE_SUPERSPIKE | TE_GUNSHOT | TE_EXPLOSION | TE_LAVASPLASH | TE_TELEPORT => {
-                self.temp_entity(kind, r, rand, events)
-            }
-            TE_WIZSPIKE | TE_KNIGHTSPIKE => {
+            TE_WIZSPIKE | TE_KNIGHTSPIKE | TE_SPIKE | TE_SUPERSPIKE | TE_GUNSHOT => {
                 let pos = [r.coord(), r.coord(), r.coord()];
-                let (color, count) = if kind == TE_WIZSPIKE {
-                    WIZSPIKE_EFFECT
-                } else {
-                    KNIGHTSPIKE_EFFECT
+                let (_, count) = match kind {
+                    TE_WIZSPIKE => WIZSPIKE_EFFECT,
+                    TE_KNIGHTSPIKE => KNIGHTSPIKE_EFFECT,
+                    TE_SPIKE => SPIKE_EFFECT,
+                    _ => GUNSHOT_EFFECT,
                 };
-                self.particles
-                    .run_effect(rand, self.time, pos, [0.0; AXES], color, count);
-                Ok(())
+                h2.particles.run_effect(rand, time, pos, [0.0; AXES], count);
+                if kind == TE_SPIKE || kind == TE_SUPERSPIKE {
+                    events.push(Self::ricochet(rand, pos));
+                }
+            }
+            TE_EXPLOSION => {
+                let pos = [r.coord(), r.coord(), r.coord()];
+                h2.particles.explosion(rand, time, pos);
+                self.explosion_light(pos);
+                events.push(Self::temp_sound(EXPLOSION_SOUND, pos));
+            }
+            TE_LAVASPLASH => {
+                let pos = [r.coord(), r.coord(), r.coord()];
+                h2.particles.lava_splash(rand, time, pos);
+            }
+            TE_TELEPORT => {
+                let pos = [r.coord(), r.coord(), r.coord()];
+                h2.particles.teleport_splash(rand, time, pos);
             }
             TE_LIGHTNING1 | TE_LIGHTNING2 | TE_LIGHTNING3 => {
                 r.short();
                 for _ in 0..AXES * 2 {
                     r.coord();
                 }
-                Ok(())
             }
             _ => {
                 let stream = StreamKind::of(kind).ok_or(ParseError::TempEntity(kind))?;
                 self.parse_stream(h2, r, stream, kind, events);
-                Ok(())
             }
         }
+        Ok(())
     }
 
     /// `ParseStream` (H2-18.12): the entity, the flags whose low four bits are the tag, the

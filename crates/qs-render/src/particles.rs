@@ -168,10 +168,12 @@ mod tests {
             SceneParticle {
                 origin: [10.0, 0.0, 0.0],
                 color: 9,
+                ..SceneParticle::default()
             },
             SceneParticle {
                 origin: [100.0, 5.0, 5.0],
                 color: 250,
+                ..SceneParticle::default()
             },
         ];
         let out = palette().particle_triangles(&particles, &eye());
@@ -194,6 +196,7 @@ mod tests {
             &[SceneParticle {
                 origin: [20.0, 0.0, 0.0],
                 color: 0,
+                ..SceneParticle::default()
             }],
             &eye(),
         );

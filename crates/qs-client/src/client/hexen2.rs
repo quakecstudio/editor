@@ -15,7 +15,7 @@
 //! client's state as `engine/hexen2/cl_parse.c` reads them. The entity slots, the scores, the
 //! lights, the sounds and the view are Quake's; what Hexen II adds is kept in [`Hexen2`]: the
 //! frames an entity update is read against, each entity's scale, draw flags, absolute light and
-//! colour shade, the inventory, the effects, the streams and the particle requests.
+//! colour shade, the inventory, the effects, the streams and the particles.
 
 use qc_builtins::hexen2_effects::H2_MAX_EFFECTS;
 use qc_edict::SoundEntity;
@@ -51,14 +51,19 @@ use crate::entity::Entity;
 use crate::message::{Reader, StringEnd};
 use crate::models::{Models, Random};
 use crate::particles::EXPLOSION_PARTICLES;
+use crate::particles::hexen2::{H2_TRANSLUCENT, Hexen2ParticleType, Hexen2Particles};
+use crate::scene::{ParticleShade, ParticleSprite, SceneParticle};
 use crate::view::{AXES, FULL_TURN, HALF_TURN};
+
+/// `((int)p->color) & 0x01ff`: a particle's colour as GL draws it (H2-19.12).
+const H2_PARTICLE_COLOR_MASK: i32 = 0x01ff;
 
 mod effects;
 mod frames;
 #[cfg(test)]
 mod tests;
 
-pub use self::effects::{ClientEffect, ParticleRequest, Stream, StreamKind, StreamOwner};
+pub use self::effects::{ClientEffect, Stream, StreamKind, StreamOwner};
 use self::frames::{Build, Frame};
 
 /// `MAX_MODELS`, "Sent over the net as a word" (H2-18.2).
@@ -294,8 +299,8 @@ pub struct Hexen2 {
     plaque: Option<StringLine>,
     /// The intermission's screen.
     intermission: Option<IntermissionScreen>,
-    /// The particles this frame's messages asked for.
-    particles: Vec<ParticleRequest>,
+    /// The particles, `r_part.c`'s (H2-19).
+    pub(super) particles: Hexen2Particles,
 }
 
 impl Hexen2 {
@@ -331,7 +336,7 @@ impl Hexen2 {
             streams: [Stream::default(); MAX_STREAMS],
             plaque: None,
             intermission: None,
-            particles: Vec::new(),
+            particles: Hexen2Particles::default(),
         }
     }
 
@@ -339,8 +344,11 @@ impl Hexen2 {
     /// `sv_kingofhill`, which is not `cl`'s. `cl_protocol` is not `cl`'s either, but the
     /// serverinfo that clears sets it next.
     fn cleared(&self) -> Self {
+        let mut particles = self.particles.clone();
+        particles.clear();
         Self {
             king_of_hill: self.king_of_hill,
+            particles,
             ..Self::new(self.edition)
         }
     }
@@ -449,13 +457,45 @@ impl Hexen2 {
         self.intermission
     }
 
-    /// The particles the last frame's messages asked for.
+    /// The particles (H2-19).
     #[must_use]
-    pub fn particle_requests(&self) -> &[ParticleRequest] {
+    pub const fn particles(&self) -> &Hexen2Particles {
         &self.particles
     }
 
     /// Entity `n`'s slot, made as the client's entities grow.
+    /// The particles as GL's `R_DrawParticles` draws them, newest first (H2-19.12): the
+    /// colour's int to 511, below 256 the palette's and above the translucent table's, a
+    /// snowflake sized by a tenth of its count.
+    pub(super) fn scene_particles(&self) -> Vec<SceneParticle> {
+        self.particles
+            .active()
+            .iter()
+            .rev()
+            .map(|p| {
+                let color = float_to_int(p.color) & H2_PARTICLE_COLOR_MASK;
+                let (shade, index) = if color < H2_TRANSLUCENT {
+                    (ParticleShade::Palette, color)
+                } else {
+                    (
+                        ParticleShade::Translucent,
+                        color.wrapping_sub(H2_TRANSLUCENT),
+                    )
+                };
+                SceneParticle {
+                    origin: p.origin,
+                    color: u8::try_from(index).unwrap_or(0),
+                    shade,
+                    sprite: if p.kind == Hexen2ParticleType::Snow {
+                        ParticleSprite::Flake(p.count)
+                    } else {
+                        ParticleSprite::Dot
+                    },
+                }
+            })
+            .collect()
+    }
+
     fn slot_mut(&mut self, n: usize) -> Option<&mut Hexen2Entity> {
         while self.entities.len() <= n {
             self.entities.push(Hexen2Entity::default());
@@ -745,14 +785,14 @@ impl Client {
                     let dir = [r.char(), r.char(), r.char()]
                         .map(|c| double_to_float(f64::from(c) * PARTICLE_DIRECTION_STEP));
                     let msgcount = r.byte();
-                    let color = r.byte();
+                    // The colour is read; Hexen II's R_RunParticleEffect does not use it.
+                    r.byte();
                     let count = if msgcount == PARTICLE_EXPLOSION_MARKER {
                         EXPLOSION_PARTICLES
                     } else {
                         msgcount
                     };
-                    self.particles
-                        .run_effect(rand, self.time, org, dir, color, count);
+                    h2.particles.run_effect(rand, self.time, org, dir, count);
                 }
                 SVC_PARTICLE2 => {
                     let origin = [r.coord(), r.coord(), r.coord()];
@@ -761,42 +801,38 @@ impl Client {
                     let color = r.short();
                     let count = r.byte();
                     let effect = r.byte();
-                    h2.particles.push(ParticleRequest::Box {
-                        origin,
-                        min,
-                        max,
-                        color,
-                        effect,
-                        count,
-                    });
+                    h2.particles.run_effect2(
+                        rand,
+                        (self.time, origin),
+                        (min, max),
+                        (color, effect, count),
+                    );
                 }
                 SVC_PARTICLE3 => {
                     let origin = [r.coord(), r.coord(), r.coord()];
-                    let size = [r.byte(), r.byte(), r.byte()];
+                    let size = [r.byte(), r.byte(), r.byte()].map(int_to_float);
                     let color = r.short();
                     let count = r.byte();
                     let effect = r.byte();
-                    h2.particles.push(ParticleRequest::Cube {
-                        origin,
+                    h2.particles.run_effect3(
+                        rand,
+                        (self.time, origin),
                         size,
-                        color,
-                        effect,
-                        count,
-                    });
+                        (color, effect, count),
+                    );
                 }
                 SVC_PARTICLE4 => {
                     let origin = [r.coord(), r.coord(), r.coord()];
-                    let radius = r.byte();
+                    let radius = int_to_float(r.byte());
                     let color = r.short();
                     let count = r.byte();
                     let effect = r.byte();
-                    h2.particles.push(ParticleRequest::Sphere {
-                        origin,
+                    h2.particles.run_effect4(
+                        rand,
+                        (self.time, origin),
                         radius,
-                        color,
-                        effect,
-                        count,
-                    });
+                        (color, effect, count),
+                    );
                 }
                 SVC_SPAWNBASELINE => {
                     let i = r.short();
@@ -817,14 +853,15 @@ impl Client {
                     let y_dir = float_to_int(r.angle());
                     let color = r.short();
                     let count = r.short();
-                    h2.particles.push(ParticleRequest::Rain {
-                        origin,
-                        size,
-                        x_dir,
-                        y_dir,
-                        color,
-                        count,
-                    });
+                    h2.particles
+                        .rain(
+                            rand,
+                            (self.time, origin, size),
+                            (x_dir, y_dir),
+                            color,
+                            count,
+                        )
+                        .map_err(ParseError::Particle)?;
                 }
                 SVC_TEMP_ENTITY => self.temp_entity_hexen2(h2, &mut r, rand, events)?,
                 SVC_SETPAUSE => {
@@ -919,12 +956,9 @@ impl Client {
                     let color = r.short();
                     let radius = r.short();
                     let counter = r.short();
-                    h2.particles.push(ParticleRequest::Explosion {
-                        origin,
-                        color,
-                        radius,
-                        counter,
-                    });
+                    h2.particles
+                        .colored_explosion(rand, (self.time, origin), color, radius, counter)
+                        .map_err(ParseError::Particle)?;
                 }
                 SVC_SET_VIEW_TINT => h2.view_colorshade = r.byte_u8(),
                 SVC_REFERENCE => {
@@ -1138,12 +1172,5 @@ impl Client {
             volume: double_to_float(f64::from(volume) / SOUND_VOLUME_FULL),
             attenuation,
         }))
-    }
-
-    /// The start of a Hexen II frame: the last frame's particle requests dropped.
-    pub(super) fn start_frame_hexen2(&mut self) {
-        if let Some(h2) = self.hexen2.as_deref_mut() {
-            h2.particles.clear();
-        }
     }
 }

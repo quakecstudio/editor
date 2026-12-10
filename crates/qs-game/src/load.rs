@@ -54,7 +54,7 @@ const RAND_MULTIPLIER: u32 = 1_103_515_245;
 /// The step's increment.
 const RAND_INCREMENT: u32 = 12345;
 /// C's `RAND_MAX`, the mask of the value given.
-const RAND_MAX: u32 = 0x7fff_ffff;
+const RAND_MAX: u32 = qs_client::CLIENT_RAND_MAX.unsigned_abs();
 /// How far a viewpoint over a sky's middle rises (down) and looks, in units and degrees.
 const SKY_VIEW: (f32, f32) = (-160.0, -55.0);
 /// How far a viewpoint over water or a lit surface rises and looks down.

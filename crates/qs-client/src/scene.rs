@@ -104,13 +104,38 @@ impl Default for DynamicLight {
 /// lordhavoc`": the colour `CL_AllocDlight` gives every light (CLIENT-5.8).
 pub const WHITE_LIGHT: [f32; 3] = [1.0; 3];
 
-/// A particle to draw (PART-3.2).
+/// A particle to draw (PART-3.2, H2-19.12).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SceneParticle {
     /// Its origin.
     pub origin: [f32; 3],
-    /// Its palette colour.
+    /// Its colour, in the table its shade names.
     pub color: u8,
+    /// Which table the colour is of.
+    pub shade: ParticleShade,
+    /// Its shape.
+    pub sprite: ParticleSprite,
+}
+
+/// The table a particle's colour is of (H2-19.12).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ParticleShade {
+    /// The palette, `d_8to24table`.
+    #[default]
+    Palette,
+    /// Hexen II's colours 256 to 511, `d_8to24TranslucentTable`.
+    Translucent,
+}
+
+/// A particle's shape (H2-19.12).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ParticleSprite {
+    /// The dot of the particle texture.
+    #[default]
+    Dot,
+    /// A Hexen II snowflake of this `count`, whose tenth is its scale and which picks its
+    /// flake.
+    Flake(u8),
 }
 
 /// A frame's scene.
