@@ -14,7 +14,10 @@ use super::Reader;
 use crate::ClientId;
 use crate::LoadOptions;
 use crate::world::tests::hexen2::{FIRST, hexen2_ledge, hexen2_with};
-use crate::world::tests::{Running, entity};
+use crate::world::tests::{Running, entity, ledge, running_with};
+
+/// `PROGS_V112_CRC`.
+const H2_PROGS_V112_CRC: i32 = 26905;
 
 /// Hexen II's `svc_updateclass`.
 const SVC_UPDATECLASS: u8 = 37;
@@ -185,4 +188,53 @@ fn hexen2_playerclass_changes_the_class() {
     assert_eq!(console, b"progs.dat in use doesn't support that class.");
     let (_, console) = say(&mut run, "playerclass");
     assert_eq!(console, b"\"playerclass\" is 2 (\"Crusader\")");
+}
+
+// spec H2-13.6: one argument is the class, quotes and all removed; a client with a class keeps
+// its edict's when that is not 0, else its own; only Hexen II's clients have the command
+#[test]
+fn hexen2_playerclass_prefers_the_edict() {
+    // The edict's class trails the client's by one change.
+    let source = "void() ClassChangeWeapon = { self.frags = self.frags + 1; \
+        self.playerclass = self.frags - 1; };\n";
+    let mut run = connected(source, "", hexen2_host(&[("_cl_playerclass", "0")]));
+    sent(&mut run);
+    let mut say = |text: &str| -> Vec<u8> {
+        run.world.client_command(ClientId::FIRST, text);
+        run.frames(1, 0.1).unwrap();
+        sent(&mut run)
+    };
+    assert!(updates_class(&say("playerclass \"1\""), 1));
+    // The edict's 0, the client's 1.
+    assert!(updates_class(&say("playerclass 2"), 1));
+    // The edict's 1, the client's 1.
+    assert!(updates_class(&say("playerclass 3"), 1));
+    // The edict's 2, the client's 1.
+    assert!(updates_class(&say("playerclass 4"), 2));
+    let source = "void() ClassChangeWeapon = { self.frags = self.frags + 1; };\n";
+    let mut run = running_with(&ledge(), source, "", Vec::new(), LoadOptions::default());
+    run.connect();
+    run.world.client_command(ClientId::FIRST, "playerclass 3");
+    run.frames(1, 0.1).unwrap();
+    assert_eq!(run.world.float(1, "frags"), 0.0);
+}
+
+// spec H2-13.6: the Demoness is refused only while the server is active with another progs;
+// progs 1.12's CRC takes her
+#[test]
+fn hexen2_demoness_needs_progs_112() {
+    let source = "void() ClassChangeWeapon = { };\n";
+    let options = LoadOptions {
+        edition: GameEdition::Hexen2 {
+            edition: Hexen2Edition::Registered,
+            mission_pack: MissionPack::Present,
+        },
+        ..hexen2_host(&[("_cl_playerclass", "0")])
+    };
+    let mut run = connected(source, "", options);
+    sent(&mut run);
+    run.world.builtins.messages.crc = H2_PROGS_V112_CRC;
+    run.world.client_command(ClientId::FIRST, "playerclass 5");
+    run.frames(1, 0.1).unwrap();
+    assert!(updates_class(&sent(&mut run), 5));
 }

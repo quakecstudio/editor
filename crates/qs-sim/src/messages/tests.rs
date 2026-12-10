@@ -455,6 +455,34 @@ fn the_serverinfo_names_the_game() {
     assert_eq!(r.byte(), 1);
 }
 
+// spec NET-2.2: the game type is GAME_DEATHMATCH when coop is 0 and deathmatch is not, and
+// GAME_COOP when both are set
+#[test]
+fn the_serverinfo_names_a_deathmatch() {
+    for (settings, game) in [
+        (&[("deathmatch", "1")][..], 1),
+        (&[("deathmatch", "1"), ("coop", "1")][..], 0),
+    ] {
+        let options = LoadOptions {
+            settings: settings
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            ..netquake()
+        };
+        let mut run = running_with(&ledge(), "", "", Vec::new(), options);
+        run.connect();
+        let packets = run.packets();
+        let mut r = Reader::new(&packets[0]);
+        assert_eq!(r.byte(), 8);
+        r.string();
+        assert_eq!(r.byte(), 11, "svc_serverinfo");
+        r.long();
+        r.byte();
+        assert_eq!(r.byte(), game, "{settings:?}");
+    }
+}
+
 // spec NET-2.4: the spawn message: the time, each slot's name, frags and colours, the 64
 // light styles, the four stats, the client's setangle, the client data, signon 3
 // spec NET-2.5: datagrams start with the frame after the begin
