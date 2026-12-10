@@ -14,7 +14,8 @@
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/host.c, Host_Init, Host_ServerFrame
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/sv_main.c, SV_Init, SV_SpawnServer
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_main.c, CL_SignonReply
-// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_main.c, SV_SaveSpawnparms
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_main.c, SV_SaveSpawnparms, SV_SpawnServer
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/cl_main.c, CL_SignonReply
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/host_cmd.c, Host_Spawn_f
 
 //! A map's world: the progs' VM with a map's entities spawned in it, as `SV_SpawnServer` spawns
@@ -62,8 +63,8 @@ use qc_builtins::localization::Localization;
 use qs_bytes::crc::crc_block;
 
 use crate::spawn::{
-    self, Deathmatch, EdictPlace, FieldDef, Inhibit, LoadError, ParseRules, Parser, SpawnError,
-    SpawnHost, Token,
+    self, Deathmatch, EdictPlace, FieldDef, Hexen2Play, Inhibit, LoadError, MusicKey, ParseRules,
+    Parser, PlayerClass, SpawnError, SpawnHost, Token, ftoi,
 };
 
 /// `MAP_START_TIME` (EDICT-8.1): the server's clock while the map's entities spawn.
@@ -717,8 +718,38 @@ impl World {
         }
         let setting = |name: &str| engine.cvars.value(name).unwrap_or(0.0);
         let (inhibit, deathmatch, coop) = match game {
+            // H2-13.8: Hexen II reads `coop.integer` and `skill.integer`, sets the skill with
+            // `Cvar_SetValue`, and inhibits by the game played and the local client's class.
+            Game::Hexen2 => {
+                let coop = setting("coop");
+                let deathmatch = setting("deathmatch");
+                let skill = spawn::hexen2_skill(setting("skill"));
+                let class = PlayerClass::new(ftoi(setting("_cl_playerclass")));
+                let deathmatch = if ftoi(coop) == 0 {
+                    deathmatch
+                } else {
+                    engine.cvars.set("deathmatch", "0");
+                    0.0
+                };
+                engine.cvars.set("skill", &skill.to_string());
+                let play = if ftoi(deathmatch) != 0 {
+                    Hexen2Play::Deathmatch
+                } else if ftoi(coop) != 0 {
+                    Hexen2Play::Coop
+                } else {
+                    Hexen2Play::Single(class)
+                };
+                // `if (coop.integer) *sv_globals.coop = coop.value; else
+                // *sv_globals.deathmatch = deathmatch.value;`: the other stays 0.
+                let (deathmatch, coop) = if ftoi(coop) == 0 {
+                    (deathmatch, 0.0)
+                } else {
+                    (0.0, coop)
+                };
+                (Inhibit::Hexen2 { play, skill }, deathmatch, coop)
+            }
             // DIFF-3.2: deathmatch is 0 under coop; the skill is `(int)(skill + 0.5)` clamped.
-            Game::Quake | Game::Hexen2 => {
+            Game::Quake => {
                 let coop = setting("coop");
                 let deathmatch = if coop == 0.0 {
                     setting("deathmatch")
@@ -748,6 +779,8 @@ impl World {
             Protocol::new(world.protocol, Protocol::RMQ.flags())
         };
         world.builtins.messages.set_protocol(protocol);
+        // H2-13.6: whether the Demoness may be chosen.
+        world.builtins.messages.hexen2.mission_pack = options.edition.mission_pack();
         // BSP-19.1: QuakeSpasm's `Mod_LoadEntities` takes the `.ent` file's text, read as the
         // C string `ED_LoadFromFile` parses, while `external_ents` is set; QuakeWorld's server
         // reads the lump alone.
@@ -788,6 +821,17 @@ impl World {
         // EDICT-11.4: `deathmatch` and `coop` from the settings (DIFF-3.4).
         world.set_global("deathmatch", Slot::from_f32(deathmatch));
         world.set_global("coop", Slot::from_f32(coop));
+        // H2-13.8: `*sv_globals.randomclass = randomclass.value;`.
+        if game == Game::Hexen2 {
+            let randomclass = world
+                .builtins
+                .mock
+                .engine()
+                .cvars
+                .value("randomclass")
+                .unwrap_or(0.0);
+            world.set_global("randomclass", Slot::from_f32(randomclass));
+        }
         // QW-7.1: `svs.spawncount++`, from 0 on a new server, its clocks going on.
         if game == Game::QuakeWorld {
             // QW-15.2: the game directory as the startup text left it.
@@ -1243,7 +1287,8 @@ impl World {
     }
 
     /// `CL_SignonReply`'s answer before `spawn` (PHYS-10.8): the first client's `name` and
-    /// `color` string commands from `_cl_name` and `_cl_color`, which the server runs as
+    /// `color` string commands from `_cl_name` and `_cl_color`, and Hexen II's `playerclass`
+    /// from `_cl_playerclass` (H2-13.6), which the server runs as
     /// PHYS-11.7 says, so a name or colour the console set before the client connected is the
     /// spawned player's. Another local client keeps the slot's (NET-7.4).
     fn signon_reply_identity(&mut self, progs: &Progs<'_>, id: ClientId) -> Result<(), WorldError> {
@@ -1255,10 +1300,15 @@ impl World {
         let color = float_to_int(cvars.value("_cl_color").unwrap_or(0.0));
         let top = color.wrapping_shr(COLOR_SHIFT);
         let bottom = color & COLOR_MASK;
-        for text in [
-            format!("name \"{name}\"\n"),
-            format!("color {top} {bottom}\n"),
-        ] {
+        let mut replies = vec![format!("name \"{name}\"\n")];
+        // H2-13.6: Hexen II's client sends `playerclass %i` of `cl_playerclass.integer` between
+        // the two.
+        if self.game() == Game::Hexen2 {
+            let class = ftoi(cvars.value("_cl_playerclass").unwrap_or(0.0));
+            replies.push(format!("playerclass {class}\n"));
+        }
+        replies.push(format!("color {top} {bottom}\n"));
+        for text in replies {
             SimCall::frame(&mut self.machine, progs, &mut self.builtins)
                 .client_command(id.edict(), text.as_bytes(), ClientStage::Connecting)
                 .map_err(WorldError::Frame)?;
@@ -1926,6 +1976,10 @@ impl SpawnHost for Spawner<'_, '_> {
 
     fn set_alpha(&mut self, edict: EdictNumber, alpha: EntAlpha) {
         self.world.builtins.messages.set_alpha(edict.index(), alpha);
+    }
+
+    fn set_music(&mut self, key: MusicKey, value: &[u8]) {
+        self.world.builtins.messages.hexen2.music.set(key, value);
     }
 }
 

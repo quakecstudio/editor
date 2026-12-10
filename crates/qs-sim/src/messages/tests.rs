@@ -1635,3 +1635,5 @@ fn sv_protocol_answers_as_quakespasm_does() {
         "the kept host's, not the launch's"
     );
 }
+
+mod hexen2;

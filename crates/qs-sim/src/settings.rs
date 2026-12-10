@@ -37,6 +37,50 @@ pub(crate) const SERVER_SETTINGS: [(&str, &str); 24] = [
     ("temp1", "0"),
 ];
 
+/// Every setting uHexen2's server and host register that the server reads, with the default
+/// each is declared with (H2-13.7): `hexen2/sv_main.c`'s `SV_Init`, `sv_user.c`, `sv_phys.c`,
+/// `host.c`'s `Host_InitLocal`, `net_main.c`, `cl_main.c` and `h2shared/pr_cmds.c` and
+/// `pr_edict.c`; `skill`, `deathmatch`, `coop`, `teamplay`, `randomclass`, `sv_ce_scale` and
+/// `sv_ce_max_size` the engine already has (H2-2.5).
+pub(crate) const HEXEN2_SERVER_SETTINGS: [(&str, &str); 36] = [
+    ("hostname", "UNNAMED"),
+    ("_cl_name", "player"),
+    ("_cl_color", "0"),
+    ("_cl_playerclass", "1"),
+    ("sv_maxvelocity", "2000"),
+    ("sv_gravity", "800"),
+    ("sv_friction", "4"),
+    ("edgefriction", "2"),
+    ("sv_stopspeed", "100"),
+    ("sv_maxspeed", "640"),
+    ("sv_accelerate", "10"),
+    ("sv_altnoclip", "1"),
+    ("sv_idealpitchscale", "0.8"),
+    ("sv_idealrollscale", "0.8"),
+    ("sv_aim", "0.93"),
+    ("sv_nostep", "0"),
+    ("sv_walkpitch", "0"),
+    ("sv_flypitch", "20"),
+    ("sv_sound_distance", "800"),
+    ("sv_update_player", "1"),
+    ("sv_update_monsters", "1"),
+    ("sv_update_missiles", "1"),
+    ("sv_update_misc", "1"),
+    ("host_framerate", "0"),
+    ("host_speeds", "0"),
+    ("sys_ticrate", "0.05"),
+    ("serverprofile", "0"),
+    ("fraglimit", "0"),
+    ("timelimit", "0"),
+    ("samelevel", "0"),
+    ("noexit", "0"),
+    ("developer", "0"),
+    ("pausable", "1"),
+    ("temp1", "0"),
+    ("sys_adaptive", "1"),
+    ("max_temp_edicts", "30"),
+];
+
 /// Every setting QuakeWorld's server registers (QW-7.6), with the default each is declared
 /// with (`QW/server/sv_main.c`, `sv_phys.c`, `sv_user.c`, `pr_cmds.c`; `QW/client/net_chan.c`),
 /// but `qport`, which `Netchan_Init` sets to a random number, and the system file's own; and
@@ -403,11 +447,12 @@ impl Setting {
     }
 }
 
-/// The settings `game`'s server registers (PHYS-12.1, QW-7.6).
+/// The settings `game`'s server registers (PHYS-12.1, QW-7.6, H2-13.7).
 pub(crate) const fn server_settings(game: Game) -> &'static [(&'static str, &'static str)] {
     match game {
-        Game::Quake | Game::Hexen2 => &SERVER_SETTINGS,
+        Game::Quake => &SERVER_SETTINGS,
         Game::QuakeWorld => &QUAKEWORLD_SERVER_SETTINGS,
+        Game::Hexen2 => &HEXEN2_SERVER_SETTINGS,
     }
 }
 

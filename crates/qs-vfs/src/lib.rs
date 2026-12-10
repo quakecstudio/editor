@@ -40,7 +40,7 @@ use qs_pak::{Pak, PakError};
 use qs_wad::{Wad, WadError};
 use zip::Zip;
 
-pub use hexen2::{H2_GAMENAME, H2_MISSION_PACK, Hexen2Edition, Hexen2Error};
+pub use hexen2::{H2_GAMENAME, H2_MISSION_PACK, Hexen2Edition, Hexen2Error, MissionPack};
 pub use host::{DirEntry, EntryKind, HostFs, StdFs, find_entry};
 use host::{components, resolve};
 pub use quakeworld::{QW_GAMENAME, is_single_filename};
@@ -315,6 +315,8 @@ pub struct Vfs<H> {
     rules: Rules,
     /// Hexen II's edition, `None` for Quake's games (H2-8.7).
     edition: Option<Hexen2Edition>,
+    /// Whether Hexen II's mission pack was added (H2-8.8).
+    mission_pack: MissionPack,
 }
 
 /// Whose engine's lookup [`Vfs::find`] follows.
@@ -356,8 +358,13 @@ impl Registration {
 pub enum GameEdition {
     /// Quake's full game or shareware episode.
     Quake(Registration),
-    /// One of Hexen II's editions.
-    Hexen2(Hexen2Edition),
+    /// One of Hexen II's editions, with or without the mission pack.
+    Hexen2 {
+        /// The edition `data1`'s paks make (H2-8.7).
+        edition: Hexen2Edition,
+        /// Whether the search path holds Portal of Praevus (H2-8.8).
+        mission_pack: MissionPack,
+    },
 }
 
 impl Default for GameEdition {
@@ -372,7 +379,17 @@ impl GameEdition {
     pub fn settings(self) -> Vec<(&'static str, &'static str)> {
         match self {
             Self::Quake(registration) => vec![("registered", registration.cvar())],
-            Self::Hexen2(edition) => edition.cvars().to_vec(),
+            Self::Hexen2 { edition, .. } => edition.cvars().to_vec(),
+        }
+    }
+
+    /// Whether the search path holds Hexen II's mission pack, uHexen2's `GAME_PORTALS`
+    /// (H2-8.8); never for Quake.
+    #[must_use]
+    pub const fn mission_pack(self) -> MissionPack {
+        match self {
+            Self::Quake(_) => MissionPack::Absent,
+            Self::Hexen2 { mission_pack, .. } => mission_pack,
         }
     }
 }
@@ -407,6 +424,7 @@ impl<H: HostFs> Vfs<H> {
             registered: true,
             rules: Rules::Quake,
             edition: None,
+            mission_pack: MissionPack::Absent,
         };
         vfs.com_init_filesystem(&args, default_basedir)?;
         vfs.com_check_registered()?;
@@ -542,7 +560,10 @@ impl<H: HostFs> Vfs<H> {
     #[must_use]
     pub const fn edition(&self) -> GameEdition {
         match self.edition {
-            Some(edition) => GameEdition::Hexen2(edition),
+            Some(edition) => GameEdition::Hexen2 {
+                edition,
+                mission_pack: self.mission_pack,
+            },
             None => GameEdition::Quake(self.registration()),
         }
     }

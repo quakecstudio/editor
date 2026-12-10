@@ -213,6 +213,16 @@ pub(crate) enum Lifecycle {
     Quake(QuakeFlags),
     /// QuakeWorld's `client_t`, whose `state` is a [`Connection`] (QW-12.1).
     QuakeWorld(Box<QuakeWorldClient>),
+    /// Hexen II's `client_t`: Quake's two flags and what it adds (H2-13).
+    Hexen2(Box<Hexen2Client>),
+}
+
+/// What Hexen II's `client_t` keeps beside Quake's (H2-13).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Hexen2Client {
+    pub(crate) flags: QuakeFlags,
+    /// `float playerclass`, which the client's `playerclass` command sets (H2-13.6).
+    pub(crate) playerclass: f32,
 }
 
 /// Quake's `client_t` `active` and `spawned` (NET-7.2).
@@ -351,8 +361,9 @@ impl ClientSlot {
     /// An empty slot of `game`'s server.
     fn of(game: Game) -> Self {
         let lifecycle = match game {
-            Game::Quake | Game::Hexen2 => Lifecycle::Quake(QuakeFlags::default()),
+            Game::Quake => Lifecycle::Quake(QuakeFlags::default()),
             Game::QuakeWorld => Lifecycle::QuakeWorld(Box::default()),
+            Game::Hexen2 => Lifecycle::Hexen2(Box::default()),
         };
         Self {
             lifecycle,
@@ -372,6 +383,7 @@ impl ClientSlot {
     pub(crate) fn is_active(&self) -> bool {
         match &self.lifecycle {
             Lifecycle::Quake(flags) => flags.active,
+            Lifecycle::Hexen2(client) => client.flags.active,
             Lifecycle::QuakeWorld(client) => client.connection.is_active(),
         }
     }
@@ -380,6 +392,7 @@ impl ClientSlot {
     pub(crate) fn is_spawned(&self) -> bool {
         match &self.lifecycle {
             Lifecycle::Quake(flags) => flags.spawned,
+            Lifecycle::Hexen2(client) => client.flags.spawned,
             Lifecycle::QuakeWorld(client) => client.connection.is_spawned(),
         }
     }
@@ -388,22 +401,40 @@ impl ClientSlot {
     pub(crate) fn is_in_use(&self) -> bool {
         match &self.lifecycle {
             Lifecycle::Quake(flags) => flags.active,
+            Lifecycle::Hexen2(client) => client.flags.active,
             Lifecycle::QuakeWorld(client) => client.connection.is_in_use(),
         }
     }
 
-    /// Quake's flags, to change; `None` for a QuakeWorld slot.
+    /// Quake's flags, which Hexen II's keeps too, to change; `None` for a QuakeWorld slot.
     pub(crate) fn quake_mut(&mut self) -> Option<&mut QuakeFlags> {
         match &mut self.lifecycle {
             Lifecycle::Quake(flags) => Some(flags),
+            Lifecycle::Hexen2(client) => Some(&mut client.flags),
             Lifecycle::QuakeWorld(_) => None,
+        }
+    }
+
+    /// What Hexen II's server keeps; `None` for another game's slot.
+    pub(crate) fn hexen2(&self) -> Option<&Hexen2Client> {
+        match &self.lifecycle {
+            Lifecycle::Hexen2(client) => Some(client),
+            Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
+        }
+    }
+
+    /// What Hexen II's server keeps, to change; `None` for another game's slot.
+    pub(crate) fn hexen2_mut(&mut self) -> Option<&mut Hexen2Client> {
+        match &mut self.lifecycle {
+            Lifecycle::Hexen2(client) => Some(client),
+            Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
         }
     }
 
     /// What QuakeWorld's server keeps; `None` for a Quake slot.
     pub(crate) fn quake_world(&self) -> Option<&QuakeWorldClient> {
         match &self.lifecycle {
-            Lifecycle::Quake(_) => None,
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
             Lifecycle::QuakeWorld(client) => Some(client),
         }
     }
@@ -411,7 +442,7 @@ impl ClientSlot {
     /// What QuakeWorld's server keeps, to change; `None` for a Quake slot.
     pub(crate) fn quake_world_mut(&mut self) -> Option<&mut QuakeWorldClient> {
         match &mut self.lifecycle {
-            Lifecycle::Quake(_) => None,
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
             Lifecycle::QuakeWorld(client) => Some(client),
         }
     }
@@ -595,11 +626,19 @@ impl SimCall<'_, '_, '_> {
         // the commands the new connection brought stay.
         let commands = core::mem::take(&mut slot.commands);
         let saved = slot.spawn_parms;
+        let flags = QuakeFlags {
+            active: true,
+            spawned: false,
+        };
+        let lifecycle = match slot.lifecycle {
+            Lifecycle::Hexen2(_) => Lifecycle::Hexen2(Box::new(Hexen2Client {
+                flags,
+                ..Hexen2Client::default()
+            })),
+            Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => Lifecycle::Quake(flags),
+        };
         *slot = ClientSlot {
-            lifecycle: Lifecycle::Quake(QuakeFlags {
-                active: true,
-                spawned: false,
-            }),
+            lifecycle,
             kind,
             commands,
             message,
@@ -771,6 +810,17 @@ impl SimCall<'_, '_, '_> {
         };
         self.set_float(ent, "team", int_to_float(team));
         self.set_entity_raw(ent, "netname", name);
+        // H2-13.6: `ent->v.playerclass = host_client->playerclass;`.
+        let playerclass = self
+            .sim
+            .messages
+            .clients
+            .get(id)
+            .and_then(ClientSlot::hexen2)
+            .map(|client| client.playerclass);
+        if let Some(playerclass) = playerclass {
+            self.set_float(ent, "playerclass", playerclass);
+        }
     }
 }
 

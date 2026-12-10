@@ -9,7 +9,7 @@
 
 use std::path::PathBuf;
 
-use crate::{FS_GAMENAME, HostFs, Vfs, VfsError, com_check_parm, value};
+use crate::{FS_GAMENAME, HostFs, MissionPack, Vfs, VfsError, com_check_parm, value};
 
 /// The directory QuakeWorld's `COM_InitFilesystem` adds after `id1`.
 pub const QW_GAMENAME: &str = "qw";
@@ -61,6 +61,7 @@ impl<H: HostFs> Vfs<H> {
             registered: true,
             rules: crate::Rules::Quake,
             edition: None,
+            mission_pack: MissionPack::Absent,
         };
         vfs.com_add_game_directory(&basedir, FS_GAMENAME)?;
         vfs.com_add_game_directory(&basedir, QW_GAMENAME)?;

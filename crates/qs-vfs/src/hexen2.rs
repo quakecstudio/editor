@@ -43,6 +43,16 @@ const MISSION_PACK_OPTIONS: [&str; 3] = ["-portals", "-missionpack", "-h2mp"];
 /// What `FS_Gamedir` refuses in a directory's name (H2-8.9).
 const PATH_PARTS: [&str; 4] = ["..", "/", "\\", ":"];
 
+/// Whether Hexen II's search path holds the mission pack, uHexen2's `GAME_PORTALS` (H2-8.8).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MissionPack {
+    /// No `portals` directory with the mission pack's pak was added.
+    #[default]
+    Absent,
+    /// `portals` was added and holds Portal of Praevus's pak.
+    Present,
+}
+
 /// Which edition of Hexen II an install holds (H2-8.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Hexen2Edition {
@@ -305,6 +315,7 @@ impl<H: HostFs> Vfs<H> {
             registered: false,
             rules: Rules::Hexen2,
             edition: None,
+            mission_pack: MissionPack::Absent,
         };
         let mut flags = Flags::default();
         vfs.fs_add_game_directory(&basedir, H2_GAMENAME, Checked::Base, &mut flags)?;
@@ -340,6 +351,9 @@ impl<H: HostFs> Vfs<H> {
         vfs.registered = registered;
         vfs.modified = flags.has(Release::Modified);
         vfs.edition = Some(edition);
+        if flags.has(Release::Portals) {
+            vfs.mission_pack = MissionPack::Present;
+        }
         Ok(vfs)
     }
 

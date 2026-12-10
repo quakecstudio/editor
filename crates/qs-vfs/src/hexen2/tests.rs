@@ -13,7 +13,8 @@ use qs_pak::PakError;
 
 use crate::fixtures::{MemFs, pak, pak_matching, pak_with_extra, pop_lmp};
 use crate::{
-    Element, GameEdition, H2_GAMENAME, Hexen2Edition, Hexen2Error, Registration, Vfs, VfsError,
+    Element, GameEdition, H2_GAMENAME, Hexen2Edition, Hexen2Error, MissionPack, Registration, Vfs,
+    VfsError,
 };
 
 /// One of Raven's paks, as `check_known_paks` identifies it (H2-8.5).
@@ -311,9 +312,19 @@ fn the_demo_finds_loose_files_under_directories() {
 #[test]
 fn the_demo_and_the_oem_game_are_recognised() {
     let vfs = open(demo(&[]), &[]).unwrap();
-    assert_eq!(vfs.edition(), GameEdition::Hexen2(Hexen2Edition::Demo));
     assert_eq!(
-        GameEdition::Hexen2(Hexen2Edition::Demo).settings(),
+        vfs.edition(),
+        GameEdition::Hexen2 {
+            edition: Hexen2Edition::Demo,
+            mission_pack: MissionPack::Absent
+        }
+    );
+    assert_eq!(
+        GameEdition::Hexen2 {
+            edition: Hexen2Edition::Demo,
+            mission_pack: MissionPack::Absent
+        }
+        .settings(),
         [("registered", "0"), ("oem", "0")]
     );
     let oem = install(&[
@@ -321,10 +332,20 @@ fn the_demo_and_the_oem_game_are_recognised() {
         ("data1/pak2.pak", Raven::Oem2.pak(&[])),
     ]);
     let vfs = open(oem, &[]).unwrap();
-    assert_eq!(vfs.edition(), GameEdition::Hexen2(Hexen2Edition::Oem));
+    assert_eq!(
+        vfs.edition(),
+        GameEdition::Hexen2 {
+            edition: Hexen2Edition::Oem,
+            mission_pack: MissionPack::Absent
+        }
+    );
     assert_eq!(vfs.registration(), Registration::Shareware);
     assert_eq!(
-        GameEdition::Hexen2(Hexen2Edition::Oem).settings(),
+        GameEdition::Hexen2 {
+            edition: Hexen2Edition::Oem,
+            mission_pack: MissionPack::Absent
+        }
+        .settings(),
         [("registered", "0"), ("oem", "1")]
     );
     // Either 1.11 pak alone is not the full game.
@@ -440,11 +461,18 @@ fn the_registered_game_is_verified() {
     let vfs = open(registered(&[]), &[]).unwrap();
     assert_eq!(
         vfs.edition(),
-        GameEdition::Hexen2(Hexen2Edition::Registered)
+        GameEdition::Hexen2 {
+            edition: Hexen2Edition::Registered,
+            mission_pack: MissionPack::Absent
+        }
     );
     assert_eq!(vfs.registration(), Registration::Registered);
     assert_eq!(
-        GameEdition::Hexen2(Hexen2Edition::Registered).settings(),
+        GameEdition::Hexen2 {
+            edition: Hexen2Edition::Registered,
+            mission_pack: MissionPack::Absent
+        }
+        .settings(),
         [("registered", "1"), ("oem", "0")]
     );
     let bare = install(&[
@@ -484,12 +512,14 @@ fn an_unknown_or_modified_game_fails() {
     assert!(vfs.is_modified());
 }
 
-// spec H2-8.8: -portals, -missionpack, -h2mp or -game portals adds the mission pack
+// spec H2-8.8: -portals, -missionpack, -h2mp or -game portals adds the mission pack, which
+// the edition then holds
 #[test]
 fn the_mission_pack_is_added_when_asked_for() {
     let fs = || registered(&[("portals/pak3.pak", Raven::Portals.pak(&[("p.txt", "mp")]))]);
     let vfs = open(fs(), &[]).unwrap();
     assert_eq!(lookup(&vfs, "p.txt"), None);
+    assert_eq!(vfs.edition().mission_pack(), MissionPack::Absent);
     for args in [
         &["-portals"][..],
         &["-missionpack"],
@@ -504,6 +534,7 @@ fn the_mission_pack_is_added_when_asked_for() {
         );
         assert_eq!(lookup(&vfs, "p.txt").as_deref(), Some("mp"));
         assert!(!vfs.is_modified());
+        assert_eq!(vfs.edition().mission_pack(), MissionPack::Present);
     }
 }
 

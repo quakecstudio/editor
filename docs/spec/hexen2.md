@@ -646,7 +646,8 @@ neither `H2MP` nor `H2W`.
   `-missionpack` or `-h2mp`, or when the first `-game`'s value is `portals` in any case.
   Without the registered game this fails with `Portal of Praevus requires registered version
   of Hexen II`, and with no `GAME_PORTALS` pak in it with `Missing or invalid mission pack
-  installation`.
+  installation`. With the mission pack added, `gameflags` holds `GAME_PORTALS`, which
+  `Host_Class_f` reads (H2-13.6).
 - **H2-8.9** Then the first `-game`, without the registered game, fails with `You must have
   the full version of Hexen II to play modified games`, whether or not it has a value. Its
   value, when it has one, goes to `FS_Gamedir`: one that is empty, `.`, or has `..`, `/`,
@@ -929,9 +930,13 @@ values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything e
 **Source:** `engine/hexen2/protocol.h`, `PROTOCOL_RAVEN_112`, `PROTOCOL_VERSION`, `svc_*`,
 `entity_state_t`; `engine/h2shared/msg_io.c`, `MSG_WriteCoord`, `MSG_WriteAngle`,
 `MSG_WriteAngle16`; `engine/hexen2/sv_main.c`, `SV_CreateBaseline`, `SV_ConnectClient`,
-`SV_SaveSpawnparms`; `engine/hexen2/host_cmd.c`, `Host_Spawn_f`; `engine/h2shared/cvar.c`,
-`Cvar_Set` (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything else is
-Quake's (NET-1 to NET-7, PHYS-10).
+`SV_SaveSpawnparms`, `SV_SendServerinfo`, `SV_GetLevelname`, `SV_Init`, `SV_SpawnServer`;
+`engine/hexen2/host_cmd.c`, `Host_Spawn_f`, `Host_Class_f`; `engine/hexen2/sv_user.c`,
+`SV_ReadClientMessage`; `engine/hexen2/cl_main.c`, `CL_SignonReply`; `engine/hexen2/host.c`,
+`Host_InitLocal`; `engine/h2shared/pr_edict.c`, `ED_ParseEdict`, `ED_LoadFromFile`, `PR_Init`;
+`engine/hexen2/server.h`, `SPAWNFLAG_*`; `engine/h2shared/cvar.c`, `Cvar_Set`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything else is Quake's
+(NET-1 to NET-7, PHYS-10).
 
 ### Behaviour
 
@@ -957,9 +962,66 @@ Quake's (NET-1 to NET-7, PHYS-10).
   `ClientConnect` and `PutClientInServer` only `if (!ent->v.stats_restored || deathmatch.integer)`,
   `integer` being `(int) var->value`; it sets `team` and `netname` as Quake's does, and not the
   colormap (`//ent->v.colormap = NUM_FOR_EDICT(ent);`).
+- **H2-13.4** `ED_ParseEdict` reads two keys of any entity, after it drops a key starting with
+  `_` and before it looks for a field, compared with `q_strcasecmp`: `MIDI`, whose value
+  `q_strlcpy` copies into `char midi_name[128]`, keeping 127 bytes, and `CD`, whose value sets
+  `byte cd_track` to `(byte)atoi(com_token)`, the low byte. Neither is then a field. Both are
+  empty and 0 for a level none sets, as the server's state starts cleared.
+- **H2-13.5** `SV_SendServerinfo` writes `svc_print` of `"%c\nVERSION %4.2f SERVER (%i CRC)"`
+  with 2, `ENGINE_VERSION` 1.29 and the progs CRC; `svc_serverinfo`, the protocol as a long and
+  `maxclients` as a byte; `GAME_DEATHMATCH`, 1, when `!coop.integer && deathmatch.integer`,
+  followed, `if (sv_protocol > PROTOCOL_RAVEN_111)`, so always, by the short `sv_kingofhill`,
+  which only `SV_Init` sets, to 0; otherwise `GAME_COOP`, 0. Then the level name
+  `SV_GetLevelname` gives: `(int)` of the world's float field `message`, when it is above 0
+  and at most `host_string_count`, names line `idx - 1` of `strings.txt` (H2-6.2); otherwise
+  the world's `netname`. Then the models and the sounds from index 1 to the first empty one,
+  each list ended by a 0 byte, as Quake's (NET-2.2); `svc_cdtrack` with `cd_track` twice;
+  `svc_midi_name`, 36, with the MIDI name; `svc_setview` with the client's edict as a short,
+  and `svc_signonnum` 1.
+- **H2-13.6** Hexen II's `SV_ReadClientMessage` lets a client run `playerclass` beside Quake's
+  commands (PHYS-11.1), and its `CL_SignonReply` sends `playerclass %i` of
+  `cl_playerclass.integer` (`_cl_playerclass`, `"1"`) between `name` and `color`.
+  `Host_Class_f` from a client: with no argument it prints `"playerclass" is %d ("%s")` with
+  `cl_playerclass.integer` and its name from `Paladin`, `Crusader`, `Necromancer`,
+  `Assassin` and `Demoness`, or `unknown` outside 1 to 5; else one argument, or the whole
+  rest of the line, read by `atof` into a float, is the class. One below 0 or above 5 prints
+  `Invalid player class.`. Class 5 prints `That class is only available in the mission
+  pack.` without `GAME_PORTALS` (H2-8.8), and `progs.dat in use doesn't support that class.`
+  while the server is active with a progs whose CRC is not `PROGS_V112_CRC`, 26905. In a
+  loaded game, or when the client has a class already, the edict's `playerclass`, when not 0,
+  else the client's, replaces it. The client's and its edict's `playerclass` take it,
+  `ClassChangeWeapon` runs with `self` the client, and `svc_updateclass`, 37, with the slot
+  and `(byte)` of the class goes to the reliable datagram. `SV_ConnectClient`'s `memset`
+  leaves a new client's class 0; `Host_Spawn_f` sets the edict's `playerclass` to the
+  client's when it clears the edict, and its spawn message writes `svc_updateclass` with
+  each slot's class after the slot's `svc_updatename`.
+- **H2-13.7** Hexen II's server and host register their own settings: Quake's
+  (PHYS-12.1) with `sv_maxspeed` `"640"`, and `_cl_playerclass` `"1"`, `sv_altnoclip` `"1"`,
+  `sv_idealrollscale` `"0.8"`, `sv_walkpitch` `"0"`, `sv_flypitch` `"20"`,
+  `sv_sound_distance` `"800"`, `sv_update_player`, `sv_update_monsters`,
+  `sv_update_missiles` and `sv_update_misc` `"1"`, `sys_adaptive` `"1"` and
+  `max_temp_edicts` `"30"`.
+- **H2-13.8** `SV_SpawnServer` sets `deathmatch` to `"0"` `if (coop.integer)`, and the skill to
+  `skill.integer` clamped to 0 to 4, written back with `Cvar_SetValue`. It sets the global
+  `coop` to `coop.value` `if (coop.integer)`, else `deathmatch` to `deathmatch.value`, so the
+  other stays 0, and `randomclass` to `randomclass.value` when the progs has the global.
+  `ED_LoadFromFile` frees an entity whose integer `spawnflags` has, `if (deathmatch.integer)`,
+  `SPAWNFLAG_NOT_DEATHMATCH` (0x8000); else `if (coop.integer)` `SPAWNFLAG_NOT_COOP`
+  (0x10000); else `SPAWNFLAG_NOT_SINGLE` (0x20000), or the flag of the class
+  `cl_playerclass.integer` names: `SPAWNFLAG_NOT_PALADIN` (0x100) for 1, `SPAWNFLAG_NOT_CLERIC`
+  (0x200) for 2, `SPAWNFLAG_NOT_NECROMANCER` (0x400) for 3 and for 5, the Demoness
+  (`SPAWNFLAG_NOT_DEMON is NOT used`), `SPAWNFLAG_NOT_THEIF` (0x800) for 4, none for another
+  number. Then, by the skill, `SPAWNFLAG_NOT_EASY` (0x1000) at 0, `SPAWNFLAG_NOT_MEDIUM`
+  (0x2000) at 1 and `SPAWNFLAG_NOT_HARD` (0x4000) at 2 and above.
 
 ### Constants
 
 | Name | Value | Source |
 | --- | --- | --- |
 | `H2_PROTOCOL_VERSION` | 19 | `engine/hexen2/protocol.h`, `PROTOCOL_RAVEN_112` |
+| `H2_ENGINE_VERSION` | 1.29 | `engine/hexen2/quakedef.h`, `ENGINE_VERSION` |
+| `H2_SVC_MIDI_NAME` | 36 | `engine/hexen2/protocol.h`, `svc_midi_name` |
+| `H2_SVC_UPDATECLASS` | 37 | `engine/hexen2/protocol.h`, `svc_updateclass` |
+| `H2_PROGS_V112_CRC` | 26905 | `engine/hexen2/progdefs.h`, `PROGS_V112_CRC` |
+| `H2_MAX_PLAYER_CLASS` | 5 | `engine/hexen2/quakedef.h`, `MAX_PLAYER_CLASS` |
+| `H2_SKILL_MAX` | 4 | `engine/hexen2/sv_main.c`, `SV_SpawnServer` |

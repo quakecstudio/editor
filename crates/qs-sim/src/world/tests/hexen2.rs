@@ -32,10 +32,10 @@ const ON_GROUND: f32 = 512.0;
 
 /// The first map entity's edict: after the world, the client's slot and the 30 temporary
 /// edicts (H2-2.1).
-const FIRST: usize = 32;
+pub(crate) const FIRST: usize = 32;
 
 /// [`ledge`] read as a Hexen II map.
-fn hexen2_ledge() -> MapSpec {
+pub(crate) fn hexen2_ledge() -> MapSpec {
     MapSpec {
         format: BspFormat::Hexen2,
         ..ledge()
@@ -49,8 +49,19 @@ fn hexen2_on(
     entities: &str,
     files: Vec<(String, Vec<u8>)>,
 ) -> Running {
+    hexen2_with(spec, source, entities, files, LoadOptions::default())
+}
+
+/// [`hexen2_on`] with the host's load options.
+pub(crate) fn hexen2_with(
+    spec: &MapSpec,
+    source: &str,
+    entities: &str,
+    files: Vec<(String, Vec<u8>)>,
+    options: LoadOptions,
+) -> Running {
     let progs = compile_hexen2(&format!("{H2_BUILTINS}{source}"));
-    running_from(spec, progs, entities, files, LoadOptions::default())
+    running_from(spec, progs, entities, files, options)
 }
 
 /// Hexen II's progs of `source` on the ledge.
@@ -524,4 +535,63 @@ fn hexen2_clients_keep_their_parms() {
     run.connect();
     assert_eq!(run.world.float(P, "frags"), 0.0);
     assert_eq!(run.world.float(P, "health"), 7.0);
+}
+
+/// A Hexen II world loaded with the settings `settings`: its world's `frags`, `health` and
+/// `armorvalue` hold the `deathmatch`, `coop` and `randomclass` globals, and its `max_health` the
+/// count of the four things that spawned, flagged not for the Paladin, not for the Crusader,
+/// not on easy and not on medium.
+fn hexen2_loaded(settings: &[(&str, &str)]) -> Running {
+    let source = "void() worldspawn = { self.frags = deathmatch; self.health = coop; \
+        self.armorvalue = randomclass; };\n\
+        void() thing = { world.max_health = world.max_health + 1; };\n";
+    let entities = ["256", "512", "4096", "8192"]
+        .map(|flags| entity("thing", "0 0 0", &format!("\"spawnflags\" \"{flags}\"\n")))
+        .concat();
+    let options = LoadOptions {
+        settings: settings
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect(),
+        ..LoadOptions::default()
+    };
+    hexen2_with(&hexen2_ledge(), source, &entities, Vec::new(), options)
+}
+
+// spec H2-13.8: Hexen II's skill is the setting truncated, its coop and deathmatch read as
+// integers, only one of the two globals set; single player drops the local class's entities;
+// randomclass is a global
+// spec H2-13.7: Hexen II's server registers its own settings, sv_maxspeed 640 among them
+#[test]
+fn hexen2_loads_by_class_and_skill() {
+    let run = hexen2_loaded(&[("skill", "1.9"), ("randomclass", "1")]);
+    let w = &run.world;
+    // Paladin by default, skill 1: the Crusader's and the easy thing spawn.
+    assert_eq!(w.float(0, "max_health"), 2.0);
+    assert_eq!(w.setting("skill"), Some(1.0));
+    assert_eq!(w.float(0, "armorvalue"), 1.0);
+    assert_eq!(w.setting("sv_maxspeed"), Some(640.0));
+    assert_eq!(w.setting("sv_flypitch"), Some(20.0));
+    assert_eq!(w.setting("_cl_playerclass"), Some(1.0));
+    let run = hexen2_loaded(&[("skill", "0"), ("_cl_playerclass", "2")]);
+    assert_eq!(
+        run.world.float(0, "max_health"),
+        2.0,
+        "the Paladin's and the medium thing"
+    );
+    let run = hexen2_loaded(&[("skill", "7")]);
+    assert_eq!(run.world.setting("skill"), Some(4.0));
+    let run = hexen2_loaded(&[("coop", "1"), ("deathmatch", "1")]);
+    let w = &run.world;
+    assert_eq!((w.float(0, "frags"), w.float(0, "health")), (0.0, 1.0));
+    assert_eq!(w.setting("deathmatch"), Some(0.0));
+    assert_eq!(
+        w.float(0, "max_health"),
+        3.0,
+        "no class in coop, and not the medium thing"
+    );
+    let run = hexen2_loaded(&[("coop", "0.5"), ("deathmatch", "2")]);
+    let w = &run.world;
+    assert_eq!((w.float(0, "frags"), w.float(0, "health")), (2.0, 0.0));
+    assert_eq!(w.setting("coop"), Some(0.5));
 }

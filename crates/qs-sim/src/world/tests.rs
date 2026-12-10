@@ -2943,7 +2943,10 @@ fn the_progs_read_the_hexen2_edition() {
         void() worldspawn = { reg = cvar(\"registered\"); oem = cvar(\"oem\"); };\n";
     let read = |edition| {
         let options = LoadOptions {
-            edition: qs_vfs::GameEdition::Hexen2(edition),
+            edition: qs_vfs::GameEdition::Hexen2 {
+                edition,
+                mission_pack: qs_vfs::MissionPack::Absent,
+            },
             ..LoadOptions::default()
         };
         let mut run = running_from(&ledge(), compile_hexen2(source), "", Vec::new(), options);
@@ -2984,7 +2987,7 @@ fn restart_asks_for_this_level_again() {
 mod clients;
 mod debug;
 mod engine;
-mod hexen2;
+pub(crate) mod hexen2;
 mod host;
 
 // spec QW-2.2: spawn's edict is unlinked, as ED_Alloc unlinks the edict it steps on: here an

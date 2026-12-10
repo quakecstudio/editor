@@ -40,6 +40,7 @@ use super::{
     EDICT_SPAWNFLAG_NOT_MEDIUM, EdictPlace, FieldDef, Inhibit, LoadError, ParseRules, Parser,
     SpawnError, SpawnHost, Token, c_atof, c_atoi, load_from_file,
 };
+use super::{Hexen2Play, Music, MusicKey, PlayerClass, hexen2_skill};
 
 /// Collects every token id's `COM_Parse` yields from `data`, up to `End`.
 fn tokens(data: &[u8]) -> Vec<Vec<u8>> {
@@ -452,4 +453,81 @@ fn quakeworld_com_parse_has_no_single_characters() {
         got.push(word);
     }
     assert_eq!(got, [b"{".to_vec(), b"a:b(c)'d'".to_vec(), b"}".to_vec()]);
+}
+
+/// Whether Hexen II's inhibition playing `play` at `skill` frees an entity with `flags`.
+fn hexen2_inhibited(flags: i32, play: Hexen2Play, skill: i32) -> bool {
+    #[expect(clippy::cast_precision_loss, reason = "test code: small flag values")]
+    let spawnflags = flags as f32;
+    Inhibit::Hexen2 { play, skill }.inhibits(spawnflags)
+}
+
+// spec H2-13.8: Hexen II's flags: deathmatch, coop or single player and the class, then the
+// skill, 2 and more reading NOT_HARD; the Demoness reads the Necromancer's flag, and a class
+// out of range none
+#[test]
+fn hexen2_inhibition_reads_its_own_flags() {
+    let single = |class| Hexen2Play::Single(PlayerClass::new(class));
+    assert!(hexen2_inhibited(0x8000, Hexen2Play::Deathmatch, 1));
+    assert!(!hexen2_inhibited(0x8000, Hexen2Play::Coop, 1));
+    assert!(hexen2_inhibited(0x10000, Hexen2Play::Coop, 1));
+    assert!(!hexen2_inhibited(0x10000, single(1), 1));
+    assert!(hexen2_inhibited(0x20000, single(1), 1));
+    assert!(!hexen2_inhibited(0x20000, Hexen2Play::Deathmatch, 1));
+    for (class, flag) in [(1, 0x100), (2, 0x200), (3, 0x400), (4, 0x800), (5, 0x400)] {
+        assert!(hexen2_inhibited(flag, single(class), 1), "{class}");
+        assert!(!hexen2_inhibited(flag, Hexen2Play::Coop, 1), "{class}");
+        let other = if class == 1 { 2 } else { 1 };
+        assert!(!hexen2_inhibited(flag, single(other), 1), "{class}");
+    }
+    assert!(!hexen2_inhibited(0xf00, single(0), 1));
+    assert!(!hexen2_inhibited(0xf00, single(6), 1));
+    assert!(
+        !hexen2_inhibited(0x40000, single(5), 1),
+        "SPAWNFLAG_NOT_DEMON is not read"
+    );
+    for (skill, flag) in [(0, 0x1000), (1, 0x2000), (2, 0x4000), (4, 0x4000)] {
+        assert!(
+            hexen2_inhibited(flag, Hexen2Play::Deathmatch, skill),
+            "{skill}"
+        );
+        assert!(
+            !hexen2_inhibited(0x7000 & !flag, Hexen2Play::Deathmatch, skill),
+            "{skill}"
+        );
+    }
+    // Quake's skill flags are Hexen II's class flags.
+    assert!(!hexen2_inhibited(256, Hexen2Play::Coop, 0));
+}
+
+// spec H2-13.8: Hexen II's skill is the setting truncated, clamped to 0 to 4
+#[test]
+fn hexen2_skill_truncates() {
+    assert_eq!(hexen2_skill(1.9), 1);
+    assert_eq!(hexen2_skill(-0.5), 0);
+    assert_eq!(hexen2_skill(-3.0), 0);
+    assert_eq!(hexen2_skill(4.0), 4);
+    assert_eq!(hexen2_skill(9.0), 4);
+}
+
+// spec H2-13.4: MIDI and CD in any case; a MIDI name keeps 127 bytes; a CD track is the low
+// byte of atoi
+#[test]
+fn hexen2_music_keys() {
+    assert_eq!(MusicKey::named(b"MIDI"), Some(MusicKey::Midi));
+    assert_eq!(MusicKey::named(b"mIdI"), Some(MusicKey::Midi));
+    assert_eq!(MusicKey::named(b"cd"), Some(MusicKey::Cd));
+    assert_eq!(MusicKey::named(b"cdtrack"), None);
+    assert_eq!(MusicKey::named(b"MID"), None);
+    let mut music = Music::default();
+    assert_eq!((music.midi_name(), music.cd_track()), (&b""[..], 0));
+    let long = vec![b'm'; 200];
+    music.set(MusicKey::Midi, &long);
+    assert_eq!(music.midi_name(), &long[..127]);
+    music.set(MusicKey::Midi, b"casa1");
+    assert_eq!(music.midi_name(), b"casa1");
+    for (text, track) in [(&b"300"[..], 44), (b"-1", 255), (b"7x", 7), (b"x", 0)] {
+        music.set(MusicKey::Cd, text);
+        assert_eq!(music.cd_track(), track);
+    }
 }

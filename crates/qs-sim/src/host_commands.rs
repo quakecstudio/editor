@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/host_cmd.c, Host_Name_f, Host_Color_f, Host_Pause_f, Host_Say, Host_Tell_f, Host_Status_f, Host_Ping_f, Host_Kick_f
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/host.c, SV_ClientPrintf
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/host_cmd.c, Host_Class_f
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_user.c, SV_ReadClientMessage
 
 //! The string commands a client sends, as `SV_ReadClientMessage` filters them and
 //! `Cmd_ExecuteString` runs them on the server (PHYS-11): the cheats, `kill`, `give`, `name`,
@@ -11,17 +14,20 @@
 //! `prespawn`, `spawn` and `begin`, which the world runs.
 
 use qc_builtins::mock::BUILTIN_FL_NOTARGET;
+use qc_progs::Game;
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
+use qs_vfs::MissionPack;
 
 use crate::builtins::SimCall;
-use crate::clients::{ClientId, SlotKind, UNCONNECTED};
+use crate::clients::{ClientId, ClientSlot, SlotKind, UNCONNECTED};
 use crate::console::VERSION;
 use crate::messages::SVC_PRINT;
+use crate::messages::hexen2::H2_SVC_UPDATECLASS;
 use crate::physics::MoveType;
 use crate::settings::Setting;
-use crate::spawn::{ParseRules, Parser, Token, c_atof};
+use crate::spawn::{ParseRules, Parser, Token, c_atof, ftoi};
 
 /// `FL_GODMODE` (`WinQuake/server.h`), which `god` toggles (PHYS-11.3).
 pub(crate) const FL_GODMODE: i32 = 64;
@@ -52,6 +58,15 @@ const SVC_UPDATECOLORS: i32 = 17;
 const SVC_SETPAUSE: i32 = 24;
 /// `MAX_ARGS`, the words `Cmd_TokenizeString` keeps.
 const MAX_ARGS: usize = 80;
+/// Hexen II's classes as `Host_Class_f` names them, `ClassNames` in `menu.c` (H2-13.6).
+const H2_CLASS_NAMES: [&str; 5] = ["Paladin", "Crusader", "Necromancer", "Assassin", "Demoness"];
+/// `MAX_PLAYER_CLASS`, the highest class `Host_Class_f` takes (H2-13.6).
+const H2_MAX_PLAYER_CLASS: f32 = 5.0;
+/// `CLASS_DEMON`, the mission pack's class (H2-13.6).
+const H2_CLASS_DEMON: f32 = 5.0;
+/// `PROGS_V112_CRC`, the 1.12 progs' header CRC, which the Demoness needs (H2-13.6).
+const H2_PROGS_V112_CRC: i32 = 26905;
+
 /// The longest name `Host_Name_f` keeps: `newName[15] = 0`.
 const NAME_LENGTH: usize = 15;
 /// `Host_Say`'s `text[64]` and the 2 bytes it keeps for the line feed and the terminator.
@@ -85,6 +100,9 @@ const ALLOWED: [&[u8]; 19] = [
     b"give",
     b"ban",
 ];
+
+/// The command Hexen II's `SV_ReadClientMessage` lets a client run beside Quake's (H2-13.6).
+const H2_PLAYERCLASS: &[u8] = b"playerclass";
 
 /// A signon stage a client's command asks the world for (PHYS-10.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,8 +227,14 @@ impl SimCall<'_, '_, '_> {
         text: &[u8],
         stage: ClientStage,
     ) -> Result<Option<SignonCommand>, RunError> {
-        // PHYS-11.1: a command none of the prefixes match is not run.
-        let allowed = ALLOWED.iter().any(|prefix| {
+        // PHYS-11.1: a command none of the prefixes match is not run; H2-13.6: Hexen II's
+        // list adds `playerclass`.
+        let extra: &[&[u8]] = if self.game() == Game::Hexen2 {
+            &[H2_PLAYERCLASS]
+        } else {
+            &[]
+        };
+        let allowed = ALLOWED.iter().chain(extra).any(|prefix| {
             text.get(..prefix.len())
                 .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
         });
@@ -244,6 +268,7 @@ impl SimCall<'_, '_, '_> {
             b"kill" => self.kill(ent)?,
             b"name" => self.name(ent, &words),
             b"color" => self.color(ent, &words),
+            b"playerclass" if self.game() == Game::Hexen2 => self.player_class(ent, &words)?,
             b"pause" => self.pause(ent),
             b"say" => self.say(ent, &words, SayTo::All),
             b"say_team" => self.say(ent, &words, SayTo::Team),
@@ -394,6 +419,95 @@ impl SimCall<'_, '_, '_> {
         message.write_byte(SVC_UPDATECOLORS);
         message.write_byte(id.byte());
         message.write_byte(colors);
+    }
+
+    /// H2-13.6: Hexen II's `Host_Class_f` from a client: one word, or with more the rest of
+    /// the text, read by `atof`, is the class; one below 0 or above 5 is refused, and the
+    /// Demoness, 5, needs the mission pack and progs 1.12. A client with a class already, or
+    /// any client of a loaded game, keeps its edict's class, or else its own; then the client
+    /// and its edict take it, `ClassChangeWeapon` runs with `self` the client, and
+    /// `svc_updateclass` goes to every client.
+    fn player_class(&mut self, ent: usize, words: &Words) -> Result<(), RunError> {
+        let text = match words.argv.len() {
+            0 | 1 => {
+                let current = self.sim.mock.engine().cvars.value("_cl_playerclass");
+                let class = ftoi(current.unwrap_or(0.0));
+                let name = usize::try_from(class)
+                    .ok()
+                    .and_then(|n| n.checked_sub(1))
+                    .and_then(|n| H2_CLASS_NAMES.get(n))
+                    .unwrap_or(&"unknown");
+                let line = format!("\"playerclass\" is {class} (\"{name}\")\n");
+                self.sim.console_out.extend_from_slice(line.as_bytes());
+                return Ok(());
+            }
+            2 => words.argv.get(1).cloned().unwrap_or_default(),
+            _ => words.args.clone(),
+        };
+        let mut class = c_atof(&text);
+        if !(0.0..=H2_MAX_PLAYER_CLASS).contains(&class) {
+            self.sim
+                .console_out
+                .extend_from_slice(b"Invalid player class.\n");
+            return Ok(());
+        }
+        #[expect(
+            clippy::float_cmp_const,
+            reason = "spec H2-13.6: `newClass == CLASS_DEMON` compares the float exactly"
+        )]
+        if class == H2_CLASS_DEMON {
+            let refusal: Option<&[u8]> =
+                if self.sim.messages.hexen2.mission_pack == MissionPack::Absent {
+                    Some(b"That class is only available in the mission pack.\n")
+                } else if self.sim.mock.engine().server_active
+                    && self.sim.messages.crc != H2_PROGS_V112_CRC
+                {
+                    Some(b"progs.dat in use doesn't support that class.\n")
+                } else {
+                    None
+                };
+            if let Some(refusal) = refusal {
+                self.sim.console_out.extend_from_slice(refusal);
+                return Ok(());
+            }
+        }
+        let Some(id) = ClientId::of_edict(ent) else {
+            return Ok(());
+        };
+        let held = self
+            .sim
+            .messages
+            .clients
+            .get(id)
+            .and_then(ClientSlot::hexen2)
+            .map_or(0.0, |client| client.playerclass);
+        if self.sim.loaded || held != 0.0 {
+            let own = self.float(ent, "playerclass");
+            if own != 0.0 {
+                class = own;
+            } else if held != 0.0 {
+                class = held;
+            }
+        }
+        if let Some(client) = self
+            .sim
+            .messages
+            .clients
+            .get_mut(id)
+            .and_then(ClientSlot::hexen2_mut)
+        {
+            client.playerclass = class;
+        }
+        self.set_float(ent, "playerclass", class);
+        let value = self.value_of(ent);
+        self.set_global("self", Slot::from_i32(value));
+        let function = self.global("ClassChangeWeapon").as_i32();
+        self.run(function)?;
+        let reliable = &mut self.sim.messages.reliable_datagram;
+        reliable.write_byte(H2_SVC_UPDATECLASS);
+        reliable.write_byte(id.byte());
+        reliable.write_byte(float_to_int(class));
+        Ok(())
     }
 
     /// PHYS-11.8: `Host_Pause_f`: with `pausable` set, the game pauses or unpauses, saying so to
