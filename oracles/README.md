@@ -389,6 +389,15 @@ into the game folder; the install named by `-basedir` is only read. The trace is
 state, as the engine oracle's is. `oracles/hexen2/routes/demo1.route` plays `demo1`; `sim-diff`
 on it compares each frame with `qs-sim`.
 
+uHexen2's own HexenC, `gamecode/hc/h2` at the pinned commit, is the check that our compiler
+builds Hexen II's game: `cargo xtask codegen-corpus --option -Thexen2 <gamecode/hc/h2>` compiles
+it, and with that `progs.dat` loose in a copy of the install's `data1` (which uHexen2 reads before
+its paks), `cargo xtask oracles engine --game hexen2` on `demo1.route` and `sim-diff` on the same
+copy run the route. The shipped 1.11 `PROGS.DAT` is not built from this source, so the reference
+is uHexen2's own `hcc` build of it. On 2026-12-10 every float field of every entity agreed
+with `hcc`'s build on all 540 frames, and `sim-diff` reported all 540 frames the same in uHexen2
+and `qs-sim`.
+
 ## FTEQCC and the rerelease
 
 FTEQCC is built from the files of the `qcc` target of `engine/qclib/Makefile` (`QCC_OBJS`,

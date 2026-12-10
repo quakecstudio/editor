@@ -897,6 +897,44 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(())
     }
 
+    /// FTEF-34.21: `thinktime e : t;`, `t` made a float: `OP_THINKTIME` of the two where the
+    /// target has it, else `OP_ADDRESS` of `e.nextthink`, `OP_ADD_F` of `time` and `t`, and
+    /// `OP_STOREP_F` of the sum through the address.
+    fn thinktime(&mut self, node: &Node) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::Thinktime);
+        let [entity, time] = node.children.as_slice() else {
+            return Err(gap.into());
+        };
+        let entity = self.value(self.node(*entity)?)?;
+        let time_node = self.node(*time)?;
+        let read = self.value(time_node)?;
+        let (time, _) = self.converted(node, time_node, read, Etype::Float, gap)?;
+        if self.context_target(node).valid(Op::Thinktime) {
+            self.push(BodyStatement {
+                a: Some(entity),
+                b: Some(time),
+                ..BodyStatement::bare(Op::Thinktime)
+            });
+            return Ok(());
+        }
+        let index = self.function.index;
+        let named = |name: &str| {
+            index
+                .global_named(name)
+                .map(|def| Name::Def(def, 0))
+                .ok_or(gap)
+        };
+        let (nextthink, now) = (named("nextthink")?, named("time")?);
+        let address = self.made(Op::Address, entity, nextthink);
+        let next = self.made(Op::AddF, now, time);
+        self.push(BodyStatement {
+            a: Some(next),
+            b: Some(address),
+            ..BodyStatement::bare(Op::StorepF)
+        });
+        Ok(())
+    }
+
     /// FTEF-18.43: the frame cycle `node`, `[++ first .. last]`: the target's `OP_CSTATE` of
     /// the frames, else the frame read from `self`, `cycle_wrapped` cleared when it is
     /// defined, and for each way the frames may run the frame set to the first when outside
@@ -1309,12 +1347,7 @@ impl<'t> Fteqcc<'t, '_> {
             }
             // FTEF-20.5: `state [frame, next];` generates what a body's state header does.
             Stmt::State => self.state(node)?,
-            // `thinktime e : t;` reads its operands and generates nothing of its own.
-            Stmt::Thinktime => {
-                for &id in &node.children {
-                    self.value(self.node(id)?)?;
-                }
-            }
+            Stmt::Thinktime => self.thinktime(node)?,
             Stmt::If(test) => self.if_stmt(node, test)?,
             Stmt::While(outcome) => self.while_stmt(node, outcome)?,
             Stmt::Do(outcome) => self.do_stmt(node, outcome)?,
@@ -5611,11 +5644,18 @@ impl<'t> Fteqcc<'t, '_> {
                 Ok((made, None))
             }
             // FTEF-27.9: a bit clear as `a - (a & b)`, where the target has no opcode of its own
-            // that clears in place; one that has, whose statement the check does not hold yet,
-            // is not covered.
+            // that clears in place; DIFF-14.13: one that has clears `a` in place, the mask its
+            // first operand, and its value is `a`.
             Emulation::Clear { and, sub, store } => {
-                if store.is_some_and(|store| self.context_target(at).valid(store)) {
-                    return Err(gap.into());
+                if let Some(store) = store.filter(|&store| self.context_target(at).valid(store)) {
+                    let mask = rhs.ok_or(gap)?;
+                    self.push(BodyStatement {
+                        a: Some(mask.0),
+                        b: Some(lhs.0),
+                        c: Some(lhs.0),
+                        ..BodyStatement::bare(store)
+                    });
+                    return Ok(lhs);
                 }
                 let masked = self.emit(at, None, and, lhs, rhs, gap)?;
                 Ok((self.made(sub, lhs.0, masked.0), None))
@@ -9733,13 +9773,10 @@ impl<'t> Fteqcc<'t, '_> {
         }
     }
 
-    /// FTEF-31.15: whether the array `def` has the length prefix `OP_FETCH_GBL_*` reads, which
-    /// a class's member field has not.
+    /// FTEF-31.15: whether the array `def` has the length prefix `OP_FETCH_GBL_*` reads, as
+    /// the semantic model decided where it is declared.
     fn prefixed(&self, def: DefId) -> bool {
-        self.function
-            .index
-            .def(def)
-            .is_some_and(|d| d.member_of.is_none())
+        self.function.index.has_length_prefix(def)
     }
 
     /// FTEF-31.20: `a[i] = v` or `a[i].m = v` at an index that is no constant, on a target

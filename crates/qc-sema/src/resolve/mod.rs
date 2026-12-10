@@ -167,6 +167,9 @@ pub struct ModuleIndex {
     pub(crate) spawn_functions: Vec<(DefId, SpawnFunction)>,
     /// The arrays whose size the model does not know.
     pub(crate) unsized_arrays: HashSet<DefId>,
+    /// FTEF-31.15: the arrays FTEQCC lays out after a word holding their last word's index,
+    /// `def->arraylengthprefix`, which `OP_FETCH_GBL_*` reads.
+    pub(crate) length_prefixed: HashSet<DefId>,
     /// FTEF-9.27: each class's fields as its first body declares them, FTEQCC's `params` of
     /// the class: a member declared twice is there twice, a static or nonvirtual one not at
     /// all (`if (isnonvirt || isstatic) continue;`).
@@ -701,6 +704,13 @@ impl ModuleIndex {
     #[must_use]
     pub fn is_unsized_array(&self, def: DefId) -> bool {
         self.unsized_arrays.contains(&def)
+    }
+
+    /// FTEF-31.15: whether the array `def` is laid out after a word holding its last word's
+    /// index, which `OP_FETCH_GBL_*` bounds an index by.
+    #[must_use]
+    pub fn has_length_prefix(&self, def: DefId) -> bool {
+        self.length_prefixed.contains(&def)
     }
 
     /// The layout of the struct or union type `ty` as written, when the model lays it out

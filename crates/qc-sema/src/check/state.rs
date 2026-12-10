@@ -328,7 +328,7 @@ impl Checker<'_> {
     }
 
     /// The global definition `def`, as `QCC_PR_GetSRef` names it.
-    fn global(&self, def: DefId) -> Value {
+    pub(super) fn global(&self, def: DefId) -> Value {
         let ty = self
             .env
             .definition(def)

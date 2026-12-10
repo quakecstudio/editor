@@ -915,13 +915,33 @@ impl Program {
         // FTE-21.9: a function's own definition takes the open block's offsets, a global the
         // globals' whatever block is open.
         let in_block = definition.owner.is_some() && self.block.is_some();
+        let count = index.array_len(id);
+        // FTEF-31.15: a length prefix before the array's words, the index of its last word, or
+        // of its last element for a vector array (`QCC_FinaliseDef`).
+        if let Some(count) = count.filter(|_| index.has_length_prefix(id)) {
+            let element = match ty.field_inner() {
+                Some(inner) => inner.type_words(index),
+                None => ty.type_words(index),
+            };
+            let last = if ty.etype() == Etype::Vector {
+                count
+            } else {
+                element.checked_mul(count).ok_or(Internal::TooLarge)?
+            };
+            let last = last.checked_sub(1).ok_or(Internal::TooLarge)?;
+            let at = if in_block {
+                self.allocate(1)?
+            } else {
+                self.allocate_global(1)?
+            };
+            self.set_words(at, &[last])?;
+        }
         let ofs = if in_block {
             self.next_offset()?
         } else {
             self.next_global()?
         };
         let place = self.store.defs().len();
-        let count = index.array_len(id);
         // FTEF-9.29: a nonvirtual or static member is the global `CLASS::NAME`.
         let name = match definition.member_of.and_then(|class| index.def(class)) {
             Some(class) => format!("{}::{}", class.name, definition.name),

@@ -742,6 +742,15 @@ jobs:
             "$QS_TEST_ASSETS/codebase/rerelease-mg1" \
             "$QS_TEST_ASSETS/codebase/rerelease-ctf" \
             "$QS_TEST_ASSETS/codebase/rerelease-mg3"
+      # L-91: Raven's HexenC, and the mods built on it, compile with our compiler for Hexen II.
+      - name: Compile the HexenC codebases with qc-codegen
+        if: env.CI_PATH == 'full' && github.event_name != 'push' && runner.os == 'Linux'
+        run: |
+          cargo xtask codegen-corpus --option -Thexen2 \
+            "$QS_TEST_ASSETS/codebase/hexen2" \
+            "$QS_TEST_ASSETS/codebase/hexen2-portals" \
+            "$QS_TEST_ASSETS/codebase/hexenworld" \
+            "$QS_TEST_ASSETS/codebase/hexenworld-siege"
       - uses: actions/cache/restore@v6.1.0
         if: env.CI_PATH == 'full' && runner.os == 'Linux'
         id: rerelease-cache

@@ -36,8 +36,10 @@ pub(crate) struct Fix {
 /// the statement it rewinds to, its own included; only those after it are forgotten.
 /// DIFF-14.11: `opt_assignments` folds the store of one word of a wider result into the
 /// statement that made it, which then writes every word of it; a result wider than the store is
-/// not folded.
-pub(crate) const FIXES: [Fix; 6] = [
+/// not folded. DIFF-14.13: a bit clear of a float that is not a field, on a target with
+/// `BITCLRSTORE_F`, has the mask for its value, which the assignment stores back; its value is
+/// the cleared target.
+pub(crate) const FIXES: [Fix; 7] = [
     Fix {
         statement: "DIFF-14.6",
         find: "r = QCC_MakeSRefForce(QCC_PR_DummyDef(r.cast=val.cast, \"ternary\", pr_scope, 0, NULL, 0, false, GDF_STRIP), 0, val.cast);",
@@ -73,6 +75,12 @@ pub(crate) const FIXES: [Fix; 6] = [
         times: 1,
         find: "\tif (opt_assignments && OpAssignsToC(statements[numstatements-1].op) && source.sym == statements[numstatements-1].c.sym && source.ofs == statements[numstatements-1].c.ofs)\n",
         replace: "\tif (opt_assignments && OpAssignsToC(statements[numstatements-1].op) && source.sym == statements[numstatements-1].c.sym && source.ofs == statements[numstatements-1].c.ofs && !(pr_opcodes[statements[numstatements-1].op].type_c && *pr_opcodes[statements[numstatements-1].op].type_c && (*pr_opcodes[statements[numstatements-1].op].type_c)->size > type->size))\n",
+    },
+    Fix {
+        statement: "DIFF-14.13",
+        times: 1,
+        find: "\t\t\tvar_a = var_c;\n\t\t\tif (QCC_OPCodeValid(&pr_opcodes[OP_BITCLRSTORE_F]))\n\t\t\t{\t//its all okay, just use it\n\t\t\t\top = &pr_opcodes[OP_BITCLRSTORE_F];\n",
+        replace: "\t\t\tvar_a = var_c;\n\t\t\tif (QCC_OPCodeValid(&pr_opcodes[OP_BITCLRSTORE_F]))\n\t\t\t{\t//its all okay, just use it\n\t\t\t\tvar_c = var_b;\n\t\t\t\top = &pr_opcodes[OP_BITCLRSTORE_F];\n",
     },
 ];
 
@@ -127,6 +135,7 @@ mod tests {
     // temporary
     // spec DIFF-14.10: a case label at the rewound statement is kept
     // spec DIFF-14.11: a store of one word of a wider result is not folded
+    // spec DIFF-14.13: a bit clear in place has the cleared target for its value
     #[test]
     fn each_fix_replaces_its_text_once() {
         let fixed = String::from_utf8(apply(pinned().as_bytes()).unwrap()).unwrap();

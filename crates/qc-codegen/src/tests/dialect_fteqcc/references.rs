@@ -2110,3 +2110,33 @@ fn an_array_of_fields_of_a_class_is_one_of_entities() {
     assert!(class.len() > 8, "{class:?}");
     assert_eq!(class, compiled("entity"));
 }
+
+// spec FTEF-31.52: on Hexen II's target an array is laid out after a word holding the index of
+// its last word, of its last element for a vector array, a field's and a local's too
+#[test]
+fn a_hexen2_array_follows_its_last_index() {
+    let p = fte_progs(
+        "#pragma target h2\nentity self;\n.float fa[4];\n.vector va[2];\nvector vv[3];\n\
+         float k;\nvoid() main = { local float x; local float la[5]; local vector v; \
+         v = vv[k]; x = la[k]; };\n",
+    );
+    let before = |name| words(&p, global(&p, name) - 1, 1)[0];
+    assert_eq!(
+        [before("fa"), before("va"), before("vv"), before("la")],
+        [3, 5, 2, 4]
+    );
+}
+
+// spec FTEF-31.52: on FTE's target, which has OP_FETCH_GBL_*, an array follows its length
+// prefix; on id's, which has not, the global before it is the size's immediate (FTE-13.16)
+#[test]
+fn an_array_has_a_length_prefix_only_with_fetches() {
+    let before = |target: &str| {
+        let p = fte_progs(&format!(
+            "#pragma target {target}\nfloat arr[4] = {{1, 2, 3, 4}};\n"
+        ));
+        words(&p, global(&p, "arr") - 1, 1)[0]
+    };
+    assert_eq!(before("fte"), 3);
+    assert_eq!(before("id"), 4.0_f32.to_bits());
+}

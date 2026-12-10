@@ -9,6 +9,7 @@
 //! the 8- and 16-bit integers' bits, and a struct's or union's members placed bit by bit with
 //! their alignment, bitfields packed.
 
+use qc_progs::Op;
 use qc_syntax::c_scalar::CScalar;
 
 use crate::check::etype::Etype;
@@ -19,6 +20,7 @@ use crate::resolve::{
     StructShape,
 };
 use crate::symbol::DefId;
+use crate::tree::Context;
 use crate::ty::Type;
 
 /// The bits of a word.
@@ -226,6 +228,18 @@ impl Resolver<'_> {
             match self.facts.get(i).and_then(|f| f.array) {
                 Some(ArrayDim::Sized(count)) => {
                     self.index.arrays.insert(DefId::new(i), count);
+                    // FTEF-31.15: `def->arraylengthprefix = !rootsymbol && !def->localscope &&
+                    // QCC_OPCodeValid(&pr_opcodes[OP_FETCH_GBL_F])`, `localscope` read before it
+                    // is set, so a local array has one too; a class's member field has a root
+                    // symbol.
+                    let marks = self
+                        .source(def.location.file)
+                        .map_or(&[][..], |source| source.targets);
+                    if def.member_of.is_none()
+                        && Context::mark_at(marks, def.location.span.start).valid(Op::FetchGblF)
+                    {
+                        self.index.length_prefixed.insert(DefId::new(i));
+                    }
                 }
                 Some(ArrayDim::Unsized | ArrayDim::Unknown) => {
                     self.index.unsized_arrays.insert(DefId::new(i));

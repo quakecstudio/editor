@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use qc_codegen::{CompileError, compile_module};
 use qc_diag::LineIndex;
-use qc_project::{Dialect, Module, open};
+use qc_project::{Dialect, FsLoader, Module, Opening, open};
 use qc_sema::{Db, FileId, ModuleInput};
 
 use crate::oracles::Game;
@@ -32,6 +32,10 @@ pub(crate) struct Args {
     /// Print how far the lowering of the typed tree covers each module's bodies.
     #[arg(long)]
     lowering: bool,
+    /// A compiler option every module is built with after its own (PRJ-2.18), such as
+    /// `-Thexen2` for Raven's HexenC.
+    #[arg(long = "option", allow_hyphen_values = true)]
+    options: Vec<String>,
 }
 
 /// Runs `cargo xtask codegen-corpus` with the arguments `args`.
@@ -39,7 +43,14 @@ pub(crate) fn main(_root: &Path, args: &Args) -> Result<bool, String> {
     let mut ok = true;
     for dir in &args.dirs {
         let declared = dir.join("quakec.toml").is_file();
-        let project = open(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        // A codebase with no `quakec.toml` is read as FTEQCC reads it, as it is compiled.
+        let opening = Opening {
+            options: &args.options,
+            bare_dialect: Dialect::Fteqcc,
+        };
+        let project = opening
+            .open_dir(&mut FsLoader, dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
         let autoproto = dir
             .file_name()
             .and_then(|name| name.to_str())
