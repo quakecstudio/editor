@@ -7718,6 +7718,12 @@ fn the_command_line_lists_a_fixed_sets_values() {
         press(&mut harness, egui::Key::Backspace);
     }
     assert_eq!(listed_values(&harness, &choices), choices);
+    // Up from the first value marked leaves the list and brings back no old line.
+    press(&mut harness, egui::Key::ArrowDown);
+    press(&mut harness, egui::Key::ArrowUp);
+    let line = &harness.state().as_ref().unwrap().shell().command_line;
+    assert_eq!(line.state().1, "");
+    assert_eq!(asked_field(&harness).name, "panel");
     press(&mut harness, egui::Key::ArrowDown);
     press(&mut harness, egui::Key::ArrowDown);
     press(&mut harness, egui::Key::Tab);
@@ -7797,13 +7803,20 @@ fn the_command_line_takes_a_typed_value_it_does_not_offer() {
     press(&mut harness, egui::Key::Enter);
     press(&mut harness, egui::Key::Enter);
     harness.get_by_label_contains("world: cannot be read");
+    // The path typed as the list shows it is the file it names.
+    type_text(&mut harness, "file.open");
+    press(&mut harness, egui::Key::Enter);
+    type_text(&mut harness, "world.qc");
+    press(&mut harness, egui::Key::Enter);
+    press(&mut harness, egui::Key::Enter);
+    harness.get_by_label(&command_ran("file.open"));
 }
 
 // No spec statement: L-119, UI-24: the palette's parameter form offers the values the command
 // line offers: every value of a fixed set, and file.open's path the project's files
 #[test]
 fn the_palette_offers_the_lines_values() {
-    let (mut harness, _dir) = keep_on_the_line("palette");
+    let (mut harness, dir) = keep_on_the_line("palette");
     let shell = &mut harness.state_mut().as_mut().unwrap().shell;
     let info = shell
         .session()
@@ -7839,4 +7852,58 @@ fn the_palette_offers_the_lines_values() {
         prompt.inputs.get(path),
         Some(Input::Text(text)) if text.ends_with("world.qc")
     ));
+    // The path typed as the list shows it runs on the file it names.
+    if let Some(Input::Text(text)) = prompt.inputs.get_mut(path) {
+        "world.qc".clone_into(text);
+    }
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let shell = harness.state().as_ref().unwrap().shell();
+    assert!(!shell.palette.is_open(), "{:?}", shell.palette.error());
+    assert!(
+        shell
+            .session()
+            .context()
+            .workbench
+            .open()
+            .is_some_and(|file| file.path().ends_with("world.qc"))
+    );
+    // Only the field that has the keyboard lists its values: map.brush_create's entity and
+    // texture fields both have them.
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell
+        .execute("map.open", json!({ "path": dir.join("maps/keep.map") }))
+        .unwrap();
+    let info = shell
+        .session()
+        .registry()
+        .get("map.brush_create")
+        .unwrap()
+        .clone();
+    shell.palette.ask(&info);
+    harness.run();
+    harness.run();
+    let lists = |harness: &Harness<'static, Option<App>>| {
+        harness
+            .query_all_by_role_and_label(Role::ListBox, Text::CommandLineValues.get())
+            .count()
+    };
+    assert_eq!(
+        lists(&harness),
+        0,
+        "max, which has the keyboard, has no values"
+    );
+    for field in ["entity", "texture"] {
+        harness
+            .get_by_role_and_label(Role::TextInput, field)
+            .click();
+        harness.run();
+        harness.run();
+        assert_eq!(lists(&harness), 1, "only {field}'s");
+    }
+    harness
+        .get_by_role_and_label(Role::ListBox, Text::CommandLineValues.get())
+        .query_all_by_label("floor")
+        .next()
+        .unwrap();
 }

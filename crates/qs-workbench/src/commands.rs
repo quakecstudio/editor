@@ -402,7 +402,8 @@ struct CloseFile;
 impl<C: HasWorkbench + 'static> Command<C> for CloseFile {
     const ID: &'static str = CLOSE_FILE;
     const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
-    const SUMMARY: &'static str = "Closes a file's tab, opening the tab beside it when it was         the open file; its unsaved text is kept.";
+    const SUMMARY: &'static str = "Closes a file's tab, opening the tab beside it when it was \
+        the open file; its unsaved text is kept.";
     type Params = CloseFileParams;
     type Output = ();
     type Error = WorkbenchError;

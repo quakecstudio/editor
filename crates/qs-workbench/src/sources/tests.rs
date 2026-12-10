@@ -50,7 +50,8 @@ fn labels(offers: &[Offer]) -> Vec<&str> {
 }
 
 // No spec statement: L-119: each source is answered from a fixture project with a map open:
-// its compiled files and its maps by path from the root, the map's entities by number with
+// its compiled files and its maps by path from the root, no hidden folder or link walked,
+// the map's entities by number with
 // their classnames, the classnames and symbols its code defines, and the map's textures
 #[test]
 fn each_source_answers_from_the_project_and_the_open_map() {
@@ -67,6 +68,12 @@ fn each_source_answers_from_the_project_and_the_open_map() {
     .unwrap();
     std::fs::create_dir_all(dir.join("maps")).unwrap();
     std::fs::copy(&map, dir.join("maps/other.map")).unwrap();
+    // A folder named with a leading dot is passed over, and a link is not followed: this one
+    // loops back to the root.
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::copy(&map, dir.join(".git/hidden.map")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&dir, dir.join("maps/loop")).unwrap();
     let mut session = open(Path::new(&map));
     // Nothing of the project before one is open, but the open map's own.
     assert!(offered(&mut session, ValueSource::ProjectFiles).is_empty());

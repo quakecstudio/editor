@@ -399,7 +399,7 @@ impl<C: HasPreview + 'static> Command<C> for MapPortalsCommand {
 pub struct PlayFromHereParams {
     /// Where the player's eye goes: the map view's camera. The player's origin is
     /// `view_ofs` below it, moved up or down to the nearest place its box fits. When not
-    /// given the player starts where the map's own first `info_player_start` stands, as
+    /// given, the player starts where the map's own first `info_player_start` stands, as
     /// the game starts the map; a map with none is refused.
     #[serde(default)]
     pub eye: Option<[f64; 3]>,

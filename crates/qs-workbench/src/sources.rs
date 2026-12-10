@@ -59,15 +59,22 @@ pub trait WorkspaceSources: HasWorkbench {
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
             };
+            // As `map.game_files` walks a folder: a link is not followed, so the walk ends,
+            // and a folder named with a leading `.`, such as `.git`, is passed over.
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.is_dir() {
-                    dirs.push(path);
-                } else if path
-                    .extension()
-                    .is_some_and(|ending| ending.eq_ignore_ascii_case(MAP_ENDING))
-                {
-                    found.push(path);
+                let hidden = entry.file_name().to_string_lossy().starts_with('.');
+                match entry.file_type() {
+                    Ok(kind) if kind.is_dir() && !hidden => dirs.push(path),
+                    Ok(kind)
+                        if kind.is_file()
+                            && path
+                                .extension()
+                                .is_some_and(|ending| ending.eq_ignore_ascii_case(MAP_ENDING)) =>
+                    {
+                        found.push(path);
+                    }
+                    Ok(_) | Err(_) => {}
                 }
             }
         }

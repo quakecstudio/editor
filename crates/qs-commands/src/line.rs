@@ -10,7 +10,7 @@
 use serde_json::{Map, Value};
 
 use crate::palette::search;
-use crate::params::{Field, FieldKind, Input, ParamError, SourceValues, fields, object, plain};
+use crate::params::{Field, FieldKind, Input, Offers, ParamError, fields, object, plain};
 use crate::registry::{CommandInfo, Registry};
 
 /// What the line asks for next: one parameter of the command being entered.
@@ -155,24 +155,17 @@ impl CommandLine {
     }
 
     /// What `typed` may be completed to: the ids of the commands it names while none is being
-    /// entered, and while a parameter is asked for the values offered for it
-    /// ([`Field::offers`]): its choices, or what `answers` holds of its source.
+    /// entered, and while a parameter is asked for the choices of a fixed set that hold it.
+    /// The values of a workspace source are offered by [`crate::Session::offers`].
     #[must_use]
-    pub fn completions<C: 'static>(
-        &self,
-        registry: &Registry<C>,
-        answers: &mut dyn SourceValues,
-        typed: &str,
-    ) -> Vec<String> {
+    pub fn completions<C: 'static>(&self, registry: &Registry<C>, typed: &str) -> Vec<String> {
         match self.prompt() {
             None => registry
                 .named(typed)
                 .into_iter()
                 .map(|info| info.id().as_str().to_owned())
                 .collect(),
-            Some(prompt) => prompt
-                .field
-                .offers(answers)
+            Some(prompt) => Offers(prompt.field.kind.choices())
                 .narrowed(typed)
                 .into_iter()
                 .map(|offer| offer.value.clone())

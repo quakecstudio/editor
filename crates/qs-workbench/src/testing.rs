@@ -37,8 +37,7 @@ pub struct RunTestsParams {
     /// Only the tests whose name contains this (QCT-1.3); every test when absent.
     #[serde(default)]
     pub filter: Option<String>,
-    /// The game folder scenario tests play over; the first install found when absent
-    /// (QCT-3.1).
+    /// The game folder scenario tests play over (QCT-3.1); the first install found when absent.
     #[serde(default)]
     pub game: Option<PathBuf>,
 }

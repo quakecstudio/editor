@@ -17,7 +17,7 @@ use eframe::egui::{
     Role, Sense, TextEdit, Ui, Vec2, WidgetInfo, accesskit,
 };
 use qs_commands::palette::{PaletteMatch, search};
-use qs_commands::params::{self, Field, FieldKind, Input, Offers, SourceValues, plain};
+use qs_commands::params::{self, Field, FieldKind, Input, Offer, Offers, SourceValues, plain};
 use qs_commands::{CommandId, CommandInfo, Precondition, Preconditions, Session};
 use qs_workbench::TASK_RUN;
 use qs_workbench::terminal::{RunTaskParams, TaskInfo};
@@ -48,9 +48,11 @@ pub struct Prompt {
     pub fields: Vec<Field>,
     /// What has been entered in each, in the same order.
     pub inputs: Vec<Input>,
-    /// The values offered for each, in the same order, read from the workspace when the form
-    /// first shows (L-119); `None` until then.
-    values: Option<Vec<Offers>>,
+    /// The values offered for each, in the same order (L-119): read from the workspace when
+    /// the form shows and again when the field takes the keyboard; `None` until then.
+    values: Vec<Option<Offers>>,
+    /// The text field whose values are listed below it: the one that last took the keyboard.
+    listing: Option<usize>,
 }
 
 /// The palette's state.
@@ -125,10 +127,12 @@ impl Palette {
         if !self.open {
             return None;
         }
-        if let Some(prompt) = &mut self.prompt
-            && prompt.values.is_none()
-        {
-            prompt.values = Some(prompt.fields.iter().map(|f| session.offers(f)).collect());
+        if let Some(prompt) = &mut self.prompt {
+            for (field, values) in prompt.fields.iter().zip(&mut prompt.values) {
+                if values.is_none() {
+                    *values = Some(session.offers(field));
+                }
+            }
         }
         let mut chosen = None;
         egui::Area::new(id)
@@ -287,13 +291,17 @@ impl Palette {
         if fields.is_empty() {
             return Some((info.id().clone(), Value::Object(serde_json::Map::new())));
         }
-        let inputs = fields.iter().map(|f| Input::empty(&f.kind)).collect();
+        let inputs: Vec<Input> = fields.iter().map(|f| Input::empty(&f.kind)).collect();
+        let listing = inputs
+            .iter()
+            .position(|input| matches!(input, Input::Text(_)));
         self.prompt = Some(Prompt {
             id: info.id().clone(),
             summary: info.summary(),
+            values: vec![None; fields.len()],
             fields,
             inputs,
-            values: None,
+            listing,
         });
         self.error = None;
         self.focus = true;
@@ -322,15 +330,21 @@ impl Palette {
             .iter()
             .position(|input| matches!(input, Input::Text(_)));
         let focus = std::mem::take(&mut self.focus);
-        let none = Offers::default();
         for (index, (field, input)) in prompt.fields.iter().zip(&mut prompt.inputs).enumerate() {
             let offers = prompt
                 .values
-                .as_ref()
-                .and_then(|values| values.get(index))
-                .unwrap_or(&none);
+                .get(index)
+                .and_then(Option::as_ref)
+                .filter(|_| prompt.listing == Some(index));
             let focus = focus && first_text == Some(index);
-            theme.field_ui(ui, focus, field, input, offers);
+            let taken = theme.field_ui(ui, focus, field, input, offers);
+            // A field that takes the keyboard lists its values, read again from the workspace.
+            if taken == Keyboard::Taken && prompt.listing != Some(index) {
+                prompt.listing = Some(index);
+                if let Some(values) = prompt.values.get_mut(index) {
+                    *values = None;
+                }
+            }
         }
         ui.separator();
         let mut run = enter;
@@ -345,7 +359,19 @@ impl Palette {
             return None;
         }
         if run {
-            match params::object(&prompt.fields, &prompt.inputs) {
+            // A value typed as its list shows it is the value it was offered as (L-119).
+            let inputs: Vec<Input> = prompt
+                .inputs
+                .iter()
+                .zip(&prompt.values)
+                .map(|(input, values)| match (input, values) {
+                    (Input::Text(text), Some(values)) => {
+                        Input::Text(values.resolved(text).to_owned())
+                    }
+                    (other, _) => other.clone(),
+                })
+                .collect();
+            match params::object(&prompt.fields, &inputs) {
                 Ok(value) => {
                     let id = prompt.id.clone();
                     self.prompt = Some(prompt);
@@ -503,7 +529,8 @@ impl Theme {
     /// with its note, in a list box of values; a click on one enters it.
     fn offers_ui(&self, ui: &mut Ui, text: &mut String, offers: &Offers) {
         let narrowed = offers.narrowed(text);
-        if narrowed.is_empty() || narrowed.first().is_some_and(|o| o.value == *text) {
+        let entered = |o: &&Offer| o.value == *text || o.label() == text.as_str();
+        if narrowed.is_empty() || narrowed.first().is_some_and(entered) {
             return;
         }
         let mut taken = None;
@@ -539,8 +566,9 @@ impl Theme {
         focus: bool,
         field: &Field,
         input: &mut Input,
-        offers: &Offers,
-    ) {
+        offers: Option<&Offers>,
+    ) -> Keyboard {
+        let mut keyboard = Keyboard::Kept;
         ui.horizontal(|ui| {
             ui.label(mono(&field.name, self.color(Token::Text)));
             if field.required {
@@ -598,11 +626,26 @@ impl Theme {
                 if focus {
                     response.request_focus();
                 }
-                self.offers_ui(ui, text, offers);
+                if response.gained_focus() {
+                    keyboard = Keyboard::Taken;
+                }
+                if let Some(offers) = offers {
+                    self.offers_ui(ui, text, offers);
+                }
             }
             (_, Input::Choice(_) | Input::Bool(_)) => {}
         }
+        keyboard
     }
+}
+
+/// Whether a parameter's field took the keyboard this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Keyboard {
+    /// It did: its values are read again and listed below it.
+    Taken,
+    /// It did not.
+    Kept,
 }
 
 /// Whether every word of `query` is in the task's Run task row, ignoring case; an empty query

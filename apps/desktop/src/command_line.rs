@@ -13,6 +13,8 @@
 //!
 //! Every string comes from [`crate::strings`]; a test fails on a string literal here.
 
+use core::cell::RefCell;
+
 use eframe::egui::{self, Id, Key, Modifiers, RichText, TextEdit, Ui, accesskit};
 #[cfg(test)]
 use qs_commands::line::Prompt;
@@ -73,6 +75,9 @@ pub(crate) struct CommandLineView {
     /// The values offered for the parameter asked for (L-119), read from the workspace when
     /// it is first asked for.
     values: Offers,
+    /// The values last narrowed, and the text they were narrowed for: the list is drawn and
+    /// read by the keys in one frame, and a source may hold thousands of values.
+    narrowed: RefCell<Option<(String, Vec<Offer>)>>,
 }
 
 impl CommandLineView {
@@ -97,7 +102,7 @@ impl CommandLineView {
     /// Gives up the command being entered and what is typed, as Escape in the field does.
     pub(crate) fn give_up(&mut self) {
         self.line.cancel();
-        self.values = Offers::default();
+        self.set_values(Offers::default());
         self.typed.clear();
         self.note = None;
         self.recalled = None;
@@ -287,6 +292,12 @@ impl CommandLineView {
         self.mark_moved = MarkMoved::No;
     }
 
+    /// Puts `values` in place of the values offered, dropping those narrowed from the last.
+    fn set_values(&mut self, values: Offers) {
+        self.values = values;
+        *self.narrowed.get_mut() = None;
+    }
+
     /// What is offered for what is typed, best first: while a parameter is asked for, the
     /// values offered for it that hold what is typed, all of them with nothing typed (L-119);
     /// else the ids of the commands it names or finds, none with nothing typed. Nothing while
@@ -296,12 +307,20 @@ impl CommandLineView {
             return Vec::new();
         }
         if self.line.prompt().is_some() {
-            return self
+            let mut narrowed = self.narrowed.borrow_mut();
+            if let Some((typed, offers)) = narrowed.as_ref()
+                && *typed == self.typed
+            {
+                return offers.clone();
+            }
+            let offers: Vec<Offer> = self
                 .values
                 .narrowed(&self.typed)
                 .into_iter()
                 .cloned()
                 .collect();
+            *narrowed = Some((self.typed.clone(), offers.clone()));
+            return offers;
         }
         if self.typed.trim().is_empty() {
             return Vec::new();
@@ -474,6 +493,10 @@ impl CommandLineView {
         // lines entered before, and Down then comes forward through them to what was typed.
         if up {
             match self.marked.checked_sub(1) {
+                // Up from the first value marked leaves the list, the value typed kept.
+                None if self.line.prompt().is_some() && self.mark_moved == MarkMoved::Yes => {
+                    self.mark_moved = MarkMoved::No;
+                }
                 Some(above) if !offers.is_empty() => {
                     self.marked = above;
                     self.mark_moved = MarkMoved::Yes;
@@ -530,6 +553,13 @@ impl CommandLineView {
             self.typed = typed;
             return None;
         }
+        // A value typed as the list shows it, a file by its path from the root, is the value
+        // it was offered as (L-119).
+        let typed = if self.line.prompt().is_some() {
+            self.values.resolved(&typed).to_owned()
+        } else {
+            typed
+        };
         let entered = self.line.enter(session.registry(), &typed);
         let command = match &entered {
             Entered::Ask(prompt) => Some(prompt.command.as_str()),
@@ -541,18 +571,18 @@ impl CommandLineView {
             .and_then(|info| session.unmet_precondition(info))
         {
             self.line.cancel();
-            self.values = Offers::default();
+            self.set_values(Offers::default());
             self.note = Some(Note::Problem(Text::unmet(precondition).get().to_owned()));
             return None;
         }
         match entered {
             Entered::Nothing => None,
             Entered::Ask(prompt) => {
-                self.values = session.offers(&prompt.field);
+                self.set_values(session.offers(&prompt.field));
                 None
             }
             Entered::Run { id, params } => {
-                self.values = Offers::default();
+                self.set_values(Offers::default());
                 Some((id, params))
             }
             Entered::Unknown(name) => {
@@ -576,7 +606,7 @@ impl CommandLineView {
     /// Completes what is typed: to the one name it starts, else as far as every name it
     /// starts agrees, listing them.
     fn complete<C: 'static>(&mut self, registry: &Registry<C>) {
-        let names = self.line.completions(registry, &mut (), &self.typed);
+        let names = self.line.completions(registry, &self.typed);
         let Some(first) = names.first() else {
             return;
         };

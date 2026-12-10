@@ -33,7 +33,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`engine.console`](#engineconsole) | Runs a command in the running game's console and answers the lines it printed. |
 | [`engine.inspect`](#engineinspect) | Reads the running game: the edicts in use, one edict's fields, every named global, or the call stack while stopped in a frame. |
 | [`engine.screenshot`](#enginescreenshot) | Writes the frame the running game draws as a PNG, in the project's build/screenshots unless a path is given, and answers where and its size. |
-| [`file.close`](#fileclose) | Closes a file's tab, opening the tab beside it when it was         the open file; its unsaved text is kept. |
+| [`file.close`](#fileclose) | Closes a file's tab, opening the tab beside it when it was the open file; its unsaved text is kept. |
 | [`file.format`](#fileformat) | Formats a QuakeC file: each line indented with tabs to its depth, trailing white space removed. Only white space at the ends of lines changes, so it compiles to the same progs.dat; the file is not saved. |
 | [`file.inlay_hints`](#fileinlay_hints) | Lists a file's inlay hints: the name of the parameter each argument of a call is passed as. |
 | [`file.open`](#fileopen) | Opens a file in the editor, with the caret at a byte offset or at the start. |
@@ -766,7 +766,7 @@ Parameters:
   "properties": {
     "line": {
       "default": null,
-      "description": "The line, from 1; without it the window asks for one.",
+      "description": "The line, from 1; the window asks for one when absent.",
       "format": "uint32",
       "minimum": 0,
       "type": [
@@ -1044,7 +1044,7 @@ Parameters:
 
 ## `file.close`
 
-Closes a file's tab, opening the tab beside it when it was         the open file; its unsaved text is kept.
+Closes a file's tab, opening the tab beside it when it was the open file; its unsaved text is kept.
 
 Parameters:
 
@@ -7282,7 +7282,7 @@ Parameters:
     },
     "eye": {
       "default": null,
-      "description": "Where the player's eye goes: the map view's camera. The player's origin is\n`view_ofs` below it, moved up or down to the nearest place its box fits. When not\ngiven the player starts where the map's own first `info_player_start` stands, as\nthe game starts the map; a map with none is refused.",
+      "description": "Where the player's eye goes: the map view's camera. The player's origin is\n`view_ofs` below it, moved up or down to the nearest place its box fits. When not\ngiven, the player starts where the map's own first `info_player_start` stands, as\nthe game starts the map; a map with none is refused.",
       "items": {
         "format": "double",
         "type": "number"
@@ -10298,7 +10298,7 @@ Parameters:
     },
     "game": {
       "default": null,
-      "description": "The game folder scenario tests play over; the first install found when absent\n(QCT-3.1).",
+      "description": "The game folder scenario tests play over (QCT-3.1); the first install found when absent.",
       "type": [
         "string",
         "null"

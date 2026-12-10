@@ -304,7 +304,7 @@ asking!(
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GoToLineParams {
-    /// The line, from 1; without it the window asks for one.
+    /// The line, from 1; the window asks for one when absent.
     #[serde(default)]
     pub line: Option<u32>,
 }

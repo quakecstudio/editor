@@ -135,6 +135,8 @@ fn a_field_says_its_kind_default_and_source() {
     };
     assert!(described("The limit; 100 Without\n    it."));
     assert!(described("Every entity with none."));
+    assert!(described("When absent, the first is used."));
+    assert!(!described("Brushes with none of their faces textured."));
     assert!(described("One is drawn when none is given."));
     assert!(!described("The limit."));
 }
@@ -191,13 +193,34 @@ fn the_values_offered_narrow_as_they_are_typed() {
         ["world", "/p/src/world.qc"],
         "a start of the label or the value first"
     );
+    // A note is searched only when no label or value holds what is typed.
+    let entities = Offers(vec![
+        Offer::noted("0", Some("worldspawn".to_owned())),
+        Offer::noted("1", Some("light".to_owned())),
+        Offer::noted("12", Some("light_torch".to_owned())),
+    ]);
+    assert_eq!(narrowed(&entities, "light"), ["1", "12"]);
+    assert_eq!(
+        narrowed(&entities, "1"),
+        ["1", "12"],
+        "the numbers, not the notes"
+    );
+    assert!(narrowed(&entities, "door").is_empty());
+    // A value typed as its label is the value the command is given.
+    assert_eq!(shown.resolved("src/world.qc"), "/p/src/world.qc");
+    assert_eq!(shown.resolved(" src/world.qc "), "/p/src/world.qc");
+    assert_eq!(
+        shown.resolved("src/new.qc"),
+        "src/new.qc",
+        "anything else as typed"
+    );
     let mut line = CommandLine::new();
     assert!(
-        line.completions(&registry, &mut Files, "doc.pi")
+        line.completions(&registry, "doc.pi")
             .contains(&"doc.pick".to_owned())
     );
     assert!(matches!(line.enter(&registry, "doc.pick"), Entered::Ask(_)));
-    assert_eq!(line.completions(&registry, &mut Files, "l"), ["left"]);
+    assert_eq!(line.completions(&registry, "l"), ["left"]);
 }
 
 // No spec statement: L-119: a value outside a fixed set is refused with the values it may take,

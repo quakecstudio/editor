@@ -17,7 +17,8 @@ pub const SOURCE_KEY: &str = "x-source";
 
 /// The words in a parameter's description that say what leaving it empty does, when its schema
 /// gives no default value: "the start of the file when absent", "16 when not given", "100
-/// without it", "every entity with none". They are found in any case, across a line break.
+/// without it", "every entity with none". They are found in any case, across a line break,
+/// at the end of a clause.
 const EMPTY_SAYS: [&str; 5] = [
     "when absent",
     "when not given",
@@ -25,6 +26,20 @@ const EMPTY_SAYS: [&str; 5] = [
     "without it",
     "with none",
 ];
+
+/// What may follow [`EMPTY_SAYS`]' words: the end of a clause, so "with none." says what an
+/// empty value does and "with none of their faces" does not.
+const CLAUSE_ENDS: [char; 3] = ['.', ',', ';'];
+
+/// Whether `says` is in `words` at the end of a clause: before `.`, `,`, `;` or the end.
+fn ends_a_clause(words: &str, says: &str) -> bool {
+    words.match_indices(says).any(|(at, _)| {
+        words
+            .get(at.saturating_add(says.len())..)
+            .and_then(|rest| rest.chars().next())
+            .is_none_or(|next| CLAUSE_ENDS.contains(&next))
+    })
+}
 
 /// Where the values of a parameter that takes a name of something in the workspace come from,
 /// which the workspace answers ([`SourceValues`]). None is a closed set: a value not offered,
@@ -34,9 +49,11 @@ const EMPTY_SAYS: [&str; 5] = [
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ValueSource {
-    /// The open project's files, by path from its root.
+    /// The source files the open project compiles, shown by path from its root. A file it
+    /// does not compile, such as a new one, is typed.
     ProjectFiles,
-    /// The project's maps, by path from its root.
+    /// The `.map` files under the project's root, shown by path from it; folders whose name
+    /// starts with `.` are passed over, and links are not followed.
     Maps,
     /// The open map's entities, by number.
     Entities,
@@ -128,16 +145,33 @@ impl Offer {
         self.shown.as_deref().unwrap_or(&self.value)
     }
 
-    /// Whether what it is shown as, or its value, holds `typed`, already lowercased, and
-    /// whether either starts with it.
-    fn holds(&self, typed: &str) -> (bool, bool) {
+    /// How well it matches `typed`, already lowercased: its label or value starting with it,
+    /// holding it, or only its note holding it; `None` when nothing of it holds it.
+    fn rank(&self, typed: &str) -> Option<Match> {
         let label = self.label().to_lowercase();
         let value = self.value.to_lowercase();
-        (
-            label.contains(typed) || value.contains(typed),
-            label.starts_with(typed) || value.starts_with(typed),
-        )
+        if label.starts_with(typed) || value.starts_with(typed) {
+            Some(Match::Starts)
+        } else if label.contains(typed) || value.contains(typed) {
+            Some(Match::Holds)
+        } else {
+            self.note
+                .as_ref()
+                .filter(|note| note.to_lowercase().contains(typed))
+                .map(|_| Match::Note)
+        }
     }
+}
+
+/// How an offer matches what is typed, best first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Match {
+    /// Its label or value starts with it.
+    Starts,
+    /// Its label or value holds it.
+    Holds,
+    /// Only its note holds it: an entity found by its classname.
+    Note,
 }
 
 /// The values offered for one parameter, in the order to offer them.
@@ -145,18 +179,33 @@ impl Offer {
 pub struct Offers(pub Vec<Offer>);
 
 impl Offers {
-    /// Those whose label or value holds `typed`, ignoring case: those that start with it
-    /// first, then the rest, each in their order. Nothing typed keeps them all.
+    /// Those that hold `typed`, ignoring case: those whose label or value starts with it
+    /// first, then those whose label or value holds it, each in their order. When none
+    /// does, those whose note holds it, as an entity typed by its classname. Nothing typed
+    /// keeps them all.
     #[must_use]
     pub fn narrowed(&self, typed: &str) -> Vec<&Offer> {
         let typed = typed.trim().to_lowercase();
-        let (mut starting, holding): (Vec<&Offer>, Vec<&Offer>) = self
+        let mut ranked: Vec<(Match, &Offer)> = self
             .0
             .iter()
-            .filter(|offer| offer.holds(&typed).0)
-            .partition(|offer| offer.holds(&typed).1);
-        starting.extend(holding);
-        starting
+            .filter_map(|offer| offer.rank(&typed).map(|rank| (rank, offer)))
+            .collect();
+        ranked.sort_by_key(|&(rank, _)| rank);
+        if ranked.iter().any(|&(rank, _)| rank != Match::Note) {
+            ranked.retain(|&(rank, _)| rank != Match::Note);
+        }
+        ranked.into_iter().map(|(_, offer)| offer).collect()
+    }
+
+    /// What the command is given for `typed`: the value of the offer shown as `typed`, as a
+    /// project's file typed by the path the list shows; else `typed` itself.
+    #[must_use]
+    pub fn resolved<'a>(&'a self, typed: &'a str) -> &'a str {
+        self.0
+            .iter()
+            .find(|offer| offer.label() == typed.trim())
+            .map_or(typed, |offer| offer.value.as_str())
     }
 }
 
@@ -245,7 +294,7 @@ impl Field {
                     .collect::<Vec<_>>()
                     .join(" ")
                     .to_lowercase();
-                EMPTY_SAYS.iter().any(|says| words.contains(says))
+                EMPTY_SAYS.iter().any(|says| ends_a_clause(&words, says))
             })
     }
 
