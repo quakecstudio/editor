@@ -29,11 +29,18 @@ use qc_vm::convert::{double_to_float, double_to_int, int_to_float};
 use qc_edict::SoundEntity;
 
 mod demo;
+mod hexen2;
 mod quakeworld;
 
 pub use self::quakeworld::{
     PlayerNum, QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT,
     SKIN_WIDTH, SkinFault, SkinPic, Stage,
+};
+
+pub use self::hexen2::{
+    BE_ON, ClientEffect, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_MAX_STATIC_ENTITIES, Hexen2,
+    Hexen2Entity, IntermissionScreen, Looks, ParticleRequest, Stream, StreamKind, StreamOwner,
+    StringLine,
 };
 
 pub use demo::{
@@ -475,6 +482,13 @@ pub enum ParseError {
     /// The prediction's player move reached a clipnode outside its hull, `Sys_Error`
     /// (QW-14.14).
     Predict(String),
+    /// Hexen II's `CL_ParseServerMessage: Server is protocol <n> instead of 19 or 20`
+    /// (H2-18.1).
+    ServerProtocol(i32),
+    /// Hexen II's `CL_ParseEffect: bad type` (H2-18.10).
+    Effect(i32),
+    /// Hexen II's `CL_SetupIntermission: Bad intermission number <n>` (H2-18.9).
+    Intermission(i32),
 }
 
 impl core::fmt::Display for ParseError {
@@ -505,6 +519,14 @@ impl core::fmt::Display for ParseError {
                 write!(f, "CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES")
             }
             Self::Predict(why) => write!(f, "{why}"),
+            Self::ServerProtocol(v) => write!(
+                f,
+                "CL_ParseServerMessage: Server is protocol {v} instead of 19 or 20"
+            ),
+            Self::Effect(n) => write!(f, "CL_ParseEffect: bad type ({n})"),
+            Self::Intermission(n) => {
+                write!(f, "CL_SetupIntermission: Bad intermission number {n}")
+            }
         }
     }
 }
@@ -634,6 +656,18 @@ pub enum Event {
     /// `Host_WriteConfiguration`: the host writes its configuration, as QuakeWorld's
     /// `CL_ParseServerData` asks before a new game directory (QW-24.6).
     WriteConfiguration,
+    /// Hexen II's `svc_sound_update_pos`, `S_UpdateSoundPos` (H2-18.6): the sound playing on
+    /// the entity's channel moves to the origin.
+    SoundPosition {
+        /// The entity.
+        entity: SoundEntity,
+        /// The channel.
+        channel: i32,
+        /// Where the sound is now.
+        origin: [f32; 3],
+    },
+    /// Hexen II's `svc_midi_name` (H2-18.9): the music to play, `BGM_PlayMIDIorMusic`.
+    Music(Vec<u8>),
     /// QuakeWorld's `snap` in stuffed text, which the server's `snap` stuffs as `cmd snap`:
     /// the host takes a picture of the screen for `SCR_RSShot_f` when
     /// [`Client::remote_screenshot_wanted`] (QW-18.1, QW-18.4).
@@ -935,6 +969,8 @@ pub struct Client {
     protocol: Protocol,
     /// A QuakeWorld client's own state (QW-14), `None` for Quake's.
     quake_world: Option<Box<QuakeWorld>>,
+    /// A Hexen II client's own state (H2-18), `None` for Quake's.
+    hexen2: Option<Box<Hexen2>>,
     /// QuakeSpasm's `dev_stats` and `dev_peakstats` (VIEW-7.10).
     dev: DevStats,
     /// The warnings the counts gave since the last frame's events (VIEW-7.13).
@@ -1019,6 +1055,7 @@ impl Client {
             showteamscores: Scores::Hidden,
             teamplay: 0.0,
             quake_world: None,
+            hexen2: None,
             dev: DevStats::default(),
             dev_warnings: Vec::new(),
             world: None,
@@ -1077,7 +1114,10 @@ impl Client {
                 }
                 client
             }
-            None => Self::new(self.game),
+            None => match self.hexen2.as_deref() {
+                Some(h2) => Self::hexen2(h2.edition()),
+                None => Self::new(self.game),
+            },
         }
     }
 
@@ -1547,11 +1587,16 @@ impl Client {
             return self.frame_quakeworld(frametime, packets, models, rand);
         }
         self.advance(frametime);
+        self.start_frame_hexen2();
         let mut events = Vec::new();
         for packet in packets {
             // VIEW-7.4: "`cl.last_received_message = realtime;`" for each message read.
             self.screen.received();
-            self.read_message(packet, models, rand, &mut events)?;
+            if self.hexen2.is_some() {
+                self.read_message_hexen2(packet, models, rand, &mut events)?;
+            } else {
+                self.read_message(packet, models, rand, &mut events)?;
+            }
         }
         self.finish_frame(rand, &mut events);
         Ok(events)
@@ -2190,8 +2235,19 @@ impl Client {
         self.scores = vec![Score::default(); self.maxclients];
         self.gametype = r.byte();
         self.levelname = r.string();
-        // CLIENT-1.7: "separate the printfs so the server message can have a color": the
-        // divider, then the level's name after the colour byte 2.
+        self.print_level(events);
+        let model_names = r
+            .precache_names(CLIENT_MAX_MODELS)
+            .ok_or(ParseError::TooManyPrecaches)?;
+        let sound_names = r
+            .precache_names(CLIENT_MAX_SOUNDS)
+            .ok_or(ParseError::TooManyPrecaches)?;
+        self.load_precaches(models, model_names, sound_names, events)
+    }
+
+    /// CLIENT-1.7: "separate the printfs so the server message can have a color": the divider,
+    /// then the level's name after the colour byte 2.
+    fn print_level(&self, events: &mut Vec<Event>) {
         let mut divider = b"\n\n\x1d".to_vec();
         divider.extend([DIVIDER_MIDDLE; DIVIDER_LENGTH]);
         divider.extend(b"\x1f\n\n");
@@ -2200,28 +2256,17 @@ impl Client {
         name.extend_from_slice(&self.levelname);
         name.push(b'\n');
         events.push(Event::Print(name));
-        let mut model_names = Vec::new();
-        loop {
-            let name = r.string();
-            if name.is_empty() {
-                break;
-            }
-            if model_names.len().saturating_add(1) >= CLIENT_MAX_MODELS {
-                return Err(ParseError::TooManyPrecaches);
-            }
-            model_names.push(String::from_utf8_lossy(&name).into_owned());
-        }
-        let mut sound_names = Vec::new();
-        loop {
-            let name = r.string();
-            if name.is_empty() {
-                break;
-            }
-            if sound_names.len().saturating_add(1) >= CLIENT_MAX_SOUNDS {
-                return Err(ParseError::TooManyPrecaches);
-            }
-            sound_names.push(String::from_utf8_lossy(&name).into_owned());
-        }
+    }
+
+    /// The end of `CL_ParseServerInfo` (CLIENT-1.1): each of `model_names` loaded as model 1
+    /// on, the sounds counted, the world made entity 0's model and the new map announced.
+    fn load_precaches(
+        &mut self,
+        models: &mut dyn Models,
+        model_names: Vec<String>,
+        sound_names: Vec<String>,
+        events: &mut Vec<Event>,
+    ) -> Result<(), ParseError> {
         self.models = vec![None];
         self.model_names = vec![String::new()];
         self.model_names.extend(model_names.iter().cloned());

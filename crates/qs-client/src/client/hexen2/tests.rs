@@ -1,0 +1,1059 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Hexen II's client messages (H2-18), each written as uHexen2's server writes it.
+
+#![expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::float_cmp,
+    clippy::float_cmp_const,
+    reason = "test code: a failed unwrap or index is a failed test; the numbers are exact"
+)]
+
+use qc_builtins::hexen2_effects::EffectParams;
+use qs_sim::protocol::hexen2::{
+    SVC_CLEAR_EDICTS, SVC_CLEAR_VIEW_FLAGS, SVC_END_EFFECT, SVC_MIDI_NAME, SVC_MOD_NAME,
+    SVC_PARTICLE_EXPLOSION, SVC_PARTICLE2, SVC_PARTICLE3, SVC_PARTICLE4, SVC_PLAQUE,
+    SVC_RAINEFFECT, SVC_REFERENCE, SVC_SET_VIEW_FLAGS, SVC_SET_VIEW_TINT, SVC_SETANGLE_INTERPOLATE,
+    SVC_SKYBOX, SVC_SOUND_UPDATE_POS, SVC_START_EFFECT, SVC_TOGGLE_STATBAR, SVC_UPDATE_INV,
+    SVC_UPDATE_KINGOFHILL, SVC_UPDATECLASS,
+};
+use qs_sim::{Message, Overflow};
+use qs_vfs::Hexen2Edition;
+
+use super::super::{
+    SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT, SVC_SERVERINFO, SVC_SETANGLE,
+    SVC_SOUND, SVC_SPAWNBASELINE, SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_TEMP_ENTITY,
+    SVC_UPDATENAME, SVC_UPDATESTAT, SVC_VERSION, TE_LIGHTNING1, TE_SPIKE, TE_WIZSPIKE,
+};
+use super::{BE_ON, Hexen2, ParticleRequest, StreamKind, StringLine};
+use crate::client::{Client, Event, ParseError, SoundRef, stat};
+use crate::models::{ModelInfo, Models, Random};
+
+/// Every model is there, a brush model.
+struct AnyModel;
+
+impl Models for AnyModel {
+    fn describe(&mut self, _name: &str) -> Option<ModelInfo> {
+        Some(ModelInfo::brush())
+    }
+
+    fn load(&mut self, _name: &str) -> Option<Vec<u8>> {
+        Some(Vec::new())
+    }
+}
+
+/// `rand ()` always 0.
+struct NoRand;
+
+impl Random for NoRand {
+    fn rand(&mut self) -> i32 {
+        0
+    }
+}
+
+/// `svc_finale`, `svc_sellscreen` and `svc_cutscene`, which Hexen II's client cannot read.
+const SVC_FINALE: i32 = 31;
+const SVC_SELLSCREEN: i32 = 33;
+const SVC_CUTSCENE: i32 = 35;
+/// The serverinfo's models: the world and three things.
+const MODELS: [&str; 4] = [
+    "maps/demo1.bsp",
+    "models/a.mdl",
+    "models/b.mdl",
+    "models/c.mdl",
+];
+
+fn one(build: impl FnOnce(&mut Message)) -> Vec<u8> {
+    let mut m = Message::new(65536, Overflow::Fatal);
+    build(&mut m);
+    m.take()
+}
+
+/// A serverinfo of `protocol` for `maxclients` and `gametype`, with `MODELS` and one sound,
+/// the king of the hill after the game type when it is given.
+fn serverinfo(protocol: i32, maxclients: i32, gametype: i32, king: Option<i32>) -> Vec<u8> {
+    one(|m| {
+        m.write_byte(SVC_SERVERINFO);
+        m.write_long(protocol);
+        m.write_byte(maxclients);
+        m.write_byte(gametype);
+        if let Some(king) = king {
+            m.write_short(king);
+        }
+        m.write_string(b"Blackmarsh");
+        for model in MODELS {
+            m.write_string(model.as_bytes());
+        }
+        m.write_byte(0);
+        m.write_string(b"misc/a.wav");
+        m.write_byte(0);
+    })
+}
+
+/// The time a message is read at: one frame past the last message's time, which no
+/// `svc_time` moves from 0, so each frame's lerp takes the time back to it.
+const FRAME: f32 = 0.1;
+
+/// One frame of [`FRAME`] reading `bytes`.
+fn read(c: &mut Client, bytes: Vec<u8>) -> Result<Vec<Event>, ParseError> {
+    c.frame(FRAME, &[bytes], &mut AnyModel, &mut NoRand)
+}
+
+/// A client of the registered game that has read a coop serverinfo for two clients.
+fn connected() -> Client {
+    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    read(&mut c, serverinfo(19, 2, 0, None)).unwrap();
+    c
+}
+
+fn h2(c: &Client) -> &Hexen2 {
+    c.hexen2_state().unwrap()
+}
+
+fn prints(events: &[Event]) -> Vec<Vec<u8>> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Print(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An entity update: `bits` with `U_MOREBITS` and `U_MOREBITS2` set as they need, the entity
+/// as a byte, then `fields`.
+fn update(bits: i32, entity: i32, fields: impl FnOnce(&mut Message)) -> Vec<u8> {
+    let mut bits = bits;
+    if bits & !0xffff != 0 {
+        bits |= 1 << 15;
+    }
+    if bits & !0x7f != 0 {
+        bits |= 1;
+    }
+    one(|m| {
+        m.write_byte(0x80 | (bits & 0x7f));
+        if bits & 1 != 0 {
+            m.write_byte((bits >> 8) & 0xff);
+        }
+        if bits & (1 << 15) != 0 {
+            m.write_byte((bits >> 16) & 0xff);
+        }
+        m.write_byte(entity);
+        fields(m);
+    })
+}
+
+/// `svc_spawnbaseline` for `entity` as `SV_CreateBaseline` writes it (H2-13.2): model `model`,
+/// frame 2, colormap 0, skin 1, then the scale, draw flags and absolute light, and the origin.
+fn baseline(entity: i32, model: i32, looks: [i32; 3], origin: [f32; 3]) -> Vec<u8> {
+    one(|m| {
+        m.write_byte(SVC_SPAWNBASELINE);
+        m.write_short(entity);
+        m.write_short(model);
+        m.write_byte(2);
+        m.write_byte(0);
+        m.write_byte(1);
+        for look in looks {
+            m.write_byte(look);
+        }
+        for o in origin {
+            m.write_coord(o);
+            m.write_angle(0.0);
+        }
+    })
+}
+
+// spec H2-18.1: a string reads a byte 255 as text; svc_version takes 18 to 20 and prints it,
+// and refuses any other; svc_finale, svc_sellscreen and svc_cutscene are illegible; the stat
+// bar's toggle reads nothing and the mod's name and skybox are read and dropped
+#[test]
+fn hexen2_reads_its_own_commands() {
+    let mut c = connected();
+    let events = read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_PRINT);
+            m.write_bytes(b"a\xffb\0");
+            m.write_byte(SVC_VERSION);
+            m.write_long(20);
+            m.write_byte(SVC_TOGGLE_STATBAR);
+            m.write_byte(SVC_MOD_NAME);
+            m.write_string(b"music");
+            m.write_byte(SVC_SKYBOX);
+            m.write_string(b"sky");
+            m.write_byte(SVC_PRINT);
+            m.write_string(b"z");
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        prints(&events),
+        [
+            b"a\xffb".to_vec(),
+            b"Server using protocol 20\n".to_vec(),
+            b"z".to_vec()
+        ]
+    );
+    assert_eq!(h2(&c).protocol(), 20);
+    let refused = read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_VERSION);
+            m.write_long(15);
+        }),
+    );
+    assert_eq!(refused, Err(ParseError::ServerProtocol(15)));
+    for cmd in [SVC_FINALE, SVC_SELLSCREEN, SVC_CUTSCENE, 56] {
+        let mut c = connected();
+        assert_eq!(
+            read(&mut c, one(|m| m.write_byte(cmd))),
+            Err(ParseError::Illegible(cmd))
+        );
+    }
+}
+
+// spec H2-18.2: the serverinfo reads the king of the hill after a deathmatch's game type
+// under a protocol above 18, sets the clients and loads the precaches
+#[test]
+fn hexen2_serverinfo_reads_the_king_of_the_hill() {
+    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    let events = read(&mut c, serverinfo(19, 2, 1, Some(5))).unwrap();
+    assert!(events.iter().any(|e| matches!(e, Event::NewMap { .. })));
+    assert_eq!(h2(&c).king_of_hill(), 5);
+    assert_eq!(c.maxclients, 2);
+    assert_eq!(h2(&c).class(1), Some(0));
+    assert_eq!(c.levelname, b"Blackmarsh");
+    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    read(&mut c, serverinfo(18, 1, 1, None)).unwrap();
+    assert_eq!(c.levelname, b"Blackmarsh", "protocol 18 sends no king");
+    assert_eq!(h2(&c).king_of_hill(), 0);
+}
+
+// spec H2-18.2: a protocol not 18 to 20, or a count of clients outside 1 to 16, is printed
+// and the rest of the serverinfo not read, with no error; the clear keeps the king of the hill
+#[test]
+fn hexen2_serverinfo_prints_what_it_refuses() {
+    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    let events = read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_SERVERINFO);
+            m.write_long(15);
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        prints(&events),
+        [b"\nServer returned version 15, not 19 or 20\n".to_vec()]
+    );
+    for maxclients in [0, 17] {
+        let mut c = Client::hexen2(Hexen2Edition::Registered);
+        let events = read(
+            &mut c,
+            one(|m| {
+                m.write_byte(SVC_SERVERINFO);
+                m.write_long(19);
+                m.write_byte(maxclients);
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            prints(&events),
+            [format!("Bad maxclients ({maxclients}) from server\n").into_bytes()]
+        );
+    }
+    let mut c = connected();
+    read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_UPDATE_KINGOFHILL);
+            m.write_short(8);
+        }),
+    )
+    .unwrap();
+    assert_eq!(h2(&c).king_of_hill(), 7);
+    read(&mut c, serverinfo(19, 2, 0, None)).unwrap();
+    assert_eq!(h2(&c).king_of_hill(), 7, "the clear keeps it");
+}
+
+// spec H2-18.2: each precache list holds 511 names; the 512th is printed as too many and the
+// serverinfo read no further
+#[test]
+fn hexen2_serverinfo_holds_511_models() {
+    let names = |n: usize| {
+        (0..n)
+            .map(|i| format!("models/m{i}.mdl"))
+            .collect::<Vec<_>>()
+    };
+    let info = |models: &[String]| {
+        one(|m| {
+            m.write_byte(SVC_SERVERINFO);
+            m.write_long(19);
+            m.write_byte(1);
+            m.write_byte(0);
+            m.write_string(b"L");
+            for model in models {
+                m.write_string(model.as_bytes());
+            }
+            m.write_byte(0);
+            m.write_byte(0);
+        })
+    };
+    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    let events = read(&mut c, info(&names(511))).unwrap();
+    assert!(events.iter().any(|e| matches!(e, Event::NewMap { .. })));
+    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    let mut bytes = info(&names(512));
+    // What follows the 512th name is not read, so it may not be there.
+    bytes.truncate(bytes.len() - 2);
+    let events = read(&mut c, bytes).unwrap();
+    assert_eq!(
+        prints(&events).last(),
+        Some(&b"Server sent too many model precaches\n".to_vec())
+    );
+    assert!(!events.iter().any(|e| matches!(e, Event::NewMap { .. })));
+}
+
+// spec H2-18.3: an update reads U_MOREBITS2's byte, the model as a short, the colour shade,
+// U_SKIN's skin and draw flags and U_SCALE's scale and absolute light; a field without its
+// bit comes from the baseline when frame 0 does not hold the entity
+#[test]
+fn hexen2_update_reads_ravens_fields() {
+    let mut c = connected();
+    read(&mut c, baseline(5, 1, [50, 3, 9], [10.0, 20.0, 30.0])).unwrap();
+    let bits = (1 << 10) | (1 << 19) | (1 << 16) | (1 << 18);
+    read(
+        &mut c,
+        update(bits, 5, |m| {
+            m.write_short(2);
+            m.write_byte(6);
+            m.write_byte(4);
+            m.write_byte(7);
+            m.write_byte(80);
+            m.write_byte(100);
+        }),
+    )
+    .unwrap();
+    let ent = &c.entities[5];
+    assert_eq!((ent.model, ent.skin, ent.frame), (2, 4, 2));
+    assert_eq!(ent.msg_origins[0], [10.0, 20.0, 30.0]);
+    let slot = *h2(&c).entity(5).unwrap();
+    assert_eq!(
+        (
+            slot.looks.colorshade,
+            slot.looks.drawflags,
+            slot.looks.scale,
+            slot.looks.abslight
+        ),
+        (6, 7, 80, 100)
+    );
+    assert_eq!(slot.flags & BE_ON, BE_ON);
+    read(&mut c, update(0, 5, |_| {})).unwrap();
+    let slot = *h2(&c).entity(5).unwrap();
+    assert_eq!(
+        (slot.looks.scale, slot.looks.drawflags, slot.looks.abslight),
+        (50, 3, 9),
+        "the baseline's looks"
+    );
+}
+
+// spec H2-18.3: a player's entity with colour shade 0 takes its player's colours, and with
+// any other the global colormap; a model at 512 is refused
+#[test]
+fn hexen2_update_colours_players_and_refuses_models() {
+    let mut c = connected();
+    read(&mut c, update(1 << 19, 1, |m| m.write_byte(0))).unwrap();
+    assert_eq!(c.entities[1].colormap, 1);
+    read(&mut c, update(1 << 19, 1, |m| m.write_byte(3))).unwrap();
+    assert_eq!(c.entities[1].colormap, 0);
+    assert_eq!(h2(&c).entity(1).unwrap().looks.colorshade, 3);
+    read(&mut c, update(1 << 19, 3, |m| m.write_byte(0))).unwrap();
+    assert_eq!(c.entities[3].colormap, 0, "not a player's slot");
+    assert_eq!(
+        read(&mut c, update(1 << 10, 2, |m| m.write_short(512))),
+        Err(ParseError::BadModel(512))
+    );
+}
+
+// spec H2-18.3: U_NOLERP forces the link
+#[test]
+fn hexen2_update_nolerp_forces_the_link() {
+    let mut c = connected();
+    read(&mut c, update(0, 2, |_| {})).unwrap();
+    read(&mut c, update(0, 2, |_| {})).unwrap();
+    assert!(!c.entities[2].forcelink, "seen last message");
+    read(&mut c, update(1 << 5, 2, |_| {})).unwrap();
+    assert!(c.entities[2].forcelink);
+}
+
+// spec H2-18.3: U_CLEAR_ENT zeroes the entity, its baseline and BE_ON
+#[test]
+fn hexen2_update_clears_the_entity() {
+    let mut c = connected();
+    read(&mut c, baseline(5, 1, [50, 3, 9], [10.0, 20.0, 30.0])).unwrap();
+    read(&mut c, update(1 << 11, 5, |_| {})).unwrap();
+    let slot = *h2(&c).entity(5).unwrap();
+    assert_eq!(slot.flags & BE_ON, 0);
+    assert_eq!(slot.baseline.scale, 0);
+    assert_eq!(c.entities[5].baseline.origin, [0.0; 3]);
+    assert_eq!(c.entities[5].msg_origins[0], [0.0; 3]);
+}
+
+// spec H2-18.4: the client data reads each field only with its bit and keeps the rest; the
+// items become the stale 3, flashing bits 0 and 1 once; the weapon is a short and the ideal
+// roll a char
+#[test]
+fn hexen2_clientdata_keeps_what_is_not_sent() {
+    let mut c = connected();
+    let bits = 1 | (1 << 8) | (1 << 13) | (1 << 14);
+    read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_CLIENTDATA);
+            m.write_short(bits);
+            m.write_byte(30);
+            m.write_byte(0xfb);
+            m.write_byte(77);
+            m.write_short(300);
+        }),
+    )
+    .unwrap();
+    assert_eq!(c.viewheight, 30.0);
+    assert_eq!(h2(&c).idealroll(), -5.0);
+    assert_eq!(c.stats[stat::WEAPON], 300);
+    assert_eq!(c.stats[stat::ARMOR], 77);
+    assert_eq!(c.items, 3);
+    let flashed = c.item_gettime;
+    assert_eq!(&flashed[..3], [FRAME, FRAME, 0.0]);
+    read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_CLIENTDATA);
+            m.write_short(0);
+        }),
+    )
+    .unwrap();
+    assert_eq!(c.viewheight, 30.0, "not sent, kept");
+    assert_eq!(c.stats[stat::WEAPON], 300);
+    assert_eq!(c.item_gettime, flashed, "the items flash once");
+}
+
+// spec H2-18.5: a static entity reads the baseline's fields and draws as them; the 257th is
+// refused
+#[test]
+fn hexen2_statics_read_the_baseline() {
+    let spawn = || {
+        one(|m| {
+            m.write_byte(SVC_SPAWNSTATIC);
+            m.write_short(3);
+            m.write_byte(1);
+            m.write_byte(0);
+            m.write_byte(2);
+            m.write_byte(120);
+            m.write_byte(4);
+            m.write_byte(200);
+            for o in [8.0, 16.0, 24.0] {
+                m.write_coord(o);
+                m.write_angle(90.0);
+            }
+        })
+    };
+    let mut c = connected();
+    read(&mut c, spawn()).unwrap();
+    let ent = &c.statics[0];
+    assert_eq!((ent.model, ent.frame, ent.skin), (3, 1, 2));
+    assert_eq!(ent.origin, [8.0, 16.0, 24.0]);
+    assert_eq!(ent.angles, [90.0; 3]);
+    let looks = h2(&c).static_looks(0).unwrap();
+    assert_eq!(
+        (looks.scale, looks.drawflags, looks.abslight),
+        (120, 4, 200)
+    );
+    for _ in 1..256 {
+        read(&mut c, spawn()).unwrap();
+    }
+    assert_eq!(read(&mut c, spawn()), Err(ParseError::TooManyStatics));
+}
+
+// spec H2-18.6: SND_OVERFLOW adds 256 to the sound; SND_OVERFLOW2 plays nothing; an entity
+// above 600 is refused; svc_sound_update_pos moves the sound on the entity's channel
+#[test]
+fn hexen2_sounds_overflow() {
+    let mut c = connected();
+    let events = read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_SOUND);
+            m.write_byte(4);
+            m.write_short((3 << 3) | 2);
+            m.write_byte(10);
+            for o in [1.0, 2.0, 3.0] {
+                m.write_coord(o);
+            }
+            m.write_byte(SVC_SOUND);
+            m.write_byte(8);
+            m.write_short(3 << 3);
+            m.write_byte(10);
+            m.write_byte(SVC_SOUND_UPDATE_POS);
+            m.write_short((4 << 3) | 1);
+            for o in [5.0, 6.0, 7.0] {
+                m.write_coord(o);
+            }
+        }),
+    )
+    .unwrap();
+    let sounds: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Sound(s) => Some(s.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sounds.len(), 1);
+    assert_eq!(sounds[0].sound, SoundRef::Index(266));
+    assert_eq!(sounds[0].channel, 2);
+    assert_eq!(sounds[0].origin, [1.0, 2.0, 3.0]);
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::SoundPosition { channel: 1, origin, .. } if *origin == [5.0, 6.0, 7.0]
+    )));
+    let far = one(|m| {
+        m.write_byte(SVC_SOUND);
+        m.write_byte(0);
+        m.write_short(601 << 3);
+        m.write_byte(1);
+    });
+    assert_eq!(read(&mut c, far), Err(ParseError::SoundEntity(601)));
+}
+
+// spec H2-18.6: a static sound's number is a byte under protocol 18 and a short above it
+#[test]
+fn hexen2_static_sounds_follow_the_protocol() {
+    let static_sound = |protocol: i32| {
+        let mut c = connected();
+        let events = read(
+            &mut c,
+            one(|m| {
+                m.write_byte(SVC_VERSION);
+                m.write_long(protocol);
+                m.write_byte(SVC_SPAWNSTATICSOUND);
+                for o in [0.0; 3] {
+                    m.write_coord(o);
+                }
+                if protocol == 18 {
+                    m.write_byte(44);
+                } else {
+                    m.write_short(300);
+                }
+                m.write_byte(255);
+                m.write_byte(64);
+            }),
+        );
+        events.unwrap().into_iter().find_map(|e| match e {
+            Event::StaticSound { sound, volume, .. } => Some((sound, volume)),
+            _ => None,
+        })
+    };
+    assert_eq!(static_sound(19), Some((300, 255)));
+    assert_eq!(static_sound(18), Some((44, 255)));
+}
+
+fn reference(frame: i32, sequence: i32) -> Vec<u8> {
+    one(|m| {
+        m.write_byte(SVC_REFERENCE);
+        m.write_byte(frame);
+        m.write_byte(sequence);
+    })
+}
+
+// spec H2-18.7: a new sequence merges the frame built since the last into frame 0, less the
+// removed entities; each entity of frame 0 is on; an update reads its missing fields from
+// frame 0's entry
+#[test]
+fn hexen2_frames_merge_on_a_new_sequence() {
+    let mut c = connected();
+    for n in 2..=3 {
+        read(&mut c, baseline(n, 1, [0, 0, 0], [0.0; 3])).unwrap();
+    }
+    read(&mut c, reference(1, 1)).unwrap();
+    read(
+        &mut c,
+        update((1 << 10) | (1 << 1), 2, |m| {
+            m.write_short(2);
+            m.write_coord(100.0);
+        }),
+    )
+    .unwrap();
+    read(&mut c, update(1 << 10, 3, |m| m.write_short(3))).unwrap();
+    read(&mut c, reference(2, 2)).unwrap();
+    assert_eq!(h2(&c).base_entities(), [(2, 2), (3, 3)]);
+    read(&mut c, update(0, 2, |_| {})).unwrap();
+    assert_eq!(
+        c.entities[2].msg_origins[0][0], 100.0,
+        "frame 0's entry, not the baseline"
+    );
+    read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_CLEAR_EDICTS);
+            m.write_byte(1);
+            m.write_short(3);
+        }),
+    )
+    .unwrap();
+    read(&mut c, reference(3, 3)).unwrap();
+    assert_eq!(h2(&c).base_entities(), [(2, 2)], "3 removed");
+    assert_eq!(h2(&c).entity(2).unwrap().flags & BE_ON, BE_ON);
+    assert_eq!(h2(&c).entity(3).unwrap().flags & BE_ON, 0);
+}
+
+// spec H2-18.8: names keep 31 bytes, a class is a byte, a slot past the clients is refused;
+// the king of the hill is the short less 1; a light style keeps 63 bytes; a stat at 32 is
+// refused
+#[test]
+fn hexen2_scores_and_styles() {
+    let mut c = connected();
+    read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_UPDATENAME);
+            m.write_byte(1);
+            m.write_string(&[b'n'; 40]);
+            m.write_byte(SVC_UPDATECLASS);
+            m.write_byte(1);
+            m.write_byte(4);
+            m.write_byte(SVC_LIGHTSTYLE);
+            m.write_byte(3);
+            m.write_string(&[b'm'; 70]);
+            m.write_byte(SVC_UPDATE_KINGOFHILL);
+            m.write_short(4);
+        }),
+    )
+    .unwrap();
+    assert_eq!(c.scores[1].name, [b'n'; 31]);
+    assert_eq!(h2(&c).class(1), Some(4));
+    assert_eq!(c.lightstyles[3], [b'm'; 63]);
+    assert_eq!(h2(&c).king_of_hill(), 3);
+    let slot = one(|m| {
+        m.write_byte(SVC_UPDATECLASS);
+        m.write_byte(2);
+        m.write_byte(1);
+    });
+    assert_eq!(read(&mut c, slot), Err(ParseError::Scoreboard(2)));
+    let stat = one(|m| {
+        m.write_byte(SVC_UPDATESTAT);
+        m.write_byte(32);
+        m.write_long(1);
+    });
+    assert_eq!(read(&mut c, stat), Err(ParseError::Stat(32)));
+}
+
+// spec H2-18.9: svc_setangle_interpolate moves an eighth of the way, standardising as
+// written: an angle of 200 stays 200, so the view turns from it the short way to 220
+#[test]
+fn hexen2_interpolates_the_view_angles() {
+    let interpolate = |from: [f32; 3], to: [f32; 3]| {
+        let mut c = connected();
+        c.viewangles = from;
+        read(
+            &mut c,
+            one(|m| {
+                m.write_byte(SVC_SETANGLE_INTERPOLATE);
+                for a in to {
+                    m.write_angle(a);
+                }
+            }),
+        )
+        .unwrap();
+        c.viewangles
+    };
+    assert_eq!(
+        interpolate([0.0, -90.0, 200.0], [90.0, 0.0, 0.0]),
+        [11.25, -78.75, 220.0]
+    );
+    assert_eq!(interpolate([720.0, 0.0, 0.0], [0.0; 3]), [0.0; 3]);
+    let mut c = connected();
+    read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_SETANGLE);
+            for a in [10.0, 20.0, 30.0] {
+                m.write_angle(a);
+            }
+        }),
+    )
+    .unwrap();
+    assert!(
+        (c.viewangles[0] - 9.843_75).abs() < 1e-4,
+        "Quake's setangle"
+    );
+}
+
+// spec H2-18.9: the view's draw flags are set and cleared and its tint set; the plaque shows
+// line idx - 1, and 0 none; the music is named; an intermission sets its screen, the bundle's
+// first being 9, and one no server sends is refused
+#[test]
+fn hexen2_view_plaque_music_and_intermission() {
+    let mut c = connected();
+    let events = read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_SET_VIEW_FLAGS);
+            m.write_byte(5);
+            m.write_byte(SVC_CLEAR_VIEW_FLAGS);
+            m.write_byte(4);
+            m.write_byte(SVC_SET_VIEW_TINT);
+            m.write_byte(9);
+            m.write_byte(SVC_PLAQUE);
+            m.write_short(3);
+            m.write_byte(SVC_MIDI_NAME);
+            m.write_string(b"casa1");
+            m.write_byte(SVC_INTERMISSION);
+            m.write_byte(2);
+        }),
+    )
+    .unwrap();
+    assert_eq!(h2(&c).view_looks(), (1, 9));
+    assert_eq!(h2(&c).plaque(), Some(StringLine::new(2)));
+    assert_eq!(h2(&c).midi_name(), b"casa1");
+    assert!(events.contains(&Event::Music(b"casa1".to_vec())));
+    let screen = h2(&c).intermission().unwrap();
+    assert_eq!(
+        (screen.message_index.index(), screen.pic),
+        (396, "gfx/egypt.lmp")
+    );
+    assert_eq!(c.intermission, 2);
+    assert_eq!(c.completed_time, FRAME);
+    read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_PLAQUE);
+            m.write_short(0);
+        }),
+    )
+    .unwrap();
+    assert_eq!(h2(&c).plaque(), None);
+    let finale = |n: i32| {
+        one(|m| {
+            m.write_byte(SVC_INTERMISSION);
+            m.write_byte(n);
+        })
+    };
+    assert_eq!(read(&mut c, finale(12)), Err(ParseError::Intermission(12)));
+    let mut oem = Client::hexen2(Hexen2Edition::Oem);
+    read(&mut oem, serverinfo(19, 1, 0, None)).unwrap();
+    read(&mut oem, finale(1)).unwrap();
+    assert_eq!(oem.intermission, 9);
+}
+
+// spec H2-18.10: svc_update_inv's test byte says which bytes of the masks follow; each field
+// is read in order, a puzzle piece kept to 9 bytes, and the objectives only above protocol 18
+#[test]
+fn hexen2_reads_the_inventory() {
+    let inventory = |protocol: i32| {
+        let mut c = connected();
+        let events = read(
+            &mut c,
+            one(|m| {
+                m.write_byte(SVC_VERSION);
+                m.write_long(protocol);
+                m.write_byte(SVC_UPDATE_INV);
+                m.write_byte(1 | 2 | 32 | 64);
+                m.write_byte(1);
+                m.write_byte(2);
+                m.write_byte(8);
+                m.write_byte(0x40);
+                m.write_short(150);
+                m.write_long(123_456);
+                m.write_string(b"keyofthelibrary");
+                if protocol > 18 {
+                    m.write_long(16);
+                }
+                m.write_byte(SVC_PRINT);
+                m.write_string(b"after");
+            }),
+        )
+        .unwrap();
+        assert_eq!(prints(&events).last(), Some(&b"after".to_vec()));
+        c
+    };
+    let c = inventory(19);
+    let state = h2(&c);
+    assert_eq!(state.inventory("health"), Some(150.0));
+    assert_eq!(state.inventory("experience"), Some(123_456.0));
+    assert_eq!(state.puzzle_pieces()[0], b"keyofthel");
+    assert_eq!(state.info_masks(), [16, 0]);
+    let c = inventory(18);
+    assert_eq!(h2(&c).info_masks(), [0, 0]);
+}
+
+// spec H2-18.10: an effect is read by its type's shape into its slot, the smoke's frame only
+// above protocol 18; the end frees the slot; a type no case names is refused
+#[test]
+fn hexen2_reads_effects() {
+    let mut c = connected();
+    read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_START_EFFECT);
+            m.write_byte(3);
+            m.write_byte(3);
+            for o in [1.0, 2.0, 3.0] {
+                m.write_coord(o);
+            }
+            m.write_float(250.0);
+        }),
+    )
+    .unwrap();
+    let effect = h2(&c).effect(3).unwrap();
+    assert_eq!(effect.kind, 3);
+    assert_eq!(
+        effect.params,
+        Some(EffectParams::Quake {
+            origin: [1.0, 2.0, 3.0],
+            radius: 250.0
+        })
+    );
+    let smoke = |protocol: i32| {
+        let mut c = connected();
+        read(
+            &mut c,
+            one(|m| {
+                m.write_byte(SVC_VERSION);
+                m.write_long(protocol);
+                m.write_byte(SVC_START_EFFECT);
+                m.write_byte(0);
+                m.write_byte(4);
+                for _ in 0..3 {
+                    m.write_coord(0.0);
+                }
+                for f in [1.0, 2.0, 3.0, 0.5] {
+                    m.write_float(f);
+                }
+                if protocol > 18 {
+                    m.write_float(2.0);
+                }
+                m.write_byte(SVC_PRINT);
+                m.write_string(b"after");
+            }),
+        )
+        .unwrap();
+        h2(&c).effect(0).unwrap().params
+    };
+    assert!(matches!(
+        smoke(19),
+        Some(EffectParams::Smoke { frame, .. }) if frame == 2.0
+    ));
+    assert!(matches!(
+        smoke(18),
+        Some(EffectParams::Smoke { frame, .. }) if frame == 0.0
+    ));
+    read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_END_EFFECT);
+            m.write_byte(3);
+        }),
+    )
+    .unwrap();
+    assert_eq!(h2(&c).effect(3).unwrap().kind, 0);
+    let bad = one(|m| {
+        m.write_byte(SVC_START_EFFECT);
+        m.write_byte(1);
+        m.write_byte(63);
+    });
+    assert_eq!(read(&mut c, bad), Err(ParseError::Effect(63)));
+}
+
+// spec H2-18.11: svc_particle2 to 4, the rain and the coloured explosion are read in their
+// layouts and kept for the frame
+#[test]
+fn hexen2_reads_particle_requests() {
+    let mut c = connected();
+    read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_PARTICLE2);
+            for v in [1.0, 2.0, 3.0] {
+                m.write_coord(v);
+            }
+            for f in [-1.0, -2.0, -3.0, 4.0, 5.0, 6.0] {
+                m.write_float(f);
+            }
+            m.write_short(300);
+            m.write_byte(20);
+            m.write_byte(7);
+            m.write_byte(SVC_PARTICLE3);
+            for v in [0.0; 3] {
+                m.write_coord(v);
+            }
+            for b in [8, 9, 10] {
+                m.write_byte(b);
+            }
+            m.write_short(11);
+            m.write_byte(12);
+            m.write_byte(13);
+            m.write_byte(SVC_PARTICLE4);
+            for v in [0.0; 3] {
+                m.write_coord(v);
+            }
+            m.write_byte(40);
+            m.write_short(14);
+            m.write_byte(15);
+            m.write_byte(16);
+            m.write_byte(SVC_RAINEFFECT);
+            for v in [0.0, 0.0, 0.0, 64.0, 64.0, 8.0] {
+                m.write_coord(v);
+            }
+            m.write_angle(45.0);
+            m.write_angle(-90.0);
+            m.write_short(17);
+            m.write_short(18);
+            m.write_byte(SVC_PARTICLE_EXPLOSION);
+            for v in [0.0; 3] {
+                m.write_coord(v);
+            }
+            for s in [19, 20, 21] {
+                m.write_short(s);
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        h2(&c).particle_requests(),
+        [
+            ParticleRequest::Box {
+                origin: [1.0, 2.0, 3.0],
+                min: [-1.0, -2.0, -3.0],
+                max: [4.0, 5.0, 6.0],
+                color: 300,
+                effect: 7,
+                count: 20,
+            },
+            ParticleRequest::Cube {
+                origin: [0.0; 3],
+                size: [8, 9, 10],
+                color: 11,
+                effect: 13,
+                count: 12,
+            },
+            ParticleRequest::Sphere {
+                origin: [0.0; 3],
+                radius: 40,
+                color: 14,
+                effect: 16,
+                count: 15,
+            },
+            ParticleRequest::Rain {
+                origin: [0.0; 3],
+                size: [64.0, 64.0, 8.0],
+                x_dir: 45,
+                y_dir: -90,
+                color: 17,
+                count: 18,
+            },
+            ParticleRequest::Explosion {
+                origin: [0.0; 3],
+                color: 19,
+                radius: 20,
+                counter: 21,
+            },
+        ]
+    );
+    read(&mut c, Vec::new()).unwrap();
+    assert!(h2(&c).particle_requests().is_empty(), "one frame's");
+}
+
+fn stream(kind: i32, entity: i32, flags: i32, source: [f32; 3]) -> Vec<u8> {
+    one(|m| {
+        m.write_byte(SVC_TEMP_ENTITY);
+        m.write_byte(kind);
+        m.write_short(entity);
+        m.write_byte(flags);
+        m.write_byte(20);
+        if kind == 29 {
+            m.write_byte(3);
+        }
+        for v in source {
+            m.write_coord(v);
+        }
+        for v in [0.0, 0.0, 64.0] {
+            m.write_coord(v);
+        }
+    })
+}
+
+// spec H2-18.12: Quake's temporary entities run as Quake's, the wizard's spike with no
+// sound; lightning is read and dropped; a stream is kept by its entity and tag with its
+// duration, a colour beam's skin and an attached one's offset; any other type is refused
+#[test]
+fn hexen2_reads_temporary_entities_and_streams() {
+    let mut c = connected();
+    let events = read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_TEMP_ENTITY);
+            m.write_byte(TE_SPIKE);
+            for _ in 0..3 {
+                m.write_coord(0.0);
+            }
+            m.write_byte(SVC_TEMP_ENTITY);
+            m.write_byte(TE_WIZSPIKE);
+            for _ in 0..3 {
+                m.write_coord(0.0);
+            }
+            m.write_byte(SVC_TEMP_ENTITY);
+            m.write_byte(TE_LIGHTNING1);
+            m.write_short(1);
+            for _ in 0..6 {
+                m.write_coord(0.0);
+            }
+        }),
+    )
+    .unwrap();
+    let sounds = events
+        .iter()
+        .filter(|e| matches!(e, Event::Sound(_)))
+        .count();
+    assert_eq!(sounds, 1, "the spike's, not the wizard's");
+    let placed = update((1 << 10) | (1 << 1), 2, |m| {
+        m.write_short(1);
+        m.write_coord(40.0);
+    });
+    read(&mut c, placed).unwrap();
+    assert_eq!(c.entities[2].origin[0], 40.0);
+    read(&mut c, stream(29, 2, 16 | 2, [50.0, 0.0, 0.0])).unwrap();
+    let streams = h2(&c).streams();
+    assert_eq!(streams[0].kind, Some(StreamKind::ColorBeam));
+    assert_eq!(streams[0].entity.number(), 2);
+    assert_eq!((streams[0].tag, streams[0].skin), (2, 3));
+    assert_eq!(streams[0].offset, [10.0, 0.0, 0.0]);
+    assert!((streams[0].end_time - (FRAME + 1.0)).abs() < 1e-6);
+    read(&mut c, stream(25, 2, 2, [0.0; 3])).unwrap();
+    let streams = h2(&c).streams();
+    assert_eq!(
+        streams[0].kind,
+        Some(StreamKind::Chain),
+        "same entity and tag"
+    );
+    assert_eq!(
+        read(&mut c, stream(4, 0, 0, [0.0; 3])),
+        Err(ParseError::TempEntity(4))
+    );
+}
+
+// spec H2-18.12: an unused stream is entity 0 with tag 0; with every stream alive and none
+// matching, a new one is printed as an overflow
+#[test]
+fn hexen2_streams_overflow() {
+    let mut c = connected();
+    read(&mut c, stream(25, 0, 0, [0.0; 3])).unwrap();
+    assert_eq!(h2(&c).streams()[0].kind, Some(StreamKind::Chain));
+    for n in 1..32 {
+        read(&mut c, stream(25, n, 0, [0.0; 3])).unwrap();
+    }
+    assert!(h2(&c).streams().iter().all(|s| s.kind.is_some()));
+    let events = read(&mut c, stream(25, 40, 0, [0.0; 3])).unwrap();
+    assert_eq!(prints(&events), [b"stream list overflow\n".to_vec()]);
+}

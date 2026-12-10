@@ -20,18 +20,17 @@ use super::super::{
 };
 use crate::ClientId;
 use crate::builtins::{FL_ONGROUND, SimCall, field_slot};
+use crate::protocol::hexen2::{
+    InvWire, SC1_FIELDS, SC2_FIELDS, SC2_OBJECTIVES, SU_IDEALROLL, SVC_UPDATE_INV,
+};
 
-/// Hexen II's `SU_IDEALROLL`, "I'll take that available bit" (H2-13.14).
-const H2_SU_IDEALROLL: i32 = 1 << 8;
-/// `svc_update_inv`: the inventory, on the reliable message (H2-13.14).
-const H2_SVC_UPDATE_INV: i32 = 49;
 /// `velocity[i]/16`: a velocity's char is sixteenths.
 const VELOCITY_STEP: f32 = 16.0;
 
 /// The view bits `send_all_v` sends: all but the ground, the water and the inventory's.
 const SEND_ALL_BITS: i32 = SU_VIEWHEIGHT
     | SU_IDEALPITCH
-    | H2_SU_IDEALROLL
+    | SU_IDEALROLL
     | SU_VELOCITY1
     | (SU_VELOCITY1 << 1)
     | (SU_VELOCITY1 << 2)
@@ -46,7 +45,7 @@ const SEND_ALL_BITS: i32 = SU_VIEWHEIGHT
 const ROTATION: [i32; 12] = [
     SU_VIEWHEIGHT,
     SU_IDEALPITCH,
-    H2_SU_IDEALROLL,
+    SU_IDEALROLL,
     SU_VELOCITY1,
     SU_VELOCITY1 << 1,
     SU_VELOCITY1 << 2,
@@ -59,82 +58,6 @@ const ROTATION: [i32; 12] = [
 ];
 /// `if (next_count >= 3)`: the client data between two rotations.
 const ROTATION_EVERY: u8 = 3;
-
-/// How `svc_update_inv` writes a field, and so how the field is compared with the one last
-/// sent: a float by value, a string or an entity by its bits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Wire {
-    Byte,
-    Short,
-    Long,
-    Float,
-    Text,
-    EntityByte,
-}
-
-/// `SC1_*`, bit by bit from bit 0 (H2-13.14).
-const SC1_FIELDS: [(&str, Wire); 32] = [
-    ("health", Wire::Short),
-    ("level", Wire::Byte),
-    ("intelligence", Wire::Byte),
-    ("wisdom", Wire::Byte),
-    ("strength", Wire::Byte),
-    ("dexterity", Wire::Byte),
-    ("weapon", Wire::Byte),
-    ("bluemana", Wire::Byte),
-    ("greenmana", Wire::Byte),
-    ("experience", Wire::Long),
-    ("cnt_torch", Wire::Byte),
-    ("cnt_h_boost", Wire::Byte),
-    ("cnt_sh_boost", Wire::Byte),
-    ("cnt_mana_boost", Wire::Byte),
-    ("cnt_teleport", Wire::Byte),
-    ("cnt_tome", Wire::Byte),
-    ("cnt_summon", Wire::Byte),
-    ("cnt_invisibility", Wire::Byte),
-    ("cnt_glyph", Wire::Byte),
-    ("cnt_haste", Wire::Byte),
-    ("cnt_blast", Wire::Byte),
-    ("cnt_polymorph", Wire::Byte),
-    ("cnt_flight", Wire::Byte),
-    ("cnt_cubeofforce", Wire::Byte),
-    ("cnt_invincibility", Wire::Byte),
-    ("artifact_active", Wire::Float),
-    ("artifact_low", Wire::Float),
-    ("movetype", Wire::Byte),
-    ("cameramode", Wire::EntityByte),
-    ("hasted", Wire::Float),
-    ("inventory", Wire::Byte),
-    ("rings_active", Wire::Float),
-];
-
-/// `SC2_*` up to `SC2_FLAGS`, bit by bit from bit 0; `SC2_OBJ` and `SC2_OBJ2` follow (H2-13.14).
-const SC2_FIELDS: [(&str, Wire); 22] = [
-    ("rings_low", Wire::Float),
-    ("armor_amulet", Wire::Byte),
-    ("armor_bracer", Wire::Byte),
-    ("armor_breastplate", Wire::Byte),
-    ("armor_helmet", Wire::Byte),
-    ("ring_flight", Wire::Byte),
-    ("ring_water", Wire::Byte),
-    ("ring_turning", Wire::Byte),
-    ("ring_regeneration", Wire::Byte),
-    ("haste_time", Wire::Float),
-    ("tome_time", Wire::Float),
-    ("puzzle_inv1", Wire::Text),
-    ("puzzle_inv2", Wire::Text),
-    ("puzzle_inv3", Wire::Text),
-    ("puzzle_inv4", Wire::Text),
-    ("puzzle_inv5", Wire::Text),
-    ("puzzle_inv6", Wire::Text),
-    ("puzzle_inv7", Wire::Text),
-    ("puzzle_inv8", Wire::Text),
-    ("max_health", Wire::Short),
-    ("max_mana", Wire::Byte),
-    ("flags", Wire::Float),
-];
-/// `SC2_OBJ` and `SC2_OBJ2`: the objectives' masks (H2-13.14).
-const SC2_OBJECTIVES: [u32; 2] = [1 << 22, 1 << 23];
 
 /// Where Hexen II's `svc_update_inv` goes: `host_client->message`, which is the message the
 /// client data is written to when `Host_Spawn_f` writes it (H2-13.14). Quake's has none.
@@ -251,7 +174,7 @@ impl SimCall<'_, '_, '_> {
         if bits & SU_IDEALPITCH != 0 {
             msg.write_byte(float_to_int(self.float(ent, "idealpitch")));
         }
-        if bits & H2_SU_IDEALROLL != 0 {
+        if bits & SU_IDEALROLL != 0 {
             msg.write_byte(float_to_int(self.float(ent, "idealroll")));
         }
         let punch = self.vector(ent, "punchangle");
@@ -318,11 +241,11 @@ impl SimCall<'_, '_, '_> {
             return (SEND_ALL_BITS, (u32::MAX, u32::MAX));
         }
         let defs = self.context.machine_view().edicts().layout().system_defs();
-        let differs = |name: &str, wire: Wire| match wire {
-            Wire::Text | Wire::EntityByte => {
+        let differs = |name: &str, wire: InvWire| match wire {
+            InvWire::Text | InvWire::EntityByte => {
                 self.entity_raw(ent, name) != sent.old(defs, name).as_i32()
             }
-            Wire::Byte | Wire::Short | Wire::Long | Wire::Float => {
+            InvWire::Byte | InvWire::Short | InvWire::Long | InvWire::Float => {
                 self.float(ent, name) != sent.old(defs, name).as_f32()
             }
         };
@@ -332,11 +255,11 @@ impl SimCall<'_, '_, '_> {
         if viewheight != old_viewheight {
             bits |= SU_VIEWHEIGHT;
         }
-        if differs("idealpitch", Wire::Float) {
+        if differs("idealpitch", InvWire::Float) {
             bits |= SU_IDEALPITCH;
         }
-        if differs("idealroll", Wire::Float) {
-            bits |= H2_SU_IDEALROLL;
+        if differs("idealroll", InvWire::Float) {
+            bits |= SU_IDEALROLL;
         }
         let punch = self.vector(ent, "punchangle");
         let velocity = self.vector(ent, "velocity");
@@ -355,16 +278,16 @@ impl SimCall<'_, '_, '_> {
                 bits |= SU_VELOCITY1 << i;
             }
         }
-        if differs("weaponframe", Wire::Float) {
+        if differs("weaponframe", InvWire::Float) {
             bits |= SU_WEAPONFRAME;
         }
-        if differs("armorvalue", Wire::Float) {
+        if differs("armorvalue", InvWire::Float) {
             bits |= SU_ARMOR;
         }
-        if differs("weaponmodel", Wire::Text) {
+        if differs("weaponmodel", InvWire::Text) {
             bits |= SU_WEAPON;
         }
-        let mask_of = |fields: &[(&str, Wire)]| {
+        let mask_of = |fields: &[(&str, InvWire)]| {
             fields
                 .iter()
                 .zip(0_u32..)
@@ -392,7 +315,7 @@ impl SimCall<'_, '_, '_> {
         sent: &mut SentView,
         msg: &mut Message,
     ) {
-        msg.write_byte(H2_SVC_UPDATE_INV);
+        msg.write_byte(SVC_UPDATE_INV);
         let bytes: Vec<u8> = sc1
             .to_le_bytes()
             .into_iter()
@@ -423,12 +346,12 @@ impl SimCall<'_, '_, '_> {
             }
             let value = self.float(ent, name);
             match wire {
-                Wire::Byte => msg.write_byte(float_to_int(value)),
-                Wire::Short => msg.write_short(float_to_int(value)),
-                Wire::Long => msg.write_long(float_to_int(value)),
-                Wire::Float => msg.write_float(value),
-                Wire::Text => msg.write_string(&self.string_text(self.entity_raw(ent, name))),
-                Wire::EntityByte => msg.write_byte(self.entity_raw(ent, name)),
+                InvWire::Byte => msg.write_byte(float_to_int(value)),
+                InvWire::Short => msg.write_short(float_to_int(value)),
+                InvWire::Long => msg.write_long(float_to_int(value)),
+                InvWire::Float => msg.write_float(value),
+                InvWire::Text => msg.write_string(&self.string_text(self.entity_raw(ent, name))),
+                InvWire::EntityByte => msg.write_byte(self.entity_raw(ent, name)),
             }
         }
         for ((mask, kept), bit) in masks.iter().zip(&mut sent.info_masks).zip(SC2_OBJECTIVES) {

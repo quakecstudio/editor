@@ -24,8 +24,8 @@ use crate::builtins::SimCall;
 use crate::clients::{ClientId, ClientSlot, SlotKind, UNCONNECTED};
 use crate::console::VERSION;
 use crate::messages::SVC_PRINT;
-use crate::messages::hexen2::H2_SVC_UPDATECLASS;
 use crate::physics::MoveType;
+use crate::protocol::hexen2::SVC_UPDATECLASS;
 use crate::settings::Setting;
 use crate::spawn::{ParseRules, Parser, Token, c_atof, ftoi};
 
@@ -502,7 +502,7 @@ impl SimCall<'_, '_, '_> {
         let function = self.global("ClassChangeWeapon").as_i32();
         self.run(function)?;
         let reliable = &mut self.sim.messages.reliable_datagram;
-        reliable.write_byte(H2_SVC_UPDATECLASS);
+        reliable.write_byte(SVC_UPDATECLASS);
         reliable.write_byte(id.byte());
         reliable.write_byte(float_to_int(class));
         Ok(())

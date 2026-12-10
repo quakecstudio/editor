@@ -37,6 +37,7 @@ use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4};
 use crate::clients::{ClientId, ClientSlot, Clients, MaxPlayers, SlotKind};
 use crate::collision::{CONTENTS_SOLID, MoveKind};
 use crate::physics::MoveType;
+use crate::protocol::hexen2::{SVC_MIDI_NAME, SVC_UPDATECLASS};
 use crate::protocol::{
     B_ALPHA, B_LARGEFRAME, B_LARGEMODEL, B_SCALE, EntAlpha, EntScale, FOURTH_BYTE, FOURTH_SHIFT,
     HIGH_BYTE, HIGH_SHIFT, Protocol, ProtocolVersion, SND_LARGEENTITY, SND_LARGESOUND, SU_AMMO2,
@@ -1393,7 +1394,7 @@ impl SimCall<'_, '_, '_> {
         message.write_byte(track);
         message.write_byte(track);
         if let Some(midi) = midi {
-            message.write_byte(hexen2::H2_SVC_MIDI_NAME);
+            message.write_byte(SVC_MIDI_NAME);
             message.write_string(&midi);
         }
         message.write_byte(SVC_SETVIEW);
@@ -1486,7 +1487,7 @@ impl SimCall<'_, '_, '_> {
                 message.write_byte(i);
                 message.write_string(name);
                 if let Some(class) = class {
-                    message.write_byte(H2_SVC_UPDATECLASS);
+                    message.write_byte(SVC_UPDATECLASS);
                     message.write_byte(i);
                     message.write_byte(float_to_int(*class));
                 }
@@ -2233,7 +2234,6 @@ pub struct ClientMessages {
 }
 
 pub(crate) mod hexen2;
-use hexen2::H2_SVC_UPDATECLASS;
 pub(crate) use hexen2::Inventory;
 mod quakeworld;
 pub(crate) use self::quakeworld::{EntityState, PRINT_HIGH, PrecacheList, Redirect, RedirectTo};

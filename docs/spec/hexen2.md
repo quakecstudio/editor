@@ -1580,3 +1580,164 @@ Quake does (PHYS-9) but for the differences below.
 | `CLASS_PALADIN` | 1 | `engine/hexen2/quakedef.h` |
 | `CLASS_DEMON` | 5 | `engine/hexen2/quakedef.h` |
 | `sv_altnoclip` | `"1"` | `engine/hexen2/sv_user.c` |
+
+## H2-18 The client's messages
+
+**Source:** `engine/hexen2/cl_parse.c`, `CL_EntityNum`, `CL_ParseStartSoundPacket`,
+`CL_ParseServerInfo`, `CL_ParseUpdate`, `CL_ParseUpdate2`, `CL_ParseBaseline`,
+`CL_ParseClientdata`, `CL_ParseStatic`, `CL_ParseStaticSound`, `CL_Plaque`,
+`CL_ParticleExplosion`, `CL_ParseRainEffect`, `CL_ParseServerMessage`; `engine/hexen2/cl_main.c`,
+`CL_ClearState`; `engine/hexen2/cl_inlude.c`, `CL_SetupIntermission`;
+`engine/hexen2/cl_effect.c`, `CL_ClearEffects`, `CL_ParseEffect`, `CL_EndEffect`;
+`engine/hexen2/cl_tent.c`, `CL_ParseTEnt`, `ParseStream`, `NewStream`;
+`engine/hexen2/r_part.c`, `R_ParseParticleEffect`, `R_ParseParticleEffect2`,
+`R_ParseParticleEffect3`, `R_ParseParticleEffect4`; `engine/hexen2/view.c`, `V_ParseDamage`;
+`engine/h2shared/msg_io.c`, `MSG_ReadString`, `MSG_ReadCoord`, `MSG_ReadAngle`;
+`engine/hexen2/protocol.h`, `engine/hexen2/quakedef.h`, `engine/hexen2/client.h`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Hexen II's client reads protocol
+19's messages (H2-13) into Quake's client state (CLIENT-1 to CLIENT-4) and the state below;
+what it draws from them is not in this section.
+
+### Behaviour
+
+- **H2-18.1** `CL_ParseServerMessage` reads commands until the end of the message, a byte
+  with its high bit set being an entity update (H2-18.3). `MSG_ReadString` reads with
+  `MSG_ReadByte` and stops `if (c == -1 || c == 0)`, so a byte 255 is text, unlike Quake's
+  (CLIENT-1.9). `MSG_ReadCoord` is `MSG_ReadShort() * (1.0f/8.0f)` and `MSG_ReadAngle`
+  `MSG_ReadChar() * (360.0f/256.0f)`, which give Quake's values. `svc_version` accepts 18,
+  19 and 20 and prints `"Server using protocol %i\n"`; any other is `Host_Error ("%s: Server
+  is protocol %i instead of %i or %i", ...)`. The cases of `svc_finale`, `svc_cutscene` and
+  `svc_sellscreen` are commented out, so those commands are `Illegible server message`, as is
+  any number the switch does not name. `svc_toggle_statbar` reads nothing. `svc_mod_name` and
+  `svc_skybox` read a string and drop it ("Ignored server msg"). `svc_damage` is Quake's
+  (VIEW-4.4). `CL_ParseUpdate2`, the update read without effect, runs only `if (packet_loss)`,
+  which the function sets only to `false`, so it never runs.
+- **H2-18.2** `CL_ParseServerInfo` clears the client, then reads the protocol as a long: one
+  not 18, 19 or 20 prints `"\nServer returned version %i, not %i or %i\n"` with 19 and 20 and
+  reads no more of the serverinfo, and no error follows. `cl_protocol` and `sv_kingofhill` are
+  not `cl`'s, so the clear keeps them. A count of clients below 1 or above 16 prints `"Bad
+  maxclients (%d) from server\n"` and reads no more. After the game type, `if (cl.gametype ==
+  GAME_DEATHMATCH && cl_protocol > PROTOCOL_RAVEN_111)` the king of the hill follows as a
+  short. Each precache list stops at an empty name; reaching `MAX_MODELS` or `MAX_SOUNDS`,
+  512, with the first name counted as 1 prints `"Server sent too many model precaches\n"` or
+  `"... sound precaches\n"` and reads no more. A model the client cannot find is `Host_Error
+  ("Model %s not found")`.
+- **H2-18.3** `CL_ParseUpdate (bits)` reads `U_MOREBITS`' byte into bits 8 to 15 and then
+  `U_MOREBITS2`' into bits 16 to 23, then the entity, a short with `U_LONGENTITY`, else a byte,
+  at most `MAX_EDICTS`, 600, and sets its baseline's `BE_ON`. The reference is the entity's
+  entry in frame 0 among its `count` entries, else one built from its baseline. While a frame
+  is being built (`cl.need_build`), a copy of the reference is kept in frame 1's next entry,
+  with each field read over it; a frame never holds more than `MAX_CLIENT_STATES`, 150. With
+  `U_CLEAR_ENT` the entity and the reference are zeroed, the reference keeping the number;
+  that also clears `BE_ON` and the baseline. A field without its bit comes from the reference,
+  not the baseline. The model is a short, `Host_Error` at 512 or more; a model that is not the
+  entity's present one takes a random sync for `ST_RAND`, and a missing model forces the
+  link, `// hack to make null model players work`; two slots without a model are both the
+  null pointer and no change. `U_FRAME` reads the frame. `U_COLORMAP` reads the colormap
+  byte, which the client keeps as `colorshade`: 0 draws a player's entity, 1 to `maxclients`,
+  in its player's colours and any other in the palette's; any other value draws in
+  `globalcolormap`. `U_SKIN` reads the skin and then `drawflags`; `U_EFFECTS` the effects;
+  the origins and angles as Quake's; `U_SCALE` the scale and then `abslight`. `U_NOLERP`,
+  Quake's `U_STEP`, forces the link. A slot whose `msgtime` is not exactly the previous
+  message's time is linked outright, as Quake's (CLIENT-2.2).
+- **H2-18.4** `CL_ParseClientdata (bits)`, after `svc_clientdata`'s short, reads each field
+  only when its bit is set and leaves the rest as they were ("`//rjr else ...`"): the view
+  height, the ideal pitch and `SU_IDEALROLL`'s ideal roll as chars, each axis's punch and its
+  velocity times 16. Its `if (bits & SU_ITEMS)` is commented out, so `if (cl.items != i)`
+  reads the loop's `i`, 3: the first time, bits 0 and 1 take their flash time and `cl.items`
+  becomes 3. `SU_ONGROUND` and `SU_INWATER` are the footing; then `SU_WEAPONFRAME` and
+  `SU_ARMOR` read bytes and `SU_WEAPON` a short. Nothing else follows.
+- **H2-18.5** `CL_ParseBaseline` reads the model as a short, then the frame, the colormap,
+  the skin, the scale, the draw flags and the absolute light as bytes, then each axis's
+  origin and angle. `svc_spawnbaseline` reads it for `CL_EntityNum` of its short.
+  `CL_ParseStatic` refuses a static entity past `MAX_STATIC_ENTITIES`, 256, with `Host_Error
+  ("Too many static entities")`, and draws one as its baseline in the palette's colours.
+- **H2-18.6** `CL_ParseStartSoundPacket` reads the field mask, the volume with
+  `SND_VOLUME`, else 255, the attenuation over 64 with `SND_ATTENUATION`, else 1.0, then the
+  channel as a short and the sound as a byte; `SND_OVERFLOW` adds 256. With `SND_OVERFLOW2`
+  the sound is not played and the position not read: `Con_DPrintf("%s: field_mask &
+  SND_OVERFLOW2 (%d)\n", ...); return;`. An entity, `channel >> 3`, above `MAX_EDICTS` is
+  `Host_Error`. `svc_sound_update_pos` reads the channel short and the position and moves the
+  sound playing on that entity's channel, with the same check. `CL_ParseStaticSound` reads
+  the sound as a byte under protocol 18 and a short otherwise.
+- **H2-18.7** `CL_ClearState` sets `cl.current_frame = cl.current_sequence = 99;`,
+  `cl.reference_frame = cl.last_frame = cl.last_sequence = 199;` and `cl.need_build = 2;`.
+  `svc_reference` reads the frame and the sequence as bytes. With `need_build` 2 every frame's
+  count is zeroed, `need_build` becomes 1 and the reference frame the current one. With a new
+  sequence, when the reference frame is 1 to `MAX_FRAMES`, 5, frames 1 and 0 are merged: for
+  each entity below `cl.num_entities` not next in the remove list, its entry of frame 1, else
+  of frame 0, joins frame 2, whose whole array then becomes frame 0; the merge compares each
+  frame's next entry whether or not it is within the frame's count. Frames 1 and 2 are then
+  emptied, `need_build` becomes 1 and the reference frame the current one. With the same
+  sequence `need_build` becomes 0. Then every entity from 1 loses `BE_ON`, and each entity of
+  frame 0 takes its entry's model and `BE_ON`. `svc_clear_edicts` reads a count byte and that
+  many entity shorts, each losing `BE_ON`; while a frame is built the count and the entities
+  are the remove list, which holds 150.
+- **H2-18.8** `svc_updatename`, `svc_updatefrags`, `svc_updatecolors` and `svc_updateclass`
+  refuse a slot at `maxclients` or above; a name is kept to `MAX_SCOREBOARDNAME`, 32, with its
+  NUL, and the class is a byte. `svc_update_kingofhill` sets `sv_kingofhill = MSG_ReadShort() -
+  1`. `svc_lightstyle` refuses a style at `MAX_LIGHTSTYLES`, 64, and keeps the string to
+  `MAX_STYLESTRING`, 64, with its NUL. `svc_updatestat` refuses an index below 0 or at
+  `MAX_CL_STATS`, 32.
+- **H2-18.9** `svc_setangle_interpolate` reads three angles and moves each view angle an
+  eighth of the way to it: both angles are standardised (one of 360 or more loses its whole
+  turns, any other, by "`else if (compangles[j][i] <= 360)`", gains one more turn than it has
+  below 0; then one above 180 loses a turn and one below -180 gains one), the delta capped to
+  -180 to 180, an eighth of it added, and the sum standardised the same way. `svc_set_view_flags`
+  ors a byte into the view entity's draw flags and `svc_clear_view_flags` clears it;
+  `svc_set_view_tint` sets its colour shade. `svc_plaque` reads a short and shows line `idx - 1`
+  of `strings.txt` when `idx > 0 && idx <= host_string_count`, else nothing. `svc_midi_name`
+  keeps the name to 128 bytes with its NUL and plays it. `svc_intermission` reads a byte and
+  `CL_SetupIntermission` sets the intermission, the completed time and its screen: 1 to 4 the
+  episode's ends, message `n + 394` on `gfx/meso.lmp`, `egypt.lmp`, `roman.lmp` and
+  `castle.lmp`; 5 the demo's, 408 on `castle.lmp`; 6 to 8 the finale, `n + 386` on
+  `gfx/end-1.lmp` to `end-3.lmp`, 6 and 7 printed delayed, white and at the top for 15 seconds
+  and followed by 7 and 8, 8 printed white, delayed and topmost; 9 the bundle's, 391 white on
+  `castle.lmp`; 10 and 11 the mission pack's, 538 on `gfx/mpend.lmp` and 545 on
+  `gfx/mpmid.lmp`. `if (oem.integer && num == 1)` the intermission is 9 instead. 12 is the
+  menu's and starts without a server; any other number is `Host_Error("%s: Bad intermission
+  number %d", ...)`.
+- **H2-18.10** `svc_update_inv` reads a test byte; each of its bits 0 to 3 says a byte of
+  `sc1` follows, from the low byte up, and bits 4 to 7 the same for `sc2`. Then each field
+  whose bit is set, in `SC1_*` and `SC2_*` order, as H2-13 writes it; a puzzle piece is kept
+  as `"%.9s"`. Then, `if (cl_protocol > PROTOCOL_RAVEN_111)`, `SC2_OBJ` and `SC2_OBJ2` each
+  read a long into `cl.info_mask` and `cl.info_mask2` ("With protocol 18 ..., these bits get
+  set somehow (?!): let's avoid them"). `CL_ParseEffect` reads the slot and the type as
+  bytes, then what the type's shape holds as H2-7.3 writes it, the smoke's frame only `if
+  (cl_protocol > PROTOCOL_RAVEN_111)`; a type no case names is `Host_Error ("%s: bad
+  type")`. `CL_EndEffect` reads the slot byte and frees it. `CL_ClearState` frees them all.
+- **H2-18.11** `svc_particle` is Quake's (PART-2.1). `svc_particle2` reads the origin as
+  coordinates, the minimum and maximum velocity as floats, the colour as a short, then the
+  count and the effect as bytes; `svc_particle3` the origin, the box as three bytes, the
+  colour short, the count and the effect bytes; `svc_particle4` the origin, the radius byte,
+  the colour short, the count and the effect bytes. `svc_raineffect` reads the origin and the
+  size as coordinates, two angles kept in ints, the colour and the count as shorts;
+  `svc_particle_explosion` the origin and the colour, radius and counter as shorts.
+- **H2-18.12** Hexen II's `CL_ParseTEnt` reads the type byte. `TE_SPIKE`, `TE_SUPERSPIKE`,
+  `TE_GUNSHOT`, `TE_EXPLOSION`, `TE_LAVASPLASH` and `TE_TELEPORT` are Quake's (CLIENT-6.1);
+  `TE_WIZSPIKE` and `TE_KNIGHTSPIKE` run Quake's particles with their sounds commented out;
+  `TE_LIGHTNING1` to `TE_LIGHTNING3` read a short and six coordinates and do nothing. The
+  streams, `TE_STREAM_LIGHTNING_SMALL` 24 to `TE_STREAM_FAMINE` 32, run `ParseStream`: the
+  entity short, the flags byte, whose low four bits are the tag, the duration byte in
+  twentieths of a second, a skin byte for `TE_STREAM_COLORBEAM` only, then the source and the
+  destination. `NewStream` takes the stream with the same entity and tag, else the first with
+  no model or ended before `cl.time`, else prints `"stream list overflow\n"`; an unused slot
+  is all zero, so entity 0 with tag 0 matches it. The stream ends at `cl.time + duration`, and
+  with `STREAM_ATTACHED` keeps its source less the entity's origin as its offset; without it,
+  the slot's offset stays as it was. Any other type is `Sys_Error ("%s: bad type")`.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `MAX_MODELS` | 512 | `engine/hexen2/quakedef.h` |
+| `MAX_SOUNDS_OLD` | 256 | `engine/hexen2/quakedef.h` |
+| `MAX_SOUNDS_H2MP`, `MAX_SOUNDS` | 512 | `engine/hexen2/quakedef.h` |
+| `MAX_STATIC_ENTITIES` | 256 | `engine/hexen2/client.h` |
+| `MAX_STYLESTRING` | 64 | `engine/hexen2/quakedef.h` |
+| `MAX_SCOREBOARDNAME` | 32 | `engine/hexen2/client.h` |
+| `MAX_CLIENT_STATES` | 150 | `engine/hexen2/protocol.h` |
+| `MAX_FRAMES` | 5 | `engine/hexen2/protocol.h` |
+| `MAX_STREAMS` | 32 | `engine/hexen2/cl_tent.c` |
+| `STREAM_ATTACHED` | 16 | `engine/hexen2/cl_tent.c` |
+| `BE_ON` | 1 | `engine/hexen2/protocol.h` |

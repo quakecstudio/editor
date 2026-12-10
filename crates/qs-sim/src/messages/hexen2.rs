@@ -22,6 +22,10 @@ use crate::builtins::SimCall;
 mod builtins;
 mod clientdata;
 use crate::physics::MoveType;
+use crate::protocol::hexen2::{
+    MAX_CLIENT_STATES, SVC_CLEAR_EDICTS, SVC_REFERENCE, U_CLEAR_ENT, U_COLORMAP, U_EFFECTS,
+    U_MOREBITS2, U_SCALE, U_SKIN,
+};
 use crate::protocol::{EntAlpha, EntScale, Protocol};
 use crate::spawn::Music;
 pub(crate) use builtins::{ChannelSound, Particles};
@@ -31,38 +35,21 @@ use qs_vfs::MissionPack;
 
 /// `ENGINE_VERSION`, 1.29, as `%4.2f` prints it (H2-13.5).
 pub(super) const H2_ENGINE_VERSION: &str = "1.29";
-/// `svc_midi_name`: `[string] name` (H2-13.5).
-pub(super) const H2_SVC_MIDI_NAME: i32 = 36;
-/// `svc_updateclass`: `[byte] [byte]` (H2-13.6).
-pub(crate) const H2_SVC_UPDATECLASS: i32 = 37;
 /// `sv_kingofhill`, which only `SV_Init` sets, to 0 (H2-13.5).
 pub(super) const H2_KING_OF_HILL: i32 = 0;
 
-/// `svc_reference`: `[byte] frame [byte] sequence` (H2-13.10).
-const H2_SVC_REFERENCE: i32 = 47;
 /// `NET_MAXMESSAGE`, the size of `sv.datagram`, `sv.reliable_datagram`, `sv.signon` and each
 /// client's datagram (H2-13.15).
 pub(super) use qc_builtins::mock::H2_NET_MAXMESSAGE;
 /// `MAX_MSGLEN`, "for mission pack tibet2": a client's reliable message (H2-13.15).
 pub(super) const H2_MAX_MSGLEN: usize = 20000;
-/// `svc_clear_edicts`: `[byte] count`, then each edict as a short (H2-13.12).
-const H2_SVC_CLEAR_EDICTS: i32 = 48;
 
-/// Hexen II's update bits where they are not Quake's (H2-13.12).
-const H2_U_CLEAR_ENT: i32 = 1 << 11;
-const H2_U_MOREBITS2: i32 = 1 << 15;
-const H2_U_SKIN: i32 = 1 << 16;
-const H2_U_EFFECTS: i32 = 1 << 17;
-const H2_U_SCALE: i32 = 1 << 18;
-const H2_U_COLORMAP: i32 = 1 << 19;
 /// `bits >= 256` needs `U_MOREBITS`, and `bits >= 65536` `U_MOREBITS2` (H2-13.12).
 const SECOND_BYTE: i32 = 1 << 8;
 const THIRD_BYTE: i32 = 1 << 16;
 /// `if (e >= 256) bits |= U_LONGENTITY;` (H2-13.12).
 const LONG_ENTITY: usize = 256;
 
-/// `MAX_CLIENT_STATES`: the entries one frame of a client keeps (H2-13.11).
-const MAX_CLIENT_STATES: usize = 150;
 /// `MAX_FRAMES + 1`: the frame past the five a client may acknowledge (H2-13.10).
 const FRAME_TOO_LATE: u8 = 6;
 /// `client_state2_t`'s `frames[MAX_FRAMES+2]`: the reference, five frames and the late one.
@@ -423,7 +410,7 @@ impl SimCall<'_, '_, '_> {
         let current = usize::from(frames.current_frame);
         let mut build = Vec::new();
         frames.last_frame = CLIENT_FRAME_RESET;
-        msg.write_byte(H2_SVC_REFERENCE);
+        msg.write_byte(SVC_REFERENCE);
         msg.write_byte(i32::from(frames.current_frame));
         msg.write_byte(sequence);
         frames.client_reads_reference(frames.current_frame, frames.current_sequence);
@@ -554,13 +541,13 @@ impl SimCall<'_, '_, '_> {
             let byte = |value: f32| float_to_int(value) & BYTE;
             let colormap = self.float(e, "colormap");
             if differs(was.colormap, colormap) {
-                bits |= H2_U_COLORMAP;
+                bits |= U_COLORMAP;
                 set.state.colormap = byte(colormap);
             }
             let skin = self.float(e, "skin");
             let drawflags = self.float(e, "drawflags");
             if differs(was.skin, skin) || differs(was.hexen2.drawflags, drawflags) {
-                bits |= H2_U_SKIN;
+                bits |= U_SKIN;
                 set.state.skin = byte(skin);
                 set.state.hexen2.drawflags = byte(drawflags);
             }
@@ -571,7 +558,7 @@ impl SimCall<'_, '_, '_> {
             }
             let effects = self.float(e, "effects");
             if differs(was.effects, effects) {
-                bits |= H2_U_EFFECTS;
+                bits |= U_EFFECTS;
                 set.state.effects = byte(effects);
             }
             if flagtest & INVALID_FLAGS != 0 {
@@ -609,12 +596,12 @@ impl SimCall<'_, '_, '_> {
             let abslight =
                 double_to_int(f64::from(self.float(e, "abslight")) * ABSLIGHT_STEPS) & BYTE;
             if was.hexen2.scale != scale || was.hexen2.abslight != abslight {
-                bits |= H2_U_SCALE;
+                bits |= U_SCALE;
                 set.state.hexen2.scale = scale;
                 set.state.hexen2.abslight = abslight;
             }
             if clear_count < CLEAR_LIMIT {
-                bits |= H2_U_CLEAR_ENT;
+                bits |= U_CLEAR_ENT;
                 set.cleared = true;
             }
             build.push(set);
@@ -631,14 +618,14 @@ impl SimCall<'_, '_, '_> {
                 bits |= U_MOREBITS;
             }
             if bits >= THIRD_BYTE {
-                bits |= H2_U_MOREBITS2;
+                bits |= U_MOREBITS2;
             }
             frames.client.signon = ClientSignon::SignedOn;
             msg.write_byte(bits | U_SIGNAL);
             if bits & U_MOREBITS != 0 {
                 msg.write_byte(bits >> BYTE_BITS);
             }
-            if bits & H2_U_MOREBITS2 != 0 {
+            if bits & U_MOREBITS2 != 0 {
                 msg.write_byte(bits >> (BYTE_BITS * 2));
             }
             let number = i32::try_from(e).unwrap_or(0);
@@ -653,14 +640,14 @@ impl SimCall<'_, '_, '_> {
             if bits & U_FRAME != 0 {
                 msg.write_byte(float_to_int(frame));
             }
-            if bits & H2_U_COLORMAP != 0 {
+            if bits & U_COLORMAP != 0 {
                 msg.write_byte(float_to_int(colormap));
             }
-            if bits & H2_U_SKIN != 0 {
+            if bits & U_SKIN != 0 {
                 msg.write_byte(float_to_int(skin));
                 msg.write_byte(float_to_int(drawflags));
             }
-            if bits & H2_U_EFFECTS != 0 {
+            if bits & U_EFFECTS != 0 {
                 msg.write_byte(float_to_int(effects));
             }
             for (i, (o, a)) in origin.into_iter().zip(angles).enumerate() {
@@ -672,7 +659,7 @@ impl SimCall<'_, '_, '_> {
                     msg.write_angle(a);
                 }
             }
-            if bits & H2_U_SCALE != 0 {
+            if bits & U_SCALE != 0 {
                 msg.write_byte(scale);
                 msg.write_byte(abslight);
             }
@@ -680,7 +667,7 @@ impl SimCall<'_, '_, '_> {
                 break;
             }
         }
-        msg.write_byte(H2_SVC_CLEAR_EDICTS);
+        msg.write_byte(SVC_CLEAR_EDICTS);
         msg.write_byte(i32::try_from(removed.len()).unwrap_or(0));
         for e in removed {
             msg.write_short(i32::try_from(e).unwrap_or(0));

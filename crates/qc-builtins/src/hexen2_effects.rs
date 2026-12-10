@@ -68,7 +68,7 @@ const CHUNK_LIFE: f64 = 3.0;
 /// What `SV_ParseEffect` stores and `SV_SendEffect` sends for an effect type: the `CE_`
 /// numbers in each group (H2-7.2, H2-7.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shape {
+pub enum EffectShape {
     /// `CE_RAIN` 1.
     Rain,
     /// `CE_SNOW` 43.
@@ -97,9 +97,11 @@ enum Shape {
     Chunk,
 }
 
-impl Shape {
-    /// The shape of effect type `kind`, `None` for one `SV_ParseEffect` calls a bad type.
-    const fn of(kind: u8) -> Option<Self> {
+impl EffectShape {
+    /// The shape of effect type `kind`, `None` for one `SV_ParseEffect` calls a bad type and
+    /// `CL_ParseEffect` reads nothing of.
+    #[must_use]
+    pub const fn of(kind: u8) -> Option<Self> {
         Some(match kind {
             1 => Self::Rain,
             2 => Self::Fountain,
@@ -252,13 +254,13 @@ pub enum EffectParams {
 
 impl EffectParams {
     /// What `SV_ParseEffect` stores for `shape` from `arguments` (H2-7.2).
-    fn parse(shape: Shape, arguments: &EffectArguments) -> Self {
+    fn parse(shape: EffectShape, arguments: &EffectArguments) -> Self {
         let [_, p1, p2, p3, p4, p5, p6, p7] = *arguments;
         let float = |v: [f32; 3]| v[0];
         let int = |v: [f32; 3]| float_to_int(v[0]);
         let byte = |v: [f32; 3]| float_to_int(v[0]).to_le_bytes()[0];
         match shape {
-            Shape::Rain => Self::Rain {
+            EffectShape::Rain => Self::Rain {
                 min_org: p1,
                 max_org: p2,
                 e_size: p3,
@@ -267,54 +269,54 @@ impl EffectParams {
                 count: int(p6),
                 wait: float(p7),
             },
-            Shape::Snow => Self::Snow {
+            EffectShape::Snow => Self::Snow {
                 min_org: p1,
                 max_org: p2,
                 flags: int(p3),
                 dir: p4,
                 count: int(p5),
             },
-            Shape::Fountain => Self::Fountain {
+            EffectShape::Fountain => Self::Fountain {
                 pos: p1,
                 angle: p2,
                 movedir: p3,
                 color: int(p4),
                 count: int(p5),
             },
-            Shape::Quake => Self::Quake {
+            EffectShape::Quake => Self::Quake {
                 origin: p1,
                 radius: float(p2),
             },
-            Shape::Smoke => Self::Smoke {
+            EffectShape::Smoke => Self::Smoke {
                 origin: p1,
                 velocity: p2,
                 framelength: float(p3),
                 frame: 0.0,
             },
-            Shape::MissionSmoke => Self::Smoke {
+            EffectShape::MissionSmoke => Self::Smoke {
                 origin: p1,
                 velocity: p2,
                 framelength: MISSION_SMOKE_FRAMELENGTH,
                 frame: float(p3),
             },
-            Shape::Burst | Shape::RiderDeath => Self::Burst { origin: p1 },
-            Shape::GravityWell => Self::GravityWell {
+            EffectShape::Burst | EffectShape::RiderDeath => Self::Burst { origin: p1 },
+            EffectShape::GravityWell => Self::GravityWell {
                 origin: p1,
                 color: int(p2),
                 lifetime: float(p3),
             },
-            Shape::TeleporterBody => Self::TeleporterBody {
+            EffectShape::TeleporterBody => Self::TeleporterBody {
                 origin: p1,
                 velocity: p2,
                 skin: float(p3),
             },
-            Shape::Missile => Self::Missile {
+            EffectShape::Missile => Self::Missile {
                 origin: p1,
                 velocity: p2,
                 angle: p3,
                 avelocity: p2,
             },
-            Shape::Chunk => Self::Chunk {
+            EffectShape::Chunk => Self::Chunk {
                 origin: p1,
                 kind: byte(p2),
                 src_vel: p3,
@@ -349,15 +351,15 @@ impl Effect {
     /// kinds always sent to the reliable datagram.
     #[must_use]
     pub fn test(self) -> Option<([f32; 3], f32)> {
-        let shape = Shape::of(self.kind)?;
+        let shape = EffectShape::of(self.kind)?;
         if !shape.tested() {
             return None;
         }
         let distance = match shape {
-            Shape::Quake => QUAKE_TEST_DISTANCE,
-            Shape::TeleporterBody => TELEPORTER_TEST_DISTANCE,
-            Shape::Burst if self.kind == CE_TELEPORTERPUFFS => TELEPORTER_TEST_DISTANCE,
-            Shape::Missile | Shape::Chunk => MISSILE_TEST_DISTANCE,
+            EffectShape::Quake => QUAKE_TEST_DISTANCE,
+            EffectShape::TeleporterBody => TELEPORTER_TEST_DISTANCE,
+            EffectShape::Burst if self.kind == CE_TELEPORTERPUFFS => TELEPORTER_TEST_DISTANCE,
+            EffectShape::Missile | EffectShape::Chunk => MISSILE_TEST_DISTANCE,
             _ => NEAR_TEST_DISTANCE,
         };
         let origin = match self.params? {
@@ -450,10 +452,10 @@ impl Effects {
                 slot.kind == 0 || (slot.expire_time != 0.0 && f64::from(slot.expire_time) <= now)
             })
             .ok_or(RuntimeError::Hexen2EffectsFull)?;
-        let shape = Shape::of(kind);
+        let shape = EffectShape::of(kind);
         // expire_time is a float, so sv.time + n rounds to it.
         let expire_time = shape
-            .and_then(Shape::life)
+            .and_then(EffectShape::life)
             .map_or(0.0, |life| double_to_float(now + life));
         if let Some(slot) = self.slots.get_mut(index) {
             *slot = Slot {
@@ -584,7 +586,7 @@ impl Effects {
                 slot.expire_time = *expire_time;
             }
             let (kind, shape) = kind
-                .and_then(|kind| Some((kind, Shape::of(kind)?)))
+                .and_then(|kind| Some((kind, EffectShape::of(kind)?)))
                 .ok_or(EffectsFileError::BadType)?;
             let params = reader.params(shape);
             if reader.failed {
@@ -845,9 +847,9 @@ impl EffectsReader<'_, '_> {
     }
 
     /// The fields `SV_LoadEffects` reads for `shape` (H2-15.3, H2-15.4).
-    fn params(&mut self, shape: Shape) -> EffectParams {
+    fn params(&mut self, shape: EffectShape) -> EffectParams {
         match shape {
-            Shape::Rain => EffectParams::Rain {
+            EffectShape::Rain => EffectParams::Rain {
                 min_org: self.vector(),
                 max_org: self.vector(),
                 e_size: self.vector(),
@@ -856,25 +858,25 @@ impl EffectsReader<'_, '_> {
                 count: self.int(b"%d "),
                 wait: self.float(b"%f\n"),
             },
-            Shape::Snow => EffectParams::Snow {
+            EffectShape::Snow => EffectParams::Snow {
                 min_org: self.vector(),
                 max_org: self.vector(),
                 flags: self.int(b"%d "),
                 dir: self.vector(),
                 count: self.int(b"%d "),
             },
-            Shape::Fountain => EffectParams::Fountain {
+            EffectShape::Fountain => EffectParams::Fountain {
                 pos: self.vector(),
                 angle: self.vector(),
                 movedir: self.vector(),
                 color: self.int(b"%d "),
                 count: self.int(b"%d\n"),
             },
-            Shape::Quake => EffectParams::Quake {
+            EffectShape::Quake => EffectParams::Quake {
                 origin: self.vector(),
                 radius: self.float(b"%f\n"),
             },
-            Shape::Smoke | Shape::MissionSmoke => {
+            EffectShape::Smoke | EffectShape::MissionSmoke => {
                 let origin = self.vector();
                 let velocity = self.vector();
                 let (framelength, frame) = self.smoke_frame();
@@ -885,27 +887,27 @@ impl EffectsReader<'_, '_> {
                     frame,
                 }
             }
-            Shape::Burst | Shape::RiderDeath => EffectParams::Burst {
+            EffectShape::Burst | EffectShape::RiderDeath => EffectParams::Burst {
                 origin: self.origin(b"%f\n"),
             },
-            Shape::GravityWell => EffectParams::GravityWell {
+            EffectShape::GravityWell => EffectParams::GravityWell {
                 origin: self.origin(b"%f"),
                 color: self.int(b"%d"),
                 lifetime: self.float(b"%f\n"),
             },
             // Only the origin is saved; the rest of a cleared slot is 0.
-            Shape::TeleporterBody => EffectParams::TeleporterBody {
+            EffectShape::TeleporterBody => EffectParams::TeleporterBody {
                 origin: self.origin(b"%f\n"),
                 velocity: [0.0; COMPONENTS],
                 skin: 0.0,
             },
-            Shape::Missile => EffectParams::Missile {
+            EffectShape::Missile => EffectParams::Missile {
                 origin: self.vector(),
                 velocity: self.vector(),
                 angle: self.vector(),
                 avelocity: self.vector(),
             },
-            Shape::Chunk => EffectParams::Chunk {
+            EffectShape::Chunk => EffectParams::Chunk {
                 origin: self.vector(),
                 kind: self.byte(),
                 src_vel: self.vector(),

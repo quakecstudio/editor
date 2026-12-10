@@ -22,28 +22,14 @@ use super::super::{
 use super::{ABSLIGHT_STEPS, BYTE, SCALE_STEPS};
 use crate::ClientId;
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4, PARM5, SimCall};
+use crate::protocol::hexen2::{
+    SND_OVERFLOW, SVC_END_EFFECT, SVC_PARTICLE_EXPLOSION, SVC_PARTICLE2, SVC_PARTICLE3,
+    SVC_PARTICLE4, SVC_PLAQUE, SVC_RAINEFFECT, SVC_SOUND_UPDATE_POS, SVC_START_EFFECT,
+    SVC_STOPSOUND,
+};
 use qc_builtins::Precache;
 use qc_types::{PROGS_OFS_RETURN, Slot};
 
-/// `svc_stopsound`: `[short]` the entity and channel (H2-13.16).
-const H2_SVC_STOPSOUND: i32 = 16;
-/// `svc_raineffect` (H2-13.16).
-const H2_SVC_RAINEFFECT: i32 = 21;
-/// `svc_particle2`, `svc_particle3` and `svc_particle4` (H2-13.16).
-const H2_SVC_PARTICLE2: i32 = 34;
-const H2_SVC_PARTICLE3: i32 = 38;
-const H2_SVC_PARTICLE4: i32 = 39;
-/// `svc_start_effect` and `svc_end_effect` (H2-13.17).
-const H2_SVC_START_EFFECT: i32 = 42;
-const H2_SVC_END_EFFECT: i32 = 43;
-/// `svc_plaque`: `[short]` a line of `strings.txt` (H2-13.16).
-const H2_SVC_PLAQUE: i32 = 44;
-/// `svc_particle_explosion` (H2-13.16).
-const H2_SVC_PARTICLE_EXPLOSION: i32 = 45;
-/// `svc_sound_update_pos`: `[short]` the entity and channel, `[coord3]` the position.
-const H2_SVC_SOUND_UPDATE_POS: i32 = 53;
-/// `SND_OVERFLOW`, "add 256 to snd num" (H2-13.16).
-const H2_SND_OVERFLOW: i32 = 1 << 2;
 /// `MAX_SOUNDS_OLD`: a sound number at or past it is sent less it, with `SND_OVERFLOW`.
 const H2_MAX_SOUNDS_OLD: i32 = 256;
 /// The sample `SV_StartSound` stops the channel for instead of playing (H2-13.16).
@@ -106,7 +92,7 @@ impl SimCall<'_, '_, '_> {
             field_mask |= SND_ATTENUATION;
         }
         if sound_num >= H2_MAX_SOUNDS_OLD {
-            field_mask |= H2_SND_OVERFLOW;
+            field_mask |= SND_OVERFLOW;
             sound_num = sound_num.wrapping_sub(H2_MAX_SOUNDS_OLD);
         }
         let centre = self.centre(ent);
@@ -140,8 +126,8 @@ impl SimCall<'_, '_, '_> {
         let number = i32::try_from(ent).unwrap_or(0);
         let datagram = &mut self.sim.messages.datagram;
         match sound {
-            ChannelSound::Stop => datagram.write_byte(H2_SVC_STOPSOUND),
-            ChannelSound::Position => datagram.write_byte(H2_SVC_SOUND_UPDATE_POS),
+            ChannelSound::Stop => datagram.write_byte(SVC_STOPSOUND),
+            ChannelSound::Position => datagram.write_byte(SVC_SOUND_UPDATE_POS),
         }
         datagram.write_short((number << SOUND_CHANNEL_SHIFT) | channel);
         if sound == ChannelSound::Position {
@@ -157,12 +143,12 @@ impl SimCall<'_, '_, '_> {
         let org = self.context.parm_vector(PARM0);
         let int = |call: &Self, n| float_to_int(call.context.parm_float(n));
         let (message, color, effect, count) = match particles {
-            Particles::Box => (H2_SVC_PARTICLE2, PARM3, PARM4, PARM5),
+            Particles::Box => (SVC_PARTICLE2, PARM3, PARM4, PARM5),
             Particles::Cube | Particles::Ball => {
                 let svc = if particles == Particles::Cube {
-                    H2_SVC_PARTICLE3
+                    SVC_PARTICLE3
                 } else {
-                    H2_SVC_PARTICLE4
+                    SVC_PARTICLE4
                 };
                 (svc, PARM2, PARM3, PARM4)
             }
@@ -205,7 +191,7 @@ impl SimCall<'_, '_, '_> {
         let color = float_to_int(self.context.parm_float(PARM4));
         let count = float_to_int(self.context.parm_float(PARM5));
         let datagram = &mut self.sim.messages.datagram;
-        datagram.write_byte(H2_SVC_RAINEFFECT);
+        datagram.write_byte(SVC_RAINEFFECT);
         for c in [min_x, min_y, max_z].into_iter().chain(e_size) {
             datagram.write_coord(c);
         }
@@ -222,7 +208,7 @@ impl SimCall<'_, '_, '_> {
         let org = self.context.parm_vector(PARM0);
         let shorts = [PARM1, PARM2, PARM3].map(|n| float_to_int(self.context.parm_float(n)));
         let datagram = &mut self.sim.messages.datagram;
-        datagram.write_byte(H2_SVC_PARTICLE_EXPLOSION);
+        datagram.write_byte(SVC_PARTICLE_EXPLOSION);
         for c in org {
             datagram.write_coord(c);
         }
@@ -244,7 +230,7 @@ impl SimCall<'_, '_, '_> {
     pub(crate) fn hexen2_plaque(&mut self) {
         let index = float_to_int(self.context.parm_float(PARM1));
         if let Some(message) = self.write_dest() {
-            message.write_byte(H2_SVC_PLAQUE);
+            message.write_byte(SVC_PLAQUE);
             message.write_short(index);
         }
     }
@@ -367,7 +353,7 @@ impl SimCall<'_, '_, '_> {
     pub(crate) fn hexen2_end_effect(&mut self) {
         let slot = float_to_int(self.context.parm_float(PARM1));
         let reliable = &mut self.sim.messages.reliable_datagram;
-        reliable.write_byte(H2_SVC_END_EFFECT);
+        reliable.write_byte(SVC_END_EFFECT);
         reliable.write_byte(slot);
     }
 
@@ -458,7 +444,7 @@ impl SimCall<'_, '_, '_> {
             .messages
             .message(super::H2_NET_MAXMESSAGE, Overflow::Fatal);
         let msg = &mut msg;
-        msg.write_byte(H2_SVC_START_EFFECT);
+        msg.write_byte(SVC_START_EFFECT);
         msg.write_byte(i32::try_from(slot.index()).unwrap_or(0));
         msg.write_byte(i32::from(kind));
         let coords = |msg: &mut Message, v: [f32; 3]| {

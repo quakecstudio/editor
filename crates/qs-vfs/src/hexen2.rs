@@ -529,7 +529,8 @@ fn maplist_progs(bytes: &[u8], map: &str) -> Option<String> {
         size: MAPLIST_LINE,
     };
     let entries = atoi(lines.next()?);
-    for _ in 0..usize::try_from(entries).ok().filter(|&n| n > 0)? {
+    // A count of 0 or below lists nothing: `try_from` refuses one below 0.
+    for _ in 0..usize::try_from(entries).ok()? {
         let line = lines.next()?;
         let line = line
             .iter()

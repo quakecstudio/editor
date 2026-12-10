@@ -18,6 +18,8 @@ qs-bsp = { workspace = true }
 qs-mdl = { workspace = true }
 # The protocols the server writes in and their codecs (NET-6), which the client reads.
 qs-sim = { workspace = true }
+# The Hexen II edition, whose bundle's first intermission is its own (H2-18.9).
+qs-vfs = { workspace = true }
 
 [dev-dependencies]
 # The word wrap's stated invariants (RRE-5.4), as the testing bar asks of them.
