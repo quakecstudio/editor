@@ -41,11 +41,11 @@ use super::{
     SVC_UPDATENAME, SVC_UPDATESTAT, SVC_VERSION,
 };
 use super::{
-    CLIENT_MAX_EDICTS, CLIENT_MAX_STATS, Client, ClientLimits, Event, Footing, Hit, MissionPacks,
-    ParseError, SND_ATTENUATION, SND_PACKET_ATTENUATION, SND_PACKET_VOLUME, SND_VOLUME,
-    SOUND_ATTENUATION_STEP, SOUND_CHANNEL_MASK, SOUND_CHANNEL_SHIFT, SOUND_VOLUME_FULL, SU_ARMOR,
-    SU_IDEALPITCH, SU_INWATER, SU_ONGROUND, SU_PUNCH1, SU_VELOCITY1, SU_VIEWHEIGHT, SU_WEAPON,
-    SU_WEAPONFRAME, Score, SoundRef, SoundStart, U_SIGNAL, U_SIGNAL_BITS, VELOCITY_STEP, stat,
+    CLIENT_MAX_EDICTS, Client, ClientLimits, Event, Footing, Hit, MissionPacks, ParseError,
+    SND_ATTENUATION, SND_PACKET_ATTENUATION, SND_PACKET_VOLUME, SND_VOLUME, SOUND_ATTENUATION_STEP,
+    SOUND_CHANNEL_MASK, SOUND_CHANNEL_SHIFT, SOUND_VOLUME_FULL, SU_ARMOR, SU_IDEALPITCH,
+    SU_INWATER, SU_ONGROUND, SU_PUNCH1, SU_VELOCITY1, SU_VIEWHEIGHT, SU_WEAPON, SU_WEAPONFRAME,
+    Score, SoundRef, SoundStart, U_SIGNAL, U_SIGNAL_BITS, VELOCITY_STEP, stat,
 };
 use crate::entity::Entity;
 use crate::message::{Reader, StringEnd};
@@ -336,10 +336,10 @@ impl Hexen2 {
     }
 
     /// `CL_ClearState`'s wipe of `cl`, the effects and the streams: everything but
-    /// `cl_protocol` and `sv_kingofhill`, which are not `cl`'s.
+    /// `sv_kingofhill`, which is not `cl`'s. `cl_protocol` is not `cl`'s either, but the
+    /// serverinfo that clears sets it next.
     fn cleared(&self) -> Self {
         Self {
-            protocol: self.protocol,
             king_of_hill: self.king_of_hill,
             ..Self::new(self.edition)
         }
@@ -850,7 +850,6 @@ impl Client {
                     let value = r.long();
                     let slot = usize::try_from(i)
                         .ok()
-                        .filter(|&i| i < CLIENT_MAX_STATS)
                         .and_then(|i| self.stats.get_mut(i))
                         .ok_or(ParseError::Stat(i))?;
                     *slot = value;

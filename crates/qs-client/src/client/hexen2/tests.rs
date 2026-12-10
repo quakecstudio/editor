@@ -7,10 +7,12 @@
     clippy::indexing_slicing,
     clippy::float_cmp,
     clippy::float_cmp_const,
+    clippy::panic,
     reason = "test code: a failed unwrap or index is a failed test; the numbers are exact"
 )]
 
 use qc_builtins::hexen2_effects::EffectParams;
+use qc_edict::SoundEntity;
 use qs_sim::protocol::hexen2::{
     SVC_CLEAR_EDICTS, SVC_CLEAR_VIEW_FLAGS, SVC_END_EFFECT, SVC_MIDI_NAME, SVC_MOD_NAME,
     SVC_PARTICLE_EXPLOSION, SVC_PARTICLE2, SVC_PARTICLE3, SVC_PARTICLE4, SVC_PLAQUE,
@@ -22,9 +24,10 @@ use qs_sim::{Message, Overflow};
 use qs_vfs::Hexen2Edition;
 
 use super::super::{
-    SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT, SVC_SERVERINFO, SVC_SETANGLE,
-    SVC_SOUND, SVC_SPAWNBASELINE, SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_TEMP_ENTITY,
-    SVC_UPDATENAME, SVC_UPDATESTAT, SVC_VERSION, TE_LIGHTNING1, TE_SPIKE, TE_WIZSPIKE,
+    Footing, SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT, SVC_SERVERINFO,
+    SVC_SETANGLE, SVC_SETPAUSE, SVC_SIGNONNUM, SVC_SOUND, SVC_SPAWNBASELINE, SVC_SPAWNSTATIC,
+    SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_TEMP_ENTITY, SVC_UPDATENAME, SVC_UPDATESTAT,
+    SVC_VERSION, TE_LIGHTNING1, TE_SPIKE, TE_WIZSPIKE,
 };
 use super::{BE_ON, Hexen2, ParticleRequest, StreamKind, StringLine};
 use crate::client::{Client, Event, ParseError, SoundRef, stat};
@@ -122,7 +125,7 @@ fn prints(events: &[Event]) -> Vec<Vec<u8>> {
 }
 
 /// An entity update: `bits` with `U_MOREBITS` and `U_MOREBITS2` set as they need, the entity
-/// as a byte, then `fields`.
+/// as a byte, or a short with `U_LONGENTITY`, then `fields`.
 fn update(bits: i32, entity: i32, fields: impl FnOnce(&mut Message)) -> Vec<u8> {
     let mut bits = bits;
     if bits & !0xffff != 0 {
@@ -139,7 +142,11 @@ fn update(bits: i32, entity: i32, fields: impl FnOnce(&mut Message)) -> Vec<u8> 
         if bits & (1 << 15) != 0 {
             m.write_byte((bits >> 16) & 0xff);
         }
-        m.write_byte(entity);
+        if bits & (1 << 14) == 0 {
+            m.write_byte(entity);
+        } else {
+            m.write_short(entity);
+        }
         fields(m);
     })
 }
@@ -376,6 +383,54 @@ fn hexen2_update_colours_players_and_refuses_models() {
     );
 }
 
+/// Every model random-synced (`SYNCTYPE_RAND`).
+struct SyncedModels;
+
+impl Models for SyncedModels {
+    fn describe(&mut self, _name: &str) -> Option<ModelInfo> {
+        Some(ModelInfo {
+            random_sync: true,
+            ..ModelInfo::brush()
+        })
+    }
+
+    fn load(&mut self, _name: &str) -> Option<Vec<u8>> {
+        Some(Vec::new())
+    }
+}
+
+/// `rand ()` always `0x13fff`, whose low 15 bits are `0x3fff`.
+struct HalfRand;
+
+impl Random for HalfRand {
+    fn rand(&mut self) -> i32 {
+        0x13fff
+    }
+}
+
+// spec H2-18.3: a new model of random sync starts at `(rand () & 0x7fff) / (float)0x7fff`, and
+// the same model again keeps its sync
+#[test]
+fn hexen2_update_syncs_a_new_model() {
+    let mut c = Client::hexen2(Hexen2Edition::Registered);
+    c.frame(FRAME, &[serverinfo(19, 2, 0, None)], &mut SyncedModels, &mut HalfRand)
+        .unwrap();
+    let model = |c: &mut Client, n: i32| {
+        c.frame(
+            FRAME,
+            &[update(1 << 10, 5, |m| m.write_short(n))],
+            &mut SyncedModels,
+            &mut HalfRand,
+        )
+        .unwrap();
+    };
+    model(&mut c, 1);
+    assert!((c.entities[5].syncbase - 16383.0 / 32767.0).abs() < 1e-6);
+    c.entities[5].syncbase = 0.0;
+    model(&mut c, 1);
+    assert_eq!(c.entities[5].syncbase, 0.0, "the same model");
+}
+
 // spec H2-18.3: U_NOLERP forces the link
 #[test]
 fn hexen2_update_nolerp_forces_the_link() {
@@ -437,6 +492,23 @@ fn hexen2_clientdata_keeps_what_is_not_sent() {
     assert_eq!(c.viewheight, 30.0, "not sent, kept");
     assert_eq!(c.stats[stat::WEAPON], 300);
     assert_eq!(c.item_gettime, flashed, "the items flash once");
+    assert_eq!(c.onground, Footing::InAir);
+    assert!(!c.inwater);
+    // SU_PUNCH2, SU_VELOCITY3, SU_ONGROUND and SU_INWATER.
+    read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_CLIENTDATA);
+            m.write_short((1 << 3) | (1 << 7) | (1 << 10) | (1 << 11));
+            m.write_byte(0xfe);
+            m.write_byte(3);
+        }),
+    )
+    .unwrap();
+    assert_eq!(c.punchangle, [0.0, -2.0, 0.0]);
+    assert_eq!(c.mvelocity[0], [0.0, 0.0, 48.0]);
+    assert_eq!(c.onground, Footing::OnGround);
+    assert!(c.inwater);
 }
 
 // spec H2-18.5: a static entity reads the baseline's fields and draws as them; the 257th is
@@ -518,13 +590,56 @@ fn hexen2_sounds_overflow() {
         e,
         Event::SoundPosition { channel: 1, origin, .. } if *origin == [5.0, 6.0, 7.0]
     )));
-    let far = one(|m| {
-        m.write_byte(SVC_SOUND);
-        m.write_byte(0);
-        m.write_short(601 << 3);
-        m.write_byte(1);
-    });
-    assert_eq!(read(&mut c, far), Err(ParseError::SoundEntity(601)));
+    let sound = |mask: i32, entity: i32| {
+        one(|m| {
+            m.write_byte(SVC_SOUND);
+            m.write_byte(mask);
+            if mask & 1 != 0 {
+                m.write_byte(51);
+            }
+            if mask & 2 != 0 {
+                m.write_byte(128);
+            }
+            m.write_short(entity << 3);
+            m.write_byte(10);
+            for _ in 0..3 {
+                m.write_coord(0.0);
+            }
+        })
+    };
+    let start = |events: Vec<Event>| match events.as_slice() {
+        [Event::Sound(s)] => s.clone(),
+        other => panic!("{other:?}"),
+    };
+    let plain = start(read(&mut c, sound(0, 600)).unwrap());
+    assert_eq!(plain.sound, SoundRef::Index(10), "no overflow bit, no 256");
+    assert_eq!(plain.entity, SoundEntity::new(600));
+    assert_eq!((plain.volume, plain.attenuation), (1.0, 1.0));
+    let loud = start(read(&mut c, sound(3, 1)).unwrap());
+    assert!((loud.volume - 0.2).abs() < 1e-6, "{}", loud.volume);
+    assert_eq!(loud.attenuation, 2.0);
+    assert_eq!(
+        read(&mut c, sound(0, 601)),
+        Err(ParseError::SoundEntity(601))
+    );
+    let moved = |entity: i32| {
+        one(|m| {
+            m.write_byte(SVC_SOUND_UPDATE_POS);
+            m.write_short((entity << 3) | 7);
+            for _ in 0..3 {
+                m.write_coord(0.0);
+            }
+        })
+    };
+    assert_eq!(
+        read(&mut c, moved(600)).unwrap(),
+        [Event::SoundPosition {
+            entity: SoundEntity::new(600),
+            channel: 7,
+            origin: [0.0; 3]
+        }]
+    );
+    assert_eq!(read(&mut c, moved(601)), Err(ParseError::SoundEntity(601)));
 }
 
 // spec H2-18.6: a static sound's number is a byte under protocol 18 and a short above it
@@ -608,6 +723,66 @@ fn hexen2_frames_merge_on_a_new_sequence() {
     assert_eq!(h2(&c).entity(3).unwrap().flags & BE_ON, 0);
 }
 
+// spec H2-18.7: a second reference of the same sequence builds nothing more; an entity frame
+// 1 does not hold is merged from frame 0, as U_CLEAR_ENT left it there
+#[test]
+fn hexen2_frames_merge_frame_0s_entries() {
+    let mut c = connected();
+    read(&mut c, baseline(3, 1, [0, 0, 0], [0.0; 3])).unwrap();
+    read(&mut c, reference(1, 1)).unwrap();
+    read(&mut c, update(1 << 10, 3, |m| m.write_short(3))).unwrap();
+    read(&mut c, reference(2, 2)).unwrap();
+    assert_eq!(h2(&c).base_entities(), [(3, 3)]);
+    read(&mut c, reference(3, 2)).unwrap();
+    read(&mut c, update(1 << 11, 3, |_| {})).unwrap();
+    read(&mut c, update(1 << 10, 4, |m| m.write_short(4))).unwrap();
+    read(&mut c, reference(4, 3)).unwrap();
+    assert_eq!(
+        h2(&c).base_entities(),
+        [(3, 0)],
+        "frame 0's cleared entry; 4 came while nothing was built"
+    );
+}
+
+// spec H2-18.7: frame 1 keeps at most 150 updates; an update moves the signon from 3 to 4
+#[test]
+fn hexen2_frames_hold_150_states() {
+    let mut c = connected();
+    c.signon = 3;
+    read(&mut c, reference(1, 1)).unwrap();
+    for n in 1..=151 {
+        read(&mut c, update(1 << 14, n, |_| {})).unwrap();
+    }
+    assert_eq!(c.signon, 4);
+    read(&mut c, reference(2, 2)).unwrap();
+    let base = h2(&c).base_entities();
+    assert_eq!(base.len(), 150);
+    assert_eq!(base.last(), Some(&(150, 0)));
+}
+
+// spec H2-18.7: a reference turns off each entity frame 0 does not hold, and a cleared
+// entity is off at once
+#[test]
+fn hexen2_references_turn_entities_off() {
+    let mut c = connected();
+    read(&mut c, update(1 << 10, 5, |m| m.write_short(1))).unwrap();
+    read(&mut c, update(1 << 10, 6, |m| m.write_short(1))).unwrap();
+    assert_eq!(h2(&c).entity(5).unwrap().flags & BE_ON, BE_ON);
+    read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_CLEAR_EDICTS);
+            m.write_byte(1);
+            m.write_short(6);
+        }),
+    )
+    .unwrap();
+    assert_eq!(h2(&c).entity(6).unwrap().flags & BE_ON, 0);
+    assert_eq!(h2(&c).entity(5).unwrap().flags & BE_ON, BE_ON);
+    read(&mut c, reference(1, 1)).unwrap();
+    assert_eq!(h2(&c).entity(5).unwrap().flags & BE_ON, 0);
+}
+
 // spec H2-18.8: names keep 31 bytes, a class is a byte, a slot past the clients is refused;
 // the king of the hill is the short less 1; a light style keeps 63 bytes; a stat at 32 is
 // refused
@@ -641,12 +816,53 @@ fn hexen2_scores_and_styles() {
         m.write_byte(1);
     });
     assert_eq!(read(&mut c, slot), Err(ParseError::Scoreboard(2)));
-    let stat = one(|m| {
-        m.write_byte(SVC_UPDATESTAT);
-        m.write_byte(32);
-        m.write_long(1);
-    });
-    assert_eq!(read(&mut c, stat), Err(ParseError::Stat(32)));
+    let stat = |n: i32| {
+        one(|m| {
+            m.write_byte(SVC_UPDATESTAT);
+            m.write_byte(n);
+            m.write_long(9);
+        })
+    };
+    read(&mut c, stat(31)).unwrap();
+    assert_eq!(c.stats[31], 9);
+    assert_eq!(read(&mut c, stat(32)), Err(ParseError::Stat(32)));
+}
+
+// spec H2-18.1: the pause, the signon stage and the stop of a sound are Quake's
+#[test]
+fn hexen2_pauses_signs_on_and_stops_sounds() {
+    let mut c = connected();
+    let byte = |cmd: i32, b: i32| {
+        one(|m| {
+            m.write_byte(cmd);
+            m.write_byte(b);
+        })
+    };
+    let events = read(&mut c, byte(SVC_SETPAUSE, 2)).unwrap();
+    assert_eq!(events, [Event::Pause(true)]);
+    let events = read(&mut c, byte(SVC_SETPAUSE, 0)).unwrap();
+    assert_eq!(events, [Event::Pause(false)]);
+    let events = read(&mut c, byte(SVC_SIGNONNUM, 1)).unwrap();
+    assert_eq!(events, [Event::Signon(1)]);
+    assert_eq!(
+        read(&mut c, byte(SVC_SIGNONNUM, 1)),
+        Err(ParseError::Signon(1, 1))
+    );
+    let events = read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_STOPSOUND);
+            m.write_short((9 << 3) | 5);
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        events,
+        [Event::StopSound {
+            entity: SoundEntity::new(9),
+            channel: 5
+        }]
+    );
 }
 
 // spec H2-18.9: svc_setangle_interpolate moves an eighth of the way, standardising as
@@ -673,6 +889,16 @@ fn hexen2_interpolates_the_view_angles() {
         [11.25, -78.75, 220.0]
     );
     assert_eq!(interpolate([720.0, 0.0, 0.0], [0.0; 3]), [0.0; 3]);
+    // The delta of exactly 180 is kept and of exactly -180 too; 540 loses one turn to 180.
+    assert_eq!(
+        interpolate([0.0, 180.0, 540.0], [180.0, 0.0, 180.0]),
+        [22.5, 157.5, 180.0]
+    );
+    // 270 stays 270, so the turn to 0 is the long way round; a delta past 180 turns back.
+    let [x, y, z] = interpolate([270.0, 0.0, -800.0], [0.0, 200.0, 0.0]);
+    assert_eq!(x, 281.25);
+    assert!((y + 20.039_062).abs() < 1e-4, "{y}");
+    assert!((z + 70.0).abs() < 1e-4, "{z}");
     let mut c = connected();
     read(
         &mut c,
@@ -992,12 +1218,17 @@ fn hexen2_reads_particle_requests() {
 }
 
 fn stream(kind: i32, entity: i32, flags: i32, source: [f32; 3]) -> Vec<u8> {
+    lasting_stream(kind, entity, flags, source, 20)
+}
+
+/// A stream of `kind` lasting `duration` twentieths of a second.
+fn lasting_stream(kind: i32, entity: i32, flags: i32, source: [f32; 3], duration: i32) -> Vec<u8> {
     one(|m| {
         m.write_byte(SVC_TEMP_ENTITY);
         m.write_byte(kind);
         m.write_short(entity);
         m.write_byte(flags);
-        m.write_byte(20);
+        m.write_byte(duration);
         if kind == 29 {
             m.write_byte(3);
         }
@@ -1082,4 +1313,54 @@ fn hexen2_streams_overflow() {
     assert!(h2(&c).streams().iter().all(|s| s.kind.is_some()));
     let events = read(&mut c, stream(25, 40, 0, [0.0; 3])).unwrap();
     assert_eq!(prints(&events), [b"stream list overflow\n".to_vec()]);
+}
+
+// spec H2-18.12: a stream ended before cl.time is taken for a new one, the first such; one
+// ending at cl.time is still alive
+#[test]
+fn hexen2_streams_reuse_ended_ones() {
+    let mut c = connected();
+    for n in 0..32 {
+        read(&mut c, lasting_stream(25, n, 0, [0.0; 3], 0)).unwrap();
+    }
+    let events = read(&mut c, stream(28, 40, 0, [0.0; 3])).unwrap();
+    assert_eq!(
+        prints(&events),
+        [b"stream list overflow\n".to_vec()],
+        "each ends at this frame's time"
+    );
+    c.time = 5.0;
+    read(&mut c, stream(28, 40, 0, [0.0; 3])).unwrap();
+    let streams = h2(&c).streams();
+    assert_eq!(streams[0].kind, Some(StreamKind::Lightning));
+    assert_eq!(streams[0].entity.number(), 40);
+    assert_eq!(streams[1].kind, Some(StreamKind::Chain));
+}
+
+// spec H2-18.12: each of the stream types 24 to 32 is its own stream; the attached flag alone
+// keeps the offset
+#[test]
+fn hexen2_reads_each_stream_type() {
+    let kinds = [
+        (24, StreamKind::LightningSmall),
+        (25, StreamKind::Chain),
+        (26, StreamKind::Sunstaff1),
+        (27, StreamKind::Sunstaff2),
+        (28, StreamKind::Lightning),
+        (29, StreamKind::ColorBeam),
+        (30, StreamKind::IceChunks),
+        (31, StreamKind::Gaze),
+        (32, StreamKind::Famine),
+    ];
+    for (te, kind) in kinds {
+        let mut c = connected();
+        read(&mut c, stream(te, 1, 15, [8.0, 0.0, 0.0])).unwrap();
+        let first = h2(&c).streams()[0];
+        assert_eq!(first.kind, Some(kind), "{te}");
+        assert_eq!(
+            (first.tag, first.offset),
+            (15, [0.0; 3]),
+            "{te}: not attached"
+        );
+    }
 }
