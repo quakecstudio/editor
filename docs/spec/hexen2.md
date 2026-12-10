@@ -1213,3 +1213,76 @@ values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything e
 | `H2_SVC_PLAQUE` | 44 | `engine/hexen2/protocol.h`, `svc_plaque` |
 | `H2_SVC_PARTICLE_EXPLOSION` | 45 | `engine/hexen2/protocol.h`, `svc_particle_explosion` |
 | `H2_SVC_SOUND_UPDATE_POS` | 53 | `engine/hexen2/protocol.h`, `svc_sound_update_pos` |
+
+## H2-14 Monster movement and the world's builtins
+
+**Source:** `engine/hexen2/sv_move.c`, `SV_CheckBottom`, `set_move_trace`, `SV_movestep`,
+`SV_StepDirection`, `SV_MoveToGoal`; `engine/h2shared/pr_cmds.c`, `PR_SetTrace`,
+`PF_traceline`, `PF_tracearea`, `PF_walkmove`, `PF_movestep`, `PF_aim`; `engine/hexen2/server.h`,
+`FL_HUNTFACE`, `FL_NOZ`, `FL_SET_TRACE`, `DAMAGE_YES`; `engine/h2shared/cvar.c`, `Cvar_Set`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything else is Quake's
+(MOVE-1 to MOVE-6, WORLD-8). A world running Hexen II's progs (H2-1.1) moves its monsters and
+traces for its builtins this way.
+
+### Behaviour
+
+- **H2-14.1** Several traces run with the moving entity's `hull` set to 0 and put back after,
+  `save_hull = ent->v.hull; ent->v.hull = 0;` ... `ent->v.hull = save_hull;`, so the world is
+  clipped with the hull the trace's own box picks (H2-11.2), not the entity's: `SV_CheckBottom`'s
+  middle and corner traces (`//temp hack so it HullForEntity doesn't calculate the wrong offset`),
+  `PF_traceline`'s for `ent`, `PF_tracearea`'s for `forent`, and both of `PF_aim`'s for `ent`.
+  `PF_droptofloor`'s and `SV_movestep`'s traces keep the entity's hull.
+- **H2-14.2** `SV_movestep (ent, move, relink, noenemy, set_trace)`: a flying or swimming
+  monster skips the step only when it has neither `FL_HUNTFACE` nor `FL_NOZ`,
+  `((int)ent->v.flags & (FL_SWIM|FL_FLY)) && !((int)ent->v.flags & FL_HUNTFACE) && !((int)ent->v.flags & FL_NOZ)`;
+  one with either walks as a ground monster (MOVE-2.2). Its bend toward the enemy (MOVE-2.1) is
+  made only when `!noenemy`, and its `FL_HUNTFACE` term, `dz += ...view_ofs[2]`, never runs,
+  as the condition above excludes it (`// This is utterly broken`). Before the trace, a
+  swimmer whose new origin is out of water, `SV_PointContents(neworg) == CONTENTS_EMPTY`, keeps
+  its height, `neworg[2] = ent->v.origin[2]`, and fails when that trace stops short or ends out
+  of water: `if (trace.fraction < 1 || SV_PointContents(trace.endpos) == CONTENTS_EMPTY) return false;`.
+  A trace that goes the whole way then moves it, with no test of the water at its end. The
+  second try is made only when `!noenemy` and the enemy is not the world:
+  `if (noenemy || enemy == sv.edicts) break;`.
+- **H2-14.3** With `set_trace`, every trace of `SV_movestep` writes the trace globals as
+  `PF_traceline` does (`set_move_trace`, `PR_SetTrace`): `trace_allsolid`, `trace_startsolid`,
+  `trace_fraction`, `trace_inwater`, `trace_inopen`, `trace_endpos`, `trace_plane_normal`,
+  `trace_plane_dist`, and `trace_ent`, the world when the trace hit none. `set_trace` is a
+  `qboolean`, an int made from the float argument, so a value between -1 and 1 is false.
+- **H2-14.4** `SV_StepDirection` passes `noenemy` false and `set_trace` true exactly when the
+  monster has `FL_SET_TRACE`, `// Trace will always be set for this monster (pentacles)`.
+- **H2-14.5** `SV_MoveToGoal` first clears `trace_plane_normal`,
+  `VectorClear(*sv_globals.trace_plane_normal);`, and returns a float: 0 when the monster is
+  not on the ground, flying or swimming, 0 when its enemy is not the world and the goal is close
+  enough (MOVE-5.2), which in Quake leaves the return as it was. Otherwise it steps toward its
+  `ideal_yaw` before drawing: a step that fails takes `SV_NewChaseDir` (MOVE-4) and returns 0
+  with no `rand()` drawn; one that is taken draws one `rand()`, takes `SV_NewChaseDir` when
+  `(rand() & 3) == 1`, and returns 1. Quake draws first and steps only when the draw is not 1
+  (MOVE-5.3).
+- **H2-14.6** `walkmove(yaw, dist, set_trace)` (32) reads a third argument and steps with
+  `SV_movestep(ent, move, true, true, set_trace)`: relinked, with no bend toward the enemy.
+  `movestep(x, y, z, set_trace)` (82) steps `self` by the vector with
+  `SV_movestep (ent, v, false, true, set_trace)`, not relinked and with no bend, and returns
+  the result as an int (H2-4.29). `walkmove` returns 0 for a monster not on the ground, flying
+  or swimming, as Quake's does (WORLD-8.6); `movestep` does not test it. Both put `self` back
+  after.
+- **H2-14.7** `tracearea(v1, v2, mins, maxs, nomonsters, forent)` (33) traces the box from `v1`
+  to `v2` with `SV_Move (v1, mins, maxs, v2, nomonsters, ent)` and writes the trace globals
+  (H2-14.3); `nomonsters` is the move's kind, `MOVE_WATER` and `MOVE_PHASE` included (H2-11.6).
+- **H2-14.8** `aim(ent, shot_org, speed)` (44) reads the shot's origin as its second argument and
+  never reads `speed`: the traces start 20 above `shot_org`, not above `ent`'s origin. It aims
+  at entities whose `takedamage` is `DAMAGE_YES`, 1, where Quake's is `DAMAGE_AIM`, 2, and
+  tests `teamplay.integer`, the setting truncated to an int, where Quake tests the float. The
+  chosen target is aimed at its middle height, `hold_org[2] = bestent->v.origin[2] + (0.5 * bestent->v.maxs[2])`
+  (a `double` sum stored in a float), from `shot_org`: `VectorSubtract (hold_org,shot_org,dir)`.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `FL_HUNTFACE` | 65536 | `engine/hexen2/server.h` |
+| `FL_NOZ` | 131072 | `engine/hexen2/server.h` |
+| `FL_SET_TRACE` | 262144 | `engine/hexen2/server.h` |
+| `H2_DAMAGE_YES` | 1 | `engine/hexen2/server.h`, `DAMAGE_YES` |
+| `H2_TRACEAREA` | 33 | `engine/h2shared/pr_cmds.c`, `pr_builtin` |
+| `H2_MOVESTEP` | 82 | `engine/h2shared/pr_cmds.c`, `pr_builtin` |

@@ -78,7 +78,6 @@ bool-argument	crates/qs-sim/src/builtins.rs	SimCall::link
 bool-argument	crates/qs-sim/src/collision/area.rs	Area::insert_at
 bool-argument	crates/qs-sim/src/collision/area.rs	Area::listed
 bool-argument	crates/qs-sim/src/collision/area.rs	link_edict
-bool-argument	crates/qs-sim/src/movement.rs	SimCall::movestep
 string-error	crates/qs-commands/src/session.rs	guard
 free-fn-on-type	apps/desktop/src/project.rs	problem_label
 free-fn-on-type	apps/desktop/src/shell.rs	count
@@ -887,7 +886,6 @@ magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:256
 # moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
 magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:4
 magic-number	crates/qs-render/src/pick.rs	MapMesh::pick:3
-magic-number	crates/qs-sim/src/builtins.rs	SimCall::traceline:3
 magic-number	crates/qs-sim/src/client.rs	SimCall::air_move:3
 magic-number	crates/qs-sim/src/client.rs	SimCall::check_stuck:18
 magic-number	crates/qs-sim/src/client.rs	SimCall::check_water:0.5
@@ -920,7 +918,6 @@ magic-number	crates/qs-sim/src/collision/hull.rs	BoxHull::new:6
 magic-number	crates/qs-sim/src/collision/hull.rs	Hull::over:3
 magic-number	crates/qs-sim/src/collision/hull.rs	HullSet::hull:3
 magic-number	crates/qs-sim/src/movement.rs	SimCall::bottom:0.5
-magic-number	crates/qs-sim/src/movement.rs	SimCall::move_to_goal:3
 magic-number	crates/qs-sim/src/movement.rs	SimCall::new_chase_dir:135.0
 magic-number	crates/qs-sim/src/movement.rs	SimCall::new_chase_dir:180.0
 magic-number	crates/qs-sim/src/movement.rs	SimCall::new_chase_dir:215.0
@@ -931,7 +928,6 @@ magic-number	crates/qs-sim/src/movement.rs	SimCall::new_chase_dir:315.0
 magic-number	crates/qs-sim/src/movement.rs	SimCall::new_chase_dir:45
 magic-number	crates/qs-sim/src/movement.rs	SimCall::new_chase_dir:45.0
 magic-number	crates/qs-sim/src/movement.rs	SimCall::new_chase_dir:90.0
-magic-number	crates/qs-sim/src/movement.rs	SimCall::point:3
 magic-number	crates/qs-sim/src/movement.rs	step:360.0
 magic-number	crates/qs-sim/src/physics.rs	SimCall::fly_move:3
 magic-number	crates/qs-sim/src/physics.rs	SimCall::fly_move:7

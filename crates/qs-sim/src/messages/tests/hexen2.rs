@@ -10,6 +10,7 @@
 use std::fmt::Write as _;
 
 use qc_builtins::hexen2_strings::HostStrings;
+use qc_builtins::mock::{H2_NET_MAXMESSAGE, LIMIT_MAX_DATAGRAM};
 use qs_vfs::{GameEdition, Hexen2Edition, MissionPack};
 
 use qc_progs::{Progs, ReadOptions};
@@ -1044,6 +1045,15 @@ void() bursts = {{ particle2('1 2 3', '0.5 0 0', '0 0 0.25', 300, 4, 5);
 void() start_effects = {{ starteffect(3, '8 0 0', 300); smoke = starteffect(4, '8 0 0', '1 2 3', 0.5);
     starteffect(18, '8 0 0'); starteffect(4, '1000 0 0', '1 2 3', 0.5); }};
 void() end_effects = {{ endeffect(0, smoke); endeffect(0, smoke); }};
+void() end_free = {{ endeffect(0, 7); }};
+void() edge_smokes = {{ starteffect(4, '250 300 40', '1 2 3', 0.5);
+    starteffect(4, '250 301 40', '1 2 3', 0.5); }};
+void() near_smokes = {{ starteffect(4, '100 100 40', '1 2 3', 0.5);
+    starteffect(4, '100 100 40', '1 2 3', 0.5); }};
+void() sparks = {{ particle2('1 2 3', '0.5 0 0', '0 0 0.25', 300, 4, 5);
+    particle3('1 2 3', '7 8 9.9', 300, 4, 5); particle4('1 2 3', 12.7, 300, 4, 5); }};
+void() static_style = {{ lightstylestatic(3, 30); }};
+void() unheard = {{ ambientsound('8 16 24', \"nothing.wav\", 0.5, 2); }};
 "
     )
 }
@@ -1287,4 +1297,129 @@ fn hexen2_buffers_are_its_own() {
     );
     let slot = messages.clients.get_mut(ClientId::FIRST).unwrap();
     assert_eq!(slot.message.max(), 20_000);
+}
+
+// spec H2-13.16: a message the engine refuses, a datagram past its slack, a sound not
+// precached or an effect not in use, sends nothing
+#[test]
+fn hexen2_refused_messages_send_nothing() {
+    let mut run = scene(&[], &message_builtins());
+    server_datagrams(&mut run);
+    sent(&mut run);
+    let full = LIMIT_MAX_DATAGRAM.saturating_sub(3);
+    run.world.builtins.mock.engine_mut().buffers.unreliable = full;
+    call_named(&mut run, "noises");
+    call_named(&mut run, "sparks");
+    let (datagram, _) = server_datagrams(&mut run);
+    assert!(datagram.is_empty(), "{datagram:?}");
+    call_named(&mut run, "end_free");
+    assert!(server_datagrams(&mut run).1.is_empty());
+    let signon = run.world.builtins.messages.signon.bytes().len();
+    call_named(&mut run, "unheard");
+    assert_eq!(run.world.builtins.messages.signon.bytes().len(), signon);
+}
+
+// spec H2-13.17: the client's own datagram is added only when the two together are under the
+// datagram's maximum
+#[test]
+fn hexen2_own_datagram_must_fit_under_the_maximum() {
+    let mut run = scene(&[], &message_builtins());
+    server_datagrams(&mut run);
+    let send = |run: &mut Running, own: usize| {
+        let slot = run
+            .world
+            .builtins
+            .messages
+            .clients
+            .get_mut(ClientId::FIRST)
+            .unwrap();
+        slot.hexen2_mut()
+            .unwrap()
+            .datagram
+            .write_bytes(&vec![0; own]);
+        with_call(run, |call| call.client_datagram(ClientId::FIRST))
+            .unwrap()
+            .len()
+    };
+    // The entity updates cycle over three datagrams, so each base comes round again.
+    let bases: Vec<usize> = (0..3).map(|_| send(&mut run, 0)).collect();
+    let max = H2_NET_MAXMESSAGE;
+    assert_eq!(
+        send(&mut run, max - bases[0]),
+        bases[0],
+        "equal to the maximum is not added"
+    );
+    assert_eq!(send(&mut run, max - bases[1] - 1), max - 1);
+    assert_eq!(
+        send(&mut run, 0),
+        bases[2],
+        "and the own datagram is emptied"
+    );
+}
+
+/// Client 0's own datagram.
+fn own_datagram(run: &mut Running) -> Vec<u8> {
+    let slot = run
+        .world
+        .builtins
+        .messages
+        .clients
+        .get_mut(ClientId::FIRST)
+        .unwrap();
+    slot.hexen2_mut().unwrap().datagram.bytes().to_vec()
+}
+
+/// A scene with `settings` whose client stands at (100, 100, 40).
+fn moved_client(settings: &[(&str, &str)]) -> Running {
+    let mut run = scene(settings, &message_builtins());
+    with_call(&mut run, |call| {
+        call.set_vector(ClientId::FIRST.edict(), "origin", [100.0, 100.0, 40.0]);
+    });
+    run
+}
+
+// spec H2-13.17: an effect reaches a client exactly at its distance and not past it, measured
+// on each axis from the client's origin; a client datagram already over sv_ce_max_size takes
+// no more, one at it does
+#[test]
+fn hexen2_effects_reach_to_their_distance() {
+    let smoke = effect_bytes(1).len();
+    let mut run = moved_client(&[("sv_ce_scale", "1")]);
+    call_named(&mut run, "edge_smokes");
+    let own = own_datagram(&mut run);
+    assert_eq!(
+        (own.len(), own.first()),
+        (smoke, Some(&42)),
+        "250 away, not 250.4"
+    );
+    let max = smoke.to_string();
+    let mut run = moved_client(&[("sv_ce_scale", "1"), ("sv_ce_max_size", &max)]);
+    call_named(&mut run, "near_smokes");
+    assert_eq!(own_datagram(&mut run).len(), 2 * smoke);
+}
+
+// spec H2-13.16: a static lightstyle goes to each client that is active or spawned
+#[test]
+fn hexen2_static_styles_reach_spawned_clients() {
+    let mut run = scene(&[], &message_builtins());
+    sent(&mut run);
+    let slot = run
+        .world
+        .builtins
+        .messages
+        .clients
+        .get_mut(ClientId::FIRST)
+        .unwrap();
+    let client = slot.hexen2_mut().unwrap();
+    client.flags.active = false;
+    client.flags.spawned = true;
+    call_named(&mut run, "static_style");
+    let slot = run
+        .world
+        .builtins
+        .messages
+        .clients
+        .get_mut(ClientId::FIRST)
+        .unwrap();
+    assert_eq!(slot.message.take().first(), Some(&12));
 }

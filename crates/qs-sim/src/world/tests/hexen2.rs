@@ -595,3 +595,227 @@ fn hexen2_loads_by_class_and_skill() {
     assert_eq!((w.float(0, "frags"), w.float(0, "health")), (2.0, 0.0));
     assert_eq!(w.setting("coop"), Some(0.5));
 }
+
+/// The monster movement builtins at Hexen II's numbers (H2-14), and the field a chaser reads to
+/// hunt its goal.
+const H2_MOVERS: &str = "\
+float(float yaw, float dist, float set_trace) walkmove = #32;
+float(float dist) movetogoal = #67;
+float(float x, float y, float z, float set_trace) movestep = #82;
+float(entity e) checkbottom = #40;
+void(vector v1, vector v2, vector mins, vector maxs, float nomonsters, entity forent) \
+tracearea = #33;
+vector(entity e, vector shot_org, float speed) aim = #44;
+float() random = #7;
+void(string var, string val) cvar_set = #72;
+entity marker;
+.float hunting;
+";
+
+/// Hexen II's progs of [`H2_MOVERS`] and `source` on `spec`.
+fn hexen2_movers(spec: &MapSpec, source: &str, entities: &str) -> Running {
+    hexen2_on(
+        &MapSpec {
+            format: BspFormat::Hexen2,
+            ..spec.clone()
+        },
+        &format!("{H2_MOVERS}{source}"),
+        entities,
+        Vec::new(),
+    )
+}
+
+/// A flyer at `origin` with `flags` that walks 10 east with `walkmove`, its enemy at
+/// `enemy`; its `frags` is what `walkmove` returned.
+fn hexen2_flyer(origin: &str, flags: &str, enemy: &str) -> Running {
+    let source = format!(
+        "void() mark = {{ marker = self; }};\n\
+         void() flyer = {{ {PLAYER_SIZE} self.enemy = marker; setorigin(self, self.origin); \
+         self.frags = walkmove(0, 10, 0); }};\n"
+    );
+    let entities = [
+        entity("mark", enemy, ""),
+        entity("flyer", origin, &format!("\"flags\" \"{flags}\"\n")),
+    ]
+    .concat();
+    hexen2_movers(&ledge(), &source, &entities)
+}
+
+// spec H2-14.2: a flyer with FL_HUNTFACE or FL_NOZ steps as a walker, so over no floor it
+// does not move; Hexen II's walkmove does not bend toward the enemy
+// spec H2-14.6: walkmove steps with no bend toward the enemy
+#[test]
+fn hexen2_flyers_that_hunt_the_face_or_keep_their_height_walk() {
+    for flags in ["65537", "131073"] {
+        let run = hexen2_flyer("50 0 100", flags, "0 0 0");
+        assert_eq!(run.world.float(FIRST + 1, "frags"), 0.0, "{flags}");
+        assert_eq!(run.world.vector(FIRST + 1, "origin"), [50.0, 0.0, 100.0]);
+    }
+    let run = hexen2_flyer("50 0 141", "1", "0 0 100");
+    assert_eq!(run.world.float(FIRST + 1, "frags"), 1.0);
+    assert_eq!(run.world.vector(FIRST + 1, "origin"), [60.0, 0.0, 141.0]);
+}
+
+/// A swimmer in the pool at `height` that chases with `movetogoal`, flagged to write the
+/// trace globals, its enemy and goal above it at 100; its `movedir` is `trace_endpos`.
+fn hexen2_swimmer(height: &str) -> Running {
+    let source = format!(
+        "void() mark = {{ marker = self; }};\n\
+         void() swimmer = {{ {PLAYER_SIZE} self.enemy = marker; self.goalentity = marker; \
+         self.yaw_speed = 360; setorigin(self, self.origin); trace_endpos = '1 2 3'; \
+         self.frags = movetogoal(10); self.movedir = trace_endpos; }};\n"
+    );
+    let entities = [
+        entity("mark", "500 0 100", ""),
+        entity(
+            "swimmer",
+            &format!("50 0 {height}"),
+            "\"flags\" \"262146\"\n\"ideal_yaw\" \"0\"\n",
+        ),
+    ]
+    .concat();
+    hexen2_movers(&pool(), &source, &entities)
+}
+
+// spec H2-14.2: a swimmer whose bend toward its enemy would leave the water keeps its height,
+// and one whose bend stays in the water takes it
+// spec H2-14.4: a chase step of a monster with FL_SET_TRACE writes the trace globals
+// spec H2-14.3: each trace of the step writes them
+#[test]
+fn hexen2_swimmers_keep_to_the_water() {
+    let run = hexen2_swimmer("35");
+    assert_eq!(run.world.float(FIRST + 1, "frags"), 1.0);
+    assert_eq!(run.world.vector(FIRST + 1, "origin"), [60.0, 0.0, 35.0]);
+    assert_eq!(run.world.vector(FIRST + 1, "movedir"), [60.0, 0.0, 35.0]);
+    let run = hexen2_swimmer("25");
+    assert_eq!(run.world.vector(FIRST + 1, "origin"), [60.0, 0.0, 33.0]);
+    assert_eq!(run.world.vector(FIRST + 1, "movedir"), [60.0, 0.0, 33.0]);
+}
+
+// spec H2-14.3: walkmove's set_trace writes the trace globals of its step; one that truncates
+// to 0 leaves them
+// spec H2-14.6: movestep steps self by the vector without relinking it and returns an int
+#[test]
+fn hexen2_steps_write_the_trace_when_asked() {
+    let source = format!(
+        "void() walker = {{ {PLAYER_SIZE} setorigin(self, self.origin); droptofloor(); \
+         trace_fraction = 7; walkmove(0, 10, 0.5); self.armorvalue = trace_fraction; \
+         walkmove(0, 10, 1); self.health = trace_fraction; self.max_health = trace_endpos_z; \
+         self.frags = movestep(10, 0, 0, 0); }};\n"
+    );
+    let run = hexen2_movers(&ledge(), &source, &entity("walker", "20 0 30", ""));
+    let w = &run.world;
+    assert_eq!(w.float(FIRST, "armorvalue"), 7.0);
+    let fraction = w.float(FIRST, "health");
+    assert!(fraction > 0.0 && fraction < 1.0, "{fraction}");
+    assert!((w.float(FIRST, "max_health") - 24.031_25).abs() < 1e-3);
+    assert_eq!(w.float(FIRST, "frags").to_bits(), 1);
+    assert_eq!(w.vector(FIRST, "origin")[0], 50.0);
+    // Linked after the second walkmove, at 40, not after movestep.
+    assert_eq!(w.vector(FIRST, "absmin")[0], 23.0);
+}
+
+// spec H2-14.1: traceline, tracearea and checkbottom trace with the entity's hull 0, put back
+// after, so the world is clipped with the hull the trace's box picks
+// spec H2-14.7: tracearea traces its box from v1 to v2 into the trace globals
+#[test]
+fn hexen2_traces_clear_the_hull() {
+    let source = format!(
+        "void() tracer = {{ self.hull = 2; \
+         traceline('0 0 100', '0 0 -100', 0, self); self.max_health = trace_endpos_z; \
+         tracearea('0 0 100', '0 0 -100', '-16 -16 -24', '16 16 32', 0, self); \
+         self.movedir = trace_endpos; {PLAYER_SIZE} setorigin(self, '50 0 64'); \
+         self.frags = checkbottom(self); }};\n"
+    );
+    let run = hexen2_movers(&ledge(), &source, &entity("tracer", "0 0 0", ""));
+    let w = &run.world;
+    assert!((w.float(FIRST, "max_health") - 0.031_25).abs() < 1e-3);
+    let [x, y, z] = w.vector(FIRST, "movedir");
+    assert!((x, y) == (0.0, 0.0) && (z - 24.031_25).abs() < 1e-3, "{z}");
+    // 40 above the floor: hull 1 would find the floor at 24 within 36.
+    assert_eq!(w.float(FIRST, "frags"), 0.0);
+    assert_eq!(w.float(FIRST, "hull"), 2.0);
+}
+
+/// A shooter at the origin aiming east from `shot` at a target at (200, 40, 50) whose
+/// `takedamage` is `takedamage`, both on team 1 under `teamplay`; its `movedir` is the aim.
+fn hexen2_aim(shot: &str, takedamage: &str, teamplay: &str) -> [f32; 3] {
+    let source = format!(
+        "void() victim = {{ self.solid = 3; self.takedamage = {takedamage}; self.team = 1; \
+         {PLAYER_SIZE} setorigin(self, self.origin); }};\n\
+         void() shooter = {{ cvar_set(\"teamplay\", \"{teamplay}\"); self.team = 1; \
+         v_forward = '1 0 0'; self.movedir = aim(self, '{shot}', 1000); }};\n"
+    );
+    let entities = [
+        entity("victim", "200 40 50", ""),
+        entity("shooter", "0 0 0", ""),
+    ]
+    .concat();
+    hexen2_movers(&ledge(), &source, &entities)
+        .world
+        .vector(FIRST + 1, "movedir")
+}
+
+// spec H2-14.8: aim shoots from its second argument at DAMAGE_YES, 1, aiming at the target's
+// middle height, with teamplay truncated
+#[test]
+fn hexen2_aims_from_the_shot() {
+    let toward = |[x, y, z]: [f32; 3]| {
+        let length = (x * x + y * y + z * z).sqrt();
+        [x / length, y / length, z / length]
+    };
+    let near =
+        |got: [f32; 3], want: [f32; 3]| got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-5);
+    // From (0, 0, 40): to (200, 40, 66), straightened to (200, 0, 26).
+    let got = hexen2_aim("0 0 40", "1", "0");
+    assert!(near(got, toward([200.0, 0.0, 26.0])), "{got:?}");
+    let got = hexen2_aim("0 0 10", "1", "0");
+    assert!(near(got, toward([200.0, 0.0, 56.0])), "{got:?}");
+    // Quake's DAMAGE_AIM is not aimed at.
+    assert_eq!(hexen2_aim("0 0 40", "2", "0"), [1.0, 0.0, 0.0]);
+    // A teammate under teamplay 1 is not; under 0.5, truncated to 0, it is.
+    assert_eq!(hexen2_aim("0 0 40", "1", "1"), [1.0, 0.0, 0.0]);
+    let got = hexen2_aim("0 0 40", "1", "0.5");
+    assert!(near(got, toward([200.0, 0.0, 26.0])), "{got:?}");
+}
+
+/// A chaser at (-50, 50) facing north toward a goal at `goal`, after `skip` draws; `flags`
+/// on the chaser, and its `frags` what `movetogoal` returned.
+fn hexen2_chase(skip: usize, goal: &str, keys: &str) -> Running {
+    let source = format!(
+        "void() worldspawn = {{ local float i; i = 0; while (i < {skip}) {{ random(); \
+         i = i + 1; }} }};\n\
+         void() goal = {{ {PLAYER_SIZE} setorigin(self, self.origin); marker = self; }};\n\
+         void() chaser = {{ {PLAYER_SIZE} setorigin(self, self.origin); droptofloor(); \
+         self.goalentity = marker; if (self.hunting) self.enemy = marker; \
+         trace_plane_normal = '1 2 3'; self.frags = 7; self.frags = movetogoal(10); \
+         self.movedir = trace_plane_normal; }};\n"
+    );
+    let keys = format!("\"ideal_yaw\" \"90\"\n\"yaw_speed\" \"360\"\n{keys}");
+    let entities = [
+        entity("goal", goal, ""),
+        entity("chaser", "-50 50 30", &keys),
+    ]
+    .concat();
+    hexen2_movers(&ledge(), &source, &entities)
+}
+
+// spec H2-14.5: movetogoal clears trace_plane_normal and returns 1 for a step taken, 0 when
+// the goal is close enough or the monster is off the ground; it steps toward ideal_yaw before
+// drawing, so a draw of 1 turns the chase after the step
+#[test]
+fn hexen2_chasers_step_before_they_draw() {
+    let w = hexen2_chase(0, "-50 150 30", "").world;
+    assert_eq!(w.float(FIRST + 1, "frags"), 1.0);
+    assert_eq!(w.vector(FIRST + 1, "movedir"), [0.0; 3]);
+    assert_eq!(w.vector(FIRST + 1, "origin")[1], 60.0);
+    // The draw is 1: Quake turns east without the step north; Hexen II steps north first.
+    let skip = super::skip_where(|d| d & 3 == 1, |_| true);
+    let w = hexen2_chase(skip, "100 50 30", "").world;
+    let [x, y, _] = w.vector(FIRST + 1, "origin");
+    assert_eq!((x, y), (-40.0, 60.0));
+    // Within 10 of the goal, with an enemy: 0.
+    let w = hexen2_chase(0, "-50 75 30", "\"hunting\" \"1\"\n").world;
+    assert_eq!(w.float(FIRST + 1, "frags"), 0.0);
+    assert_eq!(w.vector(FIRST + 1, "origin")[1], 50.0);
+}

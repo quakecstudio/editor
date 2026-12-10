@@ -65,6 +65,8 @@ const CHECKCLIENT: u32 = 17;
 const AIM: u32 = 44;
 /// `DAMAGE_AIM` (`WinQuake/server.h`): what `aim` aims at (WORLD-8.8).
 const DAMAGE_AIM: f32 = 2.0;
+/// Hexen II's `DAMAGE_YES`, what its `aim` aims at (H2-14.8).
+const H2_DAMAGE_YES: f32 = 1.0;
 /// `precache_model`.
 const PRECACHE_MODEL: u32 = 20;
 /// `walkmove`.
@@ -310,9 +312,10 @@ impl SimBuiltins {
             H2_PARTICLE2 if unreliable => call.hexen2_particles(Particles::Box),
             H2_PARTICLE3 if unreliable => call.hexen2_particles(Particles::Cube),
             H2_PARTICLE4 if unreliable => call.hexen2_particles(Particles::Ball),
-            H2_RAIN_GO if unreliable => call.hexen2_rain(),
-            H2_PARTICLEEXPLOSION if unreliable => call.hexen2_particle_explosion(),
-            H2_WHITE_FLASH if after.reliable > before.reliable => call.hexen2_white_flash(),
+            // These are always written: a full buffer is the mock's error.
+            H2_RAIN_GO => call.hexen2_rain(),
+            H2_PARTICLEEXPLOSION => call.hexen2_particle_explosion(),
+            H2_WHITE_FLASH => call.hexen2_white_flash(),
             H2_ENDEFFECT if after.reliable > before.reliable => call.hexen2_end_effect(),
             AMBIENTSOUND if after.signon > before.signon => call.hexen2_ambientsound(),
             H2_LIGHTSTYLESTATIC => call.hexen2_lightstyle_static(),
@@ -389,6 +392,10 @@ const H2_ENDEFFECT: u32 = 89;
 const H2_WHITE_FLASH: u32 = 104;
 const H2_UPDATESOUNDPOS: u32 = 105;
 const H2_STOPSOUND: u32 = 106;
+/// Hexen II's `tracearea` (H2-14.7).
+const H2_TRACEAREA: u32 = 33;
+/// Hexen II's `movestep` (H2-14.6).
+const H2_MOVESTEP: u32 = 82;
 
 /// `finaleFinished`, the first of the rerelease's builtins (RRE-4.2).
 const FINALE_FINISHED: u32 = 79;
@@ -460,9 +467,8 @@ impl Builtins for SimBuiltins {
             self.mock.call(number, context)?;
             return SimCall::new(context, self).quake_world_message(number, signon);
         }
-        if Vm::Builtin(context).machine_view().edicts().layout().game() == Game::Hexen2
-            && let Some(result) = self.hexen2_message(number, context)
-        {
+        let hexen2 = Vm::Builtin(context).machine_view().edicts().layout().game() == Game::Hexen2;
+        if hexen2 && let Some(result) = self.hexen2_message(number, context) {
             return result;
         }
         match number {
@@ -617,6 +623,8 @@ impl Builtins for SimBuiltins {
                 SimCall::new(context, self).mark_bot_type()
             }
             TRACELINE => SimCall::new(context, self).traceline(),
+            H2_TRACEAREA if hexen2 => SimCall::new(context, self).hexen2_tracearea(),
+            H2_MOVESTEP if hexen2 => SimCall::new(context, self).hexen2_movestep(),
             CHECKCLIENT => SimCall::new(context, self).checkclient(),
             AIM => SimCall::new(context, self).aim(),
             DROPTOFLOOR => SimCall::new(context, self).droptofloor(),
@@ -1027,17 +1035,50 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
 
     // ---- the world builtins (WORLD-8) ----
 
-    /// `PF_traceline` (WORLD-8.4, BUILTIN-14.1, BUILTIN-14.2).
+    /// `PF_traceline` (WORLD-8.4, BUILTIN-14.1, BUILTIN-14.2), with Hexen II's `hull` 0
+    /// (H2-14.1).
     fn traceline(&mut self) -> Result<(), RunError> {
         let v1 = self.context.parm_vector(PARM0);
         let v2 = self.context.parm_vector(PARM1);
-        let kind = float_to_int(self.context.parm_float(PARM2));
+        let kind = MoveKind::from_int(float_to_int(self.context.parm_float(PARM2)), self.game());
         let pass = self.context.parm_edict(PARM3)?;
-        let trace = self.trace(
-            (v1, [0.0; 3], [0.0; 3], v2),
-            MoveKind::from_int(kind, self.game()),
-            pass,
-        )?;
+        let trace = self.hull_cleared(pass, |call| call.trace((v1, ZERO, ZERO, v2), kind, pass))?;
+        self.set_trace_globals(&trace);
+        Ok(())
+    }
+
+    /// Hexen II's `PF_tracearea (v1, v2, mins, maxs, nomonsters, forent)` (H2-14.7): the box
+    /// traced with `forent`'s `hull` 0 (H2-14.1), into the trace globals.
+    fn hexen2_tracearea(&mut self) -> Result<(), RunError> {
+        let [v1, v2, mins, maxs] =
+            [PARM0, PARM1, PARM2, PARM3].map(|parm| self.context.parm_vector(parm));
+        let kind = MoveKind::from_int(float_to_int(self.context.parm_float(PARM4)), Game::Hexen2);
+        let ent = self.context.parm_edict(PARM5)?;
+        let trace = self.hull_cleared(ent, |call| call.trace((v1, mins, maxs, v2), kind, ent))?;
+        self.set_trace_globals(&trace);
+        Ok(())
+    }
+
+    /// Runs `f` with edict `ent`'s `hull` 0, put back after, in Hexen II, so its traces clip
+    /// the world with the hull their box picks (H2-14.1, H2-13.14); elsewhere `f` alone.
+    pub(crate) fn hull_cleared<T>(
+        &mut self,
+        ent: usize,
+        f: impl FnOnce(&mut Self) -> Result<T, RunError>,
+    ) -> Result<T, RunError> {
+        if self.game() != Game::Hexen2 {
+            return f(self);
+        }
+        let hull = self.float(ent, "hull");
+        self.set_float(ent, "hull", 0.0);
+        let result = f(self);
+        self.set_float(ent, "hull", hull);
+        result
+    }
+
+    /// `trace` into the trace globals, `PF_traceline`'s tail (WORLD-8.4), Hexen II's
+    /// `PR_SetTrace` and `set_move_trace` (H2-14.3).
+    pub(crate) fn set_trace_globals(&mut self, trace: &Trace) {
         let truth = |b: bool| Slot::from_f32(if b { 1.0 } else { 0.0 });
         self.set_global("trace_allsolid", truth(trace.allsolid));
         self.set_global("trace_startsolid", truth(trace.startsolid));
@@ -1049,6 +1090,18 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         self.set_global("trace_plane_dist", Slot::from_f32(trace.plane.dist));
         let ent = self.value_of(trace.ent.unwrap_or(0));
         self.set_global("trace_ent", Slot::from_i32(ent));
+    }
+
+    /// Returns the int `value`, as `G_INT(OFS_RETURN)` does.
+    pub(crate) fn set_return_int(&mut self, value: i32) -> Result<(), RunError> {
+        if self
+            .context
+            .machine()
+            .set_global(i32::from(PROGS_OFS_RETURN), Slot::from_i32(value))
+            .is_err()
+        {
+            // OFS_RETURN is always a global.
+        }
         Ok(())
     }
 
@@ -1087,15 +1140,21 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
 
     /// `PF_aim (ent, speed)` (WORLD-8.8): `v_forward`, or the direction toward the edict to
     /// `DAMAGE_AIM` closest to it within `sv_aim`'s cone that a straight line from 20 above
-    /// `ent`'s origin reaches.
+    /// `ent`'s origin reaches. Hexen II's is `aim (ent, shot_org, speed)` (H2-14.8).
     #[expect(
         clippy::float_cmp,
-        clippy::float_cmp_const,
         reason = "spec WORLD-8.8: id compares takedamage and team exactly as floats"
     )]
     fn aim(&mut self) -> Result<(), RunError> {
         let ent = self.context.parm_edict(PARM0)?;
-        let mut start = self.vector(ent, "origin");
+        let hexen2 = self.game() == Game::Hexen2;
+        // H2-14.8: Hexen II shoots from its second argument.
+        let shot = if hexen2 {
+            self.context.parm_vector(PARM1)
+        } else {
+            self.vector(ent, "origin")
+        };
+        let mut start = shot;
         start[2] += AIM_EYE;
         let forward = self.global_vector("v_forward");
         // QW-3.9: QuakeWorld's "noaim option", a client below slot 32 whose userinfo's `noaim`
@@ -1120,11 +1179,17 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
             start[2] + AIM_RANGE * forward[2],
         ];
         // "try sending a trace straight"
-        let teamplay = self.setting(Setting::Teamplay) != 0.0;
+        let teamplay = if hexen2 {
+            float_to_int(self.setting(Setting::Teamplay)) != 0
+        } else {
+            self.setting(Setting::Teamplay) != 0.0
+        };
+        let aimed = if hexen2 { H2_DAMAGE_YES } else { DAMAGE_AIM };
         let team = self.float(ent, "team");
-        let trace = self.trace((start, POINT, POINT, end), MoveKind::Normal, ent)?;
+        let line = (start, POINT, POINT, end);
+        let trace = self.hull_cleared(ent, |call| call.trace(line, MoveKind::Normal, ent))?;
         if let Some(hit) = trace.ent
-            && self.float(hit, "takedamage") == DAMAGE_AIM
+            && self.float(hit, "takedamage") == aimed
             && (!teamplay || team <= 0.0 || team != self.float(hit, "team"))
         {
             return self.set_return_vector(forward);
@@ -1134,7 +1199,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         let mut bestent = None;
         let edicts = self.context.machine_view().edicts().num_edicts();
         for check in 1..edicts {
-            if self.float(check, "takedamage") != DAMAGE_AIM || check == ent {
+            if self.float(check, "takedamage") != aimed || check == ent {
                 continue;
             }
             // "don't aim at teammate"
@@ -1156,7 +1221,8 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
             if dist < bestdist {
                 continue;
             }
-            let trace = self.trace((start, POINT, POINT, end), MoveKind::Normal, ent)?;
+            let line = (start, POINT, POINT, end);
+            let trace = self.hull_cleared(ent, |call| call.trace(line, MoveKind::Normal, ent))?;
             if trace.ent == Some(check) {
                 bestdist = dist;
                 bestent = Some(check);
@@ -1165,8 +1231,15 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         let Some(best) = bestent else {
             return self.set_return_vector(forward);
         };
-        let to = self.vector(best, "origin");
-        let from = self.vector(ent, "origin");
+        let mut to = self.vector(best, "origin");
+        let from = if hexen2 {
+            // "move the point to the middle of the victim model", in double.
+            let [_, _, top] = self.vector(best, "maxs");
+            to[2] = double_to_float(f64::from(to[2]) + f64::from(HALF) * f64::from(top));
+            shot
+        } else {
+            self.vector(ent, "origin")
+        };
         let dir = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
         let dist = dot(dir, forward);
         let mut end = forward.map(|c| c * dist);
@@ -1277,7 +1350,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         Ok(())
     }
 
-    fn set_global_vector(&mut self, name: &str, value: [f32; 3]) {
+    pub(crate) fn set_global_vector(&mut self, name: &str, value: [f32; 3]) {
         if let Some(first) = self
             .defs()
             .global_by_name(name)

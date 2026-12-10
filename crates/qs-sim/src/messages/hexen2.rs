@@ -245,7 +245,7 @@ impl ClientDatagram {
     }
 
     /// Appends `bytes`, `SZ_Write`.
-    fn write_bytes(&mut self, bytes: &[u8]) {
+    pub(super) fn write_bytes(&mut self, bytes: &[u8]) {
         self.0.write_bytes(bytes);
     }
 

@@ -2076,11 +2076,7 @@ impl SimCall<'_, '_, '_> {
         if self.movetype(ent) == MoveType::Fly {
             return Ok(());
         }
-        let hull = self.float(ent, "hull");
-        self.set_float(ent, "hull", 0.0);
-        let probed = self.ideal_pitch_probes(ent);
-        self.set_float(ent, "hull", hull);
-        probed
+        self.hull_cleared(ent, |call| call.ideal_pitch_probes(ent))
     }
 
     /// `SV_SetIdealPitch`'s probes ahead of edict `ent`, and its ideal pitch from them
