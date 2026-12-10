@@ -1391,3 +1391,78 @@ traces for its builtins this way.
 | Name | Value | Source |
 | --- | --- | --- |
 | `PROTOCOL_RAVEN_111` | 18 | `engine/hexen2/protocol.h` |
+
+## H2-16 Level states
+
+**Source:** `engine/hexen2/host_cmd.c`, `Host_SavegameComment`, `SaveGamestate`,
+`RestoreClients`, `LoadGamestate`; `engine/hexen2/sv_main.c`, `SV_SpawnServer`;
+`engine/h2shared/pr_edict.c`, `ED_Write`, `NUM_FOR_EDICT`, `PR_UglyValueString`,
+`ED_ParseEdict` (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Hexen II's
+levels are grouped in units: leaving a level for another of its unit writes the level's state,
+`<map>.gip`, and returning reads it back, so the level is as it was left. The text is read with
+`fscanf` as H2-15.6 states it.
+
+### Behaviour
+
+- **H2-16.1** A level has a start spot, `sv.startspot`, which `SV_SpawnServer` copies from its
+  argument, `if (startspot) q_strlcpy(sv.startspot, startspot, sizeof(sv.startspot));`, and
+  gives the progs, `*sv_globals.startspot = PR_SetEngineString(sv.startspot);`: empty when no
+  spot is named. A level state's globals are read over it, and then it is put back, `// Need
+  to restore this`.
+- **H2-16.2** `SaveGamestate (ClientsOnly)` writes `fprintf (f, "%i\n", SAVEGAME_VERSION)`
+  (5), then, for a level, the comment, the skill `%f`, `sv.name` and `sv.time` `%f`, each on
+  its own line, the 64 light styles (`m` for none), the effects (H2-15) and `-1` and the
+  globals, `ED_WriteGlobals`; then for each edict from 1 to `sv.num_edicts - 1` its number
+  `%i\n` and `ED_Write`. An edict whose `flags` has `FL_ARCHIVE_OVERRIDE` (1048576) is not
+  written. The clients' state, `clients.gip`, is the version and edicts 1 to
+  `svs.maxclients`, each written only when its client is active: `host_client` steps once for
+  each edict that is not passed over by the flag, so it pairs the edicts with the clients
+  only when no edict before the last has the flag. The comment, `Host_SavegameComment`, is 39
+  characters: the level's name, at most 20 bytes, with each `\n` and `\r` made a space, the
+  date `Sys_DateTimeString` gives with its seconds cut off (`temp[16] = '\0'`, `MM/DD/YYYY
+  HH:MM`) from the 21st, spaces elsewhere, and every space made `_`.
+- **H2-16.3** Hexen II's `ED_Write` writes `{`, and for an edict that is not free each field
+  but the first whose slots are not all 0 as `"name" "value"`, then `}`. It passes over a
+  field whose name ends in `_` and a letter from `x` to `z` (`name[j-1] == '_' && name[j] >=
+  'x' && name[j] <= 'z'`), not every name with `_` second from the end as Quake's does, and
+  writes no `alpha` of its own. While it writes, `RemoveBadReferences` is set, and
+  `NUM_FOR_EDICT` gives an entity value 0 `if (e->free && RemoveBadReferences)`; at any time
+  it gives 0 for an edict at or past `sv.num_edicts`, `if (b < 0 || b >= sv.num_edicts) {
+  ... return 0; }`. So a global naming a freed edict keeps its number. `PR_UglyValueString`
+  writes into `static char line[512]` with `q_snprintf`, so a value is cut to 511 bytes.
+- **H2-16.4** `LoadGamestate (level, startspot, ClientsMode)` reads `%i\n` the version; one
+  that does not read fails the load, one other than 5 stops it, `"Savegame is version %i, not
+  %i"`. A level's state then reads the comment `%s\n`, the skill `%f\n`, the map `%s\n` and
+  the time `%f\n`, sets `skill`, spawns the map with the start spot, and reads the 64 styles
+  `%s\n` and the effects. QuakeC Studio reads the header before the map spawns and stops
+  there when a field does not read; id's reads on, spawns the map and stops after the styles
+  (`if (err) { fail: ... Host_Error ("%s: The game could not be loaded properly!", ...)`),
+  so the same file fails with the same error either way. Then, `while (!feof(f))`, it reads
+  `%i\n` a number and a block up to and including `}` or a 0 byte (32767 bytes or more stop
+  the load, `"Loadgame buffer overflow"`); a block with no token ends the file, a number that
+  did not read fails the load, and a block whose first token is not `{` stops it, `"First
+  token isn't a brace"`. Block `-1` is the globals (H2-16.1). Any other number names an edict,
+  `EDICT_NUM`, which stops the load outside the array (`"%s: bad number %i"`); it is made
+  used, `ent->free = false;`, cleared but for the world, and read, `ED_ParseEdict`, which
+  frees it again when the block has no pair, `if (!init) ent->free = true;` (only the flag
+  and its change: its `freetime` and links stay as they were). `ClientsMode` 1, 2 and 3 set
+  its `stats_restored`. An edict not free grows `sv.num_edicts` to one past it, is linked,
+  and when it has a `modelindex` and a `model` its `modelindex` is found again from the model,
+  `SV_ModelIndex`. After the edicts, mode 0 (`changelevel2`) sets `sv.time` to the time read,
+  pauses the server and sets `serverflags` from `svs.serverflags`, then restores the clients;
+  mode 2 (`load`) sets the time; mode 3 (`restart restore`) sets the time and `serverflags`,
+  then restores the clients.
+- **H2-16.5** `RestoreClients (ClientsMode)` reads `clients.gip`, `LoadGamestate(NULL, NULL,
+  1)`, its version and edicts alone, then for each active client sets its edict's `team` to
+  `(host_client->colors & 15) + 1`, `netname` to the client's name and `playerclass` to the
+  client's, the parms from its spawn parms, `time`, `self`, and `OFS_PARM0` to the time since
+  the level was left, `sv.time - old_svtime`, or 0 for mode 3, and runs `ClientReEnter`. It
+  then writes the clients again, `SaveGamestate (true)`.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `SAVEGAME_VERSION` | 5 | `engine/hexen2/quakedef.h` |
+| `SAVEGAME_COMMENT_LENGTH` | 39 | `engine/hexen2/quakedef.h` |
+| `FL_ARCHIVE_OVERRIDE` | 1048576 | `engine/hexen2/server.h` |

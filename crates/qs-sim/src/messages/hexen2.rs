@@ -294,7 +294,7 @@ impl SimCall<'_, '_, '_> {
     /// `SV_GetLevelname` (H2-13.5): `(int)` of the world's float `message`, when it is from 1
     /// to `host_string_count`, names that line of `strings.txt`, counted from 1; otherwise
     /// the world's `netname`.
-    pub(super) fn hexen2_level_name(&self) -> Vec<u8> {
+    pub(crate) fn hexen2_level_name(&self) -> Vec<u8> {
         let index = float_to_int(self.float(0, "message"));
         let strings = &self.sim.mock.engine().host_strings;
         let line = usize::try_from(index)

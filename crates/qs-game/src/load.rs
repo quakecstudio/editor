@@ -1026,6 +1026,8 @@ impl Args {
             basedir: self.base_dir_name(),
             // QW-18.2: `snap`'s uploads, on the disk under the working directory.
             files: qs_sim::Files::new(Rc::new(DiskFiles)),
+            // H2-16.1: only Hexen II's `changelevel` names a start spot.
+            startspot: None,
         };
         // BRIDGE-3.4, WORLD-9.4: the line of each statement, from the `.lno` beside the progs when
         // it is one for this progs (LNO-4.1).

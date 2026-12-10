@@ -67,7 +67,7 @@ pub(crate) fn hexen2_with(
 }
 
 /// Hexen II's progs of `source` on the ledge.
-fn hexen2_run(source: &str, entities: &str) -> Running {
+pub(crate) fn hexen2_run(source: &str, entities: &str) -> Running {
     hexen2_on(&hexen2_ledge(), source, entities, Vec::new())
 }
 

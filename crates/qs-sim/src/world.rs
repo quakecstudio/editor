@@ -186,6 +186,8 @@ pub struct World {
     carried: Option<SpawnParms>,
     /// The map's name, `sv.name`.
     map: String,
+    /// Hexen II's `sv.startspot` (H2-16.1): empty for none.
+    startspot: String,
     /// The edict each of the map's entities became, for the editor's live edits (MAP-12).
     map_entities: map_entities::MapEntities,
     /// The map's entities waiting to spawn, from [`World::prepare`] until
@@ -286,6 +288,9 @@ pub struct LoadOptions {
     /// map's (BSP-19.1, BSP-19.2), which Quake's server spawns in place of the entity lump while
     /// `external_ents` is set; `None` for no such file.
     pub external_entities: Option<Vec<u8>>,
+    /// Hexen II's `sv.startspot`, the spot `changelevel <map> <spot>` names for the next
+    /// level (H2-16.1); `None` for none, an empty string to the progs.
+    pub startspot: Option<String>,
 }
 
 /// Room past id's limits in a world, for `map.budget` to count a map past them (EDICT-1.10,
@@ -687,6 +692,7 @@ impl World {
             packed_files: options.packed_files,
             carried,
             map: map.to_owned(),
+            startspot: options.startspot.unwrap_or_default(),
             map_entities: map_entities::MapEntities::default(),
             pending_spawn: None,
             map_text: Vec::new(),
@@ -841,6 +847,9 @@ impl World {
                 .value("randomclass")
                 .unwrap_or(0.0);
             world.set_global("randomclass", Slot::from_f32(randomclass));
+            // H2-16.1: `*sv_globals.startspot = PR_SetEngineString(sv.startspot);`.
+            let startspot = world.make_string(world.startspot.clone().into_bytes());
+            world.set_global("startspot", Slot::from_i32(startspot));
         }
         // QW-7.1: `svs.spawncount++`, from 0 on a new server, its clocks going on.
         if game == Game::QuakeWorld {
@@ -2048,6 +2057,7 @@ mod map_entities;
 pub(crate) mod quakeworld;
 
 pub use self::quakeworld::{Cheats, FileRefused, Files, MemoryFiles, ServerFiles};
+mod hub;
 mod reload;
 mod save;
 mod state;

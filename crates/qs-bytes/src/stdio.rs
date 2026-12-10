@@ -412,12 +412,18 @@ mod tests {
             (b"na", b""),
             (b"-.", b""),
             (b"0x1p", b""),
+            (b"0xg", b"g"),
+            (b"na()", b"()"),
         ] {
             let mut scan = Scan::new(text);
             assert!(scan.scanf(b"%f").is_empty(), "{text:?}");
             assert_eq!(scan.rest(), rest, "{text:?}");
         }
-        for (text, value) in [(&b"nan()"[..], None), (b"INFINITY", Some(f32::INFINITY))] {
+        for (text, value) in [
+            (&b"nan()"[..], None),
+            (b"INFINITY", Some(f32::INFINITY)),
+            (b".5", Some(0.5)),
+        ] {
             let mut scan = Scan::new(text);
             let read = scan.scanf(b"%f");
             assert_eq!(read.len(), 1, "{text:?}");
@@ -476,6 +482,11 @@ mod tests {
             ]
         );
         assert_eq!(scan.rest(), b"g");
+        let mut scan = Scan::new(b"+5 -99999999999");
+        assert_eq!(
+            scan.scanf(b"%d %d"),
+            [Conversion::Int(5), Conversion::Int(i32::MIN)]
+        );
         let mut scan = Scan::new(b"- 5");
         assert!(scan.scanf(b"%d").is_empty());
         assert_eq!(scan.rest(), b" 5");

@@ -687,7 +687,7 @@ impl SimCall<'_, '_, '_> {
 
     /// `SV_ModelIndex`: 0 for an empty name, else the precache entry; a name not precached
     /// is the fatal error (NET-2.1), and in Hexen II a line on the console and 0 (H2-13.9).
-    fn model_index(&mut self, name: &[u8]) -> Result<i32, RunError> {
+    pub(crate) fn model_index(&mut self, name: &[u8]) -> Result<i32, RunError> {
         if name.is_empty() {
             return Ok(0);
         }

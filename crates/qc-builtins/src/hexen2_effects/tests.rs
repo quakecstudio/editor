@@ -255,3 +255,24 @@ fn hexen2_saved_gravity_wells() {
         })
     );
 }
+
+// spec H2-15.5: each stop's message, as Host_Error prints it after the function's name
+#[test]
+fn hexen2_saved_effects_messages() {
+    let messages = [
+        EffectsFileError::BadType,
+        EffectsFileError::Unreadable,
+        EffectsFileError::BadCount,
+        EffectsFileError::BadIndex,
+    ]
+    .map(|error| error.to_string());
+    assert_eq!(
+        messages,
+        [
+            "bad type",
+            "Error while loading effects.",
+            "bad numeffects",
+            "bad index"
+        ]
+    );
+}

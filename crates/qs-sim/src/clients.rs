@@ -812,6 +812,14 @@ impl SimCall<'_, '_, '_> {
                 Slot::from_i32(0),
             );
         }
+        self.name_client_edict(id, name, colors);
+    }
+
+    /// What `Host_Spawn_f` sets on client `id`'s edict after clearing it (PHYS-10.1), and
+    /// Hexen II's `RestoreClients` sets without (H2-16.5): the colormap, `team` from
+    /// `colors`, `netname` the string `name`, and Hexen II's `playerclass`.
+    pub(crate) fn name_client_edict(&mut self, id: ClientId, name: i32, colors: i32) {
+        let ent = id.edict();
         // `ent->v.colormap = NUM_FOR_EDICT(ent);`, which Hexen II's comments out (H2-13.3).
         if self.game() != Game::Hexen2 {
             let colormap = i32::try_from(ent).map_or(0.0, int_to_float);

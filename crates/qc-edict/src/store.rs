@@ -775,6 +775,20 @@ impl EdictStore {
         Some(number)
     }
 
+    /// Marks edict `number` free and changes nothing else, as `ED_ParseEdict` does for a block
+    /// with no pair in a Hexen II level state, `if (!init) ent->free = true;` (H2-16.4): its
+    /// fields, `freetime` and `alloctime` stay as they are. Does nothing for a number the array
+    /// does not hold.
+    pub fn mark_free(&mut self, number: EdictNumber) {
+        if self.is_free(number) == Some(false) {
+            self.record(EdictEvent::Freed(number));
+        }
+        if let Some(edict) = self.edicts.get_mut(number.index()) {
+            edict.free = true;
+            edict.changed = true;
+        }
+    }
+
     /// Frees edict `number`, id's `ED_Free`, for the `remove` builtin (EDICT-7).
     ///
     /// Implements EDICT-7.1, EDICT-7.4: sets the free flag, sets `freetime` to `now` rounded
