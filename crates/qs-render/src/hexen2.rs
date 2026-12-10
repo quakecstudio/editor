@@ -14,7 +14,6 @@
 use qs_client::DrawLooks;
 
 use crate::AXES;
-use crate::gpu::SpritePass;
 use crate::mesh::Palette;
 
 /// `MLS_MASKIN`, `MLS_NONE` and `MLS_ABSLIGHT`: the draw flags' model light style.
@@ -168,19 +167,10 @@ impl Looks {
 
     /// The alpha of a `DRF_TRANSLUCENT` entity, `r_wateralpha`, else 1 (H2-22.4).
     pub(crate) fn alpha(self, water_alpha: f32) -> f32 {
-        match self.sprite_pass() {
-            SpritePass::Translucent => water_alpha,
-            SpritePass::Opaque | SpritePass::Decal | SpritePass::Sorted => 1.0,
-        }
-    }
-
-    /// How a sprite of these looks is drawn (H2-22.4): every Hexen II sprite after the
-    /// water, a `DRF_TRANSLUCENT` one blended by its alpha.
-    pub(crate) const fn sprite_pass(self) -> SpritePass {
         if self.0.drawflags & DRF_TRANSLUCENT == 0 {
-            SpritePass::Sorted
+            1.0
         } else {
-            SpritePass::Translucent
+            water_alpha
         }
     }
 }

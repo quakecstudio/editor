@@ -2124,9 +2124,10 @@ QuakeSpasm look its RGBA build.
   `R_DrawEntitiesOnList` puts every sprite ("`case mod_sprite: item_trans = true;`") on the
   translucent list, which `R_DrawTransEntitiesOnList` draws after the water, sorted by
   "`return (a2->len - a1->len); // Sorted in reverse order`" over the squared distance from the
-  eye, the farthest first, sprites with "`glDepthMask_fp(0)`". A sprite is blended through
-  Hexen II's alpha test, "`glAlphaFunc_fp(GL_GREATER, 0.632)`"; a `DRF_TRANSLUCENT` one with
-  "`glDisable_fp (GL_ALPHA_TEST)`" and "`glColor4f_fp (1.0f, 1.0f, 1.0f,
+  eye, the farthest first, sprites with "`glDepthMask_fp(0)`". `R_SetupGL` has turned the
+  alpha test off for the scene ("`glDisable_fp(GL_ALPHA_TEST)`"; `R_PolyBlend` turns it back
+  on for the 2D layer), so a sprite is blended by its texels' alpha, uncut: with
+  "`glColor3f_fp (1,1,1)`", or for a `DRF_TRANSLUCENT` one "`glColor4f_fp (1.0f, 1.0f, 1.0f,
   r_wateralpha.value)`" under `GL_MODULATE`. `transCompare` returns the `float` difference as an
   `int`, so two sprites less than one squared unit apart are equal to `qsort`, whose order is
   then unspecified; we keep their entity order. The alias and brush models on the same list are
@@ -2148,4 +2149,3 @@ QuakeSpasm look its RGBA build.
 | `DRF_TRANSLUCENT` | 128 | `engine/hexen2/quakedef.h` |
 | `ColorIndex` | 0, 31, 47, 63, 79, 95, 111, 127, 143, 159, 175, 191, 199, 207, 223, 231 | `engine/h2shared/gl_vidsdl.c` |
 | `ColorPercent` | 25, 51, 76, 102, 114, 127, 140, 153, 165, 178, 191, 204, 216, 229, 237, 247 | `engine/h2shared/gl_vidsdl.c` |
-| alpha test | 0.632 | `engine/h2shared/gl_vidsdl.c`, `GL_Init` |

@@ -10,7 +10,6 @@
 use qs_client::DrawLooks;
 
 use super::{Looks, Rotates, Stretch, narrow};
-use crate::gpu::SpritePass;
 use crate::mesh::Palette;
 
 const SCALE_TYPE_XYONLY: i32 = 8;
@@ -184,10 +183,8 @@ fn translucency_takes_the_water_alpha() {
         ..DrawLooks::default()
     });
     assert_eq!(translucent.alpha(0.33), 0.33);
-    assert_eq!(translucent.sprite_pass(), SpritePass::Translucent);
     let plain = looks(DrawLooks::default());
     assert_eq!(plain.alpha(0.33), 1.0);
-    assert_eq!(plain.sprite_pass(), SpritePass::Sorted);
 }
 
 // spec H2-22.2: colorshade 0 is white; another is its row's colour over its alpha,

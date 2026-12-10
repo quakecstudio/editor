@@ -44,8 +44,7 @@ const ALIAS_VERTEX_BYTES: u64 = 9 * 4;
 struct SpritePipelines {
     opaque: RenderPipeline,
     decal: RenderPipeline,
-    sorted: RenderPipeline,
-    translucent: RenderPipeline,
+    blended: RenderPipeline,
 }
 
 impl SpritePipelines {
@@ -54,8 +53,7 @@ impl SpritePipelines {
         match pass {
             SpritePass::Opaque => &self.opaque,
             SpritePass::Decal => &self.decal,
-            SpritePass::Sorted => &self.sorted,
-            SpritePass::Translucent => &self.translucent,
+            SpritePass::Blended => &self.blended,
         }
     }
 }
@@ -468,12 +466,9 @@ pub enum SpritePass {
     Opaque,
     /// A decal on a wall, pulled toward the eye (REND-11.2).
     Decal,
-    /// Hexen II's: after the water, far to near, writing no depth, its texels cut at
-    /// Hexen II's alpha test (H2-22.4).
-    Sorted,
-    /// Hexen II's `DRF_TRANSLUCENT`: as [`Self::Sorted`] but uncut, blended by its alpha
-    /// (H2-22.4).
-    Translucent,
+    /// Hexen II's: after the water, far to near, writing no depth, blended by its texels'
+    /// alpha times its vertices' (H2-22.4).
+    Blended,
 }
 
 impl SpritePass {
@@ -481,7 +476,7 @@ impl SpritePass {
     const fn entity_pass(self) -> EntityPass {
         match self {
             Self::Opaque | Self::Decal => EntityPass::Opaque,
-            Self::Sorted | Self::Translucent => EntityPass::Alpha,
+            Self::Blended => EntityPass::Alpha,
         }
     }
 }
@@ -807,12 +802,7 @@ impl MapRenderer {
         let sprite_pipelines = SpritePipelines {
             opaque: pipeline(sprite, "sprite_fragment", Pass::Opaque),
             decal: pipeline(sprite, "sprite_fragment", Pass::Decal),
-            sorted: pipeline(sprite, "sprite_sorted_fragment", Pass::BlendedNoDepthWrite),
-            translucent: pipeline(
-                sprite,
-                "sprite_translucent_fragment",
-                Pass::BlendedNoDepthWrite,
-            ),
+            blended: pipeline(sprite, "sprite_blended_fragment", Pass::BlendedNoDepthWrite),
         };
         let particle_pipeline = pipeline(
             ("particle_vertex", &particle_vertex),
@@ -2954,16 +2944,16 @@ mod tests {
         assert_eq!(pixel(&out, 32, 19), FACE);
     }
 
-    // spec H2-22.4: a Hexen II sprite is cut at its own alpha test, and a DRF_TRANSLUCENT one
-    // is uncut and blended by its alpha
+    // spec H2-22.4: a Hexen II sprite is blended by its texels' alpha, uncut, times its
+    // vertices' alpha, r_wateralpha for a DRF_TRANSLUCENT one
     #[test]
-    fn hexen2_sprites_are_sorted_and_translucent() {
-        // A 4 by 1 frame: red, red at alpha 0.65 (above Hexen II's 0.632 and below Quake's
-        // 0.666), then transparent twice.
+    fn hexen2_sprites_are_blended() {
+        // A 4 by 1 frame: red, red at alpha 0.4 (below Quake's alpha test), then transparent
+        // twice.
         let frames = [Image {
             width: 4,
             height: 1,
-            rgba: vec![255, 0, 0, 255, 255, 0, 0, 166, 0, 255, 0, 0, 0, 255, 0, 0],
+            rgba: vec![255, 0, 0, 255, 255, 0, 0, 102, 0, 255, 0, 0, 0, 255, 0, 0],
         }];
         let assets = Assets {
             frames: &frames,
@@ -2994,21 +2984,17 @@ mod tests {
             };
             render(&state, renderer, &callback, BLACK)
         };
-        // x 24 is the second texel's centre, x 40 the first transparent one's.
+        // x 24 is the second texel's centre; x 56 the last transparent one's, away from the
+        // filtered edge of the others.
         let quake = draw(SpritePass::Opaque, 1.0);
         assert_eq!(pixel(&quake, 32, 45), FACE);
-        let sorted = draw(SpritePass::Sorted, 1.0);
-        let second = pixel(&sorted, 32, 45);
+        let blended = draw(SpritePass::Blended, 1.0);
+        let second = pixel(&blended, 32, 45);
         assert!(second[0] > FACE[0] && second[1] < FACE[1], "{second:?}");
-        assert_eq!(pixel(&sorted, 32, 19), FACE);
-        let translucent = draw(SpritePass::Translucent, 0.5);
-        let blended = pixel(&translucent, 32, 45);
-        assert!(
-            blended[0] > FACE[0] && blended[0] < second[0],
-            "{blended:?}"
-        );
-        // Uncut, the transparent texels blend at alpha 0: x 56, the last one's centre, away
-        // from the filtered edge of the opaque ones.
+        assert_eq!(pixel(&blended, 32, 13), FACE);
+        let translucent = draw(SpritePass::Blended, 0.5);
+        let half = pixel(&translucent, 32, 45);
+        assert!(half[0] > FACE[0] && half[0] < second[0], "{half:?}");
         assert_eq!(pixel(&translucent, 32, 13), FACE);
     }
 
@@ -3426,8 +3412,7 @@ mod tests {
                 "alias_fragment",
                 "sprite_vertex",
                 "sprite_fragment",
-                "sprite_sorted_fragment",
-                "sprite_translucent_fragment",
+                "sprite_blended_fragment",
                 "particle_vertex",
                 "particle_fragment",
                 "flat_vertex",

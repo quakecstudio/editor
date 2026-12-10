@@ -67,8 +67,6 @@ const POINT: f32 = 1.0;
 // `glAlphaFunc(GL_GREATER, 0.666)` in `GL_Init`: a sprite's or a picture's texel is drawn
 // only when its alpha is above this (REND-11.2).
 const ALPHA_TEST: f32 = 0.666;
-// H2-22.4: Hexen II's `glAlphaFunc_fp(GL_GREATER, 0.632)` in `gl_vidsdl.c`'s `GL_Init`.
-const SORTED_ALPHA_TEST: f32 = 0.632;
 // REND-13.26: the world shader's "`if (UseAlphaTest && (result.a < 0.666)) discard;`"; only a
 // fence texture has texels below 1.
 const FENCE_ALPHA_TEST: f32 = 0.666;
@@ -383,24 +381,11 @@ fn sprite_fragment(input: SpriteOut) -> @location(0) vec4<f32> {
     return vec4<f32>(corrected(fogged(colour.rgb, input.world)), OPAQUE);
 }
 
-// H2-22.4: a Hexen II sprite, blended over what is drawn with "`glColor3f_fp (1,1,1)`", its
-// texels cut at Hexen II's alpha test.
+// H2-22.4: a Hexen II sprite, with no alpha test ("`glDisable_fp(GL_ALPHA_TEST)`" in
+// `R_SetupGL`), blended by its texel's alpha times "`glColor4f_fp (1.0f, 1.0f, 1.0f,
+// r_wateralpha.value)`" under `GL_MODULATE` for a `DRF_TRANSLUCENT` one, 1 for another.
 @fragment
-fn sprite_sorted_fragment(input: SpriteOut) -> @location(0) vec4<f32> {
-    if off_rows(input.clip) {
-        discard;
-    }
-    let colour = textureSample(surface, surface_sampler, input.texture);
-    if colour.a <= SORTED_ALPHA_TEST {
-        discard;
-    }
-    return vec4<f32>(corrected(fogged(colour.rgb, input.world)), colour.a);
-}
-
-// H2-22.4: a `DRF_TRANSLUCENT` sprite, "`glDisable_fp (GL_ALPHA_TEST)`" and
-// "`glColor4f_fp (1.0f, 1.0f, 1.0f, r_wateralpha.value)`" under `GL_MODULATE`.
-@fragment
-fn sprite_translucent_fragment(input: SpriteOut) -> @location(0) vec4<f32> {
+fn sprite_blended_fragment(input: SpriteOut) -> @location(0) vec4<f32> {
     if off_rows(input.clip) {
         discard;
     }

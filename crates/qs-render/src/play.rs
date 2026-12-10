@@ -857,7 +857,7 @@ impl Play {
                 let start = sprites.vertices.len();
                 if let Some(image) = model.draw(sprite, scene.time, eye, &mut sprites.vertices) {
                     let pass = match looks {
-                        Some(looks) => looks.sprite_pass(),
+                        Some(_) => SpritePass::Blended,
                         None if model.is_oriented() => SpritePass::Decal,
                         None => SpritePass::Opaque,
                     };
