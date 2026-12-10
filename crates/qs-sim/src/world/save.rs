@@ -15,6 +15,7 @@ use qc_progs::{PROGS_DEF_SAVEGLOBAL, Progs};
 use qc_types::{DefType, EntityRef, Etype, Slot};
 
 use qc_vm::ServerState;
+use qs_bytes::stdio::format_f;
 
 use super::{SpawnWatch, Spawner, World};
 use crate::builtins::SimCall;
@@ -191,12 +192,12 @@ impl World {
             .get(ClientId::FIRST)
             .map_or([Slot::ZERO; NUM_SPAWN_PARMS], |slot| slot.spawn_parms);
         for parm in parms {
-            line(&mut bytes, c_float(parm.as_f32()).as_bytes());
+            line(&mut bytes, format_f(f64::from(parm.as_f32())).as_bytes());
         }
         // `current_skill`: the world plays at skill 1.
         line(&mut bytes, b"1");
         line(&mut bytes, self.map.as_bytes());
-        line(&mut bytes, c_double(self.time()).as_bytes());
+        line(&mut bytes, format_f(self.time()).as_bytes());
         for style in 0..MAX_LIGHTSTYLES {
             line(
                 &mut bytes,
@@ -483,14 +484,14 @@ impl World {
                 progs.string(def.s_name).ok_or_else(bad)?.to_vec()
             }
             Etype::Void => b"void".to_vec(),
-            Etype::Float => c_float(first.as_f32()).into_bytes(),
+            Etype::Float => format_f(f64::from(first.as_f32())).into_bytes(),
             Etype::Vector => {
                 let mut text = String::new();
                 for (i, value) in values.iter().enumerate() {
                     if i > 0 {
                         text.push(' ');
                     }
-                    text.push_str(&c_float(value.as_f32()));
+                    text.push_str(&format_f(f64::from(value.as_f32())));
                 }
                 text.into_bytes()
             }
@@ -514,25 +515,6 @@ fn write_pair(out: &mut Vec<u8>, name: &[u8], value: &[u8]) {
     out.extend_from_slice(b"\" \"");
     out.extend_from_slice(value);
     out.extend_from_slice(b"\"\n");
-}
-
-/// C's `%f` of a float, promoted to double: six decimals, `inf` and `nan` as glibc and the
-/// Microsoft C runtime of id's build spell them.
-fn c_float(value: f32) -> String {
-    c_double(f64::from(value))
-}
-
-/// C's `%f` of a double.
-fn c_double(value: f64) -> String {
-    if value.is_nan() {
-        return if value.is_sign_negative() {
-            "-nan"
-        } else {
-            "nan"
-        }
-        .to_owned();
-    }
-    format!("{value:.6}")
 }
 
 /// C's `(int)` of a float, toward zero; 0 for NaN, saturated past the range.
