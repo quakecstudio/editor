@@ -15,6 +15,7 @@ use qc_progs::{H2_PROGS_V112_CRC, Progs, ReadOptions};
 use qc_types::{PROGS_OFS_PARM0, Slot};
 use qc_vm::convert::double_to_float;
 use qs_bytes::stdio::format_f;
+use qs_vfs::MissionPack;
 use std::collections::BTreeMap;
 
 use super::hexen2::{FIRST, H2_BUILTINS, hexen2_ledge, hexen2_run, hexen2_with};
@@ -667,6 +668,19 @@ fn hexen2_load_game() {
     assert_eq!(
         next.world.arrive(&progs(&bytes), None, Arrival::Load),
         Err(SaveError::Unreadable)
+    );
+}
+
+// spec H2-8.8: the masks must read whenever the search path holds the mission pack
+#[test]
+fn hexen2_masks_follow_the_mission_pack() {
+    assert_eq!(
+        ObjectiveMasks::from(MissionPack::Present),
+        ObjectiveMasks::Required
+    );
+    assert_eq!(
+        ObjectiveMasks::from(MissionPack::Absent),
+        ObjectiveMasks::Optional
     );
 }
 

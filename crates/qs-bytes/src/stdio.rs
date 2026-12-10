@@ -69,9 +69,12 @@ impl<'a> Scan<'a> {
         Some(byte)
     }
 
-    /// `ungetc` of the byte [`Self::getc`] last read.
-    pub const fn ungetc(&mut self) {
-        self.pos = self.pos.saturating_sub(1);
+    /// `ungetc(c, file)` of what [`Self::getc`] last returned: the byte read again next, and
+    /// nothing done for `None`, as `ungetc(EOF, file)` does nothing.
+    pub const fn ungetc(&mut self, read: Option<u8>) {
+        if read.is_some() {
+            self.pos = self.pos.saturating_sub(1);
+        }
     }
 
     /// `fscanf(file, format, ...)`: each directive of `format` in turn, a white-space character
@@ -503,16 +506,21 @@ mod tests {
         assert_eq!(format_f(-f64::NAN), "-nan");
     }
 
-    // spec H2-15.6: %s reads up to white space; fgetc and ungetc step one byte.
+    // spec H2-15.6: %s reads up to white space; fgetc and ungetc step one byte, ungetc of EOF
+    // none.
     #[test]
     fn words_and_single_bytes() {
         let mut scan = Scan::new(b"  e1m1\nx");
         assert_eq!(scan.scanf(b"%s\n"), [Conversion::Word(b"e1m1".to_vec())]);
+        let read = scan.getc();
+        assert_eq!(read, Some(b'x'));
+        scan.ungetc(read);
         assert_eq!(scan.getc(), Some(b'x'));
-        scan.ungetc();
-        assert_eq!(scan.getc(), Some(b'x'));
-        assert_eq!(scan.getc(), None);
+        let end = scan.getc();
+        assert_eq!(end, None);
+        scan.ungetc(end);
         assert_eq!(scan.position(), 8);
+        assert_eq!(scan.getc(), None);
         assert!(scan.scanf(b"%s").is_empty());
         assert!(scan.scanf(b"%q").is_empty());
     }

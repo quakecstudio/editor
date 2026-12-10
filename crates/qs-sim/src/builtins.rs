@@ -131,6 +131,8 @@ const H2_PRECACHE_MODEL3: u32 = 97;
 const H2_PRECACHE_MODEL4: u32 = 102;
 const H2_PRECACHE_PUZZLE_MODEL: u32 = 90;
 const H2_SETPUZZLEMODEL: u32 = 87;
+/// Hexen II's `SpawnTemp` (H2-5.3).
+const H2_SPAWN_TEMP: u32 = 93;
 /// `end[2] -= 256` in `PF_droptofloor` (WORLD-8.5).
 const DROP_DEPTH: f32 = 256.0;
 /// `FL_ONGROUND`.
@@ -567,7 +569,8 @@ impl Builtins for SimBuiltins {
             }
             // QW-2.2: ED_Alloc unlinks an edict it steps on; any other edict it takes is free,
             // which ED_Free left unlinked, so unlinking the edict spawn returns is always right.
-            SPAWN => {
+            // H2-5.2: ED_Alloc_Temp frees the temporary edict it takes over, which unlinks it.
+            SPAWN | H2_SPAWN_TEMP if number == SPAWN || hexen2 => {
                 self.mock.call(number, context)?;
                 let view = Vm::Builtin(context);
                 let value = view
@@ -583,13 +586,21 @@ impl Builtins for SimBuiltins {
                 }
                 Ok(())
             }
-            // WORLD-8.3: ED_Free unlinks.
+            // WORLD-8.3: ED_Free unlinks; H2-4.3: Hexen II's remove refuses the world and the
+            // clients, which ED_Free never sees and stay linked.
             REMOVE => {
                 self.mock.call(number, context)?;
                 let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                self.collision.unlink(ent);
-                // NET-6.8: ED_Free resets the alpha.
-                self.messages.set_alpha(ent, EntAlpha::DEFAULT);
+                let freed = Vm::Builtin(context)
+                    .machine_view()
+                    .edicts()
+                    .is_free(EdictNumber::new(ent))
+                    == Some(true);
+                if freed {
+                    self.collision.unlink(ent);
+                    // NET-6.8: ED_Free resets the alpha.
+                    self.messages.set_alpha(ent, EntAlpha::DEFAULT);
+                }
                 Ok(())
             }
             MAKESTATIC => {

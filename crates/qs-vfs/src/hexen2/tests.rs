@@ -680,6 +680,15 @@ fn maplist_reads_its_count() {
     );
 }
 
+// spec H2-2.4: only spaces are passed over after the map name, so a form feed starts the file
+#[test]
+fn maplist_passes_over_spaces_only() {
+    assert_eq!(
+        listed("1\nrick3   \x0cp.dat\n", &[]).hexen2_progs("rick3"),
+        "\x0cp.dat"
+    );
+}
+
 // spec H2-2.4: fgets reads a line of at most 255 bytes, so a longer line is two entries, and
 // the program's name is cut to 63 bytes; a line's first byte is never dropped as trailing, so
 // a line of one space names the empty map

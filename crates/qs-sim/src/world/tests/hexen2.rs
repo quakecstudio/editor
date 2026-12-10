@@ -1042,3 +1042,31 @@ fn a_hexen2_route_spawns_with_the_set_class() {
     let report = scenario.run(&mut run.world, &progs, &mut NoDriver);
     assert!(report.passed, "{report:?}");
 }
+
+// spec H2-4.3: Hexen II's remove refuses a client, which stays linked
+#[test]
+fn hexen2_a_refused_removal_leaves_the_client_linked() {
+    let source = format!(
+        "void(entity e) remove = #15;\n\
+         void() PutClientInServer = {{ self.solid = 3; self.movetype = 3; {PLAYER_SIZE} \
+         setorigin(self, '0 0 100'); remove(self); }};\n"
+    );
+    let mut run = hexen2_run(&source, "");
+    run.connect();
+    assert!(run.world.linked(P));
+}
+
+// spec H2-5.2: a SpawnTemp that takes over a temporary edict still in use frees it, which
+// unlinks it
+#[test]
+fn hexen2_a_temporary_edict_taken_over_is_unlinked() {
+    let source = "entity() SpawnTemp = #93;\n\
+         void() temps = { local entity e; local float n; n = 0; \
+         while (n < 30) { e = SpawnTemp(); e.solid = 1; setsize(e, '-8 -8 -8', '8 8 8'); \
+         setorigin(e, '0 0 100'); n = n + 1; } };\n\
+         void() later = { SpawnTemp(); };\n";
+    let entities = [entity("temps", "0 0 0", ""), entity("later", "0 0 0", "")].concat();
+    let run = hexen2_run(source, &entities);
+    assert!(!run.world.linked(2));
+    assert!(run.world.linked(3));
+}

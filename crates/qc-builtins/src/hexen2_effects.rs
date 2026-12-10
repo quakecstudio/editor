@@ -836,7 +836,7 @@ impl EffectsReader<'_, '_> {
             Some(byte) if eol(byte) => {
                 while let Some(next) = self.scan.getc() {
                     if !eol(next) {
-                        self.scan.ungetc();
+                        self.scan.ungetc(Some(next));
                         break;
                     }
                 }

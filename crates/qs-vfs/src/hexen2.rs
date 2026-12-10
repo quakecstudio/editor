@@ -554,7 +554,10 @@ fn maplist_progs(bytes: &[u8], map: &str) -> Option<String> {
         if !name.eq_ignore_ascii_case(map.as_bytes()) {
             continue;
         }
-        let progs = progs.trim_ascii_start();
+        // `while (*(++test) == ' ')`: only spaces are passed over.
+        let progs = progs
+            .get(progs.iter().position(|&b| b != b' ').unwrap_or(progs.len())..)
+            .unwrap_or_default();
         let progs = progs.get(..PROGS_NAME_MAX).unwrap_or(progs);
         return Some(String::from_utf8_lossy(progs).into_owned());
     }

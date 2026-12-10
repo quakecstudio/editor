@@ -19,6 +19,7 @@ use qc_types::{PROGS_OFS_PARM0, Slot};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{RunError, ServerState};
 use qs_bytes::stdio::{Conversion, Scan, format_f};
+use qs_vfs::MissionPack;
 
 use super::save::{MAX_LIGHTSTYLES, SAVEGAME_VERSION, SaveError, next_block};
 use super::{SpawnWatch, Spawner, World};
@@ -87,6 +88,17 @@ pub enum ObjectiveMasks {
     Required,
     /// The original game: a mask that does not read keeps the one before.
     Optional,
+}
+
+impl From<MissionPack> for ObjectiveMasks {
+    /// `gameflags & GAME_PORTALS`, set whenever the search path holds the mission pack, whatever
+    /// game directory is played on top of it (H2-8.8).
+    fn from(pack: MissionPack) -> Self {
+        match pack {
+            MissionPack::Present => Self::Required,
+            MissionPack::Absent => Self::Optional,
+        }
+    }
 }
 
 /// The extension of a level state's file.

@@ -824,11 +824,8 @@ impl Args {
             })
             .collect();
         let save = Hexen2Save { info, files };
-        let masks = if self.is_portals() {
-            ObjectiveMasks::Required
-        } else {
-            ObjectiveMasks::Optional
-        };
+        let masks =
+            ObjectiveMasks::from(client.hexen2_state().map_or_default(Hexen2::mission_pack));
         let mut host = game.world().host_state();
         let map = match host.load_hexen2_game(&save, masks) {
             Ok(map) => map,
@@ -875,14 +872,6 @@ impl Args {
             }
         }
         Ok(())
-    }
-
-    /// Whether the game played is Hexen II's mission pack, `gameflags & GAME_PORTALS`: its
-    /// directory is `portals`.
-    fn is_portals(&self) -> bool {
-        self.game_dir()
-            .file_name()
-            .is_some_and(|dir| dir.eq_ignore_ascii_case("portals"))
     }
 
     /// Loads `next`, its spawning watched by `watched`'s breakpoints when given (WORLD-9.7);
