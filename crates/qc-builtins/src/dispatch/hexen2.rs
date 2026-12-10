@@ -367,6 +367,21 @@ impl MockBuiltins {
         self.link_edict(context, number)
     }
 
+    /// The model a call of `setpuzzlemodel(e, name)` (87) names, `models/puzzle/name.mdl`
+    /// (H2-4.27): a host that loads models reads its bounds before the call sizes the entity
+    /// (H2-10.5).
+    ///
+    /// # Errors
+    ///
+    /// Parameter 1 is not a valid string (BUILTIN-2.5).
+    pub fn hexen2_puzzle_model(
+        &self,
+        context: &mut Context<'_, '_>,
+    ) -> Result<String, BuiltinError> {
+        let name = self.engine.read_parm_string(context, PARM1)?;
+        Ok(puzzle_path(&name))
+    }
+
     /// `precache_puzzle_model(name)`, `PF_precache_puzzle_model` (H2-4.27): loading only,
     /// returns `name`, and adds `models/puzzle/name.mdl` to the model list.
     fn h2_precache_puzzle_model(

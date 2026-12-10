@@ -806,3 +806,41 @@ fn a_bad_interval_comes_before_the_end_of_the_file() {
     let bytes = frames.build();
     assert_eq!(Mdl::read(&bytes), Err(MdlError::FrameInterval));
 }
+
+// spec H2-10.5: Hexen II's bounds are every pose's vertices, a group's frames included, placed
+// by scale and scale_origin, widened by 10 on each side
+#[test]
+fn hexen2_bounds_cover_every_pose_widened_by_ten() {
+    // The base's positions run from (-8, -8, -8) to (-2, -4, -2); x's -2 is the group's second
+    // frame's, which only a reader of every frame of the group finds.
+    let mdl = read(&MdlSpec::default()).unwrap();
+    assert_eq!(mdl.hexen2_bounds(), ([-18.0; 3], [8.0, 6.0, 8.0]));
+    let scaled = read(&MdlSpec {
+        scale: Some([2.0, 1.0, 0.5]),
+        ..MdlSpec::default()
+    })
+    .unwrap();
+    // x: -8 + 2 * 0 to -8 + 2 * 6; z: -8 + 0.5 * 0 to -8 + 0.5 * 6.
+    assert_eq!(scaled.hexen2_bounds(), ([-18.0; 3], [14.0, 6.0, 5.0]));
+}
+
+// spec H2-10.5: the bounds start from 32768 and -32768, so a model whose frames hold no vertex
+// keeps them, widened
+#[test]
+fn hexen2_bounds_of_no_vertex_are_the_start_widened() {
+    let mdl = read(&MdlSpec::default()).unwrap();
+    let empty = Mdl {
+        header: MdlHeader {
+            numverts: 0,
+            ..mdl.header
+        },
+        ..mdl
+    };
+    assert_eq!(
+        empty.hexen2_bounds(),
+        (
+            [MDL_H2_BOUNDS_START - MDL_H2_BOUNDS_MARGIN; 3],
+            [MDL_H2_BOUNDS_MARGIN - MDL_H2_BOUNDS_START; 3]
+        )
+    );
+}

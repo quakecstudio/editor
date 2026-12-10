@@ -28,7 +28,8 @@ use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError, ServerState};
 use qs_bsp::{Bsp, BspLoader, Submodel};
-use qs_mdl::Sprite;
+use qs_mdl::mdl::IdLimits;
+use qs_mdl::{Mdl, Sprite};
 
 use crate::collision::{
     Body, Collision, CollisionError, Host, MoveKind, Solid, Trace, link_edict, sv_move,
@@ -124,6 +125,12 @@ const SPAWNCLIENT: u32 = 454;
 const CLIENTTYPE: u32 = 455;
 /// `precache_model2`.
 const PRECACHE_MODEL2: u32 = 75;
+/// Hexen II's `precache_model3`, `precache_model4`, `precache_puzzle_model` and
+/// `setpuzzlemodel` (H2-4.8, H2-4.27).
+const H2_PRECACHE_MODEL3: u32 = 97;
+const H2_PRECACHE_MODEL4: u32 = 102;
+const H2_PRECACHE_PUZZLE_MODEL: u32 = 90;
+const H2_SETPUZZLEMODEL: u32 = 87;
 /// `end[2] -= 256` in `PF_droptofloor` (WORLD-8.5).
 const DROP_DEPTH: f32 = 256.0;
 /// `FL_ONGROUND`.
@@ -242,10 +249,58 @@ impl SimBuiltins {
         bounds.extend(brush_model_bounds(name, bsp));
     }
 
+    /// A builtin that may add a model to the precache list, then the model it added loaded
+    /// (WORLD-8.2, H2-10.5).
+    fn precache_model(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Result<(), RunError> {
+        let game = Vm::Builtin(context).machine_view().edicts().layout().game();
+        let before = self.mock.engine().model_precache.len();
+        self.mock.call(number, context)?;
+        // A name not precached before is the new last entry.
+        if let Some(name) = self.mock.engine().model_precache.get(before).cloned() {
+            self.loaded(before, &name, game);
+        }
+        Ok(())
+    }
+
+    /// Hexen II's builtins that load a model (H2-10.5), `None` for the others: every one that
+    /// precaches, and `setpuzzlemodel`, whose model's bounds are read before it sizes the
+    /// entity. A name the call cannot read is left to the mock to refuse.
+    fn hexen2_model(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Option<Result<(), RunError>> {
+        match number {
+            PRECACHE_MODEL
+            | PRECACHE_MODEL2
+            | H2_PRECACHE_MODEL3
+            | H2_PRECACHE_MODEL4
+            | H2_PRECACHE_PUZZLE_MODEL => Some(self.precache_model(number, context)),
+            H2_SETPUZZLEMODEL => {
+                if let Ok(name) = self.mock.hexen2_puzzle_model(context)
+                    && self
+                        .mock
+                        .engine()
+                        .precache_index(Precache::Model, &name)
+                        .is_none()
+                {
+                    self.load_bounds(&name, Game::Hexen2);
+                }
+                Some(self.mock.call(number, context))
+            }
+            _ => None,
+        }
+    }
+
     /// The model just precached as model index `index`, `name`: a BSP is loaded for its hulls
-    /// and bounds, a sprite for its bounds; an alias model has the mock's (WORLD-8.2).
-    fn loaded(&mut self, index: usize, name: &str) {
-        let bounds = if name.ends_with(".bsp") {
+    /// and bounds, a sprite for its bounds, and under Hexen II an alias model for its bounds
+    /// (H2-10.5); under the others an alias model has the mock's (WORLD-8.2).
+    fn loaded(&mut self, index: usize, name: &str, game: Game) {
+        if name.ends_with(".bsp") {
             let Some(bytes) = (self.files)(name) else {
                 return;
             };
@@ -255,20 +310,42 @@ impl SimBuiltins {
                 return;
             };
             self.collision.add_brush(index, &bsp);
-            bsp.models.first().map(|m| (m.mins, m.maxs))
-        } else if name.ends_with(".spr") {
+            if let Some(model) = bsp.models.first() {
+                self.push_bounds(name, model.mins, model.maxs);
+            }
+        } else {
+            self.load_bounds(name, game);
+        }
+    }
+
+    /// The bounds of the model `name` that is not a BSP: a sprite's (WORLD-8.2), and under
+    /// Hexen II an alias model's (H2-10.5); a model whose file is missing or unreadable keeps
+    /// the mock's.
+    fn load_bounds(&mut self, name: &str, game: Game) {
+        let bounds = if name.ends_with(".spr") {
             (self.files)(name)
                 .and_then(|bytes| Sprite::read(&bytes).ok().map(|s| s.bounds()))
                 .map(|(mins, maxs)| (mins.map(f32_of), maxs.map(f32_of)))
+        } else if game == Game::Hexen2 && name.ends_with(".mdl") {
+            (self.files)(name).and_then(|bytes| {
+                Mdl::read_with(&bytes, IdLimits::Unchecked)
+                    .ok()
+                    .map(|mdl| mdl.hexen2_bounds())
+            })
         } else {
             None
         };
         if let Some((mins, maxs)) = bounds {
-            self.mock
-                .engine_mut()
-                .model_bounds
-                .push((name.to_owned(), ModelBounds { mins, maxs }));
+            self.push_bounds(name, mins, maxs);
         }
+    }
+
+    /// Keeps `mins` and `maxs` as the bounds `setmodel` gives the model `name`.
+    fn push_bounds(&mut self, name: &str, mins: [f32; 3], maxs: [f32; 3]) {
+        self.mock
+            .engine_mut()
+            .model_bounds
+            .push((name.to_owned(), ModelBounds { mins, maxs }));
     }
 
     /// Hexen II's builtins whose bytes are not Quake's (H2-13.16, H2-13.17), `None` for the
@@ -473,6 +550,9 @@ impl Builtins for SimBuiltins {
         if hexen2 && let Some(result) = self.hexen2_message(number, context) {
             return result;
         }
+        if hexen2 && let Some(result) = self.hexen2_model(number, context) {
+            return result;
+        }
         match number {
             // WORLD-8.1: the mock sets the fields; the world links.
             SETORIGIN | SETSIZE => {
@@ -537,15 +617,7 @@ impl Builtins for SimBuiltins {
                 self.messages.set_alpha(ent, EntAlpha::DEFAULT);
                 Ok(())
             }
-            PRECACHE_MODEL | PRECACHE_MODEL2 => {
-                let before = self.mock.engine().model_precache.len();
-                self.mock.call(number, context)?;
-                // A name not precached before is the new last entry.
-                if let Some(name) = self.mock.engine().model_precache.get(before).cloned() {
-                    self.loaded(before, &name);
-                }
-                Ok(())
-            }
+            PRECACHE_MODEL | PRECACHE_MODEL2 => self.precache_model(number, context),
             // NET-5.1: the bytes of the builtins that write to the client, beside the
             // mock's counts; a buffer that did not grow had the write dropped or refused.
             SOUND => {

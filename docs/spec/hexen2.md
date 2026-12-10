@@ -740,8 +740,10 @@ names; the sizes and MD5 checksums in the comments beside `pakdata`, `demo_pakda
 ## H2-10 The map format
 
 **Source:** `common/bspfile.h`, `MAX_MAP_HULLS`, `dmodel_t`; `engine/h2shared/sv_model.c`,
-`Mod_LoadSubmodels`, `Mod_MakeHulls`, `Mod_LoadBrushModel`
-(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`).
+`Mod_LoadSubmodels`, `Mod_MakeHulls`, `Mod_LoadBrushModel`, `Mod_LoadModel`;
+`engine/h2shared/gl_model.c`, `Mod_LoadAliasModel`, `Mod_LoadAliasFrame`, `Mod_LoadAliasGroup`,
+`R_AliasTransformVector`, `Mod_LoadSpriteModel`; `engine/h2shared/pr_cmds.c`,
+`PF_precache_model`, `PF_setpuzzlemodel` (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`).
 
 | Offset | Size | Type | Field |
 | --- | --- | --- | --- |
@@ -779,6 +781,20 @@ names; the sizes and MD5 checksums in the comments beside `pakdata`, `demo_pakda
   (BSP-19.1). It ignores a file whose `path_id` is below the map's, `"ignored %s from a
   gamedir with lower priority\n"`, and otherwise takes it, `"Loaded external entity file
   %s\n"`, both through `Con_DPrintf`, as BSP-19.2 and BSP-19.4 say for QuakeSpasm.
+- **H2-10.5** The listen game loads every model it precaches (`sv.models[i] = Mod_ForName (s,
+  true);` under `#ifndef SERVERONLY`, `PF_precache_model`, `PF_precache_model2` to
+  `PF_precache_model4`, `PF_precache_puzzle_model`, `PF_setpuzzlemodel`), and `setmodel` and
+  `setpuzzlemodel` size an entity by the model's bounds (H2-4.9, H2-4.27). An alias model's
+  bounds are not MDL-1.7's: `gl_model.c`'s `Mod_LoadAliasModel` starts from
+  `aliasmins[0] = aliasmins[1] = aliasmins[2] = 32768;` and `aliasmaxs[...] = -32768;`, takes
+  every vertex of every pose, a group's frames included (`Mod_LoadAliasFrame`,
+  `Mod_LoadAliasGroup`), through `R_AliasTransformVector`, which is MDL-5.3's position (the
+  matrix's other entries are 0), and keeps `mod->mins[i] = aliasmins[i] - 10;` and
+  `mod->maxs[i] = aliasmaxs[i] + 10;`, in single precision. A sprite's are MDL's
+  (`Mod_LoadSpriteModel`, `-psprite->maxwidth/2` to `psprite->maxwidth/2`). The dedicated
+  server, h2ded, built with `SERVERONLY`, loads only brush models (`sv_model.c`'s
+  `Mod_LoadModel` calls `Mod_LoadBrushModel` alone, and the precache builtins skip
+  `Mod_ForName`), so there an alias model's entity is sized (0, 0, 0) to (0, 0, 0).
 
 ### Constants
 
@@ -790,6 +806,8 @@ names; the sizes and MD5 checksums in the comments beside `pakdata`, `demo_pakda
 | `BSP_H2_HULL3_MINS`, `BSP_H2_HULL3_MAXS` | (-16, -16, -12), (16, 16, 16) | `engine/h2shared/sv_model.c`, `Mod_MakeHulls` |
 | `BSP_H2_HULL4_MINS`, `BSP_H2_HULL4_MAXS` | (-8, -8, -8), (8, 8, 8) | `engine/h2shared/sv_model.c`, `Mod_MakeHulls` |
 | `BSP_H2_HULL5_MINS`, `BSP_H2_HULL5_MAXS` | (-48, -48, -50), (48, 48, 50) | `engine/h2shared/sv_model.c`, `Mod_MakeHulls` |
+| `MDL_H2_BOUNDS_START` | 32768 | `engine/h2shared/gl_model.c`, `Mod_LoadAliasModel` |
+| `MDL_H2_BOUNDS_MARGIN` | 10 | `engine/h2shared/gl_model.c`, `Mod_LoadAliasModel` |
 
 ## H2-11 The world
 

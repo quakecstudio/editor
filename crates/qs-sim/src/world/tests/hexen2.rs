@@ -968,3 +968,49 @@ fn quake_has_no_tracearea_or_movestep() {
         );
     }
 }
+
+/// An alias model of one frame whose two vertices sit at (-8, -8, 0) and (8, 24, 40): scale 1,
+/// scale_origin (-8, -8, 0) (MDL-1, MDL-5).
+fn two_vertex_model() -> Vec<u8> {
+    let mut out = b"IDPO".to_vec();
+    out.extend(6_i32.to_le_bytes());
+    for v in [1.0_f32, 1.0, 1.0, -8.0, -8.0, 0.0, 10.0, 0.0, 0.0, 22.0] {
+        out.extend(v.to_le_bytes());
+    }
+    // numskins, skinwidth, skinheight, numverts, numtris, numframes, synctype, flags.
+    for v in [1_i32, 4, 1, 2, 1, 1, 0, 0] {
+        out.extend(v.to_le_bytes());
+    }
+    out.extend(11.0_f32.to_le_bytes());
+    out.extend(0_i32.to_le_bytes());
+    out.extend([0; 4]);
+    // Two texture coordinates, then one triangle.
+    for v in [0_i32, 0, 0, 0, 1, 0, 1, 0, 1, 1] {
+        out.extend(v.to_le_bytes());
+    }
+    out.extend(0_i32.to_le_bytes());
+    out.extend([0, 0, 0, 0, 16, 32, 40, 0]);
+    out.extend(*b"frame\0\0\0\0\0\0\0\0\0\0\0");
+    out.extend([0, 0, 0, 0, 16, 32, 40, 0]);
+    out
+}
+
+// spec H2-10.5: the listen game sizes an alias model's entity by its vertices widened by 10,
+// for a model precached and for a puzzle model setpuzzlemodel adds, where Quake's is 16 each way
+#[test]
+fn hexen2_alias_models_are_sized_by_their_frames() {
+    let source = "void(entity e, string name) setpuzzlemodel = #87;\n\
+        void() worldspawn = { precache_model(\"models/t.mdl\"); };\n\
+        void() thing = { setmodel(self, \"models/t.mdl\"); };\n\
+        void() key = { setpuzzlemodel(self, \"key\"); };\n";
+    let entities = [entity("thing", "0 0 0", ""), entity("key", "0 0 0", "")].concat();
+    let files = vec![
+        ("models/t.mdl".to_owned(), two_vertex_model()),
+        ("models/puzzle/key.mdl".to_owned(), two_vertex_model()),
+    ];
+    let run = hexen2_on(&hexen2_ledge(), source, &entities, files);
+    for n in [FIRST, FIRST + 1] {
+        assert_eq!(run.world.vector(n, "mins"), [-18.0, -18.0, -10.0], "{n}");
+        assert_eq!(run.world.vector(n, "maxs"), [18.0, 34.0, 50.0], "{n}");
+    }
+}
