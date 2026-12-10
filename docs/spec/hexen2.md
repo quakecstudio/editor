@@ -2410,6 +2410,15 @@ held. H2-18.10 reads the fields it draws.
   connection. We advance the bar's state while the console covers the screen, where
   "`if (scr_con_current == vid.height) return;`" does not; a split-screen seat plays no bar
   sound.
+- **H2-23.9** `Draw_Init` loads the backtile from `gfx/menu/backtile.lmp`, failing without it
+  ("`Draw_PicCheckError (p, \"gfx/menu/backtile.lmp\");`"), not from `gfx.wad`.
+  `SCR_TileClear` on a screen wider than 320, "`if (vid.conwidth > 320)`", tiles left and
+  right of a narrower view to "`vid.height`", and above and below the view always, the row
+  below to "`vid.height - (r_refdef.vrect.height + r_refdef.vrect.y)`": under the bar too,
+  whose sides `Sbar_Draw` does not clear. At 320 it stops at "`vid.height - sb_lines`" with
+  "`if (r_refdef.vrect.y > 0)`" around the top and bottom rows, as Quake's does (VIEW-6.7).
+  The rectangles' sizes follow the look as VIEW-6.7's do. Source:
+  `engine/h2shared/gl_draw.c` (`Draw_Init`), `engine/h2shared/gl_screen.c` (`SCR_TileClear`).
 
 ### Constants
 

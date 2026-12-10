@@ -1439,6 +1439,45 @@ fn glquake_tiles_around_a_small_view_and_behind_the_bar() {
     assert!(backtiled(&mut play, &full, 16).0.is_empty());
 }
 
+// spec H2-23.9: Hexen II's `SCR_TileClear` on a screen wider than 320 tiles everything outside
+// the view to the screen's foot, under its bar too, even a view at the top; at 320 wide it stops
+// above the bar, as Quake's does
+#[test]
+fn hexen2_tiles_under_its_bar_on_a_wide_screen() {
+    let mut play = play();
+    for (size, full) in [(50.0, false), (100.0, true)] {
+        for screen in [[640, 480], [320, 200]] {
+            play.screen = screen;
+            let mut hexen2 = hud(Anchor::Bar, Vec::new());
+            hexen2.bar_layout = BarLayout::Hexen2;
+            hexen2.view_size = ViewSize::Playing(size);
+            let [x, y, w, h] = play.view_rect(&hexen2);
+            let foot = if screen[0] > 320 {
+                screen[1]
+            } else {
+                screen[1] - play.bar_lines(&hexen2)
+            };
+            let (covered, _) = backtiled(&mut play, &hexen2, 8);
+            let outside = |[px, py]: [i32; 2]| {
+                py < foot && !((x..x + w).contains(&px) && (y..y + h).contains(&py))
+            };
+            let [width, height] = screen;
+            let expected: Vec<[i32; 2]> = (0..height)
+                .step_by(8)
+                .flat_map(|py| (0..width).step_by(8).map(move |px| [px, py]))
+                .filter(|&p| outside(p))
+                .collect();
+            // A full view at 320 leaves nothing to tile; wide, the bar's sides stay.
+            assert_eq!(
+                expected.is_empty(),
+                full && screen[0] == 320,
+                "{size} on {screen:?}"
+            );
+            assert_eq!(covered, expected, "{size} on {screen:?}");
+        }
+    }
+}
+
 // spec VIEW-6.7: QuakeSpasm's look leaves no bar rows and tiles only around the view; it draws
 // no status bar in an intermission
 #[test]

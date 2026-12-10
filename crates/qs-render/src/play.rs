@@ -268,6 +268,20 @@ impl Pics {
         Ok(())
     }
 
+    /// Adds Hexen II's backtile, `gfx/menu/backtile.lmp` (`bytes`), in place of the WAD's:
+    /// `Draw_Init`'s `draw_backtile` (H2-23.9).
+    ///
+    /// # Errors
+    ///
+    /// [`PlayError::Wad`] when the file is not a picture.
+    pub fn add_hexen2_backtile(
+        &mut self,
+        bytes: &[u8],
+        palette: &Palette,
+    ) -> Result<(), PlayError> {
+        self.add_lmp(BACKTILE, bytes, palette)
+    }
+
     /// Adds `path`, a picture of `bytes`, opaque: Hexen II's `Draw_CachePicNoTrans`, "Get rid
     /// of transparencies", "`if (dat->data[i] == 255) dat->data[i] = 31;`" (H2-24.5).
     ///
@@ -1556,29 +1570,29 @@ impl Play {
         let sb_lines = self.bar_lines(hud);
         let above_bar = height.saturating_sub(sb_lines);
         let mut rects = Vec::new();
+        // H2-23.9: Hexen II's `SCR_TileClear` on a screen wider than 320 tiles the sides, and
+        // the rows above and below the view, to the screen's foot, under its bar too, and the
+        // row above even when the view starts at the top.
+        let hexen2_wide = hud.bar_layout == BarLayout::Hexen2 && width > BAR_WIDTH;
+        let foot = if hexen2_wide { height } else { above_bar };
         if x > 0 {
-            rects.push([0, 0, x, above_bar]);
+            rects.push([0, 0, x, foot]);
             let right = x.saturating_add(w);
             rects.push(match self.look {
                 // "`vid.width - r_refdef.vrect.x + r_refdef.vrect.width`".
-                Look::GlQuake => [
-                    right,
-                    0,
-                    width.saturating_sub(x).saturating_add(w),
-                    above_bar,
-                ],
+                Look::GlQuake => [right, 0, width.saturating_sub(x).saturating_add(w), foot],
                 // "`also fixed the dimentions of right and top panels`".
-                Look::QuakeSpasm => [right, 0, width.saturating_sub(right), above_bar],
+                Look::QuakeSpasm => [right, 0, width.saturating_sub(right), foot],
             });
         }
-        if y > 0 {
+        if y > 0 || hexen2_wide {
             rects.push(match self.look {
                 // "`r_refdef.vrect.x + r_refdef.vrect.width`" wide.
                 Look::GlQuake => [x, 0, x.saturating_add(w), y],
                 Look::QuakeSpasm => [x, 0, w, y],
             });
             let below = y.saturating_add(h);
-            rects.push([x, below, w, above_bar.saturating_sub(below)]);
+            rects.push([x, below, w, foot.saturating_sub(below)]);
         }
         // QW-16.1: QuakeWorld's `Sbar_Draw` clears right of its bar itself, in its order.
         let quake_bar = match hud.bar_layout {
