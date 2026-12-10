@@ -178,7 +178,11 @@ fn command_names(game: Game) -> Vec<String> {
         .chain(own)
         .map(|name| (*name).to_owned())
         .collect();
-    for (button, _) in Button::ALL {
+    let buttons = match game {
+        Game::Quake | Game::QuakeWorld => &[][..],
+        Game::Hexen2 => &Button::HEXEN2[..],
+    };
+    for (button, _) in Button::ALL.iter().chain(buttons) {
         names.push(format!("+{button}"));
         names.push(format!("-{button}"));
     }
@@ -257,24 +261,31 @@ const DEMO_COMMANDS: [&str; 7] = [
 ];
 
 impl Words {
+    /// `KeyDown` or `KeyUp` of the button of `buttons` that `name` names after its `+` or
+    /// `-`, for the key "`c = Cmd_Argv(1); if (c[0]) k = atoi(c); else k = -1;`".
+    fn button_command(&self, name: &str, buttons: &[(&str, Button)]) -> Option<ClientCommand> {
+        let key = self
+            .argv
+            .get(1)
+            .filter(|word| !word.is_empty())
+            .map(|word| atoi(word));
+        let named = |rest: &str| buttons.iter().find(|(n, _)| *n == rest).map(|(_, b)| *b);
+        if let Some(button) = name.strip_prefix('+').and_then(named) {
+            return Some(ClientCommand::Press(button, key));
+        }
+        name.strip_prefix('-')
+            .and_then(named)
+            .map(|button| ClientCommand::Release(button, key))
+    }
+
     /// The client's command `name` with these words, when it is one (CON-6.4, INPUT-1.2, INPUT-2.1,
     /// CLIENT-10).
     fn client_command(&self, name: &str) -> Option<ClientCommand> {
         if let Some((_, command)) = ClientCommand::ALL.iter().find(|(n, _)| *n == name) {
             return Some(command.clone());
         }
-        // `KeyDown` and `KeyUp`: "`c = Cmd_Argv(1); if (c[0]) k = atoi(c); else k = -1;`".
-        let key = || {
-            self.argv
-                .get(1)
-                .filter(|word| !word.is_empty())
-                .map(|word| atoi(word))
-        };
-        if let Some(button) = name.strip_prefix('+').and_then(Button::named) {
-            return Some(ClientCommand::Press(button, key()));
-        }
-        if let Some(button) = name.strip_prefix('-').and_then(Button::named) {
-            return Some(ClientCommand::Release(button, key()));
+        if let Some(command) = self.button_command(name, &Button::ALL) {
+            return Some(command);
         }
         match name {
             "bind" => Some(ClientCommand::Bind(self.argv.clone())),
@@ -351,8 +362,9 @@ fn float_text(value: f32) -> String {
 }
 
 impl World {
-    /// Hexen II's status bar command `name`, for a world of Hexen II's (H2-23.8).
-    fn hexen2_client_command(&self, name: &str) -> Option<ClientCommand> {
+    /// Hexen II's status bar command `name` (H2-23.8), or its `+crouch` and `-crouch`
+    /// (H2-17.7), for a world of Hexen II's.
+    fn hexen2_client_command(&self, name: &str, words: &Words) -> Option<ClientCommand> {
         if self.game() != qc_progs::Game::Hexen2 {
             return None;
         }
@@ -360,6 +372,7 @@ impl World {
             .iter()
             .find(|(n, _)| *n == name)
             .map(|(_, command)| command.clone())
+            .or_else(|| words.button_command(name, &Button::HEXEN2))
     }
 
     /// Text for the console's buffer, `Cbuf_AddText`: run by the next
@@ -668,7 +681,7 @@ impl World {
         }
         // H2-23.8: Hexen II's status bar commands besides the client's.
         if let Some(command) = self
-            .hexen2_client_command(&name)
+            .hexen2_client_command(&name, &words)
             .or_else(|| words.client_command(&name))
         {
             self.client_commands.push(command);

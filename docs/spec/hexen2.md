@@ -1571,6 +1571,10 @@ Quake does (PHYS-9) but for the differences below.
   Quake's, then `host_client->edict->v.light_level = MSG_ReadByte ();`, the light at the
   player as the client draws it. `clc_inv_select` sets `v.inventory = MSG_ReadByte()`; it is
   sent once when the player selects, so a move that has none leaves `inventory` as it is.
+- **H2-17.7** The client's `CL_InitInput` adds `+crouch` and `-crouch` to Quake's buttons,
+  Hexen II's alone. `IN_CrouchDown` holds the button only "`if (Key_GetDest() == key_game)`";
+  `IN_CrouchUp` lets it go wherever the keys go. `CL_SendMove` sets "`if (in_crouch.state & 1)
+  bits |= 4;`", the button held, its press not cleared as the attack's and the jump's are.
 
 ### Constants
 

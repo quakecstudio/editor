@@ -626,6 +626,18 @@ fn hexen2_runs_the_bars_commands() {
         ]
     );
     assert_eq!(run.world.complete("toggle_").as_deref(), Some("toggle_dm"));
+    // spec H2-17.7: `+crouch` and `-crouch` hold Hexen II's crouch button, for a key
+    use crate::input::Button;
+    run.world.console("+CROUCH 32; -crouch\n");
+    run.world.execute_console(&progs);
+    assert_eq!(
+        run.world.take_client_commands(),
+        [
+            ClientCommand::Press(Button::Crouch, Some(32)),
+            ClientCommand::Release(Button::Crouch, None),
+        ]
+    );
+    assert_eq!(run.world.complete("+crou").as_deref(), Some("+crouch"));
     assert!(matches!(
         ClientCommand::HEXEN2[0].1,
         ClientCommand::Bar(BarCommand::ShowInfo)

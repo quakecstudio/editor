@@ -46,8 +46,8 @@ const SWIM_SCALE: f32 = 0.7;
 const PUNCH_FADE: f32 = 10.0;
 /// Hexen II's `FL2_CROUCHED`, the `flags2` bit the move's third button sets (H2-17.6).
 const FL2_CROUCHED: i32 = 4096;
-/// The move's crouch button, `bits & 4` (H2-17.6).
-const CROUCH_BUTTON: u8 = 4;
+/// The move's crouch button, `bits & 4` (H2-17.6, H2-17.7).
+pub(crate) const CROUCH_BUTTON: u8 = 4;
 /// Hexen II's `CLASS_PALADIN` and `CLASS_DEMON` (H2-17.4).
 const CLASS_PALADIN: f32 = 1.0;
 const CLASS_DEMON: f32 = 5.0;

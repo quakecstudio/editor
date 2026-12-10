@@ -1419,6 +1419,8 @@ impl Viewer {
                 | ClientCommand::PlayDemo(_)
                 | ClientCommand::TimeDemo(_)
                 | ClientCommand::DemoLoop => self.demo_command(&command),
+                // H2-17.7: `IN_CrouchDown`, "`if (Key_GetDest() == key_game)`".
+                ClientCommand::Press(Button::Crouch, _) if self.dest != KeyDest::Game => self.dest,
                 ClientCommand::Press(button, key) => {
                     let printed = self.input.press(button, key);
                     self.print_line(printed);

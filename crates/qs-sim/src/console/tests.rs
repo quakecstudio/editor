@@ -889,3 +889,15 @@ fn quakes_screen_settings_are_registered() {
     }
     assert_eq!(run.world.setting("show_fps"), None);
 }
+
+// spec H2-17.7: `+crouch` is Hexen II's, not Quake's
+#[test]
+fn quake_has_no_crouch() {
+    let mut run = connected();
+    assert_eq!(
+        console(&mut run, "+crouch\n"),
+        ["Unknown command \"+crouch\""]
+    );
+    assert!(run.world.take_client_commands().is_empty());
+    assert_eq!(run.world.complete("+crou"), None);
+}
