@@ -2205,6 +2205,17 @@ QuakeSpasm look its RGBA build.
   which C stops on (`Sys_Error`). The texture is made again when the colours, the class or
   `gl_playermip` change; C reads `gl_playermip` only when the colours or the model change. A
   class model the map did not precache has no texels here (0 for each); C keeps the last loaded.
+- **H2-22.10** An alias entity's skin from 100 is a picture (`gl_rmain.c`, `R_DrawAliasModel`):
+  "`if (skinnum >= 100)`", "`if (skinnum > 255) Sys_Error ("skinnum > 255");`", then the
+  texture of "`q_snprintf (temp, sizeof(temp), "gfx/skin%d.lmp", skinnum)`" read by
+  `Draw_CachePic` and uploaded by `GL_LoadPicTexture`'s "`GL_LoadTexture ("", pic->data,
+  pic->width, pic->height, TEX_ALPHA|TEX_NEAREST)`": in `GL_Upload8` (`h2shared/gl_draw.c`)
+  index 255 takes a neighbour's colour as in H2-22.7 and is clear, every other texel opaque. It
+  replaces the model's skin; a player's class skin (H2-22.9) is bound after it. The pictures
+  from 100 to 255 there are are read with the models; a number with no picture, or a picture
+  of no texels, keeps the model's skin where C stops (`Draw_PicCheckError`), and so does a
+  number over 255. The picture is drawn as a model skin is, mipmapped and filtered, not
+  `TEX_NEAREST`.
 
 ### Constants
 
@@ -2218,3 +2229,4 @@ QuakeSpasm look its RGBA build.
 | `ColorPercent` | 25, 51, 76, 102, 114, 127, 140, 153, 165, 178, 191, 204, 216, 229, 237, 247 | `engine/h2shared/gl_vidsdl.c` |
 | `color_offsets` | `2*14*256`, 0, `1*14*256`, `2*14*256`, `2*14*256` | `engine/hexen2/gl_rmisc.c` |
 | `MAX_PLAYER_CLASS`, `PORTALS_EXTRA_CLASSES` | 5, 1 | `engine/hexen2/quakedef.h` |
+| `MAX_EXTRA_TEXTURES` | 156, "`255-100+1`" | `engine/h2shared/glquake.h` |

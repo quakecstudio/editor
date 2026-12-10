@@ -37,7 +37,8 @@ use crate::gpu::{
     SkinKey, SkinLevels, SpriteDraw, SpriteFrame, SpritePass, View, ViewRect, ViewSetup,
 };
 use crate::hexen2::{
-    ClassColors, ClassKey, Facing, Looks, ModelGame, Rotates, SkinBlend, SkinUpload, Stretch, Turn,
+    ClassColors, ClassKey, Facing, Looks, ModelGame, Rotates, SkinBlend, SkinTexels, SkinUpload,
+    Stretch, Turn,
 };
 use crate::look::{Canvases, Look};
 use crate::md5::Md5Model;
@@ -430,6 +431,9 @@ pub struct Play {
     class_colors: Option<ClassColors>,
     /// Each class model's precache index, `player_models` (H2-22.9).
     class_models: [Option<usize>; CLASS_MODELS.len()],
+    /// Hexen II's `gl_extra_textures`, the skins from [`FIRST_EXTRA_SKIN`] on, by their index
+    /// among [`Play::skins`] (H2-22.10).
+    extra_skins: Vec<Option<usize>>,
     /// The skybox the worldspawn names (REND-8.2), and the box once read.
     sky: SkyKeys,
     skybox: Option<Skybox>,
@@ -454,6 +458,10 @@ const CLASS_MODELS: [&str; 5] = [
     "models/assassin.mdl",
     "models/succubus.mdl",
 ];
+/// "`if (skinnum >= 100)`" and "`if (skinnum > 255) Sys_Error`": the skin numbers Hexen II
+/// reads from `gfx/skin%d.lmp` (H2-22.10).
+const FIRST_EXTRA_SKIN: usize = 100;
+const LAST_EXTRA_SKIN: usize = 255;
 /// `gfx/player.lmp`, Hexen II's `playerTranslation` (H2-22.9).
 const CLASS_COLORS_LUMP: &str = "gfx/player.lmp";
 
@@ -557,6 +565,7 @@ impl Play {
             player_skins: PlayerSkins::default(),
             class_colors: None,
             class_models: [None; CLASS_MODELS.len()],
+            extra_skins: Vec::new(),
             colors: PlayerColors::Worn,
             sky,
             skybox: None,
@@ -640,7 +649,37 @@ impl Play {
             };
             self.models.push(model);
         }
+        self.load_extra_skins(read);
         Ok(())
+    }
+
+    /// Hexen II's `gl_extra_textures` (H2-22.10): each `gfx/skin%d.lmp` from 100 to 255 there
+    /// is, read as `Draw_CachePic` reads a picture and uploaded `TEX_ALPHA`, added to the skins.
+    fn load_extra_skins(&mut self, read: &dyn Fn(&str) -> Option<Vec<u8>>) {
+        self.extra_skins.clear();
+        if self.model_game == ModelGame::Quake {
+            return;
+        }
+        for n in FIRST_EXTRA_SKIN..=LAST_EXTRA_SKIN {
+            let image = read(&format!("gfx/skin{n}.lmp")).and_then(|bytes| {
+                // A picture of no texels is no texture; the skin it would replace stays.
+                let pic = QPic::parse(&bytes)
+                    .ok()
+                    .filter(|pic| !pic.pixels.is_empty())?;
+                Some(Image {
+                    width: u32::try_from(pic.width).ok()?,
+                    height: u32::try_from(pic.height).ok()?,
+                    rgba: self
+                        .palette
+                        .skin_rgba(pic.pixels, pic.width, SkinTexels::Alpha),
+                })
+            });
+            self.extra_skins.push(image.map(|image| {
+                self.skins.push(image);
+                self.skin_splits.push(None);
+                self.skins.len().saturating_sub(1)
+            }));
+        }
     }
 
     /// How the models' skins are uploaded: by [`Play::model_game`]'s rules, Hexen II's with
@@ -830,6 +869,14 @@ impl Play {
                         },
                     };
                     drawn.draw_alias(&alias, scene.time, &mut models);
+                    // H2-22.10: "`GL_Bind(gl_extra_textures[skinnum - 100])`".
+                    let extra = alias
+                        .skin
+                        .checked_sub(FIRST_EXTRA_SKIN)
+                        .and_then(|n| self.extra_skins.get(n).copied().flatten());
+                    if let (Some(extra), Some(draw)) = (extra, models.draws.last_mut()) {
+                        draw.skin = extra;
+                    }
                     let Model::Alias(model, _) = drawn else {
                         continue;
                     };

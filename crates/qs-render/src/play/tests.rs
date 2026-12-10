@@ -2067,3 +2067,62 @@ fn the_net_graph_is_its_own_texture() {
         .flat;
     assert_eq!(none.net_graph, None);
 }
+
+// spec H2-22.10: a Hexen II entity's skin from 100 to 255 is gfx/skin%d.lmp, read as a
+// picture whose 255 is clear in a neighbour's colour; a number with no picture, one past 255
+// or Quake's models keep the model's skin
+#[test]
+fn hexen2_skins_from_100_are_pictures() {
+    let bytes = mdl(&MdlSpec::default());
+    let pic = |w: i32, h: i32, pixels: &[u8]| {
+        let mut lmp = w.to_le_bytes().to_vec();
+        lmp.extend(h.to_le_bytes());
+        lmp.extend(pixels);
+        lmp
+    };
+    let stone = pic(2, 1, &[40, 255]);
+    let empty = pic(0, 0, &[]);
+    let read = |name: &str| match name {
+        "progs/statue.mdl" => Some(bytes.clone()),
+        "gfx/skin100.lmp" => Some(stone.clone()),
+        "gfx/skin101.lmp" => Some(empty.clone()),
+        _ => None,
+    };
+    let names = [String::new(), "progs/statue.mdl".to_owned()];
+    let lighting = samples(&[50]);
+    let bsp = bsp(&MapSpec::default(), &lighting);
+    let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
+    let scene = |skin| Scene {
+        entities: vec![SceneEntity {
+            entity: EntitySlot::new(5),
+            model: ModelIndex::new(1),
+            skin,
+            ..SceneEntity::default()
+        }],
+        ..Scene::default()
+    };
+    let mut hexen2 = play();
+    hexen2.model_game = crate::ModelGame::Hexen2;
+    hexen2.load_models(&names, &read, &|_| Some(0)).unwrap();
+    let model_skins = hexen2.skins.len() - 1;
+    assert_eq!(model_skins, 1);
+    let image = &hexen2.skins[model_skins];
+    assert_eq!((image.width, image.height), (2, 1));
+    let colour = palette().rgba(40);
+    assert_eq!(
+        image.rgba,
+        [colour, [colour[0], colour[1], colour[2], 0]].concat()
+    );
+    let mut drawn = |play: &mut Play, skin| {
+        let frame = play.frame(&scene(skin), &Hud::default(), &bsp, &mut mesh, 1.0);
+        frame.models.draws[0].skin
+    };
+    assert_eq!(drawn(&mut hexen2, 100), 1);
+    for kept in [0, 99, 101, 102, 256] {
+        assert_eq!(drawn(&mut hexen2, kept), 0, "{kept}");
+    }
+    let mut quake = play();
+    quake.load_models(&names, &read, &|_| Some(0)).unwrap();
+    assert_eq!(quake.skins.len(), 1);
+    assert_eq!(drawn(&mut quake, 100), 0);
+}

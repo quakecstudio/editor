@@ -186,6 +186,8 @@ pub(crate) enum SkinTexels {
     Holey,
     /// `TEX_SPECIAL_TRANS`: through the particles' translucency table.
     SpecialTrans,
+    /// `TEX_ALPHA`, a picture's: 255 clear in a neighbour's colour (H2-22.10).
+    Alpha,
 }
 
 impl Turn {
@@ -270,7 +272,7 @@ impl SkinTexels {
     /// How the model's triangles are blended: by their skin's alpha but for a plain one.
     pub(crate) const fn blend(self) -> SkinBlend {
         match self {
-            Self::Plain => SkinBlend::Entity,
+            Self::Plain | Self::Alpha => SkinBlend::Entity,
             Self::Transparent { .. } | Self::Holey => SkinBlend::Texture,
             Self::SpecialTrans => SkinBlend::Inverted,
         }
@@ -517,7 +519,7 @@ impl Palette {
                 alpha = 0;
             }
             match texels {
-                SkinTexels::Plain => {}
+                SkinTexels::Plain | SkinTexels::Alpha => {}
                 SkinTexels::Transparent { odd } => {
                     alpha = if p == HOLE_INDEX {
                         0
