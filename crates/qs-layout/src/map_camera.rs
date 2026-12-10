@@ -181,22 +181,23 @@ impl std::error::Error for MapCameraError {}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MapCameraParams {
-    /// The 3D view's field of view, 50 to 150 degrees.
+    /// The 3D view's field of view, 50 to 150 degrees; kept as it is when absent.
     #[serde(default)]
     pub fov: Option<MapFov>,
-    /// How fast a right-drag turns the camera, 0.1 to 10 times the editor's speed.
+    /// How fast a right-drag turns the camera, 0.1 to 10 times the editor's speed; kept as it
+    /// is when absent.
     #[serde(default)]
     pub look_speed: Option<CameraSpeed>,
-    /// How fast a middle-drag pans it.
+    /// How fast a middle-drag pans it; kept as it is when absent.
     #[serde(default)]
     pub pan_speed: Option<CameraSpeed>,
-    /// How fast the keys fly it.
+    /// How fast the keys fly it; kept as it is when absent.
     #[serde(default)]
     pub fly_speed: Option<CameraSpeed>,
-    /// Which way a vertical right-drag tilts it.
+    /// Which way a vertical right-drag tilts it; kept as it is when absent.
     #[serde(default)]
     pub look_vertical: Option<Direction>,
-    /// Which way the wheel travels it.
+    /// Which way the wheel travels it; kept as it is when absent.
     #[serde(default)]
     pub wheel: Option<Direction>,
 }

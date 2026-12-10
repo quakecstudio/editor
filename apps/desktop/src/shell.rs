@@ -18,6 +18,7 @@ use eframe::egui::{
     self, Align, Button, Id, Layout as EguiLayout, Response, RichText, Sense, Ui, accesskit,
 };
 use eframe::egui_wgpu::RenderState;
+use qs_commands::params::{Offer, SourceValues, ValueSource};
 use qs_commands::remote::Host;
 use qs_commands::{CommandError, Precondition, Preconditions, RegisterError, Registry, Session};
 use qs_editor_view::{
@@ -46,6 +47,7 @@ use qs_workbench::open_paths::{OPEN_PATHS, OpenPathsParams, PathsOpened, TAKE_OP
 use qs_workbench::search::{
     REPLACE_IN_FILE, REPLACE_RANGE, ReplaceInFileParams, ReplaceRangeParams, ReplacedInFile,
 };
+use qs_workbench::sources::WorkspaceSources;
 use qs_workbench::terminal::TaskInfo;
 use qs_workbench::tools::{FunctionFound, PROJECT_FILES, PROJECT_FUNCTIONS, PROJECT_SEARCH};
 use qs_workbench::{ActionInfo, CODE_ACTIONS, CODE_FIX, Code, CodeActionParams, FORMAT_FILE};
@@ -146,6 +148,12 @@ impl HasWorkbench for Workspace {
 
     fn workbench(&mut self) -> &mut Workbench<FsLoader> {
         &mut self.workbench
+    }
+}
+
+impl SourceValues for Workspace {
+    fn values(&mut self, source: ValueSource) -> Vec<Offer> {
+        self.source_values(source)
     }
 }
 
@@ -1532,7 +1540,7 @@ impl Shell {
         let entered = self.command_line.show(
             ui,
             &self.theme,
-            &self.session,
+            &mut self.session,
             FocusNow::of(pending, Focus::CommandLine),
         );
         self.run_entered(entered);
@@ -1550,7 +1558,7 @@ impl Shell {
         // What a click in the map view gave the command line (UI-23).
         match self.features.map.map_editor.take_picked() {
             Some(Answer::Value(value)) => {
-                let entered = self.command_line.picked(&self.session, value);
+                let entered = self.command_line.picked(&mut self.session, value);
                 self.run_entered(entered);
             }
             Some(Answer::GaveUp) => self.command_line.give_up(),
@@ -1560,7 +1568,7 @@ impl Shell {
             ui,
             Id::unique(Area::Palette),
             &self.theme,
-            &self.session,
+            &mut self.session,
             &self.keymap,
         ) {
             match self.session.execute(id.as_str(), params) {

@@ -11,6 +11,7 @@ use crate::builtin::{Builtin, HistoryOutput, RepeatOutput};
 use crate::command::{Effect, NoParams, Precondition, Preconditions, UndoStep};
 use crate::error::CommandError;
 use crate::id::CommandId;
+use crate::params::{Field, Offers, SourceValues};
 use crate::registry::{CommandInfo, Handler, Invoked, Registry};
 
 /// One change in the undo history: the command that made it and the step that undoes it.
@@ -82,6 +83,16 @@ impl<C: Preconditions + 'static> Session<C> {
             .iter()
             .copied()
             .find(|precondition| !self.context.is_met(*precondition))
+    }
+
+    /// The values offered for `field` (L-119): its choices, or what the context holds of its
+    /// source now. Answering may fill the context's caches, as reading the project's classes
+    /// does, but changes nothing a command or undo sees.
+    pub fn offers(&mut self, field: &Field) -> Offers
+    where
+        C: SourceValues,
+    {
+        field.offers(&mut self.context)
     }
 
     /// How many changes [`Session::undo`] can take back.

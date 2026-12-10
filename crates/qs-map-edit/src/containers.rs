@@ -6,6 +6,7 @@
 //! adds a layer, `map.link_duplicate` copies a group as one linked to it, and `map.unlink_group`
 //! unlinks a group from the groups linked to it.
 
+use qs_commands::params::ValueSource;
 use qs_commands::{Command, Outcome, Precondition};
 use qs_map::{ContainerId, Entity, EntityPlace, Item, LinkError, RoomKind};
 use schemars::JsonSchema;
@@ -385,6 +386,8 @@ pub(super) struct MakeBrushEntity;
 
 impl<C: HasMap + 'static> Command<C> for MakeBrushEntity {
     const ID: &'static str = MAP_MAKE_BRUSH_ENTITY;
+    const SOURCES: &'static [(&'static str, ValueSource)] =
+        &[("classname", ValueSource::Classnames)];
     const SUMMARY: &'static str = "Makes brushes of the world a new brush entity of a class, \
         such as func_door (TrenchBroom's Create Brush Entity).";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
@@ -427,6 +430,7 @@ pub(super) struct MakeStructural;
 
 impl<C: HasMap + 'static> Command<C> for MakeStructural {
     const ID: &'static str = MAP_MAKE_STRUCTURAL;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Gives a brush entity's brushes back to the world, in the \
         layer or group the entity was in, and removes the entity (TrenchBroom's Make \
         Structural).";

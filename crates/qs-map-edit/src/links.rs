@@ -5,6 +5,7 @@
 //! numbering a duplicate takes, so a copy of `door1` is the next door and its targets the next
 //! targets, without typing either.
 
+use qs_commands::params::ValueSource;
 use std::collections::BTreeSet;
 
 use qs_commands::{Command, Outcome, Precondition};
@@ -162,6 +163,7 @@ pub(super) struct MapLink;
 
 impl<C: HasMap + 'static> Command<C> for MapLink {
     const ID: &'static str = MAP_LINK;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Points a key of an entity of the open map, one the code \
         fires entities by such as target or killtarget, at another entity: the key takes the \
         other's targetname, and the other its classname and the next free number as one when \

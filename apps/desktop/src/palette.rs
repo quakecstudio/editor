@@ -17,7 +17,7 @@ use eframe::egui::{
     Role, Sense, TextEdit, Ui, Vec2, WidgetInfo, accesskit,
 };
 use qs_commands::palette::{PaletteMatch, search};
-use qs_commands::params::{self, Field, FieldKind, Input};
+use qs_commands::params::{self, Field, FieldKind, Input, Offers, SourceValues, plain};
 use qs_commands::{CommandId, CommandInfo, Precondition, Preconditions, Session};
 use qs_workbench::TASK_RUN;
 use qs_workbench::terminal::{RunTaskParams, TaskInfo};
@@ -25,7 +25,8 @@ use serde_json::Value;
 
 use crate::icons::Icon;
 use crate::keymap;
-use crate::strings::{Text, command_count};
+use crate::shell::name_area;
+use crate::strings::{self, Text, command_count};
 use crate::theme::{Theme, Token};
 
 /// The palette's width, in points, as in the mockup.
@@ -34,6 +35,8 @@ const WIDTH: f32 = 640.0;
 const TOP: f32 = 96.0;
 /// The most rows shown before the list scrolls.
 const ROWS: f32 = 8.0;
+/// The most values a parameter's field lists below it (L-119).
+const OFFERED: usize = 8;
 
 /// A command chosen whose parameters are being entered.
 #[derive(Clone, Debug)]
@@ -45,6 +48,9 @@ pub struct Prompt {
     pub fields: Vec<Field>,
     /// What has been entered in each, in the same order.
     pub inputs: Vec<Input>,
+    /// The values offered for each, in the same order, read from the workspace when the form
+    /// first shows (L-119); `None` until then.
+    values: Option<Vec<Offers>>,
 }
 
 /// The palette's state.
@@ -108,16 +114,21 @@ impl Palette {
 
     /// Draws the palette over the window, if it is open, and returns the command to run with
     /// its parameters when one was chosen.
-    pub fn show<C: Preconditions + 'static>(
+    pub fn show<C: Preconditions + SourceValues + 'static>(
         &mut self,
         ui: &Ui,
         id: Id,
         theme: &Theme,
-        session: &Session<C>,
+        session: &mut Session<C>,
         keymap: &keymap::Keymap,
     ) -> Option<(CommandId, Value)> {
         if !self.open {
             return None;
+        }
+        if let Some(prompt) = &mut self.prompt
+            && prompt.values.is_none()
+        {
+            prompt.values = Some(prompt.fields.iter().map(|f| session.offers(f)).collect());
         }
         let mut chosen = None;
         egui::Area::new(id)
@@ -282,6 +293,7 @@ impl Palette {
             summary: info.summary(),
             fields,
             inputs,
+            values: None,
         });
         self.error = None;
         self.focus = true;
@@ -310,8 +322,15 @@ impl Palette {
             .iter()
             .position(|input| matches!(input, Input::Text(_)));
         let focus = std::mem::take(&mut self.focus);
+        let none = Offers::default();
         for (index, (field, input)) in prompt.fields.iter().zip(&mut prompt.inputs).enumerate() {
-            theme.field_ui(ui, focus && first_text == Some(index), field, input);
+            let offers = prompt
+                .values
+                .as_ref()
+                .and_then(|values| values.get(index))
+                .unwrap_or(&none);
+            let focus = focus && first_text == Some(index);
+            theme.field_ui(ui, focus, field, input, offers);
         }
         ui.separator();
         let mut run = enter;
@@ -480,9 +499,48 @@ impl Theme {
         });
     }
 
-    /// One parameter's label and input; with `focus` it takes the focus, as the first text field
-    /// does when the form opens, so the parameter can be typed at once.
-    fn field_ui(&self, ui: &mut Ui, focus: bool, field: &Field, input: &mut Input) {
+    /// The values `offers` holds for what `text` has typed, at most [`OFFERED`] of them, each
+    /// with its note, in a list box of values; a click on one enters it.
+    fn offers_ui(&self, ui: &mut Ui, text: &mut String, offers: &Offers) {
+        let narrowed = offers.narrowed(text);
+        if narrowed.is_empty() || narrowed.first().is_some_and(|o| o.value == *text) {
+            return;
+        }
+        let mut taken = None;
+        ui.vertical(|ui| {
+            name_area(ui, accesskit::Role::ListBox, Text::CommandLineValues);
+            for offer in narrowed.iter().take(OFFERED) {
+                ui.horizontal(|ui| {
+                    let value = RichText::new(offer.label()).monospace();
+                    if ui.selectable_label(false, value).clicked() {
+                        taken = Some(offer.value.clone());
+                    }
+                    if let Some(note) = &offer.note {
+                        let note = RichText::new(note)
+                            .small()
+                            .color(self.color(Token::TextMuted));
+                        ui.add(egui::Label::new(note).truncate().selectable(false));
+                    }
+                });
+            }
+        });
+        if let Some(value) = taken {
+            *text = value;
+        }
+    }
+
+    /// One parameter's label, what it takes, and its input; with `focus` it takes the focus, as
+    /// the first text field does when the form opens, so the parameter can be typed at once. A
+    /// text field lists below it the `offers` that hold what is typed, the same values the
+    /// command line offers (L-119); a click on one enters it.
+    fn field_ui(
+        &self,
+        ui: &mut Ui,
+        focus: bool,
+        field: &Field,
+        input: &mut Input,
+        offers: &Offers,
+    ) {
         ui.horizontal(|ui| {
             ui.label(mono(&field.name, self.color(Token::Text)));
             if field.required {
@@ -491,13 +549,20 @@ impl Theme {
                 );
             }
         });
-        if let Some(description) = &field.description {
-            ui.label(
-                RichText::new(description)
+        let default = field.default.as_ref().map(plain);
+        let help = strings::parameter_help(
+            Text::kind(&field.kind).get(),
+            field.description.as_deref(),
+            default.as_deref(),
+        );
+        ui.add(
+            egui::Label::new(
+                RichText::new(help)
                     .small()
                     .color(self.color(Token::TextMuted)),
-            );
-        }
+            )
+            .wrap(),
+        );
         match (&field.kind, input) {
             (FieldKind::Choice(choices), Input::Choice(picked)) => {
                 ui.horizontal_wrapped(|ui| {
@@ -533,6 +598,7 @@ impl Theme {
                 if focus {
                     response.request_focus();
                 }
+                self.offers_ui(ui, text, offers);
             }
             (_, Input::Choice(_) | Input::Bool(_)) => {}
         }

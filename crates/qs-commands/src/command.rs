@@ -8,6 +8,8 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::params::ValueSource;
+
 /// A command's own failure, or an undo step's, boxed so one registry holds commands with
 /// different error types.
 pub type BoxError = Box<dyn Error + Send + Sync + 'static>;
@@ -135,6 +137,12 @@ pub trait Command<C>: Send + Sync + 'static {
     /// The states it can run only in (UI-25), checked by the session before the command sees
     /// its parameters. A command that runs anywhere has none.
     const PRECONDITIONS: &'static [Precondition] = &[];
+
+    /// Where the values of each parameter that takes a name of something in the workspace
+    /// come from (L-119), by the parameter's name: the line and the palette offer them, and
+    /// the registry writes each into the parameter's schema under
+    /// [`crate::params::SOURCE_KEY`]. A command whose parameters take no such names has none.
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[];
 
     /// The parameters. Doc comments on the type and its fields become the schema's
     /// descriptions.

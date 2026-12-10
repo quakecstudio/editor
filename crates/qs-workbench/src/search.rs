@@ -14,6 +14,7 @@
 //! `file.replace_range` changes one range of a file's text, unsaved, as an edit in an excerpt of
 //! the multibuffer does.
 
+use qs_commands::params::ValueSource;
 use std::path::{Path, PathBuf};
 
 use qc_project::{Loader, normalize};
@@ -364,6 +365,7 @@ struct ReplaceInFile;
 
 impl<C: HasWorkbench + 'static> Command<C> for ReplaceInFile {
     const ID: &'static str = REPLACE_IN_FILE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const SUMMARY: &'static str = "Replaces every match of a search in a file and saves it, \
         as one undoable change; matching case, whole words and regular expressions as \
         project.search.";
@@ -412,6 +414,7 @@ struct ReplaceRange;
 
 impl<C: HasWorkbench + 'static> Command<C> for ReplaceRange {
     const ID: &'static str = REPLACE_RANGE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const SUMMARY: &'static str = "Replaces a byte range of a file's text, in the editor's \
         text; nothing is saved. An edit in an excerpt of the multibuffer.";
     type Params = ReplaceRangeParams;

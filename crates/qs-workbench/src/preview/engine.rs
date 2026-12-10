@@ -61,7 +61,7 @@ pub enum Inspected {
 pub struct EngineInspectParams {
     /// What to read.
     pub what: Inspected,
-    /// The edict, for `edict`.
+    /// The edict, for `edict`, which is refused when absent; the other reads take none.
     #[serde(default)]
     pub edict: Option<Edict>,
 }

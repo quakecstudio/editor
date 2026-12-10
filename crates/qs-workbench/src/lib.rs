@@ -45,6 +45,7 @@ mod preview;
 mod recent;
 pub mod reference;
 pub mod search;
+pub mod sources;
 pub mod staged;
 pub mod terminal;
 pub mod testing;

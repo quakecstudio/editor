@@ -7,6 +7,7 @@
 //! The model is Roblox Studio's and Unity's Play button: one control starts the game on the
 //! project as it is, and a change saved while it plays reaches it without a restart.
 
+use qs_commands::params::ValueSource;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -2297,6 +2298,7 @@ struct BreakpointCommand;
 
 impl<C: HasPreview + 'static> Command<C> for BreakpointCommand {
     const ID: &'static str = BREAKPOINT;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("file", ValueSource::ProjectFiles)];
     const SUMMARY: &'static str = "Adds a breakpoint at a line of a file, or takes it away \
         when there is one; set in the running game too and in each game that starts. A line \
         with no statement is refused.";

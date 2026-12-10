@@ -6,6 +6,7 @@
 use crate::git::register_git;
 use crate::ids::ActionIndex;
 use crate::terminal::register_terminal;
+use qs_commands::params::ValueSource;
 use std::path::PathBuf;
 
 use qc_project::{Loader, normalize};
@@ -322,6 +323,7 @@ struct OpenFileCommand;
 
 impl<C: HasWorkbench + 'static> Command<C> for OpenFileCommand {
     const ID: &'static str = OPEN_FILE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const SUMMARY: &'static str = "Opens a file in the editor, with the caret at a byte \
         offset or at the start.";
     type Params = OpenFileParams;
@@ -399,6 +401,7 @@ struct CloseFile;
 
 impl<C: HasWorkbench + 'static> Command<C> for CloseFile {
     const ID: &'static str = CLOSE_FILE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const SUMMARY: &'static str = "Closes a file's tab, opening the tab beside it when it was         the open file; its unsaved text is kept.";
     type Params = CloseFileParams;
     type Output = ();
@@ -419,6 +422,7 @@ struct UpdateFile;
 
 impl<C: HasWorkbench + 'static> Command<C> for UpdateFile {
     const ID: &'static str = UPDATE_FILE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const SUMMARY: &'static str = "Takes the whole text of a file as an editor has it, unsaved, \
         and checks the project again.";
     type Params = UpdateFileParams;
@@ -454,6 +458,7 @@ struct ReadFile;
 
 impl<C: HasWorkbench + 'static> Command<C> for ReadFile {
     const ID: &'static str = READ_FILE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Reads a file's current text: the editor's when it has \
         unsaved changes, else what is on disk.";
@@ -500,6 +505,7 @@ struct FormatFile;
 
 impl<C: HasWorkbench + 'static> Command<C> for FormatFile {
     const ID: &'static str = FORMAT_FILE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const SUMMARY: &'static str = "Formats a QuakeC file: each line indented with tabs to its \
         depth, trailing white space removed. Only white space at the ends of lines changes, so \
         it compiles to the same progs.dat; the file is not saved.";
@@ -535,7 +541,8 @@ pub struct CodeActionParams {
     pub path: PathBuf,
     /// The byte offset the fixes are for: the diagnostics there.
     pub offset: usize,
-    /// With `code.fix`, which fix, by its index in `code.actions`' list at the same place.
+    /// With `code.fix`, which fix, by its index in `code.actions`' list at the same place; the
+    /// first when absent.
     #[serde(default)]
     pub index: Option<ActionIndex>,
 }
@@ -556,6 +563,7 @@ struct CodeActions;
 
 impl<C: HasWorkbench + 'static> Command<C> for CodeActions {
     const ID: &'static str = CODE_ACTIONS;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Lists the quick fixes for the diagnostics at a place in a \
         file: a missing builtin declared, a misspelled field corrected, an unused local removed, \
@@ -590,6 +598,7 @@ struct CodeFix;
 
 impl<C: HasWorkbench + 'static> Command<C> for CodeFix {
     const ID: &'static str = CODE_FIX;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const SUMMARY: &'static str = "Applies a quick fix for the diagnostics at a place in a file, \
         the first unless one is named by its index in code.actions' list; the file is not saved.";
     type Params = CodeActionParams;
@@ -632,6 +641,7 @@ struct InlayHints;
 
 impl<C: HasWorkbench + 'static> Command<C> for InlayHints {
     const ID: &'static str = INLAY_HINTS;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Lists a file's inlay hints: the name of the parameter each \
         argument of a call is passed as.";
@@ -662,6 +672,7 @@ struct SaveFile;
 
 impl<C: HasWorkbench + 'static> Command<C> for SaveFile {
     const ID: &'static str = SAVE_FILE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const SUMMARY: &'static str = "Writes a file's current text, as the editor has it, to disk.";
     type Params = SaveFileParams;
     type Output = ();
@@ -682,6 +693,7 @@ struct Definition;
 
 impl<C: HasWorkbench + 'static> Command<C> for Definition {
     const ID: &'static str = DEFINITION;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Finds where the name at a place is defined.";
     type Params = AtParams;
@@ -706,6 +718,7 @@ struct References;
 
 impl<C: HasWorkbench + 'static> Command<C> for References {
     const ID: &'static str = REFERENCES;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Finds every declaration and use of the name at a place, in \
         every file.";
@@ -744,6 +757,7 @@ struct HoverCommand;
 
 impl<C: HasWorkbench + 'static> Command<C> for HoverCommand {
     const ID: &'static str = HOVER;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Says what the name at a place is: its declaration and its \
         comment.";
@@ -812,6 +826,7 @@ struct Complete;
 
 impl<C: HasWorkbench + 'static> Command<C> for Complete {
     const ID: &'static str = COMPLETE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Lists the names that may be written at a place.";
     type Params = AtParams;
@@ -863,6 +878,7 @@ struct RenameCommand;
 
 impl<C: HasWorkbench + 'static> Command<C> for RenameCommand {
     const ID: &'static str = RENAME;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const SUMMARY: &'static str = "Renames the name at a place everywhere it is written, in the \
         editor's text of each file; nothing is saved.";
     type Params = RenameParams;

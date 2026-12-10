@@ -6,6 +6,7 @@
 //! with its brush count. `map.outline` filters it by text; `map.move_to_layer_or_group` moves an
 //! entity or a group into another layer or group, as dragging a row does.
 
+use qs_commands::params::ValueSource;
 use std::collections::{BTreeMap, BTreeSet};
 
 use qs_commands::{Command, Outcome, Precondition};
@@ -28,7 +29,7 @@ pub const MAP_MOVE_TO: &str = "map.move_to_layer_or_group";
 #[serde(deny_unknown_fields)]
 pub struct OutlineParams {
     /// Keep only what holds this text, ignoring case: a classname, a key, a value or a name;
-    /// the layers and groups around a match stay.
+    /// the layers and groups around a match stay. Everything is kept when absent.
     #[serde(default)]
     pub filter: Option<String>,
 }
@@ -278,6 +279,7 @@ pub(super) struct MapMoveTo;
 
 impl<C: HasMap + 'static> Command<C> for MapMoveTo {
     const ID: &'static str = MAP_MOVE_TO;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Moves an entity or a group of the open map into a layer or \
         a group, or into the default layer given the world, as TrenchBroom writes it.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];

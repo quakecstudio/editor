@@ -1206,7 +1206,7 @@ pub(crate) struct ImportParams {
     pub scale: Option<f32>,
     /// A PNG for the skin of a mesh that has texture coordinates, each pixel matched to the
     /// palette as `model.set_skin` matches one. Its width is a multiple of 4 and its height
-    /// at most 480.
+    /// at most 480. When absent, the skin is filled with `colour`.
     #[serde(default)]
     pub png_path: Option<PathBuf>,
     /// The skin's width and height for a mesh with texture coordinates and no PNG; 128 by

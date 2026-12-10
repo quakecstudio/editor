@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The values a command's parameter is offered from the workspace (L-119): the project's files
+//! and maps, the open map's entities, the classnames the project's code defines, its symbols,
+//! and the textures the open map can use. The line and the palette list them while the
+//! parameter is asked for; a command names which source each parameter takes
+//! ([`qs_commands::Command::SOURCES`]).
+
+use std::path::Path;
+
+use qs_commands::params::{Offer, ValueSource};
+use qs_map_edit::MapProject;
+use qs_map_edit::textures::TextureSources;
+
+use crate::HasWorkbench;
+
+/// The ending of a map's file.
+const MAP_ENDING: &str = "map";
+
+/// A context that answers the sources from its workbench and its open map.
+pub trait WorkspaceSources: HasWorkbench {
+    /// The values of `source` now; none when there is nothing to draw them from: no project
+    /// open for its files, maps, classnames and symbols, no map open for its entities and
+    /// textures.
+    fn source_values(&mut self, source: ValueSource) -> Vec<Offer> {
+        match source {
+            ValueSource::ProjectFiles => self.project_file_offers(),
+            ValueSource::Maps => self.map_offers(),
+            ValueSource::Entities => self.entity_offers(),
+            ValueSource::Classnames => self.classname_offers(),
+            ValueSource::Symbols => self.symbol_offers(),
+            ValueSource::Textures => self.texture_offers(),
+        }
+    }
+
+    /// The files the project compiles, each as the project graph names it, the name the
+    /// commands take, shown by its path from the root.
+    fn project_file_offers(&mut self) -> Vec<Offer> {
+        let workbench = self.workbench();
+        let Some(root) = workbench.root().map(Path::to_path_buf) else {
+            return Vec::new();
+        };
+        workbench
+            .project_files()
+            .iter()
+            .map(|path| Offer::shown_as(path.display().to_string(), relative(&root, path)))
+            .collect()
+    }
+
+    /// Every `.map` file under the project's root, in path order, shown by its path from the
+    /// root.
+    fn map_offers(&mut self) -> Vec<Offer> {
+        let Some(root) = self.workbench().root().map(Path::to_path_buf) else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        let mut dirs = vec![root.clone()];
+        while let Some(dir) = dirs.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path
+                    .extension()
+                    .is_some_and(|ending| ending.eq_ignore_ascii_case(MAP_ENDING))
+                {
+                    found.push(path);
+                }
+            }
+        }
+        found.sort();
+        found
+            .iter()
+            .map(|path| Offer::shown_as(path.display().to_string(), relative(&root, path)))
+            .collect()
+    }
+
+    /// The open map's entities, by number, each with its classname.
+    fn entity_offers(&mut self) -> Vec<Offer> {
+        let Some(document) = self.map_store().map() else {
+            return Vec::new();
+        };
+        document
+            .file()
+            .entities
+            .iter()
+            .enumerate()
+            .map(|(index, entity)| {
+                let classname = entity.classname();
+                let note = classname.map(|name| String::from_utf8_lossy(name).into_owned());
+                Offer::noted(index.to_string(), note)
+            })
+            .collect()
+    }
+
+    /// The classnames the project's server code defines, by name.
+    fn classname_offers(&mut self) -> Vec<Offer> {
+        self.workbench()
+            .entity_classes()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|class| Offer::plain(class.name))
+            .collect()
+    }
+
+    /// The project's symbols, by name, each once, with its file.
+    fn symbol_offers(&mut self) -> Vec<Offer> {
+        let workbench = self.workbench();
+        let root = workbench.root().map(Path::to_path_buf);
+        let mut offers: Vec<Offer> = Vec::new();
+        let mut named = std::collections::BTreeSet::new();
+        for symbol in workbench.project_symbols() {
+            if !named.insert(symbol.name.clone()) {
+                continue;
+            }
+            let file = &symbol.range.path;
+            let note = root
+                .as_deref()
+                .map_or_else(|| file.display().to_string(), |root| relative(root, file));
+            offers.push(Offer::noted(symbol.name.clone(), Some(note)));
+        }
+        offers
+    }
+
+    /// The textures the open map can use, as `map.list_textures` lists them.
+    fn texture_offers(&mut self) -> Vec<Offer> {
+        let game = self.game_folders();
+        let root = self.map_project().project_root();
+        let Some(document) = self.map_store().map() else {
+            return Vec::new();
+        };
+        TextureSources::load(
+            document,
+            root.as_deref(),
+            game.base.as_deref(),
+            game.chosen.as_deref(),
+        )
+        .listing(document)
+        .textures
+        .into_iter()
+        .map(|texture| Offer::plain(texture.name))
+        .collect()
+    }
+}
+
+impl<C: HasWorkbench + ?Sized> WorkspaceSources for C {}
+
+/// `path` from `root`, with `/` between its parts; the whole path when it is not under it.
+fn relative(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+#[cfg(test)]
+mod tests;

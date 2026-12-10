@@ -4,6 +4,7 @@
 //! entity with undo, made through `qs_map::shapes`, which gives only valid brushes; a shape
 //! that would not be is refused and changes nothing.
 
+use qs_commands::params::ValueSource;
 use qs_commands::{Command, Outcome, Precondition};
 use qs_map::Item;
 use qs_map::shapes::{
@@ -348,6 +349,10 @@ pub(super) struct BrushShape;
 
 impl<C: HasMap + 'static> Command<C> for BrushShape {
     const ID: &'static str = MAP_BRUSH_SHAPE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[
+        ("entity", ValueSource::Entities),
+        ("texture", ValueSource::Textures),
+    ];
     const SUMMARY: &'static str = "Adds a shape of brushes filling a box, its corners snapped to \
         the grid: a cylinder (solid or hollow), cone, arch, UV or icosahedron spheroid, rock, \
         scalable curve of 12, 24, 48 or 96 sides, or straight or spiral stairs whose default \

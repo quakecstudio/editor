@@ -5,6 +5,7 @@
 //! (`qc_entities::map_check`, MAP-8); and, once a rename of a field is confirmed, the key renamed in
 //! the open maps (MAP-8.7).
 
+use qs_commands::params::ValueSource;
 use std::path::{Path, PathBuf};
 
 use qc_entities::{EntitySchema, MapDiagnosticKind};
@@ -305,6 +306,7 @@ struct MapCheck;
 
 impl<C: HasWorkbench + 'static> Command<C> for MapCheck {
     const ID: &'static str = MAP_CHECK;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::Maps)];
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Checks a .map: what id's qbsp and ericw-tools read \
         otherwise, and its entities against the project's server QuakeC as the engine reads \

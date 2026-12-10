@@ -12,6 +12,7 @@ use crate::builtin::Builtin;
 use crate::command::{Access, Command, Effect, Precondition};
 use crate::error::{CommandError, RegisterError};
 use crate::id::CommandId;
+use crate::params::SOURCE_KEY;
 
 /// What the registry tells callers about one command: the `commands.list` entry, the palette
 /// row and the MCP tool definition.
@@ -174,9 +175,21 @@ impl<C: 'static> Registry<C> {
         if self.entries.contains_key(&id) {
             return Err(RegisterError::Duplicate(id));
         }
-        let params = schema_of::<T::Params>();
+        let mut params = schema_of::<T::Params>();
         if params.get("type").and_then(Value::as_str) != Some("object") {
             return Err(RegisterError::ParamsNotObject(id));
+        }
+        for &(param, source) in T::SOURCES {
+            let Some(Value::Object(property)) = params
+                .get_mut("properties")
+                .and_then(|properties| properties.get_mut(param))
+            else {
+                return Err(RegisterError::UnknownSourceParam { id, param });
+            };
+            property.insert(
+                SOURCE_KEY.to_owned(),
+                Value::String(source.keyword().to_owned()),
+            );
         }
         let info = CommandInfo::new(id.clone(), T::SUMMARY, params, T::ACCESS, T::PRECONDITIONS);
         self.entries.insert(

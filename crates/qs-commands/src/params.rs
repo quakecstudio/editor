@@ -1,11 +1,178 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! A command's parameters as a form (UI-10): the fields its JSON Schema describes, and the
-//! parameter object made from what was entered in them, for the palette's parameter prompt.
+//! parameter object made from what was entered in them, for the palette's parameter prompt and
+//! the command line. Each field says what it is, what kind of value it takes, what leaving it
+//! empty does, and where its values come from (UI-24, L-119).
 
 use std::fmt;
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+/// The schema keyword a parameter's [`ValueSource`] is written under, which the registry adds
+/// from [`crate::Command::SOURCES`].
+pub const SOURCE_KEY: &str = "x-source";
+
+/// The words in a parameter's description that say what leaving it empty does, when its schema
+/// gives no default value: "the start of the file when absent", "16 when not given", "100
+/// without it", "every entity with none". They are found in any case, across a line break.
+const EMPTY_SAYS: [&str; 5] = [
+    "when absent",
+    "when not given",
+    "when none is given",
+    "without it",
+    "with none",
+];
+
+/// Where the values of a parameter that takes a name of something in the workspace come from,
+/// which the workspace answers ([`SourceValues`]). None is a closed set: a value not offered,
+/// such as a new file's path, may still be given.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ValueSource {
+    /// The open project's files, by path from its root.
+    ProjectFiles,
+    /// The project's maps, by path from its root.
+    Maps,
+    /// The open map's entities, by number.
+    Entities,
+    /// The classnames the project's QuakeC defines.
+    Classnames,
+    /// The project's QuakeC symbols.
+    Symbols,
+    /// The textures the open map can use.
+    Textures,
+}
+
+impl ValueSource {
+    /// Every source, in the order the reference lists them.
+    pub const ALL: [Self; 6] = [
+        Self::ProjectFiles,
+        Self::Maps,
+        Self::Entities,
+        Self::Classnames,
+        Self::Symbols,
+        Self::Textures,
+    ];
+
+    /// The keyword it is written as in a schema.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::ProjectFiles => "project_files",
+            Self::Maps => "maps",
+            Self::Entities => "entities",
+            Self::Classnames => "classnames",
+            Self::Symbols => "symbols",
+            Self::Textures => "textures",
+        }
+    }
+
+    /// The source written as `keyword`.
+    #[must_use]
+    pub fn of_keyword(keyword: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|source| source.keyword() == keyword)
+    }
+}
+
+/// One value offered for a parameter, as the command is given it, with what it names when
+/// that is not the value itself: an entity's classname beside its number, a choice's meaning
+/// (UI-24).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    /// The value, as the command is given it.
+    pub value: String,
+    /// What it is shown as, when that is shorter than the value: a project's file by its path
+    /// from the project's root, where the command takes the whole path.
+    pub shown: Option<String>,
+    /// What it names or means, when there is more to say.
+    pub note: Option<String>,
+}
+
+impl Offer {
+    /// `value`, with nothing more to say.
+    #[must_use]
+    pub fn plain(value: impl Into<String>) -> Self {
+        Self::noted(value, None)
+    }
+
+    /// `value`, with `note` saying what it names.
+    #[must_use]
+    pub fn noted(value: impl Into<String>, note: Option<String>) -> Self {
+        Self {
+            value: value.into(),
+            shown: None,
+            note,
+        }
+    }
+
+    /// `value`, shown as `shown`.
+    #[must_use]
+    pub fn shown_as(value: impl Into<String>, shown: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            shown: Some(shown.into()),
+            note: None,
+        }
+    }
+
+    /// What it is shown as: [`Self::shown`], else the value.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        self.shown.as_deref().unwrap_or(&self.value)
+    }
+
+    /// Whether what it is shown as, or its value, holds `typed`, already lowercased, and
+    /// whether either starts with it.
+    fn holds(&self, typed: &str) -> (bool, bool) {
+        let label = self.label().to_lowercase();
+        let value = self.value.to_lowercase();
+        (
+            label.contains(typed) || value.contains(typed),
+            label.starts_with(typed) || value.starts_with(typed),
+        )
+    }
+}
+
+/// The values offered for one parameter, in the order to offer them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Offers(pub Vec<Offer>);
+
+impl Offers {
+    /// Those whose label or value holds `typed`, ignoring case: those that start with it
+    /// first, then the rest, each in their order. Nothing typed keeps them all.
+    #[must_use]
+    pub fn narrowed(&self, typed: &str) -> Vec<&Offer> {
+        let typed = typed.trim().to_lowercase();
+        let (mut starting, holding): (Vec<&Offer>, Vec<&Offer>) = self
+            .0
+            .iter()
+            .filter(|offer| offer.holds(&typed).0)
+            .partition(|offer| offer.holds(&typed).1);
+        starting.extend(holding);
+        starting
+    }
+}
+
+/// What answers a [`ValueSource`]: the workspace, for the values it holds now.
+pub trait SourceValues {
+    /// The values of `source` now, in the order to offer them; none when there is nothing to
+    /// draw them from, such as entities with no map open.
+    fn values(&mut self, source: ValueSource) -> Vec<Offer>;
+}
+
+/// A context with no workspace answers nothing.
+impl SourceValues for () {
+    fn values(&mut self, _: ValueSource) -> Vec<Offer> {
+        Vec::new()
+    }
+}
 
 /// One choice of a field that takes one of a fixed set of values.
 #[derive(Clone, Debug, PartialEq)]
@@ -44,6 +211,61 @@ pub struct Field {
     pub kind: FieldKind,
     /// Whether the command needs it.
     pub required: bool,
+    /// The value it takes when left empty, when the schema gives one other than `null`.
+    pub default: Option<Value>,
+    /// Where its values come from, when the workspace holds them.
+    pub source: Option<ValueSource>,
+}
+
+impl FieldKind {
+    /// The values it is one of, as they are typed, each with its meaning; none for a kind that
+    /// is no fixed set.
+    #[must_use]
+    pub fn choices(&self) -> Vec<Offer> {
+        match self {
+            Self::Choice(choices) => choices
+                .iter()
+                .map(|choice| Offer::noted(plain(&choice.value), choice.description.clone()))
+                .collect(),
+            Self::Text | Self::Number | Self::Integer | Self::Boolean | Self::Json => Vec::new(),
+        }
+    }
+}
+
+impl Field {
+    /// Whether it says what leaving it empty does: a required one need not, an optional one by
+    /// a default value in its schema or its description's "when absent" or "when not given".
+    #[must_use]
+    pub fn states_default(&self) -> bool {
+        self.required
+            || self.default.is_some()
+            || self.description.as_deref().is_some_and(|description| {
+                let words = description
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase();
+                EMPTY_SAYS.iter().any(|says| words.contains(says))
+            })
+    }
+
+    /// The values to offer for it: its choices, or what `answers` holds of its source.
+    #[must_use]
+    pub fn offers(&self, answers: &mut dyn SourceValues) -> Offers {
+        Offers(match self.source {
+            Some(source) => answers.values(source),
+            None => self.kind.choices(),
+        })
+    }
+}
+
+/// A value as it is typed: a string's text, any other value as JSON.
+#[must_use]
+pub fn plain(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
 }
 
 /// What was entered in one field.
@@ -84,6 +306,13 @@ pub enum ParamError {
     NotJson(String),
     /// The inputs do not match the fields.
     Mismatch(String),
+    /// A field of a fixed set holds something that is none of its values, which it lists.
+    NotOneOf {
+        /// The field's name.
+        name: String,
+        /// The values it may take, as they are typed.
+        values: Vec<String>,
+    },
 }
 
 impl fmt::Display for ParamError {
@@ -94,6 +323,9 @@ impl fmt::Display for ParamError {
             Self::NotInteger(name) => write!(f, "`{name}` takes a whole number"),
             Self::NotJson(name) => write!(f, "`{name}` takes a JSON value"),
             Self::Mismatch(name) => write!(f, "`{name}` was entered as the wrong kind"),
+            Self::NotOneOf { name, values } => {
+                write!(f, "`{name}` takes one of: {}", values.join(", "))
+            }
         }
     }
 }
@@ -121,11 +353,22 @@ pub fn fields(schema: &Value) -> Vec<Field> {
                 .or_else(|| target.get("description"))
                 .and_then(Value::as_str)
                 .map(str::to_owned);
+            let default = property
+                .get("default")
+                .or_else(|| target.get("default"))
+                .filter(|value| !value.is_null())
+                .cloned();
+            let source = property
+                .get(SOURCE_KEY)
+                .and_then(Value::as_str)
+                .and_then(ValueSource::of_keyword);
             Field {
                 name: name.clone(),
                 description,
-                kind: kind(target),
+                kind: kind(schema, target),
                 required: required.contains(&name.as_str()),
+                default,
+                source,
             }
         })
         .collect();
@@ -147,11 +390,26 @@ fn resolve<'a>(schema: &'a Value, property: &'a Value) -> &'a Value {
         .unwrap_or(property)
 }
 
-/// What a property's schema takes.
-fn kind(schema: &Value) -> FieldKind {
+/// What a property's schema takes, `schema` holding its `$defs`. An optional value's `null`,
+/// `"type": ["string", "null"]` or `"anyOf": [{...}, {"type": "null"}]`, is no kind of its own:
+/// the field takes the other, and leaving it empty is its `null`.
+fn kind(root: &Value, schema: &Value) -> FieldKind {
+    let is_null = |option: &Value| option.get("type").and_then(Value::as_str) == Some("null");
+    if let Some([first, second]) = schema
+        .get("anyOf")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+    {
+        match (is_null(first), is_null(second)) {
+            (false, true) => return kind(root, resolve(root, first)),
+            (true, false) => return kind(root, resolve(root, second)),
+            (true, true) | (false, false) => {}
+        }
+    }
     if let Some(values) = schema.get("enum").and_then(Value::as_array) {
         let choices = values
             .iter()
+            .filter(|value| !value.is_null())
             .map(|value| Choice {
                 value: value.clone(),
                 description: None,
@@ -176,7 +434,19 @@ fn kind(schema: &Value) -> FieldKind {
             return FieldKind::Choice(choices);
         }
     }
-    match schema.get("type").and_then(Value::as_str) {
+    let named = match schema.get("type") {
+        Some(Value::Array(types)) => match types.as_slice() {
+            [Value::String(one), Value::String(null)]
+            | [Value::String(null), Value::String(one)]
+                if null == "null" && one != "null" =>
+            {
+                Some(one.as_str())
+            }
+            _ => None,
+        },
+        other => other.and_then(Value::as_str),
+    };
+    match named {
         Some("string") => FieldKind::Text,
         Some("number") => FieldKind::Number,
         Some("integer") => FieldKind::Integer,
