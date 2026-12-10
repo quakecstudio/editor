@@ -63,6 +63,17 @@ fn wad(lumps: &[(&str, [i32; 2], u8)]) -> Vec<u8> {
     out
 }
 
+// A picture of no texels is one transparent texel, the smallest texture
+#[test]
+fn an_empty_picture_is_one_transparent_texel() {
+    let mut pics = Pics::new();
+    pics.add_wad(&wad(&[("empty", [0, 0], 3)]), &palette())
+        .unwrap();
+    let (_, image) = pics.get("empty").unwrap();
+    assert_eq!((image.width, image.height), (1, 1));
+    assert_eq!(image.rgba, [0; 4]);
+}
+
 fn pics() -> Pics {
     let mut pics = Pics::new();
     pics.add_wad(

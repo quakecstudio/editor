@@ -222,6 +222,7 @@ fn crate_box() -> Vec<(String, Vec<u8>)> {
             plane([0.0, 0.0, 1.0], 34.0, 2),
         ],
         nodes: vec![node(0, [-2, -1])],
+        format: BspFormat::Hexen2,
         ..MapSpec::default()
     };
     vec![(

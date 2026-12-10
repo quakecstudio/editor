@@ -301,20 +301,26 @@ impl Palette {
     }
 
     pub(crate) fn pic_image(&self, pic: &QPic<'_>) -> Image {
+        let mut rgba: Vec<u8> = pic
+            .pixels
+            .iter()
+            .flat_map(|&p| {
+                if p == PIC_TRANSPARENT {
+                    [0, 0, 0, 0]
+                } else {
+                    self.rgba(p)
+                }
+            })
+            .collect();
+        // A picture with no texels, as Hexen II's `gfx.wad` holds, is one transparent texel:
+        // a texture is at least 1 by 1.
+        if rgba.is_empty() {
+            rgba = vec![0; crate::RGBA_BYTES];
+        }
         Image {
             width: u32::try_from(pic.width).unwrap_or(0).max(1),
             height: u32::try_from(pic.height).unwrap_or(0).max(1),
-            rgba: pic
-                .pixels
-                .iter()
-                .flat_map(|&p| {
-                    if p == PIC_TRANSPARENT {
-                        [0, 0, 0, 0]
-                    } else {
-                        self.rgba(p)
-                    }
-                })
-                .collect(),
+            rgba,
         }
     }
 

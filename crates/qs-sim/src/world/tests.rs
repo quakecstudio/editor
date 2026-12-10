@@ -699,7 +699,9 @@ pub(crate) fn bsp_file(spec: &MapSpec, mins: [f32; 3], maxs: [f32; 3]) -> Vec<u8
     for v in mins.iter().chain(&maxs).chain(&[0.0; 3]) {
         model.extend(v.to_le_bytes());
     }
-    model.extend([0; 16]);
+    // The head nodes, 4 of id's or Raven's 8 (H2-10.1), then the leaves and faces.
+    let head_nodes = spec.format.model_size() - 9 * 4 - 3 * 4;
+    model.extend(vec![0; head_nodes]);
     model.extend([0; 12]);
     let mut out = Vec::new();
     out.extend(29_i32.to_le_bytes());

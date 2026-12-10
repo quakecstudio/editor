@@ -241,6 +241,14 @@ impl GameDefinition {
             Self::Hexen2 => qc_progs::Game::Hexen2,
         }
     }
+
+    /// The format of its maps: Hexen II's models have eight hulls (H2-10.1).
+    pub const fn bsp_format(self) -> qs_bsp::BspFormat {
+        match self {
+            Self::Quake | Self::QuakeWorld => qs_bsp::BspFormat::Quake,
+            Self::Hexen2 => qs_bsp::BspFormat::Hexen2,
+        }
+    }
 }
 
 /// What `--bot-skill` takes (BOT-1.4).

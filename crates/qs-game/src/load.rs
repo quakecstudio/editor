@@ -10,8 +10,8 @@ use qc_lno::LnoFile;
 use qc_progs::{Progs, ReadOptions};
 use qs_bsp::wads::{wad_files, wad_key};
 use qs_bsp::{
-    BSP_ENT_EXTENSION, Bsp, BspFormat, BspLoader, BspVersion, ConsolePrint, FoundLit, LitChoice,
-    PathId, VisFile, VisMiss, companion_name, ent_file_names, mod_load_lighting,
+    BSP_ENT_EXTENSION, Bsp, BspLoader, BspVersion, ConsolePrint, FoundLit, LitChoice, PathId,
+    VisFile, VisMiss, companion_name, ent_file_names, mod_load_lighting,
 };
 use qs_bytes::crc::crc_block;
 use qs_client::{
@@ -350,7 +350,7 @@ impl Describer {
             let Some(bytes) = (self.read)(name) else {
                 continue;
             };
-            if let Ok(bsp) = Bsp::read(&bytes, BspLoader::default()) {
+            if let Ok(bsp) = Bsp::read_format(&bytes, BspLoader::default(), map.format, &[]) {
                 collision.add_brush(index, &bsp);
             }
         }
@@ -382,7 +382,9 @@ impl Describer {
             .iter()
             .filter_map(|bytes| MapWad::read(bytes).ok())
             .collect();
-        let bsp = Bsp::read_with_wads(bytes, BspLoader::default(), &wads)
+        // H2-10.1: every BSP of the level in the world's map's format.
+        let format = world.bsp_format();
+        let bsp = Bsp::read_format(bytes, BspLoader::default(), format, &wads)
             .map_err(|e| Error::Load(e.message(&name)))?;
         let bsp = &bsp;
         let read = |name: &str| {
@@ -429,7 +431,7 @@ impl Describer {
         let mut next = placements.len();
         for (name, list) in &others {
             let bytes = read(name)?;
-            let other = Bsp::read(&bytes, BspLoader::default())
+            let other = Bsp::read_format(&bytes, BspLoader::default(), format, &[])
                 .map_err(|e| Error::Load(e.message(name)))?;
             let list: Vec<Placement> = list.iter().map(|(p, _)| *p).collect();
             let extras = Extras {
@@ -1085,15 +1087,9 @@ impl Args {
         let name = format!("maps/{map}.bsp");
         let bytes = read(&name)?;
         // H2-10.1: Hexen II's maps are BSP29 with eight hulls in each model.
-        let bsp = match self.definition {
-            GameDefinition::Quake | GameDefinition::QuakeWorld => {
-                Bsp::read(&bytes, BspLoader::default())
-            }
-            GameDefinition::Hexen2 => {
-                Bsp::read_format(&bytes, BspLoader::default(), BspFormat::Hexen2, &[])
-            }
-        }
-        .map_err(|e| Error::Load(e.message(&name)))?;
+        let format = self.definition.bsp_format();
+        let bsp = Bsp::read_format(&bytes, BspLoader::default(), format, &[])
+            .map_err(|e| Error::Load(e.message(&name)))?;
         // QW-13.8: the map's `checksum2`, which a QuakeWorld client sends with `prespawn`.
         let map_checksum2 = bsp.map_checksums().checksum2;
         // QW-1.1: QuakeWorld's server reads `qwprogs.dat`, and `progs.dat` without one; H2-2.4:
@@ -1474,8 +1470,8 @@ impl Args {
                     Degrees::new(0.0),
                 )
             });
-        let bsp =
-            MapBsp::read(bytes.clone(), vis_file).map_err(|e| Error::Load(e.message(&name)))?;
+        let bsp = MapBsp::read(bytes.clone(), vis_file, format)
+            .map_err(|e| Error::Load(e.message(&name)))?;
         Ok(Loaded {
             map,
             mesh,

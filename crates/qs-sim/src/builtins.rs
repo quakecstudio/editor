@@ -249,7 +249,9 @@ impl SimBuiltins {
             let Some(bytes) = (self.files)(name) else {
                 return;
             };
-            let Ok(bsp) = Bsp::read(&bytes, BspLoader::default()) else {
+            // H2-10.1: in the map's format.
+            let format = self.collision.format();
+            let Ok(bsp) = Bsp::read_format(&bytes, BspLoader::default(), format, &[]) else {
                 return;
             };
             self.collision.add_brush(index, &bsp);

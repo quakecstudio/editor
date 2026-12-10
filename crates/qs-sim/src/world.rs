@@ -1891,6 +1891,12 @@ impl World {
         self.machine.edicts().layout().game()
     }
 
+    /// The format of the map it runs, which every other BSP of its level is read in (H2-10.1).
+    #[must_use]
+    pub fn bsp_format(&self) -> qs_bsp::BspFormat {
+        self.builtins.collision.format()
+    }
+
     /// The slot of system field `name`, `None` when the progs' game has no such field (QW-1.5).
     pub(crate) fn field_slot(&self, name: &str) -> Option<usize> {
         builtins::field_slot(self.defs(), name)
