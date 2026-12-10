@@ -52,7 +52,7 @@ use crate::message::{Reader, StringEnd};
 use crate::models::{Models, Random};
 use crate::particles::EXPLOSION_PARTICLES;
 use crate::particles::hexen2::{H2_TRANSLUCENT, Hexen2ParticleType, Hexen2Particles};
-use crate::scene::{ParticleShade, ParticleSprite, SceneParticle};
+use crate::scene::{DrawLooks, ParticleShade, ParticleSprite, SceneParticle};
 use crate::view::{AXES, FULL_TURN, HALF_TURN};
 
 /// `((int)p->color) & 0x01ff`: a particle's colour as GL draws it (H2-19.12).
@@ -62,6 +62,7 @@ mod effect_run;
 mod effects;
 mod frames;
 mod relink;
+mod stream_run;
 #[cfg(test)]
 mod tests;
 
@@ -135,6 +136,19 @@ pub struct Looks {
     pub abslight: u8,
     /// `colorshade`, the colormap byte; 0 draws the model in its own or its player's colours.
     pub colorshade: u8,
+}
+
+impl Looks {
+    /// The looks as the renderer draws them.
+    #[must_use]
+    pub fn draw(self) -> DrawLooks {
+        DrawLooks {
+            scale: i32::from(self.scale),
+            drawflags: i32::from(self.drawflags),
+            abslight: i32::from(self.abslight),
+            colorshade: self.colorshade,
+        }
+    }
 }
 
 /// One entity slot's Hexen II state beside Quake's [`Entity`].

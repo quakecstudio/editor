@@ -1632,7 +1632,9 @@ impl Client {
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
         self.relink_entities(rand);
-        let tempents = self.update_temp_entities(rand);
+        let mut tempents = self.update_temp_entities(rand);
+        // H2-21.7: `CL_UpdateTEnts`, Hexen II's streams.
+        tempents = tempents.saturating_add(self.update_streams_hexen2(rand));
         if self.quake_world.is_none() {
             self.count_frame(tempents);
         }
@@ -1809,10 +1811,12 @@ impl Client {
                 .and_then(|e| e.lerpflags.finish);
             self.alias_poses_for_weapon()
         };
+        let h2 = self.hexen2.as_deref();
         let statics = self
             .statics
             .iter()
-            .map(|e| SceneEntity {
+            .enumerate()
+            .map(|(j, e)| SceneEntity {
                 entity: EntitySlot::NONE,
                 model: ModelIndex::new(e.model),
                 origin: e.origin,
@@ -1824,6 +1828,7 @@ impl Client {
                 poses: None,
                 alpha: e.alpha,
                 scale: e.scale,
+                looks: h2.and_then(|h| h.static_looks(j)).map(Looks::draw),
             })
             .collect();
         Scene {
@@ -3147,6 +3152,11 @@ impl Client {
             poses,
             alpha: ent.alpha,
             scale: ent.scale,
+            looks: self
+                .hexen2
+                .as_deref()
+                .and_then(|h| h.entity(i))
+                .map(|h| h.looks.draw()),
         }
     }
 
@@ -3233,6 +3243,7 @@ impl Client {
                     }),
                     alpha: EntAlpha::DEFAULT,
                     scale: EntScale::DEFAULT,
+                    looks: None,
                 });
                 for (o, u) in org.iter_mut().zip(unit) {
                     *o += u * CLIENT_BEAM_STEP;

@@ -74,6 +74,22 @@ pub struct SceneEntity {
     /// Its alpha and scale, as the server sent them (CLIENT-9.3, CLIENT-9.4).
     pub alpha: EntAlpha,
     pub scale: EntScale,
+    /// Hexen II's looks, `None` for Quake's entities.
+    pub looks: Option<DrawLooks>,
+}
+
+/// Hexen II's `entity_t` looks: `scale`, `drawflags`, `abslight` and `colorshade`, each an
+/// `int` but the colour shade.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DrawLooks {
+    /// A hundredth of the model's size, 0 read as 100.
+    pub scale: i32,
+    /// The `DRF_*`, `MLS_*` and `SCALE_*` bits.
+    pub drawflags: i32,
+    /// The light of `MLS_ABSLIGHT`, of 255.
+    pub abslight: i32,
+    /// The colormap byte; 0 draws the model in its own or its player's colours.
+    pub colorshade: u8,
 }
 
 /// A dynamic light, `dlight_t` (CLIENT-5.7).

@@ -20,7 +20,7 @@ use super::Hexen2;
 use crate::entity::Entity;
 use crate::models::{ModelKind, Models, Random};
 use crate::particles::hexen2::{Hexen2Trail, SnowFlags, normalize_fast, sin_cos};
-use crate::scene::SceneEntity;
+use crate::scene::{DrawLooks, PoseBlend, SceneEntity};
 use crate::view::AXES;
 
 #[cfg(test)]
@@ -749,7 +749,7 @@ impl Hexen2 {
 impl Client {
     /// The model `name` loaded with the client's models, and its `numframes`; one the client
     /// could not load is `Host_Error`'s "Mod_ForName: %s not found" (H2-21.1).
-    fn effect_model(&self, name: &str) -> Result<(ModelIndex, i32), ParseError> {
+    pub(super) fn effect_model(&self, name: &str) -> Result<(ModelIndex, i32), ParseError> {
         let index = self
             .model_names
             .iter()
@@ -1547,6 +1547,19 @@ impl Client {
             .unwrap_or(BSP_CONTENTS_SOLID)
     }
 
+    /// The poses of an effect's or a stream's entity drawing `model` at `frame`, its lerp
+    /// reset: `None` for a model not an alias model.
+    pub(super) fn effect_poses(&self, model: ModelIndex, frame: i32) -> Option<PoseBlend> {
+        let info = self.models.get(model.get()).and_then(Option::as_ref)?;
+        matches!(info.kind, ModelKind::Alias { .. }).then(|| {
+            let mut entity = Entity::new();
+            entity.model = model.get();
+            entity.frame = frame;
+            entity.lerpflags.reset_anim = true;
+            entity.setup_alias_frame(info, self.time, self.lerp)
+        })
+    }
+
     /// `CL_LinkEntity`: effect entity `id` joins the visible list while it has room.
     fn link_effect_entity(&mut self, h2: &Hexen2, id: EffectEntityId) {
         if self.visedicts.len() >= self.limits.visedicts {
@@ -1555,16 +1568,7 @@ impl Client {
         let Some(ent) = h2.effect_entity(id) else {
             return;
         };
-        let info = self.models.get(ent.model.get()).and_then(Option::as_ref);
-        let poses = info
-            .filter(|m| matches!(m.kind, ModelKind::Alias { .. }))
-            .map(|m| {
-                let mut entity = Entity::new();
-                entity.model = ent.model.get();
-                entity.frame = ent.frame;
-                entity.lerpflags.reset_anim = true;
-                entity.setup_alias_frame(m, self.time, self.lerp)
-            });
+        let poses = self.effect_poses(ent.model, ent.frame);
         self.visedicts.push(SceneEntity {
             entity: EntitySlot::NONE,
             model: ent.model,
@@ -1573,6 +1577,12 @@ impl Client {
             frame: ent.frame,
             skin: ent.skin,
             poses,
+            looks: Some(DrawLooks {
+                scale: ent.scale,
+                drawflags: ent.drawflags,
+                abslight: ent.abslight,
+                colorshade: 0,
+            }),
             ..SceneEntity::default()
         });
     }

@@ -1988,6 +1988,7 @@ fn scene_entity(model: usize, origin: [f32; 3], angles: [f32; 3], frame: i32) ->
         }),
         alpha: EntAlpha::DEFAULT,
         scale: EntScale::DEFAULT,
+        looks: None,
     }
 }
 

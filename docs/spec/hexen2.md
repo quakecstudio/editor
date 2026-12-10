@@ -2054,11 +2054,31 @@ an effect; this section is what the client makes of it.
 - **H2-21.6** "`if (cl.Effects[idx].type) CL_FreeEffect(idx);`": an effect started in a slot in
   use frees the one there first. `CL_FreeEffect`, which `svc_end_effect` runs, gives back the
   effect's entities and clears the slot.
+- **H2-21.7** `CL_UpdateTEnts` (`engine/hexen2/cl_tent.c`), after the relink, draws each
+  stream with a model from `MAX_STREAM_ENTITIES` (128) entities a frame, which
+  `NewStreamEntity` gives while "`cl_numvisedicts == MAX_VISEDICTS`" does not hold; when none
+  is left the whole update ends. A stream past its end is skipped, but a lightning, large or
+  small, until "`stream->endTime + 0.25 < cl.time`". An attached stream still alive takes its
+  entity's origin plus its offset as its source. Its yaw and pitch are Quake's beam's
+  (CLIENT-6.4) but for the forward length, `Q_sqrt`; from the source, an entity every 30 units
+  of `VectorNormalizeFast`'s length, stepping its unit vector, the ice chunks first moved
+  "`(int)(cl.time*40)%30`" units along. Each is lit `MLS_ABSLIGHT` at 128: the chain as is; the
+  first sunstaff rolled "`(int)(cl.time*10)%360`", then a second entity of its second model
+  rolled "`(int)(cl.time*50)%360`" and translucent; the second sunstaff rolled the same and at
+  frame "`(int)(cl.time*10)%8`"; a lightning past its end translucent at
+  "`128 + (stream->endTime - cl.time)*192`", else rolled `rand() % 360` and at frame
+  `rand() % 6`; famine rolled `rand() % 360`; the colour beam in its skin; the gaze at frame
+  "`(int)(cl.time*40)%36`"; the ice chunks rolled `rand() % 360` at frame `rand() % 5`. Then a
+  sunstaff runs `R_SunStaffTrail` from its source to its destination once
+  "`stream->lastTrailTime+0.2 < cl.time`", setting it to `cl.time`, and draws its two ends at
+  the destination, the third model at scale "`80 + (rand() & 15)`" and the fourth translucent at
+  "`150 + (rand() & 15)`".
 
 ### Constants
 
 | Name | Value | Source |
 | --- | --- | --- |
 | `MAX_EFFECT_ENTITIES` | 256 | `cl_effect.c` |
+| `MAX_STREAM_ENTITIES` | 128 | `cl_tent.c` |
 | `HX_FRAME_TIME` | 0.05 | `engine/hexen2/quakedef.h` |
 | `DRF_TRANSLUCENT`, `MLS_ABSLIGHT`, `MLS_TORCH`, `SCALE_TYPE_XYONLY` | 128, 7, 3, 8 | `engine/hexen2/quakedef.h` |

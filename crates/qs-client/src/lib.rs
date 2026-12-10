@@ -79,8 +79,9 @@ pub use particles::{
 pub use qc_edict::SoundEntity;
 pub use qs_sim::protocol::{EntAlpha, EntScale};
 pub use scene::{
-    DynamicLight, EntitySlot, ParticleShade, ParticleSprite, ParticleTexture, PlayerTexture,
-    PoseBlend, Scene, SceneEntity, SceneParticle, SkinSource, TextureUpload, WHITE_LIGHT, Wearing,
+    DrawLooks, DynamicLight, EntitySlot, ParticleShade, ParticleSprite, ParticleTexture,
+    PlayerTexture, PoseBlend, Scene, SceneEntity, SceneParticle, SkinSource, TextureUpload,
+    WHITE_LIGHT, Wearing,
 };
 pub use screen::{Row, ScreenPic, ScreenSettings};
 pub use view::{

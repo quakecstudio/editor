@@ -14,9 +14,10 @@ use qc_vm::convert::double_to_float;
 use qs_sim::protocol::hexen2::PROTOCOL_RAVEN_111;
 
 use super::super::{
-    Client, EXPLOSION_SOUND, Event, GUNSHOT_EFFECT, KNIGHTSPIKE_EFFECT, ParseError, SPIKE_EFFECT,
-    TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE, TE_LAVASPLASH, TE_LIGHTNING1, TE_LIGHTNING2,
-    TE_LIGHTNING3, TE_SPIKE, TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE, WIZSPIKE_EFFECT,
+    Client, EXPLOSION_SOUND, Event, GUNSHOT_EFFECT, KNIGHTSPIKE_EFFECT, ModelIndex, ParseError,
+    SPIKE_EFFECT, TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE, TE_LAVASPLASH, TE_LIGHTNING1,
+    TE_LIGHTNING2, TE_LIGHTNING3, TE_SPIKE, TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE,
+    WIZSPIKE_EFFECT,
 };
 use super::Hexen2;
 use super::effect_run::{EffectRun, EffectSlot};
@@ -65,7 +66,36 @@ pub enum StreamKind {
     Gaze,
 }
 
+/// A stream's `models[4]`.
+pub(crate) const STREAM_MODELS: usize = 4;
+
 impl StreamKind {
+    /// The models `ParseStream` loads for it, in `models[0]` to `models[3]` (H2-18.12).
+    #[must_use]
+    pub const fn models(self) -> [Option<&'static str>; STREAM_MODELS] {
+        match self {
+            Self::Chain => [Some("models/stchain.mdl"), None, None, None],
+            Self::Sunstaff1 => [
+                Some("models/stsunsf1.mdl"),
+                Some("models/stsunsf2.mdl"),
+                Some("models/stsunsf3.mdl"),
+                Some("models/stsunsf4.mdl"),
+            ],
+            Self::Sunstaff2 => [
+                Some("models/stsunsf5.mdl"),
+                None,
+                Some("models/stsunsf3.mdl"),
+                Some("models/stsunsf4.mdl"),
+            ],
+            Self::Lightning => [Some("models/stlghtng.mdl"), None, None, None],
+            Self::LightningSmall => [Some("models/stltng2.mdl"), None, None, None],
+            Self::Famine => [Some("models/fambeam.mdl"), None, None, None],
+            Self::ColorBeam => [Some("models/stclrbm.mdl"), None, None, None],
+            Self::IceChunks => [Some("models/stice.mdl"), None, None, None],
+            Self::Gaze => [Some("models/stmedgaz.mdl"), None, None, None],
+        }
+    }
+
     /// The stream of temporary entity `kind`, `None` for one that is not a stream.
     const fn of(kind: i32) -> Option<Self> {
         Some(match kind {
@@ -113,6 +143,9 @@ pub struct Stream {
     pub dest: [f32; AXES],
     /// An attached stream's source less its entity's origin.
     pub offset: [f32; AXES],
+    /// `models`: the beam's, the sunstaff's second beam, and the sunstaff's two ends; `NONE`
+    /// for one the kind has not.
+    pub models: [ModelIndex; STREAM_MODELS],
     /// When it ends.
     pub end_time: f32,
     /// `lastTrailTime`.
@@ -301,7 +334,7 @@ impl Client {
             }
             _ => {
                 let stream = StreamKind::of(kind).ok_or(ParseError::TempEntity(kind))?;
-                self.parse_stream(h2, r, stream, kind, events);
+                self.parse_stream(h2, r, stream, kind, events)?;
             }
         }
         Ok(())
@@ -317,7 +350,7 @@ impl Client {
         stream: StreamKind,
         kind: i32,
         events: &mut Vec<Event>,
-    ) {
+    ) -> Result<(), ParseError> {
         let entity = StreamOwner(r.short());
         let flags = r.byte();
         let tag = flags & STREAM_TAG_MASK;
@@ -333,10 +366,17 @@ impl Client {
             .ok()
             .and_then(|e| self.entities.get(e))
             .map_or([0.0; AXES], |e| e.origin);
+        // H2-21.1: "`Mod_ForName("models/...", true)`" for each of the stream's models.
+        let mut models = [ModelIndex::NONE; STREAM_MODELS];
+        for (model, name) in models.iter_mut().zip(stream.models()) {
+            if let Some(name) = name {
+                *model = self.effect_model(name)?.0;
+            }
+        }
         let time = self.time;
         let Some(slot) = h2.new_stream(entity, tag, time) else {
             events.push(Event::Print(b"stream list overflow\n".to_vec()));
-            return;
+            return Ok(());
         };
         let offset = if flags & STREAM_ATTACHED != 0 {
             let mut offset = slot.offset;
@@ -356,8 +396,10 @@ impl Client {
             source,
             dest,
             offset,
+            models,
             end_time: time + duration,
             last_trail_time: 0.0,
         };
+        Ok(())
     }
 }

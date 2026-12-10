@@ -863,7 +863,7 @@ fn masked(rand: &mut dyn Random, mask: i32, centre: i32) -> i32 {
 }
 
 /// `Q_sqrt`, uHexen2's estimate from the float's bits (H2-19.11).
-fn q_sqrt(x: f32) -> f32 {
+pub(crate) fn q_sqrt(x: f32) -> f32 {
     const EXPONENT_ONE: u32 = 1 << 23;
     const BIAS: u32 = 1 << 29;
     let bits = (x.to_bits().wrapping_sub(EXPONENT_ONE) >> 1).wrapping_add(BIAS);
