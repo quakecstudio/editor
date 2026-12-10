@@ -14,7 +14,7 @@
 //! `prespawn`, `spawn` and `begin`, which the world runs.
 
 use qc_builtins::mock::BUILTIN_FL_NOTARGET;
-use qc_progs::Game;
+use qc_progs::{Game, H2_PROGS_V112_CRC};
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
@@ -64,8 +64,6 @@ const H2_CLASS_NAMES: [&str; 5] = ["Paladin", "Crusader", "Necromancer", "Assass
 const H2_MAX_PLAYER_CLASS: f32 = 5.0;
 /// `CLASS_DEMON`, the mission pack's class (H2-13.6).
 const H2_CLASS_DEMON: f32 = 5.0;
-/// `PROGS_V112_CRC`, the 1.12 progs' header CRC, which the Demoness needs (H2-13.6).
-const H2_PROGS_V112_CRC: i32 = 26905;
 
 /// The longest name `Host_Name_f` keeps: `newName[15] = 0`.
 const NAME_LENGTH: usize = 15;

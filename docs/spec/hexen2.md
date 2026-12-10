@@ -1512,3 +1512,54 @@ levels are grouped in units: leaving a level for another of its unit writes the 
 | `SAVEGAME_VERSION` | 5 | `engine/hexen2/quakedef.h` |
 | `SAVEGAME_COMMENT_LENGTH` | 39 | `engine/hexen2/quakedef.h` |
 | `FL_ARCHIVE_OVERRIDE` | 1048576 | `engine/hexen2/server.h` |
+
+## H2-17 The player's moves
+
+**Source:** `engine/hexen2/sv_user.c`, `SV_ClientThink`, `SV_NoclipMove`, `SV_FlightMove`,
+`SV_WaterMove`, `SV_UserFriction`, `SV_ReadClientMove`, `SV_ReadClientMessage`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Hexen II moves the player as
+Quake does (PHYS-9) but for the differences below.
+
+### Behaviour
+
+- **H2-17.1** `SV_ClientThink` picks the move in this order: `if (sv_player->v.movetype ==
+  MOVETYPE_NOCLIP && sv_altnoclip.integer)` the alternate noclip move (H2-17.2); else `if
+  ((sv_player->v.waterlevel >= 2) && (sv_player->v.movetype != MOVETYPE_NOCLIP))` the water
+  move; `else if (sv_player->v.movetype == MOVETYPE_FLY)` the flight move (H2-17.3); else the
+  air move of PHYS-9.4, which also moves the old noclip ("old noclip still handled in
+  SV_AirMove()"). `sv_altnoclip` is declared `"1"`, so the alternate noclip is the default.
+- **H2-17.2** `SV_NoclipMove`, "alternate q2-style noclip from Fitzquake", sets the velocity
+  outright: each axis `forward[i]*cmd.forwardmove + right[i]*cmd.sidemove` from the view
+  angles, then `velocity[2] += cmd.upmove*2; // doubled to match running speed`; a velocity
+  longer than `sv_maxspeed` is normalized and scaled to it.
+- **H2-17.3** `SV_FlightMove`, "just the same as SV_WaterMove but with a few changes to make
+  it flight": the wish is `forward[i]*cmd.forwardmove + right[i]*cmd.sidemove +
+  up[i]*cmd.upmove`, held to `sv_maxspeed`, with no drift toward the bottom and no scale of the
+  wished speed; the water friction and the acceleration follow as in the water move. Its
+  `cl.nodrift = false; cl.driftmove = 0;` is the local client's view drift, which the server
+  does not model.
+- **H2-17.4** `SV_WaterMove` scales the wished speed by the player's class, "Paladin Special
+  Ability #1 - unrestricted movement in water": `if (sv_player->v.playerclass ==
+  CLASS_DEMON)` by 0.5; `else if (sv_player->v.playerclass != CLASS_PALADIN)` by 0.7; else
+  by `level`: 1 by 0.75, 2 by 0.80, 3 or 4 by 0.85, 5 or 6 by 0.90, 7 or 8 by 0.95, and any
+  other level not at all. The comparisons are exact.
+- **H2-17.5** `SV_UserFriction` traces the edge ahead with the player's `hull` set to 0 and
+  put back after, and multiplies the friction by the player's `friction` field,
+  `sv_friction.value*sv_player->v.friction` (and `edgefriction` over a drop). "Hexen II v1.11
+  progs doesn't initialize the friction properly (always 0)", so with `USE_AOT_FRICTION` 0,
+  the build's setting, `if (progs->crc != PROGS_V112_CRC) sv_player->v.friction = 1.0f;`
+  first.
+- **H2-17.6** `SV_ReadClientMove` reads the move's third button as the crouch: `if (bits &
+  4)` sets `FL2_CROUCHED` in `flags2`, else clears it, read as an integer; then the impulse as
+  Quake's, then `host_client->edict->v.light_level = MSG_ReadByte ();`, the light at the
+  player as the client draws it. `clc_inv_select` sets `v.inventory = MSG_ReadByte()`; it is
+  sent once when the player selects, so a move that has none leaves `inventory` as it is.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `FL2_CROUCHED` | 4096 | `engine/hexen2/server.h` |
+| `CLASS_PALADIN` | 1 | `engine/hexen2/quakedef.h` |
+| `CLASS_DEMON` | 5 | `engine/hexen2/quakedef.h` |
+| `sv_altnoclip` | `"1"` | `engine/hexen2/sv_user.c` |

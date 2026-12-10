@@ -598,6 +598,7 @@ fn parse_move(text: &str) -> Option<UserCmd> {
         up: short(up)?,
         buttons: byte(buttons)?,
         impulse: byte(impulse)?,
+        ..UserCmd::default()
     })
 }
 

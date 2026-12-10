@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_user.c, SV_ClientThink, SV_AirMove, SV_WaterMove, SV_WaterJump, SV_UserFriction, SV_Accelerate, SV_AirAccelerate, DropPunchAngle, SV_ReadClientMove
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_phys.c, SV_Physics_Client, SV_WalkMove, SV_CheckWater, SV_CheckStuck, SV_WallFriction, SV_TryUnstick
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/view.c, V_CalcRoll
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_phys.c, SV_Physics_Client, SV_WalkMove
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_user.c, SV_ClientThink, SV_NoclipMove, SV_FlightMove, SV_WaterMove, SV_UserFriction, SV_ReadClientMove, SV_ReadClientMessage
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/mathlib.c, AngleVectors, Length
 
-//! The player (`docs/spec/engine/physics.md` PHYS-8 and PHYS-9): what the client asks for each
+//! The player (`docs/spec/engine/physics.md` PHYS-8 and PHYS-9, Hexen II's H2-17): what the
+//! client asks for each
 //! frame, and how the server moves the player for it.
 
 use qc_builtins::math::vector_normalize;
-use qc_progs::Game;
+use qc_progs::{Game, H2_PROGS_V112_CRC};
 use qc_types::Slot;
-use qc_vm::convert::{double_to_float, float_to_int};
+use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{ErrorKind, RunError};
 
 use crate::builtins::{FL_ONGROUND, SimCall};
@@ -41,6 +44,29 @@ const SINK: f32 = 60.0;
 const SWIM_SCALE: f32 = 0.7;
 /// A punch fades at 10 degrees a second (PHYS-9.1).
 const PUNCH_FADE: f32 = 10.0;
+/// Hexen II's `FL2_CROUCHED`, the `flags2` bit the move's third button sets (H2-17.6).
+const FL2_CROUCHED: i32 = 4096;
+/// The move's crouch button, `bits & 4` (H2-17.6).
+const CROUCH_BUTTON: u8 = 4;
+/// Hexen II's `CLASS_PALADIN` and `CLASS_DEMON` (H2-17.4).
+const CLASS_PALADIN: f32 = 1.0;
+const CLASS_DEMON: f32 = 5.0;
+/// The Demoness's swimming speed, `wishspeed *= 0.5` (H2-17.4).
+const DEMON_SWIM_SCALE: f32 = 0.5;
+/// The Paladin's swimming speed by `level`, "unrestricted movement in water": levels 1 to 8 in
+/// pairs from the second, and any other level its full speed (H2-17.4).
+const PALADIN_SWIM_SCALES: [(f32, f32); 8] = [
+    (1.0, 0.75),
+    (2.0, 0.80),
+    (3.0, 0.85),
+    (4.0, 0.85),
+    (5.0, 0.90),
+    (6.0, 0.90),
+    (7.0, 0.95),
+    (8.0, 0.95),
+];
+/// The alternate noclip's up move, "doubled to match running speed" (H2-17.2).
+const NOCLIP_UP_SCALE: f32 = 2.0;
 
 /// What a client asks for in a frame, `usercmd_t` and the move message (PHYS-9).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -53,10 +79,26 @@ pub struct UserCmd {
     pub side: f32,
     /// Units a second up, for swimming and flying: `cl_upspeed` 200.
     pub up: f32,
-    /// Bit 0 attack, bit 1 jump.
+    /// Bit 0 attack, bit 1 jump, and in Hexen II bit 2 crouch (H2-17.6).
     pub buttons: u8,
     /// An impulse, 0 for none.
     pub impulse: u8,
+    /// Hexen II's light level at the player, as the client draws it (H2-17.6).
+    pub light_level: u8,
+    /// Hexen II's inventory slot the client selected, `clc_inv_select`; `None` for none
+    /// (H2-17.6).
+    pub inventory: Option<u8>,
+}
+
+/// How much of the wished speed a swim or a flight keeps (PHYS-9.5, H2-17.3, H2-17.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SwimScale {
+    /// Hexen II's flight: all of it.
+    Full,
+    /// Quake's swim: `wishspeed *= 0.7`.
+    Quake,
+    /// Hexen II's swim: by the player's class and level.
+    Hexen2Class,
 }
 
 /// An angle as `MSG_WriteAngle` sends it and `MSG_ReadAngle` reads it:
@@ -159,6 +201,20 @@ impl SimCall<'_, '_, '_> {
         if cmd.impulse != 0 {
             self.set_float(ent, "impulse", f32::from(cmd.impulse));
         }
+        // H2-17.6: the crouch bit, the light level and the inventory slot.
+        if self.game() == Game::Hexen2 {
+            let flags2 = float_to_int(self.float(ent, "flags2"));
+            let flags2 = if cmd.buttons & CROUCH_BUTTON != 0 {
+                flags2 | FL2_CROUCHED
+            } else {
+                flags2 & !FL2_CROUCHED
+            };
+            self.set_float(ent, "flags2", int_to_float(flags2));
+            self.set_float(ent, "light_level", f32::from(cmd.light_level));
+            if let Some(slot) = cmd.inventory {
+                self.set_float(ent, "inventory", f32::from(slot));
+            }
+        }
         cmd
     }
 
@@ -197,11 +253,55 @@ impl SimCall<'_, '_, '_> {
             self.water_jump(ent);
             return Ok(());
         }
-        if self.float(ent, "waterlevel") >= 2.0 && self.movetype(ent) != MoveType::Noclip {
+        let hexen2 = self.game() == Game::Hexen2;
+        let movetype = self.movetype(ent);
+        // H2-17.1: `if (sv_player->v.movetype == MOVETYPE_NOCLIP && sv_altnoclip.integer)`.
+        if hexen2
+            && movetype == MoveType::Noclip
+            && float_to_int(self.setting(Setting::AltNoclip)) != 0
+        {
+            self.noclip_move(ent, cmd);
+            return Ok(());
+        }
+        if self.float(ent, "waterlevel") >= 2.0 && movetype != MoveType::Noclip {
             self.water_move(ent, cmd, frametime);
             return Ok(());
         }
+        if hexen2 && movetype == MoveType::Fly {
+            self.flight_move(ent, cmd, frametime);
+            return Ok(());
+        }
         self.air_move(ent, cmd, ground, frametime)
+    }
+
+    /// Hexen II's `SV_NoclipMove`, "alternate q2-style noclip from Fitzquake" (H2-17.2): the
+    /// velocity the view's forward and right moves, and twice the up move, at most
+    /// `sv_maxspeed` long.
+    fn noclip_move(&mut self, ent: usize, cmd: &UserCmd) {
+        let (forward, right, _) = angle_vectors(self.vector(ent, "v_angle"));
+        let mut velocity = forward.map(|f| f * cmd.forward);
+        for (v, r) in velocity.iter_mut().zip(right) {
+            *v += r * cmd.side;
+        }
+        velocity[2] += cmd.up * NOCLIP_UP_SCALE;
+        let max_speed = self.setting(Setting::MaxSpeed);
+        if length(velocity) > max_speed {
+            let (dir, _) = vector_normalize(velocity);
+            velocity = dir.map(|c| c * max_speed);
+        }
+        self.set_vector(ent, "velocity", velocity);
+    }
+
+    /// Hexen II's `SV_FlightMove`, "just the same as SV_WaterMove but with a few changes to
+    /// make it flight" (H2-17.3): the wish is the view's forward, right and up moves at most
+    /// `sv_maxspeed`, at its full speed, with no sinking.
+    fn flight_move(&mut self, ent: usize, cmd: &UserCmd, frametime: f64) {
+        let (forward, right, up) = angle_vectors(self.vector(ent, "v_angle"));
+        let mut wishvel = forward.map(|f| f * cmd.forward);
+        for ((w, r), u) in wishvel.iter_mut().zip(right).zip(up) {
+            *w += r * cmd.side + u * cmd.up;
+        }
+        self.swim(ent, wishvel, SwimScale::Full, frametime);
     }
 
     /// `SV_WaterJump` (PHYS-9.5).
@@ -269,11 +369,14 @@ impl SimCall<'_, '_, '_> {
         let x = origin[0] + vel[0] / speed * EDGE_AHEAD;
         let y = origin[1] + vel[1] / speed * EDGE_AHEAD;
         let z = origin[2] + self.vector(ent, "mins")[2];
-        let trace = self.trace(
-            ([x, y, z], [0.0; 3], [0.0; 3], [x, y, z - EDGE_DEPTH]),
-            MoveKind::NoMonsters,
-            ent,
-        )?;
+        // H2-17.5: Hexen II's trace is with the player's `hull` 0.
+        let trace = self.hull_cleared(ent, |call| {
+            call.trace(
+                ([x, y, z], [0.0; 3], [0.0; 3], [x, y, z - EDGE_DEPTH]),
+                MoveKind::NoMonsters,
+                ent,
+            )
+        })?;
         #[expect(
             clippy::float_cmp,
             reason = "spec PHYS-9.3: id tests trace.fraction == 1.0"
@@ -283,6 +386,16 @@ impl SimCall<'_, '_, '_> {
             self.setting(Setting::Friction) * self.setting(Setting::EdgeFriction)
         } else {
             self.setting(Setting::Friction)
+        };
+        // H2-17.5: times the player's `friction`, which 1.11's progs leaves 0, so a progs not
+        // 1.12's has it set to 1 first.
+        let friction = if self.game() == Game::Hexen2 {
+            if self.sim.messages.crc != H2_PROGS_V112_CRC {
+                self.set_float(ent, "friction", 1.0);
+            }
+            friction * self.float(ent, "friction")
+        } else {
+            friction
         };
         let stop_speed = self.setting(Setting::StopSpeed);
         let control = if speed < stop_speed {
@@ -340,7 +453,8 @@ impl SimCall<'_, '_, '_> {
         );
     }
 
-    /// `SV_WaterMove` (PHYS-9.5).
+    /// `SV_WaterMove` (PHYS-9.5): the view's forward and right moves, sinking with no move
+    /// and rising with the up move; Hexen II's speed by class (H2-17.4).
     fn water_move(&mut self, ent: usize, cmd: &UserCmd, frametime: f64) {
         let (forward, right, _) = angle_vectors(self.vector(ent, "v_angle"));
         let mut wishvel = [0.0; 3];
@@ -353,13 +467,29 @@ impl SimCall<'_, '_, '_> {
         } else {
             wishvel[2] += cmd.up;
         }
+        let scale = if self.game() == Game::Hexen2 {
+            SwimScale::Hexen2Class
+        } else {
+            SwimScale::Quake
+        };
+        self.swim(ent, wishvel, scale, frametime);
+    }
+
+    /// `SV_WaterMove`'s and Hexen II's `SV_FlightMove`'s tail (PHYS-9.5, H2-17.3): the wish
+    /// held to `sv_maxspeed` and scaled, the velocity slowed by `sv_friction`, then sped
+    /// toward the wish by `sv_accelerate`.
+    fn swim(&mut self, ent: usize, mut wishvel: [f32; 3], scale: SwimScale, frametime: f64) {
         let mut wishspeed = length(wishvel);
         let max_speed = self.setting(Setting::MaxSpeed);
         if wishspeed > max_speed {
             wishvel = wishvel.map(|c| c * (max_speed / wishspeed));
             wishspeed = max_speed;
         }
-        wishspeed *= SWIM_SCALE;
+        wishspeed *= match scale {
+            SwimScale::Full => 1.0,
+            SwimScale::Quake => SWIM_SCALE,
+            SwimScale::Hexen2Class => self.hexen2_swim_scale(ent),
+        };
         let velocity = self.vector(ent, "velocity");
         let speed = length(velocity);
         let newspeed = if speed == 0.0 {
@@ -393,6 +523,28 @@ impl SimCall<'_, '_, '_> {
             "velocity",
             add(velocity, wishvel.map(|c| c * accelspeed)),
         );
+    }
+
+    /// Hexen II's swimming speed for the player's class (H2-17.4): the Demoness's half, a
+    /// class but the Paladin's 0.7, and the Paladin's by `level`.
+    fn hexen2_swim_scale(&self, ent: usize) -> f32 {
+        let class = self.float(ent, "playerclass");
+        let level = self.float(ent, "level");
+        #[expect(
+            clippy::float_cmp,
+            clippy::float_cmp_const,
+            reason = "spec H2-17.4: uHexen2 compares the class and the level exactly"
+        )]
+        if class == CLASS_DEMON {
+            DEMON_SWIM_SCALE
+        } else if class != CLASS_PALADIN {
+            SWIM_SCALE
+        } else {
+            PALADIN_SWIM_SCALES
+                .iter()
+                .find(|(at, _)| *at == level)
+                .map_or(1.0, |(_, scale)| *scale)
+        }
     }
 
     /// `SV_Physics_Client` for a connected client (PHYS-8.1, PHYS-8.2); Hexen II's flies or

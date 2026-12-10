@@ -1224,6 +1224,8 @@ impl World {
         let kind = slot.kind;
         // PHYS-9.8: the move is read once; a frame no move arrives before sets no impulse.
         slot.cmd.impulse = 0;
+        // H2-17.6: `clc_inv_select` comes once, when the client selects.
+        slot.cmd.inventory = None;
         let ent = id.edict();
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         let cmd = match kind {

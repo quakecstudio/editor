@@ -43,6 +43,7 @@ fn a_route_reads_as_the_oracle_reads_it() {
                     up: 0.0,
                     buttons: 1,
                     impulse: 2,
+                    ..UserCmd::default()
                 }
             ),
             Step::Frames(3),

@@ -416,6 +416,8 @@ pub(crate) enum Setting {
     RollSpeed,
     /// QuakeWorld's `sv_mapcheck`, which drops a client whose map checksum differs (QW-13.8).
     MapCheck,
+    /// Hexen II's `sv_altnoclip`, which moves a noclipping player as Quake II does (H2-17.1).
+    AltNoclip,
 }
 
 impl Setting {
@@ -443,6 +445,7 @@ impl Setting {
             Self::RollAngle => "cl_rollangle",
             Self::RollSpeed => "cl_rollspeed",
             Self::MapCheck => "sv_mapcheck",
+            Self::AltNoclip => "sv_altnoclip",
         }
     }
 }
