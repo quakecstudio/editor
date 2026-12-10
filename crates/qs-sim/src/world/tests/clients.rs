@@ -442,7 +442,7 @@ fn spawnclient_makes_a_bot() {
     let more = format!(
         "{BOT_BUILTINS}entity bot; entity third; float botkind; float realkind;\n\
          void() StartFrame = {{ if (!bot) {{ bot = spawnclient(); third = spawnclient(); \
-         bot.v_angle = '0 90 0'; bot.movetype = 3; bot.health = 100; botkind = clienttype(bot); \
+         bot.v_angle = '0 90 0'; bot.movetype = 3; bot.health = 100; bot.dmg_take = 5; botkind = clienttype(bot); \
          realkind = clienttype(world); }} }};\n"
     );
     let mut run = server(3, "", &more, EngineProfile::VkQuake);
@@ -463,6 +463,11 @@ fn spawnclient_makes_a_bot() {
     );
     assert_eq!(run.world.vector(3, "angles")[1], 90.0, "its v_angle");
     assert!(sent(&mut run, id(2)).is_empty(), "nothing goes to a bot");
+    assert_eq!(
+        run.world.float(3, "dmg_take"),
+        5.0,
+        "no client data is written for a bot"
+    );
     assert_eq!(connect(&mut run), None, "the bots took the free slots");
     let full = format!(
         "{BOT_BUILTINS}entity got;\n\

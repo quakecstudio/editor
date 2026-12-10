@@ -67,6 +67,9 @@ use crate::spawn::{
     Parser, PlayerClass, SpawnError, SpawnHost, Token, ftoi,
 };
 
+/// `info_mask2 = 0x80000000` for a new deathmatch, `Host_Map_f` (H2-13.14).
+const H2_DEATHMATCH_OBJECTIVES: u32 = 0x8000_0000;
+
 /// `MAP_START_TIME` (EDICT-8.1): the server's clock while the map's entities spawn.
 const MAP_START_TIME: f64 = 1.0;
 /// `SOLID_BSP` (EDICT-10.3): the world is solid.
@@ -732,6 +735,13 @@ impl World {
                     0.0
                 };
                 engine.cvars.set("skill", &skill.to_string());
+                // H2-13.14: `Host_Map_f`'s objectives, the deathmatch's own in the second.
+                let second = if ftoi(coop) == 0 && ftoi(deathmatch) != 0 {
+                    H2_DEATHMATCH_OBJECTIVES
+                } else {
+                    0
+                };
+                engine.objectives.set_masks([0, second]);
                 let play = if ftoi(deathmatch) != 0 {
                     Hexen2Play::Deathmatch
                 } else if ftoi(coop) != 0 {

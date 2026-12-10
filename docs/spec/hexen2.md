@@ -945,7 +945,9 @@ values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything e
 `SV_SendClientDatagram`; `engine/hexen2/cl_parse.c`, `CL_ParseServerMessage`,
 `CL_ParseUpdate`; `engine/hexen2/cl_input.c`, `CL_SendMove`; `engine/hexen2/server.h`,
 `client_t`, `FL_*`; `engine/hexen2/protocol.h`, `U_*`, `entity_state2_t`,
-`client_frames_t`, `client_state2_t`; `engine/hexen2/host.c`,
+`client_frames_t`, `client_state2_t`, `SC1_*`, `SC2_*`; `SV_WriteClientdataToMessage`;
+`engine/hexen2/sv_user.c`, `SV_SetIdealPitch`; `engine/hexen2/host_cmd.c`, `Host_Map_f`;
+`engine/hexen2/host.c`,
 `Host_InitLocal`; `engine/h2shared/pr_edict.c`, `ED_ParseEdict`, `ED_LoadFromFile`, `PR_Init`;
 `engine/hexen2/server.h`, `SPAWNFLAG_*`; `engine/h2shared/cvar.c`, `Cvar_Set`
 (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything else is Quake's
@@ -1088,6 +1090,37 @@ values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything e
   sends `clc_frame` with `reference_frame` and its sequence before each move, and
   `SV_ReadClientMessage` sets `last_frame` and `last_sequence` from them. The simulation
   models the local client this way, reading the datagram as soon as it is sent.
+- **H2-13.14** Hexen II's `SV_WriteClientdataToMessage` sends the damage and the fixangle as
+  Quake's (NET-4.1, NET-4.3); its `SV_SetIdealPitch` returns at once for `MOVETYPE_FLY`, and
+  traces with the player's `hull` set to 0, put back after, `sv_player->v.hull = save_hull;`.
+  Then the view bits: with `send_all_v`, which `SV_ConnectClient` and a new map set,
+  `SU_VIEWHEIGHT`, `SU_IDEALPITCH`, `SU_IDEALROLL` (1<<8), the three `SU_PUNCH` and
+  `SU_VELOCITY` bits, `SU_WEAPONFRAME`, `SU_ARMOR` and `SU_WEAPON`; otherwise each whose field
+  differs from `client->old_v`'s, `view_ofs[2]`, `idealpitch`, `idealroll`, `punchangle`,
+  `velocity`, `weaponframe`, `armorvalue` and the `weaponmodel` string. `SU_ONGROUND` follows
+  `FL_ONGROUND`. The `static` `next_count` counts every client data; at 3 it starts over and
+  the `static` `next_update` moves on, 0 to 11 in turn, adding `SU_VIEWHEIGHT`,
+  `SU_IDEALPITCH`, `SU_IDEALROLL`, the three velocities, the three punches, `SU_WEAPONFRAME`,
+  `SU_ARMOR` and `SU_WEAPON`. `svc_clientdata` has the bits as a short, then as chars the view
+  height, the ideal pitch and the ideal roll, each axis's punch then `velocity[i]/16`, the
+  weapon frame and the armour as bytes and `SV_ModelIndex` of the weapon model as a short.
+  Then the inventory, `svc_update_inv` (49) on `host_client->message`: with `send_all_v`,
+  which it then clears, `sc1 = sc2 = 0xffffffff`; otherwise a bit of `sc1` for each of
+  `health`, `level`, `intelligence`, `wisdom`, `strength`, `dexterity`, `weapon`,
+  `bluemana`, `greenmana`, `experience`, the fifteen `cnt_*` artifacts, `artifact_active`,
+  `artifact_low`, `movetype`, `cameramode`, `hasted`, `inventory` and `rings_active`, and of
+  `sc2` for `rings_low`, the four armours, the four rings, `haste_time`, `tome_time`, the
+  eight puzzle pieces, `max_health`, `max_mana` and `flags` that differ from `old_v`'s, and
+  `SC2_OBJ` and `SC2_OBJ2` for an objectives mask (H2-4.24) that differs from the client's.
+  With neither, nothing is written; otherwise a byte saying which of the eight bytes of
+  `sc1` and `sc2` are not 0, those bytes, then each field: `health` and `max_health` as
+  shorts, `experience` as a long, `artifact_active`, `artifact_low`, `hasted`,
+  `rings_active`, `rings_low`, `haste_time`, `tome_time` and `flags` as floats, the puzzle
+  pieces as strings, `cameramode`'s entity value as a byte and the rest as bytes; then each
+  objectives mask flagged as a long, which the client keeps. Last, `old_v` takes the edict's
+  fields. `Host_Spawn_f` writes the client data to the client's message, so the inventory
+  follows it there. `Host_Map_f` starts a new game's objectives at 0, and the second mask at
+  `0x80000000` `if (!coop.integer && deathmatch.integer)`.
 
 ### Constants
 
@@ -1109,3 +1142,6 @@ values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything e
 | `CL_CLEARED_REFERENCE` | 199 | `engine/hexen2/cl_main.c`, `CL_ClearState` |
 | `BASELINE_CLEAR_COUNT` | 99 | `engine/hexen2/sv_main.c`, `SV_CreateBaseline` |
 | `FL_CLASS_DEPENDENT` | 2097152 | `engine/hexen2/server.h` |
+| `H2_SVC_UPDATE_INV` | 49 | `engine/hexen2/protocol.h`, `svc_update_inv` |
+| `H2_SU_IDEALROLL` | 1<<8 | `engine/hexen2/protocol.h` |
+| `H2_DEATHMATCH_OBJECTIVES` | 0x80000000 | `engine/hexen2/host_cmd.c`, `Host_Map_f` |

@@ -17,9 +17,13 @@ use super::{
 };
 use crate::ClientId;
 use crate::builtins::SimCall;
+
+mod clientdata;
 use crate::physics::MoveType;
 use crate::protocol::{EntAlpha, EntScale};
 use crate::spawn::Music;
+use clientdata::UpdateRotation;
+pub(crate) use clientdata::{Inventory, SentView};
 use qs_vfs::MissionPack;
 
 /// `ENGINE_VERSION`, 1.29, as `%4.2f` prints it (H2-13.5).
@@ -108,6 +112,8 @@ pub(crate) struct Hexen2Server {
     pub(crate) mission_pack: MissionPack,
     /// Each edict's `baseline`, by edict number (H2-13.11).
     baselines: Vec<Hexen2Baseline>,
+    /// The view bit each third client data adds (H2-13.14).
+    rotation: UpdateRotation,
 }
 
 impl Hexen2Server {

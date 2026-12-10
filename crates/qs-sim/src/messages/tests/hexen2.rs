@@ -16,8 +16,10 @@ use super::Reader;
 use crate::ClientId;
 use crate::LoadOptions;
 use crate::builtins::SimCall;
+use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID};
+use crate::messages::Vis;
 use crate::messages::hexen2::EntityFrames;
-use crate::messages::{NET_MAX_DATAGRAM, Overflow};
+use crate::messages::{Inventory, NET_MAX_DATAGRAM, Overflow};
 use crate::world::tests::hexen2::{FIRST, hexen2_ledge, hexen2_with};
 use crate::world::tests::{Running, entity, ledge, running_with};
 
@@ -458,6 +460,126 @@ fn hexen2_entities_follow_the_acknowledged_frame() {
     assert!(prepared.updates.is_empty());
     acknowledge(&mut run);
     assert_eq!(frames(&mut run).last_frame, 254);
+    // Within a sequence the client keeps acknowledging its first frame.
+    let mut run = scene(&[], "");
+    for _ in 0..3 {
+        prepare(&mut run);
+    }
+    acknowledge(&mut run);
+    assert_eq!(frames(&mut run).last_frame, 1);
+}
+
+/// `U_ORIGIN1`, `U_ANGLE2`, `U_NOLERP`, `U_SKIN` and `U_SCALE`.
+const U_ORIGIN1: i32 = 1 << 1;
+const U_ANGLE2: i32 = 1 << 4;
+const U_NOLERP: i32 = 1 << 5;
+const U_SKIN: i32 = 1 << 16;
+const U_SCALE: i32 = 1 << 18;
+
+// spec H2-13.12: the skin goes with the drawflags, the scale with the abslight, each in the
+// third byte of bits; an angle that differs is sent, MOVETYPE_STEP is U_NOLERP, and an origin
+// moved back past the tolerance is sent
+#[test]
+fn hexen2_entities_send_skin_scale_and_origin() {
+    let mut run = scene(&[], "");
+    prepare(&mut run);
+    acknowledge(&mut run);
+    run.world.set_float_field(THING, "skin", 3.0);
+    let prepared = prepare(&mut run);
+    let thing = prepared.of(THING).unwrap();
+    assert_eq!(thing.bits, U_MOREBITS | U_MOREBITS2 | U_SKIN);
+    assert_eq!(thing.fields, [3, 4], "the skin, then the drawflags");
+    acknowledge(&mut run);
+    run.world.set_float_field(THING, "drawflags", 6.0);
+    let prepared = prepare(&mut run);
+    assert_eq!(
+        prepared.of(THING).unwrap().fields,
+        [3, 6],
+        "the drawflags alone"
+    );
+    acknowledge(&mut run);
+    with_call(&mut run, |call| {
+        call.set_vector(THING, "angles", [0.0, 45.0, 0.0])
+    });
+    let prepared = prepare(&mut run);
+    let thing = prepared.of(THING).unwrap();
+    // 45 degrees is 32 of 256.
+    assert_eq!(
+        (thing.bits, thing.fields.as_slice()),
+        (U_ANGLE2, [32].as_slice())
+    );
+    acknowledge(&mut run);
+    // MOVETYPE_STEP sends U_NOLERP each frame.
+    run.world.set_float_field(THING, "movetype", 4.0);
+    for _ in 0..2 {
+        assert_eq!(prepare(&mut run).of(THING).unwrap().bits, U_NOLERP);
+        acknowledge(&mut run);
+    }
+    run.world.set_float_field(THING, "movetype", 0.0);
+    run.world.set_float_field(THING, "scale", 1.0);
+    let prepared = prepare(&mut run);
+    let thing = prepared.of(THING).unwrap();
+    assert_eq!(thing.bits, U_MOREBITS | U_MOREBITS2 | U_SCALE);
+    // 1.0 * 100, then 0.25 * 255.
+    assert_eq!(thing.fields, [100, 63]);
+    acknowledge(&mut run);
+    with_call(&mut run, |call| {
+        call.set_vector(THING, "origin", [5.0, 20.0, 30.0])
+    });
+    let prepared = prepare(&mut run);
+    assert_eq!(prepared.of(THING).unwrap().bits, U_ORIGIN1);
+}
+
+// spec H2-13.11: the fat PVS is taken at the client's origin plus its view_ofs, or at its
+// cameramode's origin; an edict in no leaf of it, or with model index 0, is removed, the
+// client's own edict always sent
+#[test]
+fn hexen2_entities_send_what_the_eye_sees() {
+    let mut run = scene(&[], "");
+    let leafs = run.world.builtins.collision.leafs_of(THING).to_vec();
+    assert!(!leafs.is_empty());
+    let row = 64;
+    let mut seen = vec![0_u8; row];
+    for leaf in &leafs {
+        let leaf = usize::try_from(*leaf).unwrap();
+        seen[leaf >> 3] |= 1 << (leaf & 7);
+    }
+    let unseen = seen.iter().map(|byte| !byte).collect();
+    // Past 25 on every axis is leaf 1, which sees the thing; anywhere else leaf 2, which
+    // sees everything but it.
+    run.world.builtins.messages.vis = Vis {
+        nodes: vec![(0, [1, -3]), (1, [2, -3]), (2, [-2, -3])],
+        planes: vec![
+            ([1.0, 0.0, 0.0], 25.0),
+            ([0.0, 1.0, 0.0], 25.0),
+            ([0.0, 0.0, 1.0], 25.0),
+        ],
+        leafs: vec![CONTENTS_SOLID, CONTENTS_EMPTY, CONTENTS_EMPTY],
+        pvs: vec![Vec::new(), seen, unseen],
+        phs: Vec::new(),
+        row,
+    };
+    // The eye at 40.25 on each axis; the origin less, or times, the view_ofs is not.
+    with_call(&mut run, |call| {
+        call.set_vector(1, "origin", [0.25; 3]);
+        call.set_vector(1, "view_ofs", [40.0; 3]);
+    });
+    // Whether the thing is sent, and what is removed: never the client.
+    let thing = i16::try_from(THING).unwrap();
+    let sent = |run: &mut Running| {
+        let prepared = prepare(run);
+        acknowledge(run);
+        (prepared.of(THING).is_some(), prepared.removed)
+    };
+    assert_eq!(sent(&mut run), (true, vec![]));
+    // The camera at the thing, at 10 20 30: leaf 2.
+    with_call(&mut run, |call| call.set_entity(1, "cameramode", THING));
+    assert_eq!(sent(&mut run), (false, vec![thing]));
+    with_call(&mut run, |call| call.set_entity(1, "cameramode", 0));
+    assert_eq!(sent(&mut run), (true, vec![]));
+    // A model but no model index.
+    run.world.set_float_field(THING, "modelindex", 0.0);
+    assert_eq!(sent(&mut run), (false, vec![thing]));
 }
 
 // spec H2-13.12: an update sends what differs from the reference frame, or the baseline for
@@ -681,4 +803,138 @@ fn hexen2_dropped_clients_are_cleared() {
     let progs = Progs::read_with(&run.progs, ReadOptions::UNCHECKED).unwrap();
     run.world.disconnect(&progs, ClientId::FIRST).unwrap();
     assert_eq!(run.world.vector(1, "origin"), [0.0, 0.0, 40.0]);
+}
+
+/// Client 0's client data, `SV_WriteClientdataToMessage` run once, and what went to its
+/// reliable message.
+fn clientdata(run: &mut Running) -> (Vec<u8>, Vec<u8>) {
+    sent(run);
+    let mut msg = run
+        .world
+        .builtins
+        .messages
+        .message(NET_MAX_DATAGRAM, Overflow::Fatal);
+    with_call(run, |call| {
+        call.write_clientdata(1, &mut msg, Inventory::ClientMessage)
+    })
+    .unwrap();
+    let reliable = run
+        .world
+        .builtins
+        .messages
+        .clients
+        .get_mut(ClientId::FIRST)
+        .unwrap()
+        .message
+        .take();
+    (msg.take(), reliable)
+}
+
+/// The view bits of every field, `send_all_v`'s.
+const SEND_ALL: u16 = 29_183;
+/// `SU_IDEALPITCH`, `SU_VELOCITY1`, `SU_WEAPON` and `SU_IDEALROLL`.
+const SU_IDEALPITCH: i16 = 2;
+const SU_VELOCITY1: i16 = 32;
+const SU_WEAPON: i16 = 16_384;
+const SU_IDEALROLL: i16 = 256;
+
+// spec H2-13.14: the spawn message's client data sends every view field, then the whole
+// inventory, its eight bytes of bits all set; after that only what differs from the last
+// sent, a field in turn each third time, and svc_update_inv on the client's message only for
+// an inventory that changed
+#[test]
+fn hexen2_clientdata_sends_what_changed() {
+    let entities = entity("thing", "10 20 30", "");
+    let mut run = hexen2_with(
+        &hexen2_ledge(),
+        SCENE,
+        &entities,
+        Vec::new(),
+        hexen2_host(&[]),
+    );
+    run.connect();
+    let all = sent(&mut run);
+    let [low, high] = SEND_ALL.to_le_bytes();
+    let at = all
+        .windows(3)
+        .position(|w| w == [15, low, high])
+        .expect("svc_clientdata");
+    // The view height, then 12 bytes of zeros, then the inventory.
+    let inventory = at + 3 + 13;
+    assert_eq!(all.get(at + 3), Some(&20));
+    assert_eq!(
+        all.get(inventory..inventory + 10),
+        Some(&[49, 255, 255, 255, 255, 255, 255, 255, 255, 255][..])
+    );
+    // 2 + 8 + 4 + 15 + 4 + 4 + 1 + 1 + 4 + 1 + 4 bytes of the first set, 4 + 4 + 4 + 4 + 4 +
+    // 8 + 2 + 1 + 4 of the second, 8 of the objectives.
+    assert_eq!(
+        all.get(inventory + 10 + 48 + 35 + 8),
+        Some(&25),
+        "svc_signonnum"
+    );
+    let (data, reliable) = clientdata(&mut run);
+    assert_eq!(data, [15, 0, 0]);
+    assert!(reliable.is_empty());
+    run.world.set_float_field(1, "health", 300.0);
+    run.world.set_float_field(1, "velocity", 40.0);
+    let (data, reliable) = clientdata(&mut run);
+    // The third client data adds the second field of the turn, the ideal pitch.
+    let mut r = Reader::new(&data);
+    assert_eq!((r.byte(), r.short()), (15, SU_IDEALPITCH | SU_VELOCITY1));
+    assert_eq!((r.byte(), r.byte()), (0, 2));
+    assert_eq!(reliable, [49, 1, 1, 44, 1]);
+    run.world
+        .builtins
+        .mock
+        .engine_mut()
+        .objectives
+        .set_masks([4, 0]);
+    let (_, reliable) = clientdata(&mut run);
+    assert_eq!(reliable, [49, 64, 64, 4, 0, 0, 0]);
+    assert!(clientdata(&mut run).1.is_empty());
+    let model = with_call(&mut run, |call| call.entity_raw(0, "model"));
+    with_call(&mut run, |call| {
+        call.set_entity_raw(1, "weaponmodel", model)
+    });
+    // The sixth adds the third of the turn, the ideal roll.
+    let (data, _) = clientdata(&mut run);
+    let mut r = Reader::new(&data);
+    assert_eq!((r.byte(), r.short()), (15, SU_WEAPON | SU_IDEALROLL));
+    assert_eq!((r.byte(), r.short()), (0, 1));
+}
+
+// spec H2-13.14: a new game's objectives are 0, and in a deathmatch not coop the second
+// mask's top bit
+#[test]
+fn hexen2_objectives_start_by_the_game() {
+    for (settings, second) in [
+        (&[][..], 0),
+        (&[("deathmatch", "1")][..], 0x8000_0000),
+        (&[("deathmatch", "1"), ("coop", "1")][..], 0),
+    ] {
+        let run = scene(settings, "");
+        assert_eq!(
+            run.world.builtins.mock.engine().objectives.masks(),
+            [0, second],
+            "{settings:?}"
+        );
+    }
+}
+
+// spec H2-13.14: Hexen II's ideal pitch leaves a flying player's alone, and puts the player's
+// hull back after its traces
+// spec NET-4.2: a player on the ground over a flat floor has an ideal pitch of 0
+#[test]
+fn hexen2_ideal_pitch_skips_flyers() {
+    for (movetype, pitch) in [(3.0, 0.0), (5.0, 7.0)] {
+        let mut run = scene(&[], "");
+        run.world.set_float_field(1, "flags", 512.0);
+        run.world.set_float_field(1, "movetype", movetype);
+        run.world.set_float_field(1, "idealpitch", 7.0);
+        run.world.set_float_field(1, "hull", 3.0);
+        clientdata(&mut run);
+        assert_eq!(run.world.float(1, "idealpitch"), pitch, "{movetype}");
+        assert_eq!(run.world.float(1, "hull"), 3.0);
+    }
 }

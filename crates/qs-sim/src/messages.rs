@@ -1508,7 +1508,7 @@ impl SimCall<'_, '_, '_> {
         }
         let msglen = self.sim.messages.sizes().msglen;
         let mut data = self.sim.messages.message(msglen, Overflow::Allowed);
-        self.write_clientdata(client.edict(), &mut data)?;
+        self.write_clientdata(client.edict(), &mut data, Inventory::InMessage)?;
         let Some(slot) = self.sim.messages.clients.get_mut(client) else {
             return Ok(());
         };
@@ -1632,7 +1632,7 @@ impl SimCall<'_, '_, '_> {
         let mut msg = self.sim.messages.message(datagram, Overflow::Fatal);
         msg.write_byte(SVC_TIME);
         msg.write_float(double_to_float(self.clock()));
-        self.write_clientdata(client, &mut msg)?;
+        self.write_clientdata(client, &mut msg, Inventory::ClientMessage)?;
         if self.game() == Game::Hexen2 {
             self.hexen2_entities(id, &mut msg)?;
         } else {
@@ -1855,6 +1855,7 @@ impl SimCall<'_, '_, '_> {
         &mut self,
         ent: usize,
         msg: &mut Message,
+        inventory: Inventory,
     ) -> Result<(), RunError> {
         // NET-4.1: the damage message.
         let dmg_take = self.float(ent, "dmg_take");
@@ -1885,6 +1886,13 @@ impl SimCall<'_, '_, '_> {
                 client.set_angle = Some(angles.map(|a| protocol.wire_angle(a)));
             }
             self.set_float(ent, "fixangle", 0.0);
+        }
+        // H2-13.14: Hexen II's bits and its inventory.
+        if self.game() == Game::Hexen2 {
+            return match ClientId::of_edict(ent) {
+                Some(id) => self.hexen2_clientdata(id, msg, inventory),
+                None => Ok(()),
+            };
         }
         // NET-4.4: the bits.
         let view_ofs = self.vector(ent, "view_ofs");
@@ -2035,11 +2043,28 @@ impl SimCall<'_, '_, '_> {
         Ok(())
     }
 
-    /// `SV_SetIdealPitch` (NET-4.2).
+    /// `SV_SetIdealPitch` (NET-4.2); Hexen II's leaves a flying player alone, and traces
+    /// with the player's `hull` 0, put back after (H2-13.14).
     fn set_ideal_pitch(&mut self, ent: usize) -> Result<(), RunError> {
         if self.flags(ent) & FL_ONGROUND == 0 {
             return Ok(());
         }
+        if self.game() != Game::Hexen2 {
+            return self.ideal_pitch_probes(ent);
+        }
+        if self.movetype(ent) == MoveType::Fly {
+            return Ok(());
+        }
+        let hull = self.float(ent, "hull");
+        self.set_float(ent, "hull", 0.0);
+        let probed = self.ideal_pitch_probes(ent);
+        self.set_float(ent, "hull", hull);
+        probed
+    }
+
+    /// `SV_SetIdealPitch`'s probes ahead of edict `ent`, and its ideal pitch from them
+    /// (NET-4.2).
+    fn ideal_pitch_probes(&mut self, ent: usize) -> Result<(), RunError> {
         let [ox, oy, oz] = self.vector(ent, "origin");
         let [_, _, view_z] = self.vector(ent, "view_ofs");
         let [_, yaw, _] = self.vector(ent, "angles");
@@ -2185,6 +2210,7 @@ pub struct ClientMessages {
 
 pub(crate) mod hexen2;
 use hexen2::H2_SVC_UPDATECLASS;
+pub(crate) use hexen2::Inventory;
 mod quakeworld;
 pub(crate) use self::quakeworld::{EntityState, PRINT_HIGH, PrecacheList, Redirect, RedirectTo};
 
