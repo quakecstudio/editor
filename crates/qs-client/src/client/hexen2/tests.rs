@@ -1499,3 +1499,26 @@ fn hexen2_reads_each_stream_type() {
         );
     }
 }
+
+// spec H2-22.9: each slot wears its class's skin, drawn from its own class's texels when the
+// game has the class, 4 without the mission pack and 5 with it, else the first's; class 0
+// wears none
+#[test]
+fn hexen2_slots_wear_their_class_skins() {
+    use crate::scene::{ClassSkin, Wearing};
+    let classes = vec![0, 1, 4, 5, 6];
+    let wearing = |pack| {
+        let mut h = Hexen2::new(Hexen2Edition::Registered, pack);
+        h.classes.clone_from(&classes);
+        h.wearing()
+    };
+    let skin = |class, texels| Some(ClassSkin { class, texels });
+    assert_eq!(
+        wearing(MissionPack::Absent),
+        Wearing::Classes(vec![None, skin(1, 1), skin(4, 4), skin(5, 1), skin(6, 1)])
+    );
+    assert_eq!(
+        wearing(MissionPack::Present),
+        Wearing::Classes(vec![None, skin(1, 1), skin(4, 4), skin(5, 5), skin(6, 1)])
+    );
+}
