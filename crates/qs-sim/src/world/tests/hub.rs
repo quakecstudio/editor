@@ -12,12 +12,13 @@
 
 use qc_progs::{Progs, ReadOptions};
 use qc_types::{PROGS_OFS_PARM0, Slot};
+use qc_vm::convert::double_to_float;
 
 use super::hexen2::{FIRST, hexen2_ledge, hexen2_run, hexen2_with};
-use super::{P, Running, entity};
+use super::{P, Running, entity, ledge, player};
 use crate::LoadOptions;
-use crate::world::SaveError;
-use crate::world::hub::{GamestateScope, LevelState, RestoreMode, SaveStamp};
+use crate::world::hub::{Arrival, GamestateScope, Hub, RestoreMode, SaveStamp, SavedLevel};
+use crate::world::{HostCommand, RestartFrom, SaveError};
 
 /// What these tests' levels run: a world named `Hub`, a `thing` whose `health` a think
 /// counts up, and `ClientReEnter`, which keeps `parm1` in the player's `max_health`.
@@ -45,10 +46,10 @@ fn level() -> Running {
 }
 
 /// `run`'s state for `scope`.
-fn saved(run: &mut Running, scope: GamestateScope) -> String {
+fn saved(run: &mut Running, scope: GamestateScope<'_>) -> String {
     let bytes = run.progs.clone();
     let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
-    let text = run.world.save_gamestate(&progs, scope, &stamp()).unwrap();
+    let text = run.world.save_gamestate(&progs, scope).unwrap();
     String::from_utf8(text).unwrap()
 }
 
@@ -57,7 +58,7 @@ fn saved(run: &mut Running, scope: GamestateScope) -> String {
 #[test]
 fn hexen2_level_state_layout() {
     let mut run = level();
-    let text = saved(&mut run, GamestateScope::Level);
+    let text = saved(&mut run, GamestateScope::Level(&stamp()));
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines[0], "5");
     assert_eq!(lines[1], "Hub__________________01/02/2026_10:30__");
@@ -123,7 +124,7 @@ fn block(text: &str, n: usize) -> String {
 #[test]
 fn hexen2_level_state_values() {
     let mut run = marked();
-    let text = saved(&mut run, GamestateScope::Level);
+    let text = saved(&mut run, GamestateScope::Level(&stamp()));
     let thing = block(&text, MARKS);
     assert!(thing.contains("\"enemy\" \"0\"\n"), "{thing}");
     assert!(thing.contains("\"goalentity\" \"0\"\n"), "{thing}");
@@ -149,7 +150,7 @@ fn hexen2_level_state_values() {
 #[test]
 fn hexen2_level_state_skips_and_clients() {
     let mut run = marked();
-    let text = saved(&mut run, GamestateScope::Level);
+    let text = saved(&mut run, GamestateScope::Level(&stamp()));
     assert!(!text.contains(&format!("\n{FIRST}\n{{")), "{text}");
     assert!(text.contains(&format!("\n{MARKS}\n{{")), "{text}");
     let clients = saved(&mut run, GamestateScope::Clients);
@@ -159,8 +160,8 @@ fn hexen2_level_state_skips_and_clients() {
     assert_eq!(saved(&mut run, GamestateScope::Clients), "5\n");
 }
 
-/// A new level of the same map at `startspot`, carrying `carried` serverflags 4, before
-/// anyone has entered.
+/// A new level of the same map at `startspot`, carrying `carried` serverflags 4 and the host
+/// state with its hub, before anyone has entered.
 fn next_level(source: &str, entities: &str, from: &mut Running) -> Running {
     let bytes = from.progs.clone();
     let progs = progs(&bytes);
@@ -169,6 +170,7 @@ fn next_level(source: &str, entities: &str, from: &mut Running) -> Running {
     let options = LoadOptions {
         startspot: Some("spot".to_owned()),
         carried: Some(carried),
+        host: Some(from.world.host_state()),
         ..LoadOptions::default()
     };
     hexen2_with(&hexen2_ledge(), source, entities, Vec::new(), options)
@@ -208,12 +210,12 @@ fn hexen2_level_state_restores_a_level() {
     first.frames(5, 0.1).unwrap();
     let health = first.world.float(FIRST, "health");
     assert!(health > 0.0);
-    let text = saved(&mut first, GamestateScope::Level);
+    let text = saved(&mut first, GamestateScope::Level(&stamp()));
     let mut next = next_level(SOURCE, &entities, &mut first);
     assert_eq!(string_global(&next, "startspot"), b"spot");
     next.world.set_global("serverflags", Slot::from_f32(9.0));
     let bytes = next.progs.clone();
-    let state = LevelState::read(text.as_bytes()).unwrap();
+    let state = SavedLevel::read(text.as_bytes()).unwrap();
     assert_eq!((state.skill, state.map.as_str()), (1.0, "test"));
     next.world
         .restore_level(&progs(&bytes), &state, RestoreMode::Changelevel)
@@ -232,10 +234,10 @@ fn hexen2_level_state_restores_a_level() {
 #[test]
 fn hexen2_level_state_restores_edicts() {
     let mut first = marked();
-    let text = saved(&mut first, GamestateScope::Level);
+    let text = saved(&mut first, GamestateScope::Level(&stamp()));
     let entities = [entity("thing", "0 0 64", ""), entity("thing", "0 0 64", "")].concat();
     let mut next = next_level(SOURCE, &entities, &mut first);
-    let state = LevelState::read(text.as_bytes()).unwrap();
+    let state = SavedLevel::read(text.as_bytes()).unwrap();
     let before = next.world.num_edicts();
     let bytes = next.progs.clone();
     next.world
@@ -273,46 +275,142 @@ fn hexen2_level_state_restores_edicts() {
     assert!(!restart.world.builtins.paused);
 }
 
+/// `first` left for another level of its unit with `changelevel2`, as the progs ask: the
+/// level and its clients kept in the hub.
+fn leave_unit(first: &mut Running) {
+    let bytes = first.progs.clone();
+    first.world.builtins.mock.engine_mut().changelevel_issued = true;
+    first
+        .world
+        .save_unit_level(&progs(&bytes), &stamp())
+        .unwrap();
+    first.world.save_leaving_clients(&progs(&bytes)).unwrap();
+}
+
+/// The float in `PARM0`, `ClientReEnter`'s `time_diff`.
+fn parm0(run: &Running) -> f32 {
+    let value = run.world.machine.global(i32::from(PROGS_OFS_PARM0));
+    value.unwrap().as_f32()
+}
+
 // spec H2-16.5: RestoreClients reads the clients back marked stats_restored, then runs
 // ClientReEnter for each active client with its parms and PARM0 the time since, and writes
 // the clients again
+// spec H2-16.7: a client entering a level it arrived at is restored before it spawns, so
+// PutClientInServer does not run; with no level kept the time since is the new level's time
+// less the time the last was left at
 #[test]
 fn hexen2_restore_clients() {
     let mut first = level();
+    first.frames(3, 0.1).unwrap();
     first.world.set_float_field(P, "health", 33.0);
-    let clients = saved(&mut first, GamestateScope::Clients);
-    let mut next = level();
+    leave_unit(&mut first);
+    let left_at = first.world.time();
+    let mut next = next_level(SOURCE, &entity("thing", "0 0 64", ""), &mut first);
     let bytes = next.progs.clone();
-    let written = next
-        .world
-        .restore_clients(&progs(&bytes), clients.as_bytes(), 2.5, &stamp())
+    next.world
+        .arrive(&progs(&bytes), None, Arrival::Unit)
         .unwrap();
-    assert_eq!(next.world.float(P, "health"), 33.0);
+    let time_diff = next.world.time() - left_at;
+    next.connect();
+    assert_eq!(next.world.float(P, "health"), 33.0, "no PutClientInServer");
     assert_eq!(next.world.float(P, "stats_restored"), 1.0);
     assert_eq!(next.world.float(P, "armorvalue"), 1.0);
     assert_eq!(next.world.float(P, "team"), 1.0);
-    let parm0 = next
+    assert_eq!(parm0(&next), double_to_float(time_diff));
+    assert!(time_diff < 0.0, "the new level's time is before the last's");
+    // The clients were written again: a restart restores them as they entered.
+    next.frames(2, 0.1).unwrap();
+    next.world.set_float_field(P, "health", 5.0);
+    let mut again = next_level(SOURCE, &entity("thing", "0 0 64", ""), &mut next);
+    again
         .world
-        .machine
-        .global(i32::from(PROGS_OFS_PARM0))
+        .arrive(&progs(&bytes), None, Arrival::Restore)
         .unwrap();
-    assert_eq!(parm0.as_f32(), 2.5);
-    let written = String::from_utf8(written).unwrap();
-    assert!(
-        written.contains("\"stats_restored\" \"1.000000\""),
-        "{written}"
+    again.connect();
+    assert_eq!(again.world.float(P, "health"), 33.0);
+    assert_eq!(again.world.float(P, "armorvalue"), 2.0);
+}
+
+// spec H2-16.7: changelevel2 back to a kept level restores it and then its clients, the time
+// since its own time less the time the last level was left at; restart restore's is 0; the
+// clients are kept only when the progs asked for the change
+#[test]
+fn hexen2_arrive_at_a_kept_level() {
+    let entities = entity("thing", "0 0 64", "");
+    let mut first = level();
+    first.frames(5, 0.1).unwrap();
+    let health = first.world.float(FIRST, "health");
+    first.world.set_float_field(P, "health", 40.0);
+    leave_unit(&mut first);
+    let left_at = first.world.time();
+    let host = first.world.host_state();
+    let text = host.saved_level("test").unwrap();
+    let state = SavedLevel::read(text).unwrap();
+    assert_eq!(host.saved_level("other"), None);
+    for (arrival, time_diff) in [
+        (Arrival::Unit, f64::from(state.time) - left_at),
+        (Arrival::Restore, 0.0),
+    ] {
+        let mut next = next_level(SOURCE, &entities, &mut first);
+        let bytes = next.progs.clone();
+        next.world
+            .arrive(&progs(&bytes), Some(&state), arrival)
+            .unwrap();
+        assert_eq!(next.world.float(FIRST, "health"), health);
+        assert_eq!(next.world.builtins.paused, arrival == Arrival::Unit);
+        next.connect();
+        assert_eq!(next.world.float(P, "health"), 40.0);
+        assert_eq!(parm0(&next), double_to_float(time_diff));
+    }
+    // A changelevel2 typed at the console keeps the level but not the clients.
+    let mut typed = level();
+    let bytes = typed.progs.clone();
+    typed
+        .world
+        .save_unit_level(&progs(&bytes), &stamp())
+        .unwrap();
+    typed.world.save_leaving_clients(&progs(&bytes)).unwrap();
+    let mut next = next_level(SOURCE, &entities, &mut typed);
+    next.world
+        .arrive(&progs(&bytes), None, Arrival::Unit)
+        .unwrap();
+    next.connect();
+    assert_eq!(
+        next.world.float(P, "health"),
+        100.0,
+        "PutClientInServer ran"
     );
-    assert!(written.contains("\"armorvalue\" \"1.000000\""), "{written}");
+    assert_eq!(next.world.float(P, "stats_restored"), 0.0);
+}
+
+// spec H2-16.7: the hub is Hexen II's: Quake's world keeps no clients when it leaves a level,
+// and clearing the hub forgets every level
+#[test]
+fn the_hub_is_hexen2s_and_clears() {
+    let mut quake = player(&ledge(), "", "", "");
+    let bytes = quake.progs.clone();
+    quake.world.builtins.mock.engine_mut().changelevel_issued = true;
+    quake.world.save_leaving_clients(&progs(&bytes)).unwrap();
+    assert_eq!(quake.world.host_state().hub, Hub::default());
+    let mut first = level();
+    leave_unit(&mut first);
+    let mut host = first.world.host_state();
+    assert_ne!(host.hub, Hub::default());
+    host.set_skill(3.0);
+    assert_eq!(host.cvars.value("skill"), Some(3.0));
+    host.clear_hub();
+    assert_eq!(host.hub, Hub::default());
 }
 
 // spec H2-16.4: a header or edict that does not read stops the load: another version, a
 // field missing, an edict number outside the array, a block with no brace, a block with no
-// number
+// number, whose failed read is looked at before its brace
 #[test]
 fn hexen2_level_state_errors() {
-    assert_eq!(LevelState::read(b"4\n"), Err(SaveError::Version(4)));
-    assert_eq!(LevelState::read(b"x"), Err(SaveError::Unreadable));
-    assert_eq!(LevelState::read(b"5\nc\n1\n"), Err(SaveError::Unreadable));
+    assert_eq!(SavedLevel::read(b"4\n"), Err(SaveError::Version(4)));
+    assert_eq!(SavedLevel::read(b"x"), Err(SaveError::Unreadable));
+    assert_eq!(SavedLevel::read(b"5\nc\n1\n"), Err(SaveError::Unreadable));
     let mut run = level();
     let bytes = run.progs.clone();
     let header = "5\nc\n1\ntest\n2\n";
@@ -322,23 +420,136 @@ fn hexen2_level_state_errors() {
         ("-2\n{\n}\n", SaveError::BadNumber(-2)),
         ("3\nx\n}\n", SaveError::NoBrace),
         ("{\n}\n", SaveError::Unreadable),
+        ("x\n}\n", SaveError::Unreadable),
     ] {
         let text = format!("{header}{styles}Effects: 0\n{edicts}");
-        let state = LevelState::read(text.as_bytes()).unwrap();
+        let state = SavedLevel::read(text.as_bytes()).unwrap();
         let result = run
             .world
             .restore_level(&progs(&bytes), &state, RestoreMode::Loadgame);
         assert_eq!(result, Err(error), "{edicts}");
     }
     let text = format!("{header}m\n");
-    let state = LevelState::read(text.as_bytes()).unwrap();
+    let state = SavedLevel::read(text.as_bytes()).unwrap();
     let result = run
         .world
         .restore_level(&progs(&bytes), &state, RestoreMode::Loadgame);
     assert_eq!(result, Err(SaveError::Unreadable));
     assert_eq!(
-        run.world
-            .restore_clients(&progs(&bytes), b"6\n", 0.0, &stamp()),
-        Err(SaveError::Version(6))
+        SaveError::Unreadable.to_string(),
+        "The game could not be loaded properly!"
+    );
+    assert_eq!(
+        SaveError::BadNumber(-2).to_string(),
+        "EDICT_NUM: bad number -2"
+    );
+    assert_eq!(SaveError::Run("ran".to_owned()).to_string(), "ran");
+}
+
+// spec H2-16.6: Hexen II's changelevel and changelevel2 take a start spot after the map and
+// print their use with no map; restart restore, in any case, restores the kept level
+#[test]
+fn hexen2_level_commands() {
+    let mut run = level();
+    let mut host = |text: &str| {
+        run.world.console(text);
+        let bytes = run.progs.clone();
+        run.world.execute_console(&progs(&bytes));
+        let printed: Vec<String> = run
+            .world
+            .take_console_output()
+            .iter()
+            .map(|line| String::from_utf8_lossy(line).into_owned())
+            .collect();
+        (run.world.take_host_command(), printed)
+    };
+    let level = |map: &str, spot: Option<&str>| HostCommand::Changelevel {
+        map: map.to_owned(),
+        spot: spot.map(str::to_owned),
+    };
+    let unit = |map: &str, spot: Option<&str>| HostCommand::Changelevel2 {
+        map: map.to_owned(),
+        spot: spot.map(str::to_owned),
+    };
+    assert_eq!(host("changelevel demo2\n").0, Some(level("demo2", None)));
+    assert_eq!(
+        host("changelevel demo2 spot2 x\n").0,
+        Some(level("demo2", Some("spot2")))
+    );
+    assert_eq!(
+        host("changelevel2 demo1 1\n").0,
+        Some(unit("demo1", Some("1")))
+    );
+    assert_eq!(host("changelevel2 demo1\n").0, Some(unit("demo1", None)));
+    assert_eq!(
+        host("changelevel\n"),
+        (
+            None,
+            vec!["changelevel <levelname> : continue game on a new level".to_owned()]
+        )
+    );
+    assert_eq!(
+        host("changelevel2\n"),
+        (
+            None,
+            vec!["changelevel2 <levelname> : continue game on a new level in the unit".to_owned()]
+        )
+    );
+    let restart = |from| Some(HostCommand::Restart(from));
+    assert_eq!(host("restart RESTORE\n").0, restart(RestartFrom::Saved));
+    assert_eq!(host("restart restore x\n").0, restart(RestartFrom::Map));
+    assert_eq!(host("restart now\n").0, restart(RestartFrom::Map));
+    assert_eq!(host("restart\n").0, restart(RestartFrom::Map));
+    assert_eq!(
+        level("e1", Some("s")).to_string(),
+        "changelevel e1 s",
+        "as the console reads it"
+    );
+    assert_eq!(unit("e1", None).to_string(), "changelevel2 e1");
+    assert_eq!(
+        HostCommand::Restart(RestartFrom::Saved).to_string(),
+        "restart restore"
+    );
+}
+
+// spec H2-16.4: an edict read is cleared first but the world's, which keeps what the block
+// does not name; a modelindex is found again only when the edict has both a modelindex and a
+// model
+#[test]
+fn hexen2_level_state_clears_all_but_the_world() {
+    let mut run = level();
+    let bytes = run.progs.clone();
+    run.world.set_float_field(0, "health", 7.0);
+    run.world.set_float_field(FIRST, "armorvalue", 7.0);
+    let header = "5\nc\n1\ntest\n2\n";
+    let styles = "m\n".repeat(64);
+    let edicts = format!(
+        "0\n{{\n\"classname\" \"worldspawn\"\n}}\n{FIRST}\n{{\n\"classname\" \"thing\"\n\
+         \"model\" \"maps/test.bsp\"\n}}\n"
+    );
+    let text = format!("{header}{styles}Effects: 0\n{edicts}");
+    let state = SavedLevel::read(text.as_bytes()).unwrap();
+    run.world
+        .restore_level(&progs(&bytes), &state, RestoreMode::Loadgame)
+        .unwrap();
+    assert_eq!(run.world.float(0, "health"), 7.0);
+    assert_eq!(run.world.float(FIRST, "armorvalue"), 0.0);
+    assert_eq!(run.world.float(FIRST, "modelindex"), 0.0);
+}
+
+// spec H2-16.1: the world's start spot is the one it was spawned with, empty for none
+// spec H2-16.2: a carriage return in the level's name is a space in the comment
+#[test]
+fn hexen2_startspot_and_comment() {
+    let mut from = level();
+    let next = next_level(SOURCE, "", &mut from);
+    assert_eq!(next.world.startspot(), "spot");
+    assert_eq!(from.world.startspot(), "");
+    let source = SOURCE.replace("\"Hub\"", "\"H\\rub\"");
+    let mut run = hexen2_run(&source, &entity("thing", "0 0 64", ""));
+    let text = saved(&mut run, GamestateScope::Level(&stamp()));
+    assert_eq!(
+        text.lines().nth(1),
+        Some("H_ub_________________01/02/2026_10:30__")
     );
 }

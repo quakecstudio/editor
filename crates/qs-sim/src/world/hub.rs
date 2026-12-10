@@ -11,7 +11,9 @@
 
 use qc_builtins::hexen2_effects::Effects;
 use qc_edict::EdictNumber;
-use qc_progs::Progs;
+use std::collections::BTreeMap;
+
+use qc_progs::{Game, Progs};
 use qc_types::{PROGS_OFS_PARM0, Slot};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{RunError, ServerState};
@@ -35,11 +37,61 @@ const COMMENT_TIME_AT: usize = 21;
 
 /// What `SaveGamestate` writes (H2-16.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GamestateScope {
-    /// The level, `<map>.gip`: its header, light styles, effects, globals and edicts.
-    Level,
+pub enum GamestateScope<'a> {
+    /// The level, `<map>.gip`: its header with the time `stamp`, light styles, effects,
+    /// globals and edicts.
+    Level(&'a SaveStamp),
     /// Its clients, `clients.gip`: the active clients' edicts alone.
     Clients,
+}
+
+/// What Hexen II keeps in its user directory between the levels of a unit (H2-16.7): each
+/// level left with `changelevel2`, `<map>.gip`; the clients' last state, `clients.gip`; and
+/// `old_svtime`, the time the last level was left at. The host keeps it with the rest of
+/// [`super::HostState`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hub {
+    levels: BTreeMap<String, Vec<u8>>,
+    clients: Option<Vec<u8>>,
+    left_at: f64,
+}
+
+/// Which level command brought the clients to a level whose state the hub may keep
+/// (H2-16.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    /// `changelevel2`: `LoadGamestate (level, startspot, 0)`.
+    Unit,
+    /// `restart restore`: `LoadGamestate (mapname, startspot, 3)`.
+    Restore,
+}
+
+/// The clients' state a level restores each client from as it enters (H2-16.7), and
+/// `RestoreClients`' `time_diff`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Arriving {
+    clients: Vec<u8>,
+    time_diff: f64,
+}
+
+impl super::HostState {
+    /// `Host_RemoveGIPFiles`: every level and the clients the hub kept, gone, as a new game,
+    /// a loaded one and a disconnect have it (H2-16.7).
+    pub fn clear_hub(&mut self) {
+        self.hub = Hub::default();
+    }
+
+    /// The state the hub kept of the level `map`, `<map>.gip`; `None` for none.
+    #[must_use]
+    pub fn saved_level(&self, map: &str) -> Option<&[u8]> {
+        self.hub.levels.get(map).map(Vec::as_slice)
+    }
+
+    /// `Cvar_SetValue ("skill", sk)`: the skill a saved level's header sets before its map
+    /// spawns (H2-16.4).
+    pub fn set_skill(&mut self, skill: f32) {
+        self.cvars.set("skill", &format_f(f64::from(skill)));
+    }
 }
 
 /// What `LoadGamestate` restores for, its `ClientsMode` (H2-16.4).
@@ -80,7 +132,7 @@ impl SaveStamp {
 
 /// A level's state as `LoadGamestate` reads its header, before the map is spawned (H2-16.4).
 #[derive(Clone, Debug, PartialEq)]
-pub struct LevelState {
+pub struct SavedLevel {
     /// The skill, which the host sets before it spawns the map.
     pub skill: f32,
     /// The map to spawn.
@@ -91,7 +143,7 @@ pub struct LevelState {
     body: Vec<u8>,
 }
 
-impl LevelState {
+impl SavedLevel {
     /// `LoadGamestate`'s header (H2-16.4): `%i\n` the version, then `%s\n` the comment,
     /// `%f\n` the skill, `%s\n` the map and `%f\n` the time.
     ///
@@ -145,7 +197,7 @@ impl World {
         &self.startspot
     }
 
-    /// `SaveGamestate` (H2-16.2): the version; for the level, the comment with `stamp`, the
+    /// `SaveGamestate` (H2-16.2): the version; for the level, the comment with its stamp, the
     /// skill, the map, the time, the light styles, the effects, `-1` and the globals; then
     /// `%i` and `ED_Write` of each edict from 1 below `num_edicts` (the level) or of each
     /// active client's (its clients), but one flagged `FL_ARCHIVE_OVERRIDE`.
@@ -157,12 +209,11 @@ impl World {
     pub fn save_gamestate(
         &mut self,
         progs: &Progs<'_>,
-        scope: GamestateScope,
-        stamp: &SaveStamp,
+        scope: GamestateScope<'_>,
     ) -> Result<Vec<u8>, SaveError> {
         let mut out = format!("{SAVEGAME_VERSION}\n").into_bytes();
         let end = match scope {
-            GamestateScope::Level => {
+            GamestateScope::Level(stamp) => {
                 let mut comment = self.hexen2_comment(progs, stamp);
                 comment.push(b'\n');
                 out.extend_from_slice(&comment);
@@ -195,7 +246,7 @@ impl World {
                 continue;
             }
             let write = match scope {
-                GamestateScope::Level => true,
+                GamestateScope::Level(_) => true,
                 GamestateScope::Clients => {
                     let active = ClientId::new(client)
                         .is_some_and(|id| self.builtins.messages.clients.is_active(id));
@@ -223,7 +274,7 @@ impl World {
     pub fn restore_level(
         &mut self,
         progs: &Progs<'_>,
-        state: &LevelState,
+        state: &SavedLevel,
         mode: RestoreMode,
     ) -> Result<(), SaveError> {
         let mut scan = Scan::new(&state.body);
@@ -239,7 +290,7 @@ impl World {
             *slot = Some(String::from_utf8_lossy(style).into_owned());
         }
         engine.effects = Effects::load(&mut scan).map_err(SaveError::Effects)?;
-        self.read_edicts(progs, scan.rest(), mode)?;
+        self.read_edicts(progs, scan.rest(), mode, None)?;
         let time = f64::from(state.time);
         match mode {
             RestoreMode::Changelevel => {
@@ -257,40 +308,110 @@ impl World {
         Ok(())
     }
 
-    /// `RestoreClients` (H2-16.5): the clients file read back, `LoadGamestate(NULL, NULL, 1)`;
-    /// then for each active client its edict's `team`, `netname` and `playerclass`, its parms,
-    /// `time`, `self` and `PARM0` the time since the level was left, `time_diff`, and
-    /// `ClientReEnter`; then the clients written again, which is returned.
+    /// Hexen II's `Host_Changelevel2_f` before it spawns the next level (H2-16.7):
+    /// `old_svtime = sv.time;` and the level kept in the hub as `<map>.gip`,
+    /// `SaveGamestate (false)`, its comment stamped `stamp`.
     ///
     /// # Errors
     ///
-    /// [`SaveError`] for a file that does not read, and [`SaveError::Run`] for a
-    /// `ClientReEnter` that fails.
-    pub fn restore_clients(
+    /// [`SaveError`] for a level [`World::save_gamestate`] cannot write.
+    pub fn save_unit_level(
         &mut self,
         progs: &Progs<'_>,
-        clients: &[u8],
-        time_diff: f64,
         stamp: &SaveStamp,
-    ) -> Result<Vec<u8>, SaveError> {
-        let mut scan = Scan::new(clients);
+    ) -> Result<(), SaveError> {
+        let text = self.save_gamestate(progs, GamestateScope::Level(stamp))?;
+        self.hub.left_at = self.time();
+        self.hub.levels.insert(self.map.clone(), text);
+        Ok(())
+    }
+
+    /// `SV_SpawnServer`'s first step as Hexen II leaves this level for another (H2-16.7):
+    /// `if (svs.changelevel_issued) SaveGamestate(true);`, the clients kept in the hub as
+    /// `clients.gip` when the progs asked for the level change. Nothing in another game.
+    ///
+    /// # Errors
+    ///
+    /// [`SaveError`] for a client [`World::save_gamestate`] cannot write.
+    pub fn save_leaving_clients(&mut self, progs: &Progs<'_>) -> Result<(), SaveError> {
+        if self.game() != Game::Hexen2 || !self.builtins.mock.engine().changelevel_issued {
+            return Ok(());
+        }
+        let text = self.save_gamestate(progs, GamestateScope::Clients)?;
+        self.hub.clients = Some(text);
+        Ok(())
+    }
+
+    /// This newly spawned level reached by `arrival` (H2-16.7). With `state`, the hub's
+    /// `<map>.gip` read before the map spawned, the level is restored as
+    /// `LoadGamestate (level, startspot, 0)` or `(mapname, startspot, 3)` restores it
+    /// ([`World::restore_level`]), and `time_diff` is `sv.time - old_svtime`, or 0 for
+    /// `restart restore`; without, as `RestoreClients (0)` after `SV_SpawnServer`, it is
+    /// `sv.time - old_svtime`. Each client is then restored from the hub's `clients.gip` as it
+    /// enters ([`World::connect`]); with none kept, `LoadGamestate (NULL, NULL, 1)` opens no
+    /// file and no client is.
+    ///
+    /// # Errors
+    ///
+    /// [`SaveError`] for a level that does not read.
+    pub fn arrive(
+        &mut self,
+        progs: &Progs<'_>,
+        state: Option<&SavedLevel>,
+        arrival: Arrival,
+    ) -> Result<(), SaveError> {
+        let time_diff = match (state, arrival) {
+            (Some(state), Arrival::Unit) => {
+                self.restore_level(progs, state, RestoreMode::Changelevel)?;
+                self.time() - self.hub.left_at
+            }
+            (Some(state), Arrival::Restore) => {
+                self.restore_level(progs, state, RestoreMode::Restart)?;
+                0.0
+            }
+            (None, _) => self.time() - self.hub.left_at,
+        };
+        self.arriving = self
+            .hub
+            .clients
+            .clone()
+            .map(|clients| Arriving { clients, time_diff });
+        Ok(())
+    }
+
+    /// `RestoreClients` for client `id` as it enters a level it arrived at (H2-16.5,
+    /// H2-16.7): its edict read back from the arriving clients' state,
+    /// `LoadGamestate(NULL, NULL, 1)`; then, when it is active, its edict's `team`,
+    /// `netname` and `playerclass`, its parms, `time`, `self` and `PARM0` the `time_diff`, and
+    /// `ClientReEnter`; then the clients written again to the hub, `SaveGamestate (true)`.
+    /// Nothing when the level was not arrived at.
+    pub(crate) fn restore_client(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+    ) -> Result<(), SaveError> {
+        let Some(arriving) = self.arriving.clone() else {
+            return Ok(());
+        };
+        let mut scan = Scan::new(&arriving.clients);
         read_version(&mut scan)?;
-        self.read_edicts(progs, scan.rest(), RestoreMode::Clients)?;
-        let active: Vec<_> = self
+        self.read_edicts(progs, scan.rest(), RestoreMode::Clients, Some(id.edict()))?;
+        let slot = self
             .builtins
             .messages
             .clients
-            .iter()
-            .filter(|(_, slot)| slot.is_active())
-            .map(|(id, slot)| (id, slot.name.clone(), slot.colors, slot.spawn_parms))
-            .collect();
-        for (id, name, colors, parms) in active {
+            .get(id)
+            .filter(|slot| slot.is_active())
+            .map(|slot| (slot.name.clone(), slot.colors, slot.spawn_parms));
+        if let Some((name, colors, parms)) = slot {
             let name = self.make_string(name);
             let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
-            call.hexen2_reenter(id, name, colors, parms, time_diff)
+            call.hexen2_reenter(id, name, colors, parms, arriving.time_diff)
                 .map_err(|error| SaveError::Run(error.to_string()))?;
         }
-        self.save_gamestate(progs, GamestateScope::Clients, stamp)
+        let text = self.save_gamestate(progs, GamestateScope::Clients)?;
+        self.hub.clients = Some(text);
+        Ok(())
     }
 
     /// `*sv_globals.serverflags = svs.serverflags;`, the flags the level left kept.
@@ -333,6 +454,7 @@ impl World {
         progs: &Progs<'_>,
         text: &[u8],
         mode: RestoreMode,
+        only: Option<usize>,
     ) -> Result<(), SaveError> {
         let mut rest = text;
         let mut entnum = None;
@@ -360,6 +482,9 @@ impl World {
                     let startspot = self.make_string(self.startspot.clone().into_bytes());
                     self.set_global("startspot", Slot::from_i32(startspot));
                 }
+                // H2-16.7: a client entering reads its own edict alone.
+                Some(number)
+                    if only.is_some_and(|only| usize::try_from(number).ok() != Some(only)) => {}
                 Some(number) => self.read_edict(progs, &mut parser, number, mode)?,
                 None => return Err(SaveError::Unreadable),
             }

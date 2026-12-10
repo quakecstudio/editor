@@ -12,7 +12,8 @@ use qs_bsp::ConsolePrint;
 use qs_render::{Camera, Degrees, Look, SurfaceEffect, SurfaceSettings, Surfaces, TEXTURE_MODE};
 use qs_sim::debug::BreakpointEdit;
 use qs_sim::{
-    EdictChange, EditError, HostCommand, HostState, MapPlace, SpawnParms, World, WorldError,
+    Arrival, EdictChange, EditError, HostCommand, HostState, MapPlace, RestartFrom, SaveStamp,
+    SpawnParms, World, WorldError,
 };
 use serde_json::{Map, Value, json};
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -257,6 +258,11 @@ pub(crate) struct NextLevel {
     /// Whether the client disconnects first, as `map` has it, or goes on to the level
     /// (CLIENT-10.3).
     pub(crate) connection: Connection,
+    /// Hexen II's start spot (H2-16.1); `None` for none.
+    pub(crate) spot: Option<String>,
+    /// How Hexen II's clients come to a level whose state the hub may keep (H2-16.7);
+    /// `None` for a level spawned anew.
+    pub(crate) arrival: Option<Arrival>,
 }
 
 /// A response the game sends after the command's request was answered later.
@@ -535,49 +541,114 @@ impl Game {
             return Some(HostAction::Spawned(level));
         }
         let command = self.world.take_host_command()?;
+        // H2-16.7: `SV_SpawnServer` keeps the clients the progs' changelevel left with, and
+        // `changelevel2` the level; `map` disconnects first, which empties the hub.
+        let kept = self.with_progs(|game, progs| game.keep_in_hub(progs, &command));
+        match kept {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                self.fail(None, &error);
+                return None;
+            }
+            Err(error) => {
+                self.fail(None, &WorldError::Progs(error.message));
+                return None;
+            }
+        }
         // Made only when the progs asked for something: most frames ask for nothing, and the
         // state copies every setting and alias (#966).
-        let host = self.world.host_state();
+        let mut host = self.world.host_state();
+        let spot = Some(self.world.startspot().to_owned()).filter(|spot| !spot.is_empty());
         let action = match command {
-            HostCommand::Restart => HostAction::Level(NextLevel {
+            HostCommand::Restart(from) => HostAction::Level(NextLevel {
                 map: self.world.map().to_owned(),
                 carried: self.world.carried(),
                 host,
                 connection: Connection::Restarted,
+                // H2-16.6: `restart` keeps `sv.startspot`.
+                spot,
+                arrival: match from {
+                    RestartFrom::Map => None,
+                    RestartFrom::Saved => Some(Arrival::Restore),
+                },
             }),
             // PHYS-13.6: a new game, carrying nothing.
             HostCommand::Map(map) if self.world.game() != GameKind::QuakeWorld => {
+                host.clear_hub();
                 HostAction::Level(NextLevel {
                     map,
                     carried: None,
                     host,
                     connection: Connection::New,
+                    spot: None,
+                    arrival: None,
                 })
             }
             // QW-22.3: QuakeWorld's `map` keeps the clients and their parms, as `changelevel`.
-            HostCommand::Map(map) | HostCommand::Changelevel(map) => {
-                let kept = self
-                    .with_progs(|game, progs| game.world.save_spawn_parms(progs))
-                    .map_err(|error| WorldError::Progs(error.message))
-                    .and_then(|kept| kept);
-                match kept {
-                    Ok(kept) => HostAction::Level(NextLevel {
-                        map,
-                        carried: Some(kept),
-                        host,
-                        connection: Connection::Changed,
-                    }),
-                    Err(error) => {
-                        self.fail(None, &error);
-                        return None;
-                    }
-                }
+            HostCommand::Map(map) => self.change_level(map, host, None, None)?,
+            HostCommand::Changelevel { map, spot } => self.change_level(map, host, spot, None)?,
+            HostCommand::Changelevel2 { map, spot } => {
+                self.change_level(map, host, spot, Some(Arrival::Unit))?
             }
             HostCommand::Save(name) => HostAction::Save(name),
             HostCommand::Load(name) => HostAction::Load(name),
             HostCommand::Quit => HostAction::Quit,
         };
         Some(action)
+    }
+
+    /// `changelevel` to `map` (PHYS-10.4): the next level with the parms `SV_SaveSpawnparms`
+    /// keeps, at Hexen II's start spot `spot`, reached by `arrival`. A level change whose
+    /// `SetChangeParms` fails stops the game instead.
+    fn change_level(
+        &mut self,
+        map: String,
+        host: HostState,
+        spot: Option<String>,
+        arrival: Option<Arrival>,
+    ) -> Option<HostAction> {
+        let kept = self
+            .with_progs(|game, progs| game.world.save_spawn_parms(progs))
+            .map_err(|error| WorldError::Progs(error.message))
+            .and_then(|kept| kept);
+        match kept {
+            Ok(kept) => Some(HostAction::Level(NextLevel {
+                map,
+                carried: Some(kept),
+                host,
+                connection: Connection::Changed,
+                spot,
+                arrival,
+            })),
+            Err(error) => {
+                self.fail(None, &error);
+                None
+            }
+        }
+    }
+
+    /// What Hexen II's hub keeps as `command` leaves this level (H2-16.7): `changelevel2`
+    /// writes the level, stamped with the local time, and a change the progs asked for the
+    /// clients.
+    fn keep_in_hub(&mut self, progs: &Progs<'_>, command: &HostCommand) -> Result<(), WorldError> {
+        if let HostCommand::Changelevel2 { .. } = command {
+            self.world
+                .save_unit_level(progs, &local_stamp())
+                .map_err(WorldError::Hub)?;
+        }
+        match command {
+            HostCommand::Changelevel { .. }
+            | HostCommand::Changelevel2 { .. }
+            | HostCommand::Restart(_) => self
+                .world
+                .save_leaving_clients(progs)
+                .map_err(WorldError::Hub),
+            // `Host_Map_f`'s `CL_Disconnect ()` empties the hub before the server spawns.
+            HostCommand::Map(_)
+            | HostCommand::Save(_)
+            | HostCommand::Load(_)
+            | HostCommand::Quit => Ok(()),
+        }
     }
 
     /// The game saved, `save_game` (PHYS-10.5): its text, or why there is none, printed to
@@ -1480,6 +1551,20 @@ fn keyvalues(params: &Value) -> Vec<(String, String)> {
                 })
                 .collect()
         })
+}
+
+/// The local time `Sys_DateTimeString` gives, for the comment of a Hexen II level the hub
+/// keeps (H2-16.2).
+fn local_stamp() -> SaveStamp {
+    let now = jiff::ZonedDateTime::now();
+    let two = |value: i8| u8::try_from(value).unwrap_or_default();
+    SaveStamp::new(
+        two(now.month()),
+        two(now.day()),
+        u16::try_from(now.year()).unwrap_or_default(),
+        two(now.hour()),
+        two(now.minute()),
+    )
 }
 
 #[cfg(test)]

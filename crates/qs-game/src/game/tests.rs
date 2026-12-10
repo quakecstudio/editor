@@ -1828,6 +1828,8 @@ fn a_breakpoint_in_a_spawn_function_stops_the_next_level() {
         carried: None,
         host: world.host_state(),
         connection: Connection::New,
+        spot: None,
+        arrival: None,
     };
     let mut next = Game::new(world, bytes.clone(), Reporting::Bridge);
     next.set_lines(lines);
@@ -2140,6 +2142,8 @@ fn bots_wait_for_a_held_load() {
         carried: None,
         host: world.host_state(),
         connection: Connection::New,
+        spot: None,
+        arrival: None,
     };
     let mut next = Game::new(world, bytes.clone(), Reporting::Off);
     next.hold_load(held, level, "progs.dat");
@@ -2389,6 +2393,8 @@ fn local_players_wait_for_a_held_load() {
         carried: None,
         host: world.host_state(),
         connection: Connection::New,
+        spot: None,
+        arrival: None,
     };
     let mut next = Game::new(world, bytes.clone(), Reporting::Off);
     next.hold_load(held, level, "progs.dat");

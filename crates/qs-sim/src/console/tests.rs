@@ -9,7 +9,7 @@
 use qc_progs::{Game, Progs};
 
 use crate::world::tests::{Running, ledge, player, player_progs, running_from};
-use crate::world::{HostCommand, LoadOptions};
+use crate::world::{HostCommand, LoadOptions, RestartFrom};
 
 /// Runs `text` on `run`'s console and gives back what it printed, a line each.
 fn console(run: &mut Running, text: &str) -> Vec<String> {
@@ -290,7 +290,10 @@ fn host_commands_wait_for_the_host() {
     assert_eq!(host(&mut run, "map\n"), (None, Vec::new()));
     assert_eq!(
         host(&mut run, "changelevel e1m2\n").0,
-        Some(HostCommand::Changelevel("e1m2".to_owned()))
+        Some(HostCommand::Changelevel {
+            map: "e1m2".to_owned(),
+            spot: None
+        })
     );
     assert_eq!(
         host(&mut run, "changelevel a b\n"),
@@ -299,7 +302,10 @@ fn host_commands_wait_for_the_host() {
             vec!["changelevel <levelname> : continue game on a new level".to_owned()]
         )
     );
-    assert_eq!(host(&mut run, "restart\n").0, Some(HostCommand::Restart));
+    assert_eq!(
+        host(&mut run, "restart\n").0,
+        Some(HostCommand::Restart(RestartFrom::Map))
+    );
     assert_eq!(
         host(&mut run, "save s1\n").0,
         Some(HostCommand::Save("s1".to_owned()))

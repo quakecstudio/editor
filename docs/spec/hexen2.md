@@ -1458,6 +1458,32 @@ levels are grouped in units: leaving a level for another of its unit writes the 
   client's, the parms from its spawn parms, `time`, `self`, and `OFS_PARM0` to the time since
   the level was left, `sv.time - old_svtime`, or 0 for mode 3, and runs `ClientReEnter`. It
   then writes the clients again, `SaveGamestate (true)`.
+- **H2-16.6** Hexen II's `changelevel` and `changelevel2` print their use with fewer than two
+  words, `"changelevel <levelname> : continue game on a new level\n"` and `"changelevel2
+  <levelname> : continue game on a new level in the unit\n"`; otherwise the map is the
+  second word and the start spot the third, none with two words (`if (Cmd_Argc() == 2)
+  startspot = NULL;`), and any word after it is not read. `restart` with exactly the word
+  `restore`, in any case (`Cmd_Argc() == 2 && q_strcasecmp(Cmd_Argv(1),"restore") == 0`),
+  restores the level from its kept state, `LoadGamestate(mapname, startspot, 3)`; any other
+  `restart` spawns the map again with its start spot. `changelevel2` is Hexen II's alone.
+- **H2-16.7** The level states live in the user directory between levels, the hub:
+  `Host_Changelevel2_f` saves the spawn parms (`SV_SaveSpawnparms`, which in Hexen II keeps
+  only `serverflags`), sets `old_svtime = sv.time;`, writes the level, `SaveGamestate(false)`,
+  and then tries `LoadGamestate(level, startspot, 0)`; with no `<level>.gip` it spawns the map
+  and runs `RestoreClients (0)`. `SV_SpawnServer` first writes `clients.gip`, `if
+  (svs.changelevel_issued) SaveGamestate(true);`, so the clients are kept only when the
+  progs' `changelevel` builtin asked for the change, not for one typed at the console.
+  `restart restore` with no `<map>.gip` spawns the map and runs `RestoreClients (0)`.
+  `RestoreClients` with no `clients.gip` does nothing, `if (LoadGamestate(NULL, NULL, 1) !=
+  0) return;`. `Host_RemoveGIPFiles` empties the hub when the host starts, when a connected
+  client disconnects (`CL_Disconnect`, which `map` runs first), when a game is loaded and
+  for a new game from the menu. A client whose edict was restored keeps it when it spawns,
+  under `deathmatch` 0 (H2-13.3). QuakeC Studio restores each client as it enters: its own
+  edict is read from `clients.gip`, its `ClientReEnter` runs and the clients are written
+  again, before its spawn; with the one client of a single player game this is
+  `RestoreClients` as written, and each further local player is restored from the
+  `clients.gip` the level was arrived with, as id's restores every active client in one
+  call.
 
 ### Constants
 

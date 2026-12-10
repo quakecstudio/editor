@@ -2809,7 +2809,10 @@ fn a_level_change_carries_the_spawn_parms_and_serverflags() {
     first.frames(10, 0.1).unwrap();
     assert_eq!(
         first.world.take_host_command(),
-        Some(super::HostCommand::Changelevel("e1m2".to_owned()))
+        Some(super::HostCommand::Changelevel {
+            map: "e1m2".to_owned(),
+            spot: None
+        })
     );
     assert_eq!(first.world.take_host_command(), None, "taken once");
     let parsed = Progs::read(&first.progs).unwrap();
@@ -2843,7 +2846,7 @@ fn only_a_changelevel_with_one_argument_names_a_level() {
         run.world.execute_console(&Progs::read(&run.progs).unwrap());
         run.world.builtins.mock.engine_mut().command_buffer.clear();
         match run.world.take_host_command() {
-            Some(super::HostCommand::Changelevel(map)) => Some(map),
+            Some(super::HostCommand::Changelevel { map, .. }) => Some(map),
             _ => None,
         }
     };
@@ -2992,8 +2995,14 @@ fn restart_asks_for_this_level_again() {
         run.world.builtins.mock.engine_mut().command_buffer.clear();
         run.world.take_host_command()
     };
-    assert_eq!(take(b"restart\n"), Some(super::HostCommand::Restart));
-    assert_eq!(take(b"RESTART now\n"), Some(super::HostCommand::Restart));
+    assert_eq!(
+        take(b"restart\n"),
+        Some(super::HostCommand::Restart(super::RestartFrom::Map))
+    );
+    assert_eq!(
+        take(b"RESTART now\n"),
+        Some(super::HostCommand::Restart(super::RestartFrom::Map))
+    );
     assert_eq!(take(b"restarts\n"), None);
     assert_eq!(run.world.map(), "test");
     assert_eq!(run.world.carried(), None, "a new game");

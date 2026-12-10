@@ -33,7 +33,7 @@ use crate::settings::{QUAKEWORLD_SERVER_SETTINGS, registered_settings};
 use crate::spawn::ParseRules;
 use crate::world::LocalConsole;
 use crate::world::quakeworld::operator::USERINFO_SETTINGS;
-use crate::world::{ClientCommand, HostCommand, RawState as _, World, WorldError};
+use crate::world::{ClientCommand, HostCommand, RawState as _, RestartFrom, World, WorldError};
 
 /// `VERSION` (`WinQuake/quakedef.h`), which `version` and `status` print.
 pub(crate) const VERSION: &str = "1.09";
@@ -156,8 +156,10 @@ const QUAKEWORLD_COMMANDS: [&str; 22] = [
 /// Every command's name `game`'s console runs, the server's and the client's (CON-6.1), in
 /// `strcmp` order, as QuakeSpasm's `Cmd_AddCommand` keeps its list, each once.
 fn command_names(game: Game) -> Vec<String> {
-    let quake_world: &[&str] = match game {
-        Game::Quake | Game::Hexen2 => &[],
+    let own: &[&str] = match game {
+        Game::Quake => &[],
+        // H2-16.6: Hexen II's own level command.
+        Game::Hexen2 => &["changelevel2"],
         Game::QuakeWorld => &QUAKEWORLD_COMMANDS,
     };
     let client_world = match game {
@@ -170,7 +172,7 @@ fn command_names(game: Game) -> Vec<String> {
         .chain(client_world.iter().map(|(name, _)| name))
         .chain(&KEY_COMMANDS)
         .chain(&DEMO_COMMANDS)
-        .chain(quake_world)
+        .chain(own)
         .map(|name| (*name).to_owned())
         .collect();
     for (button, _) in Button::ALL {
@@ -199,8 +201,8 @@ pub enum ConsoleName {
 
 impl ConsoleName {
     /// The commands whose word after them is a level's name (`Host_Map_f`,
-    /// `Host_Changelevel_f`).
-    pub const LEVEL_COMMANDS: [&'static str; 2] = ["map", "changelevel"];
+    /// `Host_Changelevel_f`, Hexen II's `Host_Changelevel2_f`).
+    pub const LEVEL_COMMANDS: [&'static str; 3] = ["map", "changelevel", "changelevel2"];
 
     /// Every command `game`'s console runs in name order, then every setting its host
     /// registers in name order: the order Tab completes in (CON-4.3). QuakeWorld's settings
@@ -705,13 +707,20 @@ impl World {
             }
             "map" if words.argv.len() >= 2 => return Flow::Host(HostCommand::Map(arg(1))),
             "map" => {}
+            // H2-16.6: Hexen II's level commands take a start spot after the map.
+            "changelevel" | "changelevel2" | "restart" if self.game() == Game::Hexen2 => {
+                return self.hexen2_level_command(&name, &words);
+            }
             "changelevel" if words.argv.len() == 2 => {
-                return Flow::Host(HostCommand::Changelevel(arg(1)));
+                return Flow::Host(HostCommand::Changelevel {
+                    map: arg(1),
+                    spot: None,
+                });
             }
             "changelevel" => {
                 self.print("changelevel <levelname> : continue game on a new level\n");
             }
-            "restart" => return Flow::Host(HostCommand::Restart),
+            "restart" => return Flow::Host(HostCommand::Restart(RestartFrom::Map)),
             "save" if words.argv.len() == 2 && arg(1).contains("..") => {
                 self.print("Relative pathnames are not allowed.\n");
             }
@@ -1060,6 +1069,40 @@ impl World {
         } else {
             let max = self.maxplayers().get();
             self.print(format!("\"maxplayers\" is \"{max}\"\n"));
+        }
+    }
+
+    /// Hexen II's `Host_Changelevel_f`, `Host_Changelevel2_f` and `Host_Restart_f` (H2-16.6):
+    /// `changelevel` and `changelevel2` take the map and, after it, a start spot, and print
+    /// their use with no map; `restart restore`, the word in any case, restores the level's
+    /// kept state, any other `restart` spawns the map.
+    fn hexen2_level_command(&mut self, name: &str, words: &Words) -> Flow {
+        let word = |n: usize| {
+            words
+                .argv
+                .get(n)
+                .map(|w| String::from_utf8_lossy(w).into_owned())
+        };
+        let restore = words.argv.len() == 2
+            && words
+                .argv
+                .get(1)
+                .is_some_and(|w| w.eq_ignore_ascii_case(b"restore"));
+        match (name, word(1)) {
+            ("restart", _) if restore => Flow::Host(HostCommand::Restart(RestartFrom::Saved)),
+            ("restart", _) => Flow::Host(HostCommand::Restart(RestartFrom::Map)),
+            ("changelevel2", Some(map)) => {
+                Flow::Host(HostCommand::Changelevel2 { map, spot: word(2) })
+            }
+            ("changelevel2", None) => {
+                self.print("changelevel2 <levelname> : continue game on a new level in the unit\n");
+                Flow::Next
+            }
+            (_, Some(map)) => Flow::Host(HostCommand::Changelevel { map, spot: word(2) }),
+            (_, None) => {
+                self.print("changelevel <levelname> : continue game on a new level\n");
+                Flow::Next
+            }
         }
     }
 

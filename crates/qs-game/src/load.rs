@@ -29,7 +29,10 @@ use qs_sim::localization::{Localization, RRE_LOC_FILE};
 use qs_sim::quakeworld_client::Collision;
 use qs_sim::rerelease::patch_builtins;
 use qs_sim::spawn::LoadError;
-use qs_sim::{ClientId, HostState, LoadOptions, Room, SaveGame, SpawnParms, World, WorldError};
+use qs_sim::{
+    Arrival, ClientId, HostState, LoadOptions, Room, SaveGame, SavedLevel, SpawnParms, World,
+    WorldError,
+};
 use qs_vfs::zip::Zip;
 use qs_vfs::{Element, FS_GAMENAME, LoadedFile, QW_GAMENAME, StdFs, Vfs};
 use qs_wad::MapWad;
@@ -700,7 +703,9 @@ impl Args {
                         return Acted::Stay;
                     }
                 };
-                let host = game.world().host_state();
+                let mut host = game.world().host_state();
+                // H2-16.7: `Host_Loadgame_f` empties Hexen II's hub.
+                host.clear_hub();
                 // `Host_Loadgame_f`: "`CL_Disconnect_f ();`" first.
                 demos.before_level(Connection::New, game, client);
                 let recorder = Some(demos.recorder());
@@ -708,7 +713,7 @@ impl Args {
                     &save.map,
                     None,
                     Start::Kept(Box::new(host)),
-                    (Some(&save), None),
+                    (Some(&save), None, Entry::default()),
                     recorder,
                 ) {
                     Ok(loaded) => Acted::Load(Box::new(loaded)),
@@ -731,11 +736,15 @@ impl Args {
         watched: Option<Watched>,
         recorder: &mut DemoRecorder,
     ) -> Acted {
+        let entry = Entry {
+            spot: next.spot,
+            arrival: next.arrival,
+        };
         match self.load_map(
             &next.map,
             next.carried,
             Start::Kept(Box::new(next.host)),
-            (None, watched),
+            (None, watched, entry),
             Some(recorder),
         ) {
             Ok(loaded) => Acted::Load(Box::new(loaded)),
@@ -816,7 +825,7 @@ impl Args {
             &self.map,
             None,
             Start::New(startup),
-            (None, None),
+            (None, None, Entry::default()),
             Some(demos.recorder()),
         )?;
         // QW-15.8: what the startup printed is still shown after the level is read again.
@@ -828,7 +837,7 @@ impl Args {
                 &self.map,
                 None,
                 Start::Kept(Box::new(host)),
-                (None, None),
+                (None, None, Entry::default()),
                 Some(demos.recorder()),
             )?;
             for line in printed {
@@ -868,7 +877,7 @@ impl Args {
         map: &str,
         carried: Option<SpawnParms>,
         host: Start,
-        (save, watched): (Option<&SaveGame>, Option<Watched>),
+        (save, watched, entry): (Option<&SaveGame>, Option<Watched>, Entry),
         recorder: Option<&mut DemoRecorder>,
     ) -> Result<Loaded, Error> {
         let map = map.to_owned();
@@ -883,7 +892,20 @@ impl Args {
             .and_then(|values| <[f32; 4]>::try_from(values).ok());
         let look = self.look.look();
         let gamma = self.gamma.unwrap_or_else(|| look.gamma());
-        let (host, mut startup) = host.host_and_startup();
+        let (mut host, mut startup) = host.host_and_startup();
+        // H2-16.4: a level the hub kept is read before its map spawns, at the skill it was
+        // left at.
+        let kept_level = match (&entry.arrival, host.as_ref()) {
+            (Some(_), Some(host)) => host
+                .saved_level(&map)
+                .map(SavedLevel::read)
+                .transpose()
+                .map_err(|e| Error::Load(e.to_string()))?,
+            _ => None,
+        };
+        if let (Some(level), Some(host)) = (&kept_level, host.as_mut()) {
+            host.set_skill(level.skill);
+        }
         let gamedir = self.quake_world_gamedir(host.as_ref(), &mut startup);
         self.warn_after_startup(host.as_ref(), &mut startup);
         // QW-15.1: QuakeWorld's search path, `id1`, `qw` and the gamedir; else Quake's.
@@ -1026,8 +1048,8 @@ impl Args {
             basedir: self.base_dir_name(),
             // QW-18.2: `snap`'s uploads, on the disk under the working directory.
             files: qs_sim::Files::new(Rc::new(DiskFiles)),
-            // H2-16.1: only Hexen II's `changelevel` names a start spot.
-            startspot: None,
+            // H2-16.1: only Hexen II's level commands name a start spot.
+            startspot: entry.spot.clone(),
         };
         // BRIDGE-3.4, WORLD-9.4: the line of each statement, from the `.lno` beside the progs when
         // it is one for this progs (LNO-4.1).
@@ -1091,6 +1113,13 @@ impl Args {
             if let Some(save) = save {
                 world
                     .restore(&progs, save)
+                    .map_err(|e| Error::Load(e.to_string()))?;
+            }
+            // H2-16.7: a level of the unit is restored over the settled map, and its clients
+            // as they enter.
+            if let Some(arrival) = entry.arrival {
+                world
+                    .arrive(&progs, kept_level.as_ref(), arrival)
                     .map_err(|e| Error::Load(e.to_string()))?;
             }
             // QW-21.16: a QuakeWorld client connects itself once it is made.
@@ -1377,6 +1406,14 @@ impl Start {
     }
 }
 
+/// How a level is entered: Hexen II's start spot (H2-16.1) and how its clients come to a
+/// level the hub may keep (H2-16.7). The default is a level spawned anew with no spot.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Entry {
+    pub(crate) spot: Option<String>,
+    pub(crate) arrival: Option<Arrival>,
+}
+
 /// What QuakeWorld's `Host_Init` adds after its startup text (QW-15.11).
 const WARNCMD_ON: &[u8] = b"\ncl_warncmd 1\n";
 
@@ -1397,7 +1434,8 @@ pub(crate) fn load_failure(progs: &Progs<'_>, lines: &[i32], error: &WorldError)
         WorldError::Spawn(LoadError::Run(run)) | WorldError::Frame(run) => run,
         WorldError::Spawn(LoadError::Spawn(_))
         | WorldError::Progs(_)
-        | WorldError::MissingModel(_) => {
+        | WorldError::MissingModel(_)
+        | WorldError::Hub(_) => {
             return error.to_string();
         }
     };

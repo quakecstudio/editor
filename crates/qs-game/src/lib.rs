@@ -57,7 +57,7 @@ impl args::Args {
                 &args.map,
                 None,
                 Start::New(Startup::Bare),
-                (None, None),
+                (None, None, load::Entry::default()),
                 None,
             )?;
             let line = loaded.timerefresh(start.elapsed(), eye)?;
@@ -80,7 +80,7 @@ impl args::Args {
                 &script.map,
                 None,
                 Start::New(Startup::Bare),
-                (None, None),
+                (None, None, load::Entry::default()),
                 None,
             )?;
             // BOT-9.3: the bots the command line asks for, as the first map brings them in.

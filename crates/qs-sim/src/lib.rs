@@ -58,10 +58,11 @@ pub use qc_builtins::mock::EngineProfile;
 pub use qc_edict::EdictNumber;
 pub use spawn::ParseRules;
 pub use world::{
-    BOT_NAMES, Body, BotChange, BotSkill, CLIENT_EDICT, Callback, Change, ChangeKind, Cheats,
-    ClientCommand, EdictChange, EditError, Entity, EvalError, FIRE_MAX_SECONDS, FIRE_SECONDS,
-    FileRefused, Files, FireBy, FireError, FireOptions, FireTrace, HostCommand, HostState,
-    KeyFocus, LineHit, LoadOptions, MapPlace, MemoryFiles, Migration, NamedValue, QcValue,
-    RawState, Reason, Room, SAVEGAME_VERSION, SaveError, SaveGame, ServerFiles, Signon, SpawnParms,
-    State, SwapError, TraceEnd, TraceEvent, Tracking, World, WorldError, command_words, read_state,
+    Arrival, BOT_NAMES, Body, BotChange, BotSkill, CLIENT_EDICT, Callback, Change, ChangeKind,
+    Cheats, ClientCommand, EdictChange, EditError, Entity, EvalError, FIRE_MAX_SECONDS,
+    FIRE_SECONDS, FileRefused, Files, FireBy, FireError, FireOptions, FireTrace, GamestateScope,
+    HostCommand, HostState, Hub, KeyFocus, LineHit, LoadOptions, MapPlace, MemoryFiles, Migration,
+    NamedValue, QcValue, RawState, Reason, RestartFrom, RestoreMode, Room, SAVEGAME_VERSION,
+    SaveError, SaveGame, SaveStamp, SavedLevel, ServerFiles, Signon, SpawnParms, State, SwapError,
+    TraceEnd, TraceEvent, Tracking, World, WorldError, command_words, read_state,
 };

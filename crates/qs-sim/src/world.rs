@@ -94,6 +94,8 @@ pub enum WorldError {
     Frame(RunError),
     /// QuakeWorld's server found no such model to check, which crashes id's (QW-13.8).
     MissingModel(&'static str),
+    /// Hexen II's level states could not be written to or read from the hub (H2-16.7).
+    Hub(SaveError),
 }
 
 impl core::fmt::Display for WorldError {
@@ -108,6 +110,7 @@ impl core::fmt::Display for WorldError {
             Self::MissingModel(name) => {
                 write!(f, "QuakeWorld's server cannot start without {name}")
             }
+            Self::Hub(error) => write!(f, "{error}"),
         }
     }
 }
@@ -188,6 +191,10 @@ pub struct World {
     map: String,
     /// Hexen II's `sv.startspot` (H2-16.1): empty for none.
     startspot: String,
+    /// What Hexen II keeps between the levels of a unit (H2-16.7).
+    hub: hub::Hub,
+    /// The clients' state each client is restored from as it enters (H2-16.7).
+    arriving: Option<hub::Arriving>,
     /// The edict each of the map's entities became, for the editor's live edits (MAP-12).
     map_entities: map_entities::MapEntities,
     /// The map's entities waiting to spawn, from [`World::prepare`] until
@@ -319,6 +326,8 @@ pub struct HostState {
     protocol: ProtocolVersion,
     /// QuakeWorld's server clocks and `svs.spawncount` (QW-7.1).
     quakeworld: QuakeWorldServer,
+    /// Hexen II's levels and clients kept between the levels of a unit (H2-16.7).
+    hub: hub::Hub,
 }
 
 impl HostState {
@@ -347,10 +356,25 @@ pub enum Signon {
 /// A command the progs leave for the host with `localcmd` or `changelevel`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostCommand {
-    /// `changelevel <map>`: the next level (PHYS-10.4).
-    Changelevel(String),
-    /// `restart`: this level again, as single player's `respawn` asks (PHYS-10.6).
-    Restart,
+    /// `changelevel <map>`: the next level (PHYS-10.4); in Hexen II `changelevel <map>
+    /// [<spot>]`, a new unit, with the start spot it names (H2-16.6).
+    Changelevel {
+        /// The next level's map.
+        map: String,
+        /// Hexen II's start spot; `None` for none.
+        spot: Option<String>,
+    },
+    /// Hexen II's `changelevel2 <map> [<spot>]`: a level of the same unit, whose state is
+    /// kept (H2-16.6).
+    Changelevel2 {
+        /// The next level's map.
+        map: String,
+        /// The start spot; `None` for none.
+        spot: Option<String>,
+    },
+    /// `restart`: this level again, as single player's `respawn` asks (PHYS-10.6); Hexen II's
+    /// `restart restore` from the level's kept state (H2-16.6).
+    Restart(RestartFrom),
     /// `map <map>`: a new game on the map, carrying nothing (PHYS-13.6).
     Map(String),
     /// `save <name>`: the game saved as `<name>.sav` (PHYS-10.5, PHYS-13.6).
@@ -365,13 +389,41 @@ impl core::fmt::Display for HostCommand {
     /// The command as the console reads it.
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Changelevel(map) => write!(f, "changelevel {map}"),
-            Self::Restart => f.write_str("restart"),
+            Self::Changelevel { map, spot } => write_level(f, "changelevel", map, spot.as_deref()),
+            Self::Changelevel2 { map, spot } => {
+                write_level(f, "changelevel2", map, spot.as_deref())
+            }
+            Self::Restart(RestartFrom::Map) => f.write_str("restart"),
+            Self::Restart(RestartFrom::Saved) => f.write_str("restart restore"),
             Self::Map(map) => write!(f, "map {map}"),
             Self::Save(name) => write!(f, "save {name}"),
             Self::Load(name) => write!(f, "load {name}"),
             Self::Quit => f.write_str("quit"),
         }
+    }
+}
+
+/// What `restart` starts the level from (PHYS-10.6, H2-16.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestartFrom {
+    /// The map, spawned again.
+    Map,
+    /// Hexen II's `restart restore`: the level's kept state, `LoadGamestate (mapname,
+    /// startspot, 3)`, or the map when there is none.
+    Saved,
+}
+
+/// A level command as the console reads it: its name, the map and a start spot if any.
+fn write_level(
+    f: &mut core::fmt::Formatter<'_>,
+    command: &str,
+    map: &str,
+    spot: Option<&str>,
+) -> core::fmt::Result {
+    write!(f, "{command} {map}")?;
+    match spot {
+        Some(spot) => write!(f, " {spot}"),
+        None => Ok(()),
     }
 }
 
@@ -600,6 +652,8 @@ impl World {
         let seed = options.seed.unwrap_or(RANDOM_SEED);
         let mut engine = MockEngine::new(map, submodels, seed);
         let aliases = options.host.as_ref().map_or_default(|h| h.aliases.clone());
+        // H2-16.7: the hub's levels and clients stay in the user directory between levels.
+        let hub = options.host.as_ref().map_or_default(|h| h.hub.clone());
         let quakeworld = match &options.host {
             Some(host) => QuakeWorldServer {
                 files: options.files,
@@ -693,6 +747,8 @@ impl World {
             carried,
             map: map.to_owned(),
             startspot: options.startspot.unwrap_or_default(),
+            hub,
+            arriving: None,
             map_entities: map_entities::MapEntities::default(),
             pending_spawn: None,
             map_text: Vec::new(),
@@ -1201,6 +1257,7 @@ impl World {
             aliases: self.aliases.clone(),
             protocol: self.protocol,
             quakeworld: self.builtins.quakeworld.clone(),
+            hub: self.hub.clone(),
         }
     }
 
@@ -1297,6 +1354,9 @@ impl World {
         ] {
             if stage == Signon::Spawn {
                 self.signon_reply_identity(progs, id)?;
+                // H2-16.7: a client coming into a level of its unit is restored before it
+                // spawns, as `RestoreClients` runs before the clients reconnect.
+                self.restore_client(progs, id).map_err(WorldError::Hub)?;
             }
             self.signon(progs, id, stage)?;
             // PHYS-10.8: the spawn stage's frame ends with `SV_UpdateToReliableMessages`, so
@@ -1472,8 +1532,9 @@ impl World {
 
     /// The command for the host the console met in the last frame's `Cbuf_Execute`, from the
     /// player or the progs' `localcmd` (PHYS-13.6): `changelevel <map>`, which
-    /// `Host_Changelevel_f` takes only with exactly one argument (PHYS-10.4), `restart`
-    /// (PHYS-10.6), `map`, `save`, `load` or `quit`. It is taken once.
+    /// `Host_Changelevel_f` takes only with exactly one argument (PHYS-10.4) but Hexen II's
+    /// with a start spot, Hexen II's `changelevel2` (H2-16.6), `restart` (PHYS-10.6), `map`,
+    /// `save`, `load` or `quit`. It is taken once.
     pub fn take_host_command(&mut self) -> Option<HostCommand> {
         self.pending_host.take()
     }
@@ -2073,6 +2134,7 @@ pub use fire::{
     Callback, FIRE_MAX_SECONDS, FIRE_SECONDS, FireBy, FireError, FireOptions, FireTrace, TraceEnd,
     TraceEvent,
 };
+pub use hub::{Arrival, GamestateScope, Hub, RestoreMode, SaveStamp, SavedLevel};
 pub use inspect::{NamedValue, QcValue};
 pub use map_entities::MapPlace;
 pub use qc_edict::Tracking;
