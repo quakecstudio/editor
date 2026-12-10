@@ -10,7 +10,7 @@
 //!
 //! Implements VIEW-1 to VIEW-4.
 
-use crate::client::{ModelIndex, Role};
+use crate::client::{DynamicLightSettings, ModelIndex, Role};
 use qc_builtins::math::{anglemod, makevectors, vector_normalize};
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 use qs_bsp::{BSP_CONTENTS_EMPTY, BSP_CONTENTS_LAVA, BSP_CONTENTS_SLIME, BSP_CONTENTS_SOLID};
@@ -357,6 +357,9 @@ pub struct ViewSettings {
     pub crosshair: CrosshairSettings,
     /// `lcd_x` and `lcd_yaw` (VIEW-6.8).
     pub lcd: LcdSettings,
+    /// Hexen II's `gl_colored_dynamic_lights` and `gl_extra_dynamic_lights` (H2-20.3,
+    /// H2-20.4).
+    pub lights: DynamicLightSettings,
 }
 
 /// Quake's `lcd_x` and `lcd_yaw` (VIEW-6.8): how far apart, and how far turned from each
@@ -418,6 +421,7 @@ impl Default for ViewSettings {
                 color: DEFAULT_CROSSHAIRCOLOR,
             },
             lcd: LcdSettings::default(),
+            lights: DynamicLightSettings::default(),
         }
     }
 }

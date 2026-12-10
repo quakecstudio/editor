@@ -4,7 +4,10 @@
 
 use std::collections::HashMap;
 
-use qs_client::{CenterWrap, CrosshairSettings, IdleSettings, LcdSettings, ViewSettings};
+use qs_client::{
+    CenterWrap, CrosshairSettings, DynamicLightSettings, ExtraLights, IdleSettings, LcdSettings,
+    LightColors, ViewSettings,
+};
 use qs_render::Look;
 
 use super::HostSettings;
@@ -118,6 +121,8 @@ fn gamma_goes_to_the_blend_table_in_glquakes_look() {
         ("crosshaircolor", 29.0),
         ("lcd_x", 30.0),
         ("lcd_yaw", 31.0),
+        ("gl_colored_dynamic_lights", 1.0),
+        ("gl_extra_dynamic_lights", -1.5),
     ]
     .into_iter()
     .collect();
@@ -153,6 +158,10 @@ fn gamma_goes_to_the_blend_table_in_glquakes_look() {
                 color: 29.0,
             },
             lcd: LcdSettings { x: 30.0, yaw: 31.0 },
+            lights: DynamicLightSettings {
+                colors: LightColors::Colored,
+                extra: ExtraLights::On,
+            },
         }
     );
     let none = HostSettings::read(|_| None, Look::GlQuake);

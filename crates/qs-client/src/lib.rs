@@ -36,12 +36,12 @@ pub use client::{
     CLIENT_MAX_STATIC_ENTITIES, CLIENT_MAX_STATS, CLIENT_MAX_TEMP_ENTITIES, CLIENT_MAX_VISEDICTS,
     CLIENT_ROTATE_SPEED, CLIENT_SIGNONS, CLIENT_TELEPORT_DISTANCE, CLIENT_TENT_SOUNDS, Client,
     ClientEffect, ClientLimits, DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError,
-    DemoFrame, DemoFrameError, DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack, Event,
-    H2_MAX_MODELS, H2_MAX_SOUNDS, H2_MAX_STATIC_ENTITIES, Hexen2, Hexen2Entity, Hud,
-    IntermissionScreen, LerpSettings, Looks, MissionPack, MissionPacks, ModelIndex, ParseError,
-    PlayerNum, QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT,
-    SKIN_WIDTH, Score, Scores, SkinFault, SkinPic, SoundRef, SoundStart, Stage, Stream, StreamKind,
-    StreamOwner, StringLine, stat,
+    DemoFrame, DemoFrameError, DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack,
+    DynamicLightSettings, Event, ExtraLights, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_MAX_STATIC_ENTITIES,
+    Hexen2, Hexen2Entity, Hud, IntermissionScreen, LerpSettings, LightColors, Looks, MissionPack,
+    MissionPacks, ModelIndex, ParseError, PlayerNum, QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo,
+    QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH, Score, Scores, SkinFault, SkinPic, SoundRef,
+    SoundStart, Stage, Stream, StreamKind, StreamOwner, StringLine, stat,
 };
 pub use console::{
     CON_CURSOR_SPEED, CON_HISTORY, CON_MAX_LINE, CON_NUM_TIMES, CON_TEXTSIZE,

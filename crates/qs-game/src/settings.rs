@@ -4,7 +4,8 @@
 //! and the options menu set, turned into what the view, the frame and the mixer use.
 
 use qs_client::{
-    CenterWrap, CrosshairSettings, IdleSettings, LcdSettings, ScreenSettings, ViewSettings,
+    CenterWrap, CrosshairSettings, DynamicLightSettings, IdleSettings, LcdSettings, ScreenSettings,
+    ViewSettings,
 };
 use qs_render::{Canvases, LitWater, Look, ModelDepth, Play, PlayerColors, StyleLerp};
 
@@ -141,6 +142,11 @@ impl HostSettings {
                     x: setting("lcd_x"),
                     yaw: setting("lcd_yaw"),
                 },
+                // H2-20.4: Hexen II's GL build's.
+                lights: DynamicLightSettings::read(
+                    setting("gl_colored_dynamic_lights"),
+                    setting("gl_extra_dynamic_lights"),
+                ),
             },
             // VIEW-7.1: `screen.c`'s and `console.c`'s.
             screen: ScreenSettings::read(setting),

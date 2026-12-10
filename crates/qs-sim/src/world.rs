@@ -55,8 +55,8 @@ use crate::physics::quakeworld::{ModelChecks, QuakeWorldServer};
 use crate::protocol::{EntAlpha, Protocol, ProtocolVersion};
 use crate::rerelease::BuiltinTable;
 use crate::settings::{
-    ARCHIVED, QUAKEWORLD_ARCHIVED, QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION, registered_settings,
-    server_settings,
+    ARCHIVED, HEXEN2_ARCHIVED, QUAKEWORLD_ARCHIVED, QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION,
+    registered_settings, server_settings,
 };
 use qc_builtins::hexen2_strings::HostStrings;
 use qc_builtins::localization::Localization;
@@ -1572,7 +1572,8 @@ impl World {
     pub fn archived_settings(&self) -> String {
         let cvars = &self.builtins.mock.engine().cvars;
         let own: &[&str] = match self.game() {
-            Game::Quake | Game::Hexen2 => &[],
+            Game::Quake => &[],
+            Game::Hexen2 => &HEXEN2_ARCHIVED,
             Game::QuakeWorld => &QUAKEWORLD_ARCHIVED,
         };
         ARCHIVED

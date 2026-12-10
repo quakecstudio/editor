@@ -1775,7 +1775,7 @@ what it draws from them is not in this section.
 `R_SunStaffTrail`, `RiderParticle`, `GravityWellParticle`, `R_RocketTrail`, `R_RainEffect`,
 `R_SnowEffect`, `R_DrawParticles`, `R_UpdateParticles`; `engine/hexen2/particle.h`, `ptype_t`,
 `rt_type_t`, `particle_t`; `engine/h2shared/mathlib.h`, `Q_sqrt`, `Q_rsqrt`,
-`_inl_VectorNormalizeFast`, `q_sincosrad`; `engine/hexen2/gl_vidsdl.c`, `VID_InitPalette`
+`_inl_VectorNormalizeFast`, `q_sincosrad`; `engine/h2shared/gl_vidsdl.c`, `VID_InitPalette`
 (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Hexen II keeps Quake's particle
 pool and list (PART-1) with its own types, ramps, effects and movement. The GL build is the
 reference: `q_sincosrad` is `sin` and `cos` of the float angle, and a snowflake's count is the
@@ -1944,3 +1944,41 @@ GL one. `R_ParticleExplosion2` and `R_BlobExplosion` are defined but nothing cal
 | `ramp11` | 424 to 431 | `engine/hexen2/r_part.c` |
 | `ramp12` | 136 to 143 | `engine/hexen2/r_part.c` |
 | `SFL_FLUFFY`, `SFL_MIXED`, `SFL_HALF_BRIGHT`, `SFL_NO_MELT`, `SFL_IN_BOUNDS`, `SFL_NO_TRANS` | 1, 2, 4, 8, 16, 32 | `engine/hexen2/r_part.c` |
+
+## H2-20 The relink
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`, `engine/hexen2/cl_main.c`
+(`CL_RelinkEntities`), `engine/hexen2/gl_rmain.c` (`R_RotateForEntity2`, the cvars) and
+`engine/h2shared/gl_model.h` (the flags). Hexen II's relink is Quake's (CLIENT-5) but for what
+follows.
+
+- **H2-20.1** "`if (ent->msgtime != cl.mtime[0] && !(ent->baseline.flags & BE_ON))`": an entity
+  the latest message left out loses its model only when the frames do not have it (H2-18.7).
+  One that stays, and one with `forcelink`, is moved to its last message's origin and angles,
+  "`if (ent->forcelink || ent->msgtime != cl.mtime[0])`".
+- **H2-20.2** The effects: `EF_BRIGHTFIELD` is commented out, and bit 1 is not Hexen II's;
+  `EF_DARKFIELD` (0x20) runs `R_DarkFieldParticles`. `EF_MUZZLEFLASH` (2) lights 16 up and 18
+  along the entity's forward, of `200 + (rand() & 31)`, `minlight` 32, until `cl.time + 0.1`;
+  `EF_BRIGHTLIGHT` (4) 16 up, of `400 + (rand() & 31)`; `EF_DIMLIGHT` (8) and `EF_DARKLIGHT`
+  (0x10) at the origin, of `200 + (rand() & 31)`; `EF_LIGHT` (0x40) of 200; these four until
+  `cl.time + 0.001`. Each is `CL_AllocDlight (i)`, so a later one replaces an earlier. The dark
+  light sets `dl->dark`, which the GL build's lighting never reads.
+- **H2-20.3** The trail is the first of the model's flags in this order: `EF_GIB` blood,
+  `EF_ZOMGIB` slight blood, `EF_BLOODSHOT`, `EF_TRACER`, `EF_TRACER2`, `EF_ROCKET` the rocket
+  trail, `EF_FIREBALL` and `EF_ACIDBALL` each with a light of `120 - (rand() % 20)` until
+  `cl.time + 0.01`, `EF_ICE`, `EF_SPIT` with a light of `-120 - (rand() % 20)` until
+  `cl.time + 0.05`, `EF_SPELL`, `EF_GRENADE` smoke, `EF_TRACER3` the voor trail,
+  `EF_VORP_MISSILE`, `EF_SET_STAFF`, `EF_MAGICMISSILE`, which trails only when
+  "`(rand() & 3) < 1`", `EF_BONESHARD` and `EF_SCARAB`. Under `gl_extra_dynamic_lights` the
+  vorpal, magic missile and scarab missiles light, of `240 - (rand() % 20)` until
+  `cl.time + 0.01`. The trail is drawn before its light.
+- **H2-20.4** Under `gl_colored_dynamic_lights` the lights take colours (red, green, blue): the
+  muzzle flash 1, 1, 0.5; the bright light 0.8, 0.8, 1; the dim light 0.8, 0.6, 0.2; `EF_LIGHT`
+  0.8, 0.4, 0.2; the fireball 0.8, 0.2, 0.2; the acid ball 0.2, 0.8, 0.2; the spit 0.2, 0.6,
+  0.2; the vorpal 0.3, 0.3, 0.8; the magic missile 0.1, 0.1, 0.8; the scarab 0.9, 0.6, 0.1. The
+  dark light keeps `CL_AllocDlight`'s white. Both cvars are `CVAR_ARCHIVE` with the default 0,
+  and each is read as its `integer`.
+- **H2-20.5** A model with `EF_ROTATE` (8) is drawn at the yaw
+  "`anglemod((e->origin[0] + e->origin[1])*0.8 + (108*cl.time))`" (`R_RotateForEntity2`), which
+  the client sets as the entity's yaw. An entity with `EF_NODRAW` (0x80) is relinked, its
+  effects and trail included, but not drawn.

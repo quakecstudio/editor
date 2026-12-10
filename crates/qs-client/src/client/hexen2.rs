@@ -60,11 +60,14 @@ const H2_PARTICLE_COLOR_MASK: i32 = 0x01ff;
 
 mod effects;
 mod frames;
+mod relink;
 #[cfg(test)]
 mod tests;
 
 pub use self::effects::{ClientEffect, Stream, StreamKind, StreamOwner};
 use self::frames::{Build, Frame};
+pub use self::relink::{DynamicLightSettings, ExtraLights, LightColors};
+pub(super) use self::relink::{H2_EF_NODRAW, H2_ROTATE_PHASE, H2_ROTATE_SPEED};
 
 /// `MAX_MODELS`, "Sent over the net as a word" (H2-18.2).
 pub const H2_MAX_MODELS: usize = 512;
@@ -455,6 +458,14 @@ impl Hexen2 {
     #[must_use]
     pub const fn intermission(&self) -> Option<IntermissionScreen> {
         self.intermission
+    }
+
+    /// Whether slot `i` is `BE_ON`, which keeps it when the latest message leaves it out
+    /// (H2-20.1).
+    pub(super) fn kept(&self, i: usize) -> bool {
+        self.entities
+            .get(i)
+            .is_some_and(|slot| slot.flags & BE_ON != 0)
     }
 
     /// The particles (H2-19).

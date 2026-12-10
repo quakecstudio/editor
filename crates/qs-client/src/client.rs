@@ -38,9 +38,11 @@ pub use self::quakeworld::{
 };
 
 pub use self::hexen2::{
-    BE_ON, ClientEffect, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_MAX_STATIC_ENTITIES, Hexen2,
-    Hexen2Entity, IntermissionScreen, Looks, Stream, StreamKind, StreamOwner, StringLine,
+    BE_ON, ClientEffect, DynamicLightSettings, ExtraLights, H2_MAX_MODELS, H2_MAX_SOUNDS,
+    H2_MAX_STATIC_ENTITIES, Hexen2, Hexen2Entity, IntermissionScreen, LightColors, Looks, Stream,
+    StreamKind, StreamOwner, StringLine,
 };
+use self::hexen2::{H2_EF_NODRAW, H2_ROTATE_PHASE, H2_ROTATE_SPEED};
 
 pub use demo::{
     DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame, DemoFrameError,
@@ -2874,11 +2876,7 @@ impl Client {
     }
 
     /// `CL_RelinkEntities` (CLIENT-5.3 to CLIENT-5.6), with the move and animation lerps of
-    /// CLIENT-7.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the relink is one pass over the slots, in id's order, and reads best whole"
-    )]
+    /// CLIENT-7, and Hexen II's (H2-20).
     fn relink_entities(&mut self, rand: &mut dyn Random) {
         let frac = self.lerp_point();
         self.visedicts.clear();
@@ -2908,6 +2906,9 @@ impl Client {
         let viewentity = self.viewentity;
         let mtime0 = self.mtime[0];
         for i in 1..self.entities.len() {
+            // H2-20.1: a Hexen II entity the frames have, `BE_ON`, stays when the latest
+            // message leaves it out.
+            let kept = self.hexen2.as_deref().is_some_and(|h2| h2.kept(i));
             let Some(ent) = self.entities.get_mut(i) else {
                 break;
             };
@@ -2918,14 +2919,15 @@ impl Client {
                 clippy::float_cmp,
                 reason = "spec CLIENT-5.4: a slot not in the latest message, by its exact time, loses its model"
             )]
-            if ent.msgtime != mtime0 {
+            let missing = ent.msgtime != mtime0;
+            if missing && !kept {
                 ent.model = 0;
                 ent.lerpflags.reset_move = true;
                 ent.lerpflags.reset_anim = true;
                 continue;
             }
             let oldorg = ent.origin;
-            if ent.forcelink {
+            if ent.forcelink || missing {
                 ent.origin = ent.msg_origins[0];
                 ent.angles = ent.msg_angles[0];
             } else {
@@ -2979,94 +2981,121 @@ impl Client {
             let model = self.models.get(ent.model).and_then(Option::as_ref);
             let model_flags = model.map_or(0, |m| m.flags);
             if model_flags & flags::ROTATE != 0 {
-                ent.angles[1] = bobjrotate;
+                ent.angles[1] = match self.hexen2 {
+                    // H2-20.5: `R_RotateForEntity2`'s yaw, which starts from the origin.
+                    Some(_) => anglemod(
+                        (ent.origin[0] + ent.origin[1]) * H2_ROTATE_PHASE + H2_ROTATE_SPEED * time,
+                    ),
+                    None => bobjrotate,
+                };
             }
-            let (origin, angles, effects, forcelink) =
-                (ent.origin, ent.angles, ent.effects, ent.forcelink);
             ent.forcelink = false;
-            let n = i32::try_from(i).unwrap_or(0);
-            if effects & EF_BRIGHTFIELD != 0 {
-                self.particles.entity_field(rand, time, origin);
+            let effects = ent.effects;
+            let moved = (oldorg, ent.origin);
+            if self.hexen2.is_some() {
+                self.relink_effects_hexen2(rand, i, moved, model_flags);
+            } else {
+                self.relink_effects(rand, i, moved, model_flags);
             }
-            if effects & EF_MUZZLEFLASH != 0 {
-                let (forward, _, _) = makevectors(angles);
-                let radius = FLASH_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
-                let dl = self.alloc_dlight(n);
-                dl.origin = [
-                    origin[0] + FLASH_AHEAD * forward[0],
-                    origin[1] + FLASH_AHEAD * forward[1],
-                    origin[2] + FLASH_UP + FLASH_AHEAD * forward[2],
-                ];
-                dl.radius = radius;
-                dl.minlight = FLASH_MINLIGHT;
-                dl.die = time + FLASH_TIME;
-                if let Some(ent) = self.entities.get_mut(i) {
-                    ent.lerpflags.reset_anim = true;
-                    ent.lerpflags.reset_anim2 = true;
-                }
-                if i == viewentity {
-                    self.weapon.lerpflags.reset_anim = true;
-                    self.weapon.lerpflags.reset_anim2 = true;
-                }
-            }
-            if effects & EF_BRIGHTLIGHT != 0 {
-                let radius = BRIGHT_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
-                let dl = self.alloc_dlight(n);
-                dl.origin = [origin[0], origin[1], origin[2] + BRIGHT_UP];
-                dl.radius = radius;
-                dl.die = time + ONE_FRAME;
-            }
-            // CLIENT-5.8: the rerelease's two coloured lights are dim lights.
-            for (effect, color) in [
-                (EF_DIMLIGHT, WHITE_LIGHT),
-                (EF_QEX_QUADLIGHT, QUAD_COLOR),
-                (EF_QEX_PENTALIGHT, PENTA_COLOR),
-            ] {
-                if effects & effect != 0 {
-                    let radius = DIM_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
-                    let dl = self.alloc_dlight(n);
-                    dl.origin = origin;
-                    dl.radius = radius;
-                    dl.die = time + ONE_FRAME;
-                    dl.color = color;
-                }
-            }
-            // The first of the model's trail flags, in `CL_RelinkEntities`' order; a
-            // QuakeWorld client left its trails in `CL_LinkPacketEntities` (QW-14.16).
-            let trail = [
-                (flags::GIB, Trail::Blood),
-                (flags::ZOMGIB, Trail::SlightBlood),
-                (flags::TRACER, Trail::Tracer),
-                (flags::TRACER2, Trail::Tracer2),
-                (flags::ROCKET, Trail::Rocket),
-                (flags::GRENADE, Trail::Smoke),
-                (flags::TRACER3, Trail::Voor),
-            ]
-            .into_iter()
-            .filter(|_| self.quake_world.is_none())
-            .find(|&(flag, _)| model_flags & flag != 0);
-            if let Some((_, trail)) = trail {
-                self.particles.rocket_trail(
-                    rand,
-                    time,
-                    (oldorg, origin),
-                    trail,
-                    TrailSpacing::Normal,
-                );
-                if trail == Trail::Rocket {
-                    let dl = self.alloc_dlight(n);
-                    dl.origin = origin;
-                    dl.radius = ROCKET_LIGHT_RADIUS;
-                    dl.die = time + ROCKET_LIGHT_TIME;
-                }
-            }
-            let _ = forcelink;
             if i == viewentity {
+                continue;
+            }
+            // H2-20.5: "`if (ent->effects & EF_NODRAW) continue;`".
+            if self.hexen2.is_some() && effects & H2_EF_NODRAW != 0 {
                 continue;
             }
             if self.visedicts.len() < self.limits.visedicts {
                 let scene = self.scene_entity(i);
                 self.visedicts.push(scene);
+            }
+        }
+    }
+
+    /// `CL_RelinkEntities`' effects of slot `i`, which `moved` from its old origin to its
+    /// new one, and its model's trail by `model_flags` (CLIENT-5.5 to CLIENT-5.8).
+    fn relink_effects(
+        &mut self,
+        rand: &mut dyn Random,
+        i: usize,
+        (oldorg, origin): ([f32; 3], [f32; 3]),
+        model_flags: i32,
+    ) {
+        let time = self.time;
+        let Some(&Entity {
+            angles, effects, ..
+        }) = self.entities.get(i)
+        else {
+            return;
+        };
+        let n = i32::try_from(i).unwrap_or(0);
+        if effects & EF_BRIGHTFIELD != 0 {
+            self.particles.entity_field(rand, time, origin);
+        }
+        if effects & EF_MUZZLEFLASH != 0 {
+            let (forward, _, _) = makevectors(angles);
+            let radius = FLASH_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
+            let dl = self.alloc_dlight(n);
+            dl.origin = [
+                origin[0] + FLASH_AHEAD * forward[0],
+                origin[1] + FLASH_AHEAD * forward[1],
+                origin[2] + FLASH_UP + FLASH_AHEAD * forward[2],
+            ];
+            dl.radius = radius;
+            dl.minlight = FLASH_MINLIGHT;
+            dl.die = time + FLASH_TIME;
+            if let Some(ent) = self.entities.get_mut(i) {
+                ent.lerpflags.reset_anim = true;
+                ent.lerpflags.reset_anim2 = true;
+            }
+            if i == self.viewentity {
+                self.weapon.lerpflags.reset_anim = true;
+                self.weapon.lerpflags.reset_anim2 = true;
+            }
+        }
+        if effects & EF_BRIGHTLIGHT != 0 {
+            let radius = BRIGHT_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
+            let dl = self.alloc_dlight(n);
+            dl.origin = [origin[0], origin[1], origin[2] + BRIGHT_UP];
+            dl.radius = radius;
+            dl.die = time + ONE_FRAME;
+        }
+        // CLIENT-5.8: the rerelease's two coloured lights are dim lights.
+        for (effect, color) in [
+            (EF_DIMLIGHT, WHITE_LIGHT),
+            (EF_QEX_QUADLIGHT, QUAD_COLOR),
+            (EF_QEX_PENTALIGHT, PENTA_COLOR),
+        ] {
+            if effects & effect != 0 {
+                let radius = DIM_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
+                let dl = self.alloc_dlight(n);
+                dl.origin = origin;
+                dl.radius = radius;
+                dl.die = time + ONE_FRAME;
+                dl.color = color;
+            }
+        }
+        // The first of the model's trail flags, in `CL_RelinkEntities`' order; a
+        // QuakeWorld client left its trails in `CL_LinkPacketEntities` (QW-14.16).
+        let trail = [
+            (flags::GIB, Trail::Blood),
+            (flags::ZOMGIB, Trail::SlightBlood),
+            (flags::TRACER, Trail::Tracer),
+            (flags::TRACER2, Trail::Tracer2),
+            (flags::ROCKET, Trail::Rocket),
+            (flags::GRENADE, Trail::Smoke),
+            (flags::TRACER3, Trail::Voor),
+        ]
+        .into_iter()
+        .filter(|_| self.quake_world.is_none())
+        .find(|&(flag, _)| model_flags & flag != 0);
+        if let Some((_, trail)) = trail {
+            self.particles
+                .rocket_trail(rand, time, (oldorg, origin), trail, TrailSpacing::Normal);
+            if trail == Trail::Rocket {
+                let dl = self.alloc_dlight(n);
+                dl.origin = origin;
+                dl.radius = ROCKET_LIGHT_RADIUS;
+                dl.die = time + ROCKET_LIGHT_TIME;
             }
         }
     }

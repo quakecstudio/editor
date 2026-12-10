@@ -264,6 +264,13 @@ pub(crate) const QUAKE_VIEW_SETTINGS: [(&str, &str); 4] = [
     ("scr_ofsz", "0"),
 ];
 
+/// uHexen2's GL client's dynamic-light settings, `engine/hexen2/gl_rmain.c`, with their
+/// defaults (H2-20.3, H2-20.4).
+pub(crate) const HEXEN2_CLIENT_SETTINGS: [(&str, &str); 2] = [
+    ("gl_colored_dynamic_lights", "0"),
+    ("gl_extra_dynamic_lights", "0"),
+];
+
 /// The settings QuakeWorld's client registers that its frame reads (QW-14.9 to QW-14.15,
 /// VIEW-5.5, VIEW-6.3), with the default each is declared with: `QW/client/cl_pred.c`
 /// (`cl_nopred`, `pushlatency`), `cl_main.c` (`cl_maxfps`, `cl_predict_players`,
@@ -371,6 +378,12 @@ pub(crate) const QUAKEWORLD_ARCHIVED: [&str; 5] = [
     "cl_hudswap",
 ];
 
+/// The settings Hexen II's GL client archives besides [`ARCHIVED`], `engine/hexen2/gl_rmain.c`'s
+/// "`{"gl_colored_dynamic_lights", "0", CVAR_ARCHIVE}`" and
+/// "`{"gl_extra_dynamic_lights", "0", CVAR_ARCHIVE}`" (H2-20.4).
+pub(crate) const HEXEN2_ARCHIVED: [&str; 2] =
+    ["gl_colored_dynamic_lights", "gl_extra_dynamic_lights"];
+
 /// A setting the server's own code reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Setting {
@@ -459,19 +472,24 @@ pub(crate) const fn server_settings(game: Game) -> &'static [(&'static str, &'st
     }
 }
 
+/// A list of settings, each with its default.
+type Settings = &'static [(&'static str, &'static str)];
+
 /// Every setting `game`'s host registers, with the default each is declared with: its
-/// server's, the client's and its own client's (PHYS-12.1, VIEW-6.2, QW-14.9).
+/// server's, the client's and its own client's (PHYS-12.1, VIEW-6.2, QW-14.9, H2-20.4).
 pub(crate) fn registered_settings(
     game: Game,
 ) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    let client: &[(&str, &str)] = match game {
-        Game::Quake | Game::Hexen2 => &QUAKE_VIEW_SETTINGS,
-        Game::QuakeWorld => &QUAKEWORLD_CLIENT_SETTINGS,
+    let (client, own): (Settings, Settings) = match game {
+        Game::Quake => (&QUAKE_VIEW_SETTINGS, &[]),
+        Game::Hexen2 => (&QUAKE_VIEW_SETTINGS, &HEXEN2_CLIENT_SETTINGS),
+        Game::QuakeWorld => (&QUAKEWORLD_CLIENT_SETTINGS, &[]),
     };
     server_settings(game)
         .iter()
         .chain(&CLIENT_SETTINGS)
         .chain(client)
+        .chain(own)
 }
 
 #[cfg(test)]

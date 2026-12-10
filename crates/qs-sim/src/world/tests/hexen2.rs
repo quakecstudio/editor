@@ -561,6 +561,21 @@ fn hexen2_loaded(settings: &[(&str, &str)]) -> Running {
     hexen2_with(&hexen2_ledge(), source, &entities, Vec::new(), options)
 }
 
+// spec H2-20.4: Hexen II's GL client registers gl_colored_dynamic_lights and
+// gl_extra_dynamic_lights, 0 by default, and archives them after id's
+#[test]
+fn hexen2_registers_its_light_settings() {
+    let run = hexen2_loaded(&[("gl_extra_dynamic_lights", "1")]);
+    let w = &run.world;
+    assert_eq!(w.setting("gl_colored_dynamic_lights"), Some(0.0));
+    assert_eq!(w.setting("gl_extra_dynamic_lights"), Some(1.0));
+    let text = w.archived_settings();
+    assert!(
+        text.ends_with("gl_colored_dynamic_lights \"0\"\ngl_extra_dynamic_lights \"1\"\n"),
+        "{text}"
+    );
+}
+
 // spec H2-13.8: Hexen II's skill is the setting truncated, its coop and deathmatch read as
 // integers, only one of the two globals set; single player drops the local class's entities;
 // randomclass is a global
