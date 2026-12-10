@@ -7,6 +7,7 @@
     reason = "test code: the flags are compared exactly"
 )]
 
+use qc_vm::ErrorKind;
 use qs_bsp::BspFormat;
 
 use super::{
@@ -15,6 +16,7 @@ use super::{
 };
 use crate::LoadOptions;
 use crate::fixtures::{MapSpec, node};
+use crate::world::WorldError;
 
 /// The builtins these tests call, at Hexen II's numbers (`pr_cmds.c`, `pr_builtins`).
 const H2_BUILTINS: &str = "\
@@ -867,12 +869,18 @@ fn hexen2_chasing_flyers_bend_toward_their_enemy() {
 // spec H2-4.1: tracearea and movestep are Hexen II's; Quake's 33 and 82 are no builtin
 #[test]
 fn quake_has_no_tracearea_or_movestep() {
-    for number in [33, 82] {
+    let fixme = ErrorKind::Builtin {
+        message: "unimplemented bulitin".into(),
+    };
+    for (number, kind) in [(33, fixme), (82, ErrorKind::BadBuiltin)] {
         let source = format!(
             "void() f = #{number};\nvoid() call_it = {{ f(); }};\n\
              void() caller = {{ self.nextthink = time + 0.05; self.think = call_it; }};\n"
         );
         let mut run = run_on(&ledge(), &source, &entity("caller", "0 0 0", ""));
-        assert!(run.frames(1, 0.1).is_err(), "{number}");
+        assert!(
+            matches!(run.frames(1, 0.1), Err(WorldError::Frame(error)) if error.kind == kind),
+            "{number}"
+        );
     }
 }
