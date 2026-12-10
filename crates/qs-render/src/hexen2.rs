@@ -266,6 +266,15 @@ impl SkinUpload {
             Self::Quake | Self::Hexen2 { .. } => Facing::Entity,
         }
     }
+
+    /// The glow of the model named `name`: Hexen II's `Mod_SetAliasModelExtraFlags`
+    /// (H2-22.11).
+    pub(crate) fn glow(self, name: &str) -> Option<Glow> {
+        match self {
+            Self::Quake => None,
+            Self::Hexen2 { .. } => Glow::of(name),
+        }
+    }
 }
 
 impl SkinTexels {
@@ -541,6 +550,11 @@ impl Palette {
         out
     }
 }
+
+mod glow;
+
+pub(crate) use glow::{Glow, GlowAt};
+pub use glow::{GlowSetting, GlowVertex, Glows};
 
 #[cfg(test)]
 mod tests;

@@ -22,7 +22,7 @@ use qs_mdl::mdl::{MDL_EF_ROTATE, MDL_HEADER_SIZE, MDL_VERTEX_NORMALS, Mdl, MdlFr
 
 use crate::anorm_dots::{R_AVERTEXNORMAL_DOTS, SHADEDOT_QUANT};
 use crate::gpu::EntityPass;
-use crate::hexen2::{Facing, Rotates, SkinBlend, SkinTexels, SkinUpload, Stretch, Turn};
+use crate::hexen2::{Facing, Glow, Rotates, SkinBlend, SkinTexels, SkinUpload, Stretch, Turn};
 use crate::mesh::{Image, Palette};
 use crate::surfaces::{Fullbrights, Overbright, Surfaces};
 use crate::{AXES, CHANNEL_MAX, FULL_TURN};
@@ -274,6 +274,8 @@ pub struct AliasModel {
     blend: SkinBlend,
     /// Whether it faces the eye (H2-22.8).
     facing: Facing,
+    /// Its glow, Hexen II's (H2-22.11).
+    glow: Option<Glow>,
     /// The header's `scale` and `scale_origin`, which Hexen II's stretch works from (H2-22.3).
     scale: [f32; AXES],
     scale_origin: [f32; AXES],
@@ -368,6 +370,7 @@ impl AliasModel {
             rotates: header.flags & MDL_EF_ROTATE != 0,
             blend: texels_of.blend(),
             facing: upload.facing(header.flags),
+            glow: upload.glow(name),
             shading: Shading::of(name),
             scale: header.scale,
             scale_origin: header.scale_origin,
@@ -405,6 +408,11 @@ impl AliasModel {
     #[must_use]
     pub const fn facing(&self) -> Facing {
         self.facing
+    }
+
+    /// Its glow, Hexen II's (H2-22.11).
+    pub(crate) const fn glow(&self) -> Option<Glow> {
+        self.glow
     }
 
     /// Whether it is lit by the light at it or is a torch.

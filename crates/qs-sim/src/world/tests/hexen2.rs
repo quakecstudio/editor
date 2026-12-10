@@ -565,6 +565,7 @@ fn hexen2_loaded(settings: &[(&str, &str)]) -> Running {
 // gl_extra_dynamic_lights, 0 by default, and archives them after id's
 // spec H2-22.4: and r_wateralpha, 0.33 by default, archived
 // spec H2-22.9: and gl_playermip, 0 by default, not archived
+// spec H2-22.11: and gl_glows, gl_other_glows and gl_missile_glows, 0, 0 and 1, archived
 #[test]
 fn hexen2_registers_its_light_settings() {
     let run = hexen2_loaded(&[("gl_extra_dynamic_lights", "1")]);
@@ -573,10 +574,14 @@ fn hexen2_registers_its_light_settings() {
     assert_eq!(w.setting("gl_extra_dynamic_lights"), Some(1.0));
     assert_eq!(w.setting("r_wateralpha"), Some(0.33));
     assert_eq!(w.setting("gl_playermip"), Some(0.0));
+    assert_eq!(w.setting("gl_glows"), Some(0.0));
+    assert_eq!(w.setting("gl_other_glows"), Some(0.0));
+    assert_eq!(w.setting("gl_missile_glows"), Some(1.0));
     let text = w.archived_settings();
     assert!(
         text.ends_with(
-            "gl_colored_dynamic_lights \"0\"\ngl_extra_dynamic_lights \"1\"\nr_wateralpha \"0.33\"\n"
+            "gl_colored_dynamic_lights \"0\"\ngl_extra_dynamic_lights \"1\"\nr_wateralpha \"0.33\"\n\
+             gl_glows \"0\"\ngl_other_glows \"0\"\ngl_missile_glows \"1\"\n"
         ),
         "{text}"
     );

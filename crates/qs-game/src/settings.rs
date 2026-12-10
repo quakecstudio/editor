@@ -8,7 +8,9 @@ use qs_client::{
     CenterWrap, CrosshairSettings, DynamicLightSettings, IdleSettings, LcdSettings, ScreenSettings,
     ViewSettings,
 };
-use qs_render::{Canvases, LitWater, Look, ModelDepth, Play, PlayerColors, StyleLerp};
+use qs_render::{
+    Canvases, GlowSetting, Glows, LitWater, Look, ModelDepth, Play, PlayerColors, StyleLerp,
+};
 
 /// `r_lerplightstyles 2`, from which every change blends (REND-5.8).
 const ALWAYS_LERP: f32 = 2.0;
@@ -53,6 +55,8 @@ pub(crate) struct DrawingSettings {
     pub(crate) water_alpha: Option<f32>,
     /// `gl_playermip.integer`, Hexen II's (H2-22.9).
     pub(crate) player_mip: i32,
+    /// `gl_glows`, `gl_missile_glows` and `gl_other_glows`, Hexen II's (H2-22.11).
+    pub(crate) glows: Glows,
 }
 
 impl DrawingSettings {
@@ -63,6 +67,12 @@ impl DrawingSettings {
         Self {
             water_alpha,
             player_mip: float_to_int(setting("gl_playermip")),
+            // "`if ((gl_glows.integer && ...) || (gl_missile_glows.integer && ...) || ...)`"
+            glows: Glows {
+                torches: GlowSetting::of(float_to_int(setting("gl_glows"))),
+                missiles: GlowSetting::of(float_to_int(setting("gl_missile_glows"))),
+                others: GlowSetting::of(float_to_int(setting("gl_other_glows"))),
+            },
             canvases: Canvases::read(setting),
             // "`if (!r_lerplightstyles.value) f = 0.0;`" and "`if (r_lerplightstyles.value <
             // 2.f && ...) n = k;`".
@@ -100,6 +110,7 @@ impl DrawingSettings {
         play.colors = self.colors;
         play.canvases = self.canvases;
         play.player_mip = self.player_mip;
+        play.glows = self.glows;
         if let Some(alpha) = self.water_alpha {
             play.water_alpha = alpha;
         }

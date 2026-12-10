@@ -2126,3 +2126,36 @@ fn hexen2_skins_from_100_are_pictures() {
     assert_eq!(quake.skins.len(), 1);
     assert_eq!(drawn(&mut quake, 100), 0);
 }
+
+// spec H2-22.11: a Hexen II alias entity of a glowing model adds its glow to each eye's
+// frame, as its setting says; Quake's models have none
+#[test]
+fn hexen2_glows_reach_the_frame() {
+    let bytes = mdl(&MdlSpec::default());
+    let read = |name: &str| name.ends_with(".mdl").then(|| bytes.clone());
+    let names = [String::new(), "models/fireball.mdl".to_owned()];
+    let lighting = samples(&[50]);
+    let bsp = bsp(&MapSpec::default(), &lighting);
+    let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
+    let scene = Scene {
+        entities: vec![SceneEntity {
+            entity: EntitySlot::new(5),
+            model: ModelIndex::new(1),
+            origin: [512.0, 0.0, 0.0],
+            ..SceneEntity::default()
+        }],
+        ..Scene::default()
+    };
+    let mut hexen2 = play();
+    hexen2.model_game = crate::ModelGame::Hexen2;
+    hexen2.load_models(&names, &read, &|_| Some(0)).unwrap();
+    let frame = hexen2.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert_eq!(frame.sprites.glows.len(), 16 * 3);
+    hexen2.glows.missiles = crate::GlowSetting::Off;
+    let off = hexen2.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert!(off.sprites.glows.is_empty());
+    let mut quake = play();
+    quake.load_models(&names, &read, &|_| Some(0)).unwrap();
+    let frame = quake.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert!(frame.sprites.glows.is_empty());
+}

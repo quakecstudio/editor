@@ -259,3 +259,30 @@ fn the_water_alpha_reaches_the_frame_where_registered() {
         .apply(&mut play);
     assert_eq!(play.water_alpha, 0.33);
 }
+
+// spec H2-22.11: gl_glows, gl_missile_glows and gl_other_glows reach the frame, each on when
+// its integer is not 0
+#[test]
+#[expect(clippy::unwrap_used, reason = "test code: 768 bytes are a palette")]
+fn the_glow_settings_reach_the_frame() {
+    use qs_render::{GlowSetting, Glows, Palette, Pics, Play};
+    let mut play = Play::new(Palette::read(&[0; 768]).unwrap(), Pics::new(), b"");
+    read(
+        &[
+            ("gl_glows", 1.0),
+            ("gl_missile_glows", 0.5),
+            ("gl_other_glows", -2.0),
+        ],
+        Look::GlQuake,
+    )
+    .drawing
+    .apply(&mut play);
+    assert_eq!(
+        play.glows,
+        Glows {
+            torches: GlowSetting::On,
+            missiles: GlowSetting::Off,
+            others: GlowSetting::On,
+        }
+    );
+}

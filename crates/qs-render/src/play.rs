@@ -37,8 +37,8 @@ use crate::gpu::{
     SkinKey, SkinLevels, SpriteDraw, SpriteFrame, SpritePass, View, ViewRect, ViewSetup,
 };
 use crate::hexen2::{
-    ClassColors, ClassKey, Facing, Looks, ModelGame, Rotates, SkinBlend, SkinTexels, SkinUpload,
-    Stretch, Turn,
+    ClassColors, ClassKey, Facing, GlowAt, Glows, Looks, ModelGame, Rotates, SkinBlend, SkinTexels,
+    SkinUpload, Stretch, Turn,
 };
 use crate::look::{Canvases, Look};
 use crate::md5::Md5Model;
@@ -425,6 +425,8 @@ pub struct Play {
     pub canvases: Canvases,
     /// Hexen II's `gl_playermip.integer`, which a player's class skin is shrunk by (H2-22.9).
     pub player_mip: i32,
+    /// Which of Hexen II's glows are drawn (H2-22.11).
+    pub glows: Glows,
     /// Each player slot's translated skin (REND-4.13).
     player_skins: PlayerSkins,
     /// Hexen II's `gfx/player.lmp`, read with the models (H2-22.9).
@@ -562,6 +564,7 @@ impl Play {
             contrast: 1.0,
             canvases: Canvases::default(),
             player_mip: 0,
+            glows: Glows::default(),
             player_skins: PlayerSkins::default(),
             class_colors: None,
             class_models: [None; CLASS_MODELS.len()],
@@ -795,6 +798,7 @@ impl Play {
         let eye = eye_at(origin, angles);
         let mut models = ModelFrame::default();
         let mut sprite_list = Vec::new();
+        let mut glow_list = Vec::new();
         let mut placements: Vec<Option<ModelPlacement>> = vec![None; mesh.models.len()];
         if let Some(world) = placements.first_mut() {
             *world = Some(ModelPlacement::WORLD);
@@ -880,6 +884,16 @@ impl Play {
                     let Model::Alias(model, _) = drawn else {
                         continue;
                     };
+                    // H2-22.11: `R_DrawAllGlows` over the alias entities on the list.
+                    if let Some(glow) = model.glow() {
+                        let at = GlowAt {
+                            origin: entity.origin,
+                            yaw: entity.angles[1],
+                            rotates,
+                            time: scene.time,
+                        };
+                        glow_list.push((glow, at));
+                    }
                     // REND-4.14: "`&& !gl_nocolors.value`".
                     let worn = match &scene.wearing {
                         _ if self.colors == PlayerColors::Off => None,
@@ -1010,6 +1024,10 @@ impl Play {
                         pass,
                     });
                 }
+            }
+            let letters = |n: usize| scene.lightstyles.get(n).map(Vec::as_slice);
+            for &(glow, at) in &glow_list {
+                glow.triangles(at, eye, (self.glows, &letters), &mut sprites.glows);
             }
             sprites
         };

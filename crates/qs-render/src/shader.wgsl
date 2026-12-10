@@ -463,6 +463,34 @@ fn particle_fragment(input: ParticleOut) -> @location(0) vec4<f32> {
     return vec4<f32>(corrected(fogged(input.colour.rgb * texel.rgb, input.world)), input.colour.a * texel.a);
 }
 
+struct GlowIn {
+    @location(0) position: vec3<f32>,
+    @location(1) colour: vec3<f32>,
+};
+
+struct GlowOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) colour: vec3<f32>,
+};
+
+@vertex
+fn glow_vertex(input: GlowIn) -> GlowOut {
+    var out: GlowOut;
+    out.clip = view.clip_from_world * vec4<f32>(input.position, POINT);
+    out.colour = input.colour;
+    return out;
+}
+
+// H2-22.11: a glow's colour, smooth from its centre to its black rim, added over the frame
+// ("`glBlendFunc_fp (GL_ONE, GL_ONE)`", untextured).
+@fragment
+fn glow_fragment(input: GlowOut) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
+    return vec4<f32>(corrected(input.colour), OPAQUE);
+}
+
 struct FlatIn {
     @location(0) position: vec2<f32>,
     @location(1) texture: vec2<f32>,

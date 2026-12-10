@@ -2216,6 +2216,36 @@ QuakeSpasm look its RGBA build.
   of no texels, keeps the model's skin where C stops (`Draw_PicCheckError`), and so does a
   number over 255. The picture is drawn as a model skin is, mipmapped and filtered, not
   `TEX_NEAREST`.
+- **H2-22.11** uHexen2 draws a flare over some models (`gl_rmain.c`, `R_DrawGlow`,
+  `R_DrawAllGlows`; `h2shared/gl_model.c`, `Mod_SetAliasModelExtraFlags`). An alias model's
+  glow is set by its name, the first of the chain's "`!q_strncasecmp (mod->name,
+  "models/rflmtrch",15)`" tests to match (`q_strncasecmp` stops where either string ends, so
+  "`"models/castrch",15`" matches only a name that ends there), "`models/shard`" also "`&&
+  strlen(mod->name) == 12`": the torches and flames `XF_TORCH_GLOW` in "`0.8f`", "`0.4f`",
+  "`0.1f`", `models/eflmtrch` with `XF_TORCH_GLOW_EGYPT` too, the mana `XF_GLOW` and the missiles
+  `XF_MISSILE_GLOW`, each with its `glow_color`. After `R_DrawEntitiesOnList` and before the
+  particles, with "`glDepthMask_fp (0)`", "`glDisable_fp (GL_TEXTURE_2D)`",
+  "`glShadeModel_fp (GL_SMOOTH)`" and "`glBlendFunc_fp (GL_ONE, GL_ONE)`", each alias entity on
+  the list is drawn "`if ((gl_glows.integer && (clmodel->ex_flags & XF_TORCH_GLOW)) ||
+  (gl_missile_glows.integer && (clmodel->ex_flags & XF_MISSILE_GLOW)) ||
+  (gl_other_glows.integer && (clmodel->ex_flags & XF_GLOW)) )`", the settings registered
+  "`{"gl_glows", "0", CVAR_ARCHIVE}`", "`{"gl_other_glows", "0", CVAR_ARCHIVE}`" and
+  "`{"gl_missile_glows", "1", CVAR_ARCHIVE}`". "`radius = 20.0f`", "`radius += 5.0f`" for
+  `models/i_btmana`; `vp2` is the entity's origin less `r_origin`, "`distance =
+  VectorLengthFast(vp2)`" (`Q_sqrt`'s estimate, H2-19.11), and only "`if (distance > radius)`"
+  is it drawn, `vp2` then `VectorNormalizeFast`. A torch's is moved "`glTranslatef_fp (0.0f,
+  0.0f, 8.0f)`", an Egyptian torch's "`glTranslatef_fp (cos(e->angles[1]/180*M_PI)*8.0f,
+  sin(e->angles[1]/180*M_PI)*8.0f, 16.0f)`", and an `EF_ROTATE` model's "`glTranslatef_fp (0, 0,
+  sin(e->origin[0] + e->origin[1] + (cl.time*3))*5.5)`". "`intensity = (1024.0f - distance) /
+  1024.0f`", "`intensity = (1.0f - intensity)`", clamped to 0 and 1, then "`intensity *=
+  ((float)j / 255.0f)`" for `j` "`cl_lightstyle[STYLE].map[i % length] - 'a'`" times 22 at
+  "`i = (int)(cl.time*10)`", or 256 for a style of no letters: style 1 for a torch, 6 for a
+  missile, 11 for the mana. The fan's centre, "`lightorigin[i] - vp2[i]*radius`", is in
+  `glow_color` times the intensity (its alpha, which `GL_ONE, GL_ONE` does not read, is not
+  kept); its rim, black, is "`for (i = 16; i >= 0; i--)`" with "`a = i / 16.0f * M_PI * 2`" the
+  points "`lightorigin[j] + vright[j]*cos(a)*radius + vup[j]*sin(a)*radius`". Wound clockwise
+  as the eye sees it, the fan survives `R_SetupGL`'s "`glCullFace_fp(GL_FRONT)`"; it is drawn
+  unculled here.
 
 ### Constants
 

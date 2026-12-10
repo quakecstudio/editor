@@ -881,7 +881,7 @@ fn q_rsqrt(x: f32) -> f32 {
 
 /// `VectorNormalizeFast (v)` (H2-19.11): `v` times `Q_rsqrt` of its dot product, and
 /// `Q_sqrt` of it as the length.
-pub(crate) fn normalize_fast(v: [f32; 3]) -> ([f32; 3], f32) {
+pub fn normalize_fast(v: [f32; 3]) -> ([f32; 3], f32) {
     let [x, y, z] = v;
     let d = x * x + y * y + z * z;
     let inverse = q_rsqrt(d);

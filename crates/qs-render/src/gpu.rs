@@ -14,7 +14,7 @@ use std::sync::Arc;
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 
 use crate::alias::AliasVertex;
-use crate::hexen2::{ClassKey, SkinBlend};
+use crate::hexen2::{ClassKey, GlowVertex, SkinBlend};
 use crate::look::Look;
 use crate::mesh::{
     Animation, Batch, Image, LightmapPatch, LitWater, MapMesh, ModelIndex, Surface, TextureIndex,
@@ -81,6 +81,8 @@ impl SpritePipelines {
 const SPRITE_VERTEX_BYTES: u64 = 6 * 4;
 /// The bytes of a [`ParticleVertex`]: position, texture coordinates and colour.
 const PARTICLE_VERTEX_BYTES: u64 = 9 * 4;
+/// The bytes of a [`GlowVertex`]: position and colour.
+const GLOW_VERTEX_BYTES: u64 = 6 * 4;
 /// The bytes of a [`FlatVertex`]: position, texture coordinates and colour.
 const FLAT_VERTEX_BYTES: u64 = 8 * 4;
 /// The bytes of the view's uniform: a 4 by 4 matrix, the eye's position and the time, the
@@ -150,6 +152,8 @@ pub struct MapRenderer {
     hexen2_particles: BindGroup,
     /// Which of the two this frame's particles are drawn with.
     particle_texture: ParticleTexture,
+    /// The pipeline of Hexen II's glows (H2-22.11).
+    glow_pipeline: RenderPipeline,
     /// The 2D layer's pipelines: pictures with the alpha test, and blends (HUD-1, VIEW-4.6).
     flat_pipelines: [RenderPipeline; 2],
     /// Each picture, and the white texel for fills and blends.
@@ -182,6 +186,8 @@ struct EyeBuffers {
     sprite_draws: Vec<SpriteDraw>,
     particles: Grown,
     particle_count: u32,
+    glows: Grown,
+    glow_count: u32,
 }
 
 impl EyeBuffers {
@@ -199,6 +205,18 @@ impl EyeBuffers {
             .collect();
         self.sprites.write(device, queue, &bytes);
         self.sprite_draws.clone_from(&sprites.draws);
+        let bytes: Vec<u8> = sprites
+            .glows
+            .iter()
+            .flat_map(|v| {
+                let [x, y, z] = v.position;
+                let [r, g, b] = v.color;
+                [x, y, z, r, g, b]
+            })
+            .flat_map(f32::to_ne_bytes)
+            .collect();
+        self.glows.write(device, queue, &bytes);
+        self.glow_count = u32::try_from(sprites.glows.len()).unwrap_or(u32::MAX);
     }
 
     /// Sets the particles drawn next (PART-3.2).
@@ -517,6 +535,8 @@ pub struct SpriteFrame {
     pub vertices: Vec<SpriteVertex>,
     /// The runs of `vertices`.
     pub draws: Vec<SpriteDraw>,
+    /// Hexen II's glows, three corners a triangle, added over the frame (H2-22.11).
+    pub glows: Vec<GlowVertex>,
 }
 
 /// One corner of the 2D layer's quads: a picture, a character, a fill or a blend (HUD-1 to
@@ -629,6 +649,9 @@ enum Pass {
     /// Hexen II's `EF_SPECIAL_TRANS`: "`glBlendFunc_fp (GL_ONE_MINUS_SRC_ALPHA,
     /// GL_SRC_ALPHA)`", writing depth, "`glDisable_fp (GL_CULL_FACE)`" (H2-22.7).
     Inverted,
+    /// Hexen II's glows: "`glBlendFunc_fp (GL_ONE, GL_ONE)`" with "`glDepthMask_fp (0)`"
+    /// (H2-22.11), the fan facing the eye either way.
+    Added,
 }
 
 impl MapRenderer {
@@ -778,6 +801,11 @@ impl MapRenderer {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x4],
         };
+        let glow_vertex = wgpu::VertexBufferLayout {
+            array_stride: GLOW_VERTEX_BYTES,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+        };
         let flat_vertex = wgpu::VertexBufferLayout {
             array_stride: FLAT_VERTEX_BYTES,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -842,6 +870,7 @@ impl MapRenderer {
             "particle_fragment",
             Pass::BlendedNoDepthWrite,
         );
+        let glow_pipeline = pipeline(("glow_vertex", &glow_vertex), "glow_fragment", Pass::Added);
         let flat = ("flat_vertex", &flat_vertex);
         let flat_pipelines = [
             pipeline(flat, "flat_fragment", Pass::Flat),
@@ -947,6 +976,8 @@ impl MapRenderer {
                 sprite_draws: Vec::new(),
                 particles: Grown::new("qs-render particle vertices", PARTICLE_VERTEX_BYTES),
                 particle_count: 0,
+                glows: Grown::new("qs-render glow vertices", GLOW_VERTEX_BYTES),
+                glow_count: 0,
             }
         };
         let first = eye();
@@ -1114,6 +1145,7 @@ impl MapRenderer {
             quake_particles,
             hexen2_particles,
             particle_texture: ParticleTexture::Quake,
+            glow_pipeline,
             flat_pipelines,
             pics,
             white,
@@ -1319,6 +1351,7 @@ impl MapRenderer {
         self.draw_world(pass, time, (Surface::Sky, EntityPass::Opaque));
         self.draw_alias(pass, (&self.alias, &self.alias_draws), EntityPass::Opaque);
         self.draw_sprites(pass, eye, EntityPass::Opaque);
+        self.draw_glows(pass, eye);
         self.draw_particles(pass, eye);
         // REND-4.11: the view model in the nearest 0.3 of the depth range.
         let weapon = |pass: &mut wgpu::RenderPass<'_>, entity_pass| {
@@ -1436,6 +1469,22 @@ impl MapRenderer {
                 pass.draw(draw.first..draw.first.saturating_add(draw.count), 0..1);
             }
         }
+    }
+
+    /// Hexen II's glows (H2-22.11), after the entities and before the particles as
+    /// `R_RenderScene` calls `R_DrawAllGlows`.
+    fn draw_glows(&self, pass: &mut wgpu::RenderPass<'_>, eye: &EyeBuffers) {
+        let Some(slice) = eye.glows.slice() else {
+            return;
+        };
+        if eye.glow_count == 0 {
+            return;
+        }
+        pass.set_pipeline(&self.glow_pipeline);
+        pass.set_vertex_buffer(0, slice);
+        pass.set_bind_group(1, &self.white, &[]);
+        pass.set_bind_group(2, &self.model_group, &[0]);
+        pass.draw(0..eye.glow_count, 0..1);
     }
 
     fn draw_particles(&self, pass: &mut wgpu::RenderPass<'_>, eye: &EyeBuffers) {
@@ -1585,7 +1634,7 @@ const DEPTH_COMPARE: wgpu::CompareFunction = wgpu::CompareFunction::LessEqual;
 fn depth_stencil(format: TextureFormat, pass: Pass) -> wgpu::DepthStencilState {
     let (write, compare, bias) = match pass {
         Pass::Opaque | Pass::Blended => (true, DEPTH_COMPARE, wgpu::DepthBiasState::default()),
-        Pass::BlendedNoDepthWrite | Pass::Translucent => {
+        Pass::BlendedNoDepthWrite | Pass::Translucent | Pass::Added => {
             (false, DEPTH_COMPARE, wgpu::DepthBiasState::default())
         }
         Pass::Flat => (
@@ -1624,6 +1673,17 @@ impl Pass {
                     alpha: inverted,
                 })
             }
+            Pass::Added => {
+                let added = wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                };
+                Some(wgpu::BlendState {
+                    color: added,
+                    alpha: added,
+                })
+            }
         }
     }
 
@@ -1634,7 +1694,9 @@ impl Pass {
     fn primitive(self) -> wgpu::PrimitiveState {
         let cull = match self {
             Pass::Opaque | Pass::Blended | Pass::Translucent => Some(wgpu::Face::Front),
-            Pass::BlendedNoDepthWrite | Pass::Flat | Pass::Decal | Pass::Inverted => None,
+            Pass::BlendedNoDepthWrite | Pass::Flat | Pass::Decal | Pass::Inverted | Pass::Added => {
+                None
+            }
         };
         wgpu::PrimitiveState {
             front_face: wgpu::FrontFace::Ccw,
@@ -3042,6 +3104,7 @@ mod tests {
                 count: 6,
                 pass: SpritePass::Opaque,
             }],
+            glows: Vec::new(),
         };
         let out = render(&state, renderer, &callback, BLACK);
         // Looking down with the view's up along +x, x runs up the image: 20 below the eye the
@@ -3089,6 +3152,7 @@ mod tests {
                     count: 6,
                     pass,
                 }],
+                glows: Vec::new(),
             };
             render(&state, renderer, &callback, BLACK)
         };
@@ -3125,6 +3189,33 @@ mod tests {
         ];
         let out = render(&state, renderer, &callback, BLACK);
         assert_eq!(pixel(&out, 32, 32), [0, 255, 0, 255]);
+    }
+
+    // spec H2-22.11: a glow's triangles are added over what is drawn, untextured, writing no
+    // depth
+    #[test]
+    fn hexen2_glows_add_their_colour() {
+        let (state, renderer, _) = bright();
+        let mut callback = frame();
+        let corner = |x: f32, y: f32| crate::GlowVertex {
+            position: [x, y, 20.0],
+            color: [0.0, 0.5, 0.0],
+        };
+        let triangle = [
+            corner(-50.0, -50.0),
+            corner(200.0, -50.0),
+            corner(-50.0, 200.0),
+        ];
+        callback.sprites.glows = triangle.to_vec();
+        let once = render(&state, renderer, &callback, BLACK);
+        let [r, g, b, _] = pixel(&once, 32, 32);
+        assert_eq!((r, b), (FACE[0], FACE[2]));
+        assert!((141..=142).contains(&g), "{g}");
+        // Two over each other add twice, to the most a channel holds.
+        callback.sprites.glows = [triangle, triangle].concat();
+        let (state, renderer, _) = bright();
+        let twice = render(&state, renderer, &callback, BLACK);
+        assert_eq!(pixel(&twice, 32, 32), [FACE[0], 255, FACE[2], 255]);
     }
 
     // spec REND-4.11: the view model is drawn in the nearest 0.3 of the depth range, so it
@@ -3550,6 +3641,8 @@ mod tests {
                 "sprite_blended_fragment",
                 "particle_vertex",
                 "particle_fragment",
+                "glow_vertex",
+                "glow_fragment",
                 "flat_vertex",
                 "flat_fragment",
                 "blend_fragment"

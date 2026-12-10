@@ -69,7 +69,7 @@ pub use models::{
 };
 pub use particles::hexen2::{
     H2_FLAKE, H2_HAPPY_SNOW, H2_MAX_PARTICLES, H2_TRANSLUCENT, Hexen2Particle, Hexen2ParticleError,
-    Hexen2ParticleType, Hexen2Particles, Hexen2Trail, SnowFlags,
+    Hexen2ParticleType, Hexen2Particles, Hexen2Trail, SnowFlags, normalize_fast,
 };
 pub use particles::{
     PART_ABSOLUTE_MIN_PARTICLES, PART_ENTITY_PARTICLES, PART_GRAVITY, PART_GRAVITY_SCALE,
