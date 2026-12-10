@@ -9,7 +9,7 @@
 
 use qs_client::DrawLooks;
 
-use super::{Looks, Rotates, Stretch, narrow};
+use super::{Looks, Rotates, Stretch, Turn, narrow};
 use crate::mesh::Palette;
 
 const SCALE_TYPE_XYONLY: i32 = 8;
@@ -223,4 +223,71 @@ fn a_brush_entitys_looks_give_its_light_and_alpha() {
     });
     assert_eq!(torch.brush_light(), None);
     assert_eq!(torch.brush_alpha(0.33), None);
+}
+
+// spec H2-22.8: R_RotateForEntity2 rolls "-e->angles[2]", Quake's R_RotateForEntity
+// "e->angles[2]"; pitch and yaw turn the same
+#[test]
+fn hexen2_rolls_the_other_way() {
+    let up = [0.0, 0.0, 1.0];
+    let rolled = |turn: Turn| turn.place([0.0; 3], [0.0, 0.0, 90.0], up).map(f32::round);
+    assert_eq!(rolled(Turn::Quake), [0.0, -1.0, 0.0]);
+    assert_eq!(rolled(Turn::Hexen2), [0.0, 1.0, 0.0]);
+    let forward = [1.0, 0.0, 0.0];
+    let turned = |turn: Turn| turn.place([1.0, 2.0, 3.0], [30.0, 45.0, 0.0], forward);
+    assert_eq!(turned(Turn::Quake), turned(Turn::Hexen2));
+}
+
+// spec H2-22.8: EF_FACE_VIEW's yaw and pitch toward the eye are whole degrees, each below 0
+// taken round once; an eye straight above is pitch 90, straight below 270, yaw 0
+#[test]
+fn a_model_facing_the_view_turns_toward_the_eye() {
+    let facing = |eye| Turn::facing(eye, [0.0; 3]);
+    assert_eq!(
+        facing([0.0, 0.0, 5.0]),
+        Turn::FacingView {
+            pitch: 90.0,
+            yaw: 0.0
+        }
+    );
+    assert_eq!(
+        facing([0.0, 0.0, -5.0]),
+        Turn::FacingView {
+            pitch: 270.0,
+            yaw: 0.0
+        }
+    );
+    // Behind, right and below: atan2 gives -135 degrees, and -31.01 truncates to -31.
+    assert_eq!(
+        facing([-1.0, -1.0, -0.85]),
+        Turn::FacingView {
+            pitch: 329.0,
+            yaw: 225.0
+        }
+    );
+    // 26.56 degrees truncates to 26.
+    assert_eq!(
+        facing([2.0, 1.0, 0.0]),
+        Turn::FacingView {
+            pitch: 0.0,
+            yaw: 26.0
+        }
+    );
+}
+
+// spec H2-22.8: the facing model is turned by the roll first, then the yaw, then the pitch:
+// "glRotatef_fp (-angles[0], 0, 1, 0); glRotatef_fp (angles[1], 0, 0, 1)"
+#[test]
+fn a_facing_model_pitches_after_it_turns() {
+    let turn = Turn::FacingView {
+        pitch: 90.0,
+        yaw: 90.0,
+    };
+    // x turned by the yaw to y, which the pitch about y leaves; Quake's order would pitch x
+    // up to z first.
+    let moved = turn.place([0.0; 3], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
+    assert_eq!(moved.map(f32::round), [0.0, 1.0, 0.0]);
+    // y turned by the yaw to -x, which "-angles[0]" about y, -90 degrees, takes to -z.
+    let moved = turn.place([0.0; 3], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    assert_eq!(moved.map(f32::round).map(|c| c + 0.0), [0.0, 0.0, -1.0]);
 }

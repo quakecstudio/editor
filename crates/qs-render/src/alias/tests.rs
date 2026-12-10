@@ -16,7 +16,7 @@ use super::{
     flood_fill_skin, rotate_for_entity, shade_dots,
 };
 use crate::gpu::EntityPass;
-use crate::hexen2::{SkinBlend, SkinUpload};
+use crate::hexen2::{Facing, SkinBlend, SkinUpload};
 use crate::look::Look;
 use crate::mesh::Palette;
 use crate::surfaces::{Fullbrights, Overbright, Surfaces};
@@ -982,4 +982,22 @@ fn special_trans_skins_go_through_the_translucency_table() {
         model.blending(&entity()),
         (SkinBlend::Inverted, EntityPass::Alpha)
     );
+}
+
+// spec H2-22.8: EF_FACE_VIEW (1 << 16) makes a Hexen II model face the eye; Quake's rules read
+// no such flag
+#[test]
+fn the_face_view_flag_is_hexen2s() {
+    const EF_FACE_VIEW: i32 = 1 << 16;
+    let facing = hexen2_skin(EF_FACE_VIEW, mixed(), 0.33);
+    assert_eq!(facing.facing(), Facing::View);
+    assert_eq!(hexen2_skin(0, mixed(), 0.33).facing(), Facing::Entity);
+    let quake = read(
+        &MdlSpec {
+            flags: EF_FACE_VIEW,
+            ..MdlSpec::default()
+        },
+        "progs/x.mdl",
+    );
+    assert_eq!(quake.facing(), Facing::Entity);
 }

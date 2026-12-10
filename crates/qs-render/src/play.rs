@@ -36,7 +36,7 @@ use crate::gpu::{
     ModelDepth, ModelFrame, ModelPlacement, PLAYER_SKINS, PlayerSkin, PlayerSlot, Rows, SecondView,
     SkinKey, SkinLevels, SpriteDraw, SpriteFrame, SpritePass, View, ViewRect, ViewSetup,
 };
-use crate::hexen2::{Looks, ModelGame, Rotates, SkinBlend, SkinUpload, Stretch};
+use crate::hexen2::{Facing, Looks, ModelGame, Rotates, SkinBlend, SkinUpload, Stretch, Turn};
 use crate::look::{Canvases, Look};
 use crate::md5::Md5Model;
 use crate::mesh::{Image, LitWater, MapMesh, Palette, Placement};
@@ -786,6 +786,11 @@ impl Play {
                         stretch: looks.map_or(Stretch::NONE, |l| l.stretch(rotates, at)),
                         tint: looks.map_or([1.0; AXES], |l| self.palette.tint(l.0.colorshade)),
                         skin_blend: looks.map_or(SkinBlend::Entity, |_| SkinBlend::Texture),
+                        turn: match (looks, drawn.facing()) {
+                            (None, _) => Turn::Quake,
+                            (Some(_), Facing::Entity) => Turn::Hexen2,
+                            (Some(_), Facing::View) => Turn::facing(eye.origin, entity.origin),
+                        },
                     };
                     drawn.draw_alias(&alias, scene.time, &mut models);
                     let Model::Alias(model, _) = drawn else {
@@ -925,6 +930,7 @@ impl Play {
                 stretch: looks.map_or(Stretch::NONE, |l| l.stretch(rotates, at)),
                 tint: looks.map_or([1.0; AXES], |l| self.palette.tint(l.0.colorshade)),
                 skin_blend: looks.map_or(SkinBlend::Entity, |_| SkinBlend::Texture),
+                turn: looks.map_or(Turn::Quake, |_| Turn::Hexen2),
             };
             if alias.alpha != 0.0 {
                 drawn.draw_alias(&alias, scene.time, &mut weapon);
@@ -1773,6 +1779,16 @@ impl Play {
 }
 
 impl Model {
+    /// Whether an alias model faces the eye, `EF_FACE_VIEW` (H2-22.8); no other model does.
+    fn facing(&self) -> Facing {
+        match self {
+            Self::Alias(model, _) => model.facing(),
+            Self::Md5(..) | Self::Sprite(..) | Self::Submodel(_) | Self::External | Self::None => {
+                Facing::Entity
+            }
+        }
+    }
+
     /// Whether an alias model has `EF_ROTATE` (H2-22.1); no other model does.
     fn rotation(&self) -> Rotates {
         match self {

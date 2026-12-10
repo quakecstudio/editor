@@ -22,7 +22,7 @@ use qs_mdl::mdl::{MDL_EF_ROTATE, MDL_HEADER_SIZE, MDL_VERTEX_NORMALS, Mdl, MdlFr
 
 use crate::anorm_dots::{R_AVERTEXNORMAL_DOTS, SHADEDOT_QUANT};
 use crate::gpu::EntityPass;
-use crate::hexen2::{Rotates, SkinBlend, SkinTexels, SkinUpload, Stretch};
+use crate::hexen2::{Facing, Rotates, SkinBlend, SkinTexels, SkinUpload, Stretch, Turn};
 use crate::mesh::{Image, Palette};
 use crate::surfaces::{Fullbrights, Overbright, Surfaces};
 use crate::{AXES, CHANNEL_MAX, FULL_TURN};
@@ -152,6 +152,8 @@ pub struct AliasEntity {
     pub tint: [f32; AXES],
     /// How it is blended in the alpha pass when its skins are opaque (H2-22.7).
     pub skin_blend: SkinBlend,
+    /// How it is turned (REND-4.5, H2-22.8).
+    pub turn: Turn,
 }
 
 /// The light an alias model is drawn in, as the look lights it.
@@ -231,6 +233,7 @@ impl AliasEntity {
             stretch: Stretch::NONE,
             tint: [1.0; AXES],
             skin_blend: SkinBlend::Entity,
+            turn: Turn::Quake,
         }
     }
 }
@@ -269,6 +272,8 @@ pub struct AliasModel {
     shading: Shading,
     /// How its triangles are blended, by its skins (H2-22.7).
     blend: SkinBlend,
+    /// Whether it faces the eye (H2-22.8).
+    facing: Facing,
     /// The header's `scale` and `scale_origin`, which Hexen II's stretch works from (H2-22.3).
     scale: [f32; AXES],
     scale_origin: [f32; AXES],
@@ -362,6 +367,7 @@ impl AliasModel {
             poses,
             rotates: header.flags & MDL_EF_ROTATE != 0,
             blend: texels_of.blend(),
+            facing: upload.facing(header.flags),
             shading: Shading::of(name),
             scale: header.scale,
             scale_origin: header.scale_origin,
@@ -393,6 +399,12 @@ impl AliasModel {
             SkinBlend::Entity => (entity.skin_blend, EntityPass::of(entity.alpha)),
             own @ (SkinBlend::Texture | SkinBlend::Inverted) => (own, EntityPass::Alpha),
         }
+    }
+
+    /// Whether it faces the eye, Hexen II's `EF_FACE_VIEW` (H2-22.8).
+    #[must_use]
+    pub const fn facing(&self) -> Facing {
+        self.facing
     }
 
     /// Whether it is lit by the light at it or is a torch.
@@ -510,9 +522,6 @@ impl AliasModel {
         };
         let from = self.poses.get(from).map_or(&[][..], Vec::as_slice);
         let to = self.poses.get(to).map_or(from, Vec::as_slice);
-        let [pitch, yaw, roll] = entity.angles;
-        // R_RotateForEntity turns an alias model by -angles[0] about y (REND-4.5).
-        let turn = [-pitch, yaw, roll];
         let iblend = 1.0 - blend;
         out.extend(self.corners.iter().filter_map(|corner| {
             let &(position1, normal1) = from.get(corner.vertex)?;
@@ -546,7 +555,8 @@ impl AliasModel {
             // REND-14.3: `R_RotateForEntity`'s `glScalef (scalefactor, ...)`, after the turn.
             let position = position.map(|c| c * entity.scale);
             Some(AliasVertex {
-                position: rotate_for_entity(entity.origin, turn, position),
+                // REND-4.5, H2-22.8: R_RotateForEntity's turn, or Hexen II's.
+                position: entity.turn.place(entity.origin, entity.angles, position),
                 texture: corner.texture,
                 shade: entity.light.shade(self.shading, shade, entity.tint),
                 alpha: entity.alpha,

@@ -13,7 +13,9 @@
 
 use qs_client::DrawLooks;
 
+use crate::alias::{normalize, rotate_for_entity};
 use crate::mesh::Palette;
+use crate::vector::sub;
 use crate::{AXES, RGBA_BYTES};
 
 /// `MLS_MASKIN`, `MLS_NONE` and `MLS_ABSLIGHT`: the draw flags' model light style.
@@ -57,6 +59,13 @@ const FLOAT_HEIGHT: f64 = 5.5;
 const EF_TRANSPARENT: i32 = 1 << 12;
 const EF_HOLEY: i32 = 1 << 14;
 const EF_SPECIAL_TRANS: i32 = 1 << 15;
+/// `EF_FACE_VIEW`: "Poly Model always faces you" (H2-22.8).
+const EF_FACE_VIEW: i32 = 1 << 16;
+/// `R_RotateForEntity2`'s pitch straight up and straight down, "`pitch = 90`" and
+/// "`pitch = 270`", and the turn "`if (yaw < 0) yaw += 360`".
+const STRAIGHT_UP: f32 = 90.0;
+const STRAIGHT_DOWN: f32 = 270.0;
+const FULL_TURN_DEGREES: f32 = 360.0;
 /// The palette index `GL_Upload8` makes transparent, "`if (p == 255)`".
 const TRANSPARENT_INDEX: u8 = 255;
 /// The index `TEX_TRANSPARENT` and `TEX_HOLEY` cut, "`if (p == 0)`".
@@ -73,6 +82,36 @@ pub enum ModelGame {
     Quake,
     /// Hexen II's (H2-22.7).
     Hexen2,
+}
+
+/// How an alias entity is turned (H2-22.8).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Turn {
+    /// Quake's `R_RotateForEntity`: roll about x, `-angles[0]` about y, yaw about z (REND-4.5).
+    #[default]
+    Quake,
+    /// Hexen II's `R_RotateForEntity2`: as Quake's but "`glRotatef_fp (-e->angles[2], 1, 0,
+    /// 0)`", the roll the other way.
+    Hexen2,
+    /// `EF_FACE_VIEW`: "`glRotatef_fp (-angles[0], 0, 1, 0)`" with the pitch toward the eye,
+    /// then "`glRotatef_fp (angles[1], 0, 0, 1)`" with the yaw toward it, then the entity's
+    /// roll the other way.
+    FacingView {
+        /// The pitch toward the eye, in whole degrees from 0 to 360.
+        pitch: f32,
+        /// The yaw toward the eye, in whole degrees from 0 to 360.
+        yaw: f32,
+    },
+}
+
+/// Whether an alias model faces the eye, `EF_FACE_VIEW` (H2-22.8).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Facing {
+    /// It turns as its entity is turned.
+    #[default]
+    Entity,
+    /// It faces the eye.
+    View,
 }
 
 /// Which game's rules a model's skins are uploaded by.
@@ -117,6 +156,54 @@ pub(crate) enum SkinTexels {
     SpecialTrans,
 }
 
+impl Turn {
+    /// `position`, a vertex of the model in its own space, turned and moved to `origin` by
+    /// the entity's `angles`.
+    pub(crate) fn place(
+        self,
+        origin: [f32; AXES],
+        [pitch, yaw, roll]: [f32; AXES],
+        position: [f32; AXES],
+    ) -> [f32; AXES] {
+        match self {
+            Self::Quake => rotate_for_entity(origin, [-pitch, yaw, roll], position),
+            Self::Hexen2 => rotate_for_entity(origin, [-pitch, yaw, -roll], position),
+            Self::FacingView { pitch, yaw } => {
+                // GL applies the last `glRotatef` first: the roll, then the yaw, then the
+                // pitch.
+                let rolled = rotate_for_entity([0.0; AXES], [0.0, 0.0, -roll], position);
+                let turned = rotate_for_entity([0.0; AXES], [0.0, yaw, 0.0], rolled);
+                rotate_for_entity(origin, [-pitch, 0.0, 0.0], turned)
+            }
+        }
+    }
+
+    /// `R_RotateForEntity2`'s `EF_FACE_VIEW` angles of an entity at `origin` seen from `eye`
+    /// (H2-22.8): the direction to the eye normalized; straight up or down "`if (angles[1] ==
+    /// 0 && angles[0] == 0)`", else "`(int) (atan2(angles[1], angles[0]) * 180 / M_PI)`" and
+    /// "`(int) (atan2(angles[2], forward) * 180 / M_PI)`", each below 0 taken round once.
+    pub(crate) fn facing(eye: [f32; AXES], origin: [f32; AXES]) -> Self {
+        let [x, y, z] = normalize(sub(eye, origin));
+        // "`if (angles[1] == 0 && angles[0] == 0)`", exactly.
+        if y == 0.0 && x == 0.0 {
+            let pitch = if z > 0.0 { STRAIGHT_UP } else { STRAIGHT_DOWN };
+            return Self::FacingView { pitch, yaw: 0.0 };
+        }
+        let whole = |radians: f64| {
+            let degrees = whole_degrees(radians.to_degrees());
+            if degrees < 0.0 {
+                degrees + FULL_TURN_DEGREES
+            } else {
+                degrees
+            }
+        };
+        let yaw = whole(f64::from(y).atan2(f64::from(x)));
+        let forward = f64::from(x * x + y * y).sqrt();
+        let pitch = whole(f64::from(z).atan2(forward));
+        Self::FacingView { pitch, yaw }
+    }
+}
+
 impl SkinUpload {
     /// How a model of `flags` has its skins uploaded: `Mod_LoadAllSkins`' "`if (mdl_flags &
     /// EF_TRANSPARENT) ... else if (mdl_flags & EF_HOLEY) ... else if (mdl_flags &
@@ -135,6 +222,14 @@ impl SkinUpload {
             SkinTexels::SpecialTrans
         } else {
             SkinTexels::Plain
+        }
+    }
+
+    /// Whether a model of `flags` faces the eye: `EF_FACE_VIEW` in Hexen II (H2-22.8).
+    pub(crate) const fn facing(self, flags: i32) -> Facing {
+        match self {
+            Self::Hexen2 { .. } if flags & EF_FACE_VIEW != 0 => Facing::View,
+            Self::Quake | Self::Hexen2 { .. } => Facing::Entity,
         }
     }
 }
@@ -364,6 +459,15 @@ impl Palette {
 
 #[cfg(test)]
 mod tests;
+
+/// C's `(int)` of a `double` of whole degrees, toward zero, kept in a `float`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "spec H2-22.8: (int) truncates the degrees toward zero, then the float holds them"
+)]
+fn whole_degrees(degrees: f64) -> f32 {
+    degrees.trunc() as f32
+}
 
 /// C's "`(int)(value) & 0xff`": toward zero, then its low byte.
 #[expect(

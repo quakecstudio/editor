@@ -2167,6 +2167,19 @@ QuakeSpasm look its RGBA build.
   `DRF_TRANSLUCENT` is looked at; the other two `r_wateralpha` for `DRF_TRANSLUCENT`, else 1. A
   `DRF_TRANSLUCENT` model of an opaque skin is blended the same way, writing depth. The alias
   models on the list are drawn in our alpha pass, not sorted among the sprites (H2-22.4).
+- **H2-22.8** `R_RotateForEntity2` turns an alias model, its view model too, by
+  "`glRotatef_fp (e->angles[1], 0, 0, 1)`", "`glRotatef_fp (-e->angles[0], 0, 1, 0)`" and
+  "`glRotatef_fp (-e->angles[2], 1, 0, 0)`": Quake's turn (REND-4.5) with the roll the other way
+  (a brush model's turn is Quake's: `R_DrawBrushModel` negates `angles[0]` and `angles[2]`
+  before `R_RotateForEntity`'s "`glRotatef_fp (-e->angles[2], 1, 0, 0)`"). A model with
+  `EF_FACE_VIEW` (`1 << 16`) faces the eye: the direction from the entity to `r_origin`,
+  normalized, gives "`yaw = 0`" and "`pitch = 90`" when "`angles[2] > 0`" else 270 if
+  "`angles[1] == 0 && angles[0] == 0`", else "`yaw = (int) (atan2(angles[1], angles[0]) * 180 /
+  M_PI)`" and, with "`forward = sqrt (angles[0]*angles[0] + angles[1]*angles[1])`", "`pitch =
+  (int) (atan2(angles[2], forward) * 180 / M_PI)`", each "`+= 360`" when below 0; the model is
+  turned "`glRotatef_fp (-angles[0], 0, 1, 0)`", then "`glRotatef_fp (angles[1], 0, 0, 1)`",
+  then "`glRotatef_fp (-e->angles[2], 1, 0, 0)`", so a vertex is rolled, then yawed, then
+  pitched. Its shading still reads the entity's own yaw.
 
 ### Constants
 

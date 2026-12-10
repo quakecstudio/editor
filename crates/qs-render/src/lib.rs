@@ -28,7 +28,7 @@ mod camera;
 mod flat;
 mod gpu;
 mod hexen2;
-pub use hexen2::{ModelGame, SkinBlend, SkinUpload, Stretch};
+pub use hexen2::{Facing, ModelGame, SkinBlend, SkinUpload, Stretch, Turn};
 mod look;
 mod md5;
 mod mesh;
