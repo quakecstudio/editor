@@ -12,6 +12,8 @@
 use qc_vm::convert::float_to_int;
 use qs_sim::BarCommand;
 
+use crate::console::KeyDest;
+
 /// `BAR_TOP_HEIGHT`, `BAR_TOTAL_HEIGHT` and `BAR_BUMP_HEIGHT`: the bar's top half, both halves
 /// and the bumps above it, in pixels.
 pub const BAR_TOP_HEIGHT: f32 = 46.0;
@@ -99,6 +101,8 @@ pub struct BarState {
     info: Showing,
     dm: Showing,
     open: Showing,
+    /// `info_up`: the mission pack's objectives shown (H2-24.4).
+    objectives: Showing,
     /// `InventoryHideTime`.
     hide_time: f32,
     /// `DMMode.integer`, which `toggle_dm` changes without the setting, and the setting's
@@ -277,6 +281,7 @@ impl BarState {
             info: Showing::Hidden,
             dm: Showing::Hidden,
             open: Showing::Hidden,
+            objectives: Showing::Hidden,
             hide_time: 0.0,
             dm_mode: DM_MODE_DEFAULT,
             dm_setting: None,
@@ -325,6 +330,12 @@ impl BarState {
     #[must_use]
     pub const fn open(&self) -> Showing {
         self.open
+    }
+
+    /// `info_up`: whether the objectives are shown (H2-24.4).
+    #[must_use]
+    pub const fn objectives(&self) -> Showing {
+        self.objectives
     }
 
     /// `InventoryHideTime`.
@@ -448,14 +459,15 @@ impl BarState {
         self.open = Showing::Hidden;
     }
 
-    /// One of `Sbar_Init`'s commands at `time`, while `intermission` is `cl.intermission` and
-    /// `viewsize` is `scr_viewsize.integer` (H2-23.8). `ShowInfoDown_f`'s "`cls.state <
-    /// ca_connected`" never holds: a client is a connection.
+    /// One of `Sbar_Init`'s commands at `time`, while `intermission` is `cl.intermission`,
+    /// `viewsize` is `scr_viewsize.integer` and the keys go to `dest` (H2-23.8, H2-24.4).
+    /// `ShowInfoDown_f`'s "`cls.state < ca_connected`" never holds: a client is a
+    /// connection.
     pub fn command(
         &mut self,
         command: BarCommand,
         (time, intermission): (f32, i32),
-        viewsize: i32,
+        (viewsize, dest): (i32, KeyDest),
     ) -> BarOutcome {
         let none = BarOutcome::default();
         let sound = |name| BarOutcome {
@@ -513,6 +525,17 @@ impl BarState {
             }
             BarCommand::InvOff => {
                 self.open = Showing::Hidden;
+                none
+            }
+            // "`if (Key_GetDest() == key_game) { info_up = true; ... }`"
+            BarCommand::ShowObjectives => {
+                if dest == KeyDest::Game {
+                    self.objectives = Showing::Shown;
+                }
+                none
+            }
+            BarCommand::HideObjectives => {
+                self.objectives = Showing::Hidden;
                 none
             }
             BarCommand::ToggleDm => {

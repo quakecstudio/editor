@@ -596,6 +596,7 @@ fn hexen2_registers_its_light_settings() {
 
 // spec H2-23.8: Hexen II's console runs the status bar's commands as the client's, by name
 // and without case, and lists them for completion
+// spec H2-24.4: and +infoplaque and -infoplaque
 #[test]
 fn hexen2_runs_the_bars_commands() {
     use crate::world::{BarCommand, ClientCommand};
@@ -620,6 +621,8 @@ fn hexen2_runs_the_bars_commands() {
             "invdrop",
             "invoff",
             "toggle_dm",
+            "+infoplaque",
+            "-infoplaque",
         ]
     );
     assert_eq!(run.world.complete("toggle_").as_deref(), Some("toggle_dm"));

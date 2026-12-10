@@ -516,7 +516,8 @@ pub enum ClientCommand {
     Bar(BarCommand),
 }
 
-/// Hexen II's status bar commands, which `Sbar_Init` registers (H2-23.8).
+/// Hexen II's status bar commands, which `Sbar_Init` registers (H2-23.8), and the objectives
+/// plaque's, which `CL_InitInput` does (H2-24.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarCommand {
     /// `+showinfo`, `ShowInfoDown_f`: the bar raised to its lower half.
@@ -539,6 +540,10 @@ pub enum BarCommand {
     InvOff,
     /// `toggle_dm`, `ToggleDM_f`.
     ToggleDm,
+    /// `+infoplaque`, `IN_infoPlaqueDown`: the mission pack's objectives shown.
+    ShowObjectives,
+    /// `-infoplaque`, `IN_infoPlaqueUp`.
+    HideObjectives,
 }
 
 impl ClientCommand {
@@ -561,7 +566,7 @@ impl ClientCommand {
     ];
 
     /// The client commands Hexen II's `Sbar_Init` adds to Quake's, in its order (H2-23.8).
-    pub const HEXEN2: [(&'static str, Self); 10] = [
+    pub const HEXEN2: [(&'static str, Self); 12] = [
         ("+showinfo", Self::Bar(BarCommand::ShowInfo)),
         ("-showinfo", Self::Bar(BarCommand::HideInfo)),
         ("+showdm", Self::Bar(BarCommand::ShowDm)),
@@ -572,6 +577,8 @@ impl ClientCommand {
         ("invdrop", Self::Bar(BarCommand::InvDrop)),
         ("invoff", Self::Bar(BarCommand::InvOff)),
         ("toggle_dm", Self::Bar(BarCommand::ToggleDm)),
+        ("+infoplaque", Self::Bar(BarCommand::ShowObjectives)),
+        ("-infoplaque", Self::Bar(BarCommand::HideObjectives)),
     ];
 
     /// The client commands QuakeWorld's `Sbar_Init`, `SCR_Init` and `CL_Init` add to Quake's

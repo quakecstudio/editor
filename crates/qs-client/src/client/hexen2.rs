@@ -48,6 +48,7 @@ use super::{
     SU_INWATER, SU_ONGROUND, SU_PUNCH1, SU_VELOCITY1, SU_VIEWHEIGHT, SU_WEAPON, SU_WEAPONFRAME,
     Score, SoundRef, SoundStart, U_SIGNAL, U_SIGNAL_BITS, VELOCITY_STEP, stat,
 };
+use crate::console::KeyDest;
 use crate::entity::Entity;
 use crate::hud::{BarOutcome, BarState};
 use crate::message::{Reader, StringEnd};
@@ -340,6 +341,8 @@ pub struct Hexen2 {
     texts: BarTexts,
     /// The settings the status bar reads.
     bar_settings: BarSettings,
+    /// A `Host_Error` the screen raised as it was drawn, which the next frame returns.
+    screen_error: Option<ParseError>,
 }
 
 /// `MAX_PLAYER_CLASS` and `PORTALS_EXTRA_CLASSES`: the classes with the mission pack, and how
@@ -388,6 +391,7 @@ impl Hexen2 {
             selection: None,
             texts: BarTexts::default(),
             bar_settings: BarSettings::default(),
+            screen_error: None,
         }
     }
 
@@ -408,6 +412,29 @@ impl Hexen2 {
             bar_settings: self.bar_settings,
             ..Self::new(self.edition, self.mission_pack)
         }
+    }
+
+    /// `CL_SetupIntermission (number)` (H2-18.9): the bundle's first intermission its own,
+    /// "`if (oem.integer && num == 1) cl.intermission = 9;`", and the screen of the number
+    /// set up. The number is `cl.intermission`.
+    ///
+    /// # Errors
+    ///
+    /// [`ParseError::Intermission`] for a number with no screen, "`Bad intermission
+    /// number`".
+    fn setup_intermission(&mut self, number: i32) -> Result<i32, ParseError> {
+        let number = match (self.edition, number) {
+            (Hexen2Edition::Oem, 1) => OEM_INTERMISSION,
+            (_, number) => number,
+        };
+        let screen = IntermissionScreen::of(number).ok_or(ParseError::Intermission(number))?;
+        self.intermission = Some(screen);
+        Ok(number)
+    }
+
+    /// The `Host_Error` the screen raised as it was drawn, taken.
+    pub(super) const fn take_screen_error(&mut self) -> Option<ParseError> {
+        self.screen_error.take()
     }
 
     /// The edition it runs.
@@ -488,6 +515,11 @@ impl Hexen2 {
     #[must_use]
     pub const fn mission_pack(&self) -> MissionPack {
         self.mission_pack
+    }
+
+    /// Each picture an intermission draws over the screen (H2-24.5), `Draw_CachePicNoTrans`'s.
+    pub fn intermission_pictures() -> impl Iterator<Item = &'static str> {
+        SCREENS.iter().map(|screen| screen.pic)
     }
 
     /// How the players wear their colours (H2-22.9): each slot's class skin, its texels
@@ -719,14 +751,14 @@ impl Client {
         }
     }
 
-    /// One of Hexen II's status bar commands (H2-23.8); nothing for another game's client,
-    /// which does not register them.
-    pub fn bar_command(&mut self, command: BarCommand) -> BarOutcome {
+    /// One of Hexen II's status bar commands (H2-23.8, H2-24.4) while the keys go to `dest`;
+    /// nothing for another game's client, which does not register them.
+    pub fn bar_command(&mut self, command: BarCommand, dest: KeyDest) -> BarOutcome {
         let viewsize = float_to_int(self.view_settings.viewsize);
         let (time, intermission) = (self.time, self.intermission);
-        self.hexen2
-            .as_deref_mut()
-            .map_or_default(|hexen2| hexen2.bar_command(command, (time, intermission), viewsize))
+        self.hexen2.as_deref_mut().map_or_default(|hexen2| {
+            hexen2.bar_command(command, (time, intermission), (viewsize, dest))
+        })
     }
 
     /// The move's `clc_inv_select` (H2-17.6): the inventory slot the status bar sent since
@@ -1055,16 +1087,8 @@ impl Client {
                     events.push(Event::Music(name));
                 }
                 SVC_INTERMISSION => {
-                    // "`if (oem.integer && num == 1) cl.intermission = 9;`"
-                    let number = match (h2.edition, r.byte()) {
-                        (Hexen2Edition::Oem, 1) => OEM_INTERMISSION,
-                        (_, number) => number,
-                    };
-                    let screen =
-                        IntermissionScreen::of(number).ok_or(ParseError::Intermission(number))?;
-                    self.intermission = number;
+                    self.intermission = h2.setup_intermission(r.byte())?;
                     self.completed_time = self.time;
-                    h2.intermission = Some(screen);
                 }
                 SVC_SET_VIEW_FLAGS => h2.view_drawflags |= r.byte_u8(),
                 SVC_CLEAR_VIEW_FLAGS => h2.view_drawflags &= !r.byte_u8(),

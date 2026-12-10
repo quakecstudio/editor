@@ -59,9 +59,9 @@ pub use hud::{
     BarPlayer, BarState, BarValues, Board, CenterMode, CenterPrint, CenterWrap,
     HUD_CENTER_LINE_LENGTH, HUD_FLASH_FRAMES, HUD_GAME_DEATHMATCH, HUD_ITEMS, HUD_LOW_AMMO,
     HUD_LOW_ARMOR, HUD_LOW_HEALTH, HUD_NUM_WIDTH, HUD_SBAR_HEIGHT, HUD_WEAPONS, Hexen2Bar,
-    HudInput, HudItem, HudSwap, INVENTORY_SLOTS, Inventory, Layout, LmpX, NET_GRAPH_SIZE,
-    PingRequest, Placed, PuzzleNames, QuakeWorldBar, RRE_CENTER_WRAP_COLUMNS, Rows, Sbar, Showing,
-    color_for_map, sort_frags,
+    Hexen2Screen, HudInput, HudItem, HudSwap, INVENTORY_SLOTS, InfoStrings, Inventory, Lasted,
+    Layout, LmpX, NET_GRAPH_SIZE, PingRequest, Placed, Printed, PuzzleNames, QuakeWorldBar,
+    RRE_CENTER_WRAP_COLUMNS, Rows, Sbar, Showing, Story, TextBreaks, color_for_map, sort_frags,
 };
 pub use light::{LightColor, StyleScale, UNSET_STYLE_SCALE, light_point};
 pub use menu::{

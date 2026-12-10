@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 QuakeC Studio contributors
 
+use crate::console::KeyDest;
+
 use super::*;
 
 /// The counts of a player holding `artifacts`, one each.
@@ -24,6 +26,7 @@ fn stocked(artifacts: &[usize]) -> BarState {
 
 const PLAYING: (f32, i32) = (10.0, 0);
 const VIEWSIZE: i32 = 100;
+const KEYS: (i32, KeyDest) = (VIEWSIZE, KeyDest::Game);
 
 // spec H2-23.3: Sbar_Init sets the bar's height and target to its top half, 46.
 #[test]
@@ -45,7 +48,7 @@ fn resizing_sinks_or_rests_the_bar_at_once() {
     bar.resize(100, 1);
     assert_eq!(bar.height(), -23.0);
     bar.resize(100, 0);
-    bar.command(BarCommand::ShowInfo, PLAYING, VIEWSIZE);
+    bar.command(BarCommand::ShowInfo, PLAYING, KEYS);
     bar.move_bar(5.0, 0.01);
     let moved = bar.height();
     bar.resize(100, 0);
@@ -61,7 +64,7 @@ fn resizing_sinks_or_rests_the_bar_at_once() {
 #[test]
 fn the_bar_eases_toward_its_target() {
     let mut bar = BarState::new();
-    bar.command(BarCommand::ShowInfo, PLAYING, VIEWSIZE);
+    bar.command(BarCommand::ShowInfo, PLAYING, KEYS);
     bar.move_bar(5.0, 0.01);
     assert_eq!(bar.height(), 46.0 + 98.0 * 5.0 * 0.01);
     let before = bar.height();
@@ -69,7 +72,7 @@ fn the_bar_eases_toward_its_target() {
     assert_eq!(bar.height(), before + 0.5);
     bar.move_bar(5.0, 10.0);
     assert_eq!(bar.height(), 144.0);
-    bar.command(BarCommand::HideInfo, PLAYING, VIEWSIZE);
+    bar.command(BarCommand::HideInfo, PLAYING, KEYS);
     bar.move_bar(5.0, 0.0);
     assert_eq!(bar.height(), 143.5);
     bar.move_bar(5.0, 10.0);
@@ -99,18 +102,18 @@ fn the_chain_follows_health() {
 #[test]
 fn showinfo_raises_and_lowers_the_bar() {
     let mut bar = BarState::new();
-    let up = bar.command(BarCommand::ShowInfo, PLAYING, VIEWSIZE);
+    let up = bar.command(BarCommand::ShowInfo, PLAYING, KEYS);
     assert_eq!(up.sound, Some("misc/barmovup.wav"));
     assert_eq!((bar.target(), bar.info()), (144.0, Showing::Shown));
     assert_eq!(
-        bar.command(BarCommand::ShowInfo, PLAYING, VIEWSIZE),
+        bar.command(BarCommand::ShowInfo, PLAYING, KEYS),
         BarOutcome::default()
     );
-    let down = bar.command(BarCommand::HideInfo, PLAYING, 120);
+    let down = bar.command(BarCommand::HideInfo, PLAYING, (120, KeyDest::Game));
     assert_eq!(down.sound, Some("misc/barmovdn.wav"));
     assert_eq!((bar.target(), bar.info()), (-23.0, Showing::Hidden));
     assert_eq!(
-        bar.command(BarCommand::ShowInfo, (10.0, 1), VIEWSIZE),
+        bar.command(BarCommand::ShowInfo, (10.0, 1), KEYS),
         BarOutcome::default()
     );
     assert_eq!(bar.target(), -23.0);
@@ -121,14 +124,14 @@ fn showinfo_raises_and_lowers_the_bar() {
 #[test]
 fn deathmatch_commands_hold_and_toggle() {
     let mut bar = BarState::new();
-    bar.command(BarCommand::ShowDm, PLAYING, VIEWSIZE);
+    bar.command(BarCommand::ShowDm, PLAYING, KEYS);
     assert_eq!(bar.dm(), Showing::Shown);
-    bar.command(BarCommand::HideDm, PLAYING, VIEWSIZE);
+    bar.command(BarCommand::HideDm, PLAYING, KEYS);
     assert_eq!(bar.dm(), Showing::Hidden);
     bar.set_dm_setting(1.0);
-    bar.command(BarCommand::ToggleDm, PLAYING, VIEWSIZE);
+    bar.command(BarCommand::ToggleDm, PLAYING, KEYS);
     assert_eq!(bar.dm_mode(), 2);
-    bar.command(BarCommand::ToggleDm, PLAYING, VIEWSIZE);
+    bar.command(BarCommand::ToggleDm, PLAYING, KEYS);
     assert_eq!(bar.dm_mode(), 0);
     bar.set_dm_setting(1.0);
     assert_eq!(
@@ -173,7 +176,7 @@ fn a_changed_inventory_keeps_its_order() {
 fn a_changed_inventory_keeps_the_selection_in_range() {
     let mut bar = stocked(&[0, 1, 2, 3, 4, 5, 6, 7]);
     for _ in 0..8 {
-        bar.command(BarCommand::InvRight, PLAYING, VIEWSIZE);
+        bar.command(BarCommand::InvRight, PLAYING, KEYS);
     }
     assert_eq!(
         (bar.inventory().start(), bar.inventory().selected()),
@@ -192,7 +195,7 @@ fn a_changed_inventory_keeps_the_selection_in_range() {
         .into_iter()
         .chain([BarCommand::InvRight; 3])
     {
-        bar.command(command, PLAYING, VIEWSIZE);
+        bar.command(command, PLAYING, KEYS);
     }
     assert_eq!(
         (bar.inventory().start(), bar.inventory().selected()),
@@ -217,32 +220,32 @@ fn a_changed_inventory_keeps_the_selection_in_range() {
 #[test]
 fn inventory_moves_open_then_scroll() {
     let mut bar = stocked(&[0, 1, 2, 3, 4, 5, 6, 7]);
-    let opened = bar.command(BarCommand::InvRight, PLAYING, VIEWSIZE);
+    let opened = bar.command(BarCommand::InvRight, PLAYING, KEYS);
     assert_eq!(opened.sound, Some("misc/invmove.wav"));
     assert_eq!((bar.open(), bar.hide_time()), (Showing::Shown, 14.0));
     assert_eq!(bar.inventory().selected(), Some(0));
     for _ in 0..5 {
-        bar.command(BarCommand::InvRight, PLAYING, VIEWSIZE);
+        bar.command(BarCommand::InvRight, PLAYING, KEYS);
     }
     assert_eq!(
         (bar.inventory().start(), bar.inventory().selected()),
         (0, Some(5))
     );
-    bar.command(BarCommand::InvRight, PLAYING, VIEWSIZE);
+    bar.command(BarCommand::InvRight, PLAYING, KEYS);
     assert_eq!(
         (bar.inventory().start(), bar.inventory().selected()),
         (1, Some(6))
     );
     let mut bar = stocked(&[0, 1, 2, 3, 4, 5, 6, 7]);
-    bar.command(BarCommand::InvLeft, PLAYING, VIEWSIZE);
-    bar.command(BarCommand::InvLeft, PLAYING, VIEWSIZE);
+    bar.command(BarCommand::InvLeft, PLAYING, KEYS);
+    bar.command(BarCommand::InvLeft, PLAYING, KEYS);
     assert_eq!(
         (bar.inventory().start(), bar.inventory().selected()),
         (7, Some(7))
     );
-    bar.command(BarCommand::InvRight, PLAYING, VIEWSIZE);
+    bar.command(BarCommand::InvRight, PLAYING, KEYS);
     assert_eq!(bar.inventory().selected(), Some(0));
-    bar.command(BarCommand::InvLeft, PLAYING, VIEWSIZE);
+    bar.command(BarCommand::InvLeft, PLAYING, KEYS);
     assert_eq!(bar.inventory().selected(), Some(7));
 }
 
@@ -251,16 +254,13 @@ fn inventory_moves_open_then_scroll() {
 fn inventory_commands_need_an_artifact_and_play() {
     let mut empty = BarState::new();
     for command in [BarCommand::InvLeft, BarCommand::InvUse, BarCommand::InvDrop] {
-        assert_eq!(
-            empty.command(command, PLAYING, VIEWSIZE),
-            BarOutcome::default()
-        );
+        assert_eq!(empty.command(command, PLAYING, KEYS), BarOutcome::default());
     }
     assert_eq!(empty.open(), Showing::Hidden);
     let mut bar = stocked(&[2]);
     let intermission = (10.0, 1);
     assert_eq!(
-        bar.command(BarCommand::InvRight, intermission, VIEWSIZE),
+        bar.command(BarCommand::InvRight, intermission, KEYS),
         BarOutcome::default()
     );
     assert_eq!(bar.take_selection(), None);
@@ -271,9 +271,9 @@ fn inventory_commands_need_an_artifact_and_play() {
 #[test]
 fn using_and_dropping_send_the_selection() {
     let mut bar = stocked(&[4, 6]);
-    bar.command(BarCommand::InvRight, PLAYING, VIEWSIZE);
-    bar.command(BarCommand::InvRight, PLAYING, VIEWSIZE);
-    let used = bar.command(BarCommand::InvUse, PLAYING, VIEWSIZE);
+    bar.command(BarCommand::InvRight, PLAYING, KEYS);
+    bar.command(BarCommand::InvRight, PLAYING, KEYS);
+    let used = bar.command(BarCommand::InvUse, PLAYING, KEYS);
     assert_eq!(
         used,
         BarOutcome {
@@ -285,7 +285,7 @@ fn using_and_dropping_send_the_selection() {
         (bar.open(), bar.take_selection()),
         (Showing::Hidden, Some(7))
     );
-    let dropped = bar.command(BarCommand::InvDrop, PLAYING, VIEWSIZE);
+    let dropped = bar.command(BarCommand::InvDrop, PLAYING, KEYS);
     assert_eq!(
         dropped,
         BarOutcome {
@@ -294,8 +294,8 @@ fn using_and_dropping_send_the_selection() {
         }
     );
     assert_eq!(bar.take_selection(), Some(7), "forced even while closed");
-    bar.command(BarCommand::InvLeft, PLAYING, VIEWSIZE);
-    bar.command(BarCommand::InvOff, PLAYING, VIEWSIZE);
+    bar.command(BarCommand::InvLeft, PLAYING, KEYS);
+    bar.command(BarCommand::InvOff, PLAYING, KEYS);
     assert_eq!((bar.open(), bar.take_selection()), (Showing::Hidden, None));
 }
 
@@ -305,7 +305,7 @@ fn a_closing_update_needs_an_open_inventory() {
     let mut bar = stocked(&[1]);
     bar.update(Update::Closing);
     assert_eq!(bar.take_selection(), None);
-    bar.command(BarCommand::InvLeft, PLAYING, VIEWSIZE);
+    bar.command(BarCommand::InvLeft, PLAYING, KEYS);
     bar.update(Update::Closing);
     assert_eq!(
         (bar.open(), bar.take_selection()),
@@ -317,7 +317,7 @@ fn a_closing_update_needs_an_open_inventory() {
 #[test]
 fn resetting_empties_the_inventory() {
     let mut bar = stocked(&[1, 2]);
-    bar.command(BarCommand::InvLeft, PLAYING, VIEWSIZE);
+    bar.command(BarCommand::InvLeft, PLAYING, KEYS);
     bar.reset_inventory();
     assert_eq!(bar.inventory(), &Inventory::default());
     assert_eq!(bar.open(), Showing::Hidden);

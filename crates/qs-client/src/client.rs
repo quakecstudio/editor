@@ -44,6 +44,7 @@ pub use self::hexen2::{
     StreamKind, StreamOwner, StringLine,
 };
 use self::hexen2::{BarFrame, H2_EF_NODRAW, H2_ROTATE_PHASE, H2_ROTATE_SPEED};
+use crate::hud::Hexen2Screen;
 
 pub use demo::{
     DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame, DemoFrameError,
@@ -443,6 +444,27 @@ pub const CLIENT_BEAM_MODELS: [&str; 4] = [
     "progs/beam.mdl",
 ];
 
+/// Hexen II's screen past the view for a frame (H2-23, H2-24).
+#[derive(Clone, Debug, Default)]
+struct Hexen2Hud {
+    /// `Sbar_Draw`, then the plaque and the objectives.
+    bar: Vec<Placed>,
+    /// `SB_IntermissionOverlay`.
+    overlay: Vec<Placed>,
+    /// The centre print.
+    center: Vec<Placed>,
+}
+
+/// The branch of `SCR_UpdateScreen` a frame takes, for the crosshair and the screen's
+/// pictures, which only the ordinary one draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Branch {
+    /// The intermission's, or a finale's.
+    Intermission,
+    /// The rest.
+    Ordinary,
+}
+
 /// Why a message could not be read: id's `Host_Error` and `Sys_Error` texts (CLIENT-1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParseError {
@@ -498,6 +520,14 @@ pub enum ParseError {
     Effect(i32),
     /// Hexen II's `CL_SetupIntermission: Bad intermission number <n>` (H2-18.9).
     Intermission(i32),
+    /// Hexen II's `SB_IntermissionOverlay: Intermission string #<n> not available
+    /// (host_string_count: <count>)` (H2-24.5).
+    IntermissionString {
+        /// `cl.message_index`.
+        index: usize,
+        /// `host_string_count`.
+        count: usize,
+    },
 }
 
 impl core::fmt::Display for ParseError {
@@ -537,6 +567,11 @@ impl core::fmt::Display for ParseError {
             Self::Intermission(n) => {
                 write!(f, "CL_SetupIntermission: Bad intermission number {n}")
             }
+            Self::IntermissionString { index, count } => write!(
+                f,
+                "SB_IntermissionOverlay: Intermission string #{index} not available \
+                 (host_string_count: {count})"
+            ),
         }
     }
 }
@@ -1202,16 +1237,19 @@ impl Client {
         self.teamplay = teamplay;
     }
 
-    /// Hexen II's `sbar.c` (H2-23), drawn in every branch of its screen but the
-    /// intermission's; `None` for another game's client.
-    fn hexen2_bar(&mut self, screen: [i32; 2]) -> Option<Vec<Placed>> {
+    /// Hexen II's `SCR_UpdateScreen` past the view (H2-23, H2-24), for keys going to `dest`;
+    /// `None` for another game's client. In an intermission, `SB_IntermissionOverlay`, and
+    /// the next intermission once a screen has lasted; else the centre print while the keys
+    /// are the game's, `Sbar_Draw`, the plaque and the objectives.
+    fn hexen2_hud(&mut self, screen: [i32; 2], dest: KeyDest) -> Option<Hexen2Hud> {
         let viewsize = float_to_int(self.view_settings.viewsize);
+        let center = match (dest, self.center.showing()) {
+            (KeyDest::Game, Some(text)) => Hexen2Screen { screen }.center_string(text),
+            _ => Vec::new(),
+        };
+        let since = self.time - self.completed_time;
         let hexen2 = self.hexen2.as_deref_mut()?;
-        if self.intermission != 0 {
-            hexen2.resize_bar(viewsize, self.intermission);
-            return Some(Vec::new());
-        }
-        Some(hexen2.status_bar(&BarFrame {
+        let frame = BarFrame {
             screen,
             time: self.time,
             frametime: self.host_frametime,
@@ -1220,7 +1258,27 @@ impl Client {
             viewentity: self.viewentity,
             viewsize,
             intermission: self.intermission,
-        }))
+        };
+        if self.intermission != 0 {
+            hexen2.resize_bar(viewsize, self.intermission);
+            let (overlay, next) = hexen2.intermission_overlay(&frame, since);
+            if let Some(number) = next.and_then(|next| hexen2.next_intermission(next)) {
+                self.intermission = number;
+                self.completed_time = self.time;
+            }
+            return Some(Hexen2Hud {
+                bar: Vec::new(),
+                overlay,
+                center: Vec::new(),
+            });
+        }
+        let mut bar = hexen2.status_bar(&frame);
+        bar.extend(hexen2.plaques(screen));
+        Some(Hexen2Hud {
+            bar,
+            overlay: Vec::new(),
+            center,
+        })
     }
 
     /// The status bar, the overlays and the centre print for this frame (HUD-1 to HUD-6),
@@ -1244,10 +1302,10 @@ impl Client {
         // QW-17.1: the net graph after `SCR_TileClear`, before every branch.
         let net_graph = self.quakeworld_net_graph(screen, view_size.bar_lines());
         let quake_world = self.quakeworld_bar(screen, dest);
-        let hexen2_bar = self.hexen2_bar(screen);
+        let hexen2_hud = self.hexen2_hud(screen, dest);
         let bar_layout = match &quake_world {
             Some((sbar, _, _)) => BarLayout::QuakeWorld(*sbar),
-            None if hexen2_bar.is_some() => BarLayout::Hexen2,
+            None if hexen2_hud.is_some() => BarLayout::Hexen2,
             None if self.gametype == HUD_GAME_DEATHMATCH => BarLayout::Across,
             None => BarLayout::Centred,
         };
@@ -1285,26 +1343,28 @@ impl Client {
         };
         // `SCR_UpdateScreen`: the crosshair in the branch after the intermission's and the
         // finale's, each only while the keys are the game's.
-        let crosshair = match (dest, self.intermission) {
-            (KeyDest::Game, INTERMISSION_LEVEL_END | INTERMISSION_FINALE) => None,
-            _ => Some((self.view_settings.crosshair, dialect)),
+        // H2-24: Hexen II's crosshair and screen pictures are its ordinary branch's, in no
+        // intermission.
+        let ordinary = match (dest, self.intermission, &hexen2_hud) {
+            (_, 0, Some(_)) => Branch::Ordinary,
+            (_, _, Some(_))
+            | (KeyDest::Game, INTERMISSION_LEVEL_END | INTERMISSION_FINALE, None) => {
+                Branch::Intermission
+            }
+            _ => Branch::Ordinary,
         };
-        let quake_bar = |input: &HudInput<'_>| match &hexen2_bar {
-            Some(items) => items.clone(),
+        let crosshair = match ordinary {
+            Branch::Intermission => None,
+            Branch::Ordinary => Some((self.view_settings.crosshair, dialect)),
+        };
+        let quake_bar = |input: &HudInput<'_>| match &hexen2_hud {
+            Some(hud) => hud.bar.clone(),
             None => input.status_bar(height),
         };
         let (bar, overlay, center) = match (dest, self.intermission, quake_world) {
-            // H2-23: Hexen II's screen draws its bar in each branch but the intermission's,
-            // which the bar is not drawn in.
-            (_, intermission, None) if hexen2_bar.is_some() && intermission != 0 => {
-                (Vec::new(), Vec::new(), Vec::new())
-            }
-            (KeyDest::Game, _, None) if hexen2_bar.is_some() => {
-                (quake_bar(&input), Vec::new(), center())
-            }
-            (KeyDest::Console | KeyDest::Menu, _, None) if hexen2_bar.is_some() => {
-                (quake_bar(&input), Vec::new(), Vec::new())
-            }
+            (_, _, None) if hexen2_hud.is_some() => hexen2_hud
+                .clone()
+                .map_or_default(|hud| (hud.bar, hud.overlay, hud.center)),
             // QW-16.10: QuakeWorld's screen has no cutscene's branch.
             (KeyDest::Game, INTERMISSION_LEVEL_END, Some((_, bar, overlay))) => {
                 (bar, overlay, Vec::new())
@@ -1343,9 +1403,9 @@ impl Client {
         }
         // VIEW-7: the ordinary branch's pictures, then QuakeWorld's `fps_count++` after the
         // screen.
-        let pics = match (dest, self.intermission) {
-            (KeyDest::Game, INTERMISSION_LEVEL_END | INTERMISSION_FINALE) => Vec::new(),
-            _ => {
+        let pics = match ordinary {
+            Branch::Intermission => Vec::new(),
+            Branch::Ordinary => {
                 let frame = ScreenFrame {
                     frametime: self.host_frametime,
                     link: self
@@ -1636,6 +1696,14 @@ impl Client {
     ) -> Result<Vec<Event>, ParseError> {
         if self.quake_world.is_some() {
             return self.frame_quakeworld(frametime, packets, models, rand);
+        }
+        // H2-24.5: a `Host_Error` the last screen raised.
+        if let Some(error) = self
+            .hexen2
+            .as_deref_mut()
+            .and_then(Hexen2::take_screen_error)
+        {
+            return Err(error);
         }
         self.advance(frametime);
         let mut events = Vec::new();

@@ -15,8 +15,8 @@ use qs_bsp::{
 };
 use qs_bytes::crc::crc_block;
 use qs_client::{
-    BarTexts, ClassColors, Client, DemoRecorder, Event, Hexen2Bar, MENU_SAVEGAMES, ModelInfo,
-    Models, PuzzleNames, QuakeWorld, Random,
+    BarTexts, ClassColors, Client, DemoRecorder, Event, Hexen2, Hexen2Bar, InfoStrings,
+    MENU_SAVEGAMES, ModelInfo, Models, PuzzleNames, QuakeWorld, Random,
 };
 use qs_mdl::mdl::Mdl;
 use qs_mdl::spr::Sprite;
@@ -35,7 +35,7 @@ use qs_sim::{
     SavedLevel, SpawnParms, World, WorldError,
 };
 use qs_vfs::zip::Zip;
-use qs_vfs::{Element, FS_GAMENAME, LoadedFile, QW_GAMENAME, StdFs, Vfs};
+use qs_vfs::{Element, FS_GAMENAME, LoadedFile, MissionPack, QW_GAMENAME, StdFs, Vfs};
 use qs_wad::MapWad;
 
 use crate::AXES;
@@ -1465,10 +1465,30 @@ impl Args {
                         .map_err(|e| Error::Load(e.to_string()))?;
                 }
             }
+            // H2-24.5: the intermissions' pictures, their transparent index drawn white.
+            for lmp in Hexen2::intermission_pictures() {
+                if let Ok(bytes) = read(lmp) {
+                    pics.add_opaque_lmp(lmp, &bytes, &palette)
+                        .map_err(|e| Error::Load(e.to_string()))?;
+                }
+            }
+            // H2-24.4: `CL_LoadInfoStrings`, the mission pack's objectives, which it needs.
+            let objectives = match hexen2.mission_pack() {
+                MissionPack::Present => {
+                    InfoStrings::parse(&read(HEXEN2_OBJECTIVES).map_err(|_| {
+                        Error::Load("CL_LoadInfoStrings: couldn't load infolist.txt".to_owned())
+                    })?)
+                    .ok_or_else(|| {
+                        Error::Load("CL_LoadInfoStrings: no string lines found".to_owned())
+                    })?
+                }
+                MissionPack::Absent => InfoStrings::default(),
+            };
             hexen2.set_bar_texts(BarTexts {
                 strings: bar_strings,
                 puzzles,
                 class_colors: read(HEXEN2_PLAYER_COLORS).ok().map(ClassColors::new),
+                objectives,
             });
         }
         // BSP-19.1: the client reads the world's keys from the text the server spawned.
@@ -1627,6 +1647,8 @@ const HEXEN2_CONCHARS: &str = "gfx/menu/conchars.lmp";
 const HEXEN2_PUZZLES: &str = "puzzles.txt";
 /// `playerTranslation`, which `FindColor` reads (H2-23.6).
 const HEXEN2_PLAYER_COLORS: &str = "gfx/player.lmp";
+/// `infolist.txt`, the mission pack's objectives (H2-24.4).
+const HEXEN2_OBJECTIVES: &str = "infolist.txt";
 
 /// How a level is entered: Hexen II's start spot (H2-16.1) and how its clients come to a
 /// level the hub may keep (H2-16.7). The default is a level spawned anew with no spot.

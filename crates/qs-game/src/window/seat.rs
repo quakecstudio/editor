@@ -296,7 +296,7 @@ impl SeatView {
             // H2-23.8: Hexen II's status bar keys and their impulses; a seat has no sound of
             // its own, so the bar's sounds are not played.
             ClientCommand::Bar(command) => {
-                let outcome = self.seat.client_mut().bar_command(*command);
+                let outcome = self.seat.client_mut().bar_command(*command, KeyDest::Game);
                 if let Some(impulse) = outcome.impulse {
                     self.input.set_impulse(impulse);
                 }

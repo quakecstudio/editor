@@ -1372,7 +1372,7 @@ impl Viewer {
                 }
                 // H2-23.8: Hexen II's status bar keys, their sounds and impulses.
                 ClientCommand::Bar(command) => {
-                    let outcome = self.client.bar_command(command);
+                    let outcome = self.client.bar_command(command, self.dest);
                     if let Some(sound) = outcome.sound {
                         self.audio.local(sound, &mut self.rand);
                     }

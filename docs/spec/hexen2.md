@@ -2388,3 +2388,71 @@ held. H2-18.10 reads the fields it draws.
 | `ART_HASTE`, `ART_INVINCIBILITY`, `ART_TOMEOFPOWER` | 1, 2, 4 | `engine/hexen2/quakedef.h` |
 | `FL_SPECIAL_ABILITY1`, `FL_SPECIAL_ABILITY2` | 4194304, 8388608 | `engine/hexen2/server.h` |
 | `SC1_INV` | `0x01fffc00` | `engine/hexen2/protocol.h` |
+
+## H2-24 Text on the screen
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`,
+`engine/h2shared/gl_screen.c` (`FindTextBreaks`, `SCR_DrawCenterString`,
+`SCR_CheckDrawCenterString`, `UpdateInfoMessage`, `Plaque_Draw`, `Info_Plaque_Draw`,
+`I_Print`, `SB_IntermissionOverlay`, `SCR_UpdateScreen`), `engine/hexen2/cl_string.c`
+(`CL_LoadInfoStrings`, `CL_GetInfoString`), `engine/hexen2/cl_input.c` (`IN_infoPlaqueDown`,
+`IN_infoPlaqueUp`), `engine/hexen2/cl_main.c` (`CL_SetupIntermission`) and
+`engine/hexen2/menu.c` (`M_Print`). Hexen II lays its centre print, its plaques and its
+intermission stories out on a 40 by 25 grid of the 320 by 200 screen, centred on a larger
+one, each message broken into lines by one function. The GL build is the authority:
+`h2config.h` sets `FULLSCREEN_INTERMISSIONS`.
+
+- **H2-24.1** `FindTextBreaks (message, Width)` breaks a message into at most 27 lines,
+  "`#define MAXLINES 27`". A line ends "`if (pos-start >= Width || message[pos] == '@' ||
+  message[pos] == 0)`": at an `@` or the message's end it ends there, the `@` not shown and
+  the next line starting after it; a full line ends at its last space, which is dropped, or
+  where it is when it has no space, keeping every character. The 27th line ends the
+  breaking, "`if (lines == MAXLINES) return;`". An empty message is one empty line.
+- **H2-24.2** `SCR_DrawCenterString` breaks the centre print at 38 and prints its lines from
+  "`by = (25-lines) * 8 / 2 + ((vid.height - 200)>>1)`", each at "`bx = (40-strlen(temp)) *
+  8 / 2`" across the 320 columns centred on the screen, with `M_Print`, whose characters are
+  in the font's second half, "`((unsigned char)(*str))+256`". `SCR_CheckDrawCenterString`
+  draws it only while "`scr_centertime_off`" is above 0 and "`Key_GetDest() == key_game`".
+- **H2-24.3** `Plaque_Draw (plaquemessage, false)`, drawn after the bar, draws nothing for an
+  empty message, "`if (!*message) return;`", or while the console fills the screen; else it
+  breaks the message at 26, "`#define PLAQUE_WIDTH 26`", draws "`M_DrawTextBox (32, by - 16,
+  PLAQUE_WIDTH + 4, lines + 2)`" with `by` as H2-24.2's, and prints the lines as H2-24.2
+  does. The message is the `strings.txt` line `svc_plaque` set (H2-18.9).
+- **H2-24.4** With the mission pack, `CL_LoadInfoStrings` reads `infolist.txt`, a
+  `Host_Error` without it ("`couldn't load infolist.txt`") or with no line end in it ("`no
+  string lines found`"). The first line end of the file, `\r` or `\n`, ends each line; each
+  other line end moves the next line's start one byte on, "`start++`", so CR LF and LF CR
+  lines read whole. `+infoplaque` sets `info_up` only "`if (Key_GetDest() == key_game)`";
+  `-infoplaque` clears it wherever the keys go. While it is up, `UpdateInfoMessage` builds
+  "`Objectives:`" and, for each bit set of `cl.info_mask` then `cl.info_mask2`, "`@@`" and
+  the line of that bit, the second mask's from line 32, at most 1023 bytes, and
+  `Info_Plaque_Draw` draws it unless "`!info_string_count || !*message`": broken at 30,
+  "`PLAQUE_WIDTH+4`", 27 lines cut to 26 ("`line overflow error`"), in "`M_DrawTextBox (15,
+  by - 16, PLAQUE_WIDTH + 4 + 4, lines + 2)`". `CL_GetInfoString` indexes the lines unchecked;
+  a bit past the file's lines adds its "`@@`" and nothing else here.
+- **H2-24.5** In an intermission `SCR_UpdateScreen` draws `SB_IntermissionOverlay`, then the
+  console and the menu, with no bar, centre print or plaque. In deathmatch it is
+  `Sbar_DeathmatchOverlay` (H2-23.6). Else the intermission's picture is drawn over the whole
+  screen, `Draw_CachePicNoTrans`'s, its transparent index 255 drawn as 31, and the message
+  "`Host_GetString (cl.message_index)`", a `Host_Error` past `strings.txt`'s lines
+  ("`Intermission string #%d not available (host_string_count: %d)`"), is printed 20
+  characters a second since the level was completed, "`elapsed = (cl.time -
+  cl.completed_time) * 20`", less 50 with `INTERMISSION_PRINT_DELAY`, not below 0. It is
+  broken at 38, from "`by = 16`" with `INTERMISSION_PRINT_TOPMOST` else "`(25-lines) * 8 /
+  2`", each line cut to the characters left and centred as H2-24.2's. `I_Print` moves the
+  lines down "`((vid.height - 200)>>1)`" unless `INTERMISSION_PRINT_TOP` or `_TOPMOST`, and
+  adds 256 to each character unless `INTERMISSION_PRINT_WHITE`. Once every line is out, a
+  screen with a lasting time whose characters left reach "`20*cl.lasting_time`" sets up the
+  next, "`CL_SetupIntermission (cl.intermission_next)`", from that frame's time.
+  `INTERMISSION_NOT_CONNECTED` and `INTERMISSION_NO_MESSAGE` are the menu's, never a
+  server's. With `FULLSCREEN_INTERMISSIONS` the GL build does not draw the view under the
+  deathmatch scores; we draw the scores over the last view.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `MAXLINES` | 27 | `engine/h2shared/gl_screen.c` |
+| `PLAQUE_WIDTH` | 26 | `engine/h2shared/screen.h` |
+| `MAX_INFO` | 1024 | `engine/h2shared/gl_screen.c` |
+| `INTERMISSION_PRINT_TOP`, `_TOPMOST`, `_WHITE`, `_DELAY` | 8, 16, 32, 64 | `engine/hexen2/client.h` |

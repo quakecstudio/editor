@@ -73,6 +73,8 @@ const DEFAULT_SCREEN: [i32; 2] = [640, 480];
 const CHAR_OFF_TOP: i32 = -8;
 /// The palette index a picture does not draw, `GL_LoadPicTexture`'s alpha (HUD-1).
 const PIC_TRANSPARENT: u8 = 255;
+/// `Draw_CachePicNoTrans`' "`pal(31) == pal(255) == FCFCFC (white)`" (H2-24.5).
+const OPAQUE_WHITE: u8 = 31;
 /// The name the console characters are kept under among the pictures.
 const CONCHARS: &str = "conchars";
 /// Hexen II's status bar font, `W_GetLumpName("tinyfont")` (H2-23.1).
@@ -263,6 +265,38 @@ impl Pics {
     ) -> Result<(), PlayError> {
         let pic = QPic::parse(bytes).map_err(|e| PlayError::Wad(format!("{path}: {e:?}")))?;
         self.add(path, palette.pic_image(&pic));
+        Ok(())
+    }
+
+    /// Adds `path`, a picture of `bytes`, opaque: Hexen II's `Draw_CachePicNoTrans`, "Get rid
+    /// of transparencies", "`if (dat->data[i] == 255) dat->data[i] = 31;`" (H2-24.5).
+    ///
+    /// # Errors
+    ///
+    /// [`PlayError::Wad`] when the picture cannot be read.
+    pub fn add_opaque_lmp(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        palette: &Palette,
+    ) -> Result<(), PlayError> {
+        let pic = QPic::parse(bytes).map_err(|e| PlayError::Wad(format!("{path}: {e:?}")))?;
+        let pixels: Vec<u8> = pic
+            .pixels
+            .iter()
+            .map(|&p| {
+                if p == PIC_TRANSPARENT {
+                    OPAQUE_WHITE
+                } else {
+                    p
+                }
+            })
+            .collect();
+        let opaque = QPic {
+            pixels: &pixels,
+            ..pic
+        };
+        self.add(path, palette.pic_image(&opaque));
         Ok(())
     }
 
@@ -1876,6 +1910,20 @@ impl Play {
                         size,
                         [[0.0, 0.0], [1.0, 1.0]],
                         [1.0, 1.0, 1.0, alpha],
+                    );
+                }
+            }
+            HudItem::Backdrop { path } => {
+                // H2-24.5: `Draw_IntermissionPic`, "`glVertex2f_fp(vid.width, vid.height)`".
+                if let Some((pic, _)) = self.pics.get(path) {
+                    let size = [self.screen[0], self.screen[1]].map(f32_of_i32);
+                    flat.quad(
+                        Some(pic),
+                        FlatBlend::AlphaTest,
+                        [0.0, 0.0],
+                        size,
+                        [[0.0, 0.0], [1.0, 1.0]],
+                        WHITE,
                     );
                 }
             }

@@ -78,6 +78,7 @@ impl Bar {
                 | HudItem::SubPic { .. }
                 | HudItem::TileClear { .. }
                 | HudItem::NetGraph { .. }
+                | HudItem::Backdrop { .. }
                 | HudItem::Fill { .. } => None,
             })
             .collect()
@@ -97,6 +98,7 @@ impl Bar {
                 | HudItem::SubPic { .. }
                 | HudItem::TileClear { .. }
                 | HudItem::NetGraph { .. }
+                | HudItem::Backdrop { .. }
                 | HudItem::Fill { .. } => None,
             })
             .collect()
@@ -119,6 +121,7 @@ impl Bar {
                 | HudItem::SubPic { .. }
                 | HudItem::TileClear { .. }
                 | HudItem::NetGraph { .. }
+                | HudItem::Backdrop { .. }
                 | HudItem::Fade => None,
             })
             .collect()

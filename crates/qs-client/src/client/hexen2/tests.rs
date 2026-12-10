@@ -20,7 +20,7 @@ use qs_sim::protocol::hexen2::{
     SVC_SKYBOX, SVC_SOUND_UPDATE_POS, SVC_START_EFFECT, SVC_TOGGLE_STATBAR, SVC_UPDATE_INV,
     SVC_UPDATE_KINGOFHILL, SVC_UPDATECLASS,
 };
-use qs_sim::{Message, Overflow};
+use qs_sim::{BarCommand, Message, Overflow};
 use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::super::{
@@ -31,7 +31,9 @@ use super::super::{
     TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE,
 };
 use super::{BE_ON, Hexen2, StreamKind, StringLine};
-use crate::client::{Client, Event, ParseError, SoundRef, stat};
+use crate::client::{BarTexts, Client, Event, ParseError, SoundRef, stat};
+use crate::console::KeyDest;
+use crate::hud::{Anchor, HudItem, Placed, Showing};
 use crate::models::{ModelInfo, Models, Random};
 use crate::particles::hexen2::{Hexen2ParticleError, Hexen2ParticleType};
 use crate::scene::{ParticleShade, ParticleSprite, SceneParticle};
@@ -1559,4 +1561,84 @@ fn hexen2_inventory_counts_choose_the_selection() {
     .unwrap();
     c.select_into(&mut next);
     assert_eq!(next.inventory, None, "health alone is no inventory change");
+}
+
+/// A connected client whose `strings.txt` holds `lines` lines, each `line`.
+fn with_strings(lines: usize, line: &[u8]) -> Client {
+    let mut c = connected();
+    c.hexen2_state_mut().unwrap().set_bar_texts(BarTexts {
+        strings: vec![line.to_vec(); lines],
+        ..BarTexts::default()
+    });
+    c
+}
+
+fn intermission(n: i32) -> Vec<u8> {
+    one(|m| {
+        m.write_byte(SVC_INTERMISSION);
+        m.write_byte(n);
+    })
+}
+
+// spec H2-24.5: an intermission draws its picture over the screen, then its story, white
+// and at the top for the finale's first screen, and once that has lasted its 15 seconds the
+// next screen, 7, follows from the frame it lasted in.
+#[test]
+fn hexen2_intermission_draws_its_screen_and_chains_the_next() {
+    let mut c = with_strings(600, b"ab");
+    read(&mut c, intermission(6)).unwrap();
+    let hud = c.hud([320, 200], KeyDest::Game);
+    assert!(hud.bar.is_empty());
+    assert_eq!(
+        hud.overlay.first().map(|p| &p.item),
+        Some(&HudItem::Backdrop {
+            path: "gfx/end-1.lmp".to_owned()
+        })
+    );
+    assert_eq!(hud.overlay.len(), 1, "the story waits 2.5 seconds");
+    c.time = c.completed_time + 3.0;
+    let hud = c.hud([320, 200], KeyDest::Game);
+    assert!(hud.overlay.contains(&Placed {
+        anchor: Anchor::Centered,
+        item: HudItem::Char {
+            x: 152,
+            y: 96,
+            ch: b'a'
+        },
+    }));
+    assert_eq!(c.intermission, 6);
+    c.time = c.completed_time + 18.0;
+    assert!(c.hud([320, 200], KeyDest::Game).bar.is_empty());
+    assert_eq!(c.intermission, 7);
+    assert_eq!(c.completed_time, c.time);
+    assert_eq!(h2(&c).intermission().unwrap().pic, "gfx/end-2.lmp");
+}
+
+// spec H2-24.5: an intermission whose message is past `strings.txt`'s lines is the
+// `Host_Error` the next frame returns.
+#[test]
+fn hexen2_intermission_past_the_strings_is_an_error() {
+    let mut c = with_strings(10, b"ab");
+    read(&mut c, intermission(1)).unwrap();
+    assert!(c.hud([320, 200], KeyDest::Game).bar.is_empty());
+    assert_eq!(
+        read(&mut c, Vec::new()),
+        Err(ParseError::IntermissionString {
+            index: 395,
+            count: 10
+        })
+    );
+}
+
+// spec H2-24.4: `+infoplaque` shows the objectives only while the keys go to the game, and
+// `-infoplaque` hides them wherever the keys go.
+#[test]
+fn hexen2_objectives_follow_the_keys() {
+    let mut c = connected();
+    c.bar_command(BarCommand::ShowObjectives, KeyDest::Console);
+    assert_eq!(h2(&c).bar().objectives(), Showing::Hidden);
+    c.bar_command(BarCommand::ShowObjectives, KeyDest::Game);
+    assert_eq!(h2(&c).bar().objectives(), Showing::Shown);
+    c.bar_command(BarCommand::HideObjectives, KeyDest::Menu);
+    assert_eq!(h2(&c).bar().objectives(), Showing::Hidden);
 }

@@ -21,9 +21,11 @@ use crate::class_colors::ClassColors;
 use crate::client::Score;
 
 mod puzzles;
+mod screen;
 mod state;
 
 pub use puzzles::PuzzleNames;
+pub use screen::{Hexen2Screen, InfoStrings, Lasted, Printed, Story, TextBreaks};
 pub use state::{
     BAR_BUMP_HEIGHT, BAR_TOP_HEIGHT, BAR_TOTAL_HEIGHT, BarOutcome, BarState, INVENTORY_SLOTS,
     Inventory, Showing,
@@ -714,6 +716,15 @@ impl Hexen2Bar<'_> {
     /// Whether slot `k` is the king of the hill, `k == sv_kingofhill`.
     fn king(&self, k: usize) -> bool {
         i32::try_from(k).is_ok_and(|k| k == self.king_of_hill)
+    }
+
+    /// `Sbar_DeathmatchOverlay` alone, as `SB_IntermissionOverlay` draws it in deathmatch
+    /// (H2-24.5).
+    #[must_use]
+    pub fn deathmatch_scores(&self) -> Vec<Placed> {
+        let mut out = Drawn::default();
+        self.deathmatch_overlay(&mut out);
+        out.items
     }
 
     /// `Sbar_DeathmatchOverlay`: the title, then each player from 62 down in the centred

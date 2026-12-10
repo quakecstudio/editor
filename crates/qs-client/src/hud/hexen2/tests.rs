@@ -5,6 +5,8 @@
 
 use qs_sim::BarCommand;
 
+use crate::console::KeyDest;
+
 use super::*;
 
 const SCREEN: [i32; 2] = [640, 480];
@@ -298,7 +300,7 @@ fn a_raised_bar_draws_the_lower_bar() {
         ..Spec::default()
     };
     let mut state = BarState::new();
-    state.command(BarCommand::ShowInfo, (0.0, 0), 100);
+    state.command(BarCommand::ShowInfo, (0.0, 0), (100, KeyDest::Game));
     let items = spec.draw(&mut state);
     let top = 480 - 144;
     assert_eq!(at(&items, "gfx/btmbar1.lmp"), [(CENTRE, top + 46)]);
@@ -322,7 +324,7 @@ fn a_raised_bar_draws_the_lower_bar() {
     assert_eq!(at(&items, "gfx/puzzle/e.lmp"), [(CENTRE + 194, top + 82)]);
 
     let mut state = BarState::new();
-    state.command(BarCommand::ShowInfo, (0.0, 0), 100);
+    state.command(BarCommand::ShowInfo, (0.0, 0), (100, KeyDest::Game));
     let items = Spec {
         class: 5,
         strings: &strings[..405],
@@ -387,7 +389,7 @@ fn the_open_inventory_is_drawn_until_it_hides() {
     let mut state = BarState::new();
     state.inventory_changed(&counts);
     state.take_selection();
-    state.command(BarCommand::InvRight, (0.0, 0), 100);
+    state.command(BarCommand::InvRight, (0.0, 0), (100, KeyDest::Game));
     let spec = Spec {
         values: BarValues {
             counts,
@@ -454,7 +456,7 @@ fn the_deathmatch_overlay_lists_players() {
         ..Spec::default()
     };
     let mut state = BarState::new();
-    state.command(BarCommand::ShowDm, (0.0, 0), 100);
+    state.command(BarCommand::ShowDm, (0.0, 0), (100, KeyDest::Game));
     let items = spec.draw(&mut state);
     assert!(items.iter().any(|p| p.anchor == Anchor::Centered
         && p.item
@@ -533,7 +535,7 @@ fn the_small_deathmatch_overlay_follows_dm_mode() {
         }));
     state.set_dm_setting(2.0);
     assert_eq!(rows(&mut state), [434, 444, 454, 464]);
-    state.command(BarCommand::ShowInfo, (0.0, 0), 100);
+    state.command(BarCommand::ShowInfo, (0.0, 0), (100, KeyDest::Game));
     assert_eq!(
         rows(&mut state).len(),
         4,
@@ -541,7 +543,7 @@ fn the_small_deathmatch_overlay_follows_dm_mode() {
     );
     assert!(rows(&mut state).is_empty(), "the bar is moving");
     state.set_dm_setting(0.0);
-    state.command(BarCommand::HideInfo, (0.0, 0), 100);
+    state.command(BarCommand::HideInfo, (0.0, 0), (100, KeyDest::Game));
     assert!(rows(&mut state).is_empty());
 }
 
@@ -560,7 +562,7 @@ fn the_puzzle_overlay_names_the_pieces() {
         ..Spec::default()
     };
     let mut state = BarState::new();
-    state.command(BarCommand::ShowDm, (0.0, 0), 100);
+    state.command(BarCommand::ShowDm, (0.0, 0), (100, KeyDest::Game));
     let items = spec.draw(&mut state);
     let centred: Vec<_> = items
         .iter()
