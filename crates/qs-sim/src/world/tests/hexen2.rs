@@ -654,6 +654,7 @@ fn hexen2_flyers_that_hunt_the_face_or_keep_their_height_walk() {
     let run = hexen2_flyer("50 0 141", "1", "0 0 100");
     assert_eq!(run.world.float(FIRST + 1, "frags"), 1.0);
     assert_eq!(run.world.vector(FIRST + 1, "origin"), [60.0, 0.0, 141.0]);
+    assert_eq!(run.world.vector(FIRST + 1, "absmin")[0], 43.0, "relinked");
 }
 
 /// A swimmer in the pool at `height` that chases with `movetogoal`, flagged to write the
@@ -701,7 +702,8 @@ fn hexen2_steps_write_the_trace_when_asked() {
         "void() walker = {{ {PLAYER_SIZE} setorigin(self, self.origin); droptofloor(); \
          trace_fraction = 7; walkmove(0, 10, 0.5); self.armorvalue = trace_fraction; \
          walkmove(0, 10, 1); self.health = trace_fraction; self.max_health = trace_endpos_z; \
-         self.frags = movestep(10, 0, 0, 0); }};\n"
+         self.frags = movestep(10, 0, 0, 0); trace_fraction = 7; movestep(10, 0, 0, 1); \
+         self.experience = trace_fraction; }};\n"
     );
     let run = hexen2_movers(&ledge(), &source, &entity("walker", "20 0 30", ""));
     let w = &run.world;
@@ -710,7 +712,10 @@ fn hexen2_steps_write_the_trace_when_asked() {
     assert!(fraction > 0.0 && fraction < 1.0, "{fraction}");
     assert!((w.float(FIRST, "max_health") - 24.031_25).abs() < 1e-3);
     assert_eq!(w.float(FIRST, "frags").to_bits(), 1);
-    assert_eq!(w.vector(FIRST, "origin")[0], 50.0);
+    // The second movestep traced the world, which the first did not link.
+    let traced = w.float(FIRST, "experience");
+    assert!(traced > 0.0 && traced < 1.0, "{traced}");
+    assert_eq!(w.vector(FIRST, "origin")[0], 60.0);
     // Linked after the second walkmove, at 40, not after movestep.
     assert_eq!(w.vector(FIRST, "absmin")[0], 23.0);
 }
@@ -740,17 +745,18 @@ fn hexen2_traces_clear_the_hull() {
 /// A shooter at the origin aiming east from `shot` at a target at (200, 40, 50) whose
 /// `takedamage` is `takedamage`, both on team 1 under `teamplay`; its `movedir` is the aim.
 fn hexen2_aim(shot: &str, takedamage: &str, teamplay: &str) -> [f32; 3] {
+    hexen2_aim_at("200 40 50", shot, takedamage, teamplay)
+}
+
+/// [`hexen2_aim`] with the target at `target`.
+fn hexen2_aim_at(target: &str, shot: &str, takedamage: &str, teamplay: &str) -> [f32; 3] {
     let source = format!(
         "void() victim = {{ self.solid = 3; self.takedamage = {takedamage}; self.team = 1; \
          {PLAYER_SIZE} setorigin(self, self.origin); }};\n\
          void() shooter = {{ cvar_set(\"teamplay\", \"{teamplay}\"); self.team = 1; \
          v_forward = '1 0 0'; self.movedir = aim(self, '{shot}', 1000); }};\n"
     );
-    let entities = [
-        entity("victim", "200 40 50", ""),
-        entity("shooter", "0 0 0", ""),
-    ]
-    .concat();
+    let entities = [entity("victim", target, ""), entity("shooter", "0 0 0", "")].concat();
     hexen2_movers(&ledge(), &source, &entities)
         .world
         .vector(FIRST + 1, "movedir")
@@ -766,6 +772,11 @@ fn hexen2_aims_from_the_shot() {
     };
     let near =
         |got: [f32; 3], want: [f32; 3]| got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-5);
+    // Straight ahead: v_forward.
+    assert_eq!(
+        hexen2_aim_at("200 0 50", "0 0 40", "1", "0"),
+        [1.0, 0.0, 0.0]
+    );
     // From (0, 0, 40): to (200, 40, 66), straightened to (200, 0, 26).
     let got = hexen2_aim("0 0 40", "1", "0");
     assert!(near(got, toward([200.0, 0.0, 26.0])), "{got:?}");
@@ -818,4 +829,50 @@ fn hexen2_chasers_step_before_they_draw() {
     let w = hexen2_chase(0, "-50 75 30", "\"hunting\" \"1\"\n").world;
     assert_eq!(w.float(FIRST + 1, "frags"), 0.0);
     assert_eq!(w.vector(FIRST + 1, "origin")[1], 50.0);
+}
+
+/// A flyer at (50, 0, `height`) that chases a goal east at (500, 0, `enemy`), its enemy.
+fn hexen2_chasing_flyer(height: f32, enemy: f32) -> [f32; 3] {
+    let source = format!(
+        "void() mark = {{ marker = self; }};\n\
+         void() flyer = {{ {PLAYER_SIZE} self.enemy = marker; self.goalentity = marker; \
+         self.yaw_speed = 360; setorigin(self, self.origin); self.frags = movetogoal(10); }};\n"
+    );
+    let entities = [
+        entity("mark", &format!("500 0 {enemy}"), ""),
+        entity(
+            "flyer",
+            &format!("50 0 {height}"),
+            "\"flags\" \"1\"\n\"ideal_yaw\" \"0\"\n",
+        ),
+    ]
+    .concat();
+    hexen2_movers(&ledge(), &source, &entities)
+        .world
+        .vector(FIRST + 1, "origin")
+}
+
+// spec H2-14.2: a chasing flyer bends 8 toward its enemy above 40 and below 30, and a first
+// try that hits is tried again without it
+#[test]
+fn hexen2_chasing_flyers_bend_toward_their_enemy() {
+    assert_eq!(hexen2_chasing_flyer(141.0, 100.0), [60.0, 0.0, 133.0]);
+    assert_eq!(hexen2_chasing_flyer(140.0, 100.0), [60.0, 0.0, 140.0]);
+    assert_eq!(hexen2_chasing_flyer(130.0, 100.0), [60.0, 0.0, 130.0]);
+    assert_eq!(hexen2_chasing_flyer(129.0, 100.0), [60.0, 0.0, 137.0]);
+    // 8 lower would be in the floor: the second try keeps the height.
+    assert_eq!(hexen2_chasing_flyer(30.0, -100.0), [60.0, 0.0, 30.0]);
+}
+
+// spec H2-4.1: tracearea and movestep are Hexen II's; Quake's 33 and 82 are no builtin
+#[test]
+fn quake_has_no_tracearea_or_movestep() {
+    for number in [33, 82] {
+        let source = format!(
+            "void() f = #{number};\nvoid() call_it = {{ f(); }};\n\
+             void() caller = {{ self.nextthink = time + 0.05; self.think = call_it; }};\n"
+        );
+        let mut run = run_on(&ledge(), &source, &entity("caller", "0 0 0", ""));
+        assert!(run.frames(1, 0.1).is_err(), "{number}");
+    }
 }

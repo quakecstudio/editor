@@ -591,9 +591,10 @@ fn walkmove_stops_at_edges() {
     assert_eq!(world.float(4, "frags"), 1.0);
     assert_eq!(world.vector(4, "origin")[0], 130.0);
     assert_eq!(world.float(4, "flags"), 1024.0);
-    // Hangs over the edge but keeps the step.
+    // Hangs over the edge but keeps the step, linked there.
     assert_eq!(world.float(5, "frags"), 1.0);
     assert_eq!(world.vector(5, "origin")[0], 95.0);
+    assert_eq!(world.vector(5, "absmin")[0], 78.0);
 }
 
 // spec MOVE-2.1: a flyer moves without stepping, toward its enemy's height; a swimmer may not
