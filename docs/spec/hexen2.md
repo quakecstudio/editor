@@ -1725,6 +1725,19 @@ what it draws from them is not in this section.
   is all zero, so entity 0 with tag 0 matches it. The stream ends at `cl.time + duration`, and
   with `STREAM_ATTACHED` keeps its source less the entity's origin as its offset; without it,
   the slot's offset stays as it was. Any other type is `Sys_Error ("%s: bad type")`.
+- **H2-18.13** `S_UpdateSoundPos (entnum, entchannel, origin)` (`engine/h2shared/snd_dma.c`)
+  copies the origin into the first channel from `NUM_AMBIENTS` to `NUM_AMBIENTS +
+  MAX_DYNAMIC_CHANNELS - 1` started on that entity and channel, and does nothing when none
+  is; unlike `S_StopSound` (SND-2.6) it skips the ambient channels. `BGM_PlayMIDIorMusic
+  (filename)` (`engine/h2shared/bgmusic.c`) stops the music and, for an empty name, prints
+  `"null music file name\n"` to developers. A name with an extension is played by
+  `BGM_Play` as `music/<name>` when a handler takes the extension, else `"Unhandled extension
+  for %s\n"` is printed. A name without one tries `music/<name>.<ext>` for each available
+  streaming handler, then `midi/<name>.mid`, keeping the file from the highest search path;
+  with none, `"Couldn't handle music file %s\n"` is printed, as it is when the file found
+  does not open. The music loops, `bgmloop` being `true` from `BGM_Init`. This host's only
+  streaming handler is Ogg Vorbis (RRE-3.5) and it has no MIDI driver or MIDI streamer, so a
+  MIDI file is never a candidate.
 
 ### Constants
 
@@ -1741,3 +1754,7 @@ what it draws from them is not in this section.
 | `MAX_STREAMS` | 32 | `engine/hexen2/cl_tent.c` |
 | `STREAM_ATTACHED` | 16 | `engine/hexen2/cl_tent.c` |
 | `BE_ON` | 1 | `engine/hexen2/protocol.h` |
+| `INTERMISSION_PRINT_TOP` | 8 | `engine/hexen2/client.h` |
+| `INTERMISSION_PRINT_TOPMOST` | 16 | `engine/hexen2/client.h` |
+| `INTERMISSION_PRINT_WHITE` | 32 | `engine/hexen2/client.h` |
+| `INTERMISSION_PRINT_DELAY` | 64 | `engine/hexen2/client.h` |

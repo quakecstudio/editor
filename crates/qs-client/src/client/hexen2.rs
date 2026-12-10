@@ -174,8 +174,8 @@ pub struct IntermissionScreen {
 
 /// `INTERMISSION_PRINT_WHITE`, `INTERMISSION_PRINT_DELAY`, `INTERMISSION_PRINT_TOP` and
 /// `INTERMISSION_PRINT_TOPMOST`, `engine/hexen2/client.h`.
-const PRINT_WHITE: i32 = 1 << 1;
-const PRINT_DELAY: i32 = 1 << 2;
+const PRINT_WHITE: i32 = 1 << 5;
+const PRINT_DELAY: i32 = 1 << 6;
 const PRINT_TOP: i32 = 1 << 3;
 const PRINT_TOPMOST: i32 = 1 << 4;
 

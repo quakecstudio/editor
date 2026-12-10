@@ -619,7 +619,13 @@ impl Demos {
             (Some(Stage::Loading), Level::Loaded(client)) => {
                 if let Some(playing) = self.playing.as_mut() {
                     match &playing.demo {
-                        Played::Quake(_) => *client = Client::new(client.game()),
+                        // H2-18: a Hexen II client stays one, of its edition.
+                        Played::Quake(_) => {
+                            *client = match client.hexen2_state() {
+                                Some(h2) => Client::hexen2(h2.edition()),
+                                None => Client::new(client.game()),
+                            };
+                        }
                         // QW-26.5: a QuakeWorld client of its own reads the demo from its
                         // serverdata.
                         Played::QuakeWorld(demo) => {

@@ -740,11 +740,37 @@ fn hexen2_view_plaque_music_and_intermission() {
             m.write_byte(n);
         })
     };
+    // INTERMISSION_PRINT_TOP 8, _TOPMOST 16, _WHITE 32 and _DELAY 64.
+    for (n, flags, lasting, next) in [
+        (5, 0, 0, 0),
+        (6, 104, 15, 7),
+        (7, 104, 15, 8),
+        (8, 112, 0, 0),
+        (9, 32, 0, 0),
+    ] {
+        read(&mut c, finale(n)).unwrap();
+        let screen = h2(&c).intermission().unwrap();
+        assert_eq!(
+            (screen.flags, screen.lasting_time, screen.next),
+            (flags, lasting, next),
+            "intermission {n}"
+        );
+    }
     assert_eq!(read(&mut c, finale(12)), Err(ParseError::Intermission(12)));
     let mut oem = Client::hexen2(Hexen2Edition::Oem);
     read(&mut oem, serverinfo(19, 1, 0, None)).unwrap();
     read(&mut oem, finale(1)).unwrap();
     assert_eq!(oem.intermission, 9);
+    assert_eq!(h2(&oem).intermission().unwrap().message_index.index(), 391);
+    // H2-18.2: a client for the same server is Hexen II's of the same edition.
+    let again = oem.for_same_server();
+    assert_eq!(again.hexen2_state().unwrap().edition(), Hexen2Edition::Oem);
+    assert!(
+        Client::new(oem.game())
+            .for_same_server()
+            .hexen2_state()
+            .is_none()
+    );
 }
 
 // spec H2-18.10: svc_update_inv's test byte says which bytes of the masks follow; each field
