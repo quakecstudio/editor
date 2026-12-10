@@ -20,8 +20,8 @@ use qs_client::{
 use qs_mdl::mdl::Mdl;
 use qs_mdl::spr::Sprite;
 use qs_render::{
-    Camera, Degrees, Extras, Look, MapMesh, MeshBuilder, Palette, Pics, Placement, Play, Surface,
-    TextureFiles,
+    Camera, Degrees, Extras, Look, MapMesh, MeshBuilder, ModelGame, Palette, Pics, Placement, Play,
+    Surface, TextureFiles,
 };
 use qs_sim::debug::{Debugger, locate};
 use qs_sim::hexen2_strings::HostStrings;
@@ -338,6 +338,12 @@ impl Describer {
         client: &mut Client,
         map: &Bsp<'_>,
     ) -> Result<(), Error> {
+        // H2-22.7: Hexen II's models upload their skins by their flags.
+        play.model_game = if client.hexen2_state().is_some() {
+            ModelGame::Hexen2
+        } else {
+            ModelGame::Quake
+        };
         play.load_models(client.model_names(), &*self.read, &*self.rank)
             .map_err(|e| Error::Load(e.to_string()))?;
         // QW-14.13: the prediction clips against the level's brush models, `*n` the map's own

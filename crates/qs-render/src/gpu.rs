@@ -14,6 +14,7 @@ use std::sync::Arc;
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 
 use crate::alias::AliasVertex;
+use crate::hexen2::SkinBlend;
 use crate::look::Look;
 use crate::mesh::{
     Animation, Batch, Image, LightmapPatch, LitWater, MapMesh, ModelIndex, Surface, TextureIndex,
@@ -40,6 +41,24 @@ const CONSOLE_ASPECT: f32 = 0.75;
 const VERTEX_BYTES: u64 = 7 * 4;
 /// The bytes of an [`AliasVertex`] on the GPU: position, skin coordinates, shade and alpha.
 const ALIAS_VERTEX_BYTES: u64 = 9 * 4;
+/// The alpha pass's alias pipeline of each [`SkinBlend`].
+struct AliasAlphaPipelines {
+    entity: RenderPipeline,
+    texture: RenderPipeline,
+    inverted: RenderPipeline,
+}
+
+impl AliasAlphaPipelines {
+    /// The pipeline `blend` draws with.
+    const fn of(&self, blend: SkinBlend) -> &RenderPipeline {
+        match blend {
+            SkinBlend::Entity => &self.entity,
+            SkinBlend::Texture => &self.texture,
+            SkinBlend::Inverted => &self.inverted,
+        }
+    }
+}
+
 /// The pipeline of each [`SpritePass`].
 struct SpritePipelines {
     opaque: RenderPipeline,
@@ -101,7 +120,8 @@ pub struct MapRenderer {
     animations: Vec<Option<Animation>>,
     /// The pipelines of alias models (REND-4), opaque and in the alpha pass (REND-14.2).
     alias_pipeline: RenderPipeline,
-    alias_alpha_pipeline: RenderPipeline,
+    /// The alpha pass's alias pipelines, one for each [`SkinBlend`] (REND-14.2, H2-22.7).
+    alias_alpha_pipelines: AliasAlphaPipelines,
     /// Each alias skin image, bound as a surface texture, then [`PLAYER_SKINS`] player skins,
     /// each a client slot's skin in its colours (REND-4.13).
     skins: Vec<BindGroup>,
@@ -354,6 +374,8 @@ pub struct AliasDraw {
     pub count: u32,
     /// Which pass draws it (REND-14.1).
     pub pass: EntityPass,
+    /// How the alpha pass blends it (H2-22.7).
+    pub blend: SkinBlend,
 }
 
 /// QuakeSpasm's two passes of `R_DrawEntitiesOnList` (REND-14.1): the opaque entities after
@@ -601,6 +623,9 @@ enum Pass {
     Flat,
     /// Opaque, pulled toward the eye: a decal.
     Decal,
+    /// Hexen II's `EF_SPECIAL_TRANS`: "`glBlendFunc_fp (GL_ONE_MINUS_SRC_ALPHA,
+    /// GL_SRC_ALPHA)`", writing depth, "`glDisable_fp (GL_CULL_FACE)`" (H2-22.7).
+    Inverted,
 }
 
 impl MapRenderer {
@@ -795,11 +820,12 @@ impl MapRenderer {
             "alias_fragment",
             Pass::Opaque,
         );
-        let alias_alpha_pipeline = pipeline(
-            ("alias_vertex", &alias_vertex),
-            "alias_fragment",
-            Pass::Translucent,
-        );
+        let alias = ("alias_vertex", &alias_vertex);
+        let alias_alpha_pipelines = AliasAlphaPipelines {
+            entity: pipeline(alias, "alias_fragment", Pass::Translucent),
+            texture: pipeline(alias, "alias_texture_fragment", Pass::Blended),
+            inverted: pipeline(alias, "alias_inverted_fragment", Pass::Inverted),
+        };
         let lit_alpha_pipeline =
             pipeline(("lit_vertex", &world_vertex), "fragment", Pass::Translucent);
         let sprite = ("sprite_vertex", &sprite_vertex);
@@ -1068,7 +1094,7 @@ impl MapRenderer {
             batches: mesh.batches.clone(),
             animations: mesh.animations.clone(),
             alias_pipeline,
-            alias_alpha_pipeline,
+            alias_alpha_pipelines,
             lit_alpha_pipeline,
             skins,
             light_scale: surfaces.overbright.light_scale(),
@@ -1369,14 +1395,14 @@ impl MapRenderer {
         if !draws.iter().any(|d| d.pass == entity_pass) {
             return;
         }
-        pass.set_pipeline(match entity_pass {
-            EntityPass::Opaque => &self.alias_pipeline,
-            EntityPass::Alpha => &self.alias_alpha_pipeline,
-        });
         pass.set_vertex_buffer(0, slice);
         // Alias vertices are already where they are drawn: the world's matrix.
         pass.set_bind_group(2, &self.model_group, &[0]);
         for draw in draws.iter().filter(|d| d.pass == entity_pass) {
+            pass.set_pipeline(match entity_pass {
+                EntityPass::Opaque => &self.alias_pipeline,
+                EntityPass::Alpha => self.alias_alpha_pipelines.of(draw.blend),
+            });
             if let Some(skin) = self.skins.get(draw.skin) {
                 pass.set_bind_group(1, skin, &[]);
                 pass.draw(draw.first..draw.first.saturating_add(draw.count), 0..1);
@@ -1565,6 +1591,7 @@ fn depth_stencil(format: TextureFormat, pass: Pass) -> wgpu::DepthStencilState {
             wgpu::DepthBiasState::default(),
         ),
         Pass::Decal => (true, DEPTH_COMPARE, DECAL_BIAS),
+        Pass::Inverted => (true, DEPTH_COMPARE, wgpu::DepthBiasState::default()),
     };
     wgpu::DepthStencilState {
         format,
@@ -1583,6 +1610,17 @@ impl Pass {
             Pass::Blended | Pass::BlendedNoDepthWrite | Pass::Translucent | Pass::Flat => {
                 Some(wgpu::BlendState::ALPHA_BLENDING)
             }
+            Pass::Inverted => {
+                let inverted = wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                    dst_factor: wgpu::BlendFactor::SrcAlpha,
+                    operation: wgpu::BlendOperation::Add,
+                };
+                Some(wgpu::BlendState {
+                    color: inverted,
+                    alpha: inverted,
+                })
+            }
         }
     }
 
@@ -1593,7 +1631,7 @@ impl Pass {
     fn primitive(self) -> wgpu::PrimitiveState {
         let cull = match self {
             Pass::Opaque | Pass::Blended | Pass::Translucent => Some(wgpu::Face::Front),
-            Pass::BlendedNoDepthWrite | Pass::Flat | Pass::Decal => None,
+            Pass::BlendedNoDepthWrite | Pass::Flat | Pass::Decal | Pass::Inverted => None,
         };
         wgpu::PrimitiveState {
             front_face: wgpu::FrontFace::Ccw,
@@ -2190,6 +2228,7 @@ mod tests {
     };
     use crate::alias::AliasVertex;
     use crate::camera::Camera;
+    use crate::hexen2::SkinBlend;
     use crate::look::Look;
     use crate::mesh::tests::{MapSpec, bsp, palette, samples};
     use crate::mesh::{Image, LightmapPatch, LitWater, MeshBuilder, Placement};
@@ -3118,6 +3157,7 @@ mod tests {
                 first: 0,
                 count: 3,
                 pass: EntityPass::Opaque,
+                blend: SkinBlend::Entity,
             }],
         };
         let (state, renderer, _) = renderer_of(&seen_from_above(), &[255], &assets);
@@ -3389,10 +3429,34 @@ mod tests {
         assert_eq!(state.cull_mode, Some(wgpu::Face::Front));
         assert_eq!(state.topology, wgpu::PrimitiveTopology::TriangleList);
         // `GL_Set2D` turns culling off; sprites and particles face the eye either way.
-        for pass in [Pass::Flat, Pass::Decal, Pass::BlendedNoDepthWrite] {
+        for pass in [
+            Pass::Flat,
+            Pass::Decal,
+            Pass::BlendedNoDepthWrite,
+            Pass::Inverted,
+        ] {
             assert_eq!(pass.primitive().cull_mode, None);
         }
     }
+    // spec H2-22.7: EF_SPECIAL_TRANS blends "glBlendFunc_fp (GL_ONE_MINUS_SRC_ALPHA,
+    // GL_SRC_ALPHA)", writing depth as Hexen II's translucent alias models do; a skin with its own
+    // alpha blends as usual, writing depth too
+    #[test]
+    fn hexen2s_alias_blends() {
+        let inverted = Pass::Inverted.blend().unwrap().color;
+        assert_eq!(inverted.src_factor, wgpu::BlendFactor::OneMinusSrcAlpha);
+        assert_eq!(inverted.dst_factor, wgpu::BlendFactor::SrcAlpha);
+        let format = wgpu::TextureFormat::Depth32Float;
+        assert_eq!(
+            depth_stencil(format, Pass::Inverted).depth_write_enabled,
+            Some(true)
+        );
+        assert_eq!(
+            depth_stencil(format, Pass::Blended).depth_write_enabled,
+            Some(true)
+        );
+    }
+
     #[test]
     fn alias_vertices_are_nine_floats_in_order() {
         let vertex = AliasVertex {
@@ -3475,6 +3539,8 @@ mod tests {
                 "sky",
                 "alias_vertex",
                 "alias_fragment",
+                "alias_texture_fragment",
+                "alias_inverted_fragment",
                 "sprite_vertex",
                 "sprite_fragment",
                 "sprite_blended_fragment",

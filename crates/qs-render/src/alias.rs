@@ -21,7 +21,8 @@ use qs_client::{DynamicLight, LightColor, PlayerTexture, PoseBlend, SKIN_WIDTH, 
 use qs_mdl::mdl::{MDL_EF_ROTATE, MDL_HEADER_SIZE, MDL_VERTEX_NORMALS, Mdl, MdlFrameEntry};
 
 use crate::anorm_dots::{R_AVERTEXNORMAL_DOTS, SHADEDOT_QUANT};
-use crate::hexen2::{Rotates, Stretch};
+use crate::gpu::EntityPass;
+use crate::hexen2::{Rotates, SkinBlend, SkinTexels, SkinUpload, Stretch};
 use crate::mesh::{Image, Palette};
 use crate::surfaces::{Fullbrights, Overbright, Surfaces};
 use crate::{AXES, CHANNEL_MAX, FULL_TURN};
@@ -149,6 +150,8 @@ pub struct AliasEntity {
     pub stretch: Stretch,
     /// Hexen II's colour shade, `RTint`, `GTint` and `BTint`, white for none (H2-22.2).
     pub tint: [f32; AXES],
+    /// How it is blended in the alpha pass when its skins are opaque (H2-22.7).
+    pub skin_blend: SkinBlend,
 }
 
 /// The light an alias model is drawn in, as the look lights it.
@@ -227,6 +230,7 @@ impl AliasEntity {
             scale: 1.0,
             stretch: Stretch::NONE,
             tint: [1.0; AXES],
+            skin_blend: SkinBlend::Entity,
         }
     }
 }
@@ -263,6 +267,8 @@ pub struct AliasModel {
     corners: Vec<Corner>,
     rotates: bool,
     shading: Shading,
+    /// How its triangles are blended, by its skins (H2-22.7).
+    blend: SkinBlend,
     /// The header's `scale` and `scale_origin`, which Hexen II's stretch works from (H2-22.3).
     scale: [f32; AXES],
     scale_origin: [f32; AXES],
@@ -272,14 +278,20 @@ pub struct AliasModel {
 
 impl AliasModel {
     /// The model `name` (such as `progs/soldier.mdl`) read from `bytes`, its skins through
-    /// `palette`.
+    /// `palette` by the game's rules, `upload`.
     ///
     /// # Errors
     ///
     /// [`AliasError::Mdl`] when `bytes` is not a model.
-    pub fn read(name: &str, bytes: &[u8], palette: &Palette) -> Result<Self, AliasError> {
+    pub fn read(
+        name: &str,
+        bytes: &[u8],
+        palette: &Palette,
+        upload: SkinUpload,
+    ) -> Result<Self, AliasError> {
         let mdl = Mdl::read(bytes).map_err(|e| AliasError::Mdl(e.message(name)))?;
         let header = &mdl.header;
+        let texels_of = upload.texels(header.flags);
         let width = usize::try_from(header.skinwidth).unwrap_or(0);
         let height = usize::try_from(header.skinheight).unwrap_or(0);
         let SkinImages {
@@ -287,7 +299,7 @@ impl AliasModel {
             texels,
             skins,
             base,
-        } = palette.skin_images(bytes, &mdl, (width, height));
+        } = palette.skin_images(bytes, &mdl, (width, height), texels_of);
         let mut poses: Vec<Vec<([f32; 3], u8)>> = Vec::new();
         let mut frames = Vec::new();
         for entry in &mdl.frames {
@@ -349,6 +361,7 @@ impl AliasModel {
                 ),
             poses,
             rotates: header.flags & MDL_EF_ROTATE != 0,
+            blend: texels_of.blend(),
             shading: Shading::of(name),
             scale: header.scale,
             scale_origin: header.scale_origin,
@@ -368,6 +381,17 @@ impl AliasModel {
             Rotates::Yes
         } else {
             Rotates::No
+        }
+    }
+
+    /// How `entity`'s triangles of this model are blended, and in which pass (H2-22.7): a
+    /// model whose skins have their own alpha always after the water, by them; another as the
+    /// entity is, in the alpha pass when its alpha is below 1.
+    #[must_use]
+    pub fn blending(&self, entity: &AliasEntity) -> (SkinBlend, EntityPass) {
+        match self.blend {
+            SkinBlend::Entity => (entity.skin_blend, EntityPass::of(entity.alpha)),
+            own @ (SkinBlend::Texture | SkinBlend::Inverted) => (own, EntityPass::Alpha),
         }
     }
 
@@ -814,6 +838,7 @@ impl Palette {
         bytes: &[u8],
         mdl: &Mdl<'_>,
         (width, height): (usize, usize),
+        texels_of: SkinTexels,
     ) -> SkinImages {
         let size = width.saturating_mul(height);
         let filled = self.filled_colour();
@@ -835,7 +860,7 @@ impl Palette {
             images.push(Image {
                 width: u32::try_from(width).ok()?,
                 height: u32::try_from(height).ok()?,
-                rgba: pixels.iter().flat_map(|&p| self.rgba(p)).collect(),
+                rgba: self.skin_rgba(pixels, width, texels_of),
             });
             Some(images.len().saturating_sub(1))
         };

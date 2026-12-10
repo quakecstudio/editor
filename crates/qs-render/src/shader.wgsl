@@ -358,6 +358,30 @@ fn alias_fragment(input: AliasOut) -> @location(0) vec4<f32> {
     return vec4<f32>(corrected(fogged(lit, input.world)), input.alpha);
 }
 
+// H2-22.7: a Hexen II model blended by its skin's alpha under `GL_MODULATE` times
+// `model_constant_alpha`.
+@fragment
+fn alias_texture_fragment(input: AliasOut) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
+    let colour = textureSample(surface, surface_sampler, input.texture);
+    let lit = clamp(colour.rgb * input.shade, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(corrected(fogged(lit, input.world)), colour.a * input.alpha);
+}
+
+// H2-22.7: an `EF_SPECIAL_TRANS` model, "`model_constant_alpha = 1.0f`": its skin's alpha, which
+// the inverted blend keeps of what is behind.
+@fragment
+fn alias_inverted_fragment(input: AliasOut) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
+    let colour = textureSample(surface, surface_sampler, input.texture);
+    let lit = clamp(colour.rgb * input.shade, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(corrected(fogged(lit, input.world)), colour.a);
+}
+
 struct SpriteIn {
     @location(0) position: vec3<f32>,
     @location(1) texture: vec2<f32>,

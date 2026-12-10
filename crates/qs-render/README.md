@@ -46,7 +46,7 @@ the map view and the preview host share one renderer.
   gives one, as Half-Life's textures carry (MAP-24).
 - `MeshBuilder`: the same for several models of several BSPs, each `Placement` at its
   entity's origin and angles, such as a map's doors and lifts and its item boxes (REND-1.9).
-- `AliasModel::read(name, bytes, palette)`: an `.mdl`'s skins, poses and triangles;
+- `AliasModel::read(name, bytes, palette, upload)`: an `.mdl`'s skins, poses and triangles;
   `draw(entity, time, out)` appends an entity's shaded triangles for its frame and skin at a
   time (REND-4), shaded by `qs-client`'s `light_point`, id's `R_LightPoint`.
 - `MapMesh::relight_with(styles, lights)`, inside the crate: the atlas again with the frame's dynamic lights

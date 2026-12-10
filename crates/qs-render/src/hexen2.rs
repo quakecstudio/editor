@@ -13,8 +13,8 @@
 
 use qs_client::DrawLooks;
 
-use crate::AXES;
 use crate::mesh::Palette;
+use crate::{AXES, RGBA_BYTES};
 
 /// `MLS_MASKIN`, `MLS_NONE` and `MLS_ABSLIGHT`: the draw flags' model light style.
 const MLS_MASKIN: i32 = 7;
@@ -51,6 +51,104 @@ const ROTATE_SWING: f64 = 34.0;
 const ROTATE_LIGHT_RATE: f64 = 3.8;
 const FLOAT_RATE: f64 = 3.0;
 const FLOAT_HEIGHT: f64 = 5.5;
+
+/// `EF_TRANSPARENT`, `EF_HOLEY` and `EF_SPECIAL_TRANS`: the model flags that choose how
+/// Hexen II uploads a model's skins (H2-22.7).
+const EF_TRANSPARENT: i32 = 1 << 12;
+const EF_HOLEY: i32 = 1 << 14;
+const EF_SPECIAL_TRANS: i32 = 1 << 15;
+/// The palette index `GL_Upload8` makes transparent, "`if (p == 255)`".
+const TRANSPARENT_INDEX: u8 = 255;
+/// The index `TEX_TRANSPARENT` and `TEX_HOLEY` cut, "`if (p == 0)`".
+const HOLE_INDEX: u8 = 0;
+/// "`trans[i] |= MASK_a`" and "`p = (int)(255 * r_wateralpha.value) & 0xff`".
+const FULL_ALPHA: u8 = 255;
+const ALPHA_SCALE: f32 = 255.0;
+
+/// Which game's models are drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModelGame {
+    /// Quake's.
+    #[default]
+    Quake,
+    /// Hexen II's (H2-22.7).
+    Hexen2,
+}
+
+/// Which game's rules a model's skins are uploaded by.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum SkinUpload {
+    /// Quake's: every texel opaque.
+    #[default]
+    Quake,
+    /// Hexen II's, by the model's flags (H2-22.7), `r_wateralpha` as it is at the load.
+    Hexen2 {
+        /// `r_wateralpha`.
+        water_alpha: f32,
+    },
+}
+
+/// How an alias model's triangles are blended in the alpha pass.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SkinBlend {
+    /// QuakeSpasm's: by the entity's alpha, writing no depth (REND-14.2).
+    #[default]
+    Entity,
+    /// Hexen II's: by the skin's alpha times the entity's, writing depth (H2-22.7).
+    Texture,
+    /// Hexen II's `EF_SPECIAL_TRANS`: "`glBlendFunc_fp (GL_ONE_MINUS_SRC_ALPHA,
+    /// GL_SRC_ALPHA)`" by the skin's alpha, unculled, writing depth (H2-22.7).
+    Inverted,
+}
+
+/// How `GL_Upload8` turns a Hexen II model's 8-bit skin into colours, by its flags (H2-22.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SkinTexels {
+    /// Every texel opaque in its palette colour.
+    Plain,
+    /// `TEX_TRANSPARENT`: 0 clear, an odd index at the water alpha, an even one opaque.
+    Transparent {
+        /// "`(int)(255 * r_wateralpha.value) & 0xff`".
+        odd: u8,
+    },
+    /// `TEX_HOLEY`: 0 and 255 clear.
+    Holey,
+    /// `TEX_SPECIAL_TRANS`: through the particles' translucency table.
+    SpecialTrans,
+}
+
+impl SkinUpload {
+    /// How a model of `flags` has its skins uploaded: `Mod_LoadAllSkins`' "`if (mdl_flags &
+    /// EF_TRANSPARENT) ... else if (mdl_flags & EF_HOLEY) ... else if (mdl_flags &
+    /// EF_SPECIAL_TRANS)`" in Hexen II; plain in Quake.
+    pub(crate) fn texels(self, flags: i32) -> SkinTexels {
+        let Self::Hexen2 { water_alpha } = self else {
+            return SkinTexels::Plain;
+        };
+        if flags & EF_TRANSPARENT != 0 {
+            SkinTexels::Transparent {
+                odd: low_byte(ALPHA_SCALE * water_alpha),
+            }
+        } else if flags & EF_HOLEY != 0 {
+            SkinTexels::Holey
+        } else if flags & EF_SPECIAL_TRANS != 0 {
+            SkinTexels::SpecialTrans
+        } else {
+            SkinTexels::Plain
+        }
+    }
+}
+
+impl SkinTexels {
+    /// How the model's triangles are blended: by their skin's alpha but for a plain one.
+    pub(crate) const fn blend(self) -> SkinBlend {
+        match self {
+            Self::Plain => SkinBlend::Entity,
+            Self::Transparent { .. } | Self::Holey => SkinBlend::Texture,
+            Self::SpecialTrans => SkinBlend::Inverted,
+        }
+    }
+}
 
 /// Whether a model has `EF_ROTATE`, which Hexen II lights and floats.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,10 +309,70 @@ impl Palette {
             f32::from(b) / over,
         ]
     }
+
+    /// `GL_Upload8`'s colours of a skin's 8-bit `pixels`, `width` wide, uploaded as `texels`
+    /// says (H2-22.7): index 255 takes the colour of the first of the texels above, below,
+    /// left and right of it that is not 255, or of index 0, and its alpha is 0; then each mode
+    /// sets the alpha, or the colour and alpha, of its own.
+    pub(crate) fn skin_rgba(&self, pixels: &[u8], width: usize, texels: SkinTexels) -> Vec<u8> {
+        if texels == SkinTexels::Plain {
+            return pixels.iter().flat_map(|&p| self.rgba(p)).collect();
+        }
+        let size = pixels.len();
+        let at = |i: Option<usize>| i.and_then(|i| pixels.get(i)).copied();
+        let mut out = Vec::with_capacity(size.saturating_mul(RGBA_BYTES));
+        for (i, &p) in pixels.iter().enumerate() {
+            let [mut r, mut g, mut b, _] = self.rgba(p);
+            let mut alpha = FULL_ALPHA;
+            if p == TRANSPARENT_INDEX {
+                let opaque = |n: Option<usize>| at(n).filter(|&q| q != TRANSPARENT_INDEX);
+                let above = (i > width).then(|| i.checked_sub(width)).flatten();
+                let below = (i < size.saturating_sub(width)).then(|| i.checked_add(width));
+                let left = (i > 0).then(|| i.checked_sub(1)).flatten();
+                let right = (i < size.saturating_sub(1)).then(|| i.checked_add(1));
+                let near = opaque(above)
+                    .or_else(|| opaque(below.flatten()))
+                    .or_else(|| opaque(left))
+                    .or_else(|| opaque(right.flatten()))
+                    .unwrap_or(HOLE_INDEX);
+                [r, g, b, _] = self.rgba(near);
+                alpha = 0;
+            }
+            match texels {
+                SkinTexels::Plain => {}
+                SkinTexels::Transparent { odd } => {
+                    alpha = if p == HOLE_INDEX {
+                        0
+                    } else if p & 1 != 0 {
+                        odd
+                    } else {
+                        FULL_ALPHA
+                    };
+                }
+                SkinTexels::Holey => {
+                    if p == HOLE_INDEX {
+                        alpha = 0;
+                    }
+                }
+                SkinTexels::SpecialTrans => [r, g, b, alpha] = self.special_trans(p),
+            }
+            out.extend([r, g, b, alpha]);
+        }
+        out
+    }
 }
 
 #[cfg(test)]
 mod tests;
+
+/// C's "`(int)(value) & 0xff`": toward zero, then its low byte.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "spec H2-22.7: (int) truncates toward zero, then & 0xff keeps the low byte"
+)]
+fn low_byte(value: f32) -> u8 {
+    (value as i32).to_le_bytes()[0]
+}
 
 /// C's assignment of a `double` to a `float`, to nearest.
 #[expect(

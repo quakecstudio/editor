@@ -2148,6 +2148,25 @@ QuakeSpasm look its RGBA build.
   the faces take their lightmaps as Quake's (REND-1.7). A `DRF_TRANSLUCENT` brush entity is on
   the translucent list (H2-22.4), drawn in our alpha pass. The world's water is blended at
   `r_wateralpha` too (`R_DrawWaterSurfaces`), as Quake's water alpha is (REND-9.1).
+- **H2-22.7** `Mod_LoadAllSkins` uploads a model's skins, after `Mod_FloodFillSkin`, with
+  "`if (mdl_flags & EF_TRANSPARENT) tex_mode |= TEX_TRANSPARENT; else if (mdl_flags &
+  EF_HOLEY) tex_mode |= TEX_HOLEY; else if (mdl_flags & EF_SPECIAL_TRANS) tex_mode |=
+  TEX_SPECIAL_TRANS;`" (`1 << 12`, `1 << 14`, `1 << 15`); a skin of none of them is opaque.
+  `GL_Upload8` takes each texel's palette colour; index 255, whose `d_8to24table` alpha is 0
+  ("`255 is transparent`"), takes the colour of the first of the texels above ("`i >
+  glt->width`"), below ("`i < s-glt->width`"), left ("`i > 0`") and right ("`i < s-1`") of it
+  that is not 255, else of index 0. Then `TEX_TRANSPARENT` gives index 0 alpha 0, an odd index
+  "`(int)(255 * r_wateralpha.value) & 0xff`" as it is at the load, an even one 255;
+  `TEX_HOLEY` gives index 0 alpha 0, 255 keeping its 0; `TEX_SPECIAL_TRANS` makes each texel
+  "`d_8to24table[ColorIndex[p>>4]]`" with the alpha "`ColorPercent[p&15]`".
+  `R_DrawEntitiesOnList` puts a model of any of the three on the translucent list ("`(e->model->flags &
+  (EF_TRANSPARENT|EF_HOLEY|EF_SPECIAL_TRANS))`"), drawn after the water with
+  "`glDepthMask_fp(1)`" and blended by the skin's alpha under `GL_MODULATE` times
+  `model_constant_alpha`: `EF_SPECIAL_TRANS` "`glBlendFunc_fp (GL_ONE_MINUS_SRC_ALPHA,
+  GL_SRC_ALPHA)`", `model_constant_alpha = 1.0f` and "`glDisable_fp (GL_CULL_FACE)`" before
+  `DRF_TRANSLUCENT` is looked at; the other two `r_wateralpha` for `DRF_TRANSLUCENT`, else 1. A
+  `DRF_TRANSLUCENT` model of an opaque skin is blended the same way, writing depth. The alias
+  models on the list are drawn in our alpha pass, not sorted among the sprites (H2-22.4).
 
 ### Constants
 

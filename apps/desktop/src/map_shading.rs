@@ -21,7 +21,8 @@ use qs_map_edit::textures::TextureSources;
 use qs_map_edit::{EntityIndex, MapDocument, MapRevision};
 use qs_render::{
     AliasDraw, AliasEntity, AliasModel, Camera, EditorCallback, EntityPass, Extras, FlatFace,
-    Image, Look, MapMesh, MeshBuilder, ModelFrame, Placement, Shade, TextureIndex, View,
+    Image, Look, MapMesh, MeshBuilder, ModelFrame, Placement, Shade, SkinBlend, SkinUpload,
+    TextureIndex, View,
 };
 use qs_wad::texture::Palette;
 
@@ -382,7 +383,8 @@ impl Scene {
                 continue;
             };
             let model = read.entry(name).or_insert_with(|| {
-                let model = AliasModel::read(name, files.get(name)?, &palette).ok()?;
+                let model =
+                    AliasModel::read(name, files.get(name)?, &palette, SkinUpload::Quake).ok()?;
                 let first = posed.skins.len();
                 posed.skins.extend(model.images().iter().cloned());
                 Some((model, first))
@@ -408,6 +410,7 @@ impl Scene {
                 first: first_vertex,
                 count,
                 pass: EntityPass::Opaque,
+                blend: SkinBlend::Entity,
             });
         }
         posed

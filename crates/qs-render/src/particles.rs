@@ -209,6 +209,17 @@ impl Palette {
         let alpha = TRANSLUCENT_ALPHAS.get(step).copied().unwrap_or(0);
         [r, g, b, alpha]
     }
+
+    /// `TEX_SPECIAL_TRANS`'s colour of a skin's `color` (H2-22.7): "`ColorIndex[p>>4]`" over
+    /// "`ColorPercent[p&15]`", the alphas the other way round from the particles'.
+    pub(crate) fn special_trans(&self, color: u8) -> [u8; 4] {
+        let row = usize::from(color >> TRANSLUCENT_ROW_SHIFT);
+        let step = usize::from(color & TRANSLUCENT_ALPHA_MASK);
+        let index = TRANSLUCENT_COLORS.get(row).copied().unwrap_or(0);
+        let [r, g, b, _] = self.rgba(index);
+        let alpha = TRANSLUCENT_ALPHAS.get(step).copied().unwrap_or(0);
+        [r, g, b, alpha]
+    }
 }
 
 #[cfg(test)]

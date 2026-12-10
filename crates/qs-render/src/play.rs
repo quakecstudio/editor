@@ -36,7 +36,7 @@ use crate::gpu::{
     ModelDepth, ModelFrame, ModelPlacement, PLAYER_SKINS, PlayerSkin, PlayerSlot, Rows, SecondView,
     SkinKey, SkinLevels, SpriteDraw, SpriteFrame, SpritePass, View, ViewRect, ViewSetup,
 };
-use crate::hexen2::{Looks, Rotates, Stretch};
+use crate::hexen2::{Looks, ModelGame, Rotates, SkinBlend, SkinUpload, Stretch};
 use crate::look::{Canvases, Look};
 use crate::md5::Md5Model;
 use crate::mesh::{Image, LitWater, MapMesh, Palette, Placement};
@@ -390,8 +390,10 @@ pub struct Play {
     instances: Vec<(EntitySlot, usize)>,
     /// The map's fog, and its fades (REND-10.1 to REND-10.3).
     pub fog: FogState,
-    /// `r_wateralpha` (REND-9.1).
+    /// `r_wateralpha` (REND-9.1, H2-22.4).
     pub water_alpha: f32,
+    /// Which game's rules the models' skins are uploaded by (H2-22.7).
+    pub model_game: ModelGame,
     /// `skyfog` (REND-8.1).
     pub skyfog: f32,
     /// The 2D layer's size, `vid.width` and `vid.height` (HUD-1).
@@ -513,6 +515,7 @@ impl Play {
             instances: Vec::new(),
             fog: FogState::new(fog_parse_worldspawn(entities)),
             water_alpha: 1.0,
+            model_game: ModelGame::Quake,
             skyfog: sky.skyfog,
             screen: DEFAULT_SCREEN,
             zfix: ModelDepth::Behind,
@@ -575,7 +578,7 @@ impl Play {
             } else if name.ends_with(".mdl") {
                 let bytes =
                     read(name).ok_or_else(|| PlayError::Model(format!("{name}: missing")))?;
-                let model = AliasModel::read(name, &bytes, &self.palette)?;
+                let model = AliasModel::read(name, &bytes, &self.palette, self.skin_upload())?;
                 let first = self.skins.len();
                 for (image, texels) in model.images().iter().zip(model.texels()) {
                     // REND-13.24: a skin with fullbright texels glows with them when they glow.
@@ -601,6 +604,17 @@ impl Play {
             self.models.push(model);
         }
         Ok(())
+    }
+
+    /// How the models' skins are uploaded: by [`Play::model_game`]'s rules, Hexen II's with
+    /// `r_wateralpha` as it is now (H2-22.7).
+    const fn skin_upload(&self) -> SkinUpload {
+        match self.model_game {
+            ModelGame::Quake => SkinUpload::Quake,
+            ModelGame::Hexen2 => SkinUpload::Hexen2 {
+                water_alpha: self.water_alpha,
+            },
+        }
     }
 
     /// Reads the skybox the worldspawn names through `read` (REND-8.2); a map naming none,
@@ -771,6 +785,7 @@ impl Play {
                         scale: entity.scale.decode(),
                         stretch: looks.map_or(Stretch::NONE, |l| l.stretch(rotates, at)),
                         tint: looks.map_or([1.0; AXES], |l| self.palette.tint(l.0.colorshade)),
+                        skin_blend: looks.map_or(SkinBlend::Entity, |_| SkinBlend::Texture),
                     };
                     drawn.draw_alias(&alias, scene.time, &mut models);
                     let Model::Alias(model, _) = drawn else {
@@ -909,6 +924,7 @@ impl Play {
                 scale: 1.0,
                 stretch: looks.map_or(Stretch::NONE, |l| l.stretch(rotates, at)),
                 tint: looks.map_or([1.0; AXES], |l| self.palette.tint(l.0.colorshade)),
+                skin_blend: looks.map_or(SkinBlend::Entity, |_| SkinBlend::Texture),
             };
             if alias.alpha != 0.0 {
                 drawn.draw_alias(&alias, scene.time, &mut weapon);
@@ -1792,6 +1808,7 @@ impl Model {
                         first: u32_of(start),
                         count: u32_of(count),
                         pass: EntityPass::of(entity.alpha),
+                        blend: SkinBlend::Entity,
                     });
                     start = start.saturating_add(count);
                 }
@@ -1812,11 +1829,13 @@ impl AliasModel {
     ) {
         let start = out.vertices.len();
         let image = self.draw(entity, f64::from(time), &mut out.vertices);
+        let (blend, pass) = self.blending(entity);
         out.draws.push(AliasDraw {
             skin: first_skin.saturating_add(image),
             first: u32_of(start),
             count: u32_of(out.vertices.len().saturating_sub(start)),
-            pass: EntityPass::of(entity.alpha),
+            pass,
+            blend,
         });
     }
 }
