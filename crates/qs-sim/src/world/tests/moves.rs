@@ -78,6 +78,8 @@ fn hexen2_reads_crouch_light_and_inventory() {
     assert_eq!(w.float(P, "frags"), 3.0);
     run.frames(1, 0.1).unwrap();
     assert_eq!(run.world.float(P, "frags"), 0.0, "the slot is set once");
+    let w = moved(&mut run, crouch, 1, 0.1);
+    assert_eq!(w.float(P, "flags2"), 1.0 + CROUCHED, "a crouch held stays");
     let w = moved(&mut run, UserCmd::default(), 1, 0.1);
     assert_eq!(w.float(P, "flags2"), 1.0);
     assert_eq!(w.float(P, "light_level"), 0.0);
@@ -115,10 +117,19 @@ fn hexen2_flies_at_full_speed() {
         let put =
             format!("self.movetype = 5; setorigin(self, '0 0 100'); self.velocity = '{velocity}';");
         let mut run = hexen2_mover(&hexen2_ledge(), Progs::V111, &put, "");
-        moved(&mut run, cmd, 1, 0.1).vector(P, "velocity")[0]
+        moved(&mut run, cmd, 1, 0.1).vector(P, "velocity")
     };
-    assert_eq!(fly("0 0 0", cmd(100.0, 0.0, 0.0)), 100.0);
-    assert!((fly("50 0 0", UserCmd::default()) - 30.0).abs() < 1e-3);
+    assert_eq!(fly("0 0 0", cmd(100.0, 0.0, 0.0))[0], 100.0);
+    let [x, y, z] = fly("0 0 0", cmd(100.0, 50.0, 30.0));
+    assert!(
+        (x - 100.0).abs() < 1e-3 && (y + 50.0).abs() < 1e-3,
+        "{x} {y}"
+    );
+    assert!(
+        (z - 27.0).abs() < 1e-3,
+        "the side and up moves, then the hover: {z}"
+    );
+    assert!((fly("50 0 0", UserCmd::default())[0] - 30.0).abs() < 1e-3);
 }
 
 // spec H2-17.4: the Demoness swims at half the wish, a class but the Paladin at 0.7, and the
