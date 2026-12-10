@@ -250,6 +250,87 @@ commit = "f937b9d88f71fc4429db5fe56c6a98d922711b2e"
 "engine/qclib/hash.h" = "3ad55ca4b4b07965bedf0afd000c42edbbc81e178945bf696a9f50b81e093d81"
 "engine/qclib/qcd.h" = "adaa6042d728d00f0983ac96e194fd530db6dfdf004f9dac43264172192ae90b"
 
+# uHexen2, Hexen II's engine as Raven released it and later fixed, at the commit the Hexen II
+# ports cite (docs/porting.md): the Hexen II server oracle (L-91) compiles its server whole, as
+# its dedicated server h2ded is built, with uHexen2's own headers; it is only ever run as a
+# separate program in CI, never linked into or shipped with anything of ours.
+[[upstream]]
+id = "uhexen2"
+repo = "sezero/uhexen2"
+commit = "cdf6788628638b30fc5be9f739df5e547b381a03"
+
+[upstream.files]
+"common/arch_def.h" = "49cf4f1bcc1aaef8b1be8f2cd95a05a682b3f8ac4dfde4616850193b8a8d0ecd"
+"common/bspfile.h" = "021a3ec0439421400d97bb31594f9e16cc508a7c11b1cf1379841848220ebe7f"
+"common/compiler.h" = "843af65fe465f7177713709a52555c418c151624ca5ebb5aabbd6037adaa5c02"
+"common/crc.c" = "abfa6f24da35b680297292cfa437a4e86d4f3e32c938fa63676c8e384a344948"
+"common/crc.h" = "16e124c027af221dbb7e37765e168af603e4736a27059077c31e76f5e7d2e568"
+"common/filenames.h" = "b002e6ebb4ae822304cfb6c2cd3c47c9a6accc473b597e636a59cc138f162017"
+"common/genmodel.h" = "b348d077d1a87181140d9f631a6cca49f63f904081231038f63da42a9dc65460"
+"common/pakfile.h" = "8d115592aa1f6b519fb03109b76c1777db2e9afb60f12fe085c821626a022153"
+"common/pr_comp.h" = "cfdd4246123d10177c48afd71ae44bf987d00ac6443f095a5caa1df56dbf0ae8"
+"common/q_ctype.h" = "62b370f551a97772e60db986aca96903ff4b6373784fe235f859b232e0a4bbe1"
+"common/q_endian.c" = "fc4de37364e4c2c3cf92a929a08e02e8d6ec12b1141571e572a966a32c4bcd8c"
+"common/q_endian.h" = "ba139926a854e7cfd0a18ca7f1fcb45a4f1e3646d49527c67242a268f08e71fd"
+"common/q_stdinc.h" = "0f84e951894df4cff9216159a29b325f222198af399ee00fdda356214e00cfd7"
+"common/q_stdint.h" = "884803d9fc341af82213684a7edf0e3d9f3f500c773ee442bd6f7e1c5f440210"
+"common/qsnprint.c" = "f2ea1f942b49e10836f82ab8c75f5dcb0fd6993b96e3b3ff93ac0aa0cfec0fb9"
+"common/qsnprint.h" = "35b7f2552a122038fa18f29e023bebc59f11f61e4bd753415df4a71d46435249"
+"common/spritegn.h" = "80d18dab91bb9a5857fa53dc22769843e14360e81dd685f07a7ac5cb5b4dd1d3"
+"common/strl_fn.h" = "d3b09899332d14a1f176901f8cdfdf185dba6230e29bdb973782ac8c8f5d2352"
+"common/strlcat.c" = "39df0b2bb65b2c76e266b384e50a0617fb56e1e991ac4933474258b9f2848bb0"
+"common/strlcpy.c" = "46d8b0f1651a7eb1966fa07ae2b8b97a9d956ddeb403abd24b5b3556da664e0f"
+"engine/h2shared/cmd.c" = "21438537a9652ce9bb1c7f5ce64e0e1afd57d144b4a4fb4821756bf158b34c2b"
+"engine/h2shared/cmd.h" = "984ef3ee44a7f84b7640cd3acd5aed86e68e48bd79b0918add4b0f852c0647ec"
+"engine/h2shared/common.c" = "3f3de6bd7caff0d7897210dc53ec8d85feb2dcb504c562390fcbbdffc4669010"
+"engine/h2shared/common.h" = "c3d73972ccc6ae422e8389e7a561002c583688816efac8e448872229ed49aad7"
+"engine/h2shared/cvar.c" = "0f4bdc90fb50e3800973ddcada3f3f013e871838ef7ced29367ea297da38c4c2"
+"engine/h2shared/cvar.h" = "9c0eb11d2ecc410de7f33be298b3d8cbff6a3c64756613e7e46ae5775afc0f50"
+"engine/h2shared/debuglog.c" = "e7a4261df048bba32638c73bf5c0e1f0abebbc3416d00cc117083d56510ac348"
+"engine/h2shared/debuglog.h" = "7fc90fb3cea59bd9baa90db5b3ab1e286b1881f7dec833a6c3114afd5584382b"
+"engine/h2shared/h2config.h" = "465b99fa73cb227630851b47aa316a55adb2b44baf5b68c5a9ef0bc85e9a8fa9"
+"engine/h2shared/hashindex.c" = "beb5eca12ec62de176c19617264a2b3e2bac2d1251a3a4e25b81152c0c58b3d3"
+"engine/h2shared/hashindex.h" = "3372960d79139187be8391dfb73deeb3257912777b61b7832ff86b8731ed36ea"
+"engine/h2shared/host_string.c" = "e3d0df07380a03720b7089a04d1f1fe865e359f171c9fb7acac6ce8b26173355"
+"engine/h2shared/host_string.h" = "656e90348621a1111b6ad3db8f25c97232ae385f7f1a19649e8e8fb6f1786f70"
+"engine/h2shared/link_ops.c" = "91735979e2eb7d42653e92cd88f4fb3f4732153aa298a0813c9e45aaaa4c36d5"
+"engine/h2shared/link_ops.h" = "7880b3d8ecd1dc3272346277fd57f8056354a4db749cecd84feb817d3caaaf02"
+"engine/h2shared/mathlib.c" = "393971845352a1f6bc74f1167f6cadf592cfa82d765e0f3a003e44be320cd8cd"
+"engine/h2shared/mathlib.h" = "4250c683f310ab316d9e3685004f4dcddfa65170c526fe5f213b583ccdcf91eb"
+"engine/h2shared/msg_io.c" = "e3b7839e4fb97f881098c7b23f2b1b5606ba96b42c80f655c5e53fc1365ece75"
+"engine/h2shared/msg_io.h" = "e3aab7e4ad1b0a31351f065fc51f5124d5d0c2534a65313631dc9b2339fc5a0c"
+"engine/h2shared/pr_cmds.c" = "d050d6bb07fd4ed66a532335e2b7d2bc91794ebb9379b8e29fc1d5d4fb9b8ee6"
+"engine/h2shared/pr_edict.c" = "9e98b0619b62c1c4408b043be35aca78a6802a54b453d50370b342d68ab5d6d4"
+"engine/h2shared/pr_exec.c" = "71211bcc9f629afbce705f3a9bb78fb26bcf4e678ffec5ffb472039425820da8"
+"engine/h2shared/printsys.h" = "858f9d13b931a0fd9554e09a3d66b77acd5548f8f9d6c73dffdf34b448f160b0"
+"engine/h2shared/progs.h" = "159d794217cd3af98de799f16744c375f88cf9356dc4fa5a0f731bfc835934d6"
+"engine/h2shared/quakefs.c" = "71283c15459448d6bea36815c25a31859f358e66733ca08a3c5523d49888c308"
+"engine/h2shared/quakefs.h" = "0a573e75eba05dabb8d03fe32487ab655d7f600e5770ce6162f6a0d04d738aa2"
+"engine/h2shared/sizebuf.c" = "5fdbc11d3b79f119174de2a38ec18b1412a14190c2ad68aa54ee8647430ed4f0"
+"engine/h2shared/sizebuf.h" = "66f09d68bace1a559ff1a9de8981a8cfef2bcf8419df044f1d4c2e4fc32b683b"
+"engine/h2shared/sv_model.c" = "5d6b9d6d75d7b06e5c8972598b491b8e4cbbb354d454e926010cf46af2cdd2e9"
+"engine/h2shared/sv_model.h" = "a53ec59d21204d3d9e1b5ae25b3844d8f51c40e1b1e62827cda6ba367c983684"
+"engine/h2shared/sys.h" = "11d25c6b55dce1312542070895e02e381469045b3e7fde270c5ffd8242d083e0"
+"engine/h2shared/zone.c" = "1e6fb946b2b9d4a8bd203cc29efae336886e99c1ff6525add957c992d1549eb0"
+"engine/h2shared/zone.h" = "8eaf1d7b400a4d12db6e95a07dbbbd3b0b1c3054b79f29b52058e7d0f05efe98"
+"engine/hexen2/effects.h" = "980f7bdeaca26f15030be606bbf4b461baac6d7b6848e1461f0a70d5ab73328c"
+"engine/hexen2/host.h" = "6409bfb4836cf15105927c1b78b19f5b935846207b0fafdc3361b5e71631bba6"
+"engine/hexen2/net.h" = "56b54e4fa3524e670ee8588b3be3db816ae63fef1242359fd035320072dcd251"
+"engine/hexen2/progdefs.h" = "9db86587ea934f4f903023ed1eddb09decbb73c65b79e2a4123ad405ef012066"
+"engine/hexen2/protocol.h" = "d62d25a0608b6d6187d5ecec7df6e3f350ef029f0153152e81f2293bd2b9afb2"
+"engine/hexen2/quakedef.h" = "ac9b789c9eb030dada98d15cacbd0635db768a9161473d34b73e0773ca93eeec"
+"engine/hexen2/quakeinc.h" = "377fd9d4f231986830973b0cba732f52750bdebbe45d594db8fe556a3f752b3c"
+"engine/hexen2/server.h" = "b863c10e252496a182512b79d769ac579aaea74f6c4ac84bdc2f0bc9dfd410cc"
+"engine/hexen2/server/host_cmd.c" = "d32290ffacc2c7fd9c205d3c54df02c378e21db810aecee633d2b58c4136a096"
+"engine/hexen2/server/host.c" = "00a419576e427df03f7afb69a8e3989c23808d6e68c2bcb516776eded15430bb"
+"engine/hexen2/sv_effect.c" = "206d91d728f7a0552b4060212f32dcc8e124b988a0ab857d43d1376d79a30fb1"
+"engine/hexen2/sv_main.c" = "13bef201aa910728ebbe962fd8cfe03bedee431a70889f378fce263dba0b4bf9"
+"engine/hexen2/sv_move.c" = "34f444c929bfee2843e99628024f2e3a2890c3bcd49258280c09e2957b88809d"
+"engine/hexen2/sv_phys.c" = "343ac5658e7fdff1001136ad3ab16b42d59203c70b86ef4364c259b457ec58a7"
+"engine/hexen2/sv_user.c" = "ed26810abe16008ff4b2a17d2b5794e6b01ba3632476a4b5426fca93c1258d07"
+"engine/hexen2/world.c" = "2d24ee86b5b7017b2c3bdb90b51c50c579008356e1bc26c57895225a5ebea0e0"
+"engine/hexen2/world.h" = "6f2b1251d1d7bbd59a108ac29edfdac47669fbdcb00e722760199fb13a5dcfe0"
+
 # The VM oracle compiles WinQuake/pr_exec.c whole, and these functions of the other files,
 # copied unchanged from the fetched file into a generated source file; oracles/vm/ holds the
 # rest. Each is a function the mock engine runs exactly as id's server does (differential.md
@@ -310,3 +391,15 @@ functions = [
 oracle = "engine"
 file = "WinQuake/view.c"
 functions = ["V_CalcRoll"]
+
+# The Hexen II server oracle's functions of uHexen2's server/host.c, which the server calls
+# and which its file keeps beside h2ded's main loop (oracles/hexen2/extracted.h declares what
+# they read at file scope).
+[[extract]]
+oracle = "hexen2"
+file = "engine/hexen2/server/host.c"
+functions = [
+  "Host_RemoveGIPFiles", "Host_DeleteSave", "Host_CopyFiles", "Host_Callback_Notify",
+  "SV_ClientPrintf", "SV_BroadcastPrintf", "Host_ClientCommands", "SV_DropClient",
+  "Host_ShutdownServer", "Host_ClearMemory",
+]

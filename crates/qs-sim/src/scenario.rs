@@ -16,7 +16,7 @@ pub use qs_units::{Degrees, Seconds};
 use crate::console::ConsoleName;
 use crate::{
     CLIENT_EDICT, ClientId, EditError, LISTEN_SLOTS, MAX_SCOREBOARD, MaxPlayers, NamedValue,
-    QcValue, State, UserCmd, World, WorldError, atoi,
+    QcValue, State, UserCmd, World, WorldError, atoi, spawn::ftoi,
 };
 
 /// One server frame's length when a scenario does not say: `Host_FilterTime`'s shortest.
@@ -454,6 +454,16 @@ impl Scenario {
                                     2 => world.client_command(client, "prespawn"),
                                     3 => {
                                         world.client_command(client, client.signon_name());
+                                        // DIFF-16.9: Hexen II's client sends its class
+                                        // between the two.
+                                        if world.game() == Game::Hexen2 {
+                                            let class =
+                                                world.setting("_cl_playerclass").map_or(0, ftoi);
+                                            world.client_command(
+                                                client,
+                                                format!("playerclass {class}\n"),
+                                            );
+                                        }
                                         world.client_command(client, "color 0 0\n");
                                         world.client_command(client, "spawn ");
                                     }

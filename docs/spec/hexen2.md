@@ -883,7 +883,7 @@ names; the sizes and MD5 checksums in the comments beside `pakdata`, `demo_pakda
 ## H2-12 The server frame
 
 **Source:** `engine/hexen2/sv_phys.c`, `SV_Physics`, `SV_Physics_Client`, `SV_CheckVelocity`,
-`SV_PushEntity`, `SV_PushRotate` (the one under `/* NEW */`; the one before it is in `#if 0`),
+`SV_RunThink`, `SV_PushEntity`, `SV_PushRotate` (the one under `/* NEW */`; the one before it is in `#if 0`),
 `SV_Physics_Pusher`, `SV_FlyExtras`, `SV_Physics_Toss`, `SV_CheckWaterTransition`,
 `SV_Physics_Step` (the one outside `#ifdef QUAKE2`); `engine/hexen2/sv_user.c`,
 `SV_RunClients`; `engine/hexen2/progdefs.h` and `server.h`, the `MOVETYPE_`, `SOLID_` and `FL_`
@@ -956,6 +956,10 @@ values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything e
   `misc/h2ohit1.wav` (PHYS-4.4).
 - **H2-12.9** `SV_Physics_Step`'s landing sound is `fx/thngland.wav` where Quake's is
   `demon/dland2.wav`, and an entity with `FL_MONSTER` lands without it (PHYS-5.1).
+- **H2-12.10** `SV_RunThink` runs one think, as Quake's (PHYS-2.1): `if (thinktime <= 0 ||
+  thinktime > sv.time + host_frametime) return true;`, then the think, then `return
+  !ent->free;`. A think that sets a `nextthink` still inside the frame waits for the next
+  frame, where QuakeWorld's thinks again (QW-6.1).
 
 ### Constants
 

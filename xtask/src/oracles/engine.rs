@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `cargo xtask oracles engine [--game quake|quakeworld] <script> <trace> [--expect <jsonl>]
-//! [-- <engine word>...]`: id's server on a script (P3-23, `oracles/README.md` "The engine
-//! oracle"), or id's QuakeWorld server, qwsv (L-93, "The QuakeWorld server oracle"). The oracle
+//! `cargo xtask oracles engine [--game quake|quakeworld|hexen2] <script> <trace>
+//! [--expect <jsonl>] [-- <engine word>...]`: id's server on a script (P3-23, `oracles/README.md`
+//! "The engine oracle"), id's QuakeWorld server, qwsv (L-93, "The QuakeWorld server oracle"), or
+//! uHexen2's (L-91, "The Hexen II server oracle"). The oracle
 //! runs the script twice; the two traces must be the same bytes, and `qc-trace`'s strict decoder
 //! must read them, every record after the header a frame or a string (TRACE-4.11). QuakeWorld's
 //! also writes the frame each client's signon command reached the server in, beside the trace
@@ -35,6 +36,9 @@ pub(crate) enum Game {
     /// QuakeWorld's server, qwsv, `qwsv-oracle`.
     #[value(name = "quakeworld")]
     QuakeWorld,
+    /// uHexen2's server, `hexen2-oracle`, playing the listen game.
+    #[value(name = "hexen2")]
+    Hexen2,
 }
 
 impl Game {
@@ -43,6 +47,7 @@ impl Game {
         match self {
             Self::Quake => &oracles.engine,
             Self::QuakeWorld => &oracles.qwsv,
+            Self::Hexen2 => &oracles.hexen2,
         }
     }
 
@@ -51,13 +56,14 @@ impl Game {
         match self {
             Self::Quake => qc_progs::Game::Quake,
             Self::QuakeWorld => qc_progs::Game::QuakeWorld,
+            Self::Hexen2 => qc_progs::Game::Hexen2,
         }
     }
 
     /// Where the run whose trace is `trace` writes its signon schedule: QuakeWorld's only.
     pub(crate) fn signon(self, trace: &Path) -> Option<PathBuf> {
         match self {
-            Self::Quake => None,
+            Self::Quake | Self::Hexen2 => None,
             Self::QuakeWorld => Some(trace.with_extension("signon")),
         }
     }
@@ -71,6 +77,13 @@ impl Game {
     /// the oracles' work folder, one for each base folder, whose `id1` links to the one under `-basedir` and whose `qw`
     /// links to id's QuakeWorld QuakeC, compiled `qwprogs.dat` and all, in the asset cache
     /// `assets` (`cargo xtask corpus fetch quakeworld`), with `-basedir .`.
+    ///
+    /// uHexen2's server writes a level's state into the game folder (`.gip` files), so it runs
+    /// in a folder of its own under the oracles' work folder, one for each base folder, whose
+    /// `data1` holds copies of the files of the one under `-basedir`, never links, and none of
+    /// its `.gip` files, without `-basedir`, so the base and user folders are both that folder
+    /// (`FS_Init`) and nothing it writes reaches the install. The `.gip`
+    /// files a run left are removed before the next.
     fn launch(
         self,
         oracles: &Oracles<'_>,
@@ -117,8 +130,65 @@ impl Game {
                     words,
                 })
             }
+            Self::Hexen2 => {
+                let mut words = engine.to_vec();
+                let at = words
+                    .iter()
+                    .position(|word| word == BASEDIR)
+                    .filter(|at| at.checked_add(1).is_some_and(|next| next < words.len()))
+                    .ok_or("Hexen II's server needs -basedir <dir>, whose data1 holds the game")?;
+                let base: Vec<String> = words.drain(at..at.saturating_add(2)).collect();
+                let data1 = Path::new(base.last().map_or("", String::as_str)).join(HEXEN2_GAME);
+                let dir = oracles.work.join(format!(
+                    "hexen2-root-{}",
+                    sha256::hex_digest(data1.as_os_str().as_encoded_bytes())
+                ));
+                copy_game(&data1, &dir.join(HEXEN2_GAME))?;
+                Ok(Launch {
+                    dir: Some(dir),
+                    words,
+                })
+            }
         }
     }
+}
+
+/// Hexen II's game folder (`engine/h2shared/quakefs.c`, FS_Init: `FS_AddGameDirectory ("data1",
+/// true)`).
+const HEXEN2_GAME: &str = "data1";
+
+/// The extension of the level states uHexen2's server writes (`SaveGamestate`).
+const LEVEL_STATE: &str = "gip";
+
+/// Copies every file of the folder `from` to `to`, but for its level states, unless a copy of
+/// the same size is there, and removes the level states `to` holds.
+fn copy_game(from: &Path, to: &Path) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    let is_state = |path: &Path| {
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(LEVEL_STATE))
+    };
+    for entry in fs::read_dir(to).map_err(|e| format!("{}: {e}", to.display()))? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.is_file() && is_state(&path) {
+            fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    for entry in fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if !path.is_file() || is_state(&path) {
+            continue;
+        }
+        let Some(name) = path.file_name() else {
+            continue;
+        };
+        let copy = to.join(name);
+        let size = |p: &Path| fs::metadata(p).map(|m| m.len()).ok();
+        if size(&copy) != size(&path) {
+            fs::copy(&path, &copy).map_err(|e| format!("{}: {e}", copy.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// The engine word that names the base folder.

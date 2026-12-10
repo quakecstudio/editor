@@ -278,7 +278,8 @@ impl SimCall<'_, '_, '_> {
         self.sim.messages.set_send_interval(ent, interval);
     }
 
-    /// `SV_RunThink`: whether the entity is still in use (PHYS-2.1). QuakeWorld's thinks again
+    /// `SV_RunThink`: whether the entity is still in use (PHYS-2.1), Hexen II's too
+    /// (H2-12.10). QuakeWorld's thinks again
     /// while its next think still falls in the frame (QW-6.1), up to [`LIMIT_RUNAWAY`] thinks,
     /// past which the move fails where id's server would loop forever (QW-6.8).
     pub(crate) fn run_think(&mut self, ent: usize, frametime: f64) -> Result<bool, RunError> {
@@ -289,7 +290,8 @@ impl SimCall<'_, '_, '_> {
             if self.is_free(ent) {
                 return Ok(false);
             }
-            if self.game() == Game::Quake {
+            // H2-12.10: Hexen II's thinks once, as Quake's.
+            if self.game() != Game::QuakeWorld {
                 return Ok(true);
             }
         }

@@ -76,6 +76,8 @@ const SOURCES: &str = "oracles/sources.toml";
 const VM_UPSTREAM: &str = "quake";
 /// The upstream of id's files the engine oracle compiles, quakedef.h among them.
 const ENGINE_UPSTREAM: &str = "quake-engine";
+/// The upstream of uHexen2's files the Hexen II server oracle compiles.
+const HEXEN2_UPSTREAM: &str = "uhexen2";
 pub(crate) const OUT: &str = "target/oracles";
 
 /// When this environment variable is set and not empty, our harness files are built with
@@ -143,6 +145,48 @@ const QWSV_MD4: &str = "QW/client/md4.c";
 
 const QWSV_HARNESS: [&str; 3] = [
     "oracles/qwsv/qwsv.c",
+    "oracles/engine/rand.c",
+    "oracles/trace/trace.c",
+];
+
+/// uHexen2's server, compiled whole with SERVERONLY: the files of h2ded's makefile
+/// (`engine/hexen2/server/Makefile`) but for `server/host.c`, the network's and `sys_unix.c`,
+/// which the harness stands in for (L-91, `oracles/README.md`, "The Hexen II server oracle").
+const HEXEN2_FILES: [&str; 28] = [
+    "common/q_endian.c",
+    "common/strlcat.c",
+    "common/strlcpy.c",
+    "common/qsnprint.c",
+    "common/crc.c",
+    "engine/h2shared/link_ops.c",
+    "engine/h2shared/sizebuf.c",
+    "engine/h2shared/msg_io.c",
+    "engine/h2shared/common.c",
+    "engine/h2shared/debuglog.c",
+    "engine/h2shared/quakefs.c",
+    "engine/h2shared/cmd.c",
+    "engine/h2shared/cvar.c",
+    "engine/h2shared/mathlib.c",
+    "engine/h2shared/zone.c",
+    "engine/h2shared/hashindex.c",
+    "engine/h2shared/sv_model.c",
+    "engine/h2shared/pr_cmds.c",
+    "engine/h2shared/pr_edict.c",
+    "engine/h2shared/pr_exec.c",
+    "engine/h2shared/host_string.c",
+    "engine/hexen2/sv_effect.c",
+    "engine/hexen2/sv_main.c",
+    "engine/hexen2/sv_move.c",
+    "engine/hexen2/sv_phys.c",
+    "engine/hexen2/sv_user.c",
+    "engine/hexen2/world.c",
+    "engine/hexen2/server/host_cmd.c",
+];
+
+/// The Hexen II server oracle's own files, compiled with every warning an error; it shares the
+/// trace writer and the random generator.
+const HEXEN2_HARNESS: [&str; 3] = [
+    "oracles/hexen2/hexen2.c",
     "oracles/engine/rand.c",
     "oracles/trace/trace.c",
 ];
@@ -308,6 +352,9 @@ enum Target {
     Vm,
     /// The engine oracle, over id's `quakedef.h` and `oracles/engine/extracted.h`.
     Engine,
+    /// The Hexen II server oracle, over uHexen2's `quakedef.h` and
+    /// `oracles/hexen2/extracted.h`.
+    Hexen2,
 }
 
 /// Where the built oracles are.
@@ -320,6 +367,9 @@ pub(crate) struct Oracles<'a> {
     pub(crate) view: PathBuf,
     /// id's QuakeWorld server, headless, driven by a script (`oracles/qwsv/`, L-93).
     pub(crate) qwsv: PathBuf,
+    /// uHexen2's server playing the listen game, headless, driven by a script
+    /// (`oracles/hexen2/`, L-91); not built on Windows.
+    pub(crate) hexen2: PathBuf,
     pub(crate) fteqcc: PathBuf,
     /// FTEQCC with the defects of [`defects::FIXES`] fixed, which proves a divergence an
     /// FTEQCC defect (DIFF-14.12).
@@ -494,6 +544,9 @@ fn run(
             println!("oracles: vm-oracle at {}", oracles.vm.display());
             println!("oracles: engine-oracle at {}", oracles.engine.display());
             println!("oracles: qwsv-oracle at {}", oracles.qwsv.display());
+            if !cfg!(windows) {
+                println!("oracles: hexen2-oracle at {}", oracles.hexen2.display());
+            }
             println!("oracles: fteqcc at {}", oracles.fteqcc.display());
             println!(
                 "oracles: fteqcc-fixed at {}",
@@ -637,10 +690,9 @@ fn generate(
             upstream.commit,
             entry.file,
             stem.to_ascii_uppercase(),
-            if target == Target::Engine {
-                "#include \"extracted.h\"\n"
-            } else {
-                ""
+            match target {
+                Target::Engine | Target::Hexen2 => "#include \"extracted.h\"\n",
+                Target::Vm => "",
             }
         );
         for name in &entry.functions {
@@ -652,10 +704,10 @@ fn generate(
                 function.line, entry.file, function.text
             );
         }
-        let prefix = if target == Target::Engine {
-            "engine_id"
-        } else {
-            "id"
+        let prefix = match target {
+            Target::Engine => "engine_id",
+            Target::Hexen2 => "hexen2_id",
+            Target::Vm => "id",
         };
         let file = out.join(format!("{prefix}_{stem}.c"));
         fs::write(&file, c).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -717,6 +769,7 @@ fn locate<'a>(root: &Path, exec: &'a dyn Exec) -> Oracles<'a> {
         engine: bin.join(Compiler::executable("engine-oracle")),
         view: bin.join(Compiler::executable("view-oracle")),
         qwsv: bin.join(Compiler::executable("qwsv-oracle")),
+        hexen2: bin.join(Compiler::executable("hexen2-oracle")),
         fteqcc: bin.join(Compiler::executable("fteqcc")),
         fteqcc_fixed: bin.join(Compiler::executable("fteqcc-fixed")),
         work: out.join("work"),
@@ -736,7 +789,7 @@ pub(crate) fn engine_trace(
 ) -> Result<(), String> {
     // QuakeWorld's server reads id's QuakeWorld QuakeC from the asset cache.
     let assets = match game {
-        Game::Quake => None,
+        Game::Quake | Game::Hexen2 => None,
         Game::QuakeWorld => corpus::asset_cache(),
     };
     engine::run_once(oracles, game, script, trace, engine, assets.as_deref())
@@ -770,7 +823,7 @@ fn build_with<'a>(root: &Path, exec: &'a dyn Exec, net: &dyn Net) -> Result<Orac
         && oracles.vm.is_file()
         && oracles.engine.is_file()
         && oracles.qwsv.is_file()
-        && (cfg!(windows) || oracles.view.is_file())
+        && (cfg!(windows) || oracles.view.is_file() && oracles.hexen2.is_file())
         && oracles.fteqcc.is_file()
         && oracles.fteqcc_fixed.is_file()
         && fs::read_to_string(&stamp_file).is_ok_and(|s| s.trim() == stamp_now)
@@ -830,10 +883,13 @@ fn build_with<'a>(root: &Path, exec: &'a dyn Exec, net: &dyn Net) -> Result<Orac
     compiler.link(&engine_objects, &oracles.engine)?;
     let qwsv_objects = compile_qwsv(root, &cache, &objects, &compiler)?;
     compiler.link(&qwsv_objects, &oracles.qwsv)?;
-    // VIEWDIFF-2.6: id's Windows client needs its DirectX and MGL drivers.
+    // VIEWDIFF-2.6: id's Windows client needs its DirectX and MGL drivers; the Hexen II
+    // harness lists folders with POSIX's dirent.h.
     if !cfg!(windows) {
         let view_objects = compile_view(root, &cache, &objects, &compiler)?;
         compiler.link(&view_objects, &oracles.view)?;
+        let hexen2_objects = compile_hexen2(root, &sources, &cache, &objects, &compiler)?;
+        compiler.link(&hexen2_objects, &oracles.hexen2)?;
     }
     // DIFF-14.12: the same FTEQCC with its defects fixed, from a copy of the tree whose
     // `qcc_pr_comp.c` has every fix of `defects::FIXES` applied.
@@ -854,8 +910,8 @@ fn build_with<'a>(root: &Path, exec: &'a dyn Exec, net: &dyn Net) -> Result<Orac
     fs::write(&stamp_file, format!("{stamp_now}\n"))
         .map_err(|e| format!("{}: {e}", stamp_file.display()))?;
     println!(
-        "oracles: built qcc, vm-oracle, engine-oracle, qwsv-oracle, view-oracle, fteqcc and \
-         fteqcc-fixed in {}",
+        "oracles: built qcc, vm-oracle, engine-oracle, qwsv-oracle, view-oracle, hexen2-oracle, \
+         fteqcc and fteqcc-fixed in {}",
         bin.display()
     );
     Ok(oracles)
@@ -1067,6 +1123,56 @@ fn compile_qwsv(
         qwsv_objects.push(object);
     }
     Ok(qwsv_objects)
+}
+
+/// The Hexen II server oracle's objects: [`HEXEN2_FILES`] from uHexen2's tree with SERVERONLY,
+/// as h2ded's makefile builds them, each given `oracles/hexen2/compat.h` (rand and RAND_MAX),
+/// the functions extracted
+/// for it, and [`HEXEN2_HARNESS`], over uHexen2's headers.
+fn compile_hexen2(
+    root: &Path,
+    sources: &Sources,
+    cache: &Path,
+    objects: &Path,
+    compiler: &Compiler,
+) -> Result<Vec<PathBuf>, String> {
+    let uhexen2 = cache.join(HEXEN2_UPSTREAM);
+    let includes = vec![
+        root.join("oracles/hexen2"),
+        root.join("oracles/engine"),
+        uhexen2.join("engine/hexen2"),
+        uhexen2.join("engine/h2shared"),
+        uhexen2.join("common"),
+    ];
+    let compat = root.join("oracles/hexen2/compat.h");
+    let upstream = HEXEN2_FILES
+        .iter()
+        .map(|file| uhexen2.join(file))
+        .chain(generate(sources, cache, objects, Target::Hexen2)?)
+        .map(|source| (source, Code::Upstream));
+    let ours = HEXEN2_HARNESS
+        .iter()
+        .map(|file| (root.join(file), Code::Ours));
+    let mut built = Vec::new();
+    for (source, code) in upstream.chain(ours) {
+        let object = objects.join(format!("hexen2_{}.o", stem(&source)));
+        let forced_include = match code {
+            Code::Upstream | Code::UpstreamCommon => Some(compat.as_path()),
+            Code::Ours => None,
+        };
+        compiler.object(
+            &Unit {
+                source: &source,
+                code,
+                includes: &includes,
+                defines: &["SERVERONLY"],
+                forced_include,
+            },
+            &object,
+        )?;
+        built.push(object);
+    }
+    Ok(built)
 }
 
 /// The view oracle's objects: [`VIEW_FILES`] from id's tree, unchanged but for `rand`

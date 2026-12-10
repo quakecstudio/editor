@@ -349,6 +349,46 @@ through qwsv and `qs-sim`, their clients sending each command in the frame qwsv'
 (QW-8.5) and each move with it (QW-11), over a modelled netchan whose packets and rate choke
 match qwsv's (QW-12, QW-13).
 
+## The Hexen II server oracle
+
+```text
+hexen2-oracle [--console] <script> <trace> [<engine word>...]
+cargo xtask oracles engine --game hexen2 <script> <trace> [--expect <jsonl>] [--record <jsonl>] -- -basedir <dir> [...]
+cargo xtask sim-diff --game hexen2 <route> -- -basedir <dir>
+```
+
+uHexen2's server (`sezero/uhexen2`, the `uhexen2` upstream in [`sources.toml`](sources.toml)),
+compiled whole with `SERVERONLY` defined, as its dedicated server h2ded is built:
+`engine/hexen2`'s `sv_main.c`, `sv_effect.c`, `sv_move.c`, `sv_phys.c`, `sv_user.c`, `world.c`
+and `server/host_cmd.c`, `engine/h2shared`'s `pr_cmds.c`, `pr_edict.c`, `pr_exec.c`,
+`sv_model.c`, `common.c`, `quakefs.c`, `cmd.c`, `cvar.c`, `zone.c` and the rest of
+`HEXEN2_FILES` in `xtask/src/oracles.rs`, and `common`'s string and CRC files (L-91).
+[`hexen2/hexen2.c`](hexen2/hexen2.c) is the host, ours, in place of `sys_unix.c`, `host.c` and the
+network: the memory, a clock that only the frames move, the console, the command line, and the
+script's local clients. What `server/host.c` does that the server relies on (`SV_DropClient`,
+`Host_ShutdownServer`, `Host_ClearMemory`, the level-state file functions and the client
+printing) is copied unchanged from the pinned commit by the `[[extract]]` entry for `hexen2`.
+
+The host plays the listen game, not h2ded: `Host_FindMaxClients`' slots (1, or `-listen [n]`),
+`SV_SpawnServer`'s two settle frames, then each frame `_Host_Frame`'s `rand ()`, the time, the
+console, the clients' messages and `Host_ServerFrame`. Each local client answers its signon as
+Hexen II's `CL_SignonReply` does: `prespawn` in frame 2; its name, `playerclass <n>` of
+`+_cl_playerclass` (1 without it), its colour and `spawn` in frame 3; `begin` in frame 4; then the
+route's moves (DIFF-16.9). uHexen2's `SV_SpawnServer` reads alias and sprite models only for the
+client; the host loads each precached model's bounds the way the listen game's `Mod_ForName`
+does, so `setmodel` sizes an entity as the game does (H2-10.5).
+
+[`hexen2/compat.h`](hexen2/compat.h), included before each of uHexen2's files, sends `rand` to
+the VM oracle's generator (DIFF-6.2) and makes `RAND_MAX` that generator's 0x7fff: uHexen2 scales
+each draw by the C library's `RAND_MAX`, 0x7fff on the Windows Raven built the game on and
+0x7fffffff on macOS and Linux (H2-3.7).
+
+The oracle runs in a directory `cargo xtask` makes under `target/oracles/work`, whose `data1`
+holds copies of the install's files, since uHexen2's filesystem writes a level's `.gip` state
+into the game folder; the install named by `-basedir` is only read. The trace is the server's
+state, as the engine oracle's is. `oracles/hexen2/routes/demo1.route` plays `demo1`; `sim-diff`
+on it compares each frame with `qs-sim`.
+
 ## FTEQCC and the rerelease
 
 FTEQCC is built from the files of the `qcc` target of `engine/qclib/Makefile` (`QCC_OBJS`,

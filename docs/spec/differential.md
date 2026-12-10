@@ -1323,3 +1323,7 @@ oracle is the engine oracle (P3-23, TRACE-4.11, TRACE-4.12): id's server from th
   reading), and both make `deathmatch` 0 under coop (`SV_SpawnServer`, DIFF-3.2). A `+` word
   with no value after it, or naming a console command such as `+exec`, which `stuffcmds` would
   run as a command, is refused before either side plays.
+- **DIFF-16.9** A Hexen II route's client sends `playerclass <n>` between its name and colour in
+  frame 3, n the `_cl_playerclass` setting (1 unless an engine word sets it), as Hexen II's
+  `CL_SignonReply` sends `cl_playerclass.integer` (H2-13.6) and the Hexen II oracle's client
+  does, so the player spawns with that class.

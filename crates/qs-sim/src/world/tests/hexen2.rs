@@ -16,6 +16,7 @@ use super::{
 };
 use crate::LoadOptions;
 use crate::fixtures::{MapSpec, node};
+use crate::scenario::{NoDriver, Scenario};
 use crate::world::WorldError;
 
 /// The builtins these tests call, at Hexen II's numbers (`pr_cmds.c`, `pr_builtins`).
@@ -1013,4 +1014,31 @@ fn hexen2_alias_models_are_sized_by_their_frames() {
         assert_eq!(run.world.vector(n, "mins"), [-18.0, -18.0, -10.0], "{n}");
         assert_eq!(run.world.vector(n, "maxs"), [18.0, 34.0, 50.0], "{n}");
     }
+}
+
+// spec H2-12.10: a think that sets its next think inside the frame waits for the next frame
+#[test]
+fn hexen2_thinks_once_a_frame() {
+    let source = "void() thought = { self.health = self.health + 1; \
+        self.nextthink = time + 0.01; };\n\
+        void() thinker = { self.think = thought; self.nextthink = time + 0.01; };\n";
+    let mut run = hexen2_run(source, &entity("thinker", "0 0 0", ""));
+    run.frames(1, 0.1).unwrap();
+    let thinks = run.world.float(FIRST, "health");
+    run.frames(1, 0.1).unwrap();
+    assert_eq!(run.world.float(FIRST, "health") - thinks, 1.0);
+}
+
+// spec DIFF-16.9: a Hexen II route's client sends its `_cl_playerclass` before it spawns
+#[test]
+fn a_hexen2_route_spawns_with_the_set_class() {
+    let mut run = hexen2_run(
+        "void() PutClientInServer = { self.health = self.playerclass; };\n",
+        "",
+    );
+    let progs = qc_progs::Progs::read_with(&run.progs, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    assert!(run.world.cvar_set(&progs, "_cl_playerclass", "3").unwrap());
+    let scenario = Scenario::parse("map m\nframes 5\nexpect field 1 health == 3\n").unwrap();
+    let report = scenario.run(&mut run.world, &progs, &mut NoDriver);
+    assert!(report.passed, "{report:?}");
 }
