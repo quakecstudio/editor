@@ -55,6 +55,8 @@ pub struct SpriteVertex {
     pub position: [f32; 3],
     /// Its texture coordinates.
     pub texture: [f32; 2],
+    /// Its alpha: 1, or a Hexen II `DRF_TRANSLUCENT` sprite's `r_wateralpha` (H2-22.4).
+    pub alpha: f32,
 }
 
 /// What an entity showing a sprite is drawn with.
@@ -210,6 +212,7 @@ impl SpriteModel {
                 scale(s_right, right * size),
             ),
             texture,
+            alpha: 1.0,
         };
         // `glBegin (GL_TRIANGLE_FAN)` over the four corners: two triangles from the first.
         let [a, b, c, d] = [

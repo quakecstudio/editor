@@ -266,9 +266,11 @@ pub(crate) const QUAKE_VIEW_SETTINGS: [(&str, &str); 4] = [
 
 /// uHexen2's GL client's dynamic-light settings, `engine/hexen2/gl_rmain.c`, with their
 /// defaults (H2-20.3, H2-20.4).
-pub(crate) const HEXEN2_CLIENT_SETTINGS: [(&str, &str); 2] = [
+pub(crate) const HEXEN2_CLIENT_SETTINGS: [(&str, &str); 3] = [
     ("gl_colored_dynamic_lights", "0"),
     ("gl_extra_dynamic_lights", "0"),
+    // H2-22.4: `gl_rmain.c`'s `{"r_wateralpha", "0.33", CVAR_ARCHIVE}`.
+    ("r_wateralpha", "0.33"),
 ];
 
 /// The settings QuakeWorld's client registers that its frame reads (QW-14.9 to QW-14.15,
@@ -381,8 +383,11 @@ pub(crate) const QUAKEWORLD_ARCHIVED: [&str; 5] = [
 /// The settings Hexen II's GL client archives besides [`ARCHIVED`], `engine/hexen2/gl_rmain.c`'s
 /// "`{"gl_colored_dynamic_lights", "0", CVAR_ARCHIVE}`" and
 /// "`{"gl_extra_dynamic_lights", "0", CVAR_ARCHIVE}`" (H2-20.4).
-pub(crate) const HEXEN2_ARCHIVED: [&str; 2] =
-    ["gl_colored_dynamic_lights", "gl_extra_dynamic_lights"];
+pub(crate) const HEXEN2_ARCHIVED: [&str; 3] = [
+    "gl_colored_dynamic_lights",
+    "gl_extra_dynamic_lights",
+    "r_wateralpha",
+];
 
 /// A setting the server's own code reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

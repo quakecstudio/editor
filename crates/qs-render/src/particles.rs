@@ -200,7 +200,7 @@ impl Palette {
 
     /// `d_8to24TranslucentTable[color]`: the palette colour of `ColorIndex[color / 16]` with
     /// the alpha `ColorPercent[15 - color % 16]` (H2-19.14).
-    fn translucent(&self, color: u8) -> [u8; 4] {
+    pub(crate) fn translucent(&self, color: u8) -> [u8; 4] {
         let row = usize::from(color >> TRANSLUCENT_ROW_SHIFT);
         let step =
             usize::from(TRANSLUCENT_ALPHA_MASK.saturating_sub(color & TRANSLUCENT_ALPHA_MASK));

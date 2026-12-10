@@ -243,3 +243,19 @@ fn the_later_engines_settings_reach_the_frame() {
         (StyleLerp::SkipAbrupt, ModelDepth::Behind, LitWater::Lit)
     );
 }
+
+// spec H2-22.4: r_wateralpha, which only Hexen II registers, is the alpha Play draws its
+// translucent entities with; a game without it keeps Play's
+#[test]
+#[expect(clippy::unwrap_used, reason = "test code: 768 bytes are a palette")]
+fn the_water_alpha_reaches_the_frame_where_registered() {
+    use qs_render::{Palette, Pics, Play};
+    let mut play = Play::new(Palette::read(&[0; 768]).unwrap(), Pics::new(), b"");
+    let kept = play.water_alpha;
+    read(&[], Look::GlQuake).drawing.apply(&mut play);
+    assert_eq!(play.water_alpha, kept);
+    read(&[("r_wateralpha", 0.33)], Look::GlQuake)
+        .drawing
+        .apply(&mut play);
+    assert_eq!(play.water_alpha, 0.33);
+}

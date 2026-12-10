@@ -231,7 +231,7 @@ impl Md5Model {
                 Some(AliasVertex {
                     position: rotate_for_entity(entity.origin, turn, position),
                     texture,
-                    shade: entity.light.shade(self.shading, shade),
+                    shade: entity.light.shade(self.shading, shade, entity.tint),
                     alpha: entity.alpha,
                 })
             }));

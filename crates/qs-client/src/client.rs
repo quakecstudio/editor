@@ -63,8 +63,8 @@ use crate::models::{FrameInfo, ModelInfo, ModelKind, Models, Random, flags};
 use crate::particles::hexen2::Hexen2ParticleError;
 use crate::particles::{EXPLOSION_PARTICLES, PART_GRAVITY, Particles, Trail, TrailSpacing};
 use crate::scene::{
-    DynamicLight, EntitySlot, ParticleTexture, PoseBlend, Scene, SceneEntity, SceneParticle,
-    WHITE_LIGHT, Wearing,
+    DrawLooks, DynamicLight, EntitySlot, ParticleTexture, PoseBlend, Scene, SceneEntity,
+    SceneParticle, WHITE_LIGHT, Wearing,
 };
 use crate::screen::{
     Link, Pause, Plaque, ScreenFrame, ScreenPic, ScreenSettings, ScreenState, Source,
@@ -1844,6 +1844,14 @@ impl Client {
             view: refdef,
             weapon_poses,
             weapon_alpha: self.weapon.alpha,
+            weapon_looks: self.hexen2.as_deref().map(|h2| {
+                let (drawflags, colorshade) = h2.view_looks();
+                DrawLooks {
+                    drawflags: i32::from(drawflags),
+                    colorshade,
+                    ..DrawLooks::default()
+                }
+            }),
             blend: self.view.blend(self.view_settings.cshiftpercent),
             lights: self
                 .dlights

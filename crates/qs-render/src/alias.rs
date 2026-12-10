@@ -21,6 +21,7 @@ use qs_client::{DynamicLight, LightColor, PlayerTexture, PoseBlend, SKIN_WIDTH, 
 use qs_mdl::mdl::{MDL_EF_ROTATE, MDL_HEADER_SIZE, MDL_VERTEX_NORMALS, Mdl, MdlFrameEntry};
 
 use crate::anorm_dots::{R_AVERTEXNORMAL_DOTS, SHADEDOT_QUANT};
+use crate::hexen2::{Rotates, Stretch};
 use crate::mesh::{Image, Palette};
 use crate::surfaces::{Fullbrights, Overbright, Surfaces};
 use crate::{AXES, CHANNEL_MAX, FULL_TURN};
@@ -31,8 +32,9 @@ const AMBIENT_CAP: f32 = 128.0;
 const SHADE_CAP: f32 = 192.0;
 /// The light the torches are given, "make torches full light" (REND-4.7).
 const TORCH_LIGHT: f32 = 256.0;
-/// `shadelight = shadelight / 200.0` (REND-4.7).
-const SHADE_SCALE: f32 = 200.0;
+/// `shadelight = shadelight / 200.0` (REND-4.7), and Hexen II's RGBA build's
+/// "`VectorScale(lightcolor, 1.0f / 200.0f, lightcolor)`" (H2-22.1).
+pub(crate) const SHADE_SCALE: f32 = 200.0;
 /// The models given full light (REND-4.7).
 pub(crate) const TORCHES: [&str; 2] = ["progs/flame2.mdl", "progs/flame.mdl"];
 /// The third of QuakeSpasm's `MOD_FBRIGHTHACK` models, beside the torches (REND-13.21).
@@ -143,6 +145,10 @@ pub struct AliasEntity {
     pub alpha: f32,
     /// `ENTSCALE_DECODE (e->scale)`, 1 for the model's own size (REND-14.3).
     pub scale: f32,
+    /// Hexen II's stretch of the model in its own space (H2-22.3).
+    pub stretch: Stretch,
+    /// Hexen II's colour shade, `RTint`, `GTint` and `BTint`, white for none (H2-22.2).
+    pub tint: [f32; AXES],
 }
 
 /// The light an alias model is drawn in, as the look lights it.
@@ -159,6 +165,9 @@ pub enum AliasLight {
         /// `gl_overbright_models`.
         overbright: Overbright,
     },
+    /// Hexen II's light given rather than found: a rotating item's, `abslight` or a model
+    /// light style's `shadelight`, neither capped nor floored (H2-22.1).
+    Absolute(f32),
 }
 
 impl AliasLight {
@@ -166,10 +175,16 @@ impl AliasLight {
     /// GLQuake's `shadedots[...] * shadelight` (REND-4.8), QuakeSpasm's `LightColor *
     /// dot` (REND-13.21), each clamped to 0 to 1 as a vertex colour is, then QuakeSpasm's
     /// doubled with `gl_overbright_models`, "`result.rgb *= 2.0`", which is linear and so
-    /// the same before the interpolation as after it.
-    pub(crate) fn shade(self, shading: Shading, dot: f32) -> [f32; AXES] {
+    /// the same before the interpolation as after it. GLQuake's and Hexen II's given light
+    /// take Hexen II's colour shade, `glColor4f_fp (r*l, g*l, b*l, ...)` (H2-22.2).
+    pub(crate) fn shade(self, shading: Shading, dot: f32, tint: [f32; AXES]) -> [f32; AXES] {
         match self {
-            Self::Ambient(light) => [(dot * shading.light(light)).clamp(0.0, 1.0); AXES],
+            Self::Ambient(light) => {
+                tint.map(|t| (t * (dot * shading.light(light))).clamp(0.0, 1.0))
+            }
+            Self::Absolute(light) => {
+                tint.map(|t| (t * (dot * (light / SHADE_SCALE))).clamp(0.0, 1.0))
+            }
             Self::Color { rgb, overbright } => {
                 rgb.map(|c| (c * dot).clamp(0.0, 1.0) * overbright.light_scale())
             }
@@ -210,6 +225,8 @@ impl AliasEntity {
             kind: AliasKind::Other,
             alpha: 1.0,
             scale: 1.0,
+            stretch: Stretch::NONE,
+            tint: [1.0; AXES],
         }
     }
 }
@@ -246,6 +263,9 @@ pub struct AliasModel {
     corners: Vec<Corner>,
     rotates: bool,
     shading: Shading,
+    /// The header's `scale` and `scale_origin`, which Hexen II's stretch works from (H2-22.3).
+    scale: [f32; AXES],
+    scale_origin: [f32; AXES],
     /// `Mod_CalcAliasBounds`' `maxs[2]`: the highest of its poses' vertices (REND-13.21).
     top: f32,
 }
@@ -330,6 +350,8 @@ impl AliasModel {
             poses,
             rotates: header.flags & MDL_EF_ROTATE != 0,
             shading: Shading::of(name),
+            scale: header.scale,
+            scale_origin: header.scale_origin,
         })
     }
 
@@ -337,6 +359,16 @@ impl AliasModel {
     #[must_use]
     pub const fn top(&self) -> f32 {
         self.top
+    }
+
+    /// Whether it has `EF_ROTATE`, which Hexen II lights and floats (H2-22.1, H2-22.3).
+    #[must_use]
+    pub(crate) const fn rotation(&self) -> Rotates {
+        if self.rotates {
+            Rotates::Yes
+        } else {
+            Rotates::No
+        }
     }
 
     /// Whether it is lit by the light at it or is a torch.
@@ -465,7 +497,9 @@ impl AliasModel {
             // normal as its vertex buffer stores it, "`127 * r_avertexnormals[...]`" in a
             // `signed char`, read back over 127.
             let dot = |normal: u8| match entity.light {
-                AliasLight::Ambient(_) => dots.get(usize::from(normal)).copied().unwrap_or(0.0),
+                AliasLight::Ambient(_) | AliasLight::Absolute(_) => {
+                    dots.get(usize::from(normal)).copied().unwrap_or(0.0)
+                }
                 AliasLight::Color { .. } => MDL_VERTEX_NORMALS
                     .get(usize::from(normal))
                     .map_or(0.0, |n| {
@@ -481,12 +515,16 @@ impl AliasModel {
                 *p = a * iblend + b * blend;
             }
             let shade = dot(normal1) * iblend + dot(normal2) * blend;
+            // H2-22.3: Hexen II's `tmatrix` in the model's own space.
+            let position = entity
+                .stretch
+                .apply(position, self.scale, self.scale_origin);
             // REND-14.3: `R_RotateForEntity`'s `glScalef (scalefactor, ...)`, after the turn.
             let position = position.map(|c| c * entity.scale);
             Some(AliasVertex {
                 position: rotate_for_entity(entity.origin, turn, position),
                 texture: corner.texture,
-                shade: entity.light.shade(self.shading, shade),
+                shade: entity.light.shade(self.shading, shade, entity.tint),
                 alpha: entity.alpha,
             })
         }));

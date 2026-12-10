@@ -28,14 +28,15 @@ use qs_client::{
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
 use crate::alias::{
-    AliasEntity, AliasError, AliasKind, AliasLight, AliasModel, Shading, entity_light,
+    AliasEntity, AliasError, AliasKind, AliasLight, AliasModel, SHADE_SCALE, Shading, entity_light,
 };
 use crate::camera::Camera;
 use crate::gpu::{
     AliasDraw, Assets, EntityPass, FlatBlend, FlatDraw, FlatFrame, FlatVertex, Fog, MapCallback,
     ModelDepth, ModelFrame, ModelPlacement, PLAYER_SKINS, PlayerSkin, PlayerSlot, Rows, SecondView,
-    SkinKey, SkinLevels, SpriteDraw, SpriteFrame, View, ViewRect, ViewSetup,
+    SkinKey, SkinLevels, SpriteDraw, SpriteFrame, SpritePass, View, ViewRect, ViewSetup,
 };
+use crate::hexen2::{Looks, Rotates, Stretch};
 use crate::look::{Canvases, Look};
 use crate::md5::Md5Model;
 use crate::mesh::{Image, LitWater, MapMesh, Palette, Placement};
@@ -43,6 +44,8 @@ use crate::particles::ParticleFrame;
 use crate::skybox::{SkyKeys, Skybox, sky_parse_worldspawn};
 use crate::sprite::{Eye, SpriteEntity, SpriteError, SpriteModel, angle_vectors};
 use crate::styles::{LightStyles, StyleLerp};
+use crate::surfaces::Overbright;
+use crate::vector::{dot, sub};
 use crate::{AXES, CHANNEL_MAX};
 
 /// The bar's width, which the bar is centred by on a wider screen: `(vid.width - 320)>>1`
@@ -724,6 +727,17 @@ impl Play {
                 shading.color(color, kind, origin, &scene.lights, surfaces)
             }
         };
+        // H2-22.1: Hexen II's light given rather than found, in the look's form: the
+        // luminance build's `shadelight`, or the RGBA build's `lightcolor`, each over 200.
+        let given = |value: f32| match look {
+            Look::GlQuake => AliasLight::Absolute(value),
+            Look::QuakeSpasm => AliasLight::Color {
+                rgb: [value / SHADE_SCALE; AXES],
+                overbright: Overbright::Plain,
+            },
+        };
+        let style = |s: u8| styles.value(s);
+        let water_alpha = self.water_alpha;
         // R_DrawEntitiesOnList: the alias and brush models, then the sprites.
         for entity in scene.entities.iter().chain(&scene.statics) {
             match self.models.get(entity.model.get()) {
@@ -734,21 +748,29 @@ impl Play {
                         continue;
                     }
                     let player = entity.entity.player(scene.maxclients);
-                    let kind = if player.is_some() {
+                    // H2-22.1: Hexen II gives no entity a floor.
+                    let looks = entity.looks.map(Looks);
+                    let kind = if player.is_some() && looks.is_none() {
                         AliasKind::Player
                     } else {
                         AliasKind::Other
                     };
+                    let rotates = drawn.rotation();
+                    let at = (entity.origin, scene.time);
                     let alias = AliasEntity {
                         origin: entity.origin,
                         angles: entity.angles,
                         frame: index_of(entity.frame),
                         skin: index_of(entity.skin),
-                        light: light(drawn, entity.origin, kind),
+                        light: looks
+                            .and_then(|l| l.light(rotates, at, style))
+                            .map_or_else(|| light(drawn, entity.origin, kind), given),
                         blend: entity.poses,
                         kind,
-                        alpha,
+                        alpha: alpha * looks.map_or(1.0, |l| l.alpha(water_alpha)),
                         scale: entity.scale.decode(),
+                        stretch: looks.map_or(Stretch::NONE, |l| l.stretch(rotates, at)),
+                        tint: looks.map_or([1.0; AXES], |l| self.palette.tint(l.0.colorshade)),
                     };
                     drawn.draw_alias(&alias, scene.time, &mut models);
                     let Model::Alias(model, _) = drawn else {
@@ -803,7 +825,7 @@ impl Play {
                         syncbase: entity.syncbase,
                         scale: entity.scale,
                     };
-                    sprite_list.push((model, *first, sprite));
+                    sprite_list.push((model, *first, sprite, entity.looks.map(Looks)));
                 }
                 Some(Model::Submodel(n)) => {
                     self.place(&mut placements, *n, entity);
@@ -817,17 +839,37 @@ impl Play {
                 Some(Model::None) | None => {}
             }
         }
-        // The sprites, each facing `eye` (REND-11.2).
+        // The sprites, each facing `eye` (REND-11.2); Hexen II's far to near, its
+        // `transCompare` over the squared distance (H2-22.4).
         let sprites_for = |eye: &Eye| {
             let mut sprites = SpriteFrame::default();
-            for (model, first, sprite) in &sprite_list {
+            let mut ordered: Vec<_> = sprite_list.iter().collect();
+            // Quake's sprites first, in their order; then Hexen II's, the farthest first.
+            let far = |(.., s, looks): &&(_, _, SpriteEntity, Option<Looks>)| {
+                let away = sub(s.origin, eye.origin);
+                looks.map(|_| -dot(away, away))
+            };
+            ordered.sort_by(|a, b| match (far(a), far(b)) {
+                (Some(a), Some(b)) => a.total_cmp(&b),
+                (a, b) => a.is_some().cmp(&b.is_some()),
+            });
+            for (model, first, sprite, looks) in ordered {
                 let start = sprites.vertices.len();
                 if let Some(image) = model.draw(sprite, scene.time, eye, &mut sprites.vertices) {
+                    let pass = match looks {
+                        Some(looks) => looks.sprite_pass(),
+                        None if model.is_oriented() => SpritePass::Decal,
+                        None => SpritePass::Opaque,
+                    };
+                    let alpha = looks.map_or(1.0, |l| l.alpha(water_alpha));
+                    for vertex in sprites.vertices.iter_mut().skip(start) {
+                        vertex.alpha = alpha;
+                    }
                     sprites.draws.push(SpriteDraw {
                         image: first.saturating_add(image),
                         first: u32_of(start),
                         count: u32_of(sprites.vertices.len().saturating_sub(start)),
-                        oriented: model.is_oriented(),
+                        pass,
                     });
                 }
             }
@@ -838,16 +880,35 @@ impl Play {
         if let Some(drawn @ (Model::Alias(..) | Model::Md5(..))) =
             self.models.get(refdef.weapon.model.get())
         {
+            let looks = scene.weapon_looks.map(Looks);
+            let rotates = drawn.rotation();
+            let origin = refdef.weapon.origin;
+            let at = (origin, scene.time);
+            // H2-22.5: Hexen II's view model takes the light at it, at least 24, and the
+            // dynamic lights, uncapped, unless its draw flags give one.
+            let found = || match (looks, look) {
+                (Some(_), Look::GlQuake) => AliasLight::Absolute(entity_light(
+                    qs_client::light_point(bsp, &scale, origin),
+                    AliasKind::ViewModel,
+                    origin,
+                    &scene.lights,
+                )),
+                _ => light(drawn, origin, AliasKind::ViewModel),
+            };
             let alias = AliasEntity {
-                origin: refdef.weapon.origin,
+                origin,
                 angles: refdef.weapon.angles,
                 frame: index_of(refdef.weapon.frame),
                 skin: 0,
-                light: light(drawn, refdef.weapon.origin, AliasKind::ViewModel),
+                light: looks
+                    .and_then(|l| l.light(rotates, at, style))
+                    .map_or_else(found, given),
                 blend: scene.weapon_poses,
                 kind: AliasKind::ViewModel,
-                alpha: scene.weapon_alpha.decode(),
+                alpha: scene.weapon_alpha.decode() * looks.map_or(1.0, |l| l.alpha(water_alpha)),
                 scale: 1.0,
+                stretch: looks.map_or(Stretch::NONE, |l| l.stretch(rotates, at)),
+                tint: looks.map_or([1.0; AXES], |l| self.palette.tint(l.0.colorshade)),
             };
             if alias.alpha != 0.0 {
                 drawn.draw_alias(&alias, scene.time, &mut weapon);
@@ -1689,6 +1750,16 @@ impl Play {
 }
 
 impl Model {
+    /// Whether an alias model has `EF_ROTATE` (H2-22.1); no other model does.
+    fn rotation(&self) -> Rotates {
+        match self {
+            Self::Alias(model, _) => model.rotation(),
+            Self::Md5(..) | Self::Sprite(..) | Self::Submodel(_) | Self::External | Self::None => {
+                Rotates::No
+            }
+        }
+    }
+
     /// An alias or an MD5 model's `maxs[2]` and shading, which QuakeSpasm lights it by
     /// (REND-13.21); another is never lit.
     fn lit_as(&self) -> (f32, Shading) {

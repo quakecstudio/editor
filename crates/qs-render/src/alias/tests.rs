@@ -418,6 +418,31 @@ fn shade_light_caps_as_r_draw_alias_model() {
     assert_eq!(shade(&plain), [0.0; 3]);
 }
 
+// spec H2-22.1: a given light is over 200 and neither capped nor floored; spec H2-22.2: the
+// colour shade multiplies it, "glColor4f_fp (r*l, g*l, b*l, ...)", in the luminance build only
+#[test]
+fn hexen2s_given_light_is_uncapped_and_tinted() {
+    let dot = 0.5;
+    let tint = [2.0, 0.5, 1.0];
+    assert_eq!(
+        AliasLight::Absolute(300.0).shade(Shading::Lit, dot, tint),
+        [1.0, 0.375, 0.75]
+    );
+    assert_eq!(
+        AliasLight::Absolute(100.0).shade(Shading::Lit, dot, [1.0; 3]),
+        [0.25; 3]
+    );
+    assert_eq!(
+        AliasLight::Ambient(50.0).shade(Shading::Lit, 1.0, tint),
+        [0.5, 0.125, 0.25]
+    );
+    let colour = AliasLight::Color {
+        rgb: [0.5; 3],
+        overbright: Overbright::Plain,
+    };
+    assert_eq!(colour.shade(Shading::Lit, 1.0, tint), [0.5; 3]);
+}
+
 // spec REND-4.8: the row is (int)(yaw * 16/360) & 15, the shade the entry times shadelight,
 // clamped to 0 to 1
 #[test]

@@ -40,8 +40,28 @@ const CONSOLE_ASPECT: f32 = 0.75;
 const VERTEX_BYTES: u64 = 7 * 4;
 /// The bytes of an [`AliasVertex`] on the GPU: position, skin coordinates, shade and alpha.
 const ALIAS_VERTEX_BYTES: u64 = 9 * 4;
-/// The bytes of a [`SpriteVertex`]: position and texture coordinates.
-const SPRITE_VERTEX_BYTES: u64 = 5 * 4;
+/// The pipeline of each [`SpritePass`].
+struct SpritePipelines {
+    opaque: RenderPipeline,
+    decal: RenderPipeline,
+    sorted: RenderPipeline,
+    translucent: RenderPipeline,
+}
+
+impl SpritePipelines {
+    /// The pipeline `pass` draws with.
+    const fn of(&self, pass: SpritePass) -> &RenderPipeline {
+        match pass {
+            SpritePass::Opaque => &self.opaque,
+            SpritePass::Decal => &self.decal,
+            SpritePass::Sorted => &self.sorted,
+            SpritePass::Translucent => &self.translucent,
+        }
+    }
+}
+
+/// The bytes of a [`SpriteVertex`]: position, texture coordinates and alpha.
+const SPRITE_VERTEX_BYTES: u64 = 6 * 4;
 /// The bytes of a [`ParticleVertex`]: position, texture coordinates and colour.
 const PARTICLE_VERTEX_BYTES: u64 = 9 * 4;
 /// The bytes of a [`FlatVertex`]: position, texture coordinates and colour.
@@ -102,8 +122,8 @@ pub struct MapRenderer {
     alias_draws: Vec<AliasDraw>,
     weapon: Grown,
     weapon_draws: Vec<AliasDraw>,
-    /// The pipelines of sprites: plain, and pulled toward the eye for decals (REND-11.2).
-    sprite_pipelines: [RenderPipeline; 2],
+    /// The pipelines of sprites, one for each [`SpritePass`] (REND-11.2, H2-22.4).
+    sprite_pipelines: SpritePipelines,
     /// Each sprite frame image.
     frames: Vec<BindGroup>,
     /// The pipeline of particles, Quake's particle texture and Hexen II's (PART-3.2, H2-19.13).
@@ -155,7 +175,7 @@ impl EyeBuffers {
             .flat_map(|v| {
                 let [x, y, z] = v.position;
                 let [s, t] = v.texture;
-                [x, y, z, s, t]
+                [x, y, z, s, t, v.alpha]
             })
             .flat_map(f32::to_ne_bytes)
             .collect();
@@ -436,8 +456,34 @@ pub struct SpriteDraw {
     pub first: u32,
     /// Its vertices, six.
     pub count: u32,
-    /// Whether it is a decal on a wall, drawn with the polygon offset.
-    pub oriented: bool,
+    /// How it is drawn.
+    pub pass: SpritePass,
+}
+
+/// How a sprite is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpritePass {
+    /// With the opaque entities, its transparent texels cut (REND-11.2).
+    #[default]
+    Opaque,
+    /// A decal on a wall, pulled toward the eye (REND-11.2).
+    Decal,
+    /// Hexen II's: after the water, far to near, writing no depth, its texels cut at
+    /// Hexen II's alpha test (H2-22.4).
+    Sorted,
+    /// Hexen II's `DRF_TRANSLUCENT`: as [`Self::Sorted`] but uncut, blended by its alpha
+    /// (H2-22.4).
+    Translucent,
+}
+
+impl SpritePass {
+    /// The entity pass it is drawn in.
+    const fn entity_pass(self) -> EntityPass {
+        match self {
+            Self::Opaque | Self::Decal => EntityPass::Opaque,
+            Self::Sorted | Self::Translucent => EntityPass::Alpha,
+        }
+    }
 }
 
 /// The sprites of one frame.
@@ -698,7 +744,7 @@ impl MapRenderer {
         let sprite_vertex = wgpu::VertexBufferLayout {
             array_stride: SPRITE_VERTEX_BYTES,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2],
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32],
         };
         let particle_vertex = wgpu::VertexBufferLayout {
             array_stride: PARTICLE_VERTEX_BYTES,
@@ -758,10 +804,16 @@ impl MapRenderer {
         let lit_alpha_pipeline =
             pipeline(("lit_vertex", &world_vertex), "fragment", Pass::Translucent);
         let sprite = ("sprite_vertex", &sprite_vertex);
-        let sprite_pipelines = [
-            pipeline(sprite, "sprite_fragment", Pass::Opaque),
-            pipeline(sprite, "sprite_fragment", Pass::Decal),
-        ];
+        let sprite_pipelines = SpritePipelines {
+            opaque: pipeline(sprite, "sprite_fragment", Pass::Opaque),
+            decal: pipeline(sprite, "sprite_fragment", Pass::Decal),
+            sorted: pipeline(sprite, "sprite_sorted_fragment", Pass::BlendedNoDepthWrite),
+            translucent: pipeline(
+                sprite,
+                "sprite_translucent_fragment",
+                Pass::BlendedNoDepthWrite,
+            ),
+        };
         let particle_pipeline = pipeline(
             ("particle_vertex", &particle_vertex),
             "particle_fragment",
@@ -1243,7 +1295,7 @@ impl MapRenderer {
         self.draw_world(pass, time, (Surface::Lit, EntityPass::Opaque));
         self.draw_world(pass, time, (Surface::Sky, EntityPass::Opaque));
         self.draw_alias(pass, (&self.alias, &self.alias_draws), EntityPass::Opaque);
-        self.draw_sprites(pass, eye);
+        self.draw_sprites(pass, eye, EntityPass::Opaque);
         self.draw_particles(pass, eye);
         // REND-4.11: the view model in the nearest 0.3 of the depth range.
         let weapon = |pass: &mut wgpu::RenderPass<'_>, entity_pass| {
@@ -1259,6 +1311,7 @@ impl MapRenderer {
         // REND-14.1: "R_DrawEntitiesOnList (true)", the entities with an alpha, after the water.
         self.draw_world(pass, time, (Surface::Lit, EntityPass::Alpha));
         self.draw_alias(pass, (&self.alias, &self.alias_draws), EntityPass::Alpha);
+        self.draw_sprites(pass, eye, EntityPass::Alpha);
         weapon(pass, EntityPass::Alpha);
     }
 
@@ -1337,16 +1390,25 @@ impl MapRenderer {
         }
     }
 
-    fn draw_sprites(&self, pass: &mut wgpu::RenderPass<'_>, eye: &EyeBuffers) {
+    /// The sprites `entity_pass` draws, in their order.
+    fn draw_sprites(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        eye: &EyeBuffers,
+        entity_pass: EntityPass,
+    ) {
         let Some(slice) = eye.sprites.slice() else {
             return;
         };
         pass.set_vertex_buffer(0, slice);
         pass.set_bind_group(2, &self.model_group, &[0]);
-        for draw in &eye.sprite_draws {
-            let pipeline = self.sprite_pipelines.get(usize::from(draw.oriented));
-            if let (Some(image), Some(pipeline)) = (self.frames.get(draw.image), pipeline) {
-                pass.set_pipeline(pipeline);
+        let drawn = eye
+            .sprite_draws
+            .iter()
+            .filter(|d| d.pass.entity_pass() == entity_pass);
+        for draw in drawn {
+            if let Some(image) = self.frames.get(draw.image) {
+                pass.set_pipeline(self.sprite_pipelines.of(draw.pass));
                 pass.set_bind_group(1, image, &[]);
                 pass.draw(draw.first..draw.first.saturating_add(draw.count), 0..1);
             }
@@ -2126,7 +2188,7 @@ mod tests {
     use super::{
         ALIAS_VERTEX_BYTES, AliasDraw, Assets, DEPTH_COMPARE, EntityPass, Filtered, FlatBlend,
         FlatDraw, FlatFrame, FlatVertex, Fog, MapCallback, MapRenderer, ModelDepth, ModelFrame,
-        ModelPlacement, PLAYER_SKINS, Pass, Rows, SecondView, SpriteDraw, SpriteFrame,
+        ModelPlacement, PLAYER_SKINS, Pass, Rows, SecondView, SpriteDraw, SpriteFrame, SpritePass,
         TextureUpload, View, ZFIX_BIAS, alias_bytes, depth_stencil, grown, model_bytes,
     };
     use crate::alias::AliasVertex;
@@ -2866,6 +2928,7 @@ mod tests {
         let corner = |x: f32, y: f32, s: f32, t: f32| SpriteVertex {
             position: [x, y, 20.0],
             texture: [s, t],
+            alpha: 1.0,
         };
         let quad = [
             corner(0.0, 0.0, 0.0, 1.0),
@@ -2879,7 +2942,7 @@ mod tests {
                 image: 0,
                 first: 0,
                 count: 6,
-                oriented: false,
+                pass: SpritePass::Opaque,
             }],
         };
         let out = render(&state, renderer, &callback, BLACK);
@@ -2889,6 +2952,64 @@ mod tests {
         // where the face shows.
         assert_eq!(pixel(&out, 32, 45), [255, 0, 0, 255]);
         assert_eq!(pixel(&out, 32, 19), FACE);
+    }
+
+    // spec H2-22.4: a Hexen II sprite is cut at its own alpha test, and a DRF_TRANSLUCENT one
+    // is uncut and blended by its alpha
+    #[test]
+    fn hexen2_sprites_are_sorted_and_translucent() {
+        // A 4 by 1 frame: red, red at alpha 0.65 (above Hexen II's 0.632 and below Quake's
+        // 0.666), then transparent twice.
+        let frames = [Image {
+            width: 4,
+            height: 1,
+            rgba: vec![255, 0, 0, 255, 255, 0, 0, 166, 0, 255, 0, 0, 0, 255, 0, 0],
+        }];
+        let assets = Assets {
+            frames: &frames,
+            ..Assets::default()
+        };
+        let draw = |pass: SpritePass, alpha: f32| {
+            let (state, renderer, _) = renderer_of(&seen_from_above(), &[255], &assets);
+            let mut callback = frame();
+            let corner = |x: f32, y: f32, s: f32, t: f32| SpriteVertex {
+                position: [x, y, 20.0],
+                texture: [s, t],
+                alpha,
+            };
+            let quad = [
+                corner(0.0, 0.0, 0.0, 1.0),
+                corner(0.0, 32.0, 0.0, 0.0),
+                corner(64.0, 32.0, 1.0, 0.0),
+                corner(64.0, 0.0, 1.0, 1.0),
+            ];
+            callback.sprites = SpriteFrame {
+                vertices: vec![quad[0], quad[1], quad[2], quad[0], quad[2], quad[3]],
+                draws: vec![SpriteDraw {
+                    image: 0,
+                    first: 0,
+                    count: 6,
+                    pass,
+                }],
+            };
+            render(&state, renderer, &callback, BLACK)
+        };
+        // x 24 is the second texel's centre, x 40 the first transparent one's.
+        let quake = draw(SpritePass::Opaque, 1.0);
+        assert_eq!(pixel(&quake, 32, 45), FACE);
+        let sorted = draw(SpritePass::Sorted, 1.0);
+        let second = pixel(&sorted, 32, 45);
+        assert!(second[0] > FACE[0] && second[1] < FACE[1], "{second:?}");
+        assert_eq!(pixel(&sorted, 32, 19), FACE);
+        let translucent = draw(SpritePass::Translucent, 0.5);
+        let blended = pixel(&translucent, 32, 45);
+        assert!(
+            blended[0] > FACE[0] && blended[0] < second[0],
+            "{blended:?}"
+        );
+        // Uncut, the transparent texels blend at alpha 0: x 56, the last one's centre, away
+        // from the filtered edge of the opaque ones.
+        assert_eq!(pixel(&translucent, 32, 13), FACE);
     }
 
     // spec PART-3.2: a particle's triangle is drawn in its colour through the particle
@@ -3305,6 +3426,8 @@ mod tests {
                 "alias_fragment",
                 "sprite_vertex",
                 "sprite_fragment",
+                "sprite_sorted_fragment",
+                "sprite_translucent_fragment",
                 "particle_vertex",
                 "particle_fragment",
                 "flat_vertex",

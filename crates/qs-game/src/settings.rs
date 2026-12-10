@@ -48,13 +48,17 @@ pub(crate) struct DrawingSettings {
     pub(crate) colors: PlayerColors,
     /// QuakeSpasm's screen settings (REND-13.10).
     pub(crate) canvases: Canvases,
+    /// `r_wateralpha` where the game registers it, Hexen II (H2-22.4).
+    pub(crate) water_alpha: Option<f32>,
 }
 
 impl DrawingSettings {
     /// The settings `setting` gives by name, one it lacks 0 (CON-7.6).
     pub(crate) fn read(setting: impl Fn(&str) -> Option<f32>) -> Self {
+        let water_alpha = setting("r_wateralpha");
         let setting = |name: &str| setting(name).unwrap_or(0.0);
         Self {
+            water_alpha,
             canvases: Canvases::read(setting),
             // "`if (!r_lerplightstyles.value) f = 0.0;`" and "`if (r_lerplightstyles.value <
             // 2.f && ...) n = k;`".
@@ -91,6 +95,9 @@ impl DrawingSettings {
         play.water = self.water;
         play.colors = self.colors;
         play.canvases = self.canvases;
+        if let Some(alpha) = self.water_alpha {
+            play.water_alpha = alpha;
+        }
     }
 }
 

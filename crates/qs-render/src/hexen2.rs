@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1997-1998 Raven Software Corp.
+// Copyright (C) 2005-2012 O.Sezer <sezero@users.sourceforge.net>
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/gl_rmain.c, R_DrawAliasModel, GL_DrawAliasFrame, R_DrawViewModel, R_DrawSpriteModel
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/gl_vidsdl.c, VID_InitPalette
+
+//! Hexen II's entity looks as its GL build draws them (H2-22): the model light styles and
+//! absolute light, the rotating items' light and float, the scale along chosen axes from a
+//! chosen origin, the colour shade and the translucency.
+
+use qs_client::DrawLooks;
+
+use crate::AXES;
+use crate::gpu::SpritePass;
+use crate::mesh::Palette;
+
+/// `MLS_MASKIN`, `MLS_NONE` and `MLS_ABSLIGHT`: the draw flags' model light style.
+const MLS_MASKIN: i32 = 7;
+const MLS_NONE: i32 = 0;
+const MLS_ABSLIGHT: i32 = 7;
+/// "`d_lightstylevalue[24+mls]/2`": the styles 25 to 30 light the model at half.
+const MLS_STYLE_BASE: i32 = 24;
+const MLS_STYLE_SHARE: i32 = 2;
+/// `SCALE_TYPE_MASKIN` and its three: X, Y and Z; X and Y; Z.
+const SCALE_TYPE_MASKIN: i32 = 24;
+const SCALE_TYPE_UNIFORM: i32 = 0;
+const SCALE_TYPE_XYONLY: i32 = 8;
+const SCALE_TYPE_ZONLY: i32 = 16;
+/// `SCALE_ORIGIN_MASKIN` and its three: the centre, the bottom and the top.
+const SCALE_ORIGIN_MASKIN: i32 = 96;
+const SCALE_ORIGIN_CENTER: i32 = 0;
+const SCALE_ORIGIN_BOTTOM: i32 = 32;
+const SCALE_ORIGIN_TOP: i32 = 64;
+/// `DRF_TRANSLUCENT`.
+const DRF_TRANSLUCENT: i32 = 128;
+/// "`if (e->scale != 0 && e->scale != 100)`", "`(float)e->scale / 100.0f`".
+const FULL_SCALE: i32 = 100;
+const SCALE_PERCENT: f32 = 100.0;
+/// "`(entScale-1.0)*127.95`": the shift of the scaled model's origin, in vertex steps.
+const SCALE_SHIFT: f64 = 127.95;
+/// The top origin's "`zfact*2.0`".
+const TOP_SHIFT: f64 = 2.0;
+/// `EF_ROTATE`'s light, "`60 + 34 + sin(e->origin[0] + e->origin[1] + (cl.time*3.8)) * 34`",
+/// and its float, "`sin(e->origin[0] + e->origin[1] + (cl.time*3)) * 5.5`".
+const ROTATE_LIGHT: f64 = 60.0 + 34.0;
+const ROTATE_SWING: f64 = 34.0;
+const ROTATE_LIGHT_RATE: f64 = 3.8;
+const FLOAT_RATE: f64 = 3.0;
+const FLOAT_HEIGHT: f64 = 5.5;
+
+/// Whether a model has `EF_ROTATE`, which Hexen II lights and floats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rotates {
+    Yes,
+    No,
+}
+
+/// How an alias model's vertices are stretched in the model, `R_DrawAliasModel`'s `tmatrix`
+/// beside the model's own scale and origin (H2-22.3): each axis times `factor`, less `shift`
+/// of the model's scale, then `lift` up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stretch {
+    /// Each axis's `entScale`, or 1.
+    pub factor: [f32; AXES],
+    /// `xyfact`, `xyfact` and `zfact`, each 0 where the origin keeps that axis.
+    pub shift: [f32; AXES],
+    /// `EF_ROTATE`'s float.
+    pub lift: f32,
+}
+
+impl Stretch {
+    /// The model as it is.
+    pub const NONE: Self = Self {
+        factor: [1.0; AXES],
+        shift: [0.0; AXES],
+        lift: 0.0,
+    };
+
+    /// `position`, a vertex of a model of `scale` and `scale_origin`, stretched.
+    #[must_use]
+    pub fn apply(
+        &self,
+        position: [f32; AXES],
+        scale: [f32; AXES],
+        scale_origin: [f32; AXES],
+    ) -> [f32; AXES] {
+        let mut out = [0.0; AXES];
+        for (axis, o) in out.iter_mut().enumerate() {
+            let (Some(p), Some(s), Some(so), Some(k), Some(f)) = (
+                position.get(axis),
+                scale.get(axis),
+                scale_origin.get(axis),
+                self.factor.get(axis),
+                self.shift.get(axis),
+            ) else {
+                continue;
+            };
+            *o = (p - so) * k + so - s * f;
+        }
+        out[2] += self.lift;
+        out
+    }
+}
+
+/// An entity's Hexen II looks, as the renderer reads them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Looks(pub(crate) DrawLooks);
+
+impl Looks {
+    /// `R_DrawAliasModel`'s light when it is not the light at the entity (H2-22.1): an
+    /// `EF_ROTATE` model's swing, `MLS_ABSLIGHT`'s `abslight`, another model light style's
+    /// half of style `24 + mls`; `None` for `MLS_NONE`.
+    pub(crate) fn light(
+        self,
+        rotates: Rotates,
+        (origin, time): ([f32; AXES], f32),
+        style: impl Fn(u8) -> i32,
+    ) -> Option<f32> {
+        let mls = self.0.drawflags & MLS_MASKIN;
+        if rotates == Rotates::Yes {
+            let phase = f64::from(origin[0] + origin[1]) + f64::from(time) * ROTATE_LIGHT_RATE;
+            return Some(narrow(ROTATE_LIGHT + phase.sin() * ROTATE_SWING));
+        }
+        match mls {
+            MLS_NONE => None,
+            MLS_ABSLIGHT => Some(widen(self.0.abslight)),
+            _ => {
+                let index = u8::try_from(MLS_STYLE_BASE.saturating_add(mls)).unwrap_or(0);
+                Some(widen(
+                    style(index).checked_div(MLS_STYLE_SHARE).unwrap_or(0),
+                ))
+            }
+        }
+    }
+
+    /// `R_DrawAliasModel`'s `tmatrix` (H2-22.3): a scale other than 0 and 100 stretches the
+    /// axes its type names and moves the origin its origin type names; an `EF_ROTATE` model
+    /// floats. A type or origin of none of the three keeps the model as it is.
+    pub(crate) fn stretch(self, rotates: Rotates, (origin, time): ([f32; AXES], f32)) -> Stretch {
+        let mut stretch = Stretch::NONE;
+        let scale = self.0.scale;
+        if scale != 0 && scale != FULL_SCALE {
+            let ent_scale = widen(scale) / SCALE_PERCENT;
+            let fact = narrow((f64::from(ent_scale) - 1.0) * SCALE_SHIFT);
+            let (axes, xy, z) = match self.0.drawflags & SCALE_TYPE_MASKIN {
+                SCALE_TYPE_UNIFORM => ([ent_scale; AXES], fact, fact),
+                SCALE_TYPE_XYONLY => ([ent_scale, ent_scale, 1.0], fact, 1.0),
+                SCALE_TYPE_ZONLY => ([1.0, 1.0, ent_scale], 1.0, fact),
+                _ => return stretch,
+            };
+            stretch.factor = axes;
+            stretch.shift = match self.0.drawflags & SCALE_ORIGIN_MASKIN {
+                SCALE_ORIGIN_CENTER => [xy, xy, z],
+                SCALE_ORIGIN_BOTTOM => [xy, xy, 0.0],
+                SCALE_ORIGIN_TOP => [xy, xy, narrow(f64::from(z) * TOP_SHIFT)],
+                _ => return Stretch::NONE,
+            };
+        }
+        if rotates == Rotates::Yes {
+            let phase = f64::from(origin[0] + origin[1]) + f64::from(time) * FLOAT_RATE;
+            stretch.lift = narrow(phase.sin() * FLOAT_HEIGHT);
+        }
+        stretch
+    }
+
+    /// The alpha of a `DRF_TRANSLUCENT` entity, `r_wateralpha`, else 1 (H2-22.4).
+    pub(crate) fn alpha(self, water_alpha: f32) -> f32 {
+        match self.sprite_pass() {
+            SpritePass::Translucent => water_alpha,
+            SpritePass::Opaque | SpritePass::Decal | SpritePass::Sorted => 1.0,
+        }
+    }
+
+    /// How a sprite of these looks is drawn (H2-22.4): every Hexen II sprite after the
+    /// water, a `DRF_TRANSLUCENT` one blended by its alpha.
+    pub(crate) const fn sprite_pass(self) -> SpritePass {
+        if self.0.drawflags & DRF_TRANSLUCENT == 0 {
+            SpritePass::Sorted
+        } else {
+            SpritePass::Translucent
+        }
+    }
+}
+
+impl Palette {
+    /// `RTint`, `GTint` and `BTint` of `colorshade` (H2-22.2): the colour of
+    /// `ColorIndex[shade / 16]` over the alpha `ColorPercent[15 - shade % 16]`; white for 0.
+    pub(crate) fn tint(&self, colorshade: u8) -> [f32; AXES] {
+        if colorshade == 0 {
+            return [1.0; AXES];
+        }
+        let [r, g, b, alpha] = self.translucent(colorshade);
+        let over = f32::from(alpha);
+        [
+            f32::from(r) / over,
+            f32::from(g) / over,
+            f32::from(b) / over,
+        ]
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+/// C's assignment of a `double` to a `float`, to nearest.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "spec H2-22.1: the double light and stretch are kept in floats"
+)]
+fn narrow(value: f64) -> f32 {
+    value as f32
+}
+
+/// C's `int` in a `float`.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "spec H2-22.1: abslight, a style's half and a scale, each far below 2^24"
+)]
+const fn widen(value: i32) -> f32 {
+    value as f32
+}

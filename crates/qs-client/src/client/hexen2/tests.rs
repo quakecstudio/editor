@@ -965,6 +965,9 @@ fn hexen2_view_plaque_music_and_intermission() {
     )
     .unwrap();
     assert_eq!(h2(&c).view_looks(), (1, 9));
+    // spec H2-22.5: the view model is drawn with the view's draw flags and tint.
+    let looks = c.scene().weapon_looks.unwrap();
+    assert_eq!((looks.drawflags, looks.colorshade, looks.scale), (1, 9, 0));
     assert_eq!(h2(&c).plaque(), Some(StringLine::new(2)));
     assert_eq!(h2(&c).midi_name(), b"casa1");
     assert!(events.contains(&Event::Music(b"casa1".to_vec())));

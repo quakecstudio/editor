@@ -183,6 +183,8 @@ pub struct Scene {
     pub weapon_poses: Option<PoseBlend>,
     /// The weapon's alpha, `cl.viewent.alpha` (CLIENT-9.6).
     pub weapon_alpha: EntAlpha,
+    /// Hexen II's `cl.viewent` looks: its draw flags and colour shade; `None` for Quake.
+    pub weapon_looks: Option<DrawLooks>,
     /// The blend over the view, RGBA (VIEW-4.6).
     pub blend: [f32; 4],
     /// The live dynamic lights (CLIENT-5.7).

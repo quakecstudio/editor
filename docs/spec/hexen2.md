@@ -2082,3 +2082,70 @@ an effect; this section is what the client makes of it.
 | `MAX_STREAM_ENTITIES` | 128 | `cl_tent.c` |
 | `HX_FRAME_TIME` | 0.05 | `engine/hexen2/quakedef.h` |
 | `DRF_TRANSLUCENT`, `MLS_ABSLIGHT`, `MLS_TORCH`, `SCALE_TYPE_XYONLY` | 128, 7, 3, 8 | `engine/hexen2/quakedef.h` |
+
+## H2-22 The entity looks
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`, `engine/hexen2/gl_rmain.c`
+(`R_DrawAliasModel`, `GL_DrawAliasFrame`, `R_DrawViewModel`, `R_DrawSpriteModel`,
+`R_DrawEntitiesOnList`, `R_DrawTransEntitiesOnList`, `transCompare`) and
+`engine/h2shared/gl_vidsdl.c` (`VID_InitPalette`). H2-17 carries an entity's `scale`,
+`drawflags`, `abslight` and `colorshade`, and H2-15 the view model's draw flags and tint; this
+section is how the GL build draws them. The GLQuake look is uHexen2's luminance build, the
+QuakeSpasm look its RGBA build.
+
+- **H2-22.1** `R_DrawAliasModel` gives a model its light, in this order: an `EF_ROTATE` model
+  "`60 + 34 + sin(e->origin[0] + e->origin[1] + (cl.time*3.8)) * 34`" (the origins added as
+  floats, the rest in double); else `MLS_ABSLIGHT` (7 of `MLS_MASKIN`) "`e->abslight`"; else
+  another model light style than `MLS_NONE` (0) "`d_lightstylevalue[24+mls]/2`", an `int`
+  half; else the light at the entity with the dynamic lights, capped at 128 and 192 as Quake's
+  (REND-4.7). A given light is neither capped nor floored, and is over 200 as the found one
+  is: "`shadelight = shadelight / 200.0`", and in the RGBA build
+  "`VectorScale(lightcolor, 1.0f / 200.0f, lightcolor)`". No entity is a player for Quake's
+  light floor.
+- **H2-22.2** `GL_DrawAliasFrame` tints a model of non-zero `colorshade` by
+  "`r = RTint[ColorShade]`" (and `GTint`, `BTint`), else `1`, in the luminance build only:
+  "`glColor4f_fp (r*l, g*l, b*l, model_constant_alpha)`"; the RGBA build's
+  "`l * lightcolor[0]`" takes none. `VID_InitPalette` fills the tints with
+  "`RTint[i*16 + p] = ((float)r) / ((float)ColorPercent[15-p])`", `r` the palette's red at
+  `ColorIndex[i]`: the colour and alpha of `d_8to24TranslucentTable` (H2-19.14), one over the
+  other.
+- **H2-22.3** A `scale` other than 0 and 100 stretches the model in its own space:
+  "`entScale = (float)e->scale / 100.0f`"; `SCALE_TYPE_UNIFORM` (0 of `SCALE_TYPE_MASKIN`, 24)
+  times each axis's scale by it with "`xyfact = zfact = (entScale-1.0)*127.95`",
+  `SCALE_TYPE_XYONLY` (8) x and y with "`zfact = 1.0`", `SCALE_TYPE_ZONLY` (16) z with
+  "`xyfact = 1.0`". The origin then moves by `SCALE_ORIGIN_MASKIN` (96):
+  `SCALE_ORIGIN_CENTER` (0) "`scale_origin[0]-scale[0]*xyfact`" on x and y and
+  "`scale_origin[2]-scale[2]*zfact`" on z, `SCALE_ORIGIN_BOTTOM` (32) the same with z's origin
+  kept, `SCALE_ORIGIN_TOP` (64) with "`scale[2]*zfact*2.0`". A type or origin of none of these
+  leaves `tmatrix` as the static array last held; we keep the model as it is. An `EF_ROTATE`
+  model floats "`tmatrix[2][3] += sin(e->origin[0] + e->origin[1] + (cl.time*3)) * 5.5`".
+- **H2-22.4** `DRF_TRANSLUCENT` (128) draws an alias model at "`model_constant_alpha =
+  r_wateralpha.value`", blended; `r_wateralpha` is `{"r_wateralpha", "0.33", CVAR_ARCHIVE}`.
+  `R_DrawEntitiesOnList` puts every sprite ("`case mod_sprite: item_trans = true;`") on the
+  translucent list, which `R_DrawTransEntitiesOnList` draws after the water, sorted by
+  "`return (a2->len - a1->len); // Sorted in reverse order`" over the squared distance from the
+  eye, the farthest first, sprites with "`glDepthMask_fp(0)`". A sprite is blended through
+  Hexen II's alpha test, "`glAlphaFunc_fp(GL_GREATER, 0.632)`"; a `DRF_TRANSLUCENT` one with
+  "`glDisable_fp (GL_ALPHA_TEST)`" and "`glColor4f_fp (1.0f, 1.0f, 1.0f,
+  r_wateralpha.value)`" under `GL_MODULATE`. `transCompare` returns the `float` difference as an
+  `int`, so two sprites less than one squared unit apart are equal to `qsort`, whose order is
+  then unspecified; we keep their entity order. The alias and brush models on the same list are
+  drawn in our alpha pass with the other entities that have an alpha (REND-14.1), not sorted
+  among the sprites.
+- **H2-22.5** `R_DrawViewModel` lights the view model at the light at it, "`if (ambientlight <
+  24) ambientlight = shadelight = 24;`", plus each dynamic light's "`add`" uncapped, then
+  draws it with `R_DrawAliasModel`, whose `MLS_*` and `EF_ROTATE` light (H2-22.1) and colour
+  shade (H2-22.2) still apply, from the view's `drawflags` and `colorshade`
+  (`svc_set_view_flags`, `svc_clear_view_flags`, `svc_set_view_tint`).
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `MLS_MASKIN`, `MLS_NONE`, `MLS_ABSLIGHT` | 7, 0, 7 | `engine/hexen2/quakedef.h` |
+| `SCALE_TYPE_MASKIN`, `_UNIFORM`, `_XYONLY`, `_ZONLY` | 24, 0, 8, 16 | `engine/hexen2/quakedef.h` |
+| `SCALE_ORIGIN_MASKIN`, `_CENTER`, `_BOTTOM`, `_TOP` | 96, 0, 32, 64 | `engine/hexen2/quakedef.h` |
+| `DRF_TRANSLUCENT` | 128 | `engine/hexen2/quakedef.h` |
+| `ColorIndex` | 0, 31, 47, 63, 79, 95, 111, 127, 143, 159, 175, 191, 199, 207, 223, 231 | `engine/h2shared/gl_vidsdl.c` |
+| `ColorPercent` | 25, 51, 76, 102, 114, 127, 140, 153, 165, 178, 191, 204, 216, 229, 237, 247 | `engine/h2shared/gl_vidsdl.c` |
+| alpha test | 0.632 | `engine/h2shared/gl_vidsdl.c`, `GL_Init` |
