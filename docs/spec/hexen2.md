@@ -2511,3 +2511,56 @@ one, each message broken into lines by one function. The GL build is the authori
 | `PLAQUE_WIDTH` | 26 | `engine/h2shared/screen.h` |
 | `MAX_INFO` | 1024 | `engine/h2shared/gl_screen.c` |
 | `INTERMISSION_PRINT_TOP`, `_TOPMOST`, `_WHITE`, `_DELAY` | 8, 16, 32, 64 | `engine/hexen2/client.h` |
+
+## H2-25 The view
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`,
+`engine/hexen2/view.c` (`V_DriftPitch`, `V_DriftRoll`, `V_CalcViewRoll`, `V_BoundOffsets`,
+`V_CalcIntermissionRefdef`, `V_CalcRefdef`, `V_RenderView`, `V_Init`) and
+`engine/hexen2/gl_rmain.c` (`R_DrawViewModel`). Hexen II's view is Quake's (VIEW-1 to VIEW-4)
+but where it reads the player's edict as `svc_update_inv` sent it, `cl.v` (H2-18), and where
+its numbers differ; this section lists each difference.
+
+### Behaviour
+
+- **H2-25.1** The view is a dead player's, its roll 80, by "`if (cl.v.health <= 0)`", the
+  float `svc_update_inv` sent, not `STAT_HEALTH`, which Hexen II's server never sends.
+- **H2-25.2** `R_DrawViewModel` draws no weapon "`if ((cl.v.health <= 0) ||
+  (chase_active.integer) || ... (!r_drawviewmodel.integer) || (!r_drawentities.integer))`";
+  the invisibility test Quake has is commented out, "`//rjr (cl.items & IT_INVISIBILITY) ||`",
+  so the weapon shows while invisible.
+- **H2-25.3** `V_DriftPitch` forgets the drift, "`cl.driftmove = 0; cl.pitchvel = 0;`", "`if
+  (!cl.onground || cl.v.movetype == MOVETYPE_FLY || cl.v.movetype == MOVETYPE_NOCLIP ||
+  cls.demoplayback)`", and while no drift is on counts a move from "`fabs(cl.cmd.forwardmove)
+  < (cl.v.hasted*cl_forwardspeed.value)-10`" rather than Quake's `cl_forwardspeed`.
+- **H2-25.4** `V_CalcRefdef` runs both drifts only "`if (!cl.v.cameramode)`": `V_DriftPitch`,
+  then `V_DriftRoll`, which moves `cl.viewangles[ROLL]` toward `cl.idealroll` as
+  `V_DriftPitch` moves the pitch toward `cl.idealpitch`: by `host_frametime * cl.rollvel`,
+  `cl.rollvel` then growing by `host_frametime * v_centerrollspeed.value` (default 125), the
+  move cut to the gap and `cl.rollvel` zeroed when it would pass it, and `cl.rollvel` zeroed
+  "`if (!delta)`". It returns at once "`if (cl.v.movetype == MOVETYPE_NOCLIP ||
+  cls.demoplayback)`", not in the air.
+- **H2-25.5** `V_CalcRefdef` has no bob while flying, "`if (cl.v.movetype != MOVETYPE_FLY) bob
+  = V_CalcBob (); else // no bobbing when you fly bob = 1;`": the eye and the weapon are
+  raised 1.
+- **H2-25.6** `V_CalcIntermissionRefdef` puts the eye at the view height, "`r_refdef.vieworg[2]
+  += cl.viewheight;`", which Quake's does not.
+- **H2-25.7** `V_BoundOffsets` keeps the eye from 0 to 86 above the entity, "`ent->origin[2] -
+  0`" and "`ent->origin[2] + 86`", the player's origin being at its feet, where Quake's keeps it
+  from 22 below to 30 above. The weapon is lifted 1 "`if (scr_viewsize.integer >= 110)`",
+  else 2, 1 and 0.5 at exactly 100, 90 and 80, by the size's integer.
+- **H2-25.8** `V_RenderView` draws one view: Hexen II has no `lcd_x` or `lcd_yaw` second view
+  (VIEW-6.8).
+- **H2-25.9** `V_CalcRefdef` gives the weapon the player's power-up light each frame: "`if
+  ((ent->drawflags & MLS_MASKIN) == MLS_POWERMODE) view->drawflags = (view->drawflags &
+  MLS_MASKOUT) | MLS_POWERMODE; else view->drawflags = (view->drawflags & MLS_MASKOUT) | 0;`",
+  so the model light style `svc_set_view_flags` sets on the weapon (H2-18.9) is replaced by
+  none or the power mode before it is drawn.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `v_centerrollspeed` | 125 | `engine/hexen2/view.c` |
+| `MOVETYPE_FLY`, `MOVETYPE_NOCLIP` | 5, 8 | `engine/hexen2/server.h` |
+| `MLS_MASKIN`, `MLS_MASKOUT`, `MLS_POWERMODE` | 7, 248, 2 | `engine/hexen2/quakedef.h` |

@@ -74,6 +74,7 @@ use crate::view::{
     AXES, Contents, CrosshairSettings, Dialect, Drift, DriftRules, FULL_TURN, Footing, HALF_TURN,
     Hit, Refdef, ViewInput, ViewSettings, ViewSize, ViewState,
 };
+use crate::view::{Body, Camera, Hexen2View, Motion, ViewGame};
 use qs_bsp::BSP_CONTENTS_SOLID;
 use qs_sim::collision::Collision;
 use qs_sim::protocol::{
@@ -1909,7 +1910,9 @@ impl Client {
             .quake_world
             .as_deref()
             .is_some_and(|qw| !qw.cam_draw_view_model());
-        if watching || self.items & IT_INVISIBILITY != 0 || self.stats[stat::HEALTH] <= 0 {
+        // H2-25.2: Hexen II's "`//rjr (cl.items & IT_INVISIBILITY) ||`" draws it while invisible.
+        let unseen = self.hexen2.is_none() && self.items & IT_INVISIBILITY != 0;
+        if watching || unseen || self.body() != Body::Alive {
             refdef.weapon.model = ModelIndex::NONE;
         }
         if let Some(h2) = self.hexen2.as_deref_mut() {
@@ -1953,18 +1956,19 @@ impl Client {
             maxclients: self.maxclients,
             entities: self.visedicts.clone(),
             statics,
-            // VIEW-6.8: QuakeWorld's `V_RenderView` has no second view.
-            stereo: match self.quake_world {
-                None => self.view.stereo(&refdef, self.view_settings.lcd),
-                Some(_) => None,
+            // VIEW-6.8: QuakeWorld's `V_RenderView` has no second view, nor Hexen II's
+            // (H2-25.8).
+            stereo: match (&self.quake_world, &self.hexen2) {
+                (None, None) => self.view.stereo(&refdef, self.view_settings.lcd),
+                _ => None,
             },
             view: refdef,
             weapon_poses,
             weapon_alpha: self.weapon.alpha,
             weapon_looks: self.hexen2.as_deref().map(|h2| {
-                let (drawflags, colorshade) = h2.view_looks();
+                let (_, colorshade) = h2.view_looks();
                 DrawLooks {
-                    drawflags: i32::from(drawflags),
+                    drawflags: i32::from(h2.weapon_drawflags(self.viewentity)),
                     colorshade,
                     ..DrawLooks::default()
                 }
@@ -2041,6 +2045,28 @@ impl Client {
                 .is_none_or(|qw| qw.stage() == Stage::Active)
     }
 
+    /// Whose view the frame is: QuakeWorld's from its simulated player, Hexen II's from
+    /// `cl.v`, else Quake's.
+    fn view_game(&self, quake_world: Option<SimulatedView>) -> ViewGame {
+        match (quake_world, self.hexen2.as_deref()) {
+            (Some(sim), _) => ViewGame::QuakeWorld(sim.view),
+            (None, Some(h2)) => ViewGame::Hexen2(Hexen2View {
+                motion: Motion::of(h2.inventory("movetype").unwrap_or(0.0)),
+            }),
+            (None, None) => ViewGame::Quake,
+        }
+    }
+
+    /// Whether the player is dead: Quake's "`cl.stats[STAT_HEALTH] <= 0`" (VIEW-3.2,
+    /// REND-4.11), Hexen II's "`cl.v.health <= 0`", the float `svc_update_inv` sent (H2-25.1).
+    fn body(&self) -> Body {
+        let dead = match self.hexen2.as_deref() {
+            Some(h2) => h2.inventory("health").unwrap_or(0.0) <= 0.0,
+            None => self.stats[stat::HEALTH] <= 0,
+        };
+        if dead { Body::Dead } else { Body::Alive }
+    }
+
     /// `V_RenderView` (VIEW-3.9): nothing before the map's entities arrive.
     fn render_view(&mut self) -> Refdef {
         let Some(entity) = self.entities.get(self.viewentity).copied() else {
@@ -2069,13 +2095,42 @@ impl Client {
                 frametime: self.host_frametime,
                 footing,
                 forwardmove: self.forwardmove,
-                rules: DriftRules::Quake {
-                    idealpitch: self.idealpitch,
+                rules: match self.hexen2.as_deref() {
+                    // H2-25.3: held while flying or passing through walls, a move counted
+                    // from the haste.
+                    Some(h2) => DriftRules::Hexen2 {
+                        idealpitch: self.idealpitch,
+                        motion: Motion::of(h2.inventory("movetype").unwrap_or(0.0)),
+                        hasted: h2.inventory("hasted").unwrap_or(0.0),
+                    },
+                    None => DriftRules::Quake {
+                        idealpitch: self.idealpitch,
+                    },
                 },
             },
         };
-        self.view
-            .drift_pitch(&drift, &mut self.viewangles, &self.view_settings);
+        let game = self.view_game(quake_world);
+        // H2-25.4: "`if (!cl.v.cameramode) { V_DriftPitch (); V_DriftRoll (); }`".
+        let camera = self.hexen2.as_deref().map_or(Camera::Own, |h2| {
+            Camera::of(h2.inventory("cameramode").unwrap_or(0.0))
+        });
+        if camera == Camera::Own {
+            self.view
+                .drift_pitch(&drift, &mut self.viewangles, &self.view_settings);
+        }
+        // H2-25.4: `V_DriftRoll` returns "`if (cl.v.movetype == MOVETYPE_NOCLIP ||
+        // cls.demoplayback)`".
+        if let (ViewGame::Hexen2(view), Camera::Own, None) = (game, camera, &self.playback)
+            && view.motion != Motion::Noclip
+            && let Some(h2) = self.hexen2.as_deref()
+        {
+            self.view.drift_roll(
+                self.host_frametime,
+                h2.idealroll(),
+                &mut self.viewangles,
+                &self.view_settings,
+            );
+        }
         let input = ViewInput {
             time: self.time,
             frametime: self.host_frametime,
@@ -2091,13 +2146,13 @@ impl Client {
             viewheight: self.viewheight,
             punchangle: self.punchangle,
             onground: self.onground,
-            health: self.stats[stat::HEALTH],
+            body: self.body(),
             intermission: self.intermission != 0,
             weapon: (
                 usize::try_from(self.stats[stat::WEAPON]).unwrap_or(0),
                 self.stats[stat::WEAPONFRAME],
             ),
-            quake_world: quake_world.map(|sim| sim.view),
+            game,
         };
         let refdef = self.view.render(&input, &self.view_settings);
         if let Some(entity) = self.entities.get_mut(self.viewentity) {

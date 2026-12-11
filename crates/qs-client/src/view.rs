@@ -8,7 +8,11 @@
 //! the pitch drift toward the server's ideal pitch, the eye and the weapon each frame, and
 //! the colour shifts blended over the view.
 //!
-//! Implements VIEW-1 to VIEW-4.
+//! Implements VIEW-1 to VIEW-4; [`hexen2`] Hexen II's differences, H2-25.
+
+mod hexen2;
+
+pub use self::hexen2::{Camera, Hexen2View, Motion};
 
 use crate::client::{DynamicLightSettings, ModelIndex, Role};
 use qc_builtins::math::{anglemod, makevectors, vector_normalize};
@@ -333,6 +337,8 @@ pub struct ViewSettings {
     pub centermove: f32,
     /// `v_centerspeed` (VIEW-2.1).
     pub centerspeed: f32,
+    /// Hexen II's `v_centerrollspeed` (H2-25.4).
+    pub centerrollspeed: f32,
     /// `cl_forwardspeed`, which Quake's pitch drift reads (VIEW-2.2).
     pub forwardspeed: f32,
     /// `v_kicktime` (VIEW-3.2).
@@ -402,6 +408,7 @@ impl Default for ViewSettings {
             bobup: DEFAULT_BOBUP,
             centermove: DEFAULT_CENTERMOVE,
             centerspeed: DEFAULT_CENTERSPEED,
+            centerrollspeed: hexen2::DEFAULT_CENTERROLLSPEED,
             forwardspeed: DEFAULT_FORWARDSPEED,
             kicktime: DEFAULT_KICKTIME,
             kickroll: DEFAULT_KICKROLL,
@@ -598,6 +605,8 @@ pub struct ViewState {
     /// `cl.nodrift`, `cl.pitchvel`, `cl.driftmove`, `cl.laststop` (VIEW-2).
     pub nodrift: bool,
     pitchvel: f32,
+    /// Hexen II's `cl.rollvel` (H2-25.4).
+    rollvel: f32,
     driftmove: f32,
     laststop: f32,
     /// `CalcGunAngle`'s statics `oldyaw` and `oldpitch` (VIEW-3.5).
@@ -624,6 +633,7 @@ impl Default for ViewState {
             // `memset (&cl, 0, sizeof(cl))`: the drift is on from the start (VIEW-2.4).
             nodrift: false,
             pitchvel: 0.0,
+            rollvel: 0.0,
             driftmove: 0.0,
             laststop: 0.0,
             gun_lag: (0.0, 0.0),
@@ -661,6 +671,16 @@ pub enum DriftRules {
     },
     /// QuakeWorld's, toward 0, "`delta = 0 - cl.viewangles[PITCH];`", counting a move from 200.
     QuakeWorld,
+    /// Hexen II's (H2-25.3), toward `cl.idealpitch`, held while flying or passing through
+    /// walls, counting a move from `cl.v.hasted` times `cl_forwardspeed`, less 10.
+    Hexen2 {
+        /// `cl.idealpitch`.
+        idealpitch: f32,
+        /// `cl.v.movetype`.
+        motion: Motion,
+        /// `cl.v.hasted`.
+        hasted: f32,
+    },
 }
 
 /// What `V_ParseDamage` reads (VIEW-4.1): the message's bytes and point, and the view entity's
@@ -702,14 +722,53 @@ pub struct ViewInput {
     pub punchangle: [f32; 3],
     /// `cl.onground`; QuakeWorld's `view_message->onground`.
     pub onground: Footing,
-    /// `STAT_HEALTH`.
-    pub health: i32,
+    /// Whether the player is dead: Quake's `STAT_HEALTH`, Hexen II's `cl.v.health`, at most 0
+    /// (VIEW-3.2, H2-25.1).
+    pub body: Body,
     /// `cl.intermission` is on.
     pub intermission: bool,
     /// The model index of `STAT_WEAPON` and `STAT_WEAPONFRAME`.
     pub weapon: (usize, i32),
-    /// QuakeWorld's view, or Quake's when `None` (VIEW-5).
-    pub quake_world: Option<QuakeWorldView>,
+    /// Whose view this is.
+    pub game: ViewGame,
+}
+
+/// Whose `view.c` builds the frame, with what each reads beyond Quake's input.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ViewGame {
+    /// Quake's (VIEW-3).
+    #[default]
+    Quake,
+    /// QuakeWorld's (VIEW-5).
+    QuakeWorld(QuakeWorldView),
+    /// Hexen II's (H2-25).
+    Hexen2(Hexen2View),
+}
+
+impl ViewGame {
+    /// `V_CalcBob`'s bob (VIEW-1.2), or Hexen II's 1 while flying (H2-25.5).
+    fn bob(self, input: &ViewInput, settings: &ViewSettings) -> f32 {
+        match self {
+            Self::Hexen2(h2) => h2.bob(input, settings),
+            Self::Quake | Self::QuakeWorld(_) => settings.calc_bob(input.time, input.velocity),
+        }
+    }
+
+    /// `V_BoundOffsets`' bounds below and above the entity (VIEW-3.4, H2-25.7).
+    const fn bounds(self) -> (f32, f32) {
+        match self {
+            Self::Hexen2(_) => hexen2::BOUNDS,
+            Self::Quake | Self::QuakeWorld(_) => (BOUND_DOWN, BOUND_UP),
+        }
+    }
+
+    /// How far `viewsize` lifts the weapon (VIEW-3.6, H2-25.7).
+    fn weapon_lift(self, viewsize: f32) -> f32 {
+        match self {
+            Self::Hexen2(_) => hexen2::weapon_lift(viewsize),
+            Self::Quake | Self::QuakeWorld(_) => viewsize_lift(viewsize),
+        }
+    }
 }
 
 /// Where the eye is and what the weapon shows (VIEW-3).
@@ -843,16 +902,24 @@ impl ViewState {
             forwardmove,
             rules,
         } = *drift;
-        if footing == Footing::InAir {
+        let held = match rules {
+            DriftRules::Hexen2 { motion, .. } => motion.holds_drift(),
+            DriftRules::Quake { .. } | DriftRules::QuakeWorld => false,
+        };
+        if footing == Footing::InAir || held {
             self.driftmove = 0.0;
             self.pitchvel = 0.0;
             return;
         }
         if self.nodrift {
-            // Quake's `cl_forwardspeed.value`, QuakeWorld's `200`.
+            // Quake's `cl_forwardspeed.value`, QuakeWorld's `200`, Hexen II's
+            // "`(cl.v.hasted*cl_forwardspeed.value)-10`" (H2-25.3).
             let speed = match rules {
                 DriftRules::Quake { .. } => settings.forwardspeed,
                 DriftRules::QuakeWorld => QUAKEWORLD_DRIFT_SPEED,
+                DriftRules::Hexen2 { hasted, .. } => {
+                    hexen2::drift_speed(hasted, settings.forwardspeed)
+                }
             };
             if forwardmove.abs() < speed {
                 self.driftmove = 0.0;
@@ -865,7 +932,7 @@ impl ViewState {
             return;
         }
         let idealpitch = match rules {
-            DriftRules::Quake { idealpitch } => idealpitch,
+            DriftRules::Quake { idealpitch } | DriftRules::Hexen2 { idealpitch, .. } => idealpitch,
             DriftRules::QuakeWorld => 0.0,
         };
         let delta = idealpitch - viewangles[0];
@@ -1020,9 +1087,9 @@ impl ViewState {
         if input.intermission {
             return Self::intermission(input, settings);
         }
-        match input.quake_world {
-            None => self.calc_refdef(input, settings),
-            Some(qw) => self.calc_refdef_quakeworld(input, qw, settings),
+        match input.game {
+            ViewGame::Quake | ViewGame::Hexen2(_) => self.calc_refdef(input, settings),
+            ViewGame::QuakeWorld(qw) => self.calc_refdef_quakeworld(input, qw, settings),
         }
     }
 
@@ -1052,19 +1119,24 @@ impl ViewState {
 
     /// `V_CalcIntermissionRefdef` (VIEW-3.8, VIEW-5.6): "allways idle in intermission",
     /// `V_AddIdle` with `v_idlescale` 1 and the other idle settings as they are, turned by the
-    /// view entity's angles, QuakeWorld's by `cl.simangles`.
+    /// view entity's angles, QuakeWorld's by `cl.simangles`; Hexen II's eye at the view height
+    /// (H2-25.6).
     fn intermission(input: &ViewInput, settings: &ViewSettings) -> Refdef {
-        let mut angles = match input.quake_world {
-            Some(_) => input.viewangles,
-            None => input.entity_angles,
+        let mut angles = match input.game {
+            ViewGame::QuakeWorld(_) => input.viewangles,
+            ViewGame::Quake | ViewGame::Hexen2(_) => input.entity_angles,
         };
+        let mut origin = input.origin;
+        if let ViewGame::Hexen2(_) = input.game {
+            origin[2] += input.viewheight;
+        }
         let idle = IdleSettings {
             scale: 1.0,
             ..settings.idle
         };
         idle.add(&mut angles, input.time);
         Refdef {
-            origin: input.origin,
+            origin,
             angles,
             entity_angles: input.entity_angles,
             weapon: Weapon::default(),
@@ -1072,11 +1144,11 @@ impl ViewState {
         }
     }
 
-    /// `V_CalcRefdef` (VIEW-3.1 to VIEW-3.7).
+    /// `V_CalcRefdef` (VIEW-3.1 to VIEW-3.7), and Hexen II's (H2-25.5, H2-25.7).
     fn calc_refdef(&mut self, input: &ViewInput, settings: &ViewSettings) -> Refdef {
         let [pitch, yaw, _] = input.viewangles;
         let entity_angles = [-pitch, yaw, input.entity_angles[2]];
-        let bob = settings.calc_bob(input.time, input.velocity);
+        let bob = input.game.bob(input, settings);
         let [ox, oy, oz] = input.origin;
         let mut vieworg = [
             ox + EYE_NUDGE,
@@ -1088,7 +1160,7 @@ impl ViewState {
         viewangles[2] += settings.calc_roll(entity_angles, input.velocity);
         (_, self.right, _) = makevectors(entity_angles);
         self.kick(&mut viewangles, input.frametime, settings);
-        if input.health <= 0 {
+        if input.body != Body::Alive {
             viewangles[2] = DEAD_ROLL;
         }
         settings.idle.add(&mut viewangles, input.time);
@@ -1102,7 +1174,8 @@ impl ViewState {
         // V_BoundOffsets.
         vieworg[0] = vieworg[0].clamp(ox - BOUND_SIDE, ox + BOUND_SIDE);
         vieworg[1] = vieworg[1].clamp(oy - BOUND_SIDE, oy + BOUND_SIDE);
-        vieworg[2] = vieworg[2].clamp(oz - BOUND_DOWN, oz + BOUND_UP);
+        let (down, up) = input.game.bounds();
+        vieworg[2] = vieworg[2].clamp(oz - down, oz + up);
         // VIEW-3.5: the weapon's angles, from `r_refdef.viewangles` as the roll, the kick
         // and the idle have left them.
         let mut weapon_angles = input.viewangles;
@@ -1113,7 +1186,7 @@ impl ViewState {
             *o += f * bob * WEAPON_BOB;
         }
         weapon_origin[2] += bob;
-        weapon_origin[2] += viewsize_lift(settings.viewsize);
+        weapon_origin[2] += input.game.weapon_lift(settings.viewsize);
         let (weapon_model, weapon_frame) = input.weapon;
         for (v, p) in viewangles.iter_mut().zip(input.punchangle) {
             *v += p;

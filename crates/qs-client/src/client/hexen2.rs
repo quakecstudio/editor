@@ -107,6 +107,11 @@ const CLEARED_FRAME: u8 = 99;
 const CLEARED_REFERENCE: u8 = 199;
 /// `BE_ON`, the baseline flag of an entity the last frame had (H2-18.7).
 pub const BE_ON: u8 = 1;
+/// `MLS_MASKIN`, `MLS_MASKOUT` and `MLS_POWERMODE`, `engine/hexen2/quakedef.h`: the draw
+/// flags' model light style, the rest, and the style of a powered-up player (H2-25.9).
+const MLS_MASKIN: u8 = 7;
+const MLS_MASKOUT: u8 = 248;
+const MLS_POWERMODE: u8 = 2;
 /// `svc_setangle_interpolate`'s "8 step interpolation" (H2-18.9).
 const ANGLE_STEPS: f32 = 8.0;
 /// `MAX_STREAMS` (H2-18.12).
@@ -524,6 +529,20 @@ impl Hexen2 {
     #[must_use]
     pub const fn view_looks(&self) -> (u8, u8) {
         (self.view_drawflags, self.view_colorshade)
+    }
+
+    /// The draw flags `V_CalcRefdef` gives the view model (H2-25.9): the view's, its model
+    /// light style replaced by `MLS_POWERMODE` when `viewentity` draws with it and by none
+    /// else, "`view->drawflags = (view->drawflags & MLS_MASKOUT) | MLS_POWERMODE`".
+    #[must_use]
+    pub fn weapon_drawflags(&self, viewentity: usize) -> u8 {
+        let player = self.entity(viewentity).map_or(0, |e| e.looks.drawflags);
+        let style = if player & MLS_MASKIN == MLS_POWERMODE {
+            MLS_POWERMODE
+        } else {
+            0
+        };
+        (self.view_drawflags & MLS_MASKOUT) | style
     }
 
     /// Whether the game has the mission pack (H2-8.8).

@@ -143,6 +143,7 @@ impl HostSettings {
                 bobup: setting("cl_bobup"),
                 centermove: setting("v_centermove"),
                 centerspeed: setting("v_centerspeed"),
+                centerrollspeed: setting("v_centerrollspeed"),
                 forwardspeed: setting("cl_forwardspeed"),
                 kicktime: setting("v_kicktime"),
                 kickroll: setting("v_kickroll"),

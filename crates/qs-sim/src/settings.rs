@@ -264,9 +264,9 @@ pub(crate) const QUAKE_VIEW_SETTINGS: [(&str, &str); 4] = [
     ("scr_ofsz", "0"),
 ];
 
-/// uHexen2's GL client's dynamic-light settings, `engine/hexen2/gl_rmain.c`, with their
-/// defaults (H2-20.3, H2-20.4).
-pub(crate) const HEXEN2_CLIENT_SETTINGS: [(&str, &str); 11] = [
+/// uHexen2's GL client's settings Quake's has not, with their defaults: `gl_rmain.c`'s
+/// dynamic lights (H2-20.3, H2-20.4), and those named below.
+pub(crate) const HEXEN2_CLIENT_SETTINGS: [(&str, &str); 12] = [
     ("gl_colored_dynamic_lights", "0"),
     ("gl_extra_dynamic_lights", "0"),
     // H2-22.4: `gl_rmain.c`'s `{"r_wateralpha", "0.33", CVAR_ARCHIVE}`.
@@ -285,6 +285,8 @@ pub(crate) const HEXEN2_CLIENT_SETTINGS: [(&str, &str); 11] = [
     ("sbtrans", "0"),
     ("dmtrans", "0"),
     ("barspeed", "5"),
+    // H2-25.4: `view.c`'s `{"v_centerrollspeed", "125", CVAR_NONE}`.
+    ("v_centerrollspeed", "125"),
 ];
 
 /// The settings QuakeWorld's client registers that its frame reads (QW-14.9 to QW-14.15,

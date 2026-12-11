@@ -24,8 +24,8 @@ use crate::{
     LcdSettings, LerpSettings, MissionPacks, ModelIndex, ModelInfo, ModelKind, Models,
     PART_ABSOLUTE_MIN_PARTICLES, PART_RAMP1, PART_RAMP3, ParseError, ParticleType, Particles,
     Random, Reader, Scores, ScreenPic, ScreenSettings, SoundEntity, SoundRef, Trail, TrailSpacing,
-    ViewInput, ViewSettings, ViewSize, ViewState, WHITE_LIGHT, angledelta, flags, gamma_table,
-    stat,
+    ViewGame, ViewInput, ViewSettings, ViewSize, ViewState, WHITE_LIGHT, angledelta, flags,
+    gamma_table, stat,
 };
 
 /// `rand ()` returning the values given, then 0.
@@ -2545,10 +2545,10 @@ fn the_eye_and_the_weapon() {
         viewheight: 22.0,
         punchangle: [0.0, 0.0, 1.0],
         onground: Footing::OnGround,
-        health: 100,
+        body: Body::Alive,
         intermission: false,
         weapon: (3, 2),
-        quake_world: None,
+        game: ViewGame::Quake,
     };
     // The first frame on the ground starts the step smoothing from oldz 0, as id's static
     // does: prime it in the air.
@@ -2584,7 +2584,10 @@ fn the_eye_and_the_weapon() {
         "rolling right at half the roll speed, 100 along -y, the right of yaw 90: {}",
         r.angles[2]
     );
-    let dead = ViewInput { health: 0, ..still };
+    let dead = ViewInput {
+        body: Body::Dead,
+        ..still
+    };
     assert_eq!(
         view.render(&dead, &settings).angles[2],
         81.0,
@@ -2708,10 +2711,10 @@ fn lcd_x_gives_two_views() {
         viewheight: 22.0,
         punchangle: [0.0; 3],
         onground: Footing::InAir,
-        health: 100,
+        body: Body::Alive,
         intermission: false,
         weapon: (0, 0),
-        quake_world: None,
+        game: ViewGame::Quake,
     };
     let refdef = view.render(&input, &settings);
     let lcd = LcdSettings { x: 2.0, yaw: 3.0 };
@@ -3751,10 +3754,10 @@ fn the_weapon_follows_the_kicked_view() {
         viewheight: 22.0,
         punchangle: [0.0; 3],
         onground: Footing::OnGround,
-        health: 100,
+        body: Body::Alive,
         intermission: false,
         weapon: (3, 2),
-        quake_world: None,
+        game: ViewGame::Quake,
     };
     // Hit from behind: a pitch kick.
     view.damage(
@@ -3870,10 +3873,10 @@ fn quakeworld_still() -> ViewInput {
         viewheight: 0.0,
         punchangle: [3.0, 0.0, 1.0],
         onground: Footing::OnGround,
-        health: 100,
+        body: Body::Alive,
         intermission: false,
         weapon: (3, 2),
-        quake_world: Some(QuakeWorldView {
+        game: ViewGame::QuakeWorld(QuakeWorldView {
             body: Body::Alive,
             role: Role::Player,
             moved: Footing::OnGround,
@@ -3884,7 +3887,7 @@ fn quakeworld_still() -> ViewInput {
 /// `input` with QuakeWorld's own fields changed.
 fn with_quakeworld(input: ViewInput, body: Body, role: Role, moved: Footing) -> ViewInput {
     ViewInput {
-        quake_world: Some(QuakeWorldView { body, role, moved }),
+        game: ViewGame::QuakeWorld(QuakeWorldView { body, role, moved }),
         ..input
     }
 }
@@ -4109,7 +4112,7 @@ fn the_view_settings_are_bounded() {
         "in bounds"
     );
     let still = ViewInput {
-        quake_world: None,
+        game: ViewGame::Quake,
         ..quakeworld_still()
     };
     let zoomed = ViewSettings {
