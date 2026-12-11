@@ -85,18 +85,35 @@ impl core::fmt::Display for MeshError {
 
 impl core::error::Error for MeshError {}
 
-/// The 256 colours texture pixels index (REND-1.8).
+/// The 256 colours texture pixels index (REND-1.8), and which of them glow (REND-13.24,
+/// H2-22.13).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Palette([[u8; 3]; 256]);
+pub struct Palette {
+    colours: [[u8; 3]; 256],
+    glowing: GlowingColours,
+}
+
+/// Which of a palette's colours a texture or skin draws at full brightness, whatever the light.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlowingColours {
+    /// Quake's: 224 to 255 (REND-13.24).
+    #[default]
+    Quake,
+    /// Hexen II's: none, its colormap keeping no colour at every light level (H2-22.13).
+    None,
+}
 
 impl From<&WadPalette> for Palette {
     /// The same colours as a WAD's texture palette, as `gfx/palette.lmp` holds them.
     fn from(palette: &WadPalette) -> Self {
-        let mut colours = Self([[0; _]; _]);
-        for (colour, index) in colours.0.iter_mut().zip(0..=u8::MAX) {
+        let mut colours = [[0; _]; _];
+        for (colour, index) in colours.iter_mut().zip(0..=u8::MAX) {
             *colour = palette.colour(PaletteIndex::new(index));
         }
-        colours
+        Self {
+            colours,
+            glowing: GlowingColours::Quake,
+        }
     }
 }
 
@@ -115,7 +132,17 @@ impl Palette {
         for (colour, rgb) in colours.iter_mut().zip(triples) {
             *colour = *rgb;
         }
-        Ok(Self(colours))
+        Ok(Self {
+            colours,
+            glowing: GlowingColours::Quake,
+        })
+    }
+
+    /// The palette with `glowing` the colours that glow (H2-22.13).
+    #[must_use]
+    pub const fn with_glowing(mut self, glowing: GlowingColours) -> Self {
+        self.glowing = glowing;
+        self
     }
 
     /// The palette with each byte corrected by `gamma` as `Check_Gamma` corrects it (REND-3.1):
@@ -133,12 +160,19 @@ impl Palette {
             let byte = (f * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
             byte
         };
-        Self(self.0.map(|rgb| rgb.map(correct)))
+        Self {
+            colours: self.colours.map(|rgb| rgb.map(correct)),
+            glowing: self.glowing,
+        }
     }
 
     /// The colour of index `index`, opaque.
     pub(crate) fn rgba(&self, index: u8) -> [u8; 4] {
-        let [r, g, b] = self.0.get(usize::from(index)).copied().unwrap_or_default();
+        let [r, g, b] = self
+            .colours
+            .get(usize::from(index))
+            .copied()
+            .unwrap_or_default();
         [r, g, b, 255]
     }
 
@@ -146,7 +180,7 @@ impl Palette {
     /// entry is `255 << 0`, red 255 with alpha 0, which only index 255, the one transparent
     /// entry, can be, and only when its colour is pure red; else 0.
     pub(crate) fn filled_colour(&self) -> u8 {
-        if self.0.last() == Some(&[255, 0, 0]) {
+        if self.colours.last() == Some(&[255, 0, 0]) {
             255
         } else {
             0
@@ -171,12 +205,17 @@ impl Palette {
     /// texture or skin with fullbrights, through `TexMgr_LoadPalette`'s two palettes: its own
     /// texels with "224-255 ... black" (`d_8to24table_nobright`), and its glow with "0-223 ...
     /// black" (`d_8to24table_fbright`); `None` when no texel is 224 or above
-    /// (`Mod_CheckFullbrights`).
+    /// (`Mod_CheckFullbrights`); `None` too for a palette with no fullbrights, Hexen II's
+    /// (H2-22.13).
     pub(crate) fn fullbright_split(
         &self,
         pixels: &[u8],
         (width, height): (u32, u32),
     ) -> Option<[Image; 2]> {
+        match self.glowing {
+            GlowingColours::Quake => {}
+            GlowingColours::None => return None,
+        }
         if !pixels.iter().any(|&p| p >= FULLBRIGHT_FIRST) {
             return None;
         }

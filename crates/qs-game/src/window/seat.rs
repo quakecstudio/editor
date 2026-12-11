@@ -6,7 +6,7 @@
 //! first player's; a key here runs its binding as this player's console line (NET-7.12).
 
 use eframe::egui;
-use qs_client::{Client, Console, Event, KeyDest, Models, Random, Scores};
+use qs_client::{Client, Console, ConsoleFont, Event, KeyDest, Models, Random, Scores};
 use qs_render::{GameCallback, MapMesh, Play};
 use qs_sim::ClientCommand;
 use qs_sim::input::{Input, MoveSettings};
@@ -69,15 +69,17 @@ pub(super) struct SeatView {
 
 impl SeatView {
     /// The window of `seat`, not yet holding the mouse, its notify lines laid out with the
-    /// first player's console's text size (CON-5.6).
-    pub(super) fn new(seat: Seat, text_size: usize) -> Self {
+    /// first player's console's text size (CON-5.6) and the game's console font (H2-24.7).
+    pub(super) fn new(seat: Seat, text_size: usize, font: ConsoleFont) -> Self {
+        let mut console = Console::with_text_size(text_size);
+        console.set_font(font);
         Self {
             seat,
             input: Input::new(),
             motion: [0.0; 2],
             pointer: Pointer::Free,
             modifiers: egui::Modifiers::NONE,
-            console: Console::with_text_size(text_size),
+            console,
             remote_shot: RemoteShot::Idle,
         }
     }

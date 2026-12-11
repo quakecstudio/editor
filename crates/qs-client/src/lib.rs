@@ -49,8 +49,8 @@ pub use client::{
 };
 pub use console::{
     CON_CURSOR_SPEED, CON_HISTORY, CON_MAX_LINE, CON_NUM_TIMES, CON_TEXTSIZE,
-    CON_TEXTSIZE_QUAKESPASM, Connection, Console, ConsoleHold, ConsoleKey, ConsoleSpeed, InputLine,
-    KeyDest, Typed,
+    CON_TEXTSIZE_QUAKESPASM, Connection, Console, ConsoleFont, ConsoleHold, ConsoleKey,
+    ConsoleSpeed, InputLine, KeyDest, Typed,
 };
 pub use devstats::{DevCounts, DevStat, DevStats};
 pub use entity::{Baseline, Entity, Lerp, LerpFlags};

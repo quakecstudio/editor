@@ -93,7 +93,7 @@ impl Game {
     /// its `.gip` files, without `-basedir`, so the base and user folders are both that folder
     /// (`FS_Init`) and nothing it writes reaches the install. The `.gip`
     /// files a run left are removed before the next.
-    fn launch(
+    pub(crate) fn launch(
         self,
         oracles: &Oracles<'_>,
         engine: &[String],
@@ -209,11 +209,11 @@ const QUAKE_WORLD_PROGS: &str = "qwprogs.dat";
 
 /// Where a server oracle starts, and the engine words it is given.
 #[derive(Debug, PartialEq, Eq)]
-struct Launch {
+pub(crate) struct Launch {
     /// The folder it starts in, or `None` for xtask's own.
-    dir: Option<PathBuf>,
+    pub(crate) dir: Option<PathBuf>,
     /// Its engine words.
-    words: Vec<String>,
+    pub(crate) words: Vec<String>,
 }
 
 /// Runs `script` through `game`'s server oracle twice, writing the trace to `trace`, and checks

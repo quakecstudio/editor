@@ -256,6 +256,7 @@ impl Loaded {
             [CONWIDTH, screen_height(aspect)]
         };
         let mut overlay = Overlay::default();
+        overlay.console.set_font(world.client.console_font());
         for text in core::mem::take(&mut world.printed) {
             overlay.console.print(&text, 0.0);
         }

@@ -2,6 +2,7 @@
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/console.c, Con_CheckResize, Con_Linefeed, Con_Print, Con_Clear_f, Con_ClearNotify, Con_ToggleConsole_f, Con_DrawNotify, Con_DrawConsole, Con_DrawInput
@@ -9,6 +10,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_screen.c, SCR_SetUpToDrawConsole, SCR_DrawConsole
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/keys.c, Key_Console
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/console.c, Con_DrawConsole, Con_DrawInput
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/console.c, Con_Print
 
 //! The client's console (CON): the text printed into it, the notify lines, the console drawn
 //! over the view and the line typed into it.
@@ -41,8 +43,17 @@ const PROMPT: u8 = b']';
 const CHAR_SHIFT: i32 = 3;
 /// How far above the console's bottom its input line is drawn, in pixels (CON-3.3, CON-3.4).
 const INPUT_ABOVE: i32 = 16;
-/// The high bit `Con_Print` sets on each character of a coloured print (CON-1.2).
-const COLOURED: u8 = 0x80;
+/// A space in the console's text, which a cleared line is filled with (CON-1.1).
+const SPACE: u16 = 0x20;
+/// The high bit Quake's `Con_Print` sets on each character of a coloured print (CON-1.2).
+const QUAKE_COLOURED: u16 = 0x80;
+/// Hexen II's "`mask = 256; // go to colored text`": the second half of its 512 characters
+/// (H2-24.7).
+const HEXEN2_COLOURED: u16 = 0x100;
+/// The sound Quake's `Con_Print` plays for text marked 1 (CON-1.2).
+const QUAKE_TALK: &str = "misc/talk.wav";
+/// Hexen II's, "`S_LocalSound ("misc/comm.wav"); // play talk wav`" (H2-24.7).
+const HEXEN2_TALK: &str = "misc/comm.wav";
 /// The cursor characters id's input line blinks between, `10 + (beat & 1)` (CON-3.4).
 const CURSOR_ON: u8 = 10;
 /// The cursor's other beat, and QuakeSpasm's block cursor (CON-5.3).
@@ -150,6 +161,36 @@ pub enum ConsoleKey {
     Char(u8),
 }
 
+/// The font the console's text is drawn in, which decides how a coloured print is marked
+/// (CON-1.2, H2-24.7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConsoleFont {
+    /// Quake's 256 characters, a coloured one with its high bit set.
+    #[default]
+    Quake,
+    /// Hexen II's 512 (H2-23.1), a coloured one 256 on.
+    Hexen2,
+}
+
+impl ConsoleFont {
+    /// What `Con_Print` ors into each character of a coloured print.
+    const fn coloured(self) -> u16 {
+        match self {
+            Self::Quake => QUAKE_COLOURED,
+            Self::Hexen2 => HEXEN2_COLOURED,
+        }
+    }
+
+    /// The sound `Con_Print` plays for text marked 1.
+    #[must_use]
+    pub const fn talk_sound(self) -> &'static str {
+        match self {
+            Self::Quake => QUAKE_TALK,
+            Self::Hexen2 => HEXEN2_TALK,
+        }
+    }
+}
+
 /// What the console did with a key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Typed {
@@ -173,7 +214,9 @@ pub struct ConsoleSpeed {
 /// The console: its text, notify times, slide and input line (CON-1 to CON-4).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Console {
-    text: Vec<u8>,
+    /// `con_text`: Quake's bytes, Hexen II's shorts.
+    text: Vec<u16>,
+    font: ConsoleFont,
     linewidth: usize,
     totallines: usize,
     /// `con_current`, the line the next text is printed on.
@@ -217,7 +260,8 @@ impl Console {
         let size = size.max(UNSET_WIDTH);
         let totallines = size.checked_div(UNSET_WIDTH).unwrap_or(1);
         Self {
-            text: vec![b' '; size],
+            text: vec![SPACE; size],
+            font: ConsoleFont::Quake,
             linewidth: UNSET_WIDTH,
             totallines,
             current: i64_of(totallines).saturating_sub(1),
@@ -232,6 +276,17 @@ impl Console {
             history: 0,
             pos: 1,
         }
+    }
+
+    /// The console for `font`'s game: what its prints are marked with (H2-24.7).
+    pub const fn set_font(&mut self, font: ConsoleFont) {
+        self.font = font;
+    }
+
+    /// The font the console's text is in.
+    #[must_use]
+    pub const fn font(&self) -> ConsoleFont {
+        self.font
     }
 
     /// `con_linewidth` (CON-1.1).
@@ -249,7 +304,7 @@ impl Console {
         if width < 1 {
             self.linewidth = UNSET_WIDTH;
             self.totallines = self.text.len().checked_div(UNSET_WIDTH).unwrap_or(1);
-            self.text.fill(b' ');
+            self.text.fill(SPACE);
         } else {
             let (old_width, old_total) = (self.linewidth, self.totallines);
             self.linewidth = width;
@@ -257,7 +312,7 @@ impl Console {
             let lines = old_total.min(self.totallines);
             let chars = old_width.min(width);
             let size = self.text.len();
-            let old = core::mem::replace(&mut self.text, vec![b' '; size]);
+            let old = core::mem::replace(&mut self.text, vec![SPACE; size]);
             for i in 0..lines {
                 let from = self
                     .current
@@ -284,13 +339,14 @@ impl Console {
         self.current = i64_of(self.totallines).saturating_sub(1);
     }
 
-    /// `Con_Print`: `text` printed at `realtime`; whether it asks for `misc/talk.wav`
-    /// (CON-1.2 to CON-1.5).
+    /// `Con_Print`: `text` printed at `realtime`; whether it asks for the font's
+    /// [`ConsoleFont::talk_sound`] (CON-1.2 to CON-1.5, H2-24.7).
     pub fn print(&mut self, text: &[u8], realtime: f64) -> bool {
         self.backscroll = 0;
+        let coloured = self.font.coloured();
         let (mask, talk, text) = match text.split_first() {
-            Some((1, rest)) => (COLOURED, true, rest),
-            Some((2, rest)) => (COLOURED, false, rest),
+            Some((1, rest)) => (coloured, true, rest),
+            Some((2, rest)) => (coloured, false, rest),
             _ => (0, false, text),
         };
         let mut rest = text;
@@ -328,7 +384,7 @@ impl Console {
                 _ => {
                     let at = self.row(self.current).saturating_add(self.x);
                     if let Some(slot) = self.text.get_mut(at) {
-                        *slot = c | mask;
+                        *slot = u16::from(c) | mask;
                     }
                     self.x = self.x.saturating_add(1);
                     if self.x >= self.linewidth {
@@ -347,7 +403,7 @@ impl Console {
         let start = self.row(self.current);
         let end = start.saturating_add(self.linewidth);
         if let Some(line) = self.text.get_mut(start..end) {
-            line.fill(b' ');
+            line.fill(SPACE);
         }
     }
 
@@ -361,7 +417,7 @@ impl Console {
 
     /// Line `n`'s characters.
     #[must_use]
-    pub fn line(&self, n: i64) -> &[u8] {
+    pub fn line(&self, n: i64) -> &[u16] {
         let start = self.row(n);
         self.text
             .get(start..start.saturating_add(self.linewidth))
@@ -387,7 +443,7 @@ impl Console {
 
     /// `Con_Clear_f` (CON-1.5).
     pub fn clear(&mut self) {
-        self.text.fill(b' ');
+        self.text.fill(SPACE);
     }
 
     /// `Con_ToggleConsole_f` from `dest` with the client's `connection`: the destination
@@ -493,7 +549,7 @@ impl Console {
             if unset || realtime - time > f64::from(notifytime) {
                 continue;
             }
-            chars(&mut out, self.line(i), v);
+            chars(&mut out, self.line(i).iter().copied(), v);
             v = v.saturating_add(CHAR_SIZE);
         }
         out
@@ -530,7 +586,7 @@ impl Console {
             .saturating_add(1);
         for i in first..=self.current {
             let j = i.saturating_sub(self.backscroll).max(0);
-            chars(&mut out, self.line(j), y);
+            chars(&mut out, self.line(j).iter().copied(), y);
             y = y.saturating_add(CHAR_SIZE);
         }
         if input == InputLine::Shown {
@@ -582,7 +638,7 @@ impl Console {
         dlbar.push(BAR_RIGHT);
         dlbar.extend_from_slice(format!(" {percent:02}%").as_bytes());
         let mut out = Vec::new();
-        chars(&mut out, &dlbar, lines.saturating_sub(BAR_ABOVE));
+        chars(&mut out, bytes(&dlbar), lines.saturating_sub(BAR_ABOVE));
         out
     }
 
@@ -621,7 +677,11 @@ impl Console {
             .saturating_add(1);
         for i in first..=self.current.saturating_sub(back) {
             let j = i.saturating_sub(self.backscroll).max(0);
-            chars(&mut out, self.line(j), y.saturating_add(shift));
+            chars(
+                &mut out,
+                self.line(j).iter().copied(),
+                y.saturating_add(shift),
+            );
             y = y.saturating_add(CHAR_SIZE);
         }
         if self.backscroll > 0 {
@@ -635,7 +695,7 @@ impl Console {
                     }
                 })
                 .collect();
-            chars(&mut out, &arrows, y.saturating_add(shift));
+            chars(&mut out, bytes(&arrows), y.saturating_add(shift));
         }
         // CON-3.4: the input line only while the keys are the console's.
         if input == InputLine::Shown {
@@ -653,7 +713,7 @@ impl Console {
                 .take(self.linewidth)
                 .copied()
                 .collect();
-            chars(&mut out, &typed, input_y);
+            chars(&mut out, bytes(&typed), input_y);
             #[expect(
                 clippy::cast_possible_truncation,
                 reason = "spec CON-5.3: `(int)(realtime*con_cursorspeed)`, toward zero"
@@ -720,7 +780,7 @@ impl Console {
         let shown = text
             .get(start..start.saturating_add(self.linewidth))
             .unwrap_or_default();
-        chars(out, shown, lines.saturating_sub(INPUT_ABOVE));
+        chars(out, bytes(shown), lines.saturating_sub(INPUT_ABOVE));
         let pos = self.pos;
         self.with_edit(|line| set(line, pos, 0));
     }
@@ -891,16 +951,29 @@ fn set(line: &mut [u8; CON_MAX_LINE], at: usize, byte: u8) {
     }
 }
 
-/// `line`'s characters drawn from x 8, each 8 to the right, at `y` (CON-2.2, CON-3.3).
-fn chars(out: &mut Vec<Placed>, line: &[u8], y: i32) {
+/// `line`'s characters drawn from x 8, each 8 to the right, at `y` (CON-2.2, CON-3.3): one
+/// past 255 is the low byte of Hexen II's second half, `Draw_Character (x, y, ch + 256)`
+/// (H2-24.7).
+fn chars(out: &mut Vec<Placed>, line: impl IntoIterator<Item = u16>, y: i32) {
     let mut x = CHAR_SIZE;
-    for &ch in line {
+    for ch in line {
+        let [low, high] = ch.to_le_bytes();
+        let item = if high == 0 {
+            HudItem::Char { x, y, ch: low }
+        } else {
+            HudItem::HighChar { x, y, ch: low }
+        };
         out.push(Placed {
             anchor: Anchor::Screen,
-            item: HudItem::Char { x, y, ch },
+            item,
         });
         x = x.saturating_add(CHAR_SIZE);
     }
+}
+
+/// A line of bytes as the console's characters.
+fn bytes(line: &[u8]) -> impl Iterator<Item = u16> {
+    line.iter().copied().map(u16::from)
 }
 
 /// A count as a line number.

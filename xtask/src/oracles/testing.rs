@@ -35,6 +35,7 @@ pub(crate) fn fake_oracles<'a>(work: &Path, exec: &'a dyn Exec) -> Oracles<'a> {
         view: PathBuf::from("view-oracle"),
         qwsv: PathBuf::from("qwsv-oracle"),
         hexen2: PathBuf::from("hexen2-oracle"),
+        hexen2_view: PathBuf::from("hexen2-view-oracle"),
         fteqcc: PathBuf::from("fteqcc"),
         fteqcc_fixed: PathBuf::from("fteqcc-fixed"),
         work: work.to_path_buf(),

@@ -250,6 +250,15 @@ impl GameDefinition {
         }
     }
 
+    /// The colours its textures and skins draw at full brightness: Quake's 224 to 255, none in
+    /// Hexen II (H2-22.13).
+    pub const fn glowing_colours(self) -> qs_render::GlowingColours {
+        match self {
+            Self::Quake | Self::QuakeWorld => qs_render::GlowingColours::Quake,
+            Self::Hexen2 => qs_render::GlowingColours::None,
+        }
+    }
+
     /// The line `Host_Init` runs before the first map (INPUT-3.7): QuakeSpasm's "`exec
     /// quake.rc`", and uHexen2's "`Cbuf_InsertText ("exec hexen.rc\n");`" (H2-26.1).
     pub const fn startup(self) -> &'static [u8] {

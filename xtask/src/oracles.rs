@@ -279,6 +279,114 @@ const VIEW_FILES: [&str; 67] = [
     "zone.c",
 ];
 
+/// The Hexen II view oracle's own file (`oracles/hexen2/`), compiled with every warning an error:
+/// the system, video and sound card uHexen2's whole engine runs on headless (L-124). It shares
+/// the random generators of the view oracle.
+const HEXEN2_VIEW_HARNESS: [&str; 2] = ["oracles/hexen2/view_host.c", "oracles/engine/rand.c"];
+
+/// The Hexen II view oracle's files of uHexen2's client that call `rand`, given a generator of
+/// their own so that the server's draws are the Hexen II server oracle's (VIEWDIFF-2.3).
+const HEXEN2_VIEW_CLIENT_FILES: [&str; 8] = [
+    "engine/h2shared/draw.c",
+    "engine/h2shared/snd_dma.c",
+    "engine/hexen2/cl_effect.c",
+    "engine/hexen2/cl_main.c",
+    "engine/hexen2/cl_parse.c",
+    "engine/hexen2/cl_tent.c",
+    "engine/hexen2/menu.c",
+    "engine/hexen2/r_part.c",
+];
+
+/// uHexen2's files the Hexen II view oracle compiles whole, with uHexen2's own headers: the
+/// software build of its `h2` target (`engine/hexen2/Makefile`, SOFTOBJS and COMMONOBJS) with
+/// the null CD, music and MIDI drivers, and none of its system, video, input, sound or LAN
+/// drivers, which the harness stands in for.
+const HEXEN2_VIEW_FILES: [&str; 83] = [
+    "common/crc.c",
+    "common/q_endian.c",
+    "common/qsnprint.c",
+    "common/strlcat.c",
+    "common/strlcpy.c",
+    "engine/h2shared/bgmnull.c",
+    "engine/h2shared/cd_null.c",
+    "engine/h2shared/cfgfile.c",
+    "engine/h2shared/cmd.c",
+    "engine/h2shared/common.c",
+    "engine/h2shared/cvar.c",
+    "engine/h2shared/d_edge.c",
+    "engine/h2shared/d_fill.c",
+    "engine/h2shared/d_init.c",
+    "engine/h2shared/d_modech.c",
+    "engine/h2shared/d_part.c",
+    "engine/h2shared/d_polyse.c",
+    "engine/h2shared/d_scan.c",
+    "engine/h2shared/d_sky.c",
+    "engine/h2shared/d_sprite.c",
+    "engine/h2shared/d_surf.c",
+    "engine/h2shared/d_vars.c",
+    "engine/h2shared/d_zpoint.c",
+    "engine/h2shared/debuglog.c",
+    "engine/h2shared/draw.c",
+    "engine/h2shared/hashindex.c",
+    "engine/h2shared/host_string.c",
+    "engine/h2shared/link_ops.c",
+    "engine/h2shared/mathlib.c",
+    "engine/h2shared/midi_nul.c",
+    "engine/h2shared/model.c",
+    "engine/h2shared/msg_io.c",
+    "engine/h2shared/pr_cmds.c",
+    "engine/h2shared/pr_edict.c",
+    "engine/h2shared/pr_exec.c",
+    "engine/h2shared/quakefs.c",
+    "engine/h2shared/r_aclip.c",
+    "engine/h2shared/r_bsp.c",
+    "engine/h2shared/r_draw.c",
+    "engine/h2shared/r_edge.c",
+    "engine/h2shared/r_efrag.c",
+    "engine/h2shared/r_light.c",
+    "engine/h2shared/r_sky.c",
+    "engine/h2shared/r_sprite.c",
+    "engine/h2shared/r_surf.c",
+    "engine/h2shared/r_vars.c",
+    "engine/h2shared/screen.c",
+    "engine/h2shared/sizebuf.c",
+    "engine/h2shared/snd_dma.c",
+    "engine/h2shared/snd_mem.c",
+    "engine/h2shared/snd_mix.c",
+    "engine/h2shared/wad.c",
+    "engine/h2shared/zone.c",
+    "engine/hexen2/chase.c",
+    "engine/hexen2/cl_cmd.c",
+    "engine/hexen2/cl_demo.c",
+    "engine/hexen2/cl_effect.c",
+    "engine/hexen2/cl_inlude.c",
+    "engine/hexen2/cl_input.c",
+    "engine/hexen2/cl_main.c",
+    "engine/hexen2/cl_parse.c",
+    "engine/hexen2/cl_string.c",
+    "engine/hexen2/cl_tent.c",
+    "engine/hexen2/console.c",
+    "engine/hexen2/host.c",
+    "engine/hexen2/host_cmd.c",
+    "engine/hexen2/keys.c",
+    "engine/hexen2/menu.c",
+    "engine/hexen2/net_dgrm.c",
+    "engine/hexen2/net_loop.c",
+    "engine/hexen2/net_main.c",
+    "engine/hexen2/r_alias.c",
+    "engine/hexen2/r_main.c",
+    "engine/hexen2/r_misc.c",
+    "engine/hexen2/r_part.c",
+    "engine/hexen2/sbar.c",
+    "engine/hexen2/sv_effect.c",
+    "engine/hexen2/sv_main.c",
+    "engine/hexen2/sv_move.c",
+    "engine/hexen2/sv_phys.c",
+    "engine/hexen2/sv_user.c",
+    "engine/hexen2/view.c",
+    "engine/hexen2/world.c",
+];
+
 /// id's server files the engine oracle compiles whole, with id's own headers.
 const ENGINE_FILES: [&str; 16] = [
     "sv_main.c",
@@ -370,6 +478,9 @@ pub(crate) struct Oracles<'a> {
     /// uHexen2's server playing the listen game, headless, driven by a script
     /// (`oracles/hexen2/`, L-91); not built on Windows.
     pub(crate) hexen2: PathBuf,
+    /// uHexen2's whole engine, headless, writing screenshots and its mixed sound
+    /// (`oracles/hexen2/view_host.c`, L-124); not built on Windows.
+    pub(crate) hexen2_view: PathBuf,
     pub(crate) fteqcc: PathBuf,
     /// FTEQCC with the defects of [`defects::FIXES`] fixed, which proves a divergence an
     /// FTEQCC defect (DIFF-14.12).
@@ -770,6 +881,7 @@ fn locate<'a>(root: &Path, exec: &'a dyn Exec) -> Oracles<'a> {
         view: bin.join(Compiler::executable("view-oracle")),
         qwsv: bin.join(Compiler::executable("qwsv-oracle")),
         hexen2: bin.join(Compiler::executable("hexen2-oracle")),
+        hexen2_view: bin.join(Compiler::executable("hexen2-view-oracle")),
         fteqcc: bin.join(Compiler::executable("fteqcc")),
         fteqcc_fixed: bin.join(Compiler::executable("fteqcc-fixed")),
         work: out.join("work"),
@@ -823,7 +935,8 @@ fn build_with<'a>(root: &Path, exec: &'a dyn Exec, net: &dyn Net) -> Result<Orac
         && oracles.vm.is_file()
         && oracles.engine.is_file()
         && oracles.qwsv.is_file()
-        && (cfg!(windows) || oracles.view.is_file() && oracles.hexen2.is_file())
+        && (cfg!(windows)
+            || oracles.view.is_file() && oracles.hexen2.is_file() && oracles.hexen2_view.is_file())
         && oracles.fteqcc.is_file()
         && oracles.fteqcc_fixed.is_file()
         && fs::read_to_string(&stamp_file).is_ok_and(|s| s.trim() == stamp_now)
@@ -884,12 +997,14 @@ fn build_with<'a>(root: &Path, exec: &'a dyn Exec, net: &dyn Net) -> Result<Orac
     let qwsv_objects = compile_qwsv(root, &cache, &objects, &compiler)?;
     compiler.link(&qwsv_objects, &oracles.qwsv)?;
     // VIEWDIFF-2.6: id's Windows client needs its DirectX and MGL drivers; the Hexen II
-    // harness lists folders with POSIX's dirent.h.
+    // harnesses list folders with POSIX's dirent.h and stat files with sys/stat.h.
     if !cfg!(windows) {
         let view_objects = compile_view(root, &cache, &objects, &compiler)?;
         compiler.link(&view_objects, &oracles.view)?;
         let hexen2_objects = compile_hexen2(root, &sources, &cache, &objects, &compiler)?;
         compiler.link(&hexen2_objects, &oracles.hexen2)?;
+        let hexen2_view_objects = compile_hexen2_view(root, &cache, &objects, &compiler)?;
+        compiler.link(&hexen2_view_objects, &oracles.hexen2_view)?;
     }
     // DIFF-14.12: the same FTEQCC with its defects fixed, from a copy of the tree whose
     // `qcc_pr_comp.c` has every fix of `defects::FIXES` applied.
@@ -911,7 +1026,7 @@ fn build_with<'a>(root: &Path, exec: &'a dyn Exec, net: &dyn Net) -> Result<Orac
         .map_err(|e| format!("{}: {e}", stamp_file.display()))?;
     println!(
         "oracles: built qcc, vm-oracle, engine-oracle, qwsv-oracle, view-oracle, hexen2-oracle, \
-         fteqcc and fteqcc-fixed in {}",
+         hexen2-view-oracle, fteqcc and fteqcc-fixed in {}",
         bin.display()
     );
     Ok(oracles)
@@ -1216,6 +1331,56 @@ fn compile_view(
         view_objects.push(object);
     }
     Ok(view_objects)
+}
+
+/// The Hexen II view oracle's objects: [`HEXEN2_VIEW_FILES`] from uHexen2's tree, each given
+/// `oracles/hexen2/compat.h` (rand and RAND_MAX), the client's with a generator of their own
+/// ([`HEXEN2_VIEW_CLIENT_FILES`]), and [`HEXEN2_VIEW_HARNESS`], over uHexen2's headers.
+fn compile_hexen2_view(
+    root: &Path,
+    cache: &Path,
+    objects: &Path,
+    compiler: &Compiler,
+) -> Result<Vec<PathBuf>, String> {
+    let uhexen2 = cache.join(HEXEN2_UPSTREAM);
+    let includes = vec![
+        root.join("oracles/hexen2"),
+        root.join("oracles/engine"),
+        uhexen2.join("engine/hexen2"),
+        uhexen2.join("engine/h2shared"),
+        uhexen2.join("common"),
+    ];
+    let compat = root.join("oracles/hexen2/compat.h");
+    let upstream = HEXEN2_VIEW_FILES.iter().map(|file| {
+        (
+            uhexen2.join(file),
+            Code::Upstream,
+            HEXEN2_VIEW_CLIENT_FILES.contains(file),
+        )
+    });
+    let ours = HEXEN2_VIEW_HARNESS
+        .iter()
+        .map(|file| (root.join(file), Code::Ours, false));
+    let mut built = Vec::new();
+    for (source, code, client) in upstream.chain(ours) {
+        let object = objects.join(format!("hexen2_view_{}.o", stem(&source)));
+        let forced_include = match code {
+            Code::Upstream | Code::UpstreamCommon => Some(compat.as_path()),
+            Code::Ours => None,
+        };
+        compiler.object(
+            &Unit {
+                source: &source,
+                code,
+                includes: &includes,
+                defines: if client { &["QS_CLIENT_RAND"] } else { &[] },
+                forced_include,
+            },
+            &object,
+        )?;
+        built.push(object);
+    }
+    Ok(built)
 }
 
 fn stem(path: &Path) -> String {

@@ -2331,6 +2331,14 @@ QuakeSpasm look its RGBA build.
   as the eye sees it, the fan survives `R_SetupGL`'s "`glCullFace_fp(GL_FRONT)`"; it is drawn
   unculled here.
 
+- **H2-22.13** Hexen II draws no colour at full brightness. Its `gfx/colormap.lmp` keeps no
+  index the same at every one of its 64 light levels but 0 and 255, where Quake's keeps 0 and
+  224 to 255, the colours its software renderer draws unlit; and uHexen2's GL renderer, the
+  look's authority, loads textures and skins with no fullbright layer: `fullbright` appears in
+  its GL renderer only as `vid.fullbright`, set from the colormap and read nowhere in drawing,
+  and the `r_fullbright` setting, which draws every surface unlit. So a texel or skin texel of
+  224 or above is lit as any other, where QuakeSpasm's look splits it into a glow (REND-13.24).
+
 ### Constants
 
 | Name | Value | Source |
@@ -2492,7 +2500,7 @@ held. H2-18.10 reads the fields it draws.
 `IN_infoPlaqueUp`), `engine/hexen2/cl_main.c` (`CL_SetupIntermission`),
 `engine/hexen2/cl_demo.c` (`CL_PlayDemo_f`, `CL_StopPlayback`), `engine/hexen2/cl_parse.c`
 (`CL_ParseServerMessage`'s `svc_print`), `Bottom_Plaque_Draw` and
-`engine/hexen2/menu.c` (`M_Print`). Hexen II lays its centre print, its plaques and its
+`engine/hexen2/menu.c` (`M_Print`), `engine/hexen2/console.c` (`Con_Print`). Hexen II lays its centre print, its plaques and its
 intermission stories out on a 40 by 25 grid of the 320 by 200 screen, centred on a larger
 one, each message broken into lines by one function. The GL build is the authority:
 `h2config.h` sets `FULLSCREEN_INTERMISSIONS`.
@@ -2550,6 +2558,14 @@ one, each message broken into lines by one function. The GL build is the authori
   "`by = (((vid.height) / 8) - lines - 2) * 8`" in H2-24.3's box and lines. `CL_ClearState`
   keeps it. `CL_StopPlayback` ends it, "`if (intro_playing) M_ToggleMenu_f();`", for a demo
   that ends, is stopped, or gives way to another.
+- **H2-24.7** `Con_Print` (`engine/hexen2/console.c`) keeps the console's text in shorts,
+  `con->text[...] = c | mask | con_ormask`: a first byte of 1 or 2 is not printed and sets
+  "`mask = 256;  // go to colored text`" on every character after it, the second half of the
+  512-character font (H2-23.1), where Quake's sets the high bit (CON-1.2); a byte past 127 is
+  kept as it is, in the first half; and 1 plays "`S_LocalSound ("misc/comm.wav"); // play talk
+  wav`" in place of Quake's `misc/talk.wav`. The console and its notify lines draw each
+  character with `Draw_Character`, so a coloured one is drawn as `ch + 256`. `con_ormask` is 0
+  throughout.
 
 ### Constants
 

@@ -75,6 +75,23 @@ fn the_host_starts_with_its_games_script() {
     assert_eq!(GameDefinition::Hexen2.startup(), b"exec hexen.rc");
 }
 
+// spec H2-22.13: Hexen II's textures and skins have no glowing colours, Quake's 224 to 255
+#[test]
+fn only_quakes_colours_glow() {
+    assert_eq!(
+        GameDefinition::Quake.glowing_colours(),
+        qs_render::GlowingColours::Quake
+    );
+    assert_eq!(
+        GameDefinition::QuakeWorld.glowing_colours(),
+        qs_render::GlowingColours::Quake
+    );
+    assert_eq!(
+        GameDefinition::Hexen2.glowing_colours(),
+        qs_render::GlowingColours::None
+    );
+}
+
 // spec INPUT-3.4: the mouse moves the player only while the keys are the game's
 #[test]
 fn the_mouse_is_the_games_only() {

@@ -13,6 +13,7 @@ exist (ARCH-2: the Rust side talks to them through files and their exit status).
 | Engine oracle | id's server, `WinQuake/sv_*.c` and what it runs on, whole, played headless from a script, writing a frame record per server frame (TRACE-4.11) | `target/oracles/bin/engine-oracle` |
 | qcc | id's QuakeC compiler, `qcc/` of Quake-Tools, built unchanged | `target/oracles/bin/qcc` |
 | View oracle | id's whole engine, `WinQuake/` with the software renderer, the client and the mixer, headless with our system, video and sound drivers (`engine/view_host.c`), playing a view script and writing its shots and sound (VIEWDIFF) | `target/oracles/bin/view-oracle` |
+| Hexen II view oracle | uHexen2's whole engine, its software renderer, client, server and mixer, headless with our system, video and sound drivers (`hexen2/view_host.c`), playing a view script and writing its shots and sound (VIEWDIFF-7) | `target/oracles/bin/hexen2-view-oracle` |
 | FTEQCC | The command-line compiler in `engine/qclib/` of fte-team/fteqw, built unchanged without zlib | `target/oracles/bin/fteqcc` |
 
 The map tool oracles (below) are built apart from these, by `cargo xtask oracles maps`.
@@ -397,6 +398,30 @@ copy run the route. On 2026-12-10 every float field of every entity agreed on al
 with the run of the shipped 1.11 `PROGS.DAT` and with that of uHexen2's own `hcc` build of the
 same source, compared field by field from each run's `--record`, and `sim-diff` reported all 540
 frames the same in uHexen2 and `qs-sim`.
+
+## The Hexen II view oracle
+
+```text
+hexen2-view-oracle <script> <audio> [<engine word>...]
+cargo xtask view-diff --game hexen2 [--map <name>]... -- -basedir <dir> [-portals]
+```
+
+uHexen2's whole engine (L-124): the software build of its `h2` target, `SOFTOBJS` and
+`COMMONOBJS` of `engine/hexen2/Makefile`, with the null CD, music and MIDI drivers, compiled
+unchanged with uHexen2's own headers; `HEXEN2_VIEW_FILES` in `xtask/src/oracles.rs` lists the 83
+files. [`hexen2/view_host.c`](hexen2/view_host.c) plays what `sys_unix.c`, `vid_sdl.c`,
+`in_sdl.c`, `net_bsd.c` and `snd_sys.c` do: a 320 by 240 frame buffer written out as a PPM
+through the palette last set, no input, the loopback network alone, and a 16-bit stereo sound
+card at 11025 Hz whose buffer is copied out as it plays, as [`engine/view_host.c`](engine/view_host.c)
+does for id's engine. It reads the view script of VIEWDIFF-1. The clock moves 1/72 of a second a
+frame and a millisecond each time it is read inside one, since `NET_Connect`'s search for local
+servers waits 1.5 seconds on it (VIEWDIFF-7.1).
+
+`compat.h` sends `rand` to the VM oracle's generator as for the server oracle; the client's files
+that call it (`HEXEN2_VIEW_CLIENT_FILES`) draw from a generator of their own, so the server's
+draws are the server oracle's (VIEWDIFF-2.3). `cargo xtask view-diff --game hexen2` runs it in
+the map's folder under `target/view-diff` with `-basedir` the copy of `data1` the server oracle
+reads under `target/oracles/work`, so nothing it writes reaches the install.
 
 ## FTEQCC and the rerelease
 

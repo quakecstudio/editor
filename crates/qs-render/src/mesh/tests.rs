@@ -21,8 +21,8 @@ use qs_bsp::{
 use qs_client::DynamicLight;
 
 use super::{
-    Changes, Extras, Image, MapMesh, MeshBuilder, MeshError, NO_LIGHTMAP, Palette, Placement,
-    Surface, TextureIndex,
+    Changes, Extras, GlowingColours, Image, MapMesh, MeshBuilder, MeshError, NO_LIGHTMAP, Palette,
+    Placement, Surface, TextureIndex,
 };
 use crate::styles::{LightStyles, StyleLerp};
 
@@ -1099,6 +1099,22 @@ fn fullbright_texels_glow_in_quakespasm_s_look() {
         [[0, 0, 0, 255], colour(230), colour(255)].concat()
     );
     assert_eq!((glow.width, glow.height), (16, 16));
+}
+
+// spec H2-22.13: Hexen II's palette has no glowing colours: a texture with indices of 224 and
+// above is drawn whole, lit, with no glow
+#[test]
+fn hexen2_texels_never_glow() {
+    let lighting = samples(&[50]);
+    let mesh = MapMesh::build(
+        &fullbright_bsp(&MapSpec::default(), &lighting),
+        &palette().with_glowing(GlowingColours::None),
+        Look::QuakeSpasm,
+    )
+    .unwrap();
+    let (texture, glow) = mesh.texture(TextureIndex::new(0)).unwrap();
+    assert_eq!(glow, None);
+    assert_eq!(texture.rgba[4..8], [230, 204, 178, 255]);
 }
 
 // spec REND-13.24: GLQuake's look, a texture with no fullbright index and a liquid have no

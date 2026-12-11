@@ -162,6 +162,9 @@ fn the_oracles_are_built_once_from_the_files_fetched() {
                 + HEXEN2_FILES.len()
                 + HEXEN2_HARNESS.len()
                 + 1
+                + HEXEN2_VIEW_FILES.len()
+                + HEXEN2_VIEW_HARNESS.len()
+                + 1
         };
     assert_eq!(compiles, sources + 6);
     assert!(

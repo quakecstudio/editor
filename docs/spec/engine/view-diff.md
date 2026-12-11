@@ -8,7 +8,8 @@ the view oracle, `oracles/engine/view_host.c`, runs id's whole engine headless, 
 renderer, the client and the mixer of `WinQuake/` at
 id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`, and `quakec-engine
 --view-script` runs ours on the same script; `cargo xtask view-diff` compares what they write.
-Implemented by `oracles/engine/view_host.c`, `apps/quakec-engine` and `xtask/src/view_diff.rs`.
+Implemented by `oracles/engine/view_host.c`, `oracles/hexen2/view_host.c`, `apps/quakec-engine`
+and `xtask/src/view_diff.rs`.
 
 The two renderers are not the same program: id's draws 8-bit colour through its colour map,
 ours draws QuakeSpasm's look on the GPU (REND-13). The comparison asks whether a frame shows
@@ -201,3 +202,43 @@ The other ports run at their defaults and stay within VIEWDIFF-5's
   setting (`r_lerplightstyles 0`, `gl_zfix 0`, `r_litwater 0`; L-21 measured them as launch
   options) left every measurement on
   `lq_e0m1` unchanged.
+
+
+## VIEWDIFF-7 Hexen II
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`,
+`engine/hexen2/Makefile` (`h2`'s `SOFTOBJS` and `COMMONOBJS`), `engine/hexen2/sbar.c`
+(`Sbar_Draw`), `engine/h2shared/screen.c` (`SCR_CalcRefdef`), `engine/hexen2/net_main.c`
+(`NET_Connect`); ours: `oracles/hexen2/view_host.c`, `xtask/src/view_diff.rs` (`ViewGame`).
+
+### Behaviour
+
+- **VIEWDIFF-7.1** `cargo xtask view-diff --game hexen2` holds the host's Hexen II
+  (`--definition hexen2`) to uHexen2's whole software engine, `hexen2-view-oracle`, on the same
+  scripts (VIEWDIFF-1). The oracle compiles uHexen2's files unchanged with its own headers and
+  runs on our system, video and sound drivers, as the view oracle does on id's engine
+  (VIEWDIFF-2.1, VIEWDIFF-1.3). uHexen2 writes its configuration and level states into the game
+  folder, so the oracle reads a copy of the install's `data1`, the Hexen II server oracle's
+  under `target/oracles/work`, as its `-basedir`; the install is only read. Its clock moves a
+  frame of 1/72 of a second at each frame and a millisecond each time it is read within one:
+  `NET_Connect` searches for local servers by reading the clock until 1.5 seconds pass, and a
+  clock that only frames moved would never get there. The host takes no `--protocol`: Hexen II
+  speaks its own (H2-18). Hexen II's game data has no licence to share, so the comparison runs
+  where an install is, not in CI.
+- **VIEWDIFF-7.2** The oracle sets `viewsize 130`, not 120, with `crosshair 0`,
+  `r_drawviewmodel 0` and `con_notifytime 0` at each `place`: Hexen II's view is the whole frame
+  from 110 up (`SCR_CalcRefdef`: "`if (scr_viewsize.integer >= 110 || cl.intermission) sb_lines
+  = 0;`"), but at 120 `Sbar_Draw` still draws the small full-screen bar ("`if (BarHeight < 0 &&
+  scr_viewsize.integer <= 120)`" calls `DrawFullScreenInfo`), and at 130, its largest, nothing on
+  the screen. The client's files that call `rand` are `cl_effect.c`, `cl_main.c`, `cl_parse.c`,
+  `cl_tent.c`, `menu.c`, `r_part.c`, `h2shared/draw.c` and `h2shared/snd_dma.c` (VIEWDIFF-2.3).
+- **VIEWDIFF-7.3** With no `--map` the routes are the 42 maps of `data1`'s paks; the mission
+  pack's are named with `--map` and `-portals`. A route's start is read through Hexen II's search
+  path (H2-8) from its BSP's 80-byte models (H2-10.1). Hexen II's tolerances are a table of their
+  own, between the `view-diff hexen2` markers below, read as VIEWDIFF-5.2 reads Quake's.
+
+<!-- view-diff hexen2 -->
+| Map | Frame | Brightness | Sound | Why |
+| --- | --- | --- | --- | --- |
+| `*` | 6 | 0.15 | 0.35 | |
+<!-- /view-diff hexen2 -->

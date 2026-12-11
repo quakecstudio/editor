@@ -1082,7 +1082,8 @@ impl Args {
         };
         let palette = Palette::read(&read("gfx/palette.lmp")?)
             .map_err(|e| Error::Load(e.to_string()))?
-            .with_gamma(gamma);
+            .with_gamma(gamma)
+            .with_glowing(self.definition.glowing_colours());
         let name = format!("maps/{map}.bsp");
         let bytes = read(&name)?;
         // H2-10.1: Hexen II's maps are BSP29 with eight hulls in each model.

@@ -778,7 +778,10 @@ impl World {
             Game::Quake | Game::Hexen2 => ModelChecks::default(),
             Game::QuakeWorld => ModelChecks::read(&files)?,
         };
-        let messages = ServerMessages::new(bsp, progs.header().crc, maxplayers, game);
+        // PROGS-6.2, H2-13.5: the serverinfo prints `pr_crc`, the CRC of the whole file
+        // (PROGS-6.1), not the header's.
+        let file_crc = i32::from(crc_block(progs.bytes()));
+        let messages = ServerMessages::new(bsp, file_crc, maxplayers, game);
         // QW-22.4: QuakeWorld's clients go on in their slots; the parms stay for `restart`.
         let mut carried = options.carried;
         let kept = carried.as_mut().and_then(|parms| parms.quakeworld.take());
