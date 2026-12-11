@@ -262,12 +262,12 @@ The other ports run at their defaults and stay within VIEWDIFF-5's
 | --- | --- | --- | --- | --- |
 | `*` | 6 | 0.15 | 0.35 | |
 | `demo3` | 8 | 0.15 | 0.35 | the ahead shot looks down a long corridor, id's software engine point-sampled and ours filtered `GL_LINEAR` (REND-3.3) (6.62 measured) |
-| `village1` | 6 | 0.3 | 0.35 | the behind shot looks at doors with `abslight` 0.3, which uHexen2's software build lights from `blocklights = (255-abslight)<<VID_CBITS`, about 0.62 of full, and the GL build, as ours, at 0.3 (H2-22.14; 0.717 measured) |
-| `rider1a` | 12 | 0.25 | 0.35 | Famine's level flashes red at another time in each, frames 174 to 204 in the oracle and 210 to 216 in ours (9.37 and 0.813 measured) |
+| `village1` | 6 | 0.3 | 0.35 | the behind shot looks at doors with `abslight` 0.3, which the GL build and ours light at "`(float)e->abslight / 255.0f`" (H2-22.14), as Raven's own GL build does (videogamepreservation/hexen2@eac5fd50832ce2509226761b3b1a387c468e7a50, `H2MP/code/gl_rsurf.c`, "`intensity = ( float )currententity->abslight / 255.0f;`"), and the software oracle from "`light = (255-currententity->abslight)<<VID_CBITS;`" (`R_SURF.C`; 0.717 measured) |
+| `rider1a` | 12 | 0.25 | 0.35 | Famine, in sight of the start, picks her attack at random (`gamecode/hc/h2/famhorse.hc`: "`if (random() < 0.5)`" and the like): in the run the oracle's fires three missiles, each hurting `random(8,16)`, and ours pulls with the beam, hurting 2 once a second, so the damage tint differs in time, strength and length; `sim-diff` finds the two servers the same on all 540 frames of `demo1.route` here (9.37 and 0.813 measured) |
 | `meso5` | 10 | 0.15 | 0.35 | a monster stands in the ahead shot's doorway, moving at another time in each (VIEWDIFF-5.3; 8.17 measured) |
 | `meso9` | 10 | 0.15 | 0.35 | the behind shot looks at lava, warped by the software build's `D_DrawTurbulent8Span` and by ours as the GL build's (7.94 measured) |
 | `egypt3` | 14 | 0.15 | 0.35 | the behind shot looks at a `light_torch_eqypt`'s glow, which the GL build and ours draw (H2-22.11) and the software build does not (11.18 measured) |
 | `romeric6` | 8 | 0.15 | 0.35 | the ahead shot looks along a floor, point-sampled in the oracle and filtered in ours (REND-3.3; 7.11 measured) |
-| `romeric7` | 18 | 0.5 | 0.35 | the player is hurt at the start and the damage flash falls at another time in each (15.92 and 0.547 ahead, 11.82 behind measured) |
+| `romeric7` | 18 | 0.5 | 0.35 | four `monster_spider_red_large` within 400 units of the start bite the player at random times, so the damage tint falls at other times in each (VIEWDIFF-5.3); `sim-diff` finds the two servers the same on 400 frames standing at the start and on `demo1.route`'s 540 (15.92 and 0.547 ahead, 11.82 behind measured) |
 | `ravdm4` | 10 | 0.15 | 0.35 | the ahead shot looks at a floor decal, point-sampled in the oracle and filtered in ours (REND-3.3; 8.13 measured) |
 <!-- /view-diff hexen2 -->

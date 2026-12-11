@@ -187,8 +187,10 @@ impl Game {
         };
         // QW-1.1: qwsv reads `qwprogs.dat` from `qw`, id's QuakeWorld QuakeC in the asset cache
         // (`oracles/README.md`, "The QuakeWorld server oracle").
+        // H2-2.4: Hexen II's server reads the program `maplist.txt` names for the map.
         let progs = match server {
-            Server::Quake | Server::Hexen2 => read("progs.dat")?,
+            Server::Quake => read("progs.dat")?,
+            Server::Hexen2 => read(&vfs.hexen2_progs(map))?,
             Server::QuakeWorld => {
                 let path = corpus::asset_cache()
                     .ok_or("no asset cache: set QS_TEST_ASSETS")?
