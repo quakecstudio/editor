@@ -118,7 +118,7 @@ id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d` does it in `WinQuak
   settings come after the text, as `stuffcmds` does. A
   headless host (`--headless`, a view script, `--timerefresh`) runs none, so a scenario starts
   from the defaults. id1's `quake.rc` runs `default.cfg`, `config.cfg` and `autoexec.cfg`;
-  `config.cfg` is the host's own (INPUT-4.4), not the game directory's, which another engine
+  `config.cfg` is the host's own (INPUT-4.5), not the game directory's, which another engine
   wrote for itself.
 - **INPUT-3.4** QuakeSpasm's `IN_MouseMove` drops the motion while the keys are not the
   game's (`key_dest != key_game`); so does the host, which also frees the mouse then.
@@ -149,9 +149,12 @@ id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d` does it in `WinQuak
   by INPUT-4.3.
 - **INPUT-4.3** **Withdrawn** 2026-11-11: the host's executable is now `quakec-engine`, and its
   file is named after it; replaced by INPUT-4.4.
-- **INPUT-4.4** The host keeps its configuration in `quakec-engine.cfg` in its config
-  directory (`qs-paths`), written there on exit and never to the game's directory. To the
-  host's console that file is `config.cfg`: `exec config.cfg`, as `quake.rc` runs it, reads
-  it, or nothing before the host has written one. The game directory's `config.cfg` is the
-  saved state of whichever engine last played there, with that engine's bindings, and is not
-  read.
+- **INPUT-4.4** **Withdrawn** 2026-12-11: each game now has its own file; replaced by
+  INPUT-4.5.
+- **INPUT-4.5** The host keeps each game's configuration in a file of its own in its config
+  directory (`qs-paths`): Quake's in `quakec-engine.cfg`, QuakeWorld's in
+  `quakec-engine-quakeworld.cfg` and Hexen II's in `quakec-engine-hexen2.cfg` (H2-26.2),
+  written there on exit and never to the game's directory. To the host's console the game's
+  file is `config.cfg`: `exec config.cfg`, as `quake.rc` and `hexen.rc` run it, reads it, or
+  nothing before the host has written one. The game directory's `config.cfg` is the saved
+  state of whichever engine last played there, with that engine's bindings, and is not read.

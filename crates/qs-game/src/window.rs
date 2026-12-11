@@ -30,7 +30,7 @@ use qs_sim::keys::{Bindings, K_ESCAPE, key_name};
 use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
 
 use crate::Error;
-use crate::args::Args;
+use crate::args::{Args, GameMenu};
 use crate::audio::Audio;
 use crate::bridge::Bridge;
 use crate::clock::{ClockSettings, FramePace, HostClock};
@@ -1075,6 +1075,8 @@ impl Viewer {
                             self.dest = self.console.toggle(self.dest, Connection::Connected)
                         }
                         KeyDest::Menu => self.menu_key(MenuKey::Escape),
+                        // H2-26.4: no menu yet for Hexen II.
+                        KeyDest::Game if self.args.definition.menu() == GameMenu::Unported => {}
                         KeyDest::Game => self.dest = self.menu.toggle(self.dest),
                     }
                 }
@@ -1307,6 +1309,19 @@ impl Viewer {
                 // `M_ToggleMenu_f`: from the console, the console's toggle (MENU-1.1).
                 ClientCommand::ToggleMenu if self.dest == KeyDest::Console => {
                     self.console.toggle(self.dest, Connection::Connected)
+                }
+                // H2-26.4: with no menu for the game, every menu command leaves the keys be.
+                ClientCommand::ToggleMenu
+                | ClientCommand::MenuMain
+                | ClientCommand::MenuSinglePlayer
+                | ClientCommand::MenuLoad
+                | ClientCommand::MenuSave
+                | ClientCommand::MenuOptions
+                | ClientCommand::Help
+                | ClientCommand::MenuQuit
+                    if self.args.definition.menu() == GameMenu::Unported =>
+                {
+                    self.dest
                 }
                 ClientCommand::ToggleMenu => self.menu.toggle(self.dest),
                 ClientCommand::MenuMain => self.menu.main(),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Raven's newer alias models, `RAPO`, as uHexen2's `Mod_LoadAliasModelNew` reads them
-//! (H2-10.6 to H2-10.8).
+//! (H2-10.6 to H2-10.8), and Hexen II's checks of both formats (H2-10.9).
 
 use super::super::fixtures::{MdlSpec, RavenSpec};
 use super::super::*;
@@ -74,7 +74,7 @@ fn hexen2_reads_ravens_format_and_quake_does_not() {
 }
 
 // spec H2-10.7: `num_st_verts` texture coordinates are read, not `numverts`; a count below 0
-// is refused, and one over 2000 where id's limits are checked
+// is refused, and one over 2000 where id's limits are checked, 2000 itself read
 #[test]
 fn ravens_texture_coordinates_are_counted_apart() {
     let mdl = hexen2(&MdlSpec::raven()).unwrap();
@@ -112,11 +112,16 @@ fn ravens_texture_coordinates_are_counted_apart() {
         hexen2(&count(-1)).unwrap_err().message("models/ball.mdl"),
         "model models/ball.mdl has -1 texture coordinates, which is invalid"
     );
+    let at_limit = MdlSpec {
+        stverts: vec![[0, 0, 0]; 2000],
+        ..MdlSpec::raven()
+    };
+    assert_eq!(hexen2(&at_limit).unwrap().stverts.len(), 2000);
 }
 
-// spec H2-10.8: a triangle's vertices and texture coordinates are each three shorts; the
-// skin's s is the coordinate the triangle names; an index past its count is refused, a
-// short of 0xffff being -1
+// spec H2-10.8: a triangle's vertices and texture coordinates are each three unsigned shorts;
+// the skin's s is the coordinate the triangle names; an index past its count is refused, 0xffff
+// being 65535; a triangle cut off within a short is cut off
 #[test]
 fn ravens_triangles_name_their_own_coordinates() {
     let mdl = hexen2(&MdlSpec::raven()).unwrap();
@@ -145,12 +150,89 @@ fn ravens_triangles_name_their_own_coordinates() {
         error.message("models/ball.mdl"),
         "model models/ball.mdl: triangle 0 names a texture coordinate that does not exist"
     );
-    let negative = MdlSpec {
+    let past_vertices = MdlSpec {
         triangles: vec![[1, 0, 0xffff, 2]],
         ..MdlSpec::raven()
     };
     assert_eq!(
-        hexen2(&negative),
+        hexen2(&past_vertices),
+        Err(MdlError::BadVertexIndex { triangle: 0 })
+    );
+    let high = MdlSpec {
+        stverts: vec![[0, 0, 0]; 0x1_0000],
+        raven: Some(RavenSpec {
+            num_st_verts: None,
+            stindex: vec![[0xffff, 0x8000, 0]],
+        }),
+        ..MdlSpec::raven()
+    };
+    let mdl = read(&high, IdLimits::Unchecked, MdlRules::Hexen2).unwrap();
+    assert_eq!(mdl.triangles[0].stindex, [0xffff, 0x8000, 0], "unsigned");
+    let bytes = MdlSpec {
+        frames: Vec::new(),
+        numframes: Some(1),
+        ..MdlSpec::raven()
+    }
+    .build();
+    let cut = &bytes[..bytes.len() - 1];
+    assert!(matches!(
+        Mdl::read_for(cut, IdLimits::Checked, MdlRules::Hexen2),
+        Err(MdlError::Truncated { .. })
+    ));
+}
+
+// spec H2-10.9: under Hexen II's rules, both formats check numframes with the header, before
+// the skins; neither refuses a skin width not a multiple of 4; id's indices are truncated to
+// unsigned shorts; Quake's rules keep MDL-1.4's order and checks
+#[test]
+fn hexen2s_rules_check_both_formats_as_uhexen2() {
+    let header_only = |spec: MdlSpec| spec.build()[..MDL_HEADER_SIZE].to_vec();
+    let no_frames = header_only(MdlSpec {
+        numframes: Some(0),
+        ..MdlSpec::default()
+    });
+    assert_eq!(
+        Mdl::read_for(&no_frames, IdLimits::Checked, MdlRules::Hexen2),
+        Err(MdlError::InvalidFrameCount { numframes: 0 })
+    );
+    assert!(matches!(
+        Mdl::read_for(&no_frames, IdLimits::Checked, MdlRules::Quake),
+        Err(MdlError::Truncated { .. })
+    ));
+    let raven_no_frames = MdlSpec {
+        numframes: Some(0),
+        ..MdlSpec::raven()
+    }
+    .build()[..MDL_H2_HEADER_SIZE]
+        .to_vec();
+    assert_eq!(
+        Mdl::read_for(&raven_no_frames, IdLimits::Checked, MdlRules::Hexen2),
+        Err(MdlError::InvalidFrameCount { numframes: 0 })
+    );
+    for spec in [MdlSpec::default(), MdlSpec::raven()] {
+        let narrow = MdlSpec {
+            skinwidth: 6,
+            ..spec
+        };
+        assert_eq!(hexen2(&narrow).unwrap().header.skinwidth, 6);
+    }
+    let narrow = MdlSpec {
+        skinwidth: 6,
+        ..MdlSpec::default()
+    };
+    assert_eq!(
+        read(&narrow, IdLimits::Checked, MdlRules::Quake),
+        Err(MdlError::SkinWidth)
+    );
+    let wide = MdlSpec {
+        triangles: vec![[1, 0, 0x1_0001, -0x1_0000 + 2]],
+        ..MdlSpec::default()
+    };
+    let mdl = hexen2(&wide).unwrap();
+    assert_eq!(mdl.triangles[0].vertindex, [0, 1, 2]);
+    assert_eq!(mdl.triangles[0].stindex, [0, 1, 2]);
+    assert_eq!(
+        read(&wide, IdLimits::Checked, MdlRules::Quake),
         Err(MdlError::BadVertexIndex { triangle: 0 })
     );
 }

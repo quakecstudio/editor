@@ -814,13 +814,23 @@ names; the sizes and MD5 checksums in the comments beside `pakdata`, `demo_pakda
   We refuse both as undefined: a count below 0 always, one over 2000 where id's limits are
   checked (MDL-6).
 - **H2-10.8** A `dnewtriangle_t` is "`int facesfront; unsigned short vertindex[3]; unsigned
-  short stindex[3];`", each index read as "`LittleShort (pintriangles[i].vertindex[j])`" and
-  "`LittleShort (pintriangles[i].stindex[j])`", signed, so 0xffff is -1. A triangle names
-  its texture coordinate apart from its vertex; id's format's loader sets "`triangles[i].stindex[j]
-  = triangles[i].vertindex[j];`", and the mesh builder reads `stindex` for the skin's s and t
-  in both (`StripLength`, "`stripstverts[0] = last->stindex[(startv)%3];`"). An index not
-  below `num_st_verts` is not checked and reads past the coordinates; we refuse it as
-  undefined.
+  short stindex[3];`", each index read with "`LittleShort (pintriangles[i].vertindex[j])`" and
+  "`LittleShort (pintriangles[i].stindex[j])`" into `gl_model.h`'s `mtriangle_t`, whose
+  "`unsigned short vertindex[3]; unsigned short stindex[3];`" keep it unsigned, so 0xffff is
+  65535. A triangle names its texture coordinate apart from its vertex; id's format's loader
+  sets "`triangles[i].stindex[j] = triangles[i].vertindex[j];`", and the mesh builder reads
+  `stindex` for the skin's s and t in both (`StripLength`, "`stripstverts[0] =
+  last->stindex[(startv)%3];`"). An index not below `num_st_verts` is not checked and reads
+  past the coordinates; we refuse it as undefined.
+- **H2-10.9** Hexen II's loaders check an alias model's header in their own order, the same in
+  both: after the version, "`if (pheader->skinheight > MAX_SKIN_HEIGHT)`", "`if
+  (pheader->numverts <= 0)`", "`if (pheader->numverts > MAXALIASVERTS)`", "`if
+  (pheader->numtris <= 0)`" and "`if (numframes < 1) Sys_Error ("%s: Invalid # of frames:
+  %d", __thisfunc__, numframes);`", before the skins, where id's checks the frames after the
+  triangles (MDL-1.4). Neither has id's `skinwidth & 3` check, so a skin width not a multiple
+  of 4 loads. id's format's indices are stored as `mtriangle_t`'s, "`triangles[i].vertindex[j]
+  = (unsigned short)LittleLong (pintriangles[i].vertindex[j]);`", the `int` truncated to its
+  low 16 bits. Quake's loader keeps MDL-1.4's checks and order.
 
 ### Constants
 
@@ -1300,6 +1310,7 @@ values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything e
   `SV_SpawnServer` loads the progs before it reads the map's entities, so `worldspawn` sees
   the class: the mission pack's `world.hc` stops the map with "`You must choose a
   playerclass!`" when it is 0. A 1.11 progs has no such global, and nothing is written.
+
 ## H2-14 Monster movement and the world's builtins
 
 **Source:** `engine/hexen2/sv_move.c`, `SV_CheckBottom`, `set_move_trace`, `SV_movestep`,
@@ -2644,18 +2655,26 @@ INPUT-3 and INPUT-4's; these statements say where Hexen II's differ.
   that order, as uHexen2's `gamecode/res/h2/hexen.rc` does; the mission pack's own
   `portals/hexen.rc` runs `menu_main` last, after `stuffcmds`. A windowed host so opens the
   main menu at its start.
-- **H2-26.2** Each game keeps its own configuration file in the host's config directory:
-  Quake's `quakec-engine.cfg` (INPUT-4.4), QuakeWorld's `quakec-engine-quakeworld.cfg` and
-  Hexen II's `quakec-engine-hexen2.cfg`, each `config.cfg` to that game's console as INPUT-4.4
-  says. A configuration is one game's bindings and settings: Hexen II's `default.cfg` binds
-  commands Quake's console does not have (`+crouch`, `invuse`, `+showinfo`), and one shared
-  file would hand each game the other's `unbindall` and bindings.
+- **H2-26.2** Hexen II's configuration is a file of its own, `quakec-engine-hexen2.cfg` in the
+  host's config directory (INPUT-4.5), `config.cfg` to its console. A configuration is one
+  game's bindings and settings: Hexen II's `default.cfg` binds commands Quake's console does
+  not have (`+crouch`, `invuse`, `+showinfo`), and a file shared with Quake would hand each
+  game the other's `unbindall` and bindings.
 - **H2-26.3** Under a look with a native 2D layer (INPUT-3.5), Hexen II's `default.cfg` is the
   game's own followed by the host's bindings: "`bind w +forward`", "`bind s +back`", "`bind a
-  +moveleft`", "`bind d +moveright`", "`bind e +moveup`", "`bind SPACE +jump`", "`bind c
-  +crouch`", "`bind MOUSE1 +attack`" and "`+mlook`". They take the keys the game's file binds
-  otherwise ("`bind a +lookup`", "`bind d +moveup`", "`bind c +movedown`", "`bind SPACE
-  +crouch`"), as QuakeSpasm's look moves Quake's movement to W, A, S and D (INPUT-3.5), and
-  keep every other binding of the game's: the arrows, the inventory, the weapons, the status
-  bar's keys and `\`'s "`impulse 44`", which drops an item. Under GLQuake's look the game's
-  `default.cfg` is read alone.
+  +moveleft`", "`bind d +moveright`", "`bind e +moveup`", "`bind z +movedown`", "`bind SPACE
+  +jump`", "`bind c +crouch`", "`bind MOUSE1 +attack`" and "`+mlook`". They take the keys the
+  game's file binds otherwise ("`bind a +lookup`", "`bind d +moveup`", "`bind z +lookdown`",
+  "`bind c +movedown`", "`bind SPACE +crouch`"), as QuakeSpasm's look moves Quake's movement
+  to W, A, S and D (INPUT-3.5); mouse look stands for the two look keys, and rising and
+  sinking keep a key each. Every other binding of the game's stays: the arrows, the
+  inventory, the weapons, the status bar's keys and `\`'s "`impulse 44`", which drops an item.
+  Under GLQuake's look the game's `default.cfg` is read alone.
+- **H2-26.4** Hexen II's menu is not ported, and the host draws no menu for it: Quake's, which
+  reads pictures Hexen II's paks do not have (`gfx/mainmenu.lmp`), would take the keys with
+  nothing on the screen. So with Hexen II the menu commands (`togglemenu`, `menu_main`,
+  `menu_singleplayer`, `menu_load`, `menu_save`, `menu_options`, `help`, `menu_quit`), the
+  `menu_main` of `hexen.rc` (H2-26.1) included, and Escape in the game leave the keys where they
+  are; Escape from the console still closes it (MENU-1.1). This is a divergence from uHexen2,
+  whose `M_ToggleMenu_f` and `M_Menu_Main_f` open its own menu, and it lasts until that menu
+  is ported.

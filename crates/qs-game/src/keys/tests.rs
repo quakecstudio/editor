@@ -85,7 +85,7 @@ fn the_mouse_is_the_games_only() {
 
 // spec INPUT-3.5: default.cfg is the host's own in QuakeSpasm's look, with W, A, S and D and
 // mouse look; the game's in GLQuake's
-// spec INPUT-4.4: config.cfg is the host's own file, empty before it has written one; every
+// spec INPUT-4.5: config.cfg is the host's own file, empty before it has written one; every
 // other file is the game's
 #[test]
 fn the_console_reads_the_hosts_default_and_config() {
@@ -125,7 +125,7 @@ fn the_console_reads_the_hosts_default_and_config() {
 }
 
 // spec INPUT-4.1: unbindall, the bindings, the archived settings, then +mlook when held
-// spec INPUT-4.4: the host's own file, quakec-engine.cfg
+// spec INPUT-4.5: Quake's own file, quakec-engine.cfg
 #[test]
 fn the_configuration_is_written_as_host_writeconfiguration_writes_it() {
     assert_eq!(
@@ -143,7 +143,17 @@ fn the_configuration_is_written_as_host_writeconfiguration_writes_it() {
     assert_eq!(GameDefinition::Quake.config_file(), "quakec-engine.cfg");
 }
 
-// spec H2-26.2: each game keeps its own configuration file in the host's config directory
+// spec H2-26.4: the host has Quake's menu for Quake and QuakeWorld and none yet for Hexen II
+#[test]
+fn hexen2_has_no_menu_yet() {
+    use crate::args::GameMenu;
+    assert_eq!(GameDefinition::Quake.menu(), GameMenu::Quake);
+    assert_eq!(GameDefinition::QuakeWorld.menu(), GameMenu::Quake);
+    assert_eq!(GameDefinition::Hexen2.menu(), GameMenu::Unported);
+}
+
+// spec INPUT-4.5: each game keeps its own configuration file in the host's config directory
+// spec H2-26.2: Hexen II's is quakec-engine-hexen2.cfg
 #[test]
 fn each_game_keeps_its_own_configuration() {
     let names = [
@@ -163,7 +173,8 @@ fn each_game_keeps_its_own_configuration() {
 }
 
 // spec H2-26.3: Hexen II's default.cfg is the game's own, then the host's movement on W, A, S
-// and D, the space bar's jump, C's crouch and mouse look; GLQuake's look reads the game's alone
+// and D, E and Z, the space bar's jump, C's crouch and mouse look; GLQuake's look reads the
+// game's alone
 #[test]
 fn hexen2s_default_is_the_games_then_the_hosts_bindings() {
     let game: qs_sim::ModelFiles = std::rc::Rc::new(|name: &str| {
@@ -187,6 +198,8 @@ fn hexen2s_default_is_the_games_then_the_hosts_bindings() {
         "bind d +moveright",
         "bind SPACE +jump",
         "bind c +crouch",
+        "bind e +moveup",
+        "bind z +movedown",
         "+mlook",
     ] {
         assert!(added.lines().any(|l| l == line), "{line}");

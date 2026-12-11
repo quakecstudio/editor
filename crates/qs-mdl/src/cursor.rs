@@ -52,11 +52,11 @@ impl<'a, E> Cursor<'a, E> {
         le_i32(word, 0).ok_or_else(|| (self.truncated)(pos))
     }
 
-    /// The next little-endian 16-bit integer, as C's `LittleShort` gives it: signed.
-    pub(crate) fn short(&mut self) -> Result<i16, E> {
+    /// The next little-endian unsigned 16-bit integer, as an `unsigned short` keeps it.
+    pub(crate) fn ushort(&mut self) -> Result<u16, E> {
         let pos = self.pos;
         match *self.take(2)? {
-            [low, high] => Ok(i16::from_le_bytes([low, high])),
+            [low, high] => Ok(u16::from_le_bytes([low, high])),
             _ => Err((self.truncated)(pos)),
         }
     }

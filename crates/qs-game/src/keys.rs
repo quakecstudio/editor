@@ -168,7 +168,7 @@ pub(crate) const fn runs_binding(key: u8, dest: KeyDest) -> bool {
 /// id1's (INPUT-3.5): the movement on W, A, S and D and the mouse looking.
 pub(crate) const DEFAULT_CFG: &[u8] = br#"// QuakeC Studio's default bindings in QuakeSpasm's look (INPUT-3.5). Like QuakeSpasm's own,
 // they put the movement on W, A, S and D, the mouse on attack and the wheel on the weapons;
-// the host's own config.cfg (INPUT-4.4) and the game's autoexec.cfg run after them.
+// the host's own config.cfg (INPUT-4.5) and the game's autoexec.cfg run after them.
 unbindall
 
 bind w +forward
@@ -221,8 +221,8 @@ bind \ +mlook
 "#;
 
 /// What Hexen II's host adds after the game's own `default.cfg` in QuakeSpasm's look
-/// (H2-26.3): the movement on W, A, S and D, rising on E, jumping on the space bar, crouching
-/// on C and the mouse looking, the game's other bindings kept.
+/// (H2-26.3): the movement on W, A, S and D, rising on E and sinking on Z, jumping on the space
+/// bar, crouching on C and the mouse looking, the game's other bindings kept.
 pub(crate) const HEXEN2_DEFAULT_CFG: &[u8] = br#"
 // QuakeC Studio's bindings over Hexen II's own (H2-26.3).
 bind w +forward
@@ -230,13 +230,14 @@ bind s +back
 bind a +moveleft
 bind d +moveright
 bind e +moveup
+bind z +movedown
 bind SPACE +jump
 bind c +crouch
 bind MOUSE1 +attack
 +mlook
 "#;
 
-/// `files` as the host's console reads them (INPUT-3.5, INPUT-4.4): `config.cfg` is the
+/// `files` as the host's console reads them (INPUT-3.5, INPUT-4.5): `config.cfg` is the
 /// host's own configuration, the text `config` gives, or nothing before the host has written
 /// one; under a look with a native 2D layer, `default.cfg` is [`DEFAULT_CFG`], or for Hexen
 /// II the game's own followed by [`HEXEN2_DEFAULT_CFG`] (H2-26.3); every other file is the

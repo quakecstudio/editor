@@ -1666,7 +1666,8 @@ pub(crate) struct Entry {
 /// What QuakeWorld's `Host_Init` adds after its startup text (QW-15.11).
 const WARNCMD_ON: &[u8] = b"\ncl_warncmd 1\n";
 
-/// Whether a new host runs `quake.rc` before its first map's settings are read (INPUT-3.7).
+/// Whether a new host runs its game's startup script before its first map's settings are read
+/// (INPUT-3.7, H2-26.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Startup {
     /// The game's startup script, `exec quake.rc` as QuakeSpasm's `Host_Init` runs it or

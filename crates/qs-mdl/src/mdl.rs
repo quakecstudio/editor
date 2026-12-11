@@ -7,7 +7,9 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/anorms.h, r_avertexnormals
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/gl_model.c, Mod_LoadAliasModel, Mod_LoadAliasModelNew, Mod_LoadAliasFrame, Mod_LoadAliasGroup, R_AliasTransformVector
 
-//! Alias models: id's `.mdl` files, read as `Mod_LoadAliasModel` reads them (MDL-1 to MDL-5).
+//! Alias models: id's `.mdl` files, read as `Mod_LoadAliasModel` reads them (MDL-1 to MDL-5),
+//! and under Hexen II's rules Raven's `RAPO` files too, as uHexen2's `Mod_LoadAliasModelNew`
+//! reads them (H2-10.6 to H2-10.9).
 
 #[cfg(test)]
 mod fixtures;
@@ -550,6 +552,10 @@ impl MdlFrame<'_> {
 const WORD_BYTES: usize = 4;
 /// The bits of `skinwidth` that make it not a multiple of 4 (MDL-1.4).
 const SKIN_WIDTH_UNALIGNED: i32 = 3;
+
+/// The bits an `unsigned short` keeps of an `int`: uHexen2's `(unsigned short)LittleLong
+/// (...)` of an id-format triangle's index (H2-10.9).
+const UNSIGNED_SHORT_BITS: i32 = 0xffff;
 /// The corners of a triangle, each a vertex's index (MDL-4.3).
 const TRIANGLE_CORNERS: usize = 3;
 
@@ -594,8 +600,33 @@ pub enum MdlRules {
     #[default]
     Quake,
     /// uHexen2's `Mod_LoadModel`: `Mod_LoadAliasModelNew` for `RAPO`, `Mod_LoadAliasModel`
-    /// for `IDPO`.
+    /// for `IDPO`, both with Hexen II's checks (H2-10.9).
     Hexen2,
+}
+
+impl MdlRules {
+    /// Whether `numframes` is checked with the header, before the skins, as both of uHexen2's
+    /// loaders do, rather than after the triangles, as id's does (MDL-1.4, H2-10.9).
+    const fn frames_checked_first(self) -> bool {
+        matches!(self, Self::Hexen2)
+    }
+
+    /// Whether a `skinwidth` not a multiple of 4 is refused: id's check, which neither of
+    /// uHexen2's loaders makes (MDL-1.4, H2-10.9).
+    const fn checks_skin_width(self) -> bool {
+        matches!(self, Self::Quake)
+    }
+
+    /// A triangle's index as read: id's `int` under Quake's rules; under Hexen II's, the
+    /// `unsigned short` uHexen2's `mtriangle_t` keeps, Raven's read as one and id's
+    /// truncated to one (H2-10.8, H2-10.9).
+    fn index(self, format: MdlFormat, cursor: &mut Cursor<'_>) -> Result<i32, MdlError> {
+        Ok(match (format, self) {
+            (MdlFormat::Raven, _) => i32::from(cursor.ushort()?),
+            (MdlFormat::Id, Self::Quake) => cursor.int()?,
+            (MdlFormat::Id, Self::Hexen2) => cursor.int()? & UNSIGNED_SHORT_BITS,
+        })
+    }
 }
 
 /// A file's format: id's `mdl_t` and `dtriangle_t`, or Raven's `newmdl_t` and
@@ -735,7 +766,8 @@ pub struct Mdl<'a> {
     pub header: MdlHeader,
     /// `numskins` skin entries.
     pub skins: Vec<MdlSkin<'a>>,
-    /// `numverts` texture coordinates.
+    /// The texture coordinates: `numverts` of them in id's format, `num_st_verts` in Raven's
+    /// (H2-10.7). A triangle names its own by [`Triangle::stindex`].
     pub stverts: Vec<StVert>,
     /// `numtris` triangles.
     pub triangles: Vec<Triangle>,
@@ -784,7 +816,8 @@ impl<'a> Mdl<'a> {
 
     /// [`Mdl::read_with`] by `rules`' loader: under Hexen II's, Raven's newer format too,
     /// `Mod_LoadAliasModelNew`, whose texture coordinates are counted apart from the
-    /// vertices and named by each triangle's own indices (H2-10.6 to H2-10.8).
+    /// vertices and named by each triangle's own indices (H2-10.6 to H2-10.8), and both
+    /// formats checked as uHexen2's loaders check them (H2-10.9).
     ///
     /// # Errors
     ///
@@ -838,7 +871,18 @@ impl<'a> Mdl<'a> {
         if header.numtris <= 0 {
             return Err(MdlError::NoTriangles);
         }
-        if header.skinwidth & SKIN_WIDTH_UNALIGNED != 0 {
+        let frame_count = || {
+            count(
+                header.numframes,
+                MdlError::InvalidFrameCount {
+                    numframes: header.numframes,
+                },
+            )
+        };
+        if rules.frames_checked_first() {
+            frame_count()?;
+        }
+        if rules.checks_skin_width() && header.skinwidth & SKIN_WIDTH_UNALIGNED != 0 {
             return Err(MdlError::SkinWidth);
         }
         let numskins = count(
@@ -897,12 +941,8 @@ impl<'a> Mdl<'a> {
         let mut triangles = Vec::new();
         for triangle in 0..numtris {
             let facesfront = cursor.int()?;
-            // H2-10.8: Raven's indices are `unsigned short`s read by `LittleShort`, signed.
             let mut index = |below: usize, error: MdlError| {
-                let value = match format {
-                    MdlFormat::Id => cursor.int()?,
-                    MdlFormat::Raven => i32::from(cursor.short()?),
-                };
+                let value = rules.index(format, &mut cursor)?;
                 usize::try_from(value)
                     .ok()
                     .filter(|&value| value < below)
@@ -928,12 +968,7 @@ impl<'a> Mdl<'a> {
                 stindex,
             });
         }
-        let numframes = count(
-            header.numframes,
-            MdlError::InvalidFrameCount {
-                numframes: header.numframes,
-            },
-        )?;
+        let numframes = frame_count()?;
         let mut frames = Vec::new();
         for _ in 0..numframes {
             let frame_type = cursor.int()?;

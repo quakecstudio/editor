@@ -259,13 +259,22 @@ impl GameDefinition {
         }
     }
 
-    /// The host's own configuration file for the game, in its config directory (INPUT-4.4):
+    /// The host's own configuration file for the game, in its config directory (INPUT-4.5):
     /// each game keeps its bindings and settings apart (H2-26.2).
     pub const fn config_file(self) -> &'static str {
         match self {
             Self::Quake => "quakec-engine.cfg",
             Self::QuakeWorld => "quakec-engine-quakeworld.cfg",
             Self::Hexen2 => "quakec-engine-hexen2.cfg",
+        }
+    }
+
+    /// The menu the host draws for the game (H2-26.4): Quake's for Quake and QuakeWorld, none
+    /// yet for Hexen II, whose own is not ported.
+    pub const fn menu(self) -> GameMenu {
+        match self {
+            Self::Quake | Self::QuakeWorld => GameMenu::Quake,
+            Self::Hexen2 => GameMenu::Unported,
         }
     }
 
@@ -276,6 +285,16 @@ impl GameDefinition {
             .ok()
             .map(|dirs| dirs.config().join(self.config_file()))
     }
+}
+
+/// Which menu the host has for a game (H2-26.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameMenu {
+    /// Quake's menu, MENU-1 to MENU-9.
+    Quake,
+    /// None: the menu commands and Escape in the game leave the keys where they are, rather
+    /// than open a menu the game has no pictures for.
+    Unported,
 }
 
 /// What `--bot-skill` takes (BOT-1.4).
