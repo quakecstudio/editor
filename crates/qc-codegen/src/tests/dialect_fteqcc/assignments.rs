@@ -632,10 +632,9 @@ fn compound_assignments_lower() {
          float(float x) rf = #10; typedef struct { float a, b; } st; st sa[2]; st s;\n\
          void() t8 = { r(2).fl += rf(1); }; void() t9 = { e.fv[1] += 2; };\n\
          void() t10 = { sa[1].b += 2; s.b += 2; v += '0 0 0'; };\n";
-    // The fte target clears in place by a statement the check does not hold yet.
-    for (pragma, lowered) in [("#pragma target fte", 9), ("#pragma target standard", 10)] {
+    for pragma in ["#pragma target fte", "#pragma target standard"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
-        assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
+        assert_eq!(report.lowered, 10, "{pragma}: {report:?}");
     }
 }
 
@@ -682,5 +681,38 @@ fn a_target_in_parentheses_is_the_target_it_holds() {
     assert_eq!(
         update,
         [op(Opcode::LoadF), op(AddF), address, storep, op(Done)]
+    );
+}
+
+// spec DIFF-14.13: on a Hexen II target a float's bit clear that is not a field clears the
+// definition in place with `BITCLRSTORE_F`, the mask first, and its value is the definition,
+// stored back to itself and then wherever the assignment's value goes
+#[test]
+fn a_hexen2_bit_clear_has_the_cleared_definition_for_its_value() {
+    let out = fte_progs(
+        "#pragma target hexen2\nfloat flags; float r;\n\
+         void() f = { flags (-) 4; };\nvoid() h = { r = (flags (-) 4); };\n",
+    );
+    let (flags, r, four) = (
+        global(&out, "flags"),
+        global(&out, "r"),
+        immediate(&out, 4.0),
+    );
+    let clear = Statement {
+        op: u32::try_from(Op::BitclrstoreF.number()).unwrap(),
+        a: four,
+        b: flags,
+        c: flags,
+    };
+    let done = st(Done, 0, 0, 0);
+    assert_eq!(body(&out, "f"), [clear, st(StoreF, flags, flags, 0), done]);
+    assert_eq!(
+        body(&out, "h"),
+        [
+            clear,
+            st(StoreF, flags, flags, 0),
+            st(StoreF, flags, r, 0),
+            done
+        ]
     );
 }

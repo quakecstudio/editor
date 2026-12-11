@@ -13,8 +13,8 @@ use qs_wad::WadError;
 
 use crate::fixtures::{MemFs, pak, pak_with_extra, pop_lmp, unmodified_pak, wad, zip};
 use crate::{
-    Element, FS_GAMENAME, FS_POP_PATH, FS_POP_SIZE, FS_POP_TABLE, FileRef, Location, QW_GAMENAME,
-    Registration, Vfs, VfsError, is_single_filename,
+    Element, FS_GAMENAME, FS_POP_PATH, FS_POP_SIZE, FS_POP_TABLE, FileRef, GameEdition, Location,
+    QW_GAMENAME, Registration, Vfs, VfsError, is_single_filename,
 };
 
 /// No command-line arguments.
@@ -971,6 +971,14 @@ fn the_registered_setting_follows_the_game() {
     assert_eq!(Registration::Registered.cvar(), "1");
     assert_eq!(Registration::Shareware.cvar(), "0");
     assert_eq!(Registration::default(), Registration::Shareware);
+    assert_eq!(
+        GameEdition::Quake(Registration::Registered).settings(),
+        [("registered", "1")]
+    );
+    assert_eq!(GameEdition::default().settings(), [("registered", "0")]);
+    let fs = spec_tree("/q");
+    let vfs = Vfs::new(fs, &["-basedir", "/q"], ".").unwrap();
+    assert_eq!(vfs.edition(), GameEdition::Quake(vfs.registration()));
 }
 
 /// The spec tree with a `qw` directory and its pack, and a `fortress` game directory.

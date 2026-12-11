@@ -11,6 +11,8 @@
     reason = "test code: a failed lookup is a test failure"
 )]
 
+mod hexen2;
+
 use crate::math;
 use crate::table::{self, BUILTIN_MAX_NUMBER, Class};
 use qc_vm::convert::float_to_int;
@@ -652,6 +654,34 @@ mod mock_engine {
         assert!(cvars.set("sv_gravity", "-2.5x"));
         assert_eq!(cvars.value("sv_gravity"), Some(-2.5));
         assert_eq!(cvars.value("nope"), None);
+    }
+
+    // spec H2-2.5: Hexen II's settings are Quake's four and `randomclass`, `registered`,
+    // `oem` and the effect settings, 0; its table has 114 builtins under either profile
+    #[test]
+    fn hexen2_settings_and_builtin_table() {
+        use crate::mock::EngineProfile;
+        let game = qc_progs::Game::Hexen2;
+        let cvars = Cvars::of(game);
+        for (name, text) in [
+            ("skill", "1"),
+            ("deathmatch", "0"),
+            ("coop", "0"),
+            ("teamplay", "0"),
+            ("randomclass", "0"),
+            ("sv_ce_scale", "0"),
+            ("sv_ce_max_size", "0"),
+            ("registered", "0"),
+            ("oem", "0"),
+        ] {
+            assert_eq!(cvars.text(name), Some(text), "{name}");
+        }
+        assert_eq!(cvars.sets("randomclass"), Some(0));
+        assert_eq!(cvars.sets("oem"), Some(0));
+        assert_eq!(Cvars::of(qc_progs::Game::Quake).text("randomclass"), None);
+        for profile in [EngineProfile::Id, EngineProfile::VkQuake] {
+            assert_eq!(profile.builtin_limit(game), Some(114), "{profile:?}");
+        }
     }
 
     // spec QW-9.4: each set of a setting counts, whatever its text; QuakeWorld's settings start

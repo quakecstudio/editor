@@ -23,7 +23,7 @@ use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::Etype;
 use qs_bridge::{ErrorCode, Host as _, Id, Message, RpcError, Session, check_schema};
 use qs_bsp::{
-    BSP_HEADER_LUMPS, BSP_MAX_MAP_HULLS, BSP_NUM_AMBIENTS, Bsp, BspVersion, ClipNode, Leaf, Lump,
+    BSP_HEADER_LUMPS, BSP_HEADNODE_SLOTS, BSP_NUM_AMBIENTS, Bsp, BspVersion, ClipNode, Leaf, Lump,
     Model, Node, Plane,
 };
 use qs_sim::debug::{BreakpointEdit, Debugger, resolve};
@@ -156,6 +156,7 @@ fn leaf(contents: i32) -> Leaf {
 pub(crate) fn floor(entities: &'static [u8]) -> Bsp<'static> {
     Bsp {
         version: BspVersion::Bsp29,
+        format: qs_bsp::BspFormat::Quake,
         lumps: [Lump::default(); BSP_HEADER_LUMPS],
         bytes: &[],
         entity_lump: entities,
@@ -186,7 +187,7 @@ pub(crate) fn floor(entities: &'static [u8]) -> Bsp<'static> {
             mins: [-1000.0; 3],
             maxs: [1000.0; 3],
             origin: [0.0; 3],
-            headnode: [0; BSP_MAX_MAP_HULLS],
+            headnode: [0; BSP_HEADNODE_SLOTS],
             visleafs: 0,
             firstface: 0,
             numfaces: 0,
@@ -1827,6 +1828,8 @@ fn a_breakpoint_in_a_spawn_function_stops_the_next_level() {
         carried: None,
         host: world.host_state(),
         connection: Connection::New,
+        spot: None,
+        arrival: None,
     };
     let mut next = Game::new(world, bytes.clone(), Reporting::Bridge);
     next.set_lines(lines);
@@ -2139,6 +2142,8 @@ fn bots_wait_for_a_held_load() {
         carried: None,
         host: world.host_state(),
         connection: Connection::New,
+        spot: None,
+        arrival: None,
     };
     let mut next = Game::new(world, bytes.clone(), Reporting::Off);
     next.hold_load(held, level, "progs.dat");
@@ -2388,6 +2393,8 @@ fn local_players_wait_for_a_held_load() {
         carried: None,
         host: world.host_state(),
         connection: Connection::New,
+        spot: None,
+        arrival: None,
     };
     let mut next = Game::new(world, bytes.clone(), Reporting::Off);
     next.hold_load(held, level, "progs.dat");

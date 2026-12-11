@@ -9,7 +9,7 @@
 //! `+` and `-` commands hold and release a button, and each frame the buttons, the mouse and
 //! the settings make the command sent to the server.
 
-use crate::client::UserCmd;
+use crate::client::{CROUCH_BUTTON, UserCmd};
 
 /// A button the `+` and `-` commands hold (INPUT-2.1), `cl_input.c`'s `kbutton_t`s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +48,8 @@ pub enum Button {
     Up,
     /// `in_down`, `+movedown`.
     Down,
+    /// Hexen II's `in_crouch`, `+crouch` (H2-17.7).
+    Crouch,
 }
 
 impl Button {
@@ -71,6 +73,12 @@ impl Button {
         ("klook", Self::KLook),
         ("mlook", Self::MLook),
     ];
+
+    /// The buttons Hexen II's `CL_InitInput` adds to Quake's (H2-17.7).
+    pub const HEXEN2: [(&'static str, Self); 1] = [("crouch", Self::Crouch)];
+
+    /// The number of buttons, Quake's and Hexen II's.
+    const COUNT: usize = Self::ALL.len() + Self::HEXEN2.len();
 
     /// The button a command's name after its `+` or `-` names.
     #[must_use]
@@ -182,7 +190,7 @@ impl MoveSettings {
 /// The buttons and the impulse waiting to be sent (INPUT-2).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Input {
-    buttons: [KButton; 17],
+    buttons: [KButton; Button::COUNT],
     /// `in_impulse`.
     impulse: u8,
 }
@@ -330,6 +338,10 @@ impl Input {
             if let Some(b) = self.button_mut(button) {
                 b.state &= !PRESSED;
             }
+        }
+        // H2-17.7: Hexen II's "`if (in_crouch.state & 1) bits |= 4;`", its press kept.
+        if self.held(Button::Crouch) {
+            bits |= CROUCH_BUTTON;
         }
         cmd.buttons = bits;
         cmd.impulse = core::mem::take(&mut self.impulse);

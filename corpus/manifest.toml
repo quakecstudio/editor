@@ -346,6 +346,7 @@ path = "gamecode/hc/h2"
 license = "GPL-2.0-only"
 use = "fetch-at-test"
 evidence = ["docs/ABOUT", "docs/COPYING"]
+project = "projects/hexen2"
 notes = "Raven's Hexen II 1.11 game code as Hammer of Thyrion maintains it (L-91). docs/ABOUT: \"This code is copyright the repective authors and it is released under the GNU Public License v2\", with the v2 text in docs/COPYING and no version clause or file headers, so recorded as -only."
 
 [[codebase]]
@@ -357,6 +358,7 @@ path = "gamecode/hc/portals"
 license = "GPL-2.0-only"
 use = "fetch-at-test"
 evidence = ["docs/ABOUT", "docs/COPYING"]
+project = "projects/hexen2-portals"
 notes = "Raven's mission pack game code, as hexen2 above."
 
 [[codebase]]
@@ -368,6 +370,7 @@ path = "gamecode/hc/hw"
 license = "GPL-2.0-only"
 use = "fetch-at-test"
 evidence = ["docs/ABOUT", "docs/COPYING"]
+project = "projects/hexenworld"
 notes = "Raven's HexenWorld game code, Hexen II's internet multiplayer, as hexen2 above."
 
 [[codebase]]
@@ -379,6 +382,7 @@ path = "gamecode/hc/siege"
 license = "GPL-2.0-only"
 use = "fetch-at-test"
 evidence = ["docs/ABOUT", "docs/COPYING"]
+project = "projects/hexenworld-siege"
 notes = "Raven's Siege game code for HexenWorld, as hexen2 above."
 
 [[codebase]]

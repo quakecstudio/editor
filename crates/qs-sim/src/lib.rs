@@ -52,15 +52,18 @@ pub use messages::{
 pub use offsets::{FieldOffset, GlobalOffset};
 pub use physics::Sound;
 pub use protocol::NET_PROTOCOL_VERSION;
+pub use qc_builtins::hexen2_strings;
 pub use qc_builtins::localization;
 pub use qc_builtins::mock::EngineProfile;
 pub use qc_edict::EdictNumber;
 pub use spawn::ParseRules;
 pub use world::{
-    BOT_NAMES, Body, BotChange, BotSkill, CLIENT_EDICT, Callback, Change, ChangeKind, Cheats,
-    ClientCommand, EdictChange, EditError, Entity, EvalError, FIRE_MAX_SECONDS, FIRE_SECONDS,
-    FileRefused, Files, FireBy, FireError, FireOptions, FireTrace, HostCommand, HostState,
-    KeyFocus, LineHit, LoadOptions, MapPlace, MemoryFiles, Migration, NamedValue, QcValue,
-    RawState, Reason, Room, SAVEGAME_VERSION, SaveError, SaveGame, ServerFiles, Signon, SpawnParms,
-    State, SwapError, TraceEnd, TraceEvent, Tracking, World, WorldError, command_words, read_state,
+    Arrival, BOT_NAMES, BarCommand, Body, BotChange, BotSkill, CLIENT_EDICT, Callback, Change,
+    ChangeKind, Cheats, ClientCommand, EdictChange, EditError, Entity, EvalError, FIRE_MAX_SECONDS,
+    FIRE_SECONDS, FileRefused, Files, FireBy, FireError, FireOptions, FireTrace, GamestateScope,
+    Hexen2Save, HostCommand, HostState, Hub, KeyFocus, LineHit, LoadOptions, MapPlace, MemoryFiles,
+    Migration, NamedValue, ObjectiveMasks, QcValue, RawState, Reason, RestartFrom, RestoreMode,
+    Room, SAVEGAME_VERSION, SaveError, SaveGame, SaveStamp, SavedLevel, ServerFiles, Signon,
+    SpawnParms, State, SwapError, TraceEnd, TraceEvent, Tracking, World, WorldError, command_words,
+    read_state,
 };

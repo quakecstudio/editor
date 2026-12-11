@@ -79,10 +79,11 @@ pub struct Args {
     /// `deathmatch` 1.
     #[arg(long, value_enum)]
     pub rules: Option<Rules>,
-    /// The game definition the host plays (QW-1.2): Quake's, or QuakeWorld's, whose server
+    /// The game definition the host plays (QW-1.2): Quake's; QuakeWorld's, whose server
     /// loads its game as QW-1.1 says, `qwprogs.dat` read before `progs.dat`, the game the
     /// progs' CRC names, and each local player a QuakeWorld client that signs on over the
-    /// frames.
+    /// frames; or Hexen II's, from `data1` and the mission pack (H2-8), its progs the one
+    /// `maplist.txt` names for the map (H2-2.4).
     #[arg(long, value_enum, default_value_t = GameDefinition::Quake)]
     pub definition: GameDefinition,
     /// The local players, 1 to 4 (L-86): the first in the window or the Game tab, each other
@@ -226,6 +227,9 @@ pub enum GameDefinition {
     /// id's QuakeWorld, protocol 28: its server, `qwsv`, and its client.
     #[value(name = "quakeworld")]
     QuakeWorld,
+    /// Raven's Hexen II, protocol 19: uHexen2's `hexen2` server and client (H2-8, H2-13).
+    #[value(name = "hexen2")]
+    Hexen2,
 }
 
 impl GameDefinition {
@@ -234,6 +238,15 @@ impl GameDefinition {
         match self {
             Self::Quake => qc_progs::Game::Quake,
             Self::QuakeWorld => qc_progs::Game::QuakeWorld,
+            Self::Hexen2 => qc_progs::Game::Hexen2,
+        }
+    }
+
+    /// The format of its maps: Hexen II's models have eight hulls (H2-10.1).
+    pub const fn bsp_format(self) -> qs_bsp::BspFormat {
+        match self {
+            Self::Quake | Self::QuakeWorld => qs_bsp::BspFormat::Quake,
+            Self::Hexen2 => qs_bsp::BspFormat::Hexen2,
         }
     }
 }
@@ -325,7 +338,7 @@ impl Args {
     /// server's `maxclients`, `cvar_t maxclients = {"maxclients","8", false, true};` (QW-14.9).
     pub fn maxplayers(&self) -> MaxPlayers {
         let unset = match self.definition {
-            GameDefinition::Quake => MaxPlayers::SINGLE,
+            GameDefinition::Quake | GameDefinition::Hexen2 => MaxPlayers::SINGLE,
             GameDefinition::QuakeWorld => MaxPlayers::new(QW_MAXCLIENTS),
         };
         self.listen.map_or(unset, |n| {

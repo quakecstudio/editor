@@ -292,7 +292,7 @@ fn funny_lump_size() {
         models: vec![super::fixtures::ModelSpec {
             mins: [0.0; 3],
             maxs: [0.0; 3],
-            headnode: [0; 4],
+            headnode: vec![0; 4],
             visleafs: 1,
             firstface: 0,
             numfaces: 0,
@@ -439,7 +439,7 @@ fn bad_indexes() {
     spec.clipnodes[0] = (0, [1, -2]);
     assert!(read(&spec).is_err());
     let mut spec = BspSpec::default();
-    spec.models[1].headnode = [0, 1, 0, 0];
+    spec.models[1].headnode = vec![0, 1, 0, 0];
     assert_eq!(
         read(&spec),
         Err(BspError::BadIndex {
@@ -448,7 +448,7 @@ fn bad_indexes() {
         })
     );
     let mut spec = BspSpec::default();
-    spec.models[1].headnode = [-1, -2, -2, 99];
+    spec.models[1].headnode = vec![-1, -2, -2, 99];
     assert!(read(&spec).is_ok());
     let mut spec = BspSpec::default();
     spec.models[1].numfaces = 2;
@@ -2032,4 +2032,165 @@ fn an_empty_bsp_checksums_its_empty_lumps() {
     let sums = Bsp::empty(b"").map_checksums();
     assert_eq!(sums.checksum, 0);
     assert_eq!(sums.checksum2, md4::block_checksum(b""));
+}
+
+/// The base vector with Hexen II's models: 8 head nodes each (H2-10.1).
+fn hexen2_spec() -> BspSpec {
+    let mut spec = BspSpec::default();
+    for model in &mut spec.models {
+        model.headnode = vec![0; BSP_H2_MAX_MAP_HULLS];
+    }
+    spec
+}
+
+fn read_hexen2(spec: &BspSpec) -> Result<Bsp<'static>, BspError> {
+    let bytes: &'static [u8] = Vec::leak(spec.build());
+    Bsp::read_format(bytes, BspLoader::WinQuake, BspFormat::Hexen2, &[])
+}
+
+// spec H2-10.1: a Hexen II model is 80 bytes, its eight head nodes before the leaf and face
+// counts, each read into its slot; a Quake model fills four slots and leaves the rest 0.
+#[test]
+fn hexen2_models_hold_eight_head_nodes() {
+    assert_eq!(
+        (
+            BspFormat::Quake.model_size(),
+            BspFormat::Hexen2.model_size()
+        ),
+        (BSP_MODEL_SIZE, BSP_H2_MODEL_SIZE)
+    );
+    assert_eq!((BSP_H2_MODEL_SIZE, BSP_H2_MAX_MAP_HULLS), (80, 8));
+    assert_eq!(
+        (BspFormat::Quake.hulls(), BspFormat::Hexen2.hulls()),
+        (4, 8)
+    );
+    let mut spec = hexen2_spec();
+    spec.clipnodes = vec![(0, [-1, -2]); 8];
+    spec.models[1].headnode = vec![0, 1, 2, 3, 4, 5, 6, 7];
+    spec.models[1].firstface = 0;
+    let bsp = read_hexen2(&spec).unwrap();
+    let door = bsp.models[1];
+    assert_eq!(door.headnode, [0, 1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!((door.visleafs, door.firstface, door.numfaces), (0, 0, 1));
+    let world = bsp.models[0];
+    assert_eq!((world.visleafs, world.numfaces), (1, 1));
+    assert_eq!(world.maxs, [65.0, 65.0, 1.0]);
+    let mut quake = BspSpec {
+        clipnodes: vec![(0, [-1, -2]); 4],
+        ..BspSpec::default()
+    };
+    quake.models[1].headnode = vec![0, 1, 2, 3];
+    assert_eq!(
+        read(&quake).unwrap().models[1].headnode,
+        [0, 1, 2, 3, 0, 0, 0, 0]
+    );
+}
+
+// spec H2-10.1: a model lump sized for one game's models does not read as the other's.
+#[test]
+fn a_model_lump_is_read_by_its_own_format() {
+    let funny = Err(BspError::FunnyLumpSize {
+        lump: LumpId::Models,
+    });
+    assert_eq!(read_hexen2(&BspSpec::default()), funny);
+    assert_eq!(read(&hexen2_spec()), funny);
+}
+
+// spec H2-10.2: hulls 0 to 5 must name a node, hulls 6 and 7 are not checked.
+#[test]
+fn hexen2_checks_the_head_nodes_of_hulls_0_to_5() {
+    for hull in 1..6 {
+        let mut spec = hexen2_spec();
+        spec.models[1].headnode[hull] = 1;
+        assert_eq!(
+            read_hexen2(&spec),
+            Err(BspError::BadIndex {
+                lump: LumpId::Models,
+                element: 1
+            }),
+            "hull {hull}"
+        );
+    }
+    let mut spec = hexen2_spec();
+    spec.models[1].headnode[0] = 1;
+    assert!(read_hexen2(&spec).is_err());
+    let mut spec = hexen2_spec();
+    spec.models[1].headnode[6] = 99;
+    spec.models[1].headnode[7] = 99;
+    assert!(read_hexen2(&spec).is_ok());
+    let mut quake = BspSpec::default();
+    quake.models[1].headnode[3] = 99;
+    assert!(read(&quake).is_ok());
+}
+
+// spec H2-10.3: Hexen II's hull boxes; hull 1 is Quake's player hull, 2 to 5 its own, and
+// the point hull and hulls 6 and 7 have none.
+#[test]
+fn hexen2_hull_boxes() {
+    let h2 = BspFormat::Hexen2;
+    assert_eq!(h2.hull_box(1), Some((BSP_HULL1_MINS, BSP_HULL1_MAXS)));
+    assert_eq!(
+        h2.hull_box(2),
+        Some(([-24.0, -24.0, -20.0], [24.0, 24.0, 20.0]))
+    );
+    assert_eq!(
+        h2.hull_box(3),
+        Some(([-16.0, -16.0, -12.0], [16.0, 16.0, 16.0]))
+    );
+    assert_eq!(h2.hull_box(4), Some(([-8.0; 3], [8.0; 3])));
+    assert_eq!(
+        h2.hull_box(5),
+        Some(([-48.0, -48.0, -50.0], [48.0, 48.0, 50.0]))
+    );
+    for hull in [0, 6, 7, 8] {
+        assert_eq!(h2.hull_box(hull), None, "hull {hull}");
+    }
+    let quake = BspFormat::Quake;
+    assert_eq!(quake.hull_box(1), Some((BSP_HULL1_MINS, BSP_HULL1_MAXS)));
+    assert_eq!(quake.hull_box(2), Some((BSP_HULL2_MINS, BSP_HULL2_MAXS)));
+    for hull in [0, 3, 4] {
+        assert_eq!(quake.hull_box(hull), None, "hull {hull}");
+    }
+}
+
+// spec H2-11.3: Hexen II's distance from a general plane is the dot product less the distance
+// in doubles, stored in a float; from an axial plane it is Quake's
+#[test]
+fn hexen2_distance_in_double() {
+    let slanted = Plane {
+        normal: [
+            f32::from_bits(0x3f19_999a),
+            f32::from_bits(0x3f4c_cccd),
+            0.5,
+        ],
+        dist: 0.25,
+        plane_type: 3,
+        signbits: 0,
+    };
+    let p = [
+        f32::from_bits(0x3e12_4925),
+        f32::from_bits(0xbddb_6db8),
+        0.5,
+    ];
+    let [a, b, c] = slanted.normal.map(f64::from);
+    let [x, y, z] = p.map(f64::from);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "test code: the double stored in a float, as C stores it"
+    )]
+    let expected = (a * x + b * y + c * z - f64::from(slanted.dist)) as f32;
+    assert_eq!(slanted.distance_double(p), expected);
+    assert_ne!(slanted.distance_double(p), slanted.distance(p));
+    for plane_type in 0..3 {
+        let axial = Plane {
+            normal: [0.0; 3],
+            dist: 2.0,
+            plane_type,
+            signbits: 0,
+        };
+        let at = [3.0, 5.0, 11.0];
+        assert_eq!(axial.distance_double(at), axial.distance(at));
+        let axis = usize::try_from(plane_type).unwrap();
+        assert_eq!(axial.distance_double(at), at[axis] - 2.0);
+    }
 }

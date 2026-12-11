@@ -1,15 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/world.c, SV_RecursiveHullCheck, SV_ClipMoveToEntity
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/world.c, SV_RecursiveHullCheck, SV_ClipMoveToEntity
 
 //! A line through a hull (WORLD-3), and a move clipped to one entity (WORLD-4).
 
+use qc_builtins::hexen2_math::Axes;
+use qs_bsp::BspFormat;
+
+use super::area::MoveKind;
 use super::hull::{
-    BrushModel, CONTENTS_EMPTY, CONTENTS_SOLID, Hull, HullSet, add, hull_for_entity, sub,
+    BrushModel, CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Hull, HullSet, Mover, add,
+    hull_for_entity, sub,
 };
-use super::{Body, CollisionError};
+use super::{Body, CollisionError, Solid};
+
+/// How far, in degrees, a Hexen II brush model must be turned on some axis before its hull is
+/// turned with it (H2-11.5).
+const TURNED: f32 = 1.0;
 
 /// `DIST_EPSILON`, "1/32 epsilon to keep floating point happy" (WORLD-3.4).
 pub const DIST_EPSILON: f64 = 0.03125;
@@ -137,8 +148,8 @@ impl Hull<'_> {
         let (node, plane) = self.node(num, BAD_NODE)?;
         let [front, back] = node.children;
         // WORLD-3.3
-        let t1 = plane.distance(s.p1);
-        let t2 = plane.distance(s.p2);
+        let t1 = self.distance(&plane, s.p1);
+        let t2 = self.distance(&plane, s.p2);
         if t1 >= 0.0 && t2 >= 0.0 {
             return self.check(front, s, trace, depth);
         }
@@ -181,10 +192,14 @@ impl Hull<'_> {
         }
         trace.plane = if t1 < 0.0 {
             // WORLD-3.7: `VectorSubtract (vec3_origin, plane->normal, ...)`, so a zero component
-            // is +0, and `-plane->dist`.
+            // is +0, and `-plane->dist`; Hexen II's `VectorNegate` makes it -0 (H2-11.3).
             let [a, b, c] = plane.normal;
+            let normal = match self.format() {
+                BspFormat::Quake => [0.0 - a, 0.0 - b, 0.0 - c],
+                BspFormat::Hexen2 => [-a, -b, -c],
+            };
             TracePlane {
-                normal: [0.0 - a, 0.0 - b, 0.0 - c],
+                normal,
                 dist: -plane.dist,
             }
         } else {
@@ -218,34 +233,69 @@ const fn narrow(value: f64) -> f32 {
     value as f32
 }
 
-/// `SV_ClipMoveToEntity`: the move of a box of `mins` to `maxs` from `start` to `end`
-/// clipped to `ent`, entity number `number` (WORLD-4.1).
-///
-/// # Errors
-///
-/// The errors of [`hull_for_entity`] and [`recursive_hull_check`].
-pub fn clip_move_to_entity(
-    (number, ent): (usize, &Body),
-    model: Option<&BrushModel>,
-    sets: &[HullSet],
-    (start, mins, maxs, end): ([f32; 3], [f32; 3], [f32; 3], [f32; 3]),
-) -> Result<Trace, CollisionError> {
-    let mut trace = Trace::new(end);
-    let (hull, offset) = hull_for_entity(ent, model, sets, (mins, maxs))?;
-    let hull = hull.hull();
-    recursive_hull_check(
-        &hull,
-        hull.first,
-        (sub(start, offset), sub(end, offset)),
-        &mut trace,
-    )?;
-    #[expect(clippy::float_cmp, reason = "spec WORLD-4.1: id tests fraction != 1")]
-    let moved = trace.fraction != 1.0;
-    if moved {
-        trace.endpos = add(trace.endpos, offset);
+impl Mover {
+    /// `SV_ClipMoveToEntity`: the move of a box of `mins` to `maxs` from `start` to `end`
+    /// clipped to `ent`, entity number `number` (WORLD-4.1). The move which in
+    /// Hexen II picks the hull (H2-11.2) and, as `MOVE_WATER`, keeps the move in water (H2-11.6);
+    /// there a turned brush model is clipped in its own frame (H2-11.5).
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`hull_for_entity`] and [`recursive_hull_check`].
+    pub fn clip_move_to_entity(
+        &self,
+        (number, ent): (usize, &Body),
+        model: Option<&BrushModel>,
+        sets: &[HullSet],
+        (start, mins, maxs, end): ([f32; 3], [f32; 3], [f32; 3], [f32; 3]),
+    ) -> Result<Trace, CollisionError> {
+        let mover = self;
+        let mut trace = Trace::new(end);
+        let (hull, offset) = hull_for_entity(ent, model, sets, (mins, maxs), mover)?;
+        let world = sets.first();
+        let game = world.map_or(BspFormat::Quake, HullSet::format);
+        let hexen2 = game == BspFormat::Hexen2;
+        // A box is walked as the world's game walks a hull.
+        let hull = hull.hull().in_game(game);
+        let mut start_l = sub(start, offset);
+        let mut end_l = sub(end, offset);
+        let turned = hexen2
+            && ent.solid == Solid::Bsp
+            && ent.angles.iter().any(|angle| angle.abs() > TURNED);
+        if turned {
+            let axes = Axes::of_angles(ent.angles);
+            start_l = into_frame(&axes, start_l);
+            end_l = into_frame(&axes, end_l);
+        }
+        recursive_hull_check(&hull, hull.first, (start_l, end_l), &mut trace)?;
+        if hexen2
+            && mover.kind == MoveKind::Water
+            && let Some(world) = world
+            && world.point_contents(trace.endpos)? != CONTENTS_WATER
+        {
+            trace.endpos = start_l;
+            trace.fraction = 0.0;
+        }
+        #[expect(clippy::float_cmp, reason = "spec WORLD-4.1: id tests fraction != 1")]
+        let moved = trace.fraction != 1.0;
+        if turned && moved {
+            let back = Axes::of_angles(ent.angles.map(|angle| -angle));
+            trace.endpos = into_frame(&back, trace.endpos);
+            trace.plane.normal = into_frame(&back, trace.plane.normal);
+        }
+        if moved {
+            trace.endpos = add(trace.endpos, offset);
+        }
+        if trace.fraction < 1.0 || trace.startsolid {
+            trace.ent = Some(number);
+        }
+        Ok(trace)
     }
-    if trace.fraction < 1.0 || trace.startsolid {
-        trace.ent = Some(number);
-    }
-    Ok(trace)
+}
+
+/// `v` in the frame of `axes`: `DotProduct` with forward, less that with right, and with up,
+/// each in floats from the left (H2-11.5).
+fn into_frame(axes: &Axes, v: [f32; 3]) -> [f32; 3] {
+    let dot = |[a, b, c]: [f32; 3]| v[0] * a + v[1] * b + v[2] * c;
+    [dot(axes.forward), -dot(axes.right), dot(axes.up)]
 }

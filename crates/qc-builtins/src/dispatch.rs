@@ -18,10 +18,11 @@
 //!
 //! The class pure builtins (BUILTIN-4.1) need no engine; the class state, output and world
 //! builtins (BUILTIN-4.2 to BUILTIN-4.4) read and write the [`MockEngine`] fixture by the
-//! deterministic rules of `differential.md` (DIFF-6, DIFF-7).
+//! deterministic rules of `differential.md` (DIFF-6, DIFF-7). Hexen II's table is in
+//! [`hexen2`].
 
 use qc_edict::EdictNumber;
-use qc_edict::system::{SysField, SysGlobal, SystemDefs};
+use qc_edict::system::{SysField, SysGlobal};
 use qc_progs::{Game, QW_LIMIT_MAX_CLIENTS};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
@@ -43,6 +44,8 @@ use crate::userinfo::ClientCommand;
 use crate::userinfo::ClientSlot;
 use crate::{STRINGTEMP_LENGTH, STRINGTEMP_TEXT};
 use crate::{cstring, printf, strconv, strftime, vkstrings};
+
+mod hexen2;
 
 /// The builtin dispatch over a mock engine (DIFF-6, DIFF-7).
 ///
@@ -80,11 +83,21 @@ impl MockBuiltins {
     /// Dispatches one builtin, returning a [`BuiltinError`] the caller maps to a [`RunError`].
     fn dispatch(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         // QW-3.2: the game decides the table; a profile only extends Quake's.
-        if context.machine_view().edicts().layout().game() == Game::QuakeWorld {
-            return match self.quake_world_builtin(number, context) {
-                Some(result) => result,
-                None => self.shared_builtin(number, context),
-            };
+        match context.machine_view().edicts().layout().game() {
+            Game::QuakeWorld => {
+                return match self.quake_world_builtin(number, context) {
+                    Some(result) => result,
+                    None => self.shared_builtin(number, context),
+                };
+            }
+            // H2-4.1: Hexen II's table, which keeps id's builtin where it is id's.
+            Game::Hexen2 => {
+                return match self.hexen2_builtin(number, context) {
+                    Some(result) => result,
+                    None => self.shared_builtin(number, context),
+                };
+            }
+            Game::Quake => {}
         }
         if self.engine.profile == EngineProfile::VkQuake
             && let Some(result) = self.vkquake_extension(number, context)
@@ -1937,22 +1950,25 @@ impl MockBuiltins {
     }
 
     /// Appends `len` bytes of a message to the destination, failing on overflow: by
-    /// QuakeWorld's buffers under its progs (QW-3.10), else by the profile's (BUILTIN-13.3).
+    /// QuakeWorld's buffers under its progs (QW-3.10), Hexen II's under its (H2-4.12), else by
+    /// the profile's (BUILTIN-13.3).
     fn write_bytes(
         &mut self,
         context: &Context<'_, '_>,
         dest: MessageDest,
         len: usize,
     ) -> Result<(), BuiltinError> {
-        if context.machine_view().edicts().layout().game() == Game::QuakeWorld {
-            return self
-                .engine
-                .append_quake_world_message(dest, len)
-                .map_err(|overflow| BuiltinError::from(overflow.fatal(len)));
-        }
-        self.engine
-            .append_message(dest, len)
-            .map_err(|Overflow| BuiltinError::from(FatalError::MessageOverflow))
+        let appended = match context.machine_view().edicts().layout().game() {
+            Game::QuakeWorld => {
+                return self
+                    .engine
+                    .append_quake_world_message(dest, len)
+                    .map_err(|overflow| BuiltinError::from(overflow.fatal(len)));
+            }
+            Game::Hexen2 => self.engine.append_hexen2_message(dest, len),
+            Game::Quake => self.engine.append_message(dest, len),
+        };
+        appended.map_err(|Overflow| BuiltinError::from(FatalError::MessageOverflow))
     }
 
     /// `WriteByte`, `WriteChar`, `WriteShort`, `WriteLong`, `WriteCoord` and `WriteAngle`
@@ -1994,20 +2010,7 @@ impl MockBuiltins {
         let _nomonsters = read_parm_float(context, PARM2)?;
         // forent is read with the G_EDICT check (BUILTIN-2.9), though the mock ignores it.
         let _forent = read_parm_edict(context, PARM3)?;
-        write_system_global_float(context, SysGlobal::TraceAllsolid, 0.0)?;
-        write_system_global_float(context, SysGlobal::TraceStartsolid, 0.0)?;
-        write_system_global_float(context, SysGlobal::TraceFraction, 1.0)?;
-        write_system_vector(context, SysGlobal::TraceEndpos, v2)?;
-        write_system_vector(context, SysGlobal::TracePlaneNormal, [0.0, 0.0, 0.0])?;
-        write_system_global_float(context, SysGlobal::TracePlaneDist, 0.0)?;
-        let world = context
-            .machine()
-            .edicts()
-            .edict_num(0)
-            .map_err(|_| invalid_entity())?;
-        write_system_global(context, SysGlobal::TraceEnt, Slot::from(world))?;
-        write_system_global_float(context, SysGlobal::TraceInopen, 1.0)?;
-        write_system_global_float(context, SysGlobal::TraceInwater, 0.0)
+        write_empty_trace(context, v2)
     }
 
     /// `pointcontents(v)` (DIFF-7.2): returns -1 (`CONTENTS_EMPTY`).
@@ -2116,7 +2119,7 @@ impl MockBuiltins {
     /// `yaw_speed`.
     fn b_changeyaw(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let self_num = checked_self(context)?;
-        self.change_yaw(context, self_num)
+        self.change_yaw(context, self_num).map(|_| ())
     }
 
     /// `movetogoal(step)` (DIFF-7.8): turns `self` as `ChangeYaw`, steps when within 45 degrees
@@ -2161,12 +2164,13 @@ impl MockBuiltins {
         write_field_vector(context, number, SysField::Origin, new)
     }
 
-    /// The `ChangeYaw` turn of BUILTIN-15.4 on edict `number`.
+    /// The `ChangeYaw` turn of BUILTIN-15.4 on edict `number`, returning the turn wanted
+    /// before `yaw_speed` limits it, 0 when `self` already faces `ideal_yaw` (H2-4.7).
     fn change_yaw(
         &mut self,
         context: &mut Context<'_, '_>,
         number: EdictNumber,
-    ) -> Result<(), BuiltinError> {
+    ) -> Result<f32, BuiltinError> {
         let angles_y = read_field_vector(context, number, SysField::Angles)?[1];
         let ideal = read_field_float(context, number, SysField::IdealYaw)?;
         let yaw_speed = read_field_float(context, number, SysField::YawSpeed)?;
@@ -2176,7 +2180,7 @@ impl MockBuiltins {
             reason = "spec BUILTIN-15.4: exact IEEE comparison of current and ideal_yaw"
         )]
         if current == ideal {
-            return Ok(());
+            return Ok(0.0);
         }
         let mut mv = ideal - current;
         // id tests `ideal_yaw > current` before each wrap; with the two unequal, that is
@@ -2186,6 +2190,7 @@ impl MockBuiltins {
         } else if mv <= -180.0 {
             mv += 360.0;
         }
+        let turn = mv;
         // id's `if (move > speed) move = speed` and `if (move < -speed) move = -speed`. A NaN
         // move fails both of id's tests and is left as it is.
         if mv > 0.0 {
@@ -2198,7 +2203,8 @@ impl MockBuiltins {
         if let Some(cell) = angles.get_mut(1) {
             *cell = new_y;
         }
-        write_field_vector(context, number, SysField::Angles, angles)
+        write_field_vector(context, number, SysField::Angles, angles)?;
+        Ok(turn)
     }
 
     /// `error(s)` (BUILTIN-16.1): a host error carrying the joined text (DIFF-8.2).
@@ -2241,6 +2247,12 @@ impl Builtins for MockBuiltins {
     /// resolve a value outside the string table through this (VM-7.3, PROGS-11.6).
     fn engine_string(&self, value: i32) -> Option<&[u8]> {
         self.engine.strings.text(value)
+    }
+
+    /// The mock's `rand()`, the draw `random` takes (DIFF-6.2), for Hexen II's `RAND` opcodes
+    /// (H2-3.7).
+    fn rand(&mut self) -> Option<u32> {
+        Some(self.engine.rng.next_rand())
     }
 }
 
@@ -2490,7 +2502,11 @@ fn system_global_ofs(
     context: &mut Context<'_, '_>,
     global: SysGlobal,
 ) -> Result<i32, BuiltinError> {
-    SystemDefs::of(context.machine().edicts().layout().game())
+    context
+        .machine()
+        .edicts()
+        .layout()
+        .system_defs()
         .global_slot(global)
         .and_then(|slot| i32::try_from(slot).ok())
         .ok_or_else(|| BuiltinError::from(RuntimeError::NoSystemGlobal(global)))
@@ -2502,7 +2518,11 @@ fn system_field_slot(
     context: &mut Context<'_, '_>,
     field: SysField,
 ) -> Result<usize, BuiltinError> {
-    SystemDefs::of(context.machine().edicts().layout().game())
+    context
+        .machine()
+        .edicts()
+        .layout()
+        .system_defs()
         .field_slot(field)
         .ok_or_else(|| BuiltinError::from(RuntimeError::NoField(field)))
 }
@@ -2997,6 +3017,25 @@ fn can_move(context: &mut Context<'_, '_>, number: EdictNumber) -> Result<bool, 
     Ok([BUILTIN_FL_ONGROUND, BUILTIN_FL_FLY, BUILTIN_FL_SWIM]
         .iter()
         .any(|flag| flags & flag != 0))
+}
+
+/// The trace globals of a trace through the mock's empty world to `end` (DIFF-7.1): nothing
+/// hit, the whole way, in the open.
+fn write_empty_trace(context: &mut Context<'_, '_>, end: [f32; 3]) -> Result<(), BuiltinError> {
+    write_system_global_float(context, SysGlobal::TraceAllsolid, 0.0)?;
+    write_system_global_float(context, SysGlobal::TraceStartsolid, 0.0)?;
+    write_system_global_float(context, SysGlobal::TraceFraction, 1.0)?;
+    write_system_vector(context, SysGlobal::TraceEndpos, end)?;
+    write_system_vector(context, SysGlobal::TracePlaneNormal, [0.0, 0.0, 0.0])?;
+    write_system_global_float(context, SysGlobal::TracePlaneDist, 0.0)?;
+    let world = context
+        .machine()
+        .edicts()
+        .edict_num(0)
+        .map_err(|_| invalid_entity())?;
+    write_system_global(context, SysGlobal::TraceEnt, Slot::from(world))?;
+    write_system_global_float(context, SysGlobal::TraceInopen, 1.0)?;
+    write_system_global_float(context, SysGlobal::TraceInwater, 0.0)
 }
 
 /// Reads the global `self` with the `G_EDICT` check (BUILTIN-2.9): a `self` that names no edict

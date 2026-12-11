@@ -37,6 +37,50 @@ pub(crate) const SERVER_SETTINGS: [(&str, &str); 24] = [
     ("temp1", "0"),
 ];
 
+/// Every setting uHexen2's server and host register that the server reads, with the default
+/// each is declared with (H2-13.7): `hexen2/sv_main.c`'s `SV_Init`, `sv_user.c`, `sv_phys.c`,
+/// `host.c`'s `Host_InitLocal`, `net_main.c`, `cl_main.c` and `h2shared/pr_cmds.c` and
+/// `pr_edict.c`; `skill`, `deathmatch`, `coop`, `teamplay`, `randomclass`, `sv_ce_scale` and
+/// `sv_ce_max_size` the engine already has (H2-2.5).
+pub(crate) const HEXEN2_SERVER_SETTINGS: [(&str, &str); 36] = [
+    ("hostname", "UNNAMED"),
+    ("_cl_name", "player"),
+    ("_cl_color", "0"),
+    ("_cl_playerclass", "1"),
+    ("sv_maxvelocity", "2000"),
+    ("sv_gravity", "800"),
+    ("sv_friction", "4"),
+    ("edgefriction", "2"),
+    ("sv_stopspeed", "100"),
+    ("sv_maxspeed", "640"),
+    ("sv_accelerate", "10"),
+    ("sv_altnoclip", "1"),
+    ("sv_idealpitchscale", "0.8"),
+    ("sv_idealrollscale", "0.8"),
+    ("sv_aim", "0.93"),
+    ("sv_nostep", "0"),
+    ("sv_walkpitch", "0"),
+    ("sv_flypitch", "20"),
+    ("sv_sound_distance", "800"),
+    ("sv_update_player", "1"),
+    ("sv_update_monsters", "1"),
+    ("sv_update_missiles", "1"),
+    ("sv_update_misc", "1"),
+    ("host_framerate", "0"),
+    ("host_speeds", "0"),
+    ("sys_ticrate", "0.05"),
+    ("serverprofile", "0"),
+    ("fraglimit", "0"),
+    ("timelimit", "0"),
+    ("samelevel", "0"),
+    ("noexit", "0"),
+    ("developer", "0"),
+    ("pausable", "1"),
+    ("temp1", "0"),
+    ("sys_adaptive", "1"),
+    ("max_temp_edicts", "30"),
+];
+
 /// Every setting QuakeWorld's server registers (QW-7.6), with the default each is declared
 /// with (`QW/server/sv_main.c`, `sv_phys.c`, `sv_user.c`, `pr_cmds.c`; `QW/client/net_chan.c`),
 /// but `qport`, which `Netchan_Init` sets to a random number, and the system file's own; and
@@ -220,6 +264,29 @@ pub(crate) const QUAKE_VIEW_SETTINGS: [(&str, &str); 4] = [
     ("scr_ofsz", "0"),
 ];
 
+/// uHexen2's GL client's dynamic-light settings, `engine/hexen2/gl_rmain.c`, with their
+/// defaults (H2-20.3, H2-20.4).
+pub(crate) const HEXEN2_CLIENT_SETTINGS: [(&str, &str); 11] = [
+    ("gl_colored_dynamic_lights", "0"),
+    ("gl_extra_dynamic_lights", "0"),
+    // H2-22.4: `gl_rmain.c`'s `{"r_wateralpha", "0.33", CVAR_ARCHIVE}`.
+    ("r_wateralpha", "0.33"),
+    // H2-22.9: `gl_rmain.c`'s `{"gl_playermip", "0", CVAR_NONE}`.
+    ("gl_playermip", "0"),
+    // H2-22.11: `gl_rmain.c`'s `{"gl_glows", "0", CVAR_ARCHIVE}`, `{"gl_other_glows", "0",
+    // CVAR_ARCHIVE}` and `{"gl_missile_glows", "1", CVAR_ARCHIVE}`.
+    ("gl_glows", "0"),
+    ("gl_other_glows", "0"),
+    ("gl_missile_glows", "1"),
+    // H2-23.8: `sbar.c`'s `{"dm_mode", "1", CVAR_ARCHIVE}`, `{"sbtrans", "0", CVAR_ARCHIVE}`,
+    // `{"dmtrans", "0", CVAR_ARCHIVE}` and `{"barspeed", "5", CVAR_NONE}`, as `Sbar_Init`
+    // registers them.
+    ("dm_mode", "1"),
+    ("sbtrans", "0"),
+    ("dmtrans", "0"),
+    ("barspeed", "5"),
+];
+
 /// The settings QuakeWorld's client registers that its frame reads (QW-14.9 to QW-14.15,
 /// VIEW-5.5, VIEW-6.3), with the default each is declared with: `QW/client/cl_pred.c`
 /// (`cl_nopred`, `pushlatency`), `cl_main.c` (`cl_maxfps`, `cl_predict_players`,
@@ -327,6 +394,21 @@ pub(crate) const QUAKEWORLD_ARCHIVED: [&str; 5] = [
     "cl_hudswap",
 ];
 
+/// The settings Hexen II's GL client archives besides [`ARCHIVED`], `engine/hexen2/gl_rmain.c`'s
+/// "`{"gl_colored_dynamic_lights", "0", CVAR_ARCHIVE}`" and
+/// "`{"gl_extra_dynamic_lights", "0", CVAR_ARCHIVE}`" (H2-20.4).
+pub(crate) const HEXEN2_ARCHIVED: [&str; 9] = [
+    "gl_colored_dynamic_lights",
+    "gl_extra_dynamic_lights",
+    "r_wateralpha",
+    "gl_glows",
+    "gl_other_glows",
+    "gl_missile_glows",
+    "dm_mode",
+    "sbtrans",
+    "dmtrans",
+];
+
 /// A setting the server's own code reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Setting {
@@ -372,6 +454,8 @@ pub(crate) enum Setting {
     RollSpeed,
     /// QuakeWorld's `sv_mapcheck`, which drops a client whose map checksum differs (QW-13.8).
     MapCheck,
+    /// Hexen II's `sv_altnoclip`, which moves a noclipping player as Quake II does (H2-17.1).
+    AltNoclip,
 }
 
 impl Setting {
@@ -399,31 +483,38 @@ impl Setting {
             Self::RollAngle => "cl_rollangle",
             Self::RollSpeed => "cl_rollspeed",
             Self::MapCheck => "sv_mapcheck",
+            Self::AltNoclip => "sv_altnoclip",
         }
     }
 }
 
-/// The settings `game`'s server registers (PHYS-12.1, QW-7.6).
+/// The settings `game`'s server registers (PHYS-12.1, QW-7.6, H2-13.7).
 pub(crate) const fn server_settings(game: Game) -> &'static [(&'static str, &'static str)] {
     match game {
         Game::Quake => &SERVER_SETTINGS,
         Game::QuakeWorld => &QUAKEWORLD_SERVER_SETTINGS,
+        Game::Hexen2 => &HEXEN2_SERVER_SETTINGS,
     }
 }
 
+/// A list of settings, each with its default.
+type Settings = &'static [(&'static str, &'static str)];
+
 /// Every setting `game`'s host registers, with the default each is declared with: its
-/// server's, the client's and its own client's (PHYS-12.1, VIEW-6.2, QW-14.9).
+/// server's, the client's and its own client's (PHYS-12.1, VIEW-6.2, QW-14.9, H2-20.4).
 pub(crate) fn registered_settings(
     game: Game,
 ) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    let client: &[(&str, &str)] = match game {
-        Game::Quake => &QUAKE_VIEW_SETTINGS,
-        Game::QuakeWorld => &QUAKEWORLD_CLIENT_SETTINGS,
+    let (client, own): (Settings, Settings) = match game {
+        Game::Quake => (&QUAKE_VIEW_SETTINGS, &[]),
+        Game::Hexen2 => (&QUAKE_VIEW_SETTINGS, &HEXEN2_CLIENT_SETTINGS),
+        Game::QuakeWorld => (&QUAKEWORLD_CLIENT_SETTINGS, &[]),
     };
     server_settings(game)
         .iter()
         .chain(&CLIENT_SETTINGS)
         .chain(client)
+        .chain(own)
 }
 
 #[cfg(test)]

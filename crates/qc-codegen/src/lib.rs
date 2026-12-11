@@ -470,7 +470,8 @@ fn compile_lowered(
     if !compiler.errors.is_empty() {
         return Err(CompileError::Diagnostics(compiler.errors));
     }
-    let (progdefs, crc) = write::progdefs(&compiler.program);
+    let (progdefs, crc) =
+        write::progdefs(&compiler.program, write::ProgdefsAuthor::of(resolve.target));
     // FTEF-12.5, FTEF-35.3: `if (ForcedCRC) crc = ForcedCRC;`, after `progdefs.h` is written.
     let crc = index.forced_crc().crc().unwrap_or(crc);
     let reflection = if compiler.end_flags().has(qc_preproc::FteFlag::Noreflection) {
@@ -545,7 +546,15 @@ fn compile_lowered(
         ) {
             write::hexen2_calls(&mut progs).map_err(CompileError::unlocated)?;
         }
-        if write::Fte32Reason::of(&progs).is_some() {
+        let reason = write::Fte32Reason::of(&progs);
+        if resolve.target == Some(qc_progs::TargetFormat::Uhexen2)
+            || (resolve.target == Some(qc_progs::TargetFormat::Hexen2)
+                && reason == Some(write::Fte32Reason::Globals))
+        {
+            // FTE-24.5: uHexen2's target always, and Hexen II's past 65530 globals, write
+            // uHexen2's 32-bit layout.
+            progs.format = Format::Uhexen2;
+        } else if reason.is_some() {
             progs.format = Format::Fte32;
         } else if resolve
             .target

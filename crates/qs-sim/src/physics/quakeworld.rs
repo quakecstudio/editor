@@ -224,7 +224,12 @@ impl SimCall<'_, '_, '_> {
             MoveType::Toss | MoveType::Bounce | MoveType::Fly | MoveType::FlyMissile => {
                 self.physics_toss(ent, frametime)
             }
-            other @ (MoveType::Walk | MoveType::Other(_)) => {
+            other @ (MoveType::Walk
+            | MoveType::BounceMissile
+            | MoveType::Follow
+            | MoveType::PushPull
+            | MoveType::Swim
+            | MoveType::Other(_)) => {
                 let value = float_to_int(other.to_float());
                 Err(self.context.run_error(ErrorKind::Fatal {
                     message: format!("SV_Physics: bad movetype {value}"),

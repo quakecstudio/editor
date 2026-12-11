@@ -14,17 +14,18 @@ use std::sync::Arc;
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 
 use crate::alias::AliasVertex;
+use crate::hexen2::{ClassKey, GlowVertex, SkinBlend};
 use crate::look::Look;
 use crate::mesh::{
     Animation, Batch, Image, LightmapPatch, LitWater, MapMesh, ModelIndex, Surface, TextureIndex,
     frame, mip_levels,
 };
-use crate::particles::{ParticleVertex, particle_texture};
+use crate::particles::{ParticleFrame, ParticleVertex, particle_texture};
 use crate::skybox::Skybox;
 use crate::sprite::SpriteVertex;
 use crate::surfaces::{Fullbrights, Surfaces};
 use crate::{CHANNEL_MAX, RGB, RGBA_BYTES};
-use qs_client::TextureUpload;
+use qs_client::{ParticleTexture, TextureUpload};
 
 /// The world bind group's skybox binding, the shader's `@binding(3)` (REND-8.2).
 const SKYBOX_BINDING: u32 = 3;
@@ -40,10 +41,48 @@ const CONSOLE_ASPECT: f32 = 0.75;
 const VERTEX_BYTES: u64 = 7 * 4;
 /// The bytes of an [`AliasVertex`] on the GPU: position, skin coordinates, shade and alpha.
 const ALIAS_VERTEX_BYTES: u64 = 9 * 4;
-/// The bytes of a [`SpriteVertex`]: position and texture coordinates.
-const SPRITE_VERTEX_BYTES: u64 = 5 * 4;
+/// The alpha pass's alias pipeline of each [`SkinBlend`].
+struct AliasAlphaPipelines {
+    entity: RenderPipeline,
+    texture: RenderPipeline,
+    inverted: RenderPipeline,
+}
+
+impl AliasAlphaPipelines {
+    /// The pipeline `blend` draws with.
+    const fn of(&self, blend: SkinBlend) -> &RenderPipeline {
+        match blend {
+            SkinBlend::Entity => &self.entity,
+            SkinBlend::Texture => &self.texture,
+            SkinBlend::Inverted => &self.inverted,
+        }
+    }
+}
+
+/// The pipeline of each [`SpritePass`].
+struct SpritePipelines {
+    opaque: RenderPipeline,
+    decal: RenderPipeline,
+    blended: RenderPipeline,
+}
+
+impl SpritePipelines {
+    /// The pipeline `pass` draws with.
+    const fn of(&self, pass: SpritePass) -> &RenderPipeline {
+        match pass {
+            SpritePass::Opaque => &self.opaque,
+            SpritePass::Decal => &self.decal,
+            SpritePass::Blended => &self.blended,
+        }
+    }
+}
+
+/// The bytes of a [`SpriteVertex`]: position, texture coordinates and alpha.
+const SPRITE_VERTEX_BYTES: u64 = 6 * 4;
 /// The bytes of a [`ParticleVertex`]: position, texture coordinates and colour.
 const PARTICLE_VERTEX_BYTES: u64 = 9 * 4;
+/// The bytes of a [`GlowVertex`]: position and colour.
+const GLOW_VERTEX_BYTES: u64 = 6 * 4;
 /// The bytes of a [`FlatVertex`]: position, texture coordinates and colour.
 const FLAT_VERTEX_BYTES: u64 = 8 * 4;
 /// The bytes of the view's uniform: a 4 by 4 matrix, the eye's position and the time, the
@@ -83,7 +122,8 @@ pub struct MapRenderer {
     animations: Vec<Option<Animation>>,
     /// The pipelines of alias models (REND-4), opaque and in the alpha pass (REND-14.2).
     alias_pipeline: RenderPipeline,
-    alias_alpha_pipeline: RenderPipeline,
+    /// The alpha pass's alias pipelines, one for each [`SkinBlend`] (REND-14.2, H2-22.7).
+    alias_alpha_pipelines: AliasAlphaPipelines,
     /// Each alias skin image, bound as a surface texture, then [`PLAYER_SKINS`] player skins,
     /// each a client slot's skin in its colours (REND-4.13).
     skins: Vec<BindGroup>,
@@ -102,13 +142,18 @@ pub struct MapRenderer {
     alias_draws: Vec<AliasDraw>,
     weapon: Grown,
     weapon_draws: Vec<AliasDraw>,
-    /// The pipelines of sprites: plain, and pulled toward the eye for decals (REND-11.2).
-    sprite_pipelines: [RenderPipeline; 2],
+    /// The pipelines of sprites, one for each [`SpritePass`] (REND-11.2, H2-22.4).
+    sprite_pipelines: SpritePipelines,
     /// Each sprite frame image.
     frames: Vec<BindGroup>,
-    /// The pipeline of particles and the particle texture (PART-3.2).
+    /// The pipeline of particles, Quake's particle texture and Hexen II's (PART-3.2, H2-19.13).
     particle_pipeline: RenderPipeline,
-    particle_texture: BindGroup,
+    quake_particles: BindGroup,
+    hexen2_particles: BindGroup,
+    /// Which of the two this frame's particles are drawn with.
+    particle_texture: ParticleTexture,
+    /// The pipeline of Hexen II's glows (H2-22.11).
+    glow_pipeline: RenderPipeline,
     /// The 2D layer's pipelines: pictures with the alpha test, and blends (HUD-1, VIEW-4.6).
     flat_pipelines: [RenderPipeline; 2],
     /// Each picture, and the white texel for fills and blends.
@@ -141,6 +186,8 @@ struct EyeBuffers {
     sprite_draws: Vec<SpriteDraw>,
     particles: Grown,
     particle_count: u32,
+    glows: Grown,
+    glow_count: u32,
 }
 
 impl EyeBuffers {
@@ -152,12 +199,24 @@ impl EyeBuffers {
             .flat_map(|v| {
                 let [x, y, z] = v.position;
                 let [s, t] = v.texture;
-                [x, y, z, s, t]
+                [x, y, z, s, t, v.alpha]
             })
             .flat_map(f32::to_ne_bytes)
             .collect();
         self.sprites.write(device, queue, &bytes);
         self.sprite_draws.clone_from(&sprites.draws);
+        let bytes: Vec<u8> = sprites
+            .glows
+            .iter()
+            .flat_map(|v| {
+                let [x, y, z] = v.position;
+                let [r, g, b] = v.color;
+                [x, y, z, r, g, b]
+            })
+            .flat_map(f32::to_ne_bytes)
+            .collect();
+        self.glows.write(device, queue, &bytes);
+        self.glow_count = u32::try_from(sprites.glows.len()).unwrap_or(u32::MAX);
     }
 
     /// Sets the particles drawn next (PART-3.2).
@@ -269,6 +328,9 @@ pub struct ModelPlacement {
     pub depth: ModelDepth,
     /// Its entity's alpha, `None` for `ENTALPHA_DEFAULT` (REND-14.2).
     pub alpha: Option<f32>,
+    /// Hexen II's light given its faces in place of their lightmaps, `None` for the
+    /// lightmaps (H2-22.6).
+    pub light: Option<f32>,
 }
 
 impl ModelPlacement {
@@ -282,6 +344,7 @@ impl ModelPlacement {
         ],
         depth: ModelDepth::AsDrawn,
         alpha: None,
+        light: None,
     };
 
     /// Which pass draws its lit faces (REND-14.1).
@@ -329,6 +392,8 @@ pub struct AliasDraw {
     pub count: u32,
     /// Which pass draws it (REND-14.1).
     pub pass: EntityPass,
+    /// How the alpha pass blends it (H2-22.7).
+    pub blend: SkinBlend,
 }
 
 /// QuakeSpasm's two passes of `R_DrawEntitiesOnList` (REND-14.1): the opaque entities after
@@ -370,6 +435,9 @@ pub struct SkinKey {
     /// The model skin image drawn this frame whose fullbright glow is added over the
     /// translated skin, by its index among the renderer's skins (REND-13.23); `None` for none.
     pub glow: Option<usize>,
+    /// For a Hexen II player's skin, its class and `gl_playermip` (H2-22.9); `None` for the
+    /// other games'.
+    pub class: Option<ClassKey>,
 }
 
 /// A client's slot among the player skins, 0 to 15, a player entity's number less 1
@@ -433,8 +501,31 @@ pub struct SpriteDraw {
     pub first: u32,
     /// Its vertices, six.
     pub count: u32,
-    /// Whether it is a decal on a wall, drawn with the polygon offset.
-    pub oriented: bool,
+    /// How it is drawn.
+    pub pass: SpritePass,
+}
+
+/// How a sprite is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpritePass {
+    /// With the opaque entities, its transparent texels cut (REND-11.2).
+    #[default]
+    Opaque,
+    /// A decal on a wall, pulled toward the eye (REND-11.2).
+    Decal,
+    /// Hexen II's: after the water, far to near, writing no depth, blended by its texels'
+    /// alpha times its vertices' (H2-22.4).
+    Blended,
+}
+
+impl SpritePass {
+    /// The entity pass it is drawn in.
+    const fn entity_pass(self) -> EntityPass {
+        match self {
+            Self::Opaque | Self::Decal => EntityPass::Opaque,
+            Self::Blended => EntityPass::Alpha,
+        }
+    }
 }
 
 /// The sprites of one frame.
@@ -444,6 +535,8 @@ pub struct SpriteFrame {
     pub vertices: Vec<SpriteVertex>,
     /// The runs of `vertices`.
     pub draws: Vec<SpriteDraw>,
+    /// Hexen II's glows, three corners a triangle, added over the frame (H2-22.11).
+    pub glows: Vec<GlowVertex>,
 }
 
 /// One corner of the 2D layer's quads: a picture, a character, a fill or a blend (HUD-1 to
@@ -553,6 +646,12 @@ enum Pass {
     Flat,
     /// Opaque, pulled toward the eye: a decal.
     Decal,
+    /// Hexen II's `EF_SPECIAL_TRANS`: "`glBlendFunc_fp (GL_ONE_MINUS_SRC_ALPHA,
+    /// GL_SRC_ALPHA)`", writing depth, "`glDisable_fp (GL_CULL_FACE)`" (H2-22.7).
+    Inverted,
+    /// Hexen II's glows: "`glBlendFunc_fp (GL_ONE, GL_ONE)`" with "`glDepthMask_fp (0)`"
+    /// (H2-22.11), the fan facing the eye either way.
+    Added,
 }
 
 impl MapRenderer {
@@ -695,12 +794,17 @@ impl MapRenderer {
         let sprite_vertex = wgpu::VertexBufferLayout {
             array_stride: SPRITE_VERTEX_BYTES,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2],
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32],
         };
         let particle_vertex = wgpu::VertexBufferLayout {
             array_stride: PARTICLE_VERTEX_BYTES,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x4],
+        };
+        let glow_vertex = wgpu::VertexBufferLayout {
+            array_stride: GLOW_VERTEX_BYTES,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
         };
         let flat_vertex = wgpu::VertexBufferLayout {
             array_stride: FLAT_VERTEX_BYTES,
@@ -747,23 +851,26 @@ impl MapRenderer {
             "alias_fragment",
             Pass::Opaque,
         );
-        let alias_alpha_pipeline = pipeline(
-            ("alias_vertex", &alias_vertex),
-            "alias_fragment",
-            Pass::Translucent,
-        );
+        let alias = ("alias_vertex", &alias_vertex);
+        let alias_alpha_pipelines = AliasAlphaPipelines {
+            entity: pipeline(alias, "alias_fragment", Pass::Translucent),
+            texture: pipeline(alias, "alias_texture_fragment", Pass::Blended),
+            inverted: pipeline(alias, "alias_inverted_fragment", Pass::Inverted),
+        };
         let lit_alpha_pipeline =
             pipeline(("lit_vertex", &world_vertex), "fragment", Pass::Translucent);
         let sprite = ("sprite_vertex", &sprite_vertex);
-        let sprite_pipelines = [
-            pipeline(sprite, "sprite_fragment", Pass::Opaque),
-            pipeline(sprite, "sprite_fragment", Pass::Decal),
-        ];
+        let sprite_pipelines = SpritePipelines {
+            opaque: pipeline(sprite, "sprite_fragment", Pass::Opaque),
+            decal: pipeline(sprite, "sprite_fragment", Pass::Decal),
+            blended: pipeline(sprite, "sprite_blended_fragment", Pass::BlendedNoDepthWrite),
+        };
         let particle_pipeline = pipeline(
             ("particle_vertex", &particle_vertex),
             "particle_fragment",
             Pass::BlendedNoDepthWrite,
         );
+        let glow_pipeline = pipeline(("glow_vertex", &glow_vertex), "glow_fragment", Pass::Added);
         let flat = ("flat_vertex", &flat_vertex);
         let flat_pipelines = [
             pipeline(flat, "flat_fragment", Pass::Flat),
@@ -869,6 +976,8 @@ impl MapRenderer {
                 sprite_draws: Vec::new(),
                 particles: Grown::new("qs-render particle vertices", PARTICLE_VERTEX_BYTES),
                 particle_count: 0,
+                glows: Grown::new("qs-render glow vertices", GLOW_VERTEX_BYTES),
+                glow_count: 0,
             }
         };
         let first = eye();
@@ -972,7 +1081,8 @@ impl MapRenderer {
             })
             .collect();
         // The particles' texture is `TEXPREF_LINEAR` in QuakeSpasm, linear in GLQuake.
-        let particle_texture = unmipped(&particle_texture(), &linear);
+        let quake_particles = unmipped(&particle_texture(ParticleTexture::Quake), &linear);
+        let hexen2_particles = unmipped(&particle_texture(ParticleTexture::Hexen2), &linear);
         let white = plain(&Image {
             width: 1,
             height: 1,
@@ -1018,7 +1128,7 @@ impl MapRenderer {
             batches: mesh.batches.clone(),
             animations: mesh.animations.clone(),
             alias_pipeline,
-            alias_alpha_pipeline,
+            alias_alpha_pipelines,
             lit_alpha_pipeline,
             skins,
             light_scale: surfaces.overbright.light_scale(),
@@ -1032,7 +1142,10 @@ impl MapRenderer {
             sprite_pipelines,
             frames,
             particle_pipeline,
-            particle_texture,
+            quake_particles,
+            hexen2_particles,
+            particle_texture: ParticleTexture::Quake,
+            glow_pipeline,
             flat_pipelines,
             pics,
             white,
@@ -1237,7 +1350,8 @@ impl MapRenderer {
         self.draw_world(pass, time, (Surface::Lit, EntityPass::Opaque));
         self.draw_world(pass, time, (Surface::Sky, EntityPass::Opaque));
         self.draw_alias(pass, (&self.alias, &self.alias_draws), EntityPass::Opaque);
-        self.draw_sprites(pass, eye);
+        self.draw_sprites(pass, eye, EntityPass::Opaque);
+        self.draw_glows(pass, eye);
         self.draw_particles(pass, eye);
         // REND-4.11: the view model in the nearest 0.3 of the depth range.
         let weapon = |pass: &mut wgpu::RenderPass<'_>, entity_pass| {
@@ -1253,6 +1367,7 @@ impl MapRenderer {
         // REND-14.1: "R_DrawEntitiesOnList (true)", the entities with an alpha, after the water.
         self.draw_world(pass, time, (Surface::Lit, EntityPass::Alpha));
         self.draw_alias(pass, (&self.alias, &self.alias_draws), EntityPass::Alpha);
+        self.draw_sprites(pass, eye, EntityPass::Alpha);
         weapon(pass, EntityPass::Alpha);
     }
 
@@ -1316,14 +1431,14 @@ impl MapRenderer {
         if !draws.iter().any(|d| d.pass == entity_pass) {
             return;
         }
-        pass.set_pipeline(match entity_pass {
-            EntityPass::Opaque => &self.alias_pipeline,
-            EntityPass::Alpha => &self.alias_alpha_pipeline,
-        });
         pass.set_vertex_buffer(0, slice);
         // Alias vertices are already where they are drawn: the world's matrix.
         pass.set_bind_group(2, &self.model_group, &[0]);
         for draw in draws.iter().filter(|d| d.pass == entity_pass) {
+            pass.set_pipeline(match entity_pass {
+                EntityPass::Opaque => &self.alias_pipeline,
+                EntityPass::Alpha => self.alias_alpha_pipelines.of(draw.blend),
+            });
             if let Some(skin) = self.skins.get(draw.skin) {
                 pass.set_bind_group(1, skin, &[]);
                 pass.draw(draw.first..draw.first.saturating_add(draw.count), 0..1);
@@ -1331,20 +1446,45 @@ impl MapRenderer {
         }
     }
 
-    fn draw_sprites(&self, pass: &mut wgpu::RenderPass<'_>, eye: &EyeBuffers) {
+    /// The sprites `entity_pass` draws, in their order.
+    fn draw_sprites(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        eye: &EyeBuffers,
+        entity_pass: EntityPass,
+    ) {
         let Some(slice) = eye.sprites.slice() else {
             return;
         };
         pass.set_vertex_buffer(0, slice);
         pass.set_bind_group(2, &self.model_group, &[0]);
-        for draw in &eye.sprite_draws {
-            let pipeline = self.sprite_pipelines.get(usize::from(draw.oriented));
-            if let (Some(image), Some(pipeline)) = (self.frames.get(draw.image), pipeline) {
-                pass.set_pipeline(pipeline);
+        let drawn = eye
+            .sprite_draws
+            .iter()
+            .filter(|d| d.pass.entity_pass() == entity_pass);
+        for draw in drawn {
+            if let Some(image) = self.frames.get(draw.image) {
+                pass.set_pipeline(self.sprite_pipelines.of(draw.pass));
                 pass.set_bind_group(1, image, &[]);
                 pass.draw(draw.first..draw.first.saturating_add(draw.count), 0..1);
             }
         }
+    }
+
+    /// Hexen II's glows (H2-22.11), after the entities and before the particles as
+    /// `R_RenderScene` calls `R_DrawAllGlows`.
+    fn draw_glows(&self, pass: &mut wgpu::RenderPass<'_>, eye: &EyeBuffers) {
+        let Some(slice) = eye.glows.slice() else {
+            return;
+        };
+        if eye.glow_count == 0 {
+            return;
+        }
+        pass.set_pipeline(&self.glow_pipeline);
+        pass.set_vertex_buffer(0, slice);
+        pass.set_bind_group(1, &self.white, &[]);
+        pass.set_bind_group(2, &self.model_group, &[0]);
+        pass.draw(0..eye.glow_count, 0..1);
     }
 
     fn draw_particles(&self, pass: &mut wgpu::RenderPass<'_>, eye: &EyeBuffers) {
@@ -1356,7 +1496,11 @@ impl MapRenderer {
         }
         pass.set_pipeline(&self.particle_pipeline);
         pass.set_vertex_buffer(0, slice);
-        pass.set_bind_group(1, &self.particle_texture, &[]);
+        let texture = match self.particle_texture {
+            ParticleTexture::Quake => &self.quake_particles,
+            ParticleTexture::Hexen2 => &self.hexen2_particles,
+        };
+        pass.set_bind_group(1, texture, &[]);
         pass.set_bind_group(2, &self.model_group, &[0]);
         pass.draw(0..eye.particle_count, 0..1);
     }
@@ -1405,8 +1549,11 @@ impl MapRenderer {
 /// `Fog_SetupFrame`: `glFogf (GL_FOG_DENSITY, Fog_GetDensity () / 64.0)` (REND-10.4).
 const REND_FOG_DENSITY_SCALE: f32 = 64.0;
 
+/// `model.depth.w` for a model lit by its lightmaps: below any given light (H2-22.6).
+const LIGHTMAPPED: f32 = -1.0;
+
 /// Each placement at its [`MODEL_STRIDE`]: its matrix column by column, then its depth bias,
-/// its alpha, 1 when the alpha is the entity's own, and a zero.
+/// its alpha, 1 when the alpha is the entity's own, and its given light or [`LIGHTMAPPED`].
 fn model_bytes(placements: &[ModelPlacement]) -> Vec<u8> {
     let stride = usize::try_from(MODEL_STRIDE).unwrap_or(256);
     let mut bytes = vec![0; placements.len().saturating_mul(stride)];
@@ -1420,7 +1567,7 @@ fn model_bytes(placements: &[ModelPlacement]) -> Vec<u8> {
                 placement.depth.bias(),
                 placement.alpha.unwrap_or(1.0),
                 if placement.alpha.is_some() { 1.0 } else { 0.0 },
-                0.0,
+                placement.light.unwrap_or(LIGHTMAPPED),
             ])
             .flat_map(f32::to_ne_bytes)
             .collect();
@@ -1487,7 +1634,7 @@ const DEPTH_COMPARE: wgpu::CompareFunction = wgpu::CompareFunction::LessEqual;
 fn depth_stencil(format: TextureFormat, pass: Pass) -> wgpu::DepthStencilState {
     let (write, compare, bias) = match pass {
         Pass::Opaque | Pass::Blended => (true, DEPTH_COMPARE, wgpu::DepthBiasState::default()),
-        Pass::BlendedNoDepthWrite | Pass::Translucent => {
+        Pass::BlendedNoDepthWrite | Pass::Translucent | Pass::Added => {
             (false, DEPTH_COMPARE, wgpu::DepthBiasState::default())
         }
         Pass::Flat => (
@@ -1496,6 +1643,7 @@ fn depth_stencil(format: TextureFormat, pass: Pass) -> wgpu::DepthStencilState {
             wgpu::DepthBiasState::default(),
         ),
         Pass::Decal => (true, DEPTH_COMPARE, DECAL_BIAS),
+        Pass::Inverted => (true, DEPTH_COMPARE, wgpu::DepthBiasState::default()),
     };
     wgpu::DepthStencilState {
         format,
@@ -1514,6 +1662,28 @@ impl Pass {
             Pass::Blended | Pass::BlendedNoDepthWrite | Pass::Translucent | Pass::Flat => {
                 Some(wgpu::BlendState::ALPHA_BLENDING)
             }
+            Pass::Inverted => {
+                let inverted = wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                    dst_factor: wgpu::BlendFactor::SrcAlpha,
+                    operation: wgpu::BlendOperation::Add,
+                };
+                Some(wgpu::BlendState {
+                    color: inverted,
+                    alpha: inverted,
+                })
+            }
+            Pass::Added => {
+                let added = wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                };
+                Some(wgpu::BlendState {
+                    color: added,
+                    alpha: added,
+                })
+            }
         }
     }
 
@@ -1524,7 +1694,9 @@ impl Pass {
     fn primitive(self) -> wgpu::PrimitiveState {
         let cull = match self {
             Pass::Opaque | Pass::Blended | Pass::Translucent => Some(wgpu::Face::Front),
-            Pass::BlendedNoDepthWrite | Pass::Flat | Pass::Decal => None,
+            Pass::BlendedNoDepthWrite | Pass::Flat | Pass::Decal | Pass::Inverted | Pass::Added => {
+                None
+            }
         };
         wgpu::PrimitiveState {
             front_face: wgpu::FrontFace::Ccw,
@@ -1907,8 +2079,8 @@ pub struct MapCallback {
     pub weapon: ModelFrame,
     /// The sprites (REND-11).
     pub sprites: SpriteFrame,
-    /// The particles (PART-3.2).
-    pub particles: Vec<ParticleVertex>,
+    /// The particles (PART-3.2), and the texture both views draw theirs with.
+    pub particles: ParticleFrame,
     /// The 2D layer: the view blend, then the status bar and the centre print.
     pub flat: FlatFrame,
     /// Each of the mesh's models' placements, the world's first; `None` for one not drawn.
@@ -1969,7 +2141,10 @@ impl MapCallback {
         renderer.set_models(device, queue, &self.models);
         renderer.set_weapon(device, queue, &self.weapon);
         renderer.first.set_sprites(device, queue, &self.sprites);
-        renderer.first.set_particles(device, queue, &self.particles);
+        renderer
+            .first
+            .set_particles(device, queue, &self.particles.vertices);
+        renderer.particle_texture = self.particles.texture;
         renderer.views = match &self.second {
             Some(second) => {
                 renderer.write_view(queue, &renderer.second, &second.view);
@@ -2113,15 +2288,16 @@ mod tests {
     use super::{
         ALIAS_VERTEX_BYTES, AliasDraw, Assets, DEPTH_COMPARE, EntityPass, Filtered, FlatBlend,
         FlatDraw, FlatFrame, FlatVertex, Fog, MapCallback, MapRenderer, ModelDepth, ModelFrame,
-        ModelPlacement, PLAYER_SKINS, Pass, Rows, SecondView, SpriteDraw, SpriteFrame,
+        ModelPlacement, PLAYER_SKINS, Pass, Rows, SecondView, SpriteDraw, SpriteFrame, SpritePass,
         TextureUpload, View, ZFIX_BIAS, alias_bytes, depth_stencil, grown, model_bytes,
     };
     use crate::alias::AliasVertex;
     use crate::camera::Camera;
+    use crate::hexen2::SkinBlend;
     use crate::look::Look;
     use crate::mesh::tests::{MapSpec, bsp, palette, samples};
     use crate::mesh::{Image, LightmapPatch, LitWater, MeshBuilder, Placement};
-    use crate::particles::ParticleVertex;
+    use crate::particles::{ParticleFrame, ParticleVertex};
     use crate::picture::tests::{TgaSpec, solid, tga};
     use crate::skybox::Skybox;
     use crate::sprite::SpriteVertex;
@@ -2192,7 +2368,7 @@ mod tests {
             models: ModelFrame::default(),
             weapon: ModelFrame::default(),
             sprites: SpriteFrame::default(),
-            particles: Vec::new(),
+            particles: ParticleFrame::default(),
             flat: FlatFrame::default(),
             placements: Vec::new(),
             lightmap: Vec::new(),
@@ -2490,6 +2666,17 @@ mod tests {
         let bytes = model_bytes(&[ModelPlacement::WORLD]);
         assert_eq!(f32::from_ne_bytes(bytes[0..4].try_into().unwrap()), 1.0);
         assert_eq!(f32::from_ne_bytes(bytes[60..64].try_into().unwrap()), 1.0);
+        // spec H2-22.6: then the given light, or below 0 for the lightmaps.
+        let light = |light| {
+            let bytes = model_bytes(&[ModelPlacement {
+                light,
+                ..ModelPlacement::WORLD
+            }]);
+            f32::from_ne_bytes(bytes[76..80].try_into().unwrap())
+        };
+        assert_eq!(light(Some(0.5)), 0.5);
+        assert_eq!(light(Some(0.0)), 0.0);
+        assert!(light(None) < 0.0);
     }
 
     // spec REND-1.16: of a brush entity's face flush with the world's, the entity's is seen as
@@ -2588,6 +2775,53 @@ mod tests {
         );
     }
 
+    // spec H2-22.6: a Hexen II brush entity's given light takes its lightmap's place, the
+    // texture times it, whatever the lightmap holds
+    #[test]
+    fn a_given_light_replaces_the_lightmap() {
+        let state = egui_kittest::wgpu::create_render_state(
+            egui_kittest::wgpu::default_wgpu_setup(),
+            egui_wgpu::RendererOptions::default(),
+        );
+        let palette = palette();
+        let seen = |sample: u8, light: Option<f32>| {
+            let lighting = samples(&[sample]);
+            let mut builder = MeshBuilder::new(&palette, Look::GlQuake);
+            builder
+                .add(
+                    &bsp(&seen_from_above(), &lighting),
+                    &[Placement::WORLD, Placement::WORLD],
+                )
+                .unwrap();
+            let mesh = builder.finish();
+            let renderer = MapRenderer::new(
+                &state.device,
+                &state.queue,
+                FORMATS,
+                &mesh,
+                &Assets::default(),
+            );
+            let callback = MapCallback {
+                placements: vec![
+                    None,
+                    Some(ModelPlacement {
+                        light,
+                        ..ModelPlacement::WORLD
+                    }),
+                ],
+                ..frame()
+            };
+            pixel(&render(&state, renderer, &callback, BLACK), 32, 32)
+        };
+        let dark = seen(0, None);
+        let full = seen(0, Some(1.0));
+        assert_ne!(dark, full);
+        assert_eq!(seen(255, Some(1.0)), full);
+        assert_eq!(seen(255, Some(0.0)), seen(0, Some(0.0)));
+        let half = seen(0, Some(0.5));
+        assert!(half[2] > dark[2] && half[2] < full[2], "{half:?} {full:?}");
+    }
+
     // spec REND-2.7: lit water is drawn darkened by its lightmap, and at its texture's colour
     // with r_litwater 0
     #[test]
@@ -2647,6 +2881,7 @@ mod tests {
                 colors,
                 upload: None,
                 glow: None,
+                class: None,
             },
             image: image.clone(),
             levels: super::SkinLevels::Mipmapped,
@@ -2853,6 +3088,7 @@ mod tests {
         let corner = |x: f32, y: f32, s: f32, t: f32| SpriteVertex {
             position: [x, y, 20.0],
             texture: [s, t],
+            alpha: 1.0,
         };
         let quad = [
             corner(0.0, 0.0, 0.0, 1.0),
@@ -2866,8 +3102,9 @@ mod tests {
                 image: 0,
                 first: 0,
                 count: 6,
-                oriented: false,
+                pass: SpritePass::Opaque,
             }],
+            glows: Vec::new(),
         };
         let out = render(&state, renderer, &callback, BLACK);
         // Looking down with the view's up along +x, x runs up the image: 20 below the eye the
@@ -2876,6 +3113,61 @@ mod tests {
         // where the face shows.
         assert_eq!(pixel(&out, 32, 45), [255, 0, 0, 255]);
         assert_eq!(pixel(&out, 32, 19), FACE);
+    }
+
+    // spec H2-22.4: a Hexen II sprite is blended by its texels' alpha, uncut, times its
+    // vertices' alpha, r_wateralpha for a DRF_TRANSLUCENT one
+    #[test]
+    fn hexen2_sprites_are_blended() {
+        // A 4 by 1 frame: red, red at alpha 0.4 (below Quake's alpha test), then transparent
+        // twice.
+        let frames = [Image {
+            width: 4,
+            height: 1,
+            rgba: vec![255, 0, 0, 255, 255, 0, 0, 102, 0, 255, 0, 0, 0, 255, 0, 0],
+        }];
+        let assets = Assets {
+            frames: &frames,
+            ..Assets::default()
+        };
+        let draw = |pass: SpritePass, alpha: f32| {
+            let (state, renderer, _) = renderer_of(&seen_from_above(), &[255], &assets);
+            let mut callback = frame();
+            let corner = |x: f32, y: f32, s: f32, t: f32| SpriteVertex {
+                position: [x, y, 20.0],
+                texture: [s, t],
+                alpha,
+            };
+            let quad = [
+                corner(0.0, 0.0, 0.0, 1.0),
+                corner(0.0, 32.0, 0.0, 0.0),
+                corner(64.0, 32.0, 1.0, 0.0),
+                corner(64.0, 0.0, 1.0, 1.0),
+            ];
+            callback.sprites = SpriteFrame {
+                vertices: vec![quad[0], quad[1], quad[2], quad[0], quad[2], quad[3]],
+                draws: vec![SpriteDraw {
+                    image: 0,
+                    first: 0,
+                    count: 6,
+                    pass,
+                }],
+                glows: Vec::new(),
+            };
+            render(&state, renderer, &callback, BLACK)
+        };
+        // x 24 is the second texel's centre; x 56 the last transparent one's, away from the
+        // filtered edge of the others.
+        let quake = draw(SpritePass::Opaque, 1.0);
+        assert_eq!(pixel(&quake, 32, 45), FACE);
+        let blended = draw(SpritePass::Blended, 1.0);
+        let second = pixel(&blended, 32, 45);
+        assert!(second[0] > FACE[0] && second[1] < FACE[1], "{second:?}");
+        assert_eq!(pixel(&blended, 32, 13), FACE);
+        let translucent = draw(SpritePass::Blended, 0.5);
+        let half = pixel(&translucent, 32, 45);
+        assert!(half[0] > FACE[0] && half[0] < second[0], "{half:?}");
+        assert_eq!(pixel(&translucent, 32, 13), FACE);
     }
 
     // spec PART-3.2: a particle's triangle is drawn in its colour through the particle
@@ -2890,13 +3182,40 @@ mod tests {
             texture: [0.1875, 0.1875],
             color: [0.0, 1.0, 0.0, 1.0],
         };
-        callback.particles = vec![
+        callback.particles.vertices = vec![
             corner(-50.0, -50.0),
             corner(200.0, -50.0),
             corner(-50.0, 200.0),
         ];
         let out = render(&state, renderer, &callback, BLACK);
         assert_eq!(pixel(&out, 32, 32), [0, 255, 0, 255]);
+    }
+
+    // spec H2-22.11: a glow's triangles are added over what is drawn, untextured, writing no
+    // depth
+    #[test]
+    fn hexen2_glows_add_their_colour() {
+        let (state, renderer, _) = bright();
+        let mut callback = frame();
+        let corner = |x: f32, y: f32| crate::GlowVertex {
+            position: [x, y, 20.0],
+            color: [0.0, 0.5, 0.0],
+        };
+        let triangle = [
+            corner(-50.0, -50.0),
+            corner(200.0, -50.0),
+            corner(-50.0, 200.0),
+        ];
+        callback.sprites.glows = triangle.to_vec();
+        let once = render(&state, renderer, &callback, BLACK);
+        let [r, g, b, _] = pixel(&once, 32, 32);
+        assert_eq!((r, b), (FACE[0], FACE[2]));
+        assert!((141..=142).contains(&g), "{g}");
+        // Two over each other add twice, to the most a channel holds.
+        callback.sprites.glows = [triangle, triangle].concat();
+        let (state, renderer, _) = bright();
+        let twice = render(&state, renderer, &callback, BLACK);
+        assert_eq!(pixel(&twice, 32, 32), [FACE[0], 255, FACE[2], 255]);
     }
 
     // spec REND-4.11: the view model is drawn in the nearest 0.3 of the depth range, so it
@@ -2933,6 +3252,7 @@ mod tests {
                 first: 0,
                 count: 3,
                 pass: EntityPass::Opaque,
+                blend: SkinBlend::Entity,
             }],
         };
         let (state, renderer, _) = renderer_of(&seen_from_above(), &[255], &assets);
@@ -3153,7 +3473,7 @@ mod tests {
             models: ModelFrame::default(),
             weapon: ModelFrame::default(),
             sprites: SpriteFrame::default(),
-            particles: Vec::new(),
+            particles: ParticleFrame::default(),
             flat: FlatFrame::default(),
             placements: Vec::new(),
             lightmap,
@@ -3204,10 +3524,34 @@ mod tests {
         assert_eq!(state.cull_mode, Some(wgpu::Face::Front));
         assert_eq!(state.topology, wgpu::PrimitiveTopology::TriangleList);
         // `GL_Set2D` turns culling off; sprites and particles face the eye either way.
-        for pass in [Pass::Flat, Pass::Decal, Pass::BlendedNoDepthWrite] {
+        for pass in [
+            Pass::Flat,
+            Pass::Decal,
+            Pass::BlendedNoDepthWrite,
+            Pass::Inverted,
+        ] {
             assert_eq!(pass.primitive().cull_mode, None);
         }
     }
+    // spec H2-22.7: EF_SPECIAL_TRANS blends "glBlendFunc_fp (GL_ONE_MINUS_SRC_ALPHA,
+    // GL_SRC_ALPHA)", writing depth as Hexen II's translucent alias models do; a skin with its own
+    // alpha blends as usual, writing depth too
+    #[test]
+    fn hexen2s_alias_blends() {
+        let inverted = Pass::Inverted.blend().unwrap().color;
+        assert_eq!(inverted.src_factor, wgpu::BlendFactor::OneMinusSrcAlpha);
+        assert_eq!(inverted.dst_factor, wgpu::BlendFactor::SrcAlpha);
+        let format = wgpu::TextureFormat::Depth32Float;
+        assert_eq!(
+            depth_stencil(format, Pass::Inverted).depth_write_enabled,
+            Some(true)
+        );
+        assert_eq!(
+            depth_stencil(format, Pass::Blended).depth_write_enabled,
+            Some(true)
+        );
+    }
+
     #[test]
     fn alias_vertices_are_nine_floats_in_order() {
         let vertex = AliasVertex {
@@ -3290,10 +3634,15 @@ mod tests {
                 "sky",
                 "alias_vertex",
                 "alias_fragment",
+                "alias_texture_fragment",
+                "alias_inverted_fragment",
                 "sprite_vertex",
                 "sprite_fragment",
+                "sprite_blended_fragment",
                 "particle_vertex",
                 "particle_fragment",
+                "glow_vertex",
+                "glow_fragment",
                 "flat_vertex",
                 "flat_fragment",
                 "blend_fragment"

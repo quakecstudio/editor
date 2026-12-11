@@ -364,6 +364,16 @@ impl Look {
         canvases: &Canvases,
     ) -> i32 {
         match (self, bar, size) {
+            // H2-23.3: "`if (scr_viewsize.integer >= 110) sb_lines = 0; else sb_lines = 36;`",
+            // and 0 in an intermission.
+            (_, BarLayout::Hexen2, ViewSize::Intermission(_)) => 0,
+            (_, BarLayout::Hexen2, ViewSize::Playing(viewsize)) => {
+                if float_to_int(viewsize) >= HEXEN2_VIEWSIZE_NO_BAR {
+                    0
+                } else {
+                    HEXEN2_SB_LINES
+                }
+            }
             (Self::GlQuake, _, _) | (Self::QuakeSpasm, BarLayout::QuakeWorld(_), _) => {
                 size.bar_lines()
             }
@@ -403,6 +413,9 @@ impl Look {
             self.bar_lines((size, bar), width, canvases)
         };
         let (w, h) = (f32_of(width), f32_of(height));
+        if bar == BarLayout::Hexen2 {
+            return Self::hexen2_view_rect(screen, size, sb_lines);
+        }
         match self {
             Self::GlQuake => {
                 // "`if (cl.intermission) size = 120;`"
@@ -447,6 +460,28 @@ impl Look {
         }
     }
 
+    /// Hexen II's `SCR_CalcRefdef` (H2-23.3): the view `scr_viewsize` of the screen, at most
+    /// all of it and all of it in an intermission, at least 96 wide, above `sb_lines`, centred
+    /// across and in the height the bar leaves.
+    fn hexen2_view_rect(screen: [i32; 2], size: ViewSize, sb_lines: i32) -> [i32; 4] {
+        let [width, height] = screen;
+        // "`size = scr_viewsize.integer > 100 ? 100.0 : scr_viewsize.integer;`"
+        let size = match size {
+            ViewSize::Playing(viewsize) => f32_of(float_to_int(viewsize)).min(FULL_VIEWSIZE),
+            ViewSize::Intermission(_) => FULL_VIEWSIZE,
+        } / FULL_VIEWSIZE;
+        let rest = height.saturating_sub(sb_lines);
+        let (mut vw, mut size) = (float_to_int(f32_of(width) * size), size);
+        if vw < MIN_VIEW_WIDTH {
+            size = f32_of(MIN_VIEW_WIDTH) / f32_of(width);
+            vw = MIN_VIEW_WIDTH;
+        }
+        let vh = float_to_int(f32_of(height) * size).min(rest);
+        let x = width.saturating_sub(vw).checked_div(2).unwrap_or(0);
+        let y = rest.saturating_sub(vh).checked_div(2).unwrap_or(0);
+        [x, y, vw, vh]
+    }
+
     /// The field of view across for `fov_x` on an image `aspect` wide per unit of height:
     /// QuakeSpasm's `AdaptFovx` with `fov_adapt` set, which keeps the height a 4:3 image of
     /// `fov_x` would have (REND-13.6); GLQuake's is `fov_x` (REND-3.4).
@@ -486,6 +521,10 @@ fn adapt_fov_x(fov_x: f32, aspect: f32) -> f32 {
 
 /// `SCR_CalcRefdef`'s view size from which a view is full (VIEW-6.4).
 const FULL_VIEWSIZE: f32 = 100.0;
+/// Hexen II's `SCR_CalcRefdef`: "`if (scr_viewsize.integer >= 110) sb_lines = 0;`", "`else
+/// sb_lines = 36;`" (H2-23.3).
+const HEXEN2_VIEWSIZE_NO_BAR: i32 = 110;
+const HEXEN2_SB_LINES: i32 = 36;
 /// "`if (r_refdef.vrect.width < 96)`": "`min for icons`".
 const MIN_VIEW_WIDTH: i32 = 96;
 

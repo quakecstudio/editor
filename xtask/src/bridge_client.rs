@@ -22,7 +22,7 @@ use qs_workbench::ids::Edict;
 use serde_json::{Value, json};
 
 /// How long an event may take to come.
-const WITHIN: Duration = Duration::from_secs(20);
+pub(crate) const WITHIN: Duration = Duration::from_secs(20);
 /// The mod the run root links, an empty build output.
 const MOD: &str = "bridgetest";
 
@@ -129,7 +129,7 @@ fn report(outcome: Result<Vec<String>, String>) -> bool {
 }
 
 /// The socket or named pipe the host listens at, unique to this run.
-fn socket_path() -> PathBuf {
+pub(crate) fn socket_path() -> PathBuf {
     let name = format!("qs-bridge-client-{}", std::process::id());
     if cfg!(windows) {
         PathBuf::from(format!(r"\\.\pipe\{name}"))
@@ -600,7 +600,7 @@ const WALK_FRAMES: u8 = 20;
 const WALKED: f64 = 16.0;
 
 /// The player's origin, as `inspect` reads it from its edict.
-fn player_origin(client: &mut Client) -> Result<[f64; 3], String> {
+pub(crate) fn player_origin(client: &mut Client) -> Result<[f64; 3], String> {
     let entities = client
         .inspect(InspectWhat::Entities)
         .map_err(|e| e.to_string())?;
@@ -856,7 +856,7 @@ fn text_of<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn expect(holds: bool, what: &str) -> Result<(), String> {
+pub(crate) fn expect(holds: bool, what: &str) -> Result<(), String> {
     if holds {
         Ok(())
     } else {
@@ -876,7 +876,7 @@ fn time(answer: &Value) -> Result<f64, String> {
 }
 
 /// The bridge value of the field `name` in an `inspect` of an edict.
-fn field(answer: &Value, name: &str) -> Option<Value> {
+pub(crate) fn field(answer: &Value, name: &str) -> Option<Value> {
     answer
         .get("fields")?
         .as_array()?

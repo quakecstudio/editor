@@ -60,6 +60,9 @@ const SKY_NEGATIVE: f32 = 0.0;
 const SKY_LEVEL: f32 = 0.0;
 // REND-14.2: `depth.z` above this when a brush entity's alpha is its own, not the default.
 const NO_OWN_ALPHA: f32 = 0.0;
+// H2-22.6: `depth.w` at or above this is Hexen II's light given a brush entity's faces in place
+// of their lightmaps; below it, the lightmaps.
+const GIVEN_LIGHT: f32 = 0.0;
 // Every surface is drawn opaque: the sky's alpha layer is blended in the shader (REND-2.3).
 const OPAQUE: f32 = 1.0;
 // The w of a position, which makes it a point the view matrix moves.
@@ -144,7 +147,8 @@ fn fogged(colour: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 @group(1) @binding(2) var second: texture_2d<f32>;
 // The model's matrix: where a brush entity stands now (REND-1.9); the world's moves nothing.
 // Then its depth bias in `depth.x`: Ironwail's `gl_Position.z += ZBIAS` for a brush entity
-// (REND-1.16), 0 for the world, which only its lit faces take.
+// (REND-1.16), 0 for the world, which only its lit faces take; its alpha in `depth.y` and
+// whether it is its own in `depth.z` (REND-14.2); Hexen II's given light in `depth.w` (H2-22.6).
 struct Model {
     matrix: mat4x4<f32>,
     depth: vec4<f32>,
@@ -201,7 +205,12 @@ fn fragment(input: Out) -> @location(0) vec4<f32> {
     if colour.a < FENCE_ALPHA_TEST {
         discard;
     }
-    let light = textureSample(lightmap, lightmap_sampler, input.light).rgb * view.look.x;
+    var light = textureSample(lightmap, lightmap_sampler, input.light).rgb * view.look.x;
+    // H2-22.6: "`glColor4f_fp(intensity, intensity, intensity, alpha_val)`" under
+    // `GL_MODULATE`, with no lightmap.
+    if (model.depth.w >= GIVEN_LIGHT) {
+        light = vec3<f32>(model.depth.w);
+    }
     // REND-13.24: "result += texture2D(FullbrightTex, ...)", then "clamp(result, 0.0, 1.0)".
     let glow = textureSample(second, surface_sampler, input.texture).rgb;
     let lit = clamp(colour.rgb * light + glow, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -225,6 +234,10 @@ fn turbulent(input: Out) -> @location(0) vec4<f32> {
     let light = textureSample(lightmap, lightmap_sampler, input.light).rgb * view.look.x;
     if (input.light.x >= LIGHTMAP_START && view.look.z > UNLIT) {
         colour = clamp(colour * light, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    // H2-22.6: a Hexen II brush entity's water is modulated by its given light.
+    if (model.depth.w >= GIVEN_LIGHT) {
+        colour = colour * model.depth.w;
     }
     // REND-14.2: `GL_WaterAlphaForEntitySurface`, the entity's alpha unless it is the
     // default, then the water's.
@@ -345,15 +358,41 @@ fn alias_fragment(input: AliasOut) -> @location(0) vec4<f32> {
     return vec4<f32>(corrected(fogged(lit, input.world)), input.alpha);
 }
 
+// H2-22.7: a Hexen II model blended by its skin's alpha under `GL_MODULATE` times
+// `model_constant_alpha`.
+@fragment
+fn alias_texture_fragment(input: AliasOut) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
+    let colour = textureSample(surface, surface_sampler, input.texture);
+    let lit = clamp(colour.rgb * input.shade, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(corrected(fogged(lit, input.world)), colour.a * input.alpha);
+}
+
+// H2-22.7: an `EF_SPECIAL_TRANS` model, "`model_constant_alpha = 1.0f`": its skin's alpha, which
+// the inverted blend keeps of what is behind.
+@fragment
+fn alias_inverted_fragment(input: AliasOut) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
+    let colour = textureSample(surface, surface_sampler, input.texture);
+    let lit = clamp(colour.rgb * input.shade, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(corrected(fogged(lit, input.world)), colour.a);
+}
+
 struct SpriteIn {
     @location(0) position: vec3<f32>,
     @location(1) texture: vec2<f32>,
+    @location(2) alpha: f32,
 };
 
 struct SpriteOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) texture: vec2<f32>,
     @location(1) world: vec3<f32>,
+    @location(2) alpha: f32,
 };
 
 @vertex
@@ -362,6 +401,7 @@ fn sprite_vertex(input: SpriteIn) -> SpriteOut {
     out.clip = view.clip_from_world * vec4<f32>(input.position, POINT);
     out.texture = input.texture;
     out.world = input.position;
+    out.alpha = input.alpha;
     return out;
 }
 
@@ -376,6 +416,18 @@ fn sprite_fragment(input: SpriteOut) -> @location(0) vec4<f32> {
         discard;
     }
     return vec4<f32>(corrected(fogged(colour.rgb, input.world)), OPAQUE);
+}
+
+// H2-22.4: a Hexen II sprite, with no alpha test ("`glDisable_fp(GL_ALPHA_TEST)`" in
+// `R_SetupGL`), blended by its texel's alpha times "`glColor4f_fp (1.0f, 1.0f, 1.0f,
+// r_wateralpha.value)`" under `GL_MODULATE` for a `DRF_TRANSLUCENT` one, 1 for another.
+@fragment
+fn sprite_blended_fragment(input: SpriteOut) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
+    let colour = textureSample(surface, surface_sampler, input.texture);
+    return vec4<f32>(corrected(fogged(colour.rgb, input.world)), colour.a * input.alpha);
 }
 
 struct ParticleIn {
@@ -409,6 +461,34 @@ fn particle_fragment(input: ParticleOut) -> @location(0) vec4<f32> {
     }
     let texel = textureSample(surface, surface_sampler, input.texture);
     return vec4<f32>(corrected(fogged(input.colour.rgb * texel.rgb, input.world)), input.colour.a * texel.a);
+}
+
+struct GlowIn {
+    @location(0) position: vec3<f32>,
+    @location(1) colour: vec3<f32>,
+};
+
+struct GlowOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) colour: vec3<f32>,
+};
+
+@vertex
+fn glow_vertex(input: GlowIn) -> GlowOut {
+    var out: GlowOut;
+    out.clip = view.clip_from_world * vec4<f32>(input.position, POINT);
+    out.colour = input.colour;
+    return out;
+}
+
+// H2-22.11: a glow's colour, smooth from its centre to its black rim, added over the frame
+// ("`glBlendFunc_fp (GL_ONE, GL_ONE)`", untextured).
+@fragment
+fn glow_fragment(input: GlowOut) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
+    return vec4<f32>(corrected(input.colour), OPAQUE);
 }
 
 struct FlatIn {

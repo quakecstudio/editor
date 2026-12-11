@@ -403,3 +403,45 @@ fn a_schedule_difference_names_its_first_line() {
     );
     assert_eq!(first_line_difference(b"a\n", b"a\n"), "the same lines");
 }
+
+// Hexen II's server runs in a folder of the oracles' own whose data1 holds copies of the
+// -basedir's files, never its level states, and the words lose -basedir; a run clears the level
+// states the last one wrote; with no -basedir and value it is an error before the oracle runs
+#[test]
+fn hexen2_runs_in_a_folder_of_copies() {
+    let dir = fresh_dir("h2-launch");
+    let base = dir.join("base");
+    fs::create_dir_all(base.join("data1")).unwrap();
+    fs::write(base.join("data1").join("pak0.pak"), b"pak").unwrap();
+    fs::write(base.join("data1").join("demo1.gip"), b"install's state").unwrap();
+    let fake = Fake::new(|_: &Command| Reply::exit(0));
+    let oracles = fake_oracles(&dir.join("work"), &fake);
+    let engine = words(&["+_cl_playerclass", "2", "-basedir", base.to_str().unwrap()]);
+    let launch = Game::Hexen2.launch(&oracles, &engine, None).unwrap();
+    let root = launch.dir.clone().unwrap();
+    assert!(
+        root.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("hexen2-root-")
+    );
+    assert_eq!(launch.words, words(&["+_cl_playerclass", "2"]));
+    let data1 = root.join("data1");
+    assert_eq!(fs::read(data1.join("pak0.pak")).unwrap(), b"pak");
+    assert!(!data1.join("demo1.gip").exists());
+    fs::write(data1.join("demo2.gip"), b"a run's state").unwrap();
+    let again = Game::Hexen2.launch(&oracles, &engine, None).unwrap();
+    assert_eq!(again, launch);
+    assert!(!data1.join("demo2.gip").exists());
+    assert_eq!(
+        fs::read(base.join("data1").join("demo1.gip")).unwrap(),
+        b"install's state",
+        "the install is only read"
+    );
+    for engine in [&[][..], &["-basedir"][..]] {
+        let refused = Game::Hexen2.launch(&oracles, &words(engine), None);
+        assert!(refused.unwrap_err().contains("-basedir"));
+    }
+    assert_eq!(Game::Hexen2.program(&oracles), Path::new("hexen2-oracle"));
+    assert_eq!(Game::Hexen2.signon(Path::new("t/run.trace")), None);
+}

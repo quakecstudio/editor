@@ -23,6 +23,9 @@ use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float}
 /// `BUILTIN_RANDOM_MASK` in BUILTIN-6: `(rand () & 0x7fff) / ((float)0x7fff)`.
 pub(crate) const BUILTIN_RANDOM_MASK: u32 = 0x7fff;
 
+/// Degrees in a turn, `AngleVectors`' `M_PI*2 / 360`.
+pub(crate) const DEGREES_PER_TURN: f64 = 360.0;
+
 /// `makevectors(ang)`: the forward, right and up vectors of `AngleVectors` (BUILTIN-6.1).
 ///
 /// Returns `(v_forward, v_right, v_up)`. Each component angle `a` is
@@ -35,12 +38,10 @@ pub(crate) const BUILTIN_RANDOM_MASK: u32 = 0x7fff;
 /// `~-2.4e-16` of the un-rounded `2*PI` (BUILTIN-6.1).
 #[must_use]
 pub fn makevectors(ang: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
-    let deg_to_rad =
-        |a: f32| -> f64 { f64::from(double_to_float(f64::from(a) * (PI * 2.0 / 360.0))) };
-    let (sy, cy) = sin_cos_f32(deg_to_rad(ang[1]));
-    let (sp, cp) = sin_cos_f32(deg_to_rad(ang[0]));
-    let (sr, cr) = sin_cos_f32(deg_to_rad(ang[2]));
-    let forward = [cp * cy, cp * sy, -sp];
+    let trig = AngleTrig::of(ang);
+    let AngleTrig {
+        sy, cy, sp, sr, cr, ..
+    } = trig;
     #[expect(
         clippy::neg_multiply,
         reason = "spec BUILTIN-6.1: AngleVectors' -1*... form, kept verbatim; negation is exact in IEEE"
@@ -48,14 +49,72 @@ pub fn makevectors(ang: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
     let right = [
         (-1.0 * sr * sp * cy) + (-1.0 * cr * -sy),
         (-1.0 * sr * sp * sy) + (-1.0 * cr * cy),
-        -1.0 * sr * cp,
+        -1.0 * sr * trig.cp,
     ];
-    let up = [
-        (cr * sp * cy) + (-sr * -sy),
-        (cr * sp * sy) + (-sr * cy),
-        cr * cp,
-    ];
-    (forward, right, up)
+    (trig.forward(), right, trig.up())
+}
+
+/// The f32 sines and cosines of an `AngleVectors` call's yaw, pitch and roll, each angle
+/// stored in a `float` before its double `sin` and `cos` (BUILTIN-6.1, H2-4.22).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AngleTrig {
+    /// The yaw's sine.
+    pub(crate) sy: f32,
+    /// The yaw's cosine.
+    pub(crate) cy: f32,
+    /// The pitch's sine.
+    pub(crate) sp: f32,
+    /// The pitch's cosine.
+    pub(crate) cp: f32,
+    /// The roll's sine.
+    pub(crate) sr: f32,
+    /// The roll's cosine.
+    pub(crate) cr: f32,
+}
+
+impl AngleTrig {
+    /// The sines and cosines of `ang`, pitch, yaw and roll in degrees.
+    pub(crate) fn of(ang: [f32; 3]) -> Self {
+        let deg_to_rad = |a: f32| -> f64 {
+            f64::from(double_to_float(
+                f64::from(a) * (PI * 2.0 / DEGREES_PER_TURN),
+            ))
+        };
+        let [pitch, yaw, roll] = ang;
+        let (sy, cy) = sin_cos_f32(deg_to_rad(yaw));
+        let (sp, cp) = sin_cos_f32(deg_to_rad(pitch));
+        let (sr, cr) = sin_cos_f32(deg_to_rad(roll));
+        Self {
+            sy,
+            cy,
+            sp,
+            cp,
+            sr,
+            cr,
+        }
+    }
+
+    /// `forward`: `(cp*cy, cp*sy, -sp)`.
+    pub(crate) fn forward(self) -> [f32; 3] {
+        [self.cp * self.cy, self.cp * self.sy, -self.sp]
+    }
+
+    /// `up`: `(cr*sp*cy + -sr*-sy, cr*sp*sy + -sr*cy, cr*cp)`.
+    pub(crate) fn up(self) -> [f32; 3] {
+        let Self {
+            sy,
+            cy,
+            sp,
+            cp,
+            sr,
+            cr,
+        } = self;
+        [
+            (cr * sp * cy) + (-sr * -sy),
+            (cr * sp * sy) + (-sr * cy),
+            cr * cp,
+        ]
+    }
 }
 
 /// `vlen(v)` = `(f32)sqrt(x*x + y*y + z*z)`, the sum in f32 and the root in double (BUILTIN-6.2).

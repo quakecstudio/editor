@@ -28,13 +28,15 @@ use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError, ServerState};
 use qs_bsp::{Bsp, BspLoader, Submodel};
-use qs_mdl::Sprite;
+use qs_mdl::mdl::IdLimits;
+use qs_mdl::{Mdl, Sprite};
 
 use crate::collision::{
     Body, Collision, CollisionError, Host, MoveKind, Solid, Trace, link_edict, sv_move,
 };
 use crate::debug::{Debugger, Watch};
 use crate::host_commands::atoi;
+use crate::messages::hexen2::{ChannelSound, Particles};
 use crate::messages::{BIT_MASK, BYTE_SHIFT};
 use crate::messages::{SVC_CENTERPRINT, SVC_PRINT, ServerMessages, Vis, WRITE_BYTE, WRITE_ENTITY};
 use crate::physics::MoveType;
@@ -64,6 +66,8 @@ const CHECKCLIENT: u32 = 17;
 const AIM: u32 = 44;
 /// `DAMAGE_AIM` (`WinQuake/server.h`): what `aim` aims at (WORLD-8.8).
 const DAMAGE_AIM: f32 = 2.0;
+/// Hexen II's `DAMAGE_YES`, what its `aim` aims at (H2-14.8).
+const H2_DAMAGE_YES: f32 = 1.0;
 /// `precache_model`.
 const PRECACHE_MODEL: u32 = 20;
 /// `walkmove`.
@@ -93,12 +97,13 @@ const PARTICLE: u32 = 48;
 /// `PF_aim`: the start's height above the origin and the straight trace's length (WORLD-8.8).
 const AIM_EYE: f32 = 20.0;
 const AIM_RANGE: f32 = 2048.0;
-/// A builtin's parameters, `OFS_PARM0` to `OFS_PARM4`, by number.
+/// A builtin's parameters, `OFS_PARM0` to `OFS_PARM5`, by number.
 pub(crate) const PARM0: u16 = 0;
 pub(crate) const PARM1: u16 = 1;
 pub(crate) const PARM2: u16 = 2;
 pub(crate) const PARM3: u16 = 3;
 pub(crate) const PARM4: u16 = 4;
+pub(crate) const PARM5: u16 = 5;
 /// `centerprint` (BUILTIN-11.2).
 pub(crate) const CENTERPRINT: u32 = 73;
 /// `dprint`, a console print, which a user command's redirect sends its client (QW-13.2).
@@ -120,6 +125,14 @@ const SPAWNCLIENT: u32 = 454;
 const CLIENTTYPE: u32 = 455;
 /// `precache_model2`.
 const PRECACHE_MODEL2: u32 = 75;
+/// Hexen II's `precache_model3`, `precache_model4`, `precache_puzzle_model` and
+/// `setpuzzlemodel` (H2-4.8, H2-4.27).
+const H2_PRECACHE_MODEL3: u32 = 97;
+const H2_PRECACHE_MODEL4: u32 = 102;
+const H2_PRECACHE_PUZZLE_MODEL: u32 = 90;
+const H2_SETPUZZLEMODEL: u32 = 87;
+/// Hexen II's `SpawnTemp` (H2-5.3).
+const H2_SPAWN_TEMP: u32 = 93;
 /// `end[2] -= 256` in `PF_droptofloor` (WORLD-8.5).
 const DROP_DEPTH: f32 = 256.0;
 /// `FL_ONGROUND`.
@@ -238,31 +251,161 @@ impl SimBuiltins {
         bounds.extend(brush_model_bounds(name, bsp));
     }
 
+    /// A builtin that may add a model to the precache list, then the model it added loaded
+    /// (WORLD-8.2, H2-10.5).
+    fn precache_model(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Result<(), RunError> {
+        let game = Vm::Builtin(context).machine_view().edicts().layout().game();
+        let before = self.mock.engine().model_precache.len();
+        self.mock.call(number, context)?;
+        // A name not precached before is the new last entry.
+        if let Some(name) = self.mock.engine().model_precache.get(before).cloned() {
+            self.loaded(before, &name, game);
+        }
+        Ok(())
+    }
+
+    /// Hexen II's builtins that load a model (H2-10.5), `None` for the others: every one that
+    /// precaches, and `setpuzzlemodel`, whose model's bounds are read before it sizes the
+    /// entity. A name the call cannot read is left to the mock to refuse.
+    fn hexen2_model(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Option<Result<(), RunError>> {
+        match number {
+            PRECACHE_MODEL
+            | PRECACHE_MODEL2
+            | H2_PRECACHE_MODEL3
+            | H2_PRECACHE_MODEL4
+            | H2_PRECACHE_PUZZLE_MODEL => Some(self.precache_model(number, context)),
+            H2_SETPUZZLEMODEL => {
+                if let Ok(name) = self.mock.hexen2_puzzle_model(context)
+                    && self
+                        .mock
+                        .engine()
+                        .precache_index(Precache::Model, &name)
+                        .is_none()
+                {
+                    self.load_bounds(&name, Game::Hexen2);
+                }
+                Some(self.mock.call(number, context))
+            }
+            _ => None,
+        }
+    }
+
     /// The model just precached as model index `index`, `name`: a BSP is loaded for its hulls
-    /// and bounds, a sprite for its bounds; an alias model has the mock's (WORLD-8.2).
-    fn loaded(&mut self, index: usize, name: &str) {
-        let bounds = if name.ends_with(".bsp") {
+    /// and bounds, a sprite for its bounds, and under Hexen II an alias model for its bounds
+    /// (H2-10.5); under the others an alias model has the mock's (WORLD-8.2).
+    fn loaded(&mut self, index: usize, name: &str, game: Game) {
+        if name.ends_with(".bsp") {
             let Some(bytes) = (self.files)(name) else {
                 return;
             };
-            let Ok(bsp) = Bsp::read(&bytes, BspLoader::default()) else {
+            // H2-10.1: in the map's format.
+            let format = self.collision.format();
+            let Ok(bsp) = Bsp::read_format(&bytes, BspLoader::default(), format, &[]) else {
                 return;
             };
             self.collision.add_brush(index, &bsp);
-            bsp.models.first().map(|m| (m.mins, m.maxs))
-        } else if name.ends_with(".spr") {
+            if let Some(model) = bsp.models.first() {
+                self.push_bounds(name, model.mins, model.maxs);
+            }
+        } else {
+            self.load_bounds(name, game);
+        }
+    }
+
+    /// The bounds of the model `name` that is not a BSP: a sprite's (WORLD-8.2), and under
+    /// Hexen II an alias model's (H2-10.5); a model whose file is missing or unreadable keeps
+    /// the mock's.
+    fn load_bounds(&mut self, name: &str, game: Game) {
+        let bounds = if name.ends_with(".spr") {
             (self.files)(name)
                 .and_then(|bytes| Sprite::read(&bytes).ok().map(|s| s.bounds()))
                 .map(|(mins, maxs)| (mins.map(f32_of), maxs.map(f32_of)))
+        } else if game == Game::Hexen2 && name.ends_with(".mdl") {
+            (self.files)(name).and_then(|bytes| {
+                Mdl::read_with(&bytes, IdLimits::Unchecked)
+                    .ok()
+                    .map(|mdl| mdl.hexen2_bounds())
+            })
         } else {
             None
         };
         if let Some((mins, maxs)) = bounds {
-            self.mock
-                .engine_mut()
-                .model_bounds
-                .push((name.to_owned(), ModelBounds { mins, maxs }));
+            self.push_bounds(name, mins, maxs);
         }
+    }
+
+    /// Keeps `mins` and `maxs` as the bounds `setmodel` gives the model `name`.
+    fn push_bounds(&mut self, name: &str, mins: [f32; 3], maxs: [f32; 3]) {
+        self.mock
+            .engine_mut()
+            .model_bounds
+            .push((name.to_owned(), ModelBounds { mins, maxs }));
+    }
+
+    /// Hexen II's builtins whose bytes are not Quake's (H2-13.16, H2-13.17), `None` for the
+    /// others: the mock runs each, and its bytes follow when the mock's buffer grew, as
+    /// Quake's do (NET-5.1).
+    fn hexen2_message(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Option<Result<(), RunError>> {
+        if !matches!(
+            number,
+            SOUND
+                | AMBIENTSOUND
+                | H2_LIGHTSTYLESTATIC
+                | H2_PARTICLE2
+                | H2_PLAQUE_DRAW
+                | H2_RAIN_GO
+                | H2_PARTICLEEXPLOSION
+                | H2_PARTICLE3
+                | H2_PARTICLE4
+                | H2_STARTEFFECT
+                | H2_ENDEFFECT
+                | H2_WHITE_FLASH
+                | H2_UPDATESOUNDPOS
+                | H2_STOPSOUND
+        ) {
+            return None;
+        }
+        let before = self.mock.engine().buffers;
+        if let Err(error) = self.mock.call(number, context) {
+            return Some(Err(error));
+        }
+        let after = self.mock.engine().buffers;
+        let mut call = SimCall::new(context, self);
+        let unreliable = after.unreliable > before.unreliable;
+        match number {
+            SOUND if unreliable => call.hexen2_sound(),
+            H2_STOPSOUND if unreliable => call.hexen2_channel_sound_call(ChannelSound::Stop),
+            H2_UPDATESOUNDPOS if unreliable => {
+                call.hexen2_channel_sound_call(ChannelSound::Position);
+            }
+            H2_PARTICLE2 if unreliable => call.hexen2_particles(Particles::Box),
+            H2_PARTICLE3 if unreliable => call.hexen2_particles(Particles::Cube),
+            H2_PARTICLE4 if unreliable => call.hexen2_particles(Particles::Ball),
+            // These are always written: a full buffer is the mock's error.
+            H2_RAIN_GO => call.hexen2_rain(),
+            H2_PARTICLEEXPLOSION => call.hexen2_particle_explosion(),
+            H2_WHITE_FLASH => call.hexen2_white_flash(),
+            H2_ENDEFFECT if after.reliable > before.reliable => call.hexen2_end_effect(),
+            AMBIENTSOUND if after.signon > before.signon => call.hexen2_ambientsound(),
+            H2_LIGHTSTYLESTATIC => call.hexen2_lightstyle_static(),
+            // A MSG_ONE write is not counted by the mock: mirror it on success.
+            H2_PLAQUE_DRAW => call.hexen2_plaque(),
+            H2_STARTEFFECT => return Some(call.hexen2_start_effect()),
+            _ => {}
+        }
+        Some(Ok(()))
     }
 
     /// QuakeSpasm's builtins 79 to 92 (RRE-4.2): `finaleFinished`, `CheckPlayerEXFlags` and
@@ -314,6 +457,27 @@ const fn f32_of(value: i32) -> f32 {
     value as f32
 }
 
+/// Hexen II's message builtins whose bytes are not Quake's (H2-4, H2-13.16, H2-13.17):
+/// `lightstylestatic`, `particle2`, `plaque_draw`, `rain_go`, `particleexplosion`,
+/// `particle3`, `particle4`, `starteffect`, `endeffect`, `doWhiteFlash`, `UpdateSoundPos` and
+/// `StopSound`.
+const H2_LIGHTSTYLESTATIC: u32 = 5;
+const H2_PARTICLE2: u32 = 42;
+const H2_PLAQUE_DRAW: u32 = 79;
+const H2_RAIN_GO: u32 = 80;
+const H2_PARTICLEEXPLOSION: u32 = 81;
+const H2_PARTICLE3: u32 = 85;
+const H2_PARTICLE4: u32 = 86;
+const H2_STARTEFFECT: u32 = 88;
+const H2_ENDEFFECT: u32 = 89;
+const H2_WHITE_FLASH: u32 = 104;
+const H2_UPDATESOUNDPOS: u32 = 105;
+const H2_STOPSOUND: u32 = 106;
+/// Hexen II's `tracearea` (H2-14.7).
+const H2_TRACEAREA: u32 = 33;
+/// Hexen II's `movestep` (H2-14.6).
+const H2_MOVESTEP: u32 = 82;
+
 /// `finaleFinished`, the first of the rerelease's builtins (RRE-4.2).
 const FINALE_FINISHED: u32 = 79;
 /// `localsound` (RRE-2.1).
@@ -329,6 +493,11 @@ impl Builtins for SimBuiltins {
             BuiltinTable::Id => self.mock.limit(game),
             BuiltinTable::Rerelease => Some(RRE_NUM_BUILTINS),
         }
+    }
+
+    /// The engine's `rand()`, which `random` draws from too (H2-3.7).
+    fn rand(&mut self) -> Option<u32> {
+        self.mock.rand()
     }
 
     #[expect(
@@ -379,6 +548,13 @@ impl Builtins for SimBuiltins {
             self.mock.call(number, context)?;
             return SimCall::new(context, self).quake_world_message(number, signon);
         }
+        let hexen2 = Vm::Builtin(context).machine_view().edicts().layout().game() == Game::Hexen2;
+        if hexen2 && let Some(result) = self.hexen2_message(number, context) {
+            return result;
+        }
+        if hexen2 && let Some(result) = self.hexen2_model(number, context) {
+            return result;
+        }
         match number {
             // WORLD-8.1: the mock sets the fields; the world links.
             SETORIGIN | SETSIZE => {
@@ -393,7 +569,8 @@ impl Builtins for SimBuiltins {
             }
             // QW-2.2: ED_Alloc unlinks an edict it steps on; any other edict it takes is free,
             // which ED_Free left unlinked, so unlinking the edict spawn returns is always right.
-            SPAWN => {
+            // H2-5.2: ED_Alloc_Temp frees the temporary edict it takes over, which unlinks it.
+            SPAWN | H2_SPAWN_TEMP if number == SPAWN || hexen2 => {
                 self.mock.call(number, context)?;
                 let view = Vm::Builtin(context);
                 let value = view
@@ -409,21 +586,31 @@ impl Builtins for SimBuiltins {
                 }
                 Ok(())
             }
-            // WORLD-8.3: ED_Free unlinks.
+            // WORLD-8.3: ED_Free unlinks; H2-4.3: Hexen II's remove refuses the world and the
+            // clients, which ED_Free never sees and stay linked.
             REMOVE => {
                 self.mock.call(number, context)?;
                 let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                self.collision.unlink(ent);
-                // NET-6.8: ED_Free resets the alpha.
-                self.messages.set_alpha(ent, EntAlpha::DEFAULT);
+                let freed = Vm::Builtin(context)
+                    .machine_view()
+                    .edicts()
+                    .is_free(EdictNumber::new(ent))
+                    == Some(true);
+                if freed {
+                    self.collision.unlink(ent);
+                    // NET-6.8: ED_Free resets the alpha.
+                    self.messages.set_alpha(ent, EntAlpha::DEFAULT);
+                }
                 Ok(())
             }
             MAKESTATIC => {
                 // NET-5.1: the static's bytes are read before the mock frees the edict.
                 let ent = Vm::Builtin(context).parm_edict(PARM0)?;
-                let call = SimCall::new(context, self);
+                let mut call = SimCall::new(context, self);
                 let bytes = if quake_world {
                     call.static_bytes_quakeworld(ent)?
+                } else if call.game() == Game::Hexen2 {
+                    call.hexen2_static_bytes()?
                 } else {
                     call.static_bytes()?
                 };
@@ -441,15 +628,7 @@ impl Builtins for SimBuiltins {
                 self.messages.set_alpha(ent, EntAlpha::DEFAULT);
                 Ok(())
             }
-            PRECACHE_MODEL | PRECACHE_MODEL2 => {
-                let before = self.mock.engine().model_precache.len();
-                self.mock.call(number, context)?;
-                // A name not precached before is the new last entry.
-                if let Some(name) = self.mock.engine().model_precache.get(before).cloned() {
-                    self.loaded(before, &name);
-                }
-                Ok(())
-            }
+            PRECACHE_MODEL | PRECACHE_MODEL2 => self.precache_model(number, context),
             // NET-5.1: the bytes of the builtins that write to the client, beside the
             // mock's counts; a buffer that did not grow had the write dropped or refused.
             SOUND => {
@@ -529,6 +708,8 @@ impl Builtins for SimBuiltins {
                 SimCall::new(context, self).mark_bot_type()
             }
             TRACELINE => SimCall::new(context, self).traceline(),
+            H2_TRACEAREA if hexen2 => SimCall::new(context, self).hexen2_tracearea(),
+            H2_MOVESTEP if hexen2 => SimCall::new(context, self).hexen2_movestep(),
             CHECKCLIENT => SimCall::new(context, self).checkclient(),
             AIM => SimCall::new(context, self).aim(),
             DROPTOFLOOR => SimCall::new(context, self).droptofloor(),
@@ -756,7 +937,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     /// The system definitions of the progs' game, where its system globals and fields are
     /// (QW-1.5).
     pub(crate) fn defs(&self) -> SystemDefs {
-        SystemDefs::of(self.game())
+        self.context.machine_view().edicts().layout().system_defs()
     }
 
     /// The game whose progs runs (QW-1).
@@ -771,7 +952,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
             self.string_text(self.entity_raw(ent, "model")).first() == Some(&INLINE_MODEL_PREFIX);
         match self.game() {
             Game::QuakeWorld if !inline => Ok(()),
-            Game::Quake | Game::QuakeWorld => self.link(ent, false),
+            Game::Quake | Game::QuakeWorld | Game::Hexen2 => self.link(ent, false),
         }
     }
 
@@ -779,7 +960,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     /// in Quake's (WORLD-2.2) and as itself in QuakeWorld's (QW-6.7).
     pub(crate) fn point_contents(&self, p: [f32; 3]) -> Result<i32, RunError> {
         let contents = match self.game() {
-            Game::Quake => self.sim.collision.point_contents(p),
+            Game::Quake | Game::Hexen2 => self.sim.collision.point_contents(p),
             Game::QuakeWorld => self.sim.collision.true_point_contents(p),
         };
         contents.map_err(|e| self.error(e))
@@ -939,13 +1120,50 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
 
     // ---- the world builtins (WORLD-8) ----
 
-    /// `PF_traceline` (WORLD-8.4, BUILTIN-14.1, BUILTIN-14.2).
+    /// `PF_traceline` (WORLD-8.4, BUILTIN-14.1, BUILTIN-14.2), with Hexen II's `hull` 0
+    /// (H2-14.1).
     fn traceline(&mut self) -> Result<(), RunError> {
         let v1 = self.context.parm_vector(PARM0);
         let v2 = self.context.parm_vector(PARM1);
-        let kind = float_to_int(self.context.parm_float(PARM2));
+        let kind = MoveKind::from_int(float_to_int(self.context.parm_float(PARM2)), self.game());
         let pass = self.context.parm_edict(PARM3)?;
-        let trace = self.trace((v1, [0.0; 3], [0.0; 3], v2), MoveKind::from_int(kind), pass)?;
+        let trace = self.hull_cleared(pass, |call| call.trace((v1, ZERO, ZERO, v2), kind, pass))?;
+        self.set_trace_globals(&trace);
+        Ok(())
+    }
+
+    /// Hexen II's `PF_tracearea (v1, v2, mins, maxs, nomonsters, forent)` (H2-14.7): the box
+    /// traced with `forent`'s `hull` 0 (H2-14.1), into the trace globals.
+    fn hexen2_tracearea(&mut self) -> Result<(), RunError> {
+        let [v1, v2, mins, maxs] =
+            [PARM0, PARM1, PARM2, PARM3].map(|parm| self.context.parm_vector(parm));
+        let kind = MoveKind::from_int(float_to_int(self.context.parm_float(PARM4)), Game::Hexen2);
+        let ent = self.context.parm_edict(PARM5)?;
+        let trace = self.hull_cleared(ent, |call| call.trace((v1, mins, maxs, v2), kind, ent))?;
+        self.set_trace_globals(&trace);
+        Ok(())
+    }
+
+    /// Runs `f` with edict `ent`'s `hull` 0, put back after, in Hexen II, so its traces clip
+    /// the world with the hull their box picks (H2-14.1, H2-13.14); elsewhere `f` alone.
+    pub(crate) fn hull_cleared<T>(
+        &mut self,
+        ent: usize,
+        f: impl FnOnce(&mut Self) -> Result<T, RunError>,
+    ) -> Result<T, RunError> {
+        if self.game() != Game::Hexen2 {
+            return f(self);
+        }
+        let hull = self.float(ent, "hull");
+        self.set_float(ent, "hull", 0.0);
+        let result = f(self);
+        self.set_float(ent, "hull", hull);
+        result
+    }
+
+    /// `trace` into the trace globals, `PF_traceline`'s tail (WORLD-8.4), Hexen II's
+    /// `PR_SetTrace` and `set_move_trace` (H2-14.3).
+    pub(crate) fn set_trace_globals(&mut self, trace: &Trace) {
         let truth = |b: bool| Slot::from_f32(if b { 1.0 } else { 0.0 });
         self.set_global("trace_allsolid", truth(trace.allsolid));
         self.set_global("trace_startsolid", truth(trace.startsolid));
@@ -957,6 +1175,18 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         self.set_global("trace_plane_dist", Slot::from_f32(trace.plane.dist));
         let ent = self.value_of(trace.ent.unwrap_or(0));
         self.set_global("trace_ent", Slot::from_i32(ent));
+    }
+
+    /// Returns the int `value`, as `G_INT(OFS_RETURN)` does.
+    pub(crate) fn set_return_int(&mut self, value: i32) -> Result<(), RunError> {
+        if self
+            .context
+            .machine()
+            .set_global(i32::from(PROGS_OFS_RETURN), Slot::from_i32(value))
+            .is_err()
+        {
+            // OFS_RETURN is always a global.
+        }
         Ok(())
     }
 
@@ -995,15 +1225,21 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
 
     /// `PF_aim (ent, speed)` (WORLD-8.8): `v_forward`, or the direction toward the edict to
     /// `DAMAGE_AIM` closest to it within `sv_aim`'s cone that a straight line from 20 above
-    /// `ent`'s origin reaches.
+    /// `ent`'s origin reaches. Hexen II's is `aim (ent, shot_org, speed)` (H2-14.8).
     #[expect(
         clippy::float_cmp,
-        clippy::float_cmp_const,
         reason = "spec WORLD-8.8: id compares takedamage and team exactly as floats"
     )]
     fn aim(&mut self) -> Result<(), RunError> {
         let ent = self.context.parm_edict(PARM0)?;
-        let mut start = self.vector(ent, "origin");
+        let hexen2 = self.game() == Game::Hexen2;
+        // H2-14.8: Hexen II shoots from its second argument.
+        let shot = if hexen2 {
+            self.context.parm_vector(PARM1)
+        } else {
+            self.vector(ent, "origin")
+        };
+        let mut start = shot;
         start[2] += AIM_EYE;
         let forward = self.global_vector("v_forward");
         // QW-3.9: QuakeWorld's "noaim option", a client below slot 32 whose userinfo's `noaim`
@@ -1028,11 +1264,17 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
             start[2] + AIM_RANGE * forward[2],
         ];
         // "try sending a trace straight"
-        let teamplay = self.setting(Setting::Teamplay) != 0.0;
+        let teamplay = if hexen2 {
+            float_to_int(self.setting(Setting::Teamplay)) != 0
+        } else {
+            self.setting(Setting::Teamplay) != 0.0
+        };
+        let aimed = if hexen2 { H2_DAMAGE_YES } else { DAMAGE_AIM };
         let team = self.float(ent, "team");
-        let trace = self.trace((start, POINT, POINT, end), MoveKind::Normal, ent)?;
+        let line = (start, POINT, POINT, end);
+        let trace = self.hull_cleared(ent, |call| call.trace(line, MoveKind::Normal, ent))?;
         if let Some(hit) = trace.ent
-            && self.float(hit, "takedamage") == DAMAGE_AIM
+            && self.float(hit, "takedamage") == aimed
             && (!teamplay || team <= 0.0 || team != self.float(hit, "team"))
         {
             return self.set_return_vector(forward);
@@ -1042,7 +1284,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         let mut bestent = None;
         let edicts = self.context.machine_view().edicts().num_edicts();
         for check in 1..edicts {
-            if self.float(check, "takedamage") != DAMAGE_AIM || check == ent {
+            if self.float(check, "takedamage") != aimed || check == ent {
                 continue;
             }
             // "don't aim at teammate"
@@ -1064,7 +1306,8 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
             if dist < bestdist {
                 continue;
             }
-            let trace = self.trace((start, POINT, POINT, end), MoveKind::Normal, ent)?;
+            let line = (start, POINT, POINT, end);
+            let trace = self.hull_cleared(ent, |call| call.trace(line, MoveKind::Normal, ent))?;
             if trace.ent == Some(check) {
                 bestdist = dist;
                 bestent = Some(check);
@@ -1073,8 +1316,15 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         let Some(best) = bestent else {
             return self.set_return_vector(forward);
         };
-        let to = self.vector(best, "origin");
-        let from = self.vector(ent, "origin");
+        let mut to = self.vector(best, "origin");
+        let from = if hexen2 {
+            // "move the point to the middle of the victim model", in double.
+            let [_, _, top] = self.vector(best, "maxs");
+            to[2] = double_to_float(f64::from(to[2]) + f64::from(HALF) * f64::from(top));
+            shot
+        } else {
+            self.vector(ent, "origin")
+        };
         let dir = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
         let dist = dot(dir, forward);
         let mut end = forward.map(|c| c * dist);
@@ -1185,7 +1435,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         Ok(())
     }
 
-    fn set_global_vector(&mut self, name: &str, value: [f32; 3]) {
+    pub(crate) fn set_global_vector(&mut self, name: &str, value: [f32; 3]) {
         if let Some(first) = self
             .defs()
             .global_by_name(name)
@@ -1262,7 +1512,15 @@ impl Host for SimCall<'_, '_, '_> {
             flags: self.flags(n),
             owner: Some(self.entity(n, "owner")),
             touch: field(&self.context, n, "touch").map_or(0, Slot::as_i32),
+            angles: self.vector(n, "angles"),
+            hull: self.float(n, "hull"),
+            spawnflags: self.float(n, "spawnflags"),
         })
+    }
+
+    fn classname(&self, n: usize) -> String {
+        let value = field(&self.context, n, "classname").map_or(0, Slot::as_i32);
+        String::from_utf8_lossy(&self.string_text(value)).into_owned()
     }
 
     fn set_abs(&mut self, n: usize, absmin: [f32; 3], absmax: [f32; 3]) {
@@ -1295,6 +1553,6 @@ pub(crate) fn field_slot(defs: SystemDefs, name: &str) -> Option<usize> {
 
 fn field(vm: &Vm<'_, '_, '_>, n: usize, name: &str) -> Option<Slot> {
     let edicts = vm.machine_view().edicts();
-    let slot = field_slot(SystemDefs::of(edicts.layout().game()), name)?;
+    let slot = field_slot(edicts.layout().system_defs(), name)?;
     edicts.field(EdictNumber::new(n), slot)
 }

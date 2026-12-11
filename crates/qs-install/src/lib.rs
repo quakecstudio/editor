@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use qs_paths::{Platform, StoreDirs, current_store_dirs};
 use qs_vfs::{EntryKind, HostFs, StdFs};
 
+mod hexen2;
 mod known;
 mod link;
 mod md5;
@@ -28,6 +29,7 @@ mod registry;
 mod stores;
 mod vdf;
 
+pub use hexen2::{GOG_HEXEN2_ID, STEAM_HEXEN2_APP_ID};
 pub use known::{FS_KNOWN_FILES, FileStatus, KnownFile, Release, identify, size_and_md5};
 #[cfg(not(windows))]
 pub use link::link_file;
@@ -51,6 +53,76 @@ pub const GOG_QUAKE_ENHANCED_ID: &str = "1739637082";
 
 /// Both of GOG's Quake product ids.
 const GOG_QUAKE_IDS: [&str; 2] = [GOG_QUAKE_ID, GOG_QUAKE_ENHANCED_ID];
+
+/// The game an install is of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Title {
+    /// id's Quake, its mission packs and the 2021 rerelease.
+    #[default]
+    Quake,
+    /// Raven's Hexen II and its mission pack (H2-9).
+    Hexen2,
+}
+
+impl Title {
+    /// Its Steam app id.
+    #[must_use]
+    pub const fn steam_app_id(self) -> u32 {
+        match self {
+            Self::Quake => STEAM_APP_ID,
+            Self::Hexen2 => STEAM_HEXEN2_APP_ID,
+        }
+    }
+
+    /// GOG's product ids for it.
+    const fn gog_ids(self) -> &'static [&'static str] {
+        match self {
+            Self::Quake => &GOG_QUAKE_IDS,
+            Self::Hexen2 => &[GOG_HEXEN2_ID],
+        }
+    }
+
+    /// The base game directory every search path starts with: `id1` (FS-1.7) or `data1`
+    /// (H2-8.1).
+    #[must_use]
+    pub const fn base_game(self) -> &'static str {
+        match self {
+            Self::Quake => qs_vfs::FS_GAMENAME,
+            Self::Hexen2 => qs_vfs::H2_GAMENAME,
+        }
+    }
+
+    /// Finds it on this machine, as [`Finder::find`] does for the running OS.
+    #[must_use]
+    pub fn find_installs(self) -> Vec<Install> {
+        Finder::new(
+            &StdFs,
+            &SystemRegistry,
+            Platform::current(),
+            current_store_dirs(),
+        )
+        .with_title(self)
+        .find()
+    }
+
+    /// Looks for it in a folder the user chose, as [`Finder::examine`] does.
+    #[must_use]
+    pub fn examine_folder(self, folder: &Path) -> Option<Install> {
+        Finder::new(
+            &StdFs,
+            &SystemRegistry,
+            Platform::current(),
+            StoreDirs::default(),
+        )
+        .with_title(self)
+        .examine(folder)
+    }
+
+    /// `appmanifest_<id>.acf`, the file Steam and steamcmd write for an installed app.
+    fn manifest_name(self) -> String {
+        format!("appmanifest_{}.acf", self.steam_app_id())
+    }
+}
 
 /// The name of the rerelease's folder inside a Steam install (FS-5.1).
 const RERELEASE_DIR: &str = "rerelease";
@@ -102,7 +174,8 @@ pub struct GameDir {
     pub name: String,
     /// The directory.
     pub path: PathBuf,
-    /// Its `pak0.pak`.
+    /// Its `pak0.pak`; for Hexen II the first of `pak0.pak` to `pak9.pak` it holds, as
+    /// the mission pack's `portals` holds only `pak3.pak` (H2-9.1).
     pub pak0: PathBuf,
 }
 
@@ -126,6 +199,8 @@ pub struct GameBase {
 /// One install of the game found on this machine.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Install {
+    /// The game it is of.
+    pub title: Title,
     /// How it was found.
     pub source: Source,
     /// The folder it was found at: the store's install folder or the folder the user chose.
@@ -145,6 +220,8 @@ pub enum Edition {
     Registered,
     /// The 2021 rerelease.
     Rerelease,
+    /// An edition of Hexen II (H2-9.4).
+    Hexen2(qs_vfs::Hexen2Edition),
 }
 
 /// Why a file is reported missing (FS-6.5).
@@ -192,8 +269,12 @@ impl Install {
     ///
     /// Implements FS-6.2 to FS-6.4. Reads each file whose size is a known file's in full,
     /// and only the header and directory of the others.
+    /// For Hexen II, implements H2-9.4 instead.
     pub fn validate<F: HostFs + ?Sized>(&self, fs: &F) -> Validation {
-        self.validate_with(fs, &FS_KNOWN_FILES)
+        match self.title {
+            Title::Quake => self.validate_with(fs, &FS_KNOWN_FILES),
+            Title::Hexen2 => self.validate_hexen2(fs, &FS_KNOWN_FILES, &hexen2::H2_EDITIONS),
+        }
     }
 
     pub(crate) fn validate_with<F: HostFs + ?Sized>(
@@ -265,25 +346,13 @@ impl Install {
 /// Finds Quake on this machine, as [`Finder::find`] does for the running OS.
 #[must_use]
 pub fn find_installs() -> Vec<Install> {
-    Finder::new(
-        &StdFs,
-        &SystemRegistry,
-        Platform::current(),
-        current_store_dirs(),
-    )
-    .find()
+    Title::Quake.find_installs()
 }
 
-/// Looks at a folder the user chose, as [`Finder::examine`] does.
+/// Looks at a folder the user chose for Quake, as [`Finder::examine`] does.
 #[must_use]
 pub fn examine_folder(folder: &Path) -> Option<Install> {
-    Finder::new(
-        &StdFs,
-        &SystemRegistry,
-        Platform::current(),
-        StoreDirs::default(),
-    )
-    .examine(folder)
+    Title::Quake.examine_folder(folder)
 }
 
 /// Looks for installs through a filesystem, a registry, a platform's rules and its store
@@ -294,10 +363,11 @@ pub struct Finder<'a, F: ?Sized, R: ?Sized> {
     registry: &'a R,
     platform: Platform,
     stores: StoreDirs,
+    title: Title,
 }
 
 impl<'a, F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'a, F, R> {
-    /// A finder for `platform`, whose store folders are `stores`
+    /// A finder of Quake for `platform`, whose store folders are `stores`
     /// ([`qs_paths::store_dirs`]).
     pub const fn new(fs: &'a F, registry: &'a R, platform: Platform, stores: StoreDirs) -> Self {
         Self {
@@ -305,7 +375,15 @@ impl<'a, F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'a, F, R> {
             registry,
             platform,
             stores,
+            title: Title::Quake,
         }
+    }
+
+    /// The same finder looking for `title` instead.
+    #[must_use]
+    pub const fn with_title(mut self, title: Title) -> Self {
+        self.title = title;
+        self
     }
 
     /// Every install found in the stores' usual places, Steam first, then GOG, then
@@ -360,7 +438,7 @@ impl<'a, F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'a, F, R> {
     /// resolved, or for the `id1` of an install's `rerelease` folder the folder above that.
     fn examine_above(&self, folder: &Path) -> Option<Install> {
         let folder = self.fs.canonical(folder);
-        self.child(&folder, "pak0.pak", EntryKind::File)?;
+        self.game_pak(&folder)?;
         let above = folder.parent()?;
         let is_rerelease = above
             .file_name()
@@ -391,7 +469,9 @@ impl<'a, F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'a, F, R> {
 
     fn is_steamcmd(&self, folder: &Path) -> bool {
         self.child(folder, "steamapps", EntryKind::Dir)
-            .and_then(|steamapps| self.child(&steamapps, &manifest_name(), EntryKind::File))
+            .and_then(|steamapps| {
+                self.child(&steamapps, &self.title.manifest_name(), EntryKind::File)
+            })
             .is_some()
     }
 
@@ -400,9 +480,13 @@ impl<'a, F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'a, F, R> {
     /// Implements FS-6.1 and FS-6.6.
     fn examine_as(&self, folder: &Path, source: Source) -> Option<Install> {
         let top = self.game_base(folder);
-        let nested = self
-            .child(folder, RERELEASE_DIR, EntryKind::Dir)
-            .and_then(|dir| self.game_base(&dir));
+        // FS-5.1 and FS-6.6 are Quake's rerelease; Hexen II has none (H2-9.1).
+        let nested = match self.title {
+            Title::Quake => self
+                .child(folder, RERELEASE_DIR, EntryKind::Dir)
+                .and_then(|dir| self.game_base(&dir)),
+            Title::Hexen2 => None,
+        };
         let (original, rerelease) = match top {
             Some(base) if base.kpf.is_some() => {
                 let dos = self
@@ -416,6 +500,7 @@ impl<'a, F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'a, F, R> {
             return None;
         }
         Some(Install {
+            title: self.title,
             source,
             root: folder.to_path_buf(),
             original,
@@ -424,7 +509,8 @@ impl<'a, F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'a, F, R> {
     }
 
     fn game_base(&self, base: &Path) -> Option<GameBase> {
-        let id1 = self.child(base, qs_vfs::FS_GAMENAME, EntryKind::Dir)?;
+        let base_game = self.title.base_game();
+        let id1 = self.child(base, base_game, EntryKind::Dir)?;
         let pak0 = self.child(&id1, "pak0.pak", EntryKind::File)?;
         let pak1 = self.child(&id1, "pak1.pak", EntryKind::File);
         let mut game_dirs = Vec::new();
@@ -433,13 +519,13 @@ impl<'a, F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'a, F, R> {
                 continue;
             };
             if !entry.kind.serves_as(EntryKind::Dir)
-                || name.eq_ignore_ascii_case(qs_vfs::FS_GAMENAME)
+                || name.eq_ignore_ascii_case(base_game)
                 || name.eq_ignore_ascii_case(RERELEASE_DIR)
             {
                 continue;
             }
             let path = base.join(name);
-            if let Some(pak0) = self.child(&path, "pak0.pak", EntryKind::File) {
+            if let Some(pak0) = self.game_pak(&path) {
                 game_dirs.push(GameDir {
                     name: name.to_owned(),
                     path,
@@ -456,6 +542,15 @@ impl<'a, F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'a, F, R> {
             game_dirs,
             kpf: self.child(base, KPF_NAME, EntryKind::File),
         })
+    }
+
+    /// The pak that makes `dir` a game directory: `pak0.pak` for Quake (FS-6.1), the first
+    /// of `pak0.pak` to `pak9.pak` for Hexen II (H2-9.1).
+    fn game_pak(&self, dir: &Path) -> Option<PathBuf> {
+        match self.title {
+            Title::Quake => self.child(dir, "pak0.pak", EntryKind::File),
+            Title::Hexen2 => hexen2::first_pak(self.fs, dir),
+        }
     }
 
     /// The entry `name` of the directory `dir` of kind `kind`, as FS-3.7 matches game
@@ -486,9 +581,4 @@ impl<'a, F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'a, F, R> {
         file.take(LIMIT).read_to_end(&mut bytes).ok()?;
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
-}
-
-/// `appmanifest_2310.acf`, the file Steam and steamcmd write for an installed Quake.
-fn manifest_name() -> String {
-    format!("appmanifest_{STEAM_APP_ID}.acf")
 }

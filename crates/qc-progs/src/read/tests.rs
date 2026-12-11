@@ -18,9 +18,11 @@ use crate::fixtures::{
 };
 use crate::limits::{LIMIT_MAX_DEF_SLOT, LIMIT_MAX_DEF_TYPE, LIMIT_MAX_OPERAND_SLOT};
 use crate::{
-    Def, Format, Function, Game, Header, PROGS_DEF_SIZE, PROGS_FUNCTION_SIZE, PROGS_GLOBAL_SIZE,
-    PROGS_HEADER_CRC, PROGS_HEADER_SIZE, PROGS_STATEMENT_SIZE, PROGS_STRING_ALIGN, PROGS_VERSION,
-    Progs, QW_PROGS_HEADER_CRC, ReadError, ReadOptions, Statement, StringSite, TableId,
+    Def, Definitions, Format, Function, Game, H2_LIMIT_NUM_BUILTINS, H2_PROGS_V103_CRC,
+    H2_PROGS_V111_CRC, H2_PROGS_V112_CRC, Header, PROGS_DEF_SIZE, PROGS_FUNCTION_SIZE,
+    PROGS_GLOBAL_SIZE, PROGS_HEADER_CRC, PROGS_HEADER_SIZE, PROGS_STATEMENT_SIZE,
+    PROGS_STRING_ALIGN, PROGS_VERSION, Progs, QW_PROGS_HEADER_CRC, ReadError, ReadOptions,
+    Statement, StringSite, TableId,
 };
 
 fn read(bytes: &[u8]) -> Result<Progs<'_>, ReadError> {
@@ -1069,7 +1071,37 @@ fn each_game_requires_its_own_header_crc() {
         ReadError::HeaderCrc { crc: 5927 }
     );
     assert_eq!(QW_PROGS_HEADER_CRC, 54730);
-    assert_eq!(Game::ALL.map(Game::header_crc), [5927, 54730]);
+    assert_eq!(
+        Definitions::ALL.map(Definitions::header_crc),
+        [5927, 54730, 14046, 38488, 26905]
+    );
+}
+
+// spec H2-1.1: Hexen II's engine loads any of its three CRCs, 14046, 38488 and 26905, and
+// refuses Quake's 5927; Quake's and QuakeWorld's refuse each of the three
+#[test]
+fn hexen2_loads_each_of_its_three_header_crcs() {
+    let read_as = |bytes: &[u8], game| Progs::read_with(bytes, ReadOptions::of(game)).map(drop);
+    for crc in [H2_PROGS_V103_CRC, H2_PROGS_V111_CRC, H2_PROGS_V112_CRC] {
+        let mut bytes = minimal();
+        patch(&mut bytes, field::CRC, crc);
+        assert!(read_as(&bytes, Game::Hexen2).is_ok(), "{crc}");
+        for other in [Game::Quake, Game::QuakeWorld] {
+            assert_eq!(
+                read_as(&bytes, other).unwrap_err(),
+                ReadError::HeaderCrc { crc },
+                "{crc} under {other:?}"
+            );
+        }
+    }
+    assert_eq!(
+        read_as(&minimal(), Game::Hexen2).unwrap_err(),
+        ReadError::HeaderCrc { crc: 5927 }
+    );
+    assert_eq!(
+        [H2_PROGS_V103_CRC, H2_PROGS_V111_CRC, H2_PROGS_V112_CRC],
+        [14046, 38488, 26905]
+    );
 }
 
 // spec QW-1.1: QuakeWorld's server tries `qwprogs.dat` and then `progs.dat`, Quake's only
@@ -1081,11 +1113,67 @@ fn each_game_names_its_program_files() {
 }
 
 // spec QW-1.2: a header CRC names the game whose definitions it stands for, or none
+// spec H2-1.1: each of Hexen II's three CRCs names its own definitions, all Hexen II's, and a
+// game takes only its own
 #[test]
-fn a_header_crc_names_its_game() {
-    assert_eq!(Game::of_header_crc(5927), Some(Game::Quake));
-    assert_eq!(Game::of_header_crc(54730), Some(Game::QuakeWorld));
-    assert_eq!(Game::of_header_crc(1234), None);
+fn a_header_crc_names_its_definitions() {
+    let named = |crc| Definitions::of_header_crc(crc);
+    assert_eq!(named(5927), Some(Definitions::Quake));
+    assert_eq!(named(54730), Some(Definitions::QuakeWorld));
+    assert_eq!(named(14046), Some(Definitions::Hexen2V103));
+    assert_eq!(named(38488), Some(Definitions::Hexen2V111));
+    assert_eq!(named(26905), Some(Definitions::Hexen2V112));
+    assert_eq!(named(1234), None);
+    assert_eq!(
+        Definitions::ALL.map(Definitions::game),
+        [
+            Game::Quake,
+            Game::QuakeWorld,
+            Game::Hexen2,
+            Game::Hexen2,
+            Game::Hexen2
+        ]
+    );
+    for game in Game::ALL {
+        for definitions in Definitions::ALL {
+            let taken = game.definitions_of(definitions.header_crc());
+            let own = game.definitions().contains(&definitions);
+            assert_eq!(
+                taken,
+                own.then_some(definitions),
+                "{definitions:?} by {game:?}"
+            );
+        }
+        assert_eq!(game.definitions_of(1234), None);
+    }
+}
+
+// spec H2-2.1: Hexen II's server has Quake's 600 edicts
+// spec H2-2.2: Hexen II's server has at most 16 client slots, `maxclients` of them
+// spec H2-2.3: Hexen II's builtin table has 114 entries
+// spec H2-2.4: Hexen II's server loads `progs.dat`
+// spec H2-3.2: Hexen II's call stack is 64 deep and its runaway count one more than id's
+#[test]
+fn hexen2_server_limits() {
+    let h2 = Game::Hexen2;
+    assert_eq!(h2.max_edicts(), 600);
+    assert_eq!(h2.max_clients(), 16);
+    assert_eq!(h2.client_slots(4), 4);
+    assert_eq!(h2.num_builtins(), 114);
+    assert_eq!(H2_LIMIT_NUM_BUILTINS, 114);
+    assert_eq!(h2.progs_files(), ["progs.dat"]);
+    assert_eq!(
+        Game::ALL.map(Game::max_stack_depth),
+        [32, 32, crate::H2_LIMIT_MAX_STACK_DEPTH]
+    );
+    assert_eq!(
+        Game::ALL.map(Game::runaway),
+        [100_000, 100_000, crate::H2_LIMIT_RUNAWAY]
+    );
+    assert_eq!(
+        (crate::H2_LIMIT_MAX_STACK_DEPTH, crate::H2_LIMIT_RUNAWAY),
+        (64, 100_001)
+    );
 }
 
 // spec PROGS-14.1: tables give exactly what was stored; out-of-range indices give None.

@@ -78,6 +78,14 @@ pub const PROGS_FTE_SECONDARY16: i32 = 0x021B_1461;
 /// `PROGS_FTE_SECONDARY32` in PROGS-19.
 pub const PROGS_FTE_SECONDARY32: i32 = 0x6516_7402;
 
+/// `secondaryversion` of uHexen2's 32-bit version 7 layout, `PROG_SECONDARYUHEXEN2`: `UH27`
+/// (H2-1.2).
+pub const PROGS_UHEXEN2_SECONDARY: i32 = 0x3732_4855;
+
+/// The bit uHexen2's layout stores a statement's op and a definition's type from, above a
+/// 16-bit pad: `statements[i].op<<16`, `qcc_globals[i].type<<16` (H2-1.2).
+const UHEXEN2_HIGH_HALF: u32 = 16;
+
 /// Bytes in a statement of the 32-bit version 7 layout, `sizeof(dstatement32_t)`.
 ///
 /// `PROGS_FTE32_STATEMENT_SIZE` in PROGS-20.
@@ -103,6 +111,9 @@ pub enum Format {
     Fte16,
     /// FTE version 7 with 32-bit statements and definitions (PROGS-20).
     Fte32,
+    /// uHexen2's version 7: FTE's 32-bit layout with each statement's op and each definition's
+    /// type in the high half of its first word (H2-1.2).
+    Uhexen2,
 }
 
 impl Format {
@@ -111,7 +122,7 @@ impl Format {
     pub const fn version(self) -> i32 {
         match self {
             Self::V6 => PROGS_VERSION,
-            Self::Fte16 | Self::Fte32 => PROGS_VERSION_FTE,
+            Self::Fte16 | Self::Fte32 | Self::Uhexen2 => PROGS_VERSION_FTE,
         }
     }
 
@@ -123,6 +134,7 @@ impl Format {
             Self::V6 => None,
             Self::Fte16 => Some(PROGS_FTE_SECONDARY16),
             Self::Fte32 => Some(PROGS_FTE_SECONDARY32),
+            Self::Uhexen2 => Some(PROGS_UHEXEN2_SECONDARY),
         }
     }
 
@@ -131,7 +143,7 @@ impl Format {
     pub const fn header_size(self) -> usize {
         match self {
             Self::V6 => PROGS_HEADER_SIZE,
-            Self::Fte16 | Self::Fte32 => PROGS_FTE_HEADER_SIZE,
+            Self::Fte16 | Self::Fte32 | Self::Uhexen2 => PROGS_FTE_HEADER_SIZE,
         }
     }
 
@@ -141,7 +153,7 @@ impl Format {
         match self {
             Self::V6 => PROGS_STATEMENT_SIZE,
             Self::Fte16 => PROGS_STATEMENT_SIZE,
-            Self::Fte32 => PROGS_FTE32_STATEMENT_SIZE,
+            Self::Fte32 | Self::Uhexen2 => PROGS_FTE32_STATEMENT_SIZE,
         }
     }
 
@@ -151,7 +163,7 @@ impl Format {
         match self {
             Self::V6 => PROGS_DEF_SIZE,
             Self::Fte16 => PROGS_DEF_SIZE,
-            Self::Fte32 => PROGS_FTE32_DEF_SIZE,
+            Self::Fte32 | Self::Uhexen2 => PROGS_FTE32_DEF_SIZE,
         }
     }
 }
@@ -410,6 +422,12 @@ impl Record for Statement {
                 b: read_i32(bytes, 8)?,
                 c: read_i32(bytes, 12)?,
             }),
+            Format::Uhexen2 => Some(Self {
+                op: u32::from(read_u16(bytes, 2)?),
+                a: read_i32(bytes, 4)?,
+                b: read_i32(bytes, 8)?,
+                c: read_i32(bytes, 12)?,
+            }),
         }
     }
     fn encode(&self, out: &mut Vec<u8>, format: Format) -> Option<()> {
@@ -428,6 +446,13 @@ impl Record for Statement {
             }
             Format::Fte32 => {
                 out.extend(self.op.to_le_bytes());
+                for operand in [self.a, self.b, self.c] {
+                    out.extend(operand.to_le_bytes());
+                }
+            }
+            Format::Uhexen2 => {
+                let op = u16::try_from(self.op).ok()?;
+                out.extend((u32::from(op) << UHEXEN2_HIGH_HALF).to_le_bytes());
                 for operand in [self.a, self.b, self.c] {
                     out.extend(operand.to_le_bytes());
                 }
@@ -455,6 +480,11 @@ impl Record for Def {
                 ofs: read_u32(bytes, 4)?,
                 s_name: read_i32(bytes, 8)?,
             }),
+            Format::Uhexen2 => Some(Self {
+                type_bits: u32::from(read_u16(bytes, 2)?),
+                ofs: read_u32(bytes, 4)?,
+                s_name: read_i32(bytes, 8)?,
+            }),
         }
     }
     fn encode(&self, out: &mut Vec<u8>, format: Format) -> Option<()> {
@@ -466,6 +496,11 @@ impl Record for Def {
             Format::Fte16 => return self.encode(out, Format::V6),
             Format::Fte32 => {
                 out.extend(self.type_bits.to_le_bytes());
+                out.extend(self.ofs.to_le_bytes());
+            }
+            Format::Uhexen2 => {
+                let type_bits = u16::try_from(self.type_bits).ok()?;
+                out.extend((u32::from(type_bits) << UHEXEN2_HIGH_HALF).to_le_bytes());
                 out.extend(self.ofs.to_le_bytes());
             }
         }

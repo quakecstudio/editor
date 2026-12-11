@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 use qs_bsp::{BSP_LIT_MAGIC, BSP_LIT_VERSION, ConsolePrint, LitChoice, PathId, ent_file_names};
 
-use super::{Describer, is_external_brush_model};
+use super::{Describer, EntSearch, is_external_brush_model};
 use crate::args::{Args, engine_style};
 
 /// A game root removed when the test ends.
@@ -285,6 +285,21 @@ fn each_mission_pack_plays_its_own_cd() {
     assert_eq!(sheet(&["-rogue", "-hipnotic"]), "gamea.cue");
 }
 
+// spec H2-2.2: a Hexen II host runs Hexen II's progs on one slot, as Quake's, unless
+// `-listen` asks for more
+#[test]
+fn a_hexen2_host_runs_hexen2s_progs() {
+    let hexen2 = args(&["--definition", "hexen2"]);
+    assert_eq!(hexen2.progs_game(), qc_progs::Game::Hexen2);
+    assert_eq!(hexen2.maxplayers(), qs_sim::MaxPlayers::SINGLE);
+    let listen = args(&["--definition", "hexen2", "-listen", "4"]);
+    assert_eq!(listen.maxplayers().get(), 4);
+    let mut startup = Vec::new();
+    hexen2.warn_after_startup(None, &mut startup);
+    assert!(startup.is_empty(), "no QuakeWorld warning");
+    assert!(!hexen2.reads_first_level_again(None));
+}
+
 // spec QW-15.8: a new QuakeWorld host started with `-game` runs `gamedir` with the last one
 // before the first level, ahead of the startup text, whose `wait` would hold it past the spawn;
 // a Quake host, or one with no `-game`, runs nothing
@@ -381,20 +396,27 @@ fn an_ent_file_is_taken_by_name_and_game_directory() {
     ]);
     assert_eq!(
         files
-            .external_entities("maps/e1m1.bsp", lump)
+            .external_entities(EntSearch::QuakeSpasm, "maps/e1m1.bsp", lump)
             .text
             .as_deref(),
         Some(&b"crc"[..])
     );
     let files = two_directories(vec![bsp.clone(), ent(&plain, b"plain", ID1)]);
-    assert_eq!(files.external_entities("maps/e1m1.bsp", lump).text, None);
+    assert_eq!(
+        files
+            .external_entities(EntSearch::QuakeSpasm, "maps/e1m1.bsp", lump)
+            .text,
+        None
+    );
     let files = two_directories(vec![
         bsp.clone(),
         ent(&crc, b"crc", ID1),
         ent(&plain, b"plain", MOD),
     ]);
     assert_eq!(
-        files.external_entities("maps/e1m1.bsp", lump).text,
+        files
+            .external_entities(EntSearch::QuakeSpasm, "maps/e1m1.bsp", lump)
+            .text,
         None,
         "the plain file is not tried"
     );
@@ -404,14 +426,19 @@ fn an_ent_file_is_taken_by_name_and_game_directory() {
     ]);
     assert_eq!(
         files
-            .external_entities("maps/e1m1.bsp", lump)
+            .external_entities(EntSearch::QuakeSpasm, "maps/e1m1.bsp", lump)
             .text
             .as_deref(),
         Some(&b"plain"[..]),
         "a mod's file over the base game's map"
     );
     let files = two_directories(vec![bsp]);
-    assert_eq!(files.external_entities("maps/e1m1.bsp", lump).text, None);
+    assert_eq!(
+        files
+            .external_entities(EntSearch::QuakeSpasm, "maps/e1m1.bsp", lump)
+            .text,
+        None
+    );
 }
 
 // spec BSP-19.4: `Mod_LoadEntities` prints each name it tries through `Con_DPrintf2`, then
@@ -424,12 +451,16 @@ fn an_ent_file_prints_what_it_tries() {
     let tried = |name: &str| (ConsolePrint::Verbose, format!("trying to load {name}"));
     let files = two_directories(vec![bsp.clone()]);
     assert_eq!(
-        files.external_entities("maps/e1m1.bsp", lump).printed,
+        files
+            .external_entities(EntSearch::QuakeSpasm, "maps/e1m1.bsp", lump)
+            .printed,
         [tried(&crc), tried(&plain)]
     );
     let files = two_directories(vec![bsp.clone(), (plain.clone(), b"plain".to_vec(), MOD)]);
     assert_eq!(
-        files.external_entities("maps/e1m1.bsp", lump).printed,
+        files
+            .external_entities(EntSearch::QuakeSpasm, "maps/e1m1.bsp", lump)
+            .printed,
         [
             tried(&crc),
             tried(&plain),
@@ -441,12 +472,56 @@ fn an_ent_file_prints_what_it_tries() {
     );
     let files = two_directories(vec![bsp, (crc.clone(), b"crc".to_vec(), ID1)]);
     assert_eq!(
-        files.external_entities("maps/e1m1.bsp", lump).printed,
+        files
+            .external_entities(EntSearch::QuakeSpasm, "maps/e1m1.bsp", lump)
+            .printed,
         [
             tried(&crc),
             (
                 ConsolePrint::Developer,
                 format!("ignored {crc} from a gamedir with lower priority")
+            )
+        ]
+    );
+}
+
+// spec H2-10.4: uHexen2 tries `<map>.ent` alone, printing its name as a developer line, and
+// ignores it from a game directory of lower priority than the BSP's
+#[test]
+fn hexen2_takes_the_plain_ent_file() {
+    let lump = b"{\n\"classname\" \"worldspawn\"\n}\n\0";
+    let [crc, plain] = ent_file_names("maps/demo1.bsp", lump);
+    assert_eq!(plain, "maps/demo1.ent");
+    let bsp = ("maps/demo1.bsp".to_owned(), Vec::new(), MOD);
+    let ent = |name: &str, text: &[u8], element| (name.to_owned(), text.to_vec(), element);
+    let tried = (ConsolePrint::Developer, format!("trying to load {plain}"));
+    let files = two_directories(vec![bsp.clone(), ent(&crc, b"crc", MOD)]);
+    let found = files.external_entities(EntSearch::Hexen2, "maps/demo1.bsp", lump);
+    assert_eq!(found.text, None, "no name with the lump's CRC");
+    assert_eq!(found.printed, core::slice::from_ref(&tried));
+    let files = two_directories(vec![bsp.clone(), ent(&plain, b"plain", MOD)]);
+    let found = files.external_entities(EntSearch::Hexen2, "maps/demo1.bsp", lump);
+    assert_eq!(found.text.as_deref(), Some(&b"plain"[..]));
+    assert_eq!(
+        found.printed,
+        [
+            tried.clone(),
+            (
+                ConsolePrint::Developer,
+                format!("Loaded external entity file {plain}")
+            )
+        ]
+    );
+    let files = two_directories(vec![bsp, ent(&plain, b"plain", ID1)]);
+    let found = files.external_entities(EntSearch::Hexen2, "maps/demo1.bsp", lump);
+    assert_eq!(found.text, None);
+    assert_eq!(
+        found.printed,
+        [
+            tried,
+            (
+                ConsolePrint::Developer,
+                format!("ignored {plain} from a gamedir with lower priority")
             )
         ]
     );

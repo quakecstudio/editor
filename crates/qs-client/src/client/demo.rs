@@ -570,6 +570,7 @@ impl Client {
         if self.quake_world.is_some() {
             return self.frame(frametime, packets, models, rand);
         }
+        self.screen_error()?;
         self.advance(frametime);
         let mut events = Vec::new();
         let nop = u8::try_from(SVC_NOP).unwrap_or_default();
@@ -584,7 +585,7 @@ impl Client {
             }
             self.read_message(packet, models, rand, &mut events)?;
         }
-        self.finish_frame(rand, &mut events);
+        self.finish_frame(rand, &mut events)?;
         Ok(events)
     }
 
@@ -664,7 +665,8 @@ impl Client {
                 break;
             }
         }
-        self.finish_frame(rand, &mut events);
+        self.finish_frame(rand, &mut events)
+            .map_err(DemoFrameError::Parse)?;
         if state == DemoState::Ended {
             self.stop_playback();
         }

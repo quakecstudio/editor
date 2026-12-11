@@ -71,11 +71,14 @@ impl Bar {
                 HudItem::Pic { name, x, y } | HudItem::BarBack { name, x, y } => Some((name, x, y)),
                 HudItem::Lmp { .. }
                 | HudItem::Char { .. }
+                | HudItem::HighChar { .. }
+                | HudItem::SmallChar { .. }
                 | HudItem::ConsoleBack { .. }
                 | HudItem::Fade
                 | HudItem::SubPic { .. }
                 | HudItem::TileClear { .. }
                 | HudItem::NetGraph { .. }
+                | HudItem::Backdrop { .. }
                 | HudItem::Fill { .. } => None,
             })
             .collect()
@@ -86,6 +89,7 @@ impl Bar {
             .into_iter()
             .filter_map(|p| match p.item {
                 HudItem::Char { x, y, ch } => Some((x, y, ch)),
+                HudItem::HighChar { .. } | HudItem::SmallChar { .. } => None,
                 HudItem::Pic { .. }
                 | HudItem::BarBack { .. }
                 | HudItem::Lmp { .. }
@@ -94,6 +98,7 @@ impl Bar {
                 | HudItem::SubPic { .. }
                 | HudItem::TileClear { .. }
                 | HudItem::NetGraph { .. }
+                | HudItem::Backdrop { .. }
                 | HudItem::Fill { .. } => None,
             })
             .collect()
@@ -110,10 +115,13 @@ impl Bar {
                 | HudItem::BarBack { .. }
                 | HudItem::Lmp { .. }
                 | HudItem::Char { .. }
+                | HudItem::HighChar { .. }
+                | HudItem::SmallChar { .. }
                 | HudItem::ConsoleBack { .. }
                 | HudItem::SubPic { .. }
                 | HudItem::TileClear { .. }
                 | HudItem::NetGraph { .. }
+                | HudItem::Backdrop { .. }
                 | HudItem::Fade => None,
             })
             .collect()

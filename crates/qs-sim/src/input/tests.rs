@@ -204,3 +204,24 @@ fn the_buttons_and_impulse_are_sent() {
         "attack once; jump still held"
     );
 }
+
+// spec H2-17.7: a crouch held sets the move's bit 4 each frame, its press kept, and not once
+// it is let go
+#[test]
+fn crouch_held_sets_bit_4() {
+    let settings = defaults();
+    let mut input = Input::new();
+    let mut angles = [0.0; 3];
+    input.press(Button::Crouch, Some(99));
+    for _ in 0..2 {
+        let (cmd, _) = input.frame(&settings, 0.1, &mut angles, [0.0; 2]);
+        assert_eq!(cmd.buttons, 4);
+    }
+    input.press(Button::Jump, None);
+    let (cmd, _) = input.frame(&settings, 0.1, &mut angles, [0.0; 2]);
+    assert_eq!(cmd.buttons, 2 | 4);
+    input.release(Button::Crouch, Some(99), 0.0);
+    input.release(Button::Jump, None, 0.0);
+    let (cmd, _) = input.frame(&settings, 0.1, &mut angles, [0.0; 2]);
+    assert_eq!(cmd.buttons, 0);
+}

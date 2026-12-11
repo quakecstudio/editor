@@ -438,6 +438,8 @@ layout and runs on Windows and Linux were not checked.
 
 ### Constants
 
+The `hexen2` rows are Hexen II's, from H2-9.3.
+
 `FS_KNOWN_FILES`, every file FS-6.2 identifies:
 
 | File | Size | MD5 | Release | What it is |
@@ -457,6 +459,20 @@ layout and runs on Windows and Linux were not checked.
 | `mg1/pak0.pak` | 496,862,633 | `0aff296d1ec3b9b70e67ce84c60a0d13` | rerelease | Rerelease episode 6, Dimension of the Machine (2021) |
 | `mg1/pak0.pak` | 760,108,744 | `21ff64bc11548c28f1ea03e48eb97a82` | rerelease | Episode 6 (a later update) |
 | `q64/pak0.pak` | 101,636,600 | `20eb6f63a2ef3f8a763b03dbdb1a33b1` | rerelease | Quake 64 |
+| `data1/pak0.pak` | 22,704,056 | `c9675191e75dd25a3b9ed81ee7e05eff` | hexen2 | Hexen II 1.11 |
+| `data1/pak1.pak` | 75,601,170 | `c2ac5b0640773eed9ebe1cda2eca2ad0` | hexen2 | Hexen II 1.11 |
+| `data1/pak2.pak` | 17,742,721 | `99e0054861e94f66fc8e0e29416859c9` | hexen2 | Hexen II OEM (Matrox m3D bundle) 1.10 |
+| `portals/pak3.pak` | 49,089,114 | `77ae298dd0dcd16ab12f4a68067ff2c3` | hexen2 | Portal of Praevus expansion pack |
+| `hw/pak4.pak` | 10,780,245 | `88109ee385d9723ac5f1015e034a44dd` | hexen2 | HexenWorld 0.14 to 0.15 |
+| `data1/pak0.pak` | 27,750,257 | `8e598d82bf53436ed7a0e133aa4b9f09` | hexen2 | Hexen II demo 1.11 |
+| `data1/pak0.pak` | 22,720,659 | `8c9c6118117baca7b9349d477403fcc0` | hexen2 | Hexen II OEM (Matrox m3D bundle) 1.10 |
+| `data1/pak0.pak` | 21,714,275 | `b53c9391d16134cb3baddc1085f18683` | hexen2 | Hexen II CD 1.03 |
+| `data1/pak1.pak` | 76,958,474 | `9a2010aafb9c0fe71c37d01292030270` | hexen2 | Hexen II CD 1.03 |
+| `data1/pak0.pak` | 23,537,707 | `208643a09193dafbca4b851762479438` | hexen2 | Hexen II demo 0.42 |
+| `data1/pak0.pak` | 22,719,295 | `0477d62752fb6164a1761fa65b4dc384` | hexen2 | Hexen II OEM (Matrox m3D) 1.08 |
+| `data1/pak2.pak` | 17,739,969 | `404a93061049d09a82f609323f2695ae` | hexen2 | Hexen II OEM (Matrox m3D) 1.08 |
+| `hw/pak4.pak` | 10,678,369 | `c311a30ac8ee1f112019723b4fe42268` | hexen2 | HexenWorld 0.11 |
+| `hw/pak4.pak` | 3,357,888 | `7708da4323f668cf9c71f99315704baa` | hexen2 | HexenWorld 0.09 |
 
 ### Test vectors
 

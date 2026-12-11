@@ -71,6 +71,10 @@ impl Builtins for StringBuiltins<'_> {
     fn engine_string(&self, value: i32) -> Option<&[u8]> {
         self.builtins.engine_string(value)
     }
+
+    fn rand(&mut self) -> Option<u32> {
+        self.builtins.rand()
+    }
 }
 
 /// The trace observer, recording a queued temp-buffer change before each record (DIFF-3.9),

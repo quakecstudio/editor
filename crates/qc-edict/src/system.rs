@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/progdefs.q1, globalvars_t, entvars_t
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/progdefs.h, globalvars_t, entvars_t
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/progdefs.h, globalvars_v103_t, globalvars_v111_t, globalvars_v112_t, entvars_t
 
 //! The system globals and fields the engine and QuakeC share at fixed slots.
 //!
@@ -13,7 +16,7 @@
 //! by slot and by name over the fixed tables, for tools and the simulation; the engine's own
 //! access is by slot (EDICT-2.3, EDICT-3.2).
 
-use qc_progs::Game;
+use qc_progs::Definitions;
 use qc_types::Etype;
 use std::fmt::Write as _;
 
@@ -397,6 +400,400 @@ system_vars! {
     Noise3 = ("noise3", 101, String),
 }
 
+system_vars! {
+    /// Hexen II 1.03's 66 system globals, slots 28 to 103, in slot order.
+    ///
+    /// Implements H2-1.3, from `globalvars_v103_t` in uHexen2's `engine/hexen2/progdefs.h`:
+    /// 1.11's without `randomclass`.
+    H2_V103_SYSTEM_GLOBALS;
+    /// One Hexen II 1.03 system global; its row of [`H2_V103_SYSTEM_GLOBALS`] is
+    /// [`H2V103SysGlobal::var`].
+    H2V103SysGlobal;
+    SelfEntity = ("self", 28, Entity),
+    Other = ("other", 29, Entity),
+    World = ("world", 30, Entity),
+    Time = ("time", 31, Float),
+    Frametime = ("frametime", 32, Float),
+    ForceRetouch = ("force_retouch", 33, Float),
+    Mapname = ("mapname", 34, String),
+    Startspot = ("startspot", 35, String),
+    Deathmatch = ("deathmatch", 36, Float),
+    Coop = ("coop", 37, Float),
+    Teamplay = ("teamplay", 38, Float),
+    Serverflags = ("serverflags", 39, Float),
+    TotalSecrets = ("total_secrets", 40, Float),
+    TotalMonsters = ("total_monsters", 41, Float),
+    FoundSecrets = ("found_secrets", 42, Float),
+    KilledMonsters = ("killed_monsters", 43, Float),
+    ChunkCnt = ("chunk_cnt", 44, Float),
+    DonePrecache = ("done_precache", 45, Float),
+    Parm1 = ("parm1", 46, Float),
+    Parm2 = ("parm2", 47, Float),
+    Parm4 = ("parm4", 48, Float),
+    Parm5 = ("parm5", 49, Float),
+    Parm6 = ("parm6", 50, Float),
+    Parm7 = ("parm7", 51, Float),
+    Parm8 = ("parm8", 52, Float),
+    Parm9 = ("parm9", 53, Float),
+    Parm10 = ("parm10", 54, Float),
+    Parm11 = ("parm11", 55, Float),
+    Parm12 = ("parm12", 56, Float),
+    Parm13 = ("parm13", 57, Float),
+    Parm14 = ("parm14", 58, Float),
+    Parm15 = ("parm15", 59, Float),
+    Parm16 = ("parm16", 60, Float),
+    Parm3 = ("parm3", 61, String),
+    VForward = ("v_forward", 62, Vector),
+    VUp = ("v_up", 65, Vector),
+    VRight = ("v_right", 68, Vector),
+    TraceAllsolid = ("trace_allsolid", 71, Float),
+    TraceStartsolid = ("trace_startsolid", 72, Float),
+    TraceFraction = ("trace_fraction", 73, Float),
+    TraceEndpos = ("trace_endpos", 74, Vector),
+    TracePlaneNormal = ("trace_plane_normal", 77, Vector),
+    TracePlaneDist = ("trace_plane_dist", 80, Float),
+    TraceEnt = ("trace_ent", 81, Entity),
+    TraceInopen = ("trace_inopen", 82, Float),
+    TraceInwater = ("trace_inwater", 83, Float),
+    MsgEntity = ("msg_entity", 84, Entity),
+    CycleWrapped = ("cycle_wrapped", 85, Float),
+    CrouchCnt = ("crouch_cnt", 86, Float),
+    ModelindexAssassin = ("modelindex_assassin", 87, Float),
+    ModelindexCrusader = ("modelindex_crusader", 88, Float),
+    ModelindexPaladin = ("modelindex_paladin", 89, Float),
+    ModelindexNecromancer = ("modelindex_necromancer", 90, Float),
+    ModelindexSheep = ("modelindex_sheep", 91, Float),
+    NumPlayers = ("num_players", 92, Float),
+    ExpMult = ("exp_mult", 93, Float),
+    Main = ("main", 94, Function),
+    StartFrame = ("StartFrame", 95, Function),
+    PlayerPreThink = ("PlayerPreThink", 96, Function),
+    PlayerPostThink = ("PlayerPostThink", 97, Function),
+    ClientKill = ("ClientKill", 98, Function),
+    ClientConnect = ("ClientConnect", 99, Function),
+    PutClientInServer = ("PutClientInServer", 100, Function),
+    ClientReEnter = ("ClientReEnter", 101, Function),
+    ClientDisconnect = ("ClientDisconnect", 102, Function),
+    ClassChangeWeapon = ("ClassChangeWeapon", 103, Function),
+}
+
+system_vars! {
+    /// Hexen II 1.11's 67 system globals, slots 28 to 104, in slot order.
+    ///
+    /// Implements H2-1.3, from `globalvars_v111_t` in uHexen2's `engine/hexen2/progdefs.h`.
+    H2_V111_SYSTEM_GLOBALS;
+    /// One Hexen II 1.11 system global; its row of [`H2_V111_SYSTEM_GLOBALS`] is
+    /// [`H2V111SysGlobal::var`].
+    H2V111SysGlobal;
+    SelfEntity = ("self", 28, Entity),
+    Other = ("other", 29, Entity),
+    World = ("world", 30, Entity),
+    Time = ("time", 31, Float),
+    Frametime = ("frametime", 32, Float),
+    ForceRetouch = ("force_retouch", 33, Float),
+    Mapname = ("mapname", 34, String),
+    Startspot = ("startspot", 35, String),
+    Deathmatch = ("deathmatch", 36, Float),
+    Randomclass = ("randomclass", 37, Float),
+    Coop = ("coop", 38, Float),
+    Teamplay = ("teamplay", 39, Float),
+    Serverflags = ("serverflags", 40, Float),
+    TotalSecrets = ("total_secrets", 41, Float),
+    TotalMonsters = ("total_monsters", 42, Float),
+    FoundSecrets = ("found_secrets", 43, Float),
+    KilledMonsters = ("killed_monsters", 44, Float),
+    ChunkCnt = ("chunk_cnt", 45, Float),
+    DonePrecache = ("done_precache", 46, Float),
+    Parm1 = ("parm1", 47, Float),
+    Parm2 = ("parm2", 48, Float),
+    Parm4 = ("parm4", 49, Float),
+    Parm5 = ("parm5", 50, Float),
+    Parm6 = ("parm6", 51, Float),
+    Parm7 = ("parm7", 52, Float),
+    Parm8 = ("parm8", 53, Float),
+    Parm9 = ("parm9", 54, Float),
+    Parm10 = ("parm10", 55, Float),
+    Parm11 = ("parm11", 56, Float),
+    Parm12 = ("parm12", 57, Float),
+    Parm13 = ("parm13", 58, Float),
+    Parm14 = ("parm14", 59, Float),
+    Parm15 = ("parm15", 60, Float),
+    Parm16 = ("parm16", 61, Float),
+    Parm3 = ("parm3", 62, String),
+    VForward = ("v_forward", 63, Vector),
+    VUp = ("v_up", 66, Vector),
+    VRight = ("v_right", 69, Vector),
+    TraceAllsolid = ("trace_allsolid", 72, Float),
+    TraceStartsolid = ("trace_startsolid", 73, Float),
+    TraceFraction = ("trace_fraction", 74, Float),
+    TraceEndpos = ("trace_endpos", 75, Vector),
+    TracePlaneNormal = ("trace_plane_normal", 78, Vector),
+    TracePlaneDist = ("trace_plane_dist", 81, Float),
+    TraceEnt = ("trace_ent", 82, Entity),
+    TraceInopen = ("trace_inopen", 83, Float),
+    TraceInwater = ("trace_inwater", 84, Float),
+    MsgEntity = ("msg_entity", 85, Entity),
+    CycleWrapped = ("cycle_wrapped", 86, Float),
+    CrouchCnt = ("crouch_cnt", 87, Float),
+    ModelindexAssassin = ("modelindex_assassin", 88, Float),
+    ModelindexCrusader = ("modelindex_crusader", 89, Float),
+    ModelindexPaladin = ("modelindex_paladin", 90, Float),
+    ModelindexNecromancer = ("modelindex_necromancer", 91, Float),
+    ModelindexSheep = ("modelindex_sheep", 92, Float),
+    NumPlayers = ("num_players", 93, Float),
+    ExpMult = ("exp_mult", 94, Float),
+    Main = ("main", 95, Function),
+    StartFrame = ("StartFrame", 96, Function),
+    PlayerPreThink = ("PlayerPreThink", 97, Function),
+    PlayerPostThink = ("PlayerPostThink", 98, Function),
+    ClientKill = ("ClientKill", 99, Function),
+    ClientConnect = ("ClientConnect", 100, Function),
+    PutClientInServer = ("PutClientInServer", 101, Function),
+    ClientReEnter = ("ClientReEnter", 102, Function),
+    ClientDisconnect = ("ClientDisconnect", 103, Function),
+    ClassChangeWeapon = ("ClassChangeWeapon", 104, Function),
+}
+
+system_vars! {
+    /// The mission pack's 64 system globals, slots 28 to 101, in slot order.
+    ///
+    /// Implements H2-1.3, from `globalvars_v112_t` in uHexen2's `engine/hexen2/progdefs.h`:
+    /// 1.11's with `cl_playerclass` after `teamplay` and without `modelindex_assassin` to
+    /// `modelindex_necromancer`.
+    H2_V112_SYSTEM_GLOBALS;
+    /// One mission pack system global; its row of [`H2_V112_SYSTEM_GLOBALS`] is
+    /// [`H2V112SysGlobal::var`].
+    H2V112SysGlobal;
+    SelfEntity = ("self", 28, Entity),
+    Other = ("other", 29, Entity),
+    World = ("world", 30, Entity),
+    Time = ("time", 31, Float),
+    Frametime = ("frametime", 32, Float),
+    ForceRetouch = ("force_retouch", 33, Float),
+    Mapname = ("mapname", 34, String),
+    Startspot = ("startspot", 35, String),
+    Deathmatch = ("deathmatch", 36, Float),
+    Randomclass = ("randomclass", 37, Float),
+    Coop = ("coop", 38, Float),
+    Teamplay = ("teamplay", 39, Float),
+    ClPlayerclass = ("cl_playerclass", 40, Float),
+    Serverflags = ("serverflags", 41, Float),
+    TotalSecrets = ("total_secrets", 42, Float),
+    TotalMonsters = ("total_monsters", 43, Float),
+    FoundSecrets = ("found_secrets", 44, Float),
+    KilledMonsters = ("killed_monsters", 45, Float),
+    ChunkCnt = ("chunk_cnt", 46, Float),
+    DonePrecache = ("done_precache", 47, Float),
+    Parm1 = ("parm1", 48, Float),
+    Parm2 = ("parm2", 49, Float),
+    Parm4 = ("parm4", 50, Float),
+    Parm5 = ("parm5", 51, Float),
+    Parm6 = ("parm6", 52, Float),
+    Parm7 = ("parm7", 53, Float),
+    Parm8 = ("parm8", 54, Float),
+    Parm9 = ("parm9", 55, Float),
+    Parm10 = ("parm10", 56, Float),
+    Parm11 = ("parm11", 57, Float),
+    Parm12 = ("parm12", 58, Float),
+    Parm13 = ("parm13", 59, Float),
+    Parm14 = ("parm14", 60, Float),
+    Parm15 = ("parm15", 61, Float),
+    Parm16 = ("parm16", 62, Float),
+    Parm3 = ("parm3", 63, String),
+    VForward = ("v_forward", 64, Vector),
+    VUp = ("v_up", 67, Vector),
+    VRight = ("v_right", 70, Vector),
+    TraceAllsolid = ("trace_allsolid", 73, Float),
+    TraceStartsolid = ("trace_startsolid", 74, Float),
+    TraceFraction = ("trace_fraction", 75, Float),
+    TraceEndpos = ("trace_endpos", 76, Vector),
+    TracePlaneNormal = ("trace_plane_normal", 79, Vector),
+    TracePlaneDist = ("trace_plane_dist", 82, Float),
+    TraceEnt = ("trace_ent", 83, Entity),
+    TraceInopen = ("trace_inopen", 84, Float),
+    TraceInwater = ("trace_inwater", 85, Float),
+    MsgEntity = ("msg_entity", 86, Entity),
+    CycleWrapped = ("cycle_wrapped", 87, Float),
+    CrouchCnt = ("crouch_cnt", 88, Float),
+    ModelindexSheep = ("modelindex_sheep", 89, Float),
+    NumPlayers = ("num_players", 90, Float),
+    ExpMult = ("exp_mult", 91, Float),
+    Main = ("main", 92, Function),
+    StartFrame = ("StartFrame", 93, Function),
+    PlayerPreThink = ("PlayerPreThink", 94, Function),
+    PlayerPostThink = ("PlayerPostThink", 95, Function),
+    ClientKill = ("ClientKill", 96, Function),
+    ClientConnect = ("ClientConnect", 97, Function),
+    PutClientInServer = ("PutClientInServer", 98, Function),
+    ClientReEnter = ("ClientReEnter", 99, Function),
+    ClientDisconnect = ("ClientDisconnect", 100, Function),
+    ClassChangeWeapon = ("ClassChangeWeapon", 101, Function),
+}
+
+system_vars! {
+    /// Hexen II's 138 system fields, slots 0 to 165, in slot order, the same in every version.
+    ///
+    /// Implements H2-1.4, from `entvars_t` in uHexen2's `engine/hexen2/progdefs.h`.
+    H2_SYSTEM_FIELDS;
+    /// One Hexen II system field; its row of [`H2_SYSTEM_FIELDS`] is [`H2SysField::var`].
+    H2SysField;
+    Modelindex = ("modelindex", 0, Float),
+    Absmin = ("absmin", 1, Vector),
+    Absmax = ("absmax", 4, Vector),
+    Ltime = ("ltime", 7, Float),
+    Movetype = ("movetype", 8, Float),
+    Solid = ("solid", 9, Float),
+    Origin = ("origin", 10, Vector),
+    Oldorigin = ("oldorigin", 13, Vector),
+    Velocity = ("velocity", 16, Vector),
+    Angles = ("angles", 19, Vector),
+    Avelocity = ("avelocity", 22, Vector),
+    Punchangle = ("punchangle", 25, Vector),
+    Classname = ("classname", 28, String),
+    Model = ("model", 29, String),
+    Frame = ("frame", 30, Float),
+    Skin = ("skin", 31, Float),
+    Effects = ("effects", 32, Float),
+    Scale = ("scale", 33, Float),
+    Drawflags = ("drawflags", 34, Float),
+    Abslight = ("abslight", 35, Float),
+    Mins = ("mins", 36, Vector),
+    Maxs = ("maxs", 39, Vector),
+    Size = ("size", 42, Vector),
+    Hull = ("hull", 45, Float),
+    Touch = ("touch", 46, Function),
+    Use = ("use", 47, Function),
+    Think = ("think", 48, Function),
+    Blocked = ("blocked", 49, Function),
+    Nextthink = ("nextthink", 50, Float),
+    Groundentity = ("groundentity", 51, Entity),
+    StatsRestored = ("stats_restored", 52, Float),
+    Frags = ("frags", 53, Float),
+    Weapon = ("weapon", 54, Float),
+    Weaponmodel = ("weaponmodel", 55, String),
+    Weaponframe = ("weaponframe", 56, Float),
+    Health = ("health", 57, Float),
+    MaxHealth = ("max_health", 58, Float),
+    Playerclass = ("playerclass", 59, Float),
+    Bluemana = ("bluemana", 60, Float),
+    Greenmana = ("greenmana", 61, Float),
+    MaxMana = ("max_mana", 62, Float),
+    ArmorAmulet = ("armor_amulet", 63, Float),
+    ArmorBracer = ("armor_bracer", 64, Float),
+    ArmorBreastplate = ("armor_breastplate", 65, Float),
+    ArmorHelmet = ("armor_helmet", 66, Float),
+    Level = ("level", 67, Float),
+    Intelligence = ("intelligence", 68, Float),
+    Wisdom = ("wisdom", 69, Float),
+    Dexterity = ("dexterity", 70, Float),
+    Strength = ("strength", 71, Float),
+    Experience = ("experience", 72, Float),
+    RingFlight = ("ring_flight", 73, Float),
+    RingWater = ("ring_water", 74, Float),
+    RingTurning = ("ring_turning", 75, Float),
+    RingRegeneration = ("ring_regeneration", 76, Float),
+    HasteTime = ("haste_time", 77, Float),
+    TomeTime = ("tome_time", 78, Float),
+    PuzzleInv1 = ("puzzle_inv1", 79, String),
+    PuzzleInv2 = ("puzzle_inv2", 80, String),
+    PuzzleInv3 = ("puzzle_inv3", 81, String),
+    PuzzleInv4 = ("puzzle_inv4", 82, String),
+    PuzzleInv5 = ("puzzle_inv5", 83, String),
+    PuzzleInv6 = ("puzzle_inv6", 84, String),
+    PuzzleInv7 = ("puzzle_inv7", 85, String),
+    PuzzleInv8 = ("puzzle_inv8", 86, String),
+    ExperienceValue = ("experience_value", 87, Float),
+    Items = ("items", 88, Float),
+    Takedamage = ("takedamage", 89, Float),
+    Chain = ("chain", 90, Entity),
+    Deadflag = ("deadflag", 91, Float),
+    ViewOfs = ("view_ofs", 92, Vector),
+    Button0 = ("button0", 95, Float),
+    Button1 = ("button1", 96, Float),
+    Button2 = ("button2", 97, Float),
+    Impulse = ("impulse", 98, Float),
+    Fixangle = ("fixangle", 99, Float),
+    VAngle = ("v_angle", 100, Vector),
+    Idealpitch = ("idealpitch", 103, Float),
+    Idealroll = ("idealroll", 104, Float),
+    Hoverz = ("hoverz", 105, Float),
+    Netname = ("netname", 106, String),
+    Enemy = ("enemy", 107, Entity),
+    Flags = ("flags", 108, Float),
+    Flags2 = ("flags2", 109, Float),
+    ArtifactFlags = ("artifact_flags", 110, Float),
+    Colormap = ("colormap", 111, Float),
+    Team = ("team", 112, Float),
+    LightLevel = ("light_level", 113, Float),
+    TeleportTime = ("teleport_time", 114, Float),
+    Armortype = ("armortype", 115, Float),
+    Armorvalue = ("armorvalue", 116, Float),
+    Waterlevel = ("waterlevel", 117, Float),
+    Watertype = ("watertype", 118, Float),
+    Friction = ("friction", 119, Float),
+    IdealYaw = ("ideal_yaw", 120, Float),
+    YawSpeed = ("yaw_speed", 121, Float),
+    Goalentity = ("goalentity", 122, Entity),
+    Spawnflags = ("spawnflags", 123, Float),
+    Target = ("target", 124, String),
+    Targetname = ("targetname", 125, String),
+    DmgTake = ("dmg_take", 126, Float),
+    DmgSave = ("dmg_save", 127, Float),
+    DmgInflictor = ("dmg_inflictor", 128, Entity),
+    Owner = ("owner", 129, Entity),
+    Movedir = ("movedir", 130, Vector),
+    Message = ("message", 133, Float),
+    Soundtype = ("soundtype", 134, Float),
+    Noise = ("noise", 135, String),
+    Noise1 = ("noise1", 136, String),
+    Noise2 = ("noise2", 137, String),
+    Noise3 = ("noise3", 138, String),
+    Rings = ("rings", 139, Float),
+    RingsActive = ("rings_active", 140, Float),
+    RingsLow = ("rings_low", 141, Float),
+    Artifacts = ("artifacts", 142, Float),
+    ArtifactActive = ("artifact_active", 143, Float),
+    ArtifactLow = ("artifact_low", 144, Float),
+    Hasted = ("hasted", 145, Float),
+    Inventory = ("inventory", 146, Float),
+    CntTorch = ("cnt_torch", 147, Float),
+    CntHBoost = ("cnt_h_boost", 148, Float),
+    CntShBoost = ("cnt_sh_boost", 149, Float),
+    CntManaBoost = ("cnt_mana_boost", 150, Float),
+    CntTeleport = ("cnt_teleport", 151, Float),
+    CntTome = ("cnt_tome", 152, Float),
+    CntSummon = ("cnt_summon", 153, Float),
+    CntInvisibility = ("cnt_invisibility", 154, Float),
+    CntGlyph = ("cnt_glyph", 155, Float),
+    CntHaste = ("cnt_haste", 156, Float),
+    CntBlast = ("cnt_blast", 157, Float),
+    CntPolymorph = ("cnt_polymorph", 158, Float),
+    CntFlight = ("cnt_flight", 159, Float),
+    CntCubeofforce = ("cnt_cubeofforce", 160, Float),
+    CntInvincibility = ("cnt_invincibility", 161, Float),
+    Cameramode = ("cameramode", 162, Entity),
+    Movechain = ("movechain", 163, Entity),
+    Chainmoved = ("chainmoved", 164, Function),
+    StringIndex = ("string_index", 165, Float),
+}
+
+/// A system global of Hexen II's that Quake has none of the name of, found by name in the
+/// definitions a progs has, since its slot differs between Hexen II's versions (H2-1.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hexen2Global {
+    /// `cycle_wrapped`, which `OP_CSTATE` and `OP_CWSTATE` set (H2-3.5).
+    CycleWrapped,
+}
+
+impl Hexen2Global {
+    /// Its name in uHexen2's `progdefs.h`.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::CycleWrapped => "cycle_wrapped",
+        }
+    }
+}
+
 /// A game's system globals and fields, the slots its engine and QuakeC share.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SystemDefs {
@@ -465,6 +862,14 @@ const QW_GLOBAL_SLOTS: [Option<usize>; QUAKE_GLOBALS_END] =
     slots_by_name(SYSTEM_GLOBALS, QW_SYSTEM_GLOBALS);
 const QW_FIELD_SLOTS: [Option<usize>; QUAKE_FIELDS_END] =
     slots_by_name(SYSTEM_FIELDS, QW_SYSTEM_FIELDS);
+const H2_V103_GLOBAL_SLOTS: [Option<usize>; QUAKE_GLOBALS_END] =
+    slots_by_name(SYSTEM_GLOBALS, H2_V103_SYSTEM_GLOBALS);
+const H2_V111_GLOBAL_SLOTS: [Option<usize>; QUAKE_GLOBALS_END] =
+    slots_by_name(SYSTEM_GLOBALS, H2_V111_SYSTEM_GLOBALS);
+const H2_V112_GLOBAL_SLOTS: [Option<usize>; QUAKE_GLOBALS_END] =
+    slots_by_name(SYSTEM_GLOBALS, H2_V112_SYSTEM_GLOBALS);
+const H2_FIELD_SLOTS: [Option<usize>; QUAKE_FIELDS_END] =
+    slots_by_name(SYSTEM_FIELDS, H2_SYSTEM_FIELDS);
 
 impl SystemDefs {
     /// Quake's, from `WinQuake/progdefs.q1` (EDICT-2.1, EDICT-3.1).
@@ -483,12 +888,40 @@ impl SystemDefs {
         field_slots: &QW_FIELD_SLOTS,
     };
 
-    /// The system definitions `game`'s header CRC stands for.
+    /// Hexen II 1.03's, from uHexen2's `globalvars_v103_t` and `entvars_t` (H2-1.3, H2-1.4).
+    pub const HEXEN2_V103: Self = Self {
+        globals: H2_V103_SYSTEM_GLOBALS,
+        fields: H2_SYSTEM_FIELDS,
+        global_slots: &H2_V103_GLOBAL_SLOTS,
+        field_slots: &H2_FIELD_SLOTS,
+    };
+
+    /// Hexen II 1.11's, from uHexen2's `globalvars_v111_t` and `entvars_t` (H2-1.3, H2-1.4).
+    pub const HEXEN2_V111: Self = Self {
+        globals: H2_V111_SYSTEM_GLOBALS,
+        fields: H2_SYSTEM_FIELDS,
+        global_slots: &H2_V111_GLOBAL_SLOTS,
+        field_slots: &H2_FIELD_SLOTS,
+    };
+
+    /// The mission pack's, from uHexen2's `globalvars_v112_t` and `entvars_t` (H2-1.3,
+    /// H2-1.4).
+    pub const HEXEN2_V112: Self = Self {
+        globals: H2_V112_SYSTEM_GLOBALS,
+        fields: H2_SYSTEM_FIELDS,
+        global_slots: &H2_V112_GLOBAL_SLOTS,
+        field_slots: &H2_FIELD_SLOTS,
+    };
+
+    /// The system definitions `definitions` names, the set a header CRC stands for.
     #[must_use]
-    pub const fn of(game: Game) -> Self {
-        match game {
-            Game::Quake => Self::QUAKE,
-            Game::QuakeWorld => Self::QUAKE_WORLD,
+    pub const fn of(definitions: Definitions) -> Self {
+        match definitions {
+            Definitions::Quake => Self::QUAKE,
+            Definitions::QuakeWorld => Self::QUAKE_WORLD,
+            Definitions::Hexen2V103 => Self::HEXEN2_V103,
+            Definitions::Hexen2V111 => Self::HEXEN2_V111,
+            Definitions::Hexen2V112 => Self::HEXEN2_V112,
         }
     }
 
@@ -506,6 +939,13 @@ impl SystemDefs {
         self.field_slots.get(field.slot()).copied().flatten()
     }
 
+    /// The slot these definitions give the Hexen II global `global`, or `None` for a game
+    /// without it, Quake's and QuakeWorld's (H2-1.3).
+    #[must_use]
+    pub const fn hexen2_global_slot(self, global: Hexen2Global) -> Option<usize> {
+        slot_named(self.globals, global.name())
+    }
+
     /// The system globals in slot order.
     #[must_use]
     pub const fn globals(self) -> &'static [SysVar] {
@@ -519,14 +959,15 @@ impl SystemDefs {
     }
 
     /// The first global slot after the system globals, `end_sys_globals`: 92 for Quake
-    /// (EDICT-2.4), 90 for QuakeWorld (QW-1.3).
+    /// (EDICT-2.4), 90 for QuakeWorld (QW-1.3), 104, 105 or 102 for Hexen II's (H2-1.3).
     #[must_use]
     pub fn globals_end(self) -> usize {
         Self::end_of(self.globals)
     }
 
     /// The first field slot after the system fields, `end_sys_fields`, where a mod's own fields
-    /// start: 105 for Quake (EDICT-3.2), 102 for QuakeWorld (QW-1.4).
+    /// start: 105 for Quake (EDICT-3.2), 102 for QuakeWorld (QW-1.4), 166 for Hexen II
+    /// (H2-1.4).
     #[must_use]
     pub fn fields_end(self) -> usize {
         Self::end_of(self.fields)

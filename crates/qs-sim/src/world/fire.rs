@@ -549,8 +549,10 @@ impl Tracer {
                     });
                 }
             }
+            // H2-4.3: a removal Hexen II refuses, of the world or a client, frees nothing.
             Some(REMOVE) => {
                 if let Some(entity) = ofs_parm(PARM0).and_then(|s| edict_at(machine, i32::from(s)))
+                    && machine.edicts().is_free(EdictNumber::new(entity)) == Some(true)
                 {
                     self.placed.insert(entity);
                     self.raw.push(Raw::Removed {

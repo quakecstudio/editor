@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The project file `cargo xtask corpus fetch hexen2-portals` writes into uHexen2's gamecode/hc/portals (the
+# hexen2-portals codebase's `project` in corpus/manifest.toml). Raven's HexenC is built for Hexen II's
+# formats, FTEQCC's `-Thexen2` (FTE-24.4), which its progs.src does not ask for itself.
+
+[project]
+name = "Hexen II: Portal of Praevus"
+mod = "portals"
+dialect = "fteqcc"
+
+[[module]]
+name = "progs"
+kind = "ssqc"
+src = "progs.src"
+output = "build/progs.dat"
+options = ["-Thexen2"]

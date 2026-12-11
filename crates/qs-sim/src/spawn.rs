@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_edict.c, ED_LoadFromFile, ED_ParseEdict, ED_ParseEpair
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/common.c, COM_Parse
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_edict.c, ED_ParseEdict, ED_LoadFromFile
 
 //! Spawning a map's entities, id's `ED_LoadFromFile` (EDICT-8).
 //!
@@ -29,7 +31,7 @@ use crate::protocol::EntAlpha;
 use qc_builtins::math::q_atof;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
-use qc_progs::Game;
+use qc_progs::{Definitions, Game};
 use qc_types::{Etype, Slot};
 
 /// `SPAWNFLAG_NOT_EASY` (EDICT-8.4), id's `WinQuake/server.h`.
@@ -147,7 +149,7 @@ impl ParseRules {
     pub const fn of(game: qc_progs::Game) -> Self {
         match game {
             qc_progs::Game::QuakeWorld => Self::QuakeWorld,
-            qc_progs::Game::Quake => Self::Quake,
+            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => Self::Quake,
         }
     }
 
@@ -384,13 +386,19 @@ pub trait SpawnHost {
     /// The global at slot `slot`, for the `field` key type (EDICT-8.2). `None` out of range.
     fn global(&self, slot: GlobalOffset) -> Option<Slot>;
 
+    /// The system definitions the progs spawning the entities was compiled against (QW-1.2,
+    /// H2-1.1).
+    fn definitions(&self) -> Definitions;
+
     /// The game whose progs spawns the entities (QW-1), which decides how keys are read
     /// (QW-7.2).
-    fn game(&self) -> Game;
+    fn game(&self) -> Game {
+        self.definitions().game()
+    }
 
     /// The system definitions of the progs' game, where its system globals are (QW-1.5).
     fn defs(&self) -> SystemDefs {
-        SystemDefs::of(self.game())
+        SystemDefs::of(self.definitions())
     }
 
     /// Writes field slot `field` of edict `edict` (EDICT-8.2).
@@ -426,6 +434,76 @@ pub trait SpawnHost {
     /// alpha ignores it.
     fn set_alpha(&mut self, edict: EdictNumber, alpha: EntAlpha) {
         let _ = (edict, alpha);
+    }
+
+    /// Hexen II's music key `key` with the value `value`, read into `sv`'s music in place of
+    /// any field (H2-13.4). A host with no music ignores it.
+    fn set_music(&mut self, key: MusicKey, value: &[u8]) {
+        let _ = (key, value);
+    }
+}
+
+/// Hexen II's music, `sv.midi_name` and `sv.cd_track`, which the `MIDI` and `CD` keys of any
+/// of the map's entities set (H2-13.4); empty and 0 until one does.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Music {
+    midi_name: Vec<u8>,
+    cd_track: u8,
+}
+
+/// One of Hexen II's music keys (H2-13.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MusicKey {
+    /// `MIDI`: the MIDI file's name.
+    Midi,
+    /// `CD`: the CD track.
+    Cd,
+}
+
+impl MusicKey {
+    /// The music key `key` names, compared as `q_strcasecmp` compares, or `None`.
+    #[must_use]
+    pub fn named(key: &[u8]) -> Option<Self> {
+        if key.eq_ignore_ascii_case(b"MIDI") {
+            Some(Self::Midi)
+        } else if key.eq_ignore_ascii_case(b"CD") {
+            Some(Self::Cd)
+        } else {
+            None
+        }
+    }
+}
+
+impl Music {
+    /// `sizeof(sv.midi_name)`, which `q_strlcpy` keeps the name and its terminator within.
+    const MIDI_NAME_SIZE: usize = 128;
+
+    /// Key `key`'s value `value` read in (H2-13.4): `q_strlcpy` keeps the first 127 bytes of
+    /// a MIDI name; a CD track is `(byte)atoi(value)`, the low byte of C's `atoi`.
+    pub fn set(&mut self, key: MusicKey, value: &[u8]) {
+        match key {
+            MusicKey::Midi => {
+                let kept = Self::MIDI_NAME_SIZE.saturating_sub(1);
+                let name = c_string(value);
+                self.midi_name = name.get(..kept).unwrap_or(name).to_vec();
+            }
+            MusicKey::Cd => {
+                let [low, ..] = c_atoi(value).to_le_bytes();
+                self.cd_track = low;
+            }
+        }
+    }
+
+    /// `sv.midi_name`.
+    #[must_use]
+    pub fn midi_name(&self) -> &[u8] {
+        &self.midi_name
+    }
+
+    /// `sv.cd_track`.
+    #[must_use]
+    pub fn cd_track(&self) -> u8 {
+        self.cd_track
     }
 }
 
@@ -536,6 +614,14 @@ pub(crate) fn apply_key<H: SpawnHost>(
         return Ok(());
     }
 
+    // H2-13.4: "MIDI" and "CD", in any case, set the music and are not fields.
+    if host.game() == Game::Hexen2
+        && let Some(music) = MusicKey::named(key)
+    {
+        host.set_music(music, value);
+        return Ok(());
+    }
+
     // NET-6.8: `ent->alpha = ENTALPHA_ENCODE(Q_atof(com_token))`, whether or not a field
     // follows.
     if key == b"alpha" {
@@ -611,7 +697,7 @@ impl SpawnCounts {
 /// (EDICT-8.2), as it is in QuakeWorld's, which has no such trim (QW-7.2).
 fn key_as_read(game: Game, key: &[u8]) -> &[u8] {
     match game {
-        Game::Quake => trim_trailing_spaces(key),
+        Game::Quake | Game::Hexen2 => trim_trailing_spaces(key),
         Game::QuakeWorld => key,
     }
 }
@@ -666,13 +752,119 @@ pub enum Inhibit {
     /// QuakeWorld's, every entity flagged not in deathmatch whatever the settings, and none by
     /// skill (QW-7.2).
     QuakeWorld,
+    /// Hexen II's, by the game played and the skill, with its own flags (H2-13.8): `skill`
+    /// `skill.integer` clamped to 0 to 4.
+    Hexen2 {
+        /// Deathmatch, cooperative or single player, and in single player the class.
+        play: Hexen2Play,
+        /// The skill.
+        skill: i32,
+    },
+}
+
+/// The game Hexen II's `ED_LoadFromFile` inhibits entities for (H2-13.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hexen2Play {
+    /// `deathmatch.integer` is not 0.
+    Deathmatch,
+    /// `coop.integer` is not 0, and `deathmatch.integer` is.
+    Coop,
+    /// Neither: single player, as the local client's `_cl_playerclass` plays.
+    Single(PlayerClass),
+}
+
+/// A Hexen II player class, `cl_playerclass.integer` (H2-13.8): 1 Paladin, 2 Crusader, 3
+/// Necromancer, 4 Assassin, 5 Demoness; any other number is no class.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlayerClass(i32);
+
+/// `CLASS_PALADIN`.
+const CLASS_PALADIN: i32 = 1;
+/// `CLASS_CLERIC`, the Crusader.
+const CLASS_CLERIC: i32 = 2;
+/// `CLASS_NECROMANCER`.
+const CLASS_NECROMANCER: i32 = 3;
+/// `CLASS_THEIF`, the Assassin.
+const CLASS_THEIF: i32 = 4;
+/// `CLASS_DEMON`, the mission pack's Demoness.
+const CLASS_DEMON: i32 = 5;
+
+/// Hexen II's `SPAWNFLAG_NOT_PALADIN` (`hexen2/server.h`).
+const H2_SPAWNFLAG_NOT_PALADIN: i32 = 0x100;
+/// `SPAWNFLAG_NOT_CLERIC`.
+const H2_SPAWNFLAG_NOT_CLERIC: i32 = 0x200;
+/// `SPAWNFLAG_NOT_NECROMANCER`, which the Demoness reads too.
+const H2_SPAWNFLAG_NOT_NECROMANCER: i32 = 0x400;
+/// `SPAWNFLAG_NOT_THEIF`.
+const H2_SPAWNFLAG_NOT_THEIF: i32 = 0x800;
+/// `SPAWNFLAG_NOT_EASY`.
+const H2_SPAWNFLAG_NOT_EASY: i32 = 0x1000;
+/// `SPAWNFLAG_NOT_MEDIUM`.
+const H2_SPAWNFLAG_NOT_MEDIUM: i32 = 0x2000;
+/// `SPAWNFLAG_NOT_HARD`.
+const H2_SPAWNFLAG_NOT_HARD: i32 = 0x4000;
+/// `SPAWNFLAG_NOT_DEATHMATCH`.
+const H2_SPAWNFLAG_NOT_DEATHMATCH: i32 = 0x8000;
+/// `SPAWNFLAG_NOT_COOP`.
+const H2_SPAWNFLAG_NOT_COOP: i32 = 0x10000;
+/// `SPAWNFLAG_NOT_SINGLE`.
+const H2_SPAWNFLAG_NOT_SINGLE: i32 = 0x20000;
+
+impl PlayerClass {
+    /// The class `cl_playerclass.integer` names.
+    #[must_use]
+    pub const fn new(number: i32) -> Self {
+        Self(number)
+    }
+
+    /// The flag that keeps an entity from this class's single player game, as the `switch`
+    /// reads it: the Demoness's is the Necromancer's, and a number that is no class has none.
+    const fn excluding_flag(self) -> i32 {
+        match self.0 {
+            CLASS_PALADIN => H2_SPAWNFLAG_NOT_PALADIN,
+            CLASS_CLERIC => H2_SPAWNFLAG_NOT_CLERIC,
+            CLASS_NECROMANCER | CLASS_DEMON => H2_SPAWNFLAG_NOT_NECROMANCER,
+            CLASS_THEIF => H2_SPAWNFLAG_NOT_THEIF,
+            _ => 0,
+        }
+    }
+}
+
+/// Hexen II's highest skill, `if (current_skill > 4)` (H2-13.8).
+const H2_SKILL_MAX: i32 = 4;
+
+/// The skill Hexen II's `SV_SpawnServer` gives a `skill` setting of `value` (H2-13.8):
+/// `skill.integer`, the value truncated, clamped to 0 to 4.
+#[must_use]
+pub fn hexen2_skill(value: f32) -> i32 {
+    ftoi(value).clamp(SKILL_EASY, H2_SKILL_MAX)
 }
 
 impl Inhibit {
+    /// Hexen II's test of `flags` (H2-13.8): the game played's flag, and in single player
+    /// `SPAWNFLAG_NOT_SINGLE` and the class's; then the skill's, `SV_CURSKILL >= 2` reading
+    /// `SPAWNFLAG_NOT_HARD`.
+    const fn hexen2_inhibits(play: Hexen2Play, skill: i32, flags: i32) -> bool {
+        let by_play = match play {
+            Hexen2Play::Deathmatch => H2_SPAWNFLAG_NOT_DEATHMATCH,
+            Hexen2Play::Coop => H2_SPAWNFLAG_NOT_COOP,
+            Hexen2Play::Single(class) => H2_SPAWNFLAG_NOT_SINGLE | class.excluding_flag(),
+        };
+        if flags & by_play != 0 {
+            return true;
+        }
+        let by_skill = match skill {
+            SKILL_EASY => H2_SPAWNFLAG_NOT_EASY,
+            1 => H2_SPAWNFLAG_NOT_MEDIUM,
+            _ => H2_SPAWNFLAG_NOT_HARD,
+        };
+        flags & by_skill != 0
+    }
+
     /// The `COM_Parse` the game's `ED_LoadFromFile` reads the lump with (QW-15.12).
     const fn parse_rules(self) -> ParseRules {
         match self {
-            Self::Quake { .. } => ParseRules::Quake,
+            Self::Quake { .. } | Self::Hexen2 { .. } => ParseRules::Quake,
             Self::QuakeWorld => ParseRules::QuakeWorld,
         }
     }
@@ -685,6 +877,7 @@ impl Inhibit {
         let (deathmatch, skill) = match self {
             Self::Quake { deathmatch, skill } => (deathmatch, skill),
             Self::QuakeWorld => return flags & EDICT_SPAWNFLAG_NOT_DEATHMATCH != 0,
+            Self::Hexen2 { play, skill } => return Self::hexen2_inhibits(play, skill, flags),
         };
         if deathmatch == Deathmatch::On {
             return flags & EDICT_SPAWNFLAG_NOT_DEATHMATCH != 0;

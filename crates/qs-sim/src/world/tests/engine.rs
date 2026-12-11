@@ -30,7 +30,7 @@ fn two_rooms(rows: [u8; 2]) -> MapSpec {
         }],
         visibility: rows.to_vec(),
         visofs: vec![-1, 0, 1],
-        submodels: Vec::new(),
+        ..MapSpec::default()
     }
 }
 
@@ -74,13 +74,14 @@ fn checkclient_tests_the_players_pvs() {
 const AIMER: &str = "vector(entity e, float speed) aim = #44;\n\
     void(vector v) makevectors = #1;\n\
     void(string var, string val) cvar_set = #72;\n\
-    void() dummy = { self.takedamage = 2; self.solid = 2; \
+    void() dummy = { self.takedamage = 2; self.solid = 2; self.team = 1; \
     setsize(self, '-16 -16 -24', '16 16 32'); setorigin(self, self.origin); };\n\
-    void() shooter = { makevectors('0 0 0'); self.movedir = aim(self, 1000); };\n\
-    void() narrow = { cvar_set(\"sv_aim\", \"1\"); };\n";
+    void() shooter = { makevectors('0 0 0'); self.team = 1; self.movedir = aim(self, 1000); };\n\
+    void() narrow = { cvar_set(\"sv_aim\", \"1\"); };\n\
+    void() teams = { cvar_set(\"teamplay\", \"0.5\"); };\n";
 
 // spec WORLD-8.8: aim turns toward a target to damage within sv_aim's cone that a line
-// reaches, and is v_forward when none is
+// reaches, not a teammate under any teamplay but 0, and is v_forward when none is
 #[test]
 fn aim_turns_toward_a_target_in_the_cone() {
     let entities = [
@@ -103,6 +104,18 @@ fn aim_turns_toward_a_target_in_the_cone() {
         run.world.vector(4, "movedir"),
         [1.0, 0.0, 0.0],
         "sv_aim 1: no cone"
+    );
+    let teams = [
+        entity("teams", "0 0 0", ""),
+        entity("dummy", "200 0 50", ""),
+        entity("shooter", "0 0 0", ""),
+    ]
+    .concat();
+    let run = run_on(&MapSpec::default(), AIMER, &teams);
+    assert_eq!(
+        run.world.vector(4, "movedir"),
+        [1.0, 0.0, 0.0],
+        "teamplay 0.5 is on: no teammate"
     );
 }
 

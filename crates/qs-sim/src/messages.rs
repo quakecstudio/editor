@@ -3,6 +3,7 @@
 // Copyright (C) 1996-2001 Id Software, Inc.
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/common.c, MSG_WriteChar, MSG_WriteByte, MSG_WriteShort, MSG_WriteLong, MSG_WriteFloat, MSG_WriteString, MSG_WriteCoord, MSG_WriteAngle, SZ_GetSpace
@@ -13,6 +14,8 @@
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/pr_cmds.c, PF_localsound
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/sv_main.c, SV_LocalSound, SV_WriteEntitiesToClient
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/pr_edict.c, NUM_FOR_EDICT
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_main.c, SV_SendServerinfo
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/host_cmd.c, Host_Spawn_f
 
 //! The messages the server sends its client (`docs/spec/engine/net.md`, NET-1 to NET-5):
 //! the writers and buffers, the baselines and the signon sequence, each frame's datagram of
@@ -34,6 +37,7 @@ use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4};
 use crate::clients::{ClientId, ClientSlot, Clients, MaxPlayers, SlotKind};
 use crate::collision::{CONTENTS_SOLID, MoveKind};
 use crate::physics::MoveType;
+use crate::protocol::hexen2::{SVC_MIDI_NAME, SVC_UPDATECLASS};
 use crate::protocol::{
     B_ALPHA, B_LARGEFRAME, B_LARGEMODEL, B_SCALE, EntAlpha, EntScale, FOURTH_BYTE, FOURTH_SHIFT,
     HIGH_BYTE, HIGH_SHIFT, Protocol, ProtocolVersion, SND_LARGEENTITY, SND_LARGESOUND, SU_AMMO2,
@@ -427,7 +431,7 @@ impl Vis {
             row,
         };
         match game {
-            qc_progs::Game::Quake => {}
+            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => {}
             qc_progs::Game::QuakeWorld => vis.calc_phs(),
         }
         vis
@@ -506,6 +510,8 @@ pub(crate) struct Baseline {
     /// FitzQuake's `baseline.alpha` and `baseline.scale` (NET-6.4).
     alpha: EntAlpha,
     scale: EntScale,
+    /// Hexen II's bytes beside them (H2-13.2).
+    hexen2: hexen2::Hexen2Look,
 }
 
 /// The server's message state: the three shared buffers, the client slots, the baselines
@@ -535,6 +541,8 @@ pub(crate) struct ServerMessages {
     send_intervals: Vec<ThinkInterval>,
     /// What this frame gave QuakeSpasm's developer statistics (VIEW-7.11).
     pub(crate) counts: ServerCounts,
+    /// What a Hexen II server keeps beside these (H2-13).
+    pub(crate) hexen2: hexen2::Hexen2Server,
 }
 
 /// What one server frame gives QuakeSpasm's developer statistics, `dev_stats` (VIEW-7.11).
@@ -576,6 +584,7 @@ impl ServerMessages {
             thinks: Vec::new(),
             send_intervals: Vec::new(),
             counts: ServerCounts::default(),
+            hexen2: hexen2::Hexen2Server::default(),
         }
     }
 
@@ -678,22 +687,25 @@ impl SimCall<'_, '_, '_> {
     }
 
     /// `SV_ModelIndex`: 0 for an empty name, else the precache entry; a name not precached
-    /// is the fatal error (NET-2.1).
-    fn model_index(&self, name: &[u8]) -> Result<i32, RunError> {
+    /// is the fatal error (NET-2.1), and in Hexen II a line on the console and 0 (H2-13.9).
+    pub(crate) fn model_index(&mut self, name: &[u8]) -> Result<i32, RunError> {
         if name.is_empty() {
             return Ok(0);
         }
         let text = String::from_utf8_lossy(name).into_owned();
-        self.sim
+        let index = self
+            .sim
             .mock
             .engine()
             .precache_index(Precache::Model, &text)
-            .and_then(|i| i32::try_from(i).ok())
-            .ok_or_else(|| {
-                self.context.run_error(qc_vm::ErrorKind::Builtin {
-                    message: format!("SV_ModelIndex: model {text} not precached"),
-                })
-            })
+            .and_then(|i| i32::try_from(i).ok());
+        match index {
+            Some(index) => Ok(index),
+            None if self.game() == Game::Hexen2 => Ok(self.hexen2_model_not_precached(name)),
+            None => Err(self.context.run_error(qc_vm::ErrorKind::Builtin {
+                message: format!("SV_ModelIndex: model {text} not precached"),
+            })),
+        }
     }
 
     /// The centre of edict `n`: `origin + 0.5 * (mins + maxs)` (BUILTIN-12.3, NET-4.1).
@@ -983,7 +995,7 @@ impl SimCall<'_, '_, '_> {
 
     /// `makestatic`'s bytes to the signon buffer (BUILTIN-12.8), read from the edict before
     /// the mock frees it; none for a static QuakeSpasm does not send (NET-6.5).
-    pub(crate) fn static_bytes(&self) -> Result<Vec<u8>, RunError> {
+    pub(crate) fn static_bytes(&mut self) -> Result<Vec<u8>, RunError> {
         let ent = self.edict_of(self.context.parm_raw(PARM0));
         let model = self.string_text(self.entity_raw(ent, "model"));
         let modelindex = self.model_index(&model)?;
@@ -1109,7 +1121,6 @@ impl SimCall<'_, '_, '_> {
     /// model, into the signon buffer.
     pub(crate) fn create_baselines(&mut self) -> Result<(), RunError> {
         let count = self.context.machine_view().edicts().num_edicts();
-        let player = self.model_index(b"progs/player.mdl");
         let mut baselines = vec![Baseline::default(); count];
         for n in 0..count {
             if self
@@ -1130,13 +1141,21 @@ impl SimCall<'_, '_, '_> {
             if !client && n != 0 && self.float(n, "modelindex") == 0.0 {
                 continue;
             }
+            if self.game() == Game::Hexen2 {
+                let baseline = self.hexen2_baseline(n)?;
+                if let Some(slot) = baselines.get_mut(n) {
+                    *slot = baseline;
+                }
+                continue;
+            }
             let (colormap, modelindex) = if client {
-                (i32::try_from(n).unwrap_or(0), player.clone()?)
-            } else {
                 (
-                    0,
-                    self.model_index(&self.string_text(self.entity_raw(n, "model")))?,
+                    i32::try_from(n).unwrap_or(0),
+                    self.model_index(b"progs/player.mdl")?,
                 )
+            } else {
+                let model = self.string_text(self.entity_raw(n, "model"));
+                (0, self.model_index(&model)?)
             };
             let protocol = self.sim.messages.protocol;
             // NET-6.4: a client's alpha and scale are the defaults, another's its own.
@@ -1160,6 +1179,7 @@ impl SimCall<'_, '_, '_> {
                 effects: 0,
                 alpha,
                 scale,
+                hexen2: hexen2::Hexen2Look::default(),
             };
             // QW-3.10: QuakeWorld's baseline has no protocol to fit and no high bytes to drop.
             if self.game() == Game::QuakeWorld {
@@ -1290,7 +1310,14 @@ impl SimCall<'_, '_, '_> {
                 .text(name)
                 .map_or(0.0, |t| c_atof(t.as_bytes()))
         };
-        let game = if cvar("coop") == 0.0 && cvar("deathmatch") != 0.0 {
+        let hexen2 = self.game() == Game::Hexen2;
+        // H2-13.5: Hexen II tests `coop.integer` and `deathmatch.integer`, the values truncated.
+        let deathmatch = if hexen2 {
+            float_to_int(cvar("coop")) == 0 && float_to_int(cvar("deathmatch")) != 0
+        } else {
+            cvar("coop") == 0.0 && cvar("deathmatch") != 0.0
+        };
+        let game = if deathmatch {
             NET_GAME_DEATHMATCH
         } else {
             NET_GAME_COOP
@@ -1320,14 +1347,29 @@ impl SimCall<'_, '_, '_> {
             .map(|s| s.as_bytes().to_vec())
             .collect();
         let crc = self.sim.messages.crc;
-        let message_text = self.string_text(self.entity_raw(0, "message"));
-        let track = float_to_int(self.float(0, "sounds"));
+        // H2-13.5: Hexen II's level name, CD track and MIDI name.
+        let (version, message_text, track, midi) = if hexen2 {
+            let music = &self.sim.messages.hexen2.music;
+            (
+                hexen2::H2_ENGINE_VERSION,
+                self.hexen2_level_name(),
+                i32::from(music.cd_track()),
+                Some(music.midi_name().to_vec()),
+            )
+        } else {
+            (
+                NET_VERSION,
+                self.string_text(self.entity_raw(0, "message")),
+                float_to_int(self.float(0, "sounds")),
+                None,
+            )
+        };
         let Some(slot) = self.sim.messages.clients.get_mut(client) else {
             return;
         };
         let message = &mut slot.message;
         message.write_byte(SVC_PRINT);
-        message.write_string(format!("\x02\nVERSION {NET_VERSION} SERVER ({crc} CRC)").as_bytes());
+        message.write_string(format!("\x02\nVERSION {version} SERVER ({crc} CRC)").as_bytes());
         message.write_byte(SVC_SERVERINFO);
         message.write_long(protocol.version().number());
         if protocol.version() == ProtocolVersion::Rmq {
@@ -1335,6 +1377,10 @@ impl SimCall<'_, '_, '_> {
         }
         message.write_byte(maxclients);
         message.write_byte(game);
+        // H2-13.5: `if (sv_protocol > PROTOCOL_RAVEN_111)`, so always at 19.
+        if hexen2 && game == NET_GAME_DEATHMATCH {
+            message.write_short(hexen2::H2_KING_OF_HILL);
+        }
         message.write_string(&message_text);
         for model in &models {
             message.write_string(model);
@@ -1347,6 +1393,10 @@ impl SimCall<'_, '_, '_> {
         message.write_byte(SVC_CDTRACK);
         message.write_byte(track);
         message.write_byte(track);
+        if let Some(midi) = midi {
+            message.write_byte(SVC_MIDI_NAME);
+            message.write_string(&midi);
+        }
         message.write_byte(SVC_SETVIEW);
         message.write_short(i32::try_from(client.edict()).unwrap_or(0));
         message.write_byte(SVC_SIGNONNUM);
@@ -1403,13 +1453,23 @@ impl SimCall<'_, '_, '_> {
         ]
         .map(|(stat, name)| (stat, float_to_int(self.global(name).as_f32())));
         let angles = self.vector(client.edict(), "angles");
+        // H2-13.17: Hexen II's `SV_UpdateEffects`, after the stats.
+        let effects = if self.game() == Game::Hexen2 {
+            self.hexen2_update_effects()?
+        } else {
+            Vec::new()
+        };
         // NET-7.5: every slot's name, frags and colours, the slot's own among them.
-        let scores: Vec<(Vec<u8>, i32, i32)> = self
+        // H2-13.6: and Hexen II's class, after the name.
+        let scores: Vec<(Vec<u8>, Option<f32>, i32, i32)> = self
             .sim
             .messages
             .clients
             .iter()
-            .map(|(_, slot)| (slot.name.clone(), slot.old_frags, slot.colors))
+            .map(|(_, slot)| {
+                let class = slot.hexen2().map(|client| client.playerclass);
+                (slot.name.clone(), class, slot.old_frags, slot.colors)
+            })
             .collect();
         {
             let Some(slot) = self.sim.messages.clients.get_mut(client) else {
@@ -1421,11 +1481,16 @@ impl SimCall<'_, '_, '_> {
             message.clear();
             message.write_byte(SVC_TIME);
             message.write_float(time);
-            for (i, (name, old_frags, colors)) in scores.iter().enumerate() {
+            for (i, (name, class, old_frags, colors)) in scores.iter().enumerate() {
                 let i = i32::try_from(i).unwrap_or(0);
                 message.write_byte(SVC_UPDATENAME);
                 message.write_byte(i);
                 message.write_string(name);
+                if let Some(class) = class {
+                    message.write_byte(SVC_UPDATECLASS);
+                    message.write_byte(i);
+                    message.write_byte(float_to_int(*class));
+                }
                 message.write_byte(SVC_UPDATEFRAGS);
                 message.write_byte(i);
                 message.write_short(*old_frags);
@@ -1443,6 +1508,7 @@ impl SimCall<'_, '_, '_> {
                 message.write_byte(stat);
                 message.write_long(value);
             }
+            message.write_bytes(&effects);
             message.write_byte(SVC_SETANGLE);
             message.write_angle(angles[0]);
             message.write_angle(angles[1]);
@@ -1450,7 +1516,7 @@ impl SimCall<'_, '_, '_> {
         }
         let msglen = self.sim.messages.sizes().msglen;
         let mut data = self.sim.messages.message(msglen, Overflow::Allowed);
-        self.write_clientdata(client.edict(), &mut data)?;
+        self.write_clientdata(client.edict(), &mut data, Inventory::InMessage)?;
         let Some(slot) = self.sim.messages.clients.get_mut(client) else {
             return Ok(());
         };
@@ -1493,7 +1559,7 @@ impl SimCall<'_, '_, '_> {
             }
             // NET-7.3: a bot is sent no datagram.
             if slot.is_spawned() && slot.kind == SlotKind::Local {
-                let datagram = self.client_datagram(id.edict())?;
+                let datagram = self.client_datagram(id)?;
                 let time = double_to_float(self.clock());
                 if let Some(slot) = self.sim.messages.clients.get_mut(id) {
                     slot.send_packet(datagram);
@@ -1566,14 +1632,20 @@ impl SimCall<'_, '_, '_> {
         }
     }
 
-    /// `SV_SendClientDatagram` (NET-1.5): the datagram for the client of edict `client`.
-    fn client_datagram(&mut self, client: usize) -> Result<Vec<u8>, RunError> {
+    /// `SV_SendClientDatagram` (NET-1.5): the datagram for the client `id`, whose entities
+    /// Hexen II's server prepares as its own (H2-13.10).
+    fn client_datagram(&mut self, id: ClientId) -> Result<Vec<u8>, RunError> {
+        let client = id.edict();
         let datagram = self.sim.messages.sizes().datagram;
         let mut msg = self.sim.messages.message(datagram, Overflow::Fatal);
         msg.write_byte(SVC_TIME);
         msg.write_float(double_to_float(self.clock()));
-        self.write_clientdata(client, &mut msg)?;
-        self.write_entities(client, &mut msg);
+        self.write_clientdata(client, &mut msg, Inventory::ClientMessage)?;
+        if self.game() == Game::Hexen2 {
+            self.hexen2_entities(id, &mut msg)?;
+        } else {
+            self.write_entities(client, &mut msg);
+        }
         // VIEW-7.11: QuakeSpasm's `stats:` label, where the entities end.
         let size = PacketSize {
             size: i32::try_from(msg.len()).unwrap_or(i32::MAX),
@@ -1583,6 +1655,20 @@ impl SimCall<'_, '_, '_> {
         let datagram = &self.sim.messages.datagram;
         if msg.len().saturating_add(datagram.len()) < msg.max() {
             msg.write_bytes(datagram.bytes());
+        }
+        // H2-13.17: then Hexen II's own datagram, if there is room, which is emptied.
+        if let Some(hexen2) = self
+            .sim
+            .messages
+            .clients
+            .get_mut(id)
+            .and_then(|slot| slot.hexen2_mut())
+        {
+            let own = hexen2.datagram.bytes();
+            if msg.len().saturating_add(own.len()) < msg.max() {
+                msg.write_bytes(own);
+            }
+            hexen2.datagram.clear();
         }
         Ok(msg.take())
     }
@@ -1791,6 +1877,7 @@ impl SimCall<'_, '_, '_> {
         &mut self,
         ent: usize,
         msg: &mut Message,
+        inventory: Inventory,
     ) -> Result<(), RunError> {
         // NET-4.1: the damage message.
         let dmg_take = self.float(ent, "dmg_take");
@@ -1821,6 +1908,13 @@ impl SimCall<'_, '_, '_> {
                 client.set_angle = Some(angles.map(|a| protocol.wire_angle(a)));
             }
             self.set_float(ent, "fixangle", 0.0);
+        }
+        // H2-13.14: Hexen II's bits and its inventory.
+        if self.game() == Game::Hexen2 {
+            return match ClientId::of_edict(ent) {
+                Some(id) => self.hexen2_clientdata(id, msg, inventory),
+                None => Ok(()),
+            };
         }
         // NET-4.4: the bits.
         let view_ofs = self.vector(ent, "view_ofs");
@@ -1971,11 +2065,24 @@ impl SimCall<'_, '_, '_> {
         Ok(())
     }
 
-    /// `SV_SetIdealPitch` (NET-4.2).
+    /// `SV_SetIdealPitch` (NET-4.2); Hexen II's leaves a flying player alone, and traces
+    /// with the player's `hull` 0, put back after (H2-13.14).
     fn set_ideal_pitch(&mut self, ent: usize) -> Result<(), RunError> {
         if self.flags(ent) & FL_ONGROUND == 0 {
             return Ok(());
         }
+        if self.game() != Game::Hexen2 {
+            return self.ideal_pitch_probes(ent);
+        }
+        if self.movetype(ent) == MoveType::Fly {
+            return Ok(());
+        }
+        self.hull_cleared(ent, |call| call.ideal_pitch_probes(ent))
+    }
+
+    /// `SV_SetIdealPitch`'s probes ahead of edict `ent`, and its ideal pitch from them
+    /// (NET-4.2).
+    fn ideal_pitch_probes(&mut self, ent: usize) -> Result<(), RunError> {
         let [ox, oy, oz] = self.vector(ent, "origin");
         let [_, _, view_z] = self.vector(ent, "view_ofs");
         let [_, yaw, _] = self.vector(ent, "angles");
@@ -2064,19 +2171,26 @@ impl BufferSizes {
     /// Id's under 15; QuakeSpasm's under 666 and 999, "`#define MAX_DATAGRAM 64000`", "`#define
     /// MAX_MSGLEN 64000`" and "`#define SIGNON_SIZE 31500`", so that no message its larger
     /// encodings make is cut short where id's engine kept it whole.
+    ///
+    /// Hexen II's 19 has uHexen2's (H2-13.15): `datagram_buf[NET_MAXMESSAGE]` for the datagrams
+    /// and the signon, and `msgbuf[MAX_MSGLEN]` with `MAX_MSGLEN 20000`.
     const fn of(protocol: Protocol) -> Self {
-        if protocol.is_netquake() {
-            Self {
+        match protocol.version() {
+            ProtocolVersion::NetQuake => Self {
                 datagram: NET_MAX_DATAGRAM,
                 msglen: NET_MAX_MSGLEN,
                 signon: NET_SIGNON_SIZE,
-            }
-        } else {
-            Self {
+            },
+            ProtocolVersion::Hexen2 => Self {
+                datagram: hexen2::H2_NET_MAXMESSAGE,
+                msglen: hexen2::H2_MAX_MSGLEN,
+                signon: hexen2::H2_NET_MAXMESSAGE,
+            },
+            ProtocolVersion::FitzQuake | ProtocolVersion::Rmq => Self {
                 datagram: FITZ_MAX_DATAGRAM,
                 msglen: FITZ_MAX_MSGLEN,
                 signon: FITZ_SIGNON_SIZE,
-            }
+            },
         }
     }
 }
@@ -2119,6 +2233,8 @@ pub struct ClientMessages {
     pub packets: Vec<Vec<u8>>,
 }
 
+pub(crate) mod hexen2;
+pub(crate) use hexen2::Inventory;
 mod quakeworld;
 pub(crate) use self::quakeworld::{EntityState, PRINT_HIGH, PrecacheList, Redirect, RedirectTo};
 

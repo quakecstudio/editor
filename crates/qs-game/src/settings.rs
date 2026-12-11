@@ -3,10 +3,14 @@
 //! The client's settings as the preview host reads them each frame (CON-7.4): what the console
 //! and the options menu set, turned into what the view, the frame and the mixer use.
 
+use qc_vm::convert::float_to_int;
 use qs_client::{
-    CenterWrap, CrosshairSettings, IdleSettings, LcdSettings, ScreenSettings, ViewSettings,
+    BarSettings, CenterWrap, CrosshairSettings, DynamicLightSettings, IdleSettings, LcdSettings,
+    ScreenSettings, ViewSettings,
 };
-use qs_render::{Canvases, LitWater, Look, ModelDepth, Play, PlayerColors, StyleLerp};
+use qs_render::{
+    Canvases, GlowSetting, Glows, LitWater, Look, ModelDepth, Play, PlayerColors, StyleLerp,
+};
 
 /// `r_lerplightstyles 2`, from which every change blends (REND-5.8).
 const ALWAYS_LERP: f32 = 2.0;
@@ -34,6 +38,8 @@ pub(crate) struct HostSettings {
     pub(crate) teamplay: f32,
     /// The later engines' drawing settings (CON-7.6).
     pub(crate) drawing: DrawingSettings,
+    /// Hexen II's status bar's settings (H2-23.8).
+    pub(crate) bar: BarSettings,
 }
 
 /// The later engines' drawing settings as the host reads them each frame (CON-7.6): Ironwail's
@@ -47,13 +53,28 @@ pub(crate) struct DrawingSettings {
     pub(crate) colors: PlayerColors,
     /// QuakeSpasm's screen settings (REND-13.10).
     pub(crate) canvases: Canvases,
+    /// `r_wateralpha` where the game registers it, Hexen II (H2-22.4).
+    pub(crate) water_alpha: Option<f32>,
+    /// `gl_playermip.integer`, Hexen II's (H2-22.9).
+    pub(crate) player_mip: i32,
+    /// `gl_glows`, `gl_missile_glows` and `gl_other_glows`, Hexen II's (H2-22.11).
+    pub(crate) glows: Glows,
 }
 
 impl DrawingSettings {
     /// The settings `setting` gives by name, one it lacks 0 (CON-7.6).
     pub(crate) fn read(setting: impl Fn(&str) -> Option<f32>) -> Self {
+        let water_alpha = setting("r_wateralpha");
         let setting = |name: &str| setting(name).unwrap_or(0.0);
         Self {
+            water_alpha,
+            player_mip: float_to_int(setting("gl_playermip")),
+            // "`if ((gl_glows.integer && ...) || (gl_missile_glows.integer && ...) || ...)`"
+            glows: Glows {
+                torches: GlowSetting::of(float_to_int(setting("gl_glows"))),
+                missiles: GlowSetting::of(float_to_int(setting("gl_missile_glows"))),
+                others: GlowSetting::of(float_to_int(setting("gl_other_glows"))),
+            },
             canvases: Canvases::read(setting),
             // "`if (!r_lerplightstyles.value) f = 0.0;`" and "`if (r_lerplightstyles.value <
             // 2.f && ...) n = k;`".
@@ -90,6 +111,11 @@ impl DrawingSettings {
         play.water = self.water;
         play.colors = self.colors;
         play.canvases = self.canvases;
+        play.player_mip = self.player_mip;
+        play.glows = self.glows;
+        if let Some(alpha) = self.water_alpha {
+            play.water_alpha = alpha;
+        }
     }
 }
 
@@ -141,9 +167,20 @@ impl HostSettings {
                     x: setting("lcd_x"),
                     yaw: setting("lcd_yaw"),
                 },
+                // H2-20.4: Hexen II's GL build's.
+                lights: DynamicLightSettings::read(
+                    setting("gl_colored_dynamic_lights"),
+                    setting("gl_extra_dynamic_lights"),
+                ),
             },
             // VIEW-7.1: `screen.c`'s and `console.c`'s.
             screen: ScreenSettings::read(setting),
+            // H2-23.8: `cl_playerclass.integer`, `dm_mode` and `barspeed`.
+            bar: BarSettings {
+                class: float_to_int(setting("_cl_playerclass")),
+                dm_mode: setting("dm_mode"),
+                barspeed: setting("barspeed"),
+            },
             frame_gamma: gamma,
             contrast: setting("contrast"),
             volume: setting("volume"),

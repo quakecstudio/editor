@@ -1072,6 +1072,16 @@ The oracle is the pinned FTEQCC (`docs/porting.md`); the comparison is DIFF-12's
   (`xtask/src/oracles/defects.rs`); a fix whose text the pinned file does not hold exactly as
   often as it says stops the build, so a changed upstream cannot build an unfixed oracle. Each
   generated program is compiled by it as well as by the pinned FTEQCC.
+- **DIFF-14.13** FTEQCC defect: `a &~= b` of floats, Raven's `a (-) b`, where `a` is not a
+  field and the target has `OP_BITCLRSTORE_F` (Hexen II's `OP_BITCLR`, `b = (int)b &
+  ~((int)a)`, H2-3.8), swaps the operands (`var_c = var_b; var_b = var_a; var_a = var_c;`) and
+  emits the store opcode, leaving `var_c`, the mask, the statement's result
+  (`QCC_PR_StatementFlags`, `case OP_BITCLR_F`); the assignment then stores the mask into `a`.
+  `serverflags (-) 4` on `-Thexen2` is `BITCLRSTORE_F 4, serverflags, 4; STORE_F 4,
+  serverflags`, which leaves `serverflags` 4 where Raven's `hcc` clears the bit. The fix sets
+  `var_c` to the cleared target before the `break`, so the statement is `BITCLRSTORE_F 4,
+  serverflags, serverflags` and the store writes `serverflags` back to itself; ours compiles the
+  same.
 
 ## DIFF-15 The per-function differential
 
@@ -1323,3 +1333,7 @@ oracle is the engine oracle (P3-23, TRACE-4.11, TRACE-4.12): id's server from th
   reading), and both make `deathmatch` 0 under coop (`SV_SpawnServer`, DIFF-3.2). A `+` word
   with no value after it, or naming a console command such as `+exec`, which `stuffcmds` would
   run as a command, is refused before either side plays.
+- **DIFF-16.9** A Hexen II route's client sends `playerclass <n>` between its name and colour in
+  frame 3, n the `_cl_playerclass` setting (1 unless an engine word sets it), as Hexen II's
+  `CL_SignonReply` sends `cl_playerclass.integer` (H2-13.6) and the Hexen II oracle's client
+  does, so the player spawns with that class.

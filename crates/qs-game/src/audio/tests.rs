@@ -167,6 +167,35 @@ fn a_track_with_no_cd_plays_its_ogg_file() {
     assert!(!audio.music.playing());
 }
 
+// spec H2-18.13: Hexen II's music plays `music/<name>.ogg` looping, a name with the extension
+// as it is; an extension the host does not decode, a missing or undecodable file, or an empty
+// name each leave no music, the music before it stopped
+#[test]
+fn hexen2_plays_its_music_by_name() {
+    let files: qs_sound::Reader = Box::new(|name: &str| match name {
+        "music/casa1.ogg" => Some(TONE.to_vec()),
+        "music/casa2.ogg" => Some(b"not ogg".to_vec()),
+        "music/casa1.mp3" => Some(TONE.to_vec()),
+        _ => None,
+    });
+    let mut audio = Audio::open(Box::new(|_: &str| None), Device::None, None, files);
+    let music = |audio: &mut Audio, name: &[u8]| {
+        audio.handle(&[Event::Music(b"casa1".to_vec())], &mut NoRand);
+        assert!(audio.music.playing());
+        audio.handle(&[Event::Music(name.to_vec())], &mut NoRand);
+        audio.music.playing()
+    };
+    assert!(music(&mut audio, b"casa1"));
+    assert!(music(&mut audio, b"casa1.ogg"), "the extension as it is");
+    for none in [&b"casa1.mp3"[..], b"casa2", b"casa3", b""] {
+        assert!(
+            !music(&mut audio, none),
+            "{}",
+            String::from_utf8_lossy(none)
+        );
+    }
+}
+
 /// `rand ()` always 0.
 struct NoRand;
 

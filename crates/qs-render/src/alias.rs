@@ -21,6 +21,8 @@ use qs_client::{DynamicLight, LightColor, PlayerTexture, PoseBlend, SKIN_WIDTH, 
 use qs_mdl::mdl::{MDL_EF_ROTATE, MDL_HEADER_SIZE, MDL_VERTEX_NORMALS, Mdl, MdlFrameEntry};
 
 use crate::anorm_dots::{R_AVERTEXNORMAL_DOTS, SHADEDOT_QUANT};
+use crate::gpu::EntityPass;
+use crate::hexen2::{Facing, Glow, Rotates, SkinBlend, SkinTexels, SkinUpload, Stretch, Turn};
 use crate::mesh::{Image, Palette};
 use crate::surfaces::{Fullbrights, Overbright, Surfaces};
 use crate::{AXES, CHANNEL_MAX, FULL_TURN};
@@ -31,8 +33,9 @@ const AMBIENT_CAP: f32 = 128.0;
 const SHADE_CAP: f32 = 192.0;
 /// The light the torches are given, "make torches full light" (REND-4.7).
 const TORCH_LIGHT: f32 = 256.0;
-/// `shadelight = shadelight / 200.0` (REND-4.7).
-const SHADE_SCALE: f32 = 200.0;
+/// `shadelight = shadelight / 200.0` (REND-4.7), and Hexen II's RGBA build's
+/// "`VectorScale(lightcolor, 1.0f / 200.0f, lightcolor)`" (H2-22.1).
+pub(crate) const SHADE_SCALE: f32 = 200.0;
 /// The models given full light (REND-4.7).
 pub(crate) const TORCHES: [&str; 2] = ["progs/flame2.mdl", "progs/flame.mdl"];
 /// The third of QuakeSpasm's `MOD_FBRIGHTHACK` models, beside the torches (REND-13.21).
@@ -143,6 +146,14 @@ pub struct AliasEntity {
     pub alpha: f32,
     /// `ENTSCALE_DECODE (e->scale)`, 1 for the model's own size (REND-14.3).
     pub scale: f32,
+    /// Hexen II's stretch of the model in its own space (H2-22.3).
+    pub stretch: Stretch,
+    /// Hexen II's colour shade, `RTint`, `GTint` and `BTint`, white for none (H2-22.2).
+    pub tint: [f32; AXES],
+    /// How it is blended in the alpha pass when its skins are opaque (H2-22.7).
+    pub skin_blend: SkinBlend,
+    /// How it is turned (REND-4.5, H2-22.8).
+    pub turn: Turn,
 }
 
 /// The light an alias model is drawn in, as the look lights it.
@@ -159,6 +170,9 @@ pub enum AliasLight {
         /// `gl_overbright_models`.
         overbright: Overbright,
     },
+    /// Hexen II's light given rather than found: a rotating item's, `abslight` or a model
+    /// light style's `shadelight`, neither capped nor floored (H2-22.1).
+    Absolute(f32),
 }
 
 impl AliasLight {
@@ -166,10 +180,16 @@ impl AliasLight {
     /// GLQuake's `shadedots[...] * shadelight` (REND-4.8), QuakeSpasm's `LightColor *
     /// dot` (REND-13.21), each clamped to 0 to 1 as a vertex colour is, then QuakeSpasm's
     /// doubled with `gl_overbright_models`, "`result.rgb *= 2.0`", which is linear and so
-    /// the same before the interpolation as after it.
-    pub(crate) fn shade(self, shading: Shading, dot: f32) -> [f32; AXES] {
+    /// the same before the interpolation as after it. GLQuake's and Hexen II's given light
+    /// take Hexen II's colour shade, `glColor4f_fp (r*l, g*l, b*l, ...)` (H2-22.2).
+    pub(crate) fn shade(self, shading: Shading, dot: f32, tint: [f32; AXES]) -> [f32; AXES] {
         match self {
-            Self::Ambient(light) => [(dot * shading.light(light)).clamp(0.0, 1.0); AXES],
+            Self::Ambient(light) => {
+                tint.map(|t| (t * (dot * shading.light(light))).clamp(0.0, 1.0))
+            }
+            Self::Absolute(light) => {
+                tint.map(|t| (t * (dot * (light / SHADE_SCALE))).clamp(0.0, 1.0))
+            }
             Self::Color { rgb, overbright } => {
                 rgb.map(|c| (c * dot).clamp(0.0, 1.0) * overbright.light_scale())
             }
@@ -210,6 +230,10 @@ impl AliasEntity {
             kind: AliasKind::Other,
             alpha: 1.0,
             scale: 1.0,
+            stretch: Stretch::NONE,
+            tint: [1.0; AXES],
+            skin_blend: SkinBlend::Entity,
+            turn: Turn::Quake,
         }
     }
 }
@@ -246,20 +270,35 @@ pub struct AliasModel {
     corners: Vec<Corner>,
     rotates: bool,
     shading: Shading,
+    /// How its triangles are blended, by its skins (H2-22.7).
+    blend: SkinBlend,
+    /// Whether it faces the eye (H2-22.8).
+    facing: Facing,
+    /// Its glow, Hexen II's (H2-22.11).
+    glow: Option<Glow>,
+    /// The header's `scale` and `scale_origin`, which Hexen II's stretch works from (H2-22.3).
+    scale: [f32; AXES],
+    scale_origin: [f32; AXES],
     /// `Mod_CalcAliasBounds`' `maxs[2]`: the highest of its poses' vertices (REND-13.21).
     top: f32,
 }
 
 impl AliasModel {
     /// The model `name` (such as `progs/soldier.mdl`) read from `bytes`, its skins through
-    /// `palette`.
+    /// `palette` by the game's rules, `upload`.
     ///
     /// # Errors
     ///
     /// [`AliasError::Mdl`] when `bytes` is not a model.
-    pub fn read(name: &str, bytes: &[u8], palette: &Palette) -> Result<Self, AliasError> {
+    pub fn read(
+        name: &str,
+        bytes: &[u8],
+        palette: &Palette,
+        upload: SkinUpload,
+    ) -> Result<Self, AliasError> {
         let mdl = Mdl::read(bytes).map_err(|e| AliasError::Mdl(e.message(name)))?;
         let header = &mdl.header;
+        let texels_of = upload.texels(header.flags);
         let width = usize::try_from(header.skinwidth).unwrap_or(0);
         let height = usize::try_from(header.skinheight).unwrap_or(0);
         let SkinImages {
@@ -267,7 +306,7 @@ impl AliasModel {
             texels,
             skins,
             base,
-        } = palette.skin_images(bytes, &mdl, (width, height));
+        } = palette.skin_images(bytes, &mdl, (width, height), texels_of);
         let mut poses: Vec<Vec<([f32; 3], u8)>> = Vec::new();
         let mut frames = Vec::new();
         for entry in &mdl.frames {
@@ -329,7 +368,12 @@ impl AliasModel {
                 ),
             poses,
             rotates: header.flags & MDL_EF_ROTATE != 0,
+            blend: texels_of.blend(),
+            facing: upload.facing(header.flags),
+            glow: upload.glow(name),
             shading: Shading::of(name),
+            scale: header.scale,
+            scale_origin: header.scale_origin,
         })
     }
 
@@ -337,6 +381,38 @@ impl AliasModel {
     #[must_use]
     pub const fn top(&self) -> f32 {
         self.top
+    }
+
+    /// Whether it has `EF_ROTATE`, which Hexen II lights and floats (H2-22.1, H2-22.3).
+    #[must_use]
+    pub(crate) const fn rotation(&self) -> Rotates {
+        if self.rotates {
+            Rotates::Yes
+        } else {
+            Rotates::No
+        }
+    }
+
+    /// How `entity`'s triangles of this model are blended, and in which pass (H2-22.7): a
+    /// model whose skins have their own alpha always after the water, by them; another as the
+    /// entity is, in the alpha pass when its alpha is below 1.
+    #[must_use]
+    pub fn blending(&self, entity: &AliasEntity) -> (SkinBlend, EntityPass) {
+        match self.blend {
+            SkinBlend::Entity => (entity.skin_blend, EntityPass::of(entity.alpha)),
+            own @ (SkinBlend::Texture | SkinBlend::Inverted) => (own, EntityPass::Alpha),
+        }
+    }
+
+    /// Whether it faces the eye, Hexen II's `EF_FACE_VIEW` (H2-22.8).
+    #[must_use]
+    pub const fn facing(&self) -> Facing {
+        self.facing
+    }
+
+    /// Its glow, Hexen II's (H2-22.11).
+    pub(crate) const fn glow(&self) -> Option<Glow> {
+        self.glow
     }
 
     /// Whether it is lit by the light at it or is a torch.
@@ -389,44 +465,42 @@ impl AliasModel {
     pub fn player_texture(&self, texture: &PlayerTexture, palette: &Palette) -> Option<Image> {
         let (original, inwidth): (&[u8], usize) = match &texture.source {
             SkinSource::Pic(pic) => (pic.texels(), SKIN_WIDTH),
-            SkinSource::Base => (
-                self.base
-                    .and_then(|image| self.texels.get(image))
-                    .map_or(&[][..], Vec::as_slice),
-                PLAYER_TEXELS_WIDTH,
-            ),
+            SkinSource::Base => (self.base_texels(), PLAYER_TEXELS_WIDTH),
         };
-        let shift = u32::try_from(texture.mip).ok();
-        let shrunk = |size: usize| shift.and_then(|s| size.checked_shr(s)).filter(|&n| n > 0);
-        let (width, height) = (shrunk(PLAYER_TEXTURE.0)?, shrunk(PLAYER_TEXTURE.1)?);
-        let table = translation(texture.colors);
-        let fracstep = (PLAYER_TEXELS_WIDTH << FRAC_BITS).checked_div(width)?;
-        let mut rgba = Vec::with_capacity(
-            width
-                .saturating_mul(height)
-                .saturating_mul(crate::RGBA_BYTES),
+        palette.resampled(
+            original,
+            inwidth,
+            (PLAYER_TEXELS_WIDTH, PLAYER_TEXELS_HEIGHT),
+            &translation(texture.colors),
+            texture.mip,
+        )
+    }
+
+    /// Hexen II's `R_TranslatePlayerSkin` texture (H2-22.9): `texels`, a class model's last
+    /// single skin, read this model's skin wide and high, through `table` and `palette`,
+    /// scaled as [`Self::player_texture`] scales QuakeWorld's; `None` for a shift that leaves
+    /// no texel.
+    pub(crate) fn class_texture(
+        &self,
+        texels: &[u8],
+        table: &[u8; PALETTE_SIZE],
+        mip: i32,
+        palette: &Palette,
+    ) -> Option<Image> {
+        let image = self.images.first()?;
+        let size = (
+            usize::try_from(image.width).ok()?,
+            usize::try_from(image.height).ok()?,
         );
-        for i in 0..height {
-            let row = i
-                .saturating_mul(PLAYER_TEXELS_HEIGHT)
-                .checked_div(height)
-                .unwrap_or(0)
-                .saturating_mul(inwidth);
-            let mut frac = fracstep >> 1;
-            for _ in 0..width {
-                let texel = original
-                    .get(row.saturating_add(frac >> FRAC_BITS))
-                    .copied()
-                    .unwrap_or(0);
-                rgba.extend(palette.rgba(table.get(usize::from(texel)).copied().unwrap_or(texel)));
-                frac = frac.saturating_add(fracstep);
-            }
-        }
-        Some(Image {
-            width: u32::try_from(width).ok()?,
-            height: u32::try_from(height).ok()?,
-            rgba,
-        })
+        palette.resampled(texels, size.0, size, table, mip)
+    }
+
+    /// The last single skin's 8-bit texels, GLQuakeWorld's and Hexen II's
+    /// `player_8bit_texels` (QW-25.6, H2-22.9); empty for a model with none.
+    pub(crate) fn base_texels(&self) -> &[u8] {
+        self.base
+            .and_then(|image| self.texels.get(image))
+            .map_or(&[][..], Vec::as_slice)
     }
 
     /// Whether the model turns on its own, `EF_ROTATE` (REND-4.9).
@@ -454,9 +528,6 @@ impl AliasModel {
         };
         let from = self.poses.get(from).map_or(&[][..], Vec::as_slice);
         let to = self.poses.get(to).map_or(from, Vec::as_slice);
-        let [pitch, yaw, roll] = entity.angles;
-        // R_RotateForEntity turns an alias model by -angles[0] about y (REND-4.5).
-        let turn = [-pitch, yaw, roll];
         let iblend = 1.0 - blend;
         out.extend(self.corners.iter().filter_map(|corner| {
             let &(position1, normal1) = from.get(corner.vertex)?;
@@ -465,7 +536,9 @@ impl AliasModel {
             // normal as its vertex buffer stores it, "`127 * r_avertexnormals[...]`" in a
             // `signed char`, read back over 127.
             let dot = |normal: u8| match entity.light {
-                AliasLight::Ambient(_) => dots.get(usize::from(normal)).copied().unwrap_or(0.0),
+                AliasLight::Ambient(_) | AliasLight::Absolute(_) => {
+                    dots.get(usize::from(normal)).copied().unwrap_or(0.0)
+                }
                 AliasLight::Color { .. } => MDL_VERTEX_NORMALS
                     .get(usize::from(normal))
                     .map_or(0.0, |n| {
@@ -481,12 +554,17 @@ impl AliasModel {
                 *p = a * iblend + b * blend;
             }
             let shade = dot(normal1) * iblend + dot(normal2) * blend;
+            // H2-22.3: Hexen II's `tmatrix` in the model's own space.
+            let position = entity
+                .stretch
+                .apply(position, self.scale, self.scale_origin);
             // REND-14.3: `R_RotateForEntity`'s `glScalef (scalefactor, ...)`, after the turn.
             let position = position.map(|c| c * entity.scale);
             Some(AliasVertex {
-                position: rotate_for_entity(entity.origin, turn, position),
+                // REND-4.5, H2-22.8: R_RotateForEntity's turn, or Hexen II's.
+                position: entity.turn.place(entity.origin, entity.angles, position),
                 texture: corner.texture,
-                shade: entity.light.shade(self.shading, shade),
+                shade: entity.light.shade(self.shading, shade, entity.tint),
                 alpha: entity.alpha,
             })
         }));
@@ -770,12 +848,59 @@ fn translation(colors: i32) -> [u8; PALETTE_SIZE] {
 }
 
 impl Palette {
+    /// `R_TranslatePlayerSkin`'s scaling, QuakeWorld's (QW-25.6) and Hexen II's (H2-22.9):
+    /// the top-left `region` of `original`, rows `inwidth` long, through `table`, scaled to
+    /// 512 by 256 shifted down by `mip`, each row from `inwidth*(i*inheight/scaled_height)`
+    /// and each texel at `frac>>16` from `fracstep >> 1` by `fracstep =
+    /// tinwidth*0x10000/scaled_width`. A texel past `original` is 0. `None` for a shift that
+    /// leaves no texel, which id's division by zero stops on.
+    fn resampled(
+        &self,
+        original: &[u8],
+        inwidth: usize,
+        region: (usize, usize),
+        table: &[u8; PALETTE_SIZE],
+        mip: i32,
+    ) -> Option<Image> {
+        let shift = u32::try_from(mip).ok();
+        let shrunk = |size: usize| shift.and_then(|s| size.checked_shr(s)).filter(|&n| n > 0);
+        let (width, height) = (shrunk(PLAYER_TEXTURE.0)?, shrunk(PLAYER_TEXTURE.1)?);
+        let fracstep = (region.0 << FRAC_BITS).checked_div(width)?;
+        let mut rgba = Vec::with_capacity(
+            width
+                .saturating_mul(height)
+                .saturating_mul(crate::RGBA_BYTES),
+        );
+        for i in 0..height {
+            let row = i
+                .saturating_mul(region.1)
+                .checked_div(height)
+                .unwrap_or(0)
+                .saturating_mul(inwidth);
+            let mut frac = fracstep >> 1;
+            for _ in 0..width {
+                let texel = original
+                    .get(row.saturating_add(frac >> FRAC_BITS))
+                    .copied()
+                    .unwrap_or(0);
+                rgba.extend(self.rgba(table.get(usize::from(texel)).copied().unwrap_or(texel)));
+                frac = frac.saturating_add(fracstep);
+            }
+        }
+        Some(Image {
+            width: u32::try_from(width).ok()?,
+            height: u32::try_from(height).ok()?,
+            rgba,
+        })
+    }
+
     /// Each skin image, its 8-bit texels and each skin's four slots (REND-4.1, REND-4.2).
     fn skin_images(
         &self,
         bytes: &[u8],
         mdl: &Mdl<'_>,
         (width, height): (usize, usize),
+        texels_of: SkinTexels,
     ) -> SkinImages {
         let size = width.saturating_mul(height);
         let filled = self.filled_colour();
@@ -797,7 +922,7 @@ impl Palette {
             images.push(Image {
                 width: u32::try_from(width).ok()?,
                 height: u32::try_from(height).ok()?,
-                rgba: pixels.iter().flat_map(|&p| self.rgba(p)).collect(),
+                rgba: self.skin_rgba(pixels, width, texels_of),
             });
             Some(images.len().saturating_sub(1))
         };

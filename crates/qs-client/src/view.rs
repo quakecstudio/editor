@@ -10,7 +10,7 @@
 //!
 //! Implements VIEW-1 to VIEW-4.
 
-use crate::client::{ModelIndex, Role};
+use crate::client::{DynamicLightSettings, ModelIndex, Role};
 use qc_builtins::math::{anglemod, makevectors, vector_normalize};
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 use qs_bsp::{BSP_CONTENTS_EMPTY, BSP_CONTENTS_LAVA, BSP_CONTENTS_SLIME, BSP_CONTENTS_SOLID};
@@ -121,6 +121,8 @@ const DAMAGE_MIXED_COLOR: [i32; 3] = [220, 50, 50];
 const DAMAGE_BLOOD_COLOR: [i32; 3] = [255, 0, 0];
 /// `V_BonusFlash_f`'s shift (VIEW-4.2).
 const BONUS_SHIFT: Shift = Shift::new([215, 186, 69], 50);
+/// Hexen II's rider death at its seventh stage: white at 256 (H2-21.5).
+const RIDER_SHIFT: Shift = Shift::new([255, 255, 255], 256);
 /// `V_SetContentsColor`'s shifts: empty, lava, slime and water (VIEW-4.3).
 const EMPTY_SHIFT: Shift = Shift::new([130, 80, 50], 0);
 const LAVA_SHIFT: Shift = Shift::new([255, 80, 0], 150);
@@ -357,6 +359,9 @@ pub struct ViewSettings {
     pub crosshair: CrosshairSettings,
     /// `lcd_x` and `lcd_yaw` (VIEW-6.8).
     pub lcd: LcdSettings,
+    /// Hexen II's `gl_colored_dynamic_lights` and `gl_extra_dynamic_lights` (H2-20.3,
+    /// H2-20.4).
+    pub lights: DynamicLightSettings,
 }
 
 /// Quake's `lcd_x` and `lcd_yaw` (VIEW-6.8): how far apart, and how far turned from each
@@ -418,6 +423,7 @@ impl Default for ViewSettings {
                 color: DEFAULT_CROSSHAIRCOLOR,
             },
             lcd: LcdSettings::default(),
+            lights: DynamicLightSettings::default(),
         }
     }
 }
@@ -924,6 +930,12 @@ impl ViewState {
     /// `V_BonusFlash_f` (VIEW-4.2).
     pub fn bonus_flash(&mut self) {
         self.shifts[CSHIFT_BONUS] = BONUS_SHIFT;
+    }
+
+    /// Hexen II's rider death at its seventh stage, `cl.cshifts[CSHIFT_BONUS]` white at 256
+    /// (H2-21.5).
+    pub fn rider_flash(&mut self) {
+        self.shifts[CSHIFT_BONUS] = RIDER_SHIFT;
     }
 
     /// `V_SetContentsColor` (VIEW-4.3, VIEW-5.5): Quake's, or QuakeWorld's, which gives

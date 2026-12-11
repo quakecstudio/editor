@@ -878,7 +878,7 @@ impl Checker<'_> {
     }
 
     /// FTEF-34.7: `thinktime e : t;`: the time made a float, then an entity and a float or the
-    /// fatal error "thinktime type mismatch".
+    /// fatal error "thinktime type mismatch"; then its statements (FTEF-34.21).
     fn thinktime(&mut self, s: &ast::ThinktimeStmt, line: u32) -> Result<(), Fatal> {
         self.emission.layout.push(Step::Other, None, line);
         let mut operands = s.operands();
@@ -900,6 +900,19 @@ impl Checker<'_> {
                 .fatal(Code::E0344, s.syntax().span(), message)
                 .map(drop);
         }
+        // FTEF-34.21: `OP_THINKTIME` where the target has it, else the address of
+        // `e.nextthink`, `time + t` and the store through the address.
+        let span = s.syntax().span();
+        if self.env.target_at(span.start).valid(Op::Thinktime) {
+            self.emit(Op::Thinktime, &entity, &time, span)?;
+            return Ok(());
+        }
+        self.generate(Op::Address, span);
+        if let Some(now) = self.env.helper("time") {
+            let now = self.global(now);
+            self.emit(Op::AddF, &now, &time, span)?;
+        }
+        self.generate(Op::StorepF, span);
         Ok(())
     }
 

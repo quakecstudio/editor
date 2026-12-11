@@ -10,8 +10,8 @@
 use crate::look::{Canvases, FovAdapt, Look};
 use qs_client::{
     Anchor, BarLayout, ConsoleHold, CrosshairSettings, DevStats, Dialect, DynamicLight, EntAlpha,
-    EntScale, EntitySlot, Hud, HudItem, LmpX, ModelIndex, Placed, Refdef, Row, Sbar, Scene,
-    SceneEntity, SceneParticle, ScreenPic, Stereo, StereoEye, ViewSize, Weapon,
+    EntScale, EntitySlot, Hud, HudItem, LmpX, ModelIndex, ParticleTexture, Placed, Refdef, Row,
+    Sbar, Scene, SceneEntity, SceneParticle, ScreenPic, Stereo, StereoEye, ViewSize, Weapon,
 };
 use qs_wad::{WAD_MAGIC, WAD_TYP_QPIC};
 
@@ -61,6 +61,17 @@ fn wad(lumps: &[(&str, [i32; 2], u8)]) -> Vec<u8> {
         out.extend(entry);
     }
     out
+}
+
+// A picture of no texels is one transparent texel, the smallest texture
+#[test]
+fn an_empty_picture_is_one_transparent_texel() {
+    let mut pics = Pics::new();
+    pics.add_wad(&wad(&[("empty", [0, 0], 3)]), &palette())
+        .unwrap();
+    let (_, image) = pics.get("empty").unwrap();
+    assert_eq!((image.width, image.height), (1, 1));
+    assert_eq!(image.rgba, [0; 4]);
 }
 
 fn pics() -> Pics {
@@ -431,6 +442,7 @@ fn a_frame_carries_the_lights_the_particles_and_the_world() {
         particles: vec![SceneParticle {
             origin: [1.0, 2.0, 3.0],
             color: 4,
+            ..SceneParticle::default()
         }],
         entities: vec![SceneEntity {
             model: ModelIndex::new(7),
@@ -440,7 +452,19 @@ fn a_frame_carries_the_lights_the_particles_and_the_world() {
     };
     let callback = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
     assert!(!callback.lightmap.is_empty());
-    assert_eq!(callback.particles.len(), 3);
+    assert_eq!(callback.particles.vertices.len(), 3);
+    assert_eq!(callback.particles.texture, ParticleTexture::Quake);
+    let hexen2 = Scene {
+        particle_texture: ParticleTexture::Hexen2,
+        ..scene.clone()
+    };
+    let drawn = play.frame(&hexen2, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert_eq!(drawn.particles.texture, ParticleTexture::Hexen2);
+    assert_eq!(
+        drawn.particles.vertices[0].texture,
+        [1.0, 0.0],
+        "Hexen II's first corner"
+    );
     assert_eq!(callback.placements.len(), 1);
     assert!(callback.placements[0].is_some());
     assert!(callback.models.draws.is_empty(), "no model 7");
@@ -476,6 +500,7 @@ fn the_id_look_draws_two_views() {
         particles: vec![SceneParticle {
             origin: [50.0, 2.0, 3.0],
             color: 4,
+            ..SceneParticle::default()
         }],
         ..Scene::default()
     };
@@ -493,7 +518,7 @@ fn the_id_look_draws_two_views() {
     };
     assert_ne!(
         corners(&second.particles),
-        corners(&callback.particles),
+        corners(&callback.particles.vertices),
         "each faces its eye"
     );
     assert_eq!(second.view.rect, callback.view.rect);
@@ -778,6 +803,99 @@ fn quakeworld_players_wear_their_textures() {
     play.colors = crate::PlayerColors::Off;
     let off = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
     assert!(off.player_skins.is_empty());
+}
+
+// spec H2-22.9: a Hexen II player's entity on a class model, with a colormap, wears its slot's
+// class skin: the texels of the class it names, scaled from this model's skin size to 512 by
+// 256 shifted down by gl_playermip, through its class's table, as one level, made again when
+// the mip changes; another model, colormap 0, a class-0 slot or no gfx/player.lmp wear none
+#[test]
+fn hexen2_players_wear_their_class_colours() {
+    use qs_client::{ClassSkin, Wearing};
+    let mut play = play();
+    play.model_game = crate::ModelGame::Hexen2;
+    let skin = |texel| {
+        mdl(&MdlSpec {
+            skins: vec![SkinSpec::Single(
+                core::iter::once(0).chain([texel; 15]).collect(),
+            )],
+            ..MdlSpec::default()
+        })
+    };
+    let (paladin, crusader) = (skin(20), skin(30));
+    // Paladin's shirt row marks 20, colour 4 moves it to 99; the crusader's marks 30 to 77.
+    let mut lmp = vec![255_u8; 43 * 256];
+    lmp[29 * 256 + 20] = 0;
+    lmp[34 * 256 + 20] = 99;
+    lmp[256 + 30] = 0;
+    lmp[6 * 256 + 30] = 77;
+    let names = [
+        String::new(),
+        "models/paladin.mdl".to_owned(),
+        "models/crusader.mdl".to_owned(),
+        "models/other.mdl".to_owned(),
+    ];
+    let read = |name: &str| match name {
+        "models/paladin.mdl" | "models/other.mdl" => Some(paladin.clone()),
+        "models/crusader.mdl" => Some(crusader.clone()),
+        "gfx/player.lmp" => Some(lmp.clone()),
+        _ => None,
+    };
+    play.load_models(&names, &read, &|_| Some(0)).unwrap();
+    let lighting = samples(&[50]);
+    let bsp = bsp(&MapSpec::default(), &lighting);
+    let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
+    let entity = |entity, model, colormap| SceneEntity {
+        entity: EntitySlot::new(entity),
+        model: ModelIndex::new(model),
+        colormap,
+        ..SceneEntity::default()
+    };
+    let class = |class, texels| Some(ClassSkin { class, texels });
+    let mut scene = Scene {
+        maxclients: 3,
+        colors: vec![0x40, 0x40, 0x40],
+        wearing: Wearing::Classes(vec![class(1, 1), class(2, 2), None]),
+        entities: vec![entity(1, 1, 1), entity(2, 2, 2), entity(3, 1, 3)],
+        ..Scene::default()
+    };
+    // The second texel of the first row: 512 wide from 4, so x 128.
+    let texel = |image: &crate::Image| image.rgba[128 * 4];
+    let first = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    let worn: Vec<(usize, u8)> = first
+        .player_skins
+        .iter()
+        .map(|s| (s.slot.get(), texel(&s.image)))
+        .collect();
+    assert_eq!(
+        worn,
+        [(0, palette().rgba(99)[0]), (1, palette().rgba(77)[0])]
+    );
+    let skin = &first.player_skins[0];
+    assert_eq!(skin.levels, crate::SkinLevels::Single);
+    assert_eq!((skin.image.width, skin.image.height), (512, 256));
+    // Slot 2 draws the paladin's texels by the crusader's table, which leaves 20.
+    scene.wearing = Wearing::Classes(vec![class(1, 1), class(2, 1), None]);
+    let other = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert_eq!(texel(&other.player_skins[1].image), palette().rgba(20)[0]);
+    play.player_mip = 1;
+    let shrunk = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    let image = &shrunk.player_skins[0].image;
+    assert_eq!((image.width, image.height), (256, 128));
+    for (entities, why) in [
+        (vec![entity(1, 3, 1)], "another model"),
+        (vec![entity(1, 1, 0)], "colormap 0"),
+        (vec![entity(3, 1, 3)], "a class-0 slot"),
+    ] {
+        scene.entities = entities;
+        let none = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+        assert!(none.player_skins.is_empty(), "{why}");
+    }
+    let read = |name: &str| (name != "gfx/player.lmp").then(|| paladin.clone());
+    play.load_models(&names, &read, &|_| Some(0)).unwrap();
+    scene.entities = vec![entity(1, 1, 1)];
+    let missing = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert!(missing.player_skins.is_empty());
 }
 
 // spec REND-8.1: the worldspawn's `skyfog` is the fog's share of the sky
@@ -1319,6 +1437,45 @@ fn glquake_tiles_around_a_small_view_and_behind_the_bar() {
     // A full screen at 120: nothing.
     full.view_size = ViewSize::Playing(120.0);
     assert!(backtiled(&mut play, &full, 16).0.is_empty());
+}
+
+// spec H2-23.9: Hexen II's `SCR_TileClear` on a screen wider than 320 tiles everything outside
+// the view to the screen's foot, under its bar too, even a view at the top; at 320 wide it stops
+// above the bar, as Quake's does
+#[test]
+fn hexen2_tiles_under_its_bar_on_a_wide_screen() {
+    let mut play = play();
+    for (size, full) in [(50.0, false), (100.0, true)] {
+        for screen in [[640, 480], [320, 200]] {
+            play.screen = screen;
+            let mut hexen2 = hud(Anchor::Bar, Vec::new());
+            hexen2.bar_layout = BarLayout::Hexen2;
+            hexen2.view_size = ViewSize::Playing(size);
+            let [x, y, w, h] = play.view_rect(&hexen2);
+            let foot = if screen[0] > 320 {
+                screen[1]
+            } else {
+                screen[1] - play.bar_lines(&hexen2)
+            };
+            let (covered, _) = backtiled(&mut play, &hexen2, 8);
+            let outside = |[px, py]: [i32; 2]| {
+                py < foot && !((x..x + w).contains(&px) && (y..y + h).contains(&py))
+            };
+            let [width, height] = screen;
+            let expected: Vec<[i32; 2]> = (0..height)
+                .step_by(8)
+                .flat_map(|py| (0..width).step_by(8).map(move |px| [px, py]))
+                .filter(|&p| outside(p))
+                .collect();
+            // A full view at 320 leaves nothing to tile; wide, the bar's sides stay.
+            assert_eq!(
+                expected.is_empty(),
+                full && screen[0] == 320,
+                "{size} on {screen:?}"
+            );
+            assert_eq!(covered, expected, "{size} on {screen:?}");
+        }
+    }
 }
 
 // spec VIEW-6.7: QuakeSpasm's look leaves no bar rows and tiles only around the view; it draws
@@ -1948,4 +2105,96 @@ fn the_net_graph_is_its_own_texture() {
         .frame(&Scene::default(), &Hud::default(), &bsp, &mut mesh, 1.0)
         .flat;
     assert_eq!(none.net_graph, None);
+}
+
+// spec H2-22.10: a Hexen II entity's skin from 100 to 255 is gfx/skin%d.lmp, read as a
+// picture whose 255 is clear in a neighbour's colour; a number with no picture, one past 255
+// or Quake's models keep the model's skin
+#[test]
+fn hexen2_skins_from_100_are_pictures() {
+    let bytes = mdl(&MdlSpec::default());
+    let pic = |w: i32, h: i32, pixels: &[u8]| {
+        let mut lmp = w.to_le_bytes().to_vec();
+        lmp.extend(h.to_le_bytes());
+        lmp.extend(pixels);
+        lmp
+    };
+    let stone = pic(2, 1, &[40, 255]);
+    let empty = pic(0, 0, &[]);
+    let read = |name: &str| match name {
+        "progs/statue.mdl" => Some(bytes.clone()),
+        "gfx/skin100.lmp" => Some(stone.clone()),
+        "gfx/skin101.lmp" => Some(empty.clone()),
+        _ => None,
+    };
+    let names = [String::new(), "progs/statue.mdl".to_owned()];
+    let lighting = samples(&[50]);
+    let bsp = bsp(&MapSpec::default(), &lighting);
+    let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
+    let scene = |skin| Scene {
+        entities: vec![SceneEntity {
+            entity: EntitySlot::new(5),
+            model: ModelIndex::new(1),
+            skin,
+            ..SceneEntity::default()
+        }],
+        ..Scene::default()
+    };
+    let mut hexen2 = play();
+    hexen2.model_game = crate::ModelGame::Hexen2;
+    hexen2.load_models(&names, &read, &|_| Some(0)).unwrap();
+    let model_skins = hexen2.skins.len() - 1;
+    assert_eq!(model_skins, 1);
+    let image = &hexen2.skins[model_skins];
+    assert_eq!((image.width, image.height), (2, 1));
+    let colour = palette().rgba(40);
+    assert_eq!(
+        image.rgba,
+        [colour, [colour[0], colour[1], colour[2], 0]].concat()
+    );
+    let mut drawn = |play: &mut Play, skin| {
+        let frame = play.frame(&scene(skin), &Hud::default(), &bsp, &mut mesh, 1.0);
+        frame.models.draws[0].skin
+    };
+    assert_eq!(drawn(&mut hexen2, 100), 1);
+    for kept in [0, 99, 101, 102, 256] {
+        assert_eq!(drawn(&mut hexen2, kept), 0, "{kept}");
+    }
+    let mut quake = play();
+    quake.load_models(&names, &read, &|_| Some(0)).unwrap();
+    assert_eq!(quake.skins.len(), 1);
+    assert_eq!(drawn(&mut quake, 100), 0);
+}
+
+// spec H2-22.11: a Hexen II alias entity of a glowing model adds its glow to each eye's
+// frame, as its setting says; Quake's models have none
+#[test]
+fn hexen2_glows_reach_the_frame() {
+    let bytes = mdl(&MdlSpec::default());
+    let read = |name: &str| name.ends_with(".mdl").then(|| bytes.clone());
+    let names = [String::new(), "models/fireball.mdl".to_owned()];
+    let lighting = samples(&[50]);
+    let bsp = bsp(&MapSpec::default(), &lighting);
+    let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
+    let scene = Scene {
+        entities: vec![SceneEntity {
+            entity: EntitySlot::new(5),
+            model: ModelIndex::new(1),
+            origin: [512.0, 0.0, 0.0],
+            ..SceneEntity::default()
+        }],
+        ..Scene::default()
+    };
+    let mut hexen2 = play();
+    hexen2.model_game = crate::ModelGame::Hexen2;
+    hexen2.load_models(&names, &read, &|_| Some(0)).unwrap();
+    let frame = hexen2.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert_eq!(frame.sprites.glows.len(), 16 * 3);
+    hexen2.glows.missiles = crate::GlowSetting::Off;
+    let off = hexen2.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert!(off.sprites.glows.is_empty());
+    let mut quake = play();
+    quake.load_models(&names, &read, &|_| Some(0)).unwrap();
+    let frame = quake.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert!(frame.sprites.glows.is_empty());
 }

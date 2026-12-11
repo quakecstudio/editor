@@ -23,6 +23,9 @@ use qc_progs::Game;
 
 use crate::error::FatalError;
 use crate::files::Files;
+use crate::hexen2_effects::Effects;
+use crate::hexen2_objectives::Objectives;
+use crate::hexen2_strings::HostStrings;
 use crate::info::{HighChars, INFO_VALUE_BUFFERS, InfoTable, QuakeWorldInfo};
 use crate::localization::Localization;
 use crate::math::q_atof;
@@ -67,12 +70,28 @@ impl Default for Cvars {
 }
 
 impl Cvars {
-    /// The settings a world of `game` starts from: Quake's four above, and none for
-    /// QuakeWorld's, whose server registers its own table (QW-7.6).
+    /// The settings a world of `game` starts from: Quake's four above, those four and
+    /// `randomclass`, `registered`, `oem`, `sv_ce_scale` and `sv_ce_max_size` 0 for Hexen II
+    /// (H2-2.5), and none for QuakeWorld's, whose server registers
+    /// its own table (QW-7.6).
     #[must_use]
     pub fn of(game: Game) -> Self {
         match game {
             Game::Quake => Self::default(),
+            Game::Hexen2 => {
+                let mut cvars = Self::default();
+                for name in [
+                    "randomclass",
+                    "registered",
+                    "oem",
+                    "sv_ce_scale",
+                    "sv_ce_max_size",
+                ] {
+                    cvars.entries.push((name.to_owned(), "0".to_owned()));
+                    cvars.sets.push(0);
+                }
+                cvars
+            }
             Game::QuakeWorld => Self {
                 entries: Vec::new(),
                 sets: Vec::new(),
@@ -261,6 +280,16 @@ pub const LIMIT_MAX_SOUNDS: usize = 256;
 /// `LIMIT_MAX_MODELS`, the model precache list size (LIMIT-6.2), id's `MAX_MODELS`.
 pub const LIMIT_MAX_MODELS: usize = 256;
 
+/// Hexen II's `MAX_MODELS`, its model precache list (H2-4.8).
+pub const H2_MAX_MODELS: usize = 512;
+/// Hexen II's `MAX_SOUNDS` under its default protocol, 19, `MAX_SOUNDS_H2MP` (H2-4.8).
+pub const H2_MAX_SOUNDS: usize = 512;
+/// Hexen II's `NET_MAXMESSAGE`, the size of its datagram, reliable datagram and signon
+/// buffer (H2-4.12).
+pub const H2_NET_MAXMESSAGE: usize = 16_384;
+/// Hexen II's `STRINGTEMP_BUFFERS`, the ring of buffers `ftos` and `vtos` write (H2-4.5).
+pub const H2_STRINGTEMP_BUFFERS: usize = 16;
+
 /// vkQuake's `MAX_SOUNDS` (BUILTIN-18.3).
 pub const VKQUAKE_MAX_SOUNDS: usize = 2048;
 /// vkQuake's `MAX_DATAGRAM`, the size of its datagrams and multicast buffer (BUILTIN-18.40).
@@ -300,12 +329,15 @@ pub enum EngineProfile {
 
 impl EngineProfile {
     /// The builtin numbers the engine's table has for a progs of `game`, as
-    /// [`qc_vm::Builtins::limit`] gives them (VM-14.7): QuakeWorld's 83 under any profile
-    /// (QW-3.1), and for Quake id's 79 (LIMIT-5.1) or none for vkQuake (BUILTIN-18.1).
+    /// [`qc_vm::Builtins::limit`] gives them (VM-14.7): QuakeWorld's 83 (QW-3.1) and Hexen II's
+    /// 114 (H2-2.3) under any profile, and for Quake id's 79 (LIMIT-5.1) or none for vkQuake
+    /// (BUILTIN-18.1).
     #[must_use]
     pub const fn builtin_limit(self, game: Game) -> Option<u32> {
         match (game, self) {
-            (Game::Quake, Self::Id) | (Game::QuakeWorld, _) => Some(game.num_builtins()),
+            (Game::Quake, Self::Id) | (Game::QuakeWorld | Game::Hexen2, _) => {
+                Some(game.num_builtins())
+            }
             (Game::Quake, Self::VkQuake) => None,
         }
     }
@@ -538,6 +570,12 @@ pub struct MockEngine {
     pub string_buffers: StringBuffers,
     /// The rerelease's localized strings, none unless the host loads them (RRE-1.6).
     pub localization: Localization,
+    /// Hexen II's `strings.txt`, none unless the host loads it (H2-6.1).
+    pub host_strings: HostStrings,
+    /// Hexen II's mission pack objectives (H2-4.24).
+    pub objectives: Objectives,
+    /// Hexen II's effect slots, `sv.Effects` (H2-7).
+    pub effects: Effects,
     /// The server clock `sv.time`, a `double` (DIFF-3.2): 1.0 at map start.
     ///
     /// `spawn` and `remove` read it for the edict reuse policy and `freetime` (EDICT-6,
@@ -580,6 +618,8 @@ pub struct EngineStrings {
     /// QuakeWorld's `pr_strtbl` from its entry 1 up to `num_prstr`: the buffer each
     /// `PR_SetString` gave an index (QW-4.2).
     pr_strtbl: Vec<SetString>,
+    /// Hexen II's `pr_string_tempindex`, a byte, the ring buffer last written (H2-4.5).
+    temp_ring: u8,
 }
 
 /// A buffer of id's code QuakeWorld's `PR_SetString` gives an engine string index (QW-4.2).
@@ -608,6 +648,9 @@ pub enum StaticBuffer {
     /// QuakeWorld's `client_t` `name` of a client slot, which the slot's edict's `netname`
     /// points to, `ent->v.netname = PR_SetString(host_client->name);` (QW-4.2).
     ClientName(ClientSlot),
+    /// One of Hexen II's [`H2_STRINGTEMP_BUFFERS`] `pr_string_temp` buffers, by its place in
+    /// the ring (H2-4.5).
+    TempRing(usize),
 }
 
 /// Whether `strunzone` may free an engine string (BUILTIN-18.9).
@@ -683,6 +726,19 @@ impl EngineStrings {
             entry.1 = text;
         }
         value
+    }
+
+    /// Writes `text` to the next of Hexen II's [`H2_STRINGTEMP_BUFFERS`] buffers and returns
+    /// its value, `PR_GetTempString`'s `pr_string_temp[(STRINGTEMP_BUFFERS-1) &
+    /// ++pr_string_tempindex]` (H2-4.5): buffer 1 first, the byte index wrapping, so the
+    /// sixteenth call after one overwrites its text.
+    pub fn set_temp_ring(&mut self, text: Vec<u8>) -> i32 {
+        self.temp_ring = self.temp_ring.wrapping_add(1);
+        let mask = H2_STRINGTEMP_BUFFERS.saturating_sub(1);
+        self.set_static(
+            StaticBuffer::TempRing(usize::from(self.temp_ring) & mask),
+            text,
+        )
     }
 
     /// The value of the fixed buffer `buffer`, when a builtin has returned a string from it.
@@ -880,6 +936,9 @@ impl MockEngine {
             files: Files::default(),
             string_buffers: StringBuffers::default(),
             localization: Localization::default(),
+            host_strings: HostStrings::default(),
+            objectives: Objectives::default(),
+            effects: Effects::default(),
             clock: 1.0,
         }
     }
@@ -926,17 +985,35 @@ impl MockEngine {
     /// [`Overflow`] when the list already has [`EngineProfile::precache_limit`] entries
     /// (LIMIT-6.2, BUILTIN-18.3).
     pub fn precache(&mut self, kind: Precache, name: &str) -> Result<(), Overflow> {
+        let limit = self.profile.precache_limit(kind);
+        self.precache_up_to(kind, name, limit)
+    }
+
+    /// Appends `name` to precache list `kind` as [`Self::precache`] does, with Hexen II's
+    /// lists, [`H2_MAX_SOUNDS`] and [`H2_MAX_MODELS`] entries (H2-4.8).
+    ///
+    /// # Errors
+    ///
+    /// [`Overflow`] when the list is full.
+    pub fn precache_hexen2(&mut self, kind: Precache, name: &str) -> Result<(), Overflow> {
+        let limit = match kind {
+            Precache::Sound => H2_MAX_SOUNDS,
+            Precache::Model => H2_MAX_MODELS,
+        };
+        self.precache_up_to(kind, name, limit)
+    }
+
+    /// Appends `name` to list `kind` unless it is there, refusing it when the list has `limit`
+    /// entries, or the room [`Self::precache_room`] gives in place of `limit`.
+    fn precache_up_to(&mut self, kind: Precache, name: &str, limit: usize) -> Result<(), Overflow> {
         if self.precache_index(kind, name).is_some() {
             return Ok(());
         }
+        let limit = self.precache_room.map_or(limit, |room| room.entries(kind));
         let list = match kind {
             Precache::Sound => &mut self.sound_precache,
             Precache::Model => &mut self.model_precache,
         };
-        let limit = self.precache_room.map_or_else(
-            || self.profile.precache_limit(kind),
-            |room| room.entries(kind),
-        );
         if list.len() >= limit {
             return Err(Overflow);
         }
@@ -971,7 +1048,35 @@ impl MockEngine {
     /// [`Overflow`] when the bytes do not fit, id's `SZ_GetSpace: overflow` (BUILTIN-13.3); the
     /// size is not changed.
     pub fn append_message(&mut self, dest: MessageDest, len: usize) -> Result<(), Overflow> {
-        let Some(limit) = self.profile.message_limit(dest) else {
+        let limit = self.profile.message_limit(dest);
+        self.append_message_up_to(dest, len, limit)
+    }
+
+    /// Appends `len` bytes to Hexen II's message buffer `dest` as [`Self::append_message`]
+    /// does, each buffer [`H2_NET_MAXMESSAGE`] bytes (H2-4.12).
+    ///
+    /// # Errors
+    ///
+    /// [`Overflow`] when the bytes do not fit; the size is not changed.
+    pub fn append_hexen2_message(&mut self, dest: MessageDest, len: usize) -> Result<(), Overflow> {
+        let limit = match dest {
+            MessageDest::One => None,
+            MessageDest::Broadcast
+            | MessageDest::All
+            | MessageDest::Init
+            | MessageDest::Multicast => Some(H2_NET_MAXMESSAGE),
+        };
+        self.append_message_up_to(dest, len, limit)
+    }
+
+    /// Appends `len` bytes to `dest` when they fit in `limit`; `None` keeps no count.
+    fn append_message_up_to(
+        &mut self,
+        dest: MessageDest,
+        len: usize,
+        limit: Option<usize>,
+    ) -> Result<(), Overflow> {
+        let Some(limit) = limit else {
             return Ok(());
         };
         let used = match dest {

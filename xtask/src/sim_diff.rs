@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `cargo xtask sim-diff [--game quake|quakeworld] <route> [-- <engine word>...]`: the server
+//! `cargo xtask sim-diff [--game quake|quakeworld|hexen2] <route> [-- <engine word>...]`: the
+//! server
 //! simulation differential (P3-25, DIFF-16). The route plays through the engine oracle, id's
 //! server, and through `qs-sim`; the state after the map loads and after each server frame must
 //! be the same in both, every named global and every named field of every edict read by its type
 //! (DIFF-16.2). With `--game quakeworld` the oracle is id's QuakeWorld server, qwsv, on id's
 //! QuakeWorld QuakeC, and `qs-sim`'s clients send their string commands in the frames qwsv's
-//! did (QW-8.5).
+//! did (QW-8.5). With `--game hexen2` it is uHexen2's server playing the listen game on the
+//! install `-basedir` names, and `qs-sim` loads the game as the preview host does for Hexen II.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -16,7 +18,7 @@ use std::rc::Rc;
 use qc_progs::{Progs, ReadOptions};
 use qc_trace::{Record, Trace};
 use qc_types::Slot;
-use qs_bsp::{Bsp, BspLoader};
+use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_sim::scenario::{HostWords, Moment, NoDriver, Scenario, SignonSchedule};
 use qs_sim::{
     EdictNumber, FieldOffset, GlobalOffset, LoadOptions, MaxPlayers, NamedValue, QcValue, RawState,
@@ -24,7 +26,12 @@ use qs_sim::{
 };
 use qs_vfs::{LoadedFile, StdFs, Vfs};
 
+use qs_sim::hexen2_strings::HostStrings;
+
 use crate::corpus;
+
+/// The strings Hexen II's server loads (`engine/hexen2/host_string.c`, Host_LoadStrings).
+const HEXEN2_STRINGS: &str = "strings.txt";
 use crate::oracles::{self, Game as Server};
 
 /// `cargo xtask sim-diff <route> [-- <engine word>...]`.
@@ -150,8 +157,9 @@ fn compare(
         return Ok(false);
     }
     println!(
-        "ok    sim-diff {}: {frames} frames the same in id's server and qs-sim",
-        script.display()
+        "ok    sim-diff {}: {frames} frames the same in {} and qs-sim",
+        script.display(),
+        server.server_name()
     );
     Ok(true)
 }
@@ -170,7 +178,7 @@ struct Game {
 
 impl Game {
     fn load(server: Server, engine: &[String], map: &str) -> Result<Self, String> {
-        let vfs = Vfs::new(StdFs, engine, ".").map_err(|e| format!("{e:?}"))?;
+        let vfs = Self::search_path(server, engine)?;
         let read = |name: &str| -> Result<Vec<u8>, String> {
             vfs.load(name.as_bytes())
                 .map_err(|e| format!("{name}: {e:?}"))?
@@ -180,7 +188,7 @@ impl Game {
         // QW-1.1: qwsv reads `qwprogs.dat` from `qw`, id's QuakeWorld QuakeC in the asset cache
         // (`oracles/README.md`, "The QuakeWorld server oracle").
         let progs = match server {
-            Server::Quake => read("progs.dat")?,
+            Server::Quake | Server::Hexen2 => read("progs.dat")?,
             Server::QuakeWorld => {
                 let path = corpus::asset_cache()
                     .ok_or("no asset cache: set QS_TEST_ASSETS")?
@@ -199,6 +207,15 @@ impl Game {
         })
     }
 
+    /// The search path `server`'s game reads: H2-8's for Hexen II, FS-4's for the others.
+    fn search_path(server: Server, engine: &[String]) -> Result<Vfs<StdFs>, String> {
+        match server {
+            Server::Hexen2 => Vfs::hexen2(StdFs, engine, "."),
+            Server::Quake | Server::QuakeWorld => Vfs::new(StdFs, engine, "."),
+        }
+        .map_err(|e| format!("{e:?}"))
+    }
+
     /// Plays `route`, giving `visit` the state after the map loads and after each frame
     /// (DIFF-16.1), as a scenario plays (SCN-2.1); stops when `visit` says to, and returns the
     /// frames visited.
@@ -208,10 +225,15 @@ impl Game {
         route: &Scenario,
         mut visit: impl FnMut(usize, &State) -> Result<bool, String>,
     ) -> Result<usize, String> {
-        let bsp =
-            Bsp::read(&self.bsp_bytes, BspLoader::default()).map_err(|e| e.message(&self.map))?;
+        // H2-10.1: Hexen II's maps are BSP29 with eight hulls in each model.
+        let format = match self.server {
+            Server::Hexen2 => BspFormat::Hexen2,
+            Server::Quake | Server::QuakeWorld => BspFormat::Quake,
+        };
+        let bsp = Bsp::read_format(&self.bsp_bytes, BspLoader::default(), format, &[])
+            .map_err(|e| e.message(&self.map))?;
         // One search path, as the preview host keeps one.
-        let files = Vfs::new(StdFs, &self.engine, ".").map_err(|e| format!("{e:?}"))?;
+        let files = Self::search_path(self.server, &self.engine)?;
         let reader = Rc::new(move |name: &str| {
             files
                 .load(name.as_bytes())
@@ -225,13 +247,26 @@ impl Game {
         let host = HostWords::of(&self.engine);
         // QW-2.1: QuakeWorld's server has its client slots whatever the command line says.
         let maxplayers = match self.server {
-            Server::Quake => host.maxplayers,
+            Server::Quake | Server::Hexen2 => host.maxplayers,
             Server::QuakeWorld => MaxPlayers::new(i32::try_from(route.players).unwrap_or(1)),
         };
+        // H2-6.1: Hexen II's server loads strings.txt for each map.
+        let host_strings = match self.server {
+            Server::Hexen2 => {
+                let bytes = self
+                    .vfs
+                    .load(HEXEN2_STRINGS.as_bytes())
+                    .map_err(|e| format!("{HEXEN2_STRINGS}: {e:?}"))?
+                    .ok_or("Host_LoadStrings: couldn't load strings.txt")?;
+                HostStrings::parse(&bytes.into_bytes()).map_err(|e| e.to_string())?
+            }
+            Server::Quake | Server::QuakeWorld => HostStrings::default(),
+        };
         let options = LoadOptions {
-            registration: self.vfs.registration(),
+            edition: self.vfs.edition(),
             maxplayers,
             settings: host.settings,
+            host_strings,
             ..LoadOptions::default()
         };
         let mut world =

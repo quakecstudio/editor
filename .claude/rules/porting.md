@@ -53,6 +53,11 @@ Rules that are easy to miss:
   version"; never their bundled third-party code. A port keeps every `Copyright` line of the
   upstream file's header, in its order, above ours. id's engine stays the oracle (ADR-0005):
   none of the three is built or run in CI.
+- uHexen2 (`sezero/uhexen2`), Hexen II's engine, is portable for the Hexen II game definition
+  (L-91) under the same policy: only files whose own header grants GPL "version 2 ... or (at
+  your option) any later version". A port keeps every `Copyright` line of the upstream file's
+  header, in its order (id's line, then Raven Software's), above ours. uHexen2's own server is
+  the Hexen II oracle.
 - Zed (`zed-industries/zed`) is portable for the IDE layers (L5 to L7 and `apps/`) under the
   same policy (ADR-0021), but only crates whose `Cargo.toml` says
   `license = "GPL-3.0-or-later"`; never `gpui` or its other Apache-2.0 crates. Its files have no

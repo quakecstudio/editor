@@ -14,7 +14,7 @@ use crate::picture::tests::solid;
 use crate::replace::TextureFiles;
 use crate::surfaces::{Fullbrights, Overbright, Surfaces};
 use qs_bsp::{
-    BSP_HEADER_LUMPS, BSP_MAX_MAP_HULLS, BSP_MIPTEX_HEADER_SIZE, Bsp, BspVersion, Face, Lit, Lump,
+    BSP_HEADER_LUMPS, BSP_HEADNODE_SLOTS, BSP_MIPTEX_HEADER_SIZE, Bsp, BspVersion, Face, Lit, Lump,
     Model, Node, Plane, SURF_DRAWSKY, SURF_DRAWTILED, SURF_DRAWTURB, Texinfo, Texture,
 };
 
@@ -85,6 +85,7 @@ pub(crate) fn bsp<'a>(spec: &MapSpec, lighting: &'a [u8]) -> Bsp<'a> {
     };
     Bsp {
         version: BspVersion::Bsp29,
+        format: qs_bsp::BspFormat::Quake,
         lumps: [Lump::default(); BSP_HEADER_LUMPS],
         bytes: &[],
         entity_lump: b"",
@@ -143,7 +144,7 @@ pub(crate) fn bsp<'a>(spec: &MapSpec, lighting: &'a [u8]) -> Bsp<'a> {
             mins: [0.0; 3],
             maxs: [64.0, 32.0, 0.0],
             origin: [0.0; 3],
-            headnode: [0; BSP_MAX_MAP_HULLS],
+            headnode: [0; BSP_HEADNODE_SLOTS],
             visleafs: 0,
             firstface: 0,
             numfaces: 1,
@@ -1556,7 +1557,7 @@ fn brush_models_are_lit_through_their_own_nodes() {
         ..bsp.nodes[0]
     });
     bsp.models.push(Model {
-        headnode: [1, 0, 0, 0],
+        headnode: [1, 0, 0, 0, 0, 0, 0, 0],
         firstface: 1,
         ..bsp.models[0]
     });

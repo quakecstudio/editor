@@ -14,39 +14,78 @@ const NIBBLE_BITS: u32 = 4;
 /// or `nan` in any case; 0 when none is there.
 #[must_use]
 pub fn atof(text: &[u8]) -> f64 {
-    let start = text
-        .iter()
-        .position(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r'))
-        .unwrap_or(text.len());
-    let rest = text.get(start..).unwrap_or_default();
-    let (negative, rest) = match rest.first() {
-        Some(b'-') => (true, rest.get(1..).unwrap_or_default()),
-        Some(b'+') => (false, rest.get(1..).unwrap_or_default()),
-        _ => (false, rest),
-    };
-    let magnitude = special(rest)
-        .or_else(|| hexadecimal(rest))
-        .unwrap_or_else(|| decimal(rest));
-    if negative { -magnitude } else { magnitude }
+    strtod(text).0
 }
 
-/// `inf`, `infinity` and `nan` in any case.
-fn special(text: &[u8]) -> Option<f64> {
-    let lower: Vec<u8> = text
+/// `strtod(text, &end)`: the number [`atof`] reads, and the bytes it took, white space
+/// included; `(0, 0)` when no number is there, as `strtod` sets `end` to `text`.
+#[must_use]
+pub fn strtod(text: &[u8]) -> (f64, usize) {
+    let start = text
         .iter()
-        .take(SPECIAL_LENGTH)
-        .map(u8::to_ascii_lowercase)
-        .collect();
-    match lower.as_slice() {
-        b"inf" => Some(f64::INFINITY),
-        b"nan" => Some(f64::NAN),
-        _ => None,
+        .position(|&b| !crate::is_c_space(b))
+        .unwrap_or(text.len());
+    let rest = text.get(start..).unwrap_or_default();
+    let (negative, sign) = match rest.first() {
+        Some(b'-') => (true, 1),
+        Some(b'+') => (false, 1),
+        _ => (false, 0),
+    };
+    let body = rest.get(sign..).unwrap_or_default();
+    let Some((magnitude, length)) = special(body)
+        .or_else(|| hexadecimal(body))
+        .or_else(|| decimal(body))
+    else {
+        return (0.0, 0);
+    };
+    let value = if negative { -magnitude } else { magnitude };
+    (value, start.saturating_add(sign).saturating_add(length))
+}
+
+/// `inf`, `infinity` and `nan`, the last with an optional `(` letters, digits and `_` `)`, in
+/// any case, and their length.
+fn special(text: &[u8]) -> Option<(f64, usize)> {
+    let starts = |word: &[u8]| {
+        text.get(..word.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(word))
+    };
+    if starts(b"infinity") {
+        return Some((f64::INFINITY, INFINITY_LENGTH));
     }
+    if starts(b"inf") {
+        return Some((f64::INFINITY, SPECIAL_LENGTH));
+    }
+    if !starts(b"nan") {
+        return None;
+    }
+    let after = text.get(SPECIAL_LENGTH..).unwrap_or_default();
+    let length = match after.split_first() {
+        Some((b'(', inner)) => {
+            let chars = inner
+                .iter()
+                .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                .count();
+            if inner.get(chars) == Some(&b')') {
+                SPECIAL_LENGTH.saturating_add(chars).saturating_add(2)
+            } else {
+                SPECIAL_LENGTH
+            }
+        }
+        _ => SPECIAL_LENGTH,
+    };
+    Some((f64::NAN, length))
 }
 
 /// The decimal number at the start of `text`: digits, an optional point and digits, and an
-/// exponent only when digits follow its `e` and sign; 0 with no digit.
-fn decimal(text: &[u8]) -> f64 {
+/// exponent only when digits follow its `e` and sign; its length. `None` with no digit.
+fn decimal(text: &[u8]) -> Option<(f64, usize)> {
+    let end = decimal_length(text)?;
+    let number = String::from_utf8_lossy(text.get(..end).unwrap_or_default()).into_owned();
+    Some((number.parse().unwrap_or(0.0), end))
+}
+
+/// The length of the decimal number at the start of `text`, `None` with no digit.
+fn decimal_length(text: &[u8]) -> Option<usize> {
     let digits = |from: usize| {
         text.get(from..)
             .unwrap_or_default()
@@ -62,7 +101,7 @@ fn decimal(text: &[u8]) -> f64 {
         end = end.saturating_add(1).saturating_add(after);
     }
     if !any {
-        return 0.0;
+        return None;
     }
     if matches!(text.get(end), Some(b'e' | b'E')) {
         let mut at = end.saturating_add(1);
@@ -74,17 +113,16 @@ fn decimal(text: &[u8]) -> f64 {
             end = at.saturating_add(exp);
         }
     }
-    let number = String::from_utf8_lossy(text.get(..end).unwrap_or_default()).into_owned();
-    number.parse().unwrap_or(0.0)
+    Some(end)
 }
 
 /// The hexadecimal number after `0x` at the start of `text`, correctly rounded as C99 requires
 /// (N1256 7.20.1.3 paragraph 5: "If the subject sequence has the hexadecimal form and FLT_RADIX
 /// is a power of 2, the value resulting from the conversion is correctly rounded."): the first
 /// 60 significant bits of the digits kept exactly, every later digit only as whether it is
-/// nonzero, and one rounding to the nearest `f64`, ties to even (BUILTIN-18.25). `None` with no
-/// digit.
-fn hexadecimal(text: &[u8]) -> Option<f64> {
+/// nonzero, and one rounding to the nearest `f64`, ties to even (BUILTIN-18.25); its length.
+/// `None` with no digit.
+fn hexadecimal(text: &[u8]) -> Option<(f64, usize)> {
     let rest = match text {
         [b'0', b'x' | b'X', rest @ ..] => rest,
         _ => return None,
@@ -131,9 +169,10 @@ fn hexadecimal(text: &[u8]) -> Option<f64> {
         if seen {
             let exp = if negative { exp.saturating_neg() } else { exp };
             mantissa.scale = mantissa.scale.saturating_add(exp);
+            at = digit_at;
         }
     }
-    Some(mantissa.rounded())
+    Some((mantissa.rounded(), at.saturating_add(HEX_PREFIX)))
 }
 
 /// Where a hexadecimal digit is: before the point, or after it.
@@ -158,6 +197,10 @@ const KEPT: u32 = 60;
 const HEX: u32 = 16;
 /// The letters `inf` and `nan` have.
 const SPECIAL_LENGTH: usize = 3;
+/// The letters `infinity` has.
+const INFINITY_LENGTH: usize = 8;
+/// The bytes of `0x`.
+const HEX_PREFIX: usize = 2;
 /// An `f64`'s mantissa bits below the implicit one, its exponent bias, its largest
 /// exponent, the worth of its least subnormal bit, `2^-1074`, and its exponent field's
 /// infinity.

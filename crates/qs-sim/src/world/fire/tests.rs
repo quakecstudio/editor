@@ -447,7 +447,10 @@ fn a_changelevel_ends_the_trace() {
     let (run, trace) = fired(&map, FIRST, FireOptions::default());
     assert_eq!(
         trace.end,
-        TraceEnd::Host(HostCommand::Changelevel("next".to_owned()))
+        TraceEnd::Host(HostCommand::Changelevel {
+            map: "next".to_owned(),
+            spot: None
+        })
     );
     assert_eq!(run.world.map(), "test");
 }

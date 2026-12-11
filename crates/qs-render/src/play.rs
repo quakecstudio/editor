@@ -21,27 +21,34 @@ use std::sync::Arc;
 
 use qs_bsp::{Bsp, Submodel};
 use qs_client::{
-    Anchor, BarLayout, Crosshair, DevStat, DevStats, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud,
-    HudItem, LightColor, LmpX, NET_GRAPH_SIZE, PlayerTexture, Row, Scene, SceneEntity, ScreenPic,
-    ViewSize, Wearing,
+    Anchor, BarLayout, ClassColors, Crosshair, DevStat, DevStats, EntAlpha, EntitySlot,
+    HUD_SBAR_HEIGHT, Hud, HudItem, LightColor, LmpX, NET_GRAPH_SIZE, PlayerTexture, Row, Scene,
+    SceneEntity, ScreenPic, ViewSize, Wearing,
 };
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
 use crate::alias::{
-    AliasEntity, AliasError, AliasKind, AliasLight, AliasModel, Shading, entity_light,
+    AliasEntity, AliasError, AliasKind, AliasLight, AliasModel, SHADE_SCALE, Shading, entity_light,
 };
 use crate::camera::Camera;
 use crate::gpu::{
     AliasDraw, Assets, EntityPass, FlatBlend, FlatDraw, FlatFrame, FlatVertex, Fog, MapCallback,
     ModelDepth, ModelFrame, ModelPlacement, PLAYER_SKINS, PlayerSkin, PlayerSlot, Rows, SecondView,
-    SkinKey, SkinLevels, SpriteDraw, SpriteFrame, View, ViewRect, ViewSetup,
+    SkinKey, SkinLevels, SpriteDraw, SpriteFrame, SpritePass, View, ViewRect, ViewSetup,
+};
+use crate::hexen2::{
+    CONCHARS_SIZE, ClassKey, Facing, GlowAt, Glows, Glyphs, Looks, ModelGame, Rotates, SMALL_SIZE,
+    SkinBlend, SkinTexels, SkinUpload, Stretch, Turn,
 };
 use crate::look::{Canvases, Look};
 use crate::md5::Md5Model;
 use crate::mesh::{Image, LitWater, MapMesh, Palette, Placement};
+use crate::particles::ParticleFrame;
 use crate::skybox::{SkyKeys, Skybox, sky_parse_worldspawn};
 use crate::sprite::{Eye, SpriteEntity, SpriteError, SpriteModel, angle_vectors};
 use crate::styles::{LightStyles, StyleLerp};
+use crate::surfaces::Overbright;
+use crate::vector::{dot, sub};
 use crate::{AXES, CHANNEL_MAX};
 
 /// The bar's width, which the bar is centred by on a wider screen: `(vid.width - 320)>>1`
@@ -58,22 +65,22 @@ const CHAR_SIDE: f32 = 8.0;
 /// nibble, its column its low (WAD-4.2).
 const GLYPHS_ACROSS: usize = 16;
 const GLYPH_SIDE: usize = 8;
-const GLYPH_ROW_SHIFT: u8 = 4;
-const GLYPH_COLUMN_MASK: u8 = 0x0f;
 /// A 2D quad's vertices, two triangles.
 const QUAD_VERTICES: u32 = 6;
 /// The screen before the window says its size, 640 by 480.
 const DEFAULT_SCREEN: [i32; 2] = [640, 480];
-/// `frow = row*0.0625`: a character's share of the 16 by 16 `conchars` grid.
-const CHAR_CELL: f32 = 0.0625;
-/// The character `Draw_Character` does not draw, the space.
-const SPACE: u8 = 32;
 /// `if (y <= -8) return`: a character wholly above the screen is not drawn (HUD-1.7).
 const CHAR_OFF_TOP: i32 = -8;
 /// The palette index a picture does not draw, `GL_LoadPicTexture`'s alpha (HUD-1).
 const PIC_TRANSPARENT: u8 = 255;
+/// `Draw_CachePicNoTrans`' "`pal(31) == pal(255) == FCFCFC (white)`" (H2-24.5).
+const OPAQUE_WHITE: u8 = 31;
 /// The name the console characters are kept under among the pictures.
 const CONCHARS: &str = "conchars";
+/// Hexen II's status bar font, `W_GetLumpName("tinyfont")` (H2-23.1).
+const SMALL_CHARS: &str = "tinyfont";
+/// `Draw_Init`'s error for a console font of the wrong size.
+const HEXEN2_CONCHARS_SIZE_ERROR: &str = "gfx/menu/conchars.lmp: bad size.";
 /// The net graph's texture, `netgraphtexture` (QW-17.2).
 const NET_GRAPH: &str = "netgraph";
 /// Its texels, "`ngraph_texels[NET_GRAPHHEIGHT][NET_TIMINGS]`".
@@ -176,6 +183,9 @@ pub struct Pics {
     /// `draw_chars`, the `conchars` lump's palette indices, which the remote screenshot's
     /// text reads (QW-18.4).
     draw_chars: Vec<u8>,
+    /// The grid the console font's characters are cut from, Hexen II's once its font is
+    /// added (H2-23.1).
+    glyphs: Glyphs,
 }
 
 impl Pics {
@@ -186,6 +196,7 @@ impl Pics {
             names: Vec::new(),
             images: Vec::new(),
             draw_chars: Vec::new(),
+            glyphs: Glyphs::Quake,
         }
     }
 
@@ -208,7 +219,12 @@ impl Pics {
             let Ok(data) = wad.data(lump) else {
                 continue;
             };
-            if name == CONCHARS {
+            // H2-23.1: Hexen II's status bar font, a lump of no header.
+            if name == SMALL_CHARS {
+                if let Some(image) = palette.font_image(data, SMALL_SIZE) {
+                    self.add(&name, image);
+                }
+            } else if name == CONCHARS {
                 if let Ok(chars) = Conchars::parse(data) {
                     data.clone_into(&mut self.draw_chars);
                     self.add(&name, palette.conchars_image(&chars));
@@ -249,6 +265,76 @@ impl Pics {
     ) -> Result<(), PlayError> {
         let pic = QPic::parse(bytes).map_err(|e| PlayError::Wad(format!("{path}: {e:?}")))?;
         self.add(path, palette.pic_image(&pic));
+        Ok(())
+    }
+
+    /// Adds Hexen II's backtile, `gfx/menu/backtile.lmp` (`bytes`), in place of the WAD's:
+    /// `Draw_Init`'s `draw_backtile` (H2-23.9).
+    ///
+    /// # Errors
+    ///
+    /// [`PlayError::Wad`] when the file is not a picture.
+    pub fn add_hexen2_backtile(
+        &mut self,
+        bytes: &[u8],
+        palette: &Palette,
+    ) -> Result<(), PlayError> {
+        self.add_lmp(BACKTILE, bytes, palette)
+    }
+
+    /// Adds `path`, a picture of `bytes`, opaque: Hexen II's `Draw_CachePicNoTrans`, "Get rid
+    /// of transparencies", "`if (dat->data[i] == 255) dat->data[i] = 31;`" (H2-24.5).
+    ///
+    /// # Errors
+    ///
+    /// [`PlayError::Wad`] when the picture cannot be read.
+    pub fn add_opaque_lmp(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        palette: &Palette,
+    ) -> Result<(), PlayError> {
+        let pic = QPic::parse(bytes).map_err(|e| PlayError::Wad(format!("{path}: {e:?}")))?;
+        let pixels: Vec<u8> = pic
+            .pixels
+            .iter()
+            .map(|&p| {
+                if p == PIC_TRANSPARENT {
+                    OPAQUE_WHITE
+                } else {
+                    p
+                }
+            })
+            .collect();
+        let opaque = QPic {
+            pixels: &pixels,
+            ..pic
+        };
+        self.add(path, palette.pic_image(&opaque));
+        Ok(())
+    }
+
+    /// Adds Hexen II's console font, `gfx/menu/conchars.lmp` (`bytes`), as the console's
+    /// characters, cut from its grid of 32 a row (H2-23.1).
+    ///
+    /// # Errors
+    ///
+    /// [`PlayError::Wad`] for a file of another size than 256 by 128, `Draw_Init`'s
+    /// "`gfx/menu/conchars.lmp: bad size.`".
+    pub fn add_hexen2_conchars(
+        &mut self,
+        bytes: &[u8],
+        palette: &Palette,
+    ) -> Result<(), PlayError> {
+        let [width, height] = CONCHARS_SIZE;
+        if bytes.len() != width.saturating_mul(height) {
+            return Err(PlayError::Wad(HEXEN2_CONCHARS_SIZE_ERROR.to_owned()));
+        }
+        let image = palette
+            .font_image(bytes, CONCHARS_SIZE)
+            .ok_or_else(|| PlayError::Wad(HEXEN2_CONCHARS_SIZE_ERROR.to_owned()))?;
+        self.add(CONCHARS, image);
+        self.glyphs = Glyphs::Hexen2;
         Ok(())
     }
 
@@ -301,20 +387,26 @@ impl Palette {
     }
 
     pub(crate) fn pic_image(&self, pic: &QPic<'_>) -> Image {
+        let mut rgba: Vec<u8> = pic
+            .pixels
+            .iter()
+            .flat_map(|&p| {
+                if p == PIC_TRANSPARENT {
+                    [0, 0, 0, 0]
+                } else {
+                    self.rgba(p)
+                }
+            })
+            .collect();
+        // A picture with no texels, as Hexen II's `gfx.wad` holds, is one transparent texel:
+        // a texture is at least 1 by 1.
+        if rgba.is_empty() {
+            rgba = vec![0; crate::RGBA_BYTES];
+        }
         Image {
             width: u32::try_from(pic.width).unwrap_or(0).max(1),
             height: u32::try_from(pic.height).unwrap_or(0).max(1),
-            rgba: pic
-                .pixels
-                .iter()
-                .flat_map(|&p| {
-                    if p == PIC_TRANSPARENT {
-                        [0, 0, 0, 0]
-                    } else {
-                        self.rgba(p)
-                    }
-                })
-                .collect(),
+            rgba,
         }
     }
 
@@ -380,8 +472,10 @@ pub struct Play {
     instances: Vec<(EntitySlot, usize)>,
     /// The map's fog, and its fades (REND-10.1 to REND-10.3).
     pub fog: FogState,
-    /// `r_wateralpha` (REND-9.1).
+    /// `r_wateralpha` (REND-9.1, H2-22.4).
     pub water_alpha: f32,
+    /// Which game's rules the models' skins are uploaded by (H2-22.7).
+    pub model_game: ModelGame,
     /// `skyfog` (REND-8.1).
     pub skyfog: f32,
     /// The 2D layer's size, `vid.width` and `vid.height` (HUD-1).
@@ -408,8 +502,19 @@ pub struct Play {
     pub gamma: f32,
     /// QuakeSpasm's screen settings, which its look reads (REND-13.10).
     pub canvases: Canvases,
+    /// Hexen II's `gl_playermip.integer`, which a player's class skin is shrunk by (H2-22.9).
+    pub player_mip: i32,
+    /// Which of Hexen II's glows are drawn (H2-22.11).
+    pub glows: Glows,
     /// Each player slot's translated skin (REND-4.13).
     player_skins: PlayerSkins,
+    /// Hexen II's `gfx/player.lmp`, read with the models (H2-22.9).
+    class_colors: Option<ClassColors>,
+    /// Each class model's precache index, `player_models` (H2-22.9).
+    class_models: [Option<usize>; CLASS_MODELS.len()],
+    /// Hexen II's `gl_extra_textures`, the skins from [`FIRST_EXTRA_SKIN`] on, by their index
+    /// among [`Play::skins`] (H2-22.10).
+    extra_skins: Vec<Option<usize>>,
     /// The skybox the worldspawn names (REND-8.2), and the box once read.
     sky: SkyKeys,
     skybox: Option<Skybox>,
@@ -424,6 +529,22 @@ pub enum PlayerColors {
     /// `gl_nocolors` set: each player is drawn in its model's own skin.
     Off,
 }
+
+/// Hexen II's `player_models`, by class from 1: the models a player wears its class's colours
+/// on, whose last single skins are `player_8bit_texels` (H2-22.9).
+const CLASS_MODELS: [&str; 5] = [
+    "models/paladin.mdl",
+    "models/crusader.mdl",
+    "models/necro.mdl",
+    "models/assassin.mdl",
+    "models/succubus.mdl",
+];
+/// "`if (skinnum >= 100)`" and "`if (skinnum > 255) Sys_Error`": the skin numbers Hexen II
+/// reads from `gfx/skin%d.lmp` (H2-22.10).
+const FIRST_EXTRA_SKIN: usize = 100;
+const LAST_EXTRA_SKIN: usize = 255;
+/// `gfx/player.lmp`, Hexen II's `playerTranslation` (H2-22.9).
+const CLASS_COLORS_LUMP: &str = "gfx/player.lmp";
 
 /// Quake's `MAX_SCOREBOARD`: the player slots whose skins Quake translates (REND-4.13).
 const QUAKE_PLAYER_SKINS: usize = 16;
@@ -443,14 +564,27 @@ impl PlayerSkins {
         model: &AliasModel,
         palette: &Palette,
     ) -> Option<PlayerSkin> {
+        self.made(slot, key, SkinLevels::Mipmapped, || {
+            model.translated(key.skin, key.colors, palette)
+        })
+    }
+
+    /// Slot `slot`'s skin made by `make` from `key`, made again only when `key` is not what
+    /// the slot holds; `None` when `make` makes nothing.
+    fn made(
+        &mut self,
+        slot: usize,
+        key: SkinKey,
+        levels: SkinLevels,
+        make: impl FnOnce() -> Option<Image>,
+    ) -> Option<PlayerSkin> {
         let held = self.0.get_mut(slot)?;
         if held.as_ref().is_none_or(|skin| skin.key != key) {
-            let image = model.translated(key.skin, key.colors, palette)?;
             *held = Some(PlayerSkin {
                 slot: PlayerSlot::new(slot),
                 key,
-                image: Arc::new(image),
-                levels: SkinLevels::Mipmapped,
+                image: Arc::new(make()?),
+                levels,
             });
         }
         held.clone()
@@ -466,7 +600,6 @@ impl PlayerSkins {
         model: &AliasModel,
         palette: &Palette,
     ) -> Option<PlayerSkin> {
-        let held = self.0.get_mut(slot)?;
         let key = SkinKey {
             model: model_index,
             skin: 0,
@@ -474,16 +607,11 @@ impl PlayerSkins {
             upload: Some(texture.upload),
             // REND-13.15: GLQuakeWorld's look draws no glow.
             glow: None,
+            class: None,
         };
-        if held.as_ref().is_none_or(|skin| skin.key != key) {
-            *held = Some(PlayerSkin {
-                slot: PlayerSlot::new(slot),
-                key,
-                image: Arc::new(model.player_texture(texture, palette)?),
-                levels: SkinLevels::Single,
-            });
-        }
-        held.clone()
+        self.made(slot, key, SkinLevels::Single, || {
+            model.player_texture(texture, palette)
+        })
     }
 }
 
@@ -503,6 +631,7 @@ impl Play {
             instances: Vec::new(),
             fog: FogState::new(fog_parse_worldspawn(entities)),
             water_alpha: 1.0,
+            model_game: ModelGame::Quake,
             skyfog: sky.skyfog,
             screen: DEFAULT_SCREEN,
             zfix: ModelDepth::Behind,
@@ -513,7 +642,12 @@ impl Play {
             gamma: 1.0,
             contrast: 1.0,
             canvases: Canvases::default(),
+            player_mip: 0,
+            glows: Glows::default(),
             player_skins: PlayerSkins::default(),
+            class_colors: None,
+            class_models: [None; CLASS_MODELS.len()],
+            extra_skins: Vec::new(),
             colors: PlayerColors::Worn,
             sky,
             skybox: None,
@@ -541,6 +675,13 @@ impl Play {
         self.skins.clear();
         self.skin_splits.clear();
         self.frames.clear();
+        // H2-22.9: `R_Init` reads `gfx/player.lmp` as `playerTranslation`, and
+        // `CL_ParseServerInfo` finds `player_models`.
+        self.class_colors = match self.model_game {
+            ModelGame::Quake => None,
+            ModelGame::Hexen2 => read(CLASS_COLORS_LUMP).map(ClassColors::new),
+        };
+        self.class_models = CLASS_MODELS.map(|class| names.iter().position(|n| n == class));
         for name in names {
             let shading = Shading::of(name.as_str());
             let replacement = match self.md5_replacement(name, read, rank) {
@@ -565,7 +706,7 @@ impl Play {
             } else if name.ends_with(".mdl") {
                 let bytes =
                     read(name).ok_or_else(|| PlayError::Model(format!("{name}: missing")))?;
-                let model = AliasModel::read(name, &bytes, &self.palette)?;
+                let model = AliasModel::read(name, &bytes, &self.palette, self.skin_upload())?;
                 let first = self.skins.len();
                 for (image, texels) in model.images().iter().zip(model.texels()) {
                     // REND-13.24: a skin with fullbright texels glows with them when they glow.
@@ -590,7 +731,48 @@ impl Play {
             };
             self.models.push(model);
         }
+        self.load_extra_skins(read);
         Ok(())
+    }
+
+    /// Hexen II's `gl_extra_textures` (H2-22.10): each `gfx/skin%d.lmp` from 100 to 255 there
+    /// is, read as `Draw_CachePic` reads a picture and uploaded `TEX_ALPHA`, added to the skins.
+    fn load_extra_skins(&mut self, read: &dyn Fn(&str) -> Option<Vec<u8>>) {
+        self.extra_skins.clear();
+        if self.model_game == ModelGame::Quake {
+            return;
+        }
+        for n in FIRST_EXTRA_SKIN..=LAST_EXTRA_SKIN {
+            let image = read(&format!("gfx/skin{n}.lmp")).and_then(|bytes| {
+                // A picture of no texels is no texture; the skin it would replace stays.
+                let pic = QPic::parse(&bytes)
+                    .ok()
+                    .filter(|pic| !pic.pixels.is_empty())?;
+                Some(Image {
+                    width: u32::try_from(pic.width).ok()?,
+                    height: u32::try_from(pic.height).ok()?,
+                    rgba: self
+                        .palette
+                        .skin_rgba(pic.pixels, pic.width, SkinTexels::Alpha),
+                })
+            });
+            self.extra_skins.push(image.map(|image| {
+                self.skins.push(image);
+                self.skin_splits.push(None);
+                self.skins.len().saturating_sub(1)
+            }));
+        }
+    }
+
+    /// How the models' skins are uploaded: by [`Play::model_game`]'s rules, Hexen II's with
+    /// `r_wateralpha` as it is now (H2-22.7).
+    const fn skin_upload(&self) -> SkinUpload {
+        match self.model_game {
+            ModelGame::Quake => SkinUpload::Quake,
+            ModelGame::Hexen2 => SkinUpload::Hexen2 {
+                water_alpha: self.water_alpha,
+            },
+        }
     }
 
     /// Reads the skybox the worldspawn names through `read` (REND-8.2); a map naming none,
@@ -695,6 +877,7 @@ impl Play {
         let eye = eye_at(origin, angles);
         let mut models = ModelFrame::default();
         let mut sprite_list = Vec::new();
+        let mut glow_list = Vec::new();
         let mut placements: Vec<Option<ModelPlacement>> = vec![None; mesh.models.len()];
         if let Some(world) = placements.first_mut() {
             *world = Some(ModelPlacement::WORLD);
@@ -717,6 +900,17 @@ impl Play {
                 shading.color(color, kind, origin, &scene.lights, surfaces)
             }
         };
+        // H2-22.1: Hexen II's light given rather than found, in the look's form: the
+        // luminance build's `shadelight`, or the RGBA build's `lightcolor`, each over 200.
+        let given = |value: f32| match look {
+            Look::GlQuake => AliasLight::Absolute(value),
+            Look::QuakeSpasm => AliasLight::Color {
+                rgb: [value / SHADE_SCALE; AXES],
+                overbright: Overbright::Plain,
+            },
+        };
+        let style = |s: u8| styles.value(s);
+        let water_alpha = self.water_alpha;
         // R_DrawEntitiesOnList: the alias and brush models, then the sprites.
         for entity in scene.entities.iter().chain(&scene.statics) {
             match self.models.get(entity.model.get()) {
@@ -727,26 +921,58 @@ impl Play {
                         continue;
                     }
                     let player = entity.entity.player(scene.maxclients);
-                    let kind = if player.is_some() {
+                    // H2-22.1: Hexen II gives no entity a floor.
+                    let looks = entity.looks.map(Looks);
+                    let kind = if player.is_some() && looks.is_none() {
                         AliasKind::Player
                     } else {
                         AliasKind::Other
                     };
+                    let rotates = drawn.rotation();
+                    let at = (entity.origin, scene.time);
                     let alias = AliasEntity {
                         origin: entity.origin,
                         angles: entity.angles,
                         frame: index_of(entity.frame),
                         skin: index_of(entity.skin),
-                        light: light(drawn, entity.origin, kind),
+                        light: looks
+                            .and_then(|l| l.light(rotates, at, style))
+                            .map_or_else(|| light(drawn, entity.origin, kind), given),
                         blend: entity.poses,
                         kind,
-                        alpha,
+                        alpha: alpha * looks.map_or(1.0, |l| l.alpha(water_alpha)),
                         scale: entity.scale.decode(),
+                        stretch: looks.map_or(Stretch::NONE, |l| l.stretch(rotates, at)),
+                        tint: looks.map_or([1.0; AXES], |l| self.palette.tint(l.0.colorshade)),
+                        skin_blend: looks.map_or(SkinBlend::Entity, |_| SkinBlend::Texture),
+                        turn: match (looks, drawn.facing()) {
+                            (None, _) => Turn::Quake,
+                            (Some(_), Facing::Entity) => Turn::Hexen2,
+                            (Some(_), Facing::View) => Turn::facing(eye.origin, entity.origin),
+                        },
                     };
                     drawn.draw_alias(&alias, scene.time, &mut models);
+                    // H2-22.10: "`GL_Bind(gl_extra_textures[skinnum - 100])`".
+                    let extra = alias
+                        .skin
+                        .checked_sub(FIRST_EXTRA_SKIN)
+                        .and_then(|n| self.extra_skins.get(n).copied().flatten());
+                    if let (Some(extra), Some(draw)) = (extra, models.draws.last_mut()) {
+                        draw.skin = extra;
+                    }
                     let Model::Alias(model, _) = drawn else {
                         continue;
                     };
+                    // H2-22.11: `R_DrawAllGlows` over the alias entities on the list.
+                    if let Some(glow) = model.glow() {
+                        let at = GlowAt {
+                            origin: entity.origin,
+                            yaw: entity.angles[1],
+                            rotates,
+                            time: scene.time,
+                        };
+                        glow_list.push((glow, at));
+                    }
                     // REND-4.14: "`&& !gl_nocolors.value`".
                     let worn = match &scene.wearing {
                         _ if self.colors == PlayerColors::Off => None,
@@ -765,6 +991,7 @@ impl Play {
                                     colors: scene.colors.get(slot).copied().unwrap_or(0),
                                     upload: None,
                                     glow,
+                                    class: None,
                                 };
                                 self.player_skins.wear(slot, key, model, &self.palette)
                             }),
@@ -782,6 +1009,39 @@ impl Play {
                                     &self.palette,
                                 )
                             }),
+                        // H2-22.9: a player on a class model wears its class's colours.
+                        Wearing::Classes(classes) => player
+                            .filter(|_| {
+                                entity.colormap != 0
+                                    && self.class_models.contains(&Some(entity.model.get()))
+                            })
+                            .and_then(|slot| {
+                                let skin = (*classes.get(slot)?)?;
+                                let colors = scene.colors.get(slot).copied().unwrap_or(0);
+                                let mip = self.player_mip;
+                                let key = SkinKey {
+                                    model: entity.model.get(),
+                                    skin: 0,
+                                    colors,
+                                    upload: None,
+                                    glow: None,
+                                    class: Some(ClassKey { skin, mip }),
+                                };
+                                let table =
+                                    self.class_colors.as_ref()?.table(skin.class, colors)?;
+                                let texels = usize::from(skin.texels)
+                                    .checked_sub(1)
+                                    .and_then(|class| *self.class_models.get(class)?)
+                                    .and_then(|n| match self.models.get(n) {
+                                        Some(Model::Alias(texels, _)) => Some(texels.base_texels()),
+                                        _ => None,
+                                    })
+                                    .unwrap_or_default();
+                                let palette = &self.palette;
+                                self.player_skins.made(slot, key, SkinLevels::Single, || {
+                                    model.class_texture(texels, &table, mip, palette)
+                                })
+                            }),
                     };
                     if let (Some(skin), Some(draw)) = (worn, models.draws.last_mut()) {
                         draw.skin = self.skins.len().saturating_add(skin.slot.get());
@@ -796,7 +1056,7 @@ impl Play {
                         syncbase: entity.syncbase,
                         scale: entity.scale,
                     };
-                    sprite_list.push((model, *first, sprite));
+                    sprite_list.push((model, *first, sprite, entity.looks.map(Looks)));
                 }
                 Some(Model::Submodel(n)) => {
                     self.place(&mut placements, *n, entity);
@@ -810,19 +1070,43 @@ impl Play {
                 Some(Model::None) | None => {}
             }
         }
-        // The sprites, each facing `eye` (REND-11.2).
+        // The sprites, each facing `eye` (REND-11.2); Hexen II's far to near, its
+        // `transCompare` over the squared distance (H2-22.4).
         let sprites_for = |eye: &Eye| {
             let mut sprites = SpriteFrame::default();
-            for (model, first, sprite) in &sprite_list {
+            let mut ordered: Vec<_> = sprite_list.iter().collect();
+            // Quake's sprites first, in their order; then Hexen II's, the farthest first.
+            let far = |(.., s, looks): &&(_, _, SpriteEntity, Option<Looks>)| {
+                let away = sub(s.origin, eye.origin);
+                looks.map(|_| -dot(away, away))
+            };
+            ordered.sort_by(|a, b| match (far(a), far(b)) {
+                (Some(a), Some(b)) => a.total_cmp(&b),
+                (a, b) => a.is_some().cmp(&b.is_some()),
+            });
+            for (model, first, sprite, looks) in ordered {
                 let start = sprites.vertices.len();
                 if let Some(image) = model.draw(sprite, scene.time, eye, &mut sprites.vertices) {
+                    let pass = match looks {
+                        Some(_) => SpritePass::Blended,
+                        None if model.is_oriented() => SpritePass::Decal,
+                        None => SpritePass::Opaque,
+                    };
+                    let alpha = looks.map_or(1.0, |l| l.alpha(water_alpha));
+                    for vertex in sprites.vertices.iter_mut().skip(start) {
+                        vertex.alpha = alpha;
+                    }
                     sprites.draws.push(SpriteDraw {
                         image: first.saturating_add(image),
                         first: u32_of(start),
                         count: u32_of(sprites.vertices.len().saturating_sub(start)),
-                        oriented: model.is_oriented(),
+                        pass,
                     });
                 }
+            }
+            let letters = |n: usize| scene.lightstyles.get(n).map(Vec::as_slice);
+            for &(glow, at) in &glow_list {
+                glow.triangles(at, eye, (self.glows, &letters), &mut sprites.glows);
             }
             sprites
         };
@@ -831,16 +1115,37 @@ impl Play {
         if let Some(drawn @ (Model::Alias(..) | Model::Md5(..))) =
             self.models.get(refdef.weapon.model.get())
         {
+            let looks = scene.weapon_looks.map(Looks);
+            let rotates = drawn.rotation();
+            let origin = refdef.weapon.origin;
+            let at = (origin, scene.time);
+            // H2-22.5: Hexen II's view model takes the light at it, at least 24, and the
+            // dynamic lights, uncapped, unless its draw flags give one.
+            let found = || match (looks, look) {
+                (Some(_), Look::GlQuake) => AliasLight::Absolute(entity_light(
+                    qs_client::light_point(bsp, &scale, origin),
+                    AliasKind::ViewModel,
+                    origin,
+                    &scene.lights,
+                )),
+                _ => light(drawn, origin, AliasKind::ViewModel),
+            };
             let alias = AliasEntity {
-                origin: refdef.weapon.origin,
+                origin,
                 angles: refdef.weapon.angles,
                 frame: index_of(refdef.weapon.frame),
                 skin: 0,
-                light: light(drawn, refdef.weapon.origin, AliasKind::ViewModel),
+                light: looks
+                    .and_then(|l| l.light(rotates, at, style))
+                    .map_or_else(found, given),
                 blend: scene.weapon_poses,
                 kind: AliasKind::ViewModel,
-                alpha: scene.weapon_alpha.decode(),
+                alpha: scene.weapon_alpha.decode() * looks.map_or(1.0, |l| l.alpha(water_alpha)),
                 scale: 1.0,
+                stretch: looks.map_or(Stretch::NONE, |l| l.stretch(rotates, at)),
+                tint: looks.map_or([1.0; AXES], |l| self.palette.tint(l.0.colorshade)),
+                skin_blend: looks.map_or(SkinBlend::Entity, |_| SkinBlend::Texture),
+                turn: looks.map_or(Turn::Quake, |_| Turn::Hexen2),
             };
             if alias.alpha != 0.0 {
                 drawn.draw_alias(&alias, scene.time, &mut weapon);
@@ -915,7 +1220,11 @@ impl Play {
             SecondView {
                 view: view_from(both.odd.origin, both.odd.angles, Rows::Odd),
                 sprites: sprites_for(&eye),
-                particles: self.palette.particle_triangles(&scene.particles, &eye),
+                particles: self.palette.particle_triangles(
+                    &scene.particles,
+                    scene.particle_texture,
+                    &eye,
+                ),
             }
         });
         MapCallback {
@@ -923,7 +1232,14 @@ impl Play {
             models,
             weapon,
             sprites: sprites_for(&eye),
-            particles: self.palette.particle_triangles(&scene.particles, &eye),
+            particles: ParticleFrame {
+                vertices: self.palette.particle_triangles(
+                    &scene.particles,
+                    scene.particle_texture,
+                    &eye,
+                ),
+                texture: scene.particle_texture,
+            },
             flat,
             placements,
             lightmap,
@@ -950,11 +1266,18 @@ impl Play {
                 *value *= scale;
             }
         }
+        // REND-14.2: the entity's alpha, unless it is the default; H2-22.6: Hexen II's from
+        // its draw flags, and its light.
+        let looks = entity.looks.map(Looks);
+        let alpha = match looks {
+            Some(looks) => looks.brush_alpha(self.water_alpha),
+            None => (entity.alpha != EntAlpha::DEFAULT).then(|| entity.alpha.decode()),
+        };
         *slot = Some(ModelPlacement {
             matrix,
             depth: self.zfix,
-            // REND-14.2: the entity's alpha, unless it is the default.
-            alpha: (entity.alpha != EntAlpha::DEFAULT).then(|| entity.alpha.decode()),
+            alpha,
+            light: looks.and_then(Looks::brush_light),
         });
     }
 
@@ -966,7 +1289,7 @@ impl Play {
         // QuakeWorld's is placed on the screen itself (QW-16.1).
         let width = match hud.bar_layout {
             BarLayout::Centred => BarWidth::Centred,
-            BarLayout::Across | BarLayout::QuakeWorld(_) => BarWidth::Screen,
+            BarLayout::Across | BarLayout::QuakeWorld(_) | BarLayout::Hexen2 => BarWidth::Screen,
         };
         // QW-17.1: "`if (r_netgraph.value) R_NetGraph ();`" after `SCR_TileClear`.
         for placed in &hud.net_graph {
@@ -1247,34 +1570,34 @@ impl Play {
         let sb_lines = self.bar_lines(hud);
         let above_bar = height.saturating_sub(sb_lines);
         let mut rects = Vec::new();
+        // H2-23.9: Hexen II's `SCR_TileClear` on a screen wider than 320 tiles the sides, and
+        // the rows above and below the view, to the screen's foot, under its bar too, and the
+        // row above even when the view starts at the top.
+        let hexen2_wide = hud.bar_layout == BarLayout::Hexen2 && width > BAR_WIDTH;
+        let foot = if hexen2_wide { height } else { above_bar };
         if x > 0 {
-            rects.push([0, 0, x, above_bar]);
+            rects.push([0, 0, x, foot]);
             let right = x.saturating_add(w);
             rects.push(match self.look {
                 // "`vid.width - r_refdef.vrect.x + r_refdef.vrect.width`".
-                Look::GlQuake => [
-                    right,
-                    0,
-                    width.saturating_sub(x).saturating_add(w),
-                    above_bar,
-                ],
+                Look::GlQuake => [right, 0, width.saturating_sub(x).saturating_add(w), foot],
                 // "`also fixed the dimentions of right and top panels`".
-                Look::QuakeSpasm => [right, 0, width.saturating_sub(right), above_bar],
+                Look::QuakeSpasm => [right, 0, width.saturating_sub(right), foot],
             });
         }
-        if y > 0 {
+        if y > 0 || hexen2_wide {
             rects.push(match self.look {
                 // "`r_refdef.vrect.x + r_refdef.vrect.width`" wide.
                 Look::GlQuake => [x, 0, x.saturating_add(w), y],
                 Look::QuakeSpasm => [x, 0, w, y],
             });
             let below = y.saturating_add(h);
-            rects.push([x, below, w, above_bar.saturating_sub(below)]);
+            rects.push([x, below, w, foot.saturating_sub(below)]);
         }
         // QW-16.1: QuakeWorld's `Sbar_Draw` clears right of its bar itself, in its order.
         let quake_bar = match hud.bar_layout {
             BarLayout::Centred | BarLayout::Across => !hud.bar.is_empty(),
-            BarLayout::QuakeWorld(_) => false,
+            BarLayout::QuakeWorld(_) | BarLayout::Hexen2 => false,
         };
         if sb_lines != 0 && quake_bar {
             match self.look {
@@ -1546,20 +1869,26 @@ impl Play {
                     );
                 }
             }
-            HudItem::Char { x, y, ch } => {
+            HudItem::Char { x, y, ch }
+            | HudItem::HighChar { x, y, ch }
+            | HudItem::SmallChar { x, y, ch } => {
                 // `Draw_Character`: the space is not drawn, nor a character above the screen
-                // once its canvas places it (HUD-1.7).
+                // once its canvas places it (HUD-1.7); H2-23.1: Hexen II's fonts' cells.
                 let y = *y;
-                if *ch == SPACE || canvas.above_screen(y) {
+                if canvas.above_screen(y) {
                     return;
                 }
-                let Some((pic, _)) = self.pics.get(CONCHARS) else {
+                let (font, texture) = match item {
+                    HudItem::SmallChar { .. } => (SMALL_CHARS, Glyphs::small(*ch)),
+                    HudItem::HighChar { .. } => {
+                        (CONCHARS, self.pics.glyphs.cell(Glyphs::high(*ch)))
+                    }
+                    _ => (CONCHARS, self.pics.glyphs.cell(u16::from(*ch))),
+                };
+                let (Some(texture), Some((pic, _))) = (texture, self.pics.get(font)) else {
                     return;
                 };
-                let row = f32::from(ch >> GLYPH_ROW_SHIFT) * CHAR_CELL;
-                let column = f32::from(ch & GLYPH_COLUMN_MASK) * CHAR_CELL;
                 let at = [f32_of_i32(*x), f32_of_i32(y)];
-                let texture = [[column, row], [column + CHAR_CELL, row + CHAR_CELL]];
                 flat.quad(
                     Some(pic),
                     FlatBlend::AlphaTest,
@@ -1595,6 +1924,20 @@ impl Play {
                         size,
                         [[0.0, 0.0], [1.0, 1.0]],
                         [1.0, 1.0, 1.0, alpha],
+                    );
+                }
+            }
+            HudItem::Backdrop { path } => {
+                // H2-24.5: `Draw_IntermissionPic`, "`glVertex2f_fp(vid.width, vid.height)`".
+                if let Some((pic, _)) = self.pics.get(path) {
+                    let size = [self.screen[0], self.screen[1]].map(f32_of_i32);
+                    flat.quad(
+                        Some(pic),
+                        FlatBlend::AlphaTest,
+                        [0.0, 0.0],
+                        size,
+                        [[0.0, 0.0], [1.0, 1.0]],
+                        WHITE,
                     );
                 }
             }
@@ -1671,6 +2014,26 @@ impl Play {
 }
 
 impl Model {
+    /// Whether an alias model faces the eye, `EF_FACE_VIEW` (H2-22.8); no other model does.
+    fn facing(&self) -> Facing {
+        match self {
+            Self::Alias(model, _) => model.facing(),
+            Self::Md5(..) | Self::Sprite(..) | Self::Submodel(_) | Self::External | Self::None => {
+                Facing::Entity
+            }
+        }
+    }
+
+    /// Whether an alias model has `EF_ROTATE` (H2-22.1); no other model does.
+    fn rotation(&self) -> Rotates {
+        match self {
+            Self::Alias(model, _) => model.rotation(),
+            Self::Md5(..) | Self::Sprite(..) | Self::Submodel(_) | Self::External | Self::None => {
+                Rotates::No
+            }
+        }
+    }
+
     /// An alias or an MD5 model's `maxs[2]` and shading, which QuakeSpasm lights it by
     /// (REND-13.21); another is never lit.
     fn lit_as(&self) -> (f32, Shading) {
@@ -1696,6 +2059,7 @@ impl Model {
                         first: u32_of(start),
                         count: u32_of(count),
                         pass: EntityPass::of(entity.alpha),
+                        blend: SkinBlend::Entity,
                     });
                     start = start.saturating_add(count);
                 }
@@ -1716,11 +2080,13 @@ impl AliasModel {
     ) {
         let start = out.vertices.len();
         let image = self.draw(entity, f64::from(time), &mut out.vertices);
+        let (blend, pass) = self.blending(entity);
         out.draws.push(AliasDraw {
             skin: first_skin.saturating_add(image),
             first: u32_of(start),
             count: u32_of(out.vertices.len().saturating_sub(start)),
-            pass: EntityPass::of(entity.alpha),
+            pass,
+            blend,
         });
     }
 }

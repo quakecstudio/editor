@@ -309,6 +309,27 @@ pub enum HudItem {
         /// The character.
         ch: u8,
     },
+    /// Hexen II's `Draw_Character` of `ch + 256`, a character of the console font's second
+    /// half, as `M_Print` writes and the small deathmatch overlay marks the viewer's frags
+    /// (H2-23.1); Quake's `num &= 255` draws it as `ch`.
+    HighChar {
+        /// Its left edge.
+        x: i32,
+        /// Its top edge.
+        y: i32,
+        /// The character, before the 256 is added.
+        ch: u8,
+    },
+    /// Hexen II's `Draw_SmallCharacter`: a character of the `tinyfont` lump, which the status
+    /// bar writes its numbers and words in (H2-23.1).
+    SmallChar {
+        /// Its left edge.
+        x: i32,
+        /// Its top edge.
+        y: i32,
+        /// The character.
+        ch: u8,
+    },
     /// The console's background, `gfx/conback.lmp` across the screen with its top at
     /// `lines - height`, translucent when `lines` is at most three quarters of `height`
     /// (CON-3.2).
@@ -322,6 +343,12 @@ pub enum HudItem {
     },
     /// `Draw_FadeScreen`: the screen darkened, black at alpha 0.8 over it (MENU-1.3).
     Fade,
+    /// Hexen II's `Draw_IntermissionPic`: a picture `Draw_CachePicNoTrans` loaded opaque,
+    /// stretched over the whole screen (H2-24.5).
+    Backdrop {
+        /// Its path, such as `gfx/meso.lmp`.
+        path: String,
+    },
     /// `Draw_SubPic`: the part `src` of a `gfx.wad` picture, `srcx, srcy, width, height` in
     /// its pixels, drawn with its top-left corner at a position (QW-16.3).
     SubPic {
@@ -1335,6 +1362,14 @@ impl CenterPrint {
         self.lines
     }
 
+    /// The text, while its time is not up: Hexen II's `SCR_CheckDrawCenterString`, "`if
+    /// (scr_centertime_off <= 0 && !cl.intermission) return;`", whose intermission draws no
+    /// centre print (H2-24.2).
+    #[must_use]
+    pub fn showing(&self) -> Option<&[u8]> {
+        (self.time_off > 0.0).then_some(self.text.as_slice())
+    }
+
     /// `SCR_CheckDrawCenterString`'s `scr_centertime_off -= host_frametime` (HUD-3.2): a
     /// frame's time taken off the time the text is shown.
     pub fn advance(&mut self, frametime: f32) {
@@ -1427,8 +1462,14 @@ impl CenterPrint {
     }
 }
 
+mod hexen2;
 mod quakeworld;
 
+pub use self::hexen2::{
+    Armor, BAR_BUMP_HEIGHT, BAR_TOP_HEIGHT, BAR_TOTAL_HEIGHT, BarOutcome, BarState, BarValues,
+    Hexen2Bar, Hexen2Screen, INVENTORY_SLOTS, InfoStrings, Inventory, Lasted, Printed, PuzzleNames,
+    Showing, Story, TextBreaks,
+};
 pub use self::quakeworld::{
     Autocam, BarPlayer, Board, HudSwap, PingRequest, QuakeWorldBar, Rows, Sbar,
 };

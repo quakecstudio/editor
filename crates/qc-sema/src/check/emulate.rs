@@ -676,7 +676,8 @@ impl Checker<'_> {
         }
     }
 
-    /// A bit clear (`Emulation::Clear`): the `store` opcode when the target has it, else
+    /// A bit clear (`Emulation::Clear`): the `store` opcode when the target has it, its value
+    /// the target it cleared (DIFF-14.13), else
     /// `a - (a & b)` of the `and` and `sub` opcodes: `var_b = (a & b); op = SUB`, the subtraction
     /// emitted as any statement (`QCC_PR_StatementFlags` after the `break`).
     fn clear(
@@ -688,9 +689,11 @@ impl Checker<'_> {
     ) -> Result<Value, Fatal> {
         let target = self.env.target_at(span.start);
         if let Some(store) = store.filter(|&store| target.valid(store)) {
-            // The store opcode is not held by the intermediate layer yet.
+            // DIFF-14.13: the opcode clears the target in place, whose value is the cleared
+            // target; FTEQCC's is the mask.
             self.generate(store, span);
-            return Ok(replaced(store));
+            self.emission.last_temp = None;
+            return Ok(lhs.clone());
         }
         let masked = self.emit(and, lhs, rhs, span)?;
         self.generate(sub, span);

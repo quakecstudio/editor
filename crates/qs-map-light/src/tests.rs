@@ -845,14 +845,17 @@ fn to_bsp2(bytes: &[u8]) -> Vec<u8> {
         models: read
             .models
             .iter()
-            .map(|m| DiskModel {
-                mins: m.mins,
-                maxs: m.maxs,
-                origin: m.origin,
-                headnode: m.headnode,
-                visleafs: m.visleafs,
-                firstface: int(m.firstface),
-                numfaces: int(m.numfaces),
+            .map(|m| {
+                let [h0, h1, h2, h3, ..] = m.headnode;
+                DiskModel {
+                    mins: m.mins,
+                    maxs: m.maxs,
+                    origin: m.origin,
+                    headnode: [h0, h1, h2, h3],
+                    visleafs: m.visleafs,
+                    firstface: int(m.firstface),
+                    numfaces: int(m.numfaces),
+                }
             })
             .collect(),
     };

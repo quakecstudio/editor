@@ -12,6 +12,9 @@ use std::path::Path;
 use qs_pak::{Pak, PakError};
 use qs_vfs::HostFs;
 
+use crate::hexen2::{
+    DEMO_PAK0_MD5, OEM_PAK0_MD5, OEM_PAK2_MD5, REGISTERED_PAK0_MD5, REGISTERED_PAK1_MD5,
+};
 use crate::md5::{Md5, hex};
 
 /// Which release of the game a file belongs to.
@@ -21,6 +24,8 @@ pub enum Release {
     Original,
     /// The 2021 rerelease (FS-5).
     Rerelease,
+    /// Raven's Hexen II, its mission pack and HexenWorld (H2-9.3).
+    Hexen2,
 }
 
 /// A game file whose size and MD5 checksum have been published.
@@ -71,8 +76,26 @@ const fn row(
     }
 }
 
-/// `FS_KNOWN_FILES`: every file FS-6.2 identifies.
-pub static FS_KNOWN_FILES: [KnownFile; 15] = [
+/// A row of Raven's.
+const fn raven(
+    game_dir: &'static str,
+    name: &'static str,
+    size: u64,
+    md5: &'static str,
+    description: &'static str,
+) -> KnownFile {
+    KnownFile {
+        game_dir,
+        name,
+        release: Release::Hexen2,
+        size,
+        md5,
+        description,
+    }
+}
+
+/// `FS_KNOWN_FILES`: every file FS-6.2 identifies, Raven's last (H2-9.3).
+pub static FS_KNOWN_FILES: [KnownFile; 29] = [
     row(
         "id1",
         Release::Original,
@@ -178,6 +201,104 @@ pub static FS_KNOWN_FILES: [KnownFile; 15] = [
         101_636_600,
         "20eb6f63a2ef3f8a763b03dbdb1a33b1",
         "Rerelease Quake 64",
+    ),
+    raven(
+        "data1",
+        "pak0.pak",
+        22_704_056,
+        REGISTERED_PAK0_MD5,
+        "Hexen II 1.11",
+    ),
+    raven(
+        "data1",
+        "pak1.pak",
+        75_601_170,
+        REGISTERED_PAK1_MD5,
+        "Hexen II 1.11",
+    ),
+    raven(
+        "data1",
+        "pak2.pak",
+        17_742_721,
+        OEM_PAK2_MD5,
+        "Hexen II OEM (Matrox m3D bundle) 1.10",
+    ),
+    raven(
+        "portals",
+        "pak3.pak",
+        49_089_114,
+        "77ae298dd0dcd16ab12f4a68067ff2c3",
+        "Portal of Praevus expansion pack",
+    ),
+    raven(
+        "hw",
+        "pak4.pak",
+        10_780_245,
+        "88109ee385d9723ac5f1015e034a44dd",
+        "HexenWorld 0.14 to 0.15",
+    ),
+    raven(
+        "data1",
+        "pak0.pak",
+        27_750_257,
+        DEMO_PAK0_MD5,
+        "Hexen II demo 1.11",
+    ),
+    raven(
+        "data1",
+        "pak0.pak",
+        22_720_659,
+        OEM_PAK0_MD5,
+        "Hexen II OEM (Matrox m3D bundle) 1.10",
+    ),
+    raven(
+        "data1",
+        "pak0.pak",
+        21_714_275,
+        "b53c9391d16134cb3baddc1085f18683",
+        "Hexen II CD 1.03",
+    ),
+    raven(
+        "data1",
+        "pak1.pak",
+        76_958_474,
+        "9a2010aafb9c0fe71c37d01292030270",
+        "Hexen II CD 1.03",
+    ),
+    raven(
+        "data1",
+        "pak0.pak",
+        23_537_707,
+        "208643a09193dafbca4b851762479438",
+        "Hexen II demo 0.42",
+    ),
+    raven(
+        "data1",
+        "pak0.pak",
+        22_719_295,
+        "0477d62752fb6164a1761fa65b4dc384",
+        "Hexen II OEM (Matrox m3D) 1.08",
+    ),
+    raven(
+        "data1",
+        "pak2.pak",
+        17_739_969,
+        "404a93061049d09a82f609323f2695ae",
+        "Hexen II OEM (Matrox m3D) 1.08",
+    ),
+    raven(
+        "hw",
+        "pak4.pak",
+        10_678_369,
+        "c311a30ac8ee1f112019723b4fe42268",
+        "HexenWorld 0.11",
+    ),
+    raven(
+        "hw",
+        "pak4.pak",
+        3_357_888,
+        "7708da4323f668cf9c71f99315704baa",
+        "HexenWorld 0.09",
     ),
 ];
 

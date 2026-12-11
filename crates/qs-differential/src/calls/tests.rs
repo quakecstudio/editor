@@ -23,7 +23,7 @@ use qc_builtins::EngineProfile;
 use qc_codegen::compile_module;
 use qc_edict::system::{SYSTEM_FIELDS, SYSTEM_GLOBALS, SystemDefs};
 use qc_progs::opcode::Opcode;
-use qc_progs::{Game, Progs};
+use qc_progs::{Definitions, Progs};
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::Etype;
 use qc_vm::{ErrorKind, ServerState};
@@ -2273,7 +2273,7 @@ fn a_vkquake_world_runs_past_ids_runaway() {
 fn compile_quakeworld(source: &str) -> Vec<u8> {
     let defs = format!(
         "{}string(entity e, string key) infokey = #80;\nvoid(string e) error = #10;\n",
-        SystemDefs::of(Game::QuakeWorld).defs_source()
+        SystemDefs::of(Definitions::QuakeWorld).defs_source()
     );
     let entry = "void() main = {};\nvoid() StartFrame = {};\n\
         void() PlayerPreThink = {};\nvoid() PlayerPostThink = {};\nvoid() ClientKill = {};\n\

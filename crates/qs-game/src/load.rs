@@ -10,27 +10,32 @@ use qc_lno::LnoFile;
 use qc_progs::{Progs, ReadOptions};
 use qs_bsp::wads::{wad_files, wad_key};
 use qs_bsp::{
-    Bsp, BspLoader, BspVersion, ConsolePrint, FoundLit, LitChoice, PathId, VisFile, VisMiss,
-    ent_file_names, mod_load_lighting,
+    BSP_ENT_EXTENSION, Bsp, BspLoader, BspVersion, ConsolePrint, FoundLit, LitChoice, PathId,
+    VisFile, VisMiss, companion_name, ent_file_names, mod_load_lighting,
 };
 use qs_bytes::crc::crc_block;
 use qs_client::{
-    Client, DemoRecorder, Event, MENU_SAVEGAMES, ModelInfo, Models, QuakeWorld, Random,
+    BarTexts, ClassColors, Client, DemoRecorder, Event, Hexen2, Hexen2Bar, InfoStrings,
+    MENU_SAVEGAMES, ModelInfo, Models, PuzzleNames, QuakeWorld, Random,
 };
 use qs_mdl::mdl::Mdl;
 use qs_mdl::spr::Sprite;
 use qs_render::{
-    Camera, Degrees, Extras, Look, MapMesh, MeshBuilder, Palette, Pics, Placement, Play, Surface,
-    TextureFiles,
+    Camera, Degrees, Extras, Look, MapMesh, MeshBuilder, ModelGame, Palette, Pics, Placement, Play,
+    Surface, TextureFiles,
 };
 use qs_sim::debug::{Debugger, locate};
+use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::localization::{Localization, RRE_LOC_FILE};
 use qs_sim::quakeworld_client::Collision;
 use qs_sim::rerelease::patch_builtins;
 use qs_sim::spawn::LoadError;
-use qs_sim::{ClientId, HostState, LoadOptions, Room, SaveGame, SpawnParms, World, WorldError};
+use qs_sim::{
+    Arrival, ClientId, Hexen2Save, HostState, LoadOptions, ObjectiveMasks, Room, SaveGame,
+    SavedLevel, SpawnParms, World, WorldError,
+};
 use qs_vfs::zip::Zip;
-use qs_vfs::{Element, FS_GAMENAME, LoadedFile, QW_GAMENAME, StdFs, Vfs};
+use qs_vfs::{Element, FS_GAMENAME, LoadedFile, MissionPack, QW_GAMENAME, StdFs, Vfs};
 use qs_wad::MapWad;
 
 use crate::AXES;
@@ -50,7 +55,7 @@ const RAND_MULTIPLIER: u32 = 1_103_515_245;
 /// The step's increment.
 const RAND_INCREMENT: u32 = 12345;
 /// C's `RAND_MAX`, the mask of the value given.
-const RAND_MAX: u32 = 0x7fff_ffff;
+const RAND_MAX: u32 = qs_client::CLIENT_RAND_MAX.unsigned_abs();
 /// How far a viewpoint over a sky's middle rises (down) and looks, in units and degrees.
 const SKY_VIEW: (f32, f32) = (-160.0, -55.0);
 /// How far a viewpoint over water or a lit surface rises and looks down.
@@ -219,16 +224,16 @@ impl Describer {
         (self.rank)(name).and_then(|element| self.path_ids.get(element).copied())
     }
 
-    /// The `.ent` file's text QuakeSpasm's `Mod_LoadEntities` takes for the BSP `bsp_name`
-    /// whose entity lump is `lump`: the first of `<map>@<crc>.ent` and `<map>.ent` found, and
-    /// none when that one is from a game directory of lower priority than the BSP's, for the
-    /// second is then not tried (BSP-19.1, BSP-19.2); with the lines it prints on the way
+    /// The `.ent` file's text `search`'s `Mod_LoadEntities` takes for the BSP `bsp_name`
+    /// whose entity lump is `lump`: the first of [`EntSearch::names`] found, and none when
+    /// that one is from a game directory of lower priority than the BSP's, for the second is
+    /// then not tried (BSP-19.1, BSP-19.2, H2-10.4); with the lines it prints on the way
     /// (BSP-19.4).
-    fn external_entities(&self, bsp_name: &str, lump: &[u8]) -> EntFile {
+    fn external_entities(&self, search: EntSearch, bsp_name: &str, lump: &[u8]) -> EntFile {
         let mut printed = Vec::new();
         let mut found = None;
-        for name in ent_file_names(bsp_name, lump) {
-            printed.push((ConsolePrint::Verbose, format!("trying to load {name}")));
+        for name in search.names(bsp_name, lump) {
+            printed.push((search.trying(), format!("trying to load {name}")));
             if let Some(text) = self.read(&name) {
                 found = Some((name, text));
                 break;
@@ -334,6 +339,12 @@ impl Describer {
         client: &mut Client,
         map: &Bsp<'_>,
     ) -> Result<(), Error> {
+        // H2-22.7: Hexen II's models upload their skins by their flags.
+        play.model_game = if client.hexen2_state().is_some() {
+            ModelGame::Hexen2
+        } else {
+            ModelGame::Quake
+        };
         play.load_models(client.model_names(), &*self.read, &*self.rank)
             .map_err(|e| Error::Load(e.to_string()))?;
         // QW-14.13: the prediction clips against the level's brush models, `*n` the map's own
@@ -346,7 +357,7 @@ impl Describer {
             let Some(bytes) = (self.read)(name) else {
                 continue;
             };
-            if let Ok(bsp) = Bsp::read(&bytes, BspLoader::default()) {
+            if let Ok(bsp) = Bsp::read_format(&bytes, BspLoader::default(), map.format, &[]) {
                 collision.add_brush(index, &bsp);
             }
         }
@@ -378,7 +389,9 @@ impl Describer {
             .iter()
             .filter_map(|bytes| MapWad::read(bytes).ok())
             .collect();
-        let bsp = Bsp::read_with_wads(bytes, BspLoader::default(), &wads)
+        // H2-10.1: every BSP of the level in the world's map's format.
+        let format = world.bsp_format();
+        let bsp = Bsp::read_format(bytes, BspLoader::default(), format, &wads)
             .map_err(|e| Error::Load(e.message(&name)))?;
         let bsp = &bsp;
         let read = |name: &str| {
@@ -425,7 +438,7 @@ impl Describer {
         let mut next = placements.len();
         for (name, list) in &others {
             let bytes = read(name)?;
-            let other = Bsp::read(&bytes, BspLoader::default())
+            let other = Bsp::read_format(&bytes, BspLoader::default(), format, &[])
                 .map_err(|e| Error::Load(e.message(name)))?;
             let list: Vec<Placement> = list.iter().map(|(p, _)| *p).collect();
             let extras = Extras {
@@ -448,6 +461,35 @@ impl Describer {
             instances,
             printed,
         })
+    }
+}
+
+/// Whose `Mod_LoadEntities` looks for a map's `.ent` file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EntSearch {
+    /// QuakeSpasm's: `<map>@<crc>.ent`, then `<map>.ent`, each name a verbose line
+    /// (BSP-19.1, BSP-19.4).
+    QuakeSpasm,
+    /// uHexen2's: `<map>.ent` alone, its name a developer line (H2-10.4).
+    Hexen2,
+}
+
+impl EntSearch {
+    /// The names it tries for the BSP `bsp_name` whose entity lump is `lump`, in order.
+    fn names(self, bsp_name: &str, lump: &[u8]) -> Vec<String> {
+        match self {
+            Self::QuakeSpasm => ent_file_names(bsp_name, lump).to_vec(),
+            Self::Hexen2 => vec![companion_name(bsp_name, BSP_ENT_EXTENSION)],
+        }
+    }
+
+    /// How it prints each name it tries: QuakeSpasm's `Con_DPrintf2`, uHexen2's
+    /// `Con_DPrintf`.
+    const fn trying(self) -> ConsolePrint {
+        match self {
+            Self::QuakeSpasm => ConsolePrint::Verbose,
+            Self::Hexen2 => ConsolePrint::Developer,
+        }
     }
 }
 
@@ -674,6 +716,14 @@ impl Args {
                 }
                 acted
             }
+            HostAction::Save(name) if game.world().game() == qc_progs::Game::Hexen2 => {
+                self.save_hexen2(game, &name);
+                Acted::Stay
+            }
+            HostAction::Load(name) if game.world().game() == qc_progs::Game::Hexen2 => {
+                let acted = self.load_hexen2(game, &name, (demos, client));
+                Self::loaded_or_stayed(acted, game, (demos, client))
+            }
             HostAction::Save(name) => {
                 let path = self.save_path(&name);
                 game.console_line(&format!("Saving game to {}...\n", path.display()));
@@ -707,7 +757,7 @@ impl Args {
                     &save.map,
                     None,
                     Start::Kept(Box::new(host)),
-                    (Some(&save), None),
+                    (Some(&save), None, Entry::default()),
                     recorder,
                 ) {
                     Ok(loaded) => Acted::Load(Box::new(loaded)),
@@ -722,6 +772,108 @@ impl Args {
         }
     }
 
+    /// Hexen II's `Host_Savegame_f` (H2-16.8): the game saved to the directory `name` in the
+    /// game directory, its old `.gip` files removed, then each level the hub kept and
+    /// `info.dat` written; what fails is printed.
+    fn save_hexen2(&self, game: &mut Game, name: &str) {
+        let Some(save) = game.save_hexen2() else {
+            return;
+        };
+        let dir = self.hexen2_save_dir(name);
+        if std::fs::create_dir_all(&dir).is_err() {
+            game.console_line("Unable to create save directory\n");
+            return;
+        }
+        game.console_line(&format!("Saving game to {}...\n", dir.display()));
+        let written = Self::remove_gip_files(&dir).and_then(|()| {
+            save.files
+                .iter()
+                .try_for_each(|(file, text)| std::fs::write(dir.join(file), text))?;
+            std::fs::write(dir.join(HEXEN2_INFO), &save.info)
+        });
+        if written.is_err() {
+            game.console_line("Host_Savegame_f: The game could not be saved properly!\n");
+        }
+    }
+
+    /// Hexen II's `Host_Loadgame_f` (H2-16.8): `info.dat` and the `.gip` files of the
+    /// directory `name` read, the host's hub replaced by them, and the saved map loaded with
+    /// its level restored.
+    fn load_hexen2(
+        &self,
+        game: &mut Game,
+        name: &str,
+        (demos, client): (&mut Demos, &mut Client),
+    ) -> Acted {
+        let dir = self.hexen2_save_dir(name);
+        game.console_line(&format!("Loading game from {}...\n", dir.display()));
+        let Ok(info) = std::fs::read(dir.join(HEXEN2_INFO)) else {
+            game.console_line("Host_Loadgame_f: ERROR: couldn't open savefile\n");
+            return Acted::Stay;
+        };
+        let files = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let file = entry.file_name().into_string().ok()?;
+                let text = file
+                    .ends_with(".gip")
+                    .then(|| std::fs::read(entry.path()).ok())??;
+                Some((file, text))
+            })
+            .collect();
+        let save = Hexen2Save { info, files };
+        let masks =
+            ObjectiveMasks::from(client.hexen2_state().map_or_default(Hexen2::mission_pack));
+        let mut host = game.world().host_state();
+        let map = match host.load_hexen2_game(&save, masks) {
+            Ok(map) => map,
+            Err(error) => {
+                game.console_line(&format!("{error}\n"));
+                return Acted::Stay;
+            }
+        };
+        // `Host_Loadgame_f`: "`CL_Disconnect();`" first.
+        demos.before_level(Connection::New, game, client);
+        let entry = Entry {
+            spot: None,
+            arrival: Some(Arrival::Load),
+        };
+        match self.load_map(
+            &map,
+            None,
+            Start::Kept(Box::new(host)),
+            (None, None, entry),
+            Some(demos.recorder()),
+        ) {
+            Ok(loaded) => Acted::Load(Box::new(loaded)),
+            Err(error) => {
+                game.console_line(&format!("{error}\n"));
+                Acted::Stay
+            }
+        }
+    }
+
+    /// `FS_MakePath (FS_USERDIR, ..., name)`: a Hexen II saved game's directory, under the
+    /// game directory.
+    fn hexen2_save_dir(&self, name: &str) -> PathBuf {
+        let mut path = self.game_dir().into_os_string();
+        path.push("/");
+        path.push(name);
+        PathBuf::from(path)
+    }
+
+    /// `Host_RemoveGIPFiles (savename)`: every `.gip` file in `dir` removed.
+    fn remove_gip_files(dir: &Path) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)?.flatten() {
+            if entry.file_name().to_string_lossy().ends_with(".gip") {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
     /// Loads `next`, its spawning watched by `watched`'s breakpoints when given (WORLD-9.7);
     /// stays on this level when it does not load.
     fn next_level(
@@ -730,11 +882,15 @@ impl Args {
         watched: Option<Watched>,
         recorder: &mut DemoRecorder,
     ) -> Acted {
+        let entry = Entry {
+            spot: next.spot,
+            arrival: next.arrival,
+        };
         match self.load_map(
             &next.map,
             next.carried,
             Start::Kept(Box::new(next.host)),
-            (None, watched),
+            (None, watched, entry),
             Some(recorder),
         ) {
             Ok(loaded) => Acted::Load(Box::new(loaded)),
@@ -815,7 +971,7 @@ impl Args {
             &self.map,
             None,
             Start::New(startup),
-            (None, None),
+            (None, None, Entry::default()),
             Some(demos.recorder()),
         )?;
         // QW-15.8: what the startup printed is still shown after the level is read again.
@@ -827,7 +983,7 @@ impl Args {
                 &self.map,
                 None,
                 Start::Kept(Box::new(host)),
-                (None, None),
+                (None, None, Entry::default()),
                 Some(demos.recorder()),
             )?;
             for line in printed {
@@ -867,7 +1023,7 @@ impl Args {
         map: &str,
         carried: Option<SpawnParms>,
         host: Start,
-        (save, watched): (Option<&SaveGame>, Option<Watched>),
+        (save, watched, entry): (Option<&SaveGame>, Option<Watched>, Entry),
         recorder: Option<&mut DemoRecorder>,
     ) -> Result<Loaded, Error> {
         let map = map.to_owned();
@@ -882,16 +1038,31 @@ impl Args {
             .and_then(|values| <[f32; 4]>::try_from(values).ok());
         let look = self.look.look();
         let gamma = self.gamma.unwrap_or_else(|| look.gamma());
-        let (host, mut startup) = host.host_and_startup();
+        let (mut host, mut startup) = host.host_and_startup();
+        // H2-16.4: a level the hub kept is read before its map spawns, at the skill it was
+        // left at.
+        let kept_level = match (&entry.arrival, host.as_ref()) {
+            (Some(_), Some(host)) => host
+                .saved_level(&map)
+                .map(SavedLevel::read)
+                .transpose()
+                .map_err(|e| Error::Load(e.to_string()))?,
+            _ => None,
+        };
+        if let (Some(level), Some(host)) = (&kept_level, host.as_mut()) {
+            host.set_skill(level.skill);
+        }
         let gamedir = self.quake_world_gamedir(host.as_ref(), &mut startup);
         self.warn_after_startup(host.as_ref(), &mut startup);
-        // QW-15.1: QuakeWorld's search path, `id1`, `qw` and the gamedir; else Quake's.
+        // QW-15.1: QuakeWorld's search path, `id1`, `qw` and the gamedir; H2-8: Hexen II's,
+        // `data1` and the mission pack; else Quake's.
         let open = || -> Result<Vfs<StdFs>, Error> {
             match self.definition {
                 GameDefinition::Quake => Vfs::new(StdFs, &engine, "."),
                 GameDefinition::QuakeWorld => {
                     Vfs::quake_world(StdFs, &engine, ".", gamedir.as_deref())
                 }
+                GameDefinition::Hexen2 => Vfs::hexen2(StdFs, &engine, "."),
             }
             .map_err(|e| Error::Load(format!("{e:?}")))
         };
@@ -911,18 +1082,22 @@ impl Args {
             .with_gamma(gamma);
         let name = format!("maps/{map}.bsp");
         let bytes = read(&name)?;
-        let bsp =
-            Bsp::read(&bytes, BspLoader::default()).map_err(|e| Error::Load(e.message(&name)))?;
+        // H2-10.1: Hexen II's maps are BSP29 with eight hulls in each model.
+        let format = self.definition.bsp_format();
+        let bsp = Bsp::read_format(&bytes, BspLoader::default(), format, &[])
+            .map_err(|e| Error::Load(e.message(&name)))?;
         // QW-13.8: the map's `checksum2`, which a QuakeWorld client sends with `prespawn`.
         let map_checksum2 = bsp.map_checksums().checksum2;
-        // QW-1.1: QuakeWorld's server reads `qwprogs.dat`, and `progs.dat` without one.
-        let progs_name = if self.definition == GameDefinition::QuakeWorld
-            && vfs.find(b"qwprogs.dat").is_some()
-        {
-            "qwprogs.dat"
-        } else {
-            "progs.dat"
+        // QW-1.1: QuakeWorld's server reads `qwprogs.dat`, and `progs.dat` without one; H2-2.4:
+        // Hexen II's the one `maplist.txt` names for the map.
+        let progs_name = match self.definition {
+            GameDefinition::QuakeWorld if vfs.find(b"qwprogs.dat").is_some() => {
+                "qwprogs.dat".to_owned()
+            }
+            GameDefinition::Quake | GameDefinition::QuakeWorld => "progs.dat".to_owned(),
+            GameDefinition::Hexen2 => vfs.hexen2_progs(&map),
         };
+        let progs_name = progs_name.as_str();
         let mut progs_bytes = read(progs_name)?;
         // RRE-4.1: QuakeSpasm gives the rerelease's named functions their builtins as it loads the
         // progs, and RRE-4.2 its table then runs to 92.
@@ -973,20 +1148,42 @@ impl Args {
             rank: ranker()?,
             path_ids: vfs.path_ids(),
         };
-        // BSP-19.1: Quake's server spawns from the `.ent` file QuakeSpasm finds, and
-        // QuakeWorld's from the lump.
+        // BSP-19.1: Quake's server spawns from the `.ent` file QuakeSpasm finds, H2-10.4:
+        // Hexen II's from uHexen2's, and QuakeWorld's from the lump.
         let ent_file = match self.definition {
-            GameDefinition::Quake => Some(describer.external_entities(&name, bsp.entity_lump)),
+            GameDefinition::Quake => {
+                Some(describer.external_entities(EntSearch::QuakeSpasm, &name, bsp.entity_lump))
+            }
+            GameDefinition::Hexen2 => {
+                Some(describer.external_entities(EntSearch::Hexen2, &name, bsp.entity_lump))
+            }
             GameDefinition::QuakeWorld => None,
         };
         let (external_entities, ent_printed) =
             ent_file.map_or_default(|file| (file.text, file.printed));
+        // H2-6.1: only Hexen II's server loads strings.txt, and fails without a line of it.
+        let host_strings = match self.definition {
+            GameDefinition::Quake | GameDefinition::QuakeWorld => HostStrings::default(),
+            GameDefinition::Hexen2 => {
+                let bytes = vfs
+                    .load(HEXEN2_STRINGS.as_bytes())
+                    .ok()
+                    .flatten()
+                    .ok_or_else(|| {
+                        Error::Load("Host_LoadStrings: couldn't load strings.txt".to_owned())
+                    })?;
+                HostStrings::parse(&bytes.into_bytes()).map_err(|e| Error::Load(e.to_string()))?
+            }
+        };
+        // H2-23.2: the status bar reads the same lines, `Host_GetString`'s.
+        let bar_strings: Vec<Vec<u8>> = host_strings.lines().map(<[u8]>::to_vec).collect();
         let options = LoadOptions {
             external_entities,
             localization: text.map_or_default(|text| Localization::loc_load_file(&text)),
+            host_strings,
             builtins,
             carried,
-            registration: vfs.registration(),
+            edition: vfs.edition(),
             host,
             // PHYS-13.7: `COM_Path_f`'s lines, an archive with its count of files.
             search_path: vfs
@@ -1021,6 +1218,8 @@ impl Args {
             basedir: self.base_dir_name(),
             // QW-18.2: `snap`'s uploads, on the disk under the working directory.
             files: qs_sim::Files::new(Rc::new(DiskFiles)),
+            // H2-16.1: only Hexen II's level commands name a start spot.
+            startspot: entry.spot.clone(),
         };
         // BRIDGE-3.4, WORLD-9.4: the line of each statement, from the `.lno` beside the progs when
         // it is one for this progs (LNO-4.1).
@@ -1086,6 +1285,13 @@ impl Args {
                     .restore(&progs, save)
                     .map_err(|e| Error::Load(e.to_string()))?;
             }
+            // H2-16.7: a level of the unit is restored over the settled map, and its clients
+            // as they enter.
+            if let Some(arrival) = entry.arrival {
+                world
+                    .arrive(&progs, kept_level.as_ref(), arrival)
+                    .map_err(|e| Error::Load(e.to_string()))?;
+            }
             // QW-21.16: a QuakeWorld client connects itself once it is made.
             if world.game() != qc_progs::Game::QuakeWorld {
                 world.connect(&progs).map_err(failed)?;
@@ -1134,6 +1340,13 @@ impl Args {
                 &self.base_dir_name(),
             );
             client
+        } else if let qs_vfs::GameEdition::Hexen2 {
+            edition,
+            mission_pack,
+        } = vfs.edition()
+        {
+            // H2-18: Hexen II's client, reading protocol 19 with its edition's intermissions.
+            Client::hexen2(edition, mission_pack)
         } else {
             Client::new(played)
         };
@@ -1225,6 +1438,51 @@ impl Args {
                     .map_err(|e| Error::Load(e.to_string()))?;
             }
         }
+        if let Some(hexen2) = client.hexen2_state_mut() {
+            // H2-23.1: Hexen II's own font, which `Draw_Init` fails without.
+            pics.add_hexen2_conchars(&read(HEXEN2_CONCHARS)?, &palette)
+                .map_err(|e| Error::Load(e.to_string()))?;
+            // H2-23.9: the backtile around the view, which `Draw_Init` fails without too.
+            pics.add_hexen2_backtile(&read(HEXEN2_BACKTILE)?, &palette)
+                .map_err(|e| Error::Load(e.to_string()))?;
+            // H2-23.7: `CL_LoadPuzzleStrings`, nothing without the file.
+            let puzzles = read(HEXEN2_PUZZLES).map_or_else(
+                |_| PuzzleNames::default(),
+                |bytes| PuzzleNames::parse(&bytes),
+            );
+            // H2-23.2: the bar's pictures, each one `Draw_CachePic` would find.
+            for lmp in Hexen2Bar::pictures(&puzzles) {
+                if let Ok(bytes) = read(&lmp) {
+                    pics.add_lmp(&lmp, &bytes, &palette)
+                        .map_err(|e| Error::Load(e.to_string()))?;
+                }
+            }
+            // H2-24.5: the intermissions' pictures, their transparent index drawn white.
+            for lmp in Hexen2::intermission_pictures() {
+                if let Ok(bytes) = read(lmp) {
+                    pics.add_opaque_lmp(lmp, &bytes, &palette)
+                        .map_err(|e| Error::Load(e.to_string()))?;
+                }
+            }
+            // H2-24.4: `CL_LoadInfoStrings`, the mission pack's objectives, which it needs.
+            let objectives = match hexen2.mission_pack() {
+                MissionPack::Present => {
+                    InfoStrings::parse(&read(HEXEN2_OBJECTIVES).map_err(|_| {
+                        Error::Load("CL_LoadInfoStrings: couldn't load infolist.txt".to_owned())
+                    })?)
+                    .ok_or_else(|| {
+                        Error::Load("CL_LoadInfoStrings: no string lines found".to_owned())
+                    })?
+                }
+                MissionPack::Absent => InfoStrings::default(),
+            };
+            hexen2.set_bar_texts(BarTexts {
+                strings: bar_strings,
+                puzzles,
+                class_colors: read(HEXEN2_PLAYER_COLORS).ok().map(ClassColors::new),
+                objectives,
+            });
+        }
         // BSP-19.1: the client reads the world's keys from the text the server spawned.
         let mut play = Play::new(palette.clone(), pics, game.world().map_text());
         play.look = look;
@@ -1259,8 +1517,8 @@ impl Args {
                     Degrees::new(0.0),
                 )
             });
-        let bsp =
-            MapBsp::read(bytes.clone(), vis_file).map_err(|e| Error::Load(e.message(&name)))?;
+        let bsp = MapBsp::read(bytes.clone(), vis_file, format)
+            .map_err(|e| Error::Load(e.message(&name)))?;
         Ok(Loaded {
             map,
             mesh,
@@ -1370,6 +1628,30 @@ impl Start {
     }
 }
 
+/// A Hexen II saved game's description, beside its `.gip` files (H2-16.8).
+const HEXEN2_INFO: &str = "info.dat";
+
+/// Hexen II's strings file, `Host_LoadStrings`' `"strings.txt"` (H2-6.1).
+const HEXEN2_STRINGS: &str = "strings.txt";
+/// Hexen II's font, `Draw_Init`'s `char_texture` (H2-23.1).
+const HEXEN2_CONCHARS: &str = "gfx/menu/conchars.lmp";
+/// Hexen II's backtile, `Draw_Init`'s `draw_backtile` (H2-23.9).
+const HEXEN2_BACKTILE: &str = "gfx/menu/backtile.lmp";
+/// `CL_LoadPuzzleStrings`' file (H2-23.7).
+const HEXEN2_PUZZLES: &str = "puzzles.txt";
+/// `playerTranslation`, which `FindColor` reads (H2-23.6).
+const HEXEN2_PLAYER_COLORS: &str = "gfx/player.lmp";
+/// `infolist.txt`, the mission pack's objectives (H2-24.4).
+const HEXEN2_OBJECTIVES: &str = "infolist.txt";
+
+/// How a level is entered: Hexen II's start spot (H2-16.1) and how its clients come to a
+/// level the hub may keep (H2-16.7). The default is a level spawned anew with no spot.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Entry {
+    pub(crate) spot: Option<String>,
+    pub(crate) arrival: Option<Arrival>,
+}
+
 /// What QuakeWorld's `Host_Init` adds after its startup text (QW-15.11).
 const WARNCMD_ON: &[u8] = b"\ncl_warncmd 1\n";
 
@@ -1390,7 +1672,8 @@ pub(crate) fn load_failure(progs: &Progs<'_>, lines: &[i32], error: &WorldError)
         WorldError::Spawn(LoadError::Run(run)) | WorldError::Frame(run) => run,
         WorldError::Spawn(LoadError::Spawn(_))
         | WorldError::Progs(_)
-        | WorldError::MissingModel(_) => {
+        | WorldError::MissingModel(_)
+        | WorldError::Hub(_) => {
             return error.to_string();
         }
     };

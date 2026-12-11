@@ -19,6 +19,7 @@ fn walking() -> UserCmd {
         up: 2.0,
         buttons: 3,
         impulse: 9,
+        ..UserCmd::default()
     }
 }
 

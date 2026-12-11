@@ -16,6 +16,7 @@
 
 mod adversarial;
 mod harness;
+mod hexen2;
 mod host_errors;
 mod string_opcodes;
 mod vectors;
@@ -480,7 +481,7 @@ mod coverage {
     //! the statement it pins.
 
     use qc_edict::{EdictLayout, EdictStore};
-    use qc_progs::Game;
+    use qc_progs::Definitions;
     use qc_progs::{Progs, ReadOptions};
     use qc_types::Slot;
 
@@ -525,12 +526,12 @@ mod coverage {
     #[test]
     fn machine_error_display_forwards() {
         // A layout error: too few globals.
-        let layout_err = EdictLayout::new(105, 10, Game::Quake).unwrap_err();
+        let layout_err = EdictLayout::new(105, 10, Definitions::Quake).unwrap_err();
         let machine_err = MachineError::Layout(layout_err);
         assert_eq!(format!("{machine_err}"), layout_err.to_string());
         assert!(!machine_err.to_string().is_empty());
         // An edict error: maxclients out of range.
-        let layout = EdictLayout::new(105, 128, Game::Quake).unwrap();
+        let layout = EdictLayout::new(105, 128, Definitions::Quake).unwrap();
         let edict_err = EdictStore::new(layout, 17).unwrap_err();
         let machine_err2 = MachineError::Edict(edict_err);
         assert_eq!(format!("{machine_err2}"), edict_err.to_string());

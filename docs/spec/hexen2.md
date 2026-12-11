@@ -1,0 +1,2513 @@
+# Hexen II
+
+Prefix: `H2` (registered in [`README.md`](README.md)). IDs follow the rules there:
+never renumbered, never reused, withdrawn rather than deleted.
+
+Describes what Hexen II's engine does that id's WinQuake does not, as implemented by uHexen2,
+Hammer of Thyrion ([sezero/uhexen2](https://github.com/sezero/uhexen2) at commit
+`cdf6788628638b30fc5be9f739df5e547b381a03`), whose `engine/hexen2/` and `engine/h2shared/` files
+carry id's and Raven Software's copyright lines. Hexen II is a third game beside Quake and
+QuakeWorld, never a change to Quake's: where this spec is silent, Hexen II does what WinQuake
+does. Implemented by `crates/qc-progs` (`Game`), `crates/qc-edict` (`SystemDefs`), `crates/qc-vm`, `crates/qc-builtins`, `crates/qs-vfs` (`Vfs::hexen2`), `crates/qs-install` (`Title::Hexen2`) and `crates/qs-bsp` (`BspFormat::Hexen2`) for L-91
+([#1171](https://github.com/quakecstudio/editor/issues/1171)); the sections that follow the
+program file and its system definitions are added as the port reaches them.
+
+## H2-1 The program file and its system definitions
+
+**Source:** `engine/h2shared/pr_edict.c`, `PR_LoadProgs`; `engine/hexen2/progdefs.h`,
+`globalvars_v103_t`, `globalvars_v111_t`, `globalvars_v112_t`, `entvars_t`, `PROGS_V103_CRC`,
+`PROGS_V111_CRC`, `PROGS_V112_CRC`; `common/pr_comp.h`, `PROG_VERSION_V6`, `PROG_VERSION_V7`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`).
+
+Hexen II's game code is HexenC compiled to Quake's version 6 format (PROGS-3), against one of
+three sets of system definitions, which the header CRC names.
+
+### Behaviour
+
+- **H2-1.1** The header CRC names the system definitions, and any other fails: `switch
+  (progs->crc) { case PROGS_V103_CRC: def = globals_v103; progvstr = "H2/v1.03"; ... case
+  PROGS_V111_CRC: def = globals_v111; progvstr = "H2/v1.11"; ... case PROGS_V112_CRC: def =
+  globals_v112; progvstr = "H2MP/v1.12"; ... default: Host_Error ("Unexpected crc ( %d ) for %s",
+  progs->crc, progname); }`, with `#define PROGS_V103_CRC 14046`, `#define PROGS_V111_CRC 38488`
+  and `#define PROGS_V112_CRC 26905`. So Quake's 5927 (PROGS-3.2) is refused by Hexen II's
+  engine, and each of Hexen II's three by Quake's.
+- **H2-1.2** The header version is 6 or 7, `case PROG_VERSION_V6: ... case PROG_VERSION_V7:
+  ... default: Host_Error ("%s is of unsupported version (%d, should be %d or %d)", ...)`. A
+  version 7 file's header is version 6's fifteen fields, and its statements and definitions are
+  32-bit with a 16-bit pad first: `typedef struct statement_v7_s { unsigned short pad; unsigned
+  short op; int a, b, c; } dstatement_v7_t;` (16 bytes) and `typedef struct { unsigned short
+  pad; unsigned short type; int ofs; int s_name; } ddef_v7_t;` (12 bytes), little-endian, so
+  each op and each type is the high half of its record's first 32-bit word. FTEQCC writes the
+  layout as version 7 with its 92-byte header and `secondaryversion` `UH27` (FTE-24.5), whose
+  first fifteen fields are these; qc-progs reads it by that `secondaryversion`. Source for the
+  records: `common/pr_comp.h`.
+- **H2-1.3** The system globals are those of the version's `globalvars_t`, from slot 28:
+  `self` to `deathmatch` as Quake's start (EDICT-2.1) less `newmis`, then `randomclass` (since
+  v1.09, so not in v1.03's), `coop`, `teamplay`, `cl_playerclass` (only v1.12's), `serverflags`
+  to `done_precache`, the sixteen parms with `parm3` a string after `parm16` and the other
+  fifteen floats in order, `v_forward` to `msg_entity` as Quake's, then `cycle_wrapped`,
+  `crouch_cnt`, `modelindex_assassin` to `modelindex_necromancer` (not in v1.12's),
+  `modelindex_sheep`, `num_players`, `exp_mult`, and the functions `main`, `StartFrame`,
+  `PlayerPreThink`, `PlayerPostThink`, `ClientKill`, `ClientConnect`, `PutClientInServer`,
+  `ClientReEnter`, `ClientDisconnect` and `ClassChangeWeapon`. The table below gives each
+  version's slots.
+- **H2-1.4** The system fields are the 166 of `entvars_t`, slots 0 to 165, the same in every
+  version; a mod's own fields follow from slot 166. The table below gives them.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `PROGS_UHEXEN2_SECONDARY` | `0x37324855`, `UH27` | fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`, `engine/qclib/pr_comp.h`, `PROG_SECONDARYUHEXEN2` |
+| `H2_PROGS_V103_CRC` | 14046 | `engine/hexen2/progdefs.h`, `PROGS_V103_CRC` |
+| `H2_PROGS_V111_CRC` | 38488 | `engine/hexen2/progdefs.h`, `PROGS_V111_CRC` |
+| `H2_PROGS_V112_CRC` | 26905 | `engine/hexen2/progdefs.h`, `PROGS_V112_CRC` |
+
+| Global | v1.03 | v1.11 | v1.12 |
+| --- | --- | --- | --- |
+| `self` to `deathmatch` | 28 to 36 | 28 to 36 | 28 to 36 |
+| `randomclass` | none | 37 | 37 |
+| `coop`, `teamplay` | 37 to 38 | 38 to 39 | 38 to 39 |
+| `cl_playerclass` | none | none | 40 |
+| `serverflags` to `crouch_cnt` | 39 to 86 | 40 to 87 | 41 to 88 |
+| `modelindex_assassin` to `modelindex_necromancer` | 87 to 90 | 88 to 91 | none |
+| `modelindex_sheep` to `ClassChangeWeapon` | 91 to 103 | 92 to 104 | 89 to 101 |
+
+`self` to `deathmatch` are `self`, `other`, `world`, `time`, `frametime`, `force_retouch`,
+`mapname`, `startspot` and `deathmatch`; `serverflags` to `crouch_cnt` are `serverflags`,
+`total_secrets`, `total_monsters`, `found_secrets`, `killed_monsters`, `chunk_cnt`,
+`done_precache`, `parm1`, `parm2`, `parm4` to `parm16`, `parm3`, `v_forward`, `v_up`,
+`v_right`, `trace_allsolid`, `trace_startsolid`, `trace_fraction`, `trace_endpos`,
+`trace_plane_normal`, `trace_plane_dist`, `trace_ent`, `trace_inopen`, `trace_inwater`,
+`msg_entity`, `cycle_wrapped` and `crouch_cnt`, each vector three slots.
+
+| Fields | Slots |
+| --- | --- |
+| `modelindex`, `absmin`, `absmax`, `ltime`, `movetype`, `solid`, `origin`, `oldorigin`, `velocity`, `angles`, `avelocity`, `punchangle` | 0 to 27 |
+| `classname`, `model`, `frame`, `skin`, `effects`, `scale`, `drawflags`, `abslight`, `mins`, `maxs`, `size`, `hull`, `touch`, `use`, `think`, `blocked`, `nextthink`, `groundentity`, `stats_restored`, `frags`, `weapon`, `weaponmodel`, `weaponframe`, `health`, `max_health`, `playerclass` | 28 to 59 |
+| `bluemana`, `greenmana`, `max_mana`, `armor_amulet`, `armor_bracer`, `armor_breastplate`, `armor_helmet`, `level`, `intelligence`, `wisdom`, `dexterity`, `strength`, `experience`, `ring_flight`, `ring_water`, `ring_turning`, `ring_regeneration`, `haste_time`, `tome_time`, `puzzle_inv1` to `puzzle_inv8`, `experience_value`, `items`, `takedamage`, `chain`, `deadflag` | 60 to 91 |
+| `view_ofs`, `button0`, `button1`, `button2`, `impulse`, `fixangle`, `v_angle`, `idealpitch`, `idealroll`, `hoverz`, `netname`, `enemy`, `flags`, `flags2`, `artifact_flags`, `colormap`, `team`, `light_level`, `teleport_time`, `armortype`, `armorvalue`, `waterlevel`, `watertype`, `friction`, `ideal_yaw`, `yaw_speed`, `goalentity`, `spawnflags`, `target`, `targetname`, `dmg_take`, `dmg_save`, `dmg_inflictor`, `owner`, `movedir` | 92 to 132 |
+| `message`, `soundtype`, `noise`, `noise1` to `noise3`, `rings`, `rings_active`, `rings_low`, `artifacts`, `artifact_active`, `artifact_low`, `hasted`, `inventory`, `cnt_torch`, `cnt_h_boost`, `cnt_sh_boost`, `cnt_mana_boost`, `cnt_teleport`, `cnt_tome`, `cnt_summon`, `cnt_invisibility`, `cnt_glyph`, `cnt_haste`, `cnt_blast`, `cnt_polymorph`, `cnt_flight`, `cnt_cubeofforce`, `cnt_invincibility`, `cameramode`, `movechain`, `chainmoved`, `string_index` | 133 to 165 |
+
+Each field takes one slot in that order, a vector three (`absmin`, `absmax`, `origin`,
+`oldorigin`, `velocity`, `angles`, `avelocity`, `punchangle`, `mins`, `maxs`, `size`,
+`view_ofs`, `v_angle`, `movedir`).
+
+### Test vectors
+
+Hexen II 1.11's `data1/PROGS.DAT` and `data1/PROGS2.DAT` (GOG), read on 2026-12-09: header
+version 6, CRC 38488, 392 entity fields; their global definitions put `self` at 28,
+`randomclass` at 37, `modelindex_assassin` at 88 and `ClassChangeWeapon` at 104, and their field
+definitions `playerclass` at 59, `movedir` at 130 and `string_index` at 165, every system name
+at the slot the tables above give. The files are game data and are not in the repository;
+`cargo xtask hexen2 <data1>` checks them on a local install.
+
+Our compiler, given each version's definitions in order on FTEQCC's Hexen II target
+(FTE-24.6), writes 14046, 38488 and 26905: HCC's `PR_WriteProgdefs` text (`utils/hcc/hcc.c`)
+of each table's names, types and order has those CRCs.
+
+## H2-2 The server's limits and settings
+
+**Source:** `engine/hexen2/quakedef.h`, `MAX_EDICTS`, `MAX_CLIENTS`; `engine/h2shared/pr_edict.c`,
+`ED_Alloc`, `PR_GetProgFilename`, `max_temp_edicts`; `engine/h2shared/progs.h`,
+`USE_MULTIPLE_PROGS`; `engine/h2shared/pr_cmds.c`, `pr_builtin`, `pr_numbuiltins`;
+`engine/hexen2/host.c`, `Host_InitLocal`'s settings; `engine/hexen2/sv_main.c`,
+`SV_SpawnServer` (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`).
+
+### Behaviour
+
+- **H2-2.1** The edict array holds `#define MAX_EDICTS 600` edicts, as Quake's (LIMIT-6), and
+  `ED_Alloc` with none free fails as Quake's does (EDICT-6.2): `if (i == MAX_EDICTS) {
+  SV_Edicts("edicts.txt"); Host_Error ("%s: no free edicts", __thisfunc__); }`, the
+  `edicts.txt` dump a debugging aid we do not write. Its search for a free edict starts after
+  the client slots and `max_temp_edicts`' (`"30"`) temporary edicts: `for (i = SV_MAXCLIENTS +
+  1 + max_temp_edicts.integer; i < sv.num_edicts; i++)`, which `SV_SpawnServer` makes the first
+  `sv.num_edicts = svs.maxclients + 1 + max_temp_edicts.integer;`.
+- **H2-2.2** A server has at most `#define MAX_CLIENTS 16` client slots, as Quake's
+  (EDICT-5.1), `maxclients` of them after the world.
+- **H2-2.3** The builtin table has 114 entries: `PF_Fixme` at 0, the builtins 1 to 106 ending
+  with `PF_StopSound`, and seven more `PF_Fixme` (`#ifdef QUAKE2 ... #else PF_Fixme, ...
+  #endif`), `const int pr_numbuiltins = Q_COUNTOF(pr_builtin);`, so a builtin number must be
+  below 114.
+- **H2-2.4** The server loads `progs.dat` (`static const char def_progname[] = "progs.dat";`)
+  unless `maplist.txt`, from a search path no lower than `progs.dat`'s, names another for the
+  map: its first line is a count, and each line after is a map name, spaces, and a program
+  file, the first whose map name is the server's, compared without case, giving its file
+  (`USE_MULTIPLE_PROGS`, "The boss levels used this trick in original Hexen II"). The list is
+  read with `FS_fgets (build, sizeof(build), &FH)` into `char build[256]`, so a line longer
+  than 255 bytes is read as two; the count is `atoi(build)`, and `if (entries <= 0)` the list
+  names nothing, nor does it when a line is missing before the count is read. Each entry is
+  cut at its first `'\r'` or `'\n'`, its tabs made spaces, its trailing spaces dropped down to
+  but not including its first byte (`while (--test > &build[0])`), and split at its first
+  space, `strchr(build, ' ')`; an entry with none is passed over. The file is the rest after
+  the spaces, `q_strlcpy(finalprogname, test, sizeof(finalprogname))` into
+  `finalprogname[MAX_QPATH]`, so at most 63 bytes. A `maplist.txt` whose game directory's
+  `path_id` is below `progs.dat`'s is ignored, `"ignored %s from a gamedir with lower
+  priority\n"`.
+- **H2-2.5** The settings a progs reads by `cvar` include Quake's `skill` (`"1"`),
+  `deathmatch`, `coop` and `teamplay` (`"0"`), and `randomclass` (`"0"`): `cvar_t randomclass
+  = {"randomclass", "0", CVAR_NONE};`. `engine/h2shared/quakefs.c` adds `cvar_t oem = {"oem",
+  "0", CVAR_ROM};` and `cvar_t registered = {"registered", "0", CVAR_ROM};`, which it sets to
+  `"1"` when it finds the registered or the Matrox OEM copy's paks; both start at `"0"`.
+  `engine/hexen2/sv_main.c` adds the effect settings `cvar_t sv_ce_scale = {"sv_ce_scale",
+  "0", CVAR_ARCHIVE};` and `cvar_t sv_ce_max_size = {"sv_ce_max_size", "0", CVAR_ARCHIVE};`
+  (H2-7.3).
+
+## H2-3 The VM
+
+**Source:** `engine/h2shared/pr_exec.c`, `PR_ExecuteProgram`, `EnterFunction`, `pr_opnames`,
+`MAX_STACK_DEPTH`; `common/pr_comp.h`, the `OP_` enum; `engine/hexen2/quakedef.h`,
+`HX_FRAME_TIME` (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`).
+
+Hexen II's VM is id's (VM-1 to VM-19) with 39 more opcodes, a deeper call stack, its own
+`STATE` and arguments passed in a `CALL`'s operands. In what follows a, b and c are the
+statement's operands as in `vm.md`, `OFS_PARM0` is slot 4 and `OFS_PARM1` slot 7.
+
+### Behaviour
+
+- **H2-3.1** Opcodes 66 to 104 are Hexen II's, in `common/pr_comp.h`'s order: `OP_MULSTORE_F`,
+  `OP_MULSTORE_V`, `OP_MULSTOREP_F`, `OP_MULSTOREP_V`, `OP_DIVSTORE_F`, `OP_DIVSTOREP_F`,
+  `OP_ADDSTORE_F`, `OP_ADDSTORE_V`, `OP_ADDSTOREP_F`, `OP_ADDSTOREP_V`, `OP_SUBSTORE_F`,
+  `OP_SUBSTORE_V`, `OP_SUBSTOREP_F`, `OP_SUBSTOREP_V`, `OP_FETCH_GBL_F`, `OP_FETCH_GBL_V`,
+  `OP_FETCH_GBL_S`, `OP_FETCH_GBL_E`, `OP_FETCH_GBL_FNC`, `OP_CSTATE`, `OP_CWSTATE`,
+  `OP_THINKTIME`, `OP_BITSET`, `OP_BITSETP`, `OP_BITCLR`, `OP_BITCLRP`, `OP_RAND0`, `OP_RAND1`,
+  `OP_RAND2`, `OP_RANDV0`, `OP_RANDV1`, `OP_RANDV2`, `OP_SWITCH_F`, `OP_SWITCH_V`,
+  `OP_SWITCH_S`, `OP_SWITCH_E`, `OP_SWITCH_FNC`, `OP_CASE`, `OP_CASERANGE`. FTEQCC numbers
+  them the same. An opcode above 104 fails as VM-3.4's does (`default: ... PR_RunError("Bad
+  opcode %i", st->op);`); a Quake or QuakeWorld program still fails above 65.
+- **H2-3.2** The call stack is 64 deep (`#define MAX_STACK_DEPTH 64 /* was 32 */`), entering a
+  function failing with `stack overflow` when the depth reaches it, as VM-15.1. A run fails
+  with `runaway loop error` at its 100001st statement (`if (++profile > 100000)`), one later
+  than id's (LIMIT-4.1). Two messages differ from id's: a builtin number not below the table's
+  prints it, `PR_RunError("Bad builtin call number %d", i)` with `i = -newf->first_statement`,
+  and a full local stack names `EnterFunction`, `PR_RunError ("%s: locals stack overflow",
+  __thisfunc__)`.
+- **H2-3.3** `CALL1` to `CALL8` pass their first two arguments in operands b and c, before
+  anything else the call does, even for a null function: `case OP_CALL2: ... VectorCopy(c->vector,
+  G_VECTOR(OFS_PARM1)); case OP_CALL1: VectorCopy(b->vector, G_VECTOR(OFS_PARM0)); case
+  OP_CALL0: ...`, falling through from `OP_CALL8`. So `CALL2` and above copy c's three slots to
+  `OFS_PARM1` and then b's to `OFS_PARM0`, `CALL1` only b's, `CALL0` nothing; each copy goes
+  slot by slot, x first. The rest of the call is VM-14's.
+- **H2-3.4** `STATE` sets `self`'s `nextthink` to `(float)((double)time + 0.05)`
+  (`HX_FRAME_TIME`), then its `frame` to a whatever `frame` holds, then its `think` to b:
+  `ed->v.nextthink = *sv_globals.time + HX_FRAME_TIME; ed->v.frame = a->_float; ed->v.think =
+  b->function;`. Unlike VM-17.2 it writes the frame even when it is equal.
+- **H2-3.5** `OP_CSTATE` and `OP_CWSTATE` step `self`'s `frame` and `weaponframe` respectively.
+  Each sets `nextthink` as H2-3.4 does, `think` to the running function's index (`ed->v.think
+  = pr_xfunction - pr_functions;`) and the global `cycle_wrapped` to 0.0, then reads a and b as
+  ints, `startFrame = (int)a->_float; endFrame = (int)b->_float;` (VM-9.1's conversion). With
+  `startFrame <= endFrame` it counts up: a frame below `startFrame` or above `endFrame` becomes
+  `startFrame`; otherwise it adds 1.0 and, past `endFrame`, sets `cycle_wrapped` to 1.0 and
+  becomes `startFrame`. Otherwise it counts down the same way: a frame above `startFrame` or
+  below `endFrame` becomes `startFrame`; otherwise it subtracts 1.0 and, below `endFrame`, wraps
+  to `startFrame`. Each comparison is the float frame against the int converted to float, so a
+  NaN frame steps to NaN. A `self` that names no edict is undefined in the C (`PROG_TO_EDICT`
+  unchecked); this spec fails it as VM-17.4 does.
+- **H2-3.6** `OP_THINKTIME` sets entity a's `nextthink` to `time + b`, a float sum: `ed->v.nextthink
+  = *sv_globals.time + b->_float;`. On the world while the server is active it fails with
+  `assignment to world entity`, as `ADDRESS` does (VM-12.2). An a that names no edict is
+  undefined in the C; this spec fails it.
+- **H2-3.7** The `RAND` opcodes write `OFS_RETURN` from the engine's `rand()`, each draw scaled to
+  a double from 0 to 1 by `rand() * (1.0 / RAND_MAX)`. `OP_RAND0` writes the draw, `OP_RAND1`
+  the draw times a, and `OP_RAND2` `a + draw * (b - a)` when `a < b`, else `b + draw * (a - b)`,
+  the difference a float and the rest doubles, each result rounded to a float. `OP_RANDV0`,
+  `OP_RANDV1` and `OP_RANDV2` do the same for each component of a vector, x first, one draw per
+  component, each component of a and b read after the one before it is written. `RAND_MAX` is
+  the C library's; this spec takes `H2_RAND_MAX`, the 15-bit draw the mock engine makes
+  (DIFF-6.2), as the C library Raven built Hexen II with has. A host with no `rand()` fails the
+  opcode.
+- **H2-3.8** The stores write their result back to b, or through the pointer in b as
+  `STOREP` does (VM-12.4, VM-12.5), and the pointer forms to c too:
+  - `MULSTORE_F`, `DIVSTORE_F`, `ADDSTORE_F`, `SUBSTORE_F`: `b = b * a`, `b / a`, `b + a`,
+    `b - a`, on floats.
+  - `MULSTORE_V`: `b[i] *= a` for each component of b in turn, a read again each time.
+  - `ADDSTORE_V`, `SUBSTORE_V`: `b[i] = b[i] + a[i]` or `b[i] - a[i]`, component by component.
+  - `MULSTOREP_F`, `DIVSTOREP_F`, `ADDSTOREP_F`, `SUBSTOREP_F`: `c = (*b = *b op a)`.
+  - `ADDSTOREP_V`, `SUBSTOREP_V`: `c[i] = (*b[i] = *b[i] op a[i])`, component by component.
+  - `MULSTOREP_V` multiplies each of the three field slots by a but writes every result to c's
+    x: `c->vector[0] = (ptr->vector[0] *= a->_float); c->vector[0] = (ptr->vector[1] *=
+    a->_float); c->vector[0] = (ptr->vector[2] *= a->_float);`, so c's x ends as the z result
+    and its y and z are not written.
+  - `BITSET` and `BITCLR`: `b = (int)b | (int)a` and `b = (int)b & ~((int)a)`, back to a
+    float; `BITSETP` and `BITCLRP` the same on the field the pointer in b names, with nothing
+    written to c.
+- **H2-3.9** `OP_FETCH_GBL_F`, `_S`, `_E` and `_FNC` copy element `(int)b` of the global array at
+  a to c, and `OP_FETCH_GBL_V` the three slots of vector element `(int)b`, at `a + 3 * (int)b`.
+  The array's last index is the int in the slot before it: `if (i < 0 || i > G_INT(st->a - 1))
+  PR_RunError("array index out of bounds: %d", i);`.
+- **H2-3.10** A run's switch starts unset; it is a local of `PR_ExecuteProgram`, so a nested run
+  (VM-18) has its own (`int case_type = -1; float switch_float = 0;`). `OP_SWITCH_F` sets it to
+  a's float and jumps by b, as `IF` does (VM-13). `OP_SWITCH_V`, `_S`, `_E` and `_FNC` fail with
+  `<name> not done yet!`, the name from `pr_opnames` such as `OP_SWITCH_V`, so they never set
+  it. `OP_CASE` jumps by b when the switched float equals a, an exact float comparison, and
+  `OP_CASERANGE` by c when it is from a to b, inclusive. With the switch unset `OP_CASE` fails
+  with `fucked case!` and `OP_CASERANGE` with `caserange fucked!`; uHexen2's `OP_CASE for %s
+  not done yet!` cannot be reached, since only `OP_SWITCH_F` sets the switch.
+
+- **H2-3.11** A version 6 program's operands are read zero-extended: `PR_ConvertV6Stmts`
+  converts each with `v7ptr->a = (unsigned short)LittleShort(v6ptr->a);`, and so b and c,
+  "if we sign-extend them, most of the code will not work - we will have negative array
+  offsets in PR_ExecuteProgram()". Hexen II 1.11's `PROGS.DAT` has 49,080 globals, so its
+  operands reach past slot 32767, which Quake's VM, reading them signed, cannot (VM-1.4). A
+  jump's offset is sign-extended back, `if (is_progs_v6) jump_ofs = (signed short)jump_ofs;`:
+  `GOTO`'s a, `IF`'s, `IFNOT`'s, `OP_SWITCH_F`'s and `OP_CASE`'s b, and `OP_CASERANGE`'s c.
+  uHexen2's version 7 programs (H2-1.2) store 32-bit operands and are read as stored.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `H2_LIMIT_MAX_STACK_DEPTH` | 64 | `pr_exec.c`, `MAX_STACK_DEPTH` |
+| `H2_LIMIT_RUNAWAY` | 100001 | `pr_exec.c`, `++profile > 100000`, in LIMIT-4.1's terms |
+| `H2_FRAME_TIME` | 0.05, a double | `quakedef.h`, `HX_FRAME_TIME` |
+| `H2_RAND_MAX` | 0x7fff | the mock engine's draw (DIFF-6.2) |
+
+### Test vectors
+
+`crates/qc-vm/src/tests/hexen2.rs` runs each opcode on a hand-built Hexen II 1.11 program, with
+its system globals and fields where H2-1 puts them.
+
+## H2-4 The builtins
+
+**Source:** `engine/h2shared/pr_cmds.c`, `pr_builtin` and the `PF_` functions it names;
+`engine/h2shared/mathlib.h`, `DotProductDBL`, `VectorLengthDBL`, `M_PI`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`), against id's
+`WinQuake/pr_cmds.c` at the commit in `builtins.md`.
+
+### Behaviour
+
+- **H2-4.1** Hexen II's table (H2-2.3) keeps id's builtin at 1 to 4, 6 to 32, 34 to 41, 43 to
+  49, 51 to 59, 67 to 70, 72 to 74, 77 and 78, under id's name (`SV_MoveToGoal` at 67), and
+  has its own at 5 (`lightstylestatic`), 33 (`tracearea`), 42 (`particle2`), 50 (`vhlen`), 60
+  (`dprintf`), 61 (`Cos`), 62 (`Sin`), 63 (`AdvanceFrame`), 64 (`dprintv`), 65
+  (`RewindFrame`), 66 (`setclass`), 71 (`lightstylevalue`), 75 and 76 (`precache_model2`,
+  `precache_sound2`), and 79 to 106 (`plaque_draw`, `rain_go`, `particleexplosion`,
+  `movestep`, `advanceweaponframe`, `sqrt`, `particle3`, `particle4`, `setpuzzlemodel`,
+  `starteffect`, `endeffect`, `precache_puzzle_model`, `concatv`, `GetString`, `SpawnTemp`,
+  `v_factor`, `v_factorrange`, `precache_sound3`, `precache_model3`, `precache_file`,
+  `matchAngleToSlope`, `updateInfoPlaque`, `precache_sound4`, `precache_model4`,
+  `precache_file`, `doWhiteFlash`, `UpdateSoundPos`, `StopSound`); 0, 39 and 107 to 113 are
+  `PF_Fixme`. Of the builtins id's table also has, 26 have id's body word for word
+  (`setorigin`, `vectoyaw`, `Spawn`, `bprint`, `dprint`, `coredump`, `traceon`, `traceoff`,
+  `eprint`, `floor`, `ceil`, `checkbottom`, `pointcontents`, `fabs`, `nextent`, `particle`,
+  `vectoangles`, the eight `Write` builtins and `precache_file`); each other is id's where
+  this spec does not say otherwise.
+- **H2-4.2** The math builtins round as uHexen2 writes them, `float` operations in floats and a
+  `double` making the expression double, each result rounded to a float:
+  - `random` (7) is `rand() * (1.0 / RAND_MAX)`, with `RAND_MAX` the `H2_RAND_MAX` of H2-3.7,
+    where id's is `(rand() & 0x7fff) / ((float)0x7fff)`; the two give the same float for every
+    draw from 0 to `H2_RAND_MAX`, so Hexen II's `random` is id's (BUILTIN-6.6).
+  - `normalize` (9) and `vlen` (12) take the length in doubles, `VectorLengthDBL`, "so that 64
+    bit/sse2 builds' precision matches that of x87": each component made a double before it
+    is squared; `normalize` gives 0 for a zero length and otherwise multiplies each component
+    by the double `1 / length`.
+  - `rint` (36) adds or subtracts the double 0.1, not 0.5, before truncating: `(f > 0) ?
+    (int)(f + 0.1) : (int)(f - 0.1)`, so 2.5 is 2 and 2.95 is 3.
+  - `vhlen` (50) is the length of x and y, `sqrt((double)x * x + (double)y * y)`.
+  - `Cos` (61) and `Sin` (62) take degrees: `angle = angle * M_PI * 2 / 360;` stored in a
+    float, then the double `cos` or `sin` of it.
+  - `sqrt` (84) is the double square root of its float.
+  - `concatv(v, range)` (91) holds each component of v between `-range` and `range`, testing
+    the low bound first.
+  - `v_factor(f)` (94) is `v_right * f_x + v_forward * f_y + v_up * f_z`, each component a
+    float sum from the left.
+  - `v_factorrange(min, max)` (95) draws a factor component by component, x first,
+    `(max - min) * num + min` in floats with `num` a `random` draw rounded to a float, and
+    returns `v_factor` of it.
+- **H2-4.3** `remove(e)` (15), `PF_Remove`, frees no world and no client: `if (ed ==
+  sv.edicts)` and then `i = NUM_FOR_EDICT(ed); if (i <= SV_MAXCLIENTS)` each print a developer
+  message ("Tried to remove the world at %s in %s!", "Tried to remove a client ...") and
+  return; any other edict goes to `ED_Free` as id's does.
+- **H2-4.4** `findradius(org, rad)` (22), `PF_findradius`, squares `rad` in a float (`rad *=
+  rad;`) and for each edict that is not free and not `SOLID_NOT` takes `d = org[i] -
+  (ent->v.origin[i] + (ent->v.mins[i] + ent->v.maxs[i]) * 0.5)` axis by axis, x first, in
+  doubles stored in the float `d`, summing `d * d` in the float `lensq`; the edict is skipped
+  as soon as `lensq > rad`. There is no square root, so an edict id's `Length (eorg) > rad`
+  would keep can be dropped and the other way about, and an edict with a NaN distance stays in.
+  The chain is linked as id's is.
+- **H2-4.5** `ftos` (26) and `vtos` (27) format as id's do but write into the next of 16
+  buffers, `pr_string_temp[(STRINGTEMP_BUFFERS-1) & ++pr_string_tempindex]` with
+  `STRINGTEMP_BUFFERS` 16 and a `byte` index: the first call writes buffer 1, and a result
+  keeps its text until the sixteenth call after it, where id's keeps it until the next call.
+- **H2-4.6** `lightstyle(style, value)` (35), `PF_lightstyle`, reads both arguments and then
+  ends the server for a style outside the array, `if (style < 0 || style >= MAX_LIGHTSTYLES)
+  Host_Error("%s: style = %d", __thisfunc__, style);`, so the message is `PF_lightstyle: style
+  = n`; id's does not check.
+- **H2-4.7** `ChangeYaw()` (49), `PF_changeyaw`, turns `self` as id's does and returns the
+  turn it wanted before `yaw_speed` limits it: `G_FLOAT(OFS_RETURN) = 0;` when the yaw already
+  equals `ideal_yaw`, else `G_FLOAT(OFS_RETURN) = move;` after the wrap into -180 to 180.
+- **H2-4.8** The precache builtins read as id's do, with these differences. The error outside
+  the spawn functions names the function, `PR_RunError ("%s: Precache can only be done in
+  spawn functions", __thisfunc__)` (`PF_precache_sound` or `PF_precache_model`), and is not
+  raised while `ignore_precache` is set, which only the console's `create` command sets while it
+  runs a spawn function on a new edict (`Host_Create_f`). The model list has
+  `MAX_MODELS` 512 entries and the sound list `MAX_SOUNDS` 512 under the default protocol 19
+  (`PROTOCOL_VERSION (PROTOCOL_RAVEN_112)`; 256 under protocol 18, chosen by `-protocol 18`).
+  `precache_model2` (75), `precache_sound2` (76), `precache_sound4` (101) and
+  `precache_model4` (102) return without reading their argument when `registered` is 0, and
+  `precache_sound3` (96) and `precache_model3` (97) when both `registered` and `oem` are 0
+  (H2-2.5); 98 and 103 are `precache_file`.
+- **H2-4.9** `setmodel(e, m)` (3), `PF_setmodel`, is id's but for its message: a model not
+  precached is `PR_RunError ("no precache: %s", m)`, with no newline. The model it stores is
+  `PR_SetEngineString(*check)`, the precache list's string, where id's stores `m`; the two have
+  the same text, and QuakeC compares strings by their text, so no program sees the difference.
+- **H2-4.10** `makestatic(e)` (69), `PF_makestatic`, finds the model with `SV_ModelIndex`,
+  which gives 0 for an empty name and, for a name not precached, prints "SV_ModelIndex: model
+  %s not precached" and gives 0, where id's ends the program. Its `svc_spawnstatic` carries the
+  model as a short and, after frame, colormap and skin, the bytes `(int)(scale*100.0)&255`,
+  `drawflags` and `(int)(abslight*255.0)&255`: 18 bytes to id's 14.
+- **H2-4.11** `ambientsound(pos, samp, vol, atten)` (74), `PF_ambientsound`, looks the sample
+  up among the first `SV_MAXSOUNDS` entries and, under protocol 19, writes its number as a
+  short: 11 bytes to id's 10.
+- **H2-4.12** `sound(e, chan, samp, vol, atten)` (8), `PF_sound`, reads every argument first,
+  e by `G_EDICT` and the sample by `G_STRING`, and has `SV_StartSound` check them. A sample
+  equal to `misc/null.wav` ignoring case, `q_strcasecmp(sample,"misc/null.wav") == 0`, stops
+  the sound instead: `SV_StopSound` drops it when `sv.datagram.cursize > MAX_DATAGRAM-4`, else
+  takes `NUM_FOR_EDICT(entity)` and writes `svc_stopsound` and the channel short, 3 bytes. A
+  volume outside 0 to 255, an attenuation outside 0 to 4 and a channel outside 0 to 7 end the
+  server with `Host_Error` and id's texts, where id's ends the program with `Sys_Error`. The
+  sound is looked up from entry 1 to `MAX_SOUNDS`; a number of 256 or more is sent as
+  `SND_OVERFLOW` and the number less 256, in the same 13 bytes at most. The server's
+  datagram, reliable datagram and signon buffer each hold `NET_MAXMESSAGE` (16384) bytes,
+  where id's datagrams hold 1024 and its signon 8192; the tests for room in the datagram
+  still subtract from `MAX_DATAGRAM`, 1024.
+- **H2-4.13** `changelevel(s1, s2)` (70), `PF_changelevel`, takes a second argument, the spot
+  to start at. It marks the change issued before reading either string, and appends
+  `changelevel s1 s2` and a newline when `serverflags` has `SFL_NEW_UNIT` (16) or
+  `SFL_NEW_EPISODE` (32), else `changelevel2 s1 s2` and a newline.
+- **H2-4.14** `aim(e, org, speed)` (44) takes the shot's origin as its second argument and
+  the speed as its third, and `walkmove(yaw, dist, set_trace)` (32) a third, whether the move
+  sets the trace globals. Neither extra argument changes what the mock answers, which is id's
+  (`aim` a copy of `v_forward`, DIFF-7.4), so the mock runs id's builtins for both numbers;
+  what each argument does in the world is the simulation's.
+- **H2-4.15** `dprintf(s, f)` (60) and `dprintv(s, v)` (64) read their second argument and then
+  their first as a string, and print to the developer console with the first as the format
+  and the second as its one argument: `Con_DPrintf (G_STRING(OFS_PARM0),temp);`, `temp` being
+  `%d` of `f` when `f == (int)f`, else `%5.1f`, and `'%5.1f %5.1f %5.1f'` of `v`. Only a bad
+  string is observable; the mock keeps no console text.
+- **H2-4.16** `setclass(e, class)` (66), `PF_setclass`, takes `NUM_FOR_EDICT` of e and prints
+  "tried to change class of a non-client" and returns when it is not from 1 to `maxclients`.
+  Otherwise it sends the client `playerclass n` and sets e's `playerclass` field to `class`:
+  `e->v.playerclass = newclass;`.
+- **H2-4.17** `lightstylestatic(style, value)` (5), `PF_lightstylestatic`, holds the int
+  `value` from 0 to 25 (`if (value < 0) value = 0; else if (value > 'z'-'a') value =
+  'z'-'a';`) and sets the style to the one letter `styleDefs[value]`, `a` to `z`, sending it
+  to the clients when the server is active. uHexen2 does not check the style:
+  `sv.lightstyles[styleNumber] = styleString;` writes outside the array for one outside 0 to
+  63. QuakeC Studio ends the server for one instead, as `lightstyle` does (H2-4.6), with
+  `PF_lightstylestatic: style = n`.
+- **H2-4.18** `lightstylevalue(style)` (71), `PF_lightstylevalue`, returns 0 for a style
+  outside 0 to 63, else `(int)((float)d_lightstylevalue[style]/22.0)`, the brightness the
+  client's `R_AnimateLight` last gave the style: 256 for a style of no letters; for a style
+  starting `1`, `2` or `3`, the letters after it at 10, 20 or 30 a second, `v =
+  locusHz[c-'1'] % (cl_lightstyle[i].length-1); d_lightstylevalue[i] =
+  (cl_lightstyle[i].map[v+1]-'a')*22;`, or 256 when there are none; else the letters at 10 a
+  second, `(cl_lightstyle[i].map[v]-'a')*22` with `v = (int)(cl.time*10) %
+  cl_lightstyle[i].length`. The client keeps a style's first 63 bytes
+  (`q_strlcpy (cl_lightstyle[i].map, MSG_ReadString(), MAX_STYLESTRING);`), and a `char` is
+  signed. The value is the client's, so it depends on when the client last drew; the mock
+  takes it as `R_AnimateLight` gives it from the server's own styles at the server clock.
+- **H2-4.19** `AdvanceFrame(start, end)` (63), `PF_AdvanceFrame`, steps `self`'s `frame` in
+  floats: a frame below `start` or above `end` becomes `start`, returning 0; the frame `end`
+  becomes `start`, returning 1; any other goes up by one, returning 2 when it is then `end`,
+  else 0. With `start` above `end`, every frame but a NaN is outside, so the frame is set to
+  `start`.
+- **H2-4.20** `RewindFrame(start, end)` (65), `PF_RewindFrame`, is `AdvanceFrame` the other
+  way: a frame above `start` or below `end` becomes `start`, returning 0; `end` becomes
+  `start`, returning 1; any other goes down by one, returning 2 when it is then `end`, else 0.
+- **H2-4.21** `advanceweaponframe(start, end)` (83), `PF_advanceweaponframe`, steps `self`'s
+  `weaponframe` either way: outside the range (`(endframe > startframe && (weaponframe >
+  endframe || weaponframe < startframe)) || (endframe < startframe && (weaponframe <
+  endframe || weaponframe > startframe))`) it becomes `start`, returning `WF_CYCLE_STARTED`
+  1; `end` becomes `start`, returning `WF_CYCLE_WRAPPED` 2; otherwise it moves one toward
+  `end`, not at all when the two are equal, returning `WF_LAST_FRAME` 3 when it is then
+  `end`, else `WF_NORMAL_ADVANCE` 0.
+- **H2-4.22** `makevectors(ang)` (1) is id's but for `AngleVectors` (`engine/h2shared/mathlib.c`),
+  whose `right` negates each sum, `right[0] = -1 * (sr * sp * cy + cr * -sy); right[1] = -1 *
+  (sr * sp * sy + cr * cy); right[2] = -1 * (sr * cp);`, where id's negates each term,
+  `right[0] = (-1*sr*sp*cy+-1*cr*-sy);`. Negation is exact, so the two differ only where a sum
+  is zero: Hexen II's gives -0 where id's gives +0, so zero angles make `v_right` `'-0 -1 -0'`
+  where id's is `'0 -1 -0'`. The angles, sines, cosines, `forward` and `up` are id's
+  (BUILTIN-6.1).
+- **H2-4.23** `matchAngleToSlope(slope, actor)` (99), `PF_matchAngleToSlope`, takes
+  `G_EDICT(OFS_PARM1)`, runs `AngleVectors` (H2-4.22) on its `angles` into `old_forward`,
+  `old_right` and the global `v_up`, runs `vectoangles` of `slope`, leaving it in
+  `OFS_RETURN`, and takes `pitch = G_FLOAT(OFS_RETURN) - 90` and the yaw `OFS_RETURN+1`. It
+  then runs `AngleVectors` on `'0 yaw 0'` into a local `v_forward` and the globals `v_right`
+  and `v_up`, takes `mod` 1 when `DotProduct(v_forward, old_right) < 0`, else -1, and `dot =
+  DotProduct(v_forward, old_forward)`, and sets the actor's `angles[0] = dot * pitch` and
+  `angles[2] = (1-fabs(dot)) * pitch * mod`, all in floats; `angles[1]` is kept.
+- **H2-4.24** `updateInfoPlaque(index, mode)` (100), `PF_updateInfoPlaque`, converts both
+  floats to `unsigned int` (as x86-64 does, BUILTIN-18's `float_to_unsigned`). An index below
+  32 is bit `index` of `info_mask`, below 64 bit `index - 32` of `info_mask2`, and any other
+  fails with `PR_RunError ("%s: bad objective index %u", __thisfunc__, idx)`. The bit is
+  flipped unless `mode & 1` (`FORCE_ON`) and it is set, or `mode & 2` (`FORCE_OFF`) and it is
+  clear. The `map` command clears `info_mask`, and sets `info_mask2` to `0x80000000` in
+  deathmatch outside coop, else 0.
+- **H2-4.25** The effect builtins write to the datagram. `particle2` (42), `particle3` (85)
+  and `particle4` (86) read their arguments and write 35, 14 and 12 bytes unless the
+  datagram holds more than `MAX_DATAGRAM-36`, `-15` and `-13` (`SV_StartParticle2`,
+  `SV_StartParticle3`, `SV_StartParticle4`). `rain_go` (80) writes 19 bytes and
+  `particleexplosion` (81) 13 with no such check. `doWhiteFlash()` (104) writes `svc_stufftext`
+  and `wf\n`, 5 bytes, to the reliable datagram.
+- **H2-4.26** `UpdateSoundPos(e, chan)` (105) and `StopSound(e, chan)` (106) take `G_EDICT` of
+  e and end the server for a channel outside 0 to 7, `Host_Error ("%s: channel = %i",
+  __thisfunc__, channel)`. `SV_UpdateSoundPos` and `SV_StopSound` then drop the message when
+  the datagram holds more than `MAX_DATAGRAM-4`, else take `NUM_FOR_EDICT(entity)` and write
+  9 and 3 bytes.
+- **H2-4.27** `setpuzzlemodel(e, name)` (87) and `precache_puzzle_model(name)` (90) name the
+  model `models/puzzle/<name>.mdl` (`va ("models/puzzle/%s.mdl", m)`). `setpuzzlemodel`
+  takes `G_EDICT` of e, then finds the model in the precache list, adding it there when it is
+  missing, at any server state ("NO PRECACHE FOR PUZZLE PIECE: %s"), and fails with
+  `PF_setpuzzlemodel: overflow` when the list is full; it sets e's `model` to the name, its
+  `modelindex` to the entry, and its size from the model's bounds as `setmodel` does
+  (`SetMinMaxSize`'s rotation is off, `rotate = false;`), then links e.
+  `precache_puzzle_model` fails outside the spawn functions with
+  `PF_precache_puzzle_model: Precache can only be done in spawn functions`, returns its
+  argument, fails a name whose first byte is a space or below as `Bad string`
+  (`PR_CheckEmptyString`), and adds the model to the list, `PF_precache_puzzle_model:
+  overflow` when it is full. Neither checks `registered`.
+- **H2-4.28** `tracearea(v1, v2, mins, maxs, nomonsters, forent)` (33), `PF_tracearea`, reads
+  its four vectors, `nomonsters`, and `forent` by `G_EDICT`, then traces a box with
+  `forent`'s `hull` set to 0 for the trace, `SV_Move (v1, mins, maxs, v2, nomonsters, ent)`,
+  and sets the trace globals with `PR_SetTrace`, the nine id's `traceline` sets. The mock
+  traces its empty world as its `traceline` does (DIFF-7.1).
+- **H2-4.29** `movestep(x, y, z, set_trace)` (82), `PF_movestep`, moves `self` by the vector
+  `'x y z'` with `SV_movestep (ent, v, false, true, set_trace)`, so without relinking it, and
+  returns the result as an int, `G_INT(OFS_RETURN) = SV_movestep (...)`, not a float. The
+  mock judges as its `walkmove` does (DIFF-7.7): the int 0 and no change when `self`'s
+  `flags` has none of `FL_ONGROUND`, `FL_FLY` and `FL_SWIM`, else `self`'s `origin` plus the
+  vector in floats, as `SV_movestep` moves a monster over no ground with
+  `VectorAdd (ent->v.origin, move, ent->v.origin)`, no link, and the int 1.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `H2_RINT_BIAS` | 0.1, a double | `pr_cmds.c`, `PF_rint` |
+| `H2_STRINGTEMP_BUFFERS` | 16 | `pr_cmds.c`, `STRINGTEMP_BUFFERS` |
+| `H2_MAX_MODELS` | 512 | `engine/hexen2/quakedef.h`, `MAX_MODELS` |
+| `H2_MAX_SOUNDS` | 512 | `quakedef.h`, `MAX_SOUNDS_H2MP` |
+| `H2_NET_MAXMESSAGE` | 16384 | `engine/hexen2/net.h`, `NET_MAXMESSAGE` |
+| `H2_STYLE_LETTERS` | 25 | `pr_cmds.c`, `PF_lightstylestatic`, `'z'-'a'` |
+| `H2_MAX_STYLESTRING` | 64 | `quakedef.h`, `MAX_STYLESTRING` |
+| `H2_LIGHT_STEP` | 22 | `r_light.c`, `R_AnimateLight`; `pr_cmds.c`, `PF_lightstylevalue` |
+| `H2_NO_STYLE` | 256 | `r_light.c`, `R_AnimateLight` |
+| `H2_STYLE_RATES` | 10, 20, 30 | `r_light.c`, `R_AnimateLight`, `locusHz` |
+
+## H2-5 Temporary edicts
+
+**Source:** `engine/h2shared/pr_edict.c`, `ED_Alloc_Temp`, `ED_Free`, `ED_ClearEdict`,
+`max_temp_edicts`; `engine/h2shared/progs.h`, `edict_t`; `engine/hexen2/sv_main.c`,
+`SV_SpawnServer`; `engine/hexen2/host.c`, `SV_DropClient`;
+`engine/h2shared/pr_cmds.c`, `PF_SpawnTemp` (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`).
+
+### Behaviour
+
+- **H2-5.1** The `max_temp_edicts` edicts after the client slots, 30 by default (`cvar_t
+  max_temp_edicts = {"max_temp_edicts", "30", CVAR_ARCHIVE};`), are temporary edicts. A new
+  map's server clears each, marks it free and gives it a `freetime` of -999: `ED_ClearEdict(ent);
+  ent->free = true; ent->freetime = -999;`. `num_edicts` starts past them (H2-2.1), and
+  `spawn` and the map's entities never take one.
+- **H2-5.2** `ED_Alloc_Temp` scans the temporary edicts in order and takes the first that is
+  free with `e->freetime < 2 || sv.time - e->freetime > 0.5`, as `ED_Alloc` judges (EDICT-6.3).
+  With none, it takes the one whose `alloctime` is least, the first of equals (`if (Least ==
+  NULL || e->alloctime < Least->alloctime)`), freeing it first, `ED_Free(Least);`, whether it
+  was in use or not. The edict taken is cleared, and its `alloctime`, a `float` in `edict_t`,
+  set to `sv.time`. `ED_Free` also sets `ed->alloctime = -1;`.
+- **H2-5.3** `SpawnTemp()` (93) returns the edict `ED_Alloc_Temp` takes.
+- **H2-5.4** `ED_ClearEdict` clears the edict's baseline with its fields, `memset
+  (&e->baseline, 0, sizeof(e->baseline));` (`#ifndef H2W`), so each edict `ED_Alloc` or
+  `ED_Alloc_Temp` takes, and each temporary edict a new map clears, has a baseline of zeros,
+  its `ClearCount` included (H2-13.11). `SV_DropClient` runs it on the client's edict
+  (`ED_ClearEdict(host_client->edict);`), where Quake's leaves the body. The store counts the
+  clearings of each edict, and the server keeps with each baseline the count it was made at:
+  a baseline whose edict has been cleared since is all zeros.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `H2_MAX_TEMP_EDICTS` | 30 | `pr_edict.c`, `max_temp_edicts` |
+| `H2_TEMP_EDICT_FREETIME` | -999 | `sv_main.c`, `SV_SpawnServer` |
+| `H2_FREED_ALLOCTIME` | -1 | `pr_edict.c`, `ED_Free` |
+
+## H2-6 The strings file
+
+**Source:** `engine/h2shared/host_string.c`, `Host_LoadStrings`, `Host_GetString`;
+`engine/hexen2/sv_main.c`, `SV_SpawnServer`; `engine/h2shared/quakefs.c`, `FS_LoadFile`;
+`engine/h2shared/pr_cmds.c`, `PF_plaque_draw`, `PF_GetString`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`).
+
+### Behaviour
+
+- **H2-6.1** Each new map's server loads `strings.txt` from the game's search path after the
+  progs, `Host_LoadStrings();`. A missing file ends the server, `Host_Error ("%s: couldn't
+  load strings.txt", __thisfunc__)`, and so does one with no line,
+  `Host_LoadStrings: no string lines found`.
+- **H2-6.2** The file is read with a zero after it, so its text ends at its first zero byte.
+  The first `\r` or `\n` in it is the newline, and each newline ends a line; a file with
+  none has no line. The other of the two, wherever it is, moves the next line's start on by
+  one (`else { start++; }`), so a `\r\n` file's lines skip the `\n`. Every `\r` and `\n`
+  becomes a zero, so a line is the text from its start to the next `\r`, `\n` or the end.
+  Text after the last newline is no line. `host_string_count` is the number of lines.
+- **H2-6.3** `GetString(n)` (92) fails for `n` below 1 or above the count and `plaque_draw(to,
+  n)` (79) for `n` below 0 or above it ("0 means \"clear the plaquemessage\""), each with
+  `PR_RunError ("%s: unexpected index %d (host_string_count: %d)", __thisfunc__, idx,
+  host_string_count)`, `n` the float argument truncated. `GetString` returns line `n - 1` as
+  an engine string, the same value on every call; `plaque_draw` checks the index before it
+  reads `to`, then writes `svc_plaque` and the index as a short, 3 bytes, to `to`.
+
+## H2-7 Client effects
+
+**Source:** `engine/hexen2/sv_effect.c`, `SV_ClearEffects`, `SV_ParseEffect`, `SV_SendEffect`;
+`engine/hexen2/effects.h`, `MAX_EFFECTS`, the `CE_` numbers, `struct EffectT`;
+`engine/h2shared/pr_cmds.c`, `PF_starteffect`, `PF_endeffect`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`).
+
+### Behaviour
+
+- **H2-7.1** The server keeps `MAX_EFFECTS` (256) effect slots, `sv.Effects`, each an `int`
+  type, 0 when free, and a `float` `expire_time`, 0 for none; a new map clears them all.
+- **H2-7.2** `starteffect(type, ...)` (88) runs `SV_ParseEffect`. The type is the first
+  argument as a `byte` (`byte effect; effect = G_FLOAT(OFS_PARM0);`, the low byte of the int
+  conversion on x86). It takes the first slot that is free or whose `expire_time` is set and
+  not after `sv.time` (`!sv.Effects[idx].type || (sv.Effects[idx].expire_time &&
+  sv.Effects[idx].expire_time <= sv.time)`), failing with `MAX_EFFECTS reached` when none
+  is. It clears the slot, sets its type, returns the slot's number as a float, and reads the
+  type's arguments. `expire_time` becomes `sv.time + 1` for the smoke kinds (4, 20 to 23,
+  26, 27, 35, 37, 42, 46, 59, 60, 62), the explosion, spark and flash kinds (5 to 17 but 18,
+  19, 24, 25, 28 to 34, 36, 45, 47 to 54, 56 to 58, 61), `CE_TELEPORTERPUFFS` (38) and
+  `CE_TELEPORTERBODY` (39); `sv.time + 10` for `CE_BONESHARD` (40) and `CE_BONESHRAPNEL`
+  (41); `sv.time + 3` for `CE_CHUNK` (55); and stays 0 for `CE_RAIN` (1), `CE_FOUNTAIN` (2),
+  `CE_QUAKE` (3), `CE_RIDER_DEATH` (18), `CE_SNOW` (43) and `CE_GRAVITYWELL` (44). Any other
+  type fails with `SV_ParseEffect: bad type` after the slot has taken it and the return is
+  written, so the slot stays taken. The slot keeps its type's arguments, read from
+  `OFS_PARM1` on: a vector as it is, a float to an `int` or `unsigned char` field as C
+  converts it; the smoke kinds 4, 20 to 23, 26, 27, 35 and 37 take the frame length from the
+  third and frame 0, the mission pack's 42, 46, 59, 60 and 62 the frame length 0.05 and the
+  frame from the third; a bone missile's angular velocity is its velocity's argument,
+  `VectorCopy(G_VECTOR(OFS_PARM2), sv.Effects[idx].ef.Missile.avelocity)`.
+- **H2-7.3** `SV_SendEffect` then writes `svc_start_effect`, the slot, the type and the
+  type's fields to the reliable datagram, under protocol 19: 35 bytes for rain, 23 for snow,
+  21 for a fountain, 13 for a quake, 29 for smoke (the frame float is sent above protocol 18,
+  `if (sv_protocol > PROTOCOL_RAVEN_111)`), 9 for an explosion, spark, flash, rider death or
+  teleporter puffs, 15 for a gravity well, 25 for a teleporter body, 45 for a bone missile
+  and 17 for a chunk. With `sv_ce_scale` above 0 every type but rain, snow, a fountain, a
+  rider death and a gravity well goes instead to the datagram of each active client within
+  the type's distance times the scale (H2-13.17).
+- **H2-7.4** `endeffect(e, slot)` (89) reads both arguments and uses the second, truncated:
+  `idx = G_FLOAT(OFS_PARM0); idx = G_FLOAT(OFS_PARM1);`. A free slot is left alone; a taken
+  one is freed and `svc_end_effect` and the slot, 2 bytes, go to the reliable datagram.
+  uHexen2 does not check the slot (`if (!sv.Effects[idx].type)` reads outside the array for
+  one outside 0 to 255); QuakeC Studio takes such a slot as free.
+
+## H2-8 The search path
+
+**Source:** `engine/h2shared/quakefs.c`, `FS_Init`, `FS_AddGameDirectory`, `FS_LoadPackFile`,
+`check_known_paks`, `CheckRegistered`, `FS_Gamedir`, `FS_OpenFile`, the `pakdata`,
+`demo_pakdata`, `oem0_pakdata` and `old_pakdata` tables; `engine/h2shared/quakefs.h`, the
+`GAME_` flags; `engine/h2shared/hashindex.c`, `Hash_Add`; `engine/h2shared/hashindex.h`,
+`Hash_First`; `common/pakfile.h`, `MAX_FILES_IN_PACK`; `engine/h2shared/h2config.h`,
+`ENABLE_OLD_RETAIL` and `ENABLE_OLD_DEMO`, both 0
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). The `hexen2` build defines
+neither `H2MP` nor `H2W`.
+
+### Behaviour
+
+- **H2-8.1** The base directory is the value after the first `-basedir`, or the host's own
+  when `-basedir` is absent or ends the arguments; an empty value fails with `Bad argument to
+  -basedir`. The base game directory is `data1`, not `id1`.
+- **H2-8.2** `FS_AddGameDirectory` tries `pak0.pak` to `pak9.pak` and, "unlike Quake",
+  goes on past a missing one ("the mission pack has only pak3, hw has only pak4"). Each pak
+  goes above the last, and then the directory itself goes above its paks, "which, in turn,
+  will allow override files": a loose `progs.dat` in `data1` is read before the one in its
+  paks.
+- **H2-8.3** `FS_LoadPackFile` skips a file that is shorter than the pak header or does not
+  start with `PACK` (`is not a packfile, ignored`). It fails with `Invalid packfile %s
+  (dirlen: %i, dirofs: %i)` for a negative `dirlen` or `dirofs`, before it checks the count.
+  It skips a pak whose `dirlen / sizeof(dpackfile_t)` is 0 (`has no files, ignored`) or more
+  than `MAX_FILES_IN_PACK` (2048) (`has %i files (max. allowed is %i), ignored`), and fails
+  with `Error reading %s` when the directory cannot be read whole. Two cases are undefined in
+  C and fail in QuakeC Studio as PAK-2.6 and PAK-2.9 fail: a `dirlen` of 2048 entries and part
+  of another, which `fread` writes past `info[MAX_FILES_IN_PACK]`, and an entry name with no
+  zero in its 56 bytes, which `qerr_strlcpy` reads on past.
+- **H2-8.4** Within a pak a name is matched exactly (`strcmp`), and when two entries share
+  it the later one in the directory is found: `Hash_Add` puts each entry at the head of its
+  chain (`hi->indexChain[index] = hi->hash[h]; hi->hash[h] = index;`) and `Hash_First`
+  starts there. id's engine finds the first (PAK-2.11). A loose file is looked for under
+  every name, the shareware rule of FS-3.4 having no counterpart; FS-3.7 to FS-3.9 hold as
+  for Quake. QuakeC Studio has no user directory above each game directory, as uHexen2's
+  Windows build has none (`DO_USERDIRS` 0), since the app's own files live where `qs-paths`
+  puts them.
+- **H2-8.5** Each pak of `data1` and `portals` is checked against Raven's releases by its
+  number, file count and directory CRC (`check_known_paks`), which sets one flag: in
+  `data1`, pak0 of 696 files and CRC 34289 is `GAME_REGISTERED0`, pak1 of 523 and 2995
+  `GAME_REGISTERED1`, pak2 of 183 and 4807 `GAME_OEM2`; pak0 of 797 and 22780 is
+  `GAME_DEMO`, of 697 and 9787 `GAME_OEM0`, of 701 and 20870 `GAME_OLD_DEMO`, of 697 and
+  53062 `GAME_OLD_CDROM0`, of 697 and 43990 `GAME_OLD_OEM0`; pak1 of 525 and 47762
+  `GAME_OLD_CDROM1`; pak2 of 183 and 43596 `GAME_OLD_OEM2`; in `portals`, pak3 of 245 and
+  1478 is `GAME_PORTALS`. Any other pak of those two directories, a known pak in the other
+  directory (`Raven didn't ship like that`), a pak numbered 4 or more but pak4's `hw` cases
+  (H2-8.10), and every pak of a later game directory sets `GAME_MODIFIED`.
+- **H2-8.6** After `data1`, `GAME_REGISTERED0` and `GAME_REGISTERED1` together make the
+  registered game, `GAME_OEM0` and `GAME_OEM2` the OEM game, and the two old CD and two old
+  OEM paks their old releases. The install then fails with `Bad Hexen II installation: mixed
+  data from incompatible versions` when it mixes the 1.11 pak0 with the old pak1, the 1.11
+  pak1 with the old pak0, an OEM pak2 with a registered or demo game, or a full-game pak1
+  with a demo or OEM pak; then with `Old version of Hexen II demo isn't supported` for the
+  old demo; then with `You must patch your installation with Raven's 1.11 update` for any
+  old CD or OEM pak.
+- **H2-8.7** The registered game sets the setting `registered` to 1, the OEM game `oem` to
+  1, and the demo neither; with none of the three the install fails with `Unable to find a
+  proper Hexen II installation`. The registered game then reads `gfx/pop.lmp`, which must be
+  found and hold at least 256 bytes matching Quake's table (FS-4.2), else it fails with
+  `Unable to verify retail version data.`. A game that is not registered fails with `You must
+  have the full version of Hexen II to play modified games` when any pak set
+  `GAME_MODIFIED`.
+- **H2-8.8** The mission pack's directory `portals` is added after `data1` for `-portals`,
+  `-missionpack` or `-h2mp`, or when the first `-game`'s value is `portals` in any case.
+  Without the registered game this fails with `Portal of Praevus requires registered version
+  of Hexen II`, and with no `GAME_PORTALS` pak in it with `Missing or invalid mission pack
+  installation`. With the mission pack added, `gameflags` holds `GAME_PORTALS`, which
+  `Host_Class_f` reads (H2-13.6).
+- **H2-8.9** Then the first `-game`, without the registered game, fails with `You must have
+  the full version of Hexen II to play modified games`, whether or not it has a value. Its
+  value, when it has one, goes to `FS_Gamedir`: one that is empty, `.`, or has `..`, `/`,
+  `\` or `:` in it fails with `gamedir should be a single directory name, not a path`;
+  `data1`, `portals` and `hw` in any case add nothing; any other is added as
+  `FS_AddGameDirectory` adds `data1`.
+- **H2-8.10** `hw`'s pak4, of 102 files and CRC 41062, or the old ones of 98 and 25864, is
+  `GAME_HEXENWORLD` only when it is in `hw`, which the `hexen2` build never adds as a base
+  directory; anywhere else a pak4 sets `GAME_MODIFIED` (H2-8.5).
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| The base game directory | `data1` | `FS_Init`, `FS_AddGameDirectory ("data1", true)` |
+| The mission pack's directory | `portals` | `FS_Init`, `FS_AddGameDirectory ("portals", true)` |
+| HexenWorld's directory | `hw` | `FS_Gamedir` |
+| Pak numbers tried | 0 to 9 | `FS_AddGameDirectory`, `for (i = 0; i < 10; i++)` |
+| `MAX_FILES_IN_PACK` | 2048 | `common/pakfile.h` |
+
+### Test vectors
+
+| Input | Expected | Statement |
+| --- | --- | --- |
+| `data1/pak0.pak` and `data1/pak1.pak` of 1.11, a loose `data1/progs.dat` | The loose file found first; registered | H2-8.2, H2-8.7 |
+| `data1/pak0.pak` and `data1/pak2.pak`, no `pak1.pak` | Both paks on the path | H2-8.2 |
+| A pak with the same name twice | The later entry found | H2-8.4 |
+| A modified pak0, no pak1 | `You must have the full version of Hexen II to play modified games` | H2-8.7 |
+| The demo's pak0 and `-game mod` | `You must have the full version of Hexen II to play modified games` | H2-8.9 |
+| The registered game and `-game ../x` | `gamedir should be a single directory name, not a path` | H2-8.9 |
+
+## H2-9 Finding an install
+
+**Source:** FS-6 in [`filesystem.md`](filesystem.md), whose rules this follows with Hexen II's
+names; the sizes and MD5 checksums in the comments beside `pakdata`, `demo_pakdata`,
+`oem0_pakdata` and `old_pakdata` in `engine/h2shared/quakefs.c`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`); Hexen II's Steam store page,
+`https://store.steampowered.com/app/9060/`, fetched on 2026-12-09; and the GOG installer's
+`goggame-1798886022.info`, whose `gameId` is `1798886022`, read from Justin's GOG install on
+2026-12-09. Like FS-6, this is this project's own rule: uHexen2 is given its base directory.
+
+### Behaviour
+
+- **H2-9.1** A folder is a Hexen II base directory when it holds `data1` and `data1` holds
+  `pak0.pak`, both names matched as FS-3.7 matches them. Every other directory of it that
+  holds any of `pak0.pak` to `pak9.pak` is one of its game directories, since the mission
+  pack's `portals` holds only `pak3.pak` (H2-8.2). Hexen II has no rerelease, so FS-5.1's
+  `rerelease` folder and FS-6.6's `dos` folder are not looked for. A folder the user chooses
+  is accepted as FS-6.1 and FS-6.7 accept one, with `data1` for `id1`, any of `pak0.pak` to
+  `pak9.pak` for `pak0.pak`, and `steamapps/appmanifest_9060.acf` for a steamcmd download.
+- **H2-9.2** Steam's Hexen II is app 9060: its folder is `steamapps/common/<installdir>` of
+  each Steam library, with `installdir` read from `steamapps/appmanifest_9060.acf`. With no
+  manifest there is no folder, as no published source gives Steam's default. GOG's is product
+  `1798886022`: the registry's `path` for it on Windows, a folder of a GOG library holding
+  `goggame-1798886022.info`, and Heroic's `installed.json` entry whose `appName` is it.
+- **H2-9.3** Raven's paks are known files (FS-6.2) by the sizes and MD5 checksums uHexen2
+  records: the `hexen2` rows of `FS_KNOWN_FILES`. Justin's GOG install's `data1/pak0.pak`
+  (22,704,056 bytes, `c9675191e75dd25a3b9ed81ee7e05eff`) and `data1/pak1.pak` (75,601,170
+  bytes, `c2ac5b0640773eed9ebe1cda2eca2ad0`) are the 1.11 rows.
+- **H2-9.4** Checking a Hexen II install identifies `data1/pak0.pak`, `data1/pak1.pak` and
+  `data1/pak2.pak` when present, and each game directory's first pak. It holds the
+  registered game when `pak0.pak` and `pak1.pak` are the 1.11 rows; the OEM game when
+  `pak0.pak` and `pak2.pak` are the OEM 1.10 rows; and the demo when `pak0.pak` is the 1.11
+  demo's, the editions H2-8.7 finds by directory CRC. It reports no missing file: H2-8 says
+  what is wrong with an install when the game starts.
+
+## H2-10 The map format
+
+**Source:** `common/bspfile.h`, `MAX_MAP_HULLS`, `dmodel_t`; `engine/h2shared/sv_model.c`,
+`Mod_LoadSubmodels`, `Mod_MakeHulls`, `Mod_LoadBrushModel`, `Mod_LoadModel`;
+`engine/h2shared/gl_model.c`, `Mod_LoadAliasModel`, `Mod_LoadAliasFrame`, `Mod_LoadAliasGroup`,
+`R_AliasTransformVector`, `Mod_LoadSpriteModel`; `engine/h2shared/pr_cmds.c`,
+`PF_precache_model`, `PF_setpuzzlemodel` (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`).
+
+| Offset | Size | Type | Field |
+| --- | --- | --- | --- |
+| 0 | 12 | `float[3]` | `mins` |
+| 12 | 12 | `float[3]` | `maxs` |
+| 24 | 12 | `float[3]` | `origin` |
+| 36 | 32 | `int[8]` | `headnode` |
+| 68 | 4 | `int` | `visleafs` |
+| 72 | 4 | `int` | `firstface` |
+| 76 | 4 | `int` | `numfaces` |
+
+### Behaviour
+
+- **H2-10.1** Hexen II's maps are BSP29 with Quake's lumps (BSP-1) but for the models:
+  `#define MAX_MAP_HULLS 8`, so `dmodel_t`, `int headnode[MAX_MAP_HULLS];` among Quake's
+  other fields, is 80 bytes, and `Mod_LoadSubmodels` reads all eight head nodes,
+  `for (j = 0; j < MAX_MAP_HULLS; j++) out->headnode[j] = LittleLong (in->headnode[j]);`.
+  The version number is Quake's, so the file does not say which game it is for: the reader
+  is told. A model lump whose size is not a multiple of the game's model size fails to load
+  with BSP-1.4's error, `Host_Error ("%s: funny lump size in %s", ...)` in uHexen2.
+- **H2-10.2** `Mod_LoadBrushModel` gives hull 0 `bm->headnode[0]` and hulls 1 to 7
+  `bm->headnode[j]` and checks none of them. This reader requires the head nodes of hulls 0
+  to 5, the hulls `Mod_MakeHulls` sizes, to name a node or clipnode, as it requires Quake's
+  hulls 0 to 2, hull 3 being unused (BSP-11.3); hulls 6 and 7 have no size, so their head
+  nodes are not checked.
+- **H2-10.3** `Mod_MakeHulls` sizes hull 1, the player's, (-16, -16, -24) to (16, 16, 32)
+  as Quake's; hull 2, `//scorpion`, (-24, -24, -20) to (24, 24, 20); hull 3, `//crouch`,
+  (-16, -16, -12) to (16, 16, 16); hull 4, `//hydra`, (-8, -8, -8) to (8, 8, 8) outside the
+  HexenWorld build (`#ifdef H2W`, (-40, -40, -42) to (40, 40, 42)); and hull 5, `//golem`,
+  (-48, -48, -50) to (48, 48, 50).
+- **H2-10.4** `Mod_LoadEntities` (`engine/h2shared/sv_model.c` and `gl_model.c` alike), while
+  `external_ents` is set (`cvar_t external_ents = {"external_ents", "1", CVAR_ARCHIVE};`),
+  tries one file, the map's name with `COM_StripExtension` and `.ent` added, printing
+  `Con_DPrintf("trying to load %s\n", entfilename);`: there is no name with the lump's CRC
+  (BSP-19.1). It ignores a file whose `path_id` is below the map's, `"ignored %s from a
+  gamedir with lower priority\n"`, and otherwise takes it, `"Loaded external entity file
+  %s\n"`, both through `Con_DPrintf`, as BSP-19.2 and BSP-19.4 say for QuakeSpasm.
+- **H2-10.5** The listen game loads every model it precaches (`sv.models[i] = Mod_ForName (s,
+  true);` under `#ifndef SERVERONLY`, `PF_precache_model`, `PF_precache_model2` to
+  `PF_precache_model4`, `PF_precache_puzzle_model`, `PF_setpuzzlemodel`), and `setmodel` and
+  `setpuzzlemodel` size an entity by the model's bounds (H2-4.9, H2-4.27). An alias model's
+  bounds are not MDL-1.7's: `gl_model.c`'s `Mod_LoadAliasModel` starts from
+  `aliasmins[0] = aliasmins[1] = aliasmins[2] = 32768;` and `aliasmaxs[...] = -32768;`, takes
+  every vertex of every pose, a group's frames included (`Mod_LoadAliasFrame`,
+  `Mod_LoadAliasGroup`), through `R_AliasTransformVector`, which is MDL-5.3's position (the
+  matrix's other entries are 0), and keeps `mod->mins[i] = aliasmins[i] - 10;` and
+  `mod->maxs[i] = aliasmaxs[i] + 10;`, in single precision. A sprite's are MDL's
+  (`Mod_LoadSpriteModel`, `-psprite->maxwidth/2` to `psprite->maxwidth/2`). The dedicated
+  server, h2ded, built with `SERVERONLY`, loads only brush models (`sv_model.c`'s
+  `Mod_LoadModel` calls `Mod_LoadBrushModel` alone, and the precache builtins skip
+  `Mod_ForName`), so there an alias model's entity is sized (0, 0, 0) to (0, 0, 0).
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `BSP_H2_MAX_MAP_HULLS` | 8 | `common/bspfile.h`, `MAX_MAP_HULLS` |
+| `BSP_H2_MODEL_SIZE` | 80 | `common/bspfile.h`, `sizeof(dmodel_t)` |
+| `BSP_H2_HULL2_MINS`, `BSP_H2_HULL2_MAXS` | (-24, -24, -20), (24, 24, 20) | `engine/h2shared/sv_model.c`, `Mod_MakeHulls` |
+| `BSP_H2_HULL3_MINS`, `BSP_H2_HULL3_MAXS` | (-16, -16, -12), (16, 16, 16) | `engine/h2shared/sv_model.c`, `Mod_MakeHulls` |
+| `BSP_H2_HULL4_MINS`, `BSP_H2_HULL4_MAXS` | (-8, -8, -8), (8, 8, 8) | `engine/h2shared/sv_model.c`, `Mod_MakeHulls` |
+| `BSP_H2_HULL5_MINS`, `BSP_H2_HULL5_MAXS` | (-48, -48, -50), (48, 48, 50) | `engine/h2shared/sv_model.c`, `Mod_MakeHulls` |
+| `MDL_H2_BOUNDS_START` | 32768 | `engine/h2shared/gl_model.c`, `Mod_LoadAliasModel` |
+| `MDL_H2_BOUNDS_MARGIN` | 10 | `engine/h2shared/gl_model.c`, `Mod_LoadAliasModel` |
+
+## H2-11 The world
+
+**Source:** `engine/hexen2/world.c`, `SV_HullForEntity`, `SV_UnlinkEdict`, `SV_TouchLinks`,
+`SV_LinkEdict`, `SV_HullPointContents`, `SV_RecursiveHullCheck`, `SV_ClipMoveToEntity`,
+`SV_ClipToLinks`, `SV_Move`; `engine/hexen2/world.h`, `MOVE_WATER`, `MOVE_PHASE`;
+`engine/h2shared/sv_model.c`, `Mod_MakeHulls`, `Mod_LoadBrushModel`;
+`engine/h2shared/mathlib.h`, `DotProductDBL`, `VectorNegate`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything else is Quake's
+(WORLD-1 to WORLD-7). The world of a map read as Hexen II's (H2-10.1) is clipped this way.
+
+### Behaviour
+
+- **H2-11.1** Hull 0 walks the drawing nodes, and hulls 1 to 5 the clipnodes, each from the
+  model's head node for it (H2-10.2) with the box H2-10.3 gives it. `Mod_MakeHulls` sets up
+  no clipnodes or planes for hulls 6 and 7, so a walk of them from a clipnode reads through a
+  null pointer in C; here it fails as a walk outside its hull does (WORLD-2.1). A walk that
+  starts at a contents value reads nothing and returns it.
+- **H2-11.2** `SV_HullForEntity (ent, mins, maxs, offset, move_ent)` picks a brush model's hull
+  from `move_ent`, the entity the move is for: when `move_ent->v.hull` is not 0,
+  `idx = move_ent->v.hull-1;` (the float less one, truncated) names the hull. Otherwise the
+  box's size picks it: `size[0] < 3` hull 0, `(size[0] <= 8) && ((int)(sv.edicts->v.spawnflags) & 1)`
+  hull 4 (`// Pentacles`), `size[0] <= 32 && size[2] <= 28` hull 3 (`// Half Player`),
+  `size[0] <= 32` hull 1 (`// Full Player`), else hull 5 (`// Golem`); hull 2 is only ever
+  named. The offset is `clip_mins` less `mins`, and when `(int)move_ent->v.flags & FL_MONSTER`
+  and `offset[0] != 0 || offset[1] != 0`, both are set to 0, so a monster's box is not moved
+  across. An index outside 0 to 7 reads outside the model's `hulls` in C (`if (!hull)` never
+  holds); here it is an error, `hull N is past the eight hulls`. Quake's choice is WORLD-1.4.
+- **H2-11.3** `SV_HullPointContents` and `SV_RecursiveHullCheck` place a point against a plane
+  that is not axial with `DotProductDBL(plane->normal, p) - plane->dist`, each product and
+  sum in `double`, the result stored in a `float`; an axial plane's `p[plane->type] - plane->dist`
+  is Quake's. An impact on the back of a plane takes `VectorNegate (plane->normal, ...)`,
+  `-(a)[0]` and so on, so a zero component is -0 where Quake's subtraction from the origin
+  gives +0 (WORLD-3.7).
+- **H2-11.4** `SV_Move` clips the world with `passedict` as `move_ent`, and `SV_ClipToLinks`
+  clips each entity with that entity as its own `move_ent`:
+  `SV_ClipMoveToEntity (touch, clip->start, ..., clip->end, touch)`. `SV_ClipToLinks` and
+  `SV_TouchLinks` go down an area node's back child before its front one: `if (clip->boxmins[node->axis] < node->dist) SV_ClipToLinks(node->children[1], clip); node = node->children[0];`
+  (`// order reversed to reduce code` in `SV_TouchLinks`). A trigger in the clipping list is
+  `Sys_Error ("Trigger in clipping list (%s)", PR_GetString(touch->v.classname))`.
+- **H2-11.5** A `SOLID_BSP` entity with any angle not 0 links with a box of
+  `origin` less and plus the largest of `fabs(mins[i])` and `fabs(maxs[i])` on every axis,
+  before the item or edge widening (WORLD-6.2). `SV_ClipMoveToEntity` turns a `SOLID_BSP`
+  entity's move into its frame when `fabs(ent->v.angles[i]) > 1` for some axis:
+  `AngleVectors (ent->v.angles, forward, right, up)` (H2-4.22), then each point becomes
+  `DotProduct (temp, forward)`, `-DotProduct (temp, right)` and `DotProduct (temp, up)`. A
+  trace that moved (`trace.fraction != 1`) turns its end and its plane's normal back with the
+  vectors of the negated angles, before the offset is added back.
+- **H2-11.6** `#define MOVE_WATER 3` and `#define MOVE_PHASE 4`. After the hull check, a move
+  of `MOVE_WATER`, which is kept in the file's `move_type`, so every clip of that `SV_Move`
+  takes it, whose `SV_PointContents (trace.endpos)` (WORLD-2.2) is not `CONTENTS_WATER` ends
+  where it started: `trace.endpos` is the start in the hull's frame and `trace.fraction` 0.
+  `MOVE_PHASE` skips every entity but a `SOLID_BSP` one, as `MOVE_NOMONSTERS` does, and hits
+  monsters with the ±15 box, as `MOVE_MISSILE` does (WORLD-7.1, WORLD-7.2).
+- **H2-11.7** `SV_TouchLinks` points the global `sv_link_next` at its loop's next link
+  (`sv_link_next = &lnext;`) and clears it after the loop of each node, and `SV_UnlinkEdict`
+  moves it on, `if (sv_link_next && *sv_link_next == &ent->area) *sv_link_next = ent->area.next;`,
+  so a touch that unlinks the next trigger does not end the loop: it goes on to the trigger
+  after that one. A touch that links an entity with its triggers runs another `SV_TouchLinks`,
+  which takes the global and clears it, so the first loop's next link is no longer moved on for
+  the rest of that touch; then, as in Quake, the loop goes on to its next trigger only while it
+  is still in the list (WORLD-6.7), where C would read the unlinked link.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `H2_MOVE_WATER` | 3 | `engine/hexen2/world.h`, `MOVE_WATER` |
+| `H2_MOVE_PHASE` | 4 | `engine/hexen2/world.h`, `MOVE_PHASE` |
+| `PENTACLE_SIZE` | 8 | `engine/hexen2/world.c`, `SV_HullForEntity` |
+| `HALF_PLAYER_HEIGHT` | 28 | `engine/hexen2/world.c`, `SV_HullForEntity` |
+
+## H2-12 The server frame
+
+**Source:** `engine/hexen2/sv_phys.c`, `SV_Physics`, `SV_Physics_Client`, `SV_CheckVelocity`,
+`SV_RunThink`, `SV_PushEntity`, `SV_PushRotate` (the one under `/* NEW */`; the one before it is in `#if 0`),
+`SV_Physics_Pusher`, `SV_FlyExtras`, `SV_Physics_Toss`, `SV_CheckWaterTransition`,
+`SV_Physics_Step` (the one outside `#ifdef QUAKE2`); `engine/hexen2/sv_user.c`,
+`SV_RunClients`; `engine/hexen2/progdefs.h` and `server.h`, the `MOVETYPE_`, `SOLID_` and `FL_`
+values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything else is Quake's
+(PHYS-1 to PHYS-12). A world running Hexen II's progs (H2-1.1) moves this way.
+
+### Behaviour
+
+- **H2-12.1** `SV_Physics` runs `SV_Physics_Step` for `MOVETYPE_STEP` and
+  `MOVETYPE_PUSHPULL` (13), and `SV_Physics_Toss` for `MOVETYPE_TOSS`, `MOVETYPE_BOUNCE`,
+  `MOVETYPE_BOUNCEMISSILE` (11), `MOVETYPE_FLY`, `MOVETYPE_FLYMISSILE` and `MOVETYPE_SWIM`
+  (14). `MOVETYPE_FOLLOW` (12) is run only under `#ifdef QUAKE2`, so it is, with every other
+  value, `Sys_Error ("%s: bad movetype %i", __thisfunc__, (int)ent->v.movetype)`. In Quake
+  the four values are bad movetypes (PHYS-1.2).
+- **H2-12.2** Before an entity's physics, when its `movechain` is not the world, `SV_Physics`
+  keeps its origin and angles. After them, when either changed (`VectorCompare`, the floats
+  compared), it walks the chain, `for (c = 0; c < 10; c++)  // chain a max of 10 objects`:
+  a free entity ends the walk; each other one moves by the change of origin, turns by the
+  change of angles when `(int)ent2->v.flags & FL_MOVECHAIN_ANGLE`, and, when the origin moved
+  and its `chainmoved` is set, runs it with `self` the chained entity and `other` the one that
+  moved; then the walk goes to its `movechain`, ending at the world.
+- **H2-12.3** `SV_CheckVelocity` makes each NaN component of the velocity and the origin 0
+  (`IS_NAN`), then `w = VectorLength(ent->v.velocity); if (w > sv_maxvelocity.value)` scales
+  the velocity by `sv_maxvelocity.value/w` (`// sv_maxvelocity fix by Maddes`), so a fast
+  diagonal keeps its direction where Quake bounds each component (PHYS-6.3). `VectorLength` is
+  `sqrt` of the float dot product, taken in `double` and stored in the `float` `w`.
+- **H2-12.4** `SV_PushEntity` traces `MOVETYPE_FLYMISSILE` and `MOVETYPE_BOUNCEMISSILE` as
+  `MOVE_MISSILE`, then `SOLID_TRIGGER` and `SOLID_NOT` as `MOVE_NOMONSTERS`, then
+  `MOVETYPE_SWIM` as `MOVE_WATER` (H2-11.6), and the rest as `MOVE_NORMAL`. An entity that is
+  not `SOLID_PHASE` (5) goes to the trace's end, except a `MOVETYPE_BOUNCE` one whose trace is
+  `allsolid` or `startsolid`: it stays where it was, and the trace returns at once with
+  `fraction` 0, linking and touching nothing. A `SOLID_PHASE` entity whose trace hit an
+  entity with `FL_MONSTER` or `MOVETYPE_WALK` (`// Go through MONSTERS and PLAYERS`) is traced
+  again as `MOVE_PHASE`, set at the first trace's end to touch what it hit (`SV_Impact`), then
+  set at the second trace's end; otherwise it goes to the trace's end. Then, as in Quake, it
+  links with its triggers and touches what the trace that stands hit (PHYS-3.6).
+- **H2-12.5** `SV_Physics_Pusher` moves a pusher whose `avelocity` is not 0 with
+  `SV_PushRotate`: it moves and turns the pusher by `velocity` and `avelocity` times the move
+  time, adds the time to `ltime` and links it; then every entity from 1 that is not free and
+  not `MOVETYPE_PUSH`, `MOVETYPE_NONE`, `MOVETYPE_FOLLOW` or `MOVETYPE_NOCLIP`, and that stands
+  on the pusher (`FL_ONGROUND` and its `groundentity`) or whose box meets the moved box and is
+  in solid (`SV_TestEntityPosition`), loses `FL_ONGROUND` unless it is `MOVETYPE_WALK` and is
+  pushed. The push is `move3`: the move plus the change the turn gives the vector from the
+  pusher's new origin to the centre of the entity's box (`// Use center of model, like in
+  QUAKE!!!!`), turned by `AngleVectors` of the negated turn. Up to 13 tries, `t` 0 to 12,
+  each first takes back the last `testmove` (all but tries 0 and 4), sets the next
+  `testmove` from the `switch`, and, but for try 3, pushes the entity by `move3`, not by
+  `testmove`, with the pusher `SOLID_NOT` (`//THIS IS VERY BAD BAD HACK...`) and adds the
+  turn's yaw to the entity's; try 8 scales the vector to the centre by the move time, which
+  tries 9 to 12 read. The tries stop when the entity is out of solid. One still in solid
+  does not block when `mins[0] == maxs[0]`, nor when it is `SOLID_NOT` or `SOLID_TRIGGER`
+  (`// corpse`), whose `mins[0]` and `mins[1]` become 0 and `maxs` its `mins`; any other
+  goes back where it was, the pusher goes back to its origin and angles and takes the time
+  back from `ltime`, its `blocked` runs with `self` the pusher and `other` the entity, and
+  every entity moved goes back, its yaw less the turn's, and is linked without its triggers.
+- **H2-12.6** `SV_Physics_Client` runs `MOVETYPE_FLY` and `MOVETYPE_SWIM` players with
+  `SV_RunThink`, `SV_CheckWater`, `SV_FlyMove` and `SV_FlyExtras`; its bad movetype is
+  `SV_Physics_Client: bad movetype N`, and `SV_WalkMove` tests `sv_nostep.integer`.
+  `SV_FlyExtras` sets `FL_ONGROUND` (`// Jumping makes you loose this flag so reset it`); while
+  the vertical speed is within -6 to 6 it adds `hoverz`, and when the sum reaches 6 or -6 sets
+  `hoverz` to -0.4 or 0.4 and adds it again; otherwise it subtracts `sv_player->v.velocity[2]
+  * .1`, the product in `double`. `sv_player` is the global `SV_RunClients` sets to each
+  active client in turn, the last active client by the time `SV_Physics` runs.
+- **H2-12.7** `SV_Physics_Toss` adds no gravity to `MOVETYPE_BOUNCEMISSILE` or
+  `MOVETYPE_SWIM`, as to `MOVETYPE_FLY` and `MOVETYPE_FLYMISSILE`. A `MOVETYPE_BOUNCEMISSILE`
+  that hit something bounces with a backoff of 2 and never stops on the ground, except that a
+  `SOLID_PHASE` one that hit a monster or a walker (`// Solid phased missiles don't bounce on
+  monsters or players`) returns before its velocity is clipped or its water checked.
+- **H2-12.8** `SV_CheckWaterTransition` sounds `misc/hith2o.wav` where Quake's sounds
+  `misc/h2ohit1.wav` (PHYS-4.4).
+- **H2-12.9** `SV_Physics_Step`'s landing sound is `fx/thngland.wav` where Quake's is
+  `demon/dland2.wav`, and an entity with `FL_MONSTER` lands without it (PHYS-5.1).
+- **H2-12.10** `SV_RunThink` runs one think, as Quake's (PHYS-2.1): `if (thinktime <= 0 ||
+  thinktime > sv.time + host_frametime) return true;`, then the think, then `return
+  !ent->free;`. A think that sets a `nextthink` still inside the frame waits for the next
+  frame, where QuakeWorld's thinks again (QW-6.1).
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `MOVETYPE_BOUNCEMISSILE` | 11 | `engine/hexen2/server.h` |
+| `MOVETYPE_FOLLOW` | 12 | `engine/hexen2/server.h` |
+| `MOVETYPE_PUSHPULL` | 13 | `engine/hexen2/server.h` |
+| `MOVETYPE_SWIM` | 14 | `engine/hexen2/server.h` |
+| `H2_SOLID_PHASE` | 5 | `engine/hexen2/server.h`, `SOLID_PHASE` |
+| `FL_MOVECHAIN_ANGLE` | 32768 | `engine/hexen2/server.h` |
+| `MAX_CHAIN` | 10 | `engine/hexen2/sv_phys.c`, `SV_Physics` |
+| `ROTATE_TRIES` | 13 | `engine/hexen2/sv_phys.c`, `SV_PushRotate` |
+| `HOVER_INC` | 0.4 | `engine/hexen2/sv_phys.c`, `hoverinc` |
+| `HOVER_BAND` | 6 | `engine/hexen2/sv_phys.c`, `SV_FlyExtras` |
+| `H2_BOUNCE_MISSILE` | 2 | `engine/hexen2/sv_phys.c`, `SV_Physics_Toss` |
+
+## H2-13 The server's messages
+
+**Source:** `engine/hexen2/protocol.h`, `PROTOCOL_RAVEN_112`, `PROTOCOL_VERSION`, `svc_*`,
+`entity_state_t`; `engine/h2shared/msg_io.c`, `MSG_WriteCoord`, `MSG_WriteAngle`,
+`MSG_WriteAngle16`; `engine/hexen2/sv_main.c`, `SV_CreateBaseline`, `SV_ConnectClient`,
+`SV_SaveSpawnparms`, `SV_SendServerinfo`, `SV_GetLevelname`, `SV_Init`, `SV_SpawnServer`;
+`engine/hexen2/host_cmd.c`, `Host_Spawn_f`, `Host_Class_f`; `engine/hexen2/sv_user.c`,
+`SV_ReadClientMessage`; `engine/hexen2/cl_main.c`, `CL_SignonReply`, `CL_ClearState`;
+`engine/hexen2/sv_main.c`, `SV_PrepareClientEntities`, `SV_ModelIndex`,
+`SV_SendClientDatagram`; `engine/hexen2/cl_parse.c`, `CL_ParseServerMessage`,
+`CL_ParseUpdate`; `engine/hexen2/cl_input.c`, `CL_SendMove`; `engine/hexen2/server.h`,
+`client_t`, `FL_*`; `engine/hexen2/protocol.h`, `U_*`, `entity_state2_t`,
+`client_frames_t`, `client_state2_t`, `SC1_*`, `SC2_*`; `SV_WriteClientdataToMessage`;
+`engine/hexen2/sv_user.c`, `SV_SetIdealPitch`; `engine/hexen2/host_cmd.c`, `Host_Map_f`;
+`engine/hexen2/server.h`, `datagram_buf`, `msgbuf`, `signon_buf`; `engine/hexen2/net.h`,
+`NET_MAXMESSAGE`; `engine/hexen2/quakedef.h`, `MAX_MSGLEN`, `MAX_SOUNDS_OLD`;
+`engine/hexen2/sv_main.c`, `SV_StartSound`, `SV_StopSound`, `SV_UpdateSoundPos`,
+`SV_StartParticle2`, `SV_StartParticle3`, `SV_StartParticle4`; `engine/hexen2/sv_effect.c`,
+`SV_SendEffect`, `SV_UpdateEffects`; `engine/h2shared/pr_cmds.c`, `PF_rain_go`,
+`PF_particleexplosion`, `PF_doWhiteFlash`, `PF_plaque_draw`, `PF_lightstylestatic`,
+`PF_ambientsound`, `PF_makestatic`, `PF_starteffect`, `PF_endeffect`;
+`engine/hexen2/host.c`,
+`Host_InitLocal`; `engine/h2shared/pr_edict.c`, `ED_ParseEdict`, `ED_LoadFromFile`, `PR_Init`;
+`engine/hexen2/server.h`, `SPAWNFLAG_*`; `engine/h2shared/cvar.c`, `Cvar_Set`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything else is Quake's
+(NET-1 to NET-7, PHYS-10).
+
+### Behaviour
+
+- **H2-13.1** A Hexen II server speaks `#define PROTOCOL_VERSION (PROTOCOL_RAVEN_112)`, 19,
+  whatever `sv_protocol` says. `MSG_WriteCoord` writes the short `(int)(f * 8.0f + 0.5f)` when
+  `f >= 0`, else `(int)(f * 8.0f - 0.5f)`, all in floats; `MSG_WriteAngle` the byte
+  `(int)(f*(256.0f/360.0f) + 0.5f) & 255`, or `- 0.5f` for a negative angle
+  (`// LordHavoc: round to nearest value, rather than rounding toward zero`); and
+  `MSG_WriteAngle16` the short `(int)(f*(65536.0f/360.0f) + 0.5f) & 65535` the same way.
+- **H2-13.2** `SV_CreateBaseline` makes a baseline for each edict not free that is a client's
+  slot or has a `modelindex`. A client's slot has model 0 (`//SV_ModelIndex("models/paladin.mdl");`)
+  and its own number as its colormap; any other edict colormap 0 and `SV_ModelIndex` of its
+  model. `entity_state_t` keeps the frame, skin, colormap, `scale`, `drawflags` and `abslight`
+  as bytes: `scale = (int)(svent->v.scale*100.0)&255`, `abslight = (int)(svent->v.abslight*255.0)&255`
+  (in `double`), and the frame, skin and drawflags the float converted to an `int` and kept to
+  its low byte. The signon gets `svc_spawnbaseline` (22), the edict as a short, the model as a
+  short, then the frame, colormap, skin, scale, drawflags and abslight as bytes, then each
+  axis's coordinate and angle (H2-13.1).
+- **H2-13.3** `SV_ConnectClient` runs no `SetNewParms`: a new client's parms are the zeros its
+  `memset` left (`//	PR_ExecuteProgram (*sv_globals.SetNewParms);`), and a loaded game's are
+  the ones it saved. `SV_SaveSpawnparms` keeps `serverflags` but runs no `SetChangeParms`, so
+  each client carries the parms it had. `Host_Spawn_f` clears the client's edict and runs
+  `ClientConnect` and `PutClientInServer` only `if (!ent->v.stats_restored || deathmatch.integer)`,
+  `integer` being `(int) var->value`; it sets `team` and `netname` as Quake's does, and not the
+  colormap (`//ent->v.colormap = NUM_FOR_EDICT(ent);`).
+- **H2-13.4** `ED_ParseEdict` reads two keys of any entity, after it drops a key starting with
+  `_` and before it looks for a field, compared with `q_strcasecmp`: `MIDI`, whose value
+  `q_strlcpy` copies into `char midi_name[128]`, keeping 127 bytes, and `CD`, whose value sets
+  `byte cd_track` to `(byte)atoi(com_token)`, the low byte. Neither is then a field. Both are
+  empty and 0 for a level none sets, as the server's state starts cleared.
+- **H2-13.5** `SV_SendServerinfo` writes `svc_print` of `"%c\nVERSION %4.2f SERVER (%i CRC)"`
+  with 2, `ENGINE_VERSION` 1.29 and the progs CRC; `svc_serverinfo`, the protocol as a long and
+  `maxclients` as a byte; `GAME_DEATHMATCH`, 1, when `!coop.integer && deathmatch.integer`,
+  followed, `if (sv_protocol > PROTOCOL_RAVEN_111)`, so always, by the short `sv_kingofhill`,
+  which only `SV_Init` sets, to 0; otherwise `GAME_COOP`, 0. Then the level name
+  `SV_GetLevelname` gives: `(int)` of the world's float field `message`, when it is above 0
+  and at most `host_string_count`, names line `idx - 1` of `strings.txt` (H2-6.2); otherwise
+  the world's `netname`. Then the models and the sounds from index 1 to the first empty one,
+  each list ended by a 0 byte, as Quake's (NET-2.2); `svc_cdtrack` with `cd_track` twice;
+  `svc_midi_name`, 36, with the MIDI name; `svc_setview` with the client's edict as a short,
+  and `svc_signonnum` 1.
+- **H2-13.6** Hexen II's `SV_ReadClientMessage` lets a client run `playerclass` beside Quake's
+  commands (PHYS-11.1), and its `CL_SignonReply` sends `playerclass %i` of
+  `cl_playerclass.integer` (`_cl_playerclass`, `"1"`) between `name` and `color`.
+  `Host_Class_f` from a client: with no argument it prints `"playerclass" is %d ("%s")` with
+  `cl_playerclass.integer` and its name from `Paladin`, `Crusader`, `Necromancer`,
+  `Assassin` and `Demoness`, or `unknown` outside 1 to 5; else one argument, or the whole
+  rest of the line, read by `atof` into a float, is the class. One below 0 or above 5 prints
+  `Invalid player class.`. Class 5 prints `That class is only available in the mission
+  pack.` without `GAME_PORTALS` (H2-8.8), and `progs.dat in use doesn't support that class.`
+  while the server is active with a progs whose CRC is not `PROGS_V112_CRC`, 26905. In a
+  loaded game, or when the client has a class already, the edict's `playerclass`, when not 0,
+  else the client's, replaces it. The client's and its edict's `playerclass` take it,
+  `ClassChangeWeapon` runs with `self` the client, and `svc_updateclass`, 37, with the slot
+  and `(byte)` of the class goes to the reliable datagram. `SV_ConnectClient`'s `memset`
+  leaves a new client's class 0; `Host_Spawn_f` sets the edict's `playerclass` to the
+  client's when it clears the edict, and its spawn message writes `svc_updateclass` with
+  each slot's class after the slot's `svc_updatename`.
+- **H2-13.7** Hexen II's server and host register their own settings: Quake's
+  (PHYS-12.1) with `sv_maxspeed` `"640"`, and `_cl_playerclass` `"1"`, `sv_altnoclip` `"1"`,
+  `sv_idealrollscale` `"0.8"`, `sv_walkpitch` `"0"`, `sv_flypitch` `"20"`,
+  `sv_sound_distance` `"800"`, `sv_update_player`, `sv_update_monsters`,
+  `sv_update_missiles` and `sv_update_misc` `"1"`, `sys_adaptive` `"1"` and
+  `max_temp_edicts` `"30"`.
+- **H2-13.8** `SV_SpawnServer` sets `deathmatch` to `"0"` `if (coop.integer)`, and the skill to
+  `skill.integer` clamped to 0 to 4, written back with `Cvar_SetValue`. It sets the global
+  `coop` to `coop.value` `if (coop.integer)`, else `deathmatch` to `deathmatch.value`, so the
+  other stays 0, and `randomclass` to `randomclass.value` when the progs has the global.
+  `ED_LoadFromFile` frees an entity whose integer `spawnflags` has, `if (deathmatch.integer)`,
+  `SPAWNFLAG_NOT_DEATHMATCH` (0x8000); else `if (coop.integer)` `SPAWNFLAG_NOT_COOP`
+  (0x10000); else `SPAWNFLAG_NOT_SINGLE` (0x20000), or the flag of the class
+  `cl_playerclass.integer` names: `SPAWNFLAG_NOT_PALADIN` (0x100) for 1, `SPAWNFLAG_NOT_CLERIC`
+  (0x200) for 2, `SPAWNFLAG_NOT_NECROMANCER` (0x400) for 3 and for 5, the Demoness
+  (`SPAWNFLAG_NOT_DEMON is NOT used`), `SPAWNFLAG_NOT_THEIF` (0x800) for 4, none for another
+  number. Then, by the skill, `SPAWNFLAG_NOT_EASY` (0x1000) at 0, `SPAWNFLAG_NOT_MEDIUM`
+  (0x2000) at 1 and `SPAWNFLAG_NOT_HARD` (0x4000) at 2 and above.
+- **H2-13.9** Hexen II's `SV_ModelIndex` of a name not precached is no error: it prints
+  `"%s: model %s not precached\n"` with `SV_ModelIndex` and the name, and returns 0.
+- **H2-13.10** `SV_SendClientDatagram` writes the entities with `SV_PrepareClientEntities`
+  where Quake's has `SV_WriteEntitiesToClient`. Each client has `client_state2_t`'s seven
+  frames, `frames[0]` the reference, of at most `MAX_CLIENT_STATES` (150) entries in edict
+  order, and the bytes `current_frame`, `last_frame`, `current_sequence` and `last_sequence`,
+  all 0 after `SV_ConnectClient`'s `memset`s. First the frame moves on: when `last_sequence !=
+  current_sequence`, `current_frame++`, at most `MAX_FRAMES+1`, 6; else when `last_frame` is
+  `CLIENT_FRAME_INIT` (255), 0 or 6, `current_frame = 1` and `current_sequence++`, a byte
+  that wraps; else when `last_frame` is from 1 to `current_frame`, `frames[last_frame]`
+  becomes the reference, each of its entries with `ENT_CLEARED` counts in its edict's
+  `ClearCount[client_num]`, `++` below `CLEAR_LIMIT` (2), and at 2 set to 3 with the flag
+  dropped, then `current_frame = 1` and `current_sequence++`; else `current_frame++`, at most
+  6. The frame `current_frame` is emptied for the build, `last_frame` set to
+  `CLIENT_FRAME_RESET` (254), and `svc_reference` (47) written with `current_frame` and
+  `current_sequence`.
+- **H2-13.11** The update rates: `sv_update_player`, `sv_update_monsters`,
+  `sv_update_missiles` and `sv_update_misc`, each `integer` when not 0, send their kind in a
+  sequence when `current_sequence % n == 0`, and at 0 never. The client sees from its
+  `cameramode` edict's origin when the field is set, else from `origin + view_ofs`, through
+  `SV_FatPVS`. Each edict from 1 to `num_edicts - 1` is removed when its `effects ==
+  EF_NODRAW` (128), compared as a float, and, unless it is the client's own, when it has no
+  `modelindex` or an empty model, or touches no leaf of the PVS. One not removed is ignored by
+  its kind, `flagtest = (long)ent->v.flags`: `FL_CLIENT` (8) the player's rate, else
+  `FL_MONSTER` (32) the monsters', else `MOVETYPE_FLYMISSILE`, `MOVETYPE_BOUNCEMISSILE` or
+  `MOVETYPE_BOUNCE` the missiles', else the misc rate. An edict the reference holds and is
+  removed goes into the remove list; one it does not hold, removed or ignored, is skipped;
+  otherwise its entry starts from the reference's, or else from its baseline with no flags.
+  When its `ClearCount[client_num]` is below 2 that entry is zeroed but for the edict number,
+  the reference's own entry when it is one. The entry is copied into the build, and an
+  ignored edict goes no further. `SV_CreateBaseline` sets each `ClearCount` it makes a
+  baseline for to 99 (`memset (svent->baseline.ClearCount, 99, ...)`), and a baseline cleared
+  (H2-5.4) has them 0, so a new edict is sent cleared until the client has acknowledged two
+  frames that sent it. An ignored edict past the 150th entry has its entry written past the
+  array in `uHexen2`, which is undefined; ours keeps it.
+- **H2-13.12** An update's bits, against the entry: `U_ORIGIN1` to `U_ORIGIN3` when `miss =
+  ent->v.origin[i] - ref_ent->origin[i]`, a float, is below -0.1 or above 0.1 in double;
+  `U_ANGLE1` to `U_ANGLE3` when the angle differs; `U_NOLERP` for `MOVETYPE_STEP`;
+  `U_COLORMAP` (1<<19), `U_SKIN` (1<<16, the skin or the drawflags), `U_FRAME` and
+  `U_EFFECTS` (1<<17) when the entry's byte differs from the float field, and the entry keeps
+  the field's low byte; a `flagtest & 0xff000000` is the error `Invalid flags setting for
+  class %s` with the classname; the model is `modelindex`, or with `FL_CLASS_DEPENDENT`
+  (2097152) and a model, `SV_ModelIndex` (H2-13.9) of the model's name with its byte at
+  `strlen - 5` replaced by `client->playerclass + 48`, and `U_MODEL` when it differs from the
+  entry's short; `U_SCALE` (1<<18) when `(int)(scale * 100.0) & 255` or `(int)(abslight *
+  255.0) & 255` differs; and `U_CLEAR_ENT` (1<<11), the entry flagged `ENT_CLEARED`, while
+  the `ClearCount` is below 2. An edict with no bits that the reference holds is not written;
+  otherwise `U_LONGENTITY` from edict 256, `U_MOREBITS` when the bits are 256 or more and
+  `U_MOREBITS2` (1<<15) at 65536 or more, then the byte `bits | U_SIGNAL`, the second and
+  third bytes when flagged, the edict as a short or a byte, the model as a short, the frame,
+  the colormap, the skin and the drawflags, the effects, each axis's coordinate then angle,
+  and the scale and the abslight, each as a byte of the field. The loop ends once the build
+  holds 150 entries; then `svc_clear_edicts` (48), the count of the remove list as a byte and
+  each edict as a short. A model name shorter than 5 bytes is written before its buffer in
+  `uHexen2`, which is undefined; ours leaves the name as it is.
+- **H2-13.13** The client, after `CL_ClearState` (`reference_frame` 199, `need_build` 2),
+  reads `svc_reference`: when `need_build` is 2, or the sequence differs from the last one it
+  read, `reference_frame` becomes the frame and `need_build` 1; otherwise `need_build` 0. Once
+  it has read an entity update (`cls.signon = SIGNONS`, `CL_ParseUpdate`), `CL_SendMove`
+  sends `clc_frame` with `reference_frame` and its sequence before each move, and
+  `SV_ReadClientMessage` sets `last_frame` and `last_sequence` from them. The simulation
+  models the local client this way, reading the datagram as soon as it is sent.
+- **H2-13.14** Hexen II's `SV_WriteClientdataToMessage` sends the damage and the fixangle as
+  Quake's (NET-4.1, NET-4.3); its `SV_SetIdealPitch` returns at once for `MOVETYPE_FLY`, and
+  traces with the player's `hull` set to 0, put back after, `sv_player->v.hull = save_hull;`.
+  Then the view bits: with `send_all_v`, which `SV_ConnectClient` and a new map set,
+  `SU_VIEWHEIGHT`, `SU_IDEALPITCH`, `SU_IDEALROLL` (1<<8), the three `SU_PUNCH` and
+  `SU_VELOCITY` bits, `SU_WEAPONFRAME`, `SU_ARMOR` and `SU_WEAPON`; otherwise each whose field
+  differs from `client->old_v`'s, `view_ofs[2]`, `idealpitch`, `idealroll`, `punchangle`,
+  `velocity`, `weaponframe`, `armorvalue` and the `weaponmodel` string. `SU_ONGROUND` follows
+  `FL_ONGROUND`. The `static` `next_count` counts every client data; at 3 it starts over and
+  the `static` `next_update` moves on, 0 to 11 in turn, adding `SU_VIEWHEIGHT`,
+  `SU_IDEALPITCH`, `SU_IDEALROLL`, the three velocities, the three punches, `SU_WEAPONFRAME`,
+  `SU_ARMOR` and `SU_WEAPON`. `svc_clientdata` has the bits as a short, then as chars the view
+  height, the ideal pitch and the ideal roll, each axis's punch then `velocity[i]/16`, the
+  weapon frame and the armour as bytes and `SV_ModelIndex` of the weapon model as a short.
+  Then the inventory, `svc_update_inv` (49) on `host_client->message`: with `send_all_v`,
+  which it then clears, `sc1 = sc2 = 0xffffffff`; otherwise a bit of `sc1` for each of
+  `health`, `level`, `intelligence`, `wisdom`, `strength`, `dexterity`, `weapon`,
+  `bluemana`, `greenmana`, `experience`, the fifteen `cnt_*` artifacts, `artifact_active`,
+  `artifact_low`, `movetype`, `cameramode`, `hasted`, `inventory` and `rings_active`, and of
+  `sc2` for `rings_low`, the four armours, the four rings, `haste_time`, `tome_time`, the
+  eight puzzle pieces, `max_health`, `max_mana` and `flags` that differ from `old_v`'s, and
+  `SC2_OBJ` and `SC2_OBJ2` for an objectives mask (H2-4.24) that differs from the client's.
+  With neither, nothing is written; otherwise a byte saying which of the eight bytes of
+  `sc1` and `sc2` are not 0, those bytes, then each field: `health` and `max_health` as
+  shorts, `experience` as a long, `artifact_active`, `artifact_low`, `hasted`,
+  `rings_active`, `rings_low`, `haste_time`, `tome_time` and `flags` as floats, the puzzle
+  pieces as strings, `cameramode`'s entity value as a byte and the rest as bytes; then each
+  objectives mask flagged as a long, which the client keeps. Last, `old_v` takes the edict's
+  fields. `Host_Spawn_f` writes the client data to the client's message, so the inventory
+  follows it there. `Host_Map_f` starts a new game's objectives at 0, and the second mask at
+  `0x80000000` `if (!coop.integer && deathmatch.integer)`.
+- **H2-13.15** Hexen II's buffers are not Quake's: `sv.datagram`, `sv.reliable_datagram`,
+  `sv.signon` and each client's own `datagram` hold `NET_MAXMESSAGE` (16384) bytes, a
+  client's reliable message `MAX_MSGLEN` (20000, "for mission pack tibet2"), and
+  `SV_SendClientDatagram` builds its datagram in a `NET_MAXMESSAGE` buffer. The builtins
+  still check `MAX_DATAGRAM` (1024) before they write (H2-4.12).
+- **H2-13.16** Hexen II's message builtins write, once the mock has taken the call:
+  `sound` (8), `SV_StartSound`, `svc_sound`, a field mask with `SND_VOLUME`,
+  `SND_ATTENUATION` and `SND_OVERFLOW` (1<<2) for a sound at or past `MAX_SOUNDS_OLD` (256),
+  which is sent less 256; the volume and attenuation bytes as flagged; the short
+  `(ent<<3) | channel`; the sound's byte; the entity's centre. `misc/null.wav`, in any case,
+  is `SV_StopSound` instead. `StopSound` (106) is `svc_stopsound` (16) and the same short;
+  `UpdateSoundPos` (105) `svc_sound_update_pos` (53), the short and the entity's centre.
+  `particle2` (42) is `svc_particle2` (34), the origin, `dmin` and `dmax` as six floats, the
+  colour as a short, then the count and the effect bytes; `particle3` (85) `svc_particle3`
+  (38) with the box as three bytes; `particle4` (86) `svc_particle4` (39) with the radius as a
+  byte. `rain_go` (80) is `svc_raineffect` (21), the minimum's x and y and the maximum's z,
+  the size, the direction's x and y truncated to ints and written as angles, the colour and
+  the count as shorts; `particleexplosion` (81) `svc_particle_explosion` (45), the origin and
+  the colour, radius and counter as shorts; all to the datagram. `doWhiteFlash` (104) is
+  `svc_stufftext` of `"wf\n"` to the reliable datagram, and `plaque_draw(to, index)` (79)
+  `svc_plaque` (44) and the index as a short to the buffer `to` names. `lightstylestatic` (5)
+  sends `svc_lightstyle`, the style and its letter's string to each client once the server
+  is active, as `lightstyle` does (BUILTIN-12.6). Under protocol 19 `ambientsound` (74)
+  sends the sound's entry as a short, and `makestatic` (69) `svc_spawnstatic`, the model's
+  entry as a short, the frame, colormap and skin, `(int)(scale*100.0)&255`, the drawflags and
+  `(int)(abslight*255.0)&255` as bytes, then each axis's coordinate and angle.
+- **H2-13.17** `SV_SendEffect` writes `svc_start_effect` (42), the slot, the type and the
+  fields `SV_ParseEffect` stored (H2-7.2): rain's four vectors as coordinates, the colour and
+  count as shorts and the wait as a float; snow's two vectors, the flags byte, the direction
+  and the count byte; a fountain's position, three angles, the direction, the colour short
+  and the count byte; a quake's origin and radius float; smoke's origin, the velocity, frame
+  length and frame as floats; an origin alone for the explosions, sparks, flashes, rider
+  death and teleporter puffs; a gravity well's origin, colour short and lifetime float; a
+  teleporter body's origin, velocity and skin floats; a bone missile's origin then the
+  velocity, angle and angular velocity floats; a chunk's origin, type byte, source velocity
+  and count byte. Started, it goes to the reliable datagram; with `sv_ce_scale` above 0, a
+  kind tested goes instead to the datagram of each active client whose origin is within the
+  kind's `TestDistance` times the scale of the effect's origin, as squared floats (700 for a
+  quake, 250 for the smoke, explosions, sparks and flashes, 350 for the teleporter's puffs
+  and body, 600 for the bone missiles and chunks), skipping a client whose datagram holds
+  more than `sv_ce_max_size` bytes when that is above 0. `SV_SendClientDatagram` writes the
+  client's datagram after the server's when it fits, then empties it. `endeffect` of a taken
+  slot sends `svc_end_effect` (43) and the slot to the reliable datagram. `Host_Spawn_f`
+  sends every slot holding a type, an expired one too, after the stats, `SV_UpdateEffects
+  (&host_client->message)`, never tested.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `H2_PROTOCOL_VERSION` | 19 | `engine/hexen2/protocol.h`, `PROTOCOL_RAVEN_112` |
+| `H2_ENGINE_VERSION` | 1.29 | `engine/hexen2/quakedef.h`, `ENGINE_VERSION` |
+| `H2_SVC_MIDI_NAME` | 36 | `engine/hexen2/protocol.h`, `svc_midi_name` |
+| `H2_SVC_UPDATECLASS` | 37 | `engine/hexen2/protocol.h`, `svc_updateclass` |
+| `H2_PROGS_V112_CRC` | 26905 | `engine/hexen2/progdefs.h`, `PROGS_V112_CRC` |
+| `H2_MAX_PLAYER_CLASS` | 5 | `engine/hexen2/quakedef.h`, `MAX_PLAYER_CLASS` |
+| `H2_SKILL_MAX` | 4 | `engine/hexen2/sv_main.c`, `SV_SpawnServer` |
+| `H2_SVC_REFERENCE` | 47 | `engine/hexen2/protocol.h`, `svc_reference` |
+| `H2_SVC_CLEAR_EDICTS` | 48 | `engine/hexen2/protocol.h`, `svc_clear_edicts` |
+| `MAX_CLIENT_STATES` | 150 | `engine/hexen2/protocol.h` |
+| `FRAME_TOO_LATE` | 6 | `engine/hexen2/protocol.h`, `MAX_FRAMES` + 1 |
+| `CLEAR_LIMIT` | 2 | `engine/hexen2/protocol.h` |
+| `CLIENT_FRAME_INIT`, `CLIENT_FRAME_RESET` | 255, 254 | `engine/hexen2/sv_main.c` |
+| `CL_CLEARED_REFERENCE` | 199 | `engine/hexen2/cl_main.c`, `CL_ClearState` |
+| `BASELINE_CLEAR_COUNT` | 99 | `engine/hexen2/sv_main.c`, `SV_CreateBaseline` |
+| `FL_CLASS_DEPENDENT` | 2097152 | `engine/hexen2/server.h` |
+| `H2_SVC_UPDATE_INV` | 49 | `engine/hexen2/protocol.h`, `svc_update_inv` |
+| `H2_SU_IDEALROLL` | 1<<8 | `engine/hexen2/protocol.h` |
+| `H2_DEATHMATCH_OBJECTIVES` | 0x80000000 | `engine/hexen2/host_cmd.c`, `Host_Map_f` |
+| `H2_NET_MAXMESSAGE` | 16384 | `engine/hexen2/net.h`, `NET_MAXMESSAGE` |
+| `H2_MAX_MSGLEN` | 20000 | `engine/hexen2/quakedef.h`, `MAX_MSGLEN` |
+| `H2_SND_OVERFLOW` | 1<<2 | `engine/hexen2/protocol.h`, `SND_OVERFLOW` |
+| `H2_MAX_SOUNDS_OLD` | 256 | `engine/hexen2/quakedef.h`, `MAX_SOUNDS_OLD` |
+| `H2_SVC_STOPSOUND` | 16 | `engine/hexen2/protocol.h`, `svc_stopsound` |
+| `H2_SVC_RAINEFFECT` | 21 | `engine/hexen2/protocol.h`, `svc_raineffect` |
+| `H2_SVC_PARTICLE2`, `3`, `4` | 34, 38, 39 | `engine/hexen2/protocol.h` |
+| `H2_SVC_START_EFFECT`, `H2_SVC_END_EFFECT` | 42, 43 | `engine/hexen2/protocol.h` |
+| `H2_SVC_PLAQUE` | 44 | `engine/hexen2/protocol.h`, `svc_plaque` |
+| `H2_SVC_PARTICLE_EXPLOSION` | 45 | `engine/hexen2/protocol.h`, `svc_particle_explosion` |
+| `H2_SVC_SOUND_UPDATE_POS` | 53 | `engine/hexen2/protocol.h`, `svc_sound_update_pos` |
+
+- **H2-13.18** `playerclass` typed at the console (`cmd_source == src_command`) reads its
+  words as from a client (H2-13.6), the same lines printed and the same classes refused; a
+  class taken is then `Cvar_SetValue ("_cl_playerclass", newClass)`, the progs'
+  `cl_playerclass` too while the server is active (`if (sv.active && sv_globals.cl_playerclass)
+  *sv_globals.cl_playerclass = newClass;`), and the command is forwarded to the server once
+  connected (`if (cls.state == ca_connected) Cmd_ForwardToServer ();`), where the client keeps
+  the class it has. So `playerclass 2` then `map demo1` begins the game as the Crusader:
+  `CL_SignonReply` sends the new `_cl_playerclass` to a client `SV_ConnectClient` cleared. The
+  setting is written as `%f` writes it. Source: sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03,
+  `engine/hexen2/host_cmd.c`, `Host_Class_f`.
+## H2-14 Monster movement and the world's builtins
+
+**Source:** `engine/hexen2/sv_move.c`, `SV_CheckBottom`, `set_move_trace`, `SV_movestep`,
+`SV_StepDirection`, `SV_MoveToGoal`; `engine/h2shared/pr_cmds.c`, `PR_SetTrace`,
+`PF_traceline`, `PF_tracearea`, `PF_walkmove`, `PF_movestep`, `PF_aim`; `engine/hexen2/server.h`,
+`FL_HUNTFACE`, `FL_NOZ`, `FL_SET_TRACE`, `DAMAGE_YES`; `engine/h2shared/cvar.c`, `Cvar_Set`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything else is Quake's
+(MOVE-1 to MOVE-6, WORLD-8). A world running Hexen II's progs (H2-1.1) moves its monsters and
+traces for its builtins this way.
+
+### Behaviour
+
+- **H2-14.1** Several traces run with the moving entity's `hull` set to 0 and put back after,
+  `save_hull = ent->v.hull; ent->v.hull = 0;` ... `ent->v.hull = save_hull;`, so the world is
+  clipped with the hull the trace's own box picks (H2-11.2), not the entity's: `SV_CheckBottom`'s
+  middle and corner traces (`//temp hack so it HullForEntity doesn't calculate the wrong offset`),
+  `PF_traceline`'s for `ent`, `PF_tracearea`'s for `forent`, and both of `PF_aim`'s for `ent`.
+  `PF_droptofloor`'s and `SV_movestep`'s traces keep the entity's hull.
+- **H2-14.2** `SV_movestep (ent, move, relink, noenemy, set_trace)`: a flying or swimming
+  monster skips the step only when it has neither `FL_HUNTFACE` nor `FL_NOZ`,
+  `((int)ent->v.flags & (FL_SWIM|FL_FLY)) && !((int)ent->v.flags & FL_HUNTFACE) && !((int)ent->v.flags & FL_NOZ)`;
+  one with either walks as a ground monster (MOVE-2.2). Its bend toward the enemy (MOVE-2.1) is
+  made only when `!noenemy`, and its `FL_HUNTFACE` term, `dz += ...view_ofs[2]`, never runs,
+  as the condition above excludes it (`// This is utterly broken`). Before the trace, a
+  swimmer whose new origin is out of water, `SV_PointContents(neworg) == CONTENTS_EMPTY`, keeps
+  its height, `neworg[2] = ent->v.origin[2]`, and fails when that trace stops short or ends out
+  of water: `if (trace.fraction < 1 || SV_PointContents(trace.endpos) == CONTENTS_EMPTY) return false;`.
+  A trace that goes the whole way then moves it, with no test of the water at its end. The
+  second try is made only when `!noenemy` and the enemy is not the world:
+  `if (noenemy || enemy == sv.edicts) break;`.
+- **H2-14.3** With `set_trace`, every trace of `SV_movestep` writes the trace globals as
+  `PF_traceline` does (`set_move_trace`, `PR_SetTrace`): `trace_allsolid`, `trace_startsolid`,
+  `trace_fraction`, `trace_inwater`, `trace_inopen`, `trace_endpos`, `trace_plane_normal`,
+  `trace_plane_dist`, and `trace_ent`, the world when the trace hit none. `set_trace` is a
+  `qboolean`, an int made from the float argument, so a value between -1 and 1 is false.
+- **H2-14.4** `SV_StepDirection` passes `noenemy` false and `set_trace` true exactly when the
+  monster has `FL_SET_TRACE`, `// Trace will always be set for this monster (pentacles)`.
+- **H2-14.5** `SV_MoveToGoal` first clears `trace_plane_normal`,
+  `VectorClear(*sv_globals.trace_plane_normal);`, and returns a float: 0 when the monster is
+  not on the ground, flying or swimming, 0 when its enemy is not the world and the goal is close
+  enough (MOVE-5.2), which in Quake leaves the return as it was. Otherwise it steps toward its
+  `ideal_yaw` before drawing: a step that fails takes `SV_NewChaseDir` (MOVE-4) and returns 0
+  with no `rand()` drawn; one that is taken draws one `rand()`, takes `SV_NewChaseDir` when
+  `(rand() & 3) == 1`, and returns 1. Quake draws first and steps only when the draw is not 1
+  (MOVE-5.3).
+- **H2-14.6** `walkmove(yaw, dist, set_trace)` (32) reads a third argument and steps with
+  `SV_movestep(ent, move, true, true, set_trace)`: relinked, with no bend toward the enemy.
+  `movestep(x, y, z, set_trace)` (82) steps `self` by the vector with
+  `SV_movestep (ent, v, false, true, set_trace)`, not relinked and with no bend, and returns
+  the result as an int (H2-4.29). `walkmove` returns 0 for a monster not on the ground, flying
+  or swimming, as Quake's does (WORLD-8.6); `movestep` does not test it. Both put `self` back
+  after.
+- **H2-14.7** `tracearea(v1, v2, mins, maxs, nomonsters, forent)` (33) traces the box from `v1`
+  to `v2` with `SV_Move (v1, mins, maxs, v2, nomonsters, ent)` and writes the trace globals
+  (H2-14.3); `nomonsters` is the move's kind, `MOVE_WATER` and `MOVE_PHASE` included (H2-11.6).
+- **H2-14.8** `aim(ent, shot_org, speed)` (44) reads the shot's origin as its second argument and
+  never reads `speed`: the traces start 20 above `shot_org`, not above `ent`'s origin. It aims
+  at entities whose `takedamage` is `DAMAGE_YES`, 1, where Quake's is `DAMAGE_AIM`, 2, and
+  tests `teamplay.integer`, the setting truncated to an int, where Quake tests the float. The
+  chosen target is aimed at its middle height, `hold_org[2] = bestent->v.origin[2] + (0.5 * bestent->v.maxs[2])`
+  (a `double` sum stored in a float), from `shot_org`: `VectorSubtract (hold_org,shot_org,dir)`.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `FL_HUNTFACE` | 65536 | `engine/hexen2/server.h` |
+| `FL_NOZ` | 131072 | `engine/hexen2/server.h` |
+| `FL_SET_TRACE` | 262144 | `engine/hexen2/server.h` |
+| `H2_DAMAGE_YES` | 1 | `engine/hexen2/server.h`, `DAMAGE_YES` |
+| `H2_TRACEAREA` | 33 | `engine/h2shared/pr_cmds.c`, `pr_builtin` |
+| `H2_MOVESTEP` | 82 | `engine/h2shared/pr_cmds.c`, `pr_builtin` |
+
+## H2-15 Saved effects
+
+**Source:** `engine/hexen2/sv_effect.c`, `SV_ClearEffects`, `SV_SaveEffects`, `SV_LoadEffects`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`); ISO/IEC 9899:TC3 (WG14 N1256,
+<https://port70.net/~nsz/c/c99/n1256.html>), 7.19.6.2, `fscanf`. A level's saved state
+(H2-16) holds the effect slots (H2-7.1) as text, between the light styles and the globals.
+
+### Behaviour
+
+- **H2-15.1** `SV_SaveEffects` writes `fprintf(FH, "Effects: %d\n", count)`, the count of
+  slots whose type is not 0, then for each such slot in order
+  `fprintf(FH, "Effect: %d %d %f: ", idx, sv.Effects[idx].type, sv.Effects[idx].expire_time)`
+  and the type's fields (H2-15.2). A slot whose type has no case stops the save,
+  `Host_Error ("%s: bad type", __thisfunc__)`.
+- **H2-15.2** The fields are each `%f`, `%d` or `%u` followed by a space, except where this
+  says otherwise:
+  - rain (1): `min_org`, `max_org`, `e_size` and `dir`, `color` and `count` as `%d`, and
+    `wait` ended by a line end;
+  - snow (43): `min_org`, `max_org`, `flags` as `%d`, `dir`, and `count` as `%d` with no
+    line end (`O.S: a linefeed is missing here. not adding it so as not to break existing
+    saves.`);
+  - a fountain (2): `pos`, `angle`, `movedir`, `color` as `%d`, and `cnt` as `%d` ended by a
+    line end;
+  - a quake (3): `origin`, and `radius` ended by a line end;
+  - the smoke kinds (4, 20 to 23, 26, 27, 35, 37, 42, 46, 59, 60, 62): `origin` and
+    `velocity`; then, `if (sv_protocol > PROTOCOL_RAVEN_111)`, so under protocol 19,
+    `framelength` and `frame` ended by a line end (otherwise `framelength` alone, "save it in
+    1.11 style");
+  - the explosions, sparks and flashes (5 to 9, 11, 15 to 17, 19, 24, 25, 28 to 34, 36, 45,
+    47 to 54, 56 to 58, 61), the flashes 10, 12, 13 and 14, the rider's death
+    (18), the teleporter's puffs (38) and the teleporter's body (39): `origin`, its last
+    component ended by a line end; the body's velocity and skin are not written;
+  - a gravity well (44): `origin[0]` and `origin[1]` with spaces, then
+    `fprintf(FH, "%f", ...origin[2])`, `fprintf(FH, "%d", ...color)` and
+    `fprintf(FH, "%f\n", ...lifetime)`, with nothing between them;
+  - the bone missiles (40, 41): `origin`, `velocity`, `angle` and `avelocity`, with no line
+    end;
+  - a chunk (55): `origin`, `type` as `%u`, `srcVel`, and `numChunks` as `%u`, with no line
+    end.
+- **H2-15.3** `SV_LoadEffects` first clears every slot, `SV_ClearEffects`. It reads the count,
+  `fscanf(FH, "Effects: %d\n", &Total)`, then for each effect `fscanf(FH, "Effect: %d ",
+  &idx)`, `fscanf(FH, "%d %f: ", &sv.Effects[idx].type, &sv.Effects[idx].expire_time)` and
+  the fields of the type it now holds, with the directives H2-15.2 writes them with: `%f `,
+  `%d ` or `%u ` for each, and `\n` where a line end is written; a gravity well's
+  `%f`, `%d` and `%f\n` as written; a chunk's two `%u` stored as `u & 0xff`. An effect read
+  sets its slot's type, expiry and fields; a later effect naming the same slot replaces it.
+  The teleporter's body reads only its origin, so its velocity and skin are 0. (C keeps the
+  union's bytes of an earlier effect in the slot, which only a file naming one slot twice
+  reaches; QuakeC Studio clears them.)
+- **H2-15.4** A smoke kind reads `framelength` with `%f` and then one byte, `fgetc`. A line end,
+  `'\n'` or `'\r'`, is the 1.11 layout: the frame is 0 and every line end after it is passed
+  over. Any other byte, the end of the file included, is followed by
+  `fscanf(FH, " %f\n", &...frame)`, so that byte is lost and the frame is read after it.
+- **H2-15.5** The load stops with `Host_Error`:
+  - `"Error while loading effects."` when the count, an index, or any field does not read,
+    `err += fscanf(...) != 1; ... if (err) goto fail;`; a type or expiry that does not read
+    counts too;
+  - `"%s: bad numeffects"` for a count below 0 or above `MAX_EFFECTS` (256);
+  - `"%s: bad index"` for an index outside 0 to 255;
+  - `"%s: bad type"` for a type with no case, the `default:` of the switch, which is reached
+    before the header's error is looked at. A type that does not read leaves the slot's
+    type as it was, 0 after the clear.
+
+  A gravity well never reads back as written: `%f` reads `origin[2]` on into the colour's
+  digits and stops at the lifetime's point, `3.00000052.000000` reading `3.00000052`, and
+  `%d` then fails on the point, stopping the load. With a negative colour, `%f` stops at its
+  sign, `%d` reads the colour and the lifetime's whole part (`-5` and `2` as `-52`), and the
+  lifetime reads `.000000`, 0.
+- **H2-15.6** `fscanf`, N1256 7.19.6.2, is read as written:
+  - "A directive composed of white-space character(s) is executed by reading input up to the
+    first non-white-space character (which remains unread), or until no more characters can
+    be read." White space is `isspace`'s six bytes.
+  - "A directive that is an ordinary multibyte character is executed by reading the next
+    characters of the stream. If any of those characters differ from the ones composing the
+    directive, the directive fails and the differing and subsequent characters remain
+    unread."
+  - For a conversion, "Input white-space characters (as specified by the isspace function)
+    are skipped", then "An input item is defined as the longest sequence of input characters
+    which does not exceed any specified field width and which is, or is a prefix of, a
+    matching input sequence. The first character, if any, after the input item remains
+    unread. If the length of the input item is zero, the execution of the directive fails";
+    and "If the input item is not a matching sequence, the execution of the directive
+    fails". So `1e+`, `0x`, `in` and `nan(` are read and fail.
+  - `d` "Matches an optionally signed decimal integer, whose format is the same as expected
+    for the subject sequence of the strtol function with the value 10 for the base
+    argument"; `i` the same "with the value 0 for the base argument" (`0x` hexadecimal, a
+    leading `0` octal); `u` "the strtoul function with the value 10"; `f` "Matches an
+    optionally signed floating-point number, infinity, or NaN, whose format is the same as
+    expected for the subject sequence of the strtod function", stored in a `float`, a
+    decimal number rounded once to the nearest `float`; `s` the bytes up to white space.
+  - A failed directive ends the call, and the call's result is the count of conversions
+    stored, so `fscanf(f, "%d %f: ", ...)` is 2 whether or not the `:` follows.
+  - "if the result of the conversion cannot be represented in the object, the behavior is
+    undefined": QuakeC Studio saturates `%d` and `%i` at the `int` range and takes `%u`
+    modulo 2^32, as `strtoul` negates a negative number in the unsigned type. A hexadecimal
+    `%f` is rounded to the nearest `double` and then to the nearest `float`.
+  - `printf`'s `%f` writes six decimals; infinities as `inf` and `-inf`, NaNs as `nan` and
+    `-nan`.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `PROTOCOL_RAVEN_111` | 18 | `engine/hexen2/protocol.h` |
+
+## H2-16 Level states
+
+**Source:** `engine/hexen2/host_cmd.c`, `Host_SavegameComment`, `SaveGamestate`,
+`RestoreClients`, `LoadGamestate`; `engine/hexen2/sv_main.c`, `SV_SpawnServer`;
+`engine/h2shared/pr_edict.c`, `ED_Write`, `NUM_FOR_EDICT`, `PR_UglyValueString`,
+`ED_ParseEdict` (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Hexen II's
+levels are grouped in units: leaving a level for another of its unit writes the level's state,
+`<map>.gip`, and returning reads it back, so the level is as it was left. The text is read with
+`fscanf` as H2-15.6 states it.
+
+### Behaviour
+
+- **H2-16.1** A level has a start spot, `sv.startspot`, which `SV_SpawnServer` copies from its
+  argument, `if (startspot) q_strlcpy(sv.startspot, startspot, sizeof(sv.startspot));`, and
+  gives the progs, `*sv_globals.startspot = PR_SetEngineString(sv.startspot);`: empty when no
+  spot is named. A level state's globals are read over it, and then it is put back, `// Need
+  to restore this`.
+- **H2-16.2** `SaveGamestate (ClientsOnly)` writes `fprintf (f, "%i\n", SAVEGAME_VERSION)`
+  (5), then, for a level, the comment, the skill `%f`, `sv.name` and `sv.time` `%f`, each on
+  its own line, the 64 light styles (`m` for none), the effects (H2-15) and `-1` and the
+  globals, `ED_WriteGlobals`; then for each edict from 1 to `sv.num_edicts - 1` its number
+  `%i\n` and `ED_Write`. An edict whose `flags` has `FL_ARCHIVE_OVERRIDE` (1048576) is not
+  written. The clients' state, `clients.gip`, is the version and edicts 1 to
+  `svs.maxclients`, each written only when its client is active: `host_client` steps once for
+  each edict that is not passed over by the flag, so it pairs the edicts with the clients
+  only when no edict before the last has the flag. The comment, `Host_SavegameComment`, is 39
+  characters: the level's name, at most 20 bytes, with each `\n` and `\r` made a space, the
+  date `Sys_DateTimeString` gives with its seconds cut off (`temp[16] = '\0'`, `MM/DD/YYYY
+  HH:MM`) from the 21st, spaces elsewhere, and every space made `_`.
+- **H2-16.3** Hexen II's `ED_Write` writes `{`, and for an edict that is not free each field
+  but the first whose slots are not all 0 as `"name" "value"`, then `}`. It passes over a
+  field whose name ends in `_` and a letter from `x` to `z` (`name[j-1] == '_' && name[j] >=
+  'x' && name[j] <= 'z'`), not every name with `_` second from the end as Quake's does, and
+  writes no `alpha` of its own. While it writes, `RemoveBadReferences` is set, and
+  `NUM_FOR_EDICT` gives an entity value 0 `if (e->free && RemoveBadReferences)`; at any time
+  it gives 0 for an edict at or past `sv.num_edicts`, `if (b < 0 || b >= sv.num_edicts) {
+  ... return 0; }`. So a global naming a freed edict keeps its number. `PR_UglyValueString`
+  writes into `static char line[512]` with `q_snprintf`, so a value is cut to 511 bytes.
+- **H2-16.4** `LoadGamestate (level, startspot, ClientsMode)` reads `%i\n` the version; one
+  that does not read fails the load, one other than 5 stops it, `"Savegame is version %i, not
+  %i"`. A level's state then reads the comment `%s\n`, the skill `%f\n`, the map `%s\n` and
+  the time `%f\n`, sets `skill`, spawns the map with the start spot, and reads the 64 styles
+  `%s\n` and the effects. QuakeC Studio reads the header before the map spawns and stops
+  there when a field does not read; id's reads on, spawns the map and stops after the styles
+  (`if (err) { fail: ... Host_Error ("%s: The game could not be loaded properly!", ...)`),
+  so the same file fails with the same error either way. Then, `while (!feof(f))`, it reads
+  `%i\n` a number and a block up to and including `}` or a 0 byte (32767 bytes or more stop
+  the load, `"Loadgame buffer overflow"`); a block with no token ends the file, a number that
+  did not read fails the load, and a block whose first token is not `{` stops it, `"First
+  token isn't a brace"`. Block `-1` is the globals (H2-16.1). Any other number names an edict,
+  `EDICT_NUM`, which stops the load outside the array (`"%s: bad number %i"`); it is made
+  used, `ent->free = false;`, cleared but for the world, and read, `ED_ParseEdict`, which
+  frees it again when the block has no pair, `if (!init) ent->free = true;` (only the flag
+  and its change: its `freetime` and links stay as they were). `ClientsMode` 1, 2 and 3 set
+  its `stats_restored`. An edict not free grows `sv.num_edicts` to one past it, is linked,
+  and when it has a `modelindex` and a `model` its `modelindex` is found again from the model,
+  `SV_ModelIndex`. After the edicts, mode 0 (`changelevel2`) sets `sv.time` to the time read,
+  pauses the server and sets `serverflags` from `svs.serverflags`, then restores the clients;
+  mode 2 (`load`) sets the time; mode 3 (`restart restore`) sets the time and `serverflags`,
+  then restores the clients.
+- **H2-16.5** `RestoreClients (ClientsMode)` reads `clients.gip`, `LoadGamestate(NULL, NULL,
+  1)`, its version and edicts alone, then for each active client sets its edict's `team` to
+  `(host_client->colors & 15) + 1`, `netname` to the client's name and `playerclass` to the
+  client's, the parms from its spawn parms, `time`, `self`, and `OFS_PARM0` to the time since
+  the level was left, `sv.time - old_svtime`, or 0 for mode 3, and runs `ClientReEnter`. It
+  then writes the clients again, `SaveGamestate (true)`.
+- **H2-16.6** Hexen II's `changelevel` and `changelevel2` print their use with fewer than two
+  words, `"changelevel <levelname> : continue game on a new level\n"` and `"changelevel2
+  <levelname> : continue game on a new level in the unit\n"`; otherwise the map is the
+  second word and the start spot the third, none with two words (`if (Cmd_Argc() == 2)
+  startspot = NULL;`), and any word after it is not read. `restart` with exactly the word
+  `restore`, in any case (`Cmd_Argc() == 2 && q_strcasecmp(Cmd_Argv(1),"restore") == 0`),
+  restores the level from its kept state, `LoadGamestate(mapname, startspot, 3)`; any other
+  `restart` spawns the map again with its start spot. `changelevel2` is Hexen II's alone.
+- **H2-16.7** The level states live in the user directory between levels, the hub:
+  `Host_Changelevel2_f` saves the spawn parms (`SV_SaveSpawnparms`, which in Hexen II keeps
+  only `serverflags`), sets `old_svtime = sv.time;`, writes the level, `SaveGamestate(false)`,
+  and then tries `LoadGamestate(level, startspot, 0)`; with no `<level>.gip` it spawns the map
+  and runs `RestoreClients (0)`. `SV_SpawnServer` first writes `clients.gip`, `if
+  (svs.changelevel_issued) SaveGamestate(true);`, so the clients are kept only when the
+  progs' `changelevel` builtin asked for the change, not for one typed at the console.
+  `restart restore` with no `<map>.gip` spawns the map and runs `RestoreClients (0)`.
+  `RestoreClients` with no `clients.gip` does nothing, `if (LoadGamestate(NULL, NULL, 1) !=
+  0) return;`. `Host_RemoveGIPFiles` empties the hub when the host starts, when a connected
+  client disconnects (`CL_Disconnect`, which `map` runs first), when a game is loaded and
+  for a new game from the menu. A client whose edict was restored keeps it when it spawns,
+  under `deathmatch` 0 (H2-13.3). QuakeC Studio restores each client as it enters: its own
+  edict is read from `clients.gip`, its `ClientReEnter` runs and the clients are written
+  again, before its spawn; with the one client of a single player game this is
+  `RestoreClients` as written, and each further local player is restored from the
+  `clients.gip` the level was arrived with, as id's restores every active client in one
+  call.
+- **H2-16.8** A saved game is a directory in the user directory. `Host_Savegame_f` refuses a
+  name that starts with `.` or has `..` (`"Invalid save name.\n"`), with the refusals of
+  PHYS-10.5; it writes the level, `SaveGamestate (false)`, removes the directory's `.gip`
+  files and `clients.gip`, copies every `.gip` file, and writes `info.dat`: `%i` the version,
+  the comment, the first client's 16 spawn parms `%f`, `%d` `current_skill`, the map, `%f`
+  the time, `%d` `svs.maxclients`, `%f` each of `deathmatch`, `coop`, `teamplay`,
+  `randomclass` and `_cl_playerclass`, and `%u` `info_mask` and `info_mask2`, a line each.
+  `Host_Loadgame_f` empties the hub, reads `info.dat` with the same directives (the skill
+  `%f`, `current_skill = (int)(tempf + 0.1);`, "so we can load 1.06 save files"), sets
+  `deathmatch`, `coop`, `teamplay` and `randomclass` to 0 and then each of the five read that
+  is not below 0, `if (tempf >= 0)`; a mask that does not read keeps its value and fails the
+  load only `if (gameflags & GAME_PORTALS)`. Any other field that does not read fails it,
+  `"The game could not be loaded properly!"`. It then copies the `.gip` files to the hub,
+  `LoadGamestate(mapname, NULL, 2)` (a missing `<map>.gip` stops it), `SV_SaveSpawnparms ()`,
+  sets `_cl_playerclass` and the progs' `cl_playerclass` to edict 1's `playerclass`, pauses
+  the server and marks the game loaded, so the client enters with no spawn function.
+  `info_mask` and `info_mask2` are host globals: `Host_Map_f` sets them (H2-13.14) and a level
+  change keeps them. QuakeC Studio reads every field before it sets any, so a load that fails
+  changes no setting, and keeps the host's player count, as a saved game is only written with
+  one (`if (svs.maxclients != 1)`).
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `SAVEGAME_VERSION` | 5 | `engine/hexen2/quakedef.h` |
+| `SAVEGAME_COMMENT_LENGTH` | 39 | `engine/hexen2/quakedef.h` |
+| `FL_ARCHIVE_OVERRIDE` | 1048576 | `engine/hexen2/server.h` |
+
+## H2-17 The player's moves
+
+**Source:** `engine/hexen2/sv_user.c`, `SV_ClientThink`, `SV_NoclipMove`, `SV_FlightMove`,
+`SV_WaterMove`, `SV_UserFriction`, `SV_ReadClientMove`, `SV_ReadClientMessage`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Hexen II moves the player as
+Quake does (PHYS-9) but for the differences below.
+
+### Behaviour
+
+- **H2-17.1** `SV_ClientThink` picks the move in this order: `if (sv_player->v.movetype ==
+  MOVETYPE_NOCLIP && sv_altnoclip.integer)` the alternate noclip move (H2-17.2); else `if
+  ((sv_player->v.waterlevel >= 2) && (sv_player->v.movetype != MOVETYPE_NOCLIP))` the water
+  move; `else if (sv_player->v.movetype == MOVETYPE_FLY)` the flight move (H2-17.3); else the
+  air move of PHYS-9.4, which also moves the old noclip ("old noclip still handled in
+  SV_AirMove()"). `sv_altnoclip` is declared `"1"`, so the alternate noclip is the default.
+- **H2-17.2** `SV_NoclipMove`, "alternate q2-style noclip from Fitzquake", sets the velocity
+  outright: each axis `forward[i]*cmd.forwardmove + right[i]*cmd.sidemove` from the view
+  angles, then `velocity[2] += cmd.upmove*2; // doubled to match running speed`; a velocity
+  longer than `sv_maxspeed` is normalized and scaled to it.
+- **H2-17.3** `SV_FlightMove`, "just the same as SV_WaterMove but with a few changes to make
+  it flight": the wish is `forward[i]*cmd.forwardmove + right[i]*cmd.sidemove +
+  up[i]*cmd.upmove`, held to `sv_maxspeed`, with no drift toward the bottom and no scale of the
+  wished speed; the water friction and the acceleration follow as in the water move. Its
+  `cl.nodrift = false; cl.driftmove = 0;` is the local client's view drift, which the server
+  does not model.
+- **H2-17.4** `SV_WaterMove` scales the wished speed by the player's class, "Paladin Special
+  Ability #1 - unrestricted movement in water": `if (sv_player->v.playerclass ==
+  CLASS_DEMON)` by 0.5; `else if (sv_player->v.playerclass != CLASS_PALADIN)` by 0.7; else
+  by `level`: 1 by 0.75, 2 by 0.80, 3 or 4 by 0.85, 5 or 6 by 0.90, 7 or 8 by 0.95, and any
+  other level not at all. The comparisons are exact.
+- **H2-17.5** `SV_UserFriction` traces the edge ahead with the player's `hull` set to 0 and
+  put back after, and multiplies the friction by the player's `friction` field,
+  `sv_friction.value*sv_player->v.friction` (and `edgefriction` over a drop). "Hexen II v1.11
+  progs doesn't initialize the friction properly (always 0)", so with `USE_AOT_FRICTION` 0,
+  the build's setting, `if (progs->crc != PROGS_V112_CRC) sv_player->v.friction = 1.0f;`
+  first.
+- **H2-17.6** `SV_ReadClientMove` reads the move's third button as the crouch: `if (bits &
+  4)` sets `FL2_CROUCHED` in `flags2`, else clears it, read as an integer; then the impulse as
+  Quake's, then `host_client->edict->v.light_level = MSG_ReadByte ();`, the light at the
+  player as the client draws it. `clc_inv_select` sets `v.inventory = MSG_ReadByte()`; it is
+  sent once when the player selects, so a move that has none leaves `inventory` as it is.
+- **H2-17.7** The client's `CL_InitInput` adds `+crouch` and `-crouch` to Quake's buttons,
+  Hexen II's alone. `IN_CrouchDown` holds the button only "`if (Key_GetDest() == key_game)`";
+  `IN_CrouchUp` lets it go wherever the keys go. `CL_SendMove` sets "`if (in_crouch.state & 1)
+  bits |= 4;`", the button held, its press not cleared as the attack's and the jump's are.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `FL2_CROUCHED` | 4096 | `engine/hexen2/server.h` |
+| `CLASS_PALADIN` | 1 | `engine/hexen2/quakedef.h` |
+| `CLASS_DEMON` | 5 | `engine/hexen2/quakedef.h` |
+| `sv_altnoclip` | `"1"` | `engine/hexen2/sv_user.c` |
+
+## H2-18 The client's messages
+
+**Source:** `engine/hexen2/cl_parse.c`, `CL_EntityNum`, `CL_ParseStartSoundPacket`,
+`CL_ParseServerInfo`, `CL_ParseUpdate`, `CL_ParseUpdate2`, `CL_ParseBaseline`,
+`CL_ParseClientdata`, `CL_ParseStatic`, `CL_ParseStaticSound`, `CL_Plaque`,
+`CL_ParticleExplosion`, `CL_ParseRainEffect`, `CL_ParseServerMessage`; `engine/hexen2/cl_main.c`,
+`CL_ClearState`; `engine/hexen2/cl_inlude.c`, `CL_SetupIntermission`;
+`engine/hexen2/cl_effect.c`, `CL_ClearEffects`, `CL_ParseEffect`, `CL_EndEffect`;
+`engine/hexen2/cl_tent.c`, `CL_ParseTEnt`, `ParseStream`, `NewStream`;
+`engine/hexen2/r_part.c`, `R_ParseParticleEffect`, `R_ParseParticleEffect2`,
+`R_ParseParticleEffect3`, `R_ParseParticleEffect4`; `engine/hexen2/view.c`, `V_ParseDamage`;
+`engine/h2shared/msg_io.c`, `MSG_ReadString`, `MSG_ReadCoord`, `MSG_ReadAngle`;
+`engine/hexen2/protocol.h`, `engine/hexen2/quakedef.h`, `engine/hexen2/client.h`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Hexen II's client reads protocol
+19's messages (H2-13) into Quake's client state (CLIENT-1 to CLIENT-4) and the state below;
+what it draws from them is not in this section.
+
+### Behaviour
+
+- **H2-18.1** `CL_ParseServerMessage` reads commands until the end of the message, a byte
+  with its high bit set being an entity update (H2-18.3). `MSG_ReadString` reads with
+  `MSG_ReadByte` and stops `if (c == -1 || c == 0)`, so a byte 255 is text, unlike Quake's
+  (CLIENT-1.9). `MSG_ReadCoord` is `MSG_ReadShort() * (1.0f/8.0f)` and `MSG_ReadAngle`
+  `MSG_ReadChar() * (360.0f/256.0f)`, which give Quake's values. `svc_version` accepts 18,
+  19 and 20 and prints `"Server using protocol %i\n"`; any other is `Host_Error ("%s: Server
+  is protocol %i instead of %i or %i", ...)`. The cases of `svc_finale`, `svc_cutscene` and
+  `svc_sellscreen` are commented out, so those commands are `Illegible server message`, as is
+  any number the switch does not name. `svc_toggle_statbar` reads nothing. `svc_mod_name` and
+  `svc_skybox` read a string and drop it ("Ignored server msg"). `svc_damage` is Quake's
+  (VIEW-4.4). `CL_ParseUpdate2`, the update read without effect, runs only `if (packet_loss)`,
+  which the function sets only to `false`, so it never runs.
+- **H2-18.2** `CL_ParseServerInfo` clears the client, then reads the protocol as a long: one
+  not 18, 19 or 20 prints `"\nServer returned version %i, not %i or %i\n"` with 19 and 20 and
+  reads no more of the serverinfo, and no error follows. `cl_protocol` and `sv_kingofhill` are
+  not `cl`'s, so the clear keeps them. A count of clients below 1 or above 16 prints `"Bad
+  maxclients (%d) from server\n"` and reads no more. After the game type, `if (cl.gametype ==
+  GAME_DEATHMATCH && cl_protocol > PROTOCOL_RAVEN_111)` the king of the hill follows as a
+  short. Each precache list stops at an empty name; reaching `MAX_MODELS` or `MAX_SOUNDS`,
+  512, with the first name counted as 1 prints `"Server sent too many model precaches\n"` or
+  `"... sound precaches\n"` and reads no more. A model the client cannot find is `Host_Error
+  ("Model %s not found")`.
+- **H2-18.3** `CL_ParseUpdate (bits)` reads `U_MOREBITS`' byte into bits 8 to 15 and then
+  `U_MOREBITS2`' into bits 16 to 23, then the entity, a short with `U_LONGENTITY`, else a byte,
+  at most `MAX_EDICTS`, 600, and sets its baseline's `BE_ON`. The reference is the entity's
+  entry in frame 0 among its `count` entries, else one built from its baseline. While a frame
+  is being built (`cl.need_build`), a copy of the reference is kept in frame 1's next entry,
+  with each field read over it; a frame never holds more than `MAX_CLIENT_STATES`, 150. With
+  `U_CLEAR_ENT` the entity and the reference are zeroed, the reference keeping the number;
+  that also clears `BE_ON` and the baseline. A field without its bit comes from the reference,
+  not the baseline. The model is a short, `Host_Error` at 512 or more; a model that is not the
+  entity's present one takes a random sync for `ST_RAND`, and a missing model forces the
+  link, `// hack to make null model players work`; two slots without a model are both the
+  null pointer and no change. `U_FRAME` reads the frame. `U_COLORMAP` reads the colormap
+  byte, which the client keeps as `colorshade`: 0 draws a player's entity, 1 to `maxclients`,
+  in its player's colours and any other in the palette's; any other value draws in
+  `globalcolormap`. `U_SKIN` reads the skin and then `drawflags`; `U_EFFECTS` the effects;
+  the origins and angles as Quake's; `U_SCALE` the scale and then `abslight`. `U_NOLERP`,
+  Quake's `U_STEP`, forces the link. A slot whose `msgtime` is not exactly the previous
+  message's time is linked outright, as Quake's (CLIENT-2.2).
+- **H2-18.4** `CL_ParseClientdata (bits)`, after `svc_clientdata`'s short, reads each field
+  only when its bit is set and leaves the rest as they were ("`//rjr else ...`"): the view
+  height, the ideal pitch and `SU_IDEALROLL`'s ideal roll as chars, each axis's punch and its
+  velocity times 16. Its `if (bits & SU_ITEMS)` is commented out, so `if (cl.items != i)`
+  reads the loop's `i`, 3: the first time, bits 0 and 1 take their flash time and `cl.items`
+  becomes 3. `SU_ONGROUND` and `SU_INWATER` are the footing; then `SU_WEAPONFRAME` and
+  `SU_ARMOR` read bytes and `SU_WEAPON` a short. Nothing else follows.
+- **H2-18.5** `CL_ParseBaseline` reads the model as a short, then the frame, the colormap,
+  the skin, the scale, the draw flags and the absolute light as bytes, then each axis's
+  origin and angle. `svc_spawnbaseline` reads it for `CL_EntityNum` of its short.
+  `CL_ParseStatic` refuses a static entity past `MAX_STATIC_ENTITIES`, 256, with `Host_Error
+  ("Too many static entities")`, and draws one as its baseline in the palette's colours.
+- **H2-18.6** `CL_ParseStartSoundPacket` reads the field mask, the volume with
+  `SND_VOLUME`, else 255, the attenuation over 64 with `SND_ATTENUATION`, else 1.0, then the
+  channel as a short and the sound as a byte; `SND_OVERFLOW` adds 256. With `SND_OVERFLOW2`
+  the sound is not played and the position not read: `Con_DPrintf("%s: field_mask &
+  SND_OVERFLOW2 (%d)\n", ...); return;`. An entity, `channel >> 3`, above `MAX_EDICTS` is
+  `Host_Error`. `svc_sound_update_pos` reads the channel short and the position and moves the
+  sound playing on that entity's channel, with the same check. `CL_ParseStaticSound` reads
+  the sound as a byte under protocol 18 and a short otherwise.
+- **H2-18.7** `CL_ClearState` sets `cl.current_frame = cl.current_sequence = 99;`,
+  `cl.reference_frame = cl.last_frame = cl.last_sequence = 199;` and `cl.need_build = 2;`.
+  `svc_reference` reads the frame and the sequence as bytes. With `need_build` 2 every frame's
+  count is zeroed, `need_build` becomes 1 and the reference frame the current one. With a new
+  sequence, when the reference frame is 1 to `MAX_FRAMES`, 5, frames 1 and 0 are merged: for
+  each entity below `cl.num_entities` not next in the remove list, its entry of frame 1, else
+  of frame 0, joins frame 2, whose whole array then becomes frame 0; the merge compares each
+  frame's next entry whether or not it is within the frame's count. Frames 1 and 2 are then
+  emptied, `need_build` becomes 1 and the reference frame the current one. With the same
+  sequence `need_build` becomes 0. Then every entity from 1 loses `BE_ON`, and each entity of
+  frame 0 takes its entry's model and `BE_ON`. `svc_clear_edicts` reads a count byte and that
+  many entity shorts, each losing `BE_ON`; while a frame is built the count and the entities
+  are the remove list, which holds 150.
+- **H2-18.8** `svc_updatename`, `svc_updatefrags`, `svc_updatecolors` and `svc_updateclass`
+  refuse a slot at `maxclients` or above; a name is kept to `MAX_SCOREBOARDNAME`, 32, with its
+  NUL, and the class is a byte. `svc_update_kingofhill` sets `sv_kingofhill = MSG_ReadShort() -
+  1`. `svc_lightstyle` refuses a style at `MAX_LIGHTSTYLES`, 64, and keeps the string to
+  `MAX_STYLESTRING`, 64, with its NUL. `svc_updatestat` refuses an index below 0 or at
+  `MAX_CL_STATS`, 32.
+- **H2-18.9** `svc_setangle_interpolate` reads three angles and moves each view angle an
+  eighth of the way to it: both angles are standardised (one of 360 or more loses its whole
+  turns, any other, by "`else if (compangles[j][i] <= 360)`", gains one more turn than it has
+  below 0; then one above 180 loses a turn and one below -180 gains one), the delta capped to
+  -180 to 180, an eighth of it added, and the sum standardised the same way. `svc_set_view_flags`
+  ors a byte into the view entity's draw flags and `svc_clear_view_flags` clears it;
+  `svc_set_view_tint` sets its colour shade. `svc_plaque` reads a short and shows line `idx - 1`
+  of `strings.txt` when `idx > 0 && idx <= host_string_count`, else nothing. `svc_midi_name`
+  keeps the name to 128 bytes with its NUL and plays it. `svc_intermission` reads a byte and
+  `CL_SetupIntermission` sets the intermission, the completed time and its screen: 1 to 4 the
+  episode's ends, message `n + 394` on `gfx/meso.lmp`, `egypt.lmp`, `roman.lmp` and
+  `castle.lmp`; 5 the demo's, 408 on `castle.lmp`; 6 to 8 the finale, `n + 386` on
+  `gfx/end-1.lmp` to `end-3.lmp`, 6 and 7 printed delayed, white and at the top for 15 seconds
+  and followed by 7 and 8, 8 printed white, delayed and topmost; 9 the bundle's, 391 white on
+  `castle.lmp`; 10 and 11 the mission pack's, 538 on `gfx/mpend.lmp` and 545 on
+  `gfx/mpmid.lmp`. `if (oem.integer && num == 1)` the intermission is 9 instead. 12 is the
+  menu's and starts without a server; any other number is `Host_Error("%s: Bad intermission
+  number %d", ...)`.
+- **H2-18.10** `svc_update_inv` reads a test byte; each of its bits 0 to 3 says a byte of
+  `sc1` follows, from the low byte up, and bits 4 to 7 the same for `sc2`. Then each field
+  whose bit is set, in `SC1_*` and `SC2_*` order, as H2-13 writes it; a puzzle piece is kept
+  as `"%.9s"`. Then, `if (cl_protocol > PROTOCOL_RAVEN_111)`, `SC2_OBJ` and `SC2_OBJ2` each
+  read a long into `cl.info_mask` and `cl.info_mask2` ("With protocol 18 ..., these bits get
+  set somehow (?!): let's avoid them"). `CL_ParseEffect` reads the slot and the type as
+  bytes, then what the type's shape holds as H2-7.3 writes it, the smoke's frame only `if
+  (cl_protocol > PROTOCOL_RAVEN_111)`; a type no case names is `Host_Error ("%s: bad
+  type")`. `CL_EndEffect` reads the slot byte and frees it. `CL_ClearState` frees them all.
+- **H2-18.11** `svc_particle` is read as Quake's (PART-2.1): the origin, the direction as chars
+  in sixteenths, the count byte, 255 standing for 1024, and the colour byte, which Hexen II's
+  `R_RunParticleEffect` does not use (H2-19.2). `svc_particle2` reads the origin as
+  coordinates, the minimum and maximum velocity as floats, the colour as a short, then the
+  count and the effect as bytes; `svc_particle3` the origin, the box as three bytes, the
+  colour short, the count and the effect bytes; `svc_particle4` the origin, the radius byte,
+  the colour short, the count and the effect bytes. `svc_raineffect` reads the origin and the
+  size as coordinates, two angles kept in ints, the colour and the count as shorts;
+  `svc_particle_explosion` the origin and the colour, radius and counter as shorts. Each runs
+  its effect in Hexen II's particles (H2-19).
+- **H2-18.12** Hexen II's `CL_ParseTEnt` reads the type byte. `TE_SPIKE`, `TE_SUPERSPIKE`,
+  `TE_GUNSHOT`, `TE_EXPLOSION`, `TE_LAVASPLASH` and `TE_TELEPORT` read and sound as Quake's
+  (CLIENT-6.1), the explosion's light too (its red colour only with
+  `gl_colored_dynamic_lights`, 0 by default), but run Hexen II's particles (H2-19):
+  `R_RunParticleEffect` with counts 10, 20 and 20, `R_ParticleExplosion`, `R_LavaSplash` and
+  `R_TeleportSplash`. `TE_WIZSPIKE` and `TE_KNIGHTSPIKE` run `R_RunParticleEffect` with counts 30
+  and 20 and their sounds commented out;
+  `TE_LIGHTNING1` to `TE_LIGHTNING3` read a short and six coordinates and do nothing. The
+  streams, `TE_STREAM_LIGHTNING_SMALL` 24 to `TE_STREAM_FAMINE` 32, run `ParseStream`: the
+  entity short, the flags byte, whose low four bits are the tag, the duration byte in
+  twentieths of a second, a skin byte for `TE_STREAM_COLORBEAM` only, then the source and the
+  destination. `NewStream` takes the stream with the same entity and tag, else the first with
+  no model or ended before `cl.time`, else prints `"stream list overflow\n"`; an unused slot
+  is all zero, so entity 0 with tag 0 matches it. The stream ends at `cl.time + duration`, and
+  with `STREAM_ATTACHED` keeps its source less the entity's origin as its offset; without it,
+  the slot's offset stays as it was. Any other type is `Sys_Error ("%s: bad type")`.
+- **H2-18.13** `S_UpdateSoundPos (entnum, entchannel, origin)` (`engine/h2shared/snd_dma.c`)
+  copies the origin into the first channel from `NUM_AMBIENTS` to `NUM_AMBIENTS +
+  MAX_DYNAMIC_CHANNELS - 1` started on that entity and channel, and does nothing when none
+  is; unlike `S_StopSound` (SND-2.6) it skips the ambient channels. `BGM_PlayMIDIorMusic
+  (filename)` (`engine/h2shared/bgmusic.c`) stops the music and, for an empty name, prints
+  `"null music file name\n"` to developers. A name with an extension is played by
+  `BGM_Play` as `music/<name>` when a handler takes the extension, else `"Unhandled extension
+  for %s\n"` is printed. A name without one tries `music/<name>.<ext>` for each available
+  streaming handler, then `midi/<name>.mid`, keeping the file from the highest search path;
+  with none, `"Couldn't handle music file %s\n"` is printed, as it is when the file found
+  does not open. The music loops, `bgmloop` being `true` from `BGM_Init`. This host's only
+  streaming handler is Ogg Vorbis (RRE-3.5) and it has no MIDI driver or MIDI streamer, so a
+  MIDI file is never a candidate.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `MAX_MODELS` | 512 | `engine/hexen2/quakedef.h` |
+| `MAX_SOUNDS_OLD` | 256 | `engine/hexen2/quakedef.h` |
+| `MAX_SOUNDS_H2MP`, `MAX_SOUNDS` | 512 | `engine/hexen2/quakedef.h` |
+| `MAX_STATIC_ENTITIES` | 256 | `engine/hexen2/client.h` |
+| `MAX_STYLESTRING` | 64 | `engine/hexen2/quakedef.h` |
+| `MAX_SCOREBOARDNAME` | 32 | `engine/hexen2/client.h` |
+| `MAX_CLIENT_STATES` | 150 | `engine/hexen2/protocol.h` |
+| `MAX_FRAMES` | 5 | `engine/hexen2/protocol.h` |
+| `MAX_STREAMS` | 32 | `engine/hexen2/cl_tent.c` |
+| `STREAM_ATTACHED` | 16 | `engine/hexen2/cl_tent.c` |
+| `BE_ON` | 1 | `engine/hexen2/protocol.h` |
+| `INTERMISSION_PRINT_TOP` | 8 | `engine/hexen2/client.h` |
+| `INTERMISSION_PRINT_TOPMOST` | 16 | `engine/hexen2/client.h` |
+| `INTERMISSION_PRINT_WHITE` | 32 | `engine/hexen2/client.h` |
+| `INTERMISSION_PRINT_DELAY` | 64 | `engine/hexen2/client.h` |
+
+## H2-19 Particles
+
+**Source:** `engine/hexen2/r_part.c`, `R_InitParticles`, `R_DarkFieldParticles`,
+`AllocParticle`, `R_ClearParticles`, `R_RunParticleEffect`, `R_RunParticleEffect2`,
+`R_RunParticleEffect3`, `R_RunParticleEffect4`, `R_ParticleExplosion`,
+`R_ColoredParticleExplosion`, `R_LavaSplash`, `R_TeleportSplash`, `R_RunQuakeEffect`,
+`R_SunStaffTrail`, `RiderParticle`, `GravityWellParticle`, `R_RocketTrail`, `R_RainEffect`,
+`R_SnowEffect`, `R_DrawParticles`, `R_UpdateParticles`; `engine/hexen2/particle.h`, `ptype_t`,
+`rt_type_t`, `particle_t`; `engine/h2shared/mathlib.h`, `Q_sqrt`, `Q_rsqrt`,
+`_inl_VectorNormalizeFast`, `q_sincosrad`; `engine/h2shared/gl_vidsdl.c`, `VID_InitPalette`
+(sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Hexen II keeps Quake's particle
+pool and list (PART-1) with its own types, ramps, effects and movement. The GL build is the
+reference: `q_sincosrad` is `sin` and `cos` of the float angle, and a snowflake's count is the
+GL one. `R_ParticleExplosion2` and `R_BlobExplosion` are defined but nothing calls them, and
+`R_ReadPointFile_f` is a console command; none is part of this section.
+
+### Behaviour
+
+- **H2-19.1** `R_InitParticles` makes `MAX_PARTICLES`, 7000, particles, or `-particles`'s count,
+  at least `ABSOLUTE_MIN_PARTICLES`, 512. `AllocParticle` takes a free particle to the head of
+  the active list, and an effect stops when none is free. A particle has a float colour, below
+  256 the palette's and 256 to 511 the translucent table's, a ramp, a death time, a type byte,
+  and a snowflake's box (`min_org`, `max_org`), size (`count`) and flags. A field an effect
+  does not set keeps what the particle last held; this port gives such a field 0, which only
+  a snow type sent by the server could read. `R_ClearParticles` frees them all; the trails'
+  `tracercount` and the swirls' `rider_origin` are statics it does not touch.
+- **H2-19.2** `R_RunParticleEffect (org, dir, color, count)` ignores `color`. For each of
+  `count` particles, with `count` 1024 it is a rocket explosion's particle (H2-19.4) of index
+  `i`; otherwise it dies at `cl.time + 0.1 * (rand() % 5)`, has colour `256 + 16 + 12 + (rand()
+  & 3)` and type `pt_slowgrav`, and each axis is `org + ((rand() & 15) - 8)` moving at `dir *
+  15`.
+- **H2-19.3** `R_RunParticleEffect2`, `3` and `4` make `count` particles of the server's
+  colour and type, dying at `cl.time + 2` with ramp 0; for each axis `num = rand() * (1.0 /
+  RAND_MAX)` is drawn first, then the offset: the second's `org + ((rand() & 8) - 4)` moving
+  at `dmin + (dmax - dmin) * num`, the third's `org + ((rand() & 15) - 8)` at `(box * num * 2)
+  - box`, the fourth's the same offset at `(radius * num * 2) - radius`. A type byte past
+  `pt_redfire` names no case of the update and moves as `pt_static`. `RAND_MAX` is the C
+  library's, here glibc's `0x7fffffff`, the client's `rand ()` (CLIENT-5).
+- **H2-19.4** `R_ParticleExplosion (org)` makes 1024 particles dying at `cl.time + 5`,
+  coloured `ramp1[0]` with ramp `rand() & 3`, an odd index `pt_explode` and an even one
+  `pt_explode2`, each axis `org + ((rand() & 31) - 16)` moving at `(rand() & 511) - 256`.
+  `R_ColoredParticleExplosion (org, color, radius, counter)` makes `counter` of `color` dying
+  at `cl.time + 3` with ramp `rand() & 3`, odd `pt_c_explode` and even `pt_c_explode2`, each
+  axis `org + ((rand() % (radius * 2)) - radius)` at `(rand() & 511) - 256`; a radius of 0
+  divides by 0, which ends uHexen2, and here is an error that stops the client.
+- **H2-19.5** `R_LavaSplash (org)` and `R_TeleportSplash (org)` are Quake's (PART-2.5,
+  PART-2.6) with the direction normalised by `VectorNormalizeFast` (H2-19.11) and the
+  teleport's position `org[0] + i + (rand() & 3)` added left to right in floats.
+  `R_DarkFieldParticles (ent)` is the teleport splash on `i` and `j` from -16 to 8 and `k`
+  from 0 to 24 in steps of 8, from the entity's origin, coloured `150 + (rand() % 6)`.
+- **H2-19.6** `R_RainEffect (org, e_size, x_dir, y_dir, color, count)` makes `count` drops:
+  velocity `x_dir`, `y_dir` and `-(rand() % 956)`, less 256 more when above -256; death at
+  `cl.time - (e_size[2] / vel[2])`; the colour; ramp `rand() & 3`; type `pt_rain`; and the
+  position `org + (rand() % (int)e_size)` across and `org[2]` up. `R_SnowEffect (org1, org2,
+  flags, alldir, count)` makes `count * snow_active` flakes (`snow_active` 1): velocity
+  `alldir` with the up `alldir[2] * ((rand() & 15) + 7) / 10`; the flags; a count of 69 when
+  `(rand() & 0x7f) <= 1`, else `(rand() & 31) + 10` for `SFL_FLUFFY` or for `SFL_MIXED` when
+  `rand() & 3`, else 10; colour `26 + (rand() % 5)` with `SFL_HALF_BRIGHT`, else `18 + (rand()
+  % 12)`, plus 256 without `SFL_NO_TRANS`; death at `cl.time + 7`; ramp `rand() & 3`; type
+  `pt_snow`; a position of `org1 + (rand() % (int)(org2 - org1))` across at `org2[2]`, placed
+  again up to 50 times while its world leaf is not empty, then `Sys_Error ("Snow entity top
+  plane is not in an empty area (sorry!)")` when it still is; and the box `org1` to `org2`. A
+  box under one unit across divides by 0, which ends uHexen2, and here is an error that stops
+  the client, as the snow's `Sys_Error` is.
+- **H2-19.7** `R_RunQuakeEffect (org, distance)` makes 100 particles dying at `cl.time + 0.3
+  * (rand() % 5)`, coloured `(rand() & 3) + ((rand() % 3) * 16) + (13 * 16) + 256 + 11` (C does
+  not order the two draws; this port takes them left to right, as GCC does), type `pt_quake`,
+  ramp 0, at `distance * num` from `org` at the angle `num * 2 * M_PI` of a second `num`, on
+  `org[2]` after a third draw it drops, moving `(num * 40) - 20` across and `65 * num + 80` up.
+  `R_SunStaffTrail (source, dest)` steps `source`, the stream's own, one unit along its fast
+  direction for each `pt_spit` particle every 10 units of the fast length, each dying at
+  `cl.time + 2` with ramp `rand() & 3` on `ramp6`, at `source + ((rand() & 3) - 2)` moving
+  `(rand() % 10) - 5` across and `rand() % 10` up. `RiderParticle (count, origin)` and
+  `GravityWellParticle (count, origin, color)` set `rider_origin` and make `count` particles
+  dying at `cl.time + 4`, ramp 0, of type `pt_rd` coloured `256 + 16 + 15` and `pt_gravwell`
+  coloured `color + (rand() & 15)`: the angle `(rand() % 360) / (2 * M_PI)`, the radius `300 +
+  (rand() & 255)`, the position `sin` and `cos` of the angle times the radius from `origin` and
+  `(rand() & 255) - 30` up, moving `(rand() & 255) - 127` on each axis.
+- **H2-19.8** `R_RocketTrail (start, end, type)` steps from `start` along the fast direction
+  (H2-19.11): `rt_spit` a particle per unit and a unit a step, `rt_ice` 15 and 15, `rt_acidball`
+  5 and 1 with a life of 0.8, any other 3 and 3; each particle dies at `cl.time + life`, 2 by
+  default, with velocity 0 until its type sets it. The rocket trail is `pt_fire` with ramp
+  `rand() & 3` on `ramp3`, smoke the same two steps up the ramp; blood and slight blood
+  `pt_slowgrav` coloured `134 + (rand() & 7)`, slight blood stepping twice; each at `start +
+  ((rand() % 6) - 3)`. The tracers last 0.5 seconds at `start`, static, the first coloured `130
+  + (rand() & 6)` and the second `230 + ((tracercount & 4) << 1)`; `tracercount` counts both,
+  and they move 30 to the side, to the right of the direction when it is odd. The bloodshot is
+  `pt_darken` coloured `136 + (rand() & 5)` at `start + ((rand() & 3) - 2)`, stepping twice. The
+  voor trail is static, `9*16 + 8 + (rand() & 3)`, for 0.3 seconds at `start + ((rand() & 15) -
+  8)`. The fireball, acid ball, ice and spit take ramp `rand() & 3` on `ramp4`, `ramp10`,
+  `ramp5` and `ramp6`, their own type, `start + ((rand() & 3) - 2)` lifted 2, and speeds
+  `(rand() % 200) - 100`, `(rand() % 40) - 20` (the acid ball living 0.5), `(rand() % 16) - 8`
+  with `(rand() % 20) - 40` up, and `(rand() % 10) - 5` with `rand() % 10` up. The spell takes
+  `ramp6`, `pt_spell`, `start + ((rand() & 3) - 2)`, draws a speed of three `rand() % 10` and
+  replaces it with the direction times -10. The vorpal missile is `pt_vorpal`, `44 + (rand() &
+  3) + 256`, at `start + ((rand() % 48) - 24)` across and `(rand() & 15) - 8` up. The set staff
+  is `pt_setstaff` coloured `ramp9[0]` with ramp `rand() & 3`, at `(rand() % 6) - 3` across and
+  `(rand() % 10) - 5` up, moving `(rand() & 7) - 4` across. The magic missile is coloured `148 +
+  (rand() & 11)` with ramp `rand() & 3`, the bone shard `368 + (rand() & 16)`, each at `(rand()
+  % 48) - 24` on every axis falling `(rand() & 15) + 8`. The scarab is `250 + (rand() & 3)` at
+  `start + (rand() & 7)` falling `rand() & 7`.
+- **H2-19.9** `R_UpdateParticles` takes `frametime = cl.time - cl.oldtime`, the rates `time1`
+  to `time4` 5, 10, 15 and 20 times it, `grav` and `grav2` 0.05 and 0.025 of `frametime *
+  sv_gravity` in doubles, `dvel = 4 * frametime` and `percent = frametime / HX_FRAME_TIME`
+  (0.05). It frees each particle with `die < cl.time`, then walks the rest from the newest. Rain
+  moves four steps of a thousandth of its velocity and then its velocity times `frametime -
+  .004`. A snowflake with no velocity goes when its colour is `256 + 31`, else counts its ramp
+  up by 1 and at 7 turns one colour more translucent and counts again. A moving flake, with
+  `snow_flurry` 1 (the default) and `rand() & 31`, turns: to its x and y and, when `rand() & 7`
+  or it rises faster than 10, its z is added `((rand() * (2.0 / RAND_MAX)) - 1) * 30`, and the
+  result normalised fast times its `Q_sqrt` speed; it then moves by its velocity times
+  `frametime`. With `SFL_IN_BOUNDS` it dies outside its box. Otherwise, in a world leaf that is
+  not empty, it dies with `SFL_NO_MELT`, else takes 0.2 of the step as its velocity and backs
+  out by it until its leaf is empty, dying after the sixth try, and stops with ramp 0. Any other
+  particle moves by its velocity times `frametime`.
+- **H2-19.10** Then each type: `pt_fire`, `pt_explode` and `pt_explode2` are Quake's (PART-3.1)
+  on `ramp3`, `ramp1` and `ramp2`, the ramp compared as an int. `pt_c_explode` and
+  `pt_c_explode2` run as `pt_explode` and `pt_explode2` but, instead of a ramp's colour, lose 1
+  and 2 of it while their rate is not 0. `pt_grav` and `pt_slowgrav` fall by `grav`,
+  `pt_fastgrav` and `pt_quake` by four times it, `pt_quake` spreading 1.05 times across.
+  `pt_fireball`, `pt_spit`, `pt_ice` and `pt_spell` run `ramp4`, `ramp6`, `ramp5` and `ramp7` to
+  16 at `time3`, `time3`, `time4` and `time2`, the ice falling. `pt_acidball` runs at `time4 *
+  1.4` through `ramp10` and from 15 `ramp11` to 23, falling. `pt_test` rises 1.3 and runs
+  `ramp8` at `time3`, dying at 13, or past 10 while it rises slower than 20. `pt_rd` and
+  `pt_gravwell`, while `frametime` is not 0, add `percent` to the ramp, dying past 50 and 35
+  with the ramp held there, and move `1 / (51 - ramp)` and `1 / (36 - ramp)` of the way to
+  `rider_origin`; the rider's colour is `256 + 16 + 16 - (ramp / (50/16))`, the 3 an int
+  division. `pt_vorpal` loses a colour a frame and dies at `37 + 256` or below. `pt_setstaff`
+  runs `ramp9` to 16 at `time1`, spreads `1.08 * percent` times across and falls by `grav2`.
+  `pt_redfire` runs `ramp12 + 256` to 8 at `frametime * 3`, slows to 0.9 across and rises by
+  `grav / 2`. `pt_magicmissile` loses a colour, kept at least 149, and dies past ramp 16 at
+  `time1`. `pt_boneshard` and `pt_scarab` lose a colour and die below 368 and 250. `pt_darken`
+  falls, loses a colour and dies on reaching 16, 32 and on by 16 to 192, 200, 208 or 224.
+  `pt_static`, `pt_blob`, `pt_blob2`, `pt_rain` and `pt_snow` have no case.
+- **H2-19.11** `VectorNormalizeFast (v)` scales `v` by `Q_rsqrt` of its dot product and
+  returns `Q_sqrt` of it: `Q_sqrt` takes the float's bits less `1 << 23`, halved, plus `1 <<
+  29`; `Q_rsqrt` the bits `0x5f3759df - (i >> 1)` and one Newton step, `y * (1.5F - (x * 0.5F *
+  y * y))`. A zero vector stays zero and its length comes out negative, so a trail of no length
+  makes no particle.
+- **H2-19.12** GL's `R_DrawParticles` draws every active particle in the colour `((int)
+  p->color) & 0x01ff`: below 256 the palette's `d_8to24table`, from 256 the translucent table
+  `d_8to24TranslucentTable[color - 256]`. A snowflake is drawn at the scale `count / 10` (an
+  int division) and, by its count, from the particle texture's fourth corner at 69 or more,
+  its third at 40, its second at 30, else its first.
+- **H2-19.13** The particle's triangle (`R_DrawParticles`) is the particle's origin and the
+  origin plus `1.5 * vup` and `1.5 * vright` times the scale, which is the base (1, or a
+  snowflake's `count / 10`) nearer than 20 units along `vpn` and the base plus 0.004 a unit
+  beyond. Its corners take `ptex_coord[i]`: `{1, 0}, {1, 0.5}, {0.5, 0}` for the first,
+  `{0, 1}, {0.5, 1}, {0, 0.5}` for the second, `{0, 0}, {0.815, 0}, {0, 0.815}` for the third
+  and `{1, 1}, {1, 0.18}, {0.18, 1}` for the fourth. `R_InitParticleTexture`
+  (`engine/hexen2/gl_rmisc.c`) makes the texture 16 by 16, white, with `dottexture[x][y] * 255`
+  as the alpha of `data[y][x]`: four drawings of a dot and flakes, one in each quarter.
+- **H2-19.14** `VID_InitPalette` (`engine/h2shared/gl_vidsdl.c`) builds
+  `d_8to24TranslucentTable` from the palette: entry `i * 16 + p`, for `i` and `p` 0 to 15, is
+  the palette's colour `ColorIndex[i]` with the alpha `ColorPercent[15 - p]`, where
+  `ColorIndex` is `0, 31, 47, 63, 79, 95, 111, 127, 143, 159, 175, 191, 199, 207, 223, 231` and
+  `ColorPercent` is `25, 51, 76, 102, 114, 127, 140, 153, 165, 178, 191, 204, 216, 229, 237,
+  247`. A palette colour is drawn with `glColor3ubv`, opaque.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `MAX_PARTICLES` | 7000 | `engine/hexen2/r_part.c` |
+| `ABSOLUTE_MIN_PARTICLES` | 512 | `engine/hexen2/r_part.c` |
+| `HX_FRAME_TIME` | 0.05 | `engine/hexen2/quakedef.h` |
+| `ramp1` | 416 to 430 by 2 | `engine/hexen2/r_part.c` |
+| `ramp2` | 388, 390, 392, 394, 396, 397, 398, 399 | `engine/hexen2/r_part.c` |
+| `ramp3` | 0x6d, 0x6b, 6, 5, 4, 3, 0, 0 | `engine/hexen2/r_part.c` |
+| `ramp4`, `ramp9` | 416 to 431 | `engine/hexen2/r_part.c` |
+| `ramp5` | 400 to 415 | `engine/hexen2/r_part.c` |
+| `ramp6` | 256 to 271 | `engine/hexen2/r_part.c` |
+| `ramp7` | 384 to 399 | `engine/hexen2/r_part.c` |
+| `ramp8` | 175 down to 166, then 13 to 18 | `engine/hexen2/r_part.c` |
+| `ramp10` | 432 to 447 | `engine/hexen2/r_part.c` |
+| `ramp11` | 424 to 431 | `engine/hexen2/r_part.c` |
+| `ramp12` | 136 to 143 | `engine/hexen2/r_part.c` |
+| `SFL_FLUFFY`, `SFL_MIXED`, `SFL_HALF_BRIGHT`, `SFL_NO_MELT`, `SFL_IN_BOUNDS`, `SFL_NO_TRANS` | 1, 2, 4, 8, 16, 32 | `engine/hexen2/r_part.c` |
+
+## H2-20 The relink
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`, `engine/hexen2/cl_main.c`
+(`CL_RelinkEntities`), `engine/hexen2/gl_rmain.c` (`R_RotateForEntity2`, the cvars) and
+`engine/h2shared/gl_model.h` (the flags). Hexen II's relink is Quake's (CLIENT-5) but for what
+follows.
+
+- **H2-20.1** "`if (ent->msgtime != cl.mtime[0] && !(ent->baseline.flags & BE_ON))`": an entity
+  the latest message left out loses its model only when the frames do not have it (H2-18.7).
+  One that stays, and one with `forcelink`, is moved to its last message's origin and angles,
+  "`if (ent->forcelink || ent->msgtime != cl.mtime[0])`".
+- **H2-20.2** The effects: `EF_BRIGHTFIELD` is commented out, and bit 1 is not Hexen II's;
+  `EF_DARKFIELD` (0x20) runs `R_DarkFieldParticles`. `EF_MUZZLEFLASH` (2) lights 16 up and 18
+  along the entity's forward, of `200 + (rand() & 31)`, `minlight` 32, until `cl.time + 0.1`;
+  `EF_BRIGHTLIGHT` (4) 16 up, of `400 + (rand() & 31)`; `EF_DIMLIGHT` (8) and `EF_DARKLIGHT`
+  (0x10) at the origin, of `200 + (rand() & 31)`; `EF_LIGHT` (0x40) of 200; these four until
+  `cl.time + 0.001`. Each is `CL_AllocDlight (i)`, so a later one replaces an earlier. The dark
+  light sets `dl->dark`, which the GL build's lighting never reads.
+- **H2-20.3** The trail is the first of the model's flags in this order: `EF_GIB` blood,
+  `EF_ZOMGIB` slight blood, `EF_BLOODSHOT`, `EF_TRACER`, `EF_TRACER2`, `EF_ROCKET` the rocket
+  trail, `EF_FIREBALL` and `EF_ACIDBALL` each with a light of `120 - (rand() % 20)` until
+  `cl.time + 0.01`, `EF_ICE`, `EF_SPIT` with a light of `-120 - (rand() % 20)` until
+  `cl.time + 0.05`, `EF_SPELL`, `EF_GRENADE` smoke, `EF_TRACER3` the voor trail,
+  `EF_VORP_MISSILE`, `EF_SET_STAFF`, `EF_MAGICMISSILE`, which trails only when
+  "`(rand() & 3) < 1`", `EF_BONESHARD` and `EF_SCARAB`. Under `gl_extra_dynamic_lights` the
+  vorpal, magic missile and scarab missiles light, of `240 - (rand() % 20)` until
+  `cl.time + 0.01`. The trail is drawn before its light.
+- **H2-20.4** Under `gl_colored_dynamic_lights` the lights take colours (red, green, blue): the
+  muzzle flash 1, 1, 0.5; the bright light 0.8, 0.8, 1; the dim light 0.8, 0.6, 0.2; `EF_LIGHT`
+  0.8, 0.4, 0.2; the fireball 0.8, 0.2, 0.2; the acid ball 0.2, 0.8, 0.2; the spit 0.2, 0.6,
+  0.2; the vorpal 0.3, 0.3, 0.8; the magic missile 0.1, 0.1, 0.8; the scarab 0.9, 0.6, 0.1. The
+  dark light keeps `CL_AllocDlight`'s white. Both cvars are `CVAR_ARCHIVE` with the default 0,
+  and each is read as its `integer`.
+- **H2-20.5** A model with `EF_ROTATE` (8) is drawn at the yaw
+  "`anglemod((e->origin[0] + e->origin[1])*0.8 + (108*cl.time))`" (`R_RotateForEntity2`), which
+  the client sets as the entity's yaw. An entity with `EF_NODRAW` (0x80) is relinked, its
+  effects and trail included, but not drawn.
+
+## H2-21 The client's effects
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`, `engine/hexen2/cl_effect.c`
+(`CL_ParseEffect`, `CL_FreeEffect`, `CL_EndEffect`, `CL_LinkEntity`, `CL_UpdateEffects`,
+`NewEffectEntity`, `FreeEffectEntity`) and `engine/hexen2/effects.h` (`EffectT`). H2-18.10 reads
+an effect; this section is what the client makes of it.
+
+- **H2-21.1** The effects' and the streams' models are loaded by name with
+  "`Mod_ForName("models/...", true)`", which fails the game with `Host_Error` when one is
+  missing. The client loads the 102 names `cl_effect.c` and `cl_tent.c` give after the server's
+  precache, each not already in the list, those the game has; an effect that needs one the game
+  lacks is an error.
+- **H2-21.2** The effects draw from one pool of `MAX_EFFECT_ENTITIES` (256) entities.
+  `NewEffectEntity` gives none "`if (cl_numvisedicts == MAX_VISEDICTS)`" or when every one is
+  in use; otherwise the first free one, cleared. An effect that cannot have each entity it needs
+  sets `ImmediateFree`: the entities it took are given back and its type set to `CE_NONE`.
+- **H2-21.3** `CL_ParseEffect` makes each type's entities at the effect's origin. A smoke, an
+  explosion, a spark, a flash, the teleporter's body and a bone shard take one: its sprite or
+  model by type, `DRF_TRANSLUCENT` (128) for the smokes but the red cloud, the acid muzzle flash
+  and the first flame wall, which keep their own: the muzzle flash
+  `DRF_TRANSLUCENT | MLS_ABSLIGHT` at 51, the flame stream the same at 255 with the message's
+  frame, the ghost the same at 127, `CE_ONFIRE` one of three flame walls by
+  "`float rdm = rand() & 3;`" (below 1, below 2, else), translucent at 255 with the message's
+  frame. `CE_YELLOWRED_FLASH` is translucent, `CE_ACID_EXPL` `MLS_ABSLIGHT` at 255 and
+  `CE_LSHOCK` `MLS_TORCH` (3), its roll 90 and its scale 255. The four forward and back flashes
+  are translucent. The teleporter's body is `SCALE_TYPE_XYONLY | DRF_TRANSLUCENT` at scale 100
+  with the message's skin. `CE_TELEPORTERPUFFS` takes eight translucent `telesmk2.spr`, the
+  `i`-th at velocity `10*cos, 10*sin, 0` of `45 * i` degrees ("`q_sincosdeg`", the GL build's
+  `sin` of the float `ang*M_PI*2 / 360`). `CE_CHUNK` takes `numChunks`, at most 16, after
+  "`aveScale = 30 + 100 * (numChunks / 40.0)`" of the count read; each chunk draws, in order,
+  its speed "`.80 + ((rand() % 4) / 10.0)`" times the source velocity in double, then
+  "`(rand() % 140) - 70`" on each axis, its angles `rand() % 360` each, its scale
+  `aveScale + (rand() % 40)` as an `int`, and "`final = (rand() % 100) * .01`", a float the
+  type's model table compares against double bounds; ice also draws its frame `rand() % 2` and
+  is `DRF_TRANSLUCENT | MLS_ABSLIGHT` at 127. Clear glass and webs are translucent; clear glass
+  skin 1, red glass 2, webs 3, brown stone and bone 1. Last, three spins of
+  "`(rand() % 850) - 425`" on each axis, chunk `i` taking spin `i % 3`.
+- **H2-21.4** `CL_UpdateEffects` runs after `R_UpdateParticles`, each effect in slot order,
+  "`if (!frametime) return;`" for `frametime = cl.time - cl.oldtime`. The rain adds the frame's
+  time to `next_time` and at `wait` runs `R_RainEffect` from the low corner at the top, its
+  direction's first two `(int)`, and zeroes it. The snow does so at 0.10 when
+  `VectorNormalizeFast` of the effect's middle at the view's height less `r_origin` (the last
+  frame drawn's view origin) is below 1024. The fountain runs `R_RunParticleEffect2` with
+  `pt_fastgrav` from its position over the box `-3, -3, 2` to `3, 3, 10` along `vright`,
+  `vforward` and `vup`, each times the move direction's axis, times 15. The quake runs
+  `R_RunQuakeEffect`. The rider's death adds the frame's time and at 1 takes a stage and 1 off;
+  its particles turn on the circle of 30 at `q_sincosrad (time_amount * 2 * M_PI)`, with
+  `stage + 1` through stage 6 and 0 after; at stage 7 `cl.cshifts[CSHIFT_BONUS]` becomes white
+  at 256, and past 13 the effect is freed. The gravity well adds twice the frame's time, less 1
+  once at 1, is freed once its lifetime is below `cl.time`, and otherwise runs
+  `GravityWellParticle (rand() % 8, ...)` on the same circle.
+- **H2-21.5** A smoke adds the frame's time and moves by `frametime / framelength` of its
+  velocity, `framelength` 0 read as `HX_FRAME_TIME` (0.05), and steps a frame each
+  `framelength`. An explosion or spark steps a frame each `HX_FRAME_TIME`, `CE_BG_CIRCLE_EXP`
+  each twice that, its float time compared to and lessened by the double. Each is freed at its
+  model's `numframes`. The vorpal shock swaps skins 0 and 1 and loses 10 of its scale a frame,
+  freed at 10. A flash runs forward and at `numframes - 1` turns back a frame, freed at frame 0
+  or below once back. The puffs step the first's frame at `HX_FRAME_TIME`, are freed at its
+  `numframes`, and otherwise each moves by `frametime / .05` of its velocity on that frame. The
+  teleporter's body loses 15 of its scale each `HX_FRAME_TIME`, turns 45 degrees of yaw a frame
+  and is freed at 10. A bone shard turns by its angular velocity and moves by its velocity, each
+  times the frame's time, never freed here. A chunk effect takes the frame's time from 4 and is
+  freed below 0; each chunk moves by its velocity, and where the leaf it reaches is not
+  `CONTENTS_EMPTY` goes back and stops, else spins; under `frametime * 3` left its scale is
+  "`ent->scale *= .7`"; gravity takes `frametime * 500` from its velocity. Flesh leaves the
+  blood shot trail, ice the ice trail and acid and green flesh the acid ball's, each only while
+  moving; the meteor leaves smoke whether it moves or not. Each entity not freed joins the
+  visible list while it has room, `CL_LinkEntity`.
+- **H2-21.6** "`if (cl.Effects[idx].type) CL_FreeEffect(idx);`": an effect started in a slot in
+  use frees the one there first. `CL_FreeEffect`, which `svc_end_effect` runs, gives back the
+  effect's entities and clears the slot.
+- **H2-21.7** `CL_UpdateTEnts` (`engine/hexen2/cl_tent.c`), after the relink, draws each
+  stream with a model from `MAX_STREAM_ENTITIES` (128) entities a frame, which
+  `NewStreamEntity` gives while "`cl_numvisedicts == MAX_VISEDICTS`" does not hold; when none
+  is left the whole update ends. A stream past its end is skipped, but a lightning, large or
+  small, until "`stream->endTime + 0.25 < cl.time`". An attached stream still alive takes its
+  entity's origin plus its offset as its source. Its yaw and pitch are Quake's beam's
+  (CLIENT-6.4) but for the forward length, `Q_sqrt`; from the source, an entity every 30 units
+  of `VectorNormalizeFast`'s length, stepping its unit vector, the ice chunks first moved
+  "`(int)(cl.time*40)%30`" units along. Each is lit `MLS_ABSLIGHT` at 128: the chain as is; the
+  first sunstaff rolled "`(int)(cl.time*10)%360`", then a second entity of its second model
+  rolled "`(int)(cl.time*50)%360`" and translucent; the second sunstaff rolled the same and at
+  frame "`(int)(cl.time*10)%8`"; a lightning past its end translucent at
+  "`128 + (stream->endTime - cl.time)*192`", else rolled `rand() % 360` and at frame
+  `rand() % 6`; famine rolled `rand() % 360`; the colour beam in its skin; the gaze at frame
+  "`(int)(cl.time*40)%36`"; the ice chunks rolled `rand() % 360` at frame `rand() % 5`. Then a
+  sunstaff runs `R_SunStaffTrail` from its source to its destination once
+  "`stream->lastTrailTime+0.2 < cl.time`", setting it to `cl.time`, and draws its two ends at
+  the destination, the third model at scale "`80 + (rand() & 15)`" and the fourth translucent at
+  "`150 + (rand() & 15)`".
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `MAX_EFFECT_ENTITIES` | 256 | `cl_effect.c` |
+| `MAX_STREAM_ENTITIES` | 128 | `cl_tent.c` |
+| `HX_FRAME_TIME` | 0.05 | `engine/hexen2/quakedef.h` |
+| `DRF_TRANSLUCENT`, `MLS_ABSLIGHT`, `MLS_TORCH`, `SCALE_TYPE_XYONLY` | 128, 7, 3, 8 | `engine/hexen2/quakedef.h` |
+
+## H2-22 The entity looks
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`, `engine/hexen2/gl_rmain.c`
+(`R_DrawAliasModel`, `GL_DrawAliasFrame`, `R_DrawViewModel`, `R_DrawSpriteModel`,
+`R_DrawEntitiesOnList`, `R_DrawTransEntitiesOnList`, `transCompare`) and
+`engine/h2shared/gl_vidsdl.c` (`VID_InitPalette`). H2-17 carries an entity's `scale`,
+`drawflags`, `abslight` and `colorshade`, and H2-15 the view model's draw flags and tint; this
+section is how the GL build draws them. The GLQuake look is uHexen2's luminance build, the
+QuakeSpasm look its RGBA build.
+
+- **H2-22.1** `R_DrawAliasModel` gives a model its light, in this order: an `EF_ROTATE` model
+  "`60 + 34 + sin(e->origin[0] + e->origin[1] + (cl.time*3.8)) * 34`" (the origins added as
+  floats, the rest in double); else `MLS_ABSLIGHT` (7 of `MLS_MASKIN`) "`e->abslight`"; else
+  another model light style than `MLS_NONE` (0) "`d_lightstylevalue[24+mls]/2`", an `int`
+  half; else the light at the entity with the dynamic lights, capped at 128 and 192 as Quake's
+  (REND-4.7). A given light is neither capped nor floored, and is over 200 as the found one
+  is: "`shadelight = shadelight / 200.0`", and in the RGBA build
+  "`VectorScale(lightcolor, 1.0f / 200.0f, lightcolor)`". No entity is a player for Quake's
+  light floor.
+- **H2-22.2** `GL_DrawAliasFrame` tints a model of non-zero `colorshade` by
+  "`r = RTint[ColorShade]`" (and `GTint`, `BTint`), else `1`, in the luminance build only:
+  "`glColor4f_fp (r*l, g*l, b*l, model_constant_alpha)`"; the RGBA build's
+  "`l * lightcolor[0]`" takes none. `VID_InitPalette` fills the tints with
+  "`RTint[i*16 + p] = ((float)r) / ((float)ColorPercent[15-p])`", `r` the palette's red at
+  `ColorIndex[i]`: the colour and alpha of `d_8to24TranslucentTable` (H2-19.14), one over the
+  other.
+- **H2-22.3** A `scale` other than 0 and 100 stretches the model in its own space:
+  "`entScale = (float)e->scale / 100.0f`"; `SCALE_TYPE_UNIFORM` (0 of `SCALE_TYPE_MASKIN`, 24)
+  times each axis's scale by it with "`xyfact = zfact = (entScale-1.0)*127.95`",
+  `SCALE_TYPE_XYONLY` (8) x and y with "`zfact = 1.0`", `SCALE_TYPE_ZONLY` (16) z with
+  "`xyfact = 1.0`". The origin then moves by `SCALE_ORIGIN_MASKIN` (96):
+  `SCALE_ORIGIN_CENTER` (0) "`scale_origin[0]-scale[0]*xyfact`" on x and y and
+  "`scale_origin[2]-scale[2]*zfact`" on z, `SCALE_ORIGIN_BOTTOM` (32) the same with z's origin
+  kept, `SCALE_ORIGIN_TOP` (64) with "`scale[2]*zfact*2.0`". A type or origin of none of these
+  leaves `tmatrix` as the static array last held; we keep the model as it is. An `EF_ROTATE`
+  model floats "`tmatrix[2][3] += sin(e->origin[0] + e->origin[1] + (cl.time*3)) * 5.5`".
+- **H2-22.4** `DRF_TRANSLUCENT` (128) draws an alias model at "`model_constant_alpha =
+  r_wateralpha.value`", blended; `r_wateralpha` is `{"r_wateralpha", "0.33", CVAR_ARCHIVE}`.
+  `R_DrawEntitiesOnList` puts every sprite ("`case mod_sprite: item_trans = true;`") on the
+  translucent list, which `R_DrawTransEntitiesOnList` draws after the water, sorted by
+  "`return (a2->len - a1->len); // Sorted in reverse order`" over the squared distance from the
+  eye, the farthest first, sprites with "`glDepthMask_fp(0)`". `R_SetupGL` has turned the
+  alpha test off for the scene ("`glDisable_fp(GL_ALPHA_TEST)`"; `R_PolyBlend` turns it back
+  on for the 2D layer), so a sprite is blended by its texels' alpha, uncut: with
+  "`glColor3f_fp (1,1,1)`", or for a `DRF_TRANSLUCENT` one "`glColor4f_fp (1.0f, 1.0f, 1.0f,
+  r_wateralpha.value)`" under `GL_MODULATE`. `transCompare` returns the `float` difference as an
+  `int`, so two sprites less than one squared unit apart are equal to `qsort`, whose order is
+  then unspecified; we keep their entity order. The alias and brush models on the same list are
+  drawn in our alpha pass with the other entities that have an alpha (REND-14.1), not sorted
+  among the sprites.
+- **H2-22.5** `R_DrawViewModel` lights the view model at the light at it, "`if (ambientlight <
+  24) ambientlight = shadelight = 24;`", plus each dynamic light's "`add`" uncapped, then
+  draws it with `R_DrawAliasModel`, whose `MLS_*` and `EF_ROTATE` light (H2-22.1) and colour
+  shade (H2-22.2) still apply, from the view's `drawflags` and `colorshade`
+  (`svc_set_view_flags`, `svc_clear_view_flags`, `svc_set_view_tint`).
+- **H2-22.6** `R_RenderBrushPoly` draws a brush entity's faces with
+  "`glColor4f_fp(intensity, intensity, intensity, alpha_val)`": `intensity` is
+  "`(float)e->abslight / 255.0f`" when "`(e->drawflags & MLS_ABSLIGHT) == MLS_ABSLIGHT`", else
+  1, and `alpha_val` is "`r_wateralpha.value`" for `DRF_TRANSLUCENT`, else 1. Either flag
+  draws the faces under `GL_MODULATE` with no lightmap (`DrawGLPoly` in place of
+  `DrawGLPolyMTex`, and "`if (!Translucent && (e->drawflags & MLS_ABSLIGHT) != MLS_ABSLIGHT
+  ...) R_BlendLightmaps`"); its water (`EmitWaterPolys`) takes the same colour. Without either,
+  the faces take their lightmaps as Quake's (REND-1.7). A `DRF_TRANSLUCENT` brush entity is on
+  the translucent list (H2-22.4), drawn in our alpha pass. The world's water is blended at
+  `r_wateralpha` too (`R_DrawWaterSurfaces`), as Quake's water alpha is (REND-9.1).
+- **H2-22.7** `Mod_LoadAllSkins` uploads a model's skins, after `Mod_FloodFillSkin`, with
+  "`if (mdl_flags & EF_TRANSPARENT) tex_mode |= TEX_TRANSPARENT; else if (mdl_flags &
+  EF_HOLEY) tex_mode |= TEX_HOLEY; else if (mdl_flags & EF_SPECIAL_TRANS) tex_mode |=
+  TEX_SPECIAL_TRANS;`" (`1 << 12`, `1 << 14`, `1 << 15`); a skin of none of them is opaque.
+  `GL_Upload8` takes each texel's palette colour; index 255, whose `d_8to24table` alpha is 0
+  ("`255 is transparent`"), takes the colour of the first of the texels above ("`i >
+  glt->width`"), below ("`i < s-glt->width`"), left ("`i > 0`") and right ("`i < s-1`") of it
+  that is not 255, else of index 0. Then `TEX_TRANSPARENT` gives index 0 alpha 0, an odd index
+  "`(int)(255 * r_wateralpha.value) & 0xff`" as it is at the load, an even one 255;
+  `TEX_HOLEY` gives index 0 alpha 0, 255 keeping its 0; `TEX_SPECIAL_TRANS` makes each texel
+  "`d_8to24table[ColorIndex[p>>4]]`" with the alpha "`ColorPercent[p&15]`".
+  `R_DrawEntitiesOnList` puts a model of any of the three on the translucent list ("`(e->model->flags &
+  (EF_TRANSPARENT|EF_HOLEY|EF_SPECIAL_TRANS))`"), drawn after the water with
+  "`glDepthMask_fp(1)`" and blended by the skin's alpha under `GL_MODULATE` times
+  `model_constant_alpha`: `EF_SPECIAL_TRANS` "`glBlendFunc_fp (GL_ONE_MINUS_SRC_ALPHA,
+  GL_SRC_ALPHA)`", `model_constant_alpha = 1.0f` and "`glDisable_fp (GL_CULL_FACE)`" before
+  `DRF_TRANSLUCENT` is looked at; the other two `r_wateralpha` for `DRF_TRANSLUCENT`, else 1. A
+  `DRF_TRANSLUCENT` model of an opaque skin is blended the same way, writing depth. The alias
+  models on the list are drawn in our alpha pass, not sorted among the sprites (H2-22.4).
+- **H2-22.8** `R_RotateForEntity2` turns an alias model, its view model too, by
+  "`glRotatef_fp (e->angles[1], 0, 0, 1)`", "`glRotatef_fp (-e->angles[0], 0, 1, 0)`" and
+  "`glRotatef_fp (-e->angles[2], 1, 0, 0)`": Quake's turn (REND-4.5) with the roll the other way
+  (a brush model's turn is Quake's: `R_DrawBrushModel` negates `angles[0]` and `angles[2]`
+  before `R_RotateForEntity`'s "`glRotatef_fp (-e->angles[2], 1, 0, 0)`"). A model with
+  `EF_FACE_VIEW` (`1 << 16`) faces the eye: the direction from the entity to `r_origin`,
+  normalized, gives "`yaw = 0`" and "`pitch = 90`" when "`angles[2] > 0`" else 270 if
+  "`angles[1] == 0 && angles[0] == 0`", else "`yaw = (int) (atan2(angles[1], angles[0]) * 180 /
+  M_PI)`" and, with "`forward = sqrt (angles[0]*angles[0] + angles[1]*angles[1])`", "`pitch =
+  (int) (atan2(angles[2], forward) * 180 / M_PI)`", each "`+= 360`" when below 0; the model is
+  turned "`glRotatef_fp (-angles[0], 0, 1, 0)`", then "`glRotatef_fp (angles[1], 0, 0, 1)`",
+  then "`glRotatef_fp (-e->angles[2], 1, 0, 0)`", so a vertex is rolled, then yawed, then
+  pitched. Its shading still reads the entity's own yaw.
+- **H2-22.9** A player wears its class's colours (`engine/hexen2/gl_rmisc.c`,
+  `R_TranslatePlayerSkin`; `gl_rmain.c`, `R_DrawAliasModel`). `R_Init` reads
+  "`playerTranslation = (byte *)FS_LoadHunkFile ("gfx/player.lmp", NULL)`". The table starts as
+  every index itself; "`top = (cl.scores[playernum].colors & 0xf0) >> 4`" and "`bottom =
+  (cl.scores[playernum].colors & 15)`", each "`if (top > 10) top = 0;`", then "`top -= 1`";
+  "`colorA = playerTranslation + 256 + color_offsets[playerclass-1]`", "`colorB = colorA +
+  256`", "`sourceA = colorB + 256 + (top * 256)`" and `sourceB` the same with `bottom`; for each
+  index "`if (top >= 0 && (*colorA != 255)) translate[i] = *sourceA;`" then "`if (bottom >= 0 &&
+  (*colorB != 255)) translate[i] = *sourceB;`". The texels are "`player_8bit_texels
+  [playerclass-1]`" "`if (playerclass >= 1 && playerclass <= s)`", else the first class's, for
+  `s` "`(gameflags & GAME_PORTALS) ? MAX_PLAYER_CLASS : MAX_PLAYER_CLASS -
+  PORTALS_EXTRA_CLASSES`"; a class model's texels are its last single skin after
+  `Mod_FloodFillSkin` (`h2shared/gl_model.c`, `Mod_LoadAllSkins`, by the model's name). They are
+  scaled as GLQuakeWorld's (QW-25.6) with "`inwidth = paliashdr->skinwidth`" and "`inheight =
+  paliashdr->skinheight`" of the entity's model, to 512 by 256 each "`>>=
+  gl_playermip.integer`", `gl_playermip` registered "`{"gl_playermip", "0", CVAR_NONE}`", and
+  uploaded opaque as one level. `R_DrawAliasModel` binds it "`if (e->colormap != vid.colormap &&
+  !gl_nocolors.integer)`" for an entity whose model is one of `player_models` (paladin, crusader,
+  necro, assassin, succubus) and whose number less 1 is a client slot. A slot of class 0 is not
+  translated (`CL_NewTranslation`'s "`if (!cl.scores[slot].playerclass) return;`"). Where C
+  reads past an array (a class of 0 or above 5 in `color_offsets`, a row past the end of a short
+  `gfx/player.lmp`) the player wears the model's own skin, as it does with no `gfx/player.lmp`,
+  which C stops on (`Sys_Error`). The texture is made again when the colours, the class or
+  `gl_playermip` change; C reads `gl_playermip` only when the colours or the model change. A
+  class model the map did not precache has no texels here (0 for each); C keeps the last loaded.
+- **H2-22.10** An alias entity's skin from 100 is a picture (`gl_rmain.c`, `R_DrawAliasModel`):
+  "`if (skinnum >= 100)`", "`if (skinnum > 255) Sys_Error ("skinnum > 255");`", then the
+  texture of "`q_snprintf (temp, sizeof(temp), "gfx/skin%d.lmp", skinnum)`" read by
+  `Draw_CachePic` and uploaded by `GL_LoadPicTexture`'s "`GL_LoadTexture ("", pic->data,
+  pic->width, pic->height, TEX_ALPHA|TEX_NEAREST)`": in `GL_Upload8` (`h2shared/gl_draw.c`)
+  index 255 takes a neighbour's colour as in H2-22.7 and is clear, every other texel opaque. It
+  replaces the model's skin; a player's class skin (H2-22.9) is bound after it. The pictures
+  from 100 to 255 there are are read with the models; a number with no picture, or a picture
+  of no texels, keeps the model's skin where C stops (`Draw_PicCheckError`), and so does a
+  number over 255. The picture is drawn as a model skin is, mipmapped and filtered, not
+  `TEX_NEAREST`.
+- **H2-22.11** uHexen2 draws a flare over some models (`gl_rmain.c`, `R_DrawGlow`,
+  `R_DrawAllGlows`; `h2shared/gl_model.c`, `Mod_SetAliasModelExtraFlags`). An alias model's
+  glow is set by its name, the first of the chain's "`!q_strncasecmp (mod->name,
+  "models/rflmtrch",15)`" tests to match (`q_strncasecmp` stops where either string ends, so
+  "`"models/castrch",15`" matches only a name that ends there), "`models/shard`" also "`&&
+  strlen(mod->name) == 12`": the torches and flames `XF_TORCH_GLOW` in "`0.8f`", "`0.4f`",
+  "`0.1f`", `models/eflmtrch` with `XF_TORCH_GLOW_EGYPT` too, the mana `XF_GLOW` and the missiles
+  `XF_MISSILE_GLOW`, each with its `glow_color`. After `R_DrawEntitiesOnList` and before the
+  particles, with "`glDepthMask_fp (0)`", "`glDisable_fp (GL_TEXTURE_2D)`",
+  "`glShadeModel_fp (GL_SMOOTH)`" and "`glBlendFunc_fp (GL_ONE, GL_ONE)`", each alias entity on
+  the list is drawn "`if ((gl_glows.integer && (clmodel->ex_flags & XF_TORCH_GLOW)) ||
+  (gl_missile_glows.integer && (clmodel->ex_flags & XF_MISSILE_GLOW)) ||
+  (gl_other_glows.integer && (clmodel->ex_flags & XF_GLOW)) )`", the settings registered
+  "`{"gl_glows", "0", CVAR_ARCHIVE}`", "`{"gl_other_glows", "0", CVAR_ARCHIVE}`" and
+  "`{"gl_missile_glows", "1", CVAR_ARCHIVE}`". "`radius = 20.0f`", "`radius += 5.0f`" for
+  `models/i_btmana`; `vp2` is the entity's origin less `r_origin`, "`distance =
+  VectorLengthFast(vp2)`" (`Q_sqrt`'s estimate, H2-19.11), and only "`if (distance > radius)`"
+  is it drawn, `vp2` then `VectorNormalizeFast`. A torch's is moved "`glTranslatef_fp (0.0f,
+  0.0f, 8.0f)`", an Egyptian torch's "`glTranslatef_fp (cos(e->angles[1]/180*M_PI)*8.0f,
+  sin(e->angles[1]/180*M_PI)*8.0f, 16.0f)`", and an `EF_ROTATE` model's "`glTranslatef_fp (0, 0,
+  sin(e->origin[0] + e->origin[1] + (cl.time*3))*5.5)`". "`intensity = (1024.0f - distance) /
+  1024.0f`", "`intensity = (1.0f - intensity)`", clamped to 0 and 1, then "`intensity *=
+  ((float)j / 255.0f)`" for `j` "`cl_lightstyle[STYLE].map[i % length] - 'a'`" times 22 at
+  "`i = (int)(cl.time*10)`", or 256 for a style of no letters: style 1 for a torch, 6 for a
+  missile, 11 for the mana. The fan's centre, "`lightorigin[i] - vp2[i]*radius`", is in
+  `glow_color` times the intensity (its alpha, which `GL_ONE, GL_ONE` does not read, is not
+  kept); its rim, black, is "`for (i = 16; i >= 0; i--)`" with "`a = i / 16.0f * M_PI * 2`" the
+  points "`lightorigin[j] + vright[j]*cos(a)*radius + vup[j]*sin(a)*radius`". Wound clockwise
+  as the eye sees it, the fan survives `R_SetupGL`'s "`glCullFace_fp(GL_FRONT)`"; it is drawn
+  unculled here.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `MLS_MASKIN`, `MLS_NONE`, `MLS_ABSLIGHT` | 7, 0, 7 | `engine/hexen2/quakedef.h` |
+| `SCALE_TYPE_MASKIN`, `_UNIFORM`, `_XYONLY`, `_ZONLY` | 24, 0, 8, 16 | `engine/hexen2/quakedef.h` |
+| `SCALE_ORIGIN_MASKIN`, `_CENTER`, `_BOTTOM`, `_TOP` | 96, 0, 32, 64 | `engine/hexen2/quakedef.h` |
+| `DRF_TRANSLUCENT` | 128 | `engine/hexen2/quakedef.h` |
+| `ColorIndex` | 0, 31, 47, 63, 79, 95, 111, 127, 143, 159, 175, 191, 199, 207, 223, 231 | `engine/h2shared/gl_vidsdl.c` |
+| `ColorPercent` | 25, 51, 76, 102, 114, 127, 140, 153, 165, 178, 191, 204, 216, 229, 237, 247 | `engine/h2shared/gl_vidsdl.c` |
+| `color_offsets` | `2*14*256`, 0, `1*14*256`, `2*14*256`, `2*14*256` | `engine/hexen2/gl_rmisc.c` |
+| `MAX_PLAYER_CLASS`, `PORTALS_EXTRA_CLASSES` | 5, 1 | `engine/hexen2/quakedef.h` |
+| `MAX_EXTRA_TEXTURES` | 156, "`255-100+1`" | `engine/h2shared/glquake.h` |
+
+## H2-23 The status bar
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`, `engine/hexen2/sbar.c`
+(`Sbar_Init`, `Sbar_Draw`, `SetChainPosition`, `DrawFullScreenInfo`, `DrawLowerBar`,
+`CalcAC`, `Sbar_DrawNum`, `Sbar_DeathmatchOverlay`, `Sbar_SmallDeathmatchOverlay`,
+`FindColor`, `Sbar_PuzzlePieceOverlay`, `DrawActiveRings`, `DrawActiveArtifacts`,
+`DrawArtifactInventory`, `DrawBarArtifactIcon`, `DrawBarArtifactNumber`, `SB_InvChanged`,
+`SB_InvReset`, `Inv_Update`, `SB_ViewSizeChanged` and the bar's commands),
+`engine/hexen2/cl_string.c` (`CL_LoadPuzzleStrings`, `CL_FindPuzzleString`),
+`engine/h2shared/gl_draw.c` (`Draw_Init`, `Draw_Character`, `Draw_SmallCharacter`) and
+`engine/h2shared/gl_screen.c` (`SCR_CalcRefdef`). Hexen II replaces Quake's bar (HUD-1) with
+one that slides up from the bottom of the screen: a top half of health, manas, armour class
+and the current artifact, and a lower half of the class's stats shown while `+showinfo` is
+held. H2-18.10 reads the fields it draws.
+
+- **H2-23.1** `Draw_Init` loads Hexen II's own 8 by 8 font from `gfx/menu/conchars.lmp`, a
+  256 by 128 image of 32 by 16 cells, failing without it ("`gfx/menu/conchars.lmp: bad
+  size.`" when it is another size), and the status bar's small font from `gfx.wad`'s
+  `tinyfont`, 128 by 32 of 16 by 4 cells; index 0 of each becomes 255, transparent.
+  `Draw_Character` takes "`num &= 511`", skips 32, and finds "`row = num >> 5; col = num &
+  31`": its second 256 characters are a second font, which `Draw_String` reaches through a
+  byte past 127 as a negative `char`. `Draw_SmallCharacter` maps a character below 32 or past
+  `'_'` (except `a` to `z`, less 64) to 0, which it does not draw, and the rest less 32, at
+  "`row = num >> 4; col = num & 15`".
+- **H2-23.2** `Sbar_Draw` draws, in order: the inventory (H2-23.4), the rings in use down the
+  screen's right edge 50 from it and 33 apart (turning, water, flight; regeneration's is
+  commented out), the tome of power, haste and invincibility in use along the top from 50 left
+  of the right edge, a column further left when a ring is shown, each animated at "`frame = 1 +
+  ((int)(cl.time * 16) & 15)`"; then the overlays (H2-23.6, H2-23.7); then the bar moved
+  (H2-23.3) and drawn at "`x+((vid.width-320)>>1)`", "`y+(vid.height-(int)BarHeight)`": the
+  three bumps at -23 and -8, then, unless H2-23.3's full-screen info replaces them,
+  `topbar1` and `topbar2`, each mana "`%03d`" held to 0 and `max_mana` in the small font with
+  its vial at "`26-(int)((mana*18.0)/(float)maxMana+0.5)`" when not 0, the health by
+  `Sbar_DrawNum` (at most 3 digits, the last ones, "`x += ((digits-l)*13)/2`" when fewer,
+  `num_minus` for '-', and -99 below -99), the chain and gem at "`45+((int)ChainPosition&7)`"
+  and "`45+(int)ChainPosition`", the armour class by `CalcAC` in 2 digits, the lower bar when
+  "`BarHeight > BAR_TOP_HEIGHT`", and the current artifact at 144, 3 with its count by
+  `DrawBarArtifactNumber` (the tens of 10 or more 4 to the left). `CalcAC` adds, for each
+  armour piece above 0, the class's `AmuletAC`, `BracerAC`, `BreastplateAC` or `HelmetAC`, then
+  "`a += cl.v.armor_amulet/5`" into the `int`, cutting it at each step; a class outside 1 to 5
+  takes index 1, and its mission-pack test "`playerClass > MAX_PLAYER_CLASS -
+  PORTALS_EXTRA_CLASSES`" never holds for an index of at most 4. The host loads every picture
+  the bar may draw before the first frame, as `Draw_CachePic` would on each first draw.
+- **H2-23.3** `BarHeight` and `BarTargetHeight` start at `BAR_TOP_HEIGHT`, 46. Each frame the
+  bar moves "`delta = ((BarTargetHeight-BarHeight)*BarSpeed.value) * host_frametime`", at
+  least 0.5, never past its target. `SetChainPosition` puts the gem at "`(health*195)/
+  maxHealth`", health held to 0 and the most, at once or eased at 5 times the distance a
+  second, at least 0.5, and does nothing within 0.1. `SCR_CalcRefdef` runs
+  `SB_ViewSizeChanged`, "`if (cl.intermission || (scr_viewsize.integer > 110))
+  BarHeight = BarTargetHeight = 0.0-BAR_BUMP_HEIGHT; else BarHeight = BarTargetHeight =
+  BAR_TOP_HEIGHT;`", whenever the view size or the intermission changes, and sets "`if
+  (scr_viewsize.integer >= 110) sb_lines = 0; else sb_lines = 36;`", 0 in an intermission;
+  the view is "`size = scr_viewsize.integer > 100 ? 100.0 : scr_viewsize.integer`" of the
+  screen, all of it in an intermission, at least 96 wide ("`size = 96.0 / vid.width`"), at
+  most the height above `sb_lines`, centred across and in that height. A bar below 0 at a view
+  size of at most 120 draws `DrawFullScreenInfo` instead, at "`y = BarHeight-37`": the mana
+  icons, each mana "`%03d`", the health and the current artifact at 288, the chain placed at
+  once.
+- **H2-23.4** `cl.inv_order` lists the artifacts held, `cnt_torch` to `cnt_invincibility`.
+  An `svc_update_inv` with a bit of `SC1_INV` runs `SB_InvChanged`: the artifacts still held
+  keep their order, the new ones follow in slot order; a selection past the count becomes the
+  last ("`cl.inv_count-1`", -1 for none), a count with no selection selects the first, and
+  either, or the selected artifact gone, runs "`Inv_Update(true)`"; then the start becomes 0
+  for a count of at most 1, the selection when it is past the count, or when the selection is
+  6 icons or more after it. `Inv_Update` sends, when the inventory is open or forced,
+  "`cl.v.inventory = cl.inv_order[cl.inv_selected] + 1`" (0 with nothing) as `clc_inv_select`
+  with the next move, and unforced closes it. `DrawArtifactInventory` closes it through
+  "`Inv_Update(false)`" past "`InventoryHideTime`" or with nothing held; open, it draws up to
+  6 icons 33 apart from 64, at -37 or "`BarHeight-34`" below 0, from "`(cl.inv_startpos + i)
+  % cl.inv_count`", `artisel` at 9, -12 over the selected one, each with its count.
+  `CL_ClearState`'s `SB_InvReset` empties and closes it.
+- **H2-23.5** `DrawLowerBar` draws `btmbar1` and `btmbar2` at 46, then for the class
+  (`cl_playerclass`, 1 outside 1 to 5 and for the mission pack's class without the pack) its
+  name, "`int`", "`wis`", "`dex`", "`str`" and "`lvl`" in "`%02d`" and "`exp`" in
+  "`%06d`", "`abilities`", and the abilities its flags hold (`FL_SPECIAL_ABILITY1` and `2`)
+  from `strings.txt` line "`ABILITIES_STR_INDEX+(playerClass-1)*2`" and the next, when
+  "`i+1 < host_string_count`"; its portrait `cport<class>`; each armour piece held with
+  "`+%d`"; each ring held with its health bar "`26 * (ringhealth/(float)100)`" wide, the
+  health at most 100; and the puzzle pieces held, four to a row from 194, 31 apart, at 51 and
+  82.
+- **H2-23.6** `+showdm` in deathmatch draws `Sbar_DeathmatchOverlay`: `gfx/menu/title8.lmp`
+  centred, then each named player by frags from y 62 down, 10 apart, while "`y+10 <
+  vid.height`", at "`x = ((vid.width - 320)>>1) + 80`": two fills 40 by 4 in their colours,
+  the frags "`%3i`" in characters, character 130 12 to the left of the king of the hill and
+  12 8 to the left of the viewer, and the name at 64. Without `+showdm`, `dm_mode` not 0 draws
+  `Sbar_SmallDeathmatchOverlay`, "`if (DMMode.integer > 2) DMMode.integer = 2;`": with 1 up to
+  8 players from 46 down at 10, with 2 up to 4 from "`vid.height - BAR_TOP_HEIGHT`" and only
+  "`if (BarHeight != BAR_TOP_HEIGHT)`" fails; fills 28 by 4, the viewer's frags in the font's
+  second half, the king's mark at 30. `FindColor` gives class 0 the colours 0, else at the last
+  index the class's shirt and trouser rows of `gfx/player.lmp` mark, the chosen colour's entry
+  there or the mark itself for colour 0 or over 10; with no index marked the caller's last
+  colours stay.
+- **H2-23.7** `CL_LoadPuzzleStrings` reads `puzzles.txt`: "`j = atoi(puzzle_strings)`",
+  nothing below 1, at most 256; after the first line it reads "`while (count <= j)`" lines of a
+  short name, spaces or tabs and a full name, its trailing spaces cut, skipping a line with no
+  full name. `CL_FindPuzzleString` matches the short name with "`q_strcasecmp`".
+  `+showdm` out of deathmatch draws `Sbar_PuzzlePieceOverlay`: each piece held at 32 apart from
+  40, the first 4 at 10 with the full name ("`Unknown`" when not listed, at most 39 bytes) at
+  45, the rest at "`310-32`" with the name below, ending at "`310-32-3`".
+- **H2-23.8** `Sbar_Init` adds the client commands `+showinfo` (raise the bar to
+  `BAR_TOTAL_HEIGHT`, 144, with `misc/barmovup.wav`, not while held or in an intermission),
+  `-showinfo` (back to H2-23.3's rest with `misc/barmovdn.wav`), `+showdm`, `-showdm`,
+  `invleft` and `invright` (with an artifact and out of an intermission: open a closed
+  inventory, else move the selection, scrolling the 6 icons at either end; hide it 4 seconds
+  later, "`INVENTORY_DISPLAY_TIME`", with `misc/invmove.wav`), `invuse` (send the selection,
+  close, "`in_impulse = 23`", `misc/invuse.wav`), `invdrop` (the same with 44 and no sound),
+  `invoff` (close) and `toggle_dm` (`dm_mode`'s integer 0, 1, 2 round, the setting
+  unchanged), and the settings `barspeed` 5, `dm_mode` 1, `sbtrans` 0 and `dmtrans` 0, the
+  last three archived. `sbtrans` and `dmtrans` set `trans_level`, which the GL build does not
+  read. `ShowInfoDown_f`'s "`cls.state < ca_connected`" never holds here: a client is a
+  connection. We advance the bar's state while the console covers the screen, where
+  "`if (scr_con_current == vid.height) return;`" does not; a split-screen seat plays no bar
+  sound.
+- **H2-23.9** `Draw_Init` loads the backtile from `gfx/menu/backtile.lmp`, failing without it
+  ("`Draw_PicCheckError (p, \"gfx/menu/backtile.lmp\");`"), not from `gfx.wad`.
+  `SCR_TileClear` on a screen wider than 320, "`if (vid.conwidth > 320)`", tiles left and
+  right of a narrower view to "`vid.height`", and above and below the view always, the row
+  below to "`vid.height - (r_refdef.vrect.height + r_refdef.vrect.y)`": under the bar too,
+  whose sides `Sbar_Draw` does not clear. At 320 it stops at "`vid.height - sb_lines`" with
+  "`if (r_refdef.vrect.y > 0)`" around the top and bottom rows, as Quake's does (VIEW-6.7).
+  The rectangles' sizes follow the look as VIEW-6.7's do. Source:
+  `engine/h2shared/gl_draw.c` (`Draw_Init`), `engine/h2shared/gl_screen.c` (`SCR_TileClear`).
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `BAR_TOP_HEIGHT`, `BAR_BUMP_HEIGHT`, `BAR_TOTAL_HEIGHT` | 46, 23, "`BAR_TOP_HEIGHT+BAR_BOTTOM_HEIGHT`" (98) | `engine/hexen2/sbar.c` |
+| `INVENTORY_DISPLAY_TIME`, `INV_MAX_ICON` | 4, 6 | `engine/hexen2/sbar.c` |
+| `MAX_INVENTORY` | 15 | `engine/hexen2/quakedef.h` |
+| `ABILITIES_STR_INDEX` | 400 | `engine/hexen2/quakedef.h` |
+| `AmuletAC`, `BracerAC`, `BreastplateAC`, `HelmetAC` | 8 4 2 6 6, 6 8 4 2 2, 2 6 8 4 4, 4 2 6 8 8 | `engine/hexen2/sbar.c` |
+| `RING_FLIGHT`, `RING_WATER`, `RING_TURNING` | 1, 2, 8 | `engine/hexen2/sbar.c` |
+| `ART_HASTE`, `ART_INVINCIBILITY`, `ART_TOMEOFPOWER` | 1, 2, 4 | `engine/hexen2/quakedef.h` |
+| `FL_SPECIAL_ABILITY1`, `FL_SPECIAL_ABILITY2` | 4194304, 8388608 | `engine/hexen2/server.h` |
+| `SC1_INV` | `0x01fffc00` | `engine/hexen2/protocol.h` |
+
+## H2-24 Text on the screen
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`,
+`engine/h2shared/gl_screen.c` (`FindTextBreaks`, `SCR_DrawCenterString`,
+`SCR_CheckDrawCenterString`, `UpdateInfoMessage`, `Plaque_Draw`, `Info_Plaque_Draw`,
+`I_Print`, `SB_IntermissionOverlay`, `SCR_UpdateScreen`), `engine/hexen2/cl_string.c`
+(`CL_LoadInfoStrings`, `CL_GetInfoString`), `engine/hexen2/cl_input.c` (`IN_infoPlaqueDown`,
+`IN_infoPlaqueUp`), `engine/hexen2/cl_main.c` (`CL_SetupIntermission`),
+`engine/hexen2/cl_demo.c` (`CL_PlayDemo_f`, `CL_StopPlayback`), `engine/hexen2/cl_parse.c`
+(`CL_ParseServerMessage`'s `svc_print`), `Bottom_Plaque_Draw` and
+`engine/hexen2/menu.c` (`M_Print`). Hexen II lays its centre print, its plaques and its
+intermission stories out on a 40 by 25 grid of the 320 by 200 screen, centred on a larger
+one, each message broken into lines by one function. The GL build is the authority:
+`h2config.h` sets `FULLSCREEN_INTERMISSIONS`.
+
+- **H2-24.1** `FindTextBreaks (message, Width)` breaks a message into at most 27 lines,
+  "`#define MAXLINES 27`". A line ends "`if (pos-start >= Width || message[pos] == '@' ||
+  message[pos] == 0)`": at an `@` or the message's end it ends there, the `@` not shown and
+  the next line starting after it; a full line ends at its last space, which is dropped, or
+  where it is when it has no space, keeping every character. The 27th line ends the
+  breaking, "`if (lines == MAXLINES) return;`". An empty message is one empty line.
+- **H2-24.2** `SCR_DrawCenterString` breaks the centre print at 38 and prints its lines from
+  "`by = (25-lines) * 8 / 2 + ((vid.height - 200)>>1)`", each at "`bx = (40-strlen(temp)) *
+  8 / 2`" across the 320 columns centred on the screen, with `M_Print`, whose characters are
+  in the font's second half, "`((unsigned char)(*str))+256`". `SCR_CheckDrawCenterString`
+  draws it only while "`scr_centertime_off`" is above 0 and "`Key_GetDest() == key_game`".
+- **H2-24.3** `Plaque_Draw (plaquemessage, false)`, drawn after the bar, draws nothing for an
+  empty message, "`if (!*message) return;`", or while the console fills the screen; else it
+  breaks the message at 26, "`#define PLAQUE_WIDTH 26`", draws "`M_DrawTextBox (32, by - 16,
+  PLAQUE_WIDTH + 4, lines + 2)`" with `by` as H2-24.2's, and prints the lines as H2-24.2
+  does. The message is the `strings.txt` line `svc_plaque` set (H2-18.9).
+- **H2-24.4** With the mission pack, `CL_LoadInfoStrings` reads `infolist.txt`, a
+  `Host_Error` without it ("`couldn't load infolist.txt`") or with no line end in it ("`no
+  string lines found`"). The first line end of the file, `\r` or `\n`, ends each line; each
+  other line end moves the next line's start one byte on, "`start++`", so CR LF and LF CR
+  lines read whole. `+infoplaque` sets `info_up` only "`if (Key_GetDest() == key_game)`";
+  `-infoplaque` clears it wherever the keys go. While it is up, `UpdateInfoMessage` builds
+  "`Objectives:`" and, for each bit set of `cl.info_mask` then `cl.info_mask2`, "`@@`" and
+  the line of that bit, the second mask's from line 32, at most 1023 bytes, and
+  `Info_Plaque_Draw` draws it unless "`!info_string_count || !*message`": broken at 30,
+  "`PLAQUE_WIDTH+4`", 27 lines cut to 26 ("`line overflow error`"), in "`M_DrawTextBox (15,
+  by - 16, PLAQUE_WIDTH + 4 + 4, lines + 2)`". `CL_GetInfoString` indexes the lines unchecked;
+  a bit past the file's lines adds its "`@@`" and nothing else here.
+- **H2-24.5** In an intermission `SCR_UpdateScreen` draws `SB_IntermissionOverlay`, then the
+  console and the menu, with no bar, centre print or plaque. In deathmatch it is
+  `Sbar_DeathmatchOverlay` (H2-23.6). Else the intermission's picture is drawn over the whole
+  screen, `Draw_CachePicNoTrans`'s, its transparent index 255 drawn as 31, and the message
+  "`Host_GetString (cl.message_index)`", a `Host_Error` past `strings.txt`'s lines
+  ("`Intermission string #%d not available (host_string_count: %d)`"), is printed 20
+  characters a second since the level was completed, "`elapsed = (cl.time -
+  cl.completed_time) * 20`", less 50 with `INTERMISSION_PRINT_DELAY`, not below 0. It is
+  broken at 38, from "`by = 16`" with `INTERMISSION_PRINT_TOPMOST` else "`(25-lines) * 8 /
+  2`", each line cut to the characters left and centred as H2-24.2's. `I_Print` moves the
+  lines down "`((vid.height - 200)>>1)`" unless `INTERMISSION_PRINT_TOP` or `_TOPMOST`, and
+  adds 256 to each character unless `INTERMISSION_PRINT_WHITE`. Once every line is out, a
+  screen with a lasting time whose characters left reach "`20*cl.lasting_time`" sets up the
+  next, "`CL_SetupIntermission (cl.intermission_next)`", from that frame's time.
+  `INTERMISSION_NOT_CONNECTED` and `INTERMISSION_NO_MESSAGE` are the menu's, never a
+  server's. With `FULLSCREEN_INTERMISSIONS` the GL build does not draw the view under the
+  deathmatch scores; we draw the scores over the last view.
+- **H2-24.6** With the mission pack, `CL_PlayDemo_f` plays the demo named `t9` as its intro,
+  "`if (q_strcasecmp(name, \"t9\") == 0) intro_playing = true;`", the name compared as typed,
+  before "`.dem`" is added. While it plays `svc_print` is read and dropped, "`if
+  (intro_playing) { MSG_ReadString (); break; }`", and `SCR_CheckDrawCenterString` draws the
+  centre print with `Bottom_Plaque_Draw`: nothing for an empty one, else broken at 26 from
+  "`by = (((vid.height) / 8) - lines - 2) * 8`" in H2-24.3's box and lines. `CL_ClearState`
+  keeps it. `CL_StopPlayback` ends it, "`if (intro_playing) M_ToggleMenu_f();`", for a demo
+  that ends, is stopped, or gives way to another.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `MAXLINES` | 27 | `engine/h2shared/gl_screen.c` |
+| `PLAQUE_WIDTH` | 26 | `engine/h2shared/screen.h` |
+| `MAX_INFO` | 1024 | `engine/h2shared/gl_screen.c` |
+| `INTERMISSION_PRINT_TOP`, `_TOPMOST`, `_WHITE`, `_DELAY` | 8, 16, 32, 64 | `engine/hexen2/client.h` |

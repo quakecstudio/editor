@@ -15,6 +15,8 @@ use super::{
     AliasEntity, AliasKind, AliasLight, AliasModel, AliasVertex, Shading, entity_light,
     flood_fill_skin, rotate_for_entity, shade_dots,
 };
+use crate::gpu::EntityPass;
+use crate::hexen2::{Facing, SkinBlend, SkinUpload};
 use crate::look::Look;
 use crate::mesh::Palette;
 use crate::surfaces::{Fullbrights, Overbright, Surfaces};
@@ -149,7 +151,7 @@ fn palette() -> Palette {
 }
 
 fn read(spec: &MdlSpec, name: &str) -> AliasModel {
-    AliasModel::read(name, &mdl(spec), &palette()).unwrap()
+    AliasModel::read(name, &mdl(spec), &palette(), SkinUpload::Quake).unwrap()
 }
 
 fn entity() -> AliasEntity {
@@ -418,6 +420,31 @@ fn shade_light_caps_as_r_draw_alias_model() {
     assert_eq!(shade(&plain), [0.0; 3]);
 }
 
+// spec H2-22.1: a given light is over 200 and neither capped nor floored; spec H2-22.2: the
+// colour shade multiplies it, "glColor4f_fp (r*l, g*l, b*l, ...)", in the luminance build only
+#[test]
+fn hexen2s_given_light_is_uncapped_and_tinted() {
+    let dot = 0.5;
+    let tint = [2.0, 0.5, 1.0];
+    assert_eq!(
+        AliasLight::Absolute(300.0).shade(Shading::Lit, dot, tint),
+        [1.0, 0.375, 0.75]
+    );
+    assert_eq!(
+        AliasLight::Absolute(100.0).shade(Shading::Lit, dot, [1.0; 3]),
+        [0.25; 3]
+    );
+    assert_eq!(
+        AliasLight::Ambient(50.0).shade(Shading::Lit, 1.0, tint),
+        [0.5, 0.125, 0.25]
+    );
+    let colour = AliasLight::Color {
+        rgb: [0.5; 3],
+        overbright: Overbright::Plain,
+    };
+    assert_eq!(colour.shade(Shading::Lit, 1.0, tint), [0.5; 3]);
+}
+
 // spec REND-4.8: the row is (int)(yaw * 16/360) & 15, the shade the entry times shadelight,
 // clamped to 0 to 1
 #[test]
@@ -535,7 +562,8 @@ fn rotating_models_are_told_by_their_header() {
 
 #[test]
 fn a_file_that_is_not_a_model_is_refused() {
-    let error = AliasModel::read("progs/x.mdl", b"IDPO", &palette()).unwrap_err();
+    let error =
+        AliasModel::read("progs/x.mdl", b"IDPO", &palette(), SkinUpload::Quake).unwrap_err();
     assert!(error.to_string().contains("progs/x.mdl"), "{error}");
 }
 
@@ -823,4 +851,153 @@ fn quakespasm_shades_by_the_stored_normal() {
     let unstored = 1.0 + (-0.525_731 + 0.850_651) * s;
     assert!((r / 0.2 - unstored).abs() > 1e-3, "{r} {unstored}");
     assert!((r / 0.2 - 1.23).abs() > 1e-3);
+}
+
+/// A model of `flags` with one skin of `texels`, read by Hexen II's rules at `water_alpha`.
+fn hexen2_skin(flags: i32, texels: Vec<u8>, water_alpha: f32) -> AliasModel {
+    let spec = MdlSpec {
+        skins: vec![SkinSpec::Single(texels)],
+        flags,
+        ..MdlSpec::default()
+    };
+    let upload = SkinUpload::Hexen2 { water_alpha };
+    AliasModel::read("models/x.mdl", &mdl(&spec), &palette(), upload).unwrap()
+}
+
+/// Each texel's colour of a model's first skin.
+fn texels(model: &AliasModel) -> Vec<[u8; 4]> {
+    model.images()[0]
+        .rgba
+        .chunks(4)
+        .map(|c| [c[0], c[1], c[2], c[3]])
+        .collect()
+}
+
+const EF_TRANSPARENT: i32 = 1 << 12;
+const EF_HOLEY: i32 = 1 << 14;
+const EF_SPECIAL_TRANS: i32 = 1 << 15;
+
+/// A 4 by 4 skin: 0 first, which `Mod_FloodFillSkin` leaves, then an even and an odd index,
+/// and 255 below an 8 and beside a 6.
+fn mixed() -> Vec<u8> {
+    let mut skin = vec![2; 16];
+    skin[0] = 0;
+    skin[2] = 5;
+    skin[3] = 8;
+    skin[7] = 255;
+    skin[6] = 6;
+    skin
+}
+
+// spec H2-22.7: Quake's rules, and Hexen II's for a model of none of the three flags, upload
+// every texel opaque in its colour, and blend it as the entity is
+#[test]
+fn plain_skins_are_opaque() {
+    for model in [
+        hexen2_skin(0, mixed(), 0.33),
+        read(
+            &MdlSpec {
+                skins: vec![SkinSpec::Single(mixed())],
+                flags: EF_TRANSPARENT,
+                ..MdlSpec::default()
+            },
+            "models/x.mdl",
+        ),
+    ] {
+        assert!(texels(&model).iter().all(|t| t[3] == 255));
+        assert_eq!(texels(&model)[7], [255, 1, 0, 255]);
+        let faded = AliasEntity {
+            alpha: 0.5,
+            ..entity()
+        };
+        assert_eq!(
+            model.blending(&faded),
+            (SkinBlend::Entity, EntityPass::Alpha)
+        );
+        assert_eq!(
+            model.blending(&AliasEntity {
+                skin_blend: SkinBlend::Texture,
+                ..entity()
+            }),
+            (SkinBlend::Texture, EntityPass::Opaque)
+        );
+    }
+}
+
+// spec H2-22.7: EF_TRANSPARENT clears 0, gives an odd index "(int)(255 * r_wateralpha) &
+// 0xff" and an even one 255; 255, odd, takes the colour of the texel above it
+#[test]
+fn transparent_skins_cut_0_and_thin_the_odd_indexes() {
+    let model = hexen2_skin(EF_TRANSPARENT, mixed(), 0.33);
+    let t = texels(&model);
+    assert_eq!(t[0][3], 0);
+    assert_eq!(t[1], [2, 1, 0, 255]);
+    assert_eq!(t[2], [5, 1, 0, 84]);
+    assert_eq!(t[7], [8, 1, 0, 84]);
+    assert_eq!(
+        model.blending(&entity()),
+        (SkinBlend::Texture, EntityPass::Alpha)
+    );
+    // "& 0xff": an r_wateralpha of 2 gives 510's low byte.
+    assert_eq!(
+        texels(&hexen2_skin(EF_TRANSPARENT, mixed(), 2.0))[2][3],
+        254
+    );
+}
+
+// spec H2-22.7: EF_HOLEY clears 0 and 255, 255 taking a neighbour's colour: the texel above
+// when it is not 255, else below, left, right, else index 0
+#[test]
+fn holey_skins_cut_0_and_255() {
+    let t = texels(&hexen2_skin(EF_HOLEY, mixed(), 0.33));
+    assert_eq!(t[0][3], 0);
+    assert_eq!(t[2], [5, 1, 0, 255]);
+    assert_eq!(t[7], [8, 1, 0, 0]);
+    // The first row has nothing above it (i > width is false): below, then left.
+    let mut skin = vec![255; 16];
+    skin[4] = 9;
+    skin[5] = 255;
+    skin[1] = 7;
+    let t = texels(&hexen2_skin(EF_HOLEY, skin, 0.33));
+    assert_eq!(t[0], [9, 1, 0, 0], "below");
+    assert_eq!(t[5], [7, 1, 0, 0], "above");
+    // A 255 with every neighbour 255 takes index 0.
+    let t = texels(&hexen2_skin(EF_HOLEY, vec![255; 16], 0.33));
+    assert_eq!(t[5], [0, 1, 0, 0]);
+}
+
+// spec H2-22.7: EF_SPECIAL_TRANS takes "d_8to24table[ColorIndex[p>>4]]" over
+// "ColorPercent[p&15]", blended the other way round
+#[test]
+fn special_trans_skins_go_through_the_translucency_table() {
+    let mut skin = vec![0; 16];
+    skin[1] = 0x1f;
+    skin[2] = 255;
+    let model = hexen2_skin(EF_SPECIAL_TRANS, skin, 0.33);
+    let t = texels(&model);
+    assert_eq!(t[0], [0, 1, 0, 25]);
+    assert_eq!(t[1], [31, 1, 0, 247]);
+    assert_eq!(t[2], [231, 1, 0, 247]);
+    assert_eq!(
+        model.blending(&entity()),
+        (SkinBlend::Inverted, EntityPass::Alpha)
+    );
+}
+
+// spec H2-22.8: EF_FACE_VIEW (1 << 16) makes a Hexen II model face the eye; Quake's rules read
+// no such flag
+#[test]
+fn the_face_view_flag_is_hexen2s() {
+    const EF_FACE_VIEW: i32 = 1 << 16;
+    let facing = hexen2_skin(EF_FACE_VIEW, mixed(), 0.33);
+    assert_eq!(facing.facing(), Facing::View);
+    assert_eq!(hexen2_skin(0, mixed(), 0.33).facing(), Facing::Entity);
+    let quake = read(
+        &MdlSpec {
+            flags: EF_FACE_VIEW,
+            ..MdlSpec::default()
+        },
+        "progs/x.mdl",
+    );
+    assert_eq!(quake.facing(), Facing::Entity);
 }

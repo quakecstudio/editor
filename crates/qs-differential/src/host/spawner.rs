@@ -14,7 +14,7 @@
 //! freed entity is reused at once (EDICT-8.7).
 
 use qc_edict::{Allocation, EdictNumber};
-use qc_progs::{Game, Progs};
+use qc_progs::{Definitions, Progs};
 use qc_types::{DefType, Slot};
 
 use qs_sim::spawn::{EdictPlace, FieldDef, SpawnError, SpawnHost};
@@ -105,8 +105,8 @@ impl SpawnHost for Spawner<'_, '_, '_> {
     }
 
     /// The loaded progs' game (QW-3.4, DIFF-12.31).
-    fn game(&self) -> Game {
-        self.host.machine.edicts().layout().game()
+    fn definitions(&self) -> Definitions {
+        self.host.machine.edicts().layout().definitions()
     }
 
     fn spawn(&mut self, edict: EdictNumber, function: i32) -> Result<(), qc_vm::RunError> {

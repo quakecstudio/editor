@@ -69,7 +69,7 @@ impl MapView {
                 models: qs_render::ModelFrame::default(),
                 weapon: qs_render::ModelFrame::default(),
                 sprites: qs_render::SpriteFrame::default(),
-                particles: Vec::new(),
+                particles: qs_render::ParticleFrame::default(),
                 flat: qs_render::FlatFrame::default(),
                 placements: Vec::new(),
                 lightmap: Vec::new(),

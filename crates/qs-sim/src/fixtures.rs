@@ -3,8 +3,8 @@
 //! Test maps: a BSP built from a spec of its planes, nodes, leaves and clipnodes.
 
 use qs_bsp::{
-    BSP_HEADER_LUMPS, BSP_MAX_MAP_HULLS, BSP_NUM_AMBIENTS, Bsp, BspVersion, ClipNode, Leaf, Lump,
-    Model, Node, Plane,
+    BSP_HEADER_LUMPS, BSP_HEADNODE_SLOTS, BSP_NUM_AMBIENTS, Bsp, BspFormat, BspVersion, ClipNode,
+    Leaf, Lump, Model, Node, Plane,
 };
 
 pub(crate) const CONTENTS_EMPTY: i32 = -1;
@@ -66,6 +66,8 @@ pub(crate) struct MapSpec {
     /// The bounds of each brush model after the world's, `*1` first; each uses the world's
     /// nodes and clipnodes.
     pub(crate) submodels: Vec<([f32; 3], [f32; 3])>,
+    /// The game the map is for.
+    pub(crate) format: BspFormat,
 }
 
 impl Default for MapSpec {
@@ -85,6 +87,7 @@ impl Default for MapSpec {
             visibility: Vec::new(),
             visofs: Vec::new(),
             submodels: Vec::new(),
+            format: BspFormat::Quake,
         }
     }
 }
@@ -92,6 +95,7 @@ impl Default for MapSpec {
 pub(crate) fn bsp(spec: &MapSpec) -> Bsp<'static> {
     Bsp {
         version: BspVersion::Bsp29,
+        format: spec.format,
         lumps: [Lump::default(); BSP_HEADER_LUMPS],
         bytes: &[],
         entity_lump: b"",
@@ -120,7 +124,7 @@ pub(crate) fn bsp(spec: &MapSpec) -> Bsp<'static> {
             mins: [-1000.0, -1000.0, -1000.0],
             maxs: [1000.0, 500.0, 1000.0],
             origin: [0.0; 3],
-            headnode: [0; BSP_MAX_MAP_HULLS],
+            headnode: [0; BSP_HEADNODE_SLOTS],
             visleafs: if spec.visibility.is_empty() {
                 0
             } else {
@@ -134,7 +138,7 @@ pub(crate) fn bsp(spec: &MapSpec) -> Bsp<'static> {
             mins,
             maxs,
             origin: [0.0; 3],
-            headnode: [0; BSP_MAX_MAP_HULLS],
+            headnode: [0; BSP_HEADNODE_SLOTS],
             visleafs: 0,
             firstface: 0,
             numfaces: 0,

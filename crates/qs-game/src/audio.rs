@@ -17,7 +17,8 @@ use qs_bsp::Bsp;
 use qs_client::{Event, SoundRef, SoundStart};
 use qs_sound::{
     CueSheet, CueTrack, Listener, ListenerLeaf, Mixer, MixerSpec, Music, MusicStream, NullOutput,
-    OggStream, Output, Random, Read, Repeat, SND_CD_RATE, SfxId, SoundTable, Start, track_files,
+    OggStream, Output, RRE_MUSIC_DIR, Random, Read, Repeat, SND_CD_RATE, SfxId, SoundTable, Start,
+    track_files,
 };
 
 /// A 16-bit sample's scale to a float from -1 to 1.
@@ -271,6 +272,13 @@ impl Audio {
                 Event::StopSound { entity, channel } => self.mixer.stop_sound(*entity, *channel),
                 // `BGM_PlayCDtrack ((byte)cl.cdtrack, true)` (RRE-3.5).
                 Event::CdTrack { track, .. } => self.play_track(*track),
+                // Hexen II's `S_UpdateSoundPos` and `BGM_PlayMIDIorMusic` (H2-18.13).
+                Event::SoundPosition {
+                    entity,
+                    channel,
+                    origin,
+                } => self.mixer.update_sound_pos(*entity, *channel, *origin),
+                Event::Music(name) => self.play_music(name),
                 Event::LocalSound(index) => {
                     if let Some(name) = self
                         .sound(*index)
@@ -361,6 +369,50 @@ impl Audio {
                 tracing::info!(track = number, "Couldn't find a cdrip for track {number}");
             }
             TrackFile::Undecodable(name) => tracing::info!("Couldn't handle music file {name}"),
+        }
+    }
+
+    /// Hexen II's `BGM_PlayMIDIorMusic (name)` (H2-18.13): the music stops; a name with an
+    /// extension this host decodes plays from `music/`, and one without plays as
+    /// `music/<name>.<ext>` for the first such extension the search path has. This host has
+    /// no MIDI driver, so `midi/<name>.mid` is never a candidate.
+    fn play_music(&mut self, name: &[u8]) {
+        self.music.stop(&mut self.mixer);
+        if name.is_empty() {
+            tracing::debug!("null music file name");
+            return;
+        }
+        let name = String::from_utf8_lossy(name).into_owned();
+        let candidates = match Path::new(&name).extension().and_then(|ext| ext.to_str()) {
+            Some(ext) if MUSIC_CODECS.iter().any(|c| c.eq_ignore_ascii_case(ext)) => {
+                vec![format!("{RRE_MUSIC_DIR}/{name}")]
+            }
+            Some(_) => {
+                tracing::info!("Unhandled extension for {name}");
+                return;
+            }
+            None => MUSIC_CODECS
+                .iter()
+                .map(|ext| format!("{RRE_MUSIC_DIR}/{name}.{ext}"))
+                .collect(),
+        };
+        let Some((path, bytes)) = candidates
+            .into_iter()
+            .find_map(|path| (self.music_files)(&path).map(|bytes| (path, bytes)))
+        else {
+            tracing::info!("Couldn't handle music file {name}");
+            return;
+        };
+        match OggStream::new(bytes) {
+            Ok(stream) => {
+                tracing::info!(%path, "music");
+                self.music
+                    .play(&mut self.mixer, Box::new(stream), Repeat::Loop);
+            }
+            Err(error) => {
+                tracing::debug!(%path, %error, "music");
+                tracing::info!("Couldn't handle music file {path}");
+            }
         }
     }
 

@@ -24,17 +24,27 @@
 //! Implements CLIENT-1 to CLIENT-7, with PART and VIEW through their modules.
 
 use qc_builtins::math::{anglemod, makevectors, vector_normalize};
-use qc_vm::convert::{double_to_float, double_to_int, int_to_float};
+use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 
 use qc_edict::SoundEntity;
 
 mod demo;
+mod hexen2;
 mod quakeworld;
 
 pub use self::quakeworld::{
     PlayerNum, QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT,
     SKIN_WIDTH, SkinFault, SkinPic, Stage,
 };
+
+pub use self::hexen2::{
+    BE_ON, BarSettings, BarTexts, Chunks, ClientEffect, DynamicLightSettings, EffectEntity,
+    EffectEntityId, EffectRun, ExtraLights, FlashWay, H2_MAX_MODELS, H2_MAX_SOUNDS,
+    H2_MAX_STATIC_ENTITIES, Hexen2, Hexen2Entity, IntermissionScreen, Intro, LightColors, Looks,
+    Stream, StreamKind, StreamOwner, StringLine,
+};
+use self::hexen2::{BarFrame, H2_EF_NODRAW, H2_ROTATE_PHASE, H2_ROTATE_SPEED};
+use crate::hud::Hexen2Screen;
 
 pub use demo::{
     DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame, DemoFrameError,
@@ -51,9 +61,11 @@ use crate::hud::{
 };
 use crate::message::Reader;
 use crate::models::{FrameInfo, ModelInfo, ModelKind, Models, Random, flags};
+use crate::particles::hexen2::Hexen2ParticleError;
 use crate::particles::{EXPLOSION_PARTICLES, PART_GRAVITY, Particles, Trail, TrailSpacing};
 use crate::scene::{
-    DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle, WHITE_LIGHT, Wearing,
+    DrawLooks, DynamicLight, EntitySlot, ParticleTexture, PoseBlend, Scene, SceneEntity,
+    SceneParticle, WHITE_LIGHT, Wearing,
 };
 use crate::screen::{
     Link, Pause, Plaque, ScreenFrame, ScreenPic, ScreenSettings, ScreenState, Source,
@@ -62,6 +74,7 @@ use crate::view::{
     AXES, Contents, CrosshairSettings, Dialect, Drift, DriftRules, FULL_TURN, Footing, HALF_TURN,
     Hit, Refdef, ViewInput, ViewSettings, ViewSize, ViewState,
 };
+use qs_bsp::BSP_CONTENTS_SOLID;
 use qs_sim::collision::Collision;
 use qs_sim::protocol::{
     B_ALPHA, B_LARGEFRAME, B_LARGEMODEL, B_SCALE, EntAlpha, EntScale, FOURTH_SHIFT, HIGH_SHIFT,
@@ -236,6 +249,8 @@ const EXPLOSION_LIGHT_RADIUS: f32 = 350.0;
 const EXPLOSION_LIGHT_TIME: f32 = 0.5;
 /// How fast an explosion's light fades.
 const EXPLOSION_LIGHT_DECAY: f32 = 300.0;
+/// An explosion's sound.
+const EXPLOSION_SOUND: &str = "weapons/r_exp3.wav";
 /// The beam models `CL_ParseBeam` is given for `TE_LIGHTNING1` to `TE_LIGHTNING3` and
 /// `TE_BEAM`: [`CLIENT_BEAM_MODELS`] indices plus 1.
 const LIGHTNING1_MODEL: usize = 1;
@@ -429,6 +444,27 @@ pub const CLIENT_BEAM_MODELS: [&str; 4] = [
     "progs/beam.mdl",
 ];
 
+/// Hexen II's screen past the view for a frame (H2-23, H2-24).
+#[derive(Clone, Debug, Default)]
+struct Hexen2Hud {
+    /// `Sbar_Draw`, then the plaque and the objectives.
+    bar: Vec<Placed>,
+    /// `SB_IntermissionOverlay`.
+    overlay: Vec<Placed>,
+    /// The centre print.
+    center: Vec<Placed>,
+}
+
+/// The branch of `SCR_UpdateScreen` a frame takes, for the crosshair and the screen's
+/// pictures, which only the ordinary one draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Branch {
+    /// The intermission's, or a finale's.
+    Intermission,
+    /// The rest.
+    Ordinary,
+}
+
 /// Why a message could not be read: id's `Host_Error` and `Sys_Error` texts (CLIENT-1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParseError {
@@ -475,6 +511,23 @@ pub enum ParseError {
     /// The prediction's player move reached a clipnode outside its hull, `Sys_Error`
     /// (QW-14.14).
     Predict(String),
+    /// Hexen II's `CL_ParseServerMessage: Server is protocol <n> instead of 19 or 20`
+    /// (H2-18.1).
+    ServerProtocol(i32),
+    /// A Hexen II effect that stops uHexen2 (H2-19.4, H2-19.6).
+    Particle(Hexen2ParticleError),
+    /// Hexen II's `CL_ParseEffect: bad type` (H2-18.10).
+    Effect(i32),
+    /// Hexen II's `CL_SetupIntermission: Bad intermission number <n>` (H2-18.9).
+    Intermission(i32),
+    /// Hexen II's `SB_IntermissionOverlay: Intermission string #<n> not available
+    /// (host_string_count: <count>)` (H2-24.5).
+    IntermissionString {
+        /// `cl.message_index`.
+        index: usize,
+        /// `host_string_count`.
+        count: usize,
+    },
 }
 
 impl core::fmt::Display for ParseError {
@@ -505,6 +558,20 @@ impl core::fmt::Display for ParseError {
                 write!(f, "CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES")
             }
             Self::Predict(why) => write!(f, "{why}"),
+            Self::ServerProtocol(v) => write!(
+                f,
+                "CL_ParseServerMessage: Server is protocol {v} instead of 19 or 20"
+            ),
+            Self::Particle(error) => write!(f, "{error}"),
+            Self::Effect(n) => write!(f, "CL_ParseEffect: bad type ({n})"),
+            Self::Intermission(n) => {
+                write!(f, "CL_SetupIntermission: Bad intermission number {n}")
+            }
+            Self::IntermissionString { index, count } => write!(
+                f,
+                "SB_IntermissionOverlay: Intermission string #{index} not available \
+                 (host_string_count: {count})"
+            ),
         }
     }
 }
@@ -634,6 +701,18 @@ pub enum Event {
     /// `Host_WriteConfiguration`: the host writes its configuration, as QuakeWorld's
     /// `CL_ParseServerData` asks before a new game directory (QW-24.6).
     WriteConfiguration,
+    /// Hexen II's `svc_sound_update_pos`, `S_UpdateSoundPos` (H2-18.6): the sound playing on
+    /// the entity's channel moves to the origin.
+    SoundPosition {
+        /// The entity.
+        entity: SoundEntity,
+        /// The channel.
+        channel: i32,
+        /// Where the sound is now.
+        origin: [f32; 3],
+    },
+    /// Hexen II's `svc_midi_name` (H2-18.9): the music to play, `BGM_PlayMIDIorMusic`.
+    Music(Vec<u8>),
     /// QuakeWorld's `snap` in stuffed text, which the server's `snap` stuffs as `cmd snap`:
     /// the host takes a picture of the screen for `SCR_RSShot_f` when
     /// [`Client::remote_screenshot_wanted`] (QW-18.1, QW-18.4).
@@ -700,6 +779,9 @@ pub enum BarLayout {
     Across,
     /// QuakeWorld's `sbar.c`, its items placed on the 2D layer itself, solid or heads-up.
     QuakeWorld(Sbar),
+    /// Hexen II's `sbar.c`, its items placed on the 2D layer itself, which leaves the view
+    /// "`sb_lines = 36`" below size 110 (H2-23.3).
+    Hexen2,
 }
 
 impl BarLayout {
@@ -709,7 +791,7 @@ impl BarLayout {
     pub const fn heads_up(self) -> bool {
         match self {
             Self::QuakeWorld(Sbar::HeadsUp) => true,
-            Self::Centred | Self::Across | Self::QuakeWorld(Sbar::Solid) => false,
+            Self::Centred | Self::Across | Self::QuakeWorld(Sbar::Solid) | Self::Hexen2 => false,
         }
     }
 }
@@ -935,6 +1017,8 @@ pub struct Client {
     protocol: Protocol,
     /// A QuakeWorld client's own state (QW-14), `None` for Quake's.
     quake_world: Option<Box<QuakeWorld>>,
+    /// A Hexen II client's own state (H2-18), `None` for Quake's.
+    hexen2: Option<Box<Hexen2>>,
     /// QuakeSpasm's `dev_stats` and `dev_peakstats` (VIEW-7.10).
     dev: DevStats,
     /// The warnings the counts gave since the last frame's events (VIEW-7.13).
@@ -1019,6 +1103,7 @@ impl Client {
             showteamscores: Scores::Hidden,
             teamplay: 0.0,
             quake_world: None,
+            hexen2: None,
             dev: DevStats::default(),
             dev_warnings: Vec::new(),
             world: None,
@@ -1077,7 +1162,10 @@ impl Client {
                 }
                 client
             }
-            None => Self::new(self.game),
+            None => match self.hexen2.as_deref() {
+                Some(h2) => Self::hexen2(h2.edition(), h2.mission_pack()),
+                None => Self::new(self.game),
+            },
         }
     }
 
@@ -1149,6 +1237,56 @@ impl Client {
         self.teamplay = teamplay;
     }
 
+    /// Hexen II's `SCR_UpdateScreen` past the view (H2-23, H2-24), for keys going to `dest`;
+    /// `None` for another game's client. In an intermission, `SB_IntermissionOverlay`, and
+    /// the next intermission once a screen has lasted; else the centre print while the keys
+    /// are the game's, `Sbar_Draw`, the plaque and the objectives.
+    fn hexen2_hud(&mut self, screen: [i32; 2], dest: KeyDest) -> Option<Hexen2Hud> {
+        let viewsize = float_to_int(self.view_settings.viewsize);
+        let since = self.time - self.completed_time;
+        let hexen2 = self.hexen2.as_deref_mut()?;
+        // H2-24.6: the intro's centre print is a plaque at the bottom.
+        let center = match (dest, self.center.showing(), hexen2.intro()) {
+            (KeyDest::Game, Some(text), Intro::Absent) => {
+                Hexen2Screen { screen }.center_string(text)
+            }
+            (KeyDest::Game, Some(text), Intro::Playing) => {
+                Hexen2Screen { screen }.bottom_plaque(text)
+            }
+            _ => Vec::new(),
+        };
+        let frame = BarFrame {
+            screen,
+            time: self.time,
+            frametime: self.host_frametime,
+            gametype: self.gametype,
+            scores: self.scores.get(..self.maxclients).unwrap_or(&self.scores),
+            viewentity: self.viewentity,
+            viewsize,
+            intermission: self.intermission,
+        };
+        if self.intermission != 0 {
+            hexen2.resize_bar(viewsize, self.intermission);
+            let (overlay, next) = hexen2.intermission_overlay(&frame, since);
+            if let Some(number) = next.and_then(|next| hexen2.next_intermission(next)) {
+                self.intermission = number;
+                self.completed_time = self.time;
+            }
+            return Some(Hexen2Hud {
+                bar: Vec::new(),
+                overlay,
+                center: Vec::new(),
+            });
+        }
+        let mut bar = hexen2.status_bar(&frame);
+        bar.extend(hexen2.plaques(screen));
+        Some(Hexen2Hud {
+            bar,
+            overlay: Vec::new(),
+            center,
+        })
+    }
+
     /// The status bar, the overlays and the centre print for this frame (HUD-1 to HUD-6),
     /// laid out on `screen`, the 2D layer's width and height in pixels it is drawn on, as
     /// `SCR_UpdateScreen` picks them by the intermission and whether `dest`, where the keys
@@ -1170,8 +1308,10 @@ impl Client {
         // QW-17.1: the net graph after `SCR_TileClear`, before every branch.
         let net_graph = self.quakeworld_net_graph(screen, view_size.bar_lines());
         let quake_world = self.quakeworld_bar(screen, dest);
+        let hexen2_hud = self.hexen2_hud(screen, dest);
         let bar_layout = match &quake_world {
             Some((sbar, _, _)) => BarLayout::QuakeWorld(*sbar),
+            None if hexen2_hud.is_some() => BarLayout::Hexen2,
             None if self.gametype == HUD_GAME_DEATHMATCH => BarLayout::Across,
             None => BarLayout::Centred,
         };
@@ -1209,11 +1349,28 @@ impl Client {
         };
         // `SCR_UpdateScreen`: the crosshair in the branch after the intermission's and the
         // finale's, each only while the keys are the game's.
-        let crosshair = match (dest, self.intermission) {
-            (KeyDest::Game, INTERMISSION_LEVEL_END | INTERMISSION_FINALE) => None,
-            _ => Some((self.view_settings.crosshair, dialect)),
+        // H2-24: Hexen II's crosshair and screen pictures are its ordinary branch's, in no
+        // intermission.
+        let ordinary = match (dest, self.intermission, &hexen2_hud) {
+            (_, 0, Some(_)) => Branch::Ordinary,
+            (_, _, Some(_))
+            | (KeyDest::Game, INTERMISSION_LEVEL_END | INTERMISSION_FINALE, None) => {
+                Branch::Intermission
+            }
+            _ => Branch::Ordinary,
+        };
+        let crosshair = match ordinary {
+            Branch::Intermission => None,
+            Branch::Ordinary => Some((self.view_settings.crosshair, dialect)),
+        };
+        let quake_bar = |input: &HudInput<'_>| match &hexen2_hud {
+            Some(hud) => hud.bar.clone(),
+            None => input.status_bar(height),
         };
         let (bar, overlay, center) = match (dest, self.intermission, quake_world) {
+            (_, _, None) if hexen2_hud.is_some() => hexen2_hud
+                .clone()
+                .map_or_default(|hud| (hud.bar, hud.overlay, hud.center)),
             // QW-16.10: QuakeWorld's screen has no cutscene's branch.
             (KeyDest::Game, INTERMISSION_LEVEL_END, Some((_, bar, overlay))) => {
                 (bar, overlay, Vec::new())
@@ -1238,7 +1395,7 @@ impl Client {
         // screen drawn within the command, before the host's frame counts.
         if plaque == Plaque::Shown {
             return Hud {
-                bar: input.status_bar(height),
+                bar: quake_bar(&input),
                 overlay: Vec::new(),
                 center: Vec::new(),
                 bar_layout,
@@ -1252,9 +1409,9 @@ impl Client {
         }
         // VIEW-7: the ordinary branch's pictures, then QuakeWorld's `fps_count++` after the
         // screen.
-        let pics = match (dest, self.intermission) {
-            (KeyDest::Game, INTERMISSION_LEVEL_END | INTERMISSION_FINALE) => Vec::new(),
-            _ => {
+        let pics = match ordinary {
+            Branch::Intermission => Vec::new(),
+            Branch::Ordinary => {
                 let frame = ScreenFrame {
                     frametime: self.host_frametime,
                     link: self
@@ -1546,6 +1703,7 @@ impl Client {
         if self.quake_world.is_some() {
             return self.frame_quakeworld(frametime, packets, models, rand);
         }
+        self.screen_error()?;
         self.advance(frametime);
         let mut events = Vec::new();
         for packet in packets {
@@ -1553,8 +1711,21 @@ impl Client {
             self.screen.received();
             self.read_message(packet, models, rand, &mut events)?;
         }
-        self.finish_frame(rand, &mut events);
+        self.finish_frame(rand, &mut events)?;
         Ok(events)
+    }
+
+    /// H2-24.5: a `Host_Error` the last screen raised, which stops the next frame, recorded or
+    /// not.
+    fn screen_error(&mut self) -> Result<(), ParseError> {
+        match self
+            .hexen2
+            .as_deref_mut()
+            .and_then(Hexen2::take_screen_error)
+        {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     /// The start of a frame: the clock advances by `frametime`.
@@ -1566,18 +1737,43 @@ impl Client {
     }
 
     /// The frame's work once its messages are read: the relink, the temporary entities, the
-    /// lights, the particles, the palette and the centre print, for the `events` they
-    /// raised.
-    fn finish_frame(&mut self, rand: &mut dyn Random, events: &mut Vec<Event>) {
+    /// lights, the particles, Hexen II's client effects, the palette and the centre print,
+    /// for the `events` they raised.
+    ///
+    /// # Errors
+    ///
+    /// What Hexen II's client effects return.
+    fn finish_frame(
+        &mut self,
+        rand: &mut dyn Random,
+        events: &mut Vec<Event>,
+    ) -> Result<(), ParseError> {
         self.relink_entities(rand);
-        let tempents = self.update_temp_entities(rand);
+        let mut tempents = self.update_temp_entities(rand);
+        // H2-21.7: `CL_UpdateTEnts`, Hexen II's streams.
+        tempents = tempents.saturating_add(self.update_streams_hexen2(rand));
         if self.quake_world.is_none() {
             self.count_frame(tempents);
         }
         self.finish_quakeworld();
         self.decay_lights();
         let frametime = self.time - self.oldtime;
-        self.particles.update(self.time, frametime, self.gravity);
+        if let Some(h2) = self.hexen2.as_deref_mut() {
+            // H2-19.6: `Mod_PointInLeaf (p->org, cl.worldmodel)->contents`; a point the walk
+            // cannot place is not empty.
+            let world = self.world.as_ref();
+            let contents = |p: [f32; 3]| {
+                world
+                    .and_then(|w| w.point_contents(p).ok())
+                    .unwrap_or(BSP_CONTENTS_SOLID)
+            };
+            h2.particles
+                .update(rand, (self.time, frametime, self.gravity), &contents);
+            // H2-21.4: `CL_UpdateEffects` after `R_UpdateParticles`.
+            self.update_effects_hexen2(rand)?;
+        } else {
+            self.particles.update(self.time, frametime, self.gravity);
+        }
         self.update_palette();
         for event in events.iter() {
             if let Event::CenterPrint(text) = event {
@@ -1592,6 +1788,7 @@ impl Client {
         if self.screen_settings.developer != 0.0 {
             events.extend(warnings.into_iter().map(Event::Print));
         }
+        Ok(())
     }
 
     /// `CL_ReadFromServer`'s devstats once the temporary entities are built (VIEW-7.10): the
@@ -1715,6 +1912,10 @@ impl Client {
         if watching || self.items & IT_INVISIBILITY != 0 || self.stats[stat::HEALTH] <= 0 {
             refdef.weapon.model = ModelIndex::NONE;
         }
+        if let Some(h2) = self.hexen2.as_deref_mut() {
+            // H2-21.4: `r_origin`, which the next frame's snow reads.
+            h2.set_view_origin(refdef.origin);
+        }
         let weapon_poses = if refdef.weapon.model == ModelIndex::NONE {
             None
         } else {
@@ -1727,10 +1928,12 @@ impl Client {
                 .and_then(|e| e.lerpflags.finish);
             self.alias_poses_for_weapon()
         };
+        let h2 = self.hexen2.as_deref();
         let statics = self
             .statics
             .iter()
-            .map(|e| SceneEntity {
+            .enumerate()
+            .map(|(j, e)| SceneEntity {
                 entity: EntitySlot::NONE,
                 model: ModelIndex::new(e.model),
                 origin: e.origin,
@@ -1742,6 +1945,7 @@ impl Client {
                 poses: None,
                 alpha: e.alpha,
                 scale: e.scale,
+                looks: h2.and_then(|h| h.static_looks(j)).map(Looks::draw),
             })
             .collect();
         Scene {
@@ -1757,6 +1961,14 @@ impl Client {
             view: refdef,
             weapon_poses,
             weapon_alpha: self.weapon.alpha,
+            weapon_looks: self.hexen2.as_deref().map(|h2| {
+                let (drawflags, colorshade) = h2.view_looks();
+                DrawLooks {
+                    drawflags: i32::from(drawflags),
+                    colorshade,
+                    ..DrawLooks::default()
+                }
+            }),
             blend: self.view.blend(self.view_settings.cshiftpercent),
             lights: self
                 .dlights
@@ -1769,21 +1981,31 @@ impl Client {
                     color: l.color,
                 })
                 .collect(),
-            particles: self
-                .particles
-                .active()
-                .iter()
-                .map(|p| SceneParticle {
-                    origin: p.origin,
-                    color: u8::try_from(p.color & PALETTE_MASK).unwrap_or(0),
-                })
-                .collect(),
+            particles: self.hexen2.as_deref().map_or_else(
+                || {
+                    self.particles
+                        .active()
+                        .iter()
+                        .map(|p| SceneParticle {
+                            origin: p.origin,
+                            color: u8::try_from(p.color & PALETTE_MASK).unwrap_or(0),
+                            ..SceneParticle::default()
+                        })
+                        .collect()
+                },
+                Hexen2::scene_particles,
+            ),
+            particle_texture: match self.hexen2 {
+                Some(_) => ParticleTexture::Hexen2,
+                None => ParticleTexture::Quake,
+            },
             lightstyles: self.lightstyles.clone(),
             colors: self.scores.iter().map(|score| score.colors).collect(),
-            wearing: self
-                .quake_world
-                .as_deref()
-                .map_or(Wearing::Colors, QuakeWorld::wearing),
+            wearing: match (self.quake_world.as_deref(), self.hexen2.as_deref()) {
+                (Some(qw), _) => qw.wearing(),
+                (None, Some(h2)) => h2.wearing(),
+                (None, None) => Wearing::Colors,
+            },
         }
     }
 
@@ -1892,12 +2114,29 @@ impl Client {
 
     // ---- reading a message (CLIENT-1.4) ----
 
+    /// `CL_ParseServerMessage`: one packet's commands, by Hexen II's reader for its client
+    /// (H2-18.1), else by Quake's (CLIENT-1.4); a live frame, a recorded one and a demo's read
+    /// alike.
+    fn read_message(
+        &mut self,
+        bytes: &[u8],
+        models: &mut dyn Models,
+        rand: &mut dyn Random,
+        events: &mut Vec<Event>,
+    ) -> Result<(), ParseError> {
+        if self.hexen2.is_some() {
+            self.read_message_hexen2(bytes, models, rand, events)
+        } else {
+            self.read_message_quake(bytes, models, rand, events)
+        }
+    }
+
     /// `CL_ParseServerMessage`: one packet's commands (CLIENT-1.4).
     #[expect(
         clippy::too_many_lines,
         reason = "one match arm per server command, in protocol.h's order, reads best whole"
     )]
-    fn read_message(
+    fn read_message_quake(
         &mut self,
         bytes: &[u8],
         models: &mut dyn Models,
@@ -2190,8 +2429,19 @@ impl Client {
         self.scores = vec![Score::default(); self.maxclients];
         self.gametype = r.byte();
         self.levelname = r.string();
-        // CLIENT-1.7: "separate the printfs so the server message can have a color": the
-        // divider, then the level's name after the colour byte 2.
+        self.print_level(events);
+        let model_names = r
+            .precache_names(CLIENT_MAX_MODELS)
+            .ok_or(ParseError::TooManyPrecaches)?;
+        let sound_names = r
+            .precache_names(CLIENT_MAX_SOUNDS)
+            .ok_or(ParseError::TooManyPrecaches)?;
+        self.load_precaches(models, model_names, sound_names, events)
+    }
+
+    /// CLIENT-1.7: "separate the printfs so the server message can have a color": the divider,
+    /// then the level's name after the colour byte 2.
+    fn print_level(&self, events: &mut Vec<Event>) {
         let mut divider = b"\n\n\x1d".to_vec();
         divider.extend([DIVIDER_MIDDLE; DIVIDER_LENGTH]);
         divider.extend(b"\x1f\n\n");
@@ -2200,28 +2450,17 @@ impl Client {
         name.extend_from_slice(&self.levelname);
         name.push(b'\n');
         events.push(Event::Print(name));
-        let mut model_names = Vec::new();
-        loop {
-            let name = r.string();
-            if name.is_empty() {
-                break;
-            }
-            if model_names.len().saturating_add(1) >= CLIENT_MAX_MODELS {
-                return Err(ParseError::TooManyPrecaches);
-            }
-            model_names.push(String::from_utf8_lossy(&name).into_owned());
-        }
-        let mut sound_names = Vec::new();
-        loop {
-            let name = r.string();
-            if name.is_empty() {
-                break;
-            }
-            if sound_names.len().saturating_add(1) >= CLIENT_MAX_SOUNDS {
-                return Err(ParseError::TooManyPrecaches);
-            }
-            sound_names.push(String::from_utf8_lossy(&name).into_owned());
-        }
+    }
+
+    /// The end of `CL_ParseServerInfo` (CLIENT-1.1): each of `model_names` loaded as model 1
+    /// on, the sounds counted, the world made entity 0's model and the new map announced.
+    fn load_precaches(
+        &mut self,
+        models: &mut dyn Models,
+        model_names: Vec<String>,
+        sound_names: Vec<String>,
+        events: &mut Vec<Event>,
+    ) -> Result<(), ParseError> {
         self.models = vec![None];
         self.model_names = vec![String::new()];
         self.model_names.extend(model_names.iter().cloned());
@@ -2601,16 +2840,6 @@ impl Client {
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
         let time = self.time;
-        let sound = |name: &'static str, pos: [f32; 3]| {
-            Event::Sound(SoundStart {
-                entity: SoundEntity::TEMPORARY,
-                channel: 0,
-                sound: SoundRef::Name(name),
-                origin: pos,
-                volume: 1.0,
-                attenuation: 1.0,
-            })
-        };
         match kind {
             TE_WIZSPIKE | TE_KNIGHTSPIKE | TE_SPIKE | TE_SUPERSPIKE | TE_GUNSHOT => {
                 let pos = [r.coord(), r.coord(), r.coord()];
@@ -2623,20 +2852,9 @@ impl Client {
                 self.particles
                     .run_effect(rand, time, pos, [0.0; AXES], color, count);
                 match kind {
-                    TE_WIZSPIKE => events.push(sound("wizard/hit.wav", pos)),
-                    TE_KNIGHTSPIKE => events.push(sound("hknight/hit.wav", pos)),
-                    TE_SPIKE | TE_SUPERSPIKE => {
-                        if rand.rand().checked_rem(RICOCHET_ODDS).unwrap_or(0) != 0 {
-                            events.push(sound("weapons/tink1.wav", pos));
-                        } else {
-                            let name = match rand.rand() & RICOCHET_MASK {
-                                1 => "weapons/ric1.wav",
-                                2 => "weapons/ric2.wav",
-                                _ => "weapons/ric3.wav",
-                            };
-                            events.push(sound(name, pos));
-                        }
-                    }
+                    TE_WIZSPIKE => events.push(Self::temp_sound("wizard/hit.wav", pos)),
+                    TE_KNIGHTSPIKE => events.push(Self::temp_sound("hknight/hit.wav", pos)),
+                    TE_SPIKE | TE_SUPERSPIKE => events.push(Self::ricochet(rand, pos)),
                     _ => {}
                 }
             }
@@ -2650,17 +2868,13 @@ impl Client {
                     self.particles
                         .explosion2(rand, time, pos, color_start, color_length);
                 }
-                let dl = self.alloc_dlight(0);
-                dl.origin = pos;
-                dl.radius = EXPLOSION_LIGHT_RADIUS;
-                dl.die = time + EXPLOSION_LIGHT_TIME;
-                dl.decay = EXPLOSION_LIGHT_DECAY;
-                events.push(sound("weapons/r_exp3.wav", pos));
+                self.explosion_light(pos);
+                events.push(Self::temp_sound(EXPLOSION_SOUND, pos));
             }
             TE_TAREXPLOSION => {
                 let pos = [r.coord(), r.coord(), r.coord()];
                 self.particles.blob_explosion(rand, time, pos);
-                events.push(sound("weapons/r_exp3.wav", pos));
+                events.push(Self::temp_sound(EXPLOSION_SOUND, pos));
             }
             TE_LIGHTNING1 | TE_LIGHTNING2 | TE_LIGHTNING3 | TE_BEAM => {
                 let model = match kind {
@@ -2682,6 +2896,44 @@ impl Client {
             other => return Err(ParseError::TempEntity(other)),
         }
         Ok(())
+    }
+
+    /// A temporary entity's sound at `pos`: entity -1, channel 0, full volume and
+    /// attenuation 1 (CLIENT-6.1).
+    fn temp_sound(name: &'static str, pos: [f32; 3]) -> Event {
+        Event::Sound(SoundStart {
+            entity: SoundEntity::TEMPORARY,
+            channel: 0,
+            sound: SoundRef::Name(name),
+            origin: pos,
+            volume: 1.0,
+            attenuation: 1.0,
+        })
+    }
+
+    /// A spike's hit (CLIENT-6.1, H2-18.12): `tink1` when `rand() % 5`, else `ric1`, `ric2`
+    /// or `ric3` by `rand() & 3`.
+    fn ricochet(rand: &mut dyn Random, pos: [f32; 3]) -> Event {
+        if rand.rand().checked_rem(RICOCHET_ODDS).unwrap_or(0) != 0 {
+            return Self::temp_sound("weapons/tink1.wav", pos);
+        }
+        let name = match rand.rand() & RICOCHET_MASK {
+            1 => "weapons/ric1.wav",
+            2 => "weapons/ric2.wav",
+            _ => "weapons/ric3.wav",
+        };
+        Self::temp_sound(name, pos)
+    }
+
+    /// An explosion's light at `pos` (CLIENT-6.1, H2-18.12): radius 350, half a second,
+    /// fading 300 a second.
+    fn explosion_light(&mut self, pos: [f32; 3]) {
+        let die = self.time + EXPLOSION_LIGHT_TIME;
+        let dl = self.alloc_dlight(0);
+        dl.origin = pos;
+        dl.radius = EXPLOSION_LIGHT_RADIUS;
+        dl.die = die;
+        dl.decay = EXPLOSION_LIGHT_DECAY;
     }
 
     /// `CL_ParseBeam (m)` (CLIENT-6.2).
@@ -2788,11 +3040,7 @@ impl Client {
     }
 
     /// `CL_RelinkEntities` (CLIENT-5.3 to CLIENT-5.6), with the move and animation lerps of
-    /// CLIENT-7.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the relink is one pass over the slots, in id's order, and reads best whole"
-    )]
+    /// CLIENT-7, and Hexen II's (H2-20).
     fn relink_entities(&mut self, rand: &mut dyn Random) {
         let frac = self.lerp_point();
         self.visedicts.clear();
@@ -2822,6 +3070,9 @@ impl Client {
         let viewentity = self.viewentity;
         let mtime0 = self.mtime[0];
         for i in 1..self.entities.len() {
+            // H2-20.1: a Hexen II entity the frames have, `BE_ON`, stays when the latest
+            // message leaves it out.
+            let kept = self.hexen2.as_deref().is_some_and(|h2| h2.kept(i));
             let Some(ent) = self.entities.get_mut(i) else {
                 break;
             };
@@ -2832,14 +3083,15 @@ impl Client {
                 clippy::float_cmp,
                 reason = "spec CLIENT-5.4: a slot not in the latest message, by its exact time, loses its model"
             )]
-            if ent.msgtime != mtime0 {
+            let missing = ent.msgtime != mtime0;
+            if missing && !kept {
                 ent.model = 0;
                 ent.lerpflags.reset_move = true;
                 ent.lerpflags.reset_anim = true;
                 continue;
             }
             let oldorg = ent.origin;
-            if ent.forcelink {
+            if ent.forcelink || missing {
                 ent.origin = ent.msg_origins[0];
                 ent.angles = ent.msg_angles[0];
             } else {
@@ -2893,94 +3145,121 @@ impl Client {
             let model = self.models.get(ent.model).and_then(Option::as_ref);
             let model_flags = model.map_or(0, |m| m.flags);
             if model_flags & flags::ROTATE != 0 {
-                ent.angles[1] = bobjrotate;
+                ent.angles[1] = match self.hexen2 {
+                    // H2-20.5: `R_RotateForEntity2`'s yaw, which starts from the origin.
+                    Some(_) => anglemod(
+                        (ent.origin[0] + ent.origin[1]) * H2_ROTATE_PHASE + H2_ROTATE_SPEED * time,
+                    ),
+                    None => bobjrotate,
+                };
             }
-            let (origin, angles, effects, forcelink) =
-                (ent.origin, ent.angles, ent.effects, ent.forcelink);
             ent.forcelink = false;
-            let n = i32::try_from(i).unwrap_or(0);
-            if effects & EF_BRIGHTFIELD != 0 {
-                self.particles.entity_field(rand, time, origin);
+            let effects = ent.effects;
+            let moved = (oldorg, ent.origin);
+            if self.hexen2.is_some() {
+                self.relink_effects_hexen2(rand, i, moved, model_flags);
+            } else {
+                self.relink_effects(rand, i, moved, model_flags);
             }
-            if effects & EF_MUZZLEFLASH != 0 {
-                let (forward, _, _) = makevectors(angles);
-                let radius = FLASH_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
-                let dl = self.alloc_dlight(n);
-                dl.origin = [
-                    origin[0] + FLASH_AHEAD * forward[0],
-                    origin[1] + FLASH_AHEAD * forward[1],
-                    origin[2] + FLASH_UP + FLASH_AHEAD * forward[2],
-                ];
-                dl.radius = radius;
-                dl.minlight = FLASH_MINLIGHT;
-                dl.die = time + FLASH_TIME;
-                if let Some(ent) = self.entities.get_mut(i) {
-                    ent.lerpflags.reset_anim = true;
-                    ent.lerpflags.reset_anim2 = true;
-                }
-                if i == viewentity {
-                    self.weapon.lerpflags.reset_anim = true;
-                    self.weapon.lerpflags.reset_anim2 = true;
-                }
-            }
-            if effects & EF_BRIGHTLIGHT != 0 {
-                let radius = BRIGHT_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
-                let dl = self.alloc_dlight(n);
-                dl.origin = [origin[0], origin[1], origin[2] + BRIGHT_UP];
-                dl.radius = radius;
-                dl.die = time + ONE_FRAME;
-            }
-            // CLIENT-5.8: the rerelease's two coloured lights are dim lights.
-            for (effect, color) in [
-                (EF_DIMLIGHT, WHITE_LIGHT),
-                (EF_QEX_QUADLIGHT, QUAD_COLOR),
-                (EF_QEX_PENTALIGHT, PENTA_COLOR),
-            ] {
-                if effects & effect != 0 {
-                    let radius = DIM_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
-                    let dl = self.alloc_dlight(n);
-                    dl.origin = origin;
-                    dl.radius = radius;
-                    dl.die = time + ONE_FRAME;
-                    dl.color = color;
-                }
-            }
-            // The first of the model's trail flags, in `CL_RelinkEntities`' order; a
-            // QuakeWorld client left its trails in `CL_LinkPacketEntities` (QW-14.16).
-            let trail = [
-                (flags::GIB, Trail::Blood),
-                (flags::ZOMGIB, Trail::SlightBlood),
-                (flags::TRACER, Trail::Tracer),
-                (flags::TRACER2, Trail::Tracer2),
-                (flags::ROCKET, Trail::Rocket),
-                (flags::GRENADE, Trail::Smoke),
-                (flags::TRACER3, Trail::Voor),
-            ]
-            .into_iter()
-            .filter(|_| self.quake_world.is_none())
-            .find(|&(flag, _)| model_flags & flag != 0);
-            if let Some((_, trail)) = trail {
-                self.particles.rocket_trail(
-                    rand,
-                    time,
-                    (oldorg, origin),
-                    trail,
-                    TrailSpacing::Normal,
-                );
-                if trail == Trail::Rocket {
-                    let dl = self.alloc_dlight(n);
-                    dl.origin = origin;
-                    dl.radius = ROCKET_LIGHT_RADIUS;
-                    dl.die = time + ROCKET_LIGHT_TIME;
-                }
-            }
-            let _ = forcelink;
             if i == viewentity {
+                continue;
+            }
+            // H2-20.5: "`if (ent->effects & EF_NODRAW) continue;`".
+            if self.hexen2.is_some() && effects & H2_EF_NODRAW != 0 {
                 continue;
             }
             if self.visedicts.len() < self.limits.visedicts {
                 let scene = self.scene_entity(i);
                 self.visedicts.push(scene);
+            }
+        }
+    }
+
+    /// `CL_RelinkEntities`' effects of slot `i`, which `moved` from its old origin to its
+    /// new one, and its model's trail by `model_flags` (CLIENT-5.5 to CLIENT-5.8).
+    fn relink_effects(
+        &mut self,
+        rand: &mut dyn Random,
+        i: usize,
+        (oldorg, origin): ([f32; 3], [f32; 3]),
+        model_flags: i32,
+    ) {
+        let time = self.time;
+        let Some(&Entity {
+            angles, effects, ..
+        }) = self.entities.get(i)
+        else {
+            return;
+        };
+        let n = i32::try_from(i).unwrap_or(0);
+        if effects & EF_BRIGHTFIELD != 0 {
+            self.particles.entity_field(rand, time, origin);
+        }
+        if effects & EF_MUZZLEFLASH != 0 {
+            let (forward, _, _) = makevectors(angles);
+            let radius = FLASH_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
+            let dl = self.alloc_dlight(n);
+            dl.origin = [
+                origin[0] + FLASH_AHEAD * forward[0],
+                origin[1] + FLASH_AHEAD * forward[1],
+                origin[2] + FLASH_UP + FLASH_AHEAD * forward[2],
+            ];
+            dl.radius = radius;
+            dl.minlight = FLASH_MINLIGHT;
+            dl.die = time + FLASH_TIME;
+            if let Some(ent) = self.entities.get_mut(i) {
+                ent.lerpflags.reset_anim = true;
+                ent.lerpflags.reset_anim2 = true;
+            }
+            if i == self.viewentity {
+                self.weapon.lerpflags.reset_anim = true;
+                self.weapon.lerpflags.reset_anim2 = true;
+            }
+        }
+        if effects & EF_BRIGHTLIGHT != 0 {
+            let radius = BRIGHT_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
+            let dl = self.alloc_dlight(n);
+            dl.origin = [origin[0], origin[1], origin[2] + BRIGHT_UP];
+            dl.radius = radius;
+            dl.die = time + ONE_FRAME;
+        }
+        // CLIENT-5.8: the rerelease's two coloured lights are dim lights.
+        for (effect, color) in [
+            (EF_DIMLIGHT, WHITE_LIGHT),
+            (EF_QEX_QUADLIGHT, QUAD_COLOR),
+            (EF_QEX_PENTALIGHT, PENTA_COLOR),
+        ] {
+            if effects & effect != 0 {
+                let radius = DIM_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
+                let dl = self.alloc_dlight(n);
+                dl.origin = origin;
+                dl.radius = radius;
+                dl.die = time + ONE_FRAME;
+                dl.color = color;
+            }
+        }
+        // The first of the model's trail flags, in `CL_RelinkEntities`' order; a
+        // QuakeWorld client left its trails in `CL_LinkPacketEntities` (QW-14.16).
+        let trail = [
+            (flags::GIB, Trail::Blood),
+            (flags::ZOMGIB, Trail::SlightBlood),
+            (flags::TRACER, Trail::Tracer),
+            (flags::TRACER2, Trail::Tracer2),
+            (flags::ROCKET, Trail::Rocket),
+            (flags::GRENADE, Trail::Smoke),
+            (flags::TRACER3, Trail::Voor),
+        ]
+        .into_iter()
+        .filter(|_| self.quake_world.is_none())
+        .find(|&(flag, _)| model_flags & flag != 0);
+        if let Some((_, trail)) = trail {
+            self.particles
+                .rocket_trail(rand, time, (oldorg, origin), trail, TrailSpacing::Normal);
+            if trail == Trail::Rocket {
+                let dl = self.alloc_dlight(n);
+                dl.origin = origin;
+                dl.radius = ROCKET_LIGHT_RADIUS;
+                dl.die = time + ROCKET_LIGHT_TIME;
             }
         }
     }
@@ -3016,6 +3295,11 @@ impl Client {
             poses,
             alpha: ent.alpha,
             scale: ent.scale,
+            looks: self
+                .hexen2
+                .as_deref()
+                .and_then(|h| h.entity(i))
+                .map(|h| h.looks.draw()),
         }
     }
 
@@ -3102,6 +3386,7 @@ impl Client {
                     }),
                     alpha: EntAlpha::DEFAULT,
                     scale: EntScale::DEFAULT,
+                    looks: None,
                 });
                 for (o, u) in org.iter_mut().zip(unit) {
                     *o += u * CLIENT_BEAM_STEP;

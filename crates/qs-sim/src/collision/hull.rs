@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/world.c, SV_InitBoxHull, SV_HullForBox, SV_HullForEntity, SV_HullPointContents
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/model.c, Mod_LoadClipnodes, Mod_MakeHull0, Mod_LoadBrushModel
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/world.c, SV_HullForEntity, SV_HullPointContents
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/sv_model.c, Mod_LoadClipnodes, Mod_LoadBrushModel
 
 //! Hulls: the clipnode trees a box is clipped against (WORLD-1), and the contents of a point
 //! in one (WORLD-2).
 
-use qs_bsp::Bsp;
+use qc_vm::convert::float_to_int;
 pub use qs_bsp::Plane;
+use qs_bsp::{BSP_HEADNODE_SLOTS, Bsp, BspFormat};
 
+use super::area::{FL_MONSTER, MoveKind};
 use super::{Body, CollisionError, Solid};
 
 /// `CONTENTS_EMPTY` (WORLD-2).
@@ -32,6 +37,19 @@ pub const HULL2: ([f32; 3], [f32; 3]) = ([-32.0, -32.0, -24.0], [32.0, 32.0, 64.
 const POINT_SIZE: f32 = 3.0;
 /// `size[0] <= 32` picks hull 1 (WORLD-1.4).
 const PLAYER_SIZE: f32 = 32.0;
+/// Hexen II's `size[0] <= 8` that picks hull 4 in a world whose first spawnflag is set, the
+/// pentacles' (H2-11.2).
+const PENTACLE_SIZE: f32 = 8.0;
+/// Hexen II's `size[2] <= 28` that picks hull 3, the half player's (H2-11.2).
+const HALF_PLAYER_HEIGHT: f32 = 28.0;
+/// The world's spawnflag that lets Hexen II pick hull 4 by size (H2-11.2).
+const WORLD_PENTACLES: i32 = 1;
+/// Hexen II's hulls picked by size: 0, 1, 3, 4 and 5 (H2-11.2).
+const H2_HALF_PLAYER_HULL: usize = 3;
+/// The pentacles' hull (H2-11.2).
+const H2_PENTACLE_HULL: usize = 4;
+/// The golem's hull, for any box wider than the player (H2-11.2).
+const H2_GOLEM_HULL: usize = 5;
 
 /// A clipnode: its plane and its children, each a clipnode or a contents value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,15 +64,18 @@ pub struct ClipNode {
 /// WORLD-1.2).
 #[derive(Clone, Debug, PartialEq)]
 pub struct HullSet {
+    /// The game the BSP was read for, which says the hulls it has and how a point is placed
+    /// against a plane.
+    format: BspFormat,
     planes: Vec<Plane>,
     /// Hull 0: the drawing nodes as clipnodes.
     nodes: Vec<ClipNode>,
-    /// Hulls 1 and 2.
+    /// Every other hull: 1 and 2 in Quake, 1 to 5 in Hexen II.
     clipnodes: Vec<ClipNode>,
 }
 
 impl HullSet {
-    /// The hulls of `bsp`.
+    /// The hulls of `bsp`, as its format has them.
     #[must_use]
     pub fn new(bsp: &Bsp<'_>) -> Self {
         let planes = bsp.planes.clone();
@@ -85,39 +106,61 @@ impl HullSet {
             })
             .collect();
         Self {
+            format: bsp.format,
             planes,
             nodes,
             clipnodes,
         }
     }
 
-    /// Hull `index` (0 to 2) of the model whose head nodes are `heads` (WORLD-1.1, WORLD-1.2).
+    /// The game the hulls were read for.
     #[must_use]
-    pub fn hull(&self, index: usize, heads: [i32; 3]) -> Hull<'_> {
-        let first = heads.get(index).copied().unwrap_or(0);
-        match index {
-            0 => Hull {
-                planes: &self.planes,
-                nodes: &self.nodes,
-                first,
+    pub const fn format(&self) -> BspFormat {
+        self.format
+    }
+
+    /// `SV_PointContents` in a world of these hulls: the contents of `p` walking hull 0 from
+    /// node 0, a current read as water (WORLD-2.2).
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Hull::point_contents`].
+    pub fn point_contents(&self, p: [f32; 3]) -> Result<i32, CollisionError> {
+        let contents = self.hull(0, &[]).point_contents(0, p)?;
+        Ok(currents_as_water(contents))
+    }
+
+    /// Hull `index` of the model whose head nodes are `heads` (WORLD-1.1, WORLD-1.2): in
+    /// Quake 0 to 2, any other read as 2; in Hexen II 0 to 7, of which 6 and 7 have no
+    /// clipnodes, so any walk of them fails (H2-11.1).
+    #[must_use]
+    pub fn hull(&self, index: usize, heads: &[i32]) -> Hull<'_> {
+        let clip = |nodes, clip_mins| Hull {
+            planes: &self.planes,
+            nodes,
+            first: heads.get(index).copied().unwrap_or(0),
+            last: last_index(self.clipnodes.len()),
+            clip_mins,
+            format: self.format,
+        };
+        match (index, self.format.hull_box(index), self.format) {
+            (0, _, _) => Hull {
                 last: last_index(self.nodes.len()),
-                clip_mins: [0.0; 3],
+                ..clip(&self.nodes, [0.0; 3])
             },
-            1 => Hull {
-                planes: &self.planes,
-                nodes: &self.clipnodes,
-                first,
-                last: last_index(self.clipnodes.len()),
-                clip_mins: HULL1.0,
-            },
-            _ => Hull {
-                planes: &self.planes,
-                nodes: &self.clipnodes,
-                first,
-                last: last_index(self.clipnodes.len()),
-                clip_mins: HULL2.0,
-            },
+            (_, Some((mins, _)), _) => clip(&self.clipnodes, mins),
+            (_, None, BspFormat::Quake) => clip(&self.clipnodes, HULL2.0),
+            (_, None, BspFormat::Hexen2) => clip(&[], [0.0; 3]),
         }
+    }
+}
+
+/// `contents`, a current read as water, as `SV_PointContents` reads it (WORLD-2.2).
+pub(crate) const fn currents_as_water(contents: i32) -> i32 {
+    if contents <= CONTENTS_CURRENT_0 && contents >= CONTENTS_CURRENT_DOWN {
+        CONTENTS_WATER
+    } else {
+        contents
     }
 }
 
@@ -134,8 +177,8 @@ fn last_index(count: usize) -> i32 {
 pub struct BrushModel {
     /// The [`HullSet`] of its BSP.
     pub set: usize,
-    /// Its head node in hulls 0, 1 and 2.
-    pub heads: [i32; 3],
+    /// Its head node in each hull: Quake's 0 to 2 and Hexen II's 0 to 7.
+    pub heads: [i32; BSP_HEADNODE_SLOTS],
     /// Its bounds.
     pub mins: [f32; 3],
     /// Its bounds.
@@ -154,9 +197,31 @@ pub struct Hull<'a> {
     pub last: i32,
     /// `clip_mins`.
     pub clip_mins: [f32; 3],
+    /// The game, which says how a point is placed against a plane.
+    format: BspFormat,
 }
 
 impl<'a> Hull<'a> {
+    /// The game, which says how a point is placed against a plane.
+    pub(crate) const fn format(&self) -> BspFormat {
+        self.format
+    }
+
+    /// The hull walked as `format`'s engine walks one.
+    #[must_use]
+    pub(crate) const fn in_game(self, format: BspFormat) -> Self {
+        Self { format, ..self }
+    }
+
+    /// How far `p` is in front of `plane`: id's `DotProduct (plane->normal, p) - plane->dist`
+    /// in floats (WORLD-2.1), Hexen II's dot product in doubles (H2-11.3).
+    pub(crate) fn distance(&self, plane: &Plane, p: [f32; 3]) -> f32 {
+        match self.format {
+            BspFormat::Quake => plane.distance(p),
+            BspFormat::Hexen2 => plane.distance_double(p),
+        }
+    }
+
     /// Clipnode `num` and its plane; `name` is the function id's error names.
     ///
     /// # Errors
@@ -193,7 +258,11 @@ impl<'a> Hull<'a> {
                 .ok_or(CollisionError::BadNode(POINT_BAD_NODE))?;
             let (node, plane) = self.node(num, POINT_BAD_NODE)?;
             let [front, back] = node.children;
-            num = if plane.distance(p) < 0.0 { back } else { front };
+            num = if self.distance(&plane, p) < 0.0 {
+                back
+            } else {
+                front
+            };
         }
         Ok(num)
     }
@@ -213,6 +282,7 @@ impl<'a> Hull<'a> {
             first: 0,
             last,
             clip_mins: [0.0; 3],
+            format: BspFormat::Quake,
         }
     }
 }
@@ -290,19 +360,90 @@ impl EntityHull<'_> {
     }
 }
 
+/// What a move is, besides its line: the kind `SV_Move` was asked for and, for Hexen II,
+/// what `SV_HullForEntity` reads of its `move_ent` and of the world (H2-11.2).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Mover {
+    /// The kind of move.
+    pub kind: MoveKind,
+    /// `move_ent->v.hull`: the hull it asks for, one more than its index, 0 for none.
+    pub hull: f32,
+    /// `(int)move_ent->v.flags`.
+    pub flags: i32,
+    /// `(int)sv.edicts->v.spawnflags`.
+    pub world_spawnflags: i32,
+}
+
+impl Mover {
+    /// A move of `kind` for `move_ent`, `None` for a move for no entity, in a world whose
+    /// `spawnflags` are `world_spawnflags`.
+    #[must_use]
+    pub fn of(kind: MoveKind, move_ent: Option<&Body>, world_spawnflags: f32) -> Self {
+        Self {
+            kind,
+            hull: move_ent.map_or(0.0, |body| body.hull),
+            flags: move_ent.map_or(0, |body| body.flags),
+            world_spawnflags: float_to_int(world_spawnflags),
+        }
+    }
+
+    /// The same move for another `move_ent`, as Hexen II's `SV_ClipToLinks` clips each entity
+    /// as its own `move_ent` (H2-11.4).
+    #[must_use]
+    pub const fn for_entity(self, move_ent: &Body) -> Self {
+        Self {
+            hull: move_ent.hull,
+            flags: move_ent.flags,
+            ..self
+        }
+    }
+
+    /// The hull Hexen II clips a box `size` across against a brush model (H2-11.2):
+    /// `move_ent`'s `hull` less one, truncated, when it names one, else the hull the size
+    /// picks.
+    ///
+    /// # Errors
+    ///
+    /// [`CollisionError::NoSuchHull`] for a `hull` past the eight, which C reads outside
+    /// `hulls`.
+    fn hexen2_hull(&self, size: [f32; 3]) -> Result<usize, CollisionError> {
+        if self.hull != 0.0 {
+            let index = float_to_int(self.hull - 1.0);
+            return usize::try_from(index)
+                .ok()
+                .filter(|&index| index < BSP_HEADNODE_SLOTS)
+                .ok_or(CollisionError::NoSuchHull(index));
+        }
+        let [width, _, height] = size;
+        Ok(if width < POINT_SIZE {
+            0
+        } else if width <= PENTACLE_SIZE && self.world_spawnflags & WORLD_PENTACLES != 0 {
+            H2_PENTACLE_HULL
+        } else if width <= PLAYER_SIZE && height <= HALF_PLAYER_HEIGHT {
+            H2_HALF_PLAYER_HULL
+        } else if width <= PLAYER_SIZE {
+            1
+        } else {
+            H2_GOLEM_HULL
+        })
+    }
+}
+
 /// `SV_HullForEntity`: the hull a box of `mins` to `maxs` is clipped against for `ent`, and
 /// the offset to subtract from its points (WORLD-1.4). `model` is `ent`'s brush model, if it
-/// is one, and `sets` the hull sets models name.
+/// is one, `sets` the hull sets models name, and `mover` the move, which picks the hull in
+/// Hexen II (H2-11.2).
 ///
 /// # Errors
 ///
 /// [`CollisionError::SolidBspWithoutPush`] and [`CollisionError::PushWithoutBsp`], id's
-/// `Sys_Error`s.
+/// `Sys_Error`s, and [`CollisionError::NoSuchHull`].
 pub fn hull_for_entity<'a>(
     ent: &Body,
     model: Option<&BrushModel>,
     sets: &'a [HullSet],
     (mins, maxs): ([f32; 3], [f32; 3]),
+    mover: &Mover,
 ) -> Result<(EntityHull<'a>, [f32; 3]), CollisionError> {
     if ent.solid == Solid::Bsp {
         if !ent.pusher {
@@ -310,17 +451,29 @@ pub fn hull_for_entity<'a>(
         }
         let model = model.ok_or(CollisionError::PushWithoutBsp)?;
         let set = sets.get(model.set).ok_or(CollisionError::PushWithoutBsp)?;
-        let size = maxs[0] - mins[0];
-        let index = if size < POINT_SIZE {
-            0
-        } else if size <= PLAYER_SIZE {
-            1
-        } else {
-            2
+        let size = sub(maxs, mins);
+        let index = match set.format {
+            BspFormat::Quake => {
+                let [width, ..] = size;
+                if width < POINT_SIZE {
+                    0
+                } else if width <= PLAYER_SIZE {
+                    1
+                } else {
+                    2
+                }
+            }
+            BspFormat::Hexen2 => mover.hexen2_hull(size)?,
         };
-        let hull = set.hull(index, model.heads);
-        let offset = add(sub(hull.clip_mins, mins), ent.origin);
-        return Ok((EntityHull::Brush(hull), offset));
+        let hull = set.hull(index, &model.heads);
+        let mut offset = sub(hull.clip_mins, mins);
+        // H2-11.2: a monster's box is not moved across. C clears x and y only when one is not
+        // 0, which leaves the same offset as clearing them always.
+        if set.format == BspFormat::Hexen2 && mover.flags & FL_MONSTER != 0 {
+            let [_, _, z] = offset;
+            offset = [0.0, 0.0, z];
+        }
+        return Ok((EntityHull::Brush(hull), add(offset, ent.origin)));
     }
     let hull = BoxHull::new(sub(ent.mins, maxs), sub(ent.maxs, mins));
     Ok((EntityHull::Box(hull), ent.origin))

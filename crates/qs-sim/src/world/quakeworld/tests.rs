@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use qc_codegen::compile_module;
 use qc_edict::system::SystemDefs;
-use qc_progs::{Game, Progs, ReadOptions};
+use qc_progs::{Definitions, Game, Progs, ReadOptions};
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::Etype;
 use qc_vm::convert::double_to_float;
@@ -47,7 +47,7 @@ pub(super) fn quake_world_progs() -> Vec<u8> {
 /// [`quake_world_progs`] with the source `rest` before `worldspawn` and `spawned` added to it;
 /// an entry point `rest` defines keeps its body.
 pub(super) fn quake_world_progs_with(spawned: &str, rest: &str) -> Vec<u8> {
-    let defs = SystemDefs::of(Game::QuakeWorld);
+    let defs = SystemDefs::of(Definitions::QuakeWorld);
     let mut bodies = format!(
         "string(string s) precache_model = #20;\n{rest}\n\
          void() worldspawn = {{ precache_model(\"progs/player.mdl\"); {spawned} }};\n",
@@ -960,6 +960,28 @@ fn a_baseline_is_written_to_the_signon_buffer() {
     // Then every client slot's, from the player's model, its colormap its edict.
     assert_eq!(signon[16..23], [22, 1, 0, 2, 0, 1, 0]);
     assert_eq!(signon.len(), 16 * (1 + 32));
+}
+
+// spec QW-13.16: `makestatic` writes `svc_spawnstatic`, the model's entry, frame, colormap and
+// skin, then each axis's coordinate and angle, to the signon buffer
+#[test]
+fn a_static_is_written_to_the_signon_buffer() {
+    let bytes = quake_world_progs_with(
+        "local entity e; e = spawn(); setmodel(e, \"progs/player.mdl\"); e.frame = 2; \
+         e.colormap = 3; e.skin = 1; setorigin(e, '8 16 24'); e.angles = '0 90 0'; \
+         makestatic(e);",
+        "void(entity e, vector o) setorigin = #2; void(entity e, string m) setmodel = #3; \
+         entity() spawn = #14; void(entity e) makestatic = #69;",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let world = settled(&progs, 1);
+    let signon = world.builtins.messages.quake_world.signon(0);
+    // svc_spawnstatic and the player's model, after the map's; then 8, 16 and 24 in eighths,
+    // each with its angle's byte.
+    assert_eq!(
+        signon[..14],
+        [20, 2, 2, 3, 1, 64, 0, 0, 128, 0, 64, 192, 0, 0]
+    );
 }
 
 // spec VIEW-6.2: QuakeWorld registers `v_contentblend` and `crosshaircolor` and not Quake's

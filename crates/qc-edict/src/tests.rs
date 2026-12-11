@@ -15,20 +15,22 @@
               the f64-to-f32 casts reproduce the engine's rounding"
 )]
 
-use crate::{EdictNumber, Tracking};
+use crate::{Clearings, EdictNumber, Tracking};
 use qc_progs::limits::LIMIT_MAX_EDICTS;
 use qc_types::{EntityRef, Etype, PointerRef, Slot};
 
 use crate::system::{
-    QW_SYSTEM_FIELDS, QW_SYSTEM_GLOBALS, QwSysField, QwSysGlobal, SYSTEM_FIELDS, SYSTEM_GLOBALS,
-    SysField, SysGlobal, SysVar, SystemDefs,
+    H2_SYSTEM_FIELDS, H2_V103_SYSTEM_GLOBALS, H2_V111_SYSTEM_GLOBALS, H2_V112_SYSTEM_GLOBALS,
+    H2SysField, H2V103SysGlobal, H2V111SysGlobal, H2V112SysGlobal, QW_SYSTEM_FIELDS,
+    QW_SYSTEM_GLOBALS, QwSysField, QwSysGlobal, SYSTEM_FIELDS, SYSTEM_GLOBALS, SysField, SysGlobal,
+    SysVar, SystemDefs,
 };
 use crate::{
     Allocation, EDICT_FREED_NEXTTHINK, EDICT_HEADER_SIZE, EDICT_MAX_FIELDS, EDICT_SYS_FIELDS_END,
     EDICT_SYS_GLOBALS_END, EdictError, EdictEvent, EdictLayout, EdictStore, LayoutError,
     QW_EDICT_MAX_FIELDS,
 };
-use qc_progs::Game;
+use qc_progs::{Definitions, Game, H2_MAX_TEMP_EDICTS};
 
 /// The id 1.01 field count the spec's vectors use: 105 system fields, no mod fields.
 const FIELDS_105: usize = 105;
@@ -36,7 +38,7 @@ const FIELDS_105: usize = 105;
 const GLOBALS_128: usize = 128;
 
 fn layout_105() -> EdictLayout {
-    EdictLayout::new(FIELDS_105, GLOBALS_128, Game::Quake)
+    EdictLayout::new(FIELDS_105, GLOBALS_128, Definitions::Quake)
         .expect("105 fields and 128 globals are valid")
 }
 
@@ -367,7 +369,7 @@ fn system_globals_are_fixed_by_slot() {
 // is refused with a typed error.
 #[test]
 fn too_few_globals_is_refused() {
-    let err = EdictLayout::new(FIELDS_105, 91, Game::Quake).unwrap_err();
+    let err = EdictLayout::new(FIELDS_105, 91, Definitions::Quake).unwrap_err();
     assert_eq!(
         err,
         LayoutError::GlobalsTooFew {
@@ -376,7 +378,7 @@ fn too_few_globals_is_refused() {
         }
     );
     // 92 is enough.
-    assert!(EdictLayout::new(FIELDS_105, 92, Game::Quake).is_ok());
+    assert!(EdictLayout::new(FIELDS_105, 92, Definitions::Quake).is_ok());
 }
 
 // ---- EDICT-3: system fields ----
@@ -446,7 +448,7 @@ fn system_fields_end_at_105() {
 // refused with a typed error.
 #[test]
 fn too_few_fields_is_refused() {
-    let err = EdictLayout::new(104, GLOBALS_128, Game::Quake).unwrap_err();
+    let err = EdictLayout::new(104, GLOBALS_128, Definitions::Quake).unwrap_err();
     assert_eq!(
         err,
         LayoutError::FieldsTooFew {
@@ -454,7 +456,7 @@ fn too_few_fields_is_refused() {
             needed: EDICT_SYS_FIELDS_END
         }
     );
-    assert!(EdictLayout::new(105, GLOBALS_128, Game::Quake).is_ok());
+    assert!(EdictLayout::new(105, GLOBALS_128, Definitions::Quake).is_ok());
 }
 
 // spec EDICT-3.4: non-system fields the engine reads are found by exact name over the field
@@ -715,6 +717,29 @@ fn clear_edict_zeroes_fields_and_clears_free() {
     );
 }
 
+// spec H2-5.4: every clearing of an edict counts, by an allocation or by itself; freeing does
+// not, and a copy keeps the count
+#[test]
+fn clearings_count_each_clearing() {
+    let mut store = store(1);
+    let two = EdictNumber::new(2);
+    assert_eq!(store.clearings(two), Some(Clearings::default()));
+    assert_eq!(store.clearings(EdictNumber::new(LIMIT_MAX_EDICTS)), None);
+    _ = store.alloc(1.0).expect("spawn edict 2");
+    let first = store.clearings(two).unwrap();
+    assert_ne!(first, Clearings::default());
+    store.free(two, 1.0);
+    assert_eq!(store.clearings(two), Some(first));
+    store.clear_edict(two);
+    let second = store.clearings(two).unwrap();
+    assert_ne!(second, first);
+    let mut copy = store.clone();
+    assert_eq!(copy.clearings(two), Some(second));
+    copy.clear_edict(two);
+    copy.clone_from(&store);
+    assert_eq!(copy.clearings(two), Some(second));
+}
+
 // ---- store housekeeping ----
 
 #[test]
@@ -832,8 +857,8 @@ fn edict_error_messages() {
 #[test]
 fn too_many_fields_at_the_limit() {
     assert_eq!(EDICT_MAX_FIELDS, 894_760);
-    assert!(EdictLayout::new(EDICT_MAX_FIELDS, GLOBALS_128, Game::Quake).is_ok());
-    let err = EdictLayout::new(EDICT_MAX_FIELDS + 1, GLOBALS_128, Game::Quake).unwrap_err();
+    assert!(EdictLayout::new(EDICT_MAX_FIELDS, GLOBALS_128, Definitions::Quake).is_ok());
+    let err = EdictLayout::new(EDICT_MAX_FIELDS + 1, GLOBALS_128, Definitions::Quake).unwrap_err();
     assert_eq!(
         err,
         LayoutError::FieldsTooMany {
@@ -1088,8 +1113,11 @@ fn the_first_restore_copies_every_edict() {
 // No spec statement: `restore_from` a store of another layout copies it whole.
 #[test]
 fn restore_from_takes_another_layout() {
-    let mut wide =
-        EdictStore::new(EdictLayout::new(200, GLOBALS_128, Game::Quake).unwrap(), 4).unwrap();
+    let mut wide = EdictStore::new(
+        EdictLayout::new(200, GLOBALS_128, Definitions::Quake).unwrap(),
+        4,
+    )
+    .unwrap();
     wide.set_field(EdictNumber::new(3), 150, Slot::from_i32(8))
         .unwrap();
     let mut narrow = store(1);
@@ -1101,8 +1129,11 @@ fn restore_from_takes_another_layout() {
 // layout, its field count included.
 #[test]
 fn clone_from_takes_another_layout() {
-    let mut wide =
-        EdictStore::new(EdictLayout::new(200, GLOBALS_128, Game::Quake).unwrap(), 4).unwrap();
+    let mut wide = EdictStore::new(
+        EdictLayout::new(200, GLOBALS_128, Definitions::Quake).unwrap(),
+        4,
+    )
+    .unwrap();
     wide.set_field(EdictNumber::new(3), 150, Slot::from_i32(8))
         .unwrap();
     let mut narrow = store(1);
@@ -1162,7 +1193,7 @@ fn a_store_with_another_layout_keeps_its_edicts() {
     let b = old.alloc(5.0).unwrap().number();
     old.set_field(a, 0, Slot::from_f32(1.0)).unwrap();
     old.free(b, 7.0);
-    let wider = EdictLayout::new(FIELDS_105 + 3, GLOBALS_128, Game::Quake).unwrap();
+    let wider = EdictLayout::new(FIELDS_105 + 3, GLOBALS_128, Definitions::Quake).unwrap();
     let new = old.with_layout(wider).unwrap();
     assert_eq!(new.num_edicts(), old.num_edicts());
     assert_eq!(new.maxclients(), 1);
@@ -1291,8 +1322,8 @@ fn quake_world_fields_edit_quakes() {
 // by name and slot in that game's tables only
 #[test]
 fn each_game_has_its_own_system_definitions() {
-    let quake = SystemDefs::of(Game::Quake);
-    let qw = SystemDefs::of(Game::QuakeWorld);
+    let quake = SystemDefs::of(Definitions::Quake);
+    let qw = SystemDefs::of(Definitions::QuakeWorld);
     assert_eq!((quake, qw), (SystemDefs::QUAKE, SystemDefs::QUAKE_WORLD));
     assert_eq!(qw.globals(), QW_SYSTEM_GLOBALS);
     assert_eq!(qw.fields(), QW_SYSTEM_FIELDS);
@@ -1326,23 +1357,23 @@ fn a_layout_is_checked_against_its_games_definitions() {
         ),
         (EDICT_SYS_GLOBALS_END, EDICT_SYS_FIELDS_END)
     );
-    assert!(EdictLayout::new(102, 90, Game::QuakeWorld).is_ok());
+    assert!(EdictLayout::new(102, 90, Definitions::QuakeWorld).is_ok());
     assert_eq!(
-        EdictLayout::new(101, 90, Game::QuakeWorld),
+        EdictLayout::new(101, 90, Definitions::QuakeWorld),
         Err(LayoutError::FieldsTooFew {
             fields: 101,
             needed: 102
         })
     );
     assert_eq!(
-        EdictLayout::new(102, 89, Game::QuakeWorld),
+        EdictLayout::new(102, 89, Definitions::QuakeWorld),
         Err(LayoutError::GlobalsTooFew {
             globals: 89,
             needed: 90
         })
     );
     assert_eq!(
-        EdictLayout::new(102, 128, Game::Quake),
+        EdictLayout::new(102, 128, Definitions::Quake),
         Err(LayoutError::FieldsTooFew {
             fields: 102,
             needed: 105
@@ -1355,7 +1386,7 @@ fn a_layout_is_checked_against_its_games_definitions() {
 /// QuakeWorld's layout with no fields or globals of its own.
 fn qw_layout() -> EdictLayout {
     let qw = SystemDefs::QUAKE_WORLD;
-    EdictLayout::new(qw.fields_end(), qw.globals_end(), Game::QuakeWorld).unwrap()
+    EdictLayout::new(qw.fields_end(), qw.globals_end(), Definitions::QuakeWorld).unwrap()
 }
 
 // spec QW-1.5: a Quake-named system variable resolves to the slot of the same name in the
@@ -1460,9 +1491,9 @@ fn a_full_quake_world_array_steps_on_its_last_edict() {
 fn quake_world_field_bound_is_over_768_edicts() {
     assert_eq!(QW_EDICT_MAX_FIELDS, 699_026);
     let globals = SystemDefs::QUAKE_WORLD.globals_end();
-    assert!(EdictLayout::new(QW_EDICT_MAX_FIELDS, globals, Game::QuakeWorld).is_ok());
+    assert!(EdictLayout::new(QW_EDICT_MAX_FIELDS, globals, Definitions::QuakeWorld).is_ok());
     assert_eq!(
-        EdictLayout::new(QW_EDICT_MAX_FIELDS + 1, globals, Game::QuakeWorld),
+        EdictLayout::new(QW_EDICT_MAX_FIELDS + 1, globals, Definitions::QuakeWorld),
         Err(LayoutError::FieldsTooMany {
             fields: QW_EDICT_MAX_FIELDS + 1,
             most: QW_EDICT_MAX_FIELDS
@@ -1522,4 +1553,233 @@ fn a_store_keeps_its_game_across_a_reload() {
     );
     let qw = EdictStore::new(qw_layout(), 1).unwrap();
     assert!(qw.with_layout(qw_layout()).is_ok());
+}
+
+// ---- H2-1.3, H2-1.4, H2-2.1: Hexen II's system definitions and edict array ----
+
+/// The slot of global `name` in `defs`, if it has one.
+fn global_slot(defs: SystemDefs, name: &str) -> Option<usize> {
+    defs.global_by_name(name).map(|var| var.slot)
+}
+
+// spec H2-1.3: each version's globals from slot 28: 1.03 has no `randomclass`, only 1.12 has
+// `cl_playerclass` and it lacks `modelindex_assassin` to `modelindex_necromancer`; `parm3` is a
+// string after `parm16`, and the entry points end with `ClassChangeWeapon`
+#[test]
+fn hexen2_system_globals_per_version() {
+    let v103 = SystemDefs::of(Definitions::Hexen2V103);
+    let v111 = SystemDefs::of(Definitions::Hexen2V111);
+    let v112 = SystemDefs::of(Definitions::Hexen2V112);
+    assert_eq!(
+        (v103, v111, v112),
+        (
+            SystemDefs::HEXEN2_V103,
+            SystemDefs::HEXEN2_V111,
+            SystemDefs::HEXEN2_V112
+        )
+    );
+    assert_eq!(
+        [
+            H2_V103_SYSTEM_GLOBALS.len(),
+            H2_V111_SYSTEM_GLOBALS.len(),
+            H2_V112_SYSTEM_GLOBALS.len()
+        ],
+        [66, 67, 64]
+    );
+    let slots = |name| [v103, v111, v112].map(|defs| global_slot(defs, name));
+    assert_eq!(slots("self"), [Some(28); 3]);
+    assert_eq!(slots("deathmatch"), [Some(36); 3]);
+    assert_eq!(slots("randomclass"), [None, Some(37), Some(37)]);
+    assert_eq!(slots("coop"), [Some(37), Some(38), Some(38)]);
+    assert_eq!(slots("cl_playerclass"), [None, None, Some(40)]);
+    assert_eq!(slots("serverflags"), [Some(39), Some(40), Some(41)]);
+    assert_eq!(slots("crouch_cnt"), [Some(86), Some(87), Some(88)]);
+    assert_eq!(slots("modelindex_assassin"), [Some(87), Some(88), None]);
+    assert_eq!(slots("modelindex_necromancer"), [Some(90), Some(91), None]);
+    assert_eq!(slots("modelindex_sheep"), [Some(91), Some(92), Some(89)]);
+    assert_eq!(
+        slots("ClassChangeWeapon"),
+        [Some(103), Some(104), Some(101)]
+    );
+    assert_eq!(slots("SetNewParms"), [None; 3]);
+    assert_eq!(
+        slots("parm3").map(|slot| slot.map(|s| s - 15)),
+        slots("parm1")
+    );
+    assert_eq!(
+        slots("parm4").map(|slot| slot.map(|s| s - 2)),
+        slots("parm1")
+    );
+    assert_eq!(v111.global_by_name("parm3").unwrap().etype, Etype::String);
+    assert_eq!(v111.global_by_name("parm16").unwrap().etype, Etype::Float);
+    assert_eq!(
+        v111.global_by_name("msg_entity").unwrap().etype,
+        Etype::Entity
+    );
+    assert_eq!(
+        [v103, v111, v112].map(SystemDefs::globals_end),
+        [104, 105, 102]
+    );
+    // QW-1.5's lookup by Quake's name finds each at this version's slot.
+    assert_eq!(v103.global_slot(SysGlobal::Coop), Some(37));
+    assert_eq!(v112.global_slot(SysGlobal::Coop), Some(38));
+    assert_eq!(v111.global_slot(SysGlobal::Parm3), Some(62));
+    assert_eq!(v111.global_slot(SysGlobal::Setnewparms), None);
+    assert_eq!(H2V112SysGlobal::ClPlayerclass.slot(), 40);
+    assert_eq!(H2V103SysGlobal::Coop.slot(), 37);
+    assert_eq!(
+        H2V111SysGlobal::ClassChangeWeapon.name(),
+        "ClassChangeWeapon"
+    );
+    let source = v112.defs_source();
+    assert!(source.contains("float cl_playerclass;\n"));
+    assert!(source.contains("void() ClassChangeWeapon;\nvoid end_sys_globals;\n"));
+}
+
+// spec H2-1.4: the 138 system fields, slots 0 to 165, are the same in every version; a mod's own
+// start at 166
+#[test]
+fn hexen2_system_fields() {
+    let all = [
+        Definitions::Hexen2V103,
+        Definitions::Hexen2V111,
+        Definitions::Hexen2V112,
+    ]
+    .map(SystemDefs::of);
+    for defs in all {
+        assert_eq!(defs.fields(), H2_SYSTEM_FIELDS);
+        assert_eq!(defs.fields_end(), 166);
+    }
+    assert_eq!(H2_SYSTEM_FIELDS.len(), 138);
+    let h2 = SystemDefs::HEXEN2_V111;
+    let field = |name| h2.field_by_name(name).map(|var| (var.slot, var.etype));
+    assert_eq!(field("punchangle"), Some((25, Etype::Vector)));
+    assert_eq!(field("classname"), Some((28, Etype::String)));
+    assert_eq!(field("playerclass"), Some((59, Etype::Float)));
+    assert_eq!(field("movedir"), Some((130, Etype::Vector)));
+    assert_eq!(field("message"), Some((133, Etype::Float)));
+    assert_eq!(field("cameramode"), Some((162, Etype::Entity)));
+    assert_eq!(field("chainmoved"), Some((164, Etype::Function)));
+    assert_eq!(field("string_index"), Some((165, Etype::Float)));
+    assert_eq!(field("ammo_shells"), None);
+    assert_eq!(h2.field_slot(SysField::Message), Some(133));
+    assert_eq!(h2.field_slot(SysField::Nextthink), Some(50));
+    assert_eq!(h2.field_slot(SysField::AmmoShells), None);
+    assert_eq!(H2SysField::StringIndex.slot(), 165);
+    assert!(
+        h2.defs_source()
+            .ends_with(".float string_index;\nvoid end_sys_fields;\n")
+    );
+    let layout = EdictLayout::new(166, 105, Definitions::Hexen2V111).unwrap();
+    assert_eq!(layout.game(), Game::Hexen2);
+    assert_eq!(layout.definitions(), Definitions::Hexen2V111);
+    assert_eq!(layout.system_defs(), h2);
+    assert_eq!(
+        EdictLayout::new(165, 105, Definitions::Hexen2V111),
+        Err(LayoutError::FieldsTooFew {
+            fields: 165,
+            needed: 166
+        })
+    );
+    assert_eq!(
+        EdictLayout::new(166, 101, Definitions::Hexen2V112),
+        Err(LayoutError::GlobalsTooFew {
+            globals: 101,
+            needed: 102
+        })
+    );
+    assert!(EdictLayout::new(EDICT_MAX_FIELDS, 105, Definitions::Hexen2V111).is_ok());
+    assert!(EdictLayout::new(EDICT_MAX_FIELDS + 1, 105, Definitions::Hexen2V111).is_err());
+}
+
+// spec H2-2.1: Hexen II's array holds 600 edicts, its search for a free edict starts past
+// the temporary edicts, and full with none free, alloc fails as Quake's does
+#[test]
+fn hexen2_alloc_fails_at_600() {
+    let layout = EdictLayout::new(166, 105, Definitions::Hexen2V111).unwrap();
+    let mut store = EdictStore::new(layout, 1).unwrap();
+    assert_eq!(store.num_edicts(), 2 + H2_MAX_TEMP_EDICTS);
+    let first = store.alloc(10.0).unwrap().number();
+    assert_eq!(first.index(), 2 + H2_MAX_TEMP_EDICTS);
+    store.free(first, 10.0);
+    // A temporary edict is free and old enough, but spawn never looks at one.
+    assert_eq!(
+        store.alloc(10.0).unwrap().number().index(),
+        3 + H2_MAX_TEMP_EDICTS
+    );
+    while store.num_edicts() < 600 {
+        _ = store.alloc(10.0).expect("spawn below 600");
+    }
+    assert_eq!(store.alloc(10.0), Err(EdictError::NoFreeEdicts));
+}
+
+// spec H2-5.1: a Hexen II map starts with 30 temporary edicts after the clients, each free
+// with a freetime of -999; Quake's starts with none
+#[test]
+fn hexen2_temporary_edicts_start_free() {
+    let layout = EdictLayout::new(166, 105, Definitions::Hexen2V111).unwrap();
+    let store = EdictStore::new(layout, 2).unwrap();
+    assert_eq!(H2_MAX_TEMP_EDICTS, 30);
+    assert_eq!(store.num_edicts(), 3 + 30);
+    for n in 0..store.num_edicts() {
+        let number = EdictNumber::new(n);
+        let temporary = (3..33).contains(&n);
+        assert_eq!(store.is_free(number), Some(temporary), "{n}");
+        let freetime = if temporary { -999.0 } else { 0.0 };
+        assert_eq!(store.freetime(number), Some(freetime), "{n}");
+    }
+    assert_eq!(store.is_free(EdictNumber::new(33)), Some(false));
+    let quake = EdictStore::new(layout_105(), 2).unwrap();
+    assert_eq!(quake.num_edicts(), 3);
+}
+
+// spec H2-5.2: alloc_temp takes the first reusable temporary edict, else steps on the one
+// taken longest ago, the first of equals; alloctime is the clock, -1 once freed
+#[test]
+fn hexen2_alloc_temp() {
+    let layout = EdictLayout::new(166, 105, Definitions::Hexen2V111).unwrap();
+    let mut store = EdictStore::new(layout, 1).unwrap();
+    let taken: Vec<usize> = (0..30)
+        .map(|n| store.alloc_temp(f64::from(n) + 5.0).unwrap().index())
+        .collect();
+    assert_eq!(taken, (2..32).collect::<Vec<_>>());
+    assert_eq!(store.alloctime(EdictNumber::new(2)), Some(5.0));
+    // None free: the least alloctime, edict 2, is stepped on.
+    assert_eq!(store.alloc_temp(40.0).unwrap().index(), 2);
+    assert_eq!(store.alloctime(EdictNumber::new(2)), Some(40.0));
+    assert_eq!(store.alloc_temp(41.0).unwrap().index(), 3);
+    // ED_Free sets alloctime to -1, so a freed edict no one may reuse yet is the least.
+    store.free(EdictNumber::new(10), 50.0);
+    assert_eq!(store.alloctime(EdictNumber::new(10)), Some(-1.0));
+    assert_eq!(store.alloc_temp(50.25).unwrap().index(), 10);
+    assert!(format!("{store:?}").contains("alloctime: 50.25"));
+    // Of two freed edicts, the first that may be reused is taken, not the first freed: one
+    // freed before 2 seconds, or more than half a second ago.
+    let reuse = |freed: [(usize, f64); 2], now: f64| {
+        let mut store = EdictStore::new(layout, 1).unwrap();
+        for n in 0..30 {
+            _ = store.alloc_temp(f64::from(n)).unwrap();
+        }
+        for (number, at) in freed {
+            store.free(EdictNumber::new(number), at);
+        }
+        store.alloc_temp(now).unwrap().index()
+    };
+    assert_eq!(reuse([(8, 2.0), (10, 1.5)], 2.0), 10);
+    assert_eq!(reuse([(8, 10.0), (10, 9.0)], 10.25), 10);
+    assert_eq!(reuse([(8, 10.0), (10, 9.0)], 10.5), 10);
+    assert_eq!(reuse([(8, 10.0), (10, 9.0)], 10.75), 8);
+    // Equal alloctimes: the first is taken.
+    let mut even = EdictStore::new(layout, 1).unwrap();
+    for _ in 0..30 {
+        _ = even.alloc_temp(5.0).unwrap();
+    }
+    assert_eq!(even.alloc_temp(5.0).unwrap().index(), 2);
+    // Stepped on at the same time, edict 2 is still the first of equals.
+    assert_eq!(even.alloc_temp(5.0).unwrap().index(), 2);
+    // Taken at 6, it is no longer least: edict 3 is.
+    assert_eq!(even.alloc_temp(6.0).unwrap().index(), 2);
+    assert_eq!(even.alloc_temp(7.0).unwrap().index(), 3);
+    let mut quake = EdictStore::new(layout_105(), 1).unwrap();
+    assert_eq!(quake.alloc_temp(5.0), None);
 }

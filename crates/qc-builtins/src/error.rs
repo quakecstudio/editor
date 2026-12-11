@@ -7,7 +7,8 @@ use core::fmt;
 
 use qc_edict::system::{SysField, SysGlobal};
 
-use crate::mock::QW_MAX_MSGLEN;
+use crate::hexen2_strings::StringsUser;
+use crate::mock::{Precache, QW_MAX_MSGLEN};
 use crate::table::BUILTIN_FIXME_MESSAGE;
 
 /// How a builtin fails, before it is turned into a VM [`RunError`](qc_vm::RunError).
@@ -93,6 +94,41 @@ pub enum RuntimeError {
     },
     /// A precache outside the spawn functions (BUILTIN-10.1).
     PrecacheOutsideSpawn,
+    /// Hexen II's `setmodel` of a model that is not precached, its message with no newline
+    /// (H2-4.9).
+    Hexen2NoPrecache {
+        /// The model name.
+        name: String,
+    },
+    /// Hexen II's precache outside the spawn functions, its message naming the function
+    /// (H2-4.8).
+    Hexen2PrecacheOutsideSpawn(Precache),
+    /// Hexen II's `setpuzzlemodel` or `precache_puzzle_model` with the model list full
+    /// (H2-4.27).
+    Hexen2PuzzleOverflow(Puzzle),
+    /// Hexen II's `precache_puzzle_model` outside the spawn functions (H2-4.27).
+    Hexen2PuzzleOutsideSpawn,
+    /// Hexen II's `starteffect` with every effect slot taken (H2-7.2).
+    Hexen2EffectsFull,
+    /// Hexen II's `starteffect` of a type no effect has, which the slot keeps (H2-7.2).
+    Hexen2BadEffect {
+        /// The slot that took the type.
+        slot: usize,
+    },
+    /// Hexen II's `updateInfoPlaque` of an objective past 63 (H2-4.24).
+    Hexen2BadObjective {
+        /// The index, the float argument as an `unsigned int`.
+        index: u32,
+    },
+    /// Hexen II's `plaque_draw` or `GetString` of an index `strings.txt` does not have (H2-6.3).
+    Hexen2StringIndex {
+        /// The builtin that read the index.
+        builtin: StringsUser,
+        /// The index, the float argument truncated.
+        index: i32,
+        /// `host_string_count`.
+        count: usize,
+    },
     /// A precache whose name starts with a space or below (BUILTIN-10.2).
     BadString,
     /// A `precache_sound` of a new name into a full list (LIMIT-6.2).
@@ -142,6 +178,43 @@ impl fmt::Display for RuntimeError {
             Self::PrecacheOutsideSpawn => {
                 f.write_str("PF_Precache_*: Precache can only be done in spawn functions")
             }
+            Self::Hexen2NoPrecache { name } => write!(f, "no precache: {name}"),
+            Self::Hexen2PrecacheOutsideSpawn(kind) => write!(
+                f,
+                "{}: Precache can only be done in spawn functions",
+                match kind {
+                    Precache::Sound => "PF_precache_sound",
+                    Precache::Model => "PF_precache_model",
+                }
+            ),
+            Self::Hexen2PuzzleOverflow(puzzle) => write!(
+                f,
+                "{}: overflow",
+                match puzzle {
+                    Puzzle::Set => "PF_setpuzzlemodel",
+                    Puzzle::Precache => "PF_precache_puzzle_model",
+                }
+            ),
+            Self::Hexen2PuzzleOutsideSpawn => f.write_str(
+                "PF_precache_puzzle_model: Precache can only be done in spawn functions",
+            ),
+            Self::Hexen2EffectsFull => f.write_str("MAX_EFFECTS reached"),
+            Self::Hexen2BadEffect { .. } => f.write_str("SV_ParseEffect: bad type"),
+            Self::Hexen2BadObjective { index } => {
+                write!(f, "PF_updateInfoPlaque: bad objective index {index}")
+            }
+            Self::Hexen2StringIndex {
+                builtin,
+                index,
+                count,
+            } => write!(
+                f,
+                "{}: unexpected index {index} (host_string_count: {count})",
+                match builtin {
+                    StringsUser::PlaqueDraw => "PF_plaque_draw",
+                    StringsUser::GetString => "PF_GetString",
+                }
+            ),
             Self::BadString => f.write_str("Bad string"),
             Self::SoundPrecacheOverflow => f.write_str("PF_precache_sound: overflow"),
             Self::ModelPrecacheOverflow => f.write_str("PF_precache_model: overflow"),
@@ -251,3 +324,12 @@ impl fmt::Display for FatalError {
 }
 
 impl core::error::Error for BuiltinError {}
+
+/// The two builtins that name a puzzle piece's model (H2-4.27).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Puzzle {
+    /// `setpuzzlemodel`, 87.
+    Set,
+    /// `precache_puzzle_model`, 90.
+    Precache,
+}

@@ -14,6 +14,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use qc_builtins::hexen2_strings::HostStrings;
 use qc_builtins::mock::Rng;
 use qc_codegen::compile_module;
 use qc_edict::system::{SYSTEM_FIELDS, SYSTEM_GLOBALS};
@@ -25,9 +26,11 @@ use qs_bsp::{Bsp, BspLoader, ClipNode};
 use super::{LoadOptions, World, WorldError};
 use crate::UserCmd;
 use crate::builtins;
+use crate::builtins::SimCall;
 use crate::collision::CONTENTS_WATER;
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID, MapSpec, bsp, node, plane};
 use qc_edict::system::SystemDefs;
+use qs_vfs::Hexen2Edition;
 
 /// The type `defs.qc` declares a system variable with.
 fn type_name(etype: Etype) -> &'static str {
@@ -148,6 +151,54 @@ pub(crate) fn compile_with_lines(source: &str) -> (Vec<u8>, Vec<i32>) {
     )
 }
 
+/// The progs `qc-codegen` writes for FTEQCC's Hexen II target from `source` after Hexen II
+/// 1.11's system definitions, `cvar`
+/// and an empty body for each entry point the source does not define, its header CRC set to 38488 so it loads as Hexen II 1.11's (H2-1.1).
+pub(crate) fn compile_hexen2(source: &str) -> Vec<u8> {
+    compile_hexen2_as(SystemDefs::HEXEN2_V111, qc_progs::H2_PROGS_V111_CRC, source)
+}
+
+/// [`compile_hexen2`] after `defs`, the header's CRC set to `crc`: the mission pack's with its
+/// 1.12 definitions and CRC.
+pub(crate) fn compile_hexen2_as(defs: SystemDefs, crc: i32, source: &str) -> Vec<u8> {
+    // H2-3.3: Hexen II's calls pass their first two arguments in the CALL's operands.
+    let mut text = String::from("#pragma target hexen2\n");
+    for var in defs.globals() {
+        writeln!(text, "{} {};", type_name(var.etype), var.name).unwrap();
+    }
+    text.push_str("void end_sys_globals;\n");
+    for var in defs.fields() {
+        writeln!(text, ".{} {};", type_name(var.etype), var.name).unwrap();
+    }
+    text.push_str("void end_sys_fields;\nfloat(string s) cvar = #45;\n");
+    // Each entry point the source does not define is empty, and so is `worldspawn`.
+    let entries = defs
+        .globals()
+        .iter()
+        .filter(|var| var.etype == Etype::Function);
+    for name in entries.map(|var| var.name).chain(["worldspawn"]) {
+        if !source.contains(&format!("void() {name} =")) {
+            writeln!(text, "void() {name} = {{}};").unwrap();
+        }
+    }
+    text.push_str(source);
+    let mut db = Db::new();
+    db.set_dialect(qc_sema::Dialect::Fteqcc);
+    db.set_file(FileId::new(0), PathBuf::from("t.qc"), text.into_bytes());
+    let input = ModuleInput {
+        compiled: vec![FileId::new(0)],
+        ..ModuleInput::default()
+    };
+    let compiled = compile_module(&mut db, &input, |_| "t.qc".to_owned())
+        .unwrap_or_else(|e| panic!("{source:?} did not compile: {e:?}"));
+    let mut bytes = qc_progs::write(&compiled.progs).unwrap();
+    bytes[PROGS_CRC_OFFSET..PROGS_CRC_OFFSET + 4].copy_from_slice(&crc.to_le_bytes());
+    bytes
+}
+
+/// Where the header's CRC is, after the version (PROGS-3.1).
+const PROGS_CRC_OFFSET: usize = 4;
+
 /// A floor at z = 0 for x below 100, and a pit floor at z = -30 past it; for the player's
 /// hull, 24 and -6, with the edge at x = 116.
 pub(crate) fn ledge() -> MapSpec {
@@ -205,7 +256,8 @@ pub(crate) struct Running {
 impl Running {
     /// Runs `count` frames of `frametime`.
     pub(crate) fn frames(&mut self, count: usize, frametime: f64) -> Result<(), WorldError> {
-        let progs = Progs::read(&self.progs).map_err(|e| WorldError::Progs(e.to_string()))?;
+        let progs = Progs::read_with(&self.progs, qc_progs::ReadOptions::UNCHECKED)
+            .map_err(|e| WorldError::Progs(e.to_string()))?;
         for _ in 0..count {
             self.world.frame(&progs, frametime)?;
         }
@@ -229,7 +281,7 @@ impl Running {
     }
 
     pub(crate) fn connect(&mut self) {
-        let progs = Progs::read(&self.progs).unwrap();
+        let progs = Progs::read_with(&self.progs, qc_progs::ReadOptions::UNCHECKED).unwrap();
         self.world.connect(&progs).unwrap();
     }
 }
@@ -262,7 +314,8 @@ pub(crate) fn running_from(
     files: Vec<(String, Vec<u8>)>,
     options: LoadOptions,
 ) -> Running {
-    let progs = Progs::read(&progs_bytes).unwrap();
+    // Each game's progs is read as its own engine reads it, by its header CRC (H2-1.1).
+    let progs = Progs::read_with(&progs_bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
     let lump = format!("{{\n\"classname\" \"worldspawn\"\n}}\n{entities}");
     let mut map = bsp(spec);
     map.entity_lump = Box::leak(lump.into_bytes().into_boxed_slice());
@@ -295,19 +348,37 @@ pub(crate) fn entity(classname: &str, origin: &str, keys: &str) -> String {
 }
 
 impl World {
+    /// Runs `body` on a call into this world, its progs `progs`.
+    pub(crate) fn with_call<T>(
+        &mut self,
+        progs: &Progs<'_>,
+        body: impl FnOnce(&mut SimCall<'_, '_, '_>) -> T,
+    ) -> T {
+        body(&mut SimCall::frame(
+            &mut self.machine,
+            progs,
+            &mut self.builtins,
+        ))
+    }
+
+    /// The slot of system field `name` in this world's progs, Quake's or Hexen II's.
+    fn slot(&self, name: &str) -> usize {
+        builtins::field_slot(self.machine.edicts().layout().system_defs(), name).unwrap()
+    }
+
     pub(crate) fn set_float_field(&mut self, n: usize, name: &str, value: f32) {
-        self.set_field(n, field_slot(name), Slot::from_f32(value));
+        self.set_field(n, self.slot(name), Slot::from_f32(value));
     }
 
     pub(crate) fn float(&self, n: usize, name: &str) -> f32 {
         self.machine
             .edicts()
-            .field(EdictNumber::new(n), field_slot(name))
+            .field(EdictNumber::new(n), self.slot(name))
             .map_or(f32::NAN, Slot::as_f32)
     }
 
     pub(crate) fn vector(&self, n: usize, name: &str) -> [f32; 3] {
-        let first = field_slot(name);
+        let first = self.slot(name);
         [0, 1, 2].map(|i| {
             self.machine
                 .edicts()
@@ -319,7 +390,7 @@ impl World {
     pub(crate) fn entity_field(&self, n: usize, name: &str) -> i32 {
         self.machine
             .edicts()
-            .field(EdictNumber::new(n), field_slot(name))
+            .field(EdictNumber::new(n), self.slot(name))
             .map_or(-1, Slot::as_i32)
     }
 
@@ -334,6 +405,26 @@ pub(crate) const PLAYER_SIZE: &str = "setsize(self, '-16 -16 -24', '16 16 32');"
 // FL_ONGROUND and groundentity and returns 1; all solid or no floor returns 0, changing
 // nothing
 // spec BUILTIN-15.3: droptofloor traces self's box 256 down and lands it
+// spec H2-6.1: the strings the host loaded for the map are the ones the builtins index
+#[test]
+fn the_host_strings_loaded_for_the_map_reach_the_builtins() {
+    let strings = HostStrings::parse(b"first\nsecond\n").unwrap();
+    let options = LoadOptions {
+        host_strings: strings.clone(),
+        ..LoadOptions::default()
+    };
+    let run = running_from(&ledge(), compile(""), "", Vec::new(), options);
+    assert_eq!(run.world.engine().host_strings, strings);
+    let plain = running_from(
+        &ledge(),
+        compile(""),
+        "",
+        Vec::new(),
+        LoadOptions::default(),
+    );
+    assert_eq!(plain.world.engine().host_strings.count(), 0);
+}
+
 #[test]
 fn droptofloor_lands_on_the_floor() {
     let source = format!(
@@ -504,9 +595,10 @@ fn walkmove_stops_at_edges() {
     assert_eq!(world.float(4, "frags"), 1.0);
     assert_eq!(world.vector(4, "origin")[0], 130.0);
     assert_eq!(world.float(4, "flags"), 1024.0);
-    // Hangs over the edge but keeps the step.
+    // Hangs over the edge but keeps the step, linked there.
     assert_eq!(world.float(5, "frags"), 1.0);
     assert_eq!(world.vector(5, "origin")[0], 95.0);
+    assert_eq!(world.vector(5, "absmin")[0], 78.0);
 }
 
 // spec MOVE-2.1: a flyer moves without stepping, toward its enemy's height; a swimmer may not
@@ -607,7 +699,9 @@ pub(crate) fn bsp_file(spec: &MapSpec, mins: [f32; 3], maxs: [f32; 3]) -> Vec<u8
     for v in mins.iter().chain(&maxs).chain(&[0.0; 3]) {
         model.extend(v.to_le_bytes());
     }
-    model.extend([0; 16]);
+    // The head nodes, 4 of id's or Raven's 8 (H2-10.1), then the leaves and faces.
+    let head_nodes = spec.format.model_size() - 9 * 4 - 3 * 4;
+    model.extend(vec![0; head_nodes]);
     model.extend([0; 12]);
     let mut out = Vec::new();
     out.extend(29_i32.to_le_bytes());
@@ -2721,7 +2815,10 @@ fn a_level_change_carries_the_spawn_parms_and_serverflags() {
     first.frames(10, 0.1).unwrap();
     assert_eq!(
         first.world.take_host_command(),
-        Some(super::HostCommand::Changelevel("e1m2".to_owned()))
+        Some(super::HostCommand::Changelevel {
+            map: "e1m2".to_owned(),
+            spot: None
+        })
     );
     assert_eq!(first.world.take_host_command(), None, "taken once");
     let parsed = Progs::read(&first.progs).unwrap();
@@ -2755,7 +2852,7 @@ fn only_a_changelevel_with_one_argument_names_a_level() {
         run.world.execute_console(&Progs::read(&run.progs).unwrap());
         run.world.builtins.mock.engine_mut().command_buffer.clear();
         match run.world.take_host_command() {
-            Some(super::HostCommand::Changelevel(map)) => Some(map),
+            Some(super::HostCommand::Changelevel { map, .. }) => Some(map),
             _ => None,
         }
     };
@@ -2840,7 +2937,7 @@ fn the_progs_read_whether_the_game_is_registered() {
         void() StartFrame = { reg = cvar(\"registered\"); };\n";
     let read = |registration| {
         let options = LoadOptions {
-            registration,
+            edition: qs_vfs::GameEdition::Quake(registration),
             ..LoadOptions::default()
         };
         let mut run = running_with(&ledge(), source, "", Vec::new(), options);
@@ -2862,6 +2959,37 @@ fn the_progs_read_whether_the_game_is_registered() {
     );
 }
 
+// spec H2-8.7: a Hexen II world's `registered` and `oem` are its edition's, set over the 0
+// they are registered at (H2-2.5)
+#[test]
+fn the_progs_read_the_hexen2_edition() {
+    let source = "float reg, oem;\n\
+        void() worldspawn = { reg = cvar(\"registered\"); oem = cvar(\"oem\"); };\n";
+    let read = |edition| {
+        let options = LoadOptions {
+            edition: qs_vfs::GameEdition::Hexen2 {
+                edition,
+                mission_pack: qs_vfs::MissionPack::Absent,
+            },
+            ..LoadOptions::default()
+        };
+        let mut run = running_from(&ledge(), compile_hexen2(source), "", Vec::new(), options);
+        run.frames(1, 0.1).unwrap();
+        let progs = Progs::read_with(&run.progs, qc_progs::ReadOptions::UNCHECKED).unwrap();
+        let globals = run.world.named_globals(&progs);
+        ["reg", "oem"].map(|name| {
+            globals
+                .iter()
+                .find(|g| g.name == name)
+                .map(|g| g.value.clone())
+        })
+    };
+    let float = |value| Some(super::QcValue::Float(value));
+    assert_eq!(read(Hexen2Edition::Registered), [float(1.0), float(0.0)]);
+    assert_eq!(read(Hexen2Edition::Oem), [float(0.0), float(1.0)]);
+    assert_eq!(read(Hexen2Edition::Demo), [float(0.0), float(0.0)]);
+}
+
 // spec PHYS-10.6: `restart` asks for this level again, whatever follows it, and the world
 // keeps its name and the parms it was entered with
 #[test]
@@ -2873,8 +3001,14 @@ fn restart_asks_for_this_level_again() {
         run.world.builtins.mock.engine_mut().command_buffer.clear();
         run.world.take_host_command()
     };
-    assert_eq!(take(b"restart\n"), Some(super::HostCommand::Restart));
-    assert_eq!(take(b"RESTART now\n"), Some(super::HostCommand::Restart));
+    assert_eq!(
+        take(b"restart\n"),
+        Some(super::HostCommand::Restart(super::RestartFrom::Map))
+    );
+    assert_eq!(
+        take(b"RESTART now\n"),
+        Some(super::HostCommand::Restart(super::RestartFrom::Map))
+    );
     assert_eq!(take(b"restarts\n"), None);
     assert_eq!(run.world.map(), "test");
     assert_eq!(run.world.carried(), None, "a new game");
@@ -2883,7 +3017,10 @@ fn restart_asks_for_this_level_again() {
 mod clients;
 mod debug;
 mod engine;
+pub(crate) mod hexen2;
 mod host;
+mod hub;
+mod moves;
 
 // spec QW-2.2: spawn's edict is unlinked, as ED_Alloc unlinks the edict it steps on: here an
 // edict freed behind the world's back, still linked, is taken again by spawn and leaves the

@@ -16,7 +16,7 @@ use qc_builtins::{EngineProfile, MockBuiltins, Precache, Unimplemented};
 use qc_codegen::compile_module;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
-use qc_progs::{Def, Game, Progs, ReadError, ReadOptions};
+use qc_progs::{Def, Definitions, Game, Progs, ReadError, ReadOptions};
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::{Etype, Slot};
 use qc_vm::{ErrorKind, Machine, NoObserver, RunError, ServerState};
@@ -24,16 +24,16 @@ use qc_vm::{ErrorKind, Machine, NoObserver, RunError, ServerState};
 mod client;
 mod server;
 
-/// The progs our compiler writes for `game`'s system definitions, each entry point an empty
-/// function.
-fn defs_progs(game: Game) -> Vec<u8> {
-    progs_with(game, "")
+/// The progs our compiler writes for system definitions `definitions`, each entry point an
+/// empty function.
+fn defs_progs(definitions: Definitions) -> Vec<u8> {
+    progs_with(definitions, "")
 }
 
-/// The progs our compiler writes for `game`'s system definitions and `source`, each entry point
-/// `source` does not define an empty function.
-fn progs_with(game: Game, source: &str) -> Vec<u8> {
-    let defs = SystemDefs::of(game);
+/// The progs our compiler writes for system definitions `definitions` and `source`, each entry
+/// point `source` does not define an empty function.
+fn progs_with(definitions: Definitions, source: &str) -> Vec<u8> {
+    let defs = SystemDefs::of(definitions);
     let mut bodies = String::new();
     for var in defs.globals() {
         // An entry point the source defines is its own.
@@ -41,13 +41,19 @@ fn progs_with(game: Game, source: &str) -> Vec<u8> {
             _ = writeln!(bodies, "void() {} = {{}};", var.name);
         }
     }
+    // spec FTE-24.6: Hexen II's definitions get its CRC on FTEQCC's Hexen II target.
+    let (dialect, target) = match definitions.game() {
+        Game::Hexen2 => (qc_syntax::Dialect::Fteqcc, "#pragma target hexen2\n"),
+        Game::Quake | Game::QuakeWorld => (qc_syntax::Dialect::Vanilla, ""),
+    };
     let files = [
-        ("defs.qc", defs.defs_source()),
+        ("defs.qc", format!("{target}{}", defs.defs_source())),
         ("bodies.qc", bodies),
         ("source.qc", source.to_owned()),
     ];
     let names = files.each_ref().map(|(name, _)| (*name).to_owned());
     let mut db = Db::new();
+    db.set_dialect(dialect);
     let mut input = ModuleInput::default();
     for (i, (name, text)) in files.into_iter().enumerate() {
         db.set_file(FileId::new(i), PathBuf::from(name), text.into_bytes());
@@ -59,22 +65,28 @@ fn progs_with(game: Game, source: &str) -> Vec<u8> {
 
 // spec QW-1.2: QuakeWorld's system definitions compiled carry header CRC 54730, which
 // QuakeWorld's engine loads and Quake's refuses; Quake's carry 5927 and the reverse holds
+// spec H2-1.1: each of Hexen II's three sets compiled carries its CRC, which Hexen II's engine
+// loads and the others refuse
 #[test]
 fn each_games_definitions_compile_to_its_header_crc() {
-    for (game, other) in [
-        (Game::Quake, Game::QuakeWorld),
-        (Game::QuakeWorld, Game::Quake),
-    ] {
-        let bytes = defs_progs(game);
+    for definitions in Definitions::ALL {
+        let bytes = defs_progs(definitions);
+        let game = definitions.game();
         let progs = Progs::read_with(&bytes, ReadOptions::of(game)).unwrap();
-        assert_eq!(progs.header().crc, game.header_crc(), "{game:?}");
         assert_eq!(
-            Progs::read_with(&bytes, ReadOptions::of(other)).map(drop),
-            Err(ReadError::HeaderCrc {
-                crc: game.header_crc()
-            }),
-            "{game:?}"
+            progs.header().crc,
+            definitions.header_crc(),
+            "{definitions:?}"
         );
+        for other in Game::ALL.into_iter().filter(|&other| other != game) {
+            assert_eq!(
+                Progs::read_with(&bytes, ReadOptions::of(other)).map(drop),
+                Err(ReadError::HeaderCrc {
+                    crc: definitions.header_crc()
+                }),
+                "{definitions:?} under {other:?}"
+            );
+        }
     }
 }
 
@@ -82,7 +94,7 @@ fn each_games_definitions_compile_to_its_header_crc() {
 // global and field at the slot QuakeWorld's table gives
 #[test]
 fn quake_world_definitions_compile_to_their_slots() {
-    let bytes = defs_progs(Game::QuakeWorld);
+    let bytes = defs_progs(Definitions::QuakeWorld);
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let defs = SystemDefs::QUAKE_WORLD;
     let name = |def: Def| String::from_utf8_lossy(progs.string(def.s_name).unwrap()).into_owned();
@@ -115,21 +127,21 @@ struct Ran {
     builtins: MockBuiltins,
 }
 
-fn run_in(game: Game, source: &str) -> Ran {
-    run_with(game, source, MockBuiltins::default())
+fn run_in(definitions: Definitions, source: &str) -> Ran {
+    run_with(definitions, source, MockBuiltins::default())
 }
 
-/// `run` of `source` compiled for `game`, called through `builtins`.
-fn run_with(game: Game, source: &str, mut builtins: MockBuiltins) -> Ran {
-    let bytes = progs_with(game, source);
-    let progs = Progs::read_with(&bytes, ReadOptions::of(game)).unwrap();
+/// `run` of `source` compiled against `definitions`, called through `builtins`.
+fn run_with(definitions: Definitions, source: &str, mut builtins: MockBuiltins) -> Ran {
+    let bytes = progs_with(definitions, source);
+    let progs = Progs::read_with(&bytes, ReadOptions::of(definitions.game())).unwrap();
     let mut machine = Machine::new(&progs, 0).unwrap();
     let edict = machine.edicts_mut().alloc(1.0).unwrap().number();
     let value = machine
         .edicts()
         .edict_num(i32::try_from(edict.index()).unwrap())
         .unwrap();
-    let defs = SystemDefs::of(game);
+    let defs = SystemDefs::of(definitions);
     let global = |name| i32::try_from(defs.global_by_name(name).unwrap().slot).unwrap();
     machine
         .set_global(global("self"), Slot::from_i32(value.bits()))
@@ -177,7 +189,7 @@ impl Ran {
 #[test]
 fn state_and_builtins_write_quake_world_slots() {
     let ran = run_in(
-        Game::QuakeWorld,
+        Definitions::QuakeWorld,
         "void(entity e, vector min, vector max) setsize = #4;\n\
          void() run = [7, run] { setsize(self, '1 2 3', '4 6 8'); };\n",
     );
@@ -203,9 +215,15 @@ fn quake_worlds_table_has_83_builtins() {
         let ran = run_in(game, &calling(number));
         ran.result.map_err(|e| e.kind)
     };
-    assert_eq!(past(Game::QuakeWorld, 83), Err(ErrorKind::BadBuiltin));
-    assert_ne!(past(Game::QuakeWorld, 82), Err(ErrorKind::BadBuiltin));
-    assert_eq!(past(Game::Quake, 79), Err(ErrorKind::BadBuiltin));
+    assert_eq!(
+        past(Definitions::QuakeWorld, 83),
+        Err(ErrorKind::BadBuiltin)
+    );
+    assert_ne!(
+        past(Definitions::QuakeWorld, 82),
+        Err(ErrorKind::BadBuiltin)
+    );
+    assert_eq!(past(Definitions::Quake, 79), Err(ErrorKind::BadBuiltin));
 }
 
 // spec QW-3.2: #48 is PF_Fixme in QuakeWorld's table, "unimplemented bulitin", where Quake's is
@@ -214,9 +232,9 @@ fn quake_worlds_table_has_83_builtins() {
 fn quake_worlds_48_is_unimplemented() {
     let source = "void(vector o, vector d, float c, float n) b = #48;\n\
                   void() run = { b('0 0 0', '0 0 0', 0, 0); };\n";
-    let qw = run_in(Game::QuakeWorld, source).result.unwrap_err();
+    let qw = run_in(Definitions::QuakeWorld, source).result.unwrap_err();
     assert_eq!(qw.message(), "unimplemented bulitin");
-    run_in(Game::Quake, source).result.unwrap();
+    run_in(Definitions::Quake, source).result.unwrap();
 }
 
 // spec QW-3.4: under vkQuake's profile QuakeWorld's #48 is still PF_Fixme, failing as that
@@ -230,15 +248,17 @@ fn quake_worlds_table_holds_under_every_profile() {
         builtins.engine_mut().profile = EngineProfile::VkQuake;
         builtins
     };
-    let failed = run_with(Game::QuakeWorld, source, vkquake())
+    let failed = run_with(Definitions::QuakeWorld, source, vkquake())
         .result
         .unwrap_err();
     assert_eq!(failed.message(), "unimplemented builtin #48 - b");
-    let past = run_with(Game::QuakeWorld, &calling(83), vkquake()).result;
+    let past = run_with(Definitions::QuakeWorld, &calling(83), vkquake()).result;
     assert_eq!(past.map_err(|e| e.kind), Err(ErrorKind::BadBuiltin));
     let mut zero = MockBuiltins::default();
     zero.engine_mut().unimplemented = Unimplemented::ReturnsZero;
-    run_with(Game::QuakeWorld, source, zero).result.unwrap();
+    run_with(Definitions::QuakeWorld, source, zero)
+        .result
+        .unwrap();
 }
 
 // spec QW-3.3: stof is atof of its string, and logfrag of two non-clients returns having
@@ -246,7 +266,7 @@ fn quake_worlds_table_holds_under_every_profile() {
 #[test]
 fn stof_and_logfrag_in_quake_world() {
     let ran = run_in(
-        Game::QuakeWorld,
+        Definitions::QuakeWorld,
         "float(string s) stof = #81;\n\
          void(entity a, entity b) logfrag = #79;\n\
          void() run = { self.frags = stof(\"2.5e1x\"); logfrag(world, self); };\n",
@@ -260,7 +280,7 @@ fn stof_and_logfrag_in_quake_world() {
 #[test]
 fn quake_world_engine_strings_compare_by_text() {
     let ran = run_in(
-        Game::QuakeWorld,
+        Definitions::QuakeWorld,
         "string(float f) ftos = #26;\n\
          void() run = { if (ftos(3) == \"3\") self.frags = 1; };\n",
     );
@@ -273,7 +293,7 @@ fn quake_world_engine_strings_compare_by_text() {
 #[test]
 fn quake_world_has_no_string_table_limit() {
     let ran = run_in(
-        Game::QuakeWorld,
+        Definitions::QuakeWorld,
         "string(float f) ftos = #26;\n\
          void() run = { local float i; while (i < 2000) { if (ftos(i) != \"\") i = i + 1; } \
          self.frags = i; };\n",
@@ -292,15 +312,17 @@ fn logfrag_checks_its_edicts() {
              void() run = {{ logfrag({first}); }};\n"
         )
     };
-    let killer = run_in(Game::QuakeWorld, &source("1, 0"))
+    let killer = run_in(Definitions::QuakeWorld, &source("1, 0"))
         .result
         .unwrap_err();
     assert_eq!(killer.message(), "invalid entity");
-    let killed = run_in(Game::QuakeWorld, &source("0, 1"))
+    let killed = run_in(Definitions::QuakeWorld, &source("0, 1"))
         .result
         .unwrap_err();
     assert_eq!(killed.message(), "invalid entity");
-    run_in(Game::QuakeWorld, &source("0, 0")).result.unwrap();
+    run_in(Definitions::QuakeWorld, &source("0, 0"))
+        .result
+        .unwrap();
 }
 
 /// Builtins with `progs/x.mdl` and `misc/x.wav` precached.
@@ -320,13 +342,13 @@ fn quake_worlds_setmodel_sizes_only_inline_models() {
                   void(entity e, vector min, vector max) setsize = #4;\n\
                   void() run = { setsize(self, '1 1 1', '2 2 2'); self.origin = '100 0 0';\n\
                   setmodel(self, \"progs/x.mdl\"); };\n";
-    let qw = run_with(Game::QuakeWorld, source, precached());
+    let qw = run_with(Definitions::QuakeWorld, source, precached());
     qw.result.as_ref().unwrap();
     assert_eq!(qw.field("modelindex", 0).as_f32(), 2.0);
     assert_eq!(qw.vector("mins"), [1.0; 3]);
     assert_eq!(qw.vector("size"), [1.0; 3]);
     assert_eq!(qw.vector("absmin"), [0.0; 3], "not linked again");
-    let quake = run_with(Game::Quake, source, precached());
+    let quake = run_with(Definitions::Quake, source, precached());
     quake.result.as_ref().unwrap();
     let mins = SystemDefs::QUAKE.field_by_name("mins").unwrap().slot;
     let quake_mins = quake.machine.edicts().field(quake.edict, mins).unwrap();
@@ -338,10 +360,10 @@ fn quake_worlds_setmodel_sizes_only_inline_models() {
 fn quake_worlds_setsize_takes_backwards_bounds() {
     let source = "void(entity e, vector min, vector max) setsize = #4;\n\
                   void() run = { setsize(self, '4 0 0', '1 0 0'); };\n";
-    let qw = run_in(Game::QuakeWorld, source);
+    let qw = run_in(Definitions::QuakeWorld, source);
     qw.result.as_ref().unwrap();
     assert_eq!(qw.vector("size"), [-3.0, 0.0, 0.0]);
-    let quake = run_in(Game::Quake, source).result.unwrap_err();
+    let quake = run_in(Definitions::Quake, source).result.unwrap_err();
     assert_eq!(quake.message(), "backwards mins/maxs");
 }
 
@@ -356,7 +378,7 @@ fn quake_worlds_sound_checks_volume_then_attenuation() {
         )
     };
     let qw = |volume: &str, atten: &str| {
-        run_with(Game::QuakeWorld, &source(volume, atten), precached()).result
+        run_with(Definitions::QuakeWorld, &source(volume, atten), precached()).result
     };
     qw("0", "0").unwrap();
     qw("1", "4").unwrap();
@@ -389,11 +411,15 @@ fn quake_worlds_sound() {
              void() run = {{ sound({entity}, {channel}, \"{sample}\", 1, 1); }};\n"
         )
     };
-    let qw = |text: &str| run_with(Game::QuakeWorld, text, precached()).result;
+    let qw = |text: &str| run_with(Definitions::QuakeWorld, text, precached()).result;
     qw(&source("self", 15, "misc/x.wav")).unwrap();
     let past = qw(&source("self", 16, "misc/x.wav")).unwrap_err();
     assert_eq!(past.message(), "SV_StartSound: channel = 16");
-    let quake = run_with(Game::Quake, &source("self", 8, "misc/x.wav"), precached());
+    let quake = run_with(
+        Definitions::Quake,
+        &source("self", 8, "misc/x.wav"),
+        precached(),
+    );
     assert_eq!(
         quake.result.unwrap_err().message(),
         "SV_StartSound: channel = 8"
@@ -406,7 +432,7 @@ fn quake_worlds_sound() {
     let mut full = precached();
     full.engine_mut().buffers.unreliable = usize::MAX;
     let read = run_with(
-        Game::QuakeWorld,
+        Definitions::QuakeWorld,
         &bad.replace("misc/y.wav", "misc/x.wav"),
         full,
     );
@@ -424,7 +450,7 @@ fn quake_worlds_stuffcmd_drops_on_disconnect() {
              void() run = {{ stuffcmd({entity}, \"{text}\"); }};\n"
         )
     };
-    let qw = |entity: &str, text: &str| run_in(Game::QuakeWorld, &source(entity, text));
+    let qw = |entity: &str, text: &str| run_in(Definitions::QuakeWorld, &source(entity, text));
     let world = qw("world", "echo\\n").result.unwrap_err();
     assert_eq!(world.message(), "Parm 0 not a client");
     let echo = qw("nextent(world)", "echo\\n");
@@ -457,7 +483,7 @@ fn quake_worlds_prints_and_changelevel() {
                   void() run = { bprint(2, \"a\"); sprint(world, 2, \"b\"); sprint(self, 2, \"c\");\n\
                   centerprint(world, \"d\"); centerprint(self, \"e\");\n\
                   changelevel(\"e1m2\"); changelevel(\"e1m3\"); };\n";
-    let ran = run_in(Game::QuakeWorld, source);
+    let ran = run_in(Definitions::QuakeWorld, source);
     ran.result.unwrap();
     assert_eq!(ran.builtins.engine().command_buffer, b"map e1m2\n");
     // Each reads its text whatever the edict, so a bad string fails even for the world, where
@@ -473,7 +499,10 @@ fn quake_worlds_prints_and_changelevel() {
              void(entity e, float s) centerprint = #73;\n\
              void() run = {{ {call}; }};\n"
         );
-        assert!(run_in(Game::QuakeWorld, &source).result.is_err(), "{call}");
+        assert!(
+            run_in(Definitions::QuakeWorld, &source).result.is_err(),
+            "{call}"
+        );
     }
 }
 
@@ -488,7 +517,8 @@ fn quake_worlds_msg_one_is_a_float_test() {
              void() run = {{ msg_entity = {entity}; WriteByte({dest}, 1); }};\n"
         )
     };
-    let qw = |entity: &str, dest: &str| run_in(Game::QuakeWorld, &source(entity, dest)).result;
+    let qw =
+        |entity: &str, dest: &str| run_in(Definitions::QuakeWorld, &source(entity, dest)).result;
     qw("nextent(world)", "1").unwrap();
     // world, and the test's edict past the 32 client slots
     for entity in ["world", "self"] {
@@ -520,7 +550,7 @@ fn quake_worlds_write_destinations() {
                   void() run = { WriteByte(0, 1); WriteShort(2, 1); WriteLong(4, 1);\n\
                   WriteCoord(4, 1); WriteEntity(4, self);\n\
                   WriteString(3, \"abc\"); WriteEntity(3, self); };\n";
-    let ran = run_in(Game::QuakeWorld, source);
+    let ran = run_in(Definitions::QuakeWorld, source);
     ran.result.unwrap();
     let buffers = ran.builtins.engine().buffers;
     assert_eq!(
@@ -534,7 +564,7 @@ fn quake_worlds_write_destinations() {
     );
     let mut loaded = MockBuiltins::default();
     loaded.engine_mut().server_active = true;
-    let late = run_with(Game::QuakeWorld, source, loaded)
+    let late = run_with(Definitions::QuakeWorld, source, loaded)
         .result
         .unwrap_err();
     assert_eq!(
@@ -561,7 +591,7 @@ fn quake_worlds_buffers_overflow() {
             2 => buffers.reliable = used,
             _ => buffers.multicast = used,
         }
-        let ran = run_with(Game::QuakeWorld, &source(dest), builtins);
+        let ran = run_with(Definitions::QuakeWorld, &source(dest), builtins);
         (ran.result, ran.builtins.engine().buffers)
     };
     let (fits, buffers) = full(2, 1450 - 11);
@@ -582,7 +612,7 @@ fn quake_worlds_buffers_overflow() {
          void() run = {{ WriteString(0, \"{}\"); }};\n",
         "x".repeat(1450)
     );
-    let larger = run_in(Game::QuakeWorld, &long).result.unwrap_err();
+    let larger = run_in(Definitions::QuakeWorld, &long).result.unwrap_err();
     assert_eq!(larger.message(), "SZ_GetSpace: 1451 is > full buffer size");
 }
 
@@ -598,12 +628,14 @@ fn quake_worlds_multicast() {
         )
     };
     for to in ["0", "5", "5.9"] {
-        let ran = run_in(Game::QuakeWorld, &source(to));
+        let ran = run_in(Definitions::QuakeWorld, &source(to));
         ran.result.unwrap();
         assert_eq!(ran.builtins.engine().buffers.multicast, 0, "{to}");
     }
     for (to, shown) in [("6", 6), ("-1", -1)] {
-        let error = run_in(Game::QuakeWorld, &source(to)).result.unwrap_err();
+        let error = run_in(Definitions::QuakeWorld, &source(to))
+            .result
+            .unwrap_err();
         assert_eq!(error.message(), format!("SV_Multicast: bad to:{shown}"));
     }
 }
@@ -615,5 +647,5 @@ fn quake_worlds_infokey_past_the_clients_is_empty() {
     let source = "string(entity e, string k) infokey = #80;\n\
                   void(string s) error = #10;\n\
                   void() run = { if (infokey(self, \"ip\") != \"\") error(\"an address\"); };\n";
-    run_in(Game::QuakeWorld, source).result.unwrap();
+    run_in(Definitions::QuakeWorld, source).result.unwrap();
 }

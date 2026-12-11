@@ -7286,6 +7286,15 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
   `QCC_PR_ParseEntClass`, and `engine/qclib/qcc_pr_comp.c`, `QCC_LoadFromArray`; checked against the
   pinned FTEQCC (2026-12-08).
+- **FTEF-31.52** An array with a length prefix (FTEF-31.15) takes one global more, before its
+  words, holding the integer index of its last word, or of its last element for a vector array:
+  `if (def->type->type == ev_vector) ((int *)qcc_pr_globals)[numpr_globals] = def->arraysize-1;
+  else ((int *)qcc_pr_globals)[numpr_globals] = (def->arraysize*def->type->size)-1;
+  numpr_globals+=1;`. It is the bound Hexen II's `OP_FETCH_GBL_*` checks an index against (uHexen2's
+  `if (i < 0 || i > G_INT(st->a - 1)) PR_RunError("array index out of bounds: %d", i);`). Run with
+  `-Thexen2`, `.float fa[4]; .vector va[2]; vector vv[3];` and a local `float la[5];` give 3, 5, 2
+  and 4 in the global before each. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qccmain.c`, `QCC_FinaliseDef`; checked against the pinned FTEQCC (2026-12-10).
 
 ## FTEF-32 Calls
 
@@ -7969,6 +7978,13 @@ name, a literal or a constant. The layout is FTEQCC's at its default optimisatio
   literal, where `const float f = x;` of a global `x` is `STORE_F x, f` first. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_GenerateInitializerType`; checked against the pinned FTEQCC's output
   (2026-11-19).
+- **FTEF-34.21** `thinktime e : t;`, after FTEF-34.7's checks, is `OP_THINKTIME` of `e` and `t`
+  where the target has it (`if (QCC_OPCodeValid(&pr_opcodes[OP_THINKTIME]))`, Hexen II's and
+  FTE's), and else `OP_ADDRESS` of `e` and the field `nextthink`, `OP_ADD_F` of the global
+  `time` and `t`, and `OP_STOREP_F` of the sum through the address, each by `QCC_PR_Statement`
+  (`QCC_PR_ParseStatement`). `thinktime self : k;` on `-Tid` is `FLDADDRESS self, nextthink,
+  temp_0; ADD_F time, k, temp_1; STOREP_F temp_1, temp_0`, checked against the pinned FTEQCC's
+  output (2026-12-10).
 
 ## FTEF-35 Reacc
 

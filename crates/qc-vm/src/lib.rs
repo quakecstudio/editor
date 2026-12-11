@@ -30,6 +30,7 @@
 pub mod convert;
 mod error;
 mod exec;
+mod hexen2;
 mod machine;
 mod ops;
 pub mod trace;
@@ -39,6 +40,7 @@ mod tests;
 
 pub use error::{Divergence, ErrorKind, FieldFault, RunError, StackEntry};
 pub use exec::{Builtins, Context, NoObserver, Observer, ServerState};
+pub use hexen2::H2_RAND_MAX;
 pub use machine::{GlobalAccessError, Machine, MachineError};
 
 /// Slots of the local stack shared by every active QC function (VM-15.2).

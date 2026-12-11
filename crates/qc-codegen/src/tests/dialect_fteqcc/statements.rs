@@ -8,7 +8,7 @@ use qc_progs::opcode::Opcode::{Done, Goto, If, IfNot, NotF, NotS, Return, StoreF
 use crate::ir::{Effect, Name};
 use crate::tests;
 use crate::tests::fixtures::body_statements::Module;
-use crate::tests::fixtures::fteqcc::{global_words, names_of, opcodes, ops};
+use crate::tests::fixtures::fteqcc::{global_words, names_of, numbers, opcodes, ops};
 use crate::tests::fixtures::lowering::fteqcc_report;
 use crate::tests::{body, compile_fteqcc, fte_progs, global, st, string, words};
 
@@ -424,4 +424,40 @@ fn converted_cases_lower() {
         assert_eq!(report.lowered, 5, "{pragma}: {report:?}");
         assert!(report.gaps.is_empty(), "{pragma}: {report:?}");
     }
+}
+
+// spec FTEF-34.21: `thinktime e : t;` is `OP_THINKTIME` where the target has it, and else the
+// address of `e.nextthink`, `time + t` and the store through the address
+#[test]
+fn thinktime_sets_the_next_think() {
+    let defs =
+        "#pragma keyword enable thinktime\nentity self; .float nextthink; float time; float k;\n";
+    let hexen2 = fte_progs(&format!(
+        "#pragma target hexen2\n{defs}void() f = {{ thinktime self : k; }};\n"
+    ));
+    let (self_, k) = (global(&hexen2, "self"), global(&hexen2, "k"));
+    let thinktime = qc_progs::Statement {
+        op: u32::try_from(Op::Thinktime.number()).unwrap(),
+        a: self_,
+        b: k,
+        c: 0,
+    };
+    assert_eq!(body(&hexen2, "f"), [thinktime, st(Done, 0, 0, 0)]);
+    let id = fte_progs(&format!("{defs}void() f = {{ thinktime self : k; }};\n"));
+    let statements = body(&id, "f");
+    let used: Vec<u32> = statements.iter().map(|s| s.op).collect();
+    assert_eq!(
+        used,
+        numbers([Op::Address, Op::AddF, Op::StorepF, Op::Done])
+    );
+    let (nextthink, time) = (global(&id, "nextthink"), global(&id, "time"));
+    assert_eq!(
+        (statements[0].a, statements[0].b),
+        (global(&id, "self"), nextthink)
+    );
+    assert_eq!((statements[1].a, statements[1].b), (time, global(&id, "k")));
+    assert_eq!(
+        (statements[2].a, statements[2].b),
+        (statements[1].c, statements[0].c)
+    );
 }

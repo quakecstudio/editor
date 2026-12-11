@@ -13,6 +13,7 @@ use std::io::Write as _;
 use std::rc::Rc;
 
 use qc_progs::Progs;
+use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::localization::{Localization, RRE_LOC_FILE};
 use qs_sim::protocol::ProtocolVersion;
 use qs_sim::rerelease::{BuiltinTable, patch_builtins};
@@ -122,14 +123,16 @@ fn run(
                 .map(LoadedFile::into_bytes)
         }))
     };
-    let registration = Vfs::new(StdFs, engine, ".")
+    let edition = Vfs::new(StdFs, engine, ".")
         .map_err(|e| format!("{e:?}"))?
-        .registration();
+        .edition();
     let options = LoadOptions {
         localization,
+        // H2-6.1: only Hexen II loads strings.txt.
+        host_strings: HostStrings::default(),
         builtins,
         carried: None,
-        registration,
+        edition,
         host: None,
         search_path: Vec::new(),
         packed_files: std::collections::BTreeSet::new(),
@@ -144,6 +147,7 @@ fn run(
         files: qs_sim::Files::default(),
         cheats: qs_sim::Cheats::Refused,
         external_entities: None,
+        startspot: None,
     };
     let mut world =
         World::load(progs, map, &bsp, models()?, options.clone()).map_err(|e| e.to_string())?;

@@ -5,8 +5,9 @@
 use crate::fixtures::{Vector, field, patch, vector, word};
 use crate::{
     Def, Format, FteHeader, FteParts, PROGS_FTE_HEADER_SIZE, PROGS_FTE_SECONDARY16,
-    PROGS_FTE_SECONDARY32, PROGS_FTE32_DEF_SIZE, PROGS_FTE32_STATEMENT_SIZE, PROGS_VERSION_FTE,
-    Progs, ProgsFile, ReadError, Statement, StringSite, TableId, WriteError, write,
+    PROGS_FTE_SECONDARY32, PROGS_FTE32_DEF_SIZE, PROGS_FTE32_STATEMENT_SIZE,
+    PROGS_UHEXEN2_SECONDARY, PROGS_VERSION_FTE, Progs, ProgsFile, ReadError, Statement, StringSite,
+    TableId, WriteError, write,
 };
 
 const OFSFILES: usize = 15;
@@ -71,10 +72,10 @@ fn secondary_versions() {
     assert_eq!(Progs::read(&fte32()).unwrap().format(), Format::Fte32);
 }
 
-// spec PROGS-19.3: any other secondaryversion, such as "UH27" or "KKQW", is unsupported.
+// spec PROGS-19.6: "KKQW" or any other secondaryversion but FTE's and uHexen2's is unsupported.
 #[test]
 fn other_layouts_are_unsupported() {
-    for tag in [*b"UH27", *b"KKQW", [0; 4]] {
+    for tag in [*b"KKQW", *b"UH28", [0; 4]] {
         let mut bytes = fte16();
         let secondaryversion = i32::from_le_bytes(tag);
         patch(&mut bytes, SECONDARYVERSION, secondaryversion);
@@ -83,9 +84,95 @@ fn other_layouts_are_unsupported() {
         assert!(
             error
                 .to_string()
-                .contains("is not FTE's 16-bit or 32-bit layout")
+                .contains("is not FTE's 16-bit or 32-bit layout or uHexen2's")
         );
     }
+    assert_eq!(i32::from_le_bytes(*b"UH27"), PROGS_UHEXEN2_SECONDARY);
+    assert_eq!(PROGS_UHEXEN2_SECONDARY, 0x3732_4855);
+}
+
+/// A uHexen2 file of one statement and one global definition, each past 16 bits but its op and
+/// type.
+fn uhexen2_file() -> ProgsFile {
+    ProgsFile {
+        format: Format::Uhexen2,
+        strings: vec![0, b'x', 0, 0],
+        statements: vec![Statement {
+            op: 0x1234,
+            a: 70_000,
+            b: -3,
+            c: 9,
+        }],
+        global_defs: vec![Def {
+            type_bits: 0x8002,
+            ofs: 70_000,
+            s_name: 1,
+        }],
+        ..ProgsFile::default()
+    }
+}
+
+// spec H2-1.2: uHexen2's layout is version 7 with secondaryversion "UH27", 16-byte statements
+// and 12-byte definitions whose op and type are the high half of the first word, after a zero
+// pad
+// spec PROGS-19.6: "UH27" is read as uHexen2's layout
+#[test]
+fn uhexen2_layout_puts_op_and_type_after_a_pad() {
+    let file = uhexen2_file();
+    let bytes = write(&file).unwrap();
+    assert_eq!(word(&bytes, field::VERSION), 7);
+    assert_eq!(word(&bytes, SECONDARYVERSION), PROGS_UHEXEN2_SECONDARY);
+    let at = |field| usize::try_from(word(&bytes, field)).unwrap();
+    let statement = &bytes[at(field::OFS_STATEMENTS)..][..PROGS_FTE32_STATEMENT_SIZE];
+    assert_eq!(statement[..4], [0, 0, 0x34, 0x12]);
+    assert_eq!(statement[4..8], 70_000_i32.to_le_bytes());
+    assert_eq!(statement[8..12], (-3_i32).to_le_bytes());
+    let def = &bytes[at(field::OFS_GLOBALDEFS)..][..PROGS_FTE32_DEF_SIZE];
+    assert_eq!(def[..4], [0, 0, 0x02, 0x80]);
+    assert_eq!(def[4..8], 70_000_u32.to_le_bytes());
+    let progs = Progs::read(&bytes).unwrap();
+    assert_eq!(progs.format(), Format::Uhexen2);
+    assert_eq!(progs.statements().get(0), Some(file.statements[0]));
+    assert_eq!(progs.global_defs().get(0), Some(file.global_defs[0]));
+    assert!(progs.global_defs().get(0).unwrap().is_save_global());
+}
+
+// spec H2-1.2: the pad is not read, and an op or a type past 16 bits cannot be written
+#[test]
+fn uhexen2_layout_holds_16_bit_ops_and_types() {
+    let mut bytes = write(&uhexen2_file()).unwrap();
+    let statements = usize::try_from(word(&bytes, field::OFS_STATEMENTS)).unwrap();
+    bytes[statements] = 0xff;
+    let defs = usize::try_from(word(&bytes, field::OFS_GLOBALDEFS)).unwrap();
+    bytes[defs + 1] = 0xff;
+    let progs = Progs::read(&bytes).unwrap();
+    assert_eq!(progs.statements().get(0).unwrap().op, 0x1234);
+    assert_eq!(progs.global_defs().get(0).unwrap().type_bits, 0x8002);
+    let wide_op = ProgsFile {
+        statements: vec![Statement {
+            op: 0x1_0000,
+            ..Statement::default()
+        }],
+        ..uhexen2_file()
+    };
+    assert_eq!(
+        write(&wide_op).unwrap_err(),
+        WriteError::StatementOutOfRange { index: 0 }
+    );
+    let wide_type = ProgsFile {
+        global_defs: vec![Def {
+            type_bits: 0x1_0000,
+            ..Def::default()
+        }],
+        ..uhexen2_file()
+    };
+    assert_eq!(
+        write(&wide_type).unwrap_err(),
+        WriteError::DefOutOfRange {
+            table: TableId::GlobalDefs,
+            index: 0
+        }
+    );
 }
 
 // spec PROGS-19.4: version 7 offsets and counts are bounded by the file like version 6.

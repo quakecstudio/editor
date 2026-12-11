@@ -128,9 +128,11 @@ cargo xtask compiler-diff --full <codebase>  # 128 rounds over one codebase (id-
 cargo xtask compiler-diff --functions <codebase>...  # each function of an FTEQCC codebase cut into a program of its own and called alone (DIFF-15)
 cargo xtask compiler-diff --functions <codebase> --shard k/n  # every n-th group from the k-th; --merge <executed.tsv>... holds the shards together to the bar (DIFF-15.10)
 cargo xtask bridge-client <game root>      # qs-engine's client against the real preview host, headless (LibreQuake in CI)
+cargo xtask hexen2-play <install> [--progs <progs.dat>]  # Hexen II in the preview host, headless: a new game with each class, then demo1's exit (L-91; game data, local)
 cargo xtask scenario <file> [--repeat n] [-- <engine words>]  # a scenario in qs-sim, n times, each result the same (SCN-2.5)
 cargo xtask offline <id 1.01 codebase> [--game <dir>]  # the app makes no network request with no provider (Linux: unshare, strace; P4-16)
-cargo xtask sim-diff [--game quakeworld] <route> [--map <name>]... [-- <engine words>]  # qs-sim against id's server, or qwsv, frame by frame (DIFF-16, QW-8.5)
+cargo xtask hexen2 <data dir>             # each Hexen II progs*.dat loads, is refused as Quake's, and lays out its system definitions (L-91)
+cargo xtask sim-diff [--game quakeworld|hexen2] <route> [--map <name>]... [-- <engine words>]  # qs-sim against id's server, qwsv or uHexen2's, frame by frame (DIFF-16, QW-8.5)
 cargo xtask view-diff [--map <name>]... [-- <engine words>]  # the preview host's frames and sound against id's whole engine, every id1 map's start (VIEWDIFF)
 cargo xtask commands [--check]            # regenerate (or check) docs/commands.md from the command registry
 cargo xtask keymap [--check]              # regenerate (or check) docs/keymap.md from the registry and qs-layout's default keys

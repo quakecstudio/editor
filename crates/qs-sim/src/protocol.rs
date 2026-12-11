@@ -2,13 +2,16 @@
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/common.c, MSG_WriteCoord, MSG_WriteAngle, MSG_ReadCoord, MSG_ReadAngle
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/common.c, MSG_WriteCoord16, MSG_WriteCoord24, MSG_WriteCoord, MSG_WriteAngle, MSG_WriteAngle16, MSG_ReadCoord16, MSG_ReadCoord24, MSG_ReadCoord, MSG_ReadAngle, MSG_ReadAngle16
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/msg_io.c, MSG_WriteCoord, MSG_WriteAngle, MSG_WriteAngle16
 
 //! The network protocols the server writes and the client reads (NET-6): id's 15,
-//! FitzQuake's 666 and RMQ's 999, and how each sends a coordinate and an angle.
+//! FitzQuake's 666, RMQ's 999 and Hexen II's 19 (H2-13.1), and how each sends a coordinate and
+//! an angle.
 
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int};
 
@@ -18,6 +21,8 @@ pub const NET_PROTOCOL_VERSION: i32 = 15;
 pub const PROTOCOL_FITZQUAKE: i32 = 666;
 /// `PROTOCOL_RMQ` (NET-6.1).
 pub const PROTOCOL_RMQ: i32 = 999;
+/// `PROTOCOL_RAVEN_112`, Hexen II's `PROTOCOL_VERSION` (H2-13.1).
+pub const H2_PROTOCOL_VERSION: i32 = 19;
 
 /// `svc_spawnbaseline2`, `svc_spawnstatic2` and `svc_spawnstaticsound2` (NET-6.4, NET-6.5).
 pub const SVC_SPAWNBASELINE2: i32 = 42;
@@ -203,6 +208,13 @@ const BYTE_MASK: i32 = 0xff;
 const SHORT_MASK: i32 = 0xffff;
 /// `Q_rint`'s half, the double `0.5` (NET-6.2).
 const HALF_F64: f64 = 0.5;
+/// uHexen2's float constants (H2-13.1): `f * 8.0f`, `256.0f/360.0f`, `65536.0f/360.0f` and the
+/// `0.5f` it rounds with.
+const RAVEN_COORD_SCALE: f32 = 8.0;
+const RAVEN_BYTE_STEPS: f32 = 256.0;
+const RAVEN_SHORT_STEPS: f32 = 65536.0;
+const RAVEN_TURN: f32 = 360.0;
+const RAVEN_HALF: f32 = 0.5;
 
 /// Which protocol a server speaks, `sv.protocol` (NET-6.1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -214,6 +226,9 @@ pub enum ProtocolVersion {
     FitzQuake,
     /// 999, RMQ's, with its protocol flags.
     Rmq,
+    /// 19, uHexen2's `PROTOCOL_RAVEN_112`, the one a Hexen II server speaks (H2-13.1). No
+    /// Quake client takes it.
+    Hexen2,
 }
 
 impl ProtocolVersion {
@@ -224,6 +239,7 @@ impl ProtocolVersion {
             Self::NetQuake => NET_PROTOCOL_VERSION,
             Self::FitzQuake => PROTOCOL_FITZQUAKE,
             Self::Rmq => PROTOCOL_RMQ,
+            Self::Hexen2 => H2_PROTOCOL_VERSION,
         }
     }
 
@@ -333,6 +349,11 @@ impl Protocol {
         version: ProtocolVersion::Rmq,
         flags: ProtocolFlags::INT32_COORD.with(ProtocolFlags::SHORT_ANGLE),
     };
+    /// Hexen II's 19 (H2-13.1).
+    pub const HEXEN2: Self = Self {
+        version: ProtocolVersion::Hexen2,
+        flags: ProtocolFlags::NONE,
+    };
 
     /// The protocol `version` with `flags`; flags only mean something to 999, and are none
     /// for the others.
@@ -340,10 +361,12 @@ impl Protocol {
     pub const fn new(version: ProtocolVersion, flags: ProtocolFlags) -> Self {
         match version {
             ProtocolVersion::Rmq => Self { version, flags },
-            ProtocolVersion::NetQuake | ProtocolVersion::FitzQuake => Self {
-                version,
-                flags: ProtocolFlags::NONE,
-            },
+            ProtocolVersion::NetQuake | ProtocolVersion::FitzQuake | ProtocolVersion::Hexen2 => {
+                Self {
+                    version,
+                    flags: ProtocolFlags::NONE,
+                }
+            }
         }
     }
 
@@ -385,6 +408,9 @@ impl Protocol {
         if self.is_netquake() {
             return WireCoord::Short(float_to_int(f * COORD16_SCALE));
         }
+        if self.version == ProtocolVersion::Hexen2 {
+            return WireCoord::Short(raven_round(f * RAVEN_COORD_SCALE));
+        }
         if self.flags.has(ProtocolFlags::FLOAT_COORD) {
             WireCoord::Float(f)
         } else if self.flags.has(ProtocolFlags::INT32_COORD) {
@@ -411,6 +437,9 @@ impl Protocol {
                     .wrapping_div(ID_FULL_TURN)
                     & BYTE_MASK,
             );
+        }
+        if self.version == ProtocolVersion::Hexen2 {
+            return WireAngle::Byte(raven_round(f * (RAVEN_BYTE_STEPS / RAVEN_TURN)) & BYTE_MASK);
         }
         if self.flags.has(ProtocolFlags::FLOAT_ANGLE) {
             WireAngle::Float(f)
@@ -443,11 +472,26 @@ impl Protocol {
     /// `Q_rint(f * 65536.0 / 360.0) & 65535` as a short.
     #[must_use]
     pub fn angle16(self, f: f32) -> WireAngle {
+        if self.version == ProtocolVersion::Hexen2 {
+            return WireAngle::Short(
+                raven_round(f * (RAVEN_SHORT_STEPS / RAVEN_TURN)) & SHORT_MASK,
+            );
+        }
         if self.flags.has(ProtocolFlags::FLOAT_ANGLE) {
             WireAngle::Float(f)
         } else {
             WireAngle::Short(angle16_steps(f))
         }
+    }
+}
+
+/// uHexen2's rounding (H2-13.1), all in floats: `(int)(x + 0.5f)` when `x >= 0`, else
+/// `(int)(x - 0.5f)`.
+fn raven_round(x: f32) -> i32 {
+    if x >= 0.0 {
+        float_to_int(x + RAVEN_HALF)
+    } else {
+        float_to_int(x - RAVEN_HALF)
     }
 }
 
@@ -473,6 +517,7 @@ pub fn q_rint_f64(x: f64) -> i32 {
     }
 }
 
+pub mod hexen2;
 pub mod quakeworld;
 
 #[cfg(test)]

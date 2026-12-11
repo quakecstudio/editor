@@ -74,6 +74,22 @@ pub struct SceneEntity {
     /// Its alpha and scale, as the server sent them (CLIENT-9.3, CLIENT-9.4).
     pub alpha: EntAlpha,
     pub scale: EntScale,
+    /// Hexen II's looks, `None` for Quake's entities.
+    pub looks: Option<DrawLooks>,
+}
+
+/// Hexen II's `entity_t` looks: `scale`, `drawflags`, `abslight` and `colorshade`, each an
+/// `int` but the colour shade.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DrawLooks {
+    /// A hundredth of the model's size, 0 read as 100.
+    pub scale: i32,
+    /// The `DRF_*`, `MLS_*` and `SCALE_*` bits.
+    pub drawflags: i32,
+    /// The light of `MLS_ABSLIGHT`, of 255.
+    pub abslight: i32,
+    /// The colormap byte; 0 draws the model in its own or its player's colours.
+    pub colorshade: u8,
 }
 
 /// A dynamic light, `dlight_t` (CLIENT-5.7).
@@ -104,13 +120,48 @@ impl Default for DynamicLight {
 /// lordhavoc`": the colour `CL_AllocDlight` gives every light (CLIENT-5.8).
 pub const WHITE_LIGHT: [f32; 3] = [1.0; 3];
 
-/// A particle to draw (PART-3.2).
+/// A particle to draw (PART-3.2, H2-19.12).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SceneParticle {
     /// Its origin.
     pub origin: [f32; 3],
-    /// Its palette colour.
+    /// Its colour, in the table its shade names.
     pub color: u8,
+    /// Which table the colour is of.
+    pub shade: ParticleShade,
+    /// Its shape.
+    pub sprite: ParticleSprite,
+}
+
+/// The table a particle's colour is of (H2-19.12).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ParticleShade {
+    /// The palette, `d_8to24table`.
+    #[default]
+    Palette,
+    /// Hexen II's colours 256 to 511, `d_8to24TranslucentTable`.
+    Translucent,
+}
+
+/// Which particle texture a frame's particles are drawn with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ParticleTexture {
+    /// GLQuake's 8 by 8 dot, the whole texture to each particle (PART-3.2).
+    #[default]
+    Quake,
+    /// Hexen II's 16 by 16 dot and flakes, a corner of it to each particle (H2-19.13).
+    Hexen2,
+}
+
+/// A particle's shape (H2-19.12).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ParticleSprite {
+    /// The dot: Quake's whole texture, or Hexen II's first corner of it.
+    #[default]
+    Dot,
+    /// A Hexen II snowflake of this `count`, whose tenth is its scale and which picks its
+    /// flake.
+    Flake(u8),
 }
 
 /// A frame's scene.
@@ -132,12 +183,16 @@ pub struct Scene {
     pub weapon_poses: Option<PoseBlend>,
     /// The weapon's alpha, `cl.viewent.alpha` (CLIENT-9.6).
     pub weapon_alpha: EntAlpha,
+    /// Hexen II's `cl.viewent` looks: its draw flags and colour shade; `None` for Quake.
+    pub weapon_looks: Option<DrawLooks>,
     /// The blend over the view, RGBA (VIEW-4.6).
     pub blend: [f32; 4],
     /// The live dynamic lights (CLIENT-5.7).
     pub lights: Vec<DynamicLight>,
     /// The live particles (PART-3).
     pub particles: Vec<SceneParticle>,
+    /// The texture they are drawn with.
+    pub particle_texture: ParticleTexture,
     /// Each light style's string (CLIENT-1.4, REND-5), empty when unset.
     pub lightstyles: Vec<Vec<u8>>,
     /// Each client slot's colours, shirt high and trousers low, `cl.scores[i].colors`
@@ -158,6 +213,21 @@ pub enum Wearing {
     /// texture, `playertextures + i`, as `R_TranslatePlayerSkin` last made it; the model's own
     /// skin while it has made none.
     Textures(Vec<Option<PlayerTexture>>),
+    /// Hexen II's (H2-22.9): a player's entity, 1 to `maxclients`, with a colormap, of one of
+    /// the class models, draws its slot's class skin in its [`Scene::colors`]; `None` for a
+    /// slot of class 0, which `CL_NewTranslation` leaves untranslated.
+    Classes(Vec<Option<ClassSkin>>),
+}
+
+/// A Hexen II player's skin as `R_TranslatePlayerSkin` makes it (H2-22.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClassSkin {
+    /// `cl.scores[playernum].playerclass`, whose `color_offsets[playerclass-1]` the colours
+    /// are translated by, 1 on.
+    pub class: u8,
+    /// Which class's `player_8bit_texels` it is drawn from, 1 to 5: its own class within the
+    /// classes the game has, else 1.
+    pub texels: u8,
 }
 
 /// Which of `R_TranslatePlayerSkin`'s uploads a texture is, a new one each time it runs

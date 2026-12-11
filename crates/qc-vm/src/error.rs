@@ -13,6 +13,8 @@
 
 use core::fmt;
 
+use qc_progs::hexen2_opcode::Hexen2Opcode;
+
 /// One frame of the QuakeC stack trace id's `PR_StackTrace` prints, innermost first.
 ///
 /// Implements VM-19.1: `PR_StackTrace` prints each active function as `<file> : <function>`,
@@ -94,8 +96,32 @@ pub enum ErrorKind {
         opcode: u32,
     },
     /// `assignment to world entity` (VM-12.2): `ADDRESS` on the world while the server is
-    /// active.
+    /// active; Hexen II's `THINKTIME` too (H2-3.6).
     AssignmentToWorld,
+    /// `Bad builtin call number <n>` (H2-3.2): Hexen II's [`Self::BadBuiltin`], which prints
+    /// the number.
+    BadBuiltinNumber {
+        /// The builtin number, `-first_statement`.
+        number: i32,
+    },
+    /// `EnterFunction: locals stack overflow` (H2-3.2): Hexen II's
+    /// [`Self::LocalsStackOverflow`], named after the function that raises it.
+    EnterFunctionLocalsOverflow,
+    /// `array index out of bounds: <i>` (H2-3.9): a `FETCH_GBL` index below 0 or above the
+    /// array's last.
+    ArrayIndexOutOfBounds {
+        /// The index, `(int)b`.
+        index: i32,
+    },
+    /// `<opcode> not done yet!` (H2-3.10): a `SWITCH` other than `OP_SWITCH_F`.
+    SwitchNotDone {
+        /// The opcode.
+        opcode: Hexen2Opcode,
+    },
+    /// `caserange fucked!` (H2-3.10): `OP_CASERANGE` with no `OP_SWITCH_F` before it in the run.
+    CaseRangeWithoutSwitch,
+    /// `fucked case!` (H2-3.10): `OP_CASE` with no `OP_SWITCH_F` before it in the run.
+    CaseWithoutSwitch,
     /// A divergence where id's C is undefined and this spec fixes an error (VM-19.7). The
     /// message is this VM's own.
     Divergence(Divergence),
@@ -169,6 +195,12 @@ impl ErrorKind {
             | Self::BadBuiltin
             | Self::BadOpcode { .. }
             | Self::AssignmentToWorld
+            | Self::BadBuiltinNumber { .. }
+            | Self::EnterFunctionLocalsOverflow
+            | Self::ArrayIndexOutOfBounds { .. }
+            | Self::SwitchNotDone { .. }
+            | Self::CaseRangeWithoutSwitch
+            | Self::CaseWithoutSwitch
             | Self::Divergence(_)
             | Self::Builtin { .. } => true,
         }
@@ -188,6 +220,12 @@ impl ErrorKind {
             | Self::BadBuiltin
             | Self::BadOpcode { .. }
             | Self::AssignmentToWorld
+            | Self::BadBuiltinNumber { .. }
+            | Self::EnterFunctionLocalsOverflow
+            | Self::ArrayIndexOutOfBounds { .. }
+            | Self::SwitchNotDone { .. }
+            | Self::CaseRangeWithoutSwitch
+            | Self::CaseWithoutSwitch
             | Self::Divergence(_)
             | Self::Builtin { .. }
             | Self::Host { .. }
@@ -207,6 +245,16 @@ impl fmt::Display for ErrorKind {
             Self::BadBuiltin => f.write_str("Bad builtin call number"),
             Self::BadOpcode { opcode } => write!(f, "Bad opcode {opcode}"),
             Self::AssignmentToWorld => f.write_str("assignment to world entity"),
+            Self::BadBuiltinNumber { number } => write!(f, "Bad builtin call number {number}"),
+            Self::EnterFunctionLocalsOverflow => {
+                f.write_str("EnterFunction: locals stack overflow")
+            }
+            Self::ArrayIndexOutOfBounds { index } => {
+                write!(f, "array index out of bounds: {index}")
+            }
+            Self::SwitchNotDone { opcode } => write!(f, "{} not done yet!", opcode.name()),
+            Self::CaseRangeWithoutSwitch => f.write_str("caserange fucked!"),
+            Self::CaseWithoutSwitch => f.write_str("fucked case!"),
             Self::Divergence(divergence) => write!(f, "{divergence}"),
             Self::Builtin { message } | Self::Host { message } | Self::Fatal { message } => {
                 f.write_str(message)
@@ -268,6 +316,12 @@ pub enum Divergence {
     },
     /// VM-17.4: `STATE`'s `self` does not name an edict.
     StateSelf,
+    /// H2-3.5: `CSTATE`'s or `CWSTATE`'s `self` does not name an edict.
+    CycleSelf,
+    /// H2-3.6: `THINKTIME`'s entity does not name an edict.
+    ThinktimeEntity,
+    /// H2-3.7: a `RAND` opcode ran on a host with no `rand()`.
+    NoRand,
 }
 
 impl Divergence {
@@ -285,6 +339,9 @@ impl Divergence {
             Self::UnregisteredBuiltin { .. } => "VM-14.7",
             Self::NegativeLocals { .. } => "VM-15.6",
             Self::StateSelf => "VM-17.4",
+            Self::CycleSelf => "H2-3.5",
+            Self::ThinktimeEntity => "H2-3.6",
+            Self::NoRand => "H2-3.7",
         }
     }
 }
@@ -308,7 +365,9 @@ impl fmt::Display for Divergence {
             Self::CallOutOfRange { index } => write!(f, "call function index {index} out of range"),
             Self::UnregisteredBuiltin { number } => write!(f, "no builtin {number} is registered"),
             Self::NegativeLocals { locals } => write!(f, "function locals {locals} is negative"),
-            Self::StateSelf => f.write_str("self does not name an edict"),
+            Self::StateSelf | Self::CycleSelf => f.write_str("self does not name an edict"),
+            Self::ThinktimeEntity => f.write_str("entity value does not name an edict"),
+            Self::NoRand => f.write_str("the host has no rand()"),
         }?;
         write!(f, " ({})", self.statement())
     }

@@ -21,6 +21,7 @@
 //! The behaviour is specified in `docs/spec/filesystem.md` (FS-1 to FS-5); archives are
 //! `qs-pak` (`docs/spec/pak.md`) and `gfx.wad` is checked with `qs-wad` (WAD-1.4).
 
+mod hexen2;
 mod host;
 mod quakeworld;
 pub mod zip;
@@ -39,6 +40,7 @@ use qs_pak::{Pak, PakError};
 use qs_wad::{Wad, WadError};
 use zip::Zip;
 
+pub use hexen2::{H2_GAMENAME, H2_MISSION_PACK, Hexen2Edition, Hexen2Error, MissionPack};
 pub use host::{DirEntry, EntryKind, HostFs, StdFs, find_entry};
 use host::{components, resolve};
 pub use quakeworld::{QW_GAMENAME, is_single_filename};
@@ -111,6 +113,8 @@ pub enum VfsError {
         /// What was wrong.
         error: WadError,
     },
+    /// Hexen II's search path could not be built (H2-8).
+    Hexen2(Hexen2Error),
     /// A loose file was found but could not be read.
     Io {
         /// The file's host path.
@@ -131,6 +135,7 @@ impl fmt::Display for VfsError {
             }
             Self::WadNotFound { name } => write!(f, "W_LoadWadFile: couldn't load {name}"),
             Self::Wad { name, error } => write!(f, "Wad file {name} {error}"),
+            Self::Hexen2(error) => error.fmt(f),
             Self::Io { path, kind } => write!(f, "{} could not be read: {kind}", path.display()),
         }
     }
@@ -306,6 +311,23 @@ pub struct Vfs<H> {
     modified: bool,
     proghack: bool,
     registered: bool,
+    /// Whose lookup rules [`Vfs::find`] follows.
+    rules: Rules,
+    /// Hexen II's edition, `None` for Quake's games (H2-8.7).
+    edition: Option<Hexen2Edition>,
+    /// Whether Hexen II's mission pack was added (H2-8.8).
+    mission_pack: MissionPack,
+}
+
+/// Whose engine's lookup [`Vfs::find`] follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rules {
+    /// id's `COM_FindFile`: the first of two entries of one name (PAK-2.11), and the
+    /// shareware rule (FS-3.4).
+    Quake,
+    /// uHexen2's `FS_OpenFile`: the last of two entries of one name, and no shareware rule
+    /// (H2-8.4).
+    Hexen2,
 }
 
 /// Whether the game is the full one or the shareware episode (FS-4.2).
@@ -326,6 +348,48 @@ impl Registration {
         match self {
             Self::Shareware => "0",
             Self::Registered => "1",
+        }
+    }
+}
+
+/// The edition the search path holds, as the settings the engine leaves for QuakeC report it:
+/// Quake's `registered` (FS-4.5), or Hexen II's `registered` and `oem` (H2-8.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameEdition {
+    /// Quake's full game or shareware episode.
+    Quake(Registration),
+    /// One of Hexen II's editions, with or without the mission pack.
+    Hexen2 {
+        /// The edition `data1`'s paks make (H2-8.7).
+        edition: Hexen2Edition,
+        /// Whether the search path holds Portal of Praevus (H2-8.8).
+        mission_pack: MissionPack,
+    },
+}
+
+impl Default for GameEdition {
+    fn default() -> Self {
+        Self::Quake(Registration::default())
+    }
+}
+
+impl GameEdition {
+    /// The settings it sets, each a name and its text (FS-4.5, H2-8.7).
+    #[must_use]
+    pub fn settings(self) -> Vec<(&'static str, &'static str)> {
+        match self {
+            Self::Quake(registration) => vec![("registered", registration.cvar())],
+            Self::Hexen2 { edition, .. } => edition.cvars().to_vec(),
+        }
+    }
+
+    /// Whether the search path holds Hexen II's mission pack, uHexen2's `GAME_PORTALS`
+    /// (H2-8.8); never for Quake.
+    #[must_use]
+    pub const fn mission_pack(self) -> MissionPack {
+        match self {
+            Self::Quake(_) => MissionPack::Absent,
+            Self::Hexen2 { mission_pack, .. } => mission_pack,
         }
     }
 }
@@ -358,6 +422,9 @@ impl<H: HostFs> Vfs<H> {
             modified: false,
             proghack: false,
             registered: true,
+            rules: Rules::Quake,
+            edition: None,
+            mission_pack: MissionPack::Absent,
         };
         vfs.com_init_filesystem(&args, default_basedir)?;
         vfs.com_check_registered()?;
@@ -488,6 +555,19 @@ impl<H: HostFs> Vfs<H> {
         }
     }
 
+    /// The edition the search path holds: Hexen II's when it was built by [`Vfs::hexen2`]
+    /// (H2-8.7), else Quake's registration (FS-4.2).
+    #[must_use]
+    pub const fn edition(&self) -> GameEdition {
+        match self.edition {
+            Some(edition) => GameEdition::Hexen2 {
+                edition,
+                mission_pack: self.mission_pack,
+            },
+            None => GameEdition::Quake(self.registration()),
+        }
+    }
+
     /// Implements FS-4: the lookup of `gfx/pop.lmp` runs as registered (FS-4.1).
     fn com_check_registered(&mut self) -> Result<(), VfsError> {
         let pop = self.load(FS_POP_PATH.as_bytes())?;
@@ -571,12 +651,15 @@ impl<H: HostFs> Vfs<H> {
         let loose = self.loose_components(name);
         for (index, element) in self.elements.iter().enumerate().skip(start) {
             let location = match element {
-                Element::Archive(archive) => archive
-                    .pak
-                    .entries()
-                    .iter()
-                    .position(|entry| entry.name() == name)
-                    .map(Location::Entry),
+                Element::Archive(archive) => {
+                    let mut entries = archive.pak.entries().iter();
+                    let named = |entry: &qs_pak::Entry| entry.name() == name;
+                    match self.rules {
+                        Rules::Quake => entries.position(named),
+                        Rules::Hexen2 => entries.rposition(named),
+                    }
+                    .map(Location::Entry)
+                }
                 Element::Directory(directory) => loose.as_ref().and_then(|parts| {
                     let mut all: Vec<&str> =
                         directory.components.iter().map(String::as_str).collect();
@@ -600,7 +683,7 @@ impl<H: HostFs> Vfs<H> {
     /// has a `..` component (FS-3.8), or when it is not UTF-8.
     fn loose_components<'a>(&self, name: &'a [u8]) -> Option<Vec<&'a str>> {
         let has_separator = name.iter().any(|&b| b == b'/' || b == b'\\');
-        if !self.registered && has_separator {
+        if self.rules == Rules::Quake && !self.registered && has_separator {
             return None;
         }
         let name = core::str::from_utf8(name).ok()?;

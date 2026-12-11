@@ -27,6 +27,11 @@ mod anorm_dots;
 mod camera;
 mod flat;
 mod gpu;
+mod hexen2;
+pub use hexen2::{
+    ClassKey, Facing, GlowSetting, GlowVertex, Glows, ModelGame, SkinBlend, SkinUpload, Stretch,
+    Turn,
+};
 mod look;
 mod md5;
 mod mesh;
@@ -49,7 +54,7 @@ pub use gpu::{
     AliasDraw, Assets, EditorCallback, EditorRenderer, EntityPass, FlatBlend, FlatDraw, FlatFrame,
     FlatVertex, Fog, GameCallback, GameRenderer, MapCallback, MapRenderer, ModelDepth, ModelFrame,
     ModelPlacement, PlayerSkin, PlayerSlot, Rows, SecondView, SkinKey, SkinLevels, SpriteDraw,
-    SpriteFrame, View, ViewRect, ViewSetup,
+    SpriteFrame, SpritePass, View, ViewRect, ViewSetup,
 };
 pub use look::{Canvases, FovAdapt, Look};
 pub use md5::Md5Model;
@@ -58,7 +63,7 @@ pub use mesh::{
     MeshBuilder, MeshError, ModelIndex, Palette, Placement, Surface, TextureIndex, Vertex, frame,
 };
 pub use offscreen::{Offscreen, OffscreenError, Pixels};
-pub use particles::ParticleVertex;
+pub use particles::{ParticleFrame, ParticleVertex};
 pub use pick::Hit;
 pub use picture::PictureFormat;
 pub use play::{FogState, Pics, Play, PlayError, PlayerColors, ReadPixels, Stamps};

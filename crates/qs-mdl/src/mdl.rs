@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/model.c, Mod_LoadAliasModel, Mod_LoadAliasSkin, Mod_LoadAliasSkinGroup, Mod_LoadAliasFrame, Mod_LoadAliasGroup
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/anorms.h, r_avertexnormals
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/gl_model.c, Mod_LoadAliasModel, Mod_LoadAliasFrame, Mod_LoadAliasGroup, R_AliasTransformVector
 
 //! Alias models: id's `.mdl` files, read as `Mod_LoadAliasModel` reads them (MDL-1 to MDL-5).
 
@@ -79,6 +81,11 @@ pub const MDL_FRAME_GROUP: i32 = 1;
 pub const MDL_FRAME_HEADER_SIZE: usize = 24;
 /// Bytes in a frame's name, `daliasframe_t`'s `name[16]` (MDL-5.2).
 pub const MDL_FRAME_NAME_SIZE: usize = 16;
+/// What Hexen II's GL loader starts its bounds from, `aliasmins[i] = 32768` and
+/// `aliasmaxs[i] = -32768` (H2-10.5).
+pub const MDL_H2_BOUNDS_START: f32 = 32768.0;
+/// How far Hexen II's GL loader widens its bounds on each side, `aliasmins[i] - 10` (H2-10.5).
+pub const MDL_H2_BOUNDS_MARGIN: f32 = 10.0;
 /// Bytes in a frame group's header, `sizeof(daliasgroup_t)` (MDL-5.4).
 pub const MDL_GROUP_HEADER_SIZE: usize = 12;
 /// Entries in the renderer's normal table, `NUMVERTEXNORMALS` (MDL-5.3).
@@ -812,6 +819,39 @@ impl<'a> Mdl<'a> {
     #[must_use]
     pub const fn bounds(&self) -> ([f32; 3], [f32; 3]) {
         ([-16.0; 3], [16.0; 3])
+    }
+
+    /// Hexen II's bounds of the model, `mins` then `maxs`, as uHexen2's GL loader keeps them
+    /// (`gl_model.c`, `Mod_LoadAliasModel`): every vertex of every pose, a group's frames
+    /// included, placed by [`Mdl::position`], from [`MDL_H2_BOUNDS_START`], widened by
+    /// [`MDL_H2_BOUNDS_MARGIN`] on each side. Implements H2-10.5.
+    #[must_use]
+    pub fn hexen2_bounds(&self) -> ([f32; 3], [f32; 3]) {
+        let mut mins: [f32; 3] = std::array::from_fn(|_| MDL_H2_BOUNDS_START);
+        let mut maxs: [f32; 3] = std::array::from_fn(|_| -MDL_H2_BOUNDS_START);
+        let poses = self.frames.iter().flat_map(|entry| match entry {
+            MdlFrameEntry::Single(frame) => std::slice::from_ref(frame),
+            MdlFrameEntry::Group { frames, .. } => frames.as_slice(),
+        });
+        let verts = usize::try_from(self.header.numverts).unwrap_or(0);
+        for pose in poses {
+            for vertex in (0..verts).map_while(|index| pose.vertex(index)) {
+                let out = self.position(vertex);
+                for ((min, max), value) in mins.iter_mut().zip(maxs.iter_mut()).zip(out) {
+                    // H2-10.5: `if (aliasmins[i] > out[i]) aliasmins[i] = out[i];`.
+                    if *min > value {
+                        *min = value;
+                    }
+                    if *max < value {
+                        *max = value;
+                    }
+                }
+            }
+        }
+        (
+            mins.map(|min| min - MDL_H2_BOUNDS_MARGIN),
+            maxs.map(|max| max + MDL_H2_BOUNDS_MARGIN),
+        )
     }
 
     /// A vertex's position in the model: `v * scale + scale_origin` on each axis, in single

@@ -454,6 +454,28 @@ fn stopping_scans_the_first_eight_channels() {
     assert_eq!(mixer.channels()[7].end, 0);
 }
 
+// spec H2-18.13: Hexen II's S_UpdateSoundPos moves the first dynamic channel, past the
+// ambients, playing on the entity's channel, a later one too, and no other
+#[test]
+fn hexen2_moves_a_playing_sound() {
+    let (mut mixer, mut table, beep, _, _) = fixture();
+    let mut rand = Fixed(vec![]);
+    for entity in 2..=9 {
+        mixer
+            .start_sound(&mut table, &mut rand, start(entity, 1, beep, [0.0; 3]))
+            .unwrap();
+    }
+    let ambient = mixer.channels()[0];
+    mixer.update_sound_pos(SoundEntity::new(9), 1, [8.0, 16.0, 24.0]);
+    assert_eq!(mixer.channels()[11].origin, [8.0, 16.0, 24.0]);
+    mixer.update_sound_pos(SoundEntity::new(2), 2, [1.0; 3]);
+    mixer.update_sound_pos(ambient.entnum, ambient.entchannel, [1.0; 3]);
+    assert_eq!(mixer.channels()[0], ambient, "the ambients are not scanned");
+    for channel in &mixer.channels()[..11] {
+        assert_eq!(channel.origin, [0.0; 3], "no other channel moves");
+    }
+}
+
 // spec SND-2.7: a local sound plays on the view entity, channel -1, at full volume
 #[test]
 fn a_local_sound_is_the_view_entity_s() {

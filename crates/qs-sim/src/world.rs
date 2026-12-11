@@ -4,6 +4,7 @@
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2007-2008 Kristian Duske
 // Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_main.c, SV_SpawnServer, SV_SaveSpawnparms
@@ -13,6 +14,9 @@
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/host.c, Host_Init, Host_ServerFrame
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/sv_main.c, SV_Init, SV_SpawnServer
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_main.c, CL_SignonReply
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_main.c, SV_SaveSpawnparms, SV_SpawnServer
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/cl_main.c, CL_SignonReply
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/host_cmd.c, Host_Spawn_f
 
 //! A map's world: the progs' VM with a map's entities spawned in it, as `SV_SpawnServer` spawns
 //! them (EDICT-4.1, EDICT-8, EDICT-11.4), and what each entity in use shows.
@@ -26,12 +30,12 @@ use qc_builtins::info::{InfoString, InfoTable};
 use qc_builtins::mock::{Cvars, EngineProfile, LevelState, Rng, SetString};
 use qc_edict::system::SystemDefs;
 use qc_edict::{Allocation, EdictNumber};
-use qc_progs::{Game, Progs};
+use qc_progs::{Definitions, Game, Progs};
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::{double_to_float, float_to_int};
 use qc_vm::{Machine, NoObserver, Observer, RunError, ServerState};
 use qs_bsp::Bsp;
-use qs_vfs::Registration;
+use qs_vfs::GameEdition;
 use std::collections::{BTreeMap, BTreeSet};
 
 use self::quakeworld::{KeptClients, Reconnect};
@@ -51,16 +55,20 @@ use crate::physics::quakeworld::{ModelChecks, QuakeWorldServer};
 use crate::protocol::{EntAlpha, Protocol, ProtocolVersion};
 use crate::rerelease::BuiltinTable;
 use crate::settings::{
-    ARCHIVED, QUAKEWORLD_ARCHIVED, QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION, registered_settings,
-    server_settings,
+    ARCHIVED, HEXEN2_ARCHIVED, QUAKEWORLD_ARCHIVED, QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION,
+    registered_settings, server_settings,
 };
+use qc_builtins::hexen2_strings::HostStrings;
 use qc_builtins::localization::Localization;
 use qs_bytes::crc::crc_block;
 
 use crate::spawn::{
-    self, Deathmatch, EdictPlace, FieldDef, Inhibit, LoadError, ParseRules, Parser, SpawnError,
-    SpawnHost, Token,
+    self, Deathmatch, EdictPlace, FieldDef, Hexen2Play, Inhibit, LoadError, MusicKey, ParseRules,
+    Parser, PlayerClass, SpawnError, SpawnHost, Token, ftoi,
 };
+
+/// `info_mask2 = 0x80000000` for a new deathmatch, `Host_Map_f` (H2-13.14).
+const H2_DEATHMATCH_OBJECTIVES: u32 = 0x8000_0000;
 
 /// `MAP_START_TIME` (EDICT-8.1): the server's clock while the map's entities spawn.
 const MAP_START_TIME: f64 = 1.0;
@@ -86,6 +94,8 @@ pub enum WorldError {
     Frame(RunError),
     /// QuakeWorld's server found no such model to check, which crashes id's (QW-13.8).
     MissingModel(&'static str),
+    /// Hexen II's level states could not be written to or read from the hub (H2-16.7).
+    Hub(SaveError),
 }
 
 impl core::fmt::Display for WorldError {
@@ -100,6 +110,7 @@ impl core::fmt::Display for WorldError {
             Self::MissingModel(name) => {
                 write!(f, "QuakeWorld's server cannot start without {name}")
             }
+            Self::Hub(error) => write!(f, "{error}"),
         }
     }
 }
@@ -178,6 +189,12 @@ pub struct World {
     carried: Option<SpawnParms>,
     /// The map's name, `sv.name`.
     map: String,
+    /// Hexen II's `sv.startspot` (H2-16.1): empty for none.
+    startspot: String,
+    /// What Hexen II keeps between the levels of a unit (H2-16.7).
+    hub: hub::Hub,
+    /// The clients' state each client is restored from as it enters (H2-16.7).
+    arriving: Option<hub::Arriving>,
     /// The edict each of the map's entities became, for the editor's live edits (MAP-12).
     map_entities: map_entities::MapEntities,
     /// The map's entities waiting to spawn, from [`World::prepare`] until
@@ -222,15 +239,18 @@ pub struct LoadOptions {
     /// The rerelease's localized strings, from `localization/loc_english.txt`; with none the
     /// builtins send their text as id's engine does (RRE-1.6).
     pub localization: Localization,
+    /// Hexen II's `strings.txt`, which the host loads for each new map after the progs
+    /// (H2-6.1); empty for the other games.
+    pub host_strings: HostStrings,
     /// The builtin table, as [`crate::rerelease::patch_builtins`] chose it for the progs
     /// (RRE-4.2).
     pub builtins: BuiltinTable,
     /// What the level the player left carries into this one, `None` for a new game
     /// (PHYS-10.4).
     pub carried: Option<SpawnParms>,
-    /// Whether the install is the full game, which sets the `registered` setting the progs
-    /// read (FS-4.5).
-    pub registration: Registration,
+    /// The install's edition, whose settings the progs read: `registered` (FS-4.5), and for
+    /// Hexen II `oem` (H2-8.7).
+    pub edition: GameEdition,
     /// What the last level's host had, kept for this one: `None` for a new game, where the
     /// random source starts at 1 and the settings at their defaults (MOVE-6.3, PHYS-12.3).
     pub host: Option<HostState>,
@@ -275,6 +295,9 @@ pub struct LoadOptions {
     /// map's (BSP-19.1, BSP-19.2), which Quake's server spawns in place of the entity lump while
     /// `external_ents` is set; `None` for no such file.
     pub external_entities: Option<Vec<u8>>,
+    /// Hexen II's `sv.startspot`, the spot `changelevel <map> <spot>` names for the next
+    /// level (H2-16.1); `None` for none, an empty string to the progs.
+    pub startspot: Option<String>,
 }
 
 /// Room past id's limits in a world, for `map.budget` to count a map past them (EDICT-1.10,
@@ -303,6 +326,11 @@ pub struct HostState {
     protocol: ProtocolVersion,
     /// QuakeWorld's server clocks and `svs.spawncount` (QW-7.1).
     quakeworld: QuakeWorldServer,
+    /// Hexen II's levels and clients kept between the levels of a unit (H2-16.7).
+    hub: hub::Hub,
+    /// Hexen II's `info_mask` and `info_mask2`, host globals a level change keeps; `None`
+    /// for a new game, whose `Host_Map_f` sets them (H2-13.14, H2-16.8).
+    objectives: Option<[u32; 2]>,
 }
 
 impl HostState {
@@ -331,10 +359,25 @@ pub enum Signon {
 /// A command the progs leave for the host with `localcmd` or `changelevel`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostCommand {
-    /// `changelevel <map>`: the next level (PHYS-10.4).
-    Changelevel(String),
-    /// `restart`: this level again, as single player's `respawn` asks (PHYS-10.6).
-    Restart,
+    /// `changelevel <map>`: the next level (PHYS-10.4); in Hexen II `changelevel <map>
+    /// [<spot>]`, a new unit, with the start spot it names (H2-16.6).
+    Changelevel {
+        /// The next level's map.
+        map: String,
+        /// Hexen II's start spot; `None` for none.
+        spot: Option<String>,
+    },
+    /// Hexen II's `changelevel2 <map> [<spot>]`: a level of the same unit, whose state is
+    /// kept (H2-16.6).
+    Changelevel2 {
+        /// The next level's map.
+        map: String,
+        /// The start spot; `None` for none.
+        spot: Option<String>,
+    },
+    /// `restart`: this level again, as single player's `respawn` asks (PHYS-10.6); Hexen II's
+    /// `restart restore` from the level's kept state (H2-16.6).
+    Restart(RestartFrom),
     /// `map <map>`: a new game on the map, carrying nothing (PHYS-13.6).
     Map(String),
     /// `save <name>`: the game saved as `<name>.sav` (PHYS-10.5, PHYS-13.6).
@@ -349,13 +392,41 @@ impl core::fmt::Display for HostCommand {
     /// The command as the console reads it.
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Changelevel(map) => write!(f, "changelevel {map}"),
-            Self::Restart => f.write_str("restart"),
+            Self::Changelevel { map, spot } => write_level(f, "changelevel", map, spot.as_deref()),
+            Self::Changelevel2 { map, spot } => {
+                write_level(f, "changelevel2", map, spot.as_deref())
+            }
+            Self::Restart(RestartFrom::Map) => f.write_str("restart"),
+            Self::Restart(RestartFrom::Saved) => f.write_str("restart restore"),
             Self::Map(map) => write!(f, "map {map}"),
             Self::Save(name) => write!(f, "save {name}"),
             Self::Load(name) => write!(f, "load {name}"),
             Self::Quit => f.write_str("quit"),
         }
+    }
+}
+
+/// What `restart` starts the level from (PHYS-10.6, H2-16.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestartFrom {
+    /// The map, spawned again.
+    Map,
+    /// Hexen II's `restart restore`: the level's kept state, `LoadGamestate (mapname,
+    /// startspot, 3)`, or the map when there is none.
+    Saved,
+}
+
+/// A level command as the console reads it: its name, the map and a start spot if any.
+fn write_level(
+    f: &mut core::fmt::Formatter<'_>,
+    command: &str,
+    map: &str,
+    spot: Option<&str>,
+) -> core::fmt::Result {
+    write!(f, "{command} {map}")?;
+    match spot {
+        Some(spot) => write!(f, " {spot}"),
+        None => Ok(()),
     }
 }
 
@@ -441,6 +512,38 @@ pub enum ClientCommand {
     Download(Vec<Vec<u8>>),
     /// QuakeWorld's `rerecord <demoname>`, `CL_ReRecord_f`, with the command's words (QW-26.4).
     ReRecord(Vec<Vec<u8>>),
+    /// One of Hexen II's status bar commands, `Sbar_Init`'s (H2-23.8).
+    Bar(BarCommand),
+}
+
+/// Hexen II's status bar commands, which `Sbar_Init` registers (H2-23.8), and the objectives
+/// plaque's, which `CL_InitInput` does (H2-24.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarCommand {
+    /// `+showinfo`, `ShowInfoDown_f`: the bar raised to its lower half.
+    ShowInfo,
+    /// `-showinfo`, `ShowInfoUp_f`.
+    HideInfo,
+    /// `+showdm`, `ShowDMDown_f`: the deathmatch or puzzle overlay.
+    ShowDm,
+    /// `-showdm`, `ShowDMUp_f`.
+    HideDm,
+    /// `invleft`, `InvLeft_f`.
+    InvLeft,
+    /// `invright`, `InvRight_f`.
+    InvRight,
+    /// `invuse`, `InvUse_f`.
+    InvUse,
+    /// `invdrop`, `InvDrop_f`.
+    InvDrop,
+    /// `invoff`, `InvOff_f`.
+    InvOff,
+    /// `toggle_dm`, `ToggleDM_f`.
+    ToggleDm,
+    /// `+infoplaque`, `IN_infoPlaqueDown`: the mission pack's objectives shown.
+    ShowObjectives,
+    /// `-infoplaque`, `IN_infoPlaqueUp`.
+    HideObjectives,
 }
 
 impl ClientCommand {
@@ -460,6 +563,22 @@ impl ClientCommand {
         ("bf", Self::BonusFlash),
         ("+showscores", Self::ShowScores),
         ("-showscores", Self::HideScores),
+    ];
+
+    /// The client commands Hexen II's `Sbar_Init` adds to Quake's, in its order (H2-23.8).
+    pub const HEXEN2: [(&'static str, Self); 12] = [
+        ("+showinfo", Self::Bar(BarCommand::ShowInfo)),
+        ("-showinfo", Self::Bar(BarCommand::HideInfo)),
+        ("+showdm", Self::Bar(BarCommand::ShowDm)),
+        ("-showdm", Self::Bar(BarCommand::HideDm)),
+        ("invleft", Self::Bar(BarCommand::InvLeft)),
+        ("invright", Self::Bar(BarCommand::InvRight)),
+        ("invuse", Self::Bar(BarCommand::InvUse)),
+        ("invdrop", Self::Bar(BarCommand::InvDrop)),
+        ("invoff", Self::Bar(BarCommand::InvOff)),
+        ("toggle_dm", Self::Bar(BarCommand::ToggleDm)),
+        ("+infoplaque", Self::Bar(BarCommand::ShowObjectives)),
+        ("-infoplaque", Self::Bar(BarCommand::HideObjectives)),
     ];
 
     /// The client commands QuakeWorld's `Sbar_Init`, `SCR_Init` and `CL_Init` add to Quake's
@@ -584,6 +703,9 @@ impl World {
         let seed = options.seed.unwrap_or(RANDOM_SEED);
         let mut engine = MockEngine::new(map, submodels, seed);
         let aliases = options.host.as_ref().map_or_default(|h| h.aliases.clone());
+        // H2-16.7: the hub's levels and clients stay in the user directory between levels.
+        let hub = options.host.as_ref().map_or_default(|h| h.hub.clone());
+        let objectives = options.host.as_ref().and_then(|h| h.objectives);
         let quakeworld = match &options.host {
             Some(host) => QuakeWorldServer {
                 files: options.files,
@@ -643,12 +765,17 @@ impl World {
         engine.profile = options.profile;
         // RRE-1.6: QuakeSpasm loads the file when the host starts, before any map spawns.
         engine.localization = options.localization;
-        // FS-4.5: `registered`, 0 until `COM_CheckRegistered` finds the full game.
-        engine
-            .cvars
-            .create("registered", options.registration.cvar());
+        // H2-6.1: `Host_LoadStrings ();` after the progs, for each new map.
+        engine.host_strings = options.host_strings;
+        // FS-4.5: `registered`, 0 until `COM_CheckRegistered` finds the full game. H2-8.7:
+        // Hexen II's `registered` and `oem`, registered at 0 (H2-2.5), which `FS_Init` sets.
+        for (name, value) in options.edition.settings() {
+            if !engine.cvars.set(name, value) {
+                engine.cvars.create(name, value);
+            }
+        }
         let model_checks = match game {
-            Game::Quake => ModelChecks::default(),
+            Game::Quake | Game::Hexen2 => ModelChecks::default(),
             Game::QuakeWorld => ModelChecks::read(&files)?,
         };
         let messages = ServerMessages::new(bsp, progs.header().crc, maxplayers, game);
@@ -671,6 +798,9 @@ impl World {
             packed_files: options.packed_files,
             carried,
             map: map.to_owned(),
+            startspot: options.startspot.unwrap_or_default(),
+            hub,
+            arriving: None,
             map_entities: map_entities::MapEntities::default(),
             pending_spawn: None,
             map_text: Vec::new(),
@@ -705,6 +835,46 @@ impl World {
         }
         let setting = |name: &str| engine.cvars.value(name).unwrap_or(0.0);
         let (inhibit, deathmatch, coop) = match game {
+            // H2-13.8: Hexen II reads `coop.integer` and `skill.integer`, sets the skill with
+            // `Cvar_SetValue`, and inhibits by the game played and the local client's class.
+            Game::Hexen2 => {
+                let coop = setting("coop");
+                let deathmatch = setting("deathmatch");
+                let skill = spawn::hexen2_skill(setting("skill"));
+                let class = PlayerClass::new(ftoi(setting("_cl_playerclass")));
+                let deathmatch = if ftoi(coop) == 0 {
+                    deathmatch
+                } else {
+                    engine.cvars.set("deathmatch", "0");
+                    0.0
+                };
+                engine.cvars.set("skill", &skill.to_string());
+                // H2-13.14: `Host_Map_f`'s objectives, the deathmatch's own in the second.
+                let second = if ftoi(coop) == 0 && ftoi(deathmatch) != 0 {
+                    H2_DEATHMATCH_OBJECTIVES
+                } else {
+                    0
+                };
+                // H2-16.8: a level after the first keeps the host's `info_mask`s.
+                engine
+                    .objectives
+                    .set_masks(objectives.unwrap_or([0, second]));
+                let play = if ftoi(deathmatch) != 0 {
+                    Hexen2Play::Deathmatch
+                } else if ftoi(coop) != 0 {
+                    Hexen2Play::Coop
+                } else {
+                    Hexen2Play::Single(class)
+                };
+                // `if (coop.integer) *sv_globals.coop = coop.value; else
+                // *sv_globals.deathmatch = deathmatch.value;`: the other stays 0.
+                let (deathmatch, coop) = if ftoi(coop) == 0 {
+                    (deathmatch, 0.0)
+                } else {
+                    (0.0, coop)
+                };
+                (Inhibit::Hexen2 { play, skill }, deathmatch, coop)
+            }
             // DIFF-3.2: deathmatch is 0 under coop; the skill is `(int)(skill + 0.5)` clamped.
             Game::Quake => {
                 let coop = setting("coop");
@@ -728,9 +898,16 @@ impl World {
             // QW-7.1: QuakeWorld's server has no skill or coop and sets no such globals.
             Game::QuakeWorld => (Inhibit::QuakeWorld, 0.0, 0.0),
         };
-        // NET-6.11: `SV_SpawnServer`'s `sv.protocol = sv_protocol;`.
-        let protocol = Protocol::new(world.protocol, Protocol::RMQ.flags());
+        // NET-6.11: `SV_SpawnServer`'s `sv.protocol = sv_protocol;`; H2-13.1: a Hexen II
+        // server speaks only its own.
+        let protocol = if world.game() == Game::Hexen2 {
+            Protocol::HEXEN2
+        } else {
+            Protocol::new(world.protocol, Protocol::RMQ.flags())
+        };
         world.builtins.messages.set_protocol(protocol);
+        // H2-13.6: whether the Demoness may be chosen.
+        world.builtins.messages.hexen2.mission_pack = options.edition.mission_pack();
         // BSP-19.1: QuakeSpasm's `Mod_LoadEntities` takes the `.ent` file's text, read as the
         // C string `ED_LoadFromFile` parses, while `external_ents` is set; QuakeWorld's server
         // reads the lump alone.
@@ -745,7 +922,7 @@ impl World {
             (Game::Quake, Some(text)) if external != 0.0 => {
                 text.split(|&byte| byte == 0).next().unwrap_or_default()
             }
-            (Game::Quake | Game::QuakeWorld, _) => bsp.entities(),
+            (Game::Quake | Game::QuakeWorld | Game::Hexen2, _) => bsp.entities(),
         };
         world.map_text = entities.to_vec();
         // EDICT-4.1: the world's fields.
@@ -771,6 +948,20 @@ impl World {
         // EDICT-11.4: `deathmatch` and `coop` from the settings (DIFF-3.4).
         world.set_global("deathmatch", Slot::from_f32(deathmatch));
         world.set_global("coop", Slot::from_f32(coop));
+        // H2-13.8: `*sv_globals.randomclass = randomclass.value;`.
+        if game == Game::Hexen2 {
+            let randomclass = world
+                .builtins
+                .mock
+                .engine()
+                .cvars
+                .value("randomclass")
+                .unwrap_or(0.0);
+            world.set_global("randomclass", Slot::from_f32(randomclass));
+            // H2-16.1: `*sv_globals.startspot = PR_SetEngineString(sv.startspot);`.
+            let startspot = world.make_string(world.startspot.clone().into_bytes());
+            world.set_global("startspot", Slot::from_i32(startspot));
+        }
         // QW-7.1: `svs.spawncount++`, from 0 on a new server, its clocks going on.
         if game == Game::QuakeWorld {
             // QW-15.2: the game directory as the startup text left it.
@@ -854,7 +1045,7 @@ impl World {
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         for _ in 0..2 {
             match game {
-                Game::Quake => call.physics(SETTLE_FRAMETIME, &clients),
+                Game::Quake | Game::Hexen2 => call.physics(SETTLE_FRAMETIME, &clients),
                 // QW-7.3: QuakeWorld's physics take their time from its clock.
                 Game::QuakeWorld => call.physics_quakeworld(),
             }
@@ -1081,6 +1272,8 @@ impl World {
         let kind = slot.kind;
         // PHYS-9.8: the move is read once; a frame no move arrives before sets no impulse.
         slot.cmd.impulse = 0;
+        // H2-17.6: `clc_inv_select` comes once, when the client selects.
+        slot.cmd.inventory = None;
         let ent = id.edict();
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         let cmd = match kind {
@@ -1088,6 +1281,10 @@ impl World {
                 let now = call.clock();
                 if let Some(slot) = call.sim.messages.clients.get_mut(id) {
                     slot.record_ping(now);
+                    // H2-13.13: `clc_frame`, which comes with each move.
+                    if let Some(hexen2) = slot.hexen2_mut() {
+                        hexen2.entities.read_acknowledgement();
+                    }
                 }
                 call.read_move(ent, &cmd)
             }
@@ -1117,6 +1314,8 @@ impl World {
             aliases: self.aliases.clone(),
             protocol: self.protocol,
             quakeworld: self.builtins.quakeworld.clone(),
+            hub: self.hub.clone(),
+            objectives: Some(engine.objectives.masks()),
         }
     }
 
@@ -1213,6 +1412,9 @@ impl World {
         ] {
             if stage == Signon::Spawn {
                 self.signon_reply_identity(progs, id)?;
+                // H2-16.7: a client coming into a level of its unit is restored before it
+                // spawns, as `RestoreClients` runs before the clients reconnect.
+                self.restore_client(progs, id).map_err(WorldError::Hub)?;
             }
             self.signon(progs, id, stage)?;
             // PHYS-10.8: the spawn stage's frame ends with `SV_UpdateToReliableMessages`, so
@@ -1226,7 +1428,8 @@ impl World {
     }
 
     /// `CL_SignonReply`'s answer before `spawn` (PHYS-10.8): the first client's `name` and
-    /// `color` string commands from `_cl_name` and `_cl_color`, which the server runs as
+    /// `color` string commands from `_cl_name` and `_cl_color`, and Hexen II's `playerclass`
+    /// from `_cl_playerclass` (H2-13.6), which the server runs as
     /// PHYS-11.7 says, so a name or colour the console set before the client connected is the
     /// spawned player's. Another local client keeps the slot's (NET-7.4).
     fn signon_reply_identity(&mut self, progs: &Progs<'_>, id: ClientId) -> Result<(), WorldError> {
@@ -1238,10 +1441,15 @@ impl World {
         let color = float_to_int(cvars.value("_cl_color").unwrap_or(0.0));
         let top = color.wrapping_shr(COLOR_SHIFT);
         let bottom = color & COLOR_MASK;
-        for text in [
-            format!("name \"{name}\"\n"),
-            format!("color {top} {bottom}\n"),
-        ] {
+        let mut replies = vec![format!("name \"{name}\"\n")];
+        // H2-13.6: Hexen II's client sends `playerclass %i` of `cl_playerclass.integer` between
+        // the two.
+        if self.game() == Game::Hexen2 {
+            let class = ftoi(cvars.value("_cl_playerclass").unwrap_or(0.0));
+            replies.push(format!("playerclass {class}\n"));
+        }
+        replies.push(format!("color {top} {bottom}\n"));
+        for text in replies {
             SimCall::frame(&mut self.machine, progs, &mut self.builtins)
                 .client_command(id.edict(), text.as_bytes(), ClientStage::Connecting)
                 .map_err(WorldError::Frame)?;
@@ -1318,6 +1526,21 @@ impl World {
             return call.spawn_message(id).map_err(WorldError::Frame);
         }
         let ent = id.edict();
+        // H2-13.3: a Hexen II player whose stats a level change restored keeps its edict and
+        // runs no entry point, but under `deathmatch.integer`.
+        let restored = call.game() == Game::Hexen2
+            && call.float(ent, "stats_restored") != 0.0
+            && float_to_int(
+                call.sim
+                    .mock
+                    .engine()
+                    .cvars
+                    .value("deathmatch")
+                    .unwrap_or(0.0),
+            ) == 0;
+        if restored {
+            return call.spawn_message(id).map_err(WorldError::Frame);
+        }
         call.clear_client_edict(id, name, colors);
         for (n, parm) in (1..=16).zip(parms) {
             call.set_global(&format!("parm{n}"), parm);
@@ -1367,8 +1590,9 @@ impl World {
 
     /// The command for the host the console met in the last frame's `Cbuf_Execute`, from the
     /// player or the progs' `localcmd` (PHYS-13.6): `changelevel <map>`, which
-    /// `Host_Changelevel_f` takes only with exactly one argument (PHYS-10.4), `restart`
-    /// (PHYS-10.6), `map`, `save`, `load` or `quit`. It is taken once.
+    /// `Host_Changelevel_f` takes only with exactly one argument (PHYS-10.4) but Hexen II's
+    /// with a start spot, Hexen II's `changelevel2` (H2-16.6), `restart` (PHYS-10.6), `map`,
+    /// `save`, `load` or `quit`. It is taken once.
     pub fn take_host_command(&mut self) -> Option<HostCommand> {
         self.pending_host.take()
     }
@@ -1397,6 +1621,7 @@ impl World {
         let cvars = &self.builtins.mock.engine().cvars;
         let own: &[&str] = match self.game() {
             Game::Quake => &[],
+            Game::Hexen2 => &HEXEN2_ARCHIVED,
             Game::QuakeWorld => &QUAKEWORLD_ARCHIVED,
         };
         ARCHIVED
@@ -1482,12 +1707,22 @@ impl World {
                 clients.push(None);
                 continue;
             }
-            let value = call.value_of(id.edict());
-            call.set_global("self", Slot::from_i32(value));
-            let change = call.global("SetChangeParms").as_i32();
-            call.run(change).map_err(WorldError::Frame)?;
-            let parms: [Slot; NUM_SPAWN_PARMS] =
-                core::array::from_fn(|n| call.global(&format!("parm{}", n.saturating_add(1))));
+            // H2-13.3: Hexen II's runs no `SetChangeParms`, so each client keeps its parms.
+            let parms: [Slot; NUM_SPAWN_PARMS] = if call.game() == Game::Hexen2 {
+                call.sim
+                    .messages
+                    .clients
+                    .get(id)
+                    .map_or([Slot::from_i32(0); NUM_SPAWN_PARMS], |slot| {
+                        slot.spawn_parms
+                    })
+            } else {
+                let value = call.value_of(id.edict());
+                call.set_global("self", Slot::from_i32(value));
+                let change = call.global("SetChangeParms").as_i32();
+                call.run(change).map_err(WorldError::Frame)?;
+                core::array::from_fn(|n| call.global(&format!("parm{}", n.saturating_add(1))))
+            };
             if let Some(slot) = call.sim.messages.clients.get_mut(id) {
                 slot.spawn_parms = parms;
             }
@@ -1696,7 +1931,7 @@ impl World {
 
     /// The system definitions of the progs' game (QW-1.5).
     pub(crate) fn defs(&self) -> SystemDefs {
-        SystemDefs::of(self.game())
+        self.machine.edicts().layout().system_defs()
     }
 
     /// The game whose progs the world runs (QW-1).
@@ -1705,12 +1940,18 @@ impl World {
         self.machine.edicts().layout().game()
     }
 
+    /// The format of the map it runs, which every other BSP of its level is read in (H2-10.1).
+    #[must_use]
+    pub fn bsp_format(&self) -> qs_bsp::BspFormat {
+        self.builtins.collision.format()
+    }
+
     /// The slot of system field `name`, `None` when the progs' game has no such field (QW-1.5).
     pub(crate) fn field_slot(&self, name: &str) -> Option<usize> {
         builtins::field_slot(self.defs(), name)
     }
 
-    fn set_global(&mut self, name: &str, value: Slot) {
+    pub(crate) fn set_global(&mut self, name: &str, value: Slot) {
         if let Some(slot) = self
             .defs()
             .global_by_name(name)
@@ -1829,8 +2070,8 @@ impl SpawnHost for Spawner<'_, '_> {
             .map_or(0.0, Slot::as_f32)
     }
 
-    fn game(&self) -> Game {
-        self.world.game()
+    fn definitions(&self) -> Definitions {
+        self.world.machine.edicts().layout().definitions()
     }
 
     fn spawn(&mut self, edict: EdictNumber, function: i32) -> Result<(), RunError> {
@@ -1862,7 +2103,7 @@ impl SpawnHost for Spawner<'_, '_> {
 
     fn flush_signon(&mut self) -> Result<(), SpawnError> {
         match self.world.game() {
-            Game::Quake => Ok(()),
+            Game::Quake | Game::Hexen2 => Ok(()),
             Game::QuakeWorld => self
                 .world
                 .builtins
@@ -1884,6 +2125,10 @@ impl SpawnHost for Spawner<'_, '_> {
 
     fn set_alpha(&mut self, edict: EdictNumber, alpha: EntAlpha) {
         self.world.builtins.messages.set_alpha(edict.index(), alpha);
+    }
+
+    fn set_music(&mut self, key: MusicKey, value: &[u8]) {
+        self.world.builtins.messages.hexen2.music.set(key, value);
     }
 }
 
@@ -1938,6 +2183,7 @@ mod map_entities;
 pub(crate) mod quakeworld;
 
 pub use self::quakeworld::{Cheats, FileRefused, Files, MemoryFiles, ServerFiles};
+mod hub;
 mod reload;
 mod save;
 mod state;
@@ -1952,6 +2198,9 @@ pub(crate) use fire::Tracer;
 pub use fire::{
     Callback, FIRE_MAX_SECONDS, FIRE_SECONDS, FireBy, FireError, FireOptions, FireTrace, TraceEnd,
     TraceEvent,
+};
+pub use hub::{
+    Arrival, GamestateScope, Hexen2Save, Hub, ObjectiveMasks, RestoreMode, SaveStamp, SavedLevel,
 };
 pub use inspect::{NamedValue, QcValue};
 pub use map_entities::MapPlace;

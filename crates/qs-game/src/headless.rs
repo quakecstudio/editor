@@ -543,7 +543,9 @@ impl Headless {
         let settings = MoveSettings::read(&|name| world.setting(name).unwrap_or(0.0));
         let [pitch, yaw, _] = self.client.viewangles();
         let mut angles = [pitch, yaw, 0.0];
-        let (cmd, drift) = self.input.frame(&settings, seconds, &mut angles, [0.0; 2]);
+        let (mut cmd, drift) = self.input.frame(&settings, seconds, &mut angles, [0.0; 2]);
+        // H2-17.6: the inventory slot the status bar chose rides with the move.
+        self.client.select_into(&mut cmd);
         self.client.set_viewangles(angles);
         if drift.stop {
             self.client.stop_pitch_drift();
@@ -579,6 +581,16 @@ impl Headless {
                     self.demos.command(&command, &mut host);
                 }
                 ClientCommand::Impulse(n) => self.input.set_impulse(n),
+                // H2-23.8: Hexen II's status bar keys, their sounds and impulses.
+                ClientCommand::Bar(command) => {
+                    let outcome = self.client.bar_command(command, KeyDest::Game);
+                    if let Some(sound) = outcome.sound {
+                        self.audio.local(sound, &mut self.rand);
+                    }
+                    if let Some(impulse) = outcome.impulse {
+                        self.input.set_impulse(impulse);
+                    }
+                }
                 // VIEW-2.1, VIEW-4.2, VIEW-4.9: the view's commands.
                 ClientCommand::CenterView => self.client.start_pitch_drift(),
                 ClientCommand::BonusFlash => self.client.bonus_flash(),
@@ -765,6 +777,7 @@ impl Headless {
         }
         self.client.set_teamplay(read.teamplay);
         self.client.set_screen_settings(read.screen);
+        self.client.set_bar_settings(read.bar);
         self.client.set_layout(self.mesh.look.layout());
         self.play.gamma = read.frame_gamma;
         self.play.contrast = read.contrast;

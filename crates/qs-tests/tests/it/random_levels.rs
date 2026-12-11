@@ -168,8 +168,9 @@ fn check(level: &Level, what: &str) {
     );
     let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
     let hulls = HullSet::new(&bsp);
-    let [h0, h1, h2, _] = bsp.models[0].headnode;
-    let hull = hulls.hull(1, [h0, h1, h2]);
+    let heads = bsp.models[0].headnode;
+    let [h0, h1, ..] = heads;
+    let hull = hulls.hull(1, &heads);
     let stand = |place: usize| level.rooms[place].stand.map(|at| at as f32);
     for (place, _) in level.rooms.iter().enumerate() {
         assert!(
@@ -178,7 +179,7 @@ fn check(level: &Level, what: &str) {
         );
     }
     // Every button is set in a wall: the rock behind it, the way it moves, is solid.
-    let (drawn, head) = (hulls.hull(0, [h0, h1, h2]), h0);
+    let (drawn, head) = (hulls.hull(0, &heads), h0);
     for entity in &level.map.entities {
         if entity.classname() != Some(b"func_button".as_slice()) {
             continue;

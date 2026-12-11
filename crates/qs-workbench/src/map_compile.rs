@@ -477,9 +477,9 @@ impl PlayFromHereParams {
         if ![x, y, z].iter().all(|c| c.is_finite()) {
             return Err(no_room());
         }
-        let [h0, h1, h2, _] = bsp.models.first().map_or_default(|model| model.headnode);
+        let heads = bsp.models.first().map_or_default(|model| model.headnode);
         let hulls = HullSet::new(bsp);
-        let hull = hulls.hull(PLAYER_HULL, [h0, h1, h2]);
+        let hull = hulls.hull(PLAYER_HULL, &heads);
         let fits = |p: [f32; 3]| {
             hull.point_contents(hull.first, p)
                 .is_ok_and(|contents| contents != CONTENTS_SOLID)

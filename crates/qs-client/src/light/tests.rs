@@ -8,7 +8,7 @@
 )]
 
 use qs_bsp::{
-    BSP_HEADER_LUMPS, BSP_MAX_MAP_HULLS, Bsp, BspVersion, Face, Lit, Lump, Model, Node, Plane,
+    BSP_HEADER_LUMPS, BSP_HEADNODE_SLOTS, Bsp, BspVersion, Face, Lit, Lump, Model, Node, Plane,
     SURF_DRAWTILED, Texinfo,
 };
 
@@ -44,6 +44,7 @@ const LIGHTMAP: [usize; 2] = [5, 3];
 fn bsp<'a>(spec: &MapSpec, lighting: &'a [u8]) -> Bsp<'a> {
     Bsp {
         version: BspVersion::Bsp29,
+        format: qs_bsp::BspFormat::Quake,
         lumps: [Lump::default(); BSP_HEADER_LUMPS],
         bytes: &[],
         entity_lump: b"",
@@ -94,7 +95,7 @@ fn bsp<'a>(spec: &MapSpec, lighting: &'a [u8]) -> Bsp<'a> {
             mins: [0.0; 3],
             maxs: [64.0, 32.0, 0.0],
             origin: [0.0; 3],
-            headnode: [0; BSP_MAX_MAP_HULLS],
+            headnode: [0; BSP_HEADNODE_SLOTS],
             visleafs: 0,
             firstface: 0,
             numfaces: 1,

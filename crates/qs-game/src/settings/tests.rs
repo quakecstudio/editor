@@ -4,7 +4,10 @@
 
 use std::collections::HashMap;
 
-use qs_client::{CenterWrap, CrosshairSettings, IdleSettings, LcdSettings, ViewSettings};
+use qs_client::{
+    CenterWrap, CrosshairSettings, DynamicLightSettings, ExtraLights, IdleSettings, LcdSettings,
+    LightColors, ViewSettings,
+};
 use qs_render::Look;
 
 use super::HostSettings;
@@ -118,6 +121,8 @@ fn gamma_goes_to_the_blend_table_in_glquakes_look() {
         ("crosshaircolor", 29.0),
         ("lcd_x", 30.0),
         ("lcd_yaw", 31.0),
+        ("gl_colored_dynamic_lights", 1.0),
+        ("gl_extra_dynamic_lights", -1.5),
     ]
     .into_iter()
     .collect();
@@ -153,6 +158,10 @@ fn gamma_goes_to_the_blend_table_in_glquakes_look() {
                 color: 29.0,
             },
             lcd: LcdSettings { x: 30.0, yaw: 31.0 },
+            lights: DynamicLightSettings {
+                colors: LightColors::Colored,
+                extra: ExtraLights::On,
+            },
         }
     );
     let none = HostSettings::read(|_| None, Look::GlQuake);
@@ -232,5 +241,48 @@ fn the_later_engines_settings_reach_the_frame() {
     assert_eq!(
         (play.style_lerp, play.zfix, play.water),
         (StyleLerp::SkipAbrupt, ModelDepth::Behind, LitWater::Lit)
+    );
+}
+
+// spec H2-22.4: r_wateralpha, which only Hexen II registers, is the alpha Play draws its
+// translucent entities with; a game without it keeps Play's
+#[test]
+#[expect(clippy::unwrap_used, reason = "test code: 768 bytes are a palette")]
+fn the_water_alpha_reaches_the_frame_where_registered() {
+    use qs_render::{Palette, Pics, Play};
+    let mut play = Play::new(Palette::read(&[0; 768]).unwrap(), Pics::new(), b"");
+    let kept = play.water_alpha;
+    read(&[], Look::GlQuake).drawing.apply(&mut play);
+    assert_eq!(play.water_alpha, kept);
+    read(&[("r_wateralpha", 0.33)], Look::GlQuake)
+        .drawing
+        .apply(&mut play);
+    assert_eq!(play.water_alpha, 0.33);
+}
+
+// spec H2-22.11: gl_glows, gl_missile_glows and gl_other_glows reach the frame, each on when
+// its integer is not 0
+#[test]
+#[expect(clippy::unwrap_used, reason = "test code: 768 bytes are a palette")]
+fn the_glow_settings_reach_the_frame() {
+    use qs_render::{GlowSetting, Glows, Palette, Pics, Play};
+    let mut play = Play::new(Palette::read(&[0; 768]).unwrap(), Pics::new(), b"");
+    read(
+        &[
+            ("gl_glows", 1.0),
+            ("gl_missile_glows", 0.5),
+            ("gl_other_glows", -2.0),
+        ],
+        Look::GlQuake,
+    )
+    .drawing
+    .apply(&mut play);
+    assert_eq!(
+        play.glows,
+        Glows {
+            torches: GlowSetting::On,
+            missiles: GlowSetting::Off,
+            others: GlowSetting::On,
+        }
     );
 }

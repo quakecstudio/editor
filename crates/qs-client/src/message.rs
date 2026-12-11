@@ -32,6 +32,15 @@ const COORD32_STEPS: f64 = 16.0;
 /// `MSG_ReadCoord24`'s fraction byte, `MSG_ReadByte() * (1.0/255)` (CLIENT-9.1).
 const COORD24_FRACTION: f64 = 255.0;
 
+/// What ends a string `MSG_ReadString` reads (CLIENT-1.9, H2-18.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StringEnd {
+    /// id's, which reads with `MSG_ReadChar`: a NUL, or a byte 255, read as -1.
+    NulOrFf,
+    /// Hexen II's, which reads with `MSG_ReadByte`: a NUL only, a byte 255 kept.
+    Nul,
+}
+
 /// A message being read, `net_message` with `msg_readcount` (CLIENT-1.4).
 #[derive(Clone, Debug)]
 pub struct Reader<'a> {
@@ -42,6 +51,8 @@ pub struct Reader<'a> {
     /// `cl.protocol` and `cl.protocolflags`, which say how coordinates and angles are read
     /// (CLIENT-9.1).
     protocol: Protocol,
+    /// What ends its strings.
+    string_end: StringEnd,
 }
 
 impl<'a> Reader<'a> {
@@ -53,7 +64,15 @@ impl<'a> Reader<'a> {
             at: 0,
             bad: false,
             protocol: Protocol::NETQUAKE,
+            string_end: StringEnd::NulOrFf,
         }
+    }
+
+    /// The reader ending its strings as `end` says (H2-18.1).
+    #[must_use]
+    pub const fn with_string_end(mut self, end: StringEnd) -> Self {
+        self.string_end = end;
+        self
     }
 
     /// The reader reading coordinates and angles in `protocol` (CLIENT-9.1).
@@ -157,14 +176,15 @@ impl<'a> Reader<'a> {
 
     /// `MSG_ReadString` (CLIENT-1.9): the bytes up to a NUL, a byte 255, which `MSG_ReadChar`
     /// reads as -1, or the end, at most 2047; the NUL or the 255 is read too, a byte after the
-    /// 2047th is not, and the end is not an error.
+    /// 2047th is not, and the end is not an error. Hexen II's reads a byte 255 as text
+    /// (H2-18.1).
     pub fn string(&mut self) -> Vec<u8> {
         let rest = self.bytes.get(self.at..).unwrap_or_default();
         let mut text = Vec::new();
         let mut read = 0_usize;
         for &byte in rest {
             read = read.saturating_add(1);
-            if byte == 0 || byte == u8::MAX {
+            if byte == 0 || (byte == u8::MAX && self.string_end == StringEnd::NulOrFf) {
                 break;
             }
             text.push(byte);
@@ -214,6 +234,23 @@ impl<'a> Reader<'a> {
             self.float()
         } else {
             self.short_angle()
+        }
+    }
+
+    /// The names of a precache list of `CL_ParseServerInfo` up to the empty one (CLIENT-1.1,
+    /// H2-18.2): `None` when the list reaches `max` with its first entry counted as 1, "Server
+    /// sent too many ... precaches".
+    pub fn precache_names(&mut self, max: usize) -> Option<Vec<String>> {
+        let mut names = Vec::new();
+        loop {
+            let name = self.string();
+            if name.is_empty() {
+                return Some(names);
+            }
+            if names.len().saturating_add(1) >= max {
+                return None;
+            }
+            names.push(String::from_utf8_lossy(&name).into_owned());
         }
     }
 

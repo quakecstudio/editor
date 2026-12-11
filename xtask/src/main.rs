@@ -65,6 +65,8 @@
 //!   progs.dat (P4-34).
 //! - `codegen-corpus`: compiles every module of each codebase with `qc-codegen` under the
 //!   FTEQCC profile (P2-07) and fails when any module does not compile.
+//! - `hexen2-play <install> [--progs <progs.dat>]`: Hexen II in the real preview host, headless:
+//!   a new game with each class of `data1`, then `demo1`'s exit to `demo2` (L-91).
 //! - `engines`: fetches the fact sources of the engine-target database pinned in
 //!   `crates/qc-engines/sources.toml` by checksum and writes `crates/qc-engines/src/tables.rs`
 //!   from them (P2-04); `engines --check` fails when the checked-in tables differ.
@@ -99,6 +101,8 @@ mod exec;
 mod format_corpus;
 mod fteqcc_profile;
 mod fuzz;
+mod hexen2;
+mod hexen2_play;
 mod host;
 mod keymap;
 mod layers;
@@ -154,6 +158,9 @@ enum Task {
     BridgeClient(bridge_client::Args),
     /// Every corpus codebase compiles with our compiler.
     CodegenCorpus(codegen_corpus::Args),
+    /// Hexen II played in the real preview host, headless: each class, then demo1's exit.
+    #[command(name = "hexen2-play")]
+    Hexen2Play(hexen2_play::Args),
     /// Formatting each codebase is stable and changes no progs.dat.
     FormatCorpus(format_corpus::Args),
     /// Write or check docs/commands.md.
@@ -182,6 +189,8 @@ enum Task {
     Compatibility(compatibility::Args),
     /// The app with the network denied and traced: no request with no provider (P4-16).
     Offline(offline::Args),
+    /// A Hexen II install's program files under our Hexen II game (L-91).
+    Hexen2(hexen2::Args),
     /// The server simulation differential: qs-sim against id's server on a route.
     SimDiff(sim_diff::Args),
     /// The view differential: the preview host's frames and sound against id's engine.
@@ -252,6 +261,7 @@ fn run(root: &Path, task: &Task, ci_steps: &[ci::Step]) -> bool {
         Task::Bench(args) => ("bench", bench::main(root, args)),
         Task::BridgeClient(args) => ("bridge-client", bridge_client::main(root, args)),
         Task::CodegenCorpus(args) => ("codegen-corpus", codegen_corpus::main(root, args)),
+        Task::Hexen2Play(args) => ("hexen2-play", hexen2_play::main(root, args)),
         Task::FormatCorpus(args) => ("format-corpus", format_corpus::main(root, args)),
         Task::Commands(args) => ("commands", commands::main(root, args)),
         Task::Keymap(args) => ("keymap", keymap::main(root, args)),
@@ -285,6 +295,7 @@ fn run(root: &Path, task: &Task, ci_steps: &[ci::Step]) -> bool {
         Task::Evals(args) => ("evals", evals::main(root, args)),
         Task::Compatibility(args) => ("compatibility", compatibility::main(root, args)),
         Task::Offline(args) => ("offline", offline::main(root, args)),
+        Task::Hexen2(args) => ("hexen2", hexen2::main(root, args)),
         Task::SimDiff(args) => ("sim-diff", sim_diff::main(root, args)),
         Task::ViewDiff(args) => ("view-diff", view_diff::main(root, args)),
         Task::Adr => return print_outcome("adr", adr::check(root)),
@@ -438,6 +449,7 @@ mod tests {
         for name in [
             "assets",
             "codegen-corpus",
+            "hexen2-play",
             "format-corpus",
             "compiler-diff",
             "corpus",

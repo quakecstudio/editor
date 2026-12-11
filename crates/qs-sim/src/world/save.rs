@@ -10,11 +10,13 @@
 //! edict's fields that are not zero.
 
 use crate::offsets::FieldOffset;
+use qc_builtins::hexen2_effects::EffectsFileError;
 use qc_edict::EdictNumber;
-use qc_progs::{PROGS_DEF_SAVEGLOBAL, Progs};
+use qc_progs::{Game, PROGS_DEF_SAVEGLOBAL, Progs};
 use qc_types::{DefType, EntityRef, Etype, Slot};
 
 use qc_vm::ServerState;
+use qs_bytes::stdio::format_f;
 
 use super::{SpawnWatch, Spawner, World};
 use crate::builtins::SimCall;
@@ -32,7 +34,7 @@ const SAVEGAME_KILLS_AT: usize = 22;
 /// is added before the skill is truncated (`Host_Loadgame_f`).
 const SAVED_SKILL_NUDGE: f32 = 0.1;
 /// `MAX_LIGHTSTYLES` (`quakedef.h`).
-const MAX_LIGHTSTYLES: usize = 64;
+pub(super) const MAX_LIGHTSTYLES: usize = 64;
 /// `char str[32768]`: the most bytes `Host_Loadgame_f` reads for one `{ ... }` block, its
 /// terminator included.
 const SAVEGAME_BLOCK: usize = 32768;
@@ -84,6 +86,16 @@ pub enum SaveError {
     },
     /// Linking a read edict into the world failed (`SV_LinkEdict`).
     Link(String),
+    /// Hexen II's "The game could not be loaded properly!": a level state's part that does
+    /// not read (H2-16.4).
+    Unreadable,
+    /// `EDICT_NUM: bad number <n>`: an edict number outside the array, in a Hexen II level
+    /// state (H2-16.4).
+    BadNumber(i32),
+    /// A level state's effects that do not write or read (H2-15).
+    Effects(EffectsFileError),
+    /// A function the restore runs failed: Hexen II's `ClientReEnter` (H2-16.5).
+    Run(String),
 }
 
 impl core::fmt::Display for SaveError {
@@ -102,6 +114,10 @@ impl core::fmt::Display for SaveError {
             Self::Parse(error) => write!(f, "{error}"),
             Self::BadValue { name } => write!(f, "{name} names nothing"),
             Self::Link(error) => write!(f, "linking an edict: {error}"),
+            Self::Unreadable => f.write_str("The game could not be loaded properly!"),
+            Self::BadNumber(n) => write!(f, "EDICT_NUM: bad number {n}"),
+            Self::Effects(error) => write!(f, "{error}"),
+            Self::Run(error) => f.write_str(error),
         }
     }
 }
@@ -164,19 +180,7 @@ impl World {
     /// while an active client's health is 0 or less, and
     /// [`SaveError::BadValue`] for a value that names nothing.
     pub fn save_game(&self, progs: &Progs<'_>) -> Result<Vec<u8>, SaveError> {
-        if !self.is_spawned(ClientId::FIRST) {
-            return Err(SaveError::NotPlaying);
-        }
-        // PHYS-10.5: `if (svs.maxclients != 1)`.
-        if self.maxplayers().is_multiplayer() {
-            return Err(SaveError::Multiplayer);
-        }
-        let clients = &self.builtins.messages.clients;
-        for (id, slot) in clients.iter() {
-            if slot.is_active() && self.field(id.edict(), "health").as_f32() <= 0.0 {
-                return Err(SaveError::DeadPlayer);
-            }
-        }
+        self.check_savable()?;
         let mut bytes = Vec::new();
         let line = |out: &mut Vec<u8>, text: &[u8]| {
             out.extend_from_slice(text);
@@ -191,12 +195,12 @@ impl World {
             .get(ClientId::FIRST)
             .map_or([Slot::ZERO; NUM_SPAWN_PARMS], |slot| slot.spawn_parms);
         for parm in parms {
-            line(&mut bytes, c_float(parm.as_f32()).as_bytes());
+            line(&mut bytes, format_f(f64::from(parm.as_f32())).as_bytes());
         }
         // `current_skill`: the world plays at skill 1.
         line(&mut bytes, b"1");
         line(&mut bytes, self.map.as_bytes());
-        line(&mut bytes, c_double(self.time()).as_bytes());
+        line(&mut bytes, format_f(self.time()).as_bytes());
         for style in 0..MAX_LIGHTSTYLES {
             line(
                 &mut bytes,
@@ -280,9 +284,27 @@ impl World {
         Ok(())
     }
 
+    /// `Host_Savegame_f`'s refusals (PHYS-10.5, H2-16.8): no client in the game, more than one
+    /// client slot (`if (svs.maxclients != 1)`), or an active client whose health is 0 or less.
+    pub(super) fn check_savable(&self) -> Result<(), SaveError> {
+        if !self.is_spawned(ClientId::FIRST) {
+            return Err(SaveError::NotPlaying);
+        }
+        if self.maxplayers().is_multiplayer() {
+            return Err(SaveError::Multiplayer);
+        }
+        let clients = &self.builtins.messages.clients;
+        for (id, slot) in clients.iter() {
+            if slot.is_active() && self.field(id.edict(), "health").as_f32() <= 0.0 {
+                return Err(SaveError::DeadPlayer);
+            }
+        }
+        Ok(())
+    }
+
     /// `ED_ParseGlobals`: each key a global by name, `ED_FindGlobal`, its value through
     /// `ED_ParseEpair` into the globals; a key naming no global is passed over.
-    fn parse_globals(
+    pub(super) fn parse_globals(
         &mut self,
         progs: &Progs<'_>,
         parser: &mut Parser<'_>,
@@ -349,7 +371,11 @@ impl World {
 
     /// `ED_WriteGlobals`: `{`, each global marked `DEF_SAVEGLOBAL` of type string, float or
     /// entity as `"name" "value"`, `}`.
-    fn write_globals(&self, progs: &Progs<'_>, out: &mut Vec<u8>) -> Result<(), SaveError> {
+    pub(super) fn write_globals(
+        &self,
+        progs: &Progs<'_>,
+        out: &mut Vec<u8>,
+    ) -> Result<(), SaveError> {
         out.extend_from_slice(b"{\n");
         for def in progs.global_defs().iter() {
             if !def.is_save_global() {
@@ -363,7 +389,7 @@ impl World {
             let name = progs.string(def.s_name).unwrap_or_default();
             let slot = i32::try_from(def.ofs).unwrap_or(i32::MAX);
             let value = self.machine.global(slot).unwrap_or(Slot::ZERO);
-            let text = self.ugly_value(progs, etype, &[value], name)?;
+            let text = self.ugly_value(progs, etype, &[value], name, References::Kept)?;
             write_pair(out, name, &text);
         }
         out.extend_from_slice(b"}\n");
@@ -371,15 +397,25 @@ impl World {
     }
 
     /// `ED_Write`: `{`, then for a used edict each field but the first, but one whose name's
-    /// last but one character is `_` (`_x`, `_y`, `_z`) and but one whose slots are all 0, as
-    /// `"name" "value"`; `}`.
-    fn write_edict(&self, progs: &Progs<'_>, n: usize, out: &mut Vec<u8>) -> Result<(), SaveError> {
+    /// last but one character is `_` (`_x`, `_y`, `_z`; in Hexen II only when the last is `x`,
+    /// `y` or `z`, H2-16.3) and but one whose slots are all 0, as `"name" "value"`; `}`.
+    pub(super) fn write_edict(
+        &self,
+        progs: &Progs<'_>,
+        n: usize,
+        out: &mut Vec<u8>,
+    ) -> Result<(), SaveError> {
         out.extend_from_slice(b"{\n");
         let number = EdictNumber::new(n);
+        let hexen2 = self.game() == Game::Hexen2;
         if self.machine.edicts().is_free(number) != Some(true) {
             for def in progs.field_defs().iter().skip(1) {
                 let name = progs.string(def.s_name).unwrap_or_default();
-                if name.len() >= 2 && name.get(name.len().saturating_sub(2)) == Some(&b'_') {
+                let component = match name.len().checked_sub(2).and_then(|at| name.get(at..)) {
+                    Some([b'_', last]) => !hexen2 || (b'x'..=b'z').contains(last),
+                    _ => false,
+                };
+                if component {
                     continue;
                 }
                 let first = usize::try_from(def.ofs).unwrap_or(usize::MAX);
@@ -395,7 +431,9 @@ impl World {
                     continue;
                 }
                 let text = match etype {
-                    Some(etype) => self.ugly_value(progs, etype, &values, name)?,
+                    Some(etype) => {
+                        self.ugly_value(progs, etype, &values, name, References::Removed)?
+                    }
                     None => {
                         format!("bad type {}", def.type_bits & !PROGS_DEF_SAVEGLOBAL).into_bytes()
                     }
@@ -404,7 +442,7 @@ impl World {
             }
             // NET-6.8: "save entity alpha manually when progs.dat doesn't know about alpha".
             let alpha = self.builtins.messages.alpha(n);
-            if progs.ed_find_field(b"alpha").is_none() && alpha != EntAlpha::DEFAULT {
+            if !hexen2 && progs.ed_find_field(b"alpha").is_none() && alpha != EntAlpha::DEFAULT {
                 write_pair(out, b"alpha", format!("{:.6}", alpha.to_save()).as_bytes());
             }
         }
@@ -451,12 +489,32 @@ impl World {
 
     /// `PR_UglyValueString`: a string's text, an entity's edict number, a function's or a
     /// field's name, `void`, a float `%f`, a vector three `%f`s, `bad type <n>` otherwise.
+    /// Hexen II's writes at most 511 bytes, `q_snprintf (line, sizeof(line), ...)` into
+    /// `char line[512]`, and its entity number is 0 for an edict past `num_edicts`, and for a
+    /// free one when `references` are removed (H2-16.3).
     fn ugly_value(
         &self,
         progs: &Progs<'_>,
         etype: Etype,
         values: &[Slot],
         name: &[u8],
+        references: References,
+    ) -> Result<Vec<u8>, SaveError> {
+        let mut text = self.ugly_text(progs, etype, values, name, references)?;
+        if self.game() == Game::Hexen2 {
+            text.truncate(HEXEN2_VALUE_LINE);
+        }
+        Ok(text)
+    }
+
+    /// [`World::ugly_value`]'s text before Hexen II's limit.
+    fn ugly_text(
+        &self,
+        progs: &Progs<'_>,
+        etype: Etype,
+        values: &[Slot],
+        name: &[u8],
+        references: References,
     ) -> Result<Vec<u8>, SaveError> {
         let first = values.first().copied().unwrap_or(Slot::ZERO);
         let bad = || SaveError::BadValue {
@@ -465,12 +523,24 @@ impl World {
         Ok(match etype {
             Etype::String => self.string_value(progs, first).ok_or_else(bad)?,
             Etype::Entity => {
-                let number = self
-                    .machine
-                    .edicts()
-                    .num_for_edict(EntityRef::from(first))
-                    .map_err(|_| bad())?;
-                number.index().to_string().into_bytes()
+                let edicts = self.machine.edicts();
+                let number = edicts.num_for_edict(EntityRef::from(first));
+                let index = if self.game() == Game::Hexen2 {
+                    // H2-16.3: NUM_FOR_EDICT's `return 0;` for a bad pointer, and for a freed
+                    // edict `if (e->free && RemoveBadReferences)`.
+                    number.ok().map_or(0, |number| {
+                        let free = edicts.is_free(number) == Some(true);
+                        let past = number.index() >= edicts.num_edicts();
+                        if past || (free && references == References::Removed) {
+                            0
+                        } else {
+                            number.index()
+                        }
+                    })
+                } else {
+                    number.map_err(|_| bad())?.index()
+                };
+                index.to_string().into_bytes()
             }
             Etype::Function => {
                 let index = usize::try_from(first.as_i32()).map_err(|_| bad())?;
@@ -483,14 +553,14 @@ impl World {
                 progs.string(def.s_name).ok_or_else(bad)?.to_vec()
             }
             Etype::Void => b"void".to_vec(),
-            Etype::Float => c_float(first.as_f32()).into_bytes(),
+            Etype::Float => format_f(f64::from(first.as_f32())).into_bytes(),
             Etype::Vector => {
                 let mut text = String::new();
                 for (i, value) in values.iter().enumerate() {
                     if i > 0 {
                         text.push(' ');
                     }
-                    text.push_str(&c_float(value.as_f32()));
+                    text.push_str(&format_f(f64::from(value.as_f32())));
                 }
                 text.into_bytes()
             }
@@ -498,6 +568,17 @@ impl World {
         })
     }
 }
+
+/// Whether `PR_UglyValueString` writes an entity that is free as 0, Hexen II's
+/// `RemoveBadReferences`, which `ED_Write` sets and `ED_WriteGlobals` does not (H2-16.3).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum References {
+    Kept,
+    Removed,
+}
+
+/// `char line[512]`: the most bytes Hexen II's `PR_UglyValueString` writes (H2-16.3).
+const HEXEN2_VALUE_LINE: usize = 511;
 
 /// A definition's type, `ev_float` for an unknown one as the spawner reads it.
 pub(super) fn known(def: DefType) -> Etype {
@@ -514,25 +595,6 @@ fn write_pair(out: &mut Vec<u8>, name: &[u8], value: &[u8]) {
     out.extend_from_slice(b"\" \"");
     out.extend_from_slice(value);
     out.extend_from_slice(b"\"\n");
-}
-
-/// C's `%f` of a float, promoted to double: six decimals, `inf` and `nan` as glibc and the
-/// Microsoft C runtime of id's build spell them.
-fn c_float(value: f32) -> String {
-    c_double(f64::from(value))
-}
-
-/// C's `%f` of a double.
-fn c_double(value: f64) -> String {
-    if value.is_nan() {
-        return if value.is_sign_negative() {
-            "-nan"
-        } else {
-            "nan"
-        }
-        .to_owned();
-    }
-    format!("{value:.6}")
 }
 
 /// C's `(int)` of a float, toward zero; 0 for NaN, saturated past the range.
@@ -591,7 +653,7 @@ impl<'a> Words<'a> {
 /// # Errors
 ///
 /// [`SaveError::BlockOverflow`] for a block of 32767 bytes or more.
-fn next_block(rest: &[u8]) -> Result<(&[u8], &[u8]), SaveError> {
+pub(super) fn next_block(rest: &[u8]) -> Result<(&[u8], &[u8]), SaveError> {
     let end = rest
         .iter()
         .position(|&b| b == b'}' || b == 0)

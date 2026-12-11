@@ -12,9 +12,9 @@
 //! written out with the wrap, truncation or exact comparison the spec fixes.
 
 use qc_edict::EdictNumber;
-use qc_edict::system::{SysField, SysGlobal, SystemDefs};
+use qc_edict::system::{SysField, SysGlobal};
 use qc_progs::opcode::Opcode;
-use qc_progs::{Progs, Statement};
+use qc_progs::{Game, Progs, Statement};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, PointerRef, Slot};
 
 use crate::convert::{float_to_int, int_to_float};
@@ -38,10 +38,10 @@ pub(crate) enum Control {
 }
 
 /// `Control::Next` with no builtin.
-const NEXT: Control = Control::Next { builtin: None };
+pub(crate) const NEXT: Control = Control::Next { builtin: None };
 
 /// The float value `1.0` and `0.0` as slots (VM notation).
-const ONE: Slot = Slot::from_bits(0x3F80_0000);
+pub(crate) const ONE: Slot = Slot::from_bits(0x3F80_0000);
 const ZERO: Slot = Slot::ZERO;
 
 /// Executes one statement, id's `PR_ExecuteProgram` switch (VM-4 to VM-17).
@@ -139,8 +139,11 @@ pub(crate) fn execute_statement(
         // VM-16: returning.
         Opcode::Done | Opcode::Return => done(machine, progs, st),
 
-        // VM-17: STATE.
-        Opcode::State => state(machine, progs, st),
+        // VM-17: STATE; Hexen II's is its own (H2-3.4).
+        Opcode::State => match machine.edicts.layout().game() {
+            Game::Quake | Game::QuakeWorld => state(machine, progs, st),
+            Game::Hexen2 => machine.hexen2_state(progs, st),
+        },
     }
 }
 
@@ -273,7 +276,7 @@ fn mul_vf(machine: &mut Machine, progs: &Progs<'_>, st: &Statement) -> Result<Co
 }
 
 /// `operand + i` as an operand slot, failing as a VM-1.4 error on overflow.
-fn add_operand(
+pub(crate) fn add_operand(
     machine: &Machine,
     progs: &Progs<'_>,
     operand: i32,
@@ -725,21 +728,6 @@ fn address(
     Ok(NEXT)
 }
 
-/// Resolves the pointer in `b` to an edict number and field slot (VM-12.4, VM-12.5).
-fn storep_target(
-    machine: &Machine,
-    progs: &Progs<'_>,
-    pointer_slot: i32,
-) -> Result<(EdictNumber, usize), RunError> {
-    let pointer = read_slot(machine, progs, pointer_slot)?.as_i32();
-    // VM-12.5: a pointer that does not name a field slot of an edict fails without writing.
-    let (number, field) =
-        pointer_target(machine, PointerRef::from_bits(pointer)).ok_or_else(|| {
-            machine.divergence(progs, Divergence::Pointer(FieldFault::PointerNotAField))
-        })?;
-    Ok((number, field))
-}
-
 /// The edict number and field slot a pointer value names, by inverting EDICT-1.6.
 fn pointer_target(machine: &Machine, pointer: PointerRef) -> Option<(EdictNumber, usize)> {
     machine
@@ -756,7 +744,7 @@ fn storep_scalar(
     progs: &Progs<'_>,
     st: &Statement,
 ) -> Result<Control, RunError> {
-    let (number, field) = storep_target(machine, progs, st.b)?;
+    let (number, field) = machine.pointer_field(progs, st.b)?;
     let value = read_slot(machine, progs, st.a)?;
     // The pointer names an edict's field slot (VM-12.4), so the write cannot miss.
     let _written = machine.edicts.set_field(number, field, value);
@@ -769,7 +757,7 @@ fn storep_vector(
     progs: &Progs<'_>,
     st: &Statement,
 ) -> Result<Control, RunError> {
-    let (number, field) = storep_target(machine, progs, st.b)?;
+    let (number, field) = machine.pointer_field(progs, st.b)?;
     // VM-12.5: all three field slots must be of the one edict; checked before any write.
     let last = field
         .checked_add(2)
@@ -841,6 +829,20 @@ fn branch(
 // ---------------------------------------------------------------------------
 
 impl Machine {
+    /// Resolves the pointer in `operand` to an edict number and field slot (VM-12.4,
+    /// VM-12.5).
+    pub(crate) fn pointer_field(
+        &self,
+        progs: &Progs<'_>,
+        operand: i32,
+    ) -> Result<(EdictNumber, usize), RunError> {
+        let pointer = read_slot(self, progs, operand)?.as_i32();
+        // VM-12.5: a pointer that does not name a field slot of an edict fails without writing.
+        pointer_target(self, PointerRef::from_bits(pointer)).ok_or_else(|| {
+            self.divergence(progs, Divergence::Pointer(FieldFault::PointerNotAField))
+        })
+    }
+
     /// `CALL0` to `CALL8` (VM-14): call the function in `a` with `argc` arguments.
     fn call(
         &mut self,
@@ -851,6 +853,11 @@ impl Machine {
         st: &Statement,
         argc: usize,
     ) -> Result<Control, RunError> {
+        let game = self.edicts.layout().game();
+        // H2-3.3: Hexen II's CALL1 to CALL8 first copy b and c to the first two parameters.
+        if game == Game::Hexen2 {
+            self.hexen2_call_operands(progs, st, argc)?;
+        }
         let index = read_slot(self, progs, st.a)?.as_i32();
         // VM-14.1: set pr_argc to the number in the opcode name.
         self.argc = argc;
@@ -867,12 +874,17 @@ impl Machine {
         match function.builtin_number() {
             Some(number) => {
                 // VM-14.7: a builtin; its number is -first_statement, below the table's limit.
-                let limit = builtins.limit(self.edicts.layout().game());
-                let number = u32::try_from(number)
+                let limit = builtins.limit(game);
+                let valid = u32::try_from(number)
                     .ok()
                     .filter(|n| limit.is_none_or(|limit| *n < limit));
-                let Some(number) = number else {
-                    return Err(self.run_error(progs, ErrorKind::BadBuiltin));
+                let Some(number) = valid else {
+                    // H2-3.2: Hexen II's message prints the number.
+                    let kind = match game {
+                        Game::Quake | Game::QuakeWorld => ErrorKind::BadBuiltin,
+                        Game::Hexen2 => ErrorKind::BadBuiltinNumber { number },
+                    };
+                    return Err(self.run_error(progs, kind));
                 };
                 if number == 0 {
                     // LIMIT-5.2: builtin 0 cannot be called; but first_statement 0 is not
@@ -923,7 +935,7 @@ fn done(machine: &mut Machine, progs: &Progs<'_>, st: &Statement) -> Result<Cont
 fn state(machine: &mut Machine, progs: &Progs<'_>, st: &Statement) -> Result<Control, RunError> {
     // VM-17.4, QW-1.5: self, time, frame, think and nextthink at the slots of the progs' game,
     // progdefs.q1's for Quake.
-    let defs = SystemDefs::of(machine.edicts.layout().game());
+    let defs = machine.edicts.layout().system_defs();
     let global = |var: SysGlobal| {
         defs.global_slot(var)
             .and_then(|slot| i32::try_from(slot).ok())

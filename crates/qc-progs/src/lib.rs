@@ -15,6 +15,7 @@
 pub mod fte_ops;
 pub mod fte_target;
 mod game;
+pub mod hexen2_opcode;
 pub mod limits;
 pub mod opcode;
 mod read;
@@ -27,7 +28,9 @@ mod fixtures;
 pub use fte_ops::{CallPassing, Op};
 pub use fte_target::{OpcodeTarget, Revision, TargetFormat};
 pub use game::{
-    Game, QW_LIMIT_MAX_CLIENTS, QW_LIMIT_MAX_EDICTS, QW_LIMIT_NUM_BUILTINS, QW_PROGS_HEADER_CRC,
+    Definitions, Game, H2_LIMIT_MAX_STACK_DEPTH, H2_LIMIT_NUM_BUILTINS, H2_LIMIT_RUNAWAY,
+    H2_MAX_TEMP_EDICTS, H2_PROGS_V103_CRC, H2_PROGS_V111_CRC, H2_PROGS_V112_CRC,
+    QW_LIMIT_MAX_CLIENTS, QW_LIMIT_MAX_EDICTS, QW_LIMIT_NUM_BUILTINS, QW_PROGS_HEADER_CRC,
 };
 pub use read::{HeaderCrc, Progs, ReadError, ReadOptions, StringSite, Table, TableIter};
 pub use records::{
@@ -38,7 +41,7 @@ pub use records::{
 pub use records::{
     FteHeader, PROGS_FTE_HEADER_SIZE, PROGS_FTE_LINE_SIZE, PROGS_FTE_SECONDARY16,
     PROGS_FTE_SECONDARY32, PROGS_FTE_TYPE_SIZE, PROGS_FTE32_DEF_SIZE, PROGS_FTE32_STATEMENT_SIZE,
-    PROGS_VERSION_FTE,
+    PROGS_UHEXEN2_SECONDARY, PROGS_VERSION_FTE,
 };
 pub use write::FteParts;
 pub use write::{ProgsFile, WriteError, write};

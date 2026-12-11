@@ -1026,7 +1026,9 @@ impl Viewer {
         let settings = MoveSettings::read(&|name| world.setting(name).unwrap_or(0.0));
         let motion = mouse_motion(self.dest, core::mem::take(&mut self.motion));
         let mut angles = [self.camera.pitch.get(), self.camera.yaw.get(), 0.0];
-        let (cmd, drift) = self.input.frame(&settings, seconds, &mut angles, motion);
+        let (mut cmd, drift) = self.input.frame(&settings, seconds, &mut angles, motion);
+        // H2-17.6: the inventory slot the status bar chose rides with the move.
+        self.client.select_into(&mut cmd);
         self.camera.pitch = Degrees::new(angles[0]);
         self.camera.yaw = Degrees::new(angles[1]);
         self.client.set_viewangles(angles);
@@ -1244,6 +1246,7 @@ impl Viewer {
         }
         self.client.set_teamplay(read.teamplay);
         self.client.set_screen_settings(read.screen);
+        self.client.set_bar_settings(read.bar);
         self.client.set_layout(self.mesh.look.layout());
         self.play.gamma = read.frame_gamma;
         self.play.contrast = read.contrast;
@@ -1367,6 +1370,17 @@ impl Viewer {
                     self.input.set_impulse(n);
                     self.dest
                 }
+                // H2-23.8: Hexen II's status bar keys, their sounds and impulses.
+                ClientCommand::Bar(command) => {
+                    let outcome = self.client.bar_command(command, self.dest);
+                    if let Some(sound) = outcome.sound {
+                        self.audio.local(sound, &mut self.rand);
+                    }
+                    if let Some(impulse) = outcome.impulse {
+                        self.input.set_impulse(impulse);
+                    }
+                    self.dest
+                }
                 // QW-18.1: the client's `snap`, `nextul` and `stopul`.
                 ClientCommand::RemoteScreenshot => {
                     self.remote_shot.ask();
@@ -1405,6 +1419,8 @@ impl Viewer {
                 | ClientCommand::PlayDemo(_)
                 | ClientCommand::TimeDemo(_)
                 | ClientCommand::DemoLoop => self.demo_command(&command),
+                // H2-17.7: `IN_CrouchDown`, "`if (Key_GetDest() == key_game)`".
+                ClientCommand::Press(Button::Crouch, _) if self.dest != KeyDest::Game => self.dest,
                 ClientCommand::Press(button, key) => {
                     let printed = self.input.press(button, key);
                     self.print_line(printed);

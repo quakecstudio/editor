@@ -15,6 +15,7 @@ use qs_paths::Platform;
 use qs_vfs::StdFs;
 
 use crate::fixtures::{MemFs, MemRegistry, env, find, known, pak};
+use crate::hexen2::H2_PAK_NAMES;
 use crate::{
     Edition, FS_KNOWN_FILES, FileStatus, Finder, GOG_QUAKE_ENHANCED_ID, GOG_QUAKE_ID, Install,
     InstallFs, LinkError, LinkOutcome, Missing, MissingReason, Release, Source, examine_folder,
@@ -897,6 +898,7 @@ fn unreadable_files_are_unusable() {
 }
 
 // spec FS-6.2: the published table; every row a pak, a 32-digit lowercase MD5, no duplicate.
+// spec H2-9.3: Raven's rows are paks of Hexen II's numbers.
 #[test]
 fn the_known_files_table_is_well_formed() {
     for (index, row) in FS_KNOWN_FILES.iter().enumerate() {
@@ -907,7 +909,11 @@ fn the_known_files_table_is_well_formed() {
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
             "{row:?}"
         );
-        assert!(row.name == "pak0.pak" || row.name == "pak1.pak", "{row:?}");
+        let names: &[&str] = match row.release {
+            Release::Original | Release::Rerelease => &["pak0.pak", "pak1.pak"],
+            Release::Hexen2 => &H2_PAK_NAMES,
+        };
+        assert!(names.contains(&row.name), "{row:?}");
         assert!(
             FS_KNOWN_FILES[index + 1..]
                 .iter()
@@ -961,6 +967,7 @@ fn the_known_files_table_matches_the_spec() {
             let release = match row.release {
                 Release::Original => "original",
                 Release::Rerelease => "rerelease",
+                Release::Hexen2 => "hexen2",
             };
             (
                 format!("{}/{}", row.game_dir, row.name),

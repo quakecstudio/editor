@@ -4,12 +4,15 @@
 // Copyright (C) 2007-2008 Kristian Duske
 // Copyright (C) 2010-2011 O. Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (C) 1996-2001 Id Software, Inc.
+// Copyright (C) 2010-2011 O. Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/snd_dma.c, S_StartSound, SND_PickChannel, SND_Spatialize, S_StopSound, S_StopAllSounds, S_StaticSound, S_UpdateAmbientSounds, S_Update, S_Update_, S_LocalSound
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/snd_mix.c, S_PaintChannels, SND_PaintChannelFrom8, SND_PaintChannelFrom16, SND_InitScaletable, S_TransferPaintBuffer, Snd_WriteLinearBlastStereo16
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/snd_dma.c, S_RawSamples
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/snd_mix.c, S_PaintChannels
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/snd_dma.c, S_UpdateSoundPos
 
 //! The channels and the mixer (`docs/spec/engine/sound.md` SND-1 to SND-5): a sound starts
 //! on a channel, is placed in stereo by the listener, and the channels are painted into
@@ -608,6 +611,22 @@ impl Mixer {
             if channel.entnum == entnum && channel.entchannel == entchannel {
                 channel.end = 0;
                 channel.sfx = None;
+                return;
+            }
+        }
+    }
+
+    /// Hexen II's `S_UpdateSoundPos (entnum, entchannel, origin)`: the first dynamic channel,
+    /// from `NUM_AMBIENTS`, started on that entity and channel moves to `origin` (H2-18.13).
+    pub fn update_sound_pos(&mut self, entnum: SoundEntity, entchannel: i32, origin: [f32; 3]) {
+        let dynamic = self
+            .channels
+            .iter_mut()
+            .skip(SND_NUM_AMBIENTS)
+            .take(SND_MAX_DYNAMIC_CHANNELS);
+        for channel in dynamic {
+            if channel.entnum == entnum && channel.entchannel == entchannel {
+                channel.origin = origin;
                 return;
             }
         }

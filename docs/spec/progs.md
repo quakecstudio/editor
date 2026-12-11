@@ -536,14 +536,17 @@ rejects it (PROGS-3.1). The editor reads it whenever the header's version is 7 (
 - **PROGS-19.2** `secondaryversion` 0x021B1461 (`"1FTE" ^ "PROG"` as little-endian i32) means
   the 16-bit layout of PROGS-7 and PROGS-9; 0x65167402 (`"1FTE" ^ "32B "`) means the 32-bit
   layout of PROGS-20.
-- **PROGS-19.3** FTE also accepts version 7 with `secondaryversion` `"UH27"` or `"KKQW"`, or
-  any other value (treated as KKQWSV's format). Those are other engines' layouts; a reader
-  rejects them as unsupported.
+- **PROGS-19.3** **Withdrawn** 2026-12-09: uHexen2's `"UH27"` layout is now read (H2-1.2);
+  replaced by PROGS-19.6.
 - **PROGS-19.4** In FTE's header the offsets and counts are unsigned, but they are bounded by
   the file size, so PROGS-15.2 applies unchanged.
 - **PROGS-19.5** In the 16-bit layout FTE declares statement operands unsigned
   (`dstatement16_t`), so in a version 7 file the bytes `ff ff` are operand 65535. This differs
   from PROGS-7.2, which holds for version 6.
+- **PROGS-19.6** FTE also accepts version 7 with `secondaryversion` `"UH27"` or `"KKQW"`, or
+  any other value (treated as KKQWSV's format). `"UH27"` (0x37324855) is uHexen2's layout,
+  read as H2-1.2 gives it; `"KKQW"` and any other value are another engine's layout, which a
+  reader rejects as unsupported.
 
 ### Constants
 
@@ -621,7 +624,7 @@ far for 16 bits.
   the table (`types` is always false in `WriteData`).
 - **PROGS-21.9** A version 7 file is checked in this order, and the first failure is reported:
   a size of at least 60 bytes (PROGS-15.1), the version, a size of at least 92 bytes, the
-  header CRC (PROGS-3.2, which PROGS-15.8 may skip), `secondaryversion` (PROGS-19.3),
+  header CRC (PROGS-3.2, which PROGS-15.8 may skip), `secondaryversion` (PROGS-19.6),
   `blockscompressed` (PROGS-21.4), the bounds of the six tables (PROGS-15.9), the bounds of the
   line number table when `ofslinenums` is not 0 (`numstatements` 4-byte entries, as
   PROGS-15.2), the bodyless function names (every name's NUL inside the file, and a table of no

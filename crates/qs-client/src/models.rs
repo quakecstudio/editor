@@ -224,6 +224,10 @@ pub trait Models {
     fn load(&mut self, name: &str) -> Option<Vec<u8>>;
 }
 
+/// `RAND_MAX` of the C library whose `rand ()` the client's [`Random`] stands for, glibc's,
+/// which `rand() * (1.0 / RAND_MAX)` divides by (H2-19.3).
+pub const CLIENT_RAND_MAX: i32 = 0x7fff_ffff;
+
 /// A source of `rand ()` for the client: the sync base, the lights' radii, the particle
 /// effects and the beams' rolls.
 pub trait Random {

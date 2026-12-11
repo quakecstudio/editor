@@ -1,0 +1,18 @@
+# A route through demo1, Hexen II's first map, on the install the command line names
+# (`cargo xtask sim-diff --game hexen2 oracles/hexen2/routes/demo1.route -- -basedir
+# <Hexen II install>`). It stands, walks, turns, jumps, attacks and changes weapon, so the
+# frames run the player's physics, the progs' think functions and the builtins.
+map demo1
+frames 72
+move 0 0 0 200 0 0 0 0
+frames 72
+move 0 90 0 200 0 0 0 0
+frames 72
+move 0 90 0 0 350 0 2 0
+frames 36
+move 10 180 0 200 0 0 1 2
+frames 72
+move 0 270 0 -200 0 0 0 1
+frames 72
+move 0 45 0 200 -350 0 0 0
+frames 144
