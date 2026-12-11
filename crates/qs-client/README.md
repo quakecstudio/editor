@@ -18,7 +18,8 @@ them (NET), so the client knows exactly what id's client knows.
   `svc_localsound` and `svc_achievement` (RRE-2.2, RRE-2.3, RRE-2.5) and its wrapped centre
   prints (RRE-5.2 to RRE-5.4, `word_wrap`); CON-1 to CON-5 of
   [`console.md`](../../docs/spec/engine/console.md) and MENU-1 to MENU-5 of
-  [`menu.md`](../../docs/spec/engine/menu.md).
+  [`menu.md`](../../docs/spec/engine/menu.md); H2-27, Hexen II's menus and intermission 12, of
+  [`hexen2.md`](../../docs/spec/hexen2.md), ported from sezero/uhexen2's `menu.c`.
 - **Ported from:** id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`:
   `WinQuake/cl_main.c`, `cl_parse.c`, `cl_tent.c`, `r_part.c`, `view.c`, `sbar.c`, `screen.c` and `common.c`
   (the readers), `console.c`, `keys.c` and `menu.c`, and `gl_rlight.c` (`R_LightPoint`,
@@ -54,7 +55,8 @@ them (NET), so the client knows exactly what id's client knows.
   world and settings feed in.
 - `Console`: the console's text, notify lines, slide and input line (CON-1 to CON-5);
   `Console::key` edits the line and returns what to run, `draw` and `draw_quakespasm` place it.
-- `Menu`: the main, single player, load, save, options, help and quit menus (MENU);
+- `Menu`: the main, single player, load, save, options, help and quit menus (MENU), and
+  Hexen II's with its class and difficulty menus (`Menu::hexen2`, H2-27);
   `Menu::key` reads the game through a `MenuGame` and returns the key destination and the
   `MenuEvent`s the host acts on: sounds, settings to set and console lines to run (`map
   start`, `load s0`, `quit`). `Menu::draw` places it for a `MenuFrame`.

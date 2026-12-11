@@ -16,7 +16,8 @@ view.
   `timedemo`, `startdemos`, `demos`, `stopdemo`), ported from QuakeSpasm's `cl_demo.c` and
   `host_cmd.c`; and CLIENT-3.4, the game its server and clients play, chosen from the game
   directories its filesystem adds (FS-1.13); H2-26, Hexen II's startup script, configuration
-  file, bindings and menu, in [`hexen2.md`](../../docs/spec/hexen2.md). Its tests cite the
+  file, bindings and music, and H2-27.11, the host running with no level after `disconnect`
+or a failed spawn, in [`hexen2.md`](../../docs/spec/hexen2.md). Its tests cite the
   statements they pin.
 - **Local players (L-86, ADR-0031):** `seats.rs` joins each local player after the first to its
   own server slot through a loopback connection (NET-7.3) and gives it a client of its own;
