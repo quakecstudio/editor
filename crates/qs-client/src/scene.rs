@@ -195,11 +195,24 @@ pub struct Scene {
     pub particle_texture: ParticleTexture,
     /// Each light style's string (CLIENT-1.4, REND-5), empty when unset.
     pub lightstyles: Vec<Vec<u8>>,
+    /// How the light style strings animate.
+    pub style_rates: StyleRates,
     /// Each client slot's colours, shirt high and trousers low, `cl.scores[i].colors`
     /// (CLIENT-1.6), which its player's skin is drawn in (REND-4.13).
     pub colors: Vec<i32>,
     /// How the players wear their colours.
     pub wearing: Wearing,
+}
+
+/// How a light style's string animates, by the game's `R_AnimateLight`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StyleRates {
+    /// id's (REND-5.3): every letter held for a tenth of a second.
+    #[default]
+    Quake,
+    /// Hexen II's (H2-4.18): a string starting `1`, `2` or `3` steps through the letters
+    /// after it 10, 20 or 30 times a second, any other at 10.
+    Hexen2,
 }
 
 /// How the drawn players wear their colours.

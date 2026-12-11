@@ -17,8 +17,8 @@ use eframe::egui;
 use eframe::egui_wgpu::{self, wgpu};
 use qs_client::{
     CLIENT_SIGNONS, CON_TEXTSIZE, CON_TEXTSIZE_QUAKESPASM, Client, Connection, Console,
-    ConsoleHold, ConsoleKey, ConsoleSpeed, Event, Grabbed, KeyDest, MENU_BINDINGS, Menu, MenuEvent,
-    MenuFrame, MenuGame, MenuKey, MenuSettings, Random as _, Scores, Typed,
+    ConsoleHold, ConsoleKey, ConsoleSpeed, Event, Grabbed, KeyDest, Menu, MenuEvent, MenuFrame,
+    MenuGame, MenuKey, MenuSettings, Random as _, Scores, Typed,
 };
 use qs_render::{
     Camera, Degrees, GameCallback, GameRenderer, MapCallback, MapMesh, MapRenderer, Offscreen,
@@ -30,13 +30,13 @@ use qs_sim::keys::{Bindings, K_ESCAPE, key_name};
 use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
 
 use crate::Error;
-use crate::args::{Args, GameMenu};
-use crate::audio::Audio;
+use crate::args::Args;
+use crate::audio::{Audio, BgmType, ExtMusic};
 use crate::bridge::Bridge;
 use crate::clock::{ClockSettings, FramePace, HostClock};
 use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos, Started};
-use crate::game::{Eye, Game, HostAction, PendingSwap, Placement, Screen};
+use crate::game::{Eye, Game, HostAction, PendingSwap, Placement, Screen, Server};
 use crate::keys::{
     MouseLook, configuration, focus, keynum, modifier_keys, mouse_key, mouse_motion, runs_binding,
     wheel_key,
@@ -248,6 +248,8 @@ impl Viewer {
             wgpu::TextureFormat::Depth32Float,
         )));
         let config_file = args.definition.config_path();
+        // H2-27: Hexen II's menu, with its big font, for a Hexen II client.
+        let menu = describer.menu(&client);
         let mut viewer = Self {
             state: state.clone(),
             shell,
@@ -286,7 +288,7 @@ impl Viewer {
             longest_work: 0.0,
             console,
             dest: KeyDest::Game,
-            menu: Menu::new(),
+            menu,
             bindings: Bindings::new(),
             input: Input::new(),
             motion: [0.0; 2],
@@ -411,6 +413,16 @@ impl Viewer {
         if !plaque_waits {
             self.client_commands();
         }
+        // PHYS-13.14, H2-27.11: with no server the console is forced up, `con_forcedup`, and
+        // the game's keys type in it, as `Key_Event` sends a console key with
+        // "`key_dest == key_game && (!con_forcedup || !consolekeys[key])`"; not under an
+        // intermission that hides it.
+        if self.connection() == Connection::Disconnected
+            && self.dest == KeyDest::Game
+            && !self.client.menus_hidden()
+        {
+            self.dest = KeyDest::Console;
+        }
         self.apply_settings();
         // PHYS-13.6: a level with what the player carries, a save, a load or quit; VIEW-7.7: a
         // level the client reconnects to loads after a frame with the loading plaque.
@@ -427,12 +439,16 @@ impl Viewer {
                     since: self.started.elapsed().as_secs_f64(),
                 };
             } else {
+                let to_game = action.removes_console(self.args.definition);
                 match self
                     .args
                     .act(&mut self.game, action, (&mut self.demos, &mut self.client))
                 {
                     Acted::Load(loaded) => {
                         self.change_level(*loaded);
+                        if to_game {
+                            self.dest = KeyDest::Game;
+                        }
                         self.paint_plaque(ui, rect);
                         // The other players' windows are shown each frame, or they close.
                         self.show_seats(ui.ctx(), seconds);
@@ -454,7 +470,10 @@ impl Viewer {
         } else {
             f64::from(seconds)
         };
-        let read = if self.client.quake_world_state().is_some() {
+        let read = if self.connection() == Connection::Disconnected {
+            // H2-27.11: with no server the client reads nothing.
+            Ok(Vec::new())
+        } else if self.client.quake_world_state().is_some() {
             // QW-26: a demo being recorded by the client, or one played in its server's place.
             self.demos
                 .frame_quakeworld(
@@ -529,6 +548,7 @@ impl Viewer {
         let time = now.duration_since(self.started);
 
         let mut scene = self.client.scene();
+        self.bsp.measure_light_level(&mut self.client, &scene);
         let (origin, angles) = if self.fly {
             (
                 self.camera.origin,
@@ -565,33 +585,40 @@ impl Viewer {
         // REND-13.7: QuakeSpasm's 2D layer is the window's own size in points; GLQuake's keeps
         // its 640 wide console, as tall as the window's shape.
         self.play.screen = layer_size(self.mesh.look, rect);
+        let realtime = self.started.elapsed().as_secs_f64();
+        self.client.set_realtime(realtime);
         let mut hud = self.client.hud(self.play.screen, self.dest);
-        // VIEW-7.7: "`never a console with loading plaque`", nor a menu.
+        // VIEW-7.7: "`never a console with loading plaque`", nor a menu; H2-27.6: nor under
+        // an intermission with `INTERMISSION_NO_MENUS`.
         let plaque = matches!(self.loading, Loading::Drawn { .. });
-        if !plaque {
+        let hidden = plaque || self.client.menus_hidden();
+        if !hidden {
             hud.set_console(self.console_items(frametime_f32(host_frame.unwrap_or(0.0))));
         }
         let console_down = !hud.console.is_empty() && self.dest != KeyDest::Game;
-        let world = self.game.world();
-        let realtime = self.started.elapsed().as_secs_f64();
-        let (menu, sound) = self.menu.draw(&MenuFrame {
+        let settings = self.menu_settings();
+        let commands: Vec<&str> = self
+            .menu
+            .bindings()
+            .iter()
+            .map(|(command, _)| *command)
+            .collect();
+        let bound = self.bindings.names_for(&commands);
+        let (menu, events) = self.menu.draw(&MenuFrame {
             dest: self.dest,
             host_time: realtime,
             realtime,
+            frametime: host_frame,
             console_down,
-            console_forced: ConsoleHold::Sliding,
+            console_forced: self.console_hold(),
             screen_height: self.play.screen[1],
-            settings: MenuSettings::read(&|name| world.setting(name).unwrap_or(0.0)),
-            bound: self
-                .bindings
-                .names_for(&MENU_BINDINGS.map(|(command, _)| command)),
+            settings,
+            bound,
         });
-        if !plaque {
+        if !hidden {
             hud.menu = menu;
         }
-        if let Some(sound) = sound {
-            self.audio.local(sound, &mut self.rand);
-        }
+        self.menu_events(events);
         let mut callback = self
             .play
             .frame(&scene, &hud, self.bsp.bsp(), &mut self.mesh, aspect);
@@ -984,14 +1011,14 @@ impl Viewer {
                     b'`' => Grabbed::Backquote,
                     _ => Grabbed::Key(&name),
                 };
-                for event in self.menu.grab(grabbed) {
-                    match event {
-                        MenuEvent::Sound(sound) => self.audio.local(sound, &mut self.rand),
-                        MenuEvent::Run(line) => self.run_line(line.as_bytes()),
-                        MenuEvent::Unbind(_) | MenuEvent::Set { .. } => {}
-                    }
-                }
+                let events = self.menu.grab(grabbed);
+                self.menu_events(events);
                 continue;
+            }
+            // H2-27.6: "`if (cl.intermission == 12 && down) Cbuf_AddText ("map keep1\n");`",
+            // for any key but Escape, which `Key_Event` handled before it.
+            if down && self.client.key_starts_mission(key) {
+                self.run_line(MISSION_PACK_START);
             }
             let text = if down {
                 if !runs_binding(key, self.dest) {
@@ -1063,7 +1090,7 @@ impl Viewer {
                     key: egui::Key::Backtick,
                     pressed: true,
                     ..
-                } => self.dest = self.console.backquote(self.dest, Connection::Connected),
+                } => self.dest = self.console.backquote(self.dest, self.connection()),
                 egui::Event::Key {
                     key: egui::Key::Escape,
                     pressed: true,
@@ -1073,11 +1100,9 @@ impl Viewer {
                     // `M_ToggleMenu_f`, which from the console toggles the console (MENU-1.1).
                     match self.dest {
                         KeyDest::Console => {
-                            self.dest = self.console.toggle(self.dest, Connection::Connected)
+                            self.dest = self.console.toggle(self.dest, self.connection());
                         }
                         KeyDest::Menu => self.menu_key(MenuKey::Escape),
-                        // H2-26.4: no menu yet for Hexen II.
-                        KeyDest::Game if self.args.definition.menu() == GameMenu::Unported => {}
                         KeyDest::Game => self.dest = self.menu.toggle(self.dest),
                     }
                 }
@@ -1115,14 +1140,14 @@ impl Viewer {
     /// `rand ()`, a game running, whether it may be saved, the settings and the save slots.
     fn with_menu<R>(&mut self, f: impl FnOnce(&mut Menu, &MenuGame<'_>) -> R) -> R {
         let random = self.rand.rand();
-        let world = self.game.world();
+        let settings = self.menu_settings();
         let args = &self.args;
         let slots = || args.saves();
         let game = MenuGame {
             random,
-            server_active: true,
+            server_active: self.game.server() == Server::Active,
             can_save: self.client.intermission() == 0,
-            settings: MenuSettings::read(&|name| world.setting(name).unwrap_or(0.0)),
+            settings,
             saves: &slots,
             keys_bound: &|command| {
                 let keys = self.bindings.keys_for(command.as_bytes());
@@ -1137,6 +1162,11 @@ impl Viewer {
     fn menu_key(&mut self, key: MenuKey) {
         let (dest, events) = self.with_menu(|menu, game| menu.key(key, game));
         self.dest = dest;
+        self.menu_events(events);
+    }
+
+    /// What the menu asked of the host, done in order (MENU, H2-27).
+    fn menu_events(&mut self, events: Vec<MenuEvent>) {
         for event in events {
             match event {
                 MenuEvent::Sound(name) => self.audio.local(name, &mut self.rand),
@@ -1145,8 +1175,80 @@ impl Viewer {
                 }
                 MenuEvent::Run(line) => self.run_line(line.as_bytes()),
                 MenuEvent::Unbind(command) => self.bindings.unbind_command(command.as_bytes()),
+                // H2-27.3: `BGM_RestartMusic` by the music type the options left.
+                MenuEvent::RestartMusic => {
+                    let (bgmtype, extmusic) = self.music_settings();
+                    self.audio.set_bgmtype(bgmtype, extmusic);
+                    let midi = self
+                        .client
+                        .hexen2_state()
+                        .map_or_default(|hexen2| hexen2.midi_name().to_vec());
+                    self.audio.restart_music(self.client.cdtrack(), &midi);
+                }
+                // H2-27.7: `Host_DeleteSave`, then `M_ScanSaves`.
+                MenuEvent::DeleteSave(slot) => {
+                    self.args.delete_hexen2_save(slot);
+                    self.with_menu(Menu::scan);
+                }
+                // H2-27.6: `CL_SetupIntermission (12)`.
+                MenuEvent::MissionPackStart => {
+                    if !self.client.start_menu_intermission() {
+                        tracing::warn!("no intermission 12 for a client that is not Hexen II's");
+                    }
+                }
+                MenuEvent::PlayCd { track } => self.audio.play_cd_once(track),
             }
         }
+    }
+
+    /// The menu's settings as the host holds them, mouse look as `+mlook` holds it
+    /// (MENU-7.4, H2-27.8).
+    fn menu_settings(&self) -> MenuSettings {
+        let world = self.game.world();
+        let mut settings =
+            MenuSettings::read(&|name| world.setting(name).unwrap_or(0.0), &|name| {
+                world.setting_text(name).map(str::to_owned)
+            });
+        settings.hexen2.mlook = if self.input.held(Button::MLook) {
+            MouseLook::Held
+        } else {
+            MouseLook::Released
+        };
+        settings
+    }
+
+    /// Hexen II's `bgmtype` and `bgm_extmusic` (H2-26.5, H2-27.8).
+    fn music_settings(&self) -> (BgmType, ExtMusic) {
+        let world = self.game.world();
+        (
+            BgmType::read(world.setting_text("bgmtype")),
+            ExtMusic::read(world.setting("bgm_extmusic")),
+        )
+    }
+
+    /// `cls.state`'s connection: none while the host runs no server (PHYS-13.14, H2-27.11).
+    fn connection(&self) -> Connection {
+        match self.game.server() {
+            Server::Active => Connection::Connected,
+            Server::Inactive => Connection::Disconnected,
+        }
+    }
+
+    /// `con_forcedup`: the console forced up over the whole screen while the host runs no
+    /// server, "`!cl.worldmodel || cls.signon != SIGNONS`" (CON-3.1, H2-27.11).
+    fn console_hold(&self) -> ConsoleHold {
+        match self.connection() {
+            Connection::Connected => ConsoleHold::Sliding,
+            Connection::Disconnected => ConsoleHold::Forced,
+        }
+    }
+
+    /// `CL_Disconnect_f` (H2-27.11): every sound and the music stopped, the demos
+    /// `CL_Disconnect` stops, and the server shut down.
+    fn disconnect(&mut self) {
+        self.demo_command(&ClientCommand::Disconnect);
+        self.audio.stop_everything();
+        self.game.shut_down_server();
     }
 
     /// `line` run on the console, what it prints printed and the client's commands it met
@@ -1197,13 +1299,10 @@ impl Viewer {
             conspeed: self.client.screen_settings().conspeed,
             timescale: ClockSettings::read(|name| world.setting(name)).console_timescale(look),
         };
-        let lines = self.console.slide(
-            height,
-            (ConsoleHold::Sliding, self.dest),
-            seconds,
-            speed,
-            look.layout(),
-        );
+        let hold = self.console_hold();
+        let lines = self
+            .console
+            .slide(height, (hold, self.dest), seconds, speed, look.layout());
         let typing = self.dest.input_line();
         if lines > 0 && look.native_2d() {
             // CON-5: QuakeSpasm's layout, with this host's name for the version, "`con_vislines
@@ -1259,6 +1358,8 @@ impl Viewer {
         read.drawing.apply(&mut self.play);
         self.audio.set_volume(read.volume);
         self.audio.set_music_volume(read.music);
+        let (bgmtype, extmusic) = self.music_settings();
+        self.audio.set_bgmtype(bgmtype, extmusic);
         // REND-13.15 to REND-13.17: a change to the surfaces' settings textures and lights
         // the map again, as QuakeSpasm's callbacks reload its textures and lightmaps.
         let surfaces = self.game.surfaces(&mut self.surfaces, self.mesh.look);
@@ -1302,39 +1403,35 @@ impl Viewer {
     fn client_commands(&mut self) {
         for command in self.game.world_mut().take_client_commands() {
             self.dest = match command {
-                ClientCommand::ToggleConsole => {
-                    self.console.toggle(self.dest, Connection::Connected)
-                }
+                ClientCommand::ToggleConsole => self.console.toggle(self.dest, self.connection()),
                 ClientCommand::Clear => {
                     self.console.clear();
                     self.dest
                 }
                 // `M_ToggleMenu_f`: from the console, the console's toggle (MENU-1.1).
                 ClientCommand::ToggleMenu if self.dest == KeyDest::Console => {
-                    self.console.toggle(self.dest, Connection::Connected)
-                }
-                // H2-26.4: with no menu for the game, every menu command leaves the keys be.
-                ClientCommand::ToggleMenu
-                | ClientCommand::MenuMain
-                | ClientCommand::MenuSinglePlayer
-                | ClientCommand::MenuLoad
-                | ClientCommand::MenuSave
-                | ClientCommand::MenuOptions
-                | ClientCommand::Help
-                | ClientCommand::MenuQuit
-                    if self.args.definition.menu() == GameMenu::Unported =>
-                {
-                    self.dest
+                    self.console.toggle(self.dest, self.connection())
                 }
                 ClientCommand::ToggleMenu => self.menu.toggle(self.dest),
                 ClientCommand::MenuMain => self.menu.main(),
-                ClientCommand::MenuSinglePlayer => self.menu.single_player(),
+                ClientCommand::MenuSinglePlayer => {
+                    let (dest, events) = self.menu.single_player();
+                    self.menu_events(events);
+                    dest
+                }
                 ClientCommand::MenuLoad => self.with_menu(Menu::load),
                 ClientCommand::MenuSave => {
                     let dest = self.dest;
                     self.with_menu(|menu, game| menu.save(dest, game))
                 }
-                ClientCommand::MenuOptions => self.menu.options(),
+                ClientCommand::MenuOptions => self.with_menu(Menu::options),
+                ClientCommand::MenuKeys => self.menu.keys(),
+                // H2-27.5: `menu_class`, the class menu alone.
+                ClientCommand::MenuClass => self.menu.class(),
+                ClientCommand::Disconnect => {
+                    self.disconnect();
+                    self.dest
+                }
                 ClientCommand::Help => self.menu.help(),
                 ClientCommand::MenuQuit => {
                     let random = self.rand.rand();
@@ -1838,6 +1935,9 @@ const fn menu_key(key: egui::Key) -> Option<MenuKey> {
         _ => return None,
     })
 }
+
+/// What a key going down in intermission 12 runs (H2-27.6).
+const MISSION_PACK_START: &[u8] = b"map keep1";
 
 /// The console key an egui key is, if it is one the console reads (CON-4); printable keys
 /// come as text instead.

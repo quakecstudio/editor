@@ -174,9 +174,11 @@ pub fn lightstyle_value(styles: &[Option<String>], style: i32, time: f64) -> f32
     int_to_float(double_to_int(f64::from(value) / f64::from(H2_LIGHT_STEP)))
 }
 
-/// `d_lightstylevalue` of one style, `R_AnimateLight` (H2-4.18): the letter the clock picks,
-/// `(map[v]-'a')*22` with the `char` signed.
-fn animate_light(map: &[u8], time: f64) -> i32 {
+/// `d_lightstylevalue` of one style, `R_AnimateLight` (H2-4.18), at the client's time `time`:
+/// the letter the clock picks, `(map[v]-'a')*22` with the `char` signed. The server's
+/// `lightstylevalue` and the client's renderer both read it.
+#[must_use]
+pub fn animate_light(map: &[u8], time: f64) -> i32 {
     let map = map
         .get(..H2_MAX_STYLESTRING.saturating_sub(1))
         .unwrap_or(map);

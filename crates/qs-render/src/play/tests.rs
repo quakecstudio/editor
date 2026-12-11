@@ -10,8 +10,9 @@
 use crate::look::{Canvases, FovAdapt, Look};
 use qs_client::{
     Anchor, BarLayout, ConsoleHold, CrosshairSettings, DevStats, Dialect, DynamicLight, EntAlpha,
-    EntScale, EntitySlot, Hud, HudItem, LmpX, ModelIndex, ParticleTexture, Placed, Refdef, Row,
-    Sbar, Scene, SceneEntity, SceneParticle, ScreenPic, Stereo, StereoEye, ViewSize, Weapon,
+    EntScale, EntitySlot, Fraction, Hud, HudItem, LmpX, ModelIndex, ParticleTexture, Placed,
+    Refdef, Row, Sbar, Scene, SceneEntity, SceneParticle, ScreenPic, Stereo, StereoEye, ViewSize,
+    Weapon,
 };
 use qs_wad::{WAD_MAGIC, WAD_TYP_QPIC};
 
@@ -266,6 +267,82 @@ fn lmp_pictures_centre_when_asked() {
         out[0].1,
         [([270.0, 8.0], [100.0, 20.0]), ([64.0, 24.0], [100.0, 20.0])]
     );
+}
+
+// spec H2-27.2: a lowered title is drawn `(int)(height * down - height)` from the top, its rows above
+// the top cut off, and not at all when none is shown
+#[test]
+fn lowered_titles_are_cropped_at_the_top() {
+    let mut play = play();
+    let lowered = |down: f32| HudItem::Lowered {
+        path: "gfx/ranking.lmp".to_owned(),
+        x: LmpX::At(64),
+        down: Fraction::new(down),
+    };
+    let out = layer(
+        &mut play,
+        &hud(
+            Anchor::Screen,
+            vec![lowered(1.0), lowered(0.5), lowered(0.51), lowered(0.0)],
+        ),
+    );
+    assert_eq!(
+        out[0].1,
+        [
+            ([64.0, 0.0], [100.0, 20.0]),
+            ([64.0, 0.0], [100.0, 10.0]),
+            // `(int)(10.2 - 20)`: -9, the whole difference toward zero.
+            ([64.0, 0.0], [100.0, 11.0])
+        ]
+    );
+    let lighting = samples(&[50]);
+    let bsp = bsp(&MapSpec::default(), &lighting);
+    let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
+    let callback = play.frame(
+        &Scene::default(),
+        &hud(Anchor::Screen, vec![lowered(0.5)]),
+        &bsp,
+        &mut mesh,
+        1.0,
+    );
+    let texture: Vec<[f32; 2]> = callback.flat.vertices.iter().map(|v| v.texture).collect();
+    assert!(texture.contains(&[0.0, 0.5]) && texture.contains(&[1.0, 1.0]));
+}
+
+// spec H2-27.1: a big character is the font's cell `col*0.125, row*0.25`, 20 by 20, drawn only
+// once the font is loaded
+#[test]
+fn big_characters_draw_their_cells() {
+    let mut play = play();
+    let big = HudItem::BigChar {
+        x: 72,
+        y: 60,
+        cell: 10,
+    };
+    assert!(layer(&mut play, &hud(Anchor::Screen, vec![big.clone()])).is_empty());
+    let mut font = 160_i32.to_le_bytes().to_vec();
+    font.extend(80_i32.to_le_bytes());
+    font.extend(core::iter::repeat_n(7_u8, 160 * 80));
+    play.pics.add_hexen2_bigfont(&font, &palette()).unwrap();
+    assert!(
+        play.pics
+            .add_hexen2_bigfont(&font[..20], &palette())
+            .is_err()
+    );
+    let out = layer(&mut play, &hud(Anchor::Screen, vec![big.clone()]));
+    assert_eq!(out[0].1, [([72.0, 60.0], [20.0, 20.0])]);
+    let lighting = samples(&[50]);
+    let bsp = bsp(&MapSpec::default(), &lighting);
+    let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
+    let callback = play.frame(
+        &Scene::default(),
+        &hud(Anchor::Screen, vec![big]),
+        &bsp,
+        &mut mesh,
+        1.0,
+    );
+    let texture: Vec<[f32; 2]> = callback.flat.vertices.iter().map(|v| v.texture).collect();
+    assert!(texture.contains(&[0.25, 0.25]) && texture.contains(&[0.375, 0.5]));
 }
 
 // spec HUD-1.7: a character of the bar is tested against the screen's top once the bar places

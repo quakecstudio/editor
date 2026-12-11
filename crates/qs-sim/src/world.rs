@@ -43,7 +43,7 @@ use crate::ZERO;
 use crate::builtins::{self, ModelFiles, SimBuiltins, SimCall};
 use crate::client::UserCmd;
 use crate::clients::{ClientId, ConnectParms, MaxPlayers, NUM_SPAWN_PARMS, SlotKind};
-use crate::console::ConsoleKind;
+use crate::console::{CommandLine, ConsoleKind};
 use crate::debug::Debugger;
 use crate::host_commands::{COLOR_MASK, COLOR_SHIFT, ClientStage, KickBy, SignonCommand, Words};
 use crate::input::Button;
@@ -178,8 +178,10 @@ pub struct World {
     pub(crate) pending_host: Option<HostCommand>,
     /// The client's commands the console met, in order, waiting for the host (CON-6.1).
     pub(crate) client_commands: Vec<ClientCommand>,
-    /// The console's aliases, newest first (PHYS-13.2).
+    /// The console's aliases, newest first (PHYS-13.12).
     pub(crate) aliases: Vec<(String, String)>,
+    /// [`LoadOptions::command_line`].
+    pub(crate) command_line: CommandLine,
     /// The search path the host gave, for `path` (PHYS-13.7).
     pub(crate) search_path: Vec<String>,
     /// [`LoadOptions::packed_files`].
@@ -269,6 +271,8 @@ pub struct LoadOptions {
     /// Console text a new host runs before the map's settings are read, as QuakeSpasm's
     /// `Host_Init` runs `exec quake.rc` before the first map (INPUT-3.7); empty for none.
     pub startup: Vec<u8>,
+    /// The host's command line, whose `+` commands `stuffcmds` runs (PHYS-13.13).
+    pub command_line: CommandLine,
     /// Room past id's limits for counting a map that passes them: more edicts (EDICT-1.10) and
     /// longer precache lists (LIMIT-6.3); id's by default.
     pub room: Room,
@@ -454,6 +458,13 @@ pub enum ClientCommand {
     Help,
     /// `menu_quit`, `M_Menu_Quit_f`.
     MenuQuit,
+    /// `menu_keys`, `M_Menu_Keys_f`.
+    MenuKeys,
+    /// Hexen II's `menu_class`, `M_Menu_Class2_f` (H2-27.5).
+    MenuClass,
+    /// `disconnect`, `CL_Disconnect_f`: the client disconnected and the server shut down
+    /// (H2-27.11).
+    Disconnect,
     /// `bind`, `Key_Bind_f`, with the command's words (INPUT-1.2).
     Bind(Vec<Vec<u8>>),
     /// `unbind`, `Key_Unbind_f`, with the command's words.
@@ -548,7 +559,7 @@ pub enum BarCommand {
 
 impl ClientCommand {
     /// Every client command with its name, as the client registers it.
-    pub const ALL: [(&'static str, Self); 14] = [
+    pub const ALL: [(&'static str, Self); 16] = [
         ("toggleconsole", Self::ToggleConsole),
         ("clear", Self::Clear),
         ("togglemenu", Self::ToggleMenu),
@@ -559,14 +570,17 @@ impl ClientCommand {
         ("menu_options", Self::MenuOptions),
         ("help", Self::Help),
         ("menu_quit", Self::MenuQuit),
+        ("menu_keys", Self::MenuKeys),
+        ("disconnect", Self::Disconnect),
         ("centerview", Self::CenterView),
         ("bf", Self::BonusFlash),
         ("+showscores", Self::ShowScores),
         ("-showscores", Self::HideScores),
     ];
 
-    /// The client commands Hexen II's `Sbar_Init` adds to Quake's, in its order (H2-23.8).
-    pub const HEXEN2: [(&'static str, Self); 12] = [
+    /// The client commands Hexen II's `Sbar_Init` adds to Quake's, in its order (H2-23.8), and
+    /// `M_Init`'s `menu_class` (H2-27.5).
+    pub const HEXEN2: [(&'static str, Self); 13] = [
         ("+showinfo", Self::Bar(BarCommand::ShowInfo)),
         ("-showinfo", Self::Bar(BarCommand::HideInfo)),
         ("+showdm", Self::Bar(BarCommand::ShowDm)),
@@ -579,6 +593,7 @@ impl ClientCommand {
         ("toggle_dm", Self::Bar(BarCommand::ToggleDm)),
         ("+infoplaque", Self::Bar(BarCommand::ShowObjectives)),
         ("-infoplaque", Self::Bar(BarCommand::HideObjectives)),
+        ("menu_class", Self::MenuClass),
     ];
 
     /// The client commands QuakeWorld's `Sbar_Init`, `SCR_Init` and `CL_Init` add to Quake's
@@ -797,6 +812,7 @@ impl World {
             local_consoles: BTreeMap::new(),
             client_commands: Vec::new(),
             aliases,
+            command_line: options.command_line,
             search_path: options.search_path,
             packed_files: options.packed_files,
             carried,
@@ -1031,6 +1047,12 @@ impl World {
         self.map_entities = map_entities::MapEntities::loaded(self, &spawned);
         self.builtins.mock.engine_mut().server_active = true;
         Ok(())
+    }
+
+    /// `Host_ShutdownServer`'s "`sv.active = false;`" (PHYS-13.14, H2-27.11): the commands
+    /// and builtins that read `sv.active` act as with no server from now on.
+    pub fn shut_down_server(&mut self) {
+        self.builtins.mock.engine_mut().server_active = false;
     }
 
     /// The rest of `SV_SpawnServer`: the two settle frames, run without the `frametime`

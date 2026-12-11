@@ -136,6 +136,15 @@ impl Music {
         self.stream.is_some()
     }
 
+    /// How the stream playing repeats, `bgmloop`; `None` with no stream (SND-6.2).
+    #[must_use]
+    pub const fn repeat(&self) -> Option<Repeat> {
+        match self.stream {
+            Some(_) => Some(self.repeat),
+            None => None,
+        }
+    }
+
     /// `BGM_UpdateStream` (SND-6.2): with music at `volume` above 0, the stream read into the
     /// mixer's raw samples until they hold `MAX_RAW_SAMPLES` frames past `paintedtime`; at its
     /// end a looping stream rewinds and any other stops. What it prints is returned.

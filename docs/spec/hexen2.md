@@ -1613,7 +1613,8 @@ levels are grouped in units: leaving a level for another of its unit writes the 
 ## H2-17 The player's moves
 
 **Source:** `engine/hexen2/sv_user.c`, `SV_ClientThink`, `SV_NoclipMove`, `SV_FlightMove`,
-`SV_WaterMove`, `SV_UserFriction`, `SV_ReadClientMove`, `SV_ReadClientMessage`
+`SV_WaterMove`, `SV_UserFriction`, `SV_ReadClientMove`, `SV_ReadClientMessage`;
+`engine/hexen2/cl_input.c`, `CL_SendMove`; `engine/hexen2/r_main.c`, `R_DrawViewModel`
 (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Hexen II moves the player as
 Quake does (PHYS-9) but for the differences below.
 
@@ -1655,6 +1656,24 @@ Quake does (PHYS-9) but for the differences below.
   Hexen II's alone. `IN_CrouchDown` holds the button only "`if (Key_GetDest() == key_game)`";
   `IN_CrouchUp` lets it go wherever the keys go. `CL_SendMove` sets "`if (in_crouch.state & 1)
   bits |= 4;`", the button held, its press not cleared as the attack's and the jump's are.
+- **H2-17.8** The light level the move carries is `cl.light_level`: `CL_SendMove` sets
+  "`cmd->lightlevel = cl.light_level;`". The software renderer's `R_DrawViewModel` measures it
+  each frame at the view model, after "`if (!currententity->model) return;`" and before it
+  decides whether to draw the model, so a frame with no view model keeps the last level:
+  `j = R_LightPoint (currententity->origin);` raised to 24 ("`if (j < 24) j = 24; // always
+  give some light on gun`") is the `int` `r_viewlighting.ambientlight`. Each dynamic light
+  with a radius that has not died (`if (!dl->radius) continue; if (dl->die < cl.time)
+  continue;`) adds "`add = dl->radius - VectorLengthFast(dist);`" when that is above 0, or,
+  for a negative radius, "`add = VectorLengthFast(dist) + dl->radius;`" when that is below 0,
+  `VectorLengthFast` being `Q_sqrt`'s estimate (H2-19.11), each `ambientlight += add` storing
+  the float sum back in the `int`. The loop runs "`if (r_dynamic.integer)`", registered
+  "`{"r_dynamic", "1", CVAR_NONE}`"; this host has no `r_dynamic` and always adds them, as
+  that default does. The styles are H2-22.12's. The sum is kept within 0
+  and 128 and becomes `cl.light_level = r_viewlighting.ambientlight;`. The monsters' QuakeC
+  reads it as the player's `light_level` (H2-17.6) to judge whether they can see the player,
+  so a client that sends 0 is invisible to them until it attacks. It is measured only on a
+  frame that is drawn, so a headless host that draws no frame sends the last level it
+  measured, 0 before its first. Quake's client has no light level.
 
 ### Constants
 
@@ -2330,6 +2349,14 @@ QuakeSpasm look its RGBA build.
   points "`lightorigin[j] + vright[j]*cos(a)*radius + vup[j]*sin(a)*radius`". Wound clockwise
   as the eye sees it, the fan survives `R_SetupGL`'s "`glCullFace_fp(GL_FRONT)`"; it is drawn
   unculled here.
+- **H2-22.12** The lightmaps and the light at a point are scaled by the styles as
+  `h2shared/r_light.c`'s `R_AnimateLight` animates them, the rule `lightstylevalue` reads
+  (H2-4.18): a style starting `1`, `2` or `3` steps through the letters after it at
+  "`locusHz[1] = (int)(cl.time*20)`" and the like, one with no letters after the rate is 256,
+  and any other steps at 10 a second, its first byte a letter. uHexen2 has no blend between
+  letters, so a Hexen II map's styles are never blended, whatever the look's
+  `r_lerplightstyles` (REND-5.8) says; Quake's rule would read the rate's digit as a letter,
+  `('2'-'a')*22`, below 0.
 
 - **H2-22.13** Hexen II draws no colour at full brightness. Its `gfx/colormap.lmp` keeps no
   index the same at every one of its 64 light levels but 0 and 255, where Quake's keeps 0 and
@@ -2686,11 +2713,166 @@ INPUT-3 and INPUT-4's; these statements say where Hexen II's differ.
   sinking keep a key each. Every other binding of the game's stays: the arrows, the
   inventory, the weapons, the status bar's keys and `\`'s "`impulse 44`", which drops an item.
   Under GLQuake's look the game's `default.cfg` is read alone.
-- **H2-26.4** Hexen II's menu is not ported, and the host draws no menu for it: Quake's, which
-  reads pictures Hexen II's paks do not have (`gfx/mainmenu.lmp`), would take the keys with
-  nothing on the screen. So with Hexen II the menu commands (`togglemenu`, `menu_main`,
-  `menu_singleplayer`, `menu_load`, `menu_save`, `menu_options`, `help`, `menu_quit`), the
-  `menu_main` of `hexen.rc` (H2-26.1) included, and Escape in the game leave the keys where they
-  are; Escape from the console still closes it (MENU-1.1). This is a divergence from uHexen2,
-  whose `M_ToggleMenu_f` and `M_Menu_Main_f` open its own menu, and it lasts until that menu
-  is ported.
+- **H2-26.4** **Withdrawn** 2026-12-11: Hexen II's menu is ported; replaced by H2-27.
+- **H2-26.5** `bgmtype` chooses the music: "`cvar_t bgmtype = {"bgmtype", "cd", CVAR_ARCHIVE};
+  // cd or midi`" (`engine/h2shared/snd_dma.c`). `CL_ParseServerMessage`
+  (`engine/hexen2/cl_parse.c`) reads `svc_cdtrack` as "`if (q_strcasecmp(bgmtype.string,"cd")
+  != 0) CDAudio_Stop (); ... else CDAudio_Play ((byte)cl.cdtrack, true);`" and
+  `svc_midi_name` as "`if (q_strcasecmp(bgmtype.string,"midi") != 0) BGM_Stop(); else
+  BGM_PlayMIDIorMusic(cl.midi_name);`". The CD (`CDAudio_*`) and the background music
+  (`BGM_*`) are apart, so `BGM_Stop` leaves a CD track playing and `CDAudio_Stop` a song: the
+  server sends `svc_cdtrack` and then `svc_midi_name` (`SV_SendServerinfo`, `sv_main.c`), and
+  under the default `cd` the track plays on. This host's CD is the CD image or a track's file
+  (SND-6.4, RRE-3.5), played as `BGM_PlayCDtrack` plays one, and it has no MIDI driver
+  (H2-18.13). A change to `bgmtype` takes the next message; leaving the main menu after one
+  runs `BGM_RestartMusic` (`menu.c`): "`if (q_strcasecmp(bgmtype.string,"midi") == 0) {
+  CDAudio_Stop(); BGM_PlayMIDIorMusic(cl.midi_name); } else if
+  (q_strcasecmp(bgmtype.string,"cd") == 0) { BGM_Stop(); CDAudio_Play ((byte)cl.cdtrack,
+  true); } else { CDAudio_Stop(); BGM_Stop(); }`".
+- **H2-26.6** The host also reads a track's file from `music/` at the install's root, after the
+  search path and with its case ignored. This is the host's own, not uHexen2's, whose
+  `BGM_PlayCDtrack` reads the search path only: the GOG release of Hexen II keeps the CD's
+  tracks there, `music/Track02.ogg` to `Track17.ogg`, outside `data1`, where no game directory reaches
+  them, while the mission pack's are in `portals/music/`. Quake and QuakeWorld read the search
+  path only (RRE-3.5).
+- **H2-26.7** Hexen II's `stuffcmds` reads the command line a word at a time
+  (`Cmd_StuffCmds_f`, `engine/h2shared/cmd.c`), not as PHYS-13.13's one string: a word
+  starting with `+` is a command without the `+`, separated from the one before by a space,
+  "`if (com_argv[i][0] != '+') continue;`", and its arguments are the words after it until one
+  starting with `+` or `-`: "`if (com_argv[i][0] == '+' || com_argv[i][0] == '-') { strcat
+  (text, "\n"); --i; break; }`". A `-` inside an argument, as in `+map e1m1-test`, so stays.
+  Each command ends in a line feed, and the text goes before the rest of the buffer; there is
+  no usage check. The mission pack's `hexen.rc` runs it before `menu_main` and `data1`'s after
+  (H2-26.1), so `+_cl_playerclass 1` after `--` sets the class before the first map.
+- **H2-26.8** Hexen II's `Host_Error` (`engine/hexen2/host.c`) is id's (PHYS-13.14): "`Con_Printf
+  ("%s: %s\n", __thisfunc__, string);`" prints `Host_Error: ` and the message, "`if (sv.active)
+  Host_ShutdownServer (false);`" and "`CL_Disconnect ();`" follow, and the host goes on. So a
+  mission pack level started with `_cl_playerclass` 0, whose `worldspawn` objerrors "You must
+  choose a playerclass!", leaves the host at its console and the menu `hexen.rc` opened
+  (H2-26.1), where the class is chosen.
+
+
+## H2-27 The menus
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`,
+`engine/hexen2/menu.c` (`M_ToggleMenu_f`, `M_BuildBigCharWidth`, `M_DrawBigCharacter`,
+`ScrollTitle`, the menus' `_f`, `_Draw` and `_Key` functions, `M_Init`),
+`engine/h2shared/draw.c` (`Draw_BigCharacter`, `Draw_PicCropped`), `engine/hexen2/cl_inlude.c`
+(`CL_SetupIntermission`), `engine/hexen2/keys.c` (`Key_Event`), `engine/hexen2/cl_main.c`
+(`CL_Disconnect`), `engine/h2shared/screen.c` (`SCR_UpdateScreen`), `engine/h2shared/bgmusic.c`
+and `engine/hexen2/host_cmd.c`. These statements replace Quake's menus (MENU) for Hexen II;
+what they do not mention is Quake's.
+
+- **H2-27.1** The big font is `gfx/menu/bigfont2.lmp`, or the old demo's `gfx/menu/bigfont.lmp`
+  without it: 20 pixel cells, eight to a row, holding `A` to `Z` and then `/`.
+  `M_BuildBigCharWidth` measures, for each pair, how far the first moves the second on: the
+  first's widest inked column plus one (`biggestX++`), less one for each step the two can
+  close before some row of the 19 measured keeps less than 15 pixels between the first's last
+  ink and the second's first ("`if (After[ypos] - Before[ypos] >= 15) break;`"), a row with no
+  ink counting as 20 ("`memset (After, 20, sizeof(After));`"). `M_DrawBigCharacter` returns
+  32 for a space and 0 for any other character it does not have, drawing nothing; it draws
+  the rest, and returns 0 when the next is not one it has, the measured width otherwise, 3
+  more for `C` before `P`: "`if (num == (int)'C'-65 && numNext == (int)'P'-65) add = 3;`". A
+  string is drawn from `x` plus `(vid.width - 320)>>1`, moving on by each return. The widths
+  are the host's own, measured when the font loads; uHexen2 also writes them to
+  `gfx/menu/fontsize.lmp`, which the host does not.
+- **H2-27.2** Each menu's title slides down from above the screen and the plaque
+  `gfx/menu/hplaque.lmp` beside it (`ScrollTitle`): the title moves down by "`delta =
+  ((TitleTargetPercent-TitlePercent)/0.5)*host_frametime;`", at least 0.004 a frame, up by
+  `/0.15`, at least 0.02, and the plaque down by `/.15`, at least 0.02. A title switch first
+  takes the old title up ("`if (q_strcasecmp(LastName,name) != 0 && TitleTargetPercent != 0)
+  TitleTargetPercent = 0;`") and shows the new one, from the next frame, once it is up. Each
+  picture is drawn at `height * percent - height`, cropped at the screen's top, the title
+  centred on the 320 wide menu and the plaque at x 10, which the keys menu leaves out. The
+  title is placed at "`finaly = ((float)p->height * TitlePercent) - p->height;`", the whole
+  float difference made an `int`, toward zero. They move once a host frame, by
+  `host_frametime`; a view frame no host frame ran in draws them where they are.
+  `togglemenu` and Escape in the game open the main menu with both from the top: "`LogoPercent
+  = TitlePercent = 0;`".
+- **H2-27.3** The main menu (`gfx/menu/title0.lmp`) draws "SINGLE PLAYER", "MULTIPLAYER",
+  "OPTIONS", "HELP" and "QUIT" in the big font at `(72, 60 + n * 20)`, and the cursor,
+  `gfx/menu/menudot<f+1>.lmp` with "`f = (int)(realtime * 10)%8;`", at `(43, 54 + cursor *
+  20)`. The arrows move it round with `raven/menu1.wav`; Enter opens the single player
+  menu, the options, the help or the quit screen; the menus' Enter sound is
+  `raven/menu2.wav`. Escape closes the menus, and when the options changed `bgmtype` it
+  restarts the music: "`if (old_bgmtype[0] != 0 && strcmp(old_bgmtype,bgmtype.string) != 0)
+  BGM_RestartMusic ();`" (H2-26.5), comparing `bgmtype`'s text alone, so `bgm_extmusic`
+  changed by itself does not restart it. Multiplayer stays in the main menu, as Quake's (MENU-2.4).
+- **H2-27.4** The single player menu (`gfx/menu/title1.lmp`, "`Cvar_Set ("timelimit",
+  "0");`" when it opens) draws "NEW GAME", "LOAD" and "SAVE", and with the mission pack "NEW
+  MISSION", "LOAD", "SAVE", "OLD MISSION" and "VIEW INTRO". A new game or mission, or the old
+  mission ("`case 0: ... case 3:`", the first marking the mission pack's game), asks "Are you
+  sure you want to\nstart a new game?\n" when a level runs and stops on No; it then runs
+  `disconnect` when a level runs, "`maxplayers 1`", "`coop 0`" and "`deathmatch 0`", and
+  opens the class menu. "VIEW INTRO" runs "`playdemo t9`". Escape returns to the main menu.
+- **H2-27.5** The class menu (`gfx/menu/title2.lmp`) draws the class names, "PALADIN",
+  "CRUSADER", "NECROMANCER", "ASSASSIN", and with the mission pack "DEMONESS", the portrait
+  `gfx/cport<n>.lmp` at `(251, 75)` and `gfx/menu/frame.lmp` at `(242, 54)`. Enter runs
+  "`playerclass %d`" with the class's number and opens the difficulty menu, or, opened by the
+  console's `menu_class` ("`Cmd_AddCommand ("menu_class", M_Menu_Class2_f);`"), closes the
+  menus. Escape returns to the single player menu; any key but the arrows, Enter and Escape
+  closes the menus.
+- **H2-27.6** The difficulty menu (`gfx/menu/title5.lmp`) draws the class's four names of the
+  skills (`DiffNames`), the class `cl_playerclass`, kept within the classes the game has.
+  Enter sets `skill` to the row and closes the menus; then "`Cbuf_AddText ("wait\n");`" and
+  "`Cbuf_AddText ("map demo1\n");`", or for the mission pack's new game
+  `M_NewMissionPackGame`: "`CL_SetupIntermission (12);`", which sets "`cl.completed_time =
+  realtime; cl.message_index = 561; cl.intermission_flags =
+  INTERMISSION_NOT_CONNECTED|INTERMISSION_NO_MENUS; cl.intermission_pic =
+  "gfx/end-3.lmp";`". Its text counts from the host's clock, not the level's: "`if
+  (cl.intermission_flags & INTERMISSION_NOT_CONNECTED) elapsed = (realtime - cl.completed_time)
+  * 20;`", and it hides the console and the menus: "`if (!(cl.intermission_flags &
+  INTERMISSION_NO_MENUS)) { SCR_DrawConsole(); M_Draw(); }`". Any key going down but Escape
+  then starts the mission: "`if (cl.intermission == 12 && down) { Cbuf_AddText ("map
+  keep1\n"); }`", which `Key_Event` reaches only after it has sent Escape to the menus and
+  returned.
+  Escape returns to the class menu.
+- **H2-27.7** The load and save menus (`gfx/menu/load.lmp`, `gfx/menu/save.lmp`) list the
+  slots at `(16, 60 + 8 * n)` with the line cursor at x 8. A slot is the comment of
+  `s<n>/info.dat` when "`fscanf(f, "%i\n", &version)`" and "`fscanf(f, "%79s\n", name)`" both
+  read and `version` is `SAVEGAME_VERSION`, 5, each `_` shown as a space; else "--- UNUSED
+  SLOT ---". The slots are in the game directory, `data1` with no other game directory
+  given (`H2_GAMENAME`). The save menu opens only with a level running, outside an intermission, on one
+  slot. Enter loads with "`load s%i`" a slot that loads, or saves with "`save s%i`"; Delete
+  on a slot that loads asks "Are you sure you want to\ndelete this saved game?\n" and on Yes
+  deletes the slot's directory and lists the slots again. Escape returns to the single
+  player menu.
+- **H2-27.8** The options menu (`gfx/menu/title3.lmp`) is the software build's
+  (`M_Options_Draw`): each label right-aligned to 22 columns from x 16, the sliders, the music
+  type and the checkboxes at x 220, the cursor at x 200, and no video row: "`if
+  (options_cursor == OPT_VIDEO && vid_menudrawfn == NULL)`" steps over it. Enter on "Customize
+  controls" opens the keys menu (`gfx/menu/title6.lmp`), Quake's over Hexen II's `bindnames`,
+  14 shown at once (`KEYS_SIZE`) from y 80; on "Go to console" opens the console; on "Reset to
+  defaults" runs "`exec default.cfg`". The music type steps through `bgmtype` and
+  `bgm_extmusic`, shown "ALL CODECS" (`midi`, `bgm_extmusic` 1), "MIDI ONLY" (`midi`, 0), "CD"
+  and "None", `bgm_extmusic` read as `bgm_extmusic.integer`. `bgm_extmusic` is "`{"bgm_extmusic", "1", CVAR_ARCHIVE}`"; at 0 a song named
+  without an extension plays only as MIDI ("`if (! MIDITYPE(handler->type) && (no_extmusic ||
+  !bgm_extmusic.value)) goto _next;`"), which this host has not (H2-18.13), so nothing plays,
+  while a name with an extension plays as named, and a CD track that fails to play is not
+  looked for as a file: "`if (no_extmusic || !bgm_extmusic.value) return;`". `menu_keys`
+  opens the keys menu from the console.
+- **H2-27.9** The help menu shows `gfx/menu/help01.lmp` to `help05.lmp`
+  (`NUM_HELP_PAGES`), each over the whole screen; up and right go to the next page, down and
+  left to the one before, round, and Escape returns to the main menu.
+- **H2-27.10** The quit screen scrolls the credits (`M_Quit_Draw`): "`LinePos +=
+  host_frametime*1.75;`", once a host frame (H2-27.2), in a text box 38 by 23, 16 lines (`QUIT_SIZE`) from y 52, a line
+  starting with a space white and the rest in the menu's colour. Past the end the scroll
+  starts again, and from its third time shows the second credits, for the mission pack with
+  "`CDAudio_Play (12, false);`", the track played once; past line 55 of the second credits it
+  plays `rj/steve.wav` once. `y` and `Y` quit; Escape, `n` and `N` return to the menu it was
+  opened from, or the game. The four lines above the credits are the host's own: "Hexen II"
+  and "by Raven Software" in the menu's colour, then the host's name and version and
+  "preview host" in white, each centred, where uHexen2 names its own version and port.
+- **H2-27.11** `disconnect` is `CL_Disconnect`: it stops the sounds, the music and the CD
+  ("`S_StopAllSounds (true); BGM_Stop(); CDAudio_Stop();`"), stops a playing demo, or else a
+  recording, and shuts the level down, the host running on with no level. With no level the
+  console is down over the whole screen (`con_forcedup = !cl.worldmodel || cls.signon !=
+  SIGNONS;`), the console's commands still run (PHYS-13.14), the menus open over it, and
+  `save` prints "Not playing a local game.\n" (PHYS-13.15). Hexen II's `load`, as `map`,
+  takes the keys from the console and the menu: "`Key_SetDest (key_game); // remove console
+  or menu`" (`Host_Loadgame_f`). A level that fails to spawn leaves the host the
+  same way (H2-26.8). Hexen II started with no map opens here, at the menu `hexen.rc` opens
+  (H2-26.1), with demo1's files read for the view behind it and no level spawned; Quake and
+  QuakeWorld start `start`. Reading demo1 is the host's own: uHexen2 starts with no level at
+  all, its `hexen.rc` leaving "`//startdemos demo1 demo2 demo3`" commented out, so its menu
+  opens over the console alone.

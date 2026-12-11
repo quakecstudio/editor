@@ -15,6 +15,9 @@ epaint = { workspace = true }
 # The TGA faces of a skybox (REND-8.2), and the TGA, PNG and JPEG skins of an MD5 model
 # (REND-12.4).
 image = { workspace = true, features = ["jpeg", "png", "tga"] }
+# Hexen II's light style rates, `R_AnimateLight` (H2-4.18), as the server's `lightstylevalue`
+# reads them.
+qc-builtins = { workspace = true }
 qs-bytes = { workspace = true }
 qs-bsp = { workspace = true }
 qs-client = { workspace = true }

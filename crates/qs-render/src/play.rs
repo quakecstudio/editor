@@ -81,6 +81,14 @@ const CONCHARS: &str = "conchars";
 const SMALL_CHARS: &str = "tinyfont";
 /// `Draw_Init`'s error for a console font of the wrong size.
 const HEXEN2_CONCHARS_SIZE_ERROR: &str = "gfx/menu/conchars.lmp: bad size.";
+/// Hexen II's big menu font, by its name among the pictures (H2-27.1).
+const BIGFONT: &str = "bigfont";
+/// The big font's cells: 20 pixels square, eight to a row of the texture's width and four to
+/// its height, "`xsize = 0.125; ysize = 0.25;`".
+const BIG_CELL_SIDE: f32 = 20.0;
+const BIG_COLUMNS: u8 = 8;
+const BIG_CELL_WIDTH: f32 = 0.125;
+const BIG_CELL_HEIGHT: f32 = 0.25;
 /// The net graph's texture, `netgraphtexture` (QW-17.2).
 const NET_GRAPH: &str = "netgraph";
 /// Its texels, "`ngraph_texels[NET_GRAPHHEIGHT][NET_TIMINGS]`".
@@ -341,6 +349,21 @@ impl Pics {
             .ok_or_else(|| PlayError::Wad(HEXEN2_CONCHARS_SIZE_ERROR.to_owned()))?;
         self.add(CONCHARS, image);
         self.glyphs = Glyphs::Hexen2;
+        Ok(())
+    }
+
+    /// Adds Hexen II's big menu font, `gfx/menu/bigfont2.lmp` (`bytes`), its 0s transparent as
+    /// `Draw_Init` makes them, "`if (p->data[i] == 0) p->data[i] = 255;`" (H2-27.1).
+    ///
+    /// # Errors
+    ///
+    /// [`PlayError::Wad`] when the file is not a picture.
+    pub fn add_hexen2_bigfont(&mut self, bytes: &[u8], palette: &Palette) -> Result<(), PlayError> {
+        let pic = QPic::parse(bytes).map_err(|e| PlayError::Wad(format!("{BIGFONT}: {e:?}")))?;
+        let image = palette
+            .font_image(pic.pixels, [pic.width, pic.height])
+            .ok_or_else(|| PlayError::Wad(format!("{BIGFONT}: bad size.")))?;
+        self.add(BIGFONT, image);
         Ok(())
     }
 
@@ -849,17 +872,7 @@ impl Play {
         mesh: &mut MapMesh,
         aspect: f32,
     ) -> MapCallback {
-        let styles = LightStyles::at(
-            |style| {
-                scene
-                    .lightstyles
-                    .get(style)
-                    .map(Vec::as_slice)
-                    .filter(|s| !s.is_empty())
-            },
-            scene.time,
-            self.style_lerp,
-        );
+        let styles = LightStyles::of_scene(scene, self.style_lerp);
         let lightmap = mesh.relight_with(&styles, &scene.lights);
         let refdef = &scene.view;
         // VIEW-6.8, VIEW-6.9: GLQuake's look draws `lcd_x`'s two views on alternate rows;
@@ -1863,15 +1876,7 @@ impl Play {
             }
             HudItem::Lmp { path, x, y } => {
                 if let Some((pic, image)) = self.pics.get(path) {
-                    // `Draw_Pic ((vid.width - pic->width)/2, ...)` when centred.
-                    let x = match *x {
-                        LmpX::At(x) => x,
-                        LmpX::Centred => centred(width, image.width),
-                        // QW-16.6: "`160-pic->width/2`".
-                        LmpX::Around(centre) => {
-                            centre.saturating_sub(i32::try_from(image.width >> 1).unwrap_or(0))
-                        }
-                    };
+                    let x = lmp_left(*x, width, image.width);
                     let at = [x, *y].map(f32_of_i32);
                     let size = [f32_of_u32(image.width), f32_of_u32(image.height)];
                     flat.quad(
@@ -2005,6 +2010,48 @@ impl Play {
                     flat.tile(pic, [*x, *y, *w, *h], self.screen);
                 }
             }
+            HudItem::BigChar { x, y, cell } => {
+                // H2-27.1: `Draw_BigCharacter`, "`fcol = col*xsize; frow = row*ysize;`".
+                if let Some((pic, _)) = self.pics.get(BIGFONT) {
+                    let column = f32::from(cell.checked_rem(BIG_COLUMNS).unwrap_or(0));
+                    let row = f32::from(cell.checked_div(BIG_COLUMNS).unwrap_or(0));
+                    let s = column * BIG_CELL_WIDTH;
+                    let t = row * BIG_CELL_HEIGHT;
+                    flat.quad(
+                        Some(pic),
+                        FlatBlend::AlphaTest,
+                        [*x, *y].map(f32_of_i32),
+                        [BIG_CELL_SIDE; 2],
+                        [[s, t], [s + BIG_CELL_WIDTH, t + BIG_CELL_HEIGHT]],
+                        WHITE,
+                    );
+                }
+            }
+            HudItem::Lowered { path, x, down } => {
+                // H2-27.2: `ScrollTitle`'s "`finaly = ((float)p->height * TitlePercent) -
+                // p->height;`", and `Draw_PicCropped`'s rows above the top left out.
+                if let Some((pic, image)) = self.pics.get(path) {
+                    let x = lmp_left(*x, width, image.width);
+                    let height = f32_of_u32(image.height);
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        reason = "spec H2-27.2: the float product stored in the int `finaly`"
+                    )]
+                    let top = f32_of_i32((height * down.get() - height) as i32);
+                    let shown = height + top.min(0.0);
+                    if shown > 0.0 {
+                        let cut = (height - shown) / height;
+                        flat.quad(
+                            Some(pic),
+                            FlatBlend::AlphaTest,
+                            [f32_of_i32(x), top.max(0.0)],
+                            [f32_of_u32(image.width), shown],
+                            [[0.0, cut], [1.0, 1.0]],
+                            WHITE,
+                        );
+                    }
+                }
+            }
             HudItem::Fill { x, y, w, h, color } => {
                 // `Draw_Fill`: `host_basepal[c*3]/255.0`, the colour before the gamma.
                 let [r, g, b, _] = self.palette.rgba(u8::try_from(*color).unwrap_or(0));
@@ -2134,6 +2181,17 @@ impl Canvas {
     /// "`if (y <= -8)`", on the y of the layer it draws on (HUD-1.7).
     const fn above_screen(self, y: i32) -> bool {
         self.char_top.saturating_add(y) <= CHAR_OFF_TOP
+    }
+}
+
+/// Where an `lmp` picture `image_width` wide starts on a canvas `width` wide:
+/// `Draw_Pic ((vid.width - pic->width)/2, ...)` when centred.
+fn lmp_left(x: LmpX, width: i32, image_width: u32) -> i32 {
+    match x {
+        LmpX::At(x) => x,
+        LmpX::Centred => centred(width, image_width),
+        // QW-16.6: "`160-pic->width/2`".
+        LmpX::Around(centre) => centre.saturating_sub(i32::try_from(image_width >> 1).unwrap_or(0)),
     }
 }
 

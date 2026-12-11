@@ -21,6 +21,7 @@
 use qc_builtins::hexen2_effects::H2_MAX_EFFECTS;
 use qc_edict::SoundEntity;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
+use qs_bsp::Bsp;
 use qs_sim::protocol::hexen2::{
     InvWire, MAX_CLIENT_STATES, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UQE_113,
     SC1_FIELDS, SC1_INV, SC2_FIELDS, SC2_OBJECTIVES, SND_OVERFLOW, SND_OVERFLOW2, SU_IDEALROLL,
@@ -52,9 +53,11 @@ use super::{
 use crate::console::KeyDest;
 use crate::entity::Entity;
 use crate::hud::{BarOutcome, BarState};
+use crate::light::{StyleScale, light_point};
 use crate::message::{Reader, StringEnd};
 use crate::models::{Models, Random};
 use crate::particles::EXPLOSION_PARTICLES;
+use crate::particles::hexen2::q_sqrt;
 use crate::particles::hexen2::{H2_TRANSLUCENT, Hexen2ParticleType, Hexen2Particles};
 use crate::scene::{ClassSkin, DrawLooks, ParticleShade, ParticleSprite, SceneParticle, Wearing};
 use crate::view::{AXES, Dialect, FULL_TURN, HALF_TURN};
@@ -84,6 +87,10 @@ pub(super) use self::relink::{H2_EF_NODRAW, H2_ROTATE_PHASE, H2_ROTATE_SPEED};
 pub const H2_MAX_MODELS: usize = 512;
 /// `MAX_SOUNDS`, `MAX_SOUNDS_H2MP` (H2-18.2).
 pub const H2_MAX_SOUNDS: usize = 512;
+/// `R_DrawViewModel`'s "`if (j < 24) j = 24; // always give some light on gun`" (H2-17.8).
+const VIEW_MODEL_LEAST_LIGHT: i32 = 24;
+/// `R_DrawViewModel`'s clamp, "`if (r_viewlighting.ambientlight > 128)`" (H2-17.8).
+const VIEW_MODEL_MOST_LIGHT: i32 = 128;
 /// `MAX_SOUNDS_OLD`, what `SND_OVERFLOW` adds (H2-18.6).
 const MAX_SOUNDS_OLD: i32 = 256;
 /// `MAX_SOUNDS_H2MP`, what `SND_OVERFLOW2` adds (H2-18.6).
@@ -216,13 +223,22 @@ const PRINT_DELAY: i32 = 1 << 6;
 const PRINT_TOP: i32 = 1 << 3;
 const PRINT_TOPMOST: i32 = 1 << 4;
 
+/// `INTERMISSION_NOT_CONNECTED`, "`can not use cl.time, use realtime`", and
+/// `INTERMISSION_NO_MENUS`, "`don't allow drawing the menus`", `engine/hexen2/client.h`.
+pub(super) const NOT_CONNECTED: i32 = 1 << 0;
+/// See [`NOT_CONNECTED`].
+pub(super) const NO_MENUS: i32 = 1 << 1;
+
+/// The intermission the menu starts, "`mission pack, displayed before first map`" (H2-27.6).
+pub(super) const MENU_INTERMISSION: i32 = 12;
+
 /// The intermission the bundle shows for the first, "finale for the bundle (oem) version".
 const OEM_INTERMISSION: i32 = 9;
 
 /// `CL_SetupIntermission`'s screens by intermission number from 1: the
 /// message `1 + 394` to `4 + 394`, 408 for the demo, `6 + 386` to `8 + 386` for the finale,
-/// 391, 538 and 545; 12, the menu's, is not a server's.
-const SCREENS: [IntermissionScreen; 11] = [
+/// 391, 538 and 545; and 561 for 12, which only the menu starts, with no server (H2-27.6).
+const SCREENS: [IntermissionScreen; 12] = [
     IntermissionScreen::new(395, 0, "gfx/meso.lmp", 0, 0),
     IntermissionScreen::new(396, 0, "gfx/egypt.lmp", 0, 0),
     IntermissionScreen::new(397, 0, "gfx/roman.lmp", 0, 0),
@@ -252,6 +268,7 @@ const SCREENS: [IntermissionScreen; 11] = [
     IntermissionScreen::new(391, PRINT_WHITE, "gfx/castle.lmp", 0, 0),
     IntermissionScreen::new(538, 0, "gfx/mpend.lmp", 0, 0),
     IntermissionScreen::new(545, 0, "gfx/mpmid.lmp", 0, 0),
+    IntermissionScreen::new(561, NOT_CONNECTED | NO_MENUS, "gfx/end-3.lmp", 0, 0),
 ];
 
 impl IntermissionScreen {
@@ -443,7 +460,7 @@ impl Hexen2 {
     ///
     /// [`ParseError::Intermission`] for a number with no screen, "`Bad intermission
     /// number`".
-    fn setup_intermission(&mut self, number: i32) -> Result<i32, ParseError> {
+    pub(super) fn setup_intermission(&mut self, number: i32) -> Result<i32, ParseError> {
         let number = match (self.edition, number) {
             (Hexen2Edition::Oem, 1) => OEM_INTERMISSION,
             (_, number) => number,
@@ -818,9 +835,51 @@ impl Client {
         })
     }
 
-    /// The move's `clc_inv_select` (H2-17.6): the inventory slot the status bar sent since
-    /// the last move, taken, into `cmd`.
+    /// Hexen II's `R_DrawViewModel` light at the view model the last scene placed (H2-17.8),
+    /// kept as `cl.light_level` for the next move: `R_LightPoint` of `bsp` under `styles`,
+    /// at least 24, each live dynamic light's reach added, "`add = dl->radius -
+    /// VectorLengthFast(dist);`" when positive, or a dark light's "`add =
+    /// VectorLengthFast(dist) + dl->radius;`" when negative, the length `Q_sqrt`'s, the `int`
+    /// sum truncated after each, then kept within 0 and 128. With no view model the last
+    /// level stays; Quake's client has none.
+    pub fn measure_light_level(&mut self, bsp: &Bsp<'_>, styles: StyleScale<'_>) {
+        let (Some(origin), Some(_)) = (self.view_model_origin, self.hexen2.as_deref()) else {
+            return;
+        };
+        let mut ambient = light_point(bsp, styles, origin).max(VIEW_MODEL_LEAST_LIGHT);
+        for light in self
+            .dlights
+            .iter()
+            .filter(|l| l.radius != 0.0 && l.die >= self.time)
+        {
+            let [x, y, z] = origin;
+            let [lx, ly, lz] = light.origin;
+            let length = q_sqrt((x - lx) * (x - lx) + (y - ly) * (y - ly) + (z - lz) * (z - lz));
+            let add = if light.radius > 0.0 {
+                Some(light.radius - length).filter(|add| *add > 0.0)
+            } else {
+                Some(length + light.radius).filter(|add| *add < 0.0)
+            };
+            if let Some(add) = add {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_precision_loss,
+                    reason = "spec H2-17.8: `ambientlight += add`, the int made a float and the \
+                              sum stored back in the int"
+                )]
+                let sum = (ambient as f32 + add) as i32;
+                ambient = sum;
+            }
+        }
+        let clamped = ambient.clamp(0, VIEW_MODEL_MOST_LIGHT);
+        self.light_level = u8::try_from(clamped).unwrap_or(u8::MAX);
+    }
+
+    /// The move's Hexen II parts (H2-17.6): the light at the player, "`cmd->lightlevel =
+    /// cl.light_level;`" (`CL_SendMove`), and `clc_inv_select`, the inventory slot the
+    /// status bar sent since the last move, taken, into `cmd`.
     pub fn select_into(&mut self, cmd: &mut UserCmd) {
+        cmd.light_level = self.light_level;
         if let Some(selection) = self.hexen2.as_deref_mut().and_then(Hexen2::take_selection) {
             cmd.inventory = Some(selection);
         }

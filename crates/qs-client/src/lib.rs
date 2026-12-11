@@ -56,7 +56,7 @@ pub use devstats::{DevCounts, DevStat, DevStats};
 pub use entity::{Baseline, Entity, Lerp, LerpFlags};
 pub use hud::{
     Anchor, Armor, Autocam, BAR_BUMP_HEIGHT, BAR_TOP_HEIGHT, BAR_TOTAL_HEIGHT, BarOutcome,
-    BarPlayer, BarState, BarValues, Board, CenterMode, CenterPrint, CenterWrap,
+    BarPlayer, BarState, BarValues, Board, CenterMode, CenterPrint, CenterWrap, Fraction,
     HUD_CENTER_LINE_LENGTH, HUD_FLASH_FRAMES, HUD_GAME_DEATHMATCH, HUD_ITEMS, HUD_LOW_AMMO,
     HUD_LOW_ARMOR, HUD_LOW_HEALTH, HUD_NUM_WIDTH, HUD_SBAR_HEIGHT, HUD_WEAPONS, Hexen2Bar,
     Hexen2Screen, HudInput, HudItem, HudSwap, INVENTORY_SLOTS, InfoStrings, Inventory, Lasted,
@@ -65,8 +65,10 @@ pub use hud::{
 };
 pub use light::{LightColor, StyleScale, UNSET_STYLE_SCALE, light_point};
 pub use menu::{
-    Grabbed, MENU_BINDINGS, MENU_HELP_PAGES, MENU_SAVEGAMES, Menu, MenuEvent, MenuFrame, MenuGame,
-    MenuKey, MenuSettings, MenuState, save_comment,
+    BigFont, Grabbed, Hexen2Settings, MENU_BIGFONT, MENU_BIGFONT_OLD, MENU_BIGFONT_SIZES,
+    MENU_BINDINGS, MENU_HELP_PAGES, MENU_HEXEN2_BINDINGS, MENU_HEXEN2_HELP, MENU_HEXEN2_PICTURES,
+    MENU_SAVEGAMES, Menu, MenuEvent, MenuFrame, MenuGame, MenuKey, MenuSettings, MenuState,
+    MouseLook, MusicType, SaveSlot, hexen2_save_comment, save_comment,
 };
 pub use message::Reader;
 pub use models::{
@@ -85,8 +87,8 @@ pub use qc_edict::SoundEntity;
 pub use qs_sim::protocol::{EntAlpha, EntScale};
 pub use scene::{
     ClassSkin, DrawLooks, DynamicLight, EntitySlot, ParticleShade, ParticleSprite, ParticleTexture,
-    PlayerTexture, PoseBlend, Scene, SceneEntity, SceneParticle, SkinSource, TextureUpload,
-    WHITE_LIGHT, Wearing,
+    PlayerTexture, PoseBlend, Scene, SceneEntity, SceneParticle, SkinSource, StyleRates,
+    TextureUpload, WHITE_LIGHT, Wearing,
 };
 pub use screen::{Row, ScreenPic, ScreenSettings};
 pub use view::{

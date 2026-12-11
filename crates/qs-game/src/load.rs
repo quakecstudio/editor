@@ -15,8 +15,9 @@ use qs_bsp::{
 };
 use qs_bytes::crc::crc_block;
 use qs_client::{
-    BarTexts, ClassColors, Client, DemoRecorder, Event, Hexen2, Hexen2Bar, InfoStrings,
-    MENU_SAVEGAMES, ModelInfo, Models, PuzzleNames, QuakeWorld, Random,
+    BarTexts, BigFont, ClassColors, Client, DemoRecorder, Event, Hexen2, Hexen2Bar, InfoStrings,
+    MENU_BIGFONT, MENU_BIGFONT_OLD, MENU_BIGFONT_SIZES, MENU_HEXEN2_HELP, MENU_HEXEN2_PICTURES,
+    MENU_SAVEGAMES, Menu, ModelInfo, Models, PuzzleNames, QuakeWorld, Random, SaveSlot,
 };
 use qs_mdl::mdl::{IdLimits, Mdl, MdlRules};
 use qs_mdl::spr::Sprite;
@@ -36,12 +37,12 @@ use qs_sim::{
 };
 use qs_vfs::zip::Zip;
 use qs_vfs::{Element, FS_GAMENAME, LoadedFile, MissionPack, QW_GAMENAME, StdFs, Vfs};
-use qs_wad::MapWad;
+use qs_wad::{MapWad, QPic};
 
 use crate::AXES;
 use crate::Error;
 use crate::args::{Args, GameDefinition, Show};
-use crate::audio::{Audio, CdImage, Device};
+use crate::audio::{Audio, CdImage, Device, RootMusic};
 use crate::demos::{Connection, Demos, Level};
 use crate::game::{Game, HeldSpawn, HostAction, NextLevel, Reporting};
 use crate::keys::host_files;
@@ -194,6 +195,36 @@ pub(crate) struct Describer {
 }
 
 impl Describer {
+    /// The menus of the game `client` plays (MENU, H2-27): Hexen II's, with the big font's
+    /// widths `M_Init` reads from `fontsize.lmp` or measures from the font, else Quake's.
+    pub(crate) fn menu(&self, client: &Client) -> Menu {
+        let Some(hexen2) = client.hexen2_state() else {
+            return Menu::new();
+        };
+        let font = self
+            .read(MENU_BIGFONT_SIZES)
+            .and_then(|sizes| {
+                let font = BigFont::from_sizes(&sizes);
+                if font.is_none() {
+                    // `M_Init`'s "Unexpected file size (%ld) for %s".
+                    tracing::info!(
+                        "Unexpected file size ({}) for {MENU_BIGFONT_SIZES}",
+                        sizes.len()
+                    );
+                }
+                font
+            })
+            .or_else(|| {
+                let bytes = self
+                    .read(MENU_BIGFONT)
+                    .or_else(|| self.read(MENU_BIGFONT_OLD))?;
+                let pic = QPic::parse(&bytes).ok()?;
+                Some(BigFont::measure(pic.width, pic.pixels))
+            })
+            .unwrap_or_default();
+        Menu::hexen2(hexen2.mission_pack(), font)
+    }
+
     /// The file `name` of the game's search path, `None` when it is not on it.
     pub(crate) fn read(&self, name: &str) -> Option<Vec<u8>> {
         (self.read)(name)
@@ -842,6 +873,7 @@ impl Args {
         let entry = Entry {
             spot: None,
             arrival: Some(Arrival::Load),
+            opening: Opening::Level,
         };
         match self.load_map(
             &map,
@@ -888,6 +920,7 @@ impl Args {
         let entry = Entry {
             spot: next.spot,
             arrival: next.arrival,
+            opening: Opening::Level,
         };
         match self.load_map(
             &next.map,
@@ -956,7 +989,11 @@ impl Args {
     /// (FS-1.12), else `id1`.
     fn game_dir(&self) -> PathBuf {
         let base = self.basedir.clone().unwrap_or_else(|| PathBuf::from("."));
-        base.join(self.game.last().map_or("id1", String::as_str))
+        base.join(
+            self.game
+                .last()
+                .map_or_else(|| self.definition.base_dir(), String::as_str),
+        )
     }
 
     /// Whether the game starts paused (BRIDGE-3.6): `--paused` with a bridge, whose client
@@ -965,16 +1002,34 @@ impl Args {
         self.paused && self.bridge.is_some()
     }
 
+    /// The level the host opens on (H2-27.11): the map named, else Hexen II's menu over
+    /// `demo1`'s files, as uHexen2 starts with no map and its `hexen.rc` opens the menu, else
+    /// Quake's `start`.
+    pub(crate) fn first_level(&self) -> (&str, Opening) {
+        match (&self.map, self.definition) {
+            (Some(map), _) => (map, Opening::Level),
+            (None, GameDefinition::Hexen2) => (HEXEN2_MENU_MAP, Opening::Menu),
+            (None, GameDefinition::Quake | GameDefinition::QuakeWorld) => {
+                (START_MAP, Opening::Level)
+            }
+        }
+    }
+
     /// The map the host starts on, loaded as [`Args::load_map`] loads it with `startup`,
     /// and paused when [`Args::starts_paused`]. A map loaded later, by a level change or a
     /// `map` command, is paused when the game was (`Game::carry_from`).
     pub(crate) fn first_map(&self, startup: Startup) -> Result<Loaded, Error> {
+        let (map, opening) = self.first_level();
+        let entry = Entry {
+            opening,
+            ..Entry::default()
+        };
         let mut demos = Demos::new();
         let mut loaded = self.load_map(
-            &self.map,
+            map,
             None,
             Start::New(startup),
-            (None, None, Entry::default()),
+            (None, None, entry.clone()),
             Some(demos.recorder()),
         )?;
         // QW-15.8: what the startup printed is still shown after the level is read again.
@@ -983,10 +1038,10 @@ impl Args {
             let printed = loaded.game.take_printed();
             demos = Demos::new();
             loaded = self.load_map(
-                &self.map,
+                map,
                 None,
                 Start::Kept(Box::new(host)),
-                (None, None, Entry::default()),
+                (None, None, entry),
                 Some(demos.recorder()),
             )?;
             for line in printed {
@@ -1041,6 +1096,7 @@ impl Args {
             .and_then(|values| <[f32; 4]>::try_from(values).ok());
         let look = self.look.look();
         let gamma = self.gamma.unwrap_or_else(|| look.gamma());
+        let ends_on_stop = host.ends_on_stop();
         let (mut host, mut startup) = host.host_and_startup(self.definition);
         // H2-16.4: a level the hub kept is read before its map spawns, at the skill it was
         // left at.
@@ -1218,6 +1274,8 @@ impl Args {
                 qs_sim::Cheats::Refused
             },
             startup,
+            // PHYS-13.13: the words `stuffcmds` reads.
+            command_line: qs_sim::CommandLine::new(engine.clone()),
             // EDICT-1.10, LIMIT-6.3: the game has id's limits.
             room: Room::default(),
             maxplayers,
@@ -1276,17 +1334,27 @@ impl Args {
         world.set_game(played.server());
         // WORLD-9.6, WORLD-9.7: a level started from a debugged one spawns watched by its
         // breakpoints; a stop holds the load, and the rest of it waits for the spawning to end.
-        let held = match watched {
-            Some(Watched { debugger, level }) => HeldSpawn::spawn(&mut world, &progs, debugger)
-                .map_err(failed)?
-                .map(|spawn| (spawn, level)),
-            None => {
-                world.spawn_map(&progs).map_err(failed)?;
+        // H2-26.8, PHYS-13.14: a spawn, settle or connection the QuakeC stops leaves the level
+        // loaded with its server stopped, as `Host_Error` does, not the host.
+        // H2-27.11: a start at the menu spawns nothing.
+        let mut stopped = None;
+        let runs = entry.opening == Opening::Level;
+        let held = match (entry.opening, watched) {
+            (Opening::Menu, _) => None,
+            (Opening::Level, Some(Watched { debugger, level })) => {
+                HeldSpawn::spawn(&mut world, &progs, debugger)
+                    .map_err(failed)?
+                    .map(|spawn| (spawn, level))
+            }
+            (Opening::Level, None) => {
+                stopped = world.spawn_map(&progs).err();
                 None
             }
         };
-        if held.is_none() {
-            world.settle(&progs).map_err(failed)?;
+        if runs && held.is_none() && stopped.is_none() {
+            stopped = world.settle(&progs).err();
+        }
+        if runs && held.is_none() && stopped.is_none() {
             // PHYS-10.5: a saved game is read over the settled map before the client enters.
             if let Some(save) = save {
                 world
@@ -1302,10 +1370,10 @@ impl Args {
             }
             // QW-21.16: a QuakeWorld client connects itself once it is made.
             if world.game() != qc_progs::Game::QuakeWorld {
-                world.connect(&progs).map_err(failed)?;
+                stopped = world.connect(&progs).err();
             }
         }
-        let spawned = held.is_none();
+        let spawned = runs && held.is_none() && stopped.is_none();
 
         let reporting = if self.bridge.is_some() {
             Reporting::Bridge
@@ -1329,11 +1397,20 @@ impl Args {
                 game.console_print(line);
             }
         }
+        let stopped = stopped.map(|error| {
+            let message = load_failure(&progs, &lines, &error);
+            (error, message)
+        });
+        if let Some((_, message)) = stopped.as_ref().filter(|_| ends_on_stop) {
+            return Err(Error::Load(message.clone()));
+        }
         game.set_lines(lines);
         game.set_files(files()?);
-        match held {
-            Some((spawn, level)) => game.hold_load(spawn, level, progs_name),
-            None => game.announce(progs_name, &map),
+        match (held, &stopped, entry.opening) {
+            (Some((spawn, level)), _, _) => game.hold_load(spawn, level, progs_name),
+            (None, None, Opening::Level) => game.announce(progs_name, &map),
+            (None, None, Opening::Menu) => game.shut_down_server(),
+            (None, Some((error, message)), _) => game.stop_server(&progs, error, message),
         }
         // The client reads the serverinfo and the spawn messages the connection wrote; a
         // QuakeWorld client signs on over the frames, sending `prespawn` with the map's
@@ -1427,12 +1504,17 @@ impl Args {
                 })
                 .and_then(|cue| CdImage::open(&cue)),
         };
-        // RRE-3.5: the music files, from the same search path, and never in a capture, as the CD.
+        // RRE-3.5: the music files, from the same search path, and never in a capture, as the CD;
+        // H2-26.6: then Hexen II's install's own `music/`.
         let music: qs_sound::Reader = match output {
             Device::Capture => Box::new(|_: &str| None),
             Device::Default | Device::None => {
                 let music = Rc::clone(&sounds);
-                Box::new(move |name: &str| music(name))
+                let base = self.basedir.clone().unwrap_or_else(|| PathBuf::from("."));
+                let root = RootMusic::open(self.definition, &base);
+                Box::new(move |name: &str| {
+                    music(name).or_else(|| root.as_ref().and_then(|root| root.read(name)))
+                })
             }
         };
         let mut audio = Audio::open(Box::new(move |name: &str| sounds(name)), output, cd, music);
@@ -1464,6 +1546,24 @@ impl Args {
                     pics.add_lmp(&lmp, &bytes, &palette)
                         .map_err(|e| Error::Load(e.to_string()))?;
                 }
+            }
+            // H2-27: the menus' pictures, the help pages opaque as `Draw_CachePicNoTrans` loads
+            // them, and the big font with its 0s transparent.
+            for lmp in MENU_HEXEN2_PICTURES {
+                if let Ok(bytes) = read(lmp) {
+                    pics.add_lmp(lmp, &bytes, &palette)
+                        .map_err(|e| Error::Load(e.to_string()))?;
+                }
+            }
+            for lmp in MENU_HEXEN2_HELP {
+                if let Ok(bytes) = read(lmp) {
+                    pics.add_opaque_lmp(lmp, &bytes, &palette)
+                        .map_err(|e| Error::Load(e.to_string()))?;
+                }
+            }
+            if let Ok(bytes) = read(MENU_BIGFONT).or_else(|_| read(MENU_BIGFONT_OLD)) {
+                pics.add_hexen2_bigfont(&bytes, &palette)
+                    .map_err(|e| Error::Load(e.to_string()))?;
             }
             // H2-24.5: the intermissions' pictures, their transparent index drawn white.
             for lmp in Hexen2::intermission_pictures() {
@@ -1571,7 +1671,29 @@ impl Args {
     /// `None` for each that does not open.
     pub(crate) fn saves(&self) -> [Option<Vec<u8>>; MENU_SAVEGAMES] {
         let dir = self.game_dir();
-        core::array::from_fn(|n| std::fs::read(dir.join(format!("s{n}.sav"))).ok())
+        core::array::from_fn(|n| {
+            let file = match self.definition {
+                // H2-27.7: Hexen II's `M_ScanSaves` reads `s<n>/info.dat`.
+                GameDefinition::Hexen2 => dir.join(format!("s{n}")).join(HEXEN2_INFO),
+                GameDefinition::Quake | GameDefinition::QuakeWorld => dir.join(format!("s{n}.sav")),
+            };
+            std::fs::read(file).ok()
+        })
+    }
+
+    /// Hexen II's `Host_DeleteSave` of the menu's slot `s<n>` (H2-27.7): its `.gip` files and
+    /// `info.dat` removed, then the directory, each left as it is when it cannot be.
+    pub(crate) fn delete_hexen2_save(&self, slot: SaveSlot) {
+        let dir = self.hexen2_save_dir(&slot.name());
+        // `Host_DeleteSave` checks no result: what cannot be removed stays.
+        let removed = [
+            Self::remove_gip_files(&dir),
+            std::fs::remove_file(dir.join(HEXEN2_INFO)),
+            std::fs::remove_dir(&dir),
+        ];
+        for error in removed.into_iter().filter_map(Result::err) {
+            tracing::debug!(%error, dir = %dir.display(), "deleting a saved game");
+        }
     }
 }
 
@@ -1625,6 +1747,14 @@ pub(crate) enum Start {
 }
 
 impl Start {
+    /// Whether a level whose spawn the QuakeC stops ends the load (PHYS-13.14): a host
+    /// started with no startup script (headless, a view script, `--timerefresh`) has no one at
+    /// its console to load another, where the window and a level loaded later go on with
+    /// their server stopped.
+    pub(crate) const fn ends_on_stop(&self) -> bool {
+        matches!(self, Self::New(Startup::Bare))
+    }
+
     /// The kept host state for [`LoadOptions::host`] and the console text for
     /// [`LoadOptions::startup`]: `definition`'s startup script only for a new host that runs
     /// it (INPUT-3.7, H2-26.1).
@@ -1653,6 +1783,10 @@ const HEXEN2_BACKTILE: &str = "gfx/menu/backtile.lmp";
 const HEXEN2_PUZZLES: &str = "puzzles.txt";
 /// `playerTranslation`, which `FindColor` reads (H2-23.6).
 const HEXEN2_PLAYER_COLORS: &str = "gfx/player.lmp";
+/// The map the host opens on with none named: Quake's `start`, and for Hexen II the first
+/// level's, whose files are read behind the menu (H2-27.11).
+const START_MAP: &str = "start";
+const HEXEN2_MENU_MAP: &str = "demo1";
 /// `infolist.txt`, the mission pack's objectives (H2-24.4).
 const HEXEN2_OBJECTIVES: &str = "infolist.txt";
 
@@ -1662,6 +1796,18 @@ const HEXEN2_OBJECTIVES: &str = "infolist.txt";
 pub(crate) struct Entry {
     pub(crate) spot: Option<String>,
     pub(crate) arrival: Option<Arrival>,
+    pub(crate) opening: Opening,
+}
+
+/// What the host opens on (H2-27.11): a level, or, for Hexen II started with no map, the
+/// menu its `hexen.rc` opens, with the level's files read and no server.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Opening {
+    /// The level, spawned and entered.
+    #[default]
+    Level,
+    /// No level: its map is read for the client and the renderer, never spawned.
+    Menu,
 }
 
 /// What QuakeWorld's `Host_Init` adds after its startup text (QW-15.11).

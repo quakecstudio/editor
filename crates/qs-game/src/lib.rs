@@ -54,7 +54,7 @@ impl args::Args {
             };
             let start = std::time::Instant::now();
             let loaded = args.load_map(
-                &args.map,
+                args.first_level().0,
                 None,
                 Start::New(Startup::Bare),
                 (None, None, load::Entry::default()),

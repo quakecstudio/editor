@@ -37,9 +37,9 @@ fn the_engine_options_take_one_dash() {
     assert_eq!(args.game, ["mymod"]);
     assert_eq!(args.kpf, Some(PathBuf::from("/g/QuakeEX.kpf")));
     assert_eq!(args.bridge, Some(PathBuf::from("/tmp/b.sock")));
-    assert_eq!(args.map, "e1m1");
+    assert_eq!(args.map.as_deref(), Some("e1m1"));
     assert_eq!(parse(&["--game", "mymod"]).unwrap().game, ["mymod"]);
-    assert_eq!(parse(&[]).unwrap().map, "start");
+    assert_eq!(parse(&[]).unwrap().map, None);
 }
 
 // ADR-0008: `-game` is a single directory name, never a path

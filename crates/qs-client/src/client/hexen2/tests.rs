@@ -13,6 +13,7 @@
 
 use qc_builtins::hexen2_effects::EffectParams;
 use qc_edict::SoundEntity;
+use qs_sim::keys::K_ESCAPE;
 use qs_sim::protocol::hexen2::{
     SVC_CLEAR_EDICTS, SVC_CLEAR_VIEW_FLAGS, SVC_END_EFFECT, SVC_MIDI_NAME, SVC_MOD_NAME,
     SVC_PARTICLE_EXPLOSION, SVC_PARTICLE2, SVC_PARTICLE3, SVC_PARTICLE4, SVC_PLAQUE,
@@ -24,7 +25,7 @@ use qs_sim::{BarCommand, Message, Overflow};
 use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::super::{
-    Footing, SVC_CENTERPRINT, SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT,
+    DLight, Footing, SVC_CENTERPRINT, SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT,
     SVC_SERVERINFO, SVC_SETANGLE, SVC_SETPAUSE, SVC_SIGNONNUM, SVC_SOUND, SVC_SPAWNBASELINE,
     SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_STUFFTEXT, SVC_TEMP_ENTITY,
     SVC_UPDATENAME, SVC_UPDATESTAT, SVC_VERSION, TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE,
@@ -33,10 +34,11 @@ use super::super::{
 use super::{BE_ON, Hexen2, Intro, StreamKind, StringLine};
 use crate::client::demo::{DemoHold, DemoPace, Playback};
 use crate::client::{
-    BarTexts, Client, Event, IT_INVISIBILITY, ModelIndex, ParseError, SoundRef, stat,
+    BarTexts, Client, Event, IT_INVISIBILITY, MissionPacks, ModelIndex, ParseError, SoundRef, stat,
 };
 use crate::console::KeyDest;
 use crate::hud::{Anchor, Hexen2Screen, HudItem, Placed, Showing};
+use crate::light::tests::{MapSpec, UNSET, bsp, samples};
 use crate::models::{ModelInfo, Models, Random};
 use crate::particles::hexen2::{Hexen2ParticleError, Hexen2ParticleType};
 use crate::scene::{ParticleShade, ParticleSprite, SceneParticle};
@@ -948,7 +950,7 @@ fn hexen2_interpolates_the_view_angles() {
 
 // spec H2-18.9: the view's draw flags are set and cleared and its tint set; the plaque shows
 // line idx - 1, and 0 none; the music is named; an intermission sets its screen, the bundle's
-// first being 9, and one no server sends is refused
+// first being 9, and a number with no screen is refused
 #[test]
 fn hexen2_view_plaque_music_and_intermission() {
     let mut c = connected();
@@ -1019,7 +1021,8 @@ fn hexen2_view_plaque_music_and_intermission() {
             "intermission {n}"
         );
     }
-    assert_eq!(read(&mut c, finale(12)), Err(ParseError::Intermission(12)));
+    assert_eq!(read(&mut c, finale(13)), Err(ParseError::Intermission(13)));
+    assert_eq!(read(&mut c, finale(0)), Err(ParseError::Intermission(0)));
     let mut oem = Client::hexen2(Hexen2Edition::Oem, MissionPack::Absent);
     read(&mut oem, serverinfo(19, 1, 0, None)).unwrap();
     read(&mut oem, finale(1)).unwrap();
@@ -1034,6 +1037,50 @@ fn hexen2_view_plaque_music_and_intermission() {
             .hexen2_state()
             .is_none()
     );
+}
+
+// spec H2-27.6: the menu's intermission 12 needs no server: message 561 on gfx/end-3.lmp,
+// INTERMISSION_NOT_CONNECTED and INTERMISSION_NO_MENUS, its time from the host's clock; a key
+// going down but Escape ends it, and it hides the menus; Quake's client has none
+#[test]
+fn the_menus_intermission_runs_on_the_hosts_clock() {
+    let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Present);
+    assert!(!c.menus_hidden());
+    assert!(!c.key_starts_mission(b'a'));
+    c.set_realtime(5.25);
+    assert!(c.start_menu_intermission());
+    assert_eq!(c.intermission(), 12);
+    assert_eq!(c.completed_time(), 5.25);
+    let screen = h2(&c).intermission().unwrap();
+    assert_eq!(
+        (
+            screen.message_index.index(),
+            screen.pic,
+            screen.flags,
+            screen.lasting_time,
+            screen.next
+        ),
+        (561, "gfx/end-3.lmp", 3, 0, 0)
+    );
+    assert!(c.menus_hidden());
+    assert!(c.key_starts_mission(b'a'));
+    assert!(!c.key_starts_mission(K_ESCAPE), "Escape goes to the menu");
+    let mut quake = Client::new(c.game());
+    quake.set_realtime(5.25);
+    assert!(!quake.start_menu_intermission());
+    assert_eq!(quake.intermission(), 0);
+    assert!(!quake.key_starts_mission(b'a'));
+    // A server's intermission 12 is the same screen, `CL_SetupIntermission`'s case 12.
+    let mut served = connected();
+    read(
+        &mut served,
+        one(|m| {
+            m.write_byte(SVC_INTERMISSION);
+            m.write_byte(12);
+        }),
+    )
+    .unwrap();
+    assert!(served.menus_hidden());
 }
 
 // spec H2-18.10: svc_update_inv's test byte says which bytes of the masks follow; each field
@@ -1571,6 +1618,86 @@ fn hexen2_inventory_counts_choose_the_selection() {
     assert_eq!(next.inventory, None, "health alone is no inventory change");
 }
 
+/// The light `c` measures over a one-face map lit `sample` everywhere, its view model 10 units
+/// above the face.
+fn measured(c: &mut Client, sample: u8) -> u8 {
+    let lighting = samples(&[sample]);
+    let map = bsp(&MapSpec::default(), &lighting);
+    c.view_model_origin = Some(VIEW_MODEL);
+    c.measure_light_level(&map, UNSET);
+    c.light_level
+}
+
+/// Where [`measured`] places the view model.
+const VIEW_MODEL: [f32; 3] = [40.0, 20.0, 10.0];
+
+/// A dynamic light of `radius` at `origin` that lives until 1 second.
+fn dlight(origin: [f32; 3], radius: f32) -> DLight {
+    DLight {
+        origin,
+        radius,
+        die: 1.0,
+        ..DLight::default()
+    }
+}
+
+// spec H2-17.8: the light at the view model, at least 24, each live dynamic light's reach
+// added and the int sum truncated after each, kept within 0 and 128, is the move's light level
+#[test]
+fn hexen2_the_move_carries_the_light_at_the_view_model() {
+    let mut c = connected();
+    assert_eq!(measured(&mut c, 100), 100);
+    assert_eq!(measured(&mut c, 10), 24, "always some light on the gun");
+    let mut cmd = qs_sim::UserCmd::default();
+    c.select_into(&mut cmd);
+    assert_eq!(cmd.light_level, 24);
+
+    // A light 10 units away reaches radius - 10; one beyond its radius adds nothing.
+    c.dlights[0] = dlight([40.0, 20.0, 0.0], 15.5);
+    c.dlights[1] = dlight([400.0, 20.0, 10.0], 15.5);
+    assert_eq!(measured(&mut c, 100), 105);
+    // The length is Q_sqrt's: 10.25 for 100, so 11.1 reaches 0.85 and 100.85 is 100, where
+    // the exact root's 101.1 would be 101.
+    c.dlights[0] = dlight([40.0, 20.0, 0.0], 11.1);
+    c.dlights[1] = DLight::default();
+    assert_eq!(measured(&mut c, 100), 100);
+    // Each addition is truncated: 100 + 0.6 is 100, twice.
+    c.dlights[0] = dlight(VIEW_MODEL, 0.6);
+    c.dlights[1] = dlight(VIEW_MODEL, 0.6);
+    assert_eq!(measured(&mut c, 100), 100);
+    // A dark light takes away length + radius when that is negative, down to 0.
+    c.dlights[0] = dlight([40.0, 20.0, 0.0], -50.0);
+    c.dlights[1] = DLight::default();
+    assert_eq!(measured(&mut c, 100), 60);
+    c.dlights[0] = dlight(VIEW_MODEL, -500.0);
+    assert_eq!(measured(&mut c, 100), 0);
+    // A bright one stops at 128.
+    c.dlights[0] = dlight(VIEW_MODEL, 500.0);
+    assert_eq!(measured(&mut c, 100), 128);
+    // A dead light, die < cl.time, and a light of no radius are skipped.
+    c.time = 2.0;
+    assert_eq!(measured(&mut c, 100), 100);
+    c.time = 0.0;
+    c.dlights[0] = dlight(VIEW_MODEL, 0.0);
+    assert_eq!(measured(&mut c, 100), 100);
+
+    // With no view model the level stays as it was.
+    c.view_model_origin = None;
+    let lighting = samples(&[50]);
+    c.measure_light_level(&bsp(&MapSpec::default(), &lighting), UNSET);
+    assert_eq!(c.light_level, 100);
+}
+
+// spec H2-17.8: Quake's client sends no light level
+#[test]
+fn quake_measures_no_light_level() {
+    let mut c = Client::new(MissionPacks::Standard);
+    assert_eq!(measured(&mut c, 100), 0);
+    let mut cmd = qs_sim::UserCmd::default();
+    c.select_into(&mut cmd);
+    assert_eq!(cmd.light_level, 0);
+}
+
 /// A connected client whose `strings.txt` holds `lines` lines, each `line`.
 fn with_strings(lines: usize, line: &[u8]) -> Client {
     let mut c = connected();
@@ -1620,6 +1747,27 @@ fn hexen2_intermission_draws_its_screen_and_chains_the_next() {
     assert_eq!(c.intermission, 7);
     assert_eq!(c.completed_time, c.time);
     assert_eq!(h2(&c).intermission().unwrap().pic, "gfx/end-2.lmp");
+}
+
+// spec H2-27.6: intermission 12's story counts the host's clock, `realtime -
+// cl.completed_time`, not the client's, which stands with no server
+#[test]
+fn the_menus_intermission_story_counts_realtime() {
+    let story = |c: &mut Client| {
+        c.hud([320, 200], KeyDest::Game)
+            .overlay
+            .iter()
+            .filter(|p| matches!(p.item, HudItem::HighChar { .. }))
+            .count()
+    };
+    let mut c = with_strings(600, b"abcdefghij");
+    c.set_realtime(100.0);
+    assert!(c.start_menu_intermission());
+    assert_eq!(story(&mut c), 0, "no time has passed");
+    c.time = c.completed_time + 30.0;
+    assert_eq!(story(&mut c), 0, "the client's clock is not read");
+    c.set_realtime(100.25);
+    assert_eq!(story(&mut c), 5, "20 characters a second");
 }
 
 // spec H2-24.5: an intermission whose message is past `strings.txt`'s lines is the
@@ -1770,7 +1918,10 @@ fn hexen2_health_decides_the_dead_view() {
     );
     read(&mut c, health(0)).unwrap();
     c.stats[stat::HEALTH] = 100;
+    c.view_model_origin = None;
     assert_eq!(view_roll_and_weapon(&mut c), (80.0, ModelIndex::NONE));
+    // spec H2-17.8: the light is measured at the view model a dead player does not see
+    assert!(c.view_model_origin.is_some(), "lit before it is hidden");
 }
 
 // spec H2-25.4: the roll drifts toward the ideal roll on the player's own camera, and not on

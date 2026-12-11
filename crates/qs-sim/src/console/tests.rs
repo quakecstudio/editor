@@ -8,6 +8,7 @@
 
 use qc_progs::{Game, Progs};
 
+use super::CommandLine;
 use crate::world::tests::{Running, ledge, player, player_progs, running_from};
 use crate::world::{HostCommand, LoadOptions, RestartFrom};
 
@@ -76,7 +77,7 @@ fn the_buffer_splits_at_line_feeds_and_unquoted_semicolons() {
     assert!(console(&mut run, "").is_empty());
 }
 
-// spec PHYS-13.2: wait leaves the rest of the buffer for the next frame
+// spec PHYS-13.12: wait leaves the rest of the buffer for the next frame
 #[test]
 fn wait_leaves_the_rest_for_the_next_frame() {
     let mut run = connected();
@@ -85,7 +86,7 @@ fn wait_leaves_the_rest_for_the_next_frame() {
     assert_eq!(printed(&mut run), ["b "]);
 }
 
-// spec PHYS-13.2: an alias's text is each argument after the name and a space, then a line
+// spec PHYS-13.12: an alias's text is each argument after the name and a space, then a line
 // feed, run in the alias's place; a new alias goes first in the list, a name is redefined
 // only by the same case, and a name of 32 bytes or more is refused
 #[test]
@@ -118,7 +119,7 @@ fn aliases_run_their_text_in_place() {
     assert!(console(&mut run, &format!("alias {fits} echo x\n")).is_empty());
 }
 
-// spec PHYS-13.2: exec puts a file's text before the rest of the buffer
+// spec PHYS-13.12: exec puts a file's text before the rest of the buffer
 #[test]
 fn exec_runs_a_file_before_the_rest() {
     let mut run = with_files(vec![(
@@ -269,6 +270,79 @@ fn status_and_version_print_the_host() {
     assert_eq!(
         console(&mut run, "stuffcmds now\n"),
         ["stuffcmds : execute command line parameters"]
+    );
+}
+
+/// A command line of `words`.
+fn command_line(words: &[&str]) -> CommandLine {
+    CommandLine::new(words.iter().map(|word| (*word).to_owned()).collect())
+}
+
+// spec PHYS-13.13: id's stuffcmds joins the words with spaces and makes a line of each `+` to
+// the next `+` or `-` character, so a `-` in an argument ends the command
+#[test]
+fn id_stuffcmds_cuts_the_joined_text_at_plus_and_minus() {
+    let text =
+        |words: &[&str]| String::from_utf8(command_line(words).commands(Game::Quake)).unwrap();
+    assert_eq!(
+        text(&["-basedir", "/q", "+map", "e1m1", "+skill", "2", "-listen"]),
+        "map e1m1 \nskill 2 \n"
+    );
+    assert_eq!(text(&["+map", "e1m1-x", "+god"]), "map e1m1\ngod\n");
+    assert_eq!(text(&["+"]), "\n", "a + at the end is an empty line");
+    assert_eq!(text(&["-nosound"]), "");
+    assert_eq!(text(&[]), "");
+    assert_eq!(
+        command_line(&["+god"]).commands(Game::QuakeWorld),
+        command_line(&["+god"]).commands(Game::Quake),
+        "QuakeWorld's is id's"
+    );
+}
+
+// spec H2-26.7: uHexen2's stuffcmds takes a word starting with `+` and the words after it up
+// to one starting with `+` or `-`, a `-` inside a word kept, each command after the first
+// following a space
+#[test]
+fn hexen2_stuffcmds_reads_whole_words() {
+    let text =
+        |words: &[&str]| String::from_utf8(command_line(words).commands(Game::Hexen2)).unwrap();
+    assert_eq!(
+        text(&[
+            "-portals",
+            "+_cl_playerclass",
+            "1",
+            "+map",
+            "e1m1-x",
+            "-nosound"
+        ]),
+        "_cl_playerclass 1\n map e1m1-x\n"
+    );
+    assert_eq!(text(&["+god", "+notarget"]), "god\n notarget\n");
+    assert_eq!(
+        text(&["x", "+god"]),
+        "god\n",
+        "words before a command are skipped"
+    );
+    assert_eq!(text(&["-portals"]), "");
+}
+
+// spec PHYS-13.13: stuffcmds puts the command line's commands before the rest of the buffer
+#[test]
+fn stuffcmds_runs_the_command_line_first() {
+    let mut run = running_from(
+        &ledge(),
+        player_progs("", "", ""),
+        "",
+        Vec::new(),
+        LoadOptions {
+            command_line: command_line(&["-nosound", "+echo", "one", "+echo", "two"]),
+            ..LoadOptions::default()
+        },
+    );
+    run.connect();
+    assert_eq!(
+        console(&mut run, "stuffcmds; echo after\n"),
+        ["one ", "two ", "after "]
     );
 }
 
@@ -534,7 +608,7 @@ fn the_console_lists_its_commands_then_its_settings() {
     assert_eq!(names, sorted);
 }
 
-// spec CON-6.4: the client's commands go to the client in order, with nothing printed and the
+// spec CON-6.5: the client's commands go to the client in order, with nothing printed and the
 // server's commands of the line run; help is one of them
 #[test]
 fn the_clients_commands_go_to_the_client() {
@@ -553,6 +627,11 @@ fn the_clients_commands_go_to_the_client() {
         ]
     );
     assert!(run.world.take_client_commands().is_empty(), "taken once");
+    assert!(console(&mut run, "menu_keys; disconnect\n").is_empty());
+    assert_eq!(
+        run.world.take_client_commands(),
+        [ClientCommand::MenuKeys, ClientCommand::Disconnect]
+    );
     // CLIENT-10.3, CLIENT-10.5, CLIENT-10.8, CLIENT-10.9: the demo commands, with their words.
     let words = |line: &str| -> Vec<Vec<u8>> {
         line.split(' ')
@@ -601,8 +680,8 @@ fn the_clients_commands_go_to_the_client() {
         "the first by name"
     );
     assert_eq!(
-        console(&mut run, "menu_keys\n"),
-        ["Unknown command \"menu_keys\""]
+        console(&mut run, "menu_setup\n"),
+        ["Unknown command \"menu_setup\""]
     );
 }
 

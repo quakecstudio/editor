@@ -335,6 +335,9 @@ impl SeatView {
             | ClientCommand::MenuOptions
             | ClientCommand::Help
             | ClientCommand::MenuQuit
+            | ClientCommand::MenuKeys
+            | ClientCommand::MenuClass
+            | ClientCommand::Disconnect
             | ClientCommand::Bind(_)
             | ClientCommand::Unbind(_)
             | ClientCommand::UnbindAll
@@ -386,6 +389,7 @@ impl SeatView {
         client.set_bar_settings(read.bar);
         client.set_layout(shared.mesh.look.layout());
         let mut scene = client.scene();
+        shared.bsp.measure_light_level(client, &scene);
         // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
         let contents = contents_at(shared.bsp.bsp(), scene.view.origin);
         client.tint(&mut scene, contents);

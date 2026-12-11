@@ -15,10 +15,10 @@ use qs_bsp::{
 use super::{LightColor, UNSET_STYLE_SCALE, light_point};
 
 /// Every style as the map was lit.
-const UNSET: &dyn Fn(u8) -> u32 = &|_| UNSET_STYLE_SCALE;
+pub(crate) const UNSET: &dyn Fn(u8) -> u32 = &|_| UNSET_STYLE_SCALE;
 
 /// One face of a test map: a 64 by 32 rectangle in the z = 0 plane.
-struct MapSpec {
+pub(crate) struct MapSpec {
     /// The face's flags.
     flags: u32,
     /// The face's styles.
@@ -41,7 +41,7 @@ impl Default for MapSpec {
 const LIGHTMAP: [usize; 2] = [5, 3];
 
 /// The test map: its one face lies in the z = 0 plane of node 0, whose sides are leaves.
-fn bsp<'a>(spec: &MapSpec, lighting: &'a [u8]) -> Bsp<'a> {
+pub(crate) fn bsp<'a>(spec: &MapSpec, lighting: &'a [u8]) -> Bsp<'a> {
     Bsp {
         version: BspVersion::Bsp29,
         format: qs_bsp::BspFormat::Quake,
@@ -105,7 +105,7 @@ fn bsp<'a>(spec: &MapSpec, lighting: &'a [u8]) -> Bsp<'a> {
 }
 
 /// Fifteen samples of each of `values`, one style after another.
-fn samples(values: &[u8]) -> Vec<u8> {
+pub(crate) fn samples(values: &[u8]) -> Vec<u8> {
     values
         .iter()
         .flat_map(|&v| [v; LIGHTMAP[0] * LIGHTMAP[1]])

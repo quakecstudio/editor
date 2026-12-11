@@ -287,6 +287,51 @@ fn each_mission_pack_plays_its_own_cd() {
     assert_eq!(sheet(&["-rogue", "-hipnotic"]), "gamea.cue");
 }
 
+// spec PHYS-13.14: only a new host with no startup script ends on its level's stop; the
+// window's and a later level's go on with the server stopped
+#[test]
+fn only_a_bare_host_ends_on_a_stopped_spawn() {
+    use super::{Start, Startup};
+    assert!(Start::New(Startup::Bare).ends_on_stop());
+    assert!(!Start::New(Startup::Script).ends_on_stop());
+}
+
+// spec H2-27.7: Hexen II's saves are in data1 with no game directory given
+#[test]
+fn the_save_directory_is_the_games_base_directory() {
+    let hexen2 = args(&["--definition", "hexen2", "-basedir", "/g"]);
+    assert_eq!(hexen2.hexen2_save_dir("s0"), Path::new("/g/data1/s0"));
+    let pack = args(&[
+        "--definition",
+        "hexen2",
+        "-basedir",
+        "/g",
+        "-game",
+        "portals",
+    ]);
+    assert_eq!(pack.hexen2_save_dir("s0"), Path::new("/g/portals/s0"));
+}
+
+// spec H2-27.11: with no map given, Hexen II opens at its menu over demo1, with no level
+// running; Quake starts `start`; a map given is entered under either
+#[test]
+fn the_first_level_follows_the_game_and_the_map_given() {
+    use super::Opening;
+    assert_eq!(
+        args(&["--definition", "hexen2"]).first_level(),
+        ("demo1", Opening::Menu)
+    );
+    assert_eq!(args(&[]).first_level(), ("start", Opening::Level));
+    assert_eq!(
+        args(&["--definition", "quakeworld"]).first_level(),
+        ("start", Opening::Level)
+    );
+    assert_eq!(
+        args(&["--definition", "hexen2", "keep1"]).first_level(),
+        ("keep1", Opening::Level)
+    );
+}
+
 // spec H2-2.2: a Hexen II host runs Hexen II's progs on one slot, as Quake's, unless
 // `-listen` asks for more
 #[test]

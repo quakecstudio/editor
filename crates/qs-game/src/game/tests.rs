@@ -30,7 +30,7 @@ use qs_sim::debug::{BreakpointEdit, Debugger, resolve};
 use qs_sim::{LoadOptions, World};
 use serde_json::{Value, json};
 
-use super::{Eye, Game, HeldSpawn, HostAction, NextLevel, Placement, Reporting, Screen};
+use super::{Eye, Game, HeldSpawn, HostAction, NextLevel, Placement, Reporting, Screen, Server};
 use crate::load::Rand;
 use crate::screenshot::Frame;
 use crate::seats::{Loopback, Seat};
@@ -1985,6 +1985,163 @@ fn a_failed_load_names_where_it_stopped() {
         format!("{error}, in broken"),
         "no .lno, no line"
     );
+}
+
+// spec PHYS-13.14: a level whose spawn function fails keeps the host: the console says
+// "Host_Error: " and why, the IDE hears qc/error, nothing more runs, and `map` loads another
+// spec H2-26.8: Hexen II's Host_Error is id's, so its failed level keeps the host the same way
+#[test]
+fn a_failed_spawn_stops_the_server_not_the_host() {
+    let (bytes, lines) = progs_with_lines();
+    let progs = Progs::read(&bytes).unwrap();
+    let lump = "{\n\"classname\" \"worldspawn\"\n}\n{\n\"classname\" \"broken\"\n}\n";
+    let map = floor(Box::leak(lump.as_bytes().to_vec().into_boxed_slice()));
+    let mut world = World::prepare(
+        &progs,
+        "test",
+        &map,
+        Rc::new(|_| None),
+        LoadOptions::default(),
+    )
+    .unwrap();
+    let error = world.spawn_map(&progs).unwrap_err();
+    let message = load_failure(&progs, &lines, &error);
+    let mut game = Game::new(world, bytes.clone(), Reporting::Bridge);
+    game.stop_server(&progs, &error, &message);
+    assert_eq!(
+        game.take_printed(),
+        [format!("Host_Error: {message}\n").into_bytes()]
+    );
+    let raised = events(&mut game);
+    let at = raised
+        .iter()
+        .position(|(m, _)| *m == "qc/error")
+        .expect("a qc/error");
+    assert_eq!(raised[at + 1].1["reason"], "error");
+    assert!(game.paused());
+    assert!(!game.frame(0.1), "no frame runs");
+    game.type_console(b"map other");
+    let Some(HostAction::Level(next)) = game.host_action() else {
+        panic!("map loads another level");
+    };
+    assert_eq!(next.map, "other");
+}
+
+// spec PHYS-13.14: with no server the host runs only the console's buffer: a `wait` holds the
+// rest to the next frame, which runs it with no server frame; `save` is refused; and the next
+// level, which has a server, is not paused by the failure before it
+// spec H2-27.11: `disconnect` and a start at the menu leave the host the same way
+#[test]
+fn with_no_server_only_the_console_runs() {
+    let (mut host, _) = game();
+    assert_eq!(host.server(), Server::Active);
+    let time = host.world().time();
+    host.shut_down_server();
+    assert_eq!(host.server(), Server::Inactive);
+    host.type_console(b"wait; map other");
+    assert!(host.host_action().is_none(), "wait holds the line");
+    assert!(!host.frame(0.1), "no server frame");
+    assert_eq!(host.world().time(), time, "the server's clock stands");
+    let Some(HostAction::Level(next)) = host.host_action() else {
+        panic!("the frame ran the rest of the buffer");
+    };
+    assert_eq!(next.map, "other");
+    host.take_printed();
+    host.type_console(b"save s0");
+    assert!(host.host_action().is_none());
+    assert_eq!(
+        host.take_printed(),
+        [b"Not playing a local game.\n".to_vec()]
+    );
+    let (mut failed, _) = game();
+    failed.start_paused();
+    failed.shut_down_server();
+    failed.take_events();
+    let (mut level, _) = game();
+    level.carry_from(failed);
+    assert!(
+        !level.paused(),
+        "a host with no server had no game to pause"
+    );
+    assert_eq!(level.server(), Server::Active);
+    let states: Vec<Value> = level
+        .take_events()
+        .into_iter()
+        .filter(|(method, _)| *method == "state/changed")
+        .map(|(_, params)| params["state"].clone())
+        .collect();
+    assert_eq!(states, [json!("running")], "the client hears it runs");
+    let (mut running, _) = game();
+    running.shut_down_server();
+    running.take_events();
+    let (mut level, _) = game();
+    level.carry_from(running);
+    assert!(
+        level
+            .take_events()
+            .iter()
+            .all(|(m, _)| *m != "state/changed")
+    );
+    // A running level replaced by one whose spawn stopped leaves it paused, as its client was
+    // told.
+    let (running, _) = game();
+    let (mut stopped, _) = game();
+    stopped.start_paused();
+    stopped.shut_down_server();
+    stopped.carry_from(running);
+    assert!(stopped.paused(), "the stopped level stays paused");
+}
+
+// spec PHYS-13.15: with no server `changelevel` prints "Only the server may changelevel" and
+// loads nothing, `restart` does nothing, and the world's `sv.active` is clear
+#[test]
+fn with_no_server_the_level_commands_are_refused() {
+    let (mut host, _) = game();
+    host.take_printed();
+    host.type_console(b"sv_protocol 15");
+    assert_eq!(
+        host.take_printed(),
+        [b"changes will not take effect until the next level load.\n".to_vec()],
+        "a server runs"
+    );
+    host.shut_down_server();
+    host.type_console(b"sv_protocol 15");
+    assert!(
+        host.take_printed().is_empty(),
+        "Host_ShutdownServer cleared sv.active"
+    );
+    host.type_console(b"changelevel other");
+    assert!(host.host_action().is_none());
+    assert_eq!(
+        host.take_printed(),
+        [b"Only the server may changelevel\n".to_vec()]
+    );
+    host.type_console(b"restart");
+    assert!(host.host_action().is_none());
+    assert!(host.take_printed().is_empty());
+}
+
+// spec PHYS-13.15: `map` takes the keys from the console and the menu, a level change does
+// not, and Hexen II's `load` does where Quake's does not
+// spec H2-27.11: Hexen II's `Host_Loadgame_f` removes the console or the menu
+#[test]
+fn map_takes_the_keys_from_the_console() {
+    use crate::args::GameDefinition;
+    let (mut host, _) = game();
+    let mut action = |line: &str| {
+        host.type_console(line.as_bytes());
+        host.host_action().unwrap()
+    };
+    let map = action("map other");
+    let changelevel = action("changelevel other");
+    let load = action("load s0");
+    for definition in [GameDefinition::Quake, GameDefinition::Hexen2] {
+        assert!(map.removes_console(definition));
+        assert!(!changelevel.removes_console(definition));
+    }
+    assert!(!load.removes_console(GameDefinition::Quake));
+    assert!(load.removes_console(GameDefinition::Hexen2));
+    assert!(!HostAction::Quit.removes_console(GameDefinition::Hexen2));
 }
 
 // spec EDICT-8.10: an empty classname is not freed as classless: the engine calls function 0 for

@@ -42,7 +42,7 @@ pub use clients::connection::NetAdr;
 pub use clients::{
     ClientId, LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD, MaxPlayers, SlotKind,
 };
-pub use console::{ConsoleName, next_line};
+pub use console::{CommandLine, ConsoleName, next_line};
 pub use host_commands::{Words, atoi, tokenize};
 pub use messages::{
     ClientMessages, DEFAULT_VIEWHEIGHT, GameKind, Message, NET_FAT_PVS_DISTANCE, NET_GAME_COOP,

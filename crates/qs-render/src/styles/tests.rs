@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use qs_client::{Scene, StyleRates};
+
 use super::{LightStyles, MAX_LIGHTSTYLES, StyleLerp};
 
 /// Style `style`'s string is `string`; the others have none.
@@ -157,4 +159,38 @@ fn a_blended_style_at_a_negative_time() {
         LightStyles::at(&one_letter, 7.33, StyleLerp::Always).value(1),
         550
     );
+}
+
+/// A scene of `rates` at `time` whose style 0 is `string`.
+fn scene(rates: StyleRates, string: &[u8], time: f32) -> Scene {
+    Scene {
+        time,
+        lightstyles: vec![string.to_vec()],
+        style_rates: rates,
+        ..Scene::default()
+    }
+}
+
+// spec H2-22.12: Hexen II's renderer steps a style starting 1, 2 or 3 through the letters after
+// it 10, 20 or 30 times a second, unblended, and one with no letters after the rate is 256
+#[test]
+fn hexen2_styles_take_their_rate() {
+    let at = |string: &[u8], time: f32, lerp: StyleLerp| {
+        LightStyles::of_scene(&scene(StyleRates::Hexen2, string, time), lerp).value(0)
+    };
+    // (int)(0.05*20) = 1: 1 % 2 picks map[2], 'z'.
+    assert_eq!(at(b"2az", 0.05, StyleLerp::Off), 25 * 22);
+    assert_eq!(at(b"2az", 0.0, StyleLerp::Always), 0, "never blended");
+    // (int)(0.04*30) = 1, (int)(0.04*10) = 0.
+    assert_eq!(at(b"3az", 0.04, StyleLerp::Off), 25 * 22);
+    assert_eq!(at(b"1az", 0.04, StyleLerp::Off), 0);
+    assert_eq!(at(b"2", 0.5, StyleLerp::Off), 256);
+    assert_eq!(
+        at(b"mz", 0.1, StyleLerp::Off),
+        25 * 22,
+        "10 a second without a rate"
+    );
+    // Quake's reads the digit as a letter.
+    let quake = LightStyles::of_scene(&scene(StyleRates::Quake, b"2az", 0.0), StyleLerp::Off);
+    assert_eq!(quake.value(0), (i32::from(b'2') - i32::from(b'a')) * 22);
 }

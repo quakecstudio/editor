@@ -13,8 +13,17 @@
 //! The menus a local player uses (MENU): main, single player, load and save, options, help and
 //! the quit prompt, drawn over a faded view and driven by keys.
 
+mod hexen2;
+
+pub use hexen2::{
+    BigFont, Hexen2Settings, MENU_BIGFONT, MENU_BIGFONT_OLD, MENU_BIGFONT_SIZES,
+    MENU_HEXEN2_BINDINGS, MENU_HEXEN2_HELP, MENU_HEXEN2_PICTURES, MouseLook, MusicType,
+    hexen2_save_comment,
+};
+
 use crate::console::{ConsoleHold, KeyDest};
 use crate::hud::{Anchor, CHAR_SIZE, HudItem, LmpX, Placed};
+use hexen2::Hexen2Menu;
 
 /// `MAIN_ITEMS` (MENU-2.1).
 const MAIN_ITEMS: usize = 5;
@@ -124,6 +133,8 @@ enum Ink {
     Red,
     /// `M_PrintWhite`.
     White,
+    /// Hexen II's `M_Print`, each character `+256`: the font's second half (H2-27.3).
+    High,
 }
 /// `NUM_HELP_PAGES` (MENU-4.1).
 pub const MENU_HELP_PAGES: usize = 6;
@@ -222,6 +233,12 @@ pub enum MenuState {
     Help,
     /// `m_quit`.
     Quit,
+    /// Hexen II's `m_class` (H2-27.5).
+    Class,
+    /// Hexen II's `m_difficulty` (H2-27.6).
+    Difficulty,
+    /// Hexen II's `SCR_ModalMessage` before a saved game is deleted (H2-27.7).
+    DeleteSave,
 }
 
 /// A key the menu reads (MENU-1.2).
@@ -267,6 +284,25 @@ pub const MENU_BINDINGS: [(&str, &str); 18] = [
     ("+movedown", "swim down"),
 ];
 
+/// One of the load and save menus' slots, `load_cursor`, from 0 below [`MENU_SAVEGAMES`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SaveSlot(usize);
+
+impl SaveSlot {
+    /// The slot at the menus' cursor.
+    #[must_use]
+    pub const fn new(cursor: usize) -> Self {
+        Self(cursor)
+    }
+
+    /// The slot's saved game's name, `s<n>`, its directory and the word `load` and `save`
+    /// take.
+    #[must_use]
+    pub fn name(self) -> String {
+        format!("s{}", self.0)
+    }
+}
+
 /// What the menu asks of the host.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuEvent {
@@ -285,10 +321,23 @@ pub enum MenuEvent {
         /// Its new value.
         value: f32,
     },
+    /// Hexen II's `BGM_RestartMusic`: the level's music played again by the music type now
+    /// (H2-27.3).
+    RestartMusic,
+    /// Hexen II's `Host_DeleteSave` of a slot, then `M_ScanSaves` (H2-27.7).
+    DeleteSave(SaveSlot),
+    /// Hexen II's `M_NewMissionPackGame` (H2-27.6): the keys to the game and intermission 12
+    /// set up with no server, which a key going down ends with `map keep1`.
+    MissionPackStart,
+    /// `CDAudio_Play (track, false)`, once (H2-27.10).
+    PlayCd {
+        /// The CD's track.
+        track: u8,
+    },
 }
 
 /// The settings the options menu shows and changes, as the host holds them (MENU-7).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MenuSettings {
     /// `viewsize`.
     pub viewsize: f32,
@@ -308,13 +357,17 @@ pub struct MenuSettings {
     pub lookspring: f32,
     /// `lookstrafe`.
     pub lookstrafe: f32,
+    /// Hexen II's own (H2-27.8).
+    pub hexen2: Hexen2Settings,
 }
 
 impl MenuSettings {
-    /// The settings, each read by its name from `setting`.
+    /// The settings, each read by its name from `setting`, or as text from `text`, with
+    /// mouse look not held.
     #[must_use]
-    pub fn read(setting: &dyn Fn(&str) -> f32) -> Self {
+    pub fn read(setting: &dyn Fn(&str) -> f32, text: &dyn Fn(&str) -> Option<String>) -> Self {
         Self {
+            hexen2: Hexen2Settings::read(setting, text),
             viewsize: setting("viewsize"),
             gamma: setting("gamma"),
             sensitivity: setting("sensitivity"),
@@ -459,6 +512,10 @@ pub struct MenuFrame {
     pub host_time: f64,
     /// `realtime`, which blinks the line cursors.
     pub realtime: f64,
+    /// `host_frametime`, which moves Hexen II's titles and credits (H2-27.2, H2-27.10); `None`
+    /// on a view frame no host frame ran in, which draws them where they are, as uHexen2's
+    /// `ScrollTitle` and `M_Quit_Draw` move once a host frame.
+    pub frametime: Option<f64>,
     /// Whether the console is down, its background under the menu instead of the fade.
     pub console_down: bool,
     /// `con_forcedup`, which makes that background opaque in QuakeSpasm's look (REND-13.8).
@@ -493,7 +550,7 @@ pub fn save_comment(text: &[u8]) -> Vec<u8> {
 }
 
 /// The menu's state: what is shown, each menu's cursor and the quit prompt's (MENU).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Menu {
     state: MenuState,
     main_cursor: usize,
@@ -513,6 +570,10 @@ pub struct Menu {
     quit_from: Option<MenuState>,
     /// `m_entersound`: `misc/menu2.wav` after the next draw (MENU-1.3).
     enter_sound: bool,
+    /// The load or save menu a question to delete a saved game came from (H2-27.7).
+    delete_from: MenuState,
+    /// Hexen II's own, unused in Quake's (H2-27).
+    hexen2: Hexen2Menu,
 }
 
 impl Menu {
@@ -533,13 +594,19 @@ impl Menu {
     pub fn toggle(&mut self, dest: KeyDest) -> KeyDest {
         self.enter_sound = true;
         match dest {
-            KeyDest::Menu if self.state != MenuState::Main => self.open(MenuState::Main),
+            KeyDest::Menu if self.state != MenuState::Main => {
+                self.restart_titles();
+                self.open(MenuState::Main)
+            }
             KeyDest::Menu => {
                 self.state = MenuState::None;
                 KeyDest::Game
             }
             KeyDest::Console => KeyDest::Console,
-            KeyDest::Game => self.open(MenuState::Main),
+            KeyDest::Game => {
+                self.restart_titles();
+                self.open(MenuState::Main)
+            }
         }
     }
 
@@ -548,9 +615,21 @@ impl Menu {
         self.open(MenuState::Main)
     }
 
-    /// `M_Menu_SinglePlayer_f`, the `menu_singleplayer` command (CON-6.1).
-    pub fn single_player(&mut self) -> KeyDest {
-        self.open(MenuState::SinglePlayer)
+    /// `M_Menu_SinglePlayer_f`, the `menu_singleplayer` command (CON-6.1), and what it asks
+    /// of the host: Hexen II's sets `timelimit` (H2-27.4).
+    pub fn single_player(&mut self) -> (KeyDest, Vec<MenuEvent>) {
+        let mut events = Vec::new();
+        let dest = if self.is_hexen2() {
+            self.hexen2_single_player(&mut events)
+        } else {
+            self.open(MenuState::SinglePlayer)
+        };
+        (dest, events)
+    }
+
+    /// `M_Menu_Keys_f`, the `menu_keys` command (CON-6.1, MENU-8.1): the keys menu.
+    pub fn keys(&mut self) -> KeyDest {
+        self.open(MenuState::Keys)
     }
 
     /// `M_Menu_Help_f`, the `help` command (CON-6.1): help on its first page (MENU-4.1).
@@ -574,6 +653,7 @@ impl Menu {
         }
         self.quit_from = (dest == KeyDest::Menu).then_some(self.state);
         self.message = usize::try_from(random & QUIT_MESSAGE_MASK).unwrap_or(0);
+        self.restart_credits();
         self.open(MenuState::Quit)
     }
 
@@ -593,16 +673,28 @@ impl Menu {
         self.open(MenuState::Save)
     }
 
-    /// `M_Menu_Options_f`: the options (MENU-7.1).
-    pub fn options(&mut self) -> KeyDest {
+    /// `M_Menu_Options_f`: the options (MENU-7.1); Hexen II's notes the music type they open
+    /// on (H2-27.8).
+    pub fn options(&mut self, game: &MenuGame<'_>) -> KeyDest {
+        if self.is_hexen2() {
+            self.note_music(&game.settings);
+        }
         self.open(MenuState::Options)
     }
 
-    /// `M_ScanSaves` (MENU-6.1).
-    fn scan(&mut self, game: &MenuGame<'_>) {
+    /// `M_ScanSaves` (MENU-6.1, H2-27.7), as a saved game's deletion asks again.
+    pub fn scan(&mut self, game: &MenuGame<'_>) {
+        let hexen2 = self.is_hexen2();
         self.slots = (game.saves)()
             .into_iter()
-            .map(|text| text.map(|text| save_comment(&text)))
+            .map(|text| {
+                let text = text?;
+                if hexen2 {
+                    hexen2_save_comment(&text)
+                } else {
+                    Some(save_comment(&text))
+                }
+            })
             .collect();
     }
 
@@ -610,6 +702,10 @@ impl Menu {
     /// after it and what it asks of the host (MENU-1.2 to MENU-7.4).
     pub fn key(&mut self, key: MenuKey, game: &MenuGame<'_>) -> (KeyDest, Vec<MenuEvent>) {
         let mut events = Vec::new();
+        if self.is_hexen2() {
+            let dest = self.hexen2_key(key, game, &mut events);
+            return (dest, events);
+        }
         let dest = match self.state {
             MenuState::None => KeyDest::Game,
             MenuState::Main => self.main_key(key, game, &mut events),
@@ -620,6 +716,8 @@ impl Menu {
             MenuState::Keys => self.keys_key(key, game, &mut events),
             MenuState::Help => self.help_key(key),
             MenuState::Quit => self.quit_key(key, &mut events),
+            // Hexen II's menus, which Quake's never open.
+            MenuState::Class | MenuState::Difficulty | MenuState::DeleteSave => KeyDest::Menu,
         };
         (dest, events)
     }
@@ -650,7 +748,7 @@ impl Menu {
                 self.enter_sound = true;
                 match self.main_cursor {
                     0 => self.open(MenuState::SinglePlayer),
-                    2 => self.options(),
+                    2 => self.options(game),
                     3 => self.help(),
                     4 => self.quit(KeyDest::Menu, game.random),
                     // Multiplayer is not this menu's (MENU-2.3).
@@ -816,8 +914,9 @@ impl Menu {
     /// `M_Keys_Key` with `bind_grab` set (MENU-8.3): `misc/menu1.wav`; Escape and the backquote
     /// bind nothing, any other key binds the command, by its name `Key_KeynumToString` gives.
     pub fn grab(&mut self, key: Grabbed<'_>) -> Vec<MenuEvent> {
-        let mut events = vec![MenuEvent::Sound("misc/menu1.wav")];
-        if let (Grabbed::Key(name), Some((command, _))) = (key, MENU_BINDINGS.get(self.keys_cursor))
+        let mut events = vec![MenuEvent::Sound(self.click_sound())];
+        if let (Grabbed::Key(name), Some((command, _))) =
+            (key, self.bindings().get(self.keys_cursor))
         {
             events.push(MenuEvent::Run(format!("bind \"{name}\" \"{command}\"")));
         }
@@ -836,7 +935,7 @@ impl Menu {
     ) -> KeyDest {
         let command = MENU_BINDINGS.get(self.keys_cursor).map(|(c, _)| *c);
         match key {
-            MenuKey::Escape => return self.options(),
+            MenuKey::Escape => return self.options(game),
             MenuKey::Left | MenuKey::Up => {
                 events.push(MenuEvent::Sound("misc/menu1.wav"));
                 self.keys_cursor = previous(self.keys_cursor, MENU_BINDINGS.len());
@@ -955,16 +1054,19 @@ impl Menu {
     }
 
     /// `M_Draw` for `frame`: over the console's background when the console is down, else
-    /// the faded view; and `misc/menu2.wav` when a menu was entered since the last draw
-    /// (MENU-1.3).
-    pub fn draw(&mut self, frame: &MenuFrame) -> (Vec<Placed>, Option<&'static str>) {
+    /// the faded view; and `misc/menu2.wav`, Hexen II's `raven/menu2.wav`, when a menu was
+    /// entered since the last draw (MENU-1.3), after what Hexen II's quit screen asks
+    /// (H2-27.10).
+    pub fn draw(&mut self, frame: &MenuFrame) -> (Vec<Placed>, Vec<MenuEvent>) {
+        let mut events = Vec::new();
         if self.state == MenuState::None || frame.dest != KeyDest::Menu {
-            return (Vec::new(), None);
+            return (Vec::new(), events);
         }
+        let question = matches!(self.state, MenuState::NewGame | MenuState::DeleteSave);
         let mut out = Vec::new();
         out.push(Placed {
             anchor: Anchor::Screen,
-            item: if frame.console_down && self.state != MenuState::NewGame {
+            item: if frame.console_down && !question {
                 HudItem::ConsoleBack {
                     lines: frame.screen_height,
                     height: frame.screen_height,
@@ -974,9 +1076,20 @@ impl Menu {
                 HudItem::Fade
             },
         });
-        self.draw_state(self.state, frame, &mut out);
-        let sound = core::mem::take(&mut self.enter_sound).then_some("misc/menu2.wav");
-        (out, sound)
+        if self.is_hexen2() {
+            self.hexen2_draw_state(self.state, frame, &mut out, &mut events);
+        } else {
+            self.draw_state(self.state, frame, &mut out);
+        }
+        if core::mem::take(&mut self.enter_sound) {
+            let sound = if self.is_hexen2() {
+                "raven/menu2.wav"
+            } else {
+                "misc/menu2.wav"
+            };
+            events.push(MenuEvent::Sound(sound));
+        }
+        (out, events)
     }
 
     /// The menu `state` drawn into `out`.
@@ -1030,6 +1143,8 @@ impl Menu {
                     Ink::Red.print(out, QUIT_TEXT_X, y, line.as_bytes());
                 }
             }
+            // Hexen II's menus, which Quake's never open.
+            MenuState::Class | MenuState::Difficulty | MenuState::DeleteSave => {}
         }
     }
 }
@@ -1211,13 +1326,14 @@ impl Ink {
         for &c in text {
             out.push(Placed {
                 anchor: Anchor::Centered,
-                item: HudItem::Char {
-                    x,
-                    y,
-                    ch: match self {
-                        Ink::Red => c.wrapping_add(RED),
-                        Ink::White => c,
+                item: match self {
+                    Ink::Red => HudItem::Char {
+                        x,
+                        y,
+                        ch: c.wrapping_add(RED),
                     },
+                    Ink::White => HudItem::Char { x, y, ch: c },
+                    Ink::High => HudItem::HighChar { x, y, ch: c },
                 },
             });
             x = x.saturating_add(CHAR_SIZE);
