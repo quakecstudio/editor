@@ -15,6 +15,7 @@ use qc_vm::convert::{float_to_int, int_to_float};
 
 use crate::client::{MissionPack, MissionPacks, Score, Scores, stat};
 use crate::console::ConsoleHold;
+use crate::menu::Speck;
 use crate::word_wrap::com_word_wrap;
 
 /// `SBAR_HEIGHT` (HUD-1).
@@ -341,8 +342,8 @@ pub enum HudItem {
         /// `con_forcedup`: the console up with no game to show (CON-3.1).
         forced: ConsoleHold,
     },
-    /// `Draw_FadeScreen`: the screen darkened, black at alpha 0.8 over it (MENU-1.3).
-    Fade,
+    /// `Draw_FadeScreen`: what is laid over the view behind a menu (MENU-1.3, H2-27.13).
+    Fade(Fade),
     /// Hexen II's `Draw_IntermissionPic`: a picture `Draw_CachePicNoTrans` loaded opaque,
     /// stretched over the whole screen (H2-24.5).
     Backdrop {
@@ -460,6 +461,19 @@ pub enum Anchor {
     /// Relative to the screen's top-left corner with `x` offset by `(width - 320) / 2`, as
     /// the deathmatch overlay is (HUD-2.2).
     Centered,
+    /// The menu's 320 columns as `Centered` places them, from the screen's top: uHexen2's
+    /// `M_DrawTransPic`, "`x + ((vid.width - 320)>>1), y`", centres only across (H2-27.12).
+    Top,
+}
+
+/// What `Draw_FadeScreen` lays over the view behind a menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fade {
+    /// Quake's: the screen darkened with black (MENU-1.3, REND-13.10).
+    Black,
+    /// Hexen II's, uHexen2's GL build's: gold over the screen, and the specks of it drawn this
+    /// frame (H2-27.13).
+    Gold(Vec<Speck>),
 }
 
 /// An item with where it is anchored.

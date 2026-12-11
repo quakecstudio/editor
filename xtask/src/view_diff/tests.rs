@@ -345,3 +345,43 @@ fn the_host_runs_at_protocol_15() {
     assert!(host_protocol(&["--protocol=999".to_owned()]).is_empty());
     assert!(host_protocol(&["-protocol".to_owned(), "666".to_owned()]).is_empty());
 }
+
+/// The Hexen II view oracle's harness.
+fn hexen2_harness() -> String {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    std::fs::read_to_string(root.join("oracles/hexen2/view_host.c")).unwrap()
+}
+
+// spec VIEWDIFF-7.1: the host plays Hexen II by its definition and takes no protocol; the
+// oracle's clock moves a frame at each frame and a millisecond at each read
+#[test]
+fn hexen2_runs_by_its_definition_on_a_reading_clock() {
+    assert_eq!(ViewGame::Hexen2.host_words(&[]), ["--definition", "hexen2"]);
+    assert_eq!(ViewGame::Quake.host_words(&[]), HOST_PROTOCOL);
+    let c = hexen2_harness();
+    for line in [
+        "#define QS_FRAME (1.0 / 72.0)",
+        "#define QS_READ_STEP 0.001",
+        "qs_waited += QS_READ_STEP;",
+        "return qs_time + qs_waited;",
+    ] {
+        assert!(c.contains(line), "{line}");
+    }
+}
+
+// spec VIEWDIFF-7.2: at each place the oracle sets viewsize 130, no crosshair, weapon or
+// notices
+#[test]
+fn hexen2_oracle_draws_the_whole_view() {
+    let c = hexen2_harness();
+    let place = c.find("place(v);").unwrap();
+    for setting in [
+        r#"Cvar_Set("viewsize", "130");"#,
+        r#"Cvar_Set("crosshair", "0");"#,
+        r#"Cvar_Set("r_drawviewmodel", "0");"#,
+        r#"Cvar_Set("con_notifytime", "0");"#,
+    ] {
+        assert!(c[place..].contains(setting), "{setting}");
+    }
+    assert!(!c.contains(r#"Cvar_Set("viewsize", "120");"#));
+}

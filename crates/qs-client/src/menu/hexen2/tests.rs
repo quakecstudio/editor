@@ -3,21 +3,49 @@
 #![expect(
     clippy::indexing_slicing,
     clippy::unwrap_used,
-    reason = "test code: a failed index or unwrap is a failed test"
+    clippy::arithmetic_side_effects,
+    reason = "test code: a failed index or unwrap is a failed test, and its counters are small"
 )]
 
 use qs_vfs::MissionPack;
 
 use super::{
     BigFont, CLASS_NAMES, Credits, Hexen2Settings, MENU_HEXEN2_BINDINGS, MouseLook, MusicType,
-    hexen2_save_comment,
+    SPECKS, Speck, hexen2_save_comment,
 };
 use crate::console::{ConsoleHold, KeyDest};
-use crate::hud::{Anchor, Fraction, HudItem, LmpX, Placed};
+use crate::hud::{Anchor, Fade, Fraction, HudItem, LmpX, Placed};
 use crate::menu::SaveSlot;
 use crate::menu::{
     MENU_SAVEGAMES, Menu, MenuEvent, MenuFrame, MenuGame, MenuKey, MenuSettings, MenuState,
 };
+use crate::models::Random;
+
+/// `rand ()` always 0.
+struct NoRand;
+
+impl Random for NoRand {
+    fn rand(&mut self) -> i32 {
+        0
+    }
+}
+
+/// `rand ()` counting up from 1, each draw told apart.
+struct Counting(i32);
+
+impl Random for Counting {
+    fn rand(&mut self) -> i32 {
+        self.0 += 1;
+        self.0
+    }
+}
+
+/// The gold fade with the specks `random` draws.
+fn gold(random: &mut dyn Random) -> HudItem {
+    HudItem::Fade(Fade::Gold(
+        (0..SPECKS).map(|_| Speck::draw(random)).collect(),
+    ))
+}
 
 /// The settings of a game just started: uHexen2's defaults.
 fn defaults() -> MenuSettings {
@@ -204,7 +232,7 @@ fn the_big_font_measures_its_pixels() {
 #[test]
 fn the_titles_scroll_in_and_out() {
     let mut menu = main_menu(MissionPack::Absent);
-    let (items, _) = menu.draw(&frame(0.0, 0.0));
+    let (items, _) = menu.draw(&frame(0.0, 0.0), &mut NoRand);
     assert_eq!(
         lowered(&items),
         [
@@ -213,44 +241,44 @@ fn the_titles_scroll_in_and_out() {
         ],
         "each moves its least step in a frame of no time"
     );
-    let (items, _) = menu.draw(&frame(0.1, 0.1));
+    let (items, _) = menu.draw(&frame(0.1, 0.1), &mut NoRand);
     let moved = lowered(&items);
     let title = 0.004 + 0.996 / 0.5 * 0.1;
     let logo = 0.02 + 0.98 / 0.15 * 0.1;
     assert!((moved[0].2 - title).abs() < 1e-6, "{moved:?}");
     assert!((moved[1].2 - logo).abs() < 1e-6, "{moved:?}");
-    let (items, _) = menu.draw(&frame(0.1, 0.0));
+    let (items, _) = menu.draw(&frame(0.1, 0.0), &mut NoRand);
     assert!(
         (lowered(&items)[0].2 - (title + 0.004)).abs() < 1e-6,
         "the least step"
     );
     for _ in 0..50 {
-        menu.draw(&frame(0.2, 0.1));
+        menu.draw(&frame(0.2, 0.1), &mut NoRand);
     }
-    let (items, _) = menu.draw(&frame(0.2, 0.1));
+    let (items, _) = menu.draw(&frame(0.2, 0.1), &mut NoRand);
     assert_eq!(lowered(&items)[0].2, 1.0);
     assert_eq!(lowered(&items)[1].2, 1.0);
     // Options: the main menu's title slides up first.
     menu.state = MenuState::Options;
-    let (items, _) = menu.draw(&frame(0.3, 0.03));
+    let (items, _) = menu.draw(&frame(0.3, 0.03), &mut NoRand);
     assert_eq!(
         lowered(&items)[0],
         ("gfx/menu/title0.lmp".to_owned(), LmpX::Centred, 1.0),
         "the new name sets the title going up, from the next frame"
     );
-    let (items, _) = menu.draw(&frame(0.3, 0.03));
+    let (items, _) = menu.draw(&frame(0.3, 0.03), &mut NoRand);
     assert_eq!(lowered(&items)[0].0, "gfx/menu/title0.lmp");
     assert!(lowered(&items)[0].2 < 1.0);
     for _ in 0..20 {
-        menu.draw(&frame(0.3, 0.03));
+        menu.draw(&frame(0.3, 0.03), &mut NoRand);
     }
-    let (items, _) = menu.draw(&frame(0.3, 0.03));
+    let (items, _) = menu.draw(&frame(0.3, 0.03), &mut NoRand);
     assert_eq!(lowered(&items)[0].0, "gfx/menu/title3.lmp");
     menu.state = MenuState::Keys;
-    let (items, _) = menu.draw(&frame(0.3, 0.03));
+    let (items, _) = menu.draw(&frame(0.3, 0.03), &mut NoRand);
     assert_eq!(lowered(&items).len(), 1, "no plaque in the keys menu");
     menu.toggle(KeyDest::Menu);
-    let (items, _) = menu.draw(&frame(0.3, 0.0));
+    let (items, _) = menu.draw(&frame(0.3, 0.0), &mut NoRand);
     assert_eq!(
         lowered(&items)[1].2,
         0.02,
@@ -267,7 +295,7 @@ fn the_titles_scroll_in_and_out() {
 fn the_main_menu_opens_its_items() {
     let spec = GameSpec::default();
     let mut menu = main_menu(MissionPack::Absent);
-    let (items, events) = menu.draw(&frame(1.25, 0.0));
+    let (items, events) = menu.draw(&frame(1.25, 0.0), &mut NoRand);
     assert_eq!(events, [MenuEvent::Sound("raven/menu2.wav")]);
     assert_eq!(big_row(&items, 60).first(), Some(&(72, 18)), "S");
     assert_eq!(big_row(&items, 140).first(), Some(&(72, 16)), "Q");
@@ -277,7 +305,7 @@ fn the_main_menu_opens_its_items() {
         (KeyDest::Menu, vec![MenuEvent::Sound("raven/menu1.wav")])
     );
     assert_eq!(menu.main_cursor, 4);
-    let (items, _) = menu.draw(&frame(0.0, 0.0));
+    let (items, _) = menu.draw(&frame(0.0, 0.0), &mut NoRand);
     assert!(pictures(&items).contains(&("gfx/menu/menudot1.lmp".to_owned(), LmpX::At(43), 134)));
     menu.main_cursor = 1;
     assert_eq!(key(&mut menu, &spec, MenuKey::Enter).0, KeyDest::Menu);
@@ -359,7 +387,7 @@ fn the_single_player_menu_starts_a_game() {
             value: 0.0
         }]
     );
-    let (items, _) = menu.draw(&frame(0.0, 0.0));
+    let (items, _) = menu.draw(&frame(0.0, 0.0), &mut NoRand);
     assert_eq!(big_row(&items, 60).len(), 7, "NEW GAME");
     assert!(big_row(&items, 120).is_empty(), "three items");
     let idle = GameSpec::default();
@@ -380,8 +408,8 @@ fn the_single_player_menu_starts_a_game() {
     menu.single_player();
     key(&mut menu, &playing, MenuKey::Enter);
     assert_eq!(menu.state, MenuState::NewGame);
-    let (items, _) = menu.draw(&frame(0.0, 0.0));
-    assert_eq!(items[0].item, HudItem::Fade);
+    let (items, _) = menu.draw(&frame(0.0, 0.0), &mut NoRand);
+    assert_eq!(items[0].item, gold(&mut NoRand));
     assert_eq!(
         key(&mut menu, &playing, MenuKey::Char(b'n')).0,
         KeyDest::Menu
@@ -394,7 +422,7 @@ fn the_single_player_menu_starts_a_game() {
 
     let mut pack = menus(MissionPack::Present);
     pack.single_player();
-    let (items, _) = pack.draw(&frame(0.0, 0.0));
+    let (items, _) = pack.draw(&frame(0.0, 0.0), &mut NoRand);
     assert_eq!(big_row(&items, 60).len(), 10, "NEW MISSION");
     assert_eq!(big_row(&items, 140).len(), 9, "VIEW INTRO");
     key(&mut pack, &idle, MenuKey::Up);
@@ -432,7 +460,7 @@ fn the_class_menu_chooses_a_class() {
     key(&mut menu, &idle, MenuKey::Enter);
     key(&mut menu, &idle, MenuKey::Up);
     assert_eq!(menu.hexen2.class_cursor, 3);
-    let (items, _) = menu.draw(&frame(0.0, 0.0));
+    let (items, _) = menu.draw(&frame(0.0, 0.0), &mut NoRand);
     let pictures = pictures(&items);
     assert!(pictures.contains(&("gfx/cport4.lmp".to_owned(), LmpX::At(251), 75)));
     assert!(pictures.contains(&("gfx/menu/frame.lmp".to_owned(), LmpX::At(242), 54)));
@@ -489,7 +517,7 @@ fn the_difficulty_menu_starts_the_level() {
     menu.single_player();
     key(&mut menu, &idle, MenuKey::Enter);
     key(&mut menu, &idle, MenuKey::Enter);
-    let (items, _) = menu.draw(&frame(0.0, 0.0));
+    let (items, _) = menu.draw(&frame(0.0, 0.0), &mut NoRand);
     assert_eq!(big_row(&items, 120).len(), 4, "the paladin's fourth, LORD");
     key(&mut menu, &idle, MenuKey::Down);
     assert_eq!(
@@ -553,7 +581,7 @@ fn the_load_menu_reads_and_deletes_saves() {
     };
     let mut menu = menus(MissionPack::Absent);
     with_game(&spec, |game| menu.load(game));
-    let (items, _) = menu.draw(&frame(0.0, 0.0));
+    let (items, _) = menu.draw(&frame(0.0, 0.0), &mut NoRand);
     assert_eq!(high_text(&items, 60), "--- UNUSED SLOT ---");
     assert_eq!(high_text(&items, 68), "demo1");
     assert_eq!(
@@ -568,8 +596,8 @@ fn the_load_menu_reads_and_deletes_saves() {
     key(&mut menu, &spec, MenuKey::Down);
     key(&mut menu, &spec, MenuKey::Delete);
     assert_eq!(menu.state, MenuState::DeleteSave);
-    let (items, _) = menu.draw(&frame(0.0, 0.0));
-    assert_eq!(items[0].item, HudItem::Fade);
+    let (items, _) = menu.draw(&frame(0.0, 0.0), &mut NoRand);
+    assert_eq!(items[0].item, gold(&mut NoRand));
     assert_eq!(
         key(&mut menu, &spec, MenuKey::Escape),
         (KeyDest::Menu, Vec::new())
@@ -640,7 +668,7 @@ fn the_options_set_hexen2s_settings() {
     let spec = GameSpec::default();
     let mut menu = menus(MissionPack::Absent);
     with_game(&spec, |game| menu.options(game));
-    let (items, _) = menu.draw(&frame(0.0, 0.0));
+    let (items, _) = menu.draw(&frame(0.0, 0.0), &mut NoRand);
     assert_eq!(high_text(&items, 60), "Customize controls");
     assert_eq!(high_text(&items, 108), "Music TypeCD");
     assert_eq!(high_text(&items, 132), "Always Runoff");
@@ -693,7 +721,7 @@ fn the_keys_menu_scrolls_hexen2s_commands() {
     assert_eq!(menu.keys(), KeyDest::Menu);
     assert_eq!(menu.bindings(), &MENU_HEXEN2_BINDINGS);
     assert_eq!(Menu::new().bindings().len(), 18);
-    let (items, _) = menu.draw(&frame(0.0, 0.0));
+    let (items, _) = menu.draw(&frame(0.0, 0.0), &mut NoRand);
     let arrows: Vec<i32> = items
         .iter()
         .filter_map(|p| match p.item {
@@ -709,7 +737,7 @@ fn the_keys_menu_scrolls_hexen2s_commands() {
     key(&mut menu, &spec, MenuKey::Up);
     assert_eq!(menu.keys_cursor, 41);
     assert_eq!(menu.hexen2.keys_top, 28);
-    let (items, _) = menu.draw(&frame(0.0, 0.0));
+    let (items, _) = menu.draw(&frame(0.0, 0.0), &mut NoRand);
     assert_eq!(
         high_text(&items, 80 + 13 * 8)
             .trim_end_matches('?')
@@ -737,7 +765,7 @@ fn help_turns_five_pages() {
     let mut menu = menus(MissionPack::Absent);
     menu.help();
     key(&mut menu, &spec, MenuKey::Left);
-    let (items, _) = menu.draw(&frame(0.0, 0.0));
+    let (items, _) = menu.draw(&frame(0.0, 0.0), &mut NoRand);
     assert!(items.contains(&Placed {
         anchor: Anchor::Screen,
         item: HudItem::Backdrop {
@@ -757,19 +785,19 @@ fn help_turns_five_pages() {
 fn the_quit_screen_scrolls_the_credits() {
     let mut menu = main_menu(MissionPack::Present);
     menu.quit(KeyDest::Menu, 0);
-    let (items, _) = menu.draw(&frame(0.0, 1.0));
+    let (items, _) = menu.draw(&frame(0.0, 1.0), &mut NoRand);
     assert_eq!(menu.hexen2.scroll.line, 1.75);
     assert!(high_text(&items, 12).contains("Hexen II"));
     let pass = f64::from(u32::try_from(menu.hexen2.credits().len() + 16 + 2).unwrap()) / 1.75 + 1.0;
-    let (_, events) = menu.draw(&frame(0.0, pass));
+    let (_, events) = menu.draw(&frame(0.0, pass), &mut NoRand);
     assert_eq!(menu.hexen2.scroll.times, 1);
     assert!(!events.contains(&MenuEvent::PlayCd { track: 12 }));
-    let (_, events) = menu.draw(&frame(0.0, pass));
+    let (_, events) = menu.draw(&frame(0.0, pass), &mut NoRand);
     assert_eq!(menu.hexen2.scroll.credits, Credits::Second);
     assert!(events.contains(&MenuEvent::PlayCd { track: 12 }));
-    let (_, events) = menu.draw(&frame(0.0, 56.0 / 1.75));
+    let (_, events) = menu.draw(&frame(0.0, 56.0 / 1.75), &mut NoRand);
     assert!(events.contains(&MenuEvent::Sound("rj/steve.wav")));
-    let (_, events) = menu.draw(&frame(0.0, 0.1));
+    let (_, events) = menu.draw(&frame(0.0, 0.1), &mut NoRand);
     assert!(!events.contains(&MenuEvent::Sound("rj/steve.wav")), "once");
     let line = menu.hexen2.scroll.line;
     menu.quit(KeyDest::Menu, 0);
@@ -782,10 +810,65 @@ fn the_quit_screen_scrolls_the_credits() {
     assert_eq!(menu.hexen2.scroll.line, 0.0, "a new quit starts over");
     let mut plain = main_menu(MissionPack::Absent);
     plain.quit(KeyDest::Menu, 0);
-    plain.draw(&frame(0.0, pass));
-    let (_, events) = plain.draw(&frame(0.0, pass * 2.0));
+    plain.draw(&frame(0.0, pass), &mut NoRand);
+    let (_, events) = plain.draw(&frame(0.0, pass * 2.0), &mut NoRand);
     assert!(
         !events.contains(&MenuEvent::PlayCd { track: 12 }),
         "no pack, no CD"
     );
+}
+
+// spec H2-27.13: Hexen II's fade is gold with 40 specks, each four `rand ()` draws in the order
+// left, top, width, height
+#[test]
+fn the_fade_draws_forty_specks_of_four_rands() {
+    let mut menu = main_menu(MissionPack::Absent);
+    let (items, _) = menu.draw(&frame(0.0, 0.0), &mut Counting(0));
+    let specks: Vec<Speck> = (0..40)
+        .map(|n: i32| Speck([1, 2, 3, 4].map(|k| n * 4 + k)))
+        .collect();
+    assert_eq!(specks[39], Speck([157, 158, 159, 160]));
+    assert_eq!(items[0].item, HudItem::Fade(Fade::Gold(specks)));
+}
+
+// spec H2-27.13: a speck starts `rand () % side - 20` and spans `rand () % 40 + 20`, each corner
+// held to the screen
+#[test]
+fn a_speck_is_clamped_to_the_screen() {
+    let screen = [320, 240];
+    assert_eq!(Speck([0, 0, 0, 0]).corners(screen), [[0, 0], [0, 0]]);
+    assert_eq!(
+        Speck([100, 50, 39, 41]).corners(screen),
+        [[80, 30], [139, 51]]
+    );
+    assert_eq!(
+        Speck([319, 239, 39, 39]).corners(screen),
+        [[299, 219], [320, 240]]
+    );
+    assert_eq!(
+        Speck([320 + 30, 240 + 25, 40, 80]).corners(screen),
+        [[10, 5], [30, 25]],
+        "the draws wrap at the screen's size and at 40"
+    );
+    assert_eq!(
+        Speck([5, 5, 5, 5]).corners([0, 0]),
+        [[0, 0], [0, 0]],
+        "no screen"
+    );
+}
+
+// spec H2-27.12: Hexen II's menu is drawn from the screen's top, its columns centred across
+#[test]
+fn the_menu_is_placed_from_the_top() {
+    let mut menu = main_menu(MissionPack::Absent);
+    let (items, _) = menu.draw(&frame(0.0, 0.0), &mut NoRand);
+    assert_eq!(
+        items[0].anchor,
+        Anchor::Screen,
+        "the fade covers the screen"
+    );
+    assert!(items.len() > 1);
+    for placed in &items[1..] {
+        assert_eq!(placed.anchor, Anchor::Top, "{placed:?}");
+    }
 }

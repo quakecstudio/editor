@@ -2502,6 +2502,13 @@ held. H2-18.10 reads the fields it draws.
   "`if (r_refdef.vrect.y > 0)`" around the top and bottom rows, as Quake's does (VIEW-6.7).
   The rectangles' sizes follow the look as VIEW-6.7's do. Source:
   `engine/h2shared/gl_draw.c` (`Draw_Init`), `engine/h2shared/gl_screen.c` (`SCR_TileClear`).
+- **H2-23.10** `Draw_Init` loads the console's background from `gfx/menu/conback.lmp`, failing
+  without it ("`Draw_PicCheckError (p, \"gfx/menu/conback.lmp\");`"), not Quake's
+  `gfx/conback.lmp`, which Hexen II's paks do not have; the software build's
+  `Draw_ConsoleBackground` reads the same file (`Draw_CachePic ("gfx/menu/conback.lmp")`). It
+  is drawn as Quake's is, at the look's alpha (CON-3.2, REND-13.10). Source:
+  `engine/h2shared/gl_draw.c` (`Draw_Init`), `engine/h2shared/draw.c`
+  (`Draw_ConsoleBackground`).
 
 ### Constants
 
@@ -2876,3 +2883,18 @@ what they do not mention is Quake's.
   QuakeWorld start `start`. Reading demo1 is the host's own: uHexen2 starts with no level at
   all, its `hexen.rc` leaving "`//startdemos demo1 demo2 demo3`" commented out, so its menu
   opens over the console alone.
+- **H2-27.12** The menus are drawn from the screen's top: `M_DrawTransPic`, `M_DrawPic` and
+  `M_DrawTransPicCropped` place a picture at "`x + ((vid.width - 320)>>1), y`", centring the
+  320 columns across and leaving `y` as it is, and `M_DrawCharacter` and `M_DrawBigString`
+  the same; the software and GL builds share `menu.c`. Quake's menus under QuakeSpasm's look
+  are centred down the screen as well (REND-13.10); Hexen II's are not, under either look.
+- **H2-27.13** `Draw_FadeScreen`, behind a menu not drawn over the console, is the GL build's:
+  gold over the whole screen, "`glColor4f_fp (248.0/255.0, 220.0/255.0, 120.0/255.0, 0.1);`",
+  then 40 specks of the same gold at "`0.018`", each from four `rand ()` draws in order:
+  "`bx = (rand() % vid.width) - 20; by = (rand() % vid.height) - 20; ex = bx + (rand() % 40)
+  + 20; ey = by + (rand() % 40) + 20;`", each corner then held to the screen ("`if (bx < 0) bx
+  = 0;`" and so on). The specks are drawn anew each frame the menu is. The software build
+  instead blends each pixel through `gfx/tinttab2.lmp`'s rows 164 to 169 (`mainTransTable`),
+  a row picked by `rand ()` for each line; the host draws the GL build's, as it draws Quake's
+  in QuakeSpasm's look rather than id's software engine's (REND-13.10). Source:
+  `engine/h2shared/gl_draw.c` and `engine/h2shared/draw.c` (`Draw_FadeScreen`).

@@ -1535,6 +1535,9 @@ impl Args {
             // H2-23.9: the backtile around the view, which `Draw_Init` fails without too.
             pics.add_hexen2_backtile(&read(HEXEN2_BACKTILE)?, &palette)
                 .map_err(|e| Error::Load(e.to_string()))?;
+            // H2-23.10: the console's background, which `Draw_Init` fails without as well.
+            pics.add_hexen2_conback(&read(HEXEN2_CONBACK)?, &palette)
+                .map_err(|e| Error::Load(e.to_string()))?;
             // H2-23.7: `CL_LoadPuzzleStrings`, nothing without the file.
             let puzzles = read(HEXEN2_PUZZLES).map_or_else(
                 |_| PuzzleNames::default(),
@@ -1777,6 +1780,8 @@ const HEXEN2_INFO: &str = "info.dat";
 const HEXEN2_STRINGS: &str = "strings.txt";
 /// Hexen II's font, `Draw_Init`'s `char_texture` (H2-23.1).
 const HEXEN2_CONCHARS: &str = "gfx/menu/conchars.lmp";
+/// Hexen II's console background, `Draw_Init`'s `conback` (H2-23.10).
+const HEXEN2_CONBACK: &str = "gfx/menu/conback.lmp";
 /// Hexen II's backtile, `Draw_Init`'s `draw_backtile` (H2-23.9).
 const HEXEN2_BACKTILE: &str = "gfx/menu/backtile.lmp";
 /// `CL_LoadPuzzleStrings`' file (H2-23.7).

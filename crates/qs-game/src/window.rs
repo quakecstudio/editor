@@ -604,17 +604,20 @@ impl Viewer {
             .map(|(command, _)| *command)
             .collect();
         let bound = self.bindings.names_for(&commands);
-        let (menu, events) = self.menu.draw(&MenuFrame {
-            dest: self.dest,
-            host_time: realtime,
-            realtime,
-            frametime: host_frame,
-            console_down,
-            console_forced: self.console_hold(),
-            screen_height: self.play.screen[1],
-            settings,
-            bound,
-        });
+        let (menu, events) = self.menu.draw(
+            &MenuFrame {
+                dest: self.dest,
+                host_time: realtime,
+                realtime,
+                frametime: host_frame,
+                console_down,
+                console_forced: self.console_hold(),
+                screen_height: self.play.screen[1],
+                settings,
+                bound,
+            },
+            &mut self.rand,
+        );
         if !hidden {
             hud.menu = menu;
         }

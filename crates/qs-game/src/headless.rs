@@ -16,7 +16,7 @@ use std::path::Path;
 
 use qs_client::{
     Client, Connection, Console, ConsoleHold, ConsoleSpeed, Event, Hud, KeyDest, Menu, MenuFrame,
-    MenuSettings, Scores, ScreenSettings,
+    MenuSettings, Random, Scores, ScreenSettings,
 };
 use qs_render::{Canvases, Look, MapMesh, MapRenderer, Offscreen, Play, SurfaceSettings};
 use qs_sim::ClientCommand;
@@ -278,9 +278,19 @@ impl Loaded {
                         // No demo is played here, so the clock a `timedemo` reads stands.
                         world.read_messages(if ran { FRAME } else { 0.0 }, 0.0, Some(&drawer));
                         let game = world.game.world();
-                        let settings =
-                            ScreenSettings::read(|name| game.setting(name).unwrap_or(0.0));
-                        overlay.frame(screen, settings, (world.mesh.look, &world.play.canvases));
+                        let setting = |name: &str| game.setting(name).unwrap_or(0.0);
+                        let settings = (
+                            ScreenSettings::read(setting),
+                            MenuSettings::read(&setting, &|name| {
+                                game.setting_text(name).map(str::to_owned)
+                            }),
+                        );
+                        overlay.frame(
+                            screen,
+                            settings,
+                            (world.mesh.look, &world.play.canvases),
+                            &mut world.rand,
+                        );
                     }
                 }
                 Step::Place { origin, angles } => {
@@ -315,6 +325,7 @@ impl Loaded {
                         (world.mesh.look, &world.play.canvases),
                         settings,
                         world.client.download_progress(),
+                        &mut world.rand,
                     );
                     let callback = world.view_callback(aspect, &hud);
                     let frame = drawer.draw(callback, size)?;
@@ -347,12 +358,15 @@ struct Overlay {
 }
 
 impl Overlay {
-    /// One frame of 1/72 of a second: the console slides as `settings` say (CON-3.1, VIEW-7.1).
+    /// One frame of 1/72 of a second: the console slides as `settings` say (CON-3.1, VIEW-7.1),
+    /// and a menu open moves its titles a frame, as uHexen2's `M_Draw` does in each frame it
+    /// draws (H2-27.2, VIEWDIFF-7.4).
     fn frame(
         &mut self,
         screen: [i32; 2],
-        settings: ScreenSettings,
+        (settings, menu_settings): (ScreenSettings, MenuSettings),
         (look, canvases): (Look, &Canvases),
+        random: &mut dyn Random,
     ) {
         self.settings = settings;
         self.realtime += FRAME;
@@ -371,6 +385,36 @@ impl Overlay {
             },
             look.layout(),
         );
+        if self.dest == KeyDest::Menu {
+            let _drawn = self.draw_menu(height, menu_settings, Some(FRAME), random);
+        }
+    }
+
+    /// The menu drawn on a screen `height` high after `frametime`, Hexen II's fade's specks
+    /// from `random` (MENU, H2-27).
+    fn draw_menu(
+        &mut self,
+        height: i32,
+        settings: MenuSettings,
+        frametime: Option<f64>,
+        random: &mut dyn Random,
+    ) -> Vec<qs_client::Placed> {
+        let down = self.lines > 0 && self.dest != KeyDest::Game;
+        let (menu, _) = self.menu.draw(
+            &MenuFrame {
+                dest: self.dest,
+                host_time: self.realtime,
+                realtime: self.realtime,
+                frametime,
+                console_down: down,
+                console_forced: ConsoleHold::Sliding,
+                screen_height: height,
+                settings,
+                bound: Vec::new(),
+            },
+            random,
+        );
+        menu
     }
 
     /// The console and the menu as the window draws them on `screen`, in QuakeSpasm's layout
@@ -381,6 +425,7 @@ impl Overlay {
         (look, canvases): (Look, &Canvases),
         settings: MenuSettings,
         download: Option<(&str, i32)>,
+        random: &mut dyn Random,
     ) -> Hud {
         let native = look.native_2d();
         let [_, height] = screen;
@@ -411,18 +456,8 @@ impl Overlay {
         } else {
             self.console.notify(self.realtime, self.settings.notifytime)
         };
-        let down = self.lines > 0 && self.dest != KeyDest::Game;
-        let (menu, _) = self.menu.draw(&MenuFrame {
-            dest: self.dest,
-            host_time: self.realtime,
-            realtime: self.realtime,
-            frametime: Some(FRAME),
-            console_down: down,
-            console_forced: ConsoleHold::Sliding,
-            screen_height: height,
-            settings,
-            bound: Vec::new(),
-        });
+        // The frames before moved the menu; the shot draws it where it is.
+        let menu = self.draw_menu(height, settings, None, random);
         Hud {
             console,
             menu,
@@ -910,3 +945,6 @@ impl Headless {
         });
     }
 }
+
+#[cfg(test)]
+mod tests;
