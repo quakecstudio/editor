@@ -1277,17 +1277,22 @@ impl Args {
         world.set_game(played.server());
         // WORLD-9.6, WORLD-9.7: a level started from a debugged one spawns watched by its
         // breakpoints; a stop holds the load, and the rest of it waits for the spawning to end.
+        // H2-26.8, PHYS-13.14: a spawn, settle or connection the QuakeC stops leaves the level
+        // loaded with its server stopped, as `Host_Error` does, not the host.
+        let mut stopped = None;
         let held = match watched {
             Some(Watched { debugger, level }) => HeldSpawn::spawn(&mut world, &progs, debugger)
                 .map_err(failed)?
                 .map(|spawn| (spawn, level)),
             None => {
-                world.spawn_map(&progs).map_err(failed)?;
+                stopped = world.spawn_map(&progs).err();
                 None
             }
         };
-        if held.is_none() {
-            world.settle(&progs).map_err(failed)?;
+        if held.is_none() && stopped.is_none() {
+            stopped = world.settle(&progs).err();
+        }
+        if held.is_none() && stopped.is_none() {
             // PHYS-10.5: a saved game is read over the settled map before the client enters.
             if let Some(save) = save {
                 world
@@ -1303,10 +1308,10 @@ impl Args {
             }
             // QW-21.16: a QuakeWorld client connects itself once it is made.
             if world.game() != qc_progs::Game::QuakeWorld {
-                world.connect(&progs).map_err(failed)?;
+                stopped = world.connect(&progs).err();
             }
         }
-        let spawned = held.is_none();
+        let spawned = held.is_none() && stopped.is_none();
 
         let reporting = if self.bridge.is_some() {
             Reporting::Bridge
@@ -1330,11 +1335,16 @@ impl Args {
                 game.console_print(line);
             }
         }
+        let stopped = stopped.map(|error| {
+            let message = load_failure(&progs, &lines, &error);
+            (error, message)
+        });
         game.set_lines(lines);
         game.set_files(files()?);
-        match held {
-            Some((spawn, level)) => game.hold_load(spawn, level, progs_name),
-            None => game.announce(progs_name, &map),
+        match (held, &stopped) {
+            (Some((spawn, level)), _) => game.hold_load(spawn, level, progs_name),
+            (None, None) => game.announce(progs_name, &map),
+            (None, Some((error, message))) => game.stop_server(&progs, error, message),
         }
         // The client reads the serverinfo and the spawn messages the connection wrote; a
         // QuakeWorld client signs on over the frames, sending `prespawn` with the map's

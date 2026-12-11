@@ -2708,3 +2708,10 @@ INPUT-3 and INPUT-4's; these statements say where Hexen II's differ.
   Each command ends in a line feed, and the text goes before the rest of the buffer; there is
   no usage check. The mission pack's `hexen.rc` runs it before `menu_main` and `data1`'s after
   (H2-26.1), so `+_cl_playerclass 1` after `--` sets the class before the first map.
+- **H2-26.8** Hexen II's `Host_Error` (`engine/hexen2/host.c`) is id's (PHYS-13.14): "`Con_Printf
+  ("%s: %s\n", __thisfunc__, string);`" prints `Host_Error: ` and the message, "`if (sv.active)
+  Host_ShutdownServer (false);`" and "`CL_Disconnect ();`" follow, and the host goes on. So a
+  mission pack level started with `_cl_playerclass` 0, whose `worldspawn` objerrors "You must
+  choose a playerclass!", leaves the host at its console and the menu `hexen.rc` opened
+  (H2-26.1), where the class is chosen.
+

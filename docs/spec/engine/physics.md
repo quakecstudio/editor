@@ -561,6 +561,16 @@ host: a client and a server in one process (`cmd_source == src_command`).
   engine words: `--basedir`, `--game`, `--rogue` and `--hipnotic` as `-basedir`, `-game`,
   `-rogue` and `-hipnotic`, then the words after `--`; the map it starts on is the host's own
   (INPUT-3.7).
+- **PHYS-13.14** A level whose spawn functions, settling or first client's connection stop in
+  the QuakeC does not end the host. id's `PR_RunError` ends in `Host_Error` (`WinQuake/host.c`),
+  which prints "`Con_Printf ("Host_Error: %s\n",string);`", shuts the server down "`if
+  (sv.active) Host_ShutdownServer (false);`", disconnects the client and returns to the host
+  loop, "`longjmp (host_abortserver, 1);`", with the console still taking commands. The
+  preview host prints "`Host_Error: `" and the load's message (BRIDGE-3.4), keeps the level
+  loaded with its server stopped, as a failed frame stops it (BRIDGE-3.3): no frame runs, no
+  client connects and the IDE hears `qc/error`, and the console and the menu go on, so a
+  `map`, `load` or menu's new game starts another level. A map that cannot be read at all
+  still stops the first level's load with its error.
 
 ## Constants
 

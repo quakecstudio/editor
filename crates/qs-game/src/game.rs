@@ -852,6 +852,15 @@ impl Game {
         outcome
     }
 
+    /// A level whose spawn, settling or connection `error` stopped, said as `message`: the
+    /// console's "`Host_Error: <message>`", as `Host_Error` prints it, and the server stopped,
+    /// with nothing more run until a level command loads another (PHYS-13.14, H2-26.8). The
+    /// IDE hears it as a failed frame's `qc/error` (BRIDGE-3.3).
+    pub(crate) fn stop_server(&mut self, progs: &Progs<'_>, error: &WorldError, message: &str) {
+        self.console_line(&format!("Host_Error: {message}\n"));
+        self.fail(Some(progs), error);
+    }
+
     /// The `qc/error` of a failed frame, then the pause it causes (BRIDGE-3.3).
     fn fail(&mut self, progs: Option<&Progs<'_>>, error: &WorldError) {
         let time = self.world.time();

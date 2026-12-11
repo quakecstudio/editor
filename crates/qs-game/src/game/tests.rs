@@ -1987,6 +1987,46 @@ fn a_failed_load_names_where_it_stopped() {
     );
 }
 
+// spec PHYS-13.14: a level whose spawn function fails keeps the host: the console says
+// "Host_Error: " and why, the IDE hears qc/error, nothing more runs, and `map` loads another
+// spec H2-26.8: Hexen II's Host_Error is id's, so its failed level keeps the host the same way
+#[test]
+fn a_failed_spawn_stops_the_server_not_the_host() {
+    let (bytes, lines) = progs_with_lines();
+    let progs = Progs::read(&bytes).unwrap();
+    let lump = "{\n\"classname\" \"worldspawn\"\n}\n{\n\"classname\" \"broken\"\n}\n";
+    let map = floor(Box::leak(lump.as_bytes().to_vec().into_boxed_slice()));
+    let mut world = World::prepare(
+        &progs,
+        "test",
+        &map,
+        Rc::new(|_| None),
+        LoadOptions::default(),
+    )
+    .unwrap();
+    let error = world.spawn_map(&progs).unwrap_err();
+    let message = load_failure(&progs, &lines, &error);
+    let mut game = Game::new(world, bytes.clone(), Reporting::Bridge);
+    game.stop_server(&progs, &error, &message);
+    assert_eq!(
+        game.take_printed(),
+        [format!("Host_Error: {message}\n").into_bytes()]
+    );
+    let raised = events(&mut game);
+    let at = raised
+        .iter()
+        .position(|(m, _)| *m == "qc/error")
+        .expect("a qc/error");
+    assert_eq!(raised[at + 1].1["reason"], "error");
+    assert!(game.paused());
+    assert!(!game.frame(0.1), "no frame runs");
+    game.type_console(b"map other");
+    let Some(HostAction::Level(next)) = game.host_action() else {
+        panic!("map loads another level");
+    };
+    assert_eq!(next.map, "other");
+}
+
 // spec EDICT-8.10: an empty classname is not freed as classless: the engine calls function 0 for
 // it, a NULL function, and the map does not load
 #[test]
