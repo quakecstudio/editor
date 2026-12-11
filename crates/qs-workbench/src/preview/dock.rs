@@ -36,7 +36,8 @@ pub struct DockFrame {
     pub height: f32,
     /// The width of the screen the window is on, when the windowing system says. Its origin is
     /// not reported (egui's `ViewportInfo` gives a monitor's size only), so the screens are
-    /// taken to be this wide, side by side from the desktop's 0.
+    /// taken to be this wide, side by side from the desktop's 0. When absent, the screen is taken
+    /// to have room right of the IDE for the game's window at its widest.
     #[serde(default)]
     pub screen_width: Option<f32>,
     /// Whether the IDE's window has the keyboard focus.

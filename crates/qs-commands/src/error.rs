@@ -23,6 +23,13 @@ pub enum RegisterError {
     /// The parameters' schema does not describe a JSON object, which MCP requires of a tool's
     /// input (MCP 2026-07-28, Tools, Tool, `inputSchema`).
     ParamsNotObject(CommandId),
+    /// [`crate::Command::SOURCES`] names a parameter the command does not have.
+    UnknownSourceParam {
+        /// The command.
+        id: CommandId,
+        /// The name given.
+        param: &'static str,
+    },
 }
 
 impl fmt::Display for RegisterError {
@@ -33,6 +40,12 @@ impl fmt::Display for RegisterError {
             Self::ParamsNotObject(id) => {
                 write!(f, "the parameters of command {id} are not a JSON object")
             }
+            Self::UnknownSourceParam { id, param } => {
+                write!(
+                    f,
+                    "command {id} names a source for {param:?}, which it does not take"
+                )
+            }
         }
     }
 }
@@ -41,7 +54,7 @@ impl Error for RegisterError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::InvalidId { error, .. } => Some(error),
-            Self::Duplicate(_) | Self::ParamsNotObject(_) => None,
+            Self::Duplicate(_) | Self::ParamsNotObject(_) | Self::UnknownSourceParam { .. } => None,
         }
     }
 }

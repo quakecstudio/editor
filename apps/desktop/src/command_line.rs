@@ -13,10 +13,13 @@
 //!
 //! Every string comes from [`crate::strings`]; a test fails on a string literal here.
 
+use core::cell::RefCell;
+
 use eframe::egui::{self, Id, Key, Modifiers, RichText, TextEdit, Ui, accesskit};
 #[cfg(test)]
 use qs_commands::line::Prompt;
 use qs_commands::line::{CommandLine, Entered};
+use qs_commands::params::{Offer, Offers, SourceValues, plain};
 use qs_commands::{Preconditions, Registry, Session};
 use serde_json::Value;
 
@@ -69,6 +72,12 @@ pub(crate) struct CommandLineView {
     /// Where the list of offers was drawn in the last frame: a press on it takes the keyboard
     /// from the field a frame before the click is read, and the list must still be there.
     offers_at: Option<egui::Rect>,
+    /// The values offered for the parameter asked for (L-119), read from the workspace when
+    /// it is first asked for.
+    values: Offers,
+    /// The values last narrowed, and the text they were narrowed for: the list is drawn and
+    /// read by the keys in one frame, and a source may hold thousands of values.
+    narrowed: RefCell<Option<(String, Vec<Offer>)>>,
 }
 
 impl CommandLineView {
@@ -81,9 +90,9 @@ impl CommandLineView {
 
     /// Takes `value`, picked in the map view, as the parameter asked for, as typing it and
     /// Enter would; the command to run when that completes it.
-    pub(crate) fn picked<C: Preconditions + 'static>(
+    pub(crate) fn picked<C: Preconditions + SourceValues + 'static>(
         &mut self,
-        session: &Session<C>,
+        session: &mut Session<C>,
         value: String,
     ) -> Option<(String, Value)> {
         self.typed = value;
@@ -93,6 +102,7 @@ impl CommandLineView {
     /// Gives up the command being entered and what is typed, as Escape in the field does.
     pub(crate) fn give_up(&mut self) {
         self.line.cancel();
+        self.set_values(Offers::default());
         self.typed.clear();
         self.note = None;
         self.recalled = None;
@@ -124,11 +134,11 @@ impl CommandLineView {
 
     /// Draws the line above the status bar and returns the command to run, with its
     /// parameters, when one was completed with Enter.
-    pub(crate) fn show<C: Preconditions + 'static>(
+    pub(crate) fn show<C: Preconditions + SourceValues + 'static>(
         &mut self,
         ui: &mut Ui,
         theme: &Theme,
-        session: &Session<C>,
+        session: &mut Session<C>,
         focus: FocusNow,
     ) -> Option<(String, Value)> {
         let mut run = None;
@@ -149,20 +159,20 @@ impl CommandLineView {
     }
 
     /// The prompt, the field and the note, in one row.
-    fn row<C: Preconditions + 'static>(
+    fn row<C: Preconditions + SourceValues + 'static>(
         &mut self,
         ui: &mut Ui,
         theme: &Theme,
-        session: &Session<C>,
+        session: &mut Session<C>,
         focus: FocusNow,
     ) -> Option<(String, Value)> {
-        let registry = session.registry();
         let field = Id::unique(Area::CommandLineField);
         let mut run = None;
         if ui.memory(|memory| memory.has_focus(field)) {
-            let offers = self.offers(registry);
+            let offers = self.offers(session.registry());
             run = self.keys(ui, session, field, &offers);
         }
+        let registry = session.registry();
         let muted = theme.color(Token::TextMuted);
         // The prompt and the note are read, not typed in: the arrow, not the text cursor.
         let fixed = |text: RichText| egui::Label::new(text).selectable(false);
@@ -228,9 +238,25 @@ impl CommandLineView {
                 let text = strings::command_choices(&listed, more);
                 ui.add(fixed(RichText::new(text).small().color(muted)));
             }
-            None => {}
+            None => {
+                if let Some(help) = self.help() {
+                    ui.add(fixed(RichText::new(help).small().color(muted)));
+                }
+            }
         }
         run
+    }
+
+    /// What the line says of the parameter it asks for (L-119): the kind of value it takes,
+    /// its description, and the default an empty line takes.
+    pub(crate) fn help(&self) -> Option<String> {
+        let field = self.line.prompt()?.field;
+        let default = field.default.as_ref().map(plain);
+        Some(strings::parameter_help(
+            Text::kind(&field.kind).get(),
+            field.description.as_deref(),
+            default.as_deref(),
+        ))
     }
 
     /// What the line asks for: a command, or the command being entered with the parameter,
@@ -255,7 +281,9 @@ impl CommandLineView {
     /// Whether Enter runs the marked command: when the text names it, or a key put the mark
     /// on it.
     fn takes_mark<C: 'static>(&self, registry: &Registry<C>) -> bool {
-        self.mark_moved == MarkMoved::Yes || self.marked < registry.named(&self.typed).len()
+        // A value not offered may be entered (L-119): only a key puts the mark on a value.
+        self.mark_moved == MarkMoved::Yes
+            || (self.line.prompt().is_none() && self.marked < registry.named(&self.typed).len())
     }
 
     /// Puts the mark back on the first command offered, as when the text changes.
@@ -264,30 +292,63 @@ impl CommandLineView {
         self.mark_moved = MarkMoved::No;
     }
 
-    /// The ids of the commands offered for what is typed, best first: none while a parameter
-    /// is asked for, while an entered line is shown again, or with nothing typed.
-    fn offers<C: 'static>(&self, registry: &Registry<C>) -> Vec<String> {
-        if self.line.prompt().is_some() || self.recalled.is_some() || self.typed.trim().is_empty() {
+    /// Puts `values` in place of the values offered, dropping those narrowed from the last.
+    fn set_values(&mut self, values: Offers) {
+        self.values = values;
+        *self.narrowed.get_mut() = None;
+    }
+
+    /// What is offered for what is typed, best first: while a parameter is asked for, the
+    /// values offered for it that hold what is typed, all of them with nothing typed (L-119);
+    /// else the ids of the commands it names or finds, none with nothing typed. Nothing while
+    /// an entered line is shown again.
+    fn offers<C: 'static>(&self, registry: &Registry<C>) -> Vec<Offer> {
+        if self.recalled.is_some() {
+            return Vec::new();
+        }
+        if self.line.prompt().is_some() {
+            let mut narrowed = self.narrowed.borrow_mut();
+            if let Some((typed, offers)) = narrowed.as_ref()
+                && *typed == self.typed
+            {
+                return offers.clone();
+            }
+            let offers: Vec<Offer> = self
+                .values
+                .narrowed(&self.typed)
+                .into_iter()
+                .cloned()
+                .collect();
+            *narrowed = Some((self.typed.clone(), offers.clone()));
+            return offers;
+        }
+        if self.typed.trim().is_empty() {
             return Vec::new();
         }
         registry
             .listed(&self.typed)
             .into_iter()
-            .map(|info| info.id().as_str().to_owned())
+            .map(|info| Offer::plain(info.id().as_str()))
             .collect()
     }
 
     /// Draws the commands offered above the field, the marked one marked, each with what it
     /// does; a click on one runs it as Enter on it would. The list shows while the field has
     /// the keyboard, and while the pointer that took it is still on the list.
-    fn offers_list<C: Preconditions + 'static>(
+    fn offers_list<C: Preconditions + SourceValues + 'static>(
         &mut self,
         ui: &Ui,
         theme: &Theme,
-        session: &Session<C>,
+        session: &mut Session<C>,
         field: &egui::Response,
     ) -> Option<(String, Value)> {
         let registry = session.registry();
+        let values = self.line.prompt().is_some();
+        let list = if values {
+            Text::CommandLineValues
+        } else {
+            Text::CommandLineOffers
+        };
         // A press on the list takes the keyboard from the field a frame before its click is
         // read: the list stays for that press alone, not for a pointer resting on it.
         let pressing = ui.input(|i| i.pointer.primary_down() || i.pointer.primary_released());
@@ -316,9 +377,24 @@ impl CommandLineView {
                 .fixed_pos(field.rect.left_top())
                 .show(ui.ctx(), |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        name_area(ui, accesskit::Role::ListBox, Text::CommandLineOffers);
+                        name_area(ui, accesskit::Role::ListBox, list);
                         ui.set_max_width(OFFERS_WIDTH);
-                        for (index, id) in offers.iter().enumerate().skip(first).take(OFFERED) {
+                        for (index, offer) in offers.iter().enumerate().skip(first).take(OFFERED) {
+                            let id = &offer.value;
+                            let marked = takes_mark && index == self.marked;
+                            if values {
+                                ui.horizontal(|ui| {
+                                    let value = RichText::new(offer.label()).monospace();
+                                    if ui.selectable_label(marked, value).clicked() {
+                                        clicked = Some(id.clone());
+                                    }
+                                    if let Some(note) = &offer.note {
+                                        let note = RichText::new(note).small().color(muted);
+                                        ui.add(egui::Label::new(note).truncate().selectable(false));
+                                    }
+                                });
+                                continue;
+                            }
                             let info = registry.get(id);
                             let summary = info.map_or_default(|info| info.summary());
                             let reason = info
@@ -330,7 +406,6 @@ impl CommandLineView {
                                     Some(_) => name.color(theme.color(Token::TextFaint)),
                                     None => name,
                                 };
-                                let marked = takes_mark && index == self.marked;
                                 let response = ui.selectable_label(marked, name);
                                 let response = match reason {
                                     Some(reason) => response.on_hover_text(reason),
@@ -371,12 +446,12 @@ impl CommandLineView {
 
     /// The keys the line takes while its field has the keyboard; `offers` are the commands
     /// listed above it.
-    fn keys<C: Preconditions + 'static>(
+    fn keys<C: Preconditions + SourceValues + 'static>(
         &mut self,
         ui: &Ui,
-        session: &Session<C>,
+        session: &mut Session<C>,
         field: Id,
-        offers: &[String],
+        offers: &[Offer],
     ) -> Option<(String, Value)> {
         let registry = session.registry();
         let (enter, escape, back, tab, up, down) = ui.input_mut(|i| {
@@ -407,7 +482,7 @@ impl CommandLineView {
                 // The marked command, whole: the text now names it, so the mark goes back
                 // to the first of what it lists.
                 Some(marked) => {
-                    marked.clone_into(&mut self.typed);
+                    marked.value.clone_into(&mut self.typed);
                     self.unmark();
                 }
                 None => self.complete(registry),
@@ -418,6 +493,10 @@ impl CommandLineView {
         // lines entered before, and Down then comes forward through them to what was typed.
         if up {
             match self.marked.checked_sub(1) {
+                // Up from the first value marked leaves the list, the value typed kept.
+                None if self.line.prompt().is_some() && self.mark_moved == MarkMoved::Yes => {
+                    self.mark_moved = MarkMoved::No;
+                }
                 Some(above) if !offers.is_empty() => {
                     self.marked = above;
                     self.mark_moved = MarkMoved::Yes;
@@ -428,6 +507,11 @@ impl CommandLineView {
         if down {
             if self.recalled.is_some() || offers.is_empty() {
                 self.recall(Recall::Newer);
+            } else if self.line.prompt().is_some() && self.mark_moved == MarkMoved::No {
+                // No value is marked until a key puts the mark on one: the first Down marks
+                // the first (L-119).
+                self.marked = 0;
+                self.mark_moved = MarkMoved::Yes;
             } else {
                 self.marked = self
                     .marked
@@ -442,7 +526,7 @@ impl CommandLineView {
             if self.takes_mark(registry)
                 && let Some(marked) = offers.get(self.marked)
             {
-                marked.clone_into(&mut self.typed);
+                marked.value.clone_into(&mut self.typed);
             }
             self.unmark();
             return self.enter(session);
@@ -454,9 +538,9 @@ impl CommandLineView {
     /// reason (UI-25): when it is named, before any parameter is asked for or the line goes
     /// into the history, keeping the name in the field; when it stops being met while its
     /// parameters are asked for, by giving it up, keeping no value in the field.
-    fn enter<C: Preconditions + 'static>(
+    fn enter<C: Preconditions + SourceValues + 'static>(
         &mut self,
-        session: &Session<C>,
+        session: &mut Session<C>,
     ) -> Option<(String, Value)> {
         let typed = core::mem::take(&mut self.typed);
         self.recalled = None;
@@ -469,6 +553,13 @@ impl CommandLineView {
             self.typed = typed;
             return None;
         }
+        // A value typed as the list shows it, a file by its path from the root, is the value
+        // it was offered as (L-119).
+        let typed = if self.line.prompt().is_some() {
+            self.values.resolved(&typed).to_owned()
+        } else {
+            typed
+        };
         let entered = self.line.enter(session.registry(), &typed);
         let command = match &entered {
             Entered::Ask(prompt) => Some(prompt.command.as_str()),
@@ -480,12 +571,20 @@ impl CommandLineView {
             .and_then(|info| session.unmet_precondition(info))
         {
             self.line.cancel();
+            self.set_values(Offers::default());
             self.note = Some(Note::Problem(Text::unmet(precondition).get().to_owned()));
             return None;
         }
         match entered {
-            Entered::Nothing | Entered::Ask(_) => None,
-            Entered::Run { id, params } => Some((id, params)),
+            Entered::Nothing => None,
+            Entered::Ask(prompt) => {
+                self.set_values(session.offers(&prompt.field));
+                None
+            }
+            Entered::Run { id, params } => {
+                self.set_values(Offers::default());
+                Some((id, params))
+            }
             Entered::Unknown(name) => {
                 self.note = Some(Note::Problem(strings::command_unknown(&name)));
                 self.typed = typed;

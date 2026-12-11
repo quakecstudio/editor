@@ -5,6 +5,7 @@
 //! literal in the UI modules.
 
 use qs_commands::Precondition;
+use qs_commands::params::FieldKind;
 use qs_map_edit::textures::{WadFound, WadState};
 use qs_map_edit::uv::FaceRef;
 use qs_map_edit::{BrushIndex, EntityIndex, QuickFix};
@@ -636,6 +637,20 @@ pub enum Text {
     CommandLineOptional,
     /// The command line's field while it asks for what the map view can give.
     CommandLinePick,
+    /// The list of the values the command line offers for the parameter it asks for (L-119).
+    CommandLineValues,
+    /// The kind of value a parameter takes (L-119): text.
+    KindString,
+    /// A number.
+    KindNumber,
+    /// A whole number.
+    KindInteger,
+    /// True or false.
+    KindBoolean,
+    /// One of a set.
+    KindChoice,
+    /// JSON.
+    KindJson,
     /// The Escape key, in the palette's hints.
     KeyEscape,
     /// The up and down arrow keys, in the palette's hints.
@@ -1330,7 +1345,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 646] = [
+    pub const ALL: [Self; 653] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1639,6 +1654,13 @@ impl Text {
         Self::CommandLineOffers,
         Self::CommandLineOptional,
         Self::CommandLinePick,
+        Self::CommandLineValues,
+        Self::KindString,
+        Self::KindNumber,
+        Self::KindInteger,
+        Self::KindBoolean,
+        Self::KindChoice,
+        Self::KindJson,
         Self::KeyEscape,
         Self::KeyArrows,
         Self::KeyEnter,
@@ -1997,6 +2019,19 @@ impl Text {
         }
     }
 
+    /// The name of the kind of value a parameter of `kind` takes (L-119).
+    #[must_use]
+    pub const fn kind(kind: &FieldKind) -> Self {
+        match kind {
+            FieldKind::Text => Self::KindString,
+            FieldKind::Number => Self::KindNumber,
+            FieldKind::Integer => Self::KindInteger,
+            FieldKind::Boolean => Self::KindBoolean,
+            FieldKind::Choice(_) => Self::KindChoice,
+            FieldKind::Json => Self::KindJson,
+        }
+    }
+
     /// The string, in English.
     #[must_use]
     #[expect(
@@ -2349,6 +2384,13 @@ impl Text {
             Self::CommandLineHint => "Type / to list commands; Tab completes, Enter runs",
             Self::CommandLineOffers => "Commands",
             Self::CommandLineOptional => "Enter for none",
+            Self::CommandLineValues => "Values",
+            Self::KindString => "text",
+            Self::KindNumber => "a number",
+            Self::KindInteger => "a whole number",
+            Self::KindBoolean => "yes or no",
+            Self::KindChoice => "one of the values listed",
+            Self::KindJson => "a JSON value",
             Self::CommandLinePick => "Type it, or click it in the map view",
             Self::KeyEscape => "esc",
             Self::KeyArrows => "\u{2191}\u{2193}",
@@ -2805,6 +2847,26 @@ pub fn command_ran(id: &str) -> String {
 #[must_use]
 pub fn command_unknown(name: &str) -> String {
     format!("No command is named {name}")
+}
+
+/// What the command line says of the parameter it asks for (L-119): the kind of value it
+/// takes, its description, and the default an empty line takes when its schema gives one.
+#[must_use]
+pub fn parameter_help(kind: &str, description: Option<&str>, default: Option<&str>) -> String {
+    let mut help = format!("Takes {kind}.");
+    if let Some(description) = description.map(str::trim) {
+        help.push(' ');
+        help.push_str(description);
+        if !description.ends_with('.') {
+            help.push('.');
+        }
+    }
+    if let Some(default) = default {
+        help.push_str(" Empty for ");
+        help.push_str(default);
+        help.push('.');
+    }
+    help
 }
 
 /// The last row of the command line's list of offers: how many `more` commands match than

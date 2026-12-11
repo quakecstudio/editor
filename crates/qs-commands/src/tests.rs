@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 mod preconditions;
+mod prompts;
 mod remote;
 
 use crate::{

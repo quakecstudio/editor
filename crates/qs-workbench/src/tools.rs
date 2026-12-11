@@ -4,6 +4,7 @@
 //! global definition of the open project, `engine.builtins`, an engine's builtin table, and
 //! `project.compile`, the project built with a verdict and counts the agent can act on.
 
+use qs_commands::params::ValueSource;
 use std::path::PathBuf;
 
 use qc_engines::{BuiltinKey, Engine};
@@ -377,6 +378,7 @@ struct ProjectSymbols;
 
 impl<C: HasWorkbench + 'static> Command<C> for ProjectSymbols {
     const ID: &'static str = PROJECT_SYMBOLS;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("query", ValueSource::Symbols)];
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Lists the open project's global definitions, functions, \
         globals and fields, each with where its name is first written; a query keeps those \

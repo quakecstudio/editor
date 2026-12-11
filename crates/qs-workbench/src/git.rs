@@ -9,6 +9,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use qc_project::normalize;
+use qs_commands::params::ValueSource;
 use qs_commands::{Access, Command, NoParams, Outcome, Precondition, RegisterError, Registry};
 use qs_git::{Change, DiffOf, GitError, Repo, Side};
 pub use qs_git::{ConflictIndex, HunkIndex};
@@ -350,6 +351,7 @@ fn repo<C: HasWorkbench>(context: &mut C) -> Result<Repo, GitCommandError> {
 /// summary, parameters, output and body, which has `context` and `params` and returns the output.
 macro_rules! git_command {
     (
+        $(@sources $sources:expr,)?
         $name:ident, $id:expr, $access:expr, $summary:expr, $params:ty, $output:ty,
         |$context:ident, $params_name:ident| $body:block
     ) => {
@@ -361,6 +363,7 @@ macro_rules! git_command {
             const ACCESS: Access = $access;
             const SUMMARY: &'static str = $summary;
             const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
+            $(const SOURCES: &'static [(&'static str, ValueSource)] = $sources;)?
             type Params = $params;
             type Output = $output;
             type Error = GitCommandError;
@@ -410,6 +413,7 @@ git_command!(
 );
 
 git_command!(
+    @sources &[("path", ValueSource::ProjectFiles)],
     DiffCommand,
     GIT_DIFF,
     Access::Read,
@@ -435,6 +439,7 @@ git_command!(
 );
 
 git_command!(
+    @sources &[("path", ValueSource::ProjectFiles)],
     StageCommand,
     GIT_STAGE,
     Access::Write,
@@ -451,6 +456,7 @@ git_command!(
 );
 
 git_command!(
+    @sources &[("path", ValueSource::ProjectFiles)],
     UnstageCommand,
     GIT_UNSTAGE,
     Access::Write,
@@ -536,6 +542,7 @@ git_command!(
 );
 
 git_command!(
+    @sources &[("path", ValueSource::ProjectFiles)],
     LogCommand,
     GIT_LOG,
     Access::Read,
@@ -557,6 +564,7 @@ git_command!(
 );
 
 git_command!(
+    @sources &[("path", ValueSource::ProjectFiles)],
     BlameCommand,
     GIT_BLAME,
     Access::Read,
@@ -596,6 +604,7 @@ fn current_text<C: HasWorkbench>(context: &mut C, path: &Path) -> Result<String,
 }
 
 git_command!(
+    @sources &[("path", ValueSource::ProjectFiles)],
     ConflictsCommand,
     GIT_CONFLICTS,
     Access::Read,
@@ -616,6 +625,7 @@ git_command!(
 );
 
 git_command!(
+    @sources &[("path", ValueSource::ProjectFiles)],
     ResolveCommand,
     GIT_RESOLVE,
     Access::Write,
@@ -641,6 +651,7 @@ git_command!(
 );
 
 git_command!(
+    @sources &[("path", ValueSource::ProjectFiles)],
     HeadTextCommand,
     GIT_HEAD_TEXT,
     Access::Read,

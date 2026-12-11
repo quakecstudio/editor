@@ -3,6 +3,7 @@
 //! `map.set_flag` (P5-13, MAP-27): sets or clears one spawnflag on an entity and on others with
 //! it in one step, each entity's other flags kept, as the spawnflag checkboxes ask.
 
+use qs_commands::params::ValueSource;
 use qs_commands::{Command, Outcome, Precondition};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -71,6 +72,7 @@ pub(super) struct MapSetFlag;
 
 impl<C: HasMap + 'static> Command<C> for MapSetFlag {
     const ID: &'static str = MAP_SET_FLAG;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Sets or clears one spawnflag of an entity of the open map, \
         and of the entities in also, in one step, keeping each entity's other flags.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];

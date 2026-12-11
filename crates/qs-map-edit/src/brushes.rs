@@ -6,6 +6,7 @@
 //! `qs-map`'s brush operations, which give only valid brushes; an edit that would not is
 //! refused and changes nothing.
 
+use qs_commands::params::ValueSource;
 use std::collections::BTreeMap;
 
 use qs_commands::{Command, Outcome, Precondition};
@@ -127,6 +128,10 @@ pub(super) struct BrushHull;
 
 impl<C: HasMap + 'static> Command<C> for BrushHull {
     const ID: &'static str = MAP_BRUSH_HULL;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[
+        ("entity", ValueSource::Entities),
+        ("texture", ValueSource::Textures),
+    ];
     const SUMMARY: &'static str = "Adds to the world, or the entity given, the convex brush \
         around points snapped to the grid, with a texture, as TrenchBroom's complex shape tool \
         makes one.";
@@ -425,6 +430,10 @@ pub(super) struct BrushCreate;
 
 impl<C: HasMap + 'static> Command<C> for BrushCreate {
     const ID: &'static str = MAP_BRUSH_CREATE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[
+        ("entity", ValueSource::Entities),
+        ("texture", ValueSource::Textures),
+    ];
     const SUMMARY: &'static str = "Adds a box brush from two corners, snapped to the grid (16 \
         units unless given), to the world or an entity of the open map, with a texture.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
@@ -466,6 +475,7 @@ pub(super) struct BrushMove;
 
 impl<C: HasMap + 'static> Command<C> for BrushMove {
     const ID: &'static str = MAP_BRUSH_MOVE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Moves brushes of an entity by an offset snapped to the grid \
         (16 units unless given), their textures fixed in the world unless lock is free.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
@@ -496,6 +506,10 @@ pub(super) struct BrushTexture;
 
 impl<C: HasMap + 'static> Command<C> for BrushTexture {
     const ID: &'static str = MAP_BRUSH_TEXTURE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[
+        ("entity", ValueSource::Entities),
+        ("texture", ValueSource::Textures),
+    ];
     const SUMMARY: &'static str = "Sets the texture, shift, rotation or scale of every face of \
         brushes of an entity, keeping what is not given (MAP-12).";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
@@ -538,6 +552,7 @@ pub(super) struct BrushClip;
 
 impl<C: HasMap + 'static> Command<C> for BrushClip {
     const ID: &'static str = MAP_BRUSH_CLIP;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Clips a brush of the open map by the plane through three \
         points, keeping the part behind it, in front of it, or both as two brushes.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
@@ -583,6 +598,7 @@ pub(super) struct BrushVertex;
 
 impl<C: HasMap + 'static> Command<C> for BrushVertex {
     const ID: &'static str = MAP_BRUSH_VERTEX;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Moves a vertex of a brush of the open map to a point snapped \
         to the grid; the brush becomes the convex hull of its vertices so moved.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
@@ -609,6 +625,7 @@ pub(super) struct BrushSubtract;
 
 impl<C: HasMap + 'static> Command<C> for BrushSubtract {
     const ID: &'static str = MAP_BRUSH_SUBTRACT;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Subtracts a brush of the open map from every other brush of \
         its entity, then deletes it: the brushes it overlapped become the parts outside it.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
@@ -655,6 +672,7 @@ pub(super) struct BrushMerge;
 
 impl<C: HasMap + 'static> Command<C> for BrushMerge {
     const ID: &'static str = MAP_BRUSH_MERGE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Merges two or more brushes of an entity of the open map into \
         their convex hull, which takes the first's place.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
@@ -694,6 +712,7 @@ pub(super) struct BrushDelete;
 
 impl<C: HasMap + 'static> Command<C> for BrushDelete {
     const ID: &'static str = MAP_BRUSH_DELETE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Deletes a brush of an entity of the open map.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushParams;

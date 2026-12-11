@@ -21,7 +21,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{By, NodeT as _, Queryable as _};
 use qs_commands::Precondition;
 use qs_commands::palette::search;
-use qs_commands::params::{self, Input};
+use qs_commands::params::{self, Input, Offer, SourceValues, ValueSource};
 use qs_commands::remote::{Client, Host};
 use qs_layout::{
     DockPanel, FOCUS_COMMAND_LINE, Focus, Layout, ORBIT_STEP, PAN_STEP, Panel, StandardView,
@@ -6035,6 +6035,12 @@ impl qs_commands::Preconditions for ProjectComes {
     }
 }
 
+impl SourceValues for ProjectComes {
+    fn values(&mut self, _: ValueSource) -> Vec<Offer> {
+        Vec::new()
+    }
+}
+
 /// The toy command's id.
 const SAY: &str = "toy.say";
 
@@ -6065,18 +6071,19 @@ impl qs_commands::Command<ProjectComes> for Say {
 fn the_command_line_refuses_before_the_history_and_drops_a_given_value() {
     let mut registry = qs_commands::Registry::new();
     registry.register(Say).unwrap();
-    let session = qs_commands::Session::new(ProjectComes(std::cell::Cell::new(false)), registry);
+    let mut session =
+        qs_commands::Session::new(ProjectComes(std::cell::Cell::new(false)), registry);
     let mut line = CommandLineView::default();
-    assert_eq!(line.picked(&session, SAY.to_owned()), None);
+    assert_eq!(line.picked(&mut session, SAY.to_owned()), None);
     let (asked, typed, noted) = line.state();
     assert_eq!((asked.is_none(), typed, noted), (true, SAY, true));
     assert!(line.history().is_empty());
     session.context().0.set(true);
-    assert_eq!(line.picked(&session, SAY.to_owned()), None);
+    assert_eq!(line.picked(&mut session, SAY.to_owned()), None);
     assert!(line.state().0.is_some());
     assert_eq!(line.history(), [SAY]);
     session.context().0.set(false);
-    assert_eq!(line.picked(&session, "god".to_owned()), None);
+    assert_eq!(line.picked(&mut session, "god".to_owned()), None);
     let (asked, typed, noted) = line.state();
     assert_eq!((asked.is_none(), typed, noted), (true, "", true));
 }
@@ -7605,4 +7612,298 @@ fn each_play_option_is_picked_from_its_list() {
     assert!(harness.query_by_label(note).is_some(), "Space opens them");
     let first = harness.get_by_label(game_mode(GameMode::Single).get());
     assert!(first.is_focused(), "the first choice has the keyboard");
+}
+
+/// The app on a copy of the keep fixture, named `name`, with its project open, the command
+/// line holding the keyboard.
+fn keep_on_the_line(name: &str) -> (Harness<'static, Option<App>>, PathBuf) {
+    let dir = keep_copy(name);
+    let mut harness = accessible();
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell
+        .execute("project.open", json!({ "path": dir }))
+        .unwrap();
+    harness.run();
+    run_command(&mut harness, FOCUS_COMMAND_LINE);
+    harness.run();
+    (harness, dir)
+}
+
+/// The parameter the command line asks for in `harness`.
+fn asked_field(harness: &Harness<'static, Option<App>>) -> params::Field {
+    let line = &harness.state().as_ref().unwrap().shell().command_line;
+    line.state().0.unwrap().field
+}
+
+/// The values the command line lists above it, in order.
+fn listed_values(harness: &Harness<'static, Option<App>>, among: &[String]) -> Vec<String> {
+    let list = harness.get_by_role_and_label(Role::ListBox, Text::CommandLineValues.get());
+    among
+        .iter()
+        .filter(|value| list.query_by_label(value).is_some())
+        .cloned()
+        .collect()
+}
+
+// No spec statement: L-119, UI-24: while a parameter is asked for, the line says the kind of
+// value it takes, its description and, for an optional one, the default an empty line takes
+#[test]
+fn the_command_line_says_what_each_parameter_takes() {
+    let (mut harness, _dir) = keep_on_the_line("takes");
+    let cases: [(&str, &[&str], Text, Option<&str>); 6] = [
+        ("file.open", &[], Text::KindString, None),
+        ("file.open", &["world.qc"], Text::KindInteger, None),
+        ("view.resize_panel", &["bottom"], Text::KindNumber, None),
+        (
+            "project.search",
+            &["needle"],
+            Text::KindBoolean,
+            Some("false"),
+        ),
+        ("view.show_panel", &["age"], Text::KindChoice, Some("hide")),
+        ("vm.run", &["main"], Text::KindJson, Some("{}")),
+    ];
+    for (id, answers, kind, default) in cases {
+        type_text(&mut harness, id);
+        press(&mut harness, egui::Key::Enter);
+        for answer in answers {
+            type_text(&mut harness, answer);
+            press(&mut harness, egui::Key::Enter);
+        }
+        let field = asked_field(&harness);
+        let help = {
+            let line = &harness.state().as_ref().unwrap().shell().command_line;
+            line.help().unwrap()
+        };
+        harness.get_by_label(&help);
+        assert!(
+            help.starts_with(&format!("Takes {}.", kind.get())),
+            "{id}: {help}"
+        );
+        let description = field.description.unwrap();
+        assert!(help.contains(description.trim()), "{id}: {help}");
+        match default {
+            Some(default) => {
+                assert!(!field.required, "{id}");
+                assert!(
+                    help.ends_with(&format!("Empty for {default}.")),
+                    "{id}: {help}"
+                );
+            }
+            None => assert!(!help.contains("Empty for"), "{id}: {help}"),
+        }
+        press(&mut harness, egui::Key::Escape);
+    }
+}
+
+// No spec statement: L-119, UI-24: a parameter of a fixed set lists every value above the
+// line before Tab, narrowed as it is typed; Down marks the first, again the next, Tab
+// completes to the marked one and Enter takes it
+#[test]
+fn the_command_line_lists_a_fixed_sets_values() {
+    let (mut harness, _dir) = keep_on_the_line("choices");
+    type_text(&mut harness, "view.toggle_panel");
+    press(&mut harness, egui::Key::Enter);
+    let choices: Vec<String> = asked_field(&harness)
+        .kind
+        .choices()
+        .into_iter()
+        .map(|offer| offer.value)
+        .collect();
+    assert!(choices.len() > 2, "{choices:?}");
+    assert_eq!(listed_values(&harness, &choices), choices);
+    type_text(&mut harness, "bo");
+    assert_eq!(listed_values(&harness, &choices), ["bottom"]);
+    for _ in 0..2 {
+        press(&mut harness, egui::Key::Backspace);
+    }
+    assert_eq!(listed_values(&harness, &choices), choices);
+    // Up from the first value marked leaves the list and brings back no old line.
+    press(&mut harness, egui::Key::ArrowDown);
+    press(&mut harness, egui::Key::ArrowUp);
+    let line = &harness.state().as_ref().unwrap().shell().command_line;
+    assert_eq!(line.state().1, "");
+    assert_eq!(asked_field(&harness).name, "panel");
+    press(&mut harness, egui::Key::ArrowDown);
+    press(&mut harness, egui::Key::ArrowDown);
+    press(&mut harness, egui::Key::Tab);
+    let line = &harness.state().as_ref().unwrap().shell().command_line;
+    assert_eq!(Some(line.state().1), choices.get(1).map(String::as_str));
+    let before = *harness.state().as_ref().unwrap().shell().layout();
+    press(&mut harness, egui::Key::Enter);
+    harness.get_by_label(&command_ran("view.toggle_panel"));
+    assert_ne!(
+        *harness.state().as_ref().unwrap().shell().layout(),
+        before,
+        "the second panel was toggled"
+    );
+}
+
+// No spec statement: L-119, UI-24: file.open's path is offered the project's files, and with
+// a map open an entity parameter the map's entities, each with its classname; a click takes
+// the value
+#[test]
+fn the_command_line_offers_the_workspaces_values() {
+    let (mut harness, dir) = keep_on_the_line("sources");
+    type_text(&mut harness, "file.open");
+    press(&mut harness, egui::Key::Enter);
+    assert_eq!(asked_field(&harness).name, "path");
+    let files = ["defs.qc".to_owned(), "world.qc".to_owned()];
+    assert_eq!(listed_values(&harness, &files), files);
+    harness
+        .get_by_role_and_label(Role::ListBox, Text::CommandLineValues.get())
+        .get_by_label("world.qc")
+        .click();
+    harness.run();
+    harness.run();
+    assert_eq!(asked_field(&harness).name, "offset");
+    press(&mut harness, egui::Key::Enter);
+    harness.get_by_label(&command_ran("file.open"));
+    let open = harness
+        .state()
+        .as_ref()
+        .unwrap()
+        .shell()
+        .session()
+        .context();
+    assert!(
+        open.workbench
+            .open()
+            .is_some_and(|file| file.path().ends_with("world.qc")),
+        "the offered file opened"
+    );
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell
+        .execute("map.open", json!({ "path": dir.join("maps/keep.map") }))
+        .unwrap();
+    harness.run();
+    run_command(&mut harness, FOCUS_COMMAND_LINE);
+    harness.run();
+    type_text(&mut harness, "map.select");
+    press(&mut harness, egui::Key::Enter);
+    assert_eq!(asked_field(&harness).name, "entity");
+    let list = harness.get_by_role_and_label(Role::ListBox, Text::CommandLineValues.get());
+    list.get_by_label("0");
+    list.get_by_label("worldspawn");
+    list.get_by_label("1");
+}
+
+// No spec statement: L-119: a path that is not offered, typed while offers are listed and the
+// mark not moved, is the one the command is given
+#[test]
+fn the_command_line_takes_a_typed_value_it_does_not_offer() {
+    let (mut harness, _dir) = keep_on_the_line("typed");
+    type_text(&mut harness, "file.open");
+    press(&mut harness, egui::Key::Enter);
+    type_text(&mut harness, "world");
+    assert_eq!(
+        listed_values(&harness, &["world.qc".to_owned()]),
+        ["world.qc"]
+    );
+    press(&mut harness, egui::Key::Enter);
+    press(&mut harness, egui::Key::Enter);
+    harness.get_by_label_contains("world: cannot be read");
+    // The path typed as the list shows it is the file it names.
+    type_text(&mut harness, "file.open");
+    press(&mut harness, egui::Key::Enter);
+    type_text(&mut harness, "world.qc");
+    press(&mut harness, egui::Key::Enter);
+    press(&mut harness, egui::Key::Enter);
+    harness.get_by_label(&command_ran("file.open"));
+}
+
+// No spec statement: L-119, UI-24: the palette's parameter form offers the values the command
+// line offers: every value of a fixed set, and file.open's path the project's files
+#[test]
+fn the_palette_offers_the_lines_values() {
+    let (mut harness, dir) = keep_on_the_line("palette");
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    let info = shell
+        .session()
+        .registry()
+        .get("view.toggle_panel")
+        .unwrap()
+        .clone();
+    shell.palette.ask(&info);
+    harness.run();
+    harness.run();
+    let field = params::fields(info.params()).remove(0);
+    for choice in field.kind.choices() {
+        harness.get_by_label(&choice.value);
+    }
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    let info = shell.session().registry().get("file.open").unwrap().clone();
+    shell.palette.ask(&info);
+    harness.run();
+    harness.run();
+    let list = harness.get_by_role_and_label(Role::ListBox, Text::CommandLineValues.get());
+    list.get_by_label("defs.qc");
+    list.get_by_label("world.qc");
+    list.get_by_label("world.qc").click();
+    harness.run();
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    let prompt = shell.palette.prompt_mut().unwrap();
+    let path = prompt
+        .fields
+        .iter()
+        .position(|field| field.name == "path")
+        .unwrap();
+    assert!(matches!(
+        prompt.inputs.get(path),
+        Some(Input::Text(text)) if text.ends_with("world.qc")
+    ));
+    // The path typed as the list shows it runs on the file it names.
+    if let Some(Input::Text(text)) = prompt.inputs.get_mut(path) {
+        "world.qc".clone_into(text);
+    }
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let shell = harness.state().as_ref().unwrap().shell();
+    assert!(!shell.palette.is_open(), "{:?}", shell.palette.error());
+    assert!(
+        shell
+            .session()
+            .context()
+            .workbench
+            .open()
+            .is_some_and(|file| file.path().ends_with("world.qc"))
+    );
+    // Only the field that has the keyboard lists its values: map.brush_create's entity and
+    // texture fields both have them.
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell
+        .execute("map.open", json!({ "path": dir.join("maps/keep.map") }))
+        .unwrap();
+    let info = shell
+        .session()
+        .registry()
+        .get("map.brush_create")
+        .unwrap()
+        .clone();
+    shell.palette.ask(&info);
+    harness.run();
+    harness.run();
+    let lists = |harness: &Harness<'static, Option<App>>| {
+        harness
+            .query_all_by_role_and_label(Role::ListBox, Text::CommandLineValues.get())
+            .count()
+    };
+    assert_eq!(
+        lists(&harness),
+        0,
+        "max, which has the keyboard, has no values"
+    );
+    for field in ["entity", "texture"] {
+        harness
+            .get_by_role_and_label(Role::TextInput, field)
+            .click();
+        harness.run();
+        harness.run();
+        assert_eq!(lists(&harness), 1, "only {field}'s");
+    }
+    harness
+        .get_by_role_and_label(Role::ListBox, Text::CommandLineValues.get())
+        .query_all_by_label("floor")
+        .next()
+        .unwrap();
 }

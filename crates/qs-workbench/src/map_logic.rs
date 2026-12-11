@@ -8,6 +8,7 @@
 //!
 //! Implements `docs/spec/fire.md` FIRE-4 and FIRE-5.
 
+use qs_commands::params::ValueSource;
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_progs::Progs;
@@ -885,6 +886,7 @@ struct MapFire;
 
 impl<C: HasWorkbench + 'static> Command<C> for MapFire {
     const ID: &'static str = MAP_FIRE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Fires an entity of the open map as the game would, its use or \
         its touch run in the simulation with the project's program, and answers what the \

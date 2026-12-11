@@ -5,6 +5,7 @@
 //! around it and its textures, so the brush a tool takes by its place need not be counted by
 //! hand; `map.summary` is the map in short, to judge it by and to compare maps with.
 
+use qs_commands::params::ValueSource;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -89,6 +90,7 @@ pub(super) struct MapBrushes;
 
 impl<C: HasMap + 'static> Command<C> for MapBrushes {
     const ID: &'static str = MAP_BRUSHES;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Lists the brushes of an entity of the open map, the world's \
         when none is named: each brush's place, which the map.brush_* tools take, the box \
@@ -245,6 +247,7 @@ pub(super) struct MapSummarise;
 
 impl<C: HasMap + 'static> Command<C> for MapSummarise {
     const ID: &'static str = MAP_SUMMARY;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::Maps)];
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "A map in short, to review it or compare it with others: the \
         box around its brushes, its brush and entity counts, its entities counted by classname \

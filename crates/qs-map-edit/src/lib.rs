@@ -15,6 +15,7 @@
 //! game through the `HasMap` seam, which `qs-workbench` answers.
 
 use core::fmt;
+use qs_commands::params::ValueSource;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -566,7 +567,7 @@ pub(crate) struct MapOpened {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SelectParams {
-    /// The entity to select, or none to clear the selection.
+    /// The entity to select; the selection is cleared when absent.
     pub entity: Option<EntityIndex>,
 }
 
@@ -1058,6 +1059,7 @@ struct MapOpen;
 
 impl<C: HasMap + 'static> Command<C> for MapOpen {
     const ID: &'static str = MAP_OPEN;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::Maps)];
     const SUMMARY: &'static str = "Opens a .map in the map view, or a shipped .bsp's entities \
         when the map has no .map source; nothing is selected.";
     type Params = MapOpenParams;
@@ -1184,6 +1186,7 @@ struct MapSelect;
 
 impl<C: HasMap + 'static> Command<C> for MapSelect {
     const ID: &'static str = MAP_SELECT;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Selects an entity of the open map, or clears the selection.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = SelectParams;
@@ -1212,6 +1215,8 @@ struct MapPlace;
 
 impl<C: HasMap + 'static> Command<C> for MapPlace {
     const ID: &'static str = MAP_PLACE;
+    const SOURCES: &'static [(&'static str, ValueSource)] =
+        &[("classname", ValueSource::Classnames)];
     const SUMMARY: &'static str = "Places a point entity of a classname at an origin in the \
         open map, with the keys given, and selects it.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
@@ -1256,6 +1261,7 @@ struct MapMove;
 
 impl<C: HasMap + 'static> Command<C> for MapMove {
     const ID: &'static str = MAP_MOVE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Moves an entity of the open map: a point entity's origin, \
         a brush entity's brushes.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
@@ -1285,6 +1291,7 @@ struct MapRotate;
 
 impl<C: HasMap + 'static> Command<C> for MapRotate {
     const ID: &'static str = MAP_ROTATE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Turns a point entity of the open map about the vertical: \
         its angle, or its angles' yaw.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
@@ -1314,6 +1321,7 @@ struct MapDelete;
 
 impl<C: HasMap + 'static> Command<C> for MapDelete {
     const ID: &'static str = MAP_DELETE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Deletes an entity of the open map; the world stays.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = EntityParams;
@@ -1350,6 +1358,7 @@ struct MapDuplicate;
 
 impl<C: HasMap + 'static> Command<C> for MapDuplicate {
     const ID: &'static str = MAP_DUPLICATE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Duplicates an entity of the open map, its keys and brushes, \
         in place at the end of the map, and selects the copy; the world is not duplicated. A \
         targetname ending in a number takes the next free number, and the keys the code fires \
@@ -1387,6 +1396,7 @@ struct MapSetKey;
 
 impl<C: HasMap + 'static> Command<C> for MapSetKey {
     const ID: &'static str = MAP_SET_KEY;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Sets a key of an entity of the open map, and of the \
         entities in also with it in one step: its last occurrence keeps its place and \
         formatting, a new key goes after the others.";
@@ -1423,6 +1433,7 @@ struct MapRemoveKey;
 
 impl<C: HasMap + 'static> Command<C> for MapRemoveKey {
     const ID: &'static str = MAP_REMOVE_KEY;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const SUMMARY: &'static str = "Removes every pair with a key from an entity of the open map.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = RemoveKeyParams;
@@ -1454,6 +1465,7 @@ struct MapEntity;
 
 impl<C: HasMap + 'static> Command<C> for MapEntity {
     const ID: &'static str = MAP_ENTITY;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "An entity of the open map: its pairs, the keys its class \
         reads with their types and defaults, and the map's targetnames for its target keys.";

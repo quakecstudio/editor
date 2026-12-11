@@ -169,7 +169,7 @@ A command that answers a question is read by a panel, the agent or MCP. A comman
 | `engine.console` | needs a value | Runs a command in the running game's console and answers the lines it printed. |
 | `engine.inspect` | needs a value | Reads the running game: the edicts in use, one edict's fields, every named global, or the call stack while stopped in a frame. |
 | `engine.screenshot` | needs a value | Writes the frame the running game draws as a PNG, in the project's build/screenshots unless a path is given, and answers where and its size. |
-| `file.close` | needs a value | Closes a file's tab, opening the tab beside it when it was         the open file; its unsaved text is kept. |
+| `file.close` | needs a value | Closes a file's tab, opening the tab beside it when it was the open file; its unsaved text is kept. |
 | `file.format` | needs a value | Formats a QuakeC file: each line indented with tabs to its depth, trailing white space removed. Only white space at the ends of lines changes, so it compiles to the same progs.dat; the file is not saved. |
 | `file.inlay_hints` | needs a value | Lists a file's inlay hints: the name of the parameter each argument of a call is passed as. |
 | `file.open` | needs a value | Opens a file in the editor, with the caret at a byte offset or at the start. |

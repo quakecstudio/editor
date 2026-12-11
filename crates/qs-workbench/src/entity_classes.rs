@@ -27,7 +27,7 @@ pub const PROJECT_ENTITIES: &str = "project.entities";
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EntitiesParams {
-    /// Write the classes to this FGD file too.
+    /// Write the classes to this FGD file too; no file is written when absent.
     #[serde(default)]
     pub fgd: Option<PathBuf>,
 }

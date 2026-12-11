@@ -33,7 +33,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`engine.console`](#engineconsole) | Runs a command in the running game's console and answers the lines it printed. |
 | [`engine.inspect`](#engineinspect) | Reads the running game: the edicts in use, one edict's fields, every named global, or the call stack while stopped in a frame. |
 | [`engine.screenshot`](#enginescreenshot) | Writes the frame the running game draws as a PNG, in the project's build/screenshots unless a path is given, and answers where and its size. |
-| [`file.close`](#fileclose) | Closes a file's tab, opening the tab beside it when it was         the open file; its unsaved text is kept. |
+| [`file.close`](#fileclose) | Closes a file's tab, opening the tab beside it when it was the open file; its unsaved text is kept. |
 | [`file.format`](#fileformat) | Formats a QuakeC file: each line indented with tabs to its depth, trailing white space removed. Only white space at the ends of lines changes, so it compiles to the same progs.dat; the file is not saved. |
 | [`file.inlay_hints`](#fileinlay_hints) | Lists a file's inlay hints: the name of the parameter each argument of a call is passed as. |
 | [`file.open`](#fileopen) | Opens a file in the editor, with the caret at a byte offset or at the start. |
@@ -395,7 +395,7 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "With `code.fix`, which fix, by its index in `code.actions`' list at the same place."
+      "description": "With `code.fix`, which fix, by its index in `code.actions`' list at the same place; the\nfirst when absent."
     },
     "offset": {
       "description": "The byte offset the fixes are for: the diagnostics there.",
@@ -405,7 +405,8 @@ Parameters:
     },
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -447,7 +448,7 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "With `code.fix`, which fix, by its index in `code.actions`' list at the same place."
+      "description": "With `code.fix`, which fix, by its index in `code.actions`' list at the same place; the\nfirst when absent."
     },
     "offset": {
       "description": "The byte offset the fixes are for: the diagnostics there.",
@@ -457,7 +458,8 @@ Parameters:
     },
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -764,7 +766,7 @@ Parameters:
   "properties": {
     "line": {
       "default": null,
-      "description": "The line, from 1; without it the window asks for one.",
+      "description": "The line, from 1; the window asks for one when absent.",
       "format": "uint32",
       "minimum": 0,
       "type": [
@@ -960,7 +962,7 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "The edict, for `edict`."
+      "description": "The edict, for `edict`, which is refused when absent; the other reads take none."
     },
     "what": {
       "$ref": "#/$defs/Inspected",
@@ -1042,7 +1044,7 @@ Parameters:
 
 ## `file.close`
 
-Closes a file's tab, opening the tab beside it when it was         the open file; its unsaved text is kept.
+Closes a file's tab, opening the tab beside it when it was the open file; its unsaved text is kept.
 
 Parameters:
 
@@ -1054,7 +1056,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -1079,7 +1082,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -1104,7 +1108,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -1139,7 +1144,8 @@ Parameters:
     },
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -1164,7 +1170,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -1196,7 +1203,8 @@ Parameters:
     },
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     },
     "regex": {
       "default": false,
@@ -1247,7 +1255,8 @@ Parameters:
     },
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     },
     "start": {
       "description": "The first byte replaced.",
@@ -1285,7 +1294,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -1310,7 +1320,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     },
     "text": {
       "description": "Its whole new text.",
@@ -1465,7 +1476,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -1537,7 +1549,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -1608,7 +1621,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     },
     "side": {
       "$ref": "#/$defs/GitSide",
@@ -1640,7 +1654,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -1677,7 +1692,8 @@ Parameters:
     },
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -1736,7 +1752,8 @@ Parameters:
     },
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     },
     "side": {
       "$ref": "#/$defs/ConflictSide",
@@ -1789,7 +1806,8 @@ Parameters:
     },
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -1881,7 +1899,8 @@ Parameters:
     },
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -2412,7 +2431,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity holding the brush."
+      "description": "The entity holding the brush.",
+      "x-source": "entities"
     },
     "faces": {
       "default": 1,
@@ -2487,7 +2507,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity holding the brush."
+      "description": "The entity holding the brush.",
+      "x-source": "entities"
     },
     "keep": {
       "$ref": "#/$defs/Keep",
@@ -2552,7 +2573,8 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "The entity to add it to; the world when not given."
+      "description": "The entity to add it to; the world when not given.",
+      "x-source": "entities"
     },
     "grid": {
       "default": null,
@@ -2589,7 +2611,8 @@ Parameters:
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "x-source": "textures"
     }
   },
   "required": [
@@ -2635,7 +2658,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity holding the brush."
+      "description": "The entity holding the brush.",
+      "x-source": "entities"
     }
   },
   "required": [
@@ -2817,7 +2841,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity holding the brush."
+      "description": "The entity holding the brush.",
+      "x-source": "entities"
     },
     "wall": {
       "description": "The walls' thickness, in map units.",
@@ -2867,7 +2892,8 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "The entity to add it to, such as the current layer's; the world when not given."
+      "description": "The entity to add it to, such as the current layer's; the world when not given.",
+      "x-source": "entities"
     },
     "grid": {
       "default": null,
@@ -2897,7 +2923,8 @@ Parameters:
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "x-source": "textures"
     }
   },
   "required": [
@@ -2945,7 +2972,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity holding the brushes."
+      "description": "The entity holding the brushes.",
+      "x-source": "entities"
     }
   },
   "required": [
@@ -2994,7 +3022,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity holding the brushes."
+      "description": "The entity holding the brushes.",
+      "x-source": "entities"
     }
   },
   "required": [
@@ -3068,7 +3097,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity holding the brushes."
+      "description": "The entity holding the brushes.",
+      "x-source": "entities"
     },
     "grid": {
       "default": null,
@@ -3161,7 +3191,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity holding the brushes."
+      "description": "The entity holding the brushes.",
+      "x-source": "entities"
     },
     "factors": {
       "description": "The factors along x, y and z; a negative one mirrors.",
@@ -3557,7 +3588,8 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "The entity to add it to; the world when not given."
+      "description": "The entity to add it to; the world when not given.",
+      "x-source": "entities"
     },
     "grid": {
       "default": null,
@@ -3598,7 +3630,8 @@ Parameters:
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "x-source": "textures"
     }
   },
   "required": [
@@ -3705,7 +3738,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity holding the brushes."
+      "description": "The entity holding the brushes.",
+      "x-source": "entities"
     },
     "factor": {
       "description": "How far a point moves along `along` for each unit of that distance.",
@@ -3850,7 +3884,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity holding the brush."
+      "description": "The entity holding the brush.",
+      "x-source": "entities"
     }
   },
   "required": [
@@ -4041,7 +4076,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity holding the brush."
+      "description": "The entity holding the brush.",
+      "x-source": "entities"
     }
   },
   "required": [
@@ -4102,7 +4138,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity holding the brush."
+      "description": "The entity holding the brush.",
+      "x-source": "entities"
     },
     "grid": {
       "default": null,
@@ -4179,7 +4216,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity holding the brushes."
+      "description": "The entity holding the brushes.",
+      "x-source": "entities"
     },
     "rotate": {
       "default": null,
@@ -4224,7 +4262,8 @@ Parameters:
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "x-source": "textures"
     }
   },
   "required": [
@@ -4270,7 +4309,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity holding the brush."
+      "description": "The entity holding the brush.",
+      "x-source": "entities"
     },
     "from": {
       "description": "The vertex.",
@@ -4378,7 +4418,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity holding the brush."
+      "description": "The entity holding the brush.",
+      "x-source": "entities"
     },
     "grid": {
       "default": null,
@@ -4439,7 +4480,8 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "The entity whose brushes are listed; the world when not given."
+      "description": "The entity whose brushes are listed; the world when not given.",
+      "x-source": "entities"
     },
     "within": {
       "default": null,
@@ -5066,7 +5108,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The `.map` file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "maps"
     }
   },
   "required": [
@@ -5304,7 +5347,8 @@ Parameters:
   "properties": {
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity."
+      "description": "The entity.",
+      "x-source": "entities"
     }
   },
   "required": [
@@ -5339,7 +5383,8 @@ Parameters:
   "properties": {
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity."
+      "description": "The entity.",
+      "x-source": "entities"
     }
   },
   "required": [
@@ -5947,7 +5992,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity, by its place in the map."
+      "description": "The entity, by its place in the map.",
+      "x-source": "entities"
     },
     "mode": {
       "$ref": "#/$defs/GameMode",
@@ -6429,7 +6475,8 @@ Parameters:
   "properties": {
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity whose key to set."
+      "description": "The entity whose key to set.",
+      "x-source": "entities"
     },
     "key": {
       "description": "The key, one the code fires entities by: `target`, `killtarget` and the like.",
@@ -6470,7 +6517,8 @@ Parameters:
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "x-source": "classnames"
     },
     "room": {
       "default": null,
@@ -6650,7 +6698,8 @@ Parameters:
     },
     "classname": {
       "description": "The new entity's classname, such as `func_door`.",
-      "type": "string"
+      "type": "string",
+      "x-source": "classnames"
     }
   },
   "required": [
@@ -6686,7 +6735,8 @@ Parameters:
   "properties": {
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The brush entity."
+      "description": "The brush entity.",
+      "x-source": "entities"
     }
   },
   "required": [
@@ -6731,7 +6781,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity."
+      "description": "The entity.",
+      "x-source": "entities"
     }
   },
   "required": [
@@ -6767,7 +6818,8 @@ Parameters:
   "properties": {
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity or group to move."
+      "description": "The entity or group to move.",
+      "x-source": "entities"
     },
     "into": {
       "$ref": "#/$defs/EntityIndex",
@@ -6840,7 +6892,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "A `.map` file, or a `.bsp` whose entities to edit.",
-      "type": "string"
+      "type": "string",
+      "x-source": "maps"
     }
   },
   "required": [
@@ -6867,7 +6920,7 @@ Parameters:
   "properties": {
     "filter": {
       "default": null,
-      "description": "Keep only what holds this text, ignoring case: a classname, a key, a value or a name;\nthe layers and groups around a match stay.",
+      "description": "Keep only what holds this text, ignoring case: a classname, a key, a value or a name;\nthe layers and groups around a match stay. Everything is kept when absent.",
       "type": [
         "string",
         "null"
@@ -6943,7 +6996,8 @@ Parameters:
   "properties": {
     "classname": {
       "description": "The new entity's classname.",
-      "type": "string"
+      "type": "string",
+      "x-source": "classnames"
     },
     "keys": {
       "default": [],
@@ -7228,7 +7282,7 @@ Parameters:
     },
     "eye": {
       "default": null,
-      "description": "Where the player's eye goes: the map view's camera. The player's origin is\n`view_ofs` below it, moved up or down to the nearest place its box fits. When not\ngiven the player starts where the map's own first `info_player_start` stands, as\nthe game starts the map; a map with none is refused.",
+      "description": "Where the player's eye goes: the map view's camera. The player's origin is\n`view_ofs` below it, moved up or down to the nearest place its box fits. When not\ngiven, the player starts where the map's own first `info_player_start` stands, as\nthe game starts the map; a map with none is refused.",
       "items": {
         "format": "double",
         "type": "number"
@@ -7459,7 +7513,8 @@ Parameters:
   "properties": {
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity."
+      "description": "The entity.",
+      "x-source": "entities"
     }
   },
   "required": [
@@ -7530,7 +7585,8 @@ Parameters:
   "properties": {
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity."
+      "description": "The entity.",
+      "x-source": "entities"
     },
     "key": {
       "description": "The key.",
@@ -7738,7 +7794,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity, a point entity."
+      "description": "The entity, a point entity.",
+      "x-source": "entities"
     }
   },
   "required": [
@@ -8044,7 +8101,8 @@ Parameters:
           "type": "null"
         }
       ],
-      "description": "The entity to select, or none to clear the selection."
+      "description": "The entity to select; the selection is cleared when absent.",
+      "x-source": "entities"
     }
   },
   "title": "SelectParams",
@@ -8103,7 +8161,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity."
+      "description": "The entity.",
+      "x-source": "entities"
     },
     "flag": {
       "description": "The flag, its value.",
@@ -8154,7 +8213,8 @@ Parameters:
     },
     "entity": {
       "$ref": "#/$defs/EntityIndex",
-      "description": "The entity."
+      "description": "The entity.",
+      "x-source": "entities"
     },
     "key": {
       "description": "The key.",
@@ -8337,7 +8397,8 @@ Parameters:
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "x-source": "maps"
     }
   },
   "title": "SummaryParams",
@@ -8639,7 +8700,7 @@ Parameters:
     },
     "png_path": {
       "default": null,
-      "description": "A PNG for the skin of a mesh that has texture coordinates, each pixel matched to the\npalette as `model.set_skin` matches one. Its width is a multiple of 4 and its height\nat most 480.",
+      "description": "A PNG for the skin of a mesh that has texture coordinates, each pixel matched to the\npalette as `model.set_skin` matches one. Its width is a multiple of 4 and its height\nat most 480. When absent, the skin is filled with `colour`.",
       "type": [
         "string",
         "null"
@@ -9005,7 +9066,8 @@ Parameters:
   "properties": {
     "file": {
       "description": "The file, relative to the project's root.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     },
     "line": {
       "description": "The line, from 1.",
@@ -9098,7 +9160,7 @@ Parameters:
     },
     "screen_width": {
       "default": null,
-      "description": "The width of the screen the window is on, when the windowing system says. Its origin is\nnot reported (egui's `ViewportInfo` gives a monitor's size only), so the screens are\ntaken to be this wide, side by side from the desktop's 0.",
+      "description": "The width of the screen the window is on, when the windowing system says. Its origin is\nnot reported (egui's `ViewportInfo` gives a monitor's size only), so the screens are\ntaken to be this wide, side by side from the desktop's 0. When absent, the screen is taken\nto have room right of the IDE for the game's window at its widest.",
       "format": "float",
       "type": [
         "number",
@@ -9831,7 +9893,7 @@ Parameters:
   "properties": {
     "fgd": {
       "default": null,
-      "description": "Write the classes to this FGD file too.",
+      "description": "Write the classes to this FGD file too; no file is written when absent.",
       "type": [
         "string",
         "null"
@@ -10187,7 +10249,8 @@ Parameters:
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "x-source": "symbols"
     }
   },
   "title": "ProjectSymbolsParams",
@@ -10227,7 +10290,7 @@ Parameters:
   "properties": {
     "filter": {
       "default": null,
-      "description": "Only the tests whose name contains this (QCT-1.3).",
+      "description": "Only the tests whose name contains this (QCT-1.3); every test when absent.",
       "type": [
         "string",
         "null"
@@ -10235,7 +10298,7 @@ Parameters:
     },
     "game": {
       "default": null,
-      "description": "The game folder scenario tests play over; the first install found when absent\n(QCT-3.1).",
+      "description": "The game folder scenario tests play over (QCT-3.1); the first install found when absent.",
       "type": [
         "string",
         "null"
@@ -10599,7 +10662,8 @@ Parameters:
     },
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -10631,7 +10695,8 @@ Parameters:
     },
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -10663,7 +10728,8 @@ Parameters:
     },
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -10695,7 +10761,8 @@ Parameters:
     },
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -10731,7 +10798,8 @@ Parameters:
     },
     "path": {
       "description": "The file.",
-      "type": "string"
+      "type": "string",
+      "x-source": "project_files"
     }
   },
   "required": [
@@ -11128,7 +11196,7 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "How fast the keys fly it."
+      "description": "How fast the keys fly it; kept as it is when absent."
     },
     "fov": {
       "anyOf": [
@@ -11140,7 +11208,7 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "The 3D view's field of view, 50 to 150 degrees."
+      "description": "The 3D view's field of view, 50 to 150 degrees; kept as it is when absent."
     },
     "look_speed": {
       "anyOf": [
@@ -11152,7 +11220,7 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "How fast a right-drag turns the camera, 0.1 to 10 times the editor's speed."
+      "description": "How fast a right-drag turns the camera, 0.1 to 10 times the editor's speed; kept as it\nis when absent."
     },
     "look_vertical": {
       "anyOf": [
@@ -11164,7 +11232,7 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "Which way a vertical right-drag tilts it."
+      "description": "Which way a vertical right-drag tilts it; kept as it is when absent."
     },
     "pan_speed": {
       "anyOf": [
@@ -11176,7 +11244,7 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "How fast a middle-drag pans it."
+      "description": "How fast a middle-drag pans it; kept as it is when absent."
     },
     "wheel": {
       "anyOf": [
@@ -11188,7 +11256,7 @@ Parameters:
         }
       ],
       "default": null,
-      "description": "Which way the wheel travels it."
+      "description": "Which way the wheel travels it; kept as it is when absent."
     }
   },
   "title": "MapCameraParams",
