@@ -239,9 +239,8 @@ bind MOUSE1 +attack
 
 /// `files` as the host's console reads them (INPUT-3.5, INPUT-4.5): `config.cfg` is the
 /// host's own configuration, the text `config` gives, or nothing before the host has written
-/// one; under a look with a native 2D layer, `default.cfg` is [`DEFAULT_CFG`], or for Hexen
-/// II the game's own followed by [`HEXEN2_DEFAULT_CFG`] (H2-26.3); every other file is the
-/// game's.
+/// one; outside GLQuake's look, `default.cfg` is [`DEFAULT_CFG`], or for Hexen II the game's
+/// own followed by [`HEXEN2_DEFAULT_CFG`] (H2-26.3); every other file is the game's.
 pub(crate) fn host_files(
     files: qs_sim::ModelFiles,
     look: Look,
@@ -251,7 +250,7 @@ pub(crate) fn host_files(
     std::rc::Rc::new(move |name: &str| {
         if name.eq_ignore_ascii_case("config.cfg") {
             Some(config().unwrap_or_default())
-        } else if look.native_2d() && name.eq_ignore_ascii_case("default.cfg") {
+        } else if look != Look::GlQuake && name.eq_ignore_ascii_case("default.cfg") {
             Some(match definition {
                 GameDefinition::Quake | GameDefinition::QuakeWorld => DEFAULT_CFG.to_vec(),
                 GameDefinition::Hexen2 => {

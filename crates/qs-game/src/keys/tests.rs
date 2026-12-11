@@ -195,6 +195,9 @@ fn hexen2s_default_is_the_games_then_the_hosts_bindings() {
         || None,
     );
     let text = files("default.cfg").unwrap();
+    // H2-28.1: uHexen2's look, Hexen II's own, takes the same bindings.
+    let uhexen2 = super::host_files(game.clone(), Look::Hexen2, GameDefinition::Hexen2, || None);
+    assert_eq!(uhexen2("default.cfg").unwrap(), text);
     let (own, added) = text.split_at(b"unbindall\nbind w +attack\n".len());
     assert_eq!(own, b"unbindall\nbind w +attack\n");
     assert_eq!(added, super::HEXEN2_DEFAULT_CFG);

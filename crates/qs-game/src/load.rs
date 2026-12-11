@@ -1096,7 +1096,9 @@ impl Args {
             .at
             .as_deref()
             .and_then(|values| <[f32; 4]>::try_from(values).ok());
-        let look = self.look.look();
+        let look = self
+            .look
+            .map_or_else(|| self.definition.look(), crate::LookArg::look);
         let gamma = self.gamma.unwrap_or_else(|| look.gamma());
         let ends_on_stop = host.ends_on_stop();
         let (mut host, mut startup) = host.host_and_startup(self.definition);

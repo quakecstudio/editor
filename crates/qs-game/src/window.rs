@@ -9,7 +9,6 @@
 //! has captured it; Escape frees it. `--fly` gives a free camera instead, Space and C rising
 //! and sinking.
 
-use qc_vm::convert::int_to_float;
 use std::io::Write as _;
 use std::time::Instant;
 
@@ -88,8 +87,6 @@ const TRIANGLE_CORNERS: usize = 3;
 const LONGEST_VIEW_FRAME: f32 = 0.1;
 /// The benchmark's turn, in degrees a second.
 const BENCHMARK_TURN: f32 = 30.0;
-/// The narrowest aspect the 2D layer's height is reckoned for.
-const MIN_ASPECT: f32 = 0.1;
 
 /// Where the game is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -407,7 +404,15 @@ impl Viewer {
             Demos::console_frame(&mut self.game, &mut self.client);
             host_frame.unwrap_or(0.0)
         } else {
-            host_frame.map_or(0.0, |frametime| self.advance(frametime))
+            host_frame.map_or(0.0, |frametime| {
+                // H2-28.7: uHexen2's long frame runs the server in slices.
+                let (slices, frametime) = self.clock.adaptive(self.mesh.look, frametime);
+                let mut ran = true;
+                for slice in slices {
+                    ran &= self.advance(slice) > 0.0;
+                }
+                if ran { frametime } else { 0.0 }
+            })
         };
         // The progs' `localcmd` and `stuffcmd` reach the client's commands too.
         if !plaque_waits {
@@ -1307,7 +1312,7 @@ impl Viewer {
             .console
             .slide(height, (hold, self.dest), seconds, speed, look.layout());
         let typing = self.dest.input_line();
-        if lines > 0 && look.native_2d() {
+        if lines > 0 && look.layout() == qs_client::Layout::QuakeSpasm {
             // CON-5: QuakeSpasm's layout, with this host's name for the version, "`con_vislines
             // = lines * vid.conheight / glheight;`".
             let version = format!("QuakeC Studio {}", env!("CARGO_PKG_VERSION"));
@@ -1903,26 +1908,20 @@ fn pixel_size(ui: &egui::Ui, rect: egui::Rect) -> [u32; 2] {
 }
 
 /// The console's text size for `look` (CON-5.6): QuakeSpasm's, whose console is as wide as the
-/// window, in its look.
+/// window, in its look; id's 16384, uHexen2's too, "`#define CON_TEXTSIZE 16384`" (H2-28.4).
 const fn text_size(look: qs_render::Look) -> usize {
-    if look.native_2d() {
-        CON_TEXTSIZE_QUAKESPASM
-    } else {
-        CON_TEXTSIZE
+    match look {
+        qs_render::Look::QuakeSpasm => CON_TEXTSIZE_QUAKESPASM,
+        qs_render::Look::GlQuake | qs_render::Look::Hexen2 => CON_TEXTSIZE,
     }
 }
 
-/// The 2D layer's size for a view in `rect` (REND-13.7): QuakeSpasm's is the view's own size
-/// in points; GLQuake's keeps its 640 wide console, as tall as the view's shape.
+/// The 2D layer's size for a view in `rect`, in points (REND-13.7, H2-28.4).
 fn layer_size(look: qs_render::Look, rect: egui::Rect) -> [i32; 2] {
-    if look.native_2d() {
-        [points(rect.width()), points(rect.height())]
-    } else {
-        [
-            CONWIDTH,
-            screen_height(rect.width() / rect.height().max(1.0)),
-        ]
-    }
+    look.layer(
+        [points(rect.width()), points(rect.height())],
+        rect.width() / rect.height().max(1.0),
+    )
 }
 
 /// The menu key an egui key is, if it is one the menu reads (MENU-1.2); printable keys come as
@@ -1998,18 +1997,6 @@ fn place(ctx: &egui::Context, placement: Placement) {
 )]
 fn points(length: f32) -> i32 {
     length.max(0.0) as i32
-}
-
-/// GLQuake's console width, `vid.conwidth` (HUD-1).
-pub(crate) const CONWIDTH: i32 = 640;
-
-/// The 2D layer's height for a window `aspect` wide per unit of height.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a rounded height of a few hundred units"
-)]
-pub(crate) fn screen_height(aspect: f32) -> i32 {
-    (int_to_float(CONWIDTH) / aspect.max(MIN_ASPECT)).round() as i32
 }
 
 /// The host's double `host_frametime` as the float the client and the console take, in

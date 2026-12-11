@@ -59,9 +59,10 @@ pub struct Args {
     #[arg(long)]
     pub hipnotic: bool,
     /// How frames look: QuakeSpasm's (gamma 1, trilinear filtering, glowing fullbrights,
-    /// overbright light, the view widened to the window's shape) or GLQuake's (REND-13).
-    #[arg(long = "look", value_enum, default_value_t = LookArg::Quakespasm)]
-    pub look: LookArg,
+    /// overbright light, the view widened to the window's shape), GLQuake's (REND-13) or
+    /// uHexen2's GL build's (H2-28); without it, the game's own (`GameDefinition::look`).
+    #[arg(long = "look", value_enum)]
+    pub look: Option<LookArg>,
     /// GLQuake's `-gamma` (REND-3.1); without it, the look's (REND-13.2).
     #[arg(long)]
     pub gamma: Option<f32>,
@@ -162,14 +163,15 @@ pub struct Args {
     pub engine: Vec<String>,
 }
 
-/// What `--look` names (REND-13).
-#[derive(clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What `--look` names (REND-13, H2-28.1).
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LookArg {
     /// QuakeSpasm's look.
-    #[default]
     Quakespasm,
     /// GLQuake's look.
     Glquake,
+    /// uHexen2's GL build's look.
+    Uhexen2,
 }
 
 impl LookArg {
@@ -178,6 +180,7 @@ impl LookArg {
         match self {
             Self::Quakespasm => Look::QuakeSpasm,
             Self::Glquake => Look::GlQuake,
+            Self::Uhexen2 => Look::Hexen2,
         }
     }
 }
@@ -232,6 +235,15 @@ pub enum GameDefinition {
 }
 
 impl GameDefinition {
+    /// The look the game is drawn in without `--look`: QuakeSpasm's for Quake and QuakeWorld
+    /// (REND-13.1), uHexen2's GL build's for Hexen II (H2-28.1).
+    pub const fn look(self) -> Look {
+        match self {
+            Self::Quake | Self::QuakeWorld => Look::QuakeSpasm,
+            Self::Hexen2 => Look::Hexen2,
+        }
+    }
+
     /// The game directory every search path starts with: id's `GAMENAME` (FS-1.7), or
     /// Hexen II's `data1` (H2-27.7).
     pub const fn base_dir(self) -> &'static str {

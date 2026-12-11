@@ -415,3 +415,112 @@ fn the_shot1sid_texture_takes_its_bottom_row() {
         "another size"
     );
 }
+
+// spec H2-28.1: a Quake menu's black fade in uHexen2's look is GLQuake's 0.8; uHexen2 keeps every
+// texture's pixels
+#[test]
+fn uhexen2s_look_falls_back_to_glquakes() {
+    assert_eq!(Look::Hexen2.fade_alpha(), Look::GlQuake.fade_alpha());
+    assert_ne!(Look::QuakeSpasm.fade_alpha(), Look::GlQuake.fade_alpha());
+    let (texture, pixels) = shot1sid(b"shot1sid");
+    assert_eq!(*Look::Hexen2.texture_pixels(&texture), *pixels);
+}
+
+// spec H2-28.3: uHexen2's gamma is 1 on the palette and corrects the whole frame; the blend is
+// drawn as it is and there is no contrast
+#[test]
+fn uhexen2s_gamma_corrects_the_frame() {
+    assert_eq!(Look::Hexen2.gamma(), 1.0);
+    assert_eq!(Look::Hexen2.frame_gamma(0.7), 0.7);
+    assert_eq!(Look::Hexen2.blend_gamma(0.7), 1.0);
+    assert_eq!(Look::Hexen2.frame_contrast(1.5), 1.0);
+}
+
+// spec H2-28.2: uHexen2 ships GL_LINEAR_MIPMAP_NEAREST, no fullbright texels, lightmaps shifted
+// by 7 and models not doubled
+#[test]
+fn uhexen2s_surfaces_are_bilinear_and_plain() {
+    use crate::surfaces::{Fullbrights, Overbright, TextureMode};
+    let surfaces = Look::Hexen2.surfaces();
+    assert_eq!(
+        (
+            surfaces.fullbrights,
+            surfaces.overbright,
+            surfaces.models,
+            surfaces.mode
+        ),
+        (
+            Fullbrights::Lit,
+            Overbright::Plain,
+            Overbright::Plain,
+            TextureMode::LinearMipmapNearest
+        )
+    );
+    assert_eq!(surfaces.overbright.light_shift(), 7);
+}
+
+// spec H2-28.4: uHexen2's 2D layer is 640 wide, or the window's width when narrower, and as tall
+// as the window's shape, or the window's own size when that is under 200 high; one layer, as
+// GLQuake's, with the console as wide as it
+#[test]
+fn uhexen2s_layer_is_vid_conwidth() {
+    let layer = |w: i32, h: i32| Look::Hexen2.layer([w, h], 1.0);
+    assert_eq!(layer(1280, 720), [640, 360]);
+    assert_eq!(layer(1920, 1200), [640, 400]);
+    assert_eq!(layer(640, 480), [640, 480]);
+    assert_eq!(layer(320, 240), [320, 240]);
+    assert_eq!(layer(500, 400), [500, 400]);
+    // 640 by 640 * 250 / 1000 = 160, under 200: the window's own size.
+    assert_eq!(layer(1000, 250), [1000, 250]);
+    assert_eq!(layer(1000, 313), [640, 200]);
+    assert_eq!(layer(0, 0), [0, 0]);
+    assert_eq!(Look::QuakeSpasm.layer([1280, 720], 16.0 / 9.0), [1280, 720]);
+    assert_eq!(Look::GlQuake.layer([1280, 720], 16.0 / 9.0), [640, 360]);
+    assert_eq!(Look::GlQuake.layer([0, 0], 0.01), [640, 6400]);
+    assert_eq!(Look::Hexen2.layout(), Layout::GlQuake);
+    assert_eq!(
+        Look::Hexen2.console_size([640, 360], &Canvases::default()),
+        [640, 360]
+    );
+    let canvases = Canvases::default();
+    let rect = |look: Look| {
+        look.view_rect(
+            [640, 480],
+            (ViewSize::Playing(50.0), BarLayout::Centred),
+            &canvases,
+        )
+    };
+    assert_eq!(rect(Look::Hexen2), rect(Look::GlQuake));
+}
+
+// spec H2-28.5: uHexen2's console background is opaque past three quarters of the screen and
+// rises at 1.1 times its lines over that below, held to 1
+#[test]
+fn uhexen2s_console_rises_at_1_1() {
+    let canvases = Canvases::default();
+    let alpha = |lines| Look::Hexen2.console_alpha(lines, 480, ConsoleHold::Sliding, &canvases);
+    assert_eq!(alpha(361), 1.0);
+    assert_eq!(alpha(360), 1.0);
+    assert_eq!(alpha(180), 1.1 * 180.0 / 360.0);
+    assert_eq!(alpha(0), 0.0);
+    assert_eq!(
+        Look::GlQuake.console_alpha(180, 480, ConsoleHold::Sliding, &canvases),
+        1.2 * 180.0 / 360.0
+    );
+    assert_eq!(
+        Look::Hexen2.console_alpha(180, 480, ConsoleHold::Forced, &canvases),
+        alpha(180)
+    );
+}
+
+// spec H2-28.8: uHexen2's fov_adapt "1" widens the view as QuakeSpasm's AdaptFovx does
+#[test]
+fn uhexen2s_view_widens_with_the_image() {
+    let adapted = Look::Hexen2.fov_x(90.0, 16.0 / 9.0, FovAdapt::Adapted);
+    assert_eq!(
+        adapted,
+        Look::QuakeSpasm.fov_x(90.0, 16.0 / 9.0, FovAdapt::Adapted)
+    );
+    assert!(adapted > 106.0);
+    assert_eq!(Look::Hexen2.fov_x(90.0, 16.0 / 9.0, FovAdapt::Kept), 90.0);
+}

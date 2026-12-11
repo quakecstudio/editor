@@ -74,6 +74,7 @@ pub use message::Reader;
 pub use models::{
     CLIENT_RAND_MAX, FrameInfo, ModelInfo, ModelKind, Models, Random, SYNCTYPE_RAND, flags,
 };
+pub use particles::hexen2::q_sqrt;
 pub use particles::hexen2::{
     H2_FLAKE, H2_HAPPY_SNOW, H2_MAX_PARTICLES, H2_TRANSLUCENT, Hexen2Particle, Hexen2ParticleError,
     Hexen2ParticleType, Hexen2Particles, Hexen2Trail, SnowFlags, normalize_fast,
@@ -86,9 +87,9 @@ pub use particles::{
 pub use qc_edict::SoundEntity;
 pub use qs_sim::protocol::{EntAlpha, EntScale};
 pub use scene::{
-    ClassSkin, DrawLooks, DynamicLight, EntitySlot, ParticleShade, ParticleSprite, ParticleTexture,
-    PlayerTexture, PoseBlend, Scene, SceneEntity, SceneParticle, SkinSource, StyleRates,
-    TextureUpload, WHITE_LIGHT, Wearing,
+    ClassSkin, DrawLooks, DynamicLight, EntitySlot, LightKind, ParticleShade, ParticleSprite,
+    ParticleTexture, PlayerTexture, PoseBlend, Scene, SceneEntity, SceneParticle, SkinSource,
+    StyleRates, TextureUpload, WHITE_LIGHT, Wearing,
 };
 pub use screen::{Row, ScreenPic, ScreenSettings};
 pub use view::{

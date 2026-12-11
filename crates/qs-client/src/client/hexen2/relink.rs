@@ -19,6 +19,7 @@ use super::super::{
 use crate::entity::Entity;
 use crate::models::Random;
 use crate::particles::hexen2::Hexen2Trail;
+use crate::scene::LightKind;
 
 /// `R_RotateForEntity2`'s "`(e->origin[0] + e->origin[1])*0.8`": a rotating model's yaw starts
 /// from its origin (H2-20.5).
@@ -28,17 +29,17 @@ pub(in crate::client) const H2_ROTATE_SPEED: f32 = 108.0;
 /// `EF_NODRAW`: the entity is not drawn (H2-20.5).
 pub(in crate::client) const H2_EF_NODRAW: i32 = 0x80;
 
-/// `EF_DARKLIGHT` (H2-20.2).
+/// `EF_DARKLIGHT` (H2-20.6).
 const EF_DARKLIGHT: i32 = 0x10;
-/// `EF_DARKFIELD` (H2-20.2).
+/// `EF_DARKFIELD` (H2-20.6).
 const EF_DARKFIELD: i32 = 0x20;
-/// `EF_LIGHT` (H2-20.2).
+/// `EF_LIGHT` (H2-20.6).
 const EF_LIGHT: i32 = 0x40;
-/// `EF_MUZZLEFLASH` (H2-20.2).
+/// `EF_MUZZLEFLASH` (H2-20.6).
 const EF_MUZZLEFLASH: i32 = 0x02;
-/// `EF_BRIGHTLIGHT` (H2-20.2).
+/// `EF_BRIGHTLIGHT` (H2-20.6).
 const EF_BRIGHTLIGHT: i32 = 0x04;
-/// `EF_DIMLIGHT` (H2-20.2).
+/// `EF_DIMLIGHT` (H2-20.6).
 const EF_DIMLIGHT: i32 = 0x08;
 
 /// The model flags whose trails `CL_RelinkEntities` leaves, `engine/h2shared/gl_model.h`
@@ -63,7 +64,7 @@ const EF_ACIDBALL: i32 = 1 << 22;
 const EF_BLOODSHOT: i32 = 1 << 23;
 
 /// The effects' lights: "`dl->die = cl.time + 0.1`" for the flash, "`+ 0.001`" for the
-/// others (H2-20.2).
+/// others (H2-20.6).
 const FLASH_LIFE: f64 = 0.1;
 const EFFECT_LIFE: f64 = 0.001;
 /// `EF_LIGHT`'s "`dl->radius = 200`".
@@ -201,7 +202,7 @@ const TRAILS: [(i32, Hexen2Trail, MissileLight); 18] = [
 
 impl Client {
     /// `CL_RelinkEntities`' effects of slot `i` in Hexen II, which `moved` from its old origin
-    /// to its new one, and its model's trail by `model_flags` (H2-20.2, H2-20.3).
+    /// to its new one, and its model's trail by `model_flags` (H2-20.6, H2-20.3).
     pub(in crate::client) fn relink_effects_hexen2(
         &mut self,
         rand: &mut dyn Random,
@@ -243,9 +244,9 @@ impl Client {
             self.light_hexen2(key, (origin, radius), EFFECT_LIFE, Some(DIM_COLOR));
         }
         if effects & EF_DARKLIGHT != 0 {
-            // `dl->dark = true`, which the GL build's lighting does not read.
             let radius = DIM_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
-            self.light_hexen2(key, (origin, radius), EFFECT_LIFE, None);
+            self.light_hexen2(key, (origin, radius), EFFECT_LIFE, None)
+                .kind = LightKind::Dark;
         }
         if effects & EF_LIGHT != 0 {
             self.light_hexen2(key, (origin, PLAIN_RADIUS), EFFECT_LIFE, Some(PLAIN_COLOR));
@@ -274,7 +275,7 @@ impl Client {
     }
 
     /// `CL_AllocDlight (key)` at `origin` of `radius` until `cl.time + life`, in `color` under
-    /// `gl_colored_dynamic_lights` and white otherwise (H2-20.2, H2-20.4).
+    /// `gl_colored_dynamic_lights` and white otherwise (H2-20.6, H2-20.4).
     fn light_hexen2(
         &mut self,
         key: i32,

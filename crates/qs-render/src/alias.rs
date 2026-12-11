@@ -17,7 +17,9 @@
 //! (REND-4): each skin through the palette, each frame's vertices turned and moved to the
 //! entity and shaded by the light below it, as GLQuake or QuakeSpasm lights it (REND-13.21).
 
-use qs_client::{DynamicLight, LightColor, PlayerTexture, PoseBlend, SKIN_WIDTH, SkinSource};
+use qs_client::{
+    DynamicLight, LightColor, PlayerTexture, PoseBlend, SKIN_WIDTH, SkinSource, q_sqrt,
+};
 use qs_mdl::mdl::{IdLimits, MDL_EF_ROTATE, MDL_VERTEX_NORMALS, Mdl, MdlFrameEntry};
 
 use crate::anorm_dots::{R_AVERTEXNORMAL_DOTS, SHADEDOT_QUANT};
@@ -55,6 +57,12 @@ const OVERBRIGHT_COLOR_CAP: f32 = 288.0;
 const HACK_LIGHT: f32 = 256.0;
 /// `VectorScale (lightcolor, 1.0f / 200.0f, lightcolor)` (REND-13.21).
 const COLOR_SCALE: f32 = 1.0 / 200.0;
+/// uHexen2's `R_DrawViewModel`: "`if (lightcolor[0] < 24) lightcolor[0] = 24;`" in each
+/// channel, "`// always give some light on gun`" (H2-28.6).
+const UHEXEN2_VIEW_MODEL_FLOOR: f32 = 24.0;
+/// uHexen2's `Mod_LoadAliasModel` widens the vertices' bounds by 10 each way: "`mod->mins[2] =
+/// aliasmins[2] - 10;`" (H2-28.6).
+const UHEXEN2_BOUNDS_MARGIN: f32 = 10.0;
 /// "map the normal coordinates in \[-1..1\] to \[-127..127\]" (REND-13.21).
 const NORMAL_BYTE: f32 = 127.0;
 /// `r_avertexnormal_dot`'s slope for a normal facing away from the light, "reproduces
@@ -176,6 +184,42 @@ pub enum AliasLight {
 }
 
 impl AliasLight {
+    /// uHexen2's RGBA build's light (H2-28.6): `color`, `R_LightPointColor` at the model's
+    /// middle or the view model's origin, each of the view model's channels raised to 24,
+    /// then each dynamic light's `radius - VectorLengthFast (dist)` from `origin`, when above
+    /// 0, times its colour added, the length `Q_sqrt`'s; nothing capped, over 200 and never
+    /// doubled.
+    #[must_use]
+    pub fn uhexen2(
+        color: LightColor,
+        kind: AliasKind,
+        origin: [f32; 3],
+        lights: &[DynamicLight],
+    ) -> Self {
+        let mut rgb = color.rgb();
+        if kind == AliasKind::ViewModel {
+            rgb = rgb.map(|c| c.max(UHEXEN2_VIEW_MODEL_FLOOR));
+        }
+        for dlight in lights.iter().filter(|dlight| dlight.radius != 0.0) {
+            let [dx, dy, dz] = [
+                origin[0] - dlight.origin[0],
+                origin[1] - dlight.origin[1],
+                origin[2] - dlight.origin[2],
+            ];
+            let add = dlight.radius - q_sqrt(dx * dx + dy * dy + dz * dz);
+            if add > 0.0 {
+                // "`lightcolor[0] += (cl_dlights[lnum].color[0] * add);`"
+                for (c, color) in rgb.iter_mut().zip(dlight.color) {
+                    *c += color * add;
+                }
+            }
+        }
+        Self::Color {
+            rgb: rgb.map(|c| c * COLOR_SCALE),
+            overbright: Overbright::Plain,
+        }
+    }
+
     /// The colour of a vertex whose normal's shade is `dot` on a model shaded as `shading`:
     /// GLQuake's `shadedots[...] * shadelight` (REND-4.8), QuakeSpasm's `LightColor *
     /// dot` (REND-13.21), each clamped to 0 to 1 as a vertex colour is, then QuakeSpasm's
@@ -281,6 +325,9 @@ pub struct AliasModel {
     scale_origin: [f32; AXES],
     /// `Mod_CalcAliasBounds`' `maxs[2]`: the highest of its poses' vertices (REND-13.21).
     top: f32,
+    /// uHexen2's `(e->model->mins[2] + e->model->maxs[2]) / 2`, its bounds its poses'
+    /// vertices widened by 10 (H2-28.6).
+    middle: f32,
 }
 
 impl AliasModel {
@@ -368,6 +415,7 @@ impl AliasModel {
                         if top > z { top } else { z }
                     },
                 ),
+            middle: uhexen2_middle(poses.iter().flatten().map(|&([_, _, z], _)| z)),
             poses,
             rotates: header.flags & MDL_EF_ROTATE != 0,
             blend: texels_of.blend(),
@@ -383,6 +431,12 @@ impl AliasModel {
     #[must_use]
     pub const fn top(&self) -> f32 {
         self.top
+    }
+
+    /// uHexen2's height of its bounds' middle, where its light is found (H2-28.6).
+    #[must_use]
+    pub const fn middle(&self) -> f32 {
+        self.middle
     }
 
     /// Whether it has `EF_ROTATE`, which Hexen II lights and floats (H2-22.1, H2-22.3).
@@ -1066,6 +1120,25 @@ fn f32_of(value: usize) -> f32 {
 const fn f32_of_i32(value: i32) -> f32 {
     value as f32
 }
+
+/// uHexen2's `(mins[2] + maxs[2]) / 2` over `heights`: "`aliasmins[0] = ... = 32768;
+/// aliasmaxs[0] = ... = -32768;`", each height taken in, then "`aliasmins[2] - 10`" and
+/// "`aliasmaxs[2] + 10`" (H2-28.6).
+pub(crate) fn uhexen2_middle(heights: impl Iterator<Item = f32>) -> f32 {
+    let (mut low, mut high) = (UHEXEN2_BOUNDS_START, -UHEXEN2_BOUNDS_START);
+    for z in heights {
+        if low > z {
+            low = z;
+        }
+        if high < z {
+            high = z;
+        }
+    }
+    ((low - UHEXEN2_BOUNDS_MARGIN) + (high + UHEXEN2_BOUNDS_MARGIN)) / 2.0
+}
+
+/// The bounds uHexen2 starts from before a model's vertices, "`32768`".
+const UHEXEN2_BOUNDS_START: f32 = 32768.0;
 
 #[cfg(test)]
 pub(crate) mod tests;

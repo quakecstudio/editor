@@ -37,7 +37,7 @@ use crate::screenshot::{Drawer, Frame};
 use crate::seats::{Loopback, Seat};
 use crate::settings::{DrawingSettings, HostSettings};
 use crate::view_script::{Step, ViewScript};
-use crate::window::{CONWIDTH, FRAME, frametime_f32, screen_height};
+use crate::window::{FRAME, frametime_f32};
 use qs_client::DemoFrameError;
 
 /// The bytes of an RGBA pixel.
@@ -246,15 +246,11 @@ impl Loaded {
         let [width, height] = size;
         let aspect = f32::from(u16::try_from(width).unwrap_or(1))
             / f32::from(u16::try_from(height).unwrap_or(1).max(1));
-        // REND-13.7: QuakeSpasm's 2D layer is the image's own size, GLQuake's 640 wide.
-        let screen = if world.mesh.look.native_2d() {
-            [
-                i32::try_from(width).unwrap_or(0),
-                i32::try_from(height).unwrap_or(0),
-            ]
-        } else {
-            [CONWIDTH, screen_height(aspect)]
-        };
+        // REND-13.7, H2-28.4: the look's 2D layer on the image.
+        let screen = world.mesh.look.layer(
+            [width, height].map(|n| i32::try_from(n).unwrap_or(0)),
+            aspect,
+        );
         let mut overlay = Overlay {
             menu: world.describer.menu(&world.client),
             ..Overlay::default()
@@ -427,7 +423,7 @@ impl Overlay {
         download: Option<(&str, i32)>,
         random: &mut dyn Random,
     ) -> Hud {
-        let native = look.native_2d();
+        let native = look.layout() == qs_client::Layout::QuakeSpasm;
         let [_, height] = screen;
         let console = if self.lines > 0 && native {
             let version = format!("QuakeC Studio {}", env!("CARGO_PKG_VERSION"));
@@ -806,7 +802,7 @@ impl Headless {
         // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
         let contents = contents_at(self.bsp.bsp(), scene.view.origin);
         self.client.tint(&mut scene, contents);
-        self.play.screen = [CONWIDTH, screen_height(ASPECT)];
+        self.play.screen = Look::GlQuake.layer([0; 2], ASPECT);
         // No console or menu is open over a headless frame: the keys are the game's.
         let hud = self.client.hud(self.play.screen, KeyDest::Game);
         self.play

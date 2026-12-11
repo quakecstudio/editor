@@ -2051,21 +2051,17 @@ GL one. `R_ParticleExplosion2` and `R_BlobExplosion` are defined but nothing cal
 ## H2-20 The relink
 
 **Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`, `engine/hexen2/cl_main.c`
-(`CL_RelinkEntities`), `engine/hexen2/gl_rmain.c` (`R_RotateForEntity2`, the cvars) and
-`engine/h2shared/gl_model.h` (the flags). Hexen II's relink is Quake's (CLIENT-5) but for what
+(`CL_RelinkEntities`), `engine/hexen2/gl_rmain.c` (`R_RotateForEntity2`, the cvars),
+`engine/hexen2/gl_rsurf.c` (`R_AddDynamicLights`) and `engine/h2shared/gl_model.h` (the
+flags). Hexen II's relink is Quake's (CLIENT-5) but for what
 follows.
 
 - **H2-20.1** "`if (ent->msgtime != cl.mtime[0] && !(ent->baseline.flags & BE_ON))`": an entity
   the latest message left out loses its model only when the frames do not have it (H2-18.7).
   One that stays, and one with `forcelink`, is moved to its last message's origin and angles,
   "`if (ent->forcelink || ent->msgtime != cl.mtime[0])`".
-- **H2-20.2** The effects: `EF_BRIGHTFIELD` is commented out, and bit 1 is not Hexen II's;
-  `EF_DARKFIELD` (0x20) runs `R_DarkFieldParticles`. `EF_MUZZLEFLASH` (2) lights 16 up and 18
-  along the entity's forward, of `200 + (rand() & 31)`, `minlight` 32, until `cl.time + 0.1`;
-  `EF_BRIGHTLIGHT` (4) 16 up, of `400 + (rand() & 31)`; `EF_DIMLIGHT` (8) and `EF_DARKLIGHT`
-  (0x10) at the origin, of `200 + (rand() & 31)`; `EF_LIGHT` (0x40) of 200; these four until
-  `cl.time + 0.001`. Each is `CL_AllocDlight (i)`, so a later one replaces an earlier. The dark
-  light sets `dl->dark`, which the GL build's lighting never reads.
+- **H2-20.2** **Withdrawn** 2026-12-11: it said the GL build's lighting never reads the dark
+  light's `dl->dark`, where uHexen2's `R_AddDynamicLights` takes it away; replaced by H2-20.6.
 - **H2-20.3** The trail is the first of the model's flags in this order: `EF_GIB` blood,
   `EF_ZOMGIB` slight blood, `EF_BLOODSHOT`, `EF_TRACER`, `EF_TRACER2`, `EF_ROCKET` the rocket
   trail, `EF_FIREBALL` and `EF_ACIDBALL` each with a light of `120 - (rand() % 20)` until
@@ -2085,6 +2081,15 @@ follows.
   "`anglemod((e->origin[0] + e->origin[1])*0.8 + (108*cl.time))`" (`R_RotateForEntity2`), which
   the client sets as the entity's yaw. An entity with `EF_NODRAW` (0x80) is relinked, its
   effects and trail included, but not drawn.
+- **H2-20.6** The effects: `EF_BRIGHTFIELD` is commented out, and bit 1 is not Hexen II's;
+  `EF_DARKFIELD` (0x20) runs `R_DarkFieldParticles`. `EF_MUZZLEFLASH` (2) lights 16 up and 18
+  along the entity's forward, of `200 + (rand() & 31)`, `minlight` 32, until `cl.time + 0.1`;
+  `EF_BRIGHTLIGHT` (4) 16 up, of `400 + (rand() & 31)`; `EF_DIMLIGHT` (8) and `EF_DARKLIGHT`
+  (0x10) at the origin, of `200 + (rand() & 31)`; `EF_LIGHT` (0x40) of 200; these four until
+  `cl.time + 0.001`. Each is `CL_AllocDlight (i)`, so a later one replaces an earlier. The dark
+  light sets `dl->dark`, and `R_AddDynamicLights` takes its share away from each channel,
+  "`bl[0] -= (int)(((brightness * cred) < bl[0]) ? (brightness * cred) : bl[0]);`", down to
+  none, where the others add theirs.
 
 ## H2-21 The client's effects
 
@@ -2194,7 +2199,7 @@ an effect; this section is what the client makes of it.
 `engine/h2shared/gl_vidsdl.c` (`VID_InitPalette`). H2-17 carries an entity's `scale`,
 `drawflags`, `abslight` and `colorshade`, and H2-15 the view model's draw flags and tint; this
 section is how the GL build draws them. The GLQuake look is uHexen2's luminance build, the
-QuakeSpasm look its RGBA build.
+QuakeSpasm look and uHexen2's own (H2-28) its RGBA build.
 
 - **H2-22.1** `R_DrawAliasModel` gives a model its light, in this order: an `EF_ROTATE` model
   "`60 + 34 + sin(e->origin[0] + e->origin[1] + (cl.time*3.8)) * 34`" (the origins added as
@@ -2911,3 +2916,91 @@ what they do not mention is Quake's.
   draws the GL build's, Hexen II's look (Justin, 2026-12-11: uHexen2's GL build is the
   reference players expect). Source:
   `engine/h2shared/gl_draw.c` and `engine/h2shared/draw.c` (`Draw_FadeScreen`).
+
+## H2-28 uHexen2's look
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`, the GL build:
+`engine/h2shared/gl_draw.c` (`Draw_Init`, `Draw_TextureMode_f`, `Draw_Anisotropy_f`,
+`Draw_ConsoleBackground`, `Draw_ConsolePic`, `Draw_Crosshair`), `engine/h2shared/gl_vidsdl.c`
+(`VID_ConWidth`, `VID_Init`, `VID_SetGamma`), `engine/h2shared/gl_screen.c`
+(`AdaptFovx`, `SCR_TileClear`, `SCR_SetUpToDrawConsole`), `engine/h2shared/gl_model.c`
+(`Mod_LoadLighting`, `Mod_LoadAliasModel`, `Mod_LoadTextures`), `engine/h2shared/gl_warp.c`
+(`R_InitSky`), `engine/h2shared/gl_rlight.c` (`R_LightPointColor`,
+`RecursiveLightPointColor`), `engine/hexen2/gl_rsurf.c` (`R_BuildLightMap`),
+`engine/hexen2/gl_rmain.c` (`R_DrawAliasModel`, `R_DrawViewModel`, `R_SetupGL`),
+`engine/hexen2/view.c` and `engine/hexen2/host.c` (`Host_FilterTime`, `_Host_Frame`).
+
+Hexen II is drawn as uHexen2's GL build draws it with the settings it ships (Justin,
+2026-12-11: uHexen2's GL build is the reference players expect); its software build is the
+view-diff's oracle only (VIEWDIFF-7).
+
+- **H2-28.1** The host draws in a third look, uHexen2's (`Look::Hexen2`, `--look uhexen2`),
+  which is Hexen II's when no `--look` is given; Quake and QuakeWorld keep QuakeSpasm's
+  (REND-13.1). Where uHexen2 has nothing to say, a case only Quake's data reaches, the look
+  does as GLQuake's, the code its GL build comes from: a Quake menu's black fade is GLQuake's
+  0.8.
+- **H2-28.2** Textures and lightmaps. `gl_texturemode` starts at "`int gl_filter_idx = 4; /*
+  Bilinear */`", `GL_LINEAR_MIPMAP_NEAREST`; `Draw_TextureMode_f` takes a name equal to one of
+  the six, renames one equal in another case ("`Cvar_SetQuick (var,
+  gl_texmodes[i].name);`") and refuses the rest with "`bad filter name`", writing the mode in
+  use back. `gl_texture_anisotropy` "1" is read as QuakeSpasm's is (REND-13.17): "`if
+  (var->value < 1) Cvar_SetQuick (var, "1");`", above the most the most. A brush texture is
+  loaded "`TEX_MIPMAP`", with no replacement image and no fence; an alias skin "`tex_mode =
+  TEX_DEFAULT | TEX_MIPMAP;`", mipmapped; the sky's two layers by `R_InitSky`, GLQuake's cut,
+  "`TEX_LINEAR`"; the characters "`TEX_ALPHA|TEX_NEAREST`". No texel glows. The lightmap is
+  `gl_lightmapfmt` "`GL_RGBA`" (`gl_lightmap_format = GL_RGBA`), each channel's sum "`q >>=
+  7;`" and "`if (q > 255) q = 255;`", never doubled; with `gl_coloredlight` "0",
+  `Mod_LoadLighting` reads no `.lit` and copies each sample to the three channels, and
+  `R_BuildLightMap` greys the texel, "`t = (int) ((float)q * 0.33f + (float)s * 0.33f +
+  (float)r * 0.33f);`": 100 is 99, and 255, a map with no light data's included, is 252.
+- **H2-28.3** Colour. `gamma` "1" (`view.c`: "`cvar_t v_gamma = {"gamma", "1",
+  CVAR_ARCHIVE};`") corrects the whole frame through the display's gamma, `VID_SetGamma`'s
+  "`SDL_SetGamma(value,value,value);`" with "`(1.0 / v_gamma.value)`", so the palette is used
+  as it is and the frame is raised to `gamma` as QuakeSpasm's is (REND-13.14); `R_PolyBlend`
+  draws the screen blend as it is, "`glColor4fv_fp (v_blend);`"; there is no `contrast`.
+- **H2-28.4** The 2D layer. `VID_ConWidth` makes it `vid_config_consize` "640" wide, held to
+  the window's width ("`else if (w > modelist[modenum].width) w = modelist[modenum].width;`"),
+  and "`h = w * modelist[modenum].height / modelist[modenum].width;`" high, or the window's
+  own size when that height is under 200 ("`if (h < 200 /* MIN_HEIGHT */`"); "`vid.width =
+  vid.conwidth = w;`", so everything 2D is on that one layer as on GLQuake's (REND-13.7):
+  the status bar, the menus from its top (H2-27.12), the console as wide as it, the centre
+  print, the pause picture. `R_SetupGL` places the view as GLQuake's does, "`// fudge around
+  because of frac screen scale`"; `SCR_TileClear` writes the right and top rectangles as
+  GLQuake's, "`vid.width - r_refdef.vrect.x + r_refdef.vrect.width`" and
+  "`r_refdef.vrect.x + r_refdef.vrect.width`" wide (H2-23.9); `Draw_Crosshair` draws at
+  "`scr_vrect.x + scr_vrect.width/2 + cl_crossx.value`" on the layer. There is no `lcd_x`.
+  The console holds "`#define CON_TEXTSIZE 16384`" characters and slides at `scr_conspeed`
+  a second, as id's (CON-3).
+- **H2-28.5** The console's background, `Draw_ConsoleBackground`: "`alpha = (lines > y) ?
+  1.0f : 1.1f * lines / y;`" with "`y = (vid.height * 3) >> 2;`", held to 1 as a colour is,
+  and drawn by `Draw_ConsolePic` from the layer's top to `lines`, its texture from "`ofs =
+  (gl_constretch.integer) ? 0.0f : (vid.conheight - lines) / (float) vid.conheight;`" to 1
+  with `gl_constretch` "0": the picture's foot at the console's.
+- **H2-28.6** Alias models' light, the RGBA build's. `R_LightPointColor` is 255 in each channel
+  with no light data, else the light of the first lit world face below the point within 2048
+  units ("`end[2] = p[2] - 2048;`"), the texel found as "`ds = (int) ((float)
+  DotProduct(mid, surf->texinfo->vecs[0]) + surf->texinfo->vecs[0][3]);`", read between its
+  four nearest samples as QuakeSpasm's is (REND-13.20), each style's sum an `int` the float
+  product is added to; a face with no samples ends the search with no light ("`if
+  (surf->samples) { ... } return true;`"). A model's light is found at "`adjust_origin[2] +=
+  (e->model->mins[2] + e->model->maxs[2]) / 2;`", its bounds its vertices' widened by 10
+  ("`mod->mins[2] = aliasmins[2] - 10;`", "`mod->maxs[2] = aliasmaxs[2] + 10;`", from "`32768`"
+  and "`-32768`"); the view model's at its origin, each channel raised to 24 ("`if
+  (lightcolor[0] < 24) lightcolor[0] = 24;`"). Each dynamic light with a radius adds
+  "`lightcolor[0] += (cl_dlights[lnum].color[0] * add);`" for "`add =
+  cl_dlights[lnum].radius - VectorLengthFast(dist);`" above 0, the distance from the entity's
+  origin and `VectorLengthFast` "`Q_sqrt(DotProduct((a),(a)))`"; nothing caps the colour,
+  "`VectorScale(lightcolor, 1.0f / 200.0f, lightcolor);`", and each vertex is "`l =
+  shadedots[verts->lightnormalindex]; glColor4f_fp (l * lightcolor[0], ...)`", the colour
+  shade not applied and nothing doubled. A light given rather than found is H2-22.1's in the
+  same form.
+- **H2-28.7** The host's clock, `Host_FilterTime`: no frame comes sooner than "`1.0/72.0`"; a
+  frame is `host_framerate` when that is above 0, else at least "`0.001`", and held to 0.05
+  only "`if (host_frametime > 0.05 && !sys_adaptive.integer)`", `sys_adaptive` being "1". Then
+  `_Host_Frame` runs the server in slices: each "`if (host_frametime > 0.05) host_frametime =
+  0.05;`", a frame over "`1.0`" running one; after each, "`total_host_frametime -= 0.05;`", and
+  when what is left is above 0 and under 0.05 it goes back to the next frame
+  ("`save_host_frametime -= total_host_frametime; oldrealtime -= total_host_frametime;`"),
+  else the slices go on while it is above 0. There is no `host_maxfps` nor `host_timescale`.
+- **H2-28.8** The view's width: `AdaptFovx` with "`{"fov_adapt", "1", CVAR_ARCHIVE}; //
+  "Hor+" scaling`", QuakeSpasm's (REND-13.6).

@@ -15,7 +15,7 @@ use qs_mdl::md5::{Md5Anim, Md5Error, Md5Mesh, Md5Pose, Md5Surface, md5_anim_path
 
 use crate::alias::{
     AliasEntity, AliasError, AliasVertex, SKIN_RATE, SKIN_SLOTS, Shading, normal_dot, normalize,
-    rotate_for_entity, shade_vector, whole,
+    rotate_for_entity, shade_vector, uhexen2_middle, whole,
 };
 use crate::mesh::{Image, Palette};
 use crate::vector::{add, cross, sub};
@@ -83,6 +83,8 @@ pub struct Md5Model {
     /// The highest of its frames' vertices, as `Mod_CalcAliasBounds` takes an `.mdl`'s
     /// (REND-13.21).
     top: f32,
+    /// Its bounds' middle as uHexen2 takes an `.mdl`'s (H2-28.6).
+    middle: f32,
 }
 
 impl Md5Model {
@@ -154,12 +156,20 @@ impl Md5Model {
                 let [_, _, z] = vertex.position;
                 if top > z { top } else { z }
             });
+        let middle = uhexen2_middle(
+            frames
+                .iter()
+                .flatten()
+                .flatten()
+                .map(|vertex| vertex.position[2]),
+        );
         Ok(Self {
             parts,
             frames,
             images,
             shading,
             top,
+            middle,
         })
     }
 
@@ -167,6 +177,12 @@ impl Md5Model {
     #[must_use]
     pub const fn top(&self) -> f32 {
         self.top
+    }
+
+    /// Its bounds' middle as uHexen2 takes an `.mdl`'s (H2-28.6).
+    #[must_use]
+    pub const fn middle(&self) -> f32 {
+        self.middle
     }
 
     /// Whether it is lit by the light at it or is a torch.

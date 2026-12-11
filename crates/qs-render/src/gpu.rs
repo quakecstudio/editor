@@ -1734,19 +1734,22 @@ enum Filtered {
     /// Neither mipmapped nor fixed: QuakeSpasm's skins, pictures, sprites and skybox, and
     /// GLQuake's pictures and sprites.
     Plain,
-    /// The sky's two layers: QuakeSpasm's flagless, GLQuake's "`GL_LINEAR`" (`R_InitSky`).
+    /// The sky's two layers: QuakeSpasm's flagless, GLQuake's and uHexen2's "`GL_LINEAR`"
+    /// (`R_InitSky`).
     Sky,
-    /// `conchars`: QuakeSpasm's "`TEXPREF_NEAREST`", GLQuake's as any picture.
+    /// `conchars`: QuakeSpasm's "`TEXPREF_NEAREST`" and uHexen2's "`TEX_NEAREST`", GLQuake's as
+    /// any picture.
     Characters,
 }
 
 impl Filtered {
     /// How `look` filters an alias model's skin: QuakeSpasm loads it "`TEXPREF_PAD`", not
-    /// mipmapped; GLQuake mipmaps it (REND-4.3, REND-13.18).
+    /// mipmapped; GLQuake mipmaps it (REND-4.3, REND-13.18), as uHexen2 does, "`tex_mode =
+    /// TEX_DEFAULT | TEX_MIPMAP;`" (H2-28.2).
     const fn skin(look: Look) -> Self {
         match look {
             Look::QuakeSpasm => Self::Plain,
-            Look::GlQuake => Self::Mipmapped,
+            Look::GlQuake | Look::Hexen2 => Self::Mipmapped,
         }
     }
 }
@@ -1773,8 +1776,12 @@ impl Surfaces {
             (_, Filtered::Plain)
             | (Look::QuakeSpasm, Filtered::Sky)
             | (Look::GlQuake, Filtered::Characters) => (mag, mag, None),
-            (Look::GlQuake, Filtered::Sky) => (FilterMode::Linear, FilterMode::Linear, None),
-            (Look::QuakeSpasm, Filtered::Characters) => {
+            // H2-28.2: uHexen2's sky layers "`TEX_LINEAR`" as GLQuake's, its characters
+            // "`TEX_ALPHA|TEX_NEAREST`".
+            (Look::GlQuake | Look::Hexen2, Filtered::Sky) => {
+                (FilterMode::Linear, FilterMode::Linear, None)
+            }
+            (Look::QuakeSpasm | Look::Hexen2, Filtered::Characters) => {
                 (FilterMode::Nearest, FilterMode::Nearest, None)
             }
         };
@@ -3877,6 +3884,33 @@ mod tests {
         );
         assert_eq!(Filtered::skin(Look::QuakeSpasm), Filtered::Plain);
         assert_eq!(Filtered::skin(Look::GlQuake), Filtered::Mipmapped);
+    }
+
+    // spec H2-28.2: uHexen2 mipmaps a skin, filters the sky's layers linearly and its
+    // characters nearest
+    #[test]
+    fn uhexen2_filters_skins_sky_and_characters() {
+        use egui_wgpu::wgpu::{AddressMode, FilterMode, MipmapFilterMode};
+        let surfaces = Look::Hexen2.surfaces();
+        let filter = |kind| {
+            let sampler = surfaces.sampler(Look::Hexen2, kind, AddressMode::Repeat);
+            (
+                sampler.mag_filter,
+                sampler.min_filter,
+                sampler.mipmap_filter,
+            )
+        };
+        assert_eq!(Filtered::skin(Look::Hexen2), Filtered::Mipmapped);
+        let (l, n) = (FilterMode::Linear, FilterMode::Nearest);
+        assert_eq!(filter(Filtered::Sky), (l, l, MipmapFilterMode::Nearest));
+        assert_eq!(
+            filter(Filtered::Characters),
+            (n, n, MipmapFilterMode::Nearest)
+        );
+        assert_eq!(
+            filter(Filtered::Mipmapped),
+            (l, l, MipmapFilterMode::Nearest)
+        );
     }
 
     // Every number in the shader's code is a named constant: none is written after the

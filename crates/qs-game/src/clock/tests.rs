@@ -139,3 +139,53 @@ fn a_restart_drops_the_time_passed() {
     assert_eq!(after(&mut clock, 0.01, Look::GlQuake, DEFAULTS), None);
     assert!(after(&mut clock, 0.01, Look::GlQuake, DEFAULTS).is_some());
 }
+
+// spec H2-28.7: uHexen2's host runs a frame once 1/72 of a second has passed, at least 0.001
+// long and, with sys_adaptive, not held to 0.05; host_framerate replaces it; there is no
+// host_maxfps nor host_timescale
+#[test]
+fn uhexen2s_clock_holds_no_long_frame() {
+    let mut clock = HostClock::default();
+    assert_eq!(after(&mut clock, 0.01, Look::Hexen2, DEFAULTS), None);
+    let frame = after(&mut clock, 0.005, Look::Hexen2, DEFAULTS).unwrap();
+    assert!((frame - 0.015).abs() < 1e-6, "{frame}");
+    assert_eq!(after(&mut clock, 0.5, Look::Hexen2, DEFAULTS), Some(0.5));
+    let short = clock.filter(0.0001, Look::Hexen2, DEFAULTS, FramePace::Unlimited);
+    assert_eq!(short, Some(0.001));
+    let settings = ClockSettings {
+        framerate: 0.25,
+        maxfps: 500.0,
+        timescale: 2.0,
+    };
+    assert_eq!(after(&mut clock, 1.0 / 144.0, Look::Hexen2, settings), None);
+    assert_eq!(
+        after(&mut clock, 1.0 / 72.0, Look::Hexen2, settings),
+        Some(0.25)
+    );
+    assert_eq!(settings.console_timescale(Look::Hexen2), 1.0);
+    assert_eq!(clock.maxfps_warning(Look::Hexen2, 500.0), None);
+}
+
+// spec H2-28.7: uHexen2 runs a long frame's server in slices of at most 0.05, one alone past a
+// second; under a slice left goes back to the next frame
+#[test]
+fn uhexen2_slices_a_long_frame() {
+    let mut clock = HostClock::default();
+    let (slices, frametime) = clock.adaptive(Look::Hexen2, 0.03);
+    assert_eq!((slices, frametime), (vec![0.03], 0.03));
+    let (slices, frametime) = clock.adaptive(Look::Hexen2, 0.05);
+    assert_eq!((slices, frametime), (vec![0.05], 0.05));
+    let (slices, frametime) = clock.adaptive(Look::Hexen2, 0.12);
+    assert_eq!(slices, vec![0.05, 0.05]);
+    assert!((frametime - 0.1).abs() < 1e-9, "{frametime}");
+    // The 0.02 left is the next frame's: a frame comes 1/72 after the time handed back.
+    let next = after(&mut clock, 0.0, Look::Hexen2, DEFAULTS).unwrap();
+    assert!((next - 0.02).abs() < 1e-6, "{next}");
+    let (slices, frametime) = clock.adaptive(Look::Hexen2, 2.0);
+    assert_eq!((slices, frametime), (vec![0.05], 2.0));
+    let (slices, frametime) = clock.adaptive(Look::Hexen2, f64::NAN);
+    assert_eq!(slices.len(), 1);
+    assert!(frametime.is_nan());
+    let (slices, frametime) = clock.adaptive(Look::QuakeSpasm, 0.12);
+    assert_eq!((slices, frametime), (vec![0.12], 0.12));
+}

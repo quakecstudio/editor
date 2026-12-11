@@ -26,7 +26,7 @@ use qs_bsp::{
     BSP_LIGHTDATA_BYTES, Bsp, BspVersion, Face, Lit, SURF_DRAWSKY, SURF_DRAWTILED, SURF_DRAWTURB,
     Texinfo,
 };
-use qs_client::DynamicLight;
+use qs_client::{DynamicLight, LightKind};
 use qs_wad::texture::{Palette as WadPalette, PaletteIndex};
 
 use crate::alias::rotate_for_entity;
@@ -52,6 +52,8 @@ const LIGHT_SHIFT: u32 = 7;
 /// `blocklights[t*smax + s] += (rad - dist)*256`: a dynamic light's share of a texel is in
 /// the same 8.8 units as a style's (REND-7.2).
 const DLIGHT_SCALE: f32 = 256.0;
+/// uHexen2's share of each channel in its grey lightmap texel (H2-28.2).
+const UHEXEN2_GREY: f32 = 0.33;
 /// `blocklights[i] = 255*256` for a map with no light data (REND-1.5).
 const FULL_BRIGHT_SUM: u32 = 255 * 256;
 /// The world units of one lightmap texel, `s*16` (REND-7.2).
@@ -297,10 +299,11 @@ impl Palette {
         surface: Option<Surface>,
         (look, files): (Look, Option<TextureFiles<'_>>),
     ) -> (Image, Option<[Image; 2]>) {
-        // REND-13.28: an image on the search path replaces the texture in QuakeSpasm's look.
+        // REND-13.28: an image on the search path replaces the texture in QuakeSpasm's look;
+        // H2-28.2: uHexen2's loads none.
         let found = match look {
             Look::QuakeSpasm => files.and_then(|files| files.replacement(texture)),
-            Look::GlQuake => None,
+            Look::GlQuake | Look::Hexen2 => None,
         };
         match found {
             Some(Replacement::Warp(image)) => return (image, None),
@@ -339,7 +342,8 @@ impl Palette {
             (BspVersion::Quake64, _) => self.quake64_sky_layers(texture),
             (
                 BspVersion::Bsp29 | BspVersion::Bsp2Psb | BspVersion::Bsp2 | BspVersion::Valve,
-                Look::GlQuake,
+                // H2-28.2: uHexen2's `R_InitSky` is GLQuake's.
+                Look::GlQuake | Look::Hexen2,
             ) => self.sky_layers(texture),
             (
                 BspVersion::Bsp29 | BspVersion::Bsp2Psb | BspVersion::Bsp2 | BspVersion::Valve,
@@ -1764,9 +1768,10 @@ impl PlacedLight {
     ) -> Vec<[u8; 3]> {
         let [smax, tmax] = self.size;
         let size = smax.saturating_mul(tmax);
-        // "set to full bright if no light data" skips the dynamic lights too.
+        // "set to full bright if no light data" skips the dynamic lights too; its 255*256 is
+        // 255 but in uHexen2's grey (H2-28.2).
         if self.light == FaceLight::Full {
-            return vec![[255; 3]; size];
+            return vec![Colour::Grey.texels([FULL_BRIGHT_SUM; 3], light); size];
         }
         let (mut sums, colour) = self.light.sums(size, styles);
         for (i, light) in lights.iter().take(REND_MAX_DLIGHTS).enumerate() {
@@ -1775,9 +1780,7 @@ impl PlacedLight {
             }
             self.add_dynamic_light(light, &mut sums);
         }
-        sums.iter()
-            .map(|sum| sum.map(|channel| colour.texel(channel, light)))
-            .collect()
+        sums.iter().map(|&sum| colour.texels(sum, light)).collect()
     }
 
     /// Whether `light` comes near enough to the face to light it, as QuakeSpasm's
@@ -1848,8 +1851,15 @@ impl PlacedLight {
                     // REND-7.8: each channel by the light's colour, "`cred =
                     // cl_dlights[lnum].color[0] * 256.0f;`", 256 for white as GLQuake's.
                     for (channel, color) in sum.iter_mut().zip(light.color) {
-                        let add = truncate_u32((rad - dist) * (color * DLIGHT_SCALE));
-                        *channel = channel.wrapping_add(add);
+                        let share = (rad - dist) * (color * DLIGHT_SCALE);
+                        *channel = match light.kind {
+                            LightKind::Bright => channel.wrapping_add(truncate_u32(share)),
+                            // H2-20.6: "`bl[0] -= (int)(((brightness * cred) < bl[0]) ?
+                            // (brightness * cred) : bl[0]);`", down to none.
+                            LightKind::Dark => {
+                                channel.wrapping_sub(truncate_u32(share.min(f32_of_u32(*channel))))
+                            }
+                        };
                     }
                 }
             }
@@ -1908,6 +1918,14 @@ fn truncate_u32(value: f32) -> u32 {
 
 #[expect(
     clippy::cast_precision_loss,
+    reason = "spec H2-20.6: `(brightness * cred) < bl[0]` converts the unsigned sum to float"
+)]
+const fn f32_of_u32(value: u32) -> f32 {
+    value as f32
+}
+
+#[expect(
+    clippy::cast_precision_loss,
     reason = "a texel distance in units, far below f32's exact range"
 )]
 const fn f32_of_i32(value: i32) -> f32 {
@@ -1915,6 +1933,22 @@ const fn f32_of_i32(value: i32) -> f32 {
 }
 
 impl Colour {
+    /// A texel from its channels' sums in `look`, shifted as `overbright` says. H2-28.2:
+    /// uHexen2's RGBA lightmap, with `gl_coloredlight` 0, is grey: each channel shifted and
+    /// capped, then "`t = (int) ((float)q * 0.33f + (float)s * 0.33f + (float)r * 0.33f);`"
+    /// in red, blue, green order, at most 252, so its "`if (t > 255)`" never holds.
+    fn texels(self, sum: [u32; 3], light: (Look, Overbright)) -> [u8; 3] {
+        match light.0 {
+            Look::Hexen2 => {
+                let [q, r, s] = sum.map(|channel| f32::from(self.texel(channel, light)));
+                let t = truncate_i32(q * UHEXEN2_GREY + s * UHEXEN2_GREY + r * UHEXEN2_GREY);
+                let grey = u8::try_from(t).unwrap_or(u8::MAX);
+                [grey, grey, grey]
+            }
+            Look::GlQuake | Look::QuakeSpasm => sum.map(|channel| self.texel(channel, light)),
+        }
+    }
+
     /// One channel's texel from its sum in `look`, shifted as `overbright` says.
     fn texel(self, sum: u32, (look, overbright): (Look, Overbright)) -> u8 {
         match (look, self) {
@@ -1925,8 +1959,9 @@ impl Colour {
                 u8::try_from(t.min(255).rem_euclid(256)).unwrap_or(u8::MAX)
             }
             // REND-6.4: QuakeSpasm shifts the unsigned sum and caps it at 255; REND-13.19: by
-            // 8 with `gl_overbright`, grey or coloured.
-            (Look::GlQuake, Self::Lit) | (Look::QuakeSpasm, _) => {
+            // 8 with `gl_overbright`, grey or coloured; H2-28.2: uHexen2's RGBA lightmap by 7,
+            // "`q >>= 7;`" and "`if (q > 255) q = 255;`".
+            (Look::GlQuake, Self::Lit) | (Look::QuakeSpasm | Look::Hexen2, _) => {
                 u8::try_from(sum >> overbright.light_shift()).unwrap_or(u8::MAX)
             }
         }

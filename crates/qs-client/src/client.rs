@@ -68,7 +68,7 @@ use crate::models::{FrameInfo, ModelInfo, ModelKind, Models, Random, flags};
 use crate::particles::hexen2::Hexen2ParticleError;
 use crate::particles::{EXPLOSION_PARTICLES, PART_GRAVITY, Particles, Trail, TrailSpacing};
 use crate::scene::{
-    DrawLooks, DynamicLight, EntitySlot, ParticleTexture, PoseBlend, Scene, SceneEntity,
+    DrawLooks, DynamicLight, EntitySlot, LightKind, ParticleTexture, PoseBlend, Scene, SceneEntity,
     SceneParticle, StyleRates, WHITE_LIGHT, Wearing,
 };
 use crate::screen::{
@@ -823,6 +823,7 @@ struct DLight {
     minlight: f32,
     key: i32,
     color: [f32; 3],
+    kind: LightKind,
 }
 
 /// A beam, `beam_t` (CLIENT-6.2).
@@ -2060,6 +2061,7 @@ impl Client {
                     radius: l.radius,
                     minlight: l.minlight,
                     color: l.color,
+                    kind: l.kind,
                 })
                 .collect(),
             particles: self.hexen2.as_deref().map_or_else(

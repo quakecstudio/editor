@@ -212,3 +212,17 @@ fn quakeworld_has_its_eight_slots() {
         qc_progs::Game::Quake
     );
 }
+
+// spec H2-28.1: with no --look Hexen II is drawn in uHexen2's look and Quake and QuakeWorld in
+// QuakeSpasm's; --look uhexen2 chooses it for any game
+#[test]
+fn each_game_has_its_own_look() {
+    use super::{GameDefinition, LookArg};
+    use qs_render::Look;
+    assert_eq!(GameDefinition::Hexen2.look(), Look::Hexen2);
+    assert_eq!(GameDefinition::Quake.look(), Look::QuakeSpasm);
+    assert_eq!(GameDefinition::QuakeWorld.look(), Look::QuakeSpasm);
+    let args = parse(&["--look", "uhexen2"]).unwrap();
+    assert_eq!(args.look.map(LookArg::look), Some(Look::Hexen2));
+    assert_eq!(parse(&[]).unwrap().look, None);
+}
