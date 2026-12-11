@@ -741,8 +741,10 @@ names; the sizes and MD5 checksums in the comments beside `pakdata`, `demo_pakda
 
 **Source:** `common/bspfile.h`, `MAX_MAP_HULLS`, `dmodel_t`; `engine/h2shared/sv_model.c`,
 `Mod_LoadSubmodels`, `Mod_MakeHulls`, `Mod_LoadBrushModel`, `Mod_LoadModel`;
-`engine/h2shared/gl_model.c`, `Mod_LoadAliasModel`, `Mod_LoadAliasFrame`, `Mod_LoadAliasGroup`,
-`R_AliasTransformVector`, `Mod_LoadSpriteModel`; `engine/h2shared/pr_cmds.c`,
+`engine/h2shared/gl_model.c`, `Mod_LoadAliasModel`, `Mod_LoadAliasModelNew`,
+`Mod_LoadAliasFrame`, `Mod_LoadAliasGroup`, `R_AliasTransformVector`, `Mod_LoadSpriteModel`;
+`common/genmodel.h`, `RAPOLYHEADER`, `ALIAS_NEWVERSION`, `newmdl_t`, `dnewtriangle_t`;
+`engine/h2shared/gl_mesh.c`, `StripLength`; `engine/h2shared/pr_cmds.c`,
 `PF_precache_model`, `PF_setpuzzlemodel` (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`).
 
 | Offset | Size | Type | Field |
@@ -795,6 +797,40 @@ names; the sizes and MD5 checksums in the comments beside `pakdata`, `demo_pakda
   server, h2ded, built with `SERVERONLY`, loads only brush models (`sv_model.c`'s
   `Mod_LoadModel` calls `Mod_LoadBrushModel` alone, and the precache builtins skip
   `Mod_ForName`), so there an alias model's entity is sized (0, 0, 0) to (0, 0, 0).
+- **H2-10.6** Hexen II reads a second alias format beside id's: `Mod_LoadModel` dispatches on
+  the first word, "`case RAPOLYHEADER: Mod_LoadAliasModelNew (mod, buf); break;`" beside
+  "`case IDPOLYHEADER: Mod_LoadAliasModel (mod, buf);`", where `genmodel.h` has "`#define
+  RAPOLYHEADER (('O'<<24)+('P'<<16)+('A'<<8)+'R')`", the bytes `RAPO`. Its version is
+  "`#define ALIAS_NEWVERSION 50`", refused otherwise with "`%s has wrong version number (%i
+  should be %i)`". Its header, `newmdl_t`, is id's `mdl_t` (MDL-1) followed by "`int
+  num_st_verts;`", 88 bytes. The mission pack's models are in this format (100 of
+  `portals/pak3.pak`'s 108). Quake's engine reads only `IDPO`.
+- **H2-10.7** `Mod_LoadAliasModelNew` reads `num_st_verts` texture coordinates, not
+  `numverts`: "`pheader->version = LittleLong (pinmodel->num_st_verts); //hide num_st in
+  version`", then "`for (i = 0; i < pheader->version; i++)`" over the `stvert_t`s, and the
+  triangles start after them, "`pintriangles = (dnewtriangle_t *)&pinstverts[pheader->version];`".
+  The count is not checked: below 0 reads no coordinates and puts the triangles over the
+  header, and over `MAXALIASVERTS` (2000) writes past "`stvert_t stverts[MAXALIASVERTS];`".
+  We refuse both as undefined: a count below 0 always, one over 2000 where id's limits are
+  checked (MDL-6).
+- **H2-10.8** A `dnewtriangle_t` is "`int facesfront; unsigned short vertindex[3]; unsigned
+  short stindex[3];`", each index read with "`LittleShort (pintriangles[i].vertindex[j])`" and
+  "`LittleShort (pintriangles[i].stindex[j])`" into `gl_model.h`'s `mtriangle_t`, whose
+  "`unsigned short vertindex[3]; unsigned short stindex[3];`" keep it unsigned, so 0xffff is
+  65535. A triangle names its texture coordinate apart from its vertex; id's format's loader
+  sets "`triangles[i].stindex[j] = triangles[i].vertindex[j];`", and the mesh builder reads
+  `stindex` for the skin's s and t in both (`StripLength`, "`stripstverts[0] =
+  last->stindex[(startv)%3];`"). An index not below `num_st_verts` is not checked and reads
+  past the coordinates; we refuse it as undefined.
+- **H2-10.9** Hexen II's loaders check an alias model's header in their own order, the same in
+  both: after the version, "`if (pheader->skinheight > MAX_SKIN_HEIGHT)`", "`if
+  (pheader->numverts <= 0)`", "`if (pheader->numverts > MAXALIASVERTS)`", "`if
+  (pheader->numtris <= 0)`" and "`if (numframes < 1) Sys_Error ("%s: Invalid # of frames:
+  %d", __thisfunc__, numframes);`", before the skins, where id's checks the frames after the
+  triangles (MDL-1.4). Neither has id's `skinwidth & 3` check, so a skin width not a multiple
+  of 4 loads. id's format's indices are stored as `mtriangle_t`'s, "`triangles[i].vertindex[j]
+  = (unsigned short)LittleLong (pintriangles[i].vertindex[j]);`", the `int` truncated to its
+  low 16 bits. Quake's loader keeps MDL-1.4's checks and order.
 
 ### Constants
 
@@ -808,6 +844,9 @@ names; the sizes and MD5 checksums in the comments beside `pakdata`, `demo_pakda
 | `BSP_H2_HULL5_MINS`, `BSP_H2_HULL5_MAXS` | (-48, -48, -50), (48, 48, 50) | `engine/h2shared/sv_model.c`, `Mod_MakeHulls` |
 | `MDL_H2_BOUNDS_START` | 32768 | `engine/h2shared/gl_model.c`, `Mod_LoadAliasModel` |
 | `MDL_H2_BOUNDS_MARGIN` | 10 | `engine/h2shared/gl_model.c`, `Mod_LoadAliasModel` |
+| `MDL_H2_MAGIC` | `RAPO` | `common/genmodel.h`, `RAPOLYHEADER` |
+| `MDL_H2_VERSION` | 50 | `common/genmodel.h`, `ALIAS_NEWVERSION` |
+| `MDL_H2_HEADER_SIZE` | 88 | `common/genmodel.h`, `sizeof(newmdl_t)` |
 
 ## H2-11 The world
 
@@ -983,7 +1022,8 @@ values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything e
 `entity_state_t`; `engine/h2shared/msg_io.c`, `MSG_WriteCoord`, `MSG_WriteAngle`,
 `MSG_WriteAngle16`; `engine/hexen2/sv_main.c`, `SV_CreateBaseline`, `SV_ConnectClient`,
 `SV_SaveSpawnparms`, `SV_SendServerinfo`, `SV_GetLevelname`, `SV_Init`, `SV_SpawnServer`;
-`engine/hexen2/host_cmd.c`, `Host_Spawn_f`, `Host_Class_f`; `engine/hexen2/sv_user.c`,
+`engine/hexen2/host_cmd.c`, `Host_Spawn_f`, `Host_Class_f`; `engine/h2shared/pr_edict.c`,
+`PR_LoadProgs`; `engine/hexen2/sv_user.c`,
 `SV_ReadClientMessage`; `engine/hexen2/cl_main.c`, `CL_SignonReply`, `CL_ClearState`;
 `engine/hexen2/sv_main.c`, `SV_PrepareClientEntities`, `SV_ModelIndex`,
 `SV_SendClientDatagram`; `engine/hexen2/cl_parse.c`, `CL_ParseServerMessage`,
@@ -1263,6 +1303,14 @@ values (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Everything e
   `CL_SignonReply` sends the new `_cl_playerclass` to a client `SV_ConnectClient` cleared. The
   setting is written as `%f` writes it. Source: sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03,
   `engine/hexen2/host_cmd.c`, `Host_Class_f`.
+- **H2-13.19** Loading a progs with the `cl_playerclass` global, the mission pack's 1.12
+  (H2-1.3), writes the class setting into it: `PR_LoadProgs` ends, outside `SERVERONLY`, with
+  "`// set the cl_playerclass value after sv_globals has been created`" "`if
+  (sv_globals.cl_playerclass) *sv_globals.cl_playerclass = cl_playerclass.value;`".
+  `SV_SpawnServer` loads the progs before it reads the map's entities, so `worldspawn` sees
+  the class: the mission pack's `world.hc` stops the map with "`You must choose a
+  playerclass!`" when it is 0. A 1.11 progs has no such global, and nothing is written.
+
 ## H2-14 Monster movement and the world's builtins
 
 **Source:** `engine/hexen2/sv_move.c`, `SV_CheckBottom`, `set_move_trace`, `SV_movestep`,
@@ -2592,3 +2640,41 @@ Quake's (VIEW-1 to VIEW-6) but where it reads the player's edict as `svc_update_
 | `ART_INVINCIBILITY`, `ART_INVISIBILITY` | 2, 8 | `engine/hexen2/quakedef.h` |
 | `ARTFLAG_FROZEN`, `ARTFLAG_STONED`, `ARTFLAG_DIVINE_INTERVENTION` | 128, 256, 512 | `engine/hexen2/quakedef.h` |
 | `crosshaircolor` | 75 | `engine/hexen2/view.c` |
+
+## H2-26 The host's start
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`,
+`engine/hexen2/host.c` (`Host_Init`) and `gamecode/res/h2/hexen.rc`. Our host's own files are
+INPUT-3 and INPUT-4's; these statements say where Hexen II's differ.
+
+- **H2-26.1** Hexen II's host starts by running `hexen.rc`, not `quake.rc`: `Host_Init` has
+  "`if (cls.state != ca_dedicated) { Cbuf_InsertText ("exec hexen.rc\n");`". The host runs it
+  where INPUT-3.7 runs `exec quake.rc`. The script is the game directory's: Hexen II ships it
+  as a loose `Hexen.rc` in `data1`, found whatever its case (FS-3.7), which runs "`exec
+  default.cfg`", "`exec config.cfg`", "`exec autoexec.cfg`", "`menu_main`" and "`stuffcmds`" in
+  that order, as uHexen2's `gamecode/res/h2/hexen.rc` does; the mission pack's own
+  `portals/hexen.rc` runs `menu_main` last, after `stuffcmds`. A windowed host so opens the
+  main menu at its start.
+- **H2-26.2** Hexen II's configuration is a file of its own, `quakec-engine-hexen2.cfg` in the
+  host's config directory (INPUT-4.5), `config.cfg` to its console. A configuration is one
+  game's bindings and settings: Hexen II's `default.cfg` binds commands Quake's console does
+  not have (`+crouch`, `invuse`, `+showinfo`), and a file shared with Quake would hand each
+  game the other's `unbindall` and bindings.
+- **H2-26.3** Under a look with a native 2D layer (INPUT-3.5), Hexen II's `default.cfg` is the
+  game's own followed by the host's bindings: "`bind w +forward`", "`bind s +back`", "`bind a
+  +moveleft`", "`bind d +moveright`", "`bind e +moveup`", "`bind z +movedown`", "`bind SPACE
+  +jump`", "`bind c +crouch`", "`bind MOUSE1 +attack`" and "`+mlook`". They take the keys the
+  game's file binds otherwise ("`bind a +lookup`", "`bind d +moveup`", "`bind z +lookdown`",
+  "`bind c +movedown`", "`bind SPACE +crouch`"), as QuakeSpasm's look moves Quake's movement
+  to W, A, S and D (INPUT-3.5); mouse look stands for the two look keys, and rising and
+  sinking keep a key each. Every other binding of the game's stays: the arrows, the
+  inventory, the weapons, the status bar's keys and `\`'s "`impulse 44`", which drops an item.
+  Under GLQuake's look the game's `default.cfg` is read alone.
+- **H2-26.4** Hexen II's menu is not ported, and the host draws no menu for it: Quake's, which
+  reads pictures Hexen II's paks do not have (`gfx/mainmenu.lmp`), would take the keys with
+  nothing on the screen. So with Hexen II the menu commands (`togglemenu`, `menu_main`,
+  `menu_singleplayer`, `menu_load`, `menu_save`, `menu_options`, `help`, `menu_quit`), the
+  `menu_main` of `hexen.rc` (H2-26.1) included, and Escape in the game leave the keys where they
+  are; Escape from the console still closes it (MENU-1.1). This is a divergence from uHexen2,
+  whose `M_ToggleMenu_f` and `M_Menu_Main_f` open its own menu, and it lasts until that menu
+  is ported.

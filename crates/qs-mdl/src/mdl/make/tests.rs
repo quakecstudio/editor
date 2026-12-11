@@ -24,10 +24,7 @@ fn pyramid(tip: [f32; 3]) -> Vec<[f32; 3]> {
 }
 
 fn shape(poses: Vec<PoseEntry>) -> Shape {
-    let front = |vertindex: [usize; 3]| Triangle {
-        facesfront: MDL_DT_FACES_FRONT,
-        vertindex,
-    };
+    let front = |vertindex: [usize; 3]| Triangle::id(MDL_DT_FACES_FRONT, vertindex);
     Shape {
         skin_width: 4,
         skin_height: 2,
@@ -163,14 +160,8 @@ fn positions_pack_into_bytes() {
     // A model with no extent on an axis has no step there: every vertex packs to 0 on it.
     let flat = Shape {
         triangles: vec![
-            Triangle {
-                facesfront: MDL_DT_FACES_FRONT,
-                vertindex: [0, 1, 2],
-            },
-            Triangle {
-                facesfront: MDL_DT_FACES_FRONT,
-                vertindex: [0, 2, 3],
-            },
+            Triangle::id(MDL_DT_FACES_FRONT, [0, 1, 2]),
+            Triangle::id(MDL_DT_FACES_FRONT, [0, 2, 3]),
         ],
         stverts: vec![
             StVert {

@@ -30,7 +30,7 @@ use qs_sim::keys::{Bindings, K_ESCAPE, key_name};
 use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
 
 use crate::Error;
-use crate::args::Args;
+use crate::args::{Args, GameMenu};
 use crate::audio::Audio;
 use crate::bridge::Bridge;
 use crate::clock::{ClockSettings, FramePace, HostClock};
@@ -38,8 +38,8 @@ use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos, Started};
 use crate::game::{Eye, Game, HostAction, PendingSwap, Placement, Screen};
 use crate::keys::{
-    MouseLook, config_path, configuration, focus, keynum, modifier_keys, mouse_key, mouse_motion,
-    runs_binding, wheel_key,
+    MouseLook, configuration, focus, keynum, modifier_keys, mouse_key, mouse_motion, runs_binding,
+    wheel_key,
 };
 use crate::load::{Acted, ClientLink, Describer, Loaded, Rand, Startup, WorldMesh};
 use crate::map_bsp::MapBsp;
@@ -246,6 +246,7 @@ impl Viewer {
             state.clone(),
             wgpu::TextureFormat::Depth32Float,
         )));
+        let config_file = args.definition.config_path();
         let mut viewer = Self {
             state: state.clone(),
             shell,
@@ -289,7 +290,7 @@ impl Viewer {
             input: Input::new(),
             motion: [0.0; 2],
             modifiers: egui::Modifiers::NONE,
-            config_file: config_path(),
+            config_file,
             seats: Vec::new(),
             loading: Loading::Idle,
         };
@@ -1074,6 +1075,8 @@ impl Viewer {
                             self.dest = self.console.toggle(self.dest, Connection::Connected)
                         }
                         KeyDest::Menu => self.menu_key(MenuKey::Escape),
+                        // H2-26.4: no menu yet for Hexen II.
+                        KeyDest::Game if self.args.definition.menu() == GameMenu::Unported => {}
                         KeyDest::Game => self.dest = self.menu.toggle(self.dest),
                     }
                 }
@@ -1306,6 +1309,19 @@ impl Viewer {
                 // `M_ToggleMenu_f`: from the console, the console's toggle (MENU-1.1).
                 ClientCommand::ToggleMenu if self.dest == KeyDest::Console => {
                     self.console.toggle(self.dest, Connection::Connected)
+                }
+                // H2-26.4: with no menu for the game, every menu command leaves the keys be.
+                ClientCommand::ToggleMenu
+                | ClientCommand::MenuMain
+                | ClientCommand::MenuSinglePlayer
+                | ClientCommand::MenuLoad
+                | ClientCommand::MenuSave
+                | ClientCommand::MenuOptions
+                | ClientCommand::Help
+                | ClientCommand::MenuQuit
+                    if self.args.definition.menu() == GameMenu::Unported =>
+                {
+                    self.dest
                 }
                 ClientCommand::ToggleMenu => self.menu.toggle(self.dest),
                 ClientCommand::MenuMain => self.menu.main(),
@@ -1941,7 +1957,7 @@ impl GameView {
             // started with `-bridge` does (BRIDGE-3.1), on this level and each later one.
             args.bridge = Some(std::path::PathBuf::from(PIPES));
         }
-        let loaded = args.first_map(Startup::QuakeRc)?;
+        let loaded = args.first_map(Startup::Script)?;
         let bridge = link.map(|(read, write)| Bridge::over(read, write));
         Ok(Self {
             viewer: Viewer::new(args, loaded, bridge, state, Shell::Panel),

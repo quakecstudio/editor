@@ -52,6 +52,15 @@ impl<'a, E> Cursor<'a, E> {
         le_i32(word, 0).ok_or_else(|| (self.truncated)(pos))
     }
 
+    /// The next little-endian unsigned 16-bit integer, as an `unsigned short` keeps it.
+    pub(crate) fn ushort(&mut self) -> Result<u16, E> {
+        let pos = self.pos;
+        match *self.take(2)? {
+            [low, high] => Ok(u16::from_le_bytes([low, high])),
+            _ => Err((self.truncated)(pos)),
+        }
+    }
+
     /// The next 32-bit float.
     pub(crate) fn float(&mut self) -> Result<f32, E> {
         Ok(f32::from_bits(self.int()?.cast_unsigned()))

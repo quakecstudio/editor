@@ -950,14 +950,13 @@ impl World {
         world.set_global("coop", Slot::from_f32(coop));
         // H2-13.8: `*sv_globals.randomclass = randomclass.value;`.
         if game == Game::Hexen2 {
-            let randomclass = world
-                .builtins
-                .mock
-                .engine()
-                .cvars
-                .value("randomclass")
-                .unwrap_or(0.0);
+            let cvars = &world.builtins.mock.engine().cvars;
+            let randomclass = cvars.value("randomclass").unwrap_or(0.0);
+            let playerclass = cvars.value("_cl_playerclass").unwrap_or(0.0);
             world.set_global("randomclass", Slot::from_f32(randomclass));
+            // H2-13.19: `PR_LoadProgs`'s "`*sv_globals.cl_playerclass =
+            // cl_playerclass.value;`", for a progs that has the global.
+            world.set_global("cl_playerclass", Slot::from_f32(playerclass));
             // H2-16.1: `*sv_globals.startspot = PR_SetEngineString(sv.startspot);`.
             let startspot = world.make_string(world.startspot.clone().into_bytes());
             world.set_global("startspot", Slot::from_i32(startspot));

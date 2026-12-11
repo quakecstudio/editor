@@ -340,10 +340,7 @@ impl Mesh {
             if pairs.len() > most {
                 return Err(MeshError::Vertices);
             }
-            faces.push(Triangle {
-                facesfront: MDL_DT_FACES_FRONT,
-                vertindex,
-            });
+            faces.push(Triangle::id(MDL_DT_FACES_FRONT, vertindex));
         }
         let at = |part: f32, pixels: i32| {
             let last = side(pixels.saturating_sub(1)).max(0.0);

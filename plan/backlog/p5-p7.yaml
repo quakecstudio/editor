@@ -4445,3 +4445,31 @@ groups:
     verify:
     - cargo nextest run -p qc-sema -p qc-codegen -p qc-preproc -p qs-tests
     - cargo xtask oracles gmqcc
+  - key: L-122
+    title: Portal of Praevus starts and plays in the preview host
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-2
+    - FND-1
+    depends: []
+    summary: |
+      Found on 2026-12-11 playing the mission pack after #1259, in four steps. First, `quakec-engine --definition hexen2 keep1 -- -portals` stopped with "a spawn function failed: You must choose a playerclass!, in worldspawn": the mission pack's progs (v1.12, CRC 26905) has the system global `cl_playerclass` (H2-1.3), and uHexen2 (sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03) writes it in `PR_LoadProgs` (`engine/h2shared/pr_edict.c`), "`if (sv_globals.cl_playerclass) *sv_globals.cl_playerclass = cl_playerclass.value;`". qs-sim already wrote it in `Host_Loadgame_f`'s place (H2-16.8) and `Host_Class_f`'s (H2-13.18), not at load. Second, the client stopped with "Model models/ball.mdl not found": 100 of `portals/pak3.pak`'s 108 models are Raven's `RAPO` format (`Mod_LoadAliasModelNew`, `common/genmodel.h`), which qs-mdl did not read. Third, in the window W, A, S, D and the mouse did nothing: the host ran `exec quake.rc` for every game, so Hexen II's `hexen.rc` and `default.cfg` never ran, and on exit it wrote a configuration with `unbindall` and no bindings into the one `quakec-engine.cfg` every game shares. Fourth, Escape opened Quake's menu, whose pictures Hexen II does not have, so the game paused under a menu nothing drew; Hexen II's own menu is not ported.
+    environment: |
+      macOS, main at ed5508f1, a GOG Hexen II install with the mission pack's `portals` directory beside `data1`
+    deliverable:
+    - 'crates/qs-sim: `PR_LoadProgs`''s write of `cl_playerclass`, only when the progs has the global'
+    - 'crates/qs-mdl: the `RAPO` alias format under Hexen II''s rules, each triangle with its own texture coordinate indices, and both formats checked as uHexen2''s loaders check them; qs-render, qs-sim and qs-game read models by the game''s rules'
+    - 'crates/qs-game: each game''s startup script (`exec hexen.rc` for Hexen II) and configuration file, Hexen II''s `default.cfg` with the host''s movement and mouse look over the game''s bindings, and no menu for Hexen II until its own is ported'
+    - 'docs/spec/hexen2.md: H2-10.6 to H2-10.9, H2-13.19 and H2-26, quoting uHexen2 and the shipped files; docs/spec/engine/input.md: INPUT-4.4 replaced by INPUT-4.5, a configuration file per game'
+    acceptance:
+    - 'A qs-sim test that a 1.12 progs reads `_cl_playerclass` in `cl_playerclass` before worldspawn, and a 1.11 progs, which has no such global, loads as before'
+    - 'qs-mdl tests that Hexen II''s rules read `RAPO` version 50 and Quake''s refuse it, that `num_st_verts` coordinates are read and a bad count refused, and that a triangle''s texture coordinate indices are its own'
+    - 'qs-mdl tests that Hexen II''s rules check `numframes` before the skins, accept a skin width not a multiple of 4 and keep indices as unsigned shorts, in both formats'
+    - 'qs-game tests of each game''s startup script, configuration file and menu, and of Hexen II''s `default.cfg` as the game''s followed by the host''s bindings'
+    - 'Recorded result: the mission pack''s `keep1` starts and renders in the preview host with `-portals`'
+    verify:
+    - cargo nextest run -p qs-sim -p qs-mdl -p qs-render -p qs-game -p qs-tests

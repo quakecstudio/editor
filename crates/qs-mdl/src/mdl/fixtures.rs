@@ -55,6 +55,16 @@ pub(crate) struct MdlSpec {
     pub(crate) stverts: Vec<[i32; 3]>,
     pub(crate) triangles: Vec<[i32; 4]>,
     pub(crate) frames: Vec<EntrySpec>,
+    /// Raven's newer layout (H2-10.6), or id's when `None`.
+    pub(crate) raven: Option<RavenSpec>,
+}
+
+/// What Raven's layout adds: `num_st_verts`, the stverts' count when `None`, and each
+/// triangle's texture coordinate indices; its vertex indices are written as shorts.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RavenSpec {
+    pub(crate) num_st_verts: Option<i32>,
+    pub(crate) stindex: Vec<[i32; 3]>,
 }
 
 pub(crate) fn frame(
@@ -89,6 +99,7 @@ impl Default for MdlSpec {
             counting_skin: true,
             stverts: vec![[0, 0, 0], [0x20, 1, 2], [0, 3, 1]],
             triangles: vec![[1, 0, 1, 2]],
+            raven: None,
             frames: vec![
                 EntrySpec::Single(frame(
                     b"stand1",
@@ -136,6 +147,22 @@ fn put_frame(out: &mut Vec<u8>, frame: &FrameSpec) {
 }
 
 impl MdlSpec {
+    /// The base vector in Raven's layout: three vertices, four texture coordinates, and the
+    /// triangle's corners on coordinates 3, 1 and 2.
+    pub(crate) fn raven() -> Self {
+        Self {
+            magic: *b"RAPO",
+            version: 50,
+            numverts: Some(3),
+            stverts: vec![[0, 0, 0], [0x20, 1, 2], [0, 3, 1], [0, 2, 0]],
+            raven: Some(RavenSpec {
+                num_st_verts: None,
+                stindex: vec![[3, 1, 2]],
+            }),
+            ..Self::default()
+        }
+    }
+
     /// The file's bytes.
     pub(crate) fn build(&self) -> Vec<u8> {
         let mut out = self.magic.to_vec();
@@ -165,6 +192,14 @@ impl MdlSpec {
         put(&mut out, 1);
         put(&mut out, self.flags);
         put_f32(&mut out, self.size.unwrap_or(11.0));
+        if let Some(raven) = &self.raven {
+            put(
+                &mut out,
+                raven
+                    .num_st_verts
+                    .unwrap_or_else(|| count(self.stverts.len())),
+            );
+        }
         let size =
             usize::try_from(self.skinwidth.max(0).saturating_mul(self.skinheight.max(0))).unwrap();
         for skin in &self.skins {
@@ -194,9 +229,17 @@ impl MdlSpec {
                 put(&mut out, *value);
             }
         }
-        for triangle in &self.triangles {
-            for value in triangle {
-                put(&mut out, *value);
+        for (at, triangle) in self.triangles.iter().enumerate() {
+            let [facesfront, corners @ ..] = *triangle;
+            put(&mut out, facesfront);
+            match &self.raven {
+                None => corners.iter().for_each(|value| put(&mut out, *value)),
+                Some(raven) => {
+                    let short = |value: i32| u16::try_from(value & 0xffff).unwrap().to_le_bytes();
+                    for value in corners.into_iter().chain(raven.stindex[at]) {
+                        out.extend_from_slice(&short(value));
+                    }
+                }
             }
         }
         for entry in &self.frames {

@@ -13,6 +13,7 @@
 //! chosen origin, the colour shade, the translucency and the players' class colours.
 
 use qs_client::DrawLooks;
+use qs_mdl::mdl::MdlRules;
 
 use qs_client::ClassSkin;
 
@@ -219,6 +220,15 @@ impl Turn {
 }
 
 impl SkinUpload {
+    /// Whose loader reads the game's alias models: Hexen II's reads Raven's newer format
+    /// too (H2-10.6).
+    pub(crate) const fn rules(self) -> MdlRules {
+        match self {
+            Self::Quake => MdlRules::Quake,
+            Self::Hexen2 { .. } => MdlRules::Hexen2,
+        }
+    }
+
     /// How a model of `flags` has its skins uploaded: `Mod_LoadAllSkins`' "`if (mdl_flags &
     /// EF_TRANSPARENT) ... else if (mdl_flags & EF_HOLEY) ... else if (mdl_flags &
     /// EF_SPECIAL_TRANS)`" in Hexen II; plain in Quake.

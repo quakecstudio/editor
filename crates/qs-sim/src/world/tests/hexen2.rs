@@ -7,6 +7,7 @@
     reason = "test code: the flags are compared exactly"
 )]
 
+use qc_edict::system::SystemDefs;
 use qc_vm::ErrorKind;
 use qs_bsp::BspFormat;
 
@@ -646,6 +647,36 @@ fn hexen2_runs_the_bars_commands() {
         ClientCommand::HEXEN2[0].1,
         ClientCommand::Bar(BarCommand::ShowInfo)
     ));
+}
+
+// spec H2-13.19: the mission pack's progs, which has the cl_playerclass global, reads the
+// _cl_playerclass setting in it before worldspawn runs; 1.11's progs, which has not, loads as
+// before
+#[test]
+fn hexen2_writes_the_playerclass_global() {
+    let source = "void() worldspawn = { self.frags = cl_playerclass; };\n";
+    let options = |class: &str| LoadOptions {
+        settings: std::iter::once(("_cl_playerclass".to_owned(), class.to_owned())).collect(),
+        ..LoadOptions::default()
+    };
+    let v112 = |options| {
+        let progs = super::compile_hexen2_as(
+            SystemDefs::HEXEN2_V112,
+            qc_progs::H2_PROGS_V112_CRC,
+            &format!("{H2_BUILTINS}{source}"),
+        );
+        running_from(&hexen2_ledge(), progs, "", Vec::new(), options)
+    };
+    assert_eq!(v112(options("3")).world.float(0, "frags"), 3.0);
+    let run = v112(LoadOptions::default());
+    assert_eq!(
+        run.world.float(0, "frags"),
+        run.world.setting("_cl_playerclass").unwrap(),
+        "the setting's default"
+    );
+    let without = "void() worldspawn = { self.frags = 5; };\n";
+    let run = hexen2_with(&hexen2_ledge(), without, "", Vec::new(), options("3"));
+    assert_eq!(run.world.float(0, "frags"), 5.0);
 }
 
 // spec H2-13.8: Hexen II's skill is the setting truncated, its coop and deathmatch read as

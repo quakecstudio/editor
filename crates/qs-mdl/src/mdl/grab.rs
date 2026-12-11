@@ -357,10 +357,7 @@ impl Base {
             .zip(&self.front)
             .zip(&self.degenerate)
             .filter(|(_, degenerate)| !**degenerate)
-            .map(|((vertindex, front), _)| Triangle {
-                facesfront: i32::from(*front),
-                vertindex: *vertindex,
-            })
+            .map(|((vertindex, front), _)| Triangle::id(i32::from(*front), *vertindex))
             .collect()
     }
 }
