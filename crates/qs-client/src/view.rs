@@ -15,6 +15,7 @@ mod hexen2;
 pub use self::hexen2::{Camera, Hexen2View, Motion};
 
 use crate::client::{DynamicLightSettings, ModelIndex, Role};
+use crate::particles::hexen2::normalize_fast;
 use qc_builtins::math::{anglemod, makevectors, vector_normalize};
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 use qs_bsp::{BSP_CONTENTS_EMPTY, BSP_CONTENTS_LAVA, BSP_CONTENTS_SLIME, BSP_CONTENTS_SOLID};
@@ -302,6 +303,7 @@ impl CrosshairSettings {
             )]
             Dialect::QuakeWorld if settings.crosshair == CROSSHAIR_CROSS => {
                 Some(Crosshair::Cross {
+                    pixmap: CrossPixmap::QuakeWorld,
                     x: moved(cx.saturating_sub(CROSSHAIR_CROSS_OFFSET), dx),
                     y: moved(cy.saturating_sub(CROSSHAIR_CROSS_OFFSET), dy),
                     // `d_8to24table[(byte) crosshaircolor.value]`: the float converted to the
@@ -315,6 +317,7 @@ impl CrosshairSettings {
                 y: moved(cy.saturating_sub(CROSSHAIR_CHAR_OFFSET), dy),
                 ch: CROSSHAIR_CHAR,
             }),
+            Dialect::Hexen2 => settings.place_hexen2([moved(cx, dx), moved(cy, dy)]),
         }
     }
 }
@@ -512,9 +515,11 @@ pub enum Crosshair {
         /// The character, `'+'`.
         ch: u8,
     },
-    /// QuakeWorld's GL cross: the 8 by 8 `crosshair` texture drawn 16 by 16 from `(x - 4, y -
-    /// 4)`, its texels times palette colour `color`.
+    /// The GL cross: QuakeWorld's 8 by 8 `crosshair` texture, or Hexen II's pixmap, drawn 16
+    /// by 16 from `(x - 4, y - 4)`, its texels times palette colour `color`.
     Cross {
+        /// Whose texture.
+        pixmap: CrossPixmap,
         /// `x` of `glVertex2f (x - 4, y - 4)`.
         x: i32,
         /// `y` of it.
@@ -524,13 +529,35 @@ pub enum Crosshair {
     },
 }
 
-/// Which `view.c` builds the view (VIEW-5): Quake's or QuakeWorld's.
+/// Which `view.c` builds the view (VIEW-5, H2-25): Quake's, QuakeWorld's or Hexen II's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dialect {
     /// `WinQuake/view.c`.
     Quake,
     /// `QW/client/view.c`.
     QuakeWorld,
+    /// uHexen2's `engine/hexen2/view.c`.
+    Hexen2,
+}
+
+impl Dialect {
+    /// `V_ParseDamage`'s normalized direction of `v`: `VectorNormalize`'s, or Hexen II's
+    /// `VectorNormalizeFast`, of `Q_rsqrt` (H2-25.13).
+    fn normalize(self, v: [f32; 3]) -> [f32; 3] {
+        match self {
+            Self::Hexen2 => normalize_fast(v).0,
+            Self::Quake | Self::QuakeWorld => vector_normalize(v).0,
+        }
+    }
+}
+
+/// Whose cross texture `Draw_Crosshair` draws (VIEW-6.3, H2-25.14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CrossPixmap {
+    /// QuakeWorld's 8 by 8 `cs_data`, palette colour 254.
+    QuakeWorld,
+    /// uHexen2's 32 by 32 `cs_data` pixmap, white, its solid texels' alpha 224.
+    Hexen2,
 }
 
 /// What QuakeWorld's view reads of its client besides Quake's input (VIEW-5).
@@ -960,7 +987,7 @@ impl ViewState {
     /// `V_ParseDamage`'s effect (VIEW-4.1): `armor` and `blood` bytes and the `from` point,
     /// against the view entity's origin and angles (QuakeWorld's `cl.simorg` and
     /// `cl.simangles`).
-    pub fn damage(&mut self, time: f32, hit: &Hit, settings: &ViewSettings) {
+    pub fn damage(&mut self, time: f32, hit: &Hit, dialect: Dialect, settings: &ViewSettings) {
         let Hit {
             armor,
             blood,
@@ -985,7 +1012,7 @@ impl ViewState {
         };
         let [fx, fy, fz] = from;
         let [ox, oy, oz] = origin;
-        let (dir, _) = vector_normalize([fx - ox, fy - oy, fz - oz]);
+        let dir = dialect.normalize([fx - ox, fy - oy, fz - oz]);
         let (forward, right, _) = makevectors(angles);
         let side = dir[0] * right[0] + dir[1] * right[1] + dir[2] * right[2];
         self.dmg_roll = count * side * settings.kickroll;

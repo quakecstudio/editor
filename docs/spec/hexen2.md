@@ -2516,10 +2516,12 @@ one, each message broken into lines by one function. The GL build is the authori
 
 **Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`,
 `engine/hexen2/view.c` (`V_DriftPitch`, `V_DriftRoll`, `V_CalcViewRoll`, `V_BoundOffsets`,
-`V_CalcIntermissionRefdef`, `V_CalcRefdef`, `V_RenderView`, `V_Init`) and
-`engine/hexen2/gl_rmain.c` (`R_DrawViewModel`). Hexen II's view is Quake's (VIEW-1 to VIEW-4)
-but where it reads the player's edict as `svc_update_inv` sent it, `cl.v` (H2-18), and where
-its numbers differ; this section lists each difference.
+`V_CalcIntermissionRefdef`, `V_CalcRefdef`, `V_RenderView`, `V_Init`, `V_ParseDamage`,
+`V_CalcPowerupCshift`, `V_CalcBlend`, `V_DarkFlash_f`, `V_WhiteFlash_f`),
+`engine/hexen2/gl_rmain.c` (`R_DrawViewModel`), `engine/h2shared/gl_draw.c` (`Draw_Crosshair`,
+`GL_LoadPixmap`) and `engine/h2shared/gl_screen.c` (`SCR_UpdateScreen`). Hexen II's view is
+Quake's (VIEW-1 to VIEW-6) but where it reads the player's edict as `svc_update_inv` sent it,
+`cl.v` (H2-18), and where its code differs; this section lists each difference.
 
 ### Behaviour
 
@@ -2556,6 +2558,29 @@ its numbers differ; this section lists each difference.
   MLS_MASKOUT) | MLS_POWERMODE; else view->drawflags = (view->drawflags & MLS_MASKOUT) | 0;`",
   so the model light style `svc_set_view_flags` sets on the weapon (H2-18.9) is replaced by
   none or the power mode before it is drawn.
+- **H2-25.10** `V_CalcPowerupCshift` reads `(int)cl.v.artifact_active`, not `cl.items`:
+  "`if ((int)cl.v.artifact_active&ARTFLAG_DIVINE_INTERVENTION)`" sets the bonus shift white at
+  256; then the power-up shift is the first of "`ARTFLAG_FROZEN`" (20, 70, 255 at 65),
+  "`ARTFLAG_STONED`" (205, 205, 205 at 11000), "`ART_INVISIBILITY`" (100, 100, 100 at 100) and
+  "`ART_INVINCIBILITY`" (255, 255, 0 at 30), else "`cl.cshifts[CSHIFT_POWERUP].percent = 0;`".
+- **H2-25.11** `V_CalcBlend` sets a shift's percent to 80 for good when it is over 10000,
+  "`if (cl.cshifts[j].percent > 10000) { // Set percent for grayscale cl.cshifts[j].percent =
+  80; }`", and folds the shifts as Quake's does (VIEW-4.6) but with no `gl_cshiftpercent`:
+  "`a2 = cl.cshifts[j].percent / 255.0;`".
+- **H2-25.12** `V_Init` adds two commands beside `bf`, "`Cmd_AddCommand ("df",
+  V_DarkFlash_f);`" and "`Cmd_AddCommand ("wf", V_WhiteFlash_f);`", which set the bonus shift
+  black and white at 255. A server's stuffed `df` or `wf` runs them; Quake's client has neither
+  and hands the line on (CLIENT-1.8).
+- **H2-25.13** `V_ParseDamage` normalizes the damage's direction with "`VectorNormalizeFast
+  (from);`", `Q_rsqrt`'s (H2-19.11), where Quake's uses `VectorNormalize`.
+- **H2-25.14** `SCR_UpdateScreen` draws the crosshair "`if (crosshair.integer &&
+  !cls.demoplayback)`", so none while a demo plays. `Draw_Crosshair` reads the setting's
+  integer: at "`crosshair.integer == 2`" the cross, its 32 by 32 pixmap `cs_data` drawn 16 by
+  16 from `(x - 7, y - 7)` to `(x + 9, y + 9)` in "`d_8to24table[(byte)
+  crosshaircolor.integer]`", else "`Draw_Character (x - 4, y - 4, '+');`", where `x` and `y`
+  are the view's centre plus `cl_crossx.value` and `cl_crossy.value`. `crosshaircolor`
+  defaults to 75, "`{"crosshaircolor", "75", CVAR_ARCHIVE}; // 79 seemed too bright`", and
+  it, `cl_crossx` and `cl_crossy` are archived.
 
 ### Constants
 
@@ -2564,3 +2589,6 @@ its numbers differ; this section lists each difference.
 | `v_centerrollspeed` | 125 | `engine/hexen2/view.c` |
 | `MOVETYPE_FLY`, `MOVETYPE_NOCLIP` | 5, 8 | `engine/hexen2/server.h` |
 | `MLS_MASKIN`, `MLS_MASKOUT`, `MLS_POWERMODE` | 7, 248, 2 | `engine/hexen2/quakedef.h` |
+| `ART_INVINCIBILITY`, `ART_INVISIBILITY` | 2, 8 | `engine/hexen2/quakedef.h` |
+| `ARTFLAG_FROZEN`, `ARTFLAG_STONED`, `ARTFLAG_DIVINE_INTERVENTION` | 128, 256, 512 | `engine/hexen2/quakedef.h` |
+| `crosshaircolor` | 75 | `engine/hexen2/view.c` |

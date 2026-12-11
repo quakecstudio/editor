@@ -158,9 +158,9 @@ fn pictures_come_from_the_wad_and_the_lmp_files() {
     let (_, graph) = pics.get("netgraph").unwrap();
     assert_eq!((graph.width, graph.height), (256, 32));
     assert!(graph.rgba.chunks(4).all(|texel| texel[3] == 0));
-    // The wad's pictures, the lmp files, QuakeWorld's crosshair image and the net graph's
-    // texture.
-    assert_eq!(pics.images().len(), 8);
+    // The wad's pictures, the lmp files, QuakeWorld's and Hexen II's crosshair images and the
+    // net graph's texture.
+    assert_eq!(pics.images().len(), 9);
     // A replaced picture keeps its index.
     let mut pics = pics;
     pics.add(
@@ -172,9 +172,9 @@ fn pictures_come_from_the_wad_and_the_lmp_files() {
         },
     );
     assert_eq!(pics.get("sbar").unwrap().0, 0);
-    // The wad's pictures, the lmp files, QuakeWorld's crosshair image and the net graph's
-    // texture.
-    assert_eq!(pics.images().len(), 8);
+    // The wad's pictures, the lmp files, QuakeWorld's and Hexen II's crosshair images and the
+    // net graph's texture.
+    assert_eq!(pics.images().len(), 9);
     let mut bad = Pics::new();
     assert!(matches!(
         bad.add_wad(b"WAD3", &palette()),

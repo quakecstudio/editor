@@ -266,7 +266,7 @@ pub(crate) const QUAKE_VIEW_SETTINGS: [(&str, &str); 4] = [
 
 /// uHexen2's GL client's settings Quake's has not, with their defaults: `gl_rmain.c`'s
 /// dynamic lights (H2-20.3, H2-20.4), and those named below.
-pub(crate) const HEXEN2_CLIENT_SETTINGS: [(&str, &str); 12] = [
+pub(crate) const HEXEN2_CLIENT_SETTINGS: [(&str, &str); 13] = [
     ("gl_colored_dynamic_lights", "0"),
     ("gl_extra_dynamic_lights", "0"),
     // H2-22.4: `gl_rmain.c`'s `{"r_wateralpha", "0.33", CVAR_ARCHIVE}`.
@@ -287,6 +287,8 @@ pub(crate) const HEXEN2_CLIENT_SETTINGS: [(&str, &str); 12] = [
     ("barspeed", "5"),
     // H2-25.4: `view.c`'s `{"v_centerrollspeed", "125", CVAR_NONE}`.
     ("v_centerrollspeed", "125"),
+    // H2-25.14: `view.c`'s `{"crosshaircolor", "75", CVAR_ARCHIVE}; // 79 seemed too bright`.
+    ("crosshaircolor", "75"),
 ];
 
 /// The settings QuakeWorld's client registers that its frame reads (QW-14.9 to QW-14.15,
@@ -398,8 +400,9 @@ pub(crate) const QUAKEWORLD_ARCHIVED: [&str; 5] = [
 
 /// The settings Hexen II's GL client archives besides [`ARCHIVED`], `engine/hexen2/gl_rmain.c`'s
 /// "`{"gl_colored_dynamic_lights", "0", CVAR_ARCHIVE}`" and
-/// "`{"gl_extra_dynamic_lights", "0", CVAR_ARCHIVE}`" (H2-20.4).
-pub(crate) const HEXEN2_ARCHIVED: [&str; 9] = [
+/// "`{"gl_extra_dynamic_lights", "0", CVAR_ARCHIVE}`" (H2-20.4), and `engine/hexen2/view.c`'s
+/// `cl_crossx`, `cl_crossy` and `crosshaircolor`, each `CVAR_ARCHIVE` (H2-25.14).
+pub(crate) const HEXEN2_ARCHIVED: [&str; 12] = [
     "gl_colored_dynamic_lights",
     "gl_extra_dynamic_lights",
     "r_wateralpha",
@@ -409,6 +412,9 @@ pub(crate) const HEXEN2_ARCHIVED: [&str; 9] = [
     "dm_mode",
     "sbtrans",
     "dmtrans",
+    "cl_crossx",
+    "cl_crossy",
+    "crosshaircolor",
 ];
 
 /// A setting the server's own code reads.

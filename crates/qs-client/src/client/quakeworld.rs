@@ -53,7 +53,7 @@ use crate::hud::{Board, NET_GRAPH_SIZE};
 use crate::message::Reader;
 use crate::models::{ModelInfo, ModelKind, Models, Random};
 use crate::scene::{EntitySlot, PlayerTexture, PoseBlend, SceneEntity};
-use crate::view::{AXES, Body, Footing, Hit, QuakeWorldView};
+use crate::view::{AXES, Body, Dialect, Footing, Hit, QuakeWorldView};
 use qs_sim::protocol::{EntAlpha, EntScale};
 
 mod bar;
@@ -1350,7 +1350,8 @@ impl Client {
             origin,
             angles,
         };
-        self.view.damage(self.time, &hit, &self.view_settings);
+        self.view
+            .damage(self.time, &hit, Dialect::QuakeWorld, &self.view_settings);
     }
 
     /// What QuakeWorld's `V_RenderView` reads (VIEW-5.1 to VIEW-5.3): the own player's body in
@@ -1864,7 +1865,7 @@ impl Client {
                 }
                 b"reconnect" if self.qw_mut().download.is_open() => {}
                 b"reconnect" => self.reconnect_quake_world(events),
-                _ => self.run_stuffed_line(line, &words, events),
+                _ => self.run_stuffed_line(line, &words, Dialect::QuakeWorld, events),
             }
         }
     }

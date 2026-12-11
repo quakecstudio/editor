@@ -3,15 +3,19 @@
 // Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/view.c, V_DriftPitch, V_DriftRoll, V_CalcViewRoll, V_BoundOffsets, V_CalcIntermissionRefdef, V_CalcRefdef
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/view.c, V_DriftPitch, V_DriftRoll, V_CalcViewRoll, V_BoundOffsets, V_CalcIntermissionRefdef, V_CalcRefdef, V_DarkFlash_f, V_WhiteFlash_f, V_CalcPowerupCshift, V_CalcBlend
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/gl_draw.c, Draw_Crosshair
 
 //! What Hexen II's view does that Quake's does not (H2-25): the roll drifts toward the server's
-//! ideal roll, flying holds the drifts and the bob, and the eye's bounds and the weapon's lift
-//! are its own.
+//! ideal roll, flying holds the drifts and the bob, the eye's bounds and the weapon's lift are
+//! its own, its artifacts tint the view, and its crosshair is its own.
 
 use qc_vm::convert::float_to_int;
 
-use super::{ViewInput, ViewSettings, ViewState};
+use super::{
+    CSHIFT_BONUS, CSHIFT_POWERUP, CrossPixmap, Crosshair, CrosshairSettings, PERCENT, RIDER_SHIFT,
+    Shift, ViewInput, ViewSettings, ViewState,
+};
 
 /// `v_centerrollspeed`'s default, "`{"v_centerrollspeed", "125", CVAR_NONE}`" (H2-25.4).
 pub(super) const DEFAULT_CENTERROLLSPEED: f32 = 125.0;
@@ -30,6 +34,36 @@ pub(super) const BOUNDS: (f32, f32) = (0.0, 86.0);
 /// 90 and 80 exactly (H2-25.7).
 const LIFT_FROM: (i32, f32) = (110, 1.0);
 const LIFTS: [(i32, f32); 3] = [(100, 2.0), (90, 1.0), (80, 0.5)];
+/// `ART_INVINCIBILITY`, `ART_INVISIBILITY`, `ARTFLAG_FROZEN`, `ARTFLAG_STONED` and
+/// `ARTFLAG_DIVINE_INTERVENTION`, `engine/hexen2/quakedef.h`: `cl.v.artifact_active`'s bits
+/// that tint the view (H2-25.10).
+const ART_INVINCIBILITY: i32 = 1 << 1;
+const ART_INVISIBILITY: i32 = 1 << 3;
+const ARTFLAG_FROZEN: i32 = 1 << 7;
+const ARTFLAG_STONED: i32 = 1 << 8;
+const ARTFLAG_DIVINE_INTERVENTION: i32 = 1 << 9;
+/// `V_CalcPowerupCshift`'s tints: frozen, stoned (its percent the grayscale's mark),
+/// invisible and invincible (H2-25.10).
+const FROZEN_SHIFT: Shift = Shift::new([20, 70, 255], 65);
+const STONED_SHIFT: Shift = Shift::new([205, 205, 205], 11_000);
+const INVISIBLE_SHIFT: Shift = Shift::new([100, 100, 100], 100);
+const INVINCIBLE_SHIFT: Shift = Shift::new([255, 255, 0], 30);
+/// `V_DarkFlash_f` and `V_WhiteFlash_f`: black and white at 255 (H2-25.12).
+const DARK_SHIFT: Shift = Shift::new([0, 0, 0], 255);
+const WHITE_SHIFT: Shift = Shift::new([255, 255, 255], 255);
+/// `V_CalcBlend`'s "`if (cl.cshifts[j].percent > 10000) { // Set percent for grayscale
+/// cl.cshifts[j].percent = 80; }`" (H2-25.11).
+const GRAYSCALE_MARK: i32 = 10_000;
+const GRAYSCALE_PERCENT: i32 = 80;
+/// `Draw_Crosshair`: "`if (crosshair.integer == 2)`" the cross, else the character (H2-25.14).
+const CROSSHAIR_CROSS: i32 = 2;
+/// The cross's corner from the centre, "`glVertex2f_fp (x - 7, y - 7)`", less the 4 back that
+/// [`Crosshair::Cross`] draws from; and the character's, "`Draw_Character (x - 4, y - 4,
+/// '+')`" (H2-25.14).
+const CROSS_TO_CORNER: i32 = 3;
+const CHAR_BACK: i32 = 4;
+/// The character the crosshair draws.
+const CROSSHAIR_CHAR: u8 = b'+';
 
 /// How the player moves, `cl.v.movetype`, as Hexen II's view reads it (H2-25.3).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -108,6 +142,29 @@ impl Hexen2View {
     }
 }
 
+impl CrosshairSettings {
+    /// `Draw_Crosshair` at the view's centre moved by `cl_crossx` and `cl_crossy`, `at`
+    /// (H2-25.14): none unless "`crosshair.integer`", the cross at 2, else the character.
+    pub(super) fn place_hexen2(&self, at: [i32; 2]) -> Option<Crosshair> {
+        let [x, y] = at;
+        match float_to_int(self.crosshair) {
+            0 => None,
+            CROSSHAIR_CROSS => Some(Crosshair::Cross {
+                pixmap: CrossPixmap::Hexen2,
+                x: x.saturating_sub(CROSS_TO_CORNER),
+                y: y.saturating_sub(CROSS_TO_CORNER),
+                // "`d_8to24table[(byte) crosshaircolor.integer]`".
+                color: u8::try_from(float_to_int(self.color) & i32::from(u8::MAX)).unwrap_or(0),
+            }),
+            _ => Some(Crosshair::Char {
+                x: x.saturating_sub(CHAR_BACK),
+                y: y.saturating_sub(CHAR_BACK),
+                ch: CROSSHAIR_CHAR,
+            }),
+        }
+    }
+}
+
 /// `V_DriftPitch`'s least `forwardmove` that counts as a move, "`(cl.v.hasted *
 /// cl_forwardspeed.value) - 10`" (H2-25.3).
 pub(super) fn drift_speed(hasted: f32, forwardspeed: f32) -> f32 {
@@ -127,6 +184,49 @@ pub(super) fn weapon_lift(viewsize: f32) -> f32 {
 }
 
 impl ViewState {
+    /// `V_CalcPowerupCshift` (H2-25.10), of `cl.v.artifact_active` as an int: divine
+    /// intervention flashes white at 256, and the powerup tint is the first of frozen, stoned,
+    /// invisible and invincible, else none.
+    pub fn powerup_shift_hexen2(&mut self, artifact_active: f32) {
+        let active = float_to_int(artifact_active);
+        if active & ARTFLAG_DIVINE_INTERVENTION != 0 {
+            self.shifts[CSHIFT_BONUS] = RIDER_SHIFT;
+        }
+        let shift = &mut self.shifts[CSHIFT_POWERUP];
+        if active & ARTFLAG_FROZEN != 0 {
+            *shift = FROZEN_SHIFT;
+        } else if active & ARTFLAG_STONED != 0 {
+            *shift = STONED_SHIFT;
+        } else if active & ART_INVISIBILITY != 0 {
+            *shift = INVISIBLE_SHIFT;
+        } else if active & ART_INVINCIBILITY != 0 {
+            *shift = INVINCIBLE_SHIFT;
+        } else {
+            shift.percent = 0;
+        }
+    }
+
+    /// `V_DarkFlash_f`, the `df` command (H2-25.12).
+    pub fn dark_flash(&mut self) {
+        self.shifts[CSHIFT_BONUS] = DARK_SHIFT;
+    }
+
+    /// `V_WhiteFlash_f`, the `wf` command (H2-25.12).
+    pub fn white_flash(&mut self) {
+        self.shifts[CSHIFT_BONUS] = WHITE_SHIFT;
+    }
+
+    /// Hexen II's `V_CalcBlend` (H2-25.11): a shift over 10000 set to 80 for good, then
+    /// Quake's fold with no `gl_cshiftpercent`, "`a2 = cl.cshifts[j].percent / 255.0;`".
+    pub fn blend_hexen2(&mut self) -> [f32; 4] {
+        for shift in &mut self.shifts {
+            if shift.percent > GRAYSCALE_MARK {
+                shift.percent = GRAYSCALE_PERCENT;
+            }
+        }
+        self.blend(PERCENT)
+    }
+
     /// `V_DriftRoll` (H2-25.4): the roll moved toward `idealroll` at a speed that grows by
     /// `v_centerrollspeed` a second, stopping on it. The caller skips it for `MOVETYPE_NOCLIP`,
     /// a demo playing or a remote camera.

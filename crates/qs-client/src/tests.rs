@@ -517,6 +517,7 @@ fn stuffed_pieces_run_as_one_text() {
 
 // spec CLIENT-1.8: `bf` is the client's own command, which flashes the view (VIEW-4.2) and is
 // not handed on; the text a message stuffed before `svc_disconnect` still runs
+// spec H2-25.12: Quake's client has no `df` or `wf`, which are handed on
 #[test]
 fn the_client_runs_its_own_bonus_flash() {
     let mut client = connected();
@@ -524,9 +525,12 @@ fn the_client_runs_its_own_bonus_flash() {
     let events = frame(
         &mut client,
         0.0,
-        &[stuffed(&[b"bf\n", b"impulse 1\n"], true)],
+        &[stuffed(&[b"bf\n", b"df\n", b"impulse 1\n"], true)],
     );
-    assert_eq!(stuffed_text(&events), [b"impulse 1\n".to_vec()]);
+    assert_eq!(
+        stuffed_text(&events),
+        [b"df\n".to_vec(), b"impulse 1\n".to_vec()]
+    );
     assert_eq!(events.last(), Some(&Event::Disconnect));
     assert!(client.scene().blend[3] > 0.0, "the bonus flash shows");
 }
@@ -2597,6 +2601,7 @@ fn the_eye_and_the_weapon() {
     view.damage(
         1.0,
         &hit(0, 5, [100.0, 20.0, 30.0], still.origin, [0.0, 0.0, 0.0]),
+        Dialect::Quake,
         &ViewSettings::default(),
     );
     let r = view.render(&still, &settings);
@@ -2783,6 +2788,7 @@ fn colour_shifts_and_the_blend() {
     view.damage(
         1.0,
         &hit(10, 2, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        Dialect::Quake,
         &ViewSettings::default(),
     );
     assert_eq!(view.shifts[1].color, [200, 100, 100]);
@@ -2791,6 +2797,7 @@ fn colour_shifts_and_the_blend() {
     view.damage(
         1.0,
         &hit(2, 3, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        Dialect::Quake,
         &ViewSettings::default(),
     );
     assert_eq!(
@@ -2801,6 +2808,7 @@ fn colour_shifts_and_the_blend() {
     view.damage(
         1.0,
         &hit(0, 100, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        Dialect::Quake,
         &ViewSettings::default(),
     );
     assert_eq!(view.shifts[1].color, [255, 0, 0]);
@@ -3763,6 +3771,7 @@ fn the_weapon_follows_the_kicked_view() {
     view.damage(
         1.0,
         &hit(0, 20, [-100.0, 0.0, 0.0], [0.0; 3], [0.0, 0.0, 0.0]),
+        Dialect::Quake,
         &ViewSettings::default(),
     );
     let r = view.render(&input, &settings);
@@ -3780,12 +3789,14 @@ fn shift_percents_are_ints() {
     view.damage(
         1.0,
         &hit(0, 25, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        Dialect::Quake,
         &ViewSettings::default(),
     );
     assert_eq!(view.shifts[1].percent, 37);
     view.damage(
         1.0,
         &hit(0, 100, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        Dialect::Quake,
         &ViewSettings::default(),
     );
     assert_eq!(view.shifts[1].percent, 150);
@@ -3857,7 +3868,7 @@ fn an_entity_slot_names_its_client() {
 }
 
 use crate::client::Role;
-use crate::{Body, Crosshair, CrosshairSettings, Layout, QuakeWorldView};
+use crate::{Body, CrossPixmap, Crosshair, CrosshairSettings, Layout, QuakeWorldView};
 
 /// QuakeWorld's view of a living player standing still at `[10, 20, 30]`, looking along
 /// `[5, 90, 0]`, with a punch.
@@ -4161,6 +4172,7 @@ fn the_crosshair_is_placed_on_the_view() {
     assert_eq!(
         at(2.0, [1.0, 2.0], Dialect::QuakeWorld),
         Some(Crosshair::Cross {
+            pixmap: CrossPixmap::QuakeWorld,
             x: 328,
             y: 235,
             color: 79

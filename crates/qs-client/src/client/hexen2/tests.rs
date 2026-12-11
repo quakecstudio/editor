@@ -26,11 +26,12 @@ use qs_vfs::{Hexen2Edition, MissionPack};
 use super::super::{
     Footing, SVC_CENTERPRINT, SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT,
     SVC_SERVERINFO, SVC_SETANGLE, SVC_SETPAUSE, SVC_SIGNONNUM, SVC_SOUND, SVC_SPAWNBASELINE,
-    SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_TEMP_ENTITY, SVC_UPDATENAME,
-    SVC_UPDATESTAT, SVC_VERSION, TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE, TE_LAVASPLASH,
-    TE_LIGHTNING1, TE_SPIKE, TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE,
+    SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_STUFFTEXT, SVC_TEMP_ENTITY,
+    SVC_UPDATENAME, SVC_UPDATESTAT, SVC_VERSION, TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE,
+    TE_LAVASPLASH, TE_LIGHTNING1, TE_SPIKE, TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE,
 };
 use super::{BE_ON, Hexen2, Intro, StreamKind, StringLine};
+use crate::client::demo::{DemoHold, DemoPace, Playback};
 use crate::client::{
     BarTexts, Client, Event, IT_INVISIBILITY, ModelIndex, ParseError, SoundRef, stat,
 };
@@ -39,6 +40,7 @@ use crate::hud::{Anchor, Hexen2Screen, HudItem, Placed, Showing};
 use crate::models::{ModelInfo, Models, Random};
 use crate::particles::hexen2::{Hexen2ParticleError, Hexen2ParticleType};
 use crate::scene::{ParticleShade, ParticleSprite, SceneParticle};
+use crate::view::Dialect;
 
 /// Every model is there, a brush model.
 struct AnyModel;
@@ -1799,6 +1801,115 @@ fn hexen2_the_roll_drifts_but_for_a_camera_or_noclip() {
     assert_eq!(rolled(0x10, |m| m.write_byte(7)), 0.0, "a remote camera");
     // Bit 27, movetype MOVETYPE_NOCLIP.
     assert_eq!(rolled(0x08, |m| m.write_byte(8)), 0.0, "noclip");
+}
+
+// spec H2-25.4: the pitch drifts on the player's own camera, not a remote one, and the roll
+// does not drift while a demo plays; neither drifts in an intermission
+#[test]
+fn hexen2_the_drifts_hold_for_a_camera_a_demo_and_an_intermission() {
+    let drifted = |camera: Option<i32>, set: fn(&mut Client)| {
+        let mut c = connected();
+        read(&mut c, health(100)).unwrap();
+        if let Some(entity) = camera {
+            // Bit 28, cameramode, an entity byte.
+            read(&mut c, inventory(0, 0x10, |m| m.write_byte(entity))).unwrap();
+        }
+        let mut idealroll = one(|m| {
+            m.write_byte(SVC_CLIENTDATA);
+            // SU_IDEALROLL's char.
+            m.write_short(1 << 8);
+            m.write_byte(20);
+        });
+        idealroll.extend(health(100));
+        read(&mut c, idealroll).unwrap();
+        c.onground = Footing::OnGround;
+        c.idealpitch = 20.0;
+        set(&mut c);
+        for _ in 0..3 {
+            let _frame = c.scene();
+        }
+        (c.viewangles[0], c.viewangles[2])
+    };
+    let (pitch, roll) = drifted(None, |_| {});
+    assert!(pitch > 0.0 && roll > 0.0, "both drift: {pitch} {roll}");
+    assert_eq!(
+        drifted(Some(0), |_| {}).0,
+        pitch,
+        "cameramode 0 is the player's own"
+    );
+    assert_eq!(drifted(Some(7), |_| {}), (0.0, 0.0), "a remote camera");
+    let demo = drifted(None, |c| {
+        c.playback = Some(Playback {
+            mviewangles: [[0.0; 3]; 2],
+            pace: DemoPace::Timed,
+            hold: DemoHold::Running,
+        });
+    });
+    assert_eq!(demo.1, 0.0, "no roll drift while a demo plays");
+    assert_eq!(
+        drifted(None, |c| c.intermission = 1),
+        (0.0, 0.0),
+        "an intermission"
+    );
+}
+
+// spec VIEW-3.9: while paused the previous view stands, and the view moves again once the
+// game runs
+#[test]
+fn hexen2_a_paused_view_stands() {
+    let mut c = connected();
+    read(&mut c, health(100)).unwrap();
+    let before = c.scene().view;
+    c.paused = true;
+    let viewentity = c.viewentity;
+    c.entities[viewentity].origin = [64.0, 0.0, 0.0];
+    assert_eq!(c.scene().view, before, "paused");
+    c.paused = false;
+    assert_eq!(
+        c.scene().view.origin[0],
+        64.0 + 1.0 / 32.0,
+        "running, nudged off the plane"
+    );
+}
+
+// spec H2-25.12: the server's df and wf flash the view black and white
+#[test]
+fn hexen2_df_and_wf_flash_the_view() {
+    let mut c = connected();
+    let stuffed = |line: &[u8]| {
+        one(|m| {
+            m.write_byte(SVC_STUFFTEXT);
+            m.write_string(line);
+        })
+    };
+    let events = read(&mut c, stuffed(b"df\n")).unwrap();
+    assert!(
+        !events.iter().any(|e| matches!(e, Event::StuffText(_))),
+        "run by the client, not handed on"
+    );
+    // 255, less the frame's fade of 100 a second, truncated.
+    let faded = 244.0 / 255.0;
+    assert_eq!(c.blend(), [0.0, 0.0, 0.0, faded]);
+    read(&mut c, stuffed(b"wf\n")).unwrap();
+    assert_eq!(c.blend(), [1.0, 1.0, 1.0, faded]);
+}
+
+// spec H2-25.14: no crosshair while a demo plays
+#[test]
+fn hexen2_no_crosshair_in_a_demo() {
+    let mut c = connected();
+    read(&mut c, health(100)).unwrap();
+    let mut settings = c.view_settings;
+    settings.crosshair.crosshair = 1.0;
+    let _bounded = c.set_view_settings(settings);
+    let shown = c.hud([640, 480], KeyDest::Game).crosshair;
+    assert_eq!(shown, Some((settings.crosshair, Dialect::Hexen2)));
+    c.playback = Some(Playback {
+        mviewangles: [[0.0; 3]; 2],
+        pace: DemoPace::Timed,
+        hold: DemoHold::Running,
+    });
+    assert_eq!(c.hud([640, 480], KeyDest::Game).crosshair, None);
 }
 
 // spec H2-25.8: Hexen II draws no second view for lcd_x

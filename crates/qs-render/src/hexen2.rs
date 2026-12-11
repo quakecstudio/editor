@@ -480,6 +480,7 @@ impl Palette {
     }
 }
 
+pub(crate) mod crosshair;
 mod fonts;
 mod glow;
 
