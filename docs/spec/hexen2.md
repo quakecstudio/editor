@@ -1613,7 +1613,8 @@ levels are grouped in units: leaving a level for another of its unit writes the 
 ## H2-17 The player's moves
 
 **Source:** `engine/hexen2/sv_user.c`, `SV_ClientThink`, `SV_NoclipMove`, `SV_FlightMove`,
-`SV_WaterMove`, `SV_UserFriction`, `SV_ReadClientMove`, `SV_ReadClientMessage`
+`SV_WaterMove`, `SV_UserFriction`, `SV_ReadClientMove`, `SV_ReadClientMessage`;
+`engine/hexen2/cl_input.c`, `CL_SendMove`; `engine/hexen2/r_main.c`, `R_DrawViewModel`
 (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Hexen II moves the player as
 Quake does (PHYS-9) but for the differences below.
 
@@ -1655,6 +1656,20 @@ Quake does (PHYS-9) but for the differences below.
   Hexen II's alone. `IN_CrouchDown` holds the button only "`if (Key_GetDest() == key_game)`";
   `IN_CrouchUp` lets it go wherever the keys go. `CL_SendMove` sets "`if (in_crouch.state & 1)
   bits |= 4;`", the button held, its press not cleared as the attack's and the jump's are.
+- **H2-17.8** The light level the move carries is `cl.light_level`: `CL_SendMove` sets
+  "`cmd->lightlevel = cl.light_level;`". The software renderer's `R_DrawViewModel` measures it
+  each frame at the view model, after "`if (!currententity->model) return;`" and before it
+  decides whether to draw the model, so a frame with no view model keeps the last level:
+  `j = R_LightPoint (currententity->origin);` raised to 24 ("`if (j < 24) j = 24; // always
+  give some light on gun`") is the `int` `r_viewlighting.ambientlight`. Each dynamic light
+  with a radius that has not died (`if (!dl->radius) continue; if (dl->die < cl.time)
+  continue;`) adds "`add = dl->radius - VectorLengthFast(dist);`" when that is above 0, or,
+  for a negative radius, "`add = VectorLengthFast(dist) + dl->radius;`" when that is below 0,
+  each `ambientlight += add` storing the float sum back in the `int`. The sum is kept within 0
+  and 128 and becomes `cl.light_level = r_viewlighting.ambientlight;`. The monsters' QuakeC
+  reads it as the player's `light_level` (H2-17.6) to judge whether they can see the player,
+  so a client that sends 0 is invisible to them until it attacks. Quake's client has no
+  light level.
 
 ### Constants
 

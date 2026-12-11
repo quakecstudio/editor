@@ -547,6 +547,7 @@ impl Viewer {
         let time = now.duration_since(self.started);
 
         let mut scene = self.client.scene();
+        self.bsp.measure_light_level(&mut self.client, &scene);
         let (origin, angles) = if self.fly {
             (
                 self.camera.origin,

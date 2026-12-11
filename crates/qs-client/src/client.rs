@@ -955,6 +955,12 @@ pub struct Client {
     host_frametime: f32,
     /// `realtime`, the host's clock, which an intermission with no server counts (H2-27.6).
     realtime: f64,
+    /// `cl.viewent`'s origin as the last scene placed it, before the dead, invisible or
+    /// spectating view hid its model; `None` with no view model (H2-17.8).
+    view_model_origin: Option<[f32; 3]>,
+    /// Hexen II's `cl.light_level`: the light at the view model, which each move sends
+    /// (H2-17.6, H2-17.8).
+    light_level: u8,
     /// `cl.mtime` (CLIENT-1.4).
     mtime: [f32; 2],
     /// `cl.mvelocity` and `cl.velocity` (CLIENT-3.1, CLIENT-5.3).
@@ -1065,6 +1071,8 @@ impl Client {
             oldtime: 0.0,
             host_frametime: 0.0,
             realtime: 0.0,
+            view_model_origin: None,
+            light_level: 0,
             mtime: [0.0; 2],
             mvelocity: [[0.0; AXES]; 2],
             velocity: [0.0; AXES],
@@ -1969,6 +1977,9 @@ impl Client {
     #[must_use]
     pub fn scene(&mut self) -> Scene {
         let mut refdef = self.render_view();
+        // H2-17.8: `R_DrawViewModel` lights the view model before it decides not to draw it.
+        self.view_model_origin =
+            (refdef.weapon.model != ModelIndex::NONE).then_some(refdef.weapon.origin);
         // `R_DrawViewModel`: no weapon while invisible or dead (REND-4.11), nor for a
         // QuakeWorld spectator but from a player's eyes, `!Cam_DrawViewModel()` (QW-19.8).
         let watching = self

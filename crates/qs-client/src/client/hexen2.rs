@@ -21,6 +21,7 @@
 use qc_builtins::hexen2_effects::H2_MAX_EFFECTS;
 use qc_edict::SoundEntity;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
+use qs_bsp::Bsp;
 use qs_sim::protocol::hexen2::{
     InvWire, MAX_CLIENT_STATES, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112, PROTOCOL_UQE_113,
     SC1_FIELDS, SC1_INV, SC2_FIELDS, SC2_OBJECTIVES, SND_OVERFLOW, SND_OVERFLOW2, SU_IDEALROLL,
@@ -52,6 +53,7 @@ use super::{
 use crate::console::KeyDest;
 use crate::entity::Entity;
 use crate::hud::{BarOutcome, BarState};
+use crate::light::{StyleScale, light_point};
 use crate::message::{Reader, StringEnd};
 use crate::models::{Models, Random};
 use crate::particles::EXPLOSION_PARTICLES;
@@ -84,6 +86,10 @@ pub(super) use self::relink::{H2_EF_NODRAW, H2_ROTATE_PHASE, H2_ROTATE_SPEED};
 pub const H2_MAX_MODELS: usize = 512;
 /// `MAX_SOUNDS`, `MAX_SOUNDS_H2MP` (H2-18.2).
 pub const H2_MAX_SOUNDS: usize = 512;
+/// `R_DrawViewModel`'s "`if (j < 24) j = 24; // always give some light on gun`" (H2-17.8).
+const VIEW_MODEL_LEAST_LIGHT: i32 = 24;
+/// `R_DrawViewModel`'s clamp, "`if (r_viewlighting.ambientlight > 128)`" (H2-17.8).
+const VIEW_MODEL_MOST_LIGHT: i32 = 128;
 /// `MAX_SOUNDS_OLD`, what `SND_OVERFLOW` adds (H2-18.6).
 const MAX_SOUNDS_OLD: i32 = 256;
 /// `MAX_SOUNDS_H2MP`, what `SND_OVERFLOW2` adds (H2-18.6).
@@ -818,9 +824,50 @@ impl Client {
         })
     }
 
-    /// The move's `clc_inv_select` (H2-17.6): the inventory slot the status bar sent since
-    /// the last move, taken, into `cmd`.
+    /// Hexen II's `R_DrawViewModel` light at the view model the last scene placed (H2-17.8),
+    /// kept as `cl.light_level` for the next move: `R_LightPoint` of `bsp` under `styles`,
+    /// at least 24, each live dynamic light's reach added, "`add = dl->radius -
+    /// VectorLengthFast(dist);`" when positive, or a dark light's "`add =
+    /// VectorLengthFast(dist) + dl->radius;`" when negative, the `int` sum truncated after
+    /// each, then kept within 0 and 128. With no view model the last level stays; Quake's client has none.
+    pub fn measure_light_level(&mut self, bsp: &Bsp<'_>, styles: StyleScale<'_>) {
+        let (Some(origin), Some(_)) = (self.view_model_origin, self.hexen2.as_deref()) else {
+            return;
+        };
+        let mut ambient = light_point(bsp, styles, origin).max(VIEW_MODEL_LEAST_LIGHT);
+        for light in self
+            .dlights
+            .iter()
+            .filter(|l| l.radius != 0.0 && l.die >= self.time)
+        {
+            let [x, y, z] = origin;
+            let [lx, ly, lz] = light.origin;
+            let length = ((x - lx) * (x - lx) + (y - ly) * (y - ly) + (z - lz) * (z - lz)).sqrt();
+            let add = if light.radius > 0.0 {
+                Some(light.radius - length).filter(|add| *add > 0.0)
+            } else {
+                Some(length + light.radius).filter(|add| *add < 0.0)
+            };
+            if let Some(add) = add {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_precision_loss,
+                    reason = "spec H2-17.8: `ambientlight += add`, the int made a float and the \
+                              sum stored back in the int"
+                )]
+                let sum = (ambient as f32 + add) as i32;
+                ambient = sum;
+            }
+        }
+        let clamped = ambient.clamp(0, VIEW_MODEL_MOST_LIGHT);
+        self.light_level = u8::try_from(clamped).unwrap_or(u8::MAX);
+    }
+
+    /// The move's Hexen II parts (H2-17.6): the light at the player, "`cmd->lightlevel =
+    /// cl.light_level;`" (`CL_SendMove`), and `clc_inv_select`, the inventory slot the
+    /// status bar sent since the last move, taken, into `cmd`.
     pub fn select_into(&mut self, cmd: &mut UserCmd) {
+        cmd.light_level = self.light_level;
         if let Some(selection) = self.hexen2.as_deref_mut().and_then(Hexen2::take_selection) {
             cmd.inventory = Some(selection);
         }

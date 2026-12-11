@@ -25,7 +25,7 @@ use qs_sim::{BarCommand, Message, Overflow};
 use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::super::{
-    Footing, SVC_CENTERPRINT, SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT,
+    DLight, Footing, SVC_CENTERPRINT, SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT,
     SVC_SERVERINFO, SVC_SETANGLE, SVC_SETPAUSE, SVC_SIGNONNUM, SVC_SOUND, SVC_SPAWNBASELINE,
     SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_STUFFTEXT, SVC_TEMP_ENTITY,
     SVC_UPDATENAME, SVC_UPDATESTAT, SVC_VERSION, TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE,
@@ -34,10 +34,11 @@ use super::super::{
 use super::{BE_ON, Hexen2, Intro, StreamKind, StringLine};
 use crate::client::demo::{DemoHold, DemoPace, Playback};
 use crate::client::{
-    BarTexts, Client, Event, IT_INVISIBILITY, ModelIndex, ParseError, SoundRef, stat,
+    BarTexts, Client, Event, IT_INVISIBILITY, MissionPacks, ModelIndex, ParseError, SoundRef, stat,
 };
 use crate::console::KeyDest;
 use crate::hud::{Anchor, Hexen2Screen, HudItem, Placed, Showing};
+use crate::light::tests::{MapSpec, UNSET, bsp, samples};
 use crate::models::{ModelInfo, Models, Random};
 use crate::particles::hexen2::{Hexen2ParticleError, Hexen2ParticleType};
 use crate::scene::{ParticleShade, ParticleSprite, SceneParticle};
@@ -1615,6 +1616,81 @@ fn hexen2_inventory_counts_choose_the_selection() {
     .unwrap();
     c.select_into(&mut next);
     assert_eq!(next.inventory, None, "health alone is no inventory change");
+}
+
+/// The light `c` measures over a one-face map lit `sample` everywhere, its view model 10 units
+/// above the face.
+fn measured(c: &mut Client, sample: u8) -> u8 {
+    let lighting = samples(&[sample]);
+    let map = bsp(&MapSpec::default(), &lighting);
+    c.view_model_origin = Some(VIEW_MODEL);
+    c.measure_light_level(&map, UNSET);
+    c.light_level
+}
+
+/// Where [`measured`] places the view model.
+const VIEW_MODEL: [f32; 3] = [40.0, 20.0, 10.0];
+
+/// A dynamic light of `radius` at `origin` that lives until 1 second.
+fn dlight(origin: [f32; 3], radius: f32) -> DLight {
+    DLight {
+        origin,
+        radius,
+        die: 1.0,
+        ..DLight::default()
+    }
+}
+
+// spec H2-17.8: the light at the view model, at least 24, each live dynamic light's reach
+// added and the int sum truncated after each, kept within 0 and 128, is the move's light level
+#[test]
+fn hexen2_the_move_carries_the_light_at_the_view_model() {
+    let mut c = connected();
+    assert_eq!(measured(&mut c, 100), 100);
+    assert_eq!(measured(&mut c, 10), 24, "always some light on the gun");
+    let mut cmd = qs_sim::UserCmd::default();
+    c.select_into(&mut cmd);
+    assert_eq!(cmd.light_level, 24);
+
+    // A light 10 units away reaches radius - 10; one beyond its radius adds nothing.
+    c.dlights[0] = dlight([40.0, 20.0, 0.0], 15.5);
+    c.dlights[1] = dlight([400.0, 20.0, 10.0], 15.5);
+    assert_eq!(measured(&mut c, 100), 105);
+    // Each addition is truncated: 100 + 0.6 is 100, twice.
+    c.dlights[0] = dlight(VIEW_MODEL, 0.6);
+    c.dlights[1] = dlight(VIEW_MODEL, 0.6);
+    assert_eq!(measured(&mut c, 100), 100);
+    // A dark light takes away length + radius when that is negative, down to 0.
+    c.dlights[0] = dlight([40.0, 20.0, 0.0], -50.0);
+    c.dlights[1] = DLight::default();
+    assert_eq!(measured(&mut c, 100), 60);
+    c.dlights[0] = dlight(VIEW_MODEL, -500.0);
+    assert_eq!(measured(&mut c, 100), 0);
+    // A bright one stops at 128.
+    c.dlights[0] = dlight(VIEW_MODEL, 500.0);
+    assert_eq!(measured(&mut c, 100), 128);
+    // A dead light, die < cl.time, and a light of no radius are skipped.
+    c.time = 2.0;
+    assert_eq!(measured(&mut c, 100), 100);
+    c.time = 0.0;
+    c.dlights[0] = dlight(VIEW_MODEL, 0.0);
+    assert_eq!(measured(&mut c, 100), 100);
+
+    // With no view model the level stays as it was.
+    c.view_model_origin = None;
+    let lighting = samples(&[50]);
+    c.measure_light_level(&bsp(&MapSpec::default(), &lighting), UNSET);
+    assert_eq!(c.light_level, 100);
+}
+
+// spec H2-17.8: Quake's client sends no light level
+#[test]
+fn quake_measures_no_light_level() {
+    let mut c = Client::new(MissionPacks::Standard);
+    assert_eq!(measured(&mut c, 100), 0);
+    let mut cmd = qs_sim::UserCmd::default();
+    c.select_into(&mut cmd);
+    assert_eq!(cmd.light_level, 0);
 }
 
 /// A connected client whose `strings.txt` holds `lines` lines, each `line`.

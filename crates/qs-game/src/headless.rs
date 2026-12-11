@@ -551,6 +551,12 @@ impl Headless {
         let [pitch, yaw, _] = self.client.viewangles();
         let mut angles = [pitch, yaw, 0.0];
         let (mut cmd, drift) = self.input.frame(&settings, seconds, &mut angles, [0.0; 2]);
+        // H2-17.8: Hexen II's light at the view model, which a drawn frame measures, measured
+        // here with nothing drawn.
+        if self.client.hexen2_state().is_some() {
+            let scene = self.client.scene();
+            self.bsp.measure_light_level(&mut self.client, &scene);
+        }
         // H2-17.6: the inventory slot the status bar chose rides with the move.
         self.client.select_into(&mut cmd);
         self.client.set_viewangles(angles);
