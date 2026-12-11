@@ -26,17 +26,21 @@ use qs_vfs::{Hexen2Edition, MissionPack};
 use super::super::{
     Footing, SVC_CENTERPRINT, SVC_CLIENTDATA, SVC_INTERMISSION, SVC_LIGHTSTYLE, SVC_PRINT,
     SVC_SERVERINFO, SVC_SETANGLE, SVC_SETPAUSE, SVC_SIGNONNUM, SVC_SOUND, SVC_SPAWNBASELINE,
-    SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_TEMP_ENTITY, SVC_UPDATENAME,
-    SVC_UPDATESTAT, SVC_VERSION, TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE, TE_LAVASPLASH,
-    TE_LIGHTNING1, TE_SPIKE, TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE,
+    SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_STUFFTEXT, SVC_TEMP_ENTITY,
+    SVC_UPDATENAME, SVC_UPDATESTAT, SVC_VERSION, TE_EXPLOSION, TE_GUNSHOT, TE_KNIGHTSPIKE,
+    TE_LAVASPLASH, TE_LIGHTNING1, TE_SPIKE, TE_SUPERSPIKE, TE_TELEPORT, TE_WIZSPIKE,
 };
 use super::{BE_ON, Hexen2, Intro, StreamKind, StringLine};
-use crate::client::{BarTexts, Client, Event, ParseError, SoundRef, stat};
+use crate::client::demo::{DemoHold, DemoPace, Playback};
+use crate::client::{
+    BarTexts, Client, Event, IT_INVISIBILITY, ModelIndex, ParseError, SoundRef, stat,
+};
 use crate::console::KeyDest;
 use crate::hud::{Anchor, Hexen2Screen, HudItem, Placed, Showing};
 use crate::models::{ModelInfo, Models, Random};
 use crate::particles::hexen2::{Hexen2ParticleError, Hexen2ParticleType};
 use crate::scene::{ParticleShade, ParticleSprite, SceneParticle};
+use crate::view::Dialect;
 
 /// Every model is there, a brush model.
 struct AnyModel;
@@ -952,7 +956,7 @@ fn hexen2_view_plaque_music_and_intermission() {
         &mut c,
         one(|m| {
             m.write_byte(SVC_SET_VIEW_FLAGS);
-            m.write_byte(5);
+            m.write_byte(128 | 5);
             m.write_byte(SVC_CLEAR_VIEW_FLAGS);
             m.write_byte(4);
             m.write_byte(SVC_SET_VIEW_TINT);
@@ -966,10 +970,14 @@ fn hexen2_view_plaque_music_and_intermission() {
         }),
     )
     .unwrap();
-    assert_eq!(h2(&c).view_looks(), (1, 9));
-    // spec H2-22.5: the view model is drawn with the view's draw flags and tint.
+    assert_eq!(h2(&c).view_looks(), (128 | 1, 9));
+    // spec H2-22.5: the view model is drawn with the view's draw flags and tint; H2-25.9
+    // replaces their light style.
     let looks = c.scene().weapon_looks.unwrap();
-    assert_eq!((looks.drawflags, looks.colorshade, looks.scale), (1, 9, 0));
+    assert_eq!(
+        (looks.drawflags, looks.colorshade, looks.scale),
+        (128, 9, 0)
+    );
     assert_eq!(h2(&c).plaque(), Some(StringLine::new(2)));
     assert_eq!(h2(&c).midi_name(), b"casa1");
     assert!(events.contains(&Event::Music(b"casa1".to_vec())));
@@ -1715,4 +1723,231 @@ fn hexen2_recorded_and_demo_frames_read_protocol_19() {
         )
         .unwrap();
     assert_eq!(playing.levelname, b"Blackmarsh");
+}
+
+/// `svc_update_inv` with the first byte of sc1 `low` and its fourth `high`, each field's value
+/// written by `fields` in their order: bit 0 `health` a short; bits 27 to 29 `movetype` and
+/// `cameramode` bytes and `hasted` a float.
+fn inventory(low: u8, high: u8, fields: impl FnOnce(&mut Message)) -> Vec<u8> {
+    one(|m| {
+        m.write_byte(SVC_UPDATE_INV);
+        m.write_byte(i32::from(u8::from(low != 0) | (u8::from(high != 0) << 3)));
+        if low != 0 {
+            m.write_byte(i32::from(low));
+        }
+        if high != 0 {
+            m.write_byte(i32::from(high));
+        }
+        fields(m);
+    })
+}
+
+/// `health` alone.
+fn health(value: i32) -> Vec<u8> {
+    inventory(1, 0, |m| m.write_short(value))
+}
+
+/// The scene's view roll and weapon model.
+fn view_roll_and_weapon(c: &mut Client) -> (f32, ModelIndex) {
+    let scene = c.scene();
+    (scene.view.angles[2], scene.view.weapon.model)
+}
+
+// spec H2-25.1: the view is a dead player's by svc_update_inv's health, not STAT_HEALTH
+// spec H2-25.2: the weapon is hidden when dead, and shown while invisible
+#[test]
+fn hexen2_health_decides_the_dead_view() {
+    let mut c = connected();
+    c.stats[stat::WEAPON] = 1;
+    c.stats[stat::HEALTH] = 0;
+    read(&mut c, health(100)).unwrap();
+    assert_eq!(view_roll_and_weapon(&mut c), (0.0, ModelIndex::new(1)));
+    c.items = IT_INVISIBILITY;
+    assert_eq!(
+        view_roll_and_weapon(&mut c).1,
+        ModelIndex::new(1),
+        "invisible"
+    );
+    read(&mut c, health(0)).unwrap();
+    c.stats[stat::HEALTH] = 100;
+    assert_eq!(view_roll_and_weapon(&mut c), (80.0, ModelIndex::NONE));
+}
+
+// spec H2-25.4: the roll drifts toward the ideal roll on the player's own camera, and not on
+// a remote one or through walls
+#[test]
+fn hexen2_the_roll_drifts_but_for_a_camera_or_noclip() {
+    let rolled = |high: u8, fields: fn(&mut Message)| {
+        let mut c = connected();
+        read(&mut c, health(100)).unwrap();
+        if high != 0 {
+            read(&mut c, inventory(0, high, fields)).unwrap();
+        }
+        let mut idealroll = one(|m| {
+            m.write_byte(SVC_CLIENTDATA);
+            // SU_IDEALROLL's char.
+            m.write_short(1 << 8);
+            m.write_byte(20);
+        });
+        idealroll.extend(health(100));
+        read(&mut c, idealroll).unwrap();
+        for _ in 0..3 {
+            let _frame = c.scene();
+        }
+        c.viewangles[2]
+    };
+    assert!(rolled(0, |_| {}) > 0.0, "drifts");
+    // Bit 28, cameramode, an entity byte.
+    assert_eq!(rolled(0x10, |m| m.write_byte(7)), 0.0, "a remote camera");
+    // Bit 27, movetype MOVETYPE_NOCLIP.
+    assert_eq!(rolled(0x08, |m| m.write_byte(8)), 0.0, "noclip");
+}
+
+// spec H2-25.4: the pitch drifts on the player's own camera, not a remote one, and the roll
+// does not drift while a demo plays; neither drifts in an intermission
+#[test]
+fn hexen2_the_drifts_hold_for_a_camera_a_demo_and_an_intermission() {
+    let drifted = |camera: Option<i32>, set: fn(&mut Client)| {
+        let mut c = connected();
+        read(&mut c, health(100)).unwrap();
+        if let Some(entity) = camera {
+            // Bit 28, cameramode, an entity byte.
+            read(&mut c, inventory(0, 0x10, |m| m.write_byte(entity))).unwrap();
+        }
+        let mut idealroll = one(|m| {
+            m.write_byte(SVC_CLIENTDATA);
+            // SU_IDEALROLL's char.
+            m.write_short(1 << 8);
+            m.write_byte(20);
+        });
+        idealroll.extend(health(100));
+        read(&mut c, idealroll).unwrap();
+        c.onground = Footing::OnGround;
+        c.idealpitch = 20.0;
+        set(&mut c);
+        for _ in 0..3 {
+            let _frame = c.scene();
+        }
+        (c.viewangles[0], c.viewangles[2])
+    };
+    let (pitch, roll) = drifted(None, |_| {});
+    assert!(pitch > 0.0 && roll > 0.0, "both drift: {pitch} {roll}");
+    assert_eq!(
+        drifted(Some(0), |_| {}).0,
+        pitch,
+        "cameramode 0 is the player's own"
+    );
+    assert_eq!(drifted(Some(7), |_| {}), (0.0, 0.0), "a remote camera");
+    let demo = drifted(None, |c| {
+        c.playback = Some(Playback {
+            mviewangles: [[0.0; 3]; 2],
+            pace: DemoPace::Timed,
+            hold: DemoHold::Running,
+        });
+    });
+    assert_eq!(demo.1, 0.0, "no roll drift while a demo plays");
+    assert_eq!(
+        drifted(None, |c| c.intermission = 1),
+        (0.0, 0.0),
+        "an intermission"
+    );
+}
+
+// spec VIEW-3.9: while paused the previous view stands, and the view moves again once the
+// game runs
+#[test]
+fn hexen2_a_paused_view_stands() {
+    let mut c = connected();
+    read(&mut c, health(100)).unwrap();
+    let before = c.scene().view;
+    c.paused = true;
+    let viewentity = c.viewentity;
+    c.entities[viewentity].origin = [64.0, 0.0, 0.0];
+    assert_eq!(c.scene().view, before, "paused");
+    c.paused = false;
+    assert_eq!(
+        c.scene().view.origin[0],
+        64.0 + 1.0 / 32.0,
+        "running, nudged off the plane"
+    );
+}
+
+// spec H2-25.12: the server's df and wf flash the view black and white
+#[test]
+fn hexen2_df_and_wf_flash_the_view() {
+    let mut c = connected();
+    let stuffed = |line: &[u8]| {
+        one(|m| {
+            m.write_byte(SVC_STUFFTEXT);
+            m.write_string(line);
+        })
+    };
+    let events = read(&mut c, stuffed(b"df\n")).unwrap();
+    assert!(
+        !events.iter().any(|e| matches!(e, Event::StuffText(_))),
+        "run by the client, not handed on"
+    );
+    // 255, less the frame's fade of 100 a second, truncated.
+    let faded = 244.0 / 255.0;
+    assert_eq!(c.blend(), [0.0, 0.0, 0.0, faded]);
+    read(&mut c, stuffed(b"wf\n")).unwrap();
+    assert_eq!(c.blend(), [1.0, 1.0, 1.0, faded]);
+}
+
+// spec H2-25.14: no crosshair while a demo plays
+#[test]
+fn hexen2_no_crosshair_in_a_demo() {
+    let mut c = connected();
+    read(&mut c, health(100)).unwrap();
+    let mut settings = c.view_settings;
+    settings.crosshair.crosshair = 1.0;
+    let _bounded = c.set_view_settings(settings);
+    let shown = c.hud([640, 480], KeyDest::Game).crosshair;
+    assert_eq!(shown, Some((settings.crosshair, Dialect::Hexen2)));
+    c.playback = Some(Playback {
+        mviewangles: [[0.0; 3]; 2],
+        pace: DemoPace::Timed,
+        hold: DemoHold::Running,
+    });
+    assert_eq!(c.hud([640, 480], KeyDest::Game).crosshair, None);
+}
+
+// spec H2-25.8: Hexen II draws no second view for lcd_x
+#[test]
+fn hexen2_has_no_second_view() {
+    let mut c = connected();
+    read(&mut c, health(100)).unwrap();
+    let mut settings = c.view_settings;
+    settings.lcd.x = 4.0;
+    let _bounded = c.set_view_settings(settings);
+    assert_eq!(c.scene().stereo, None);
+}
+
+// spec H2-25.9: the weapon's light style is the player's power mode or none, whatever the
+// view flags set
+#[test]
+fn hexen2_the_weapon_takes_the_power_mode() {
+    let mut c = connected();
+    read(&mut c, baseline(1, 1, [0, 0, 0], [0.0; 3])).unwrap();
+    read(
+        &mut c,
+        one(|m| {
+            m.write_byte(SVC_SET_VIEW_FLAGS);
+            m.write_byte(128 | 7);
+        }),
+    )
+    .unwrap();
+    c.viewentity = 1;
+    let drawn = |c: &mut Client| c.scene().weapon_looks.unwrap().drawflags;
+    assert_eq!(drawn(&mut c), 128, "no style");
+    // U_SKIN's draw flags: MLS_POWERMODE on the player.
+    read(
+        &mut c,
+        update(1 << 16, 1, |m| {
+            m.write_byte(0);
+            m.write_byte(2);
+        }),
+    )
+    .unwrap();
+    assert_eq!(drawn(&mut c), 128 | 2);
 }

@@ -24,8 +24,8 @@ use crate::{
     LcdSettings, LerpSettings, MissionPacks, ModelIndex, ModelInfo, ModelKind, Models,
     PART_ABSOLUTE_MIN_PARTICLES, PART_RAMP1, PART_RAMP3, ParseError, ParticleType, Particles,
     Random, Reader, Scores, ScreenPic, ScreenSettings, SoundEntity, SoundRef, Trail, TrailSpacing,
-    ViewInput, ViewSettings, ViewSize, ViewState, WHITE_LIGHT, angledelta, flags, gamma_table,
-    stat,
+    ViewGame, ViewInput, ViewSettings, ViewSize, ViewState, WHITE_LIGHT, angledelta, flags,
+    gamma_table, stat,
 };
 
 /// `rand ()` returning the values given, then 0.
@@ -517,6 +517,7 @@ fn stuffed_pieces_run_as_one_text() {
 
 // spec CLIENT-1.8: `bf` is the client's own command, which flashes the view (VIEW-4.2) and is
 // not handed on; the text a message stuffed before `svc_disconnect` still runs
+// spec H2-25.12: Quake's client has no `df` or `wf`, which are handed on
 #[test]
 fn the_client_runs_its_own_bonus_flash() {
     let mut client = connected();
@@ -524,9 +525,12 @@ fn the_client_runs_its_own_bonus_flash() {
     let events = frame(
         &mut client,
         0.0,
-        &[stuffed(&[b"bf\n", b"impulse 1\n"], true)],
+        &[stuffed(&[b"bf\n", b"df\n", b"impulse 1\n"], true)],
     );
-    assert_eq!(stuffed_text(&events), [b"impulse 1\n".to_vec()]);
+    assert_eq!(
+        stuffed_text(&events),
+        [b"df\n".to_vec(), b"impulse 1\n".to_vec()]
+    );
     assert_eq!(events.last(), Some(&Event::Disconnect));
     assert!(client.scene().blend[3] > 0.0, "the bonus flash shows");
 }
@@ -2545,10 +2549,10 @@ fn the_eye_and_the_weapon() {
         viewheight: 22.0,
         punchangle: [0.0, 0.0, 1.0],
         onground: Footing::OnGround,
-        health: 100,
+        body: Body::Alive,
         intermission: false,
         weapon: (3, 2),
-        quake_world: None,
+        game: ViewGame::Quake,
     };
     // The first frame on the ground starts the step smoothing from oldz 0, as id's static
     // does: prime it in the air.
@@ -2584,7 +2588,10 @@ fn the_eye_and_the_weapon() {
         "rolling right at half the roll speed, 100 along -y, the right of yaw 90: {}",
         r.angles[2]
     );
-    let dead = ViewInput { health: 0, ..still };
+    let dead = ViewInput {
+        body: Body::Dead,
+        ..still
+    };
     assert_eq!(
         view.render(&dead, &settings).angles[2],
         81.0,
@@ -2594,6 +2601,7 @@ fn the_eye_and_the_weapon() {
     view.damage(
         1.0,
         &hit(0, 5, [100.0, 20.0, 30.0], still.origin, [0.0, 0.0, 0.0]),
+        Dialect::Quake,
         &ViewSettings::default(),
     );
     let r = view.render(&still, &settings);
@@ -2708,10 +2716,10 @@ fn lcd_x_gives_two_views() {
         viewheight: 22.0,
         punchangle: [0.0; 3],
         onground: Footing::InAir,
-        health: 100,
+        body: Body::Alive,
         intermission: false,
         weapon: (0, 0),
-        quake_world: None,
+        game: ViewGame::Quake,
     };
     let refdef = view.render(&input, &settings);
     let lcd = LcdSettings { x: 2.0, yaw: 3.0 };
@@ -2780,6 +2788,7 @@ fn colour_shifts_and_the_blend() {
     view.damage(
         1.0,
         &hit(10, 2, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        Dialect::Quake,
         &ViewSettings::default(),
     );
     assert_eq!(view.shifts[1].color, [200, 100, 100]);
@@ -2788,6 +2797,7 @@ fn colour_shifts_and_the_blend() {
     view.damage(
         1.0,
         &hit(2, 3, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        Dialect::Quake,
         &ViewSettings::default(),
     );
     assert_eq!(
@@ -2798,6 +2808,7 @@ fn colour_shifts_and_the_blend() {
     view.damage(
         1.0,
         &hit(0, 100, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        Dialect::Quake,
         &ViewSettings::default(),
     );
     assert_eq!(view.shifts[1].color, [255, 0, 0]);
@@ -3751,15 +3762,16 @@ fn the_weapon_follows_the_kicked_view() {
         viewheight: 22.0,
         punchangle: [0.0; 3],
         onground: Footing::OnGround,
-        health: 100,
+        body: Body::Alive,
         intermission: false,
         weapon: (3, 2),
-        quake_world: None,
+        game: ViewGame::Quake,
     };
     // Hit from behind: a pitch kick.
     view.damage(
         1.0,
         &hit(0, 20, [-100.0, 0.0, 0.0], [0.0; 3], [0.0, 0.0, 0.0]),
+        Dialect::Quake,
         &ViewSettings::default(),
     );
     let r = view.render(&input, &settings);
@@ -3777,12 +3789,14 @@ fn shift_percents_are_ints() {
     view.damage(
         1.0,
         &hit(0, 25, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        Dialect::Quake,
         &ViewSettings::default(),
     );
     assert_eq!(view.shifts[1].percent, 37);
     view.damage(
         1.0,
         &hit(0, 100, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        Dialect::Quake,
         &ViewSettings::default(),
     );
     assert_eq!(view.shifts[1].percent, 150);
@@ -3854,7 +3868,7 @@ fn an_entity_slot_names_its_client() {
 }
 
 use crate::client::Role;
-use crate::{Body, Crosshair, CrosshairSettings, Layout, QuakeWorldView};
+use crate::{Body, CrossPixmap, Crosshair, CrosshairSettings, Layout, QuakeWorldView};
 
 /// QuakeWorld's view of a living player standing still at `[10, 20, 30]`, looking along
 /// `[5, 90, 0]`, with a punch.
@@ -3870,10 +3884,10 @@ fn quakeworld_still() -> ViewInput {
         viewheight: 0.0,
         punchangle: [3.0, 0.0, 1.0],
         onground: Footing::OnGround,
-        health: 100,
+        body: Body::Alive,
         intermission: false,
         weapon: (3, 2),
-        quake_world: Some(QuakeWorldView {
+        game: ViewGame::QuakeWorld(QuakeWorldView {
             body: Body::Alive,
             role: Role::Player,
             moved: Footing::OnGround,
@@ -3884,7 +3898,7 @@ fn quakeworld_still() -> ViewInput {
 /// `input` with QuakeWorld's own fields changed.
 fn with_quakeworld(input: ViewInput, body: Body, role: Role, moved: Footing) -> ViewInput {
     ViewInput {
-        quake_world: Some(QuakeWorldView { body, role, moved }),
+        game: ViewGame::QuakeWorld(QuakeWorldView { body, role, moved }),
         ..input
     }
 }
@@ -4109,7 +4123,7 @@ fn the_view_settings_are_bounded() {
         "in bounds"
     );
     let still = ViewInput {
-        quake_world: None,
+        game: ViewGame::Quake,
         ..quakeworld_still()
     };
     let zoomed = ViewSettings {
@@ -4158,6 +4172,7 @@ fn the_crosshair_is_placed_on_the_view() {
     assert_eq!(
         at(2.0, [1.0, 2.0], Dialect::QuakeWorld),
         Some(Crosshair::Cross {
+            pixmap: CrossPixmap::QuakeWorld,
             x: 328,
             y: 235,
             color: 79

@@ -21,9 +21,9 @@ use std::sync::Arc;
 
 use qs_bsp::{Bsp, Submodel};
 use qs_client::{
-    Anchor, BarLayout, ClassColors, Crosshair, DevStat, DevStats, EntAlpha, EntitySlot,
-    HUD_SBAR_HEIGHT, Hud, HudItem, LightColor, LmpX, NET_GRAPH_SIZE, PlayerTexture, Row, Scene,
-    SceneEntity, ScreenPic, ViewSize, Wearing,
+    Anchor, BarLayout, ClassColors, CrossPixmap, Crosshair, DevStat, DevStats, EntAlpha,
+    EntitySlot, HUD_SBAR_HEIGHT, Hud, HudItem, LightColor, LmpX, NET_GRAPH_SIZE, PlayerTexture,
+    Row, Scene, SceneEntity, ScreenPic, ViewSize, Wearing,
 };
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
@@ -38,7 +38,7 @@ use crate::gpu::{
 };
 use crate::hexen2::{
     CONCHARS_SIZE, ClassKey, Facing, GlowAt, Glows, Glyphs, Looks, ModelGame, Rotates, SMALL_SIZE,
-    SkinBlend, SkinTexels, SkinUpload, Stretch, Turn,
+    SkinBlend, SkinTexels, SkinUpload, Stretch, Turn, crosshair,
 };
 use crate::look::{Canvases, Look};
 use crate::md5::Md5Model;
@@ -133,6 +133,9 @@ const CROSSHAIR_DATA: [u8; 64] = [
     0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff, //
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, //
 ];
+/// Hexen II's crosshair texture's name, uHexen2's `GL_LoadPixmap ("crosshair", cs_data)`
+/// under its own name here (H2-25.14).
+const CROSSHAIR_HEXEN2: &str = "crosshair_hexen2";
 /// The cross's side as `cs_data` holds it and as `Draw_Crosshair` draws it: `glVertex2f (x -
 /// 4, y - 4)` to `(x+12, y+12)` (VIEW-6.3).
 const CROSSHAIR_SIDE: usize = 8;
@@ -243,6 +246,9 @@ impl Pics {
                 pixels: &CROSSHAIR_DATA,
             }),
         );
+        // H2-25.14: uHexen2's `Draw_Init`, "`cs_texture = GL_LoadPixmap ("crosshair",
+        // cs_data);`".
+        self.add(CROSSHAIR_HEXEN2, crosshair::image());
         // QW-17.2: `R_Init`'s "`netgraphtexture = texture_extension_number;`", which each
         // frame drawing the graph loads again.
         self.add(
@@ -1680,10 +1686,19 @@ impl Play {
             Crosshair::Char { x, y, ch } => {
                 self.draw_item(&HudItem::Char { x, y, ch }, canvas, flat);
             }
-            Crosshair::Cross { x, y, color } => {
+            Crosshair::Cross {
+                pixmap,
+                x,
+                y,
+                color,
+            } => {
                 // `glColor4ubv (d_8to24table[(byte) crosshaircolor.value])` over the texture,
                 // `GL_MODULATE`.
-                if let Some((pic, _)) = self.pics.get(CROSSHAIR) {
+                let texture = match pixmap {
+                    CrossPixmap::QuakeWorld => CROSSHAIR,
+                    CrossPixmap::Hexen2 => CROSSHAIR_HEXEN2,
+                };
+                if let Some((pic, _)) = self.pics.get(texture) {
                     let [r, g, b, _] = self.palette.rgba(color);
                     let channel = |c: u8| f32::from(c) / f32::from(CHANNEL_MAX);
                     let at = [x, y].map(|n| f32_of_i32(n.saturating_sub(CROSSHAIR_BACK)));

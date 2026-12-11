@@ -10,6 +10,7 @@
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/cl_tent.c, CL_ClearTEnts, CL_ParseTEnt, ParseStream, NewStream
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/r_part.c, R_ParseParticleEffect2, R_ParseParticleEffect3, R_ParseParticleEffect4
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/msg_io.c, MSG_ReadString
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/gl_rmain.c, R_DrawViewModel
 
 //! Hexen II's client (`docs/spec/hexen2.md`, H2-18): protocol 19's messages read into the
 //! client's state as `engine/hexen2/cl_parse.c` reads them. The entity slots, the scores, the
@@ -56,7 +57,7 @@ use crate::models::{Models, Random};
 use crate::particles::EXPLOSION_PARTICLES;
 use crate::particles::hexen2::{H2_TRANSLUCENT, Hexen2ParticleType, Hexen2Particles};
 use crate::scene::{ClassSkin, DrawLooks, ParticleShade, ParticleSprite, SceneParticle, Wearing};
-use crate::view::{AXES, FULL_TURN, HALF_TURN};
+use crate::view::{AXES, Dialect, FULL_TURN, HALF_TURN};
 
 /// `((int)p->color) & 0x01ff`: a particle's colour as GL draws it (H2-19.12).
 const H2_PARTICLE_COLOR_MASK: i32 = 0x01ff;
@@ -107,6 +108,11 @@ const CLEARED_FRAME: u8 = 99;
 const CLEARED_REFERENCE: u8 = 199;
 /// `BE_ON`, the baseline flag of an entity the last frame had (H2-18.7).
 pub const BE_ON: u8 = 1;
+/// `MLS_MASKIN`, `MLS_MASKOUT` and `MLS_POWERMODE`, `engine/hexen2/quakedef.h`: the draw
+/// flags' model light style, the rest, and the style of a powered-up player (H2-25.9).
+const MLS_MASKIN: u8 = 7;
+const MLS_MASKOUT: u8 = 248;
+const MLS_POWERMODE: u8 = 2;
 /// `svc_setangle_interpolate`'s "8 step interpolation" (H2-18.9).
 const ANGLE_STEPS: f32 = 8.0;
 /// `MAX_STREAMS` (H2-18.12).
@@ -526,6 +532,20 @@ impl Hexen2 {
         (self.view_drawflags, self.view_colorshade)
     }
 
+    /// The draw flags `V_CalcRefdef` gives the view model (H2-25.9): the view's, its model
+    /// light style replaced by `MLS_POWERMODE` when `viewentity` draws with it and by none
+    /// else, "`view->drawflags = (view->drawflags & MLS_MASKOUT) | MLS_POWERMODE`".
+    #[must_use]
+    pub fn weapon_drawflags(&self, viewentity: usize) -> u8 {
+        let player = self.entity(viewentity).map_or(0, |e| e.looks.drawflags);
+        let style = if player & MLS_MASKIN == MLS_POWERMODE {
+            MLS_POWERMODE
+        } else {
+            0
+        };
+        (self.view_drawflags & MLS_MASKOUT) | style
+    }
+
     /// Whether the game has the mission pack (H2-8.8).
     #[must_use]
     pub const fn mission_pack(&self) -> MissionPack {
@@ -842,7 +862,7 @@ impl Client {
                 return Err(ParseError::BadMessage);
             }
             if r.done() {
-                self.run_stuffed_text(&stuffed, events);
+                self.run_stuffed_text(&stuffed, Dialect::Hexen2, events);
                 return Ok(());
             }
             let cmd = r.byte();
@@ -871,7 +891,7 @@ impl Client {
                     ));
                 }
                 SVC_DISCONNECT => {
-                    self.run_stuffed_text(&stuffed, events);
+                    self.run_stuffed_text(&stuffed, Dialect::Hexen2, events);
                     events.push(Event::StopAllSounds);
                     events.push(Event::Disconnect);
                     return Ok(());
@@ -901,7 +921,8 @@ impl Client {
                         origin: entity.origin,
                         angles: entity.angles,
                     };
-                    self.view.damage(self.time, &hit, &self.view_settings);
+                    self.view
+                        .damage(self.time, &hit, Dialect::Hexen2, &self.view_settings);
                 }
                 SVC_SERVERINFO => self.parse_serverinfo_hexen2(h2, &mut r, models, events)?,
                 SVC_SETANGLE => self.viewangles = [r.angle(), r.angle(), r.angle()],

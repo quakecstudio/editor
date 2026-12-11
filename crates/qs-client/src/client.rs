@@ -4,12 +4,16 @@
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2007-2008 Kristian Duske
 // Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_main.c, CL_ClearState, CL_AllocDlight, CL_DecayLights, CL_LerpPoint, CL_RelinkEntities, CL_ReadFromServer
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_parse.c, CL_EntityNum, CL_ParseStartSoundPacket, CL_ParseServerInfo, CL_ParseUpdate, CL_ParseBaseline, CL_ParseClientdata, CL_NewTranslation, CL_ParseStatic, CL_ParseStaticSound, CL_ParseServerMessage
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_tent.c, CL_InitTEnts, CL_ParseBeam, CL_ParseTEnt, CL_NewTempEntity, CL_UpdateTEnts
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/screen.c, SCR_UpdateScreen
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/view.c, V_UpdatePalette, V_CalcRefdef, V_RenderView, V_Init
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/gl_rmain.c, R_DrawViewModel
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/gl_screen.c, SCR_UpdateScreen
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_parse.c, CL_ParseUpdate, CL_ParseLocalSound, CL_ParseServerMessage
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_alias.c, R_SetupAliasFrame, R_SetupEntityTransform
 // Ported from andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd: Quake/common.c, COM_AddGameDirectory
@@ -74,6 +78,7 @@ use crate::view::{
     AXES, Contents, CrosshairSettings, Dialect, Drift, DriftRules, FULL_TURN, Footing, HALF_TURN,
     Hit, Refdef, ViewInput, ViewSettings, ViewSize, ViewState,
 };
+use crate::view::{Body, Camera, Hexen2View, Motion, ViewGame};
 use qs_bsp::BSP_CONTENTS_SOLID;
 use qs_sim::collision::Collision;
 use qs_sim::protocol::{
@@ -994,6 +999,8 @@ pub struct Client {
     intermission: i32,
     completed_time: f32,
     paused: bool,
+    /// `r_refdef` as the view last built it, which stands while paused (VIEW-3.9).
+    held_view: Refdef,
     cdtrack: (i32, i32),
     /// The frame's visible entities and the temporary entities (CLIENT-5.6, CLIENT-6.4).
     visedicts: Vec<SceneEntity>,
@@ -1091,6 +1098,7 @@ impl Client {
             intermission: 0,
             completed_time: 0.0,
             paused: false,
+            held_view: Refdef::default(),
             cdtrack: (0, 0),
             visedicts: Vec::new(),
             weapon: Entity::new(),
@@ -1342,11 +1350,7 @@ impl Client {
                 self.view_settings.crosshair.crosshair,
             )
         };
-        let dialect = if self.quake_world.is_some() {
-            Dialect::QuakeWorld
-        } else {
-            Dialect::Quake
-        };
+        let dialect = self.dialect();
         // `SCR_UpdateScreen`: the crosshair in the branch after the intermission's and the
         // finale's, each only while the keys are the game's.
         // H2-24: Hexen II's crosshair and screen pictures are its ordinary branch's, in no
@@ -1361,6 +1365,8 @@ impl Client {
         };
         let crosshair = match ordinary {
             Branch::Intermission => None,
+            // H2-25.14: "`if (crosshair.integer && !cls.demoplayback)`".
+            Branch::Ordinary if dialect == Dialect::Hexen2 && self.playback.is_some() => None,
             Branch::Ordinary => Some((self.view_settings.crosshair, dialect)),
         };
         let quake_bar = |input: &HudInput<'_>| match &hexen2_hud {
@@ -1909,7 +1915,9 @@ impl Client {
             .quake_world
             .as_deref()
             .is_some_and(|qw| !qw.cam_draw_view_model());
-        if watching || self.items & IT_INVISIBILITY != 0 || self.stats[stat::HEALTH] <= 0 {
+        // H2-25.2: Hexen II's "`//rjr (cl.items & IT_INVISIBILITY) ||`" draws it while invisible.
+        let unseen = self.hexen2.is_none() && self.items & IT_INVISIBILITY != 0;
+        if watching || unseen || self.body() != Body::Alive {
             refdef.weapon.model = ModelIndex::NONE;
         }
         if let Some(h2) = self.hexen2.as_deref_mut() {
@@ -1948,28 +1956,30 @@ impl Client {
                 looks: h2.and_then(|h| h.static_looks(j)).map(Looks::draw),
             })
             .collect();
+        let blend = self.blend();
         Scene {
             time: self.time,
             maxclients: self.maxclients,
             entities: self.visedicts.clone(),
             statics,
-            // VIEW-6.8: QuakeWorld's `V_RenderView` has no second view.
-            stereo: match self.quake_world {
-                None => self.view.stereo(&refdef, self.view_settings.lcd),
-                Some(_) => None,
+            // VIEW-6.8: QuakeWorld's `V_RenderView` has no second view, nor Hexen II's
+            // (H2-25.8).
+            stereo: match (&self.quake_world, &self.hexen2) {
+                (None, None) => self.view.stereo(&refdef, self.view_settings.lcd),
+                _ => None,
             },
             view: refdef,
             weapon_poses,
             weapon_alpha: self.weapon.alpha,
             weapon_looks: self.hexen2.as_deref().map(|h2| {
-                let (drawflags, colorshade) = h2.view_looks();
+                let (_, colorshade) = h2.view_looks();
                 DrawLooks {
-                    drawflags: i32::from(drawflags),
+                    drawflags: i32::from(h2.weapon_drawflags(self.viewentity)),
                     colorshade,
                     ..DrawLooks::default()
                 }
             }),
-            blend: self.view.blend(self.view_settings.cshiftpercent),
+            blend,
             lights: self
                 .dlights
                 .iter()
@@ -2009,11 +2019,12 @@ impl Client {
         }
     }
 
-    /// Whose view this is: Quake's or QuakeWorld's (VIEW-5).
+    /// Whose view this is: Quake's, QuakeWorld's (VIEW-5) or Hexen II's (H2-25).
     const fn dialect(&self) -> Dialect {
-        match self.quake_world {
-            Some(_) => Dialect::QuakeWorld,
-            None => Dialect::Quake,
+        match (&self.quake_world, &self.hexen2) {
+            (Some(_), _) => Dialect::QuakeWorld,
+            (None, Some(_)) => Dialect::Hexen2,
+            (None, None) => Dialect::Quake,
         }
     }
 
@@ -2028,7 +2039,7 @@ impl Client {
         let dialect = self.dialect();
         self.view
             .set_contents(contents, dialect, &self.view_settings);
-        scene.blend = self.view.blend(self.view_settings.cshiftpercent);
+        scene.blend = self.blend();
     }
 
     /// Whether a view is rendered this frame (VIEW-3.9): the view entity has arrived, and a
@@ -2041,11 +2052,48 @@ impl Client {
                 .is_none_or(|qw| qw.stage() == Stage::Active)
     }
 
-    /// `V_RenderView` (VIEW-3.9): nothing before the map's entities arrive.
+    /// Whose view the frame is: QuakeWorld's from its simulated player, Hexen II's from
+    /// `cl.v`, else Quake's.
+    fn view_game(&self, quake_world: Option<SimulatedView>) -> ViewGame {
+        match (quake_world, self.hexen2.as_deref()) {
+            (Some(sim), _) => ViewGame::QuakeWorld(sim.view),
+            (None, Some(h2)) => ViewGame::Hexen2(Hexen2View {
+                motion: Motion::of(h2.inventory("movetype").unwrap_or(0.0)),
+            }),
+            (None, None) => ViewGame::Quake,
+        }
+    }
+
+    /// Whether the player is dead: Quake's "`cl.stats[STAT_HEALTH] <= 0`" (VIEW-3.2,
+    /// REND-4.11), Hexen II's "`cl.v.health <= 0`", the float `svc_update_inv` sent (H2-25.1).
+    fn body(&self) -> Body {
+        let dead = match self.hexen2.as_deref() {
+            Some(h2) => h2.inventory("health").unwrap_or(0.0) <= 0.0,
+            None => self.stats[stat::HEALTH] <= 0,
+        };
+        if dead { Body::Dead } else { Body::Alive }
+    }
+
+    /// `V_RenderView` (VIEW-3.9): nothing before the map's entities arrive; while paused,
+    /// Quake's and Hexen II's previous view stands, "`if (!cl.paused) V_CalcRefdef ();`", where
+    /// QuakeWorld's has no such test. The drifts are `V_CalcRefdef`'s, so none runs in an
+    /// intermission or while that view stands (VIEW-2.2, H2-25.4).
     fn render_view(&mut self) -> Refdef {
         let Some(entity) = self.entities.get(self.viewentity).copied() else {
             return Refdef::default();
         };
+        let intermission = self.intermission != 0;
+        if !intermission && self.paused && self.quake_world.is_none() {
+            return self.held_view;
+        }
+        let refdef = self.calc_view(&entity);
+        self.held_view = refdef;
+        refdef
+    }
+
+    /// `V_CalcIntermissionRefdef`, or the drifts and `V_CalcRefdef`, for the view `entity`.
+    fn calc_view(&mut self, entity: &Entity) -> Refdef {
+        let intermission = self.intermission != 0;
         // CLIENT-10.7: "`if (noclip_anglehack || !cl.onground || cls.demoplayback )`": while a
         // demo plays the pitch drifts no more than in the air, and the drift is forgotten.
         // QW-26.5: QuakeWorld's "`if (view_message->onground == -1 || cls.demoplayback )`".
@@ -2055,6 +2103,7 @@ impl Client {
             self.onground
         };
         let quake_world = self.quakeworld_view();
+        let game = self.view_game(quake_world);
         let drift = match quake_world {
             // VIEW-5.3: toward 0, by the last command sent's `forwardmove`.
             Some(SimulatedView { forwardmove, .. }) => Drift {
@@ -2069,13 +2118,42 @@ impl Client {
                 frametime: self.host_frametime,
                 footing,
                 forwardmove: self.forwardmove,
-                rules: DriftRules::Quake {
-                    idealpitch: self.idealpitch,
+                rules: match (game, self.hexen2.as_deref()) {
+                    // H2-25.3: held while flying or passing through walls, a move counted
+                    // from the haste.
+                    (ViewGame::Hexen2(view), Some(h2)) => DriftRules::Hexen2 {
+                        idealpitch: self.idealpitch,
+                        motion: view.motion,
+                        hasted: h2.inventory("hasted").unwrap_or(0.0),
+                    },
+                    _ => DriftRules::Quake {
+                        idealpitch: self.idealpitch,
+                    },
                 },
             },
         };
-        self.view
-            .drift_pitch(&drift, &mut self.viewangles, &self.view_settings);
+        // H2-25.4: "`if (!cl.v.cameramode) { V_DriftPitch (); V_DriftRoll (); }`".
+        let camera = self.hexen2.as_deref().map_or(Camera::Own, |h2| {
+            Camera::of(h2.inventory("cameramode").unwrap_or(0.0))
+        });
+        if !intermission && camera == Camera::Own {
+            self.view
+                .drift_pitch(&drift, &mut self.viewangles, &self.view_settings);
+        }
+        // H2-25.4: `V_DriftRoll` returns "`if (cl.v.movetype == MOVETYPE_NOCLIP ||
+        // cls.demoplayback)`".
+        if let (ViewGame::Hexen2(view), Camera::Own, None) = (game, camera, &self.playback)
+            && !intermission
+            && view.motion != Motion::Noclip
+            && let Some(h2) = self.hexen2.as_deref()
+        {
+            self.view.drift_roll(
+                self.host_frametime,
+                h2.idealroll(),
+                &mut self.viewangles,
+                &self.view_settings,
+            );
+        }
         let input = ViewInput {
             time: self.time,
             frametime: self.host_frametime,
@@ -2091,13 +2169,13 @@ impl Client {
             viewheight: self.viewheight,
             punchangle: self.punchangle,
             onground: self.onground,
-            health: self.stats[stat::HEALTH],
-            intermission: self.intermission != 0,
+            body: self.body(),
+            intermission,
             weapon: (
                 usize::try_from(self.stats[stat::WEAPON]).unwrap_or(0),
                 self.stats[stat::WEAPONFRAME],
             ),
-            quake_world: quake_world.map(|sim| sim.view),
+            game,
         };
         let refdef = self.view.render(&input, &self.view_settings);
         if let Some(entity) = self.entities.get_mut(self.viewentity) {
@@ -2106,10 +2184,25 @@ impl Client {
         refdef
     }
 
-    /// `V_UpdatePalette`'s state each frame (VIEW-4.4, VIEW-4.5).
+    /// `V_UpdatePalette`'s state each frame (VIEW-4.4, VIEW-4.5): Hexen II's powerup tint
+    /// from `cl.v.artifact_active` (H2-25.10), its `cls.state == ca_active` always so for a
+    /// client that is connected, as `ca_active` is `ca_connected` there.
     fn update_palette(&mut self) {
-        self.view.powerup_shift(self.items);
+        match self.hexen2.as_deref() {
+            Some(h2) => self
+                .view
+                .powerup_shift_hexen2(h2.inventory("artifact_active").unwrap_or(0.0)),
+            None => self.view.powerup_shift(self.items),
+        }
         self.view.fade(self.host_frametime);
+    }
+
+    /// `V_CalcBlend` (VIEW-4.6): Quake's by `gl_cshiftpercent`, or Hexen II's (H2-25.11).
+    fn blend(&mut self) -> [f32; 4] {
+        match self.hexen2 {
+            Some(_) => self.view.blend_hexen2(),
+            None => self.view.blend(self.view_settings.cshiftpercent),
+        }
     }
 
     // ---- reading a message (CLIENT-1.4) ----
@@ -2151,7 +2244,7 @@ impl Client {
                 return Err(ParseError::BadMessage);
             }
             if r.done() {
-                self.run_stuffed_text(&stuffed, events);
+                self.run_stuffed_text(&stuffed, Dialect::Quake, events);
                 return Ok(());
             }
             let cmd = r.byte();
@@ -2183,7 +2276,7 @@ impl Client {
                     r.set_protocol(self.protocol);
                 }
                 SVC_DISCONNECT => {
-                    self.run_stuffed_text(&stuffed, events);
+                    self.run_stuffed_text(&stuffed, Dialect::Quake, events);
                     // `Host_EndGame`'s `CL_Disconnect`: "stop sounds (especially looping!)".
                     events.push(Event::StopAllSounds);
                     events.push(Event::Disconnect);
@@ -2210,7 +2303,9 @@ impl Client {
                         origin: entity.origin,
                         angles: entity.angles,
                     };
-                    self.view.damage(self.time, &hit, &self.view_settings);
+                    let dialect = self.dialect();
+                    self.view
+                        .damage(self.time, &hit, dialect, &self.view_settings);
                 }
                 SVC_SERVERINFO => {
                     self.parse_serverinfo(&mut r, models, events)?;
@@ -2369,24 +2464,37 @@ impl Client {
     }
 
     /// `Cbuf_AddText` of the text a message stuffed, run as `Cbuf_Execute` runs it (CLIENT-1.8):
-    /// each line given to [`Self::run_stuffed_line`].
-    fn run_stuffed_text(&mut self, text: &[u8], events: &mut Vec<Event>) {
+    /// each line given to [`Self::run_stuffed_line`] with the `dialect` of the reader that read
+    /// it.
+    fn run_stuffed_text(&mut self, text: &[u8], dialect: Dialect, events: &mut Vec<Event>) {
         let mut rest = text;
         while !rest.is_empty() {
             let (line, next) = next_line(rest);
             rest = next;
-            self.run_stuffed_line(line, &tokenize(line, ParseRules::Quake), events);
+            self.run_stuffed_line(line, &tokenize(line, ParseRules::Quake), dialect, events);
         }
     }
 
     /// One line of stuffed text, of `words`, that no QuakeWorld command of the client's runs
     /// (QW-14.2): `bf`, the client's `V_BonusFlash_f`, flashes the view (VIEW-4.2); any other
     /// command goes to the host as the local player's stuffed text, for its console (CLIENT-1.8,
-    /// QW-15.10). A line with no word runs nothing.
-    fn run_stuffed_line(&mut self, line: &[u8], words: &Words, events: &mut Vec<Event>) {
+    /// QW-15.10). Hexen II's `dialect` adds `df` and `wf`. A line with no word runs nothing.
+    ///
+    /// The dialect is the reader's, not [`Self::dialect`]: Hexen II's reader holds the
+    /// client's Hexen II state apart while it reads.
+    fn run_stuffed_line(
+        &mut self,
+        line: &[u8],
+        words: &Words,
+        dialect: Dialect,
+        events: &mut Vec<Event>,
+    ) {
         match words.argv.first().map(Vec::as_slice) {
             None => {}
             Some(b"bf") => self.view.bonus_flash(),
+            // H2-25.12: Hexen II's `V_Init` adds "`df`" and "`wf`".
+            Some(b"df") if dialect == Dialect::Hexen2 => self.view.dark_flash(),
+            Some(b"wf") if dialect == Dialect::Hexen2 => self.view.white_flash(),
             Some(_) => {
                 let mut line = line.to_vec();
                 line.push(b'\n');
