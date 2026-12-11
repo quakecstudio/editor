@@ -178,14 +178,18 @@ and `Cmd_AddCommand` (sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b
 
 - **CON-6.1** **Withdrawn** 2026-11-06: the load, save and options menus' commands are
   known; replaced by CON-6.4.
-- **CON-6.4** The client's console runs the client's commands as well as the server's:
-  `toggleconsole` and `clear` (`Con_Init`), and `togglemenu`, `menu_main`, `menu_singleplayer`,
-  `menu_load`, `menu_save`, `menu_options`, `help` and `menu_quit` (`M_Init`). id runs each where `Cmd_ExecuteString` meets it; here the
-  server's console passes them on in order and the client runs them after the text it was
-  given, our choice: none of them reads or changes what the server's commands do. `help` is "`Cmd_AddCommand ("help", M_Menu_Help_f);`": it opens the help
-  menu on page 0, and prints nothing. id's `M_Init` also registers the multiplayer, setup,
-  keys and video menus' commands; this host has none of those menus (MENU-2.4, MENU-7.2), so
-  they are unknown commands.
+- **CON-6.4** **Withdrawn** 2026-12-11: `menu_keys` and `disconnect` are known; replaced by
+  CON-6.5.
+- **CON-6.5** The client's console runs the client's commands as well as the server's:
+  `toggleconsole` and `clear` (`Con_Init`), `togglemenu`, `menu_main`, `menu_singleplayer`,
+  `menu_load`, `menu_save`, `menu_options`, `menu_keys`, `help` and `menu_quit` (`M_Init`),
+  and `disconnect` (`CL_Init`, `CL_Disconnect_f`). id runs each where `Cmd_ExecuteString`
+  meets it; here the server's console passes them on in order and the client runs them after
+  the text it was given, our choice: none of them reads or changes what the server's commands
+  do, and `disconnect` ends the level after them. `help` is "`Cmd_AddCommand ("help",
+  M_Menu_Help_f);`": it opens the help menu on page 0, and prints nothing. id's `M_Init` also
+  registers the multiplayer, setup and video menus' commands; this host has none of those
+  menus (MENU-2.4), so they are unknown commands.
 - **CON-6.2** `cmdlist`, QuakeSpasm's `Cmd_List_f`, prints "`   <name>`" for each command whose
   name starts with its first argument (`Q_strncmp`, case-sensitive), every command with none,
   in `strcmp` order, as `Cmd_AddCommand` inserts "each entry in alphabetical order"; then

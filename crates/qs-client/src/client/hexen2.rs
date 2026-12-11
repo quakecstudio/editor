@@ -216,13 +216,22 @@ const PRINT_DELAY: i32 = 1 << 6;
 const PRINT_TOP: i32 = 1 << 3;
 const PRINT_TOPMOST: i32 = 1 << 4;
 
+/// `INTERMISSION_NOT_CONNECTED`, "`can not use cl.time, use realtime`", and
+/// `INTERMISSION_NO_MENUS`, "`don't allow drawing the menus`", `engine/hexen2/client.h`.
+pub(super) const NOT_CONNECTED: i32 = 1 << 0;
+/// See [`NOT_CONNECTED`].
+pub(super) const NO_MENUS: i32 = 1 << 1;
+
+/// The intermission the menu starts, "`mission pack, displayed before first map`" (H2-27.6).
+pub(super) const MENU_INTERMISSION: i32 = 12;
+
 /// The intermission the bundle shows for the first, "finale for the bundle (oem) version".
 const OEM_INTERMISSION: i32 = 9;
 
 /// `CL_SetupIntermission`'s screens by intermission number from 1: the
 /// message `1 + 394` to `4 + 394`, 408 for the demo, `6 + 386` to `8 + 386` for the finale,
-/// 391, 538 and 545; 12, the menu's, is not a server's.
-const SCREENS: [IntermissionScreen; 11] = [
+/// 391, 538 and 545; and 561 for 12, which only the menu starts, with no server (H2-27.6).
+const SCREENS: [IntermissionScreen; 12] = [
     IntermissionScreen::new(395, 0, "gfx/meso.lmp", 0, 0),
     IntermissionScreen::new(396, 0, "gfx/egypt.lmp", 0, 0),
     IntermissionScreen::new(397, 0, "gfx/roman.lmp", 0, 0),
@@ -252,6 +261,7 @@ const SCREENS: [IntermissionScreen; 11] = [
     IntermissionScreen::new(391, PRINT_WHITE, "gfx/castle.lmp", 0, 0),
     IntermissionScreen::new(538, 0, "gfx/mpend.lmp", 0, 0),
     IntermissionScreen::new(545, 0, "gfx/mpmid.lmp", 0, 0),
+    IntermissionScreen::new(561, NOT_CONNECTED | NO_MENUS, "gfx/end-3.lmp", 0, 0),
 ];
 
 impl IntermissionScreen {
@@ -443,7 +453,7 @@ impl Hexen2 {
     ///
     /// [`ParseError::Intermission`] for a number with no screen, "`Bad intermission
     /// number`".
-    fn setup_intermission(&mut self, number: i32) -> Result<i32, ParseError> {
+    pub(super) fn setup_intermission(&mut self, number: i32) -> Result<i32, ParseError> {
         let number = match (self.edition, number) {
             (Hexen2Edition::Oem, 1) => OEM_INTERMISSION,
             (_, number) => number,

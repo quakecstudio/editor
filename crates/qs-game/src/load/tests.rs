@@ -287,6 +287,26 @@ fn each_mission_pack_plays_its_own_cd() {
     assert_eq!(sheet(&["-rogue", "-hipnotic"]), "gamea.cue");
 }
 
+// spec H2-27.11: with no map given, Hexen II opens at its menu over demo1, with no level
+// running; Quake starts `start`; a map given is entered under either
+#[test]
+fn the_first_level_follows_the_game_and_the_map_given() {
+    use super::Opening;
+    assert_eq!(
+        args(&["--definition", "hexen2"]).first_level(),
+        ("demo1", Opening::Menu)
+    );
+    assert_eq!(args(&[]).first_level(), ("start", Opening::Level));
+    assert_eq!(
+        args(&["--definition", "quakeworld"]).first_level(),
+        ("start", Opening::Level)
+    );
+    assert_eq!(
+        args(&["--definition", "hexen2", "keep1"]).first_level(),
+        ("keep1", Opening::Level)
+    );
+}
+
 // spec H2-2.2: a Hexen II host runs Hexen II's progs on one slot, as Quake's, unless
 // `-listen` asks for more
 #[test]

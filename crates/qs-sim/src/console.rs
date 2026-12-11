@@ -342,7 +342,7 @@ impl Words {
             .map(|button| ClientCommand::Release(button, key))
     }
 
-    /// The client's command `name` with these words, when it is one (CON-6.4, INPUT-1.2, INPUT-2.1,
+    /// The client's command `name` with these words, when it is one (CON-6.5, INPUT-1.2, INPUT-2.1,
     /// CLIENT-10).
     fn client_command(&self, name: &str) -> Option<ClientCommand> {
         if let Some((_, command)) = ClientCommand::ALL.iter().find(|(n, _)| *n == name) {

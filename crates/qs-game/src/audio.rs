@@ -41,7 +41,7 @@ enum TrackFile {
     Undecodable(String),
 }
 
-/// Hexen II's `bgmtype` (H2-26.5), "`{"bgmtype", "cd", CVAR_ARCHIVE};	// cd or midi`"
+/// Hexen II's `bgmtype` (H2-26.5), "`{"bgmtype", "cd", CVAR_ARCHIVE}; // cd or midi`"
 /// (`engine/h2shared/snd_dma.c`): which of the server's two music messages plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BgmType {
@@ -61,6 +61,28 @@ impl BgmType {
             Some(text) if text.eq_ignore_ascii_case("cd") => Self::Cd,
             Some(text) if text.eq_ignore_ascii_case("midi") => Self::Midi,
             Some(_) => Self::Neither,
+        }
+    }
+}
+
+/// uHexen2's `bgm_extmusic` (H2-27.8), "`{"bgm_extmusic", "1", CVAR_ARCHIVE}`": whether
+/// music plays from files other than MIDI's, which the options menu's MIDI ONLY turns off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExtMusic {
+    /// On, as Quake and QuakeWorld, which have no such setting, always are.
+    On,
+    /// Off, "`!bgm_extmusic.value`": a song with no extension and a CD track with no CD
+    /// play no file.
+    Off,
+}
+
+impl ExtMusic {
+    /// The setting's value, none for a game without it.
+    pub(crate) fn read(value: Option<f32>) -> Self {
+        // C's `!bgm_extmusic.value`: zero, either sign, is off.
+        match value {
+            Some(0.0) => Self::Off,
+            Some(_) | None => Self::On,
         }
     }
 }
@@ -188,6 +210,8 @@ pub(crate) struct Audio {
     music_volume: f32,
     /// Hexen II's `bgmtype` (H2-26.5).
     bgmtype: BgmType,
+    /// Hexen II's `bgm_extmusic` (H2-27.8).
+    extmusic: ExtMusic,
     /// Whether the music is the CD's or a song (H2-26.5).
     playing: Playing,
 }
@@ -328,6 +352,7 @@ impl Audio {
             music_files,
             music_volume: 1.0,
             bgmtype: BgmType::Cd,
+            extmusic: ExtMusic::On,
             playing: Playing::Nothing,
         }
     }
@@ -355,7 +380,7 @@ impl Audio {
                 // `BGM_PlayCDtrack ((byte)cl.cdtrack, true)` (RRE-3.5); Hexen II's
                 // "`if (q_strcasecmp(bgmtype.string,"cd") != 0) CDAudio_Stop ();`" (H2-26.5).
                 Event::CdTrack { track, .. } => match self.bgmtype {
-                    BgmType::Cd => self.play_track(*track),
+                    BgmType::Cd => self.play_track(*track, Repeat::Loop),
                     BgmType::Midi | BgmType::Neither => self.stop(Playing::CdTrack),
                 },
                 // Hexen II's `S_UpdateSoundPos` and `BGM_PlayMIDIorMusic` (H2-18.13).
@@ -443,21 +468,24 @@ impl Audio {
 
     /// `BGM_PlayCDtrack (track, true)` (RRE-3.5): the CD image's track, looping, else the file
     /// `music/track<NN>.ogg` from the search path, else nothing, the music before it stopped.
-    fn play_track(&mut self, track: i32) {
+    fn play_track(&mut self, track: i32, repeat: Repeat) {
         self.music.stop(&mut self.mixer);
         self.playing = Playing::Nothing;
         // `(byte)cl.cdtrack`.
         let number = track.to_le_bytes()[0];
         if let Some(stream) = self.cd.as_ref().and_then(|cd| cd.stream(number)) {
             tracing::info!(track = number, "music: the CD image's track");
-            self.music
-                .play(&mut self.mixer, Box::new(stream), Repeat::Loop);
+            self.music.play(&mut self.mixer, Box::new(stream), repeat);
             self.playing = Playing::CdTrack;
+            return;
+        }
+        // `BGM_PlayCDtrack`: "`if (no_extmusic || !bgm_extmusic.value) return;`" (H2-27.8).
+        if self.extmusic == ExtMusic::Off {
             return;
         }
         match self.track_file(number) {
             TrackFile::Found(stream) => {
-                self.music.play(&mut self.mixer, stream, Repeat::Loop);
+                self.music.play(&mut self.mixer, stream, repeat);
                 self.playing = Playing::CdTrack;
             }
             TrackFile::Missing => {
@@ -487,6 +515,10 @@ impl Audio {
                 tracing::info!("Unhandled extension for {name}");
                 return;
             }
+            // `BGM_PlayMIDIorMusic`: "`if (! MIDITYPE(handler->type) && (no_extmusic ||
+            // !bgm_extmusic.value)) goto _next;`", which leaves this host no candidate
+            // (H2-27.8).
+            None if self.extmusic == ExtMusic::Off => Vec::new(),
             None => MUSIC_CODECS
                 .iter()
                 .map(|ext| format!("{RRE_MUSIC_DIR}/{name}.{ext}"))
@@ -544,8 +576,23 @@ impl Audio {
     }
 
     /// Hexen II's `bgmtype` setting (H2-26.5), read where the menus leave the settings.
-    pub(crate) const fn set_bgmtype(&mut self, bgmtype: BgmType) {
+    pub(crate) const fn set_bgmtype(&mut self, bgmtype: BgmType, extmusic: ExtMusic) {
         self.bgmtype = bgmtype;
+        self.extmusic = extmusic;
+    }
+
+    /// `CL_Disconnect`'s "`S_StopAllSounds (true); BGM_Stop(); CDAudio_Stop();`" (H2-27.11):
+    /// every sound and the music stopped.
+    pub(crate) fn stop_everything(&mut self) {
+        self.mixer.stop_all();
+        self.stop(Playing::CdTrack);
+        self.stop(Playing::Song);
+    }
+
+    /// `CDAudio_Play (track, false)`, as the quit menu's credits play the mission pack's
+    /// track 12 (H2-27.10): the track as [`Self::play_track`] finds it, played once.
+    pub(crate) fn play_cd_once(&mut self, track: u8) {
+        self.play_track(i32::from(track), Repeat::Once);
     }
 
     /// uHexen2's `BGM_RestartMusic`, which the main menu calls on Escape when `bgmtype` changed
@@ -559,7 +606,7 @@ impl Audio {
             }
             BgmType::Cd => {
                 self.stop(Playing::Song);
-                self.play_track(cdtrack);
+                self.play_track(cdtrack, Repeat::Loop);
             }
             BgmType::Neither => {
                 self.stop(Playing::CdTrack);

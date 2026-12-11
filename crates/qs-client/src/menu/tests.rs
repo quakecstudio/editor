@@ -11,6 +11,7 @@ use super::{
 };
 use crate::console::{ConsoleHold, KeyDest};
 use crate::hud::{Anchor, HudItem, LmpX, Placed};
+use crate::menu::hexen2::{Hexen2Settings, MouseLook, MusicType};
 
 /// The `.lmp` pictures `items` draw, with where.
 fn pictures(items: &[Placed]) -> Vec<(String, LmpX, i32)> {
@@ -34,6 +35,14 @@ const DEFAULTS: MenuSettings = MenuSettings {
     m_pitch: 0.022,
     lookspring: 0.0,
     lookstrafe: 0.0,
+    hexen2: Hexen2Settings {
+        music: MusicType::Cd,
+        mlook: MouseLook::Released,
+        enable_mouse: 1.0,
+        crosshair: 0.0,
+        chase_active: 0.0,
+        playerclass: 0.0,
+    },
 };
 
 /// One key bound to every command.
@@ -64,6 +73,7 @@ fn frame(dest: KeyDest, time: f64, console_down: bool) -> MenuFrame {
         dest,
         host_time: time,
         realtime: time,
+        frametime: 0.0,
         console_down,
         console_forced: ConsoleHold::Sliding,
         screen_height: 480,
@@ -113,8 +123,8 @@ fn the_menu_draws_over_a_fade_with_its_sounds() {
     let (items, sound) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
     assert_eq!(items[0].item, HudItem::Fade);
     assert!(items[1..].iter().all(|p| p.anchor == Anchor::Centered));
-    assert_eq!(sound, Some("misc/menu2.wav"));
-    assert_eq!(menu.draw(&frame(KeyDest::Menu, 0.0, false)).1, None);
+    assert_eq!(sound, [MenuEvent::Sound("misc/menu2.wav")]);
+    assert_eq!(menu.draw(&frame(KeyDest::Menu, 0.0, false)).1, []);
     let (down, _) = menu.draw(&frame(KeyDest::Menu, 0.0, true));
     assert_eq!(
         down[0].item,
@@ -354,7 +364,7 @@ fn the_quit_prompt_answers_its_keys() {
     );
 }
 
-// spec CON-6.4: menu_main, menu_singleplayer, menu_options and help open their menus, help on
+// spec CON-6.5: menu_main, menu_singleplayer, menu_options and help open their menus, help on
 // page 0
 #[test]
 fn the_menu_commands_open_their_menus() {
@@ -370,10 +380,10 @@ fn the_menu_commands_open_their_menus() {
         pictures(&items),
         [("gfx/help0.lmp".to_owned(), LmpX::At(0), 0)]
     );
-    assert_eq!(sound, Some("misc/menu2.wav"));
-    assert_eq!(menu.single_player(), KeyDest::Menu);
+    assert_eq!(sound, [MenuEvent::Sound("misc/menu2.wav")]);
+    assert_eq!(menu.single_player(), (KeyDest::Menu, Vec::new()));
     assert_eq!(menu.state(), MenuState::SinglePlayer);
-    assert_eq!(menu.options(), KeyDest::Menu);
+    assert_eq!(menu.options(&game(0)), KeyDest::Menu);
     assert_eq!(menu.state(), MenuState::Options);
 }
 
@@ -440,7 +450,7 @@ fn a_save_reads_as_its_comment() {
 fn the_load_menu_lists_its_slots() {
     let mut menu = load_menu();
     let (items, sound) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
-    assert_eq!(sound, Some("misc/menu2.wav"));
+    assert_eq!(sound, [MenuEvent::Sound("misc/menu2.wav")]);
     assert!(pictures(&items).contains(&("gfx/p_load.lmp".to_owned(), LmpX::Centred, 4)));
     assert_eq!(
         red_text(&items, 32, 640),
@@ -512,7 +522,7 @@ fn the_save_menu_saves_to_a_slot() {
 /// The options menu, its cursor moved down `n` items.
 fn options_at(n: usize) -> Menu {
     let mut menu = Menu::new();
-    menu.options();
+    menu.options(&game(0));
     for _ in 0..n {
         menu.key(MenuKey::Down, &game(0));
     }

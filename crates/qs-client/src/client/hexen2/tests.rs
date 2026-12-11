@@ -948,7 +948,7 @@ fn hexen2_interpolates_the_view_angles() {
 
 // spec H2-18.9: the view's draw flags are set and cleared and its tint set; the plaque shows
 // line idx - 1, and 0 none; the music is named; an intermission sets its screen, the bundle's
-// first being 9, and one no server sends is refused
+// first being 9, and a number with no screen is refused
 #[test]
 fn hexen2_view_plaque_music_and_intermission() {
     let mut c = connected();
@@ -1019,7 +1019,8 @@ fn hexen2_view_plaque_music_and_intermission() {
             "intermission {n}"
         );
     }
-    assert_eq!(read(&mut c, finale(12)), Err(ParseError::Intermission(12)));
+    assert_eq!(read(&mut c, finale(13)), Err(ParseError::Intermission(13)));
+    assert_eq!(read(&mut c, finale(0)), Err(ParseError::Intermission(0)));
     let mut oem = Client::hexen2(Hexen2Edition::Oem, MissionPack::Absent);
     read(&mut oem, serverinfo(19, 1, 0, None)).unwrap();
     read(&mut oem, finale(1)).unwrap();
@@ -1034,6 +1035,49 @@ fn hexen2_view_plaque_music_and_intermission() {
             .hexen2_state()
             .is_none()
     );
+}
+
+// spec H2-27.6: the menu's intermission 12 needs no server: message 561 on gfx/end-3.lmp,
+// INTERMISSION_NOT_CONNECTED and INTERMISSION_NO_MENUS, its time from the host's clock; a key
+// going down ends it, and it hides the menus; Quake's client has none
+#[test]
+fn the_menus_intermission_runs_on_the_hosts_clock() {
+    let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Present);
+    assert!(!c.menus_hidden());
+    assert!(!c.in_menu_intermission());
+    c.set_realtime(5.25);
+    assert!(c.start_menu_intermission());
+    assert_eq!(c.intermission(), 12);
+    assert_eq!(c.completed_time(), 5.25);
+    let screen = h2(&c).intermission().unwrap();
+    assert_eq!(
+        (
+            screen.message_index.index(),
+            screen.pic,
+            screen.flags,
+            screen.lasting_time,
+            screen.next
+        ),
+        (561, "gfx/end-3.lmp", 3, 0, 0)
+    );
+    assert!(c.menus_hidden());
+    assert!(c.in_menu_intermission());
+    let mut quake = Client::new(c.game());
+    quake.set_realtime(5.25);
+    assert!(!quake.start_menu_intermission());
+    assert_eq!(quake.intermission(), 0);
+    assert!(!quake.in_menu_intermission());
+    // A server's intermission 12 is the same screen, `CL_SetupIntermission`'s case 12.
+    let mut served = connected();
+    read(
+        &mut served,
+        one(|m| {
+            m.write_byte(SVC_INTERMISSION);
+            m.write_byte(12);
+        }),
+    )
+    .unwrap();
+    assert!(served.menus_hidden());
 }
 
 // spec H2-18.10: svc_update_inv's test byte says which bytes of the masks follow; each field
@@ -1620,6 +1664,27 @@ fn hexen2_intermission_draws_its_screen_and_chains_the_next() {
     assert_eq!(c.intermission, 7);
     assert_eq!(c.completed_time, c.time);
     assert_eq!(h2(&c).intermission().unwrap().pic, "gfx/end-2.lmp");
+}
+
+// spec H2-27.6: intermission 12's story counts the host's clock, `realtime -
+// cl.completed_time`, not the client's, which stands with no server
+#[test]
+fn the_menus_intermission_story_counts_realtime() {
+    let story = |c: &mut Client| {
+        c.hud([320, 200], KeyDest::Game)
+            .overlay
+            .iter()
+            .filter(|p| matches!(p.item, HudItem::HighChar { .. }))
+            .count()
+    };
+    let mut c = with_strings(600, b"abcdefghij");
+    c.set_realtime(100.0);
+    assert!(c.start_menu_intermission());
+    assert_eq!(story(&mut c), 0, "no time has passed");
+    c.time = c.completed_time + 30.0;
+    assert_eq!(story(&mut c), 0, "the client's clock is not read");
+    c.set_realtime(100.25);
+    assert_eq!(story(&mut c), 5, "20 characters a second");
 }
 
 // spec H2-24.5: an intermission whose message is past `strings.txt`'s lines is the

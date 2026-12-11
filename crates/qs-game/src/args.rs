@@ -154,9 +154,8 @@ pub struct Args {
     /// The window's size when it opens, in points; 1280 by 800 without it.
     #[arg(long, num_args = 2, value_names = ["width", "height"])]
     pub size: Option<Vec<f32>>,
-    /// The map to start on.
-    #[arg(default_value = "start")]
-    pub map: String,
+    /// The map to start on: without one, Quake's `start`, and Hexen II's menu (H2-27.11).
+    pub map: Option<String>,
     /// Any other engine options for the game filesystem, after `--`: `-path`, `-proghack`
     /// and the like, as the engine reads them.
     #[arg(last = true)]
@@ -269,15 +268,6 @@ impl GameDefinition {
         }
     }
 
-    /// The menu the host draws for the game (H2-26.4): Quake's for Quake and QuakeWorld, none
-    /// yet for Hexen II, whose own is not ported.
-    pub const fn menu(self) -> GameMenu {
-        match self {
-            Self::Quake | Self::QuakeWorld => GameMenu::Quake,
-            Self::Hexen2 => GameMenu::Unported,
-        }
-    }
-
     /// [`Self::config_file`] in the host's config directory (`qs-paths`), or none when the
     /// platform has no such directory.
     pub(crate) fn config_path(self) -> Option<std::path::PathBuf> {
@@ -285,16 +275,6 @@ impl GameDefinition {
             .ok()
             .map(|dirs| dirs.config().join(self.config_file()))
     }
-}
-
-/// Which menu the host has for a game (H2-26.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GameMenu {
-    /// Quake's menu, MENU-1 to MENU-9.
-    Quake,
-    /// None: the menu commands and Escape in the game leave the keys where they are, rather
-    /// than open a menu the game has no pictures for.
-    Unported,
 }
 
 /// What `--bot-skill` takes (BOT-1.4).

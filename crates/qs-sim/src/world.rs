@@ -458,6 +458,13 @@ pub enum ClientCommand {
     Help,
     /// `menu_quit`, `M_Menu_Quit_f`.
     MenuQuit,
+    /// `menu_keys`, `M_Menu_Keys_f`.
+    MenuKeys,
+    /// Hexen II's `menu_class`, `M_Menu_Class2_f` (H2-27.5).
+    MenuClass,
+    /// `disconnect`, `CL_Disconnect_f`: the client disconnected and the server shut down
+    /// (H2-27.11).
+    Disconnect,
     /// `bind`, `Key_Bind_f`, with the command's words (INPUT-1.2).
     Bind(Vec<Vec<u8>>),
     /// `unbind`, `Key_Unbind_f`, with the command's words.
@@ -552,7 +559,7 @@ pub enum BarCommand {
 
 impl ClientCommand {
     /// Every client command with its name, as the client registers it.
-    pub const ALL: [(&'static str, Self); 14] = [
+    pub const ALL: [(&'static str, Self); 16] = [
         ("toggleconsole", Self::ToggleConsole),
         ("clear", Self::Clear),
         ("togglemenu", Self::ToggleMenu),
@@ -563,14 +570,17 @@ impl ClientCommand {
         ("menu_options", Self::MenuOptions),
         ("help", Self::Help),
         ("menu_quit", Self::MenuQuit),
+        ("menu_keys", Self::MenuKeys),
+        ("disconnect", Self::Disconnect),
         ("centerview", Self::CenterView),
         ("bf", Self::BonusFlash),
         ("+showscores", Self::ShowScores),
         ("-showscores", Self::HideScores),
     ];
 
-    /// The client commands Hexen II's `Sbar_Init` adds to Quake's, in its order (H2-23.8).
-    pub const HEXEN2: [(&'static str, Self); 12] = [
+    /// The client commands Hexen II's `Sbar_Init` adds to Quake's, in its order (H2-23.8), and
+    /// `M_Init`'s `menu_class` (H2-27.5).
+    pub const HEXEN2: [(&'static str, Self); 13] = [
         ("+showinfo", Self::Bar(BarCommand::ShowInfo)),
         ("-showinfo", Self::Bar(BarCommand::HideInfo)),
         ("+showdm", Self::Bar(BarCommand::ShowDm)),
@@ -583,6 +593,7 @@ impl ClientCommand {
         ("toggle_dm", Self::Bar(BarCommand::ToggleDm)),
         ("+infoplaque", Self::Bar(BarCommand::ShowObjectives)),
         ("-infoplaque", Self::Bar(BarCommand::HideObjectives)),
+        ("menu_class", Self::MenuClass),
     ];
 
     /// The client commands QuakeWorld's `Sbar_Init`, `SCR_Init` and `CL_Init` add to Quake's

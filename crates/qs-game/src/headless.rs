@@ -255,7 +255,10 @@ impl Loaded {
         } else {
             [CONWIDTH, screen_height(aspect)]
         };
-        let mut overlay = Overlay::default();
+        let mut overlay = Overlay {
+            menu: world.describer.menu(&world.client),
+            ..Overlay::default()
+        };
         for text in core::mem::take(&mut world.printed) {
             overlay.console.print(&text, 0.0);
         }
@@ -302,7 +305,10 @@ impl Loaded {
                 Step::Shot(path) => {
                     world.play.screen = screen;
                     let game = world.game.world();
-                    let settings = MenuSettings::read(&|name| game.setting(name).unwrap_or(0.0));
+                    let settings =
+                        MenuSettings::read(&|name| game.setting(name).unwrap_or(0.0), &|name| {
+                            game.setting_text(name).map(str::to_owned)
+                        });
                     let hud = overlay.hud(
                         screen,
                         (world.mesh.look, &world.play.canvases),
@@ -409,6 +415,7 @@ impl Overlay {
             dest: self.dest,
             host_time: self.realtime,
             realtime: self.realtime,
+            frametime: FRAME,
             console_down: down,
             console_forced: ConsoleHold::Sliding,
             screen_height: height,
@@ -656,6 +663,9 @@ impl Headless {
                 | ClientCommand::MenuOptions
                 | ClientCommand::Help
                 | ClientCommand::MenuQuit
+                | ClientCommand::MenuKeys
+                | ClientCommand::MenuClass
+                | ClientCommand::Disconnect
                 | ClientCommand::Bind(_)
                 | ClientCommand::Unbind(_)
                 | ClientCommand::UnbindAll => {}

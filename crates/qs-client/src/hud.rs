@@ -395,6 +395,46 @@ pub enum HudItem {
         /// Its palette colour.
         color: i32,
     },
+    /// Hexen II's `Draw_BigCharacter`: cell `cell` of the menus' big font, 20 pixels square,
+    /// eight to a row (H2-27.1).
+    BigChar {
+        /// Its left edge.
+        x: i32,
+        /// Its top edge.
+        y: i32,
+        /// The cell, 0 to 26.
+        cell: u8,
+    },
+    /// Hexen II's `ScrollTitle`: a picture lowered from above the top by `down` of its height,
+    /// its top at `(int)(height * down) - height`, what is above the top not drawn
+    /// (`Draw_TransPicCropped`, H2-27.2).
+    Lowered {
+        /// Its path, such as `gfx/menu/title0.lmp`.
+        path: String,
+        /// Where its left edge is.
+        x: LmpX,
+        /// How far it is down, 0 to 1.
+        down: Fraction,
+    },
+}
+
+/// A fraction a picture is lowered by (H2-27.2), kept as its bits so that an item compares
+/// exactly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fraction(u32);
+
+impl Fraction {
+    /// The fraction `value`.
+    #[must_use]
+    pub const fn new(value: f32) -> Self {
+        Self(value.to_bits())
+    }
+
+    /// Its value.
+    #[must_use]
+    pub const fn get(self) -> f32 {
+        f32::from_bits(self.0)
+    }
 }
 
 /// Where an `lmp` picture's left edge is, which may depend on its width.

@@ -266,14 +266,7 @@ pub(crate) fn host_files(
     })
 }
 
-/// Whether mouse look is held, which the configuration keeps as `+mlook`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MouseLook {
-    /// It is held.
-    Held,
-    /// It is not.
-    Released,
-}
+pub(crate) use qs_client::MouseLook;
 
 /// The configuration the host writes as `Host_WriteConfiguration` writes `config.cfg`
 /// (INPUT-4.1): `unbindall`, every binding, the archived settings, and `+mlook` when mouse

@@ -20,7 +20,8 @@ clap reads the command line. `-basedir`, `-game`, `-kpf` and `-bridge` are writt
 dash because ADR-0008 launches every engine, this one included, with `-basedir <run root>
 -game <mod>`; the host gives those four words their second dash before clap reads them, so
 `--basedir` works too, and every other option takes two. `-game` is a single directory name. `-kpf` reads the rerelease's localization from that
-archive instead of the game root. The map defaults to `start`.
+archive instead of the game root. The map defaults to `start`; Hexen II
+(`--definition hexen2`) with no map opens at its main menu with no level running (H2-27.11).
 
 W, A, S and D move, Space jumps, Q and E swim, Shift runs, the mouse button fires, 1 to 8
 change weapons, and a click in the window captures the mouse to look around (Escape frees it). `--fly` is a free camera, `--benchmark <seconds>`

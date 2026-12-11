@@ -147,6 +147,17 @@ impl Placement {
     }
 }
 
+/// Whether the host runs a server, `sv.active` (PHYS-13.14, H2-27.11): none after a level
+/// whose spawn failed, a `disconnect`, or a start at the menu with no map; only the console
+/// runs then, until a level command loads one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Server {
+    /// A level runs.
+    Active,
+    /// No level runs.
+    Inactive,
+}
+
 /// Whether the server clock runs (BRIDGE-4.9, "pause, resume").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
@@ -272,6 +283,7 @@ pub(crate) type Response = (Id, Result<Value, RpcError>);
 pub(crate) struct Game {
     world: World,
     progs: Vec<u8>,
+    server: Server,
     state: State,
     held: Vec<Held>,
     events: Vec<Event>,
@@ -332,6 +344,7 @@ impl Game {
         Self {
             world,
             progs,
+            server: Server::Active,
             state: State::Running,
             held: Vec::new(),
             events: Vec::new(),
@@ -414,8 +427,15 @@ impl Game {
         self.responses.splice(0..0, old.responses);
         self.shots.splice(0..0, old.shots);
         // A game paused stays paused on the level it loads (BRIDGE-3.6): the client, which
-        // was told of the pause, is told of nothing else.
-        self.state = old.state;
+        // was told of the pause, is told of nothing else. A host with no server had no game
+        // to pause: the level runs, and the client hears so (PHYS-13.14).
+        match (old.server, old.state) {
+            (Server::Active, state) => self.state = state,
+            (Server::Inactive, State::Paused) if self.state == State::Running => {
+                self.state_changed(None, None);
+            }
+            (Server::Inactive, _) => {}
+        }
         self.stopped |= old.stopped;
         // The breakpoints stay set on the next level, which runs the same progs.
         self.lines = old.lines;
@@ -590,6 +610,12 @@ impl Game {
             HostCommand::Changelevel2 { map, spot } => {
                 self.change_level(map, host, spot, Some(Arrival::Unit))?
             }
+            // `Host_Savegame_f`: "`if (!sv.active) { Con_Printf ("Not playing a local
+            // game.\n"); return; }`" (H2-27.11).
+            HostCommand::Save(_) if self.server == Server::Inactive => {
+                self.console_line("Not playing a local game.\n");
+                return None;
+            }
             HostCommand::Save(name) => HostAction::Save(name),
             HostCommand::Load(name) => HostAction::Load(name),
             HostCommand::Quit => HostAction::Quit,
@@ -752,6 +778,17 @@ impl Game {
     /// events (BRIDGE-3.2); a frame that fails pauses the game with a `qc/error`
     /// (BRIDGE-3.3). Returns whether a frame ran.
     pub(crate) fn frame(&mut self, frametime: f64) -> bool {
+        // PHYS-13.14, H2-27.11: with no server, `Host_Frame` runs only `Cbuf_Execute`.
+        if self.server == Server::Inactive {
+            if self
+                .with_progs(|game, progs| game.world.execute_console(progs))
+                .is_err()
+            {
+                tracing::warn!("the progs did not read for the console");
+            }
+            self.report_console();
+            return false;
+        }
         if self.stands() {
             return false;
         }
@@ -859,6 +896,18 @@ impl Game {
     pub(crate) fn stop_server(&mut self, progs: &Progs<'_>, error: &WorldError, message: &str) {
         self.console_line(&format!("Host_Error: {message}\n"));
         self.fail(Some(progs), error);
+        self.server = Server::Inactive;
+    }
+
+    /// `Host_ShutdownServer`, as `CL_Disconnect` calls it for `disconnect` and a start at the
+    /// menu (H2-27.11): no level runs until a level command loads one.
+    pub(crate) const fn shut_down_server(&mut self) {
+        self.server = Server::Inactive;
+    }
+
+    /// Whether a level runs, `sv.active` (PHYS-13.14, H2-27.11).
+    pub(crate) const fn server(&self) -> Server {
+        self.server
     }
 
     /// The `qc/error` of a failed frame, then the pause it causes (BRIDGE-3.3).

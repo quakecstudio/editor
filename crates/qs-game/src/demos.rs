@@ -298,6 +298,7 @@ impl Demos {
             ClientCommand::StartDemos(words) => self.start_demos(words, host.game),
             ClientCommand::DemoLoop => return self.demo_loop(host),
             ClientCommand::StopPlayback => self.stop_playback(host),
+            ClientCommand::Disconnect => self.disconnect(host),
             ClientCommand::ToggleConsole
             | ClientCommand::Clear
             | ClientCommand::ToggleMenu
@@ -308,6 +309,8 @@ impl Demos {
             | ClientCommand::MenuOptions
             | ClientCommand::Help
             | ClientCommand::MenuQuit
+            | ClientCommand::MenuKeys
+            | ClientCommand::MenuClass
             | ClientCommand::Bind(_)
             | ClientCommand::Unbind(_)
             | ClientCommand::UnbindAll
@@ -954,6 +957,17 @@ impl Demos {
         };
         playing.stopped(host.game);
         self.leave(&playing.back, host.client, host.game);
+    }
+
+    /// `CL_Disconnect`'s demos (H2-27.11): "`if (cls.demoplayback) CL_StopPlayback ();`",
+    /// with no map started again, "`else if (cls.state == ca_connected) { if
+    /// (cls.demorecording) CL_Stop_f ();`".
+    fn disconnect(&mut self, host: &mut DemoHost<'_>) {
+        if let Some(playing) = self.playing.take() {
+            playing.stopped(host.game);
+        } else if self.recorder.recording() {
+            self.stop(host.game, host.client);
+        }
     }
 }
 

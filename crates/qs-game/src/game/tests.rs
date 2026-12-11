@@ -30,7 +30,7 @@ use qs_sim::debug::{BreakpointEdit, Debugger, resolve};
 use qs_sim::{LoadOptions, World};
 use serde_json::{Value, json};
 
-use super::{Eye, Game, HeldSpawn, HostAction, NextLevel, Placement, Reporting, Screen};
+use super::{Eye, Game, HeldSpawn, HostAction, NextLevel, Placement, Reporting, Screen, Server};
 use crate::load::Rand;
 use crate::screenshot::Frame;
 use crate::seats::{Loopback, Seat};
@@ -2025,6 +2025,63 @@ fn a_failed_spawn_stops_the_server_not_the_host() {
         panic!("map loads another level");
     };
     assert_eq!(next.map, "other");
+}
+
+// spec PHYS-13.14: with no server the host runs only the console's buffer: a `wait` holds the
+// rest to the next frame, which runs it with no server frame; `save` is refused; and the next
+// level, which has a server, is not paused by the failure before it
+// spec H2-27.11: `disconnect` and a start at the menu leave the host the same way
+#[test]
+fn with_no_server_only_the_console_runs() {
+    let (mut host, _) = game();
+    assert_eq!(host.server(), Server::Active);
+    let time = host.world().time();
+    host.shut_down_server();
+    assert_eq!(host.server(), Server::Inactive);
+    host.type_console(b"wait; map other");
+    assert!(host.host_action().is_none(), "wait holds the line");
+    assert!(!host.frame(0.1), "no server frame");
+    assert_eq!(host.world().time(), time, "the server's clock stands");
+    let Some(HostAction::Level(next)) = host.host_action() else {
+        panic!("the frame ran the rest of the buffer");
+    };
+    assert_eq!(next.map, "other");
+    host.take_printed();
+    host.type_console(b"save s0");
+    assert!(host.host_action().is_none());
+    assert_eq!(
+        host.take_printed(),
+        [b"Not playing a local game.\n".to_vec()]
+    );
+    let (mut failed, _) = game();
+    failed.start_paused();
+    failed.shut_down_server();
+    failed.take_events();
+    let (mut level, _) = game();
+    level.carry_from(failed);
+    assert!(
+        !level.paused(),
+        "a host with no server had no game to pause"
+    );
+    assert_eq!(level.server(), Server::Active);
+    let states: Vec<Value> = level
+        .take_events()
+        .into_iter()
+        .filter(|(method, _)| *method == "state/changed")
+        .map(|(_, params)| params["state"].clone())
+        .collect();
+    assert_eq!(states, [json!("running")], "the client hears it runs");
+    let (mut running, _) = game();
+    running.shut_down_server();
+    running.take_events();
+    let (mut level, _) = game();
+    level.carry_from(running);
+    assert!(
+        level
+            .take_events()
+            .iter()
+            .all(|(m, _)| *m != "state/changed")
+    );
 }
 
 // spec EDICT-8.10: an empty classname is not freed as classless: the engine calls function 0 for

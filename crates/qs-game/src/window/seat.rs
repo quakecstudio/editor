@@ -333,6 +333,9 @@ impl SeatView {
             | ClientCommand::MenuOptions
             | ClientCommand::Help
             | ClientCommand::MenuQuit
+            | ClientCommand::MenuKeys
+            | ClientCommand::MenuClass
+            | ClientCommand::Disconnect
             | ClientCommand::Bind(_)
             | ClientCommand::Unbind(_)
             | ClientCommand::UnbindAll

@@ -572,6 +572,8 @@ fn hexen2_loaded(settings: &[(&str, &str)]) -> Running {
 // barspeed 5, not archived
 // spec H2-25.14: and crosshaircolor 75, archived with cl_crossx and cl_crossy
 // spec H2-26.5: and bgmtype "cd", archived
+// spec H2-27.8: and the options' bgm_extmusic 1 and _enable_mouse 1, archived, and
+// chase_active 0, not archived
 #[test]
 fn hexen2_registers_its_light_settings() {
     let run = hexen2_loaded(&[("gl_extra_dynamic_lights", "1")]);
@@ -589,13 +591,17 @@ fn hexen2_registers_its_light_settings() {
     assert_eq!(w.setting("barspeed"), Some(5.0));
     assert_eq!(w.setting("crosshaircolor"), Some(75.0));
     assert_eq!(w.setting_text("bgmtype"), Some("cd"));
+    assert_eq!(w.setting("bgm_extmusic"), Some(1.0));
+    assert_eq!(w.setting("_enable_mouse"), Some(1.0));
+    assert_eq!(w.setting("chase_active"), Some(0.0));
     let text = w.archived_settings();
     assert!(
         text.ends_with(
             "gl_colored_dynamic_lights \"0\"\ngl_extra_dynamic_lights \"1\"\nr_wateralpha \"0.33\"\n\
              gl_glows \"0\"\ngl_other_glows \"0\"\ngl_missile_glows \"1\"\n\
              dm_mode \"1\"\nsbtrans \"0\"\ndmtrans \"0\"\n\
-             cl_crossx \"0\"\ncl_crossy \"0\"\ncrosshaircolor \"75\"\nbgmtype \"cd\"\n"
+             cl_crossx \"0\"\ncl_crossy \"0\"\ncrosshaircolor \"75\"\nbgmtype \"cd\"\n\
+             bgm_extmusic \"1\"\n_enable_mouse \"1\"\n"
         ),
         "{text}"
     );
@@ -604,6 +610,7 @@ fn hexen2_registers_its_light_settings() {
 // spec H2-23.8: Hexen II's console runs the status bar's commands as the client's, by name
 // and without case, and lists them for completion
 // spec H2-24.4: and +infoplaque and -infoplaque
+// spec H2-27.5: and menu_class, which opens the class menu alone
 #[test]
 fn hexen2_runs_the_bars_commands() {
     use crate::world::{BarCommand, ClientCommand};
@@ -630,6 +637,7 @@ fn hexen2_runs_the_bars_commands() {
             "toggle_dm",
             "+infoplaque",
             "-infoplaque",
+            "menu_class",
         ]
     );
     assert_eq!(run.world.complete("toggle_").as_deref(), Some("toggle_dm"));

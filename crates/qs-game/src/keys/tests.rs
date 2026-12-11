@@ -143,15 +143,6 @@ fn the_configuration_is_written_as_host_writeconfiguration_writes_it() {
     assert_eq!(GameDefinition::Quake.config_file(), "quakec-engine.cfg");
 }
 
-// spec H2-26.4: the host has Quake's menu for Quake and QuakeWorld and none yet for Hexen II
-#[test]
-fn hexen2_has_no_menu_yet() {
-    use crate::args::GameMenu;
-    assert_eq!(GameDefinition::Quake.menu(), GameMenu::Quake);
-    assert_eq!(GameDefinition::QuakeWorld.menu(), GameMenu::Quake);
-    assert_eq!(GameDefinition::Hexen2.menu(), GameMenu::Unported);
-}
-
 // spec INPUT-4.5: each game keeps its own configuration file in the host's config directory
 // spec H2-26.2: Hexen II's is quakec-engine-hexen2.cfg
 #[test]

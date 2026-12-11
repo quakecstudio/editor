@@ -608,7 +608,7 @@ fn the_console_lists_its_commands_then_its_settings() {
     assert_eq!(names, sorted);
 }
 
-// spec CON-6.4: the client's commands go to the client in order, with nothing printed and the
+// spec CON-6.5: the client's commands go to the client in order, with nothing printed and the
 // server's commands of the line run; help is one of them
 #[test]
 fn the_clients_commands_go_to_the_client() {
@@ -627,6 +627,11 @@ fn the_clients_commands_go_to_the_client() {
         ]
     );
     assert!(run.world.take_client_commands().is_empty(), "taken once");
+    assert!(console(&mut run, "menu_keys; disconnect\n").is_empty());
+    assert_eq!(
+        run.world.take_client_commands(),
+        [ClientCommand::MenuKeys, ClientCommand::Disconnect]
+    );
     // CLIENT-10.3, CLIENT-10.5, CLIENT-10.8, CLIENT-10.9: the demo commands, with their words.
     let words = |line: &str| -> Vec<Vec<u8>> {
         line.split(' ')
@@ -675,8 +680,8 @@ fn the_clients_commands_go_to_the_client() {
         "the first by name"
     );
     assert_eq!(
-        console(&mut run, "menu_keys\n"),
-        ["Unknown command \"menu_keys\""]
+        console(&mut run, "menu_setup\n"),
+        ["Unknown command \"menu_setup\""]
     );
 }
 
