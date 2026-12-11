@@ -10,9 +10,9 @@
 )]
 
 use super::{
-    CONSOLE_TOLERANCE, Frames, HOST_PROTOCOL, MENU_TOLERANCE, PPM_HEADER, Side, Sound, Tolerance,
-    compare_frames, compare_sound, host_protocol, monster_near, parse_tolerances, route,
-    shot_tolerance, start_of, tolerance_of,
+    CONSOLE_TOLERANCE, Frames, HEXEN2_CONSOLE_TOLERANCE, HEXEN2_MENU_TOLERANCE, HOST_PROTOCOL,
+    HostWords, MENU_TOLERANCE, PPM_HEADER, Side, Sound, Tolerance, ViewGame, compare_frames,
+    compare_sound, host_protocol, monster_near, parse_tolerances, route, start_of, tolerance_of,
 };
 
 /// A 320 by 240 binary PPM of one grey `level`, its pixel `at` set to `other`.
@@ -145,19 +145,41 @@ fn sound_is_compared_over_the_last_windows_at_the_best_shift() {
     assert!((twice - 1.0).abs() < 1e-9, "{twice}");
 }
 
+/// Quake's table's markers.
+const QUAKE: (&str, &str) = ViewGame::Quake.markers();
+
 // spec VIEWDIFF-5.2: a map's row, else the `*` row; a table without either is refused
 #[test]
 fn tolerances_are_read_per_map() {
     let doc = "<!-- view-diff -->\n| Map | Frame | Brightness | Sound | Why |\n| --- | --- | --- | --- | --- |\n\
                | `*` | 6 | 0.15 | 0.35 | |\n| `e4m7` | 12 | 0.15 | 0.5 | a sky |\n<!-- /view-diff -->\n";
-    let rows = parse_tolerances(doc).unwrap();
+    let rows = parse_tolerances(doc, QUAKE).unwrap();
     assert_eq!(tolerance_of(&rows, "e4m7").unwrap().frame, 12.0);
     assert_eq!(tolerance_of(&rows, "e4m7").unwrap().sound, 0.5);
     assert_eq!(tolerance_of(&rows, "e1m1").unwrap().sound, 0.35);
     assert!(tolerance_of(&rows[1..], "e1m1").is_err());
-    assert!(parse_tolerances("no table").is_err());
-    assert!(parse_tolerances(&doc.replace("| 0.35 |", "| loud |")).is_err());
-    assert!(parse_tolerances(&doc.replace(" a sky |", "")).is_err());
+    assert!(parse_tolerances("no table", QUAKE).is_err());
+    assert!(parse_tolerances(&doc.replace("| 0.35 |", "| loud |"), QUAKE).is_err());
+    assert!(parse_tolerances(&doc.replace(" a sky |", ""), QUAKE).is_err());
+}
+
+// spec VIEWDIFF-7.3: Hexen II's tolerances are a table of their own, between their own markers,
+// beside Quake's
+#[test]
+fn hexen2_tolerances_are_their_own_table() {
+    let doc = "<!-- view-diff -->\n| Map | Frame | Brightness | Sound | Why |\n| --- | --- | --- | --- | --- |\n\
+               | `*` | 6 | 0.15 | 0.35 | |\n<!-- /view-diff -->\n\
+               <!-- view-diff hexen2 -->\n| Map | Frame | Brightness | Sound | Why |\n| --- | --- | --- | --- | --- |\n\
+               | `*` | 9 | 0.2 | 0.4 | |\n<!-- /view-diff hexen2 -->\n";
+    let quake = parse_tolerances(doc, QUAKE).unwrap();
+    let hexen2 = parse_tolerances(doc, ViewGame::Hexen2.markers()).unwrap();
+    assert_eq!(tolerance_of(&quake, "e1m1").unwrap().frame, 6.0);
+    assert_eq!(tolerance_of(&hexen2, "demo1").unwrap().frame, 9.0);
+    assert_eq!(hexen2.len(), 1);
+    let quake_only = doc
+        .get(..doc.find("<!-- view-diff hexen2").unwrap())
+        .unwrap();
+    assert!(parse_tolerances(quake_only, ViewGame::Hexen2.markers()).is_err());
 }
 
 // spec VIEWDIFF-5.7: the host turns its fog off; a route settles, shoots the start's view and
@@ -297,10 +319,11 @@ fn the_menu_and_console_have_their_own_tolerances() {
         brightness: 0.15,
         sound: 0.35,
     };
-    assert_eq!(shot_tolerance("ahead", map), map);
-    assert_eq!(shot_tolerance("behind", map), map);
-    assert_eq!(shot_tolerance("menu", map), MENU_TOLERANCE);
-    assert_eq!(shot_tolerance("console", map), CONSOLE_TOLERANCE);
+    let quake = ViewGame::Quake;
+    assert_eq!(quake.shot_tolerance("ahead", map), map);
+    assert_eq!(quake.shot_tolerance("behind", map), map);
+    assert_eq!(quake.shot_tolerance("menu", map), MENU_TOLERANCE);
+    assert_eq!(quake.shot_tolerance("console", map), CONSOLE_TOLERANCE);
     // The widest measured on LibreQuake's maps fits; no menu or console at all does not.
     let measured = |difference, brightness| Frames {
         difference,
@@ -322,4 +345,111 @@ fn the_host_runs_at_protocol_15() {
     assert!(host_protocol(&["--protocol".to_owned(), "666".to_owned()]).is_empty());
     assert!(host_protocol(&["--protocol=999".to_owned()]).is_empty());
     assert!(host_protocol(&["-protocol".to_owned(), "666".to_owned()]).is_empty());
+}
+
+/// The Hexen II view oracle's harness.
+fn hexen2_harness() -> String {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    std::fs::read_to_string(root.join("oracles/hexen2/view_host.c")).unwrap()
+}
+
+// spec VIEWDIFF-7.1: the host plays Hexen II by its definition and takes no protocol; the
+// oracle's clock moves a frame at each frame and a millisecond at each read
+#[test]
+fn hexen2_runs_by_its_definition_on_a_reading_clock() {
+    assert_eq!(ViewGame::Hexen2.host_words(&[]), ["--definition", "hexen2"]);
+    assert_eq!(ViewGame::Quake.host_words(&[]), HOST_PROTOCOL);
+    let c = hexen2_harness();
+    for line in [
+        "#define QS_FRAME (1.0 / 72.0)",
+        "#define QS_READ_STEP 0.001",
+        "double next = qs_read + QS_READ_STEP;",
+        "qs_read = next > qs_time ? next : qs_time;",
+    ] {
+        assert!(c.contains(line), "{line}");
+    }
+}
+
+// spec VIEWDIFF-7.2: at each place the oracle sets viewsize 130, no crosshair, weapon or
+// notices
+#[test]
+fn hexen2_oracle_draws_the_whole_view() {
+    let c = hexen2_harness();
+    let place = c.find("place(v);").unwrap();
+    for setting in [
+        r#"Cvar_Set("viewsize", "130");"#,
+        r#"Cvar_Set("crosshair", "0");"#,
+        r#"Cvar_Set("r_drawviewmodel", "0");"#,
+        r#"Cvar_Set("con_notifytime", "0");"#,
+    ] {
+        assert!(c[place..].contains(setting), "{setting}");
+    }
+    assert!(!c.contains(r#"Cvar_Set("viewsize", "120");"#));
+}
+
+// spec VIEWDIFF-7.4: Hexen II's menu and console are held to their own tolerances, the view's
+// shots to the map's
+#[test]
+fn hexen2_menu_and_console_have_their_own_tolerances() {
+    let map = Tolerance {
+        frame: 6.0,
+        brightness: 0.15,
+        sound: 0.35,
+    };
+    let hexen2 = ViewGame::Hexen2;
+    assert_eq!(hexen2.shot_tolerance("ahead", map), map);
+    assert_eq!(hexen2.shot_tolerance("behind", map), map);
+    assert_eq!(hexen2.shot_tolerance("menu", map), HEXEN2_MENU_TOLERANCE);
+    assert_eq!(
+        hexen2.shot_tolerance("console", map),
+        HEXEN2_CONSOLE_TOLERANCE
+    );
+    assert_ne!(HEXEN2_MENU_TOLERANCE, MENU_TOLERANCE);
+    assert_ne!(HEXEN2_CONSOLE_TOLERANCE, CONSOLE_TOLERANCE);
+}
+
+// spec VIEWDIFF-7.5: a Hexen II map with a rider anywhere has its sound not compared; Quake's
+// has no riders, and a rider's path is not a rider
+#[test]
+fn a_hexen2_rider_rides_into_earshot() {
+    let text =
+        |class: &str| format!("{{\n\"classname\" \"{class}\"\n\"origin\" \"9000 0 0\"\n}}\n");
+    for rider in [
+        "rider_famine",
+        "rider_death",
+        "rider_pestilence",
+        "rider_war",
+    ] {
+        assert!(ViewGame::Hexen2.rider_in(&text(rider)), "{rider}");
+        assert!(!ViewGame::Quake.rider_in(&text(rider)), "{rider}");
+    }
+    assert!(!ViewGame::Hexen2.rider_in(&text("rider_path")));
+    assert!(!ViewGame::Hexen2.rider_in("{\n\"target\" \"rider_war\"\n}\n"));
+}
+
+// spec VIEWDIFF-7.3: the host takes -basedir, -game, -rogue and -hipnotic as its own options and
+// every other engine word, the mission pack's -portals among them, after `--`
+#[test]
+fn the_host_takes_other_engine_words_after_the_separator() {
+    let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    let split = HostWords::split(&words(&[
+        "-basedir",
+        "/games/h2",
+        "-portals",
+        "-game",
+        "mod",
+        "-rogue",
+        "+skill",
+        "2",
+    ]));
+    assert_eq!(
+        split.options,
+        words(&["-basedir", "/games/h2", "-game", "mod", "-rogue"])
+    );
+    assert_eq!(split.engine, words(&["-portals", "+skill", "2"]));
+    assert_eq!(HostWords::split(&[]), HostWords::default());
+    assert_eq!(
+        HostWords::split(&words(&["-basedir"])).options,
+        words(&["-basedir"])
+    );
 }

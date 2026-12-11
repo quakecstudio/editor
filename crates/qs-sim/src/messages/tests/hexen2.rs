@@ -243,7 +243,7 @@ fn hexen2_demoness_needs_progs_112() {
     };
     let mut run = connected(source, "", options);
     sent(&mut run);
-    run.world.builtins.messages.crc = H2_PROGS_V112_CRC;
+    run.world.builtins.messages.crc.header = H2_PROGS_V112_CRC;
     run.world.client_command(ClientId::FIRST, "playerclass 5");
     run.frames(1, 0.1).unwrap();
     assert!(updates_class(&sent(&mut run), 5));

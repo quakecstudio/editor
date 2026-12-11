@@ -49,14 +49,14 @@ pub use client::{
 };
 pub use console::{
     CON_CURSOR_SPEED, CON_HISTORY, CON_MAX_LINE, CON_NUM_TIMES, CON_TEXTSIZE,
-    CON_TEXTSIZE_QUAKESPASM, Connection, Console, ConsoleHold, ConsoleKey, ConsoleSpeed, InputLine,
-    KeyDest, Typed,
+    CON_TEXTSIZE_QUAKESPASM, Connection, Console, ConsoleFont, ConsoleHold, ConsoleKey,
+    ConsoleSpeed, InputLine, KeyDest, Typed,
 };
 pub use devstats::{DevCounts, DevStat, DevStats};
 pub use entity::{Baseline, Entity, Lerp, LerpFlags};
 pub use hud::{
     Anchor, Armor, Autocam, BAR_BUMP_HEIGHT, BAR_TOP_HEIGHT, BAR_TOTAL_HEIGHT, BarOutcome,
-    BarPlayer, BarState, BarValues, Board, CenterMode, CenterPrint, CenterWrap, Fraction,
+    BarPlayer, BarState, BarValues, Board, CenterMode, CenterPrint, CenterWrap, Fade, Fraction,
     HUD_CENTER_LINE_LENGTH, HUD_FLASH_FRAMES, HUD_GAME_DEATHMATCH, HUD_ITEMS, HUD_LOW_AMMO,
     HUD_LOW_ARMOR, HUD_LOW_HEALTH, HUD_NUM_WIDTH, HUD_SBAR_HEIGHT, HUD_WEAPONS, Hexen2Bar,
     Hexen2Screen, HudInput, HudItem, HudSwap, INVENTORY_SLOTS, InfoStrings, Inventory, Lasted,
@@ -68,7 +68,7 @@ pub use menu::{
     BigFont, Grabbed, Hexen2Settings, MENU_BIGFONT, MENU_BIGFONT_OLD, MENU_BIGFONT_SIZES,
     MENU_BINDINGS, MENU_HELP_PAGES, MENU_HEXEN2_BINDINGS, MENU_HEXEN2_HELP, MENU_HEXEN2_PICTURES,
     MENU_SAVEGAMES, Menu, MenuEvent, MenuFrame, MenuGame, MenuKey, MenuSettings, MenuState,
-    MouseLook, MusicType, SaveSlot, hexen2_save_comment, save_comment,
+    MouseLook, MusicType, SPECKS, SaveSlot, Speck, hexen2_save_comment, save_comment,
 };
 pub use message::Reader;
 pub use models::{

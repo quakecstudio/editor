@@ -1,24 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `cargo xtask view-diff [--map <name>]... [-- <engine word>...]`: the view differential
-//! (P3-28, VIEWDIFF). Each map's start plays through the view oracle, id's whole engine
-//! headless, and through the preview host's `--view-script`; their frames and sound are
-//! compared within the map's tolerances in `docs/spec/engine/view-diff.md`.
+//! `cargo xtask view-diff [--game hexen2] [--map <name>]... [-- <engine word>...]`: the view
+//! differential (P3-28, L-124, VIEWDIFF). Each map's start plays through the view oracle, id's
+//! whole engine headless, or uHexen2's for Hexen II, and through the preview host's
+//! `--view-script`; their frames and sound are compared within the map's tolerances in
+//! `docs/spec/engine/view-diff.md`.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use qs_vfs::{LoadedFile, StdFs, Vfs};
 
-use crate::oracles;
+use crate::oracles::{self, Game, Oracles};
 use crate::release_host;
 
 /// The spec whose table holds the tolerances (VIEWDIFF-5).
 const TOLERANCES_DOC: &str = "docs/spec/engine/view-diff.md";
-/// The markers around the table.
+/// The markers around Quake's table.
 const BEGIN: &str = "<!-- view-diff -->";
 const END: &str = "<!-- /view-diff -->";
+/// The markers around Hexen II's table (VIEWDIFF-7.3).
+const HEXEN2_BEGIN: &str = "<!-- view-diff hexen2 -->";
+const HEXEN2_END: &str = "<!-- /view-diff hexen2 -->";
 
 /// id1's maps, the episodes', the start, the end and the deathmatch maps: the routes run with
 /// no `--map`.
@@ -27,6 +31,17 @@ const ID1_MAPS: [&str; 38] = [
     "e2m3", "e2m4", "e2m5", "e2m6", "e2m7", "e3m1", "e3m2", "e3m3", "e3m4", "e3m5", "e3m6", "e3m7",
     "e4m1", "e4m2", "e4m3", "e4m4", "e4m5", "e4m6", "e4m7", "e4m8", "end", "dm1", "dm2", "dm3",
     "dm4", "dm5", "dm6",
+];
+
+/// Hexen II's maps in `data1`'s paks, the demo's, the four episodes', the end's and the
+/// deathmatch maps: the routes run with `--game hexen2` and no `--map` (VIEWDIFF-7.3). The
+/// mission pack's are named with `--map` and `-portals`.
+const HEXEN2_MAPS: [&str; 42] = [
+    "demo1", "demo2", "demo3", "village1", "village2", "village3", "village4", "village5",
+    "rider1a", "meso1", "meso2", "meso3", "meso4", "meso5", "meso6", "meso8", "meso9", "egypt1",
+    "egypt2", "egypt3", "egypt4", "egypt5", "egypt6", "egypt7", "rider2c", "romeric1", "romeric2",
+    "romeric3", "romeric4", "romeric5", "romeric6", "romeric7", "cath", "tower", "castle4",
+    "castle5", "eidolon", "ravdm1", "ravdm2", "ravdm3", "ravdm4", "ravdm5",
 ];
 
 /// The frames before the first shot: three seconds for the map to load and the client to
@@ -47,7 +62,10 @@ const BLOCK: usize = 4;
 /// `cargo xtask view-diff`.
 #[derive(clap::Parser, Debug)]
 pub(crate) struct Args {
-    /// Play this map's start; repeated, each in turn. Without it, every id1 map's.
+    /// The game: Quake's against id's engine, or Hexen II's against uHexen2's (L-124).
+    #[arg(long, value_enum, default_value_t = ViewGame::Quake)]
+    game: ViewGame,
+    /// Play this map's start; repeated, each in turn. Without it, every map of the game's.
     #[arg(long = "map")]
     maps: Vec<String>,
     /// Another option for the preview host, repeated: `--host-arg=--look --host-arg=glquake`
@@ -80,20 +98,22 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
     let engine = absolute(&args.engine)?;
     let doc = fs::read_to_string(root.join(TOLERANCES_DOC))
         .map_err(|e| format!("{TOLERANCES_DOC}: {e}"))?;
-    let tolerances = parse_tolerances(&doc)?;
+    let game = args.game;
+    let tolerances = parse_tolerances(&doc, game.markers())?;
     let built = oracles::build(root)?;
     let host = release_host::build(root)?;
+    let oracle_words = game.oracle_words(&built, &engine)?;
     let out = root.join("target/view-diff");
     fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let maps: Vec<String> = if args.maps.is_empty() {
-        ID1_MAPS.iter().map(|&map| map.to_owned()).collect()
+        game.maps().iter().map(|&map| map.to_owned()).collect()
     } else {
         args.maps.clone()
     };
     let mut passed = true;
     for map in &maps {
         let tolerance = tolerance_of(&tolerances, map)?;
-        let (start, monsters) = player_start(&engine, map)?;
+        let (start, monsters) = game.player_start(&engine, map)?;
         let dir = out.join(map);
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let run = |side: Side| -> Result<(), String> {
@@ -102,19 +122,21 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
                 .map_err(|e| format!("{}: {e}", script.display()))?;
             let audio = dir.join(format!("{side}.raw"));
             let mut command = if side == Side::Id {
-                let mut command = Command::new(&built.view);
-                command.arg(&script).arg(&audio).args(&engine);
+                let mut command = Command::new(game.oracle(&built));
+                command.arg(&script).arg(&audio).args(&oracle_words);
                 command
             } else {
                 let mut command = Command::new(&host);
-                // The host reads `-basedir` and `-game` as the engines write them (ADR-0008).
+                let words = HostWords::split(&engine);
                 command
-                    .args(&engine)
-                    .args(host_protocol(&args.host_args))
+                    .args(&words.options)
+                    .args(game.host_words(&args.host_args))
                     .args(&args.host_args)
                     .arg("--view-script")
                     .arg(&script)
-                    .arg(&audio);
+                    .arg(&audio)
+                    .arg("--")
+                    .args(&words.engine);
                 command
             };
             let output = command
@@ -143,7 +165,7 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
             let frames = compare_frames(&read(Side::Id)?, &read(Side::Host)?);
             let (verdict, text) = match frames {
                 Ok(frame) => {
-                    let fits = frame.fits(shot_tolerance(shot, tolerance));
+                    let fits = frame.fits(game.shot_tolerance(shot, tolerance));
                     (
                         fits,
                         format!(
@@ -210,16 +232,6 @@ fn absolute(engine: &[String]) -> Result<Vec<String>, String> {
 /// view and the console down over it (VIEWDIFF-5.7).
 const SHOTS: [&str; 4] = ["ahead", "behind", "menu", "console"];
 
-/// The tolerances a shot is held to: the menu's and the console's own, the map's for the view
-/// (VIEWDIFF-5.2, VIEWDIFF-5.5).
-fn shot_tolerance(shot: &str, map: Tolerance) -> Tolerance {
-    match shot {
-        "menu" => MENU_TOLERANCE,
-        "console" => CONSOLE_TOLERANCE,
-        _ => map,
-    }
-}
-
 /// The frames both consoles take to come down to half the 240-line frame, so the shot compares
 /// them at rest (VIEWDIFF-5.7): id's slides 120 lines at `scr_conspeed`'s 300 a second in
 /// 0.4 s (CON-3.1), the host's at QuakeSpasm's 300 times 240/600, 120 a second, in 1 s
@@ -241,6 +253,23 @@ const MENU_TOLERANCE: Tolerance = Tolerance {
 const CONSOLE_TOLERANCE: Tolerance = Tolerance {
     frame: 22.0,
     brightness: 0.3,
+    sound: 0.0,
+};
+/// Hexen II's menu's shot's tolerances (VIEWDIFF-7.4): the host fades the view with the GL
+/// build's gold (H2-27.13), the oracle with the software build's `tinttab2.lmp`; on the 42
+/// maps of `data1` the shot measured differences of 4.0 to 14.9 and brightnesses of 0.91 to
+/// 1.17.
+const HEXEN2_MENU_TOLERANCE: Tolerance = Tolerance {
+    frame: 16.0,
+    brightness: 0.2,
+    sound: 0.0,
+};
+/// Hexen II's console's shot's tolerances (VIEWDIFF-7.4): the host draws the console as
+/// Quake's (VIEWDIFF-5.5) over Hexen II's darker background, which the view behind it lightens
+/// more; differences of 7.8 to 22.5 and brightnesses of 0.83 to 1.45 were measured.
+const HEXEN2_CONSOLE_TOLERANCE: Tolerance = Tolerance {
+    frame: 24.0,
+    brightness: 0.5,
     sound: 0.0,
 };
 
@@ -327,22 +356,166 @@ fn route(map: &str, (origin, yaw): ([f32; 3], f32), side: Side) -> String {
     )
 }
 
-/// The origin and yaw of `map`'s first `info_player_start`, read through the game the engine
-/// words name (VIEWDIFF-5.7), and whether a monster stands in earshot of it (VIEWDIFF-5.3).
-fn player_start(engine: &[String], map: &str) -> Result<(([f32; 3], f32), bool), String> {
-    let vfs = Vfs::new(StdFs, engine, ".").map_err(|e| format!("{e:?}"))?;
-    let name = format!("maps/{map}.bsp");
-    let bytes = vfs
-        .load(name.as_bytes())
-        .map_err(|e| format!("{name}: {e:?}"))?
-        .map(LoadedFile::into_bytes)
-        .ok_or_else(|| format!("{name} is not on the game's search path"))?;
-    let bsp =
-        qs_bsp::Bsp::read(&bytes, qs_bsp::BspLoader::default()).map_err(|e| e.message(&name))?;
-    let text = String::from_utf8_lossy(bsp.entities()).into_owned();
-    let start = start_of(&text).ok_or_else(|| format!("{name} has no info_player_start"))?;
-    Ok((start, monster_near(&text, start.0)))
+/// The game a run compares, and the engine it is held to (L-124).
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+enum ViewGame {
+    /// Quake, against id's engine (`view-oracle`).
+    Quake,
+    /// Hexen II, against uHexen2's (`hexen2-view-oracle`, VIEWDIFF-7).
+    #[value(name = "hexen2")]
+    Hexen2,
 }
+
+impl ViewGame {
+    /// The tolerances a shot is held to: the menu's and the console's own, by the game, the
+    /// map's for the view (VIEWDIFF-5.2, VIEWDIFF-5.5, VIEWDIFF-7.4).
+    fn shot_tolerance(self, shot: &str, map: Tolerance) -> Tolerance {
+        match (shot, self) {
+            ("menu", Self::Quake) => MENU_TOLERANCE,
+            ("console", Self::Quake) => CONSOLE_TOLERANCE,
+            ("menu", Self::Hexen2) => HEXEN2_MENU_TOLERANCE,
+            ("console", Self::Hexen2) => HEXEN2_CONSOLE_TOLERANCE,
+            _ => map,
+        }
+    }
+
+    /// The oracle program that plays the game.
+    fn oracle(self, oracles: &Oracles<'_>) -> PathBuf {
+        match self {
+            Self::Quake => oracles.view.clone(),
+            Self::Hexen2 => oracles.hexen2_view.clone(),
+        }
+    }
+
+    /// The maps run with no `--map`.
+    const fn maps(self) -> &'static [&'static str] {
+        match self {
+            Self::Quake => &ID1_MAPS,
+            Self::Hexen2 => &HEXEN2_MAPS,
+        }
+    }
+
+    /// The markers around the game's table of tolerances.
+    const fn markers(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Quake => (BEGIN, END),
+            Self::Hexen2 => (HEXEN2_BEGIN, HEXEN2_END),
+        }
+    }
+
+    /// The oracle's engine words, from the run's: id's engine takes them as they are; uHexen2
+    /// writes its configuration and level states into the game folder, so it reads a copy of
+    /// the install's `data1` as its `-basedir`, the Hexen II server oracle's (VIEWDIFF-7.1).
+    fn oracle_words(self, oracles: &Oracles<'_>, engine: &[String]) -> Result<Vec<String>, String> {
+        match self {
+            Self::Quake => Ok(engine.to_vec()),
+            Self::Hexen2 => {
+                let launch = Game::Hexen2.launch(oracles, engine, None)?;
+                let mut words = launch.words;
+                if let Some(dir) = launch.dir {
+                    words.push(BASEDIR.to_owned());
+                    words.push(dir.to_string_lossy().into_owned());
+                }
+                Ok(words)
+            }
+        }
+    }
+
+    /// The host's options before `host_args`: Quake's protocol (VIEWDIFF-6.1), or Hexen II's
+    /// game definition, whose protocol is its own (H2-18).
+    fn host_words(self, host_args: &[String]) -> &'static [&'static str] {
+        match self {
+            Self::Quake => host_protocol(host_args),
+            Self::Hexen2 => &HEXEN2_DEFINITION,
+        }
+    }
+
+    /// The origin and yaw of `map`'s first `info_player_start`, read through the game's search
+    /// path for the engine words (VIEWDIFF-5.7, VIEWDIFF-7.2), and whether a monster stands in
+    /// earshot of it (VIEWDIFF-5.3) or a rider rides the level (VIEWDIFF-7.5).
+    fn player_start(self, engine: &[String], map: &str) -> Result<(([f32; 3], f32), bool), String> {
+        let (vfs, format) = match self {
+            Self::Quake => (Vfs::new(StdFs, engine, "."), qs_bsp::BspFormat::Quake),
+            Self::Hexen2 => (Vfs::hexen2(StdFs, engine, "."), qs_bsp::BspFormat::Hexen2),
+        };
+        let vfs = vfs.map_err(|e| format!("{e:?}"))?;
+        let name = format!("maps/{map}.bsp");
+        let bytes = vfs
+            .load(name.as_bytes())
+            .map_err(|e| format!("{name}: {e:?}"))?
+            .map(LoadedFile::into_bytes)
+            .ok_or_else(|| format!("{name} is not on the game's search path"))?;
+        let bsp = qs_bsp::Bsp::read_format(&bytes, qs_bsp::BspLoader::default(), format, &[])
+            .map_err(|e| e.message(&name))?;
+        let text = String::from_utf8_lossy(bsp.entities()).into_owned();
+        let start = start_of(&text).ok_or_else(|| format!("{name} has no info_player_start"))?;
+        Ok((start, monster_near(&text, start.0) || self.rider_in(&text)))
+    }
+
+    /// Whether a Hexen II rider is in the entity text `text`: each rides the level along its
+    /// `rider_path`s, into earshot of any start (VIEWDIFF-7.5). Quake has none.
+    fn rider_in(self, text: &str) -> bool {
+        match self {
+            Self::Quake => false,
+            Self::Hexen2 => entities(text).any(|pairs| {
+                pairs.chunks(2).any(|pair| {
+                    pair.first() == Some(&"classname")
+                        && pair
+                            .get(1)
+                            .is_some_and(|class| HEXEN2_RIDERS.contains(class))
+                })
+            }),
+        }
+    }
+}
+
+/// Hexen II's four riders, the bosses that ride the level (VIEWDIFF-7.5).
+const HEXEN2_RIDERS: [&str; 4] = [
+    "rider_famine",
+    "rider_death",
+    "rider_pestilence",
+    "rider_war",
+];
+
+/// The engine word that names the base folder.
+const BASEDIR: &str = "-basedir";
+/// The engine words the host reads as its own options, each with a value, as the engines
+/// write them (ADR-0008).
+const HOST_VALUED_OPTIONS: [&str; 2] = [BASEDIR, "-game"];
+/// The engine words the host reads as its own options with no value.
+const HOST_FLAGS: [&str; 2] = ["-rogue", "-hipnotic"];
+
+/// The run's engine words as the host takes them (VIEWDIFF-7.3): its own options first, the
+/// rest, such as Hexen II's `-portals`, after `--`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct HostWords {
+    /// `-basedir`, `-game` and their values, `-rogue` and `-hipnotic`.
+    options: Vec<String>,
+    /// Every other word, in its order.
+    engine: Vec<String>,
+}
+
+impl HostWords {
+    /// `engine` split into the host's options and the words after `--`.
+    fn split(engine: &[String]) -> Self {
+        let mut words = Self::default();
+        let mut iter = engine.iter();
+        while let Some(word) = iter.next() {
+            if HOST_VALUED_OPTIONS.contains(&word.as_str()) {
+                words.options.push(word.clone());
+                words.options.extend(iter.next().cloned());
+            } else if HOST_FLAGS.contains(&word.as_str()) {
+                words.options.push(word.clone());
+            } else {
+                words.engine.push(word.clone());
+            }
+        }
+        words
+    }
+}
+
+/// The host's option that plays Hexen II (QW-1.2, H2-8).
+const HEXEN2_DEFINITION: [&str; 2] = ["--definition", "hexen2"];
 
 /// How far a monster's idle sound carries: `SND_NOMINAL_CLIP_DIST` over an attenuation of 1,
 /// the least an idle sound has (SND-3.2, VIEWDIFF-5.3).
@@ -405,13 +578,16 @@ fn start_of(text: &str) -> Option<([f32; 3], f32)> {
 }
 
 /// The tolerances table of `doc` (VIEWDIFF-5.2): map name or `*`, the three numbers, and why.
-fn parse_tolerances(doc: &str) -> Result<Vec<(String, Tolerance)>, String> {
+fn parse_tolerances(
+    doc: &str,
+    (begin, end): (&str, &str),
+) -> Result<Vec<(String, Tolerance)>, String> {
     let start = doc
-        .find(BEGIN)
-        .ok_or_else(|| format!("{TOLERANCES_DOC} has no {BEGIN}"))?;
+        .find(begin)
+        .ok_or_else(|| format!("{TOLERANCES_DOC} has no {begin}"))?;
     let end = doc
-        .find(END)
-        .ok_or_else(|| format!("{TOLERANCES_DOC} has no {END}"))?;
+        .find(end)
+        .ok_or_else(|| format!("{TOLERANCES_DOC} has no {end}"))?;
     let table = doc.get(start..end).unwrap_or_default();
     let mut rows = Vec::new();
     for line in table.lines().filter(|line| line.starts_with('|')).skip(2) {

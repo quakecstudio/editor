@@ -13,6 +13,7 @@ use crate::look::Look;
 use crate::picture::tests::solid;
 use crate::replace::TextureFiles;
 use crate::surfaces::{Fullbrights, Overbright, Surfaces};
+use crate::{Liquid, Liquids};
 use qs_bsp::{
     BSP_HEADER_LUMPS, BSP_HEADNODE_SLOTS, BSP_MIPTEX_HEADER_SIZE, Bsp, BspVersion, Face, Lit, Lump,
     Model, Node, Plane, SURF_DRAWSKY, SURF_DRAWTILED, SURF_DRAWTURB, Texinfo, Texture,
@@ -21,8 +22,8 @@ use qs_bsp::{
 use qs_client::DynamicLight;
 
 use super::{
-    Changes, Extras, Image, MapMesh, MeshBuilder, MeshError, NO_LIGHTMAP, Palette, Placement,
-    Surface, TextureIndex,
+    Changes, Extras, GlowingColours, Image, MapMesh, MeshBuilder, MeshError, NO_LIGHTMAP, Palette,
+    Placement, Surface, TextureIndex,
 };
 use crate::styles::{LightStyles, StyleLerp};
 
@@ -40,6 +41,8 @@ pub(crate) struct MapSpec {
     pub(crate) textured: bool,
     /// The face's smallest texture coordinates.
     pub(crate) texturemins: [i16; 2],
+    /// The texture's name.
+    pub(crate) name: &'static [u8],
 }
 
 impl Default for MapSpec {
@@ -51,6 +54,7 @@ impl Default for MapSpec {
             lightofs: 0,
             textured: true,
             texturemins: [0, 0],
+            name: b"wall",
         }
     }
 }
@@ -72,7 +76,7 @@ const PIXELS: [u8; 256] = [7; 256];
 /// The test map: its one face lies in the z = 0 plane of node 0, whose sides are leaves.
 pub(crate) fn bsp<'a>(spec: &MapSpec, lighting: &'a [u8]) -> Bsp<'a> {
     let texture = Texture {
-        name: b"wall".to_vec(),
+        name: spec.name.to_vec(),
         width: 16,
         height: 16,
         offsets: [u32::try_from(BSP_MIPTEX_HEADER_SIZE).unwrap(), 0, 0, 0],
@@ -395,7 +399,7 @@ fn lit_water_takes_its_lightmap() {
     let light: Vec<[f32; 2]> = mesh.vertices.iter().map(|v| v.light).collect();
     let lit_light: Vec<[f32; 2]> = lit.vertices.iter().map(|v| v.light).collect();
     assert_eq!(light, lit_light);
-    assert_eq!(mesh.batches[0].surface, Surface::Turbulent);
+    assert_eq!(mesh.batches[0].surface, Surface::Turbulent(Liquid::Blended));
     assert_eq!(texel(&mesh, 0, 0), texel(&lit, 0, 0));
 }
 
@@ -500,7 +504,10 @@ fn a_turbulent_face_keeps_its_raw_coordinates() {
     map.texinfo[0].vecs[0][3] = 5.0;
     let mesh = MapMesh::build(&map, &palette(), Look::GlQuake).unwrap();
     assert_eq!(mesh.vertices[2].texture, [64.0, 32.0]);
-    assert_eq!(mesh.batches[0].surface, super::Surface::Turbulent);
+    assert_eq!(
+        mesh.batches[0].surface,
+        super::Surface::Turbulent(Liquid::Blended)
+    );
 }
 
 // spec REND-2.3: a sky is two 128 by 128 layers: the solid one its texture's right half, the
@@ -1101,6 +1108,22 @@ fn fullbright_texels_glow_in_quakespasm_s_look() {
     assert_eq!((glow.width, glow.height), (16, 16));
 }
 
+// spec H2-22.13: Hexen II's palette has no glowing colours: a texture with indices of 224 and
+// above is drawn whole, lit, with no glow
+#[test]
+fn hexen2_texels_never_glow() {
+    let lighting = samples(&[50]);
+    let mesh = MapMesh::build(
+        &fullbright_bsp(&MapSpec::default(), &lighting),
+        &palette().with_glowing(GlowingColours::None),
+        Look::QuakeSpasm,
+    )
+    .unwrap();
+    let (texture, glow) = mesh.texture(TextureIndex::new(0)).unwrap();
+    assert_eq!(glow, None);
+    assert_eq!(texture.rgba[4..8], [230, 204, 178, 255]);
+}
+
 // spec REND-13.24: GLQuake's look, a texture with no fullbright index and a liquid have no
 // glow, and their texels are the palette's
 // spec REND-13.15: gl_fullbrights 0 draws the texture whole, its fullbright texels lit
@@ -1618,4 +1641,54 @@ fn a_wad_palette_is_the_same_colours() {
 
     let wad = WadPalette::from_lmp(&bytes).unwrap();
     assert_eq!(Palette::from(&wad), Palette::read(&bytes).unwrap());
+}
+
+// spec REND-9.1: Quake blends every liquid at the water alpha
+// spec H2-22.14: Hexen II only those named `*rtex078` and `*lowlight`, from their start in any
+// case; every other liquid is drawn at its full alpha
+#[test]
+fn hexen2_blends_two_liquids() {
+    for (name, quake, hexen2) in [
+        (&b"*rtex078"[..], Liquid::Blended, Liquid::Blended),
+        (b"*RTEX078b", Liquid::Blended, Liquid::Blended),
+        (b"*lowlight", Liquid::Blended, Liquid::Blended),
+        (b"*LowLight2", Liquid::Blended, Liquid::Blended),
+        (b"*lava1", Liquid::Blended, Liquid::Opaque),
+        (b"*rtex07", Liquid::Blended, Liquid::Opaque),
+        (b"*lowligh", Liquid::Blended, Liquid::Opaque),
+        (b"rtex078", Liquid::Blended, Liquid::Opaque),
+        (b"", Liquid::Blended, Liquid::Opaque),
+    ] {
+        assert_eq!(Liquids::Quake.liquid(name), quake);
+        assert_eq!(Liquids::Hexen2.liquid(name), hexen2, "{name:?}");
+    }
+    let lighting = samples(&[10]);
+    let mesh = |name: &'static [u8], liquids: Liquids| {
+        let spec = MapSpec {
+            flags: SURF_DRAWTURB,
+            name,
+            ..MapSpec::default()
+        };
+        let palette = palette();
+        let mut builder = MeshBuilder::new(&palette, Look::GlQuake).with_liquids(liquids);
+        builder
+            .add(&bsp(&spec, &lighting), &[Placement::WORLD])
+            .unwrap();
+        builder.finish().batches[0].surface
+    };
+    assert_eq!(
+        mesh(b"*lava1", Liquids::Hexen2),
+        Surface::Turbulent(Liquid::Opaque)
+    );
+    assert_eq!(
+        mesh(b"*rtex078", Liquids::Hexen2),
+        Surface::Turbulent(Liquid::Blended)
+    );
+    assert_eq!(
+        mesh(b"*lava1", Liquids::Quake),
+        Surface::Turbulent(Liquid::Blended)
+    );
+    assert!(Surface::Turbulent(Liquid::Opaque).drawn_as(Surface::Turbulent(Liquid::Blended)));
+    assert!(!Surface::Lit.drawn_as(Surface::Sky));
+    assert!(Surface::Sky.drawn_as(Surface::Sky));
 }

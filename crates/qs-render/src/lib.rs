@@ -59,8 +59,9 @@ pub use gpu::{
 pub use look::{Canvases, FovAdapt, Look};
 pub use md5::Md5Model;
 pub use mesh::{
-    Animation, Batch, Extras, GAMMA, Image, LightmapPatch, Lightmaps, LitWater, MapMesh,
-    MeshBuilder, MeshError, ModelIndex, Palette, Placement, Surface, TextureIndex, Vertex, frame,
+    Animation, Batch, Extras, GAMMA, GlowingColours, Image, LightmapPatch, Lightmaps, Liquid,
+    Liquids, LitWater, MapMesh, MeshBuilder, MeshError, ModelIndex, Palette, Placement, Surface,
+    TextureIndex, Vertex, frame,
 };
 pub use offscreen::{Offscreen, OffscreenError, Pixels};
 pub use particles::{ParticleFrame, ParticleVertex};

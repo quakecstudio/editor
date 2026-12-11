@@ -17,12 +17,13 @@ mod hexen2;
 
 pub use hexen2::{
     BigFont, Hexen2Settings, MENU_BIGFONT, MENU_BIGFONT_OLD, MENU_BIGFONT_SIZES,
-    MENU_HEXEN2_BINDINGS, MENU_HEXEN2_HELP, MENU_HEXEN2_PICTURES, MouseLook, MusicType,
-    hexen2_save_comment,
+    MENU_HEXEN2_BINDINGS, MENU_HEXEN2_HELP, MENU_HEXEN2_PICTURES, MouseLook, MusicType, SPECKS,
+    Speck, hexen2_save_comment,
 };
 
 use crate::console::{ConsoleHold, KeyDest};
-use crate::hud::{Anchor, CHAR_SIZE, HudItem, LmpX, Placed};
+use crate::hud::{Anchor, CHAR_SIZE, Fade, HudItem, LmpX, Placed};
+use crate::models::Random;
 use hexen2::Hexen2Menu;
 
 /// `MAIN_ITEMS` (MENU-2.1).
@@ -1056,8 +1057,12 @@ impl Menu {
     /// `M_Draw` for `frame`: over the console's background when the console is down, else
     /// the faded view; and `misc/menu2.wav`, Hexen II's `raven/menu2.wav`, when a menu was
     /// entered since the last draw (MENU-1.3), after what Hexen II's quit screen asks
-    /// (H2-27.10).
-    pub fn draw(&mut self, frame: &MenuFrame) -> (Vec<Placed>, Vec<MenuEvent>) {
+    /// (H2-27.10). Hexen II's fade draws its specks from `random` (H2-27.13).
+    pub fn draw(
+        &mut self,
+        frame: &MenuFrame,
+        random: &mut dyn Random,
+    ) -> (Vec<Placed>, Vec<MenuEvent>) {
         let mut events = Vec::new();
         if self.state == MenuState::None || frame.dest != KeyDest::Menu {
             return (Vec::new(), events);
@@ -1072,12 +1077,23 @@ impl Menu {
                     height: frame.screen_height,
                     forced: frame.console_forced,
                 }
+            } else if self.is_hexen2() {
+                HudItem::Fade(Fade::Gold(
+                    (0..SPECKS).map(|_| Speck::draw(random)).collect(),
+                ))
             } else {
-                HudItem::Fade
+                HudItem::Fade(Fade::Black)
             },
         });
         if self.is_hexen2() {
+            let first = out.len();
             self.hexen2_draw_state(self.state, frame, &mut out, &mut events);
+            // H2-27.12: uHexen2 draws the same 320 columns from the screen's top.
+            for placed in out.get_mut(first..).unwrap_or_default() {
+                if placed.anchor == Anchor::Centered {
+                    placed.anchor = Anchor::Top;
+                }
+            }
         } else {
             self.draw_state(self.state, frame, &mut out);
         }

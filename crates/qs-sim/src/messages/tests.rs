@@ -14,13 +14,14 @@ use crate::world::tests::{player_from, player_progs, player_with_options};
 use qc_builtins::localization::Localization;
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
+use qs_bytes::crc::crc_block;
 
 use super::{Message, NET_MAX_DATAGRAM, NET_MAX_MSGLEN, Vis};
 use crate::UserCmd;
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID, MapSpec};
 use crate::protocol::{Protocol, ProtocolVersion};
 use crate::world::tests::{
-    PLAYER_SIZE, Running, entity, ledge, ledge_over, moved, player, run_on, running_from,
+    PLAYER_SIZE, Running, compile, entity, ledge, ledge_over, moved, player, run_on, running_from,
     running_with,
 };
 
@@ -426,17 +427,23 @@ fn baselines_describe_the_spawn_state() {
 fn the_serverinfo_names_the_game() {
     let source = "void() worldspawn = { precache_sound(\"misc/a.wav\"); \
         self.message = \"Hello\"; self.sounds = 4; };\n";
-    let mut run = running_with(&ledge(), source, "", Vec::new(), netquake());
+    let progs = compile(source);
+    let file_crc = crc_block(&progs);
+    let header_crc = Progs::read_with(&progs, qc_progs::ReadOptions::UNCHECKED)
+        .unwrap()
+        .header()
+        .crc;
+    assert_ne!(i32::from(file_crc), header_crc);
+    let mut run = running_from(&ledge(), progs, "", Vec::new(), netquake());
     run.connect();
     let packets = run.packets();
     let mut r = Reader::new(&packets[0]);
     assert_eq!(r.byte(), 8);
-    let print = r.string();
-    assert!(
-        print.starts_with("\x02\nVERSION 1.09 SERVER ("),
-        "{print:?}"
+    // spec PROGS-6.2: the CRC printed is the whole file's, `pr_crc`, not the header's
+    assert_eq!(
+        r.string(),
+        format!("\x02\nVERSION 1.09 SERVER ({file_crc} CRC)")
     );
-    assert!(print.ends_with(" CRC)"));
     assert_eq!(r.byte(), 11, "svc_serverinfo");
     assert_eq!(r.long(), 15);
     assert_eq!(r.byte(), 1, "maxclients");

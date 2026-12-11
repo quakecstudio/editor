@@ -10,8 +10,9 @@ use super::{
     MenuKey, MenuSettings, MenuState, save_comment,
 };
 use crate::console::{ConsoleHold, KeyDest};
-use crate::hud::{Anchor, HudItem, LmpX, Placed};
+use crate::hud::{Anchor, Fade, HudItem, LmpX, Placed};
 use crate::menu::hexen2::{Hexen2Settings, MouseLook, MusicType};
+use crate::models::Random;
 
 /// The `.lmp` pictures `items` draw, with where.
 fn pictures(items: &[Placed]) -> Vec<(String, LmpX, i32)> {
@@ -68,6 +69,15 @@ fn game(random: i32) -> MenuGame<'static> {
     }
 }
 
+/// `rand ()` for a menu that draws nothing random: Quake's draws none.
+struct NoRand;
+
+impl Random for NoRand {
+    fn rand(&mut self) -> i32 {
+        0
+    }
+}
+
 /// A frame at `time` with `dest`, the console down or not, on a 480-high screen.
 fn frame(dest: KeyDest, time: f64, console_down: bool) -> MenuFrame {
     MenuFrame {
@@ -121,12 +131,15 @@ fn keys_go_to_the_menu_shown() {
 #[test]
 fn the_menu_draws_over_a_fade_with_its_sounds() {
     let mut menu = main_menu();
-    let (items, sound) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
-    assert_eq!(items[0].item, HudItem::Fade);
+    let (items, sound) = menu.draw(&frame(KeyDest::Menu, 0.0, false), &mut NoRand);
+    assert_eq!(items[0].item, HudItem::Fade(Fade::Black));
     assert!(items[1..].iter().all(|p| p.anchor == Anchor::Centered));
     assert_eq!(sound, [MenuEvent::Sound("misc/menu2.wav")]);
-    assert_eq!(menu.draw(&frame(KeyDest::Menu, 0.0, false)).1, []);
-    let (down, _) = menu.draw(&frame(KeyDest::Menu, 0.0, true));
+    assert_eq!(
+        menu.draw(&frame(KeyDest::Menu, 0.0, false), &mut NoRand).1,
+        []
+    );
+    let (down, _) = menu.draw(&frame(KeyDest::Menu, 0.0, true), &mut NoRand);
     assert_eq!(
         down[0].item,
         HudItem::ConsoleBack {
@@ -135,7 +148,11 @@ fn the_menu_draws_over_a_fade_with_its_sounds() {
             forced: ConsoleHold::Sliding
         }
     );
-    assert!(menu.draw(&frame(KeyDest::Game, 0.0, false)).0.is_empty());
+    assert!(
+        menu.draw(&frame(KeyDest::Game, 0.0, false), &mut NoRand)
+            .0
+            .is_empty()
+    );
     let (_, events) = menu.key(MenuKey::Down, &game(0));
     assert_eq!(events, [MenuEvent::Sound("misc/menu1.wav")]);
 }
@@ -151,7 +168,7 @@ fn the_quit_prompt_prints_its_message() {
     }
     menu.key(MenuKey::Enter, &game(9));
     assert_eq!(menu.state(), MenuState::Quit);
-    let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
+    let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false), &mut NoRand);
     let found = pictures(&items);
     assert!(
         found.contains(&("gfx/mainmenu.lmp".to_owned(), LmpX::At(72), 32)),
@@ -184,7 +201,7 @@ fn the_quit_prompt_prints_its_message() {
 fn the_main_menu_draws_its_pictures() {
     let mut menu = main_menu();
     menu.key(MenuKey::Down, &game(0));
-    let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.35, false));
+    let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.35, false), &mut NoRand);
     assert_eq!(
         pictures(&items),
         [
@@ -202,7 +219,7 @@ fn the_main_menu_draws_its_pictures() {
 fn the_main_menu_moves_and_wraps() {
     let mut menu = main_menu();
     menu.key(MenuKey::Up, &game(0));
-    let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
+    let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false), &mut NoRand);
     assert!(pictures(&items).contains(&("gfx/menudot1.lmp".to_owned(), LmpX::At(54), 32 + 4 * 20)));
     menu.key(MenuKey::Down, &game(0));
     menu.key(MenuKey::Down, &game(0));
@@ -227,7 +244,7 @@ fn the_main_menu_moves_and_wraps() {
 fn single_player_asks_before_a_new_game() {
     let mut menu = main_menu();
     menu.key(MenuKey::Enter, &game(0));
-    let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
+    let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false), &mut NoRand);
     let found = pictures(&items);
     assert!(found.contains(&("gfx/ttl_sgl.lmp".to_owned(), LmpX::Centred, 4)));
     assert!(found.contains(&("gfx/sp_menu.lmp".to_owned(), LmpX::At(72), 32)));
@@ -236,10 +253,10 @@ fn single_player_asks_before_a_new_game() {
         (KeyDest::Menu, Vec::new())
     );
     assert_eq!(menu.state(), MenuState::NewGame);
-    let (asked, _) = menu.draw(&frame(KeyDest::Menu, 0.0, true));
+    let (asked, _) = menu.draw(&frame(KeyDest::Menu, 0.0, true), &mut NoRand);
     assert_eq!(
         asked[0].item,
-        HudItem::Fade,
+        HudItem::Fade(Fade::Black),
         "the fade, even with the console down"
     );
     // "Are you sure you want to" is 24 characters: (320 - 192) / 2 = 64, at y 70.
@@ -330,7 +347,8 @@ fn help_turns_its_pages() {
     }
     menu.key(MenuKey::Enter, &game(0));
     assert_eq!(menu.state(), MenuState::Help);
-    let page = |menu: &mut Menu| pictures(&menu.draw(&frame(KeyDest::Menu, 0.0, false)).0);
+    let page =
+        |menu: &mut Menu| pictures(&menu.draw(&frame(KeyDest::Menu, 0.0, false), &mut NoRand).0);
     assert_eq!(
         page(&mut menu),
         [("gfx/help0.lmp".to_owned(), LmpX::At(0), 0)]
@@ -376,7 +394,7 @@ fn the_menu_commands_open_their_menus() {
     menu.main();
     assert_eq!(menu.state(), MenuState::Main);
     menu.help();
-    let (items, sound) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
+    let (items, sound) = menu.draw(&frame(KeyDest::Menu, 0.0, false), &mut NoRand);
     assert_eq!(
         pictures(&items),
         [("gfx/help0.lmp".to_owned(), LmpX::At(0), 0)]
@@ -450,7 +468,7 @@ fn a_save_reads_as_its_comment() {
 #[test]
 fn the_load_menu_lists_its_slots() {
     let mut menu = load_menu();
-    let (items, sound) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
+    let (items, sound) = menu.draw(&frame(KeyDest::Menu, 0.0, false), &mut NoRand);
     assert_eq!(sound, [MenuEvent::Sound("misc/menu2.wav")]);
     assert!(pictures(&items).contains(&("gfx/p_load.lmp".to_owned(), LmpX::Centred, 4)));
     assert_eq!(
@@ -460,7 +478,7 @@ fn the_load_menu_lists_its_slots() {
     assert_eq!(red_text(&items, 40, 640), "--- UNUSED SLOT ---");
     assert_eq!(red_text(&items, 32 + 8 * 11, 640), "--- UNUSED SLOT ---");
     assert_eq!(row(&items, 32)[0], (8, 12));
-    let (later, _) = menu.draw(&frame(KeyDest::Menu, 0.25, false));
+    let (later, _) = menu.draw(&frame(KeyDest::Menu, 0.25, false), &mut NoRand);
     assert_eq!(row(&later, 32)[0], (8, 13), "it blinks at realtime * 4");
 }
 
@@ -473,7 +491,7 @@ fn the_load_menu_loads_a_slot() {
         menu.key(MenuKey::Up, &game(0)),
         (KeyDest::Menu, vec![MenuEvent::Sound("misc/menu1.wav")])
     );
-    let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
+    let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false), &mut NoRand);
     assert_eq!(row(&items, 32 + 8 * 11)[0], (8, 12), "wrapped to slot 11");
     menu.key(MenuKey::Right, &game(0));
     menu.key(MenuKey::Right, &game(0));
@@ -506,7 +524,7 @@ fn the_load_menu_loads_a_slot() {
 fn the_save_menu_saves_to_a_slot() {
     let mut menu = Menu::new();
     assert_eq!(menu.save(KeyDest::Game, &game(0)), KeyDest::Menu);
-    let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
+    let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false), &mut NoRand);
     assert!(pictures(&items).contains(&("gfx/p_save.lmp".to_owned(), LmpX::Centred, 4)));
     menu.key(MenuKey::Left, &game(0));
     assert_eq!(
@@ -556,7 +574,7 @@ fn with(change: impl FnOnce(&mut MenuSettings)) -> MenuGame<'static> {
 #[test]
 fn the_options_skip_the_video_item() {
     let mut menu = options_at(11);
-    let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
+    let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false), &mut NoRand);
     assert_eq!(row(&items, 32 + 8 * 11).first(), Some(&(16, b' ' + 128)));
     assert!(items.contains(&Placed {
         anchor: Anchor::Centered,
@@ -570,11 +588,11 @@ fn the_options_skip_the_video_item() {
         menu.key(MenuKey::Down, &game(0)),
         (KeyDest::Menu, vec![MenuEvent::Sound("misc/menu1.wav")])
     );
-    let (top, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
+    let (top, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false), &mut NoRand);
     assert!(row(&top, 32).contains(&(200, 12)), "at item 0");
     menu.key(MenuKey::Up, &game(0));
     menu.key(MenuKey::Up, &game(0));
-    let (up, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
+    let (up, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false), &mut NoRand);
     assert!(
         row(&up, 32 + 8 * 10).contains(&(200, 12)),
         "12 is skipped going up"
@@ -630,7 +648,7 @@ fn the_options_draw_their_sliders() {
         },
         ..frame(KeyDest::Menu, 0.0, false)
     };
-    let (items, _) = menu.draw(&looks);
+    let (items, _) = menu.draw(&looks, &mut NoRand);
     assert!(pictures(&items).contains(&("gfx/p_option.lmp".to_owned(), LmpX::Centred, 4)));
     assert!(pictures(&items).contains(&("gfx/qplaque.lmp".to_owned(), LmpX::At(16), 4)));
     assert_eq!(red_text(&items, 56, 200), "           Screen size");
@@ -662,7 +680,7 @@ fn the_options_draw_their_sliders() {
         },
         ..frame(KeyDest::Menu, 0.0, false)
     };
-    let (clamped, _) = menu.draw(&out_of_range);
+    let (clamped, _) = menu.draw(&out_of_range, &mut NoRand);
     assert!(
         row(&clamped, 88).contains(&(292, 131)),
         "the range kept within 1"
@@ -753,7 +771,7 @@ fn the_keys_menu_lists_the_commands_and_their_keys() {
     frame.bound = vec![[None, None]; MENU_BINDINGS.len()];
     frame.bound[0] = [Some("MOUSE1".to_owned()), Some("CTRL".to_owned())];
     frame.bound[3] = [Some("w".to_owned()), None];
-    let (items, _) = menu.draw(&frame);
+    let (items, _) = menu.draw(&frame, &mut NoRand);
     assert!(pictures(&items).contains(&("gfx/ttl_cstm.lmp".to_owned(), LmpX::Centred, 4)));
     assert_eq!(
         red_text(&items, 32, 640).trim(),
@@ -832,7 +850,7 @@ fn the_keys_menu_moves_and_unbinds() {
 fn the_keys_menu_binds_the_next_key() {
     let mut menu = keys_at(3);
     menu.key(MenuKey::Enter, &game(0));
-    let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
+    let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false), &mut NoRand);
     let hint: String = row(&items, 32)
         .iter()
         .map(|(_, c)| char::from(c.wrapping_sub(128)))

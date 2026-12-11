@@ -74,7 +74,7 @@ impl Bar {
                 | HudItem::HighChar { .. }
                 | HudItem::SmallChar { .. }
                 | HudItem::ConsoleBack { .. }
-                | HudItem::Fade
+                | HudItem::Fade(_)
                 | HudItem::SubPic { .. }
                 | HudItem::TileClear { .. }
                 | HudItem::NetGraph { .. }
@@ -96,7 +96,7 @@ impl Bar {
                 | HudItem::BarBack { .. }
                 | HudItem::Lmp { .. }
                 | HudItem::ConsoleBack { .. }
-                | HudItem::Fade
+                | HudItem::Fade(_)
                 | HudItem::SubPic { .. }
                 | HudItem::TileClear { .. }
                 | HudItem::NetGraph { .. }
@@ -128,7 +128,7 @@ impl Bar {
                 | HudItem::Backdrop { .. }
                 | HudItem::BigChar { .. }
                 | HudItem::Lowered { .. }
-                | HudItem::Fade => None,
+                | HudItem::Fade(_) => None,
             })
             .collect()
     }

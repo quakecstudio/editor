@@ -214,6 +214,7 @@ impl Viewer {
         // map's first frame printed (CLIENT-1.7).
         // CON-5.6: QuakeSpasm's text size in its look, whose console is as wide as the window.
         let mut console = Console::with_text_size(text_size(mesh.look));
+        console.set_font(client.console_font());
         let banner = format!("QuakeC Studio preview host {}\n", env!("CARGO_PKG_VERSION"));
         console.print(banner.as_bytes(), 0.0);
         for text in &printed {
@@ -603,17 +604,20 @@ impl Viewer {
             .map(|(command, _)| *command)
             .collect();
         let bound = self.bindings.names_for(&commands);
-        let (menu, events) = self.menu.draw(&MenuFrame {
-            dest: self.dest,
-            host_time: realtime,
-            realtime,
-            frametime: host_frame,
-            console_down,
-            console_forced: self.console_hold(),
-            screen_height: self.play.screen[1],
-            settings,
-            bound,
-        });
+        let (menu, events) = self.menu.draw(
+            &MenuFrame {
+                dest: self.dest,
+                host_time: realtime,
+                realtime,
+                frametime: host_frame,
+                console_down,
+                console_forced: self.console_hold(),
+                screen_height: self.play.screen[1],
+                settings,
+                bound,
+            },
+            &mut self.rand,
+        );
         if !hidden {
             hud.menu = menu;
         }
@@ -1262,11 +1266,13 @@ impl Viewer {
     fn print_events(&mut self, events: &[Event]) {
         let realtime = self.started.elapsed().as_secs_f64();
         for event in events {
-            // `Con_Print`'s `S_LocalSound ("misc/talk.wav")` for text marked 1 (CON-1.2).
+            // `Con_Print`'s `S_LocalSound ("misc/talk.wav")` for text marked 1 (CON-1.2),
+            // Hexen II's `misc/comm.wav` (H2-24.7).
             if let Event::Print(text) = event
                 && self.console.print(text, realtime)
             {
-                self.audio.local("misc/talk.wav", &mut self.rand);
+                self.audio
+                    .local(self.console.font().talk_sound(), &mut self.rand);
             }
         }
         self.show_printed();
@@ -1681,7 +1687,7 @@ impl Viewer {
                     }
                     seated.push(view);
                 }
-                None => seated.push(SeatView::new(seat, text_size)),
+                None => seated.push(SeatView::new(seat, text_size, self.client.console_font())),
             }
         }
         if self.game.holds_load() {

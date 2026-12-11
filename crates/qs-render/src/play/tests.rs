@@ -16,7 +16,7 @@ use qs_client::{
 };
 use qs_wad::{WAD_MAGIC, WAD_TYP_QPIC};
 
-use super::{FogState, Model, Pics, Play, PlayError, fog_parse_worldspawn};
+use super::{CONBACK, FogState, Model, Pics, Play, PlayError, fog_parse_worldspawn};
 use crate::alias::tests::{MdlSpec, SkinSpec, mdl};
 use crate::camera::Camera;
 use crate::gpu::{EntityPass, FlatBlend, FlatDraw, Fog, ModelDepth, Rows, ViewRect, ViewSetup};
@@ -2274,4 +2274,21 @@ fn hexen2_glows_reach_the_frame() {
     quake.load_models(&names, &read, &|_| Some(0)).unwrap();
     let frame = quake.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
     assert!(frame.sprites.glows.is_empty());
+}
+
+// spec H2-23.10: Hexen II's console background, `gfx/menu/conback.lmp`, is the one the console
+// draws, in place of Quake's
+#[test]
+fn hexen2_s_conback_takes_quake_s_place() {
+    let mut pics = pics();
+    let mut lmp = 2_i32.to_le_bytes().to_vec();
+    lmp.extend(1_i32.to_le_bytes());
+    lmp.extend([7_u8, 7]);
+    pics.add_hexen2_conback(&lmp, &palette()).unwrap();
+    let (_, image) = pics.get(CONBACK).unwrap();
+    assert_eq!((image.width, image.height), (2, 1));
+    assert!(matches!(
+        pics.add_hexen2_conback(b"", &palette()),
+        Err(PlayError::Wad(_))
+    ));
 }

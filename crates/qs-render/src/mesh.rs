@@ -3,6 +3,7 @@
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2007-2008 Kristian Duske
 // Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_rlight.c, R_PushDlights, R_MarkLights
@@ -11,6 +12,7 @@
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_brush.c, R_BuildLightMap, R_UploadLightmap, R_AddDynamicLights
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_texmgr.c, TexMgr_LoadPalette
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_model.c, Mod_CheckFullbrights, Mod_LoadTextures
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/gl_model.c, Mod_SetDrawingFlags
 
 //! A BSP's world surfaces as the GPU draws them (REND-1): each face a fan of triangles with its
 //! texture and lightmap coordinates, the textures through the palette, and every face's light
@@ -85,18 +87,35 @@ impl core::fmt::Display for MeshError {
 
 impl core::error::Error for MeshError {}
 
-/// The 256 colours texture pixels index (REND-1.8).
+/// The 256 colours texture pixels index (REND-1.8), and which of them glow (REND-13.24,
+/// H2-22.13).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Palette([[u8; 3]; 256]);
+pub struct Palette {
+    colours: [[u8; 3]; 256],
+    glowing: GlowingColours,
+}
+
+/// Which of a palette's colours a texture or skin draws at full brightness, whatever the light.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlowingColours {
+    /// Quake's: 224 to 255 (REND-13.24).
+    #[default]
+    Quake,
+    /// Hexen II's: none, its colormap keeping no colour at every light level (H2-22.13).
+    None,
+}
 
 impl From<&WadPalette> for Palette {
     /// The same colours as a WAD's texture palette, as `gfx/palette.lmp` holds them.
     fn from(palette: &WadPalette) -> Self {
-        let mut colours = Self([[0; _]; _]);
-        for (colour, index) in colours.0.iter_mut().zip(0..=u8::MAX) {
+        let mut colours = [[0; _]; _];
+        for (colour, index) in colours.iter_mut().zip(0..=u8::MAX) {
             *colour = palette.colour(PaletteIndex::new(index));
         }
-        colours
+        Self {
+            colours,
+            glowing: GlowingColours::Quake,
+        }
     }
 }
 
@@ -115,7 +134,17 @@ impl Palette {
         for (colour, rgb) in colours.iter_mut().zip(triples) {
             *colour = *rgb;
         }
-        Ok(Self(colours))
+        Ok(Self {
+            colours,
+            glowing: GlowingColours::Quake,
+        })
+    }
+
+    /// The palette with `glowing` the colours that glow (H2-22.13).
+    #[must_use]
+    pub const fn with_glowing(mut self, glowing: GlowingColours) -> Self {
+        self.glowing = glowing;
+        self
     }
 
     /// The palette with each byte corrected by `gamma` as `Check_Gamma` corrects it (REND-3.1):
@@ -133,12 +162,19 @@ impl Palette {
             let byte = (f * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
             byte
         };
-        Self(self.0.map(|rgb| rgb.map(correct)))
+        Self {
+            colours: self.colours.map(|rgb| rgb.map(correct)),
+            glowing: self.glowing,
+        }
     }
 
     /// The colour of index `index`, opaque.
     pub(crate) fn rgba(&self, index: u8) -> [u8; 4] {
-        let [r, g, b] = self.0.get(usize::from(index)).copied().unwrap_or_default();
+        let [r, g, b] = self
+            .colours
+            .get(usize::from(index))
+            .copied()
+            .unwrap_or_default();
         [r, g, b, 255]
     }
 
@@ -146,7 +182,7 @@ impl Palette {
     /// entry is `255 << 0`, red 255 with alpha 0, which only index 255, the one transparent
     /// entry, can be, and only when its colour is pure red; else 0.
     pub(crate) fn filled_colour(&self) -> u8 {
-        if self.0.last() == Some(&[255, 0, 0]) {
+        if self.colours.last() == Some(&[255, 0, 0]) {
             255
         } else {
             0
@@ -171,12 +207,17 @@ impl Palette {
     /// texture or skin with fullbrights, through `TexMgr_LoadPalette`'s two palettes: its own
     /// texels with "224-255 ... black" (`d_8to24table_nobright`), and its glow with "0-223 ...
     /// black" (`d_8to24table_fbright`); `None` when no texel is 224 or above
-    /// (`Mod_CheckFullbrights`).
+    /// (`Mod_CheckFullbrights`); `None` too for a palette with no fullbrights, Hexen II's
+    /// (H2-22.13).
     pub(crate) fn fullbright_split(
         &self,
         pixels: &[u8],
         (width, height): (u32, u32),
     ) -> Option<[Image; 2]> {
+        match self.glowing {
+            GlowingColours::Quake => {}
+            GlowingColours::None => return None,
+        }
         if !pixels.iter().any(|&p| p >= FULLBRIGHT_FIRST) {
             return None;
         }
@@ -564,10 +605,68 @@ pub(crate) const NO_LIGHTMAP: [f32; 2] = [-1.0, -1.0];
 pub enum Surface {
     /// Its texture darkened by its lightmap (REND-1).
     Lit,
-    /// Turbulent: water, slime, lava and teleporters, rippling (REND-2.2).
-    Turbulent,
+    /// Turbulent: water, slime, lava and teleporters, rippling (REND-2.2), blended or not.
+    Turbulent(Liquid),
     /// The sky's two scrolling layers (REND-2.3).
     Sky,
+}
+
+impl Surface {
+    /// Whether it is drawn the way `other` is, a liquid's blend aside.
+    #[must_use]
+    pub const fn drawn_as(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Lit, Self::Lit)
+            | (Self::Sky, Self::Sky)
+            | (Self::Turbulent(_), Self::Turbulent(_)) => true,
+            (Self::Lit | Self::Turbulent(_) | Self::Sky, _) => false,
+        }
+    }
+}
+
+/// How a liquid is drawn over the scene.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Liquid {
+    /// Blended at `r_wateralpha` (REND-9.1).
+    Blended,
+    /// At its full alpha whatever `r_wateralpha` is: Hexen II's but two (H2-22.14).
+    Opaque,
+}
+
+/// Which liquids a game blends at `r_wateralpha`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Liquids {
+    /// Quake's: every one (REND-9.1).
+    #[default]
+    Quake,
+    /// Hexen II's: only `*rtex078` and `*lowlight`, uHexen2's `SURF_TRANSLUCENT` (H2-22.14).
+    Hexen2,
+}
+
+/// The names, from their start and in any case, of the textures uHexen2's `Mod_SetDrawingFlags`
+/// marks `SURF_TRANSLUCENT`: "`!q_strncasecmp(out->texinfo->texture->name,"*rtex078",8) ||
+/// !q_strncasecmp(out->texinfo->texture->name,"*lowlight",9)`" (H2-22.14).
+const HEXEN2_BLENDED_LIQUIDS: [&[u8]; 2] = [b"*rtex078", b"*lowlight"];
+
+impl Liquids {
+    /// How a liquid of the texture `name` is drawn.
+    #[must_use]
+    pub fn liquid(self, name: &[u8]) -> Liquid {
+        match self {
+            Self::Quake => Liquid::Blended,
+            Self::Hexen2 => {
+                let blended = HEXEN2_BLENDED_LIQUIDS.iter().any(|prefix| {
+                    name.get(..prefix.len())
+                        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+                });
+                if blended {
+                    Liquid::Blended
+                } else {
+                    Liquid::Opaque
+                }
+            }
+        }
+    }
 }
 
 /// A texture's frames (REND-2.1): `anim_total`, `anim_min`, `anim_max` and the next frame's
@@ -834,6 +933,8 @@ pub struct MeshBuilder<'p> {
     world_water: Option<LitWater>,
     /// The world's light data (REND-13.20).
     world_light: Option<Vec<u8>>,
+    /// Which liquids are blended (REND-9.1, H2-22.14).
+    liquids: Liquids,
 }
 
 impl<'p> MeshBuilder<'p> {
@@ -855,7 +956,15 @@ impl<'p> MeshBuilder<'p> {
             models: Vec::new(),
             world_water: None,
             world_light: None,
+            liquids: Liquids::Quake,
         }
+    }
+
+    /// The builder with `liquids`' liquids blended (H2-22.14).
+    #[must_use]
+    pub const fn with_liquids(mut self, liquids: Liquids) -> Self {
+        self.liquids = liquids;
+        self
     }
 
     /// Adds `bsp`'s textures and each of `placements`' models of it (REND-1, REND-2). The
@@ -939,7 +1048,8 @@ impl<'p> MeshBuilder<'p> {
                 } else if face.flags & SURF_DRAWSKY != 0 {
                     Surface::Sky
                 } else if face.flags & SURF_DRAWTURB != 0 {
-                    Surface::Turbulent
+                    let name = found.map_or(&[][..], |(_, texture)| texture.name.as_slice());
+                    Surface::Turbulent(self.liquids.liquid(name))
                 } else {
                     Surface::Lit
                 };
@@ -948,7 +1058,7 @@ impl<'p> MeshBuilder<'p> {
                 // `GL_CreateSurfaceLightmap` skips only `SURF_DRAWTILED`.
                 let lightmapped = match surface {
                     Surface::Lit => found.is_some(),
-                    Surface::Turbulent => face.flags & SURF_DRAWTILED == 0,
+                    Surface::Turbulent(_) => face.flags & SURF_DRAWTILED == 0,
                     Surface::Sky => false,
                 };
                 let place = match placed.get(number).copied().flatten() {
@@ -1131,7 +1241,7 @@ impl Polygon {
                 Surface::Lit => self.shifted([s / self.size[0], t / self.size[1]]),
                 // REND-2.2: the raw dot products, without the offset; REND-1.17: a liquid
                 // `BuildSurfaceDisplayList` builds, with a lightmap, shifted.
-                Surface::Turbulent => {
+                Surface::Turbulent(_) => {
                     let raw = [s - self.texinfo.vecs[0][3], t - self.texinfo.vecs[1][3]];
                     match self.place {
                         Some(_) => self.shifted(raw),
@@ -1142,7 +1252,7 @@ impl Polygon {
                 Surface::Sky => [0.0, 0.0],
             };
             let place = match (self.surface, water) {
-                (Surface::Turbulent, LitWater::Unlit) => None,
+                (Surface::Turbulent(_), LitWater::Unlit) => None,
                 _ => self.place,
             };
             let light = match place {
@@ -1156,7 +1266,7 @@ impl Polygon {
                         + LIGHTMAP_TEXEL / 2.0)
                         / (height * LIGHTMAP_TEXEL),
                 ],
-                None if self.surface == Surface::Turbulent => NO_LIGHTMAP,
+                None if self.surface.drawn_as(Surface::Turbulent(Liquid::Blended)) => NO_LIGHTMAP,
                 // The full-bright texel's centre.
                 None => [0.5 / width, 0.5 / height],
             };

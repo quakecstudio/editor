@@ -22,8 +22,8 @@ use qs_client::{
 use qs_mdl::mdl::{IdLimits, Mdl, MdlRules};
 use qs_mdl::spr::Sprite;
 use qs_render::{
-    Camera, Degrees, Extras, Look, MapMesh, MeshBuilder, ModelGame, Palette, Pics, Placement, Play,
-    Surface, TextureFiles,
+    Camera, Degrees, Extras, Liquid, Liquids, Look, MapMesh, MeshBuilder, ModelGame, Palette, Pics,
+    Placement, Play, Surface, TextureFiles,
 };
 use qs_sim::debug::{Debugger, locate};
 use qs_sim::hexen2_strings::HostStrings;
@@ -192,6 +192,8 @@ pub(crate) struct Describer {
     path_ids: Vec<PathId>,
     /// Whose loader reads the alias models: Hexen II's reads Raven's format too (H2-10.6).
     rules: MdlRules,
+    /// Which liquids the game blends at `r_wateralpha` (REND-9.1, H2-22.14).
+    liquids: Liquids,
 }
 
 impl Describer {
@@ -458,7 +460,7 @@ impl Describer {
         // BSP-18.9: the line `Mod_LoadLighting` prints, for the game's console.
         let printed = choice.printed(&lit_name);
         let lit = choice.lit().copied();
-        let mut builder = MeshBuilder::new(palette, look);
+        let mut builder = MeshBuilder::new(palette, look).with_liquids(self.liquids);
         // REND-13.28: each brush model's textures may be replaced by images named for it.
         let files = |model| Some(TextureFiles::new(model, &*self.read));
         let extras = Extras {
@@ -616,10 +618,10 @@ fn is_external_brush_model(model: &str, world: &str) -> bool {
     model.ends_with(".bsp") && model != world
 }
 
-/// A camera looking at the middle of the first batch of `surface` in the map: above water
-/// looking down, below sky looking up.
+/// A camera looking at the middle of the first batch drawn as `surface` is, any liquid for a
+/// liquid, in the map: above water looking down, below sky looking up.
 fn facing(mesh: &MapMesh, surface: Surface) -> Option<Camera> {
-    let batch = mesh.batches.iter().find(|b| b.surface == surface)?;
+    let batch = mesh.batches.iter().find(|b| b.surface.drawn_as(surface))?;
     let first = usize::try_from(batch.first).ok()?;
     let count = usize::try_from(batch.count).ok()?;
     let corners: Vec<[f32; 3]> = mesh
@@ -638,7 +640,7 @@ fn facing(mesh: &MapMesh, surface: Surface) -> Option<Camera> {
     }
     let (rise, pitch) = match surface {
         Surface::Sky => SKY_VIEW,
-        Surface::Turbulent | Surface::Lit => SURFACE_VIEW,
+        Surface::Turbulent(_) | Surface::Lit => SURFACE_VIEW,
     };
     let mut camera = Camera::new(
         [middle[0] - STAND_BACK, middle[1], middle[2] + rise],
@@ -1087,7 +1089,7 @@ impl Args {
         let map = map.to_owned();
         let engine = self.engine();
         let show = self.show.map(|show| match show {
-            Show::Water => Surface::Turbulent,
+            Show::Water => Surface::Turbulent(Liquid::Blended),
             Show::Sky => Surface::Sky,
         });
         let at: Option<[f32; 4]> = self
@@ -1138,7 +1140,8 @@ impl Args {
         };
         let palette = Palette::read(&read("gfx/palette.lmp")?)
             .map_err(|e| Error::Load(e.to_string()))?
-            .with_gamma(gamma);
+            .with_gamma(gamma)
+            .with_glowing(self.definition.glowing_colours());
         let name = format!("maps/{map}.bsp");
         let bytes = read(&name)?;
         // H2-10.1: Hexen II's maps are BSP29 with eight hulls in each model.
@@ -1210,6 +1213,7 @@ impl Args {
                 GameDefinition::Hexen2 => MdlRules::Hexen2,
                 GameDefinition::Quake | GameDefinition::QuakeWorld => MdlRules::Quake,
             },
+            liquids: self.definition.liquids(),
         };
         // BSP-19.1: Quake's server spawns from the `.ent` file QuakeSpasm finds, H2-10.4:
         // Hexen II's from uHexen2's, and QuakeWorld's from the lump.
@@ -1534,6 +1538,9 @@ impl Args {
             // H2-23.9: the backtile around the view, which `Draw_Init` fails without too.
             pics.add_hexen2_backtile(&read(HEXEN2_BACKTILE)?, &palette)
                 .map_err(|e| Error::Load(e.to_string()))?;
+            // H2-23.10: the console's background, which `Draw_Init` fails without as well.
+            pics.add_hexen2_conback(&read(HEXEN2_CONBACK)?, &palette)
+                .map_err(|e| Error::Load(e.to_string()))?;
             // H2-23.7: `CL_LoadPuzzleStrings`, nothing without the file.
             let puzzles = read(HEXEN2_PUZZLES).map_or_else(
                 |_| PuzzleNames::default(),
@@ -1776,6 +1783,8 @@ const HEXEN2_INFO: &str = "info.dat";
 const HEXEN2_STRINGS: &str = "strings.txt";
 /// Hexen II's font, `Draw_Init`'s `char_texture` (H2-23.1).
 const HEXEN2_CONCHARS: &str = "gfx/menu/conchars.lmp";
+/// Hexen II's console background, `Draw_Init`'s `conback` (H2-23.10).
+const HEXEN2_CONBACK: &str = "gfx/menu/conback.lmp";
 /// Hexen II's backtile, `Draw_Init`'s `draw_backtile` (H2-23.9).
 const HEXEN2_BACKTILE: &str = "gfx/menu/backtile.lmp";
 /// `CL_LoadPuzzleStrings`' file (H2-23.7).

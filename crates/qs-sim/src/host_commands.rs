@@ -485,7 +485,7 @@ impl SimCall<'_, '_, '_> {
             .mock
             .engine()
             .server_active
-            .then_some(self.sim.messages.crc);
+            .then_some(self.sim.messages.crc.header);
         let mut class =
             match ClassRequest::read(words, self.sim.messages.hexen2.mission_pack, active_crc) {
                 ClassRequest::Show => {

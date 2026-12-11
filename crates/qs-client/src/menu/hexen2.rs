@@ -4,7 +4,7 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/menu.c, M_ToggleMenu_f, M_BuildBigCharWidth, M_DrawBigCharacter, M_DrawBigString, ScrollTitle, M_Main_Draw, M_Main_Key, M_Difficulty_Draw, M_NewMissionPackGame, M_Difficulty_Key, M_Class_Draw, M_Class_Key, M_Menu_SinglePlayer_f, M_SinglePlayer_Draw, M_SinglePlayer_Key, M_ScanSaves, M_Load_Draw, M_Save_Draw, M_Load_Key, M_Save_Key, M_Menu_Options_f, M_AdjustSliders, M_DrawSlider, M_DrawCheckbox, M_Options_Draw, M_Options_Key, M_Keys_Draw, M_Keys_Key, M_Keybind, M_Help_Draw, M_Help_Key, M_Menu_Quit_f, M_Quit_Key, M_Quit_Draw, M_Init, M_Draw, M_Keydown
-// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/gl_draw.c, Draw_BigCharacter, Draw_PicCropped
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/gl_draw.c, Draw_BigCharacter, Draw_PicCropped, Draw_FadeScreen
 
 //! Hexen II's menus (H2-27): uHexen2's `menu.c`, its titles sliding down from the top, its
 //! items in the big font, the class and difficulty menus before a new game, and the credits
@@ -21,6 +21,7 @@ use super::{
 };
 use crate::console::KeyDest;
 use crate::hud::{Anchor, CHAR_SIZE, Fraction, HudItem, LmpX, Placed};
+use crate::models::Random;
 
 /// `MAX_PLAYER_CLASS` and `PORTALS_EXTRA_CLASSES`: five classes, the last the mission
 /// pack's (H2-27.5).
@@ -1716,6 +1717,55 @@ fn slider(out: &mut Vec<Placed>, y: i32, range: f64) {
     )]
     let knob = (f64::from(x) + f64::from((SLIDER_RANGE - 1) * CHAR_SIZE) * range) as i32;
     high(out, knob, y, SLIDER_KNOB);
+}
+
+/// The specks of gold `Draw_FadeScreen` draws each frame, "`for (c = 0 ; c < 40 ; c++)`"
+/// (H2-27.13).
+pub const SPECKS: usize = 40;
+/// How far a speck's corner may start above and left of the screen, and its least side:
+/// "`bx = (rand() % vid.width) - 20;`", "`ex = bx + (rand() % 40) + 20;`" (H2-27.13).
+const SPECK_LEAST: i32 = 20;
+/// The range a speck's side adds to its least, "`rand() % 40`" (H2-27.13).
+const SPECK_SPREAD: i32 = 40;
+
+/// One of the gold squares uHexen2's GL `Draw_FadeScreen` lays over the view behind a menu:
+/// the four `rand ()` values it draws for one, in its order, its place read against the
+/// screen's size when it is drawn (H2-27.13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Speck([i32; 4]);
+
+impl Speck {
+    /// The speck's four draws from `random`: its left, its top, its width and its height.
+    pub fn draw(random: &mut dyn Random) -> Self {
+        let left = random.rand();
+        let top = random.rand();
+        let width = random.rand();
+        let height = random.rand();
+        Self([left, top, width, height])
+    }
+
+    /// Its corners on a screen `[width, height]`: "`bx = (rand() % vid.width) - 20; by =
+    /// (rand() % vid.height) - 20; ex = bx + (rand() % 40) + 20; ey = by + (rand() % 40) +
+    /// 20;`", then each clamped to the screen.
+    #[must_use]
+    pub fn corners(self, screen: [i32; 2]) -> [[i32; 2]; 2] {
+        let [left, top, width, height] = self.0;
+        let start = |draw: i32, side: i32| {
+            draw.checked_rem(side)
+                .unwrap_or(0)
+                .saturating_sub(SPECK_LEAST)
+        };
+        let end = |from: i32, draw: i32| {
+            from.saturating_add(draw.checked_rem(SPECK_SPREAD).unwrap_or(0))
+                .saturating_add(SPECK_LEAST)
+        };
+        let [bx, by] = [start(left, screen[0]), start(top, screen[1])];
+        let [ex, ey] = [end(bx, width), end(by, height)];
+        [
+            [bx.max(0), by.max(0)],
+            [ex.min(screen[0]), ey.min(screen[1])],
+        ]
+    }
 }
 
 /// `M_DrawCharacter (x, y, 256 + ch)`: a character of the font's second half.

@@ -803,6 +803,16 @@ impl Client {
         self.hexen2.as_deref()
     }
 
+    /// The font its console's text is in: Hexen II's for a Hexen II client (H2-24.7).
+    #[must_use]
+    pub const fn console_font(&self) -> crate::ConsoleFont {
+        if self.hexen2.is_some() {
+            crate::ConsoleFont::Hexen2
+        } else {
+            crate::ConsoleFont::Quake
+        }
+    }
+
     /// Its Hexen II state to change, `None` for a client of another game.
     pub fn hexen2_state_mut(&mut self) -> Option<&mut Hexen2> {
         self.hexen2.as_deref_mut()

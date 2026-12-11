@@ -3,6 +3,8 @@
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2007-2008 Kristian Duske
 // Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (C) 1997-1998 Raven Software Corp.
+// Copyright (C) 2005-2012 O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_draw.c, Draw_Init, Draw_Character, Draw_Pic, Draw_Fill, GL_Set2D
@@ -12,6 +14,7 @@
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_fog.c, Fog_ParseWorldspawn, Fog_Update, Fog_GetColor, Fog_GetDensity, Fog_FogCommand_f
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_draw.c, GL_SetCanvas, Draw_Fill
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_screen.c, SCR_TileClear, SCR_DrawFPS, SCR_DrawClock, SCR_DrawDevStats
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/gl_draw.c, Draw_FadeScreen, Draw_Init
 
 //! A frame of play: the client's [`Scene`] and [`Hud`] turned into what the renderer draws,
 //! `R_RenderView` and the 2D layer over it (REND-4.11, REND-7, REND-10, REND-11, PART-3.2,
@@ -22,8 +25,8 @@ use std::sync::Arc;
 use qs_bsp::{Bsp, Submodel};
 use qs_client::{
     Anchor, BarLayout, ClassColors, CrossPixmap, Crosshair, DevStat, DevStats, EntAlpha,
-    EntitySlot, HUD_SBAR_HEIGHT, Hud, HudItem, LightColor, LmpX, NET_GRAPH_SIZE, PlayerTexture,
-    Row, Scene, SceneEntity, ScreenPic, ViewSize, Wearing,
+    EntitySlot, Fade, HUD_SBAR_HEIGHT, Hud, HudItem, LightColor, LmpX, NET_GRAPH_SIZE,
+    PlayerTexture, Row, Scene, SceneEntity, ScreenPic, ViewSize, Wearing,
 };
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
@@ -141,6 +144,11 @@ const CROSSHAIR_DATA: [u8; 64] = [
     0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff, //
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, //
 ];
+/// Hexen II's fade, uHexen2's GL `Draw_FadeScreen`'s "`248.0/255.0, 220.0/255.0,
+/// 120.0/255.0`" at 0.1, and its specks' 0.018 (H2-27.13).
+const HEXEN2_FADE_GOLD: [u8; 3] = [248, 220, 120];
+const HEXEN2_FADE_ALPHA: f32 = 0.1;
+const HEXEN2_SPECK_ALPHA: f32 = 0.018;
 /// Hexen II's crosshair texture's name, uHexen2's `GL_LoadPixmap ("crosshair", cs_data)`
 /// under its own name here (H2-25.14).
 const CROSSHAIR_HEXEN2: &str = "crosshair_hexen2";
@@ -294,6 +302,16 @@ impl Pics {
         palette: &Palette,
     ) -> Result<(), PlayError> {
         self.add_lmp(BACKTILE, bytes, palette)
+    }
+
+    /// Adds Hexen II's console background, `gfx/menu/conback.lmp` (`bytes`), in place of
+    /// Quake's `gfx/conback.lmp`: `Draw_Init`'s `conback` (H2-23.10).
+    ///
+    /// # Errors
+    ///
+    /// [`PlayError::Wad`] when the file is not a picture.
+    pub fn add_hexen2_conback(&mut self, bytes: &[u8], palette: &Palette) -> Result<(), PlayError> {
+        self.add_lmp(CONBACK, bytes, palette)
     }
 
     /// Adds `path`, a picture of `bytes`, opaque: Hexen II's `Draw_CachePicNoTrans`, "Get rid
@@ -1285,7 +1303,7 @@ impl Play {
                 *value *= scale;
             }
         }
-        // REND-14.2: the entity's alpha, unless it is the default; H2-22.6: Hexen II's from
+        // REND-14.2: the entity's alpha, unless it is the default; H2-22.14: Hexen II's from
         // its draw flags, and its light.
         let looks = entity.looks.map(Looks);
         let alpha = match looks {
@@ -1345,7 +1363,9 @@ impl Play {
         self.draw_corner(hud, flat);
         let console = hud.console.iter().map(|placed| match placed.anchor {
             Anchor::Screen => (self.console_canvas(), &placed.item),
-            Anchor::Bar | Anchor::Centered => (self.canvas(placed.anchor, width), &placed.item),
+            Anchor::Bar | Anchor::Centered | Anchor::Top => {
+                (self.canvas(placed.anchor, width), &placed.item)
+            }
         });
         let menu = hud
             .menu
@@ -1744,7 +1764,7 @@ impl Play {
         let char_top = match (self.look, anchor) {
             (Look::GlQuake, _) => 0,
             (Look::QuakeSpasm, Anchor::Bar) => HUD_SBAR_HEIGHT,
-            (Look::QuakeSpasm, Anchor::Centered | Anchor::Screen) => 0,
+            (Look::QuakeSpasm, Anchor::Centered | Anchor::Top | Anchor::Screen) => 0,
         };
         let at = |x: i32, y: i32, w: i32| Canvas {
             origin: [f32_of_i32(x), f32_of_i32(y)],
@@ -1763,7 +1783,7 @@ impl Play {
             (Anchor::Bar, Look::GlQuake) => {
                 at(centring, height.saturating_sub(HUD_SBAR_HEIGHT), BAR_WIDTH)
             }
-            (Anchor::Centered, Look::GlQuake) => at(centring, 0, BAR_WIDTH),
+            (Anchor::Centered | Anchor::Top, Look::GlQuake) => at(centring, 0, BAR_WIDTH),
             (Anchor::Screen, _) => at(0, 0, width),
             (Anchor::Bar, Look::QuakeSpasm) => {
                 // The canvas is 48 high; the client's bar items have their y 0 at its row 24,
@@ -1798,7 +1818,7 @@ impl Play {
                     }
                 }
             }
-            (Anchor::Centered, Look::QuakeSpasm) => {
+            (Anchor::Centered | Anchor::Top, Look::QuakeSpasm) => {
                 // "`glOrtho (0, 640, 200, 0, ...); glViewport (glx + (glwidth - 320*s) / 2, gly
                 // + (glheight - 200*s) / 2, 640*s, 200*s);`", y counted up from the bottom.
                 let s = self.canvases.menu(self.screen);
@@ -1807,9 +1827,15 @@ impl Play {
                 let bottom = truncate((h - menu[1] * s) / 2.0);
                 let [across, down] =
                     [MENU_CANVAS_WIDTH, MENU_HEIGHT].map(|n| truncate(f32_of_i32(n) * s));
+                // H2-27.12: Hexen II's menu keeps its rows from the screen's top.
+                let top = match anchor {
+                    Anchor::Top => 0,
+                    Anchor::Bar | Anchor::Screen | Anchor::Centered => {
+                        height.saturating_sub(bottom).saturating_sub(down)
+                    }
+                };
                 Canvas {
-                    origin: [left, height.saturating_sub(bottom).saturating_sub(down)]
-                        .map(f32_of_i32),
+                    origin: [left, top].map(f32_of_i32),
                     scale: [
                         f32_of_i32(across) / f32_of_i32(MENU_CANVAS_WIDTH),
                         f32_of_i32(down) / f32_of_i32(MENU_HEIGHT),
@@ -1961,7 +1987,7 @@ impl Play {
                     );
                 }
             }
-            HudItem::Fade => {
+            HudItem::Fade(Fade::Black) => {
                 // `Draw_FadeScreen`: black over the whole screen, blended (REND-13.7).
                 let size = [self.screen[0], self.screen[1]].map(f32_of_i32);
                 flat.quad(
@@ -1972,6 +1998,35 @@ impl Play {
                     [[0.0, 0.0], [1.0, 1.0]],
                     [0.0, 0.0, 0.0, self.look.fade_alpha()],
                 );
+            }
+            HudItem::Fade(Fade::Gold(specks)) => {
+                // H2-27.13: uHexen2's GL `Draw_FadeScreen`, "`glColor4f_fp (248.0/255.0,
+                // 220.0/255.0, 120.0/255.0, 0.1);`" over the screen, then each speck at 0.018.
+                let gold = HEXEN2_FADE_GOLD.map(|c| f32::from(c) / f32::from(CHANNEL_MAX));
+                let [r, g, b] = gold;
+                let size = [self.screen[0], self.screen[1]].map(f32_of_i32);
+                flat.quad(
+                    None,
+                    FlatBlend::Blended,
+                    [0.0, 0.0],
+                    size,
+                    [[0.0, 0.0], [1.0, 1.0]],
+                    [r, g, b, HEXEN2_FADE_ALPHA],
+                );
+                for speck in specks {
+                    let [from, to] = speck.corners(self.screen);
+                    let [x, y] = from.map(f32_of_i32);
+                    let [w, h] = [to[0].saturating_sub(from[0]), to[1].saturating_sub(from[1])]
+                        .map(f32_of_i32);
+                    flat.quad(
+                        None,
+                        FlatBlend::Blended,
+                        [x, y],
+                        [w, h],
+                        [[0.0, 0.0], [1.0, 1.0]],
+                        [r, g, b, HEXEN2_SPECK_ALPHA],
+                    );
+                }
             }
             HudItem::SubPic { name, x, y, src } => {
                 // QW-16.3: `Draw_SubPic`, the part's texture coordinates "`gl->sl +

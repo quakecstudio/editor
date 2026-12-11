@@ -201,7 +201,7 @@ fn a_colour_shade_tints_by_its_row_over_its_alpha() {
     assert_eq!(palette.tint(32), [47.0 / 247.0, 50.0 / 247.0, 0.0]);
 }
 
-// spec H2-22.6: a brush entity's MLS_ABSLIGHT lights it at abslight / 255 with no lightmap, a
+// spec H2-22.14: a brush entity's MLS_ABSLIGHT lights it at abslight / 255 with no lightmap, a
 // DRF_TRANSLUCENT one at 1 and r_wateralpha, any other by its lightmaps with no alpha of its own
 #[test]
 fn a_brush_entitys_looks_give_its_light_and_alpha() {

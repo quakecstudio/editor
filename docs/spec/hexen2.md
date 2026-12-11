@@ -2241,16 +2241,9 @@ QuakeSpasm look its RGBA build.
   draws it with `R_DrawAliasModel`, whose `MLS_*` and `EF_ROTATE` light (H2-22.1) and colour
   shade (H2-22.2) still apply, from the view's `drawflags` and `colorshade`
   (`svc_set_view_flags`, `svc_clear_view_flags`, `svc_set_view_tint`).
-- **H2-22.6** `R_RenderBrushPoly` draws a brush entity's faces with
-  "`glColor4f_fp(intensity, intensity, intensity, alpha_val)`": `intensity` is
-  "`(float)e->abslight / 255.0f`" when "`(e->drawflags & MLS_ABSLIGHT) == MLS_ABSLIGHT`", else
-  1, and `alpha_val` is "`r_wateralpha.value`" for `DRF_TRANSLUCENT`, else 1. Either flag
-  draws the faces under `GL_MODULATE` with no lightmap (`DrawGLPoly` in place of
-  `DrawGLPolyMTex`, and "`if (!Translucent && (e->drawflags & MLS_ABSLIGHT) != MLS_ABSLIGHT
-  ...) R_BlendLightmaps`"); its water (`EmitWaterPolys`) takes the same colour. Without either,
-  the faces take their lightmaps as Quake's (REND-1.7). A `DRF_TRANSLUCENT` brush entity is on
-  the translucent list (H2-22.4), drawn in our alpha pass. The world's water is blended at
-  `r_wateralpha` too (`R_DrawWaterSurfaces`), as Quake's water alpha is (REND-9.1).
+- **H2-22.6** **Withdrawn** 2026-12-11: it said the world's water is blended at
+  `r_wateralpha` as Quake's is, where uHexen2 blends only the liquids `Mod_SetDrawingFlags`
+  marks `SURF_TRANSLUCENT`; replaced by H2-22.14.
 - **H2-22.7** `Mod_LoadAllSkins` uploads a model's skins, after `Mod_FloodFillSkin`, with
   "`if (mdl_flags & EF_TRANSPARENT) tex_mode |= TEX_TRANSPARENT; else if (mdl_flags &
   EF_HOLEY) tex_mode |= TEX_HOLEY; else if (mdl_flags & EF_SPECIAL_TRANS) tex_mode |=
@@ -2357,6 +2350,31 @@ QuakeSpasm look its RGBA build.
   letters, so a Hexen II map's styles are never blended, whatever the look's
   `r_lerplightstyles` (REND-5.8) says; Quake's rule would read the rate's digit as a letter,
   `('2'-'a')*22`, below 0.
+
+- **H2-22.13** Hexen II draws no colour at full brightness. Its `gfx/colormap.lmp` keeps no
+  index the same at every one of its 64 light levels but 0 and 255, where Quake's keeps 0 and
+  224 to 255, the colours its software renderer draws unlit; and uHexen2's GL renderer, the
+  look's authority, loads textures and skins with no fullbright layer: `fullbright` appears in
+  its GL renderer only as `vid.fullbright`, set from the colormap and read nowhere in drawing,
+  and the `r_fullbright` setting, which draws every surface unlit. So a texel or skin texel of
+  224 or above is lit as any other, where QuakeSpasm's look splits it into a glow (REND-13.24).
+- **H2-22.14** `R_RenderBrushPoly` draws a brush entity's faces with
+  "`glColor4f_fp(intensity, intensity, intensity, alpha_val)`": `intensity` is
+  "`(float)e->abslight / 255.0f`" when "`(e->drawflags & MLS_ABSLIGHT) == MLS_ABSLIGHT`", else
+  1, and `alpha_val` is "`r_wateralpha.value`" for `DRF_TRANSLUCENT`, else 1. Either flag
+  draws the faces under `GL_MODULATE` with no lightmap (`DrawGLPoly` in place of
+  `DrawGLPolyMTex`, and "`if (!Translucent && (e->drawflags & MLS_ABSLIGHT) != MLS_ABSLIGHT
+  ...) R_BlendLightmaps`"); its water (`EmitWaterPolys`) takes the same colour. Without either,
+  the faces take their lightmaps as Quake's (REND-1.7). A `DRF_TRANSLUCENT` brush entity is on
+  the translucent list (H2-22.4), drawn in our alpha pass. Of the world's liquids only those
+  `Mod_SetDrawingFlags` marks `SURF_TRANSLUCENT`, as `Mod_LoadFaces_V29` and
+  `Mod_LoadFaces_BSP2` read them, are blended at `r_wateralpha`: "`if
+  (!q_strncasecmp(out->texinfo->texture->name,"*rtex078",8) ||
+  !q_strncasecmp(out->texinfo->texture->name,"*lowlight",9) ) out->flags |=
+  SURF_TRANSLUCENT;`"; `R_DrawWaterSurfaces` draws every other at "`glColor4f_fp (1,1,1,1)`",
+  where Quake blends every liquid (REND-9.1). Source: `engine/hexen2/gl_rsurf.c`
+  (`R_RenderBrushPoly`, `R_DrawWaterSurfaces`), `engine/h2shared/gl_model.c`
+  (`Mod_LoadFaces_V29`, `Mod_SetDrawingFlags`).
 
 ### Constants
 
@@ -2494,6 +2512,13 @@ held. H2-18.10 reads the fields it draws.
   "`if (r_refdef.vrect.y > 0)`" around the top and bottom rows, as Quake's does (VIEW-6.7).
   The rectangles' sizes follow the look as VIEW-6.7's do. Source:
   `engine/h2shared/gl_draw.c` (`Draw_Init`), `engine/h2shared/gl_screen.c` (`SCR_TileClear`).
+- **H2-23.10** `Draw_Init` loads the console's background from `gfx/menu/conback.lmp`, failing
+  without it ("`Draw_PicCheckError (p, \"gfx/menu/conback.lmp\");`"), not Quake's
+  `gfx/conback.lmp`, which Hexen II's paks do not have; the software build's
+  `Draw_ConsoleBackground` reads the same file (`Draw_CachePic ("gfx/menu/conback.lmp")`). It
+  is drawn as Quake's is, at the look's alpha (CON-3.2, REND-13.10). Source:
+  `engine/h2shared/gl_draw.c` (`Draw_Init`), `engine/h2shared/draw.c`
+  (`Draw_ConsoleBackground`).
 
 ### Constants
 
@@ -2519,7 +2544,7 @@ held. H2-18.10 reads the fields it draws.
 `IN_infoPlaqueUp`), `engine/hexen2/cl_main.c` (`CL_SetupIntermission`),
 `engine/hexen2/cl_demo.c` (`CL_PlayDemo_f`, `CL_StopPlayback`), `engine/hexen2/cl_parse.c`
 (`CL_ParseServerMessage`'s `svc_print`), `Bottom_Plaque_Draw` and
-`engine/hexen2/menu.c` (`M_Print`). Hexen II lays its centre print, its plaques and its
+`engine/hexen2/menu.c` (`M_Print`), `engine/hexen2/console.c` (`Con_Print`). Hexen II lays its centre print, its plaques and its
 intermission stories out on a 40 by 25 grid of the 320 by 200 screen, centred on a larger
 one, each message broken into lines by one function. The GL build is the authority:
 `h2config.h` sets `FULLSCREEN_INTERMISSIONS`.
@@ -2577,6 +2602,14 @@ one, each message broken into lines by one function. The GL build is the authori
   "`by = (((vid.height) / 8) - lines - 2) * 8`" in H2-24.3's box and lines. `CL_ClearState`
   keeps it. `CL_StopPlayback` ends it, "`if (intro_playing) M_ToggleMenu_f();`", for a demo
   that ends, is stopped, or gives way to another.
+- **H2-24.7** `Con_Print` (`engine/hexen2/console.c`) keeps the console's text in shorts,
+  `con->text[...] = c | mask | con_ormask`: a first byte of 1 or 2 is not printed and sets
+  "`mask = 256;  // go to colored text`" on every character after it, the second half of the
+  512-character font (H2-23.1), where Quake's sets the high bit (CON-1.2); a byte past 127 is
+  kept as it is, in the first half; and 1 plays "`S_LocalSound ("misc/comm.wav"); // play talk
+  wav`" in place of Quake's `misc/talk.wav`. The console and its notify lines draw each
+  character with `Draw_Character`, so a coloured one is drawn as `ch + 256`. `con_ormask` is 0
+  throughout.
 
 ### Constants
 
@@ -2860,3 +2893,21 @@ what they do not mention is Quake's.
   QuakeWorld start `start`. Reading demo1 is the host's own: uHexen2 starts with no level at
   all, its `hexen.rc` leaving "`//startdemos demo1 demo2 demo3`" commented out, so its menu
   opens over the console alone.
+- **H2-27.12** The menus are drawn from the screen's top: `M_DrawTransPic`, `M_DrawPic` and
+  `M_DrawTransPicCropped` place a picture at "`x + ((vid.width - 320)>>1), y`", centring the
+  320 columns across and leaving `y` as it is, and `M_DrawCharacter` and `M_DrawBigString`
+  the same; the software and GL builds share `menu.c`. Quake's menus under QuakeSpasm's look
+  are centred down the screen as well (REND-13.10); Hexen II's are not, under either look.
+- **H2-27.13** `Draw_FadeScreen`, behind a menu not drawn over the console, is the GL build's:
+  gold over the whole screen, "`glColor4f_fp (248.0/255.0, 220.0/255.0, 120.0/255.0, 0.1);`",
+  then 40 specks of the same gold at "`0.018`", each from four `rand ()` draws in order:
+  "`bx = (rand() % vid.width) - 20; by = (rand() % vid.height) - 20; ex = bx + (rand() % 40)
+  + 20; ey = by + (rand() % 40) + 20;`", each corner then held to the screen ("`if (bx < 0) bx
+  = 0;`" and so on). The specks are drawn anew each frame the menu is. The software build
+  instead blends each pixel through `gfx/tinttab2.lmp` (`mainTransTable`) by a row picked for
+  each pixel: it fills 2048 rows with "`temp[x] = (164 + rand() % 6) * 256;`", then starts each
+  line at "`pos = &temp[rand() % 256];`" and steps one entry a pixel, "`*pbuf =
+  mainTransTable[(*pos)+(*pbuf)]; pos++;`", so a frame draws 2048 and then one a line. The host
+  draws the GL build's, Hexen II's look (Justin, 2026-12-11: uHexen2's GL build is the
+  reference players expect). Source:
+  `engine/h2shared/gl_draw.c` and `engine/h2shared/draw.c` (`Draw_FadeScreen`).

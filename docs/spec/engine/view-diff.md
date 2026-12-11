@@ -8,7 +8,8 @@ the view oracle, `oracles/engine/view_host.c`, runs id's whole engine headless, 
 renderer, the client and the mixer of `WinQuake/` at
 id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`, and `quakec-engine
 --view-script` runs ours on the same script; `cargo xtask view-diff` compares what they write.
-Implemented by `oracles/engine/view_host.c`, `apps/quakec-engine` and `xtask/src/view_diff.rs`.
+Implemented by `oracles/engine/view_host.c`, `oracles/hexen2/view_host.c`, `apps/quakec-engine`
+and `xtask/src/view_diff.rs`.
 
 The two renderers are not the same program: id's draws 8-bit colour through its colour map,
 ours draws QuakeSpasm's look on the GPU (REND-13). The comparison asks whether a frame shows
@@ -201,3 +202,72 @@ The other ports run at their defaults and stay within VIEWDIFF-5's
   setting (`r_lerplightstyles 0`, `gl_zfix 0`, `r_litwater 0`; L-21 measured them as launch
   options) left every measurement on
   `lq_e0m1` unchanged.
+
+
+## VIEWDIFF-7 Hexen II
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`,
+`engine/hexen2/Makefile` (`h2`'s `SOFTOBJS` and `COMMONOBJS`), `engine/hexen2/sbar.c`
+(`Sbar_Draw`), `engine/h2shared/screen.c` (`SCR_CalcRefdef`), `engine/hexen2/net_main.c`
+(`NET_Connect`); ours: `oracles/hexen2/view_host.c`, `xtask/src/view_diff.rs` (`ViewGame`).
+
+### Behaviour
+
+- **VIEWDIFF-7.1** `cargo xtask view-diff --game hexen2` holds the host's Hexen II
+  (`--definition hexen2`) to uHexen2's whole software engine, `hexen2-view-oracle`, on the same
+  scripts (VIEWDIFF-1). The oracle compiles uHexen2's files unchanged with its own headers and
+  runs on our system, video and sound drivers, as the view oracle does on id's engine
+  (VIEWDIFF-2.1, VIEWDIFF-1.3). uHexen2 writes its configuration and level states into the game
+  folder, so the oracle reads a copy of the install's `data1`, and of its `portals` when there
+  is one, subfolders and all, the Hexen II server oracle's under `target/oracles/work`, as its
+  `-basedir`; the install is only read. Its clock moves a frame of 1/72 of a second at each frame
+  and a millisecond each time it is read within one, never behind the frame's time nor before its
+  last read: `NET_Connect` searches for local servers by reading the clock until 1.5 seconds
+  pass, and a clock that only frames moved would never get there. The host takes no `--protocol`: Hexen II
+  speaks its own (H2-18). Hexen II's game data has no licence to share, so the comparison runs
+  where an install is, not in CI.
+- **VIEWDIFF-7.2** The oracle sets `viewsize 130`, not 120, with `crosshair 0`,
+  `r_drawviewmodel 0` and `con_notifytime 0` at each `place`: Hexen II's view is the whole frame
+  from 110 up (`SCR_CalcRefdef`: "`if (scr_viewsize.integer >= 110 || cl.intermission) sb_lines
+  = 0;`"), but at 120 `Sbar_Draw` still draws the small full-screen bar ("`if (BarHeight < 0 &&
+  scr_viewsize.integer <= 120)`" calls `DrawFullScreenInfo`), and at 130, its largest, nothing on
+  the screen. The client's files that call `rand` are `cl_effect.c`, `cl_main.c`, `cl_parse.c`,
+  `cl_tent.c`, `menu.c`, `r_part.c`, `h2shared/draw.c` and `h2shared/snd_dma.c` (VIEWDIFF-2.3).
+- **VIEWDIFF-7.3** With no `--map` the routes are the 42 maps of `data1`'s paks; the mission
+  pack's are named with `--map` and `-portals`. The host takes `-basedir`, `-game`, `-rogue` and
+  `-hipnotic` as its own options and every other engine word, `-portals` among them, after `--`. A route's start is read through Hexen II's search
+  path (H2-8) from its BSP's 80-byte models (H2-10.1). Hexen II's tolerances are a table of their
+  own, between the `view-diff hexen2` markers below, read as VIEWDIFF-5.2 reads Quake's.
+- **VIEWDIFF-7.4** A run moves an open menu a frame at each of its frames, as uHexen2's `M_Draw`
+  scrolls its titles in each frame it draws (H2-27.2), and a shot draws the menu where it is
+  without moving it. Hexen II's menu's and console's shots are held to tolerances of their own,
+  not Quake's (VIEWDIFF-5.5): the host fades the view behind the menu with the GL build's gold
+  and specks (H2-27.13), where the software oracle blends it through `gfx/tinttab2.lmp`, and draws
+  the console in QuakeSpasm's look (VIEWDIFF-5.5) over `gfx/menu/conback.lmp` (H2-23.10), where
+  the oracle draws it opaque. The menu's shot fits within a difference of 16 and a brightness
+  within 0.2 of 1, the console's within 24 and 0.5. On the 42 maps of `data1`, on macOS
+  (2026-12-11), the menu measured differences of 4.0 to 14.9 at brightnesses of 0.91 to 1.17,
+  and the console 7.8 to 22.5 at 0.83 to 1.45. They catch a menu or console not drawn or drawn
+  in the wrong place (H2-27.12 moved the menu 20 lines up), which the menu's own tests pin.
+- **VIEWDIFF-7.5** A Hexen II map with a rider anywhere in it, an entity of class
+  `rider_famine`, `rider_death`, `rider_pestilence` or `rider_war`, has its sound not compared,
+  its frames still are, as VIEWDIFF-5.3 does for a monster in earshot: a rider rides the level
+  along its `rider_path` points, so it comes into earshot of a start it is placed far from
+  (meso9's `rider_death` stands 1569 units from the start, its path points 173), and its sounds
+  fall at another time in each engine, which start at different frames (VIEWDIFF-5.3). On
+  rider1a, Famine's level, the sound measured 0.37.
+
+<!-- view-diff hexen2 -->
+| Map | Frame | Brightness | Sound | Why |
+| --- | --- | --- | --- | --- |
+| `*` | 6 | 0.15 | 0.35 | |
+| `demo3` | 8 | 0.15 | 0.35 | the ahead shot looks down a long corridor, id's software engine point-sampled and ours filtered `GL_LINEAR` (REND-3.3) (6.62 measured) |
+| `village1` | 6 | 0.3 | 0.35 | the behind shot looks at doors with `abslight` 0.3, which uHexen2's software build lights from `blocklights = (255-abslight)<<VID_CBITS`, about 0.62 of full, and the GL build, as ours, at 0.3 (H2-22.14; 0.717 measured) |
+| `rider1a` | 12 | 0.25 | 0.35 | Famine's level flashes red at another time in each, frames 174 to 204 in the oracle and 210 to 216 in ours (9.37 and 0.813 measured) |
+| `meso5` | 10 | 0.15 | 0.35 | a monster stands in the ahead shot's doorway, moving at another time in each (VIEWDIFF-5.3; 8.17 measured) |
+| `meso9` | 10 | 0.15 | 0.35 | the behind shot looks at lava, warped by the software build's `D_DrawTurbulent8Span` and by ours as the GL build's (7.94 measured) |
+| `egypt3` | 14 | 0.15 | 0.35 | the behind shot looks at a `light_torch_eqypt`'s glow, which the GL build and ours draw (H2-22.11) and the software build does not (11.18 measured) |
+| `romeric6` | 8 | 0.15 | 0.35 | the ahead shot looks along a floor, point-sampled in the oracle and filtered in ours (REND-3.3; 7.11 measured) |
+| `romeric7` | 18 | 0.5 | 0.35 | the player is hurt at the start and the damage flash falls at another time in each (15.92 and 0.547 ahead, 11.82 behind measured) |
+| `ravdm4` | 10 | 0.15 | 0.35 | the ahead shot looks at a floor decal, point-sampled in the oracle and filtered in ours (REND-3.3; 8.13 measured) |
+<!-- /view-diff hexen2 -->

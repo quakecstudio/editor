@@ -9,8 +9,8 @@
 )]
 
 use super::{
-    CON_HISTORY, CON_TEXTSIZE, Connection, Console, ConsoleHold, ConsoleKey, ConsoleSpeed,
-    InputLine, KeyDest, Typed,
+    CON_HISTORY, CON_TEXTSIZE, Connection, Console, ConsoleFont, ConsoleHold, ConsoleKey,
+    ConsoleSpeed, InputLine, KeyDest, Typed,
 };
 use crate::hud::{HudItem, Layout, Placed};
 
@@ -23,9 +23,12 @@ fn wide() -> Console {
 
 /// The text of `console`'s line `n`, its trailing spaces dropped.
 fn text(console: &Console, n: i64) -> String {
-    String::from_utf8_lossy(console.line(n))
-        .trim_end()
-        .to_owned()
+    let bytes: Vec<u8> = console
+        .line(n)
+        .iter()
+        .map(|&c| u8::try_from(c).unwrap())
+        .collect();
+    String::from_utf8_lossy(&bytes).trim_end().to_owned()
 }
 
 /// No completion.
@@ -75,12 +78,59 @@ fn a_marker_byte_colours_the_text() {
     assert!(console.print(b"\x01hi\n", 1.0));
     assert_eq!(
         console.line(console.current())[..2],
-        [b'h' | 128, b'i' | 128]
+        [u16::from(b'h' | 128), u16::from(b'i' | 128)]
     );
     assert!(!console.print(b"\x02yo\n", 1.0));
-    assert_eq!(console.line(console.current())[0], b'y' | 128);
+    assert_eq!(console.line(console.current())[0], u16::from(b'y' | 128));
     assert!(!console.print(b"plain\n", 1.0));
-    assert_eq!(console.line(console.current())[0], b'p');
+    assert_eq!(console.line(console.current())[0], u16::from(b'p'));
+    assert_eq!(console.font().talk_sound(), "misc/talk.wav");
+}
+
+// spec H2-24.7: Hexen II's console marks a coloured print 256 on, in its font's second half,
+// keeps a byte past 127 as it is, draws the coloured characters as `ch + 256`, and asks for
+// `misc/comm.wav`
+#[test]
+fn hexen2_colours_into_the_second_half_of_its_font() {
+    let mut console = wide();
+    console.set_font(ConsoleFont::Hexen2);
+    assert!(console.print(b"\x01hi\n", 1.0));
+    assert_eq!(console.line(console.current())[..2], [0x168, 0x169]);
+    assert!(!console.print(b"\x02\xe9\n", 1.0));
+    assert_eq!(console.line(console.current())[0], 0x1e9);
+    assert!(!console.print(b"\xe9\n", 1.0));
+    assert_eq!(console.line(console.current())[0], 0xe9);
+    assert_eq!(console.font().talk_sound(), "misc/comm.wav");
+    console.print(b"\x02B\n", 1.0);
+    let drawn: Vec<HudItem> = console
+        .notify(1.0, 3.0)
+        .into_iter()
+        .map(|placed| placed.item)
+        .collect();
+    assert!(
+        drawn.contains(&HudItem::HighChar {
+            x: 8,
+            y: 24,
+            ch: b'B'
+        }),
+        "{drawn:?}"
+    );
+    assert!(
+        drawn.contains(&HudItem::HighChar {
+            x: 8,
+            y: 8,
+            ch: 0xe9
+        }),
+        "{drawn:?}"
+    );
+    assert!(
+        drawn.contains(&HudItem::Char {
+            x: 8,
+            y: 16,
+            ch: 0xe9
+        }),
+        "{drawn:?}"
+    );
 }
 
 // spec CON-1.3: a word that does not fit in what is left of the line starts a new one, the word
