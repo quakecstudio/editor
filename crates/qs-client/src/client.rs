@@ -69,7 +69,7 @@ use crate::particles::hexen2::Hexen2ParticleError;
 use crate::particles::{EXPLOSION_PARTICLES, PART_GRAVITY, Particles, Trail, TrailSpacing};
 use crate::scene::{
     DrawLooks, DynamicLight, EntitySlot, ParticleTexture, PoseBlend, Scene, SceneEntity,
-    SceneParticle, WHITE_LIGHT, Wearing,
+    SceneParticle, StyleRates, WHITE_LIGHT, Wearing,
 };
 use crate::screen::{
     Link, Pause, Plaque, ScreenFrame, ScreenPic, ScreenSettings, ScreenState, Source,
@@ -81,6 +81,7 @@ use crate::view::{
 use crate::view::{Body, Camera, Hexen2View, Motion, ViewGame};
 use qs_bsp::BSP_CONTENTS_SOLID;
 use qs_sim::collision::Collision;
+use qs_sim::keys::K_ESCAPE;
 use qs_sim::protocol::{
     B_ALPHA, B_LARGEFRAME, B_LARGEMODEL, B_SCALE, EntAlpha, EntScale, FOURTH_SHIFT, HIGH_SHIFT,
     Protocol, ProtocolFlags, ProtocolVersion, SND_LARGEENTITY, SU_AMMO2, SU_ARMOR2, SU_CELLS2,
@@ -952,6 +953,14 @@ pub struct Client {
     /// `host_frametime`, the host's frame, which the view's kicks, drift, lag and fades
     /// count (VIEW-3.2, VIEW-2.2, VIEW-3.5, VIEW-4.5).
     host_frametime: f32,
+    /// `realtime`, the host's clock, which an intermission with no server counts (H2-27.6).
+    realtime: f64,
+    /// `cl.viewent`'s origin as the last scene placed it, before the dead, invisible or
+    /// spectating view hid its model; `None` with no view model (H2-17.8).
+    view_model_origin: Option<[f32; 3]>,
+    /// Hexen II's `cl.light_level`: the light at the view model, which each move sends
+    /// (H2-17.6, H2-17.8).
+    light_level: u8,
     /// `cl.mtime` (CLIENT-1.4).
     mtime: [f32; 2],
     /// `cl.mvelocity` and `cl.velocity` (CLIENT-3.1, CLIENT-5.3).
@@ -1061,6 +1070,9 @@ impl Client {
             time: 0.0,
             oldtime: 0.0,
             host_frametime: 0.0,
+            realtime: 0.0,
+            view_model_origin: None,
+            light_level: 0,
             mtime: [0.0; 2],
             mvelocity: [[0.0; AXES]; 2],
             velocity: [0.0; AXES],
@@ -1130,6 +1142,7 @@ impl Client {
         let screen = self.screen;
         let view = self.view.cleared();
         let host_frametime = self.host_frametime;
+        let realtime = self.realtime;
         let gravity = self.gravity;
         let teamplay = self.teamplay;
         // `sb_showscores` and `sb_showteamscores` are `sbar.c`'s, not `cl`'s.
@@ -1151,6 +1164,7 @@ impl Client {
         self.screen = screen;
         self.view = view;
         self.host_frametime = host_frametime;
+        self.realtime = realtime;
         self.gravity = gravity;
         self.teamplay = teamplay;
         (self.showscores, self.showteamscores) = scores;
@@ -1251,8 +1265,16 @@ impl Client {
     /// are the game's, `Sbar_Draw`, the plaque and the objectives.
     fn hexen2_hud(&mut self, screen: [i32; 2], dest: KeyDest) -> Option<Hexen2Hud> {
         let viewsize = float_to_int(self.view_settings.viewsize);
-        let since = self.time - self.completed_time;
         let hexen2 = self.hexen2.as_deref_mut()?;
+        // "`if (cl.intermission_flags & INTERMISSION_NOT_CONNECTED) elapsed = (realtime -
+        // cl.completed_time) * 20; else elapsed = (cl.time - cl.completed_time) * 20;`"
+        // (H2-27.6).
+        let since = match hexen2.intermission() {
+            Some(screen) if screen.flags & hexen2::NOT_CONNECTED != 0 => {
+                double_to_float(self.realtime - f64::from(self.completed_time))
+            }
+            _ => self.time - self.completed_time,
+        };
         // H2-24.6: the intro's centre print is a plaque at the bottom.
         let center = match (dest, self.center.showing(), hexen2.intro()) {
             (KeyDest::Game, Some(text), Intro::Absent) => {
@@ -1603,6 +1625,52 @@ impl Client {
         self.completed_time
     }
 
+    /// The host's clock, `realtime`, for this frame.
+    pub const fn set_realtime(&mut self, realtime: f64) {
+        self.realtime = realtime;
+    }
+
+    /// Hexen II's `M_NewMissionPackGame`'s `CL_SetupIntermission (12)` (H2-27.6): the
+    /// screen before the mission pack's first map, with no server, its time counted from
+    /// "`cl.completed_time = realtime;`". `false` for another game's client.
+    pub fn start_menu_intermission(&mut self) -> bool {
+        let Some(hexen2) = self.hexen2.as_deref_mut() else {
+            return false;
+        };
+        let Ok(number) = hexen2.setup_intermission(hexen2::MENU_INTERMISSION) else {
+            return false;
+        };
+        self.intermission = number;
+        self.completed_time = double_to_float(self.realtime);
+        true
+    }
+
+    /// Whether `key` going down ends the menu's intermission 12 with `map keep1` (H2-27.6):
+    /// "`if (cl.intermission == 12 && down)`", reached by any key but Escape, which
+    /// `Key_Event` sends to the menu and returns.
+    #[must_use]
+    pub fn key_starts_mission(&self, key: u8) -> bool {
+        key != K_ESCAPE && self.hexen2.is_some() && self.intermission == hexen2::MENU_INTERMISSION
+    }
+
+    /// Whether the intermission hides the console and the menus,
+    /// "`if (!(cl.intermission_flags & INTERMISSION_NO_MENUS))`" (H2-27.6).
+    #[must_use]
+    pub fn menus_hidden(&self) -> bool {
+        self.intermission != 0
+            && self
+                .hexen2
+                .as_deref()
+                .and_then(Hexen2::intermission)
+                .is_some_and(|screen| screen.flags & hexen2::NO_MENUS != 0)
+    }
+
+    /// `cl.cdtrack`, the track `svc_cdtrack` named (RRE-3).
+    #[must_use]
+    pub const fn cdtrack(&self) -> i32 {
+        self.cdtrack.0
+    }
+
     /// `cl.paused`.
     #[must_use]
     pub const fn paused(&self) -> bool {
@@ -1909,6 +1977,9 @@ impl Client {
     #[must_use]
     pub fn scene(&mut self) -> Scene {
         let mut refdef = self.render_view();
+        // H2-17.8: `R_DrawViewModel` lights the view model before it decides not to draw it.
+        self.view_model_origin =
+            (refdef.weapon.model != ModelIndex::NONE).then_some(refdef.weapon.origin);
         // `R_DrawViewModel`: no weapon while invisible or dead (REND-4.11), nor for a
         // QuakeWorld spectator but from a player's eyes, `!Cam_DrawViewModel()` (QW-19.8).
         let watching = self
@@ -2010,6 +2081,10 @@ impl Client {
                 None => ParticleTexture::Quake,
             },
             lightstyles: self.lightstyles.clone(),
+            style_rates: match self.hexen2 {
+                Some(_) => StyleRates::Hexen2,
+                None => StyleRates::Quake,
+            },
             colors: self.scores.iter().map(|score| score.colors).collect(),
             wearing: match (self.quake_world.as_deref(), self.hexen2.as_deref()) {
                 (Some(qw), _) => qw.wearing(),

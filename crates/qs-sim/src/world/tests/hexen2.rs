@@ -571,6 +571,9 @@ fn hexen2_loaded(settings: &[(&str, &str)]) -> Running {
 // spec H2-23.8: and the status bar's dm_mode 1, sbtrans 0 and dmtrans 0, archived, and
 // barspeed 5, not archived
 // spec H2-25.14: and crosshaircolor 75, archived with cl_crossx and cl_crossy
+// spec H2-26.5: and bgmtype "cd", archived
+// spec H2-27.8: and the options' bgm_extmusic 1 and _enable_mouse 1, archived, and
+// chase_active 0, not archived
 #[test]
 fn hexen2_registers_its_light_settings() {
     let run = hexen2_loaded(&[("gl_extra_dynamic_lights", "1")]);
@@ -587,13 +590,18 @@ fn hexen2_registers_its_light_settings() {
     assert_eq!(w.setting("dmtrans"), Some(0.0));
     assert_eq!(w.setting("barspeed"), Some(5.0));
     assert_eq!(w.setting("crosshaircolor"), Some(75.0));
+    assert_eq!(w.setting_text("bgmtype"), Some("cd"));
+    assert_eq!(w.setting("bgm_extmusic"), Some(1.0));
+    assert_eq!(w.setting("_enable_mouse"), Some(1.0));
+    assert_eq!(w.setting("chase_active"), Some(0.0));
     let text = w.archived_settings();
     assert!(
         text.ends_with(
             "gl_colored_dynamic_lights \"0\"\ngl_extra_dynamic_lights \"1\"\nr_wateralpha \"0.33\"\n\
              gl_glows \"0\"\ngl_other_glows \"0\"\ngl_missile_glows \"1\"\n\
              dm_mode \"1\"\nsbtrans \"0\"\ndmtrans \"0\"\n\
-             cl_crossx \"0\"\ncl_crossy \"0\"\ncrosshaircolor \"75\"\n"
+             cl_crossx \"0\"\ncl_crossy \"0\"\ncrosshaircolor \"75\"\nbgmtype \"cd\"\n\
+             bgm_extmusic \"1\"\n_enable_mouse \"1\"\n"
         ),
         "{text}"
     );
@@ -602,6 +610,7 @@ fn hexen2_registers_its_light_settings() {
 // spec H2-23.8: Hexen II's console runs the status bar's commands as the client's, by name
 // and without case, and lists them for completion
 // spec H2-24.4: and +infoplaque and -infoplaque
+// spec H2-27.5: and menu_class, which opens the class menu alone
 #[test]
 fn hexen2_runs_the_bars_commands() {
     use crate::world::{BarCommand, ClientCommand};
@@ -628,6 +637,7 @@ fn hexen2_runs_the_bars_commands() {
             "toggle_dm",
             "+infoplaque",
             "-infoplaque",
+            "menu_class",
         ]
     );
     assert_eq!(run.world.complete("toggle_").as_deref(), Some("toggle_dm"));
@@ -1103,4 +1113,25 @@ fn hexen2_a_temporary_edict_taken_over_is_unlinked() {
     let run = hexen2_run(source, &entities);
     assert!(!run.world.linked(2));
     assert!(run.world.linked(3));
+}
+
+// spec H2-26.7: the startup text's stuffcmds runs the command line's `+_cl_playerclass 3`
+// after a `default.cfg` set the class to 0, and uHexen2's has no usage check
+#[test]
+fn hexen2_stuffcmds_sets_the_class_from_the_command_line() {
+    let options = LoadOptions {
+        startup: b"_cl_playerclass 0\nstuffcmds\n".to_vec(),
+        command_line: crate::CommandLine::new(
+            ["-portals", "+_cl_playerclass", "3"]
+                .map(str::to_owned)
+                .to_vec(),
+        ),
+        ..LoadOptions::default()
+    };
+    let mut run = hexen2_with(&hexen2_ledge(), "", "", Vec::new(), options);
+    assert_eq!(run.world.setting("_cl_playerclass"), Some(3.0));
+    run.world.console("stuffcmds now\n");
+    let progs = qc_progs::Progs::read_with(&run.progs, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    run.world.execute_console(&progs);
+    assert!(run.world.take_console_output().is_empty());
 }

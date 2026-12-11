@@ -411,4 +411,4 @@ fn truncate(value: f32) -> i32 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
