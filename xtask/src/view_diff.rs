@@ -127,14 +127,16 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
                 command
             } else {
                 let mut command = Command::new(&host);
-                // The host reads `-basedir` and `-game` as the engines write them (ADR-0008).
+                let words = HostWords::split(&engine);
                 command
-                    .args(&engine)
+                    .args(&words.options)
                     .args(game.host_words(&args.host_args))
                     .args(&args.host_args)
                     .arg("--view-script")
                     .arg(&script)
-                    .arg(&audio);
+                    .arg(&audio)
+                    .arg("--")
+                    .args(&words.engine);
                 command
             };
             let output = command
@@ -477,6 +479,40 @@ const HEXEN2_RIDERS: [&str; 4] = [
 
 /// The engine word that names the base folder.
 const BASEDIR: &str = "-basedir";
+/// The engine words the host reads as its own options, each with a value, as the engines
+/// write them (ADR-0008).
+const HOST_VALUED_OPTIONS: [&str; 2] = [BASEDIR, "-game"];
+/// The engine words the host reads as its own options with no value.
+const HOST_FLAGS: [&str; 2] = ["-rogue", "-hipnotic"];
+
+/// The run's engine words as the host takes them (VIEWDIFF-7.3): its own options first, the
+/// rest, such as Hexen II's `-portals`, after `--`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct HostWords {
+    /// `-basedir`, `-game` and their values, `-rogue` and `-hipnotic`.
+    options: Vec<String>,
+    /// Every other word, in its order.
+    engine: Vec<String>,
+}
+
+impl HostWords {
+    /// `engine` split into the host's options and the words after `--`.
+    fn split(engine: &[String]) -> Self {
+        let mut words = Self::default();
+        let mut iter = engine.iter();
+        while let Some(word) = iter.next() {
+            if HOST_VALUED_OPTIONS.contains(&word.as_str()) {
+                words.options.push(word.clone());
+                words.options.extend(iter.next().cloned());
+            } else if HOST_FLAGS.contains(&word.as_str()) {
+                words.options.push(word.clone());
+            } else {
+                words.engine.push(word.clone());
+            }
+        }
+        words
+    }
+}
 
 /// The host's option that plays Hexen II (QW-1.2, H2-8).
 const HEXEN2_DEFINITION: [&str; 2] = ["--definition", "hexen2"];

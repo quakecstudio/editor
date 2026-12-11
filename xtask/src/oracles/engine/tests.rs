@@ -445,3 +445,52 @@ fn hexen2_runs_in_a_folder_of_copies() {
     assert_eq!(Game::Hexen2.program(&oracles), Path::new("hexen2-oracle"));
     assert_eq!(Game::Hexen2.signon(Path::new("t/run.trace")), None);
 }
+
+// spec VIEWDIFF-7.1: uHexen2 reads copies of the install's data1 and portals, subfolders and
+// all, never its level states, and a copy's level states are cleared before each run
+#[test]
+fn hexen2_runs_on_a_copy_of_its_game_folders() {
+    let dir = fresh_dir("hexen2-launch");
+    let base = dir.join("install");
+    let data1 = base.join("data1");
+    fs::create_dir_all(data1.join("maps")).unwrap();
+    fs::create_dir_all(base.join("portals")).unwrap();
+    fs::write(data1.join("pak0.pak"), b"pak").unwrap();
+    fs::write(data1.join("maps").join("demo1.ent"), b"{}").unwrap();
+    fs::write(data1.join("demo1.gip"), b"state").unwrap();
+    fs::write(base.join("portals").join("pak3.pak"), b"pack").unwrap();
+    let fake = Fake::new(|_: &Command| Reply::exit(0));
+    let oracles = fake_oracles(&dir.join("work"), &fake);
+    let engine = words(&["-basedir", base.to_str().unwrap(), "-portals"]);
+    let launch = Game::Hexen2.launch(&oracles, &engine, None).unwrap();
+    assert_eq!(launch.words, words(&["-portals"]));
+    let root = launch.dir.unwrap();
+    assert_eq!(
+        fs::read(root.join("data1").join("pak0.pak")).unwrap(),
+        b"pak"
+    );
+    assert_eq!(
+        fs::read(root.join("data1").join("maps").join("demo1.ent")).unwrap(),
+        b"{}"
+    );
+    assert_eq!(
+        fs::read(root.join("portals").join("pak3.pak")).unwrap(),
+        b"pack"
+    );
+    assert!(!root.join("data1").join("demo1.gip").exists());
+    // A level state a run left is gone before the next.
+    fs::write(root.join("data1").join("keep1.gip"), b"left").unwrap();
+    Game::Hexen2.launch(&oracles, &engine, None).unwrap();
+    assert!(!root.join("data1").join("keep1.gip").exists());
+    // An install without the mission pack has no portals copy.
+    let plain = dir.join("plain");
+    fs::create_dir_all(plain.join("data1")).unwrap();
+    let launch = Game::Hexen2
+        .launch(
+            &oracles,
+            &words(&["-basedir", plain.to_str().unwrap()]),
+            None,
+        )
+        .unwrap();
+    assert!(!launch.dir.unwrap().join("portals").exists());
+}

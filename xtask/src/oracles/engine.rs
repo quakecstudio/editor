@@ -89,8 +89,8 @@ impl Game {
     ///
     /// uHexen2's server writes a level's state into the game folder (`.gip` files), so it runs
     /// in a folder of its own under the oracles' work folder, one for each base folder, whose
-    /// `data1` holds copies of the files of the one under `-basedir`, never links, and none of
-    /// its `.gip` files, without `-basedir`, so the base and user folders are both that folder
+    /// `data1`, and `portals` when the install has the mission pack, hold copies of the files of
+    /// the ones under `-basedir`, subfolders and all, never links, and none of their `.gip` files, without `-basedir`, so the base and user folders are both that folder
     /// (`FS_Init`) and nothing it writes reaches the install. The `.gip`
     /// files a run left are removed before the next.
     pub(crate) fn launch(
@@ -153,6 +153,12 @@ impl Game {
                     sha256::hex_digest(data1.as_os_str().as_encoded_bytes())
                 ));
                 copy_game(&data1, &dir.join(HEXEN2_GAME))?;
+                // The mission pack's folder, which `-portals` reads (`FS_Init`), when the
+                // install has it.
+                let portals = data1.with_file_name(HEXEN2_MISSION_PACK);
+                if portals.is_dir() {
+                    copy_game(&portals, &dir.join(HEXEN2_MISSION_PACK))?;
+                }
                 Ok(Launch {
                     dir: Some(dir),
                     words,
@@ -166,11 +172,14 @@ impl Game {
 /// true)`).
 const HEXEN2_GAME: &str = "data1";
 
+/// Hexen II's mission pack's game folder (`FS_Init`: `FS_AddGameDirectory ("portals", true)`).
+const HEXEN2_MISSION_PACK: &str = "portals";
+
 /// The extension of the level states uHexen2's server writes (`SaveGamestate`).
 const LEVEL_STATE: &str = "gip";
 
-/// Copies every file of the folder `from` to `to`, but for its level states, unless a copy of
-/// the same size is there, and removes the level states `to` holds.
+/// Copies every file of the folder `from` to `to`, its subfolders' too, but for its level
+/// states, unless a copy of the same size is there, and removes the level states `to` holds.
 fn copy_game(from: &Path, to: &Path) -> Result<(), String> {
     fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
     let is_state = |path: &Path| {
@@ -185,13 +194,17 @@ fn copy_game(from: &Path, to: &Path) -> Result<(), String> {
     }
     for entry in fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
         let path = entry.map_err(|e| e.to_string())?.path();
-        if !path.is_file() || is_state(&path) {
-            continue;
-        }
         let Some(name) = path.file_name() else {
             continue;
         };
         let copy = to.join(name);
+        if path.is_dir() {
+            copy_game(&path, &copy)?;
+            continue;
+        }
+        if !path.is_file() || is_state(&path) {
+            continue;
+        }
         let size = |p: &Path| fs::metadata(p).map(|m| m.len()).ok();
         if size(&copy) != size(&path) {
             fs::copy(&path, &copy).map_err(|e| format!("{}: {e}", copy.display()))?;

@@ -11,8 +11,8 @@
 
 use super::{
     CONSOLE_TOLERANCE, Frames, HEXEN2_CONSOLE_TOLERANCE, HEXEN2_MENU_TOLERANCE, HOST_PROTOCOL,
-    MENU_TOLERANCE, PPM_HEADER, Side, Sound, Tolerance, ViewGame, compare_frames, compare_sound,
-    host_protocol, monster_near, parse_tolerances, route, start_of, tolerance_of,
+    HostWords, MENU_TOLERANCE, PPM_HEADER, Side, Sound, Tolerance, ViewGame, compare_frames,
+    compare_sound, host_protocol, monster_near, parse_tolerances, route, start_of, tolerance_of,
 };
 
 /// A 320 by 240 binary PPM of one grey `level`, its pixel `at` set to `other`.
@@ -363,8 +363,8 @@ fn hexen2_runs_by_its_definition_on_a_reading_clock() {
     for line in [
         "#define QS_FRAME (1.0 / 72.0)",
         "#define QS_READ_STEP 0.001",
-        "qs_waited += QS_READ_STEP;",
-        "return qs_time + qs_waited;",
+        "double next = qs_read + QS_READ_STEP;",
+        "qs_read = next > qs_time ? next : qs_time;",
     ] {
         assert!(c.contains(line), "{line}");
     }
@@ -425,4 +425,31 @@ fn a_hexen2_rider_rides_into_earshot() {
     }
     assert!(!ViewGame::Hexen2.rider_in(&text("rider_path")));
     assert!(!ViewGame::Hexen2.rider_in("{\n\"target\" \"rider_war\"\n}\n"));
+}
+
+// spec VIEWDIFF-7.3: the host takes -basedir, -game, -rogue and -hipnotic as its own options and
+// every other engine word, the mission pack's -portals among them, after `--`
+#[test]
+fn the_host_takes_other_engine_words_after_the_separator() {
+    let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    let split = HostWords::split(&words(&[
+        "-basedir",
+        "/games/h2",
+        "-portals",
+        "-game",
+        "mod",
+        "-rogue",
+        "+skill",
+        "2",
+    ]));
+    assert_eq!(
+        split.options,
+        words(&["-basedir", "/games/h2", "-game", "mod", "-rogue"])
+    );
+    assert_eq!(split.engine, words(&["-portals", "+skill", "2"]));
+    assert_eq!(HostWords::split(&[]), HostWords::default());
+    assert_eq!(
+        HostWords::split(&words(&["-basedir"])).options,
+        words(&["-basedir"])
+    );
 }

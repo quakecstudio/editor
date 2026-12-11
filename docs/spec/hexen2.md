@@ -2372,7 +2372,7 @@ QuakeSpasm look its RGBA build.
   (!q_strncasecmp(out->texinfo->texture->name,"*rtex078",8) ||
   !q_strncasecmp(out->texinfo->texture->name,"*lowlight",9) ) out->flags |=
   SURF_TRANSLUCENT;`"; `R_DrawWaterSurfaces` draws every other at "`glColor4f_fp (1,1,1,1)`",
-  where Quake blends every liquid (REND-9.1). Source: `engine/h2shared/gl_rsurf.c`
+  where Quake blends every liquid (REND-9.1). Source: `engine/hexen2/gl_rsurf.c`
   (`R_RenderBrushPoly`, `R_DrawWaterSurfaces`), `engine/h2shared/gl_model.c`
   (`Mod_LoadFaces_V29`, `Mod_SetDrawingFlags`).
 
@@ -2904,7 +2904,10 @@ what they do not mention is Quake's.
   "`bx = (rand() % vid.width) - 20; by = (rand() % vid.height) - 20; ex = bx + (rand() % 40)
   + 20; ey = by + (rand() % 40) + 20;`", each corner then held to the screen ("`if (bx < 0) bx
   = 0;`" and so on). The specks are drawn anew each frame the menu is. The software build
-  instead blends each pixel through `gfx/tinttab2.lmp`'s rows 164 to 169 (`mainTransTable`),
-  a row picked by `rand ()` for each line; the host draws the GL build's, as it draws Quake's
-  in QuakeSpasm's look rather than id's software engine's (REND-13.10). Source:
+  instead blends each pixel through `gfx/tinttab2.lmp` (`mainTransTable`) by a row picked for
+  each pixel: it fills 2048 rows with "`temp[x] = (164 + rand() % 6) * 256;`", then starts each
+  line at "`pos = &temp[rand() % 256];`" and steps one entry a pixel, "`*pbuf =
+  mainTransTable[(*pos)+(*pbuf)]; pos++;`", so a frame draws 2048 and then one a line. The host
+  draws the GL build's, Hexen II's look (Justin, 2026-12-11: uHexen2's GL build is the
+  reference players expect). Source:
   `engine/h2shared/gl_draw.c` and `engine/h2shared/draw.c` (`Draw_FadeScreen`).

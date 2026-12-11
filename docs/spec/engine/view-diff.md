@@ -218,11 +218,12 @@ The other ports run at their defaults and stay within VIEWDIFF-5's
   scripts (VIEWDIFF-1). The oracle compiles uHexen2's files unchanged with its own headers and
   runs on our system, video and sound drivers, as the view oracle does on id's engine
   (VIEWDIFF-2.1, VIEWDIFF-1.3). uHexen2 writes its configuration and level states into the game
-  folder, so the oracle reads a copy of the install's `data1`, the Hexen II server oracle's
-  under `target/oracles/work`, as its `-basedir`; the install is only read. Its clock moves a
-  frame of 1/72 of a second at each frame and a millisecond each time it is read within one:
-  `NET_Connect` searches for local servers by reading the clock until 1.5 seconds pass, and a
-  clock that only frames moved would never get there. The host takes no `--protocol`: Hexen II
+  folder, so the oracle reads a copy of the install's `data1`, and of its `portals` when there
+  is one, subfolders and all, the Hexen II server oracle's under `target/oracles/work`, as its
+  `-basedir`; the install is only read. Its clock moves a frame of 1/72 of a second at each frame
+  and a millisecond each time it is read within one, never behind the frame's time nor before its
+  last read: `NET_Connect` searches for local servers by reading the clock until 1.5 seconds
+  pass, and a clock that only frames moved would never get there. The host takes no `--protocol`: Hexen II
   speaks its own (H2-18). Hexen II's game data has no licence to share, so the comparison runs
   where an install is, not in CI.
 - **VIEWDIFF-7.2** The oracle sets `viewsize 130`, not 120, with `crosshair 0`,
@@ -233,7 +234,8 @@ The other ports run at their defaults and stay within VIEWDIFF-5's
   the screen. The client's files that call `rand` are `cl_effect.c`, `cl_main.c`, `cl_parse.c`,
   `cl_tent.c`, `menu.c`, `r_part.c`, `h2shared/draw.c` and `h2shared/snd_dma.c` (VIEWDIFF-2.3).
 - **VIEWDIFF-7.3** With no `--map` the routes are the 42 maps of `data1`'s paks; the mission
-  pack's are named with `--map` and `-portals`. A route's start is read through Hexen II's search
+  pack's are named with `--map` and `-portals`. The host takes `-basedir`, `-game`, `-rogue` and
+  `-hipnotic` as its own options and every other engine word, `-portals` among them, after `--`. A route's start is read through Hexen II's search
   path (H2-8) from its BSP's 80-byte models (H2-10.1). Hexen II's tolerances are a table of their
   own, between the `view-diff hexen2` markers below, read as VIEWDIFF-5.2 reads Quake's.
 - **VIEWDIFF-7.4** A run moves an open menu a frame at each of its frames, as uHexen2's `M_Draw`

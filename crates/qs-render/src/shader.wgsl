@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1997-1998 Raven Software Corp.
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/gl_rsurf.c, R_DrawWaterSurfaces
 
 // The world's surfaces: lit (REND-1.7), turbulent (REND-2.2, REND-9.1) and sky (REND-2.3,
 // REND-8.1); alias models (REND-4.8); sprites (REND-11.2); particles (PART-3.2); the fog over

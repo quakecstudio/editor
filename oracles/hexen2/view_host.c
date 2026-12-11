@@ -16,10 +16,12 @@
 // It runs in a directory whose data1 holds copies of the install's files, since uHexen2 writes
 // its level states and configuration into the game folder.
 
+#include <dirent.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -43,11 +45,13 @@ static byte qs_memory[QS_MEMORY];
 
 // The clock: frames of 1/72 s, as the view oracle's. A busy wait that reads the clock in a
 // frame (NET_Connect's server search, which waits 1.5 s for replies) sees it move a
-// millisecond a read; nothing drawn or simulated reads it (VIEWDIFF-2.7).
+// millisecond a read; a read is never behind the frame's time nor before the last read, so
+// once the frames pass the reads the clock is the frame's again. Nothing drawn or simulated
+// reads it (VIEWDIFF-2.7, VIEWDIFF-7.1).
 #define QS_FRAME (1.0 / 72.0)
 #define QS_READ_STEP 0.001
 static double qs_time;
-static double qs_waited;
+static double qs_read;
 
 static qboolean qs_console;
 
@@ -75,8 +79,9 @@ void Sys_PrintTerm(const char *msgtxt) {
 void Sys_Quit(void) { exit(QS_EXIT_DONE); }
 
 double Sys_DoubleTime(void) {
-    qs_waited += QS_READ_STEP;
-    return qs_time + qs_waited;
+    double next = qs_read + QS_READ_STEP;
+    qs_read = next > qs_time ? next : qs_time;
+    return qs_read;
 }
 
 // The date a saved game records: fixed, so two runs write the same.
@@ -115,21 +120,47 @@ long Sys_filesize(const char *path) {
     return stat(path, &st) == 0 ? (long)st.st_size : -1;
 }
 
-// No saved game is copied or listed: a view script plays one map.
+// No saved game is copied: a view script plays one map.
 int Sys_CopyFile(const char *frompath, const char *topath) {
     (void)frompath;
     (void)topath;
     return 1;
 }
 
-const char *Sys_FindFirstFile(const char *path, const char *pattern) {
-    (void)path;
-    (void)pattern;
+// Sys_FindFirstFile and the rest, as the Hexen II server oracle's (oracles/hexen2/hexen2.c):
+// one listing at a time, of the names that end as the pattern's `*.<ext>` does, the only
+// patterns uHexen2 passes ("*.gip"), so Host_RemoveGIPFiles clears the level states a run
+// left in the user folder.
+static DIR *find_dir;
+static char find_suffix[MAX_OSPATH];
+
+const char *Sys_FindNextFile(void) {
+    if (!find_dir)
+        return NULL;
+    struct dirent *entry;
+    while ((entry = readdir(find_dir)) != NULL) {
+        size_t name = strlen(entry->d_name), suffix = strlen(find_suffix);
+        if (name >= suffix && strcasecmp(entry->d_name + name - suffix, find_suffix) == 0)
+            return entry->d_name;
+    }
     return NULL;
 }
 
-const char *Sys_FindNextFile(void) { return NULL; }
-void Sys_FindClose(void) {}
+const char *Sys_FindFirstFile(const char *path, const char *pattern) {
+    if (find_dir)
+        Sys_Error("Sys_FindFirstFile without FindClose");
+    if (pattern[0] != '*')
+        Sys_Error("Sys_FindFirstFile: pattern %s is not *<suffix>", pattern);
+    q_strlcpy(find_suffix, pattern + 1, sizeof(find_suffix));
+    find_dir = opendir(path);
+    return Sys_FindNextFile();
+}
+
+void Sys_FindClose(void) {
+    if (find_dir)
+        closedir(find_dir);
+    find_dir = NULL;
+}
 
 // ---- vid_sdl.c's role, at 320 by 240: square pixels at 4:3 ----
 
