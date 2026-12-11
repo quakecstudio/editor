@@ -4577,3 +4577,29 @@ groups:
     verify:
     - cargo nextest run -p qs-sim -p qs-bots -p qs-game -p qs-tests
     - cargo xtask sim-diff --game hexen2 <route> --map demo1
+  - key: L-127
+    title: Report how to separate each game's rules and look behind one seam
+    labels:
+    - repo
+    - area:process
+    - type:spike
+    size: M
+    reqs:
+    - ARCH-1
+    - ENG-2
+    depends:
+    - L-126
+    summary: |
+      Asked for by Justin on 2026-12-11. Quake, QuakeWorld and Hexen II are told apart by branches spread over many crates, each added where a difference was found: `qc_progs::Game`, `BspFormat`, the client's `hexen2_state()` checks, `GameDefinition`'s methods in qs-game, and since L-124 `ConsoleFont` (qs-client) and `GlowingColours` (qs-render). Nothing says which of them are game rules (what the server and the QuakeC see) and which are the look (drawing, sound, menus), or whether one type could carry them through every layer, so that a later QuakeC game is one new definition rather than a new branch in each crate. This issue is the report only: it changes no code. The design it recommends goes to Justin as a decision issue, and the work follows from his choice.
+    deliverable:
+    - 'docs/audits/game-seam.md: every place a crate branches on the game, found with a script (`rg` and `ast-grep`, the commands in the report), each row giving the crate, its layer, the file and line, the type or check it reads, and whether it is a game rule or the look'
+    - 'docs/audits/game-seam.md: how established engines separate games (uHexen2''s shared `h2shared/` and per-game directories, FTEQW''s game and protocol switches, QuakeSpasm''s and Ironwail''s mission pack handling), each quoted from its source at a pinned commit'
+    - 'docs/audits/game-seam.md: the options, ranked with their cost in changed sites, among them one game type carried through every layer, a trait per layer each game implements, and the current enums derived from one definition; the plain option of keeping the branches as they are is listed too'
+    - 'A type:decision issue for the recommended seam, filed with /plan-change, naming the report'
+    acceptance:
+    - 'Recorded result: the report''s inventory script run on main, and every row it finds classified in the report'
+    - 'Each option names the sites it changes, counted from the inventory, and the layers it touches with no upward dependency (`cargo xtask layers`)'
+    - 'The decision issue exists in plan/ and links the report'
+    verify:
+    - python3 plan/check.py --write-coverage
+    - cargo xtask ci
