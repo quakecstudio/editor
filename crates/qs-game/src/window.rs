@@ -438,12 +438,16 @@ impl Viewer {
                     since: self.started.elapsed().as_secs_f64(),
                 };
             } else {
+                let to_game = action.removes_console(self.args.definition);
                 match self
                     .args
                     .act(&mut self.game, action, (&mut self.demos, &mut self.client))
                 {
                     Acted::Load(loaded) => {
                         self.change_level(*loaded);
+                        if to_game {
+                            self.dest = KeyDest::Game;
+                        }
                         self.paint_plaque(ui, rect);
                         // The other players' windows are shown each frame, or they close.
                         self.show_seats(ui.ctx(), seconds);
@@ -602,7 +606,7 @@ impl Viewer {
             dest: self.dest,
             host_time: realtime,
             realtime,
-            frametime: host_frame.unwrap_or(0.0),
+            frametime: host_frame,
             console_down,
             console_forced: self.console_hold(),
             screen_height: self.play.screen[1],
@@ -1011,7 +1015,7 @@ impl Viewer {
             }
             // H2-27.6: "`if (cl.intermission == 12 && down) Cbuf_AddText ("map keep1\n");`",
             // for any key but Escape, which `Key_Event` handled before it.
-            if down && self.client.in_menu_intermission() {
+            if down && self.client.key_starts_mission(key) {
                 self.run_line(MISSION_PACK_START);
             }
             let text = if down {

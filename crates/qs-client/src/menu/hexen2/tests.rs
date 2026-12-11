@@ -33,6 +33,7 @@ fn defaults() -> MenuSettings {
         lookstrafe: 0.0,
         hexen2: Hexen2Settings {
             music: MusicType::Cd,
+            bgmtype: "cd".to_owned(),
             mlook: MouseLook::Released,
             enable_mouse: 1.0,
             crosshair: 0.0,
@@ -71,7 +72,7 @@ fn with_game<R>(spec: &GameSpec, f: impl FnOnce(&MenuGame<'_>) -> R) -> R {
         random: 0,
         server_active: spec.server_active,
         can_save: spec.server_active,
-        settings: spec.settings,
+        settings: spec.settings.clone(),
         saves: &saves,
         keys_bound: &one_key,
     };
@@ -89,7 +90,7 @@ fn frame(realtime: f64, frametime: f64) -> MenuFrame {
         dest: KeyDest::Menu,
         host_time: realtime,
         realtime,
-        frametime,
+        frametime: Some(frametime),
         console_down: false,
         console_forced: ConsoleHold::Sliding,
         screen_height: 480,
@@ -304,6 +305,7 @@ fn the_main_menu_opens_its_items() {
         settings: MenuSettings {
             hexen2: Hexen2Settings {
                 music: MusicType::AllCodecs,
+                bgmtype: "midi".to_owned(),
                 ..defaults().hexen2
             },
             ..defaults()
@@ -320,6 +322,24 @@ fn the_main_menu_opens_its_items() {
         key(&mut menu, &midi, MenuKey::Escape),
         (KeyDest::Game, Vec::new()),
         "the type is noted again only when the options open"
+    );
+    // "`strcmp(old_bgmtype,bgmtype.string)`": `bgm_extmusic` alone does not restart it.
+    menu.toggle(KeyDest::Game);
+    key(&mut menu, &midi, MenuKey::Enter);
+    let midi_only = GameSpec {
+        settings: MenuSettings {
+            hexen2: Hexen2Settings {
+                music: MusicType::MidiOnly,
+                ..midi.settings.hexen2.clone()
+            },
+            ..midi.settings.clone()
+        },
+        ..GameSpec::default()
+    };
+    menu.state = MenuState::Main;
+    assert_eq!(
+        key(&mut menu, &midi_only, MenuKey::Escape),
+        (KeyDest::Game, Vec::new())
     );
 }
 
@@ -581,6 +601,8 @@ fn the_load_menu_reads_and_deletes_saves() {
 fn the_options_set_hexen2s_settings() {
     assert_eq!(MusicType::read("MIDI", 0.0), MusicType::MidiOnly);
     assert_eq!(MusicType::read("midi", 1.0), MusicType::AllCodecs);
+    // `bgm_extmusic.integer`: 0.5 is 0.
+    assert_eq!(MusicType::read("midi", 0.5), MusicType::MidiOnly);
     assert_eq!(MusicType::read("Cd", 0.0), MusicType::Cd);
     assert_eq!(MusicType::read("", 1.0), MusicType::None);
     let settings = Hexen2Settings::read(

@@ -269,7 +269,7 @@ fn lmp_pictures_centre_when_asked() {
     );
 }
 
-// spec H2-27.2: a lowered title is drawn `height * down - height` from the top, its rows above
+// spec H2-27.2: a lowered title is drawn `(int)(height * down - height)` from the top, its rows above
 // the top cut off, and not at all when none is shown
 #[test]
 fn lowered_titles_are_cropped_at_the_top() {
@@ -283,12 +283,17 @@ fn lowered_titles_are_cropped_at_the_top() {
         &mut play,
         &hud(
             Anchor::Screen,
-            vec![lowered(1.0), lowered(0.5), lowered(0.0)],
+            vec![lowered(1.0), lowered(0.5), lowered(0.51), lowered(0.0)],
         ),
     );
     assert_eq!(
         out[0].1,
-        [([64.0, 0.0], [100.0, 20.0]), ([64.0, 0.0], [100.0, 10.0])]
+        [
+            ([64.0, 0.0], [100.0, 20.0]),
+            ([64.0, 0.0], [100.0, 10.0]),
+            // `(int)(10.2 - 20)`: -9, the whole difference toward zero.
+            ([64.0, 0.0], [100.0, 11.0])
+        ]
     );
     let lighting = samples(&[50]);
     let bsp = bsp(&MapSpec::default(), &lighting);

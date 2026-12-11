@@ -415,7 +415,7 @@ impl Overlay {
             dest: self.dest,
             host_time: self.realtime,
             realtime: self.realtime,
-            frametime: FRAME,
+            frametime: Some(FRAME),
             console_down: down,
             console_forced: ConsoleHold::Sliding,
             screen_height: height,

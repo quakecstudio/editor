@@ -570,7 +570,16 @@ host: a client and a server in one process (`cmd_source == src_command`).
   loaded with its server stopped, as a failed frame stops it (BRIDGE-3.3): no frame runs, no
   client connects and the IDE hears `qc/error`, and the console and the menu go on, so a
   `map`, `load` or menu's new game starts another level. A map that cannot be read at all
-  still stops the first level's load with its error.
+  still stops the first level's load with its error, and so does a stopped spawn in a host
+  started with no startup script (headless, a view script, `--timerefresh`), which has no one
+  at its console to start another. With the server stopped, `Host_ShutdownServer`'s "`sv.active
+  = false;`" holds for the commands and builtins that read it.
+- **PHYS-13.15** With no server, `changelevel` refuses: "`if (!sv.active || cls.demoplayback)
+  { Con_Printf ("Only the server may changelevel\n"); return; }`" (`Host_Changelevel_f`,
+  `WinQuake/host_cmd.c`), as Hexen II's `changelevel2` does, and `restart` does nothing: "`if
+  (cls.demoplayback || !sv.active) return;`" (`Host_Restart_f`). `map` starts a new game, and
+  takes the keys from the console and the menu: "`key_dest = key_game; // remove console or
+  menu`" (`Host_Map_f`); a level change leaves them where they are.
 
 ## Constants
 

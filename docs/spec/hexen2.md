@@ -2740,7 +2740,10 @@ what they do not mention is Quake's.
   takes the old title up ("`if (q_strcasecmp(LastName,name) != 0 && TitleTargetPercent != 0)
   TitleTargetPercent = 0;`") and shows the new one, from the next frame, once it is up. Each
   picture is drawn at `height * percent - height`, cropped at the screen's top, the title
-  centred on the 320 wide menu and the plaque at x 10, which the keys menu leaves out.
+  centred on the 320 wide menu and the plaque at x 10, which the keys menu leaves out. The
+  title is placed at "`finaly = ((float)p->height * TitlePercent) - p->height;`", the whole
+  float difference made an `int`, toward zero. They move once a host frame, by
+  `host_frametime`; a view frame no host frame ran in draws them where they are.
   `togglemenu` and Escape in the game open the main menu with both from the top: "`LogoPercent
   = TitlePercent = 0;`".
 - **H2-27.3** The main menu (`gfx/menu/title0.lmp`) draws "SINGLE PLAYER", "MULTIPLAYER",
@@ -2750,7 +2753,8 @@ what they do not mention is Quake's.
   menu, the options, the help or the quit screen; the menus' Enter sound is
   `raven/menu2.wav`. Escape closes the menus, and when the options changed `bgmtype` it
   restarts the music: "`if (old_bgmtype[0] != 0 && strcmp(old_bgmtype,bgmtype.string) != 0)
-  BGM_RestartMusic ();`" (H2-26.5). Multiplayer stays in the main menu, as Quake's (MENU-2.4).
+  BGM_RestartMusic ();`" (H2-26.5), comparing `bgmtype`'s text alone, so `bgm_extmusic`
+  changed by itself does not restart it. Multiplayer stays in the main menu, as Quake's (MENU-2.4).
 - **H2-27.4** The single player menu (`gfx/menu/title1.lmp`, "`Cvar_Set ("timelimit",
   "0");`" when it opens) draws "NEW GAME", "LOAD" and "SAVE", and with the mission pack "NEW
   MISSION", "LOAD", "SAVE", "OLD MISSION" and "VIEW INTRO". A new game or mission, or the old
@@ -2775,14 +2779,17 @@ what they do not mention is Quake's.
   "gfx/end-3.lmp";`". Its text counts from the host's clock, not the level's: "`if
   (cl.intermission_flags & INTERMISSION_NOT_CONNECTED) elapsed = (realtime - cl.completed_time)
   * 20;`", and it hides the console and the menus: "`if (!(cl.intermission_flags &
-  INTERMISSION_NO_MENUS)) { SCR_DrawConsole(); M_Draw(); }`". Any key going down then starts
-  the mission: "`if (cl.intermission == 12 && down) { Cbuf_AddText ("map keep1\n"); }`".
+  INTERMISSION_NO_MENUS)) { SCR_DrawConsole(); M_Draw(); }`". Any key going down but Escape
+  then starts the mission: "`if (cl.intermission == 12 && down) { Cbuf_AddText ("map
+  keep1\n"); }`", which `Key_Event` reaches only after it has sent Escape to the menus and
+  returned.
   Escape returns to the class menu.
 - **H2-27.7** The load and save menus (`gfx/menu/load.lmp`, `gfx/menu/save.lmp`) list the
   slots at `(16, 60 + 8 * n)` with the line cursor at x 8. A slot is the comment of
   `s<n>/info.dat` when "`fscanf(f, "%i\n", &version)`" and "`fscanf(f, "%79s\n", name)`" both
   read and `version` is `SAVEGAME_VERSION`, 5, each `_` shown as a space; else "--- UNUSED
-  SLOT ---". The save menu opens only with a level running, outside an intermission, on one
+  SLOT ---". The slots are in the game directory, `data1` with no other game directory
+  given (`H2_GAMENAME`). The save menu opens only with a level running, outside an intermission, on one
   slot. Enter loads with "`load s%i`" a slot that loads, or saves with "`save s%i`"; Delete
   on a slot that loads asks "Are you sure you want to\ndelete this saved game?\n" and on Yes
   deletes the slot's directory and lists the slots again. Escape returns to the single
@@ -2795,7 +2802,7 @@ what they do not mention is Quake's.
   14 shown at once (`KEYS_SIZE`) from y 80; on "Go to console" opens the console; on "Reset to
   defaults" runs "`exec default.cfg`". The music type steps through `bgmtype` and
   `bgm_extmusic`, shown "ALL CODECS" (`midi`, `bgm_extmusic` 1), "MIDI ONLY" (`midi`, 0), "CD"
-  and "None". `bgm_extmusic` is "`{"bgm_extmusic", "1", CVAR_ARCHIVE}`"; at 0 a song named
+  and "None", `bgm_extmusic` read as `bgm_extmusic.integer`. `bgm_extmusic` is "`{"bgm_extmusic", "1", CVAR_ARCHIVE}`"; at 0 a song named
   without an extension plays only as MIDI ("`if (! MIDITYPE(handler->type) && (no_extmusic ||
   !bgm_extmusic.value)) goto _next;`"), which this host has not (H2-18.13), so nothing plays,
   while a name with an extension plays as named, and a CD track that fails to play is not
@@ -2805,7 +2812,7 @@ what they do not mention is Quake's.
   (`NUM_HELP_PAGES`), each over the whole screen; up and right go to the next page, down and
   left to the one before, round, and Escape returns to the main menu.
 - **H2-27.10** The quit screen scrolls the credits (`M_Quit_Draw`): "`LinePos +=
-  host_frametime*1.75;`", in a text box 38 by 23, 16 lines (`QUIT_SIZE`) from y 52, a line
+  host_frametime*1.75;`", once a host frame (H2-27.2), in a text box 38 by 23, 16 lines (`QUIT_SIZE`) from y 52, a line
   starting with a space white and the rest in the menu's colour. Past the end the scroll
   starts again, and from its third time shows the second credits, for the mission pack with
   "`CDAudio_Play (12, false);`", the track played once; past line 55 of the second credits it
@@ -2818,7 +2825,9 @@ what they do not mention is Quake's.
   recording, and shuts the level down, the host running on with no level. With no level the
   console is down over the whole screen (`con_forcedup = !cl.worldmodel || cls.signon !=
   SIGNONS;`), the console's commands still run (PHYS-13.14), the menus open over it, and
-  `save` prints "Not playing a local game.\n". A level that fails to spawn leaves the host the
+  `save` prints "Not playing a local game.\n" (PHYS-13.15). Hexen II's `load`, as `map`,
+  takes the keys from the console and the menu: "`Key_SetDest (key_game); // remove console
+  or menu`" (`Host_Loadgame_f`). A level that fails to spawn leaves the host the
   same way (H2-26.8). Hexen II started with no map opens here, at the menu `hexen.rc` opens
   (H2-26.1), with demo1's files read for the view behind it and no level spawned; Quake and
   QuakeWorld start `start`. Reading demo1 is the host's own: uHexen2 starts with no level at

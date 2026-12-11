@@ -26,6 +26,7 @@ use qs_sim::ClientCommand;
 
 use crate::AXES;
 use crate::Error;
+use crate::args::GameDefinition;
 use crate::demos::Connection;
 use crate::screenshot::Frame;
 use crate::seats::{LocalPlayer, Loopback, SeatError};
@@ -259,6 +260,20 @@ pub(crate) enum HostAction {
     Quit,
 }
 
+impl HostAction {
+    /// Whether the level it loads takes the keys from the console and the menu (PHYS-13.15):
+    /// `Host_Map_f`'s "`key_dest = key_game; // remove console or menu`", and under
+    /// `definition` Hexen II `Host_Loadgame_f`'s "`Key_SetDest (key_game); // remove console
+    /// or menu`" (H2-27.11).
+    pub(crate) fn removes_console(&self, definition: GameDefinition) -> bool {
+        match self {
+            Self::Level(next) => next.connection == Connection::New,
+            Self::Load(_) => definition == GameDefinition::Hexen2,
+            Self::Spawned(_) | Self::Save(_) | Self::Quit => false,
+        }
+    }
+}
+
 /// The level to load next, what the player carries into it (PHYS-10.4) and what the host
 /// keeps from this one (MOVE-6.3, PHYS-12.3).
 #[derive(Clone, Debug)]
@@ -427,14 +442,17 @@ impl Game {
         self.responses.splice(0..0, old.responses);
         self.shots.splice(0..0, old.shots);
         // A game paused stays paused on the level it loads (BRIDGE-3.6): the client, which
-        // was told of the pause, is told of nothing else. A host with no server had no game
-        // to pause: the level runs, and the client hears so (PHYS-13.14).
-        match (old.server, old.state) {
-            (Server::Active, state) => self.state = state,
-            (Server::Inactive, State::Paused) if self.state == State::Running => {
-                self.state_changed(None, None);
+        // was told of the pause, is told of nothing else. A level whose spawn stopped is
+        // paused, and the client was told so. A host with no server had no game to pause:
+        // the level runs, and the client hears so (PHYS-13.14).
+        match (old.server, self.server) {
+            (_, Server::Inactive) => {}
+            (Server::Active, Server::Active) => self.state = old.state,
+            (Server::Inactive, Server::Active) => {
+                if old.state == State::Paused && self.state == State::Running {
+                    self.state_changed(None, None);
+                }
             }
-            (Server::Inactive, _) => {}
         }
         self.stopped |= old.stopped;
         // The breakpoints stay set on the next level, which runs the same progs.
@@ -561,6 +579,21 @@ impl Game {
             return Some(HostAction::Spawned(level));
         }
         let command = self.world.take_host_command()?;
+        // PHYS-13.15: with no server `changelevel` and `changelevel2` print "`Only the server
+        // may changelevel`" and `restart` does nothing: "`if (!sv.active ...) return;`".
+        if self.server == Server::Inactive {
+            match &command {
+                HostCommand::Changelevel { .. } | HostCommand::Changelevel2 { .. } => {
+                    self.console_line("Only the server may changelevel\n");
+                    return None;
+                }
+                HostCommand::Restart(_) => return None,
+                HostCommand::Map(_)
+                | HostCommand::Save(_)
+                | HostCommand::Load(_)
+                | HostCommand::Quit => {}
+            }
+        }
         // H2-16.7: `SV_SpawnServer` keeps the clients the progs' changelevel left with, and
         // `changelevel2` the level; `map` disconnects first, which empties the hub.
         let kept = self.with_progs(|game, progs| game.keep_in_hub(progs, &command));
@@ -593,7 +626,9 @@ impl Game {
                 },
             }),
             // PHYS-13.6: a new game, carrying nothing.
-            HostCommand::Map(map) if self.world.game() != GameKind::QuakeWorld => {
+            HostCommand::Map(map)
+                if self.world.game() != GameKind::QuakeWorld || self.server == Server::Inactive =>
+            {
                 host.new_game();
                 HostAction::Level(NextLevel {
                     map,
@@ -896,13 +931,14 @@ impl Game {
     pub(crate) fn stop_server(&mut self, progs: &Progs<'_>, error: &WorldError, message: &str) {
         self.console_line(&format!("Host_Error: {message}\n"));
         self.fail(Some(progs), error);
-        self.server = Server::Inactive;
+        self.shut_down_server();
     }
 
     /// `Host_ShutdownServer`, as `CL_Disconnect` calls it for `disconnect` and a start at the
     /// menu (H2-27.11): no level runs until a level command loads one.
-    pub(crate) const fn shut_down_server(&mut self) {
+    pub(crate) fn shut_down_server(&mut self) {
         self.server = Server::Inactive;
+        self.world.shut_down_server();
     }
 
     /// Whether a level runs, `sv.active` (PHYS-13.14, H2-27.11).

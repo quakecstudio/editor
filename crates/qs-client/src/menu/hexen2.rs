@@ -298,11 +298,11 @@ pub enum MusicType {
 
 impl MusicType {
     /// The type of `bgmtype`, compared without case as `M_Options_Draw` compares it, and
-    /// `bgm_extmusic`.
+    /// `bgm_extmusic`, read as `bgm_extmusic.integer`, toward zero.
     #[must_use]
     pub fn read(bgmtype: &str, extmusic: f32) -> Self {
         if bgmtype.eq_ignore_ascii_case("midi") {
-            if extmusic == 0.0 {
+            if extmusic.trunc() == 0.0 {
                 Self::MidiOnly
             } else {
                 Self::AllCodecs
@@ -359,10 +359,12 @@ pub enum MouseLook {
 }
 
 /// The settings Hexen II's options show beyond Quake's (H2-27.8).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hexen2Settings {
     /// `bgmtype` and `bgm_extmusic`.
     pub music: MusicType,
+    /// `bgmtype`'s text, which leaving the main menu compares with `strcmp` (H2-27.3).
+    pub bgmtype: String,
     /// `in_mlook.state & 1`: whether mouse look is held.
     pub mlook: MouseLook,
     /// `_enable_mouse`.
@@ -379,11 +381,10 @@ impl Hexen2Settings {
     /// The settings, each read by its name from `setting` or `text`, with `mlook` not held.
     #[must_use]
     pub fn read(setting: &dyn Fn(&str) -> f32, text: &dyn Fn(&str) -> Option<String>) -> Self {
+        let bgmtype = text("bgmtype").unwrap_or_default();
         Self {
-            music: MusicType::read(
-                text("bgmtype").as_deref().unwrap_or_default(),
-                setting("bgm_extmusic"),
-            ),
+            music: MusicType::read(&bgmtype, setting("bgm_extmusic")),
+            bgmtype,
             mlook: MouseLook::Released,
             enable_mouse: setting("_enable_mouse"),
             crosshair: setting("crosshair"),
@@ -585,37 +586,39 @@ impl Titles {
         &mut self,
         out: &mut Vec<Placed>,
         name: &'static str,
-        frametime: f64,
+        frametime: Option<f64>,
         state: MenuState,
     ) {
-        let title = f64::from(self.title);
-        let target = f64::from(self.title_target);
-        if title < target {
-            let delta = ((target - title) / TITLE_DOWN * frametime).max(TITLE_DOWN_LEAST);
-            self.title = f32_of(title + delta).min(self.title_target);
-        } else if title > target {
-            let delta = ((title - target) / TITLE_UP * frametime).max(TITLE_UP_LEAST);
-            self.title = f32_of(title - delta);
-            if self.title <= self.title_target {
-                self.title = self.title_target;
-                self.can_switch = true;
+        if let Some(frametime) = frametime {
+            let title = f64::from(self.title);
+            let target = f64::from(self.title_target);
+            if title < target {
+                let delta = ((target - title) / TITLE_DOWN * frametime).max(TITLE_DOWN_LEAST);
+                self.title = f32_of(title + delta).min(self.title_target);
+            } else if title > target {
+                let delta = ((title - target) / TITLE_UP * frametime).max(TITLE_UP_LEAST);
+                self.title = f32_of(title - delta);
+                if self.title <= self.title_target {
+                    self.title = self.title_target;
+                    self.can_switch = true;
+                }
             }
-        }
-        let logo = f64::from(self.logo);
-        let logo_target = f64::from(self.logo_target);
-        if logo < logo_target {
-            let delta = ((logo_target - logo) / LOGO_DOWN * frametime).max(LOGO_DOWN_LEAST);
-            self.logo = f32_of(logo + delta).min(self.logo_target);
-        }
-        // `TitleTargetPercent != 0`.
-        let leaving = self.title_target != 0.0;
-        if !self.shown.eq_ignore_ascii_case(name) && leaving {
-            self.title_target = 0.0;
-        }
-        if self.can_switch {
-            self.shown = name;
-            self.can_switch = false;
-            self.title_target = 1.0;
+            let logo = f64::from(self.logo);
+            let logo_target = f64::from(self.logo_target);
+            if logo < logo_target {
+                let delta = ((logo_target - logo) / LOGO_DOWN * frametime).max(LOGO_DOWN_LEAST);
+                self.logo = f32_of(logo + delta).min(self.logo_target);
+            }
+            // `TitleTargetPercent != 0`.
+            let leaving = self.title_target != 0.0;
+            if !self.shown.eq_ignore_ascii_case(name) && leaving {
+                self.title_target = 0.0;
+            }
+            if self.can_switch {
+                self.shown = name;
+                self.can_switch = false;
+                self.title_target = 1.0;
+            }
         }
         out.push(Placed {
             anchor: Anchor::Centered,
@@ -702,7 +705,7 @@ pub(super) struct Hexen2Menu {
     /// `keys_top`: the first command the keys menu shows.
     keys_top: usize,
     /// `old_bgmtype`: the music type the options opened on, empty once the main menu closed.
-    old_music: Option<MusicType>,
+    old_music: Option<String>,
     scroll: Scroll,
 }
 
@@ -800,7 +803,7 @@ impl Menu {
     /// `M_Menu_Options_f`'s "`if (old_bgmtype[0] == 0)`": the music type the options open on.
     pub(super) fn note_music(&mut self, settings: &MenuSettings) {
         if self.hexen2.old_music.is_none() {
-            self.hexen2.old_music = Some(settings.hexen2.music);
+            self.hexen2.old_music = Some(settings.hexen2.bgmtype.clone());
         }
     }
 
@@ -861,7 +864,7 @@ impl Menu {
                     .hexen2
                     .old_music
                     .take()
-                    .is_some_and(|old| old != game.settings.hexen2.music)
+                    .is_some_and(|old| old != game.settings.hexen2.bgmtype)
                 {
                     events.push(MenuEvent::RestartMusic);
                 }
@@ -1429,9 +1432,10 @@ impl Menu {
         }
     }
 
-    /// `M_Quit_Draw` (H2-27.10): the credits scrolled on by `frametime`, the second credits
-    /// from the third time round with their sound, and the mission pack's CD track.
-    fn draw_credits(&mut self, out: &mut Vec<Placed>, frametime: f64, events: &mut Vec<MenuEvent>) {
+    /// `M_Quit_Draw`'s "`LinePos += host_frametime*1.75;`" (H2-27.10): the credits a host
+    /// frame further on, round to the start past their end, the second credits from the third
+    /// time round, with the mission pack's CD track.
+    fn scroll_credits(&mut self, frametime: f64, events: &mut Vec<MenuEvent>) {
         let scroll = &mut self.hexen2.scroll;
         scroll.line = f32_of(f64::from(scroll.line) + frametime * CREDITS_SPEED);
         let lines = self.hexen2.credits().len();
@@ -1449,6 +1453,19 @@ impl Menu {
                     });
                 }
             }
+        }
+    }
+
+    /// `M_Quit_Draw` (H2-27.10): the credits scrolled on by `frametime`, the second credits
+    /// from the third time round with their sound, and the mission pack's CD track.
+    fn draw_credits(
+        &mut self,
+        out: &mut Vec<Placed>,
+        frametime: Option<f64>,
+        events: &mut Vec<MenuEvent>,
+    ) {
+        if let Some(frametime) = frametime {
+            self.scroll_credits(frametime, events);
         }
         text_box(out, 0, 0, CREDITS_BOX_WIDTH, CREDITS_BOX_LINES);
         let version = format!("QuakeC Studio {}", env!("CARGO_PKG_VERSION"));

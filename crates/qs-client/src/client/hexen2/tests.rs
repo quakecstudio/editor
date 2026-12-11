@@ -13,6 +13,7 @@
 
 use qc_builtins::hexen2_effects::EffectParams;
 use qc_edict::SoundEntity;
+use qs_sim::keys::K_ESCAPE;
 use qs_sim::protocol::hexen2::{
     SVC_CLEAR_EDICTS, SVC_CLEAR_VIEW_FLAGS, SVC_END_EFFECT, SVC_MIDI_NAME, SVC_MOD_NAME,
     SVC_PARTICLE_EXPLOSION, SVC_PARTICLE2, SVC_PARTICLE3, SVC_PARTICLE4, SVC_PLAQUE,
@@ -1039,12 +1040,12 @@ fn hexen2_view_plaque_music_and_intermission() {
 
 // spec H2-27.6: the menu's intermission 12 needs no server: message 561 on gfx/end-3.lmp,
 // INTERMISSION_NOT_CONNECTED and INTERMISSION_NO_MENUS, its time from the host's clock; a key
-// going down ends it, and it hides the menus; Quake's client has none
+// going down but Escape ends it, and it hides the menus; Quake's client has none
 #[test]
 fn the_menus_intermission_runs_on_the_hosts_clock() {
     let mut c = Client::hexen2(Hexen2Edition::Registered, MissionPack::Present);
     assert!(!c.menus_hidden());
-    assert!(!c.in_menu_intermission());
+    assert!(!c.key_starts_mission(b'a'));
     c.set_realtime(5.25);
     assert!(c.start_menu_intermission());
     assert_eq!(c.intermission(), 12);
@@ -1061,12 +1062,13 @@ fn the_menus_intermission_runs_on_the_hosts_clock() {
         (561, "gfx/end-3.lmp", 3, 0, 0)
     );
     assert!(c.menus_hidden());
-    assert!(c.in_menu_intermission());
+    assert!(c.key_starts_mission(b'a'));
+    assert!(!c.key_starts_mission(K_ESCAPE), "Escape goes to the menu");
     let mut quake = Client::new(c.game());
     quake.set_realtime(5.25);
     assert!(!quake.start_menu_intermission());
     assert_eq!(quake.intermission(), 0);
-    assert!(!quake.in_menu_intermission());
+    assert!(!quake.key_starts_mission(b'a'));
     // A server's intermission 12 is the same screen, `CL_SetupIntermission`'s case 12.
     let mut served = connected();
     read(

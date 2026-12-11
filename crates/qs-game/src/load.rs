@@ -989,7 +989,11 @@ impl Args {
     /// (FS-1.12), else `id1`.
     fn game_dir(&self) -> PathBuf {
         let base = self.basedir.clone().unwrap_or_else(|| PathBuf::from("."));
-        base.join(self.game.last().map_or("id1", String::as_str))
+        base.join(
+            self.game
+                .last()
+                .map_or_else(|| self.definition.base_dir(), String::as_str),
+        )
     }
 
     /// Whether the game starts paused (BRIDGE-3.6): `--paused` with a bridge, whose client
@@ -1092,6 +1096,7 @@ impl Args {
             .and_then(|values| <[f32; 4]>::try_from(values).ok());
         let look = self.look.look();
         let gamma = self.gamma.unwrap_or_else(|| look.gamma());
+        let ends_on_stop = host.ends_on_stop();
         let (mut host, mut startup) = host.host_and_startup(self.definition);
         // H2-16.4: a level the hub kept is read before its map spawns, at the skill it was
         // left at.
@@ -1395,6 +1400,9 @@ impl Args {
             let message = load_failure(&progs, &lines, &error);
             (error, message)
         });
+        if let Some((_, message)) = stopped.as_ref().filter(|_| ends_on_stop) {
+            return Err(Error::Load(message.clone()));
+        }
         game.set_lines(lines);
         game.set_files(files()?);
         match (held, &stopped, entry.opening) {
@@ -1738,6 +1746,14 @@ pub(crate) enum Start {
 }
 
 impl Start {
+    /// Whether a level whose spawn the QuakeC stops ends the load (PHYS-13.14): a host
+    /// started with no startup script (headless, a view script, `--timerefresh`) has no one at
+    /// its console to load another, where the window and a level loaded later go on with
+    /// their server stopped.
+    pub(crate) const fn ends_on_stop(&self) -> bool {
+        matches!(self, Self::New(Startup::Bare))
+    }
+
     /// The kept host state for [`LoadOptions::host`] and the console text for
     /// [`LoadOptions::startup`]: `definition`'s startup script only for a new host that runs
     /// it (INPUT-3.7, H2-26.1).

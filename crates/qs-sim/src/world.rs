@@ -1046,6 +1046,12 @@ impl World {
         Ok(())
     }
 
+    /// `Host_ShutdownServer`'s "`sv.active = false;`" (PHYS-13.14, H2-27.11): the commands
+    /// and builtins that read `sv.active` act as with no server from now on.
+    pub fn shut_down_server(&mut self) {
+        self.builtins.mock.engine_mut().server_active = false;
+    }
+
     /// The rest of `SV_SpawnServer`: the two settle frames, run without the `frametime`
     /// global (EDICT-8.9), then the entity baselines (NET-2.1). A host calls it once after
     /// [`World::load`], before the player enters; the baselines are made at

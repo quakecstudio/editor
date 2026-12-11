@@ -2082,6 +2082,66 @@ fn with_no_server_only_the_console_runs() {
             .iter()
             .all(|(m, _)| *m != "state/changed")
     );
+    // A running level replaced by one whose spawn stopped leaves it paused, as its client was
+    // told.
+    let (running, _) = game();
+    let (mut stopped, _) = game();
+    stopped.start_paused();
+    stopped.shut_down_server();
+    stopped.carry_from(running);
+    assert!(stopped.paused(), "the stopped level stays paused");
+}
+
+// spec PHYS-13.15: with no server `changelevel` prints "Only the server may changelevel" and
+// loads nothing, `restart` does nothing, and the world's `sv.active` is clear
+#[test]
+fn with_no_server_the_level_commands_are_refused() {
+    let (mut host, _) = game();
+    host.take_printed();
+    host.type_console(b"sv_protocol 15");
+    assert_eq!(
+        host.take_printed(),
+        [b"changes will not take effect until the next level load.\n".to_vec()],
+        "a server runs"
+    );
+    host.shut_down_server();
+    host.type_console(b"sv_protocol 15");
+    assert!(
+        host.take_printed().is_empty(),
+        "Host_ShutdownServer cleared sv.active"
+    );
+    host.type_console(b"changelevel other");
+    assert!(host.host_action().is_none());
+    assert_eq!(
+        host.take_printed(),
+        [b"Only the server may changelevel\n".to_vec()]
+    );
+    host.type_console(b"restart");
+    assert!(host.host_action().is_none());
+    assert!(host.take_printed().is_empty());
+}
+
+// spec PHYS-13.15: `map` takes the keys from the console and the menu, a level change does
+// not, and Hexen II's `load` does where Quake's does not
+// spec H2-27.11: Hexen II's `Host_Loadgame_f` removes the console or the menu
+#[test]
+fn map_takes_the_keys_from_the_console() {
+    use crate::args::GameDefinition;
+    let (mut host, _) = game();
+    let mut action = |line: &str| {
+        host.type_console(line.as_bytes());
+        host.host_action().unwrap()
+    };
+    let map = action("map other");
+    let changelevel = action("changelevel other");
+    let load = action("load s0");
+    for definition in [GameDefinition::Quake, GameDefinition::Hexen2] {
+        assert!(map.removes_console(definition));
+        assert!(!changelevel.removes_console(definition));
+    }
+    assert!(!load.removes_console(GameDefinition::Quake));
+    assert!(load.removes_console(GameDefinition::Hexen2));
+    assert!(!HostAction::Quit.removes_console(GameDefinition::Hexen2));
 }
 
 // spec EDICT-8.10: an empty classname is not freed as classless: the engine calls function 0 for

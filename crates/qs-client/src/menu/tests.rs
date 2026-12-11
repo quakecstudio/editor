@@ -37,6 +37,7 @@ const DEFAULTS: MenuSettings = MenuSettings {
     lookstrafe: 0.0,
     hexen2: Hexen2Settings {
         music: MusicType::Cd,
+        bgmtype: String::new(),
         mlook: MouseLook::Released,
         enable_mouse: 1.0,
         crosshair: 0.0,
@@ -73,7 +74,7 @@ fn frame(dest: KeyDest, time: f64, console_down: bool) -> MenuFrame {
         dest,
         host_time: time,
         realtime: time,
-        frametime: 0.0,
+        frametime: None,
         console_down,
         console_forced: ConsoleHold::Sliding,
         screen_height: 480,

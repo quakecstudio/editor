@@ -232,6 +232,15 @@ pub enum GameDefinition {
 }
 
 impl GameDefinition {
+    /// The game directory every search path starts with: id's `GAMENAME` (FS-1.7), or
+    /// Hexen II's `data1` (H2-27.7).
+    pub const fn base_dir(self) -> &'static str {
+        match self {
+            Self::Quake | Self::QuakeWorld => qs_vfs::FS_GAMENAME,
+            Self::Hexen2 => qs_vfs::H2_GAMENAME,
+        }
+    }
+
     /// The game whose progs it runs.
     pub const fn game(self) -> qc_progs::Game {
         match self {

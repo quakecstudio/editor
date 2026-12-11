@@ -81,6 +81,7 @@ use crate::view::{
 use crate::view::{Body, Camera, Hexen2View, Motion, ViewGame};
 use qs_bsp::BSP_CONTENTS_SOLID;
 use qs_sim::collision::Collision;
+use qs_sim::keys::K_ESCAPE;
 use qs_sim::protocol::{
     B_ALPHA, B_LARGEFRAME, B_LARGEMODEL, B_SCALE, EntAlpha, EntScale, FOURTH_SHIFT, HIGH_SHIFT,
     Protocol, ProtocolFlags, ProtocolVersion, SND_LARGEENTITY, SU_AMMO2, SU_ARMOR2, SU_CELLS2,
@@ -1636,11 +1637,12 @@ impl Client {
         true
     }
 
-    /// Whether the intermission is the menu's 12, which a key going down ends with
-    /// `map keep1` (H2-27.6).
+    /// Whether `key` going down ends the menu's intermission 12 with `map keep1` (H2-27.6):
+    /// "`if (cl.intermission == 12 && down)`", reached by any key but Escape, which
+    /// `Key_Event` sends to the menu and returns.
     #[must_use]
-    pub fn in_menu_intermission(&self) -> bool {
-        self.hexen2.is_some() && self.intermission == hexen2::MENU_INTERMISSION
+    pub fn key_starts_mission(&self, key: u8) -> bool {
+        key != K_ESCAPE && self.hexen2.is_some() && self.intermission == hexen2::MENU_INTERMISSION
     }
 
     /// Whether the intermission hides the console and the menus,

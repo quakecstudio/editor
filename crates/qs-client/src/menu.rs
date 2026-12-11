@@ -337,7 +337,7 @@ pub enum MenuEvent {
 }
 
 /// The settings the options menu shows and changes, as the host holds them (MENU-7).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MenuSettings {
     /// `viewsize`.
     pub viewsize: f32,
@@ -512,8 +512,10 @@ pub struct MenuFrame {
     pub host_time: f64,
     /// `realtime`, which blinks the line cursors.
     pub realtime: f64,
-    /// `host_frametime`, which moves Hexen II's titles and credits (H2-27.2, H2-27.10).
-    pub frametime: f64,
+    /// `host_frametime`, which moves Hexen II's titles and credits (H2-27.2, H2-27.10); `None`
+    /// on a view frame no host frame ran in, which draws them where they are, as uHexen2's
+    /// `ScrollTitle` and `M_Quit_Draw` move once a host frame.
+    pub frametime: Option<f64>,
     /// Whether the console is down, its background under the menu instead of the fade.
     pub console_down: bool,
     /// `con_forcedup`, which makes that background opaque in QuakeSpasm's look (REND-13.8).

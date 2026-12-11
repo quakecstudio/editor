@@ -2047,8 +2047,7 @@ impl Play {
                         clippy::cast_possible_truncation,
                         reason = "spec H2-27.2: the float product stored in the int `finaly`"
                     )]
-                    let top = (height * down.get()) as i32;
-                    let top = f32_of_i32(top) - height;
+                    let top = f32_of_i32((height * down.get() - height) as i32);
                     let shown = height + top.min(0.0);
                     if shown > 0.0 {
                         let cut = (height - shown) / height;
