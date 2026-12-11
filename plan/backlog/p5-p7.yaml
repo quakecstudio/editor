@@ -4473,3 +4473,29 @@ groups:
     - 'Recorded result: the mission pack''s `keep1` starts and renders in the preview host with `-portals`'
     verify:
     - cargo nextest run -p qs-sim -p qs-mdl -p qs-render -p qs-game -p qs-tests
+  - key: L-123
+    title: Hexen II's menu, music and start in the preview host
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:bug
+    size: L
+    reqs:
+    - ENG-2
+    - FND-1
+    depends: []
+    summary: |
+      Found on 2026-12-11 playing the mission pack after #1260 in the window. Escape opens no menu: Hexen II's menu (uHexen2 `engine/hexen2/menu.c`, sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03) is not ported, and L-122 left the host without one for Hexen II (H2-26.4). Without it the mission pack cannot start: its `default.cfg` sets `_cl_playerclass "0"` and `hexen.rc` ends in `menu_main`, where the player picks a class, so `keep1` objerrors "You must choose a playerclass!" in worldspawn, and the window closes, where uHexen2's `Host_Error` (`engine/hexen2/host.c`) prints the error, shuts the server down and returns to the console. The `+_cl_playerclass 1` words after `--` do not help: the windowed host's `stuffcmds` runs nothing. There is no music: the server sends `svc_cdtrack` and then `svc_midi_name`, and the host plays the CD track and then stops it for the MIDI song, which it cannot play; uHexen2 plays the one `bgmtype` names (`cd` by default, `engine/h2shared/snd_dma.c`) and its `svc_midi_name` stops only background music, not the CD (`engine/hexen2/cl_parse.c`). The GOG install keeps its CD tracks in `music/` at its root, outside `data1`, so the base game has none either.
+    environment: |
+      macOS, main at cf6c0dac, a GOG Hexen II install with the mission pack's `portals` directory beside `data1`
+    deliverable:
+    - 'crates/qs-client: Hexen II''s menu as uHexen2''s `menu.c` has it for the menus the host''s Quake menu has: main, single player with the difficulty and class choices and the mission pack''s new game, load and save, options, keys, help and quit, drawn with its big font, plaques and class pictures'
+    - 'crates/qs-game: the menu for Hexen II in place of `GameMenu::Unported`; `bgmtype` choosing between the CD track and the MIDI song; the install''s root `music/` read for CD tracks; `stuffcmds` running the `+` words after `--`; a map that fails to load leaving the window open with no server and the error on the console, as `Host_Error` does'
+    - 'docs/spec/hexen2.md and docs/spec/engine/input.md: the menu, `bgmtype`, the music directory, `stuffcmds` and the failed map, quoting uHexen2 and QuakeSpasm'
+    acceptance:
+    - 'qs-client tests of each Hexen II menu''s keys and drawing against uHexen2''s `menu.c`, the class and difficulty choices starting a new game with `_cl_playerclass` and `skill` set'
+    - 'qs-game tests that under `bgmtype cd` the MIDI song leaves the CD track playing, that under `bgmtype midi` the CD track stops, and that a track is read from the install''s root `music/`'
+    - 'qs-game tests that `+name value` words run at `stuffcmds`, and that a first map that fails to load leaves the host running with no server and the error printed'
+    - 'Recorded result: the mission pack starts in the window from its menu, the player picks a class and plays `keep1` with its CD music'
+    verify:
+    - cargo nextest run -p qs-client -p qs-game -p qs-sim -p qs-tests
