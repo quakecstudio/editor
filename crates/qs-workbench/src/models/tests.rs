@@ -35,10 +35,7 @@ fn pyramid(tip: [f32; 3]) -> Vec<[f32; 3]> {
 /// A model of a pyramid with the frames `frames`, each a name and its tip, and one skin of 8
 /// by 4 whose pixels count up from 16: the first row of the palette's second row of shades.
 fn model(frames: &[(&str, [f32; 3])]) -> Vec<u8> {
-    let front = |vertindex: [usize; 3]| Triangle {
-        facesfront: MDL_DT_FACES_FRONT,
-        vertindex,
-    };
+    let front = |vertindex: [usize; 3]| Triangle::id(MDL_DT_FACES_FRONT, vertindex);
     Shape {
         skin_width: 8,
         skin_height: 4,

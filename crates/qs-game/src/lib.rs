@@ -106,7 +106,7 @@ impl args::Args {
                 .ok_or_else(|| Error::Usage("--headless needs -bridge".to_owned()))?;
             return args.run_headless(loaded, listen(path)?);
         }
-        let loaded = args.first_map(Startup::QuakeRc)?;
+        let loaded = args.first_map(Startup::Script)?;
         let bridge = match &args.bridge {
             Some(path) => Some(listen(path)?),
             None => None,

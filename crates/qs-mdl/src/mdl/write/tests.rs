@@ -337,10 +337,7 @@ fn model() -> impl Strategy<Value = Model> {
                             .collect(),
                         triangles: triangles
                             .into_iter()
-                            .map(|(facesfront, vertindex)| Triangle {
-                                facesfront,
-                                vertindex,
-                            })
+                            .map(|(facesfront, vertindex)| Triangle::id(facesfront, vertindex))
                             .collect(),
                         frames,
                         trailing,

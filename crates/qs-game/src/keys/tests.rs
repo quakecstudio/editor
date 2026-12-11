@@ -12,9 +12,10 @@ use qs_sim::keys::{
 };
 
 use super::{
-    STARTUP, console_key, focus, keynum, menu_bound, modifier_keys, mouse_key, mouse_motion,
-    runs_binding, wheel_key,
+    console_key, focus, keynum, menu_bound, modifier_keys, mouse_key, mouse_motion, runs_binding,
+    wheel_key,
 };
+use crate::args::GameDefinition;
 use qs_render::Look;
 
 // spec INPUT-3.1: letters in lower case, digits and punctuation as typed, the named keys by
@@ -66,9 +67,12 @@ fn bindings_run_by_the_key_destination() {
 }
 
 // spec INPUT-3.7: the windowed host's startup text is exec quake.rc, as Host_Init's
+// spec H2-26.1: Hexen II's is exec hexen.rc, as uHexen2's Host_Init's
 #[test]
-fn the_host_starts_with_quake_rc() {
-    assert_eq!(STARTUP, b"exec quake.rc");
+fn the_host_starts_with_its_games_script() {
+    assert_eq!(GameDefinition::Quake.startup(), b"exec quake.rc");
+    assert_eq!(GameDefinition::QuakeWorld.startup(), b"exec quake.rc");
+    assert_eq!(GameDefinition::Hexen2.startup(), b"exec hexen.rc");
 }
 
 // spec INPUT-3.4: the mouse moves the player only while the keys are the game's
@@ -88,7 +92,12 @@ fn the_console_reads_the_hosts_default_and_config() {
     let game: qs_sim::ModelFiles = std::rc::Rc::new(|name: &str| {
         (name == "default.cfg" || name == "config.cfg").then(|| b"bind a +lookup\n".to_vec())
     });
-    let files = super::host_files(game.clone(), Look::QuakeSpasm, || None);
+    let files = super::host_files(
+        game.clone(),
+        Look::QuakeSpasm,
+        GameDefinition::Quake,
+        || None,
+    );
     let text = String::from_utf8(files("default.cfg").unwrap()).unwrap();
     assert_eq!(files("DEFAULT.CFG").map(|t| t.len()), Some(text.len()));
     for line in [
@@ -104,7 +113,9 @@ fn the_console_reads_the_hosts_default_and_config() {
     }
     assert_eq!(files("config.cfg").unwrap(), b"", "the game's is not read");
     assert_eq!(files("autoexec.cfg"), None);
-    let saved = super::host_files(game, Look::GlQuake, || Some(b"bind q +jump\n".to_vec()));
+    let saved = super::host_files(game, Look::GlQuake, GameDefinition::Quake, || {
+        Some(b"bind q +jump\n".to_vec())
+    });
     assert_eq!(saved("config.cfg").unwrap(), b"bind q +jump\n");
     assert_eq!(
         saved("default.cfg").unwrap(),
@@ -129,7 +140,65 @@ fn the_configuration_is_written_as_host_writeconfiguration_writes_it() {
         super::configuration("", "", super::MouseLook::Released),
         "unbindall\n"
     );
-    assert_eq!(super::CONFIG_FILE, "quakec-engine.cfg");
+    assert_eq!(GameDefinition::Quake.config_file(), "quakec-engine.cfg");
+}
+
+// spec H2-26.2: each game keeps its own configuration file in the host's config directory
+#[test]
+fn each_game_keeps_its_own_configuration() {
+    let names = [
+        GameDefinition::Quake,
+        GameDefinition::QuakeWorld,
+        GameDefinition::Hexen2,
+    ]
+    .map(GameDefinition::config_file);
+    assert_eq!(
+        names,
+        [
+            "quakec-engine.cfg",
+            "quakec-engine-quakeworld.cfg",
+            "quakec-engine-hexen2.cfg"
+        ]
+    );
+}
+
+// spec H2-26.3: Hexen II's default.cfg is the game's own, then the host's movement on W, A, S
+// and D, the space bar's jump, C's crouch and mouse look; GLQuake's look reads the game's alone
+#[test]
+fn hexen2s_default_is_the_games_then_the_hosts_bindings() {
+    let game: qs_sim::ModelFiles = std::rc::Rc::new(|name: &str| {
+        (name == "default.cfg").then(|| b"unbindall\nbind w +attack\n".to_vec())
+    });
+    let files = super::host_files(
+        game.clone(),
+        Look::QuakeSpasm,
+        GameDefinition::Hexen2,
+        || None,
+    );
+    let text = files("default.cfg").unwrap();
+    let (own, added) = text.split_at(b"unbindall\nbind w +attack\n".len());
+    assert_eq!(own, b"unbindall\nbind w +attack\n");
+    assert_eq!(added, super::HEXEN2_DEFAULT_CFG);
+    let added = String::from_utf8(added.to_vec()).unwrap();
+    for line in [
+        "bind w +forward",
+        "bind s +back",
+        "bind a +moveleft",
+        "bind d +moveright",
+        "bind SPACE +jump",
+        "bind c +crouch",
+        "+mlook",
+    ] {
+        assert!(added.lines().any(|l| l == line), "{line}");
+    }
+    let missing: qs_sim::ModelFiles = std::rc::Rc::new(|_: &str| None);
+    let files = super::host_files(missing, Look::QuakeSpasm, GameDefinition::Hexen2, || None);
+    assert_eq!(files("default.cfg").unwrap(), super::HEXEN2_DEFAULT_CFG);
+    let files = super::host_files(game, Look::GlQuake, GameDefinition::Hexen2, || None);
+    assert_eq!(
+        files("default.cfg").unwrap(),
+        b"unbindall\nbind w +attack\n"
+    );
 }
 
 // spec PHYS-11.9: the host's key destination is the focus the world's frame reads: the game

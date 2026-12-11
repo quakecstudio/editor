@@ -11,6 +11,8 @@
     reason = "test code: a failed unwrap, index, panic or overflow is a failed test"
 )]
 
+mod raven;
+
 use proptest::prelude::*;
 
 use super::fixtures::{EntrySpec, MdlSpec, SkinSpec, frame, from_xxd};
@@ -72,13 +74,7 @@ fn base() {
             t: 2
         }
     );
-    assert_eq!(
-        mdl.triangles,
-        [Triangle {
-            facesfront: 1,
-            vertindex: [0, 1, 2]
-        }]
-    );
+    assert_eq!(mdl.triangles, [Triangle::id(1, [0, 1, 2])]);
     assert_eq!(mdl.frames.len(), 2);
     let MdlFrameEntry::Single(stand) = &mdl.frames[0] else {
         panic!("frame 0 is single");

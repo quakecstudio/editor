@@ -10,6 +10,8 @@
 use eframe::egui;
 use qs_client::KeyDest;
 use qs_render::Look;
+
+use crate::args::GameDefinition;
 use qs_sim::keys::{
     K_ALT, K_BACKSPACE, K_CTRL, K_DEL, K_DOWNARROW, K_END, K_ENTER, K_ESCAPE, K_F1, K_HOME, K_INS,
     K_LEFTARROW, K_MOUSE1, K_MWHEELDOWN, K_MWHEELUP, K_PGDN, K_PGUP, K_RIGHTARROW, K_SHIFT,
@@ -218,27 +220,45 @@ bind \ +mlook
 +mlook
 "#;
 
-/// The host's configuration file, `quakec-engine.cfg` in its config directory (INPUT-4.4).
-pub(crate) fn config_path() -> Option<std::path::PathBuf> {
-    qs_paths::current()
-        .ok()
-        .map(|dirs| dirs.config().join(CONFIG_FILE))
-}
+/// What Hexen II's host adds after the game's own `default.cfg` in QuakeSpasm's look
+/// (H2-26.3): the movement on W, A, S and D, rising on E, jumping on the space bar, crouching
+/// on C and the mouse looking, the game's other bindings kept.
+pub(crate) const HEXEN2_DEFAULT_CFG: &[u8] = br#"
+// QuakeC Studio's bindings over Hexen II's own (H2-26.3).
+bind w +forward
+bind s +back
+bind a +moveleft
+bind d +moveright
+bind e +moveup
+bind SPACE +jump
+bind c +crouch
+bind MOUSE1 +attack
++mlook
+"#;
 
 /// `files` as the host's console reads them (INPUT-3.5, INPUT-4.4): `config.cfg` is the
 /// host's own configuration, the text `config` gives, or nothing before the host has written
-/// one; under a look with a native 2D layer, `default.cfg` is [`DEFAULT_CFG`]; every other file
-/// is the game's.
+/// one; under a look with a native 2D layer, `default.cfg` is [`DEFAULT_CFG`], or for Hexen
+/// II the game's own followed by [`HEXEN2_DEFAULT_CFG`] (H2-26.3); every other file is the
+/// game's.
 pub(crate) fn host_files(
     files: qs_sim::ModelFiles,
     look: Look,
+    definition: GameDefinition,
     config: impl Fn() -> Option<Vec<u8>> + 'static,
 ) -> qs_sim::ModelFiles {
     std::rc::Rc::new(move |name: &str| {
         if name.eq_ignore_ascii_case("config.cfg") {
             Some(config().unwrap_or_default())
         } else if look.native_2d() && name.eq_ignore_ascii_case("default.cfg") {
-            Some(DEFAULT_CFG.to_vec())
+            Some(match definition {
+                GameDefinition::Quake | GameDefinition::QuakeWorld => DEFAULT_CFG.to_vec(),
+                GameDefinition::Hexen2 => {
+                    let mut text = files(name).unwrap_or_default();
+                    text.extend_from_slice(HEXEN2_DEFAULT_CFG);
+                    text
+                }
+            })
         } else {
             files(name)
         }
@@ -266,13 +286,6 @@ pub(crate) fn configuration(bindings: &str, settings: &str, mlook: MouseLook) ->
     }
     text
 }
-
-/// The host's configuration's file name in its config directory (INPUT-4.4).
-pub(crate) const CONFIG_FILE: &str = "quakec-engine.cfg";
-
-/// `Host_Init`'s "`Cbuf_InsertText ("exec quake.rc\n");`", the line the windowed host runs
-/// once, before its first map's settings are read (INPUT-3.7).
-pub(crate) const STARTUP: &[u8] = b"exec quake.rc";
 
 /// The mouse's `motion` for the move with the keys going to `dest`: QuakeSpasm's
 /// `IN_MouseMove` drops it unless they are the game's (INPUT-3.4).

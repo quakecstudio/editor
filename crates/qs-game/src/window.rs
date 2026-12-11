@@ -38,8 +38,8 @@ use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos, Started};
 use crate::game::{Eye, Game, HostAction, PendingSwap, Placement, Screen};
 use crate::keys::{
-    MouseLook, config_path, configuration, focus, keynum, modifier_keys, mouse_key, mouse_motion,
-    runs_binding, wheel_key,
+    MouseLook, configuration, focus, keynum, modifier_keys, mouse_key, mouse_motion, runs_binding,
+    wheel_key,
 };
 use crate::load::{Acted, ClientLink, Describer, Loaded, Rand, Startup, WorldMesh};
 use crate::map_bsp::MapBsp;
@@ -246,6 +246,7 @@ impl Viewer {
             state.clone(),
             wgpu::TextureFormat::Depth32Float,
         )));
+        let config_file = args.definition.config_path();
         let mut viewer = Self {
             state: state.clone(),
             shell,
@@ -289,7 +290,7 @@ impl Viewer {
             input: Input::new(),
             motion: [0.0; 2],
             modifiers: egui::Modifiers::NONE,
-            config_file: config_path(),
+            config_file,
             seats: Vec::new(),
             loading: Loading::Idle,
         };
@@ -1941,7 +1942,7 @@ impl GameView {
             // started with `-bridge` does (BRIDGE-3.1), on this level and each later one.
             args.bridge = Some(std::path::PathBuf::from(PIPES));
         }
-        let loaded = args.first_map(Startup::QuakeRc)?;
+        let loaded = args.first_map(Startup::Script)?;
         let bridge = link.map(|(read, write)| Bridge::over(read, write));
         Ok(Self {
             viewer: Viewer::new(args, loaded, bridge, state, Shell::Panel),

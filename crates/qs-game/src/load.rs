@@ -18,7 +18,7 @@ use qs_client::{
     BarTexts, ClassColors, Client, DemoRecorder, Event, Hexen2, Hexen2Bar, InfoStrings,
     MENU_SAVEGAMES, ModelInfo, Models, PuzzleNames, QuakeWorld, Random,
 };
-use qs_mdl::mdl::Mdl;
+use qs_mdl::mdl::{IdLimits, Mdl, MdlRules};
 use qs_mdl::spr::Sprite;
 use qs_render::{
     Camera, Degrees, Extras, Look, MapMesh, MeshBuilder, ModelGame, Palette, Pics, Placement, Play,
@@ -44,7 +44,7 @@ use crate::args::{Args, GameDefinition, Show};
 use crate::audio::{Audio, CdImage, Device};
 use crate::demos::{Connection, Demos, Level};
 use crate::game::{Game, HeldSpawn, HostAction, NextLevel, Reporting};
-use crate::keys::{STARTUP, config_path, host_files};
+use crate::keys::host_files;
 use crate::map_bsp::MapBsp;
 use crate::rsshot::DiskFiles;
 use crate::seats::Loopback;
@@ -189,6 +189,8 @@ pub(crate) struct Describer {
     rank: Ranker,
     /// The path id of each search-path element's game directory (BSP-18.4).
     path_ids: Vec<PathId>,
+    /// Whose loader reads the alias models: Hexen II's reads Raven's format too (H2-10.6).
+    rules: MdlRules,
 }
 
 impl Describer {
@@ -531,7 +533,8 @@ impl Models for Describer {
         if name.ends_with(".spr") {
             return Some(ModelInfo::sprite(&Sprite::read(&bytes).ok()?));
         }
-        let mut info = ModelInfo::alias(&Mdl::read(&bytes).ok()?);
+        let mdl = Mdl::read_for(&bytes, IdLimits::Checked, self.rules).ok()?;
+        let mut info = ModelInfo::alias(&mdl);
         info.nolerp = NOLERP.contains(&name);
         info.crc = crc_block(&bytes);
         Some(info)
@@ -1038,7 +1041,7 @@ impl Args {
             .and_then(|values| <[f32; 4]>::try_from(values).ok());
         let look = self.look.look();
         let gamma = self.gamma.unwrap_or_else(|| look.gamma());
-        let (mut host, mut startup) = host.host_and_startup();
+        let (mut host, mut startup) = host.host_and_startup(self.definition);
         // H2-16.4: a level the hub kept is read before its map spawns, at the skill it was
         // left at.
         let kept_level = match (&entry.arrival, host.as_ref()) {
@@ -1118,8 +1121,8 @@ impl Args {
         };
         // INPUT-3.5: in QuakeSpasm's look the host's own `default.cfg` covers id1's.
         let files = || -> Result<Reader, Error> {
-            let config = config_path();
-            Ok(host_files(reader()?, look, move || {
+            let config = self.definition.config_path();
+            Ok(host_files(reader()?, look, self.definition, move || {
                 config.as_ref().and_then(|path| std::fs::read(path).ok())
             }))
         };
@@ -1147,6 +1150,10 @@ impl Args {
             read: reader()?,
             rank: ranker()?,
             path_ids: vfs.path_ids(),
+            rules: match self.definition {
+                GameDefinition::Hexen2 => MdlRules::Hexen2,
+                GameDefinition::Quake | GameDefinition::QuakeWorld => MdlRules::Quake,
+            },
         };
         // BSP-19.1: Quake's server spawns from the `.ent` file QuakeSpasm finds, H2-10.4:
         // Hexen II's from uHexen2's, and QuakeWorld's from the lump.
@@ -1618,10 +1625,14 @@ pub(crate) enum Start {
 
 impl Start {
     /// The kept host state for [`LoadOptions::host`] and the console text for
-    /// [`LoadOptions::startup`]: `exec quake.rc` only for a new host that runs it (INPUT-3.7).
-    pub(crate) fn host_and_startup(self) -> (Option<HostState>, Vec<u8>) {
+    /// [`LoadOptions::startup`]: `definition`'s startup script only for a new host that runs
+    /// it (INPUT-3.7, H2-26.1).
+    pub(crate) fn host_and_startup(
+        self,
+        definition: GameDefinition,
+    ) -> (Option<HostState>, Vec<u8>) {
         match self {
-            Self::New(Startup::QuakeRc) => (None, STARTUP.to_vec()),
+            Self::New(Startup::Script) => (None, definition.startup().to_vec()),
             Self::New(Startup::Bare) => (None, Vec::new()),
             Self::Kept(host) => (Some(*host), Vec::new()),
         }
@@ -1658,8 +1669,9 @@ const WARNCMD_ON: &[u8] = b"\ncl_warncmd 1\n";
 /// Whether a new host runs `quake.rc` before its first map's settings are read (INPUT-3.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Startup {
-    /// `exec quake.rc`, as QuakeSpasm's `Host_Init` runs it: the windowed host's.
-    QuakeRc,
+    /// The game's startup script, `exec quake.rc` as QuakeSpasm's `Host_Init` runs it or
+    /// `exec hexen.rc` as uHexen2's does: the windowed host's.
+    Script,
     /// Nothing: a headless run starts from the defaults, as a scenario needs.
     Bare,
 }

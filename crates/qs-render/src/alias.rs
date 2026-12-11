@@ -18,7 +18,7 @@
 //! entity and shaded by the light below it, as GLQuake or QuakeSpasm lights it (REND-13.21).
 
 use qs_client::{DynamicLight, LightColor, PlayerTexture, PoseBlend, SKIN_WIDTH, SkinSource};
-use qs_mdl::mdl::{MDL_EF_ROTATE, MDL_HEADER_SIZE, MDL_VERTEX_NORMALS, Mdl, MdlFrameEntry};
+use qs_mdl::mdl::{IdLimits, MDL_EF_ROTATE, MDL_VERTEX_NORMALS, Mdl, MdlFrameEntry};
 
 use crate::anorm_dots::{R_AVERTEXNORMAL_DOTS, SHADEDOT_QUANT};
 use crate::gpu::EntityPass;
@@ -296,7 +296,8 @@ impl AliasModel {
         palette: &Palette,
         upload: SkinUpload,
     ) -> Result<Self, AliasError> {
-        let mdl = Mdl::read(bytes).map_err(|e| AliasError::Mdl(e.message(name)))?;
+        let mdl = Mdl::read_for(bytes, IdLimits::Checked, upload.rules())
+            .map_err(|e| AliasError::Mdl(e.message(name)))?;
         let header = &mdl.header;
         let texels_of = upload.texels(header.flags);
         let width = usize::try_from(header.skinwidth).unwrap_or(0);
@@ -339,7 +340,8 @@ impl AliasModel {
                 let mdl = &mdl;
                 (0..3).filter_map(move |corner| {
                     let vertex = *triangle.vertindex.get(corner)?;
-                    let t = mdl.stverts.get(vertex)?.t;
+                    // H2-10.8: the texture coordinate by the triangle's own index.
+                    let t = mdl.stverts.get(*triangle.stindex.get(corner)?)?.t;
                     let s = mdl.skin_s(triangle, corner)?;
                     // REND-4.3: the texel's centre over the skin's size.
                     Some(Corner {
@@ -906,7 +908,10 @@ impl Palette {
         let filled = self.filled_colour();
         // A copy of the file from the first skin's type on: `Mod_FloodFillSkin` fills the
         // pixels after it, `skin`, before every skin it uploads.
-        let mut data = bytes.get(MDL_HEADER_SIZE..).unwrap_or_default().to_vec();
+        let mut data = bytes
+            .get(mdl.format.header_size()..)
+            .unwrap_or_default()
+            .to_vec();
         let first = 4..4_usize.saturating_add(size);
         let mut images = Vec::new();
         let mut texels = Vec::new();

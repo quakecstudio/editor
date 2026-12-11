@@ -249,6 +249,33 @@ impl GameDefinition {
             Self::Hexen2 => qs_bsp::BspFormat::Hexen2,
         }
     }
+
+    /// The line `Host_Init` runs before the first map (INPUT-3.7): QuakeSpasm's "`exec
+    /// quake.rc`", and uHexen2's "`Cbuf_InsertText ("exec hexen.rc\n");`" (H2-26.1).
+    pub const fn startup(self) -> &'static [u8] {
+        match self {
+            Self::Quake | Self::QuakeWorld => b"exec quake.rc",
+            Self::Hexen2 => b"exec hexen.rc",
+        }
+    }
+
+    /// The host's own configuration file for the game, in its config directory (INPUT-4.4):
+    /// each game keeps its bindings and settings apart (H2-26.2).
+    pub const fn config_file(self) -> &'static str {
+        match self {
+            Self::Quake => "quakec-engine.cfg",
+            Self::QuakeWorld => "quakec-engine-quakeworld.cfg",
+            Self::Hexen2 => "quakec-engine-hexen2.cfg",
+        }
+    }
+
+    /// [`Self::config_file`] in the host's config directory (`qs-paths`), or none when the
+    /// platform has no such directory.
+    pub(crate) fn config_path(self) -> Option<std::path::PathBuf> {
+        qs_paths::current()
+            .ok()
+            .map(|dirs| dirs.config().join(self.config_file()))
+    }
 }
 
 /// What `--bot-skill` takes (BOT-1.4).

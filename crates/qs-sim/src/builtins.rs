@@ -28,7 +28,7 @@ use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError, ServerState};
 use qs_bsp::{Bsp, BspLoader, Submodel};
-use qs_mdl::mdl::IdLimits;
+use qs_mdl::mdl::{IdLimits, MdlRules};
 use qs_mdl::{Mdl, Sprite};
 
 use crate::collision::{
@@ -330,7 +330,7 @@ impl SimBuiltins {
                 .map(|(mins, maxs)| (mins.map(f32_of), maxs.map(f32_of)))
         } else if game == Game::Hexen2 && name.ends_with(".mdl") {
             (self.files)(name).and_then(|bytes| {
-                Mdl::read_with(&bytes, IdLimits::Unchecked)
+                Mdl::read_for(&bytes, IdLimits::Unchecked, MdlRules::Hexen2)
                     .ok()
                     .map(|mdl| mdl.hexen2_bounds())
             })
