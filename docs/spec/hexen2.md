@@ -2699,3 +2699,12 @@ INPUT-3 and INPUT-4's; these statements say where Hexen II's differ.
   tracks there, `music/Track02.ogg` to `Track17.ogg`, outside `data1`, where no game directory reaches
   them, while the mission pack's are in `portals/music/`. Quake and QuakeWorld read the search
   path only (RRE-3.5).
+- **H2-26.7** Hexen II's `stuffcmds` reads the command line a word at a time
+  (`Cmd_StuffCmds_f`, `engine/h2shared/cmd.c`), not as PHYS-13.13's one string: a word
+  starting with `+` is a command without the `+`, separated from the one before by a space,
+  "`if (com_argv[i][0] != '+') continue;`", and its arguments are the words after it until one
+  starting with `+` or `-`: "`if (com_argv[i][0] == '+' || com_argv[i][0] == '-') { strcat
+  (text, "\n"); --i; break; }`". A `-` inside an argument, as in `+map e1m1-test`, so stays.
+  Each command ends in a line feed, and the text goes before the rest of the buffer; there is
+  no usage check. The mission pack's `hexen.rc` runs it before `menu_main` and `data1`'s after
+  (H2-26.1), so `+_cl_playerclass 1` after `--` sets the class before the first map.

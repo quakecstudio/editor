@@ -16,6 +16,7 @@
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cmd.c, Cmd_List_f, Cmd_AddCommand
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/sv_main.c, SV_Protocol_f
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/host_cmd.c, Host_Changelevel_f, Host_Changelevel2_f, Host_Restart_f, Host_Savegame_f
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/cmd.c, Cmd_StuffCmds_f
 
 //! The console (PHYS-13): id's command buffer and `Cmd_ExecuteString` for text from the console
 //! or the progs' `localcmd`, with one table of commands: `cmd.c`'s, the settings, the commands
@@ -56,6 +57,68 @@ pub(crate) enum ConsoleKind {
 const VIEWSIZE_STEP: f32 = 10.0;
 /// `MAX_ALIAS_NAME` (`WinQuake/cmd.c`).
 const MAX_ALIAS_NAME: usize = 32;
+
+/// The command line's words after the program's name, `com_argv[1..]`, whose `+` commands
+/// `stuffcmds` runs (PHYS-13.13, H2-26.7).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommandLine(Vec<String>);
+
+impl CommandLine {
+    /// The command line of `words`, in order.
+    #[must_use]
+    pub const fn new(words: Vec<String>) -> Self {
+        Self(words)
+    }
+
+    /// The text `Cmd_StuffCmds_f` puts before the buffer for `game`, empty for none.
+    fn commands(&self, game: Game) -> Vec<u8> {
+        match game {
+            Game::Quake | Game::QuakeWorld => self.id_commands(),
+            Game::Hexen2 => self.hexen2_commands(),
+        }
+    }
+
+    /// id's: the words joined by spaces, and from each `+` to the next `+` or `-` character,
+    /// or the end, a line (PHYS-13.13).
+    fn id_commands(&self) -> Vec<u8> {
+        let text = self.0.join(" ");
+        let mut build = Vec::new();
+        let mut rest = text.as_bytes();
+        while let Some(plus) = rest.iter().position(|&c| c == b'+') {
+            let after = rest.get(plus.saturating_add(1)..).unwrap_or_default();
+            let end = after
+                .iter()
+                .position(|&c| c == b'+' || c == b'-')
+                .unwrap_or(after.len());
+            build.extend_from_slice(after.get(..end).unwrap_or_default());
+            build.push(b'\n');
+            rest = after.get(end..).unwrap_or_default();
+        }
+        build
+    }
+
+    /// uHexen2's: each word starting with `+` without it, then each word after it up to the
+    /// next starting with `+` or `-`, separated by spaces, a line each (H2-26.7).
+    fn hexen2_commands(&self) -> Vec<u8> {
+        let mut text = Vec::new();
+        let mut words = self.0.iter().peekable();
+        while let Some(word) = words.next() {
+            let Some(command) = word.strip_prefix('+') else {
+                continue;
+            };
+            if !text.is_empty() {
+                text.push(b' ');
+            }
+            text.extend_from_slice(command.as_bytes());
+            while let Some(argument) = words.next_if(|next| !next.starts_with(['+', '-'])) {
+                text.push(b' ');
+                text.extend_from_slice(argument.as_bytes());
+            }
+            text.push(b'\n');
+        }
+        text
+    }
+}
 
 /// The commands a client's console sends on to the server, `Cmd_ForwardToServer` from a
 /// command run with `cmd_source == src_command` (PHYS-13.4).
@@ -330,7 +393,7 @@ enum Forward {
 pub(crate) enum Flow {
     /// Go on with the next line.
     Next,
-    /// `wait`: the rest waits for the next frame (PHYS-13.2).
+    /// `wait`: the rest waits for the next frame (PHYS-13.12).
     Wait,
     /// A command the host carries out stops the buffer until it has (PHYS-13.6).
     Host(HostCommand),
@@ -711,11 +774,16 @@ impl World {
             "echo" => self.echo(&words),
             "alias" => self.alias(&words),
             "exec" => self.exec(&words),
-            // The preview host starts with no `+` command-line parameters to run.
-            "stuffcmds" if words.argv.len() != 1 => {
+            // PHYS-13.13: QuakeWorld's has no usage check; uHexen2's neither (H2-26.7).
+            "stuffcmds" if words.argv.len() != 1 && self.game() == Game::Quake => {
                 self.print("stuffcmds : execute command line parameters\n");
             }
-            "stuffcmds" => {}
+            "stuffcmds" => {
+                let text = self.command_line.commands(self.game());
+                if !text.is_empty() {
+                    self.insert_text(&text);
+                }
+            }
             "cmd" => self.cmd(&words),
             "name" => self.name(&words),
             "color" if self.game() == qc_progs::Game::QuakeWorld => {
@@ -825,7 +893,7 @@ impl World {
         self.print(text);
     }
 
-    /// `Cmd_Alias_f` (PHYS-13.2): with no name the list; else the alias's text is each
+    /// `Cmd_Alias_f` (PHYS-13.12): with no name the list; else the alias's text is each
     /// argument after the name and a space, then a line feed.
     fn alias(&mut self, words: &Words) {
         let Some(name) = words.argv.get(1) else {
@@ -858,7 +926,7 @@ impl World {
         }
     }
 
-    /// `Cmd_Exec_f` (PHYS-13.2): the file's text goes before the rest of the buffer.
+    /// `Cmd_Exec_f` (PHYS-13.12): the file's text goes before the rest of the buffer.
     fn exec(&mut self, words: &Words) {
         let [_, file] = words.argv.as_slice() else {
             self.print("exec <filename> : execute a script file\n");

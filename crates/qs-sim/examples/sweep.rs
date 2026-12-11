@@ -17,7 +17,7 @@ use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::localization::{Localization, RRE_LOC_FILE};
 use qs_sim::protocol::ProtocolVersion;
 use qs_sim::rerelease::{BuiltinTable, patch_builtins};
-use qs_sim::{LoadOptions, SaveError, SaveGame, UserCmd, World};
+use qs_sim::{CommandLine, LoadOptions, SaveError, SaveGame, UserCmd, World};
 use qs_vfs::{LoadedFile, StdFs, Vfs};
 
 /// The frame the host runs at, `sys_ticrate`'s 0.05 doubled to the 0.1 a frame can last.
@@ -140,6 +140,7 @@ fn run(
         settings: Vec::new(),
         protocol: ProtocolVersion::default(),
         startup: Vec::new(),
+        command_line: CommandLine::default(),
         room: qs_sim::Room::default(),
         maxplayers: qs_sim::MaxPlayers::SINGLE,
         profile: qs_sim::EngineProfile::Id,

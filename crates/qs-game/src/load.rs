@@ -1217,6 +1217,8 @@ impl Args {
                 qs_sim::Cheats::Refused
             },
             startup,
+            // PHYS-13.13: the words `stuffcmds` reads.
+            command_line: qs_sim::CommandLine::new(engine.clone()),
             // EDICT-1.10, LIMIT-6.3: the game has id's limits.
             room: Room::default(),
             maxplayers,

@@ -1106,3 +1106,24 @@ fn hexen2_a_temporary_edict_taken_over_is_unlinked() {
     assert!(!run.world.linked(2));
     assert!(run.world.linked(3));
 }
+
+// spec H2-26.7: the startup text's stuffcmds runs the command line's `+_cl_playerclass 3`
+// after a `default.cfg` set the class to 0, and uHexen2's has no usage check
+#[test]
+fn hexen2_stuffcmds_sets_the_class_from_the_command_line() {
+    let options = LoadOptions {
+        startup: b"_cl_playerclass 0\nstuffcmds\n".to_vec(),
+        command_line: crate::CommandLine::new(
+            ["-portals", "+_cl_playerclass", "3"]
+                .map(str::to_owned)
+                .to_vec(),
+        ),
+        ..LoadOptions::default()
+    };
+    let mut run = hexen2_with(&hexen2_ledge(), "", "", Vec::new(), options);
+    assert_eq!(run.world.setting("_cl_playerclass"), Some(3.0));
+    run.world.console("stuffcmds now\n");
+    let progs = qc_progs::Progs::read_with(&run.progs, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    run.world.execute_console(&progs);
+    assert!(run.world.take_console_output().is_empty());
+}

@@ -43,7 +43,7 @@ use crate::ZERO;
 use crate::builtins::{self, ModelFiles, SimBuiltins, SimCall};
 use crate::client::UserCmd;
 use crate::clients::{ClientId, ConnectParms, MaxPlayers, NUM_SPAWN_PARMS, SlotKind};
-use crate::console::ConsoleKind;
+use crate::console::{CommandLine, ConsoleKind};
 use crate::debug::Debugger;
 use crate::host_commands::{COLOR_MASK, COLOR_SHIFT, ClientStage, KickBy, SignonCommand, Words};
 use crate::input::Button;
@@ -178,8 +178,10 @@ pub struct World {
     pub(crate) pending_host: Option<HostCommand>,
     /// The client's commands the console met, in order, waiting for the host (CON-6.1).
     pub(crate) client_commands: Vec<ClientCommand>,
-    /// The console's aliases, newest first (PHYS-13.2).
+    /// The console's aliases, newest first (PHYS-13.12).
     pub(crate) aliases: Vec<(String, String)>,
+    /// [`LoadOptions::command_line`].
+    pub(crate) command_line: CommandLine,
     /// The search path the host gave, for `path` (PHYS-13.7).
     pub(crate) search_path: Vec<String>,
     /// [`LoadOptions::packed_files`].
@@ -269,6 +271,8 @@ pub struct LoadOptions {
     /// Console text a new host runs before the map's settings are read, as QuakeSpasm's
     /// `Host_Init` runs `exec quake.rc` before the first map (INPUT-3.7); empty for none.
     pub startup: Vec<u8>,
+    /// The host's command line, whose `+` commands `stuffcmds` runs (PHYS-13.13).
+    pub command_line: CommandLine,
     /// Room past id's limits for counting a map that passes them: more edicts (EDICT-1.10) and
     /// longer precache lists (LIMIT-6.3); id's by default.
     pub room: Room,
@@ -794,6 +798,7 @@ impl World {
             local_consoles: BTreeMap::new(),
             client_commands: Vec::new(),
             aliases,
+            command_line: options.command_line,
             search_path: options.search_path,
             packed_files: options.packed_files,
             carried,

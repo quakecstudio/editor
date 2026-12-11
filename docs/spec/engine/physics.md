@@ -477,21 +477,12 @@ host: a client and a server in one process (`cmd_source == src_command`).
   at a line feed, or at a `;` when the `"` counted from the start of the buffer are even (a
   `;` inside a quoted string does not end it). `Cmd_ExecuteString` splits the line with
   `Cmd_TokenizeString` (PHYS-11.1) and does nothing with no words; else the first word, ASCII
-  case-insensitively, names a command; failing that an alias (PHYS-13.2); failing that a
+  case-insensitively, names a command; failing that an alias (PHYS-13.12); failing that a
   setting (PHYS-13.3). The commands are `cmd.c`'s (`stuffcmds`, `exec`, `echo`, `alias`, `cmd`,
   `wait`), `Host_InitCommands`' and `ED_Init`'s and `COM_Init`'s debug prints. `echo` prints
   each argument and a space, then a line feed.
-- **PHYS-13.2** `wait` stops the buffer after its line; the rest runs in the next frame.
-  `alias` with no name prints "Current alias commands:" and `<name> : <text>` for each, the
-  newest first; with a name of 32 bytes or more it prints "Alias name is too long"; else the
-  alias's text is each argument after the name followed by a space, then a line feed, replacing
-  the text of an alias of exactly that name (`strcmp`) or added first. An alias runs by putting
-  its text before the rest of the buffer (`Cbuf_InsertText`), and is found ASCII
-  case-insensitively. `exec <file>` prints "couldn't exec `<file>`" when the file is not found,
-  else "execing `<file>`" and puts the file's text before the rest of the buffer; with other
-  than one argument it prints its usage, "exec <filename> : execute a script file".
-  `stuffcmds` with an argument prints "stuffcmds : execute command line parameters"; alone it
-  runs the command line's `+` commands, of which the preview host has none.
+- **PHYS-13.2** **Withdrawn** 2026-12-11: it said the preview host has no command-line `+`
+  commands for `stuffcmds` to run; replaced by PHYS-13.12 and PHYS-13.13.
 - **PHYS-13.3** A first word that is no command or alias names a setting by its exact name
   (`Q_strcmp`): alone it prints `"<name>" is "<text>"`, with arguments the first becomes its
   text. A word that is none of these prints `Unknown command "<word>"`.
@@ -551,6 +542,25 @@ host: a client and a server in one process (`cmd_source == src_command`).
   `viewmodel`, `viewframe`, `viewnext`, `viewprev` and `mcache` are not part of the preview
   host, which has no remote server, and print `Unknown command`. The demo commands are
   CLIENT-10's.
+- **PHYS-13.12** `wait` stops the buffer after its line; the rest runs in the next frame.
+  `alias` with no name prints "Current alias commands:" and `<name> : <text>` for each, the
+  newest first; with a name of 32 bytes or more it prints "Alias name is too long"; else the
+  alias's text is each argument after the name followed by a space, then a line feed, replacing
+  the text of an alias of exactly that name (`strcmp`) or added first. An alias runs by putting
+  its text before the rest of the buffer (`Cbuf_InsertText`), and is found ASCII
+  case-insensitively. `exec <file>` prints "couldn't exec `<file>`" when the file is not found,
+  else "execing `<file>`" and puts the file's text before the rest of the buffer; with other
+  than one argument it prints its usage, "exec <filename> : execute a script file".
+- **PHYS-13.13** `stuffcmds` runs the command line's `+` commands (`Cmd_StuffCmds_f`,
+  `WinQuake/cmd.c`): the words after the program's name are joined with a space between each,
+  and from each `+` to the next `+` or `-` character, or the end, is a line of the text put
+  before the rest of the buffer: "`for (j=i ; (text[j] != '+') && (text[j] != '-') && (text[j]
+  != 0) ; j++)`". A `-` inside a command's argument so ends it. WinQuake's prints
+  "stuffcmds : execute command line parameters" and runs nothing when given an argument;
+  QuakeWorld's (`QW/client/cmd.c`) has no such check. The preview host's command line is its
+  engine words: `--basedir`, `--game`, `--rogue` and `--hipnotic` as `-basedir`, `-game`,
+  `-rogue` and `-hipnotic`, then the words after `--`; the map it starts on is the host's own
+  (INPUT-3.7).
 
 ## Constants
 
