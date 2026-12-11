@@ -603,10 +603,68 @@ pub(crate) const NO_LIGHTMAP: [f32; 2] = [-1.0, -1.0];
 pub enum Surface {
     /// Its texture darkened by its lightmap (REND-1).
     Lit,
-    /// Turbulent: water, slime, lava and teleporters, rippling (REND-2.2).
-    Turbulent,
+    /// Turbulent: water, slime, lava and teleporters, rippling (REND-2.2), blended or not.
+    Turbulent(Liquid),
     /// The sky's two scrolling layers (REND-2.3).
     Sky,
+}
+
+impl Surface {
+    /// Whether it is drawn the way `other` is, a liquid's blend aside.
+    #[must_use]
+    pub const fn drawn_as(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Lit, Self::Lit)
+            | (Self::Sky, Self::Sky)
+            | (Self::Turbulent(_), Self::Turbulent(_)) => true,
+            (Self::Lit | Self::Turbulent(_) | Self::Sky, _) => false,
+        }
+    }
+}
+
+/// How a liquid is drawn over the scene.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Liquid {
+    /// Blended at `r_wateralpha` (REND-9.1).
+    Blended,
+    /// At its full alpha whatever `r_wateralpha` is: Hexen II's but two (H2-22.14).
+    Opaque,
+}
+
+/// Which liquids a game blends at `r_wateralpha`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Liquids {
+    /// Quake's: every one (REND-9.1).
+    #[default]
+    Quake,
+    /// Hexen II's: only `*rtex078` and `*lowlight`, uHexen2's `SURF_TRANSLUCENT` (H2-22.14).
+    Hexen2,
+}
+
+/// The names, from their start and in any case, of the textures uHexen2's `Mod_SetDrawingFlags`
+/// marks `SURF_TRANSLUCENT`: "`!q_strncasecmp(out->texinfo->texture->name,"*rtex078",8) ||
+/// !q_strncasecmp(out->texinfo->texture->name,"*lowlight",9)`" (H2-22.14).
+const HEXEN2_BLENDED_LIQUIDS: [&[u8]; 2] = [b"*rtex078", b"*lowlight"];
+
+impl Liquids {
+    /// How a liquid of the texture `name` is drawn.
+    #[must_use]
+    pub fn liquid(self, name: &[u8]) -> Liquid {
+        match self {
+            Self::Quake => Liquid::Blended,
+            Self::Hexen2 => {
+                let blended = HEXEN2_BLENDED_LIQUIDS.iter().any(|prefix| {
+                    name.get(..prefix.len())
+                        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+                });
+                if blended {
+                    Liquid::Blended
+                } else {
+                    Liquid::Opaque
+                }
+            }
+        }
+    }
 }
 
 /// A texture's frames (REND-2.1): `anim_total`, `anim_min`, `anim_max` and the next frame's
@@ -873,6 +931,8 @@ pub struct MeshBuilder<'p> {
     world_water: Option<LitWater>,
     /// The world's light data (REND-13.20).
     world_light: Option<Vec<u8>>,
+    /// Which liquids are blended (REND-9.1, H2-22.14).
+    liquids: Liquids,
 }
 
 impl<'p> MeshBuilder<'p> {
@@ -894,7 +954,15 @@ impl<'p> MeshBuilder<'p> {
             models: Vec::new(),
             world_water: None,
             world_light: None,
+            liquids: Liquids::Quake,
         }
+    }
+
+    /// The builder with `liquids`' liquids blended (H2-22.14).
+    #[must_use]
+    pub const fn with_liquids(mut self, liquids: Liquids) -> Self {
+        self.liquids = liquids;
+        self
     }
 
     /// Adds `bsp`'s textures and each of `placements`' models of it (REND-1, REND-2). The
@@ -978,7 +1046,8 @@ impl<'p> MeshBuilder<'p> {
                 } else if face.flags & SURF_DRAWSKY != 0 {
                     Surface::Sky
                 } else if face.flags & SURF_DRAWTURB != 0 {
-                    Surface::Turbulent
+                    let name = found.map_or(&[][..], |(_, texture)| texture.name.as_slice());
+                    Surface::Turbulent(self.liquids.liquid(name))
                 } else {
                     Surface::Lit
                 };
@@ -987,7 +1056,7 @@ impl<'p> MeshBuilder<'p> {
                 // `GL_CreateSurfaceLightmap` skips only `SURF_DRAWTILED`.
                 let lightmapped = match surface {
                     Surface::Lit => found.is_some(),
-                    Surface::Turbulent => face.flags & SURF_DRAWTILED == 0,
+                    Surface::Turbulent(_) => face.flags & SURF_DRAWTILED == 0,
                     Surface::Sky => false,
                 };
                 let place = match placed.get(number).copied().flatten() {
@@ -1170,7 +1239,7 @@ impl Polygon {
                 Surface::Lit => self.shifted([s / self.size[0], t / self.size[1]]),
                 // REND-2.2: the raw dot products, without the offset; REND-1.17: a liquid
                 // `BuildSurfaceDisplayList` builds, with a lightmap, shifted.
-                Surface::Turbulent => {
+                Surface::Turbulent(_) => {
                     let raw = [s - self.texinfo.vecs[0][3], t - self.texinfo.vecs[1][3]];
                     match self.place {
                         Some(_) => self.shifted(raw),
@@ -1181,7 +1250,7 @@ impl Polygon {
                 Surface::Sky => [0.0, 0.0],
             };
             let place = match (self.surface, water) {
-                (Surface::Turbulent, LitWater::Unlit) => None,
+                (Surface::Turbulent(_), LitWater::Unlit) => None,
                 _ => self.place,
             };
             let light = match place {
@@ -1195,7 +1264,7 @@ impl Polygon {
                         + LIGHTMAP_TEXEL / 2.0)
                         / (height * LIGHTMAP_TEXEL),
                 ],
-                None if self.surface == Surface::Turbulent => NO_LIGHTMAP,
+                None if self.surface.drawn_as(Surface::Turbulent(Liquid::Blended)) => NO_LIGHTMAP,
                 // The full-bright texel's centre.
                 None => [0.5 / width, 0.5 / height],
             };

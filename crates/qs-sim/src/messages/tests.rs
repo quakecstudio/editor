@@ -14,6 +14,7 @@ use crate::world::tests::{player_from, player_progs, player_with_options};
 use qc_builtins::localization::Localization;
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
+use qs_bytes::crc::crc_block;
 
 use super::{Message, NET_MAX_DATAGRAM, NET_MAX_MSGLEN, Vis};
 use crate::UserCmd;
@@ -427,7 +428,7 @@ fn the_serverinfo_names_the_game() {
     let source = "void() worldspawn = { precache_sound(\"misc/a.wav\"); \
         self.message = \"Hello\"; self.sounds = 4; };\n";
     let progs = compile(source);
-    let file_crc = qs_bytes::crc::crc_block(&progs);
+    let file_crc = crc_block(&progs);
     let header_crc = Progs::read_with(&progs, qc_progs::ReadOptions::UNCHECKED)
         .unwrap()
         .header()

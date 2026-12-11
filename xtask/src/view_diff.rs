@@ -163,7 +163,7 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
             let frames = compare_frames(&read(Side::Id)?, &read(Side::Host)?);
             let (verdict, text) = match frames {
                 Ok(frame) => {
-                    let fits = frame.fits(shot_tolerance(shot, tolerance));
+                    let fits = frame.fits(game.shot_tolerance(shot, tolerance));
                     (
                         fits,
                         format!(
@@ -230,16 +230,6 @@ fn absolute(engine: &[String]) -> Result<Vec<String>, String> {
 /// view and the console down over it (VIEWDIFF-5.7).
 const SHOTS: [&str; 4] = ["ahead", "behind", "menu", "console"];
 
-/// The tolerances a shot is held to: the menu's and the console's own, the map's for the view
-/// (VIEWDIFF-5.2, VIEWDIFF-5.5).
-fn shot_tolerance(shot: &str, map: Tolerance) -> Tolerance {
-    match shot {
-        "menu" => MENU_TOLERANCE,
-        "console" => CONSOLE_TOLERANCE,
-        _ => map,
-    }
-}
-
 /// The frames both consoles take to come down to half the 240-line frame, so the shot compares
 /// them at rest (VIEWDIFF-5.7): id's slides 120 lines at `scr_conspeed`'s 300 a second in
 /// 0.4 s (CON-3.1), the host's at QuakeSpasm's 300 times 240/600, 120 a second, in 1 s
@@ -261,6 +251,23 @@ const MENU_TOLERANCE: Tolerance = Tolerance {
 const CONSOLE_TOLERANCE: Tolerance = Tolerance {
     frame: 22.0,
     brightness: 0.3,
+    sound: 0.0,
+};
+/// Hexen II's menu's shot's tolerances (VIEWDIFF-7.4): the host fades the view with the GL
+/// build's gold (H2-27.13), the oracle with the software build's `tinttab2.lmp`; on the 42
+/// maps of `data1` the shot measured differences of 4.0 to 14.9 and brightnesses of 0.91 to
+/// 1.17.
+const HEXEN2_MENU_TOLERANCE: Tolerance = Tolerance {
+    frame: 16.0,
+    brightness: 0.2,
+    sound: 0.0,
+};
+/// Hexen II's console's shot's tolerances (VIEWDIFF-7.4): the host draws the console as
+/// Quake's (VIEWDIFF-5.5) over Hexen II's darker background, which the view behind it lightens
+/// more; differences of 7.8 to 22.5 and brightnesses of 0.83 to 1.45 were measured.
+const HEXEN2_CONSOLE_TOLERANCE: Tolerance = Tolerance {
+    frame: 24.0,
+    brightness: 0.5,
     sound: 0.0,
 };
 
@@ -358,6 +365,18 @@ enum ViewGame {
 }
 
 impl ViewGame {
+    /// The tolerances a shot is held to: the menu's and the console's own, by the game, the
+    /// map's for the view (VIEWDIFF-5.2, VIEWDIFF-5.5, VIEWDIFF-7.4).
+    fn shot_tolerance(self, shot: &str, map: Tolerance) -> Tolerance {
+        match (shot, self) {
+            ("menu", Self::Quake) => MENU_TOLERANCE,
+            ("console", Self::Quake) => CONSOLE_TOLERANCE,
+            ("menu", Self::Hexen2) => HEXEN2_MENU_TOLERANCE,
+            ("console", Self::Hexen2) => HEXEN2_CONSOLE_TOLERANCE,
+            _ => map,
+        }
+    }
+
     /// The oracle program that plays the game.
     fn oracle(self, oracles: &Oracles<'_>) -> PathBuf {
         match self {
@@ -411,7 +430,7 @@ impl ViewGame {
 
     /// The origin and yaw of `map`'s first `info_player_start`, read through the game's search
     /// path for the engine words (VIEWDIFF-5.7, VIEWDIFF-7.2), and whether a monster stands in
-    /// earshot of it (VIEWDIFF-5.3).
+    /// earshot of it (VIEWDIFF-5.3) or a rider rides the level (VIEWDIFF-7.5).
     fn player_start(self, engine: &[String], map: &str) -> Result<(([f32; 3], f32), bool), String> {
         let (vfs, format) = match self {
             Self::Quake => (Vfs::new(StdFs, engine, "."), qs_bsp::BspFormat::Quake),
@@ -428,9 +447,33 @@ impl ViewGame {
             .map_err(|e| e.message(&name))?;
         let text = String::from_utf8_lossy(bsp.entities()).into_owned();
         let start = start_of(&text).ok_or_else(|| format!("{name} has no info_player_start"))?;
-        Ok((start, monster_near(&text, start.0)))
+        Ok((start, monster_near(&text, start.0) || self.rider_in(&text)))
+    }
+
+    /// Whether a Hexen II rider is in the entity text `text`: each rides the level along its
+    /// `rider_path`s, into earshot of any start (VIEWDIFF-7.5). Quake has none.
+    fn rider_in(self, text: &str) -> bool {
+        match self {
+            Self::Quake => false,
+            Self::Hexen2 => entities(text).any(|pairs| {
+                pairs.chunks(2).any(|pair| {
+                    pair.first() == Some(&"classname")
+                        && pair
+                            .get(1)
+                            .is_some_and(|class| HEXEN2_RIDERS.contains(class))
+                })
+            }),
+        }
     }
 }
+
+/// Hexen II's four riders, the bosses that ride the level (VIEWDIFF-7.5).
+const HEXEN2_RIDERS: [&str; 4] = [
+    "rider_famine",
+    "rider_death",
+    "rider_pestilence",
+    "rider_war",
+];
 
 /// The engine word that names the base folder.
 const BASEDIR: &str = "-basedir";

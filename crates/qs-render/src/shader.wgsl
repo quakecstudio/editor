@@ -60,7 +60,7 @@ const SKY_NEGATIVE: f32 = 0.0;
 const SKY_LEVEL: f32 = 0.0;
 // REND-14.2: `depth.z` above this when a brush entity's alpha is its own, not the default.
 const NO_OWN_ALPHA: f32 = 0.0;
-// H2-22.6: `depth.w` at or above this is Hexen II's light given a brush entity's faces in place
+// H2-22.14: `depth.w` at or above this is Hexen II's light given a brush entity's faces in place
 // of their lightmaps; below it, the lightmaps.
 const GIVEN_LIGHT: f32 = 0.0;
 // Every surface is drawn opaque: the sky's alpha layer is blended in the shader (REND-2.3).
@@ -148,7 +148,7 @@ fn fogged(colour: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 // The model's matrix: where a brush entity stands now (REND-1.9); the world's moves nothing.
 // Then its depth bias in `depth.x`: Ironwail's `gl_Position.z += ZBIAS` for a brush entity
 // (REND-1.16), 0 for the world, which only its lit faces take; its alpha in `depth.y` and
-// whether it is its own in `depth.z` (REND-14.2); Hexen II's given light in `depth.w` (H2-22.6).
+// whether it is its own in `depth.z` (REND-14.2); Hexen II's given light in `depth.w` (H2-22.14).
 struct Model {
     matrix: mat4x4<f32>,
     depth: vec4<f32>,
@@ -206,7 +206,7 @@ fn fragment(input: Out) -> @location(0) vec4<f32> {
         discard;
     }
     var light = textureSample(lightmap, lightmap_sampler, input.light).rgb * view.look.x;
-    // H2-22.6: "`glColor4f_fp(intensity, intensity, intensity, alpha_val)`" under
+    // H2-22.14: "`glColor4f_fp(intensity, intensity, intensity, alpha_val)`" under
     // `GL_MODULATE`, with no lightmap.
     if (model.depth.w >= GIVEN_LIGHT) {
         light = vec3<f32>(model.depth.w);
@@ -220,12 +220,8 @@ fn fragment(input: Out) -> @location(0) vec4<f32> {
 
 // REND-2.2: `(s + 8 sin(t*0.125 + realtime)) / 64`, and t the same way round; REND-2.7: lit
 // water darkened by its lightmap as a lit face is (REND-1.7, REND-13.19), unlit water's light
-// coordinates below 0; REND-9.1: blended over the scene with the water alpha.
-@fragment
-fn turbulent(input: Out) -> @location(0) vec4<f32> {
-    if off_rows(input.clip) {
-        discard;
-    }
+// coordinates below 0.
+fn liquid_colour(input: Out) -> vec3<f32> {
     let time = view.eye_time.w;
     let st = input.texture;
     let s = (st.x + TURB_AMPLITUDE * sin(st.y * TURB_FREQUENCY + time)) / TURB_TILE;
@@ -235,17 +231,39 @@ fn turbulent(input: Out) -> @location(0) vec4<f32> {
     if (input.light.x >= LIGHTMAP_START && view.look.z > UNLIT) {
         colour = clamp(colour * light, vec3<f32>(0.0), vec3<f32>(1.0));
     }
-    // H2-22.6: a Hexen II brush entity's water is modulated by its given light.
+    // H2-22.14: a Hexen II brush entity's water is modulated by its given light.
     if (model.depth.w >= GIVEN_LIGHT) {
         colour = colour * model.depth.w;
     }
-    // REND-14.2: `GL_WaterAlphaForEntitySurface`, the entity's alpha unless it is the
-    // default, then the water's.
+    return corrected(fogged(colour, input.world));
+}
+
+// REND-9.1: a liquid blended over the scene with the water alpha; REND-14.2:
+// `GL_WaterAlphaForEntitySurface`, the entity's alpha unless it is the default, then the water's.
+@fragment
+fn turbulent(input: Out) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
     var alpha = view.params.x;
     if (model.depth.z > NO_OWN_ALPHA) {
         alpha = model.depth.y;
     }
-    return vec4<f32>(corrected(fogged(colour, input.world)), alpha);
+    return vec4<f32>(liquid_colour(input), alpha);
+}
+
+// H2-22.14: a Hexen II liquid uHexen2 does not mark `SURF_TRANSLUCENT`, at "`glColor4f_fp
+// (1,1,1,1)`" whatever `r_wateralpha` is; a brush entity's own alpha still (H2-22.14).
+@fragment
+fn liquid(input: Out) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
+    var alpha = OPAQUE;
+    if (model.depth.z > NO_OWN_ALPHA) {
+        alpha = model.depth.y;
+    }
+    return vec4<f32>(liquid_colour(input), alpha);
 }
 
 // REND-2.3: the solid layer scrolling under the alpha layer, both seen from the eye, or

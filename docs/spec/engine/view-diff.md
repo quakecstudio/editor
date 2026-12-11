@@ -236,9 +236,36 @@ The other ports run at their defaults and stay within VIEWDIFF-5's
   pack's are named with `--map` and `-portals`. A route's start is read through Hexen II's search
   path (H2-8) from its BSP's 80-byte models (H2-10.1). Hexen II's tolerances are a table of their
   own, between the `view-diff hexen2` markers below, read as VIEWDIFF-5.2 reads Quake's.
+- **VIEWDIFF-7.4** A run moves an open menu a frame at each of its frames, as uHexen2's `M_Draw`
+  scrolls its titles in each frame it draws (H2-27.2), and a shot draws the menu where it is
+  without moving it. Hexen II's menu's and console's shots are held to tolerances of their own,
+  not Quake's (VIEWDIFF-5.5): the host fades the view behind the menu with the GL build's gold
+  and specks (H2-27.13), where the software oracle blends it through `gfx/tinttab2.lmp`, and draws
+  the console in QuakeSpasm's look (VIEWDIFF-5.5) over `gfx/menu/conback.lmp` (H2-23.10), where
+  the oracle draws it opaque. The menu's shot fits within a difference of 16 and a brightness
+  within 0.2 of 1, the console's within 24 and 0.5. On the 42 maps of `data1`, on macOS
+  (2026-12-11), the menu measured differences of 4.0 to 14.9 at brightnesses of 0.91 to 1.17,
+  and the console 7.8 to 22.5 at 0.83 to 1.45. They catch a menu or console not drawn or drawn
+  in the wrong place (H2-27.12 moved the menu 20 lines up), which the menu's own tests pin.
+- **VIEWDIFF-7.5** A Hexen II map with a rider anywhere in it, an entity of class
+  `rider_famine`, `rider_death`, `rider_pestilence` or `rider_war`, has its sound not compared,
+  its frames still are, as VIEWDIFF-5.3 does for a monster in earshot: a rider rides the level
+  along its `rider_path` points, so it comes into earshot of a start it is placed far from
+  (meso9's `rider_death` stands 1569 units from the start, its path points 173), and its sounds
+  fall at another time in each engine, which start at different frames (VIEWDIFF-5.3). On
+  rider1a, Famine's level, the sound measured 0.37.
 
 <!-- view-diff hexen2 -->
 | Map | Frame | Brightness | Sound | Why |
 | --- | --- | --- | --- | --- |
 | `*` | 6 | 0.15 | 0.35 | |
+| `demo3` | 8 | 0.15 | 0.35 | the ahead shot looks down a long corridor, id's software engine point-sampled and ours filtered `GL_LINEAR` (REND-3.3) (6.62 measured) |
+| `village1` | 6 | 0.3 | 0.35 | the behind shot looks at doors with `abslight` 0.3, which uHexen2's software build lights from `blocklights = (255-abslight)<<VID_CBITS`, about 0.62 of full, and the GL build, as ours, at 0.3 (H2-22.14; 0.717 measured) |
+| `rider1a` | 12 | 0.25 | 0.35 | Famine's level flashes red at another time in each, frames 174 to 204 in the oracle and 210 to 216 in ours (9.37 and 0.813 measured) |
+| `meso5` | 10 | 0.15 | 0.35 | a monster stands in the ahead shot's doorway, moving at another time in each (VIEWDIFF-5.3; 8.17 measured) |
+| `meso9` | 10 | 0.15 | 0.35 | the behind shot looks at lava, warped by the software build's `D_DrawTurbulent8Span` and by ours as the GL build's (7.94 measured) |
+| `egypt3` | 14 | 0.15 | 0.35 | the behind shot looks at a `light_torch_eqypt`'s glow, which the GL build and ours draw (H2-22.11) and the software build does not (11.18 measured) |
+| `romeric6` | 8 | 0.15 | 0.35 | the ahead shot looks along a floor, point-sampled in the oracle and filtered in ours (REND-3.3; 7.11 measured) |
+| `romeric7` | 18 | 0.5 | 0.35 | the player is hurt at the start and the damage flash falls at another time in each (15.92 and 0.547 ahead, 11.82 behind measured) |
+| `ravdm4` | 10 | 0.15 | 0.35 | the ahead shot looks at a floor decal, point-sampled in the oracle and filtered in ours (REND-3.3; 8.13 measured) |
 <!-- /view-diff hexen2 -->

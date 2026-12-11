@@ -267,6 +267,14 @@ impl GameDefinition {
         }
     }
 
+    /// Which liquids it blends at `r_wateralpha`: Quake's every one, Hexen II's two (H2-22.14).
+    pub const fn liquids(self) -> qs_render::Liquids {
+        match self {
+            Self::Quake | Self::QuakeWorld => qs_render::Liquids::Quake,
+            Self::Hexen2 => qs_render::Liquids::Hexen2,
+        }
+    }
+
     /// The line `Host_Init` runs before the first map (INPUT-3.7): QuakeSpasm's "`exec
     /// quake.rc`", and uHexen2's "`Cbuf_InsertText ("exec hexen.rc\n");`" (H2-26.1).
     pub const fn startup(self) -> &'static [u8] {

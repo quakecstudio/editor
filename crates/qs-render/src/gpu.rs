@@ -17,8 +17,8 @@ use crate::alias::AliasVertex;
 use crate::hexen2::{ClassKey, GlowVertex, SkinBlend};
 use crate::look::Look;
 use crate::mesh::{
-    Animation, Batch, Image, LightmapPatch, LitWater, MapMesh, ModelIndex, Surface, TextureIndex,
-    frame, mip_levels,
+    Animation, Batch, Image, LightmapPatch, Liquid, LitWater, MapMesh, ModelIndex, Surface,
+    TextureIndex, frame, mip_levels,
 };
 use crate::particles::{ParticleFrame, ParticleVertex, particle_texture};
 use crate::skybox::Skybox;
@@ -106,7 +106,7 @@ const DECAL_BIAS: wgpu::DepthBiasState = wgpu::DepthBiasState {
 /// A map's buffers, textures and pipeline, kept in egui's callback resources.
 pub struct MapRenderer {
     /// The pipelines of lit, turbulent and sky surfaces.
-    pipelines: [RenderPipeline; 3],
+    pipelines: [RenderPipeline; 4],
     /// The lit surfaces of a brush entity with an alpha below 1 (REND-14.2).
     lit_alpha_pipeline: RenderPipeline,
     vertices: Buffer,
@@ -329,7 +329,7 @@ pub struct ModelPlacement {
     /// Its entity's alpha, `None` for `ENTALPHA_DEFAULT` (REND-14.2).
     pub alpha: Option<f32>,
     /// Hexen II's light given its faces in place of their lightmaps, `None` for the
-    /// lightmaps (H2-22.6).
+    /// lightmaps (H2-22.14).
     pub light: Option<f32>,
 }
 
@@ -621,12 +621,22 @@ pub struct Assets<'a> {
     pub skybox: Option<&'a Skybox>,
 }
 
+/// The lit surfaces' pipeline, an index into [`MapRenderer`]'s pipelines.
+const LIT_PIPELINE: usize = 0;
+/// The blended liquids' pipeline, at the water's alpha (REND-9.1).
+const BLENDED_LIQUID_PIPELINE: usize = 1;
+/// The sky's pipeline.
+const SKY_PIPELINE: usize = 2;
+/// The opaque liquids' pipeline, Hexen II's liquids but two (H2-22.14).
+const OPAQUE_LIQUID_PIPELINE: usize = 3;
+
 /// The pipeline of each kind of surface, an index into [`MapRenderer`]'s pipelines.
 const fn pipeline_of(surface: Surface) -> usize {
     match surface {
-        Surface::Lit => 0,
-        Surface::Turbulent => 1,
-        Surface::Sky => 2,
+        Surface::Lit => LIT_PIPELINE,
+        Surface::Turbulent(Liquid::Blended) => BLENDED_LIQUID_PIPELINE,
+        Surface::Sky => SKY_PIPELINE,
+        Surface::Turbulent(Liquid::Opaque) => OPAQUE_LIQUID_PIPELINE,
     }
 }
 
@@ -845,6 +855,7 @@ impl MapRenderer {
             pipeline(("lit_vertex", &world_vertex), "fragment", Pass::Opaque),
             pipeline(world, "turbulent", Pass::Blended),
             pipeline(world, "sky", Pass::Opaque),
+            pipeline(world, "liquid", Pass::Blended),
         ];
         let alias_pipeline = pipeline(
             ("alias_vertex", &alias_vertex),
@@ -1362,8 +1373,11 @@ impl MapRenderer {
             }
         };
         weapon(pass, EntityPass::Opaque);
-        // REND-9.1: the water after everything else, blended.
-        self.draw_world(pass, time, (Surface::Turbulent, EntityPass::Opaque));
+        // REND-9.1: the water after everything else, blended; H2-22.14: Hexen II's liquids
+        // not blended in the same pass, at their full alpha.
+        for liquid in [Liquid::Opaque, Liquid::Blended] {
+            self.draw_world(pass, time, (Surface::Turbulent(liquid), EntityPass::Opaque));
+        }
         // REND-14.1: "R_DrawEntitiesOnList (true)", the entities with an alpha, after the water.
         self.draw_world(pass, time, (Surface::Lit, EntityPass::Alpha));
         self.draw_alias(pass, (&self.alias, &self.alias_draws), EntityPass::Alpha);
@@ -1395,7 +1409,7 @@ impl MapRenderer {
                     .get(batch.model.get())
                     .copied()
                     .unwrap_or_default(),
-                Surface::Turbulent | Surface::Sky => EntityPass::Opaque,
+                Surface::Turbulent(_) | Surface::Sky => EntityPass::Opaque,
             };
             if model_pass != entity_pass {
                 continue;
@@ -1549,7 +1563,7 @@ impl MapRenderer {
 /// `Fog_SetupFrame`: `glFogf (GL_FOG_DENSITY, Fog_GetDensity () / 64.0)` (REND-10.4).
 const REND_FOG_DENSITY_SCALE: f32 = 64.0;
 
-/// `model.depth.w` for a model lit by its lightmaps: below any given light (H2-22.6).
+/// `model.depth.w` for a model lit by its lightmaps: below any given light (H2-22.14).
 const LIGHTMAPPED: f32 = -1.0;
 
 /// Each placement at its [`MODEL_STRIDE`]: its matrix column by column, then its depth bias,
@@ -2296,7 +2310,7 @@ mod tests {
     use crate::hexen2::SkinBlend;
     use crate::look::Look;
     use crate::mesh::tests::{MapSpec, bsp, palette, samples};
-    use crate::mesh::{Image, LightmapPatch, LitWater, MeshBuilder, Placement};
+    use crate::mesh::{Image, LightmapPatch, Liquids, LitWater, MeshBuilder, Placement};
     use crate::particles::{ParticleFrame, ParticleVertex};
     use crate::picture::tests::{TgaSpec, solid, tga};
     use crate::skybox::Skybox;
@@ -2666,7 +2680,7 @@ mod tests {
         let bytes = model_bytes(&[ModelPlacement::WORLD]);
         assert_eq!(f32::from_ne_bytes(bytes[0..4].try_into().unwrap()), 1.0);
         assert_eq!(f32::from_ne_bytes(bytes[60..64].try_into().unwrap()), 1.0);
-        // spec H2-22.6: then the given light, or below 0 for the lightmaps.
+        // spec H2-22.14: then the given light, or below 0 for the lightmaps.
         let light = |light| {
             let bytes = model_bytes(&[ModelPlacement {
                 light,
@@ -2775,7 +2789,7 @@ mod tests {
         );
     }
 
-    // spec H2-22.6: a Hexen II brush entity's given light takes its lightmap's place, the
+    // spec H2-22.14: a Hexen II brush entity's given light takes its lightmap's place, the
     // texture times it, whatever the lightmap holds
     #[test]
     fn a_given_light_replaces_the_lightmap() {
@@ -3065,6 +3079,45 @@ mod tests {
         // Turbulent water samples its texture at warped coordinates: the one texel colour.
         assert_eq!(water(1.0), FACE);
         let half = water(0.5);
+        assert!(near(half, [131, 134, 138, 255], 2), "{half:?}");
+    }
+
+    // spec H2-22.14: a Hexen II liquid not marked translucent is drawn at its full alpha
+    // whatever the water alpha, one marked blended at it
+    #[test]
+    fn hexen2_liquids_blend_by_their_name() {
+        let water = |name: &'static [u8]| {
+            let spec = MapSpec {
+                flags: SURF_DRAWTURB,
+                name,
+                ..seen_from_above()
+            };
+            let lighting = samples(&[255]);
+            let palette = palette();
+            let mut builder =
+                MeshBuilder::new(&palette, Look::GlQuake).with_liquids(Liquids::Hexen2);
+            builder
+                .add(&bsp(&spec, &lighting), &[Placement::WORLD])
+                .unwrap();
+            let mesh = builder.finish();
+            let state = egui_kittest::wgpu::create_render_state(
+                egui_kittest::wgpu::default_wgpu_setup(),
+                egui_wgpu::RendererOptions::default(),
+            );
+            let renderer = MapRenderer::new(
+                &state.device,
+                &state.queue,
+                FORMATS,
+                &mesh,
+                &Assets::default(),
+            );
+            let mut callback = frame();
+            callback.view.water_alpha = 0.5;
+            let image = render(&state, renderer, &callback, wgpu::Color::WHITE);
+            pixel(&image, 32, 32)
+        };
+        assert_eq!(water(b"*lava1"), FACE);
+        let half = water(b"*rtex078");
         assert!(near(half, [131, 134, 138, 255], 2), "{half:?}");
     }
 
@@ -3631,6 +3684,7 @@ mod tests {
                 "lit_vertex",
                 "fragment",
                 "turbulent",
+                "liquid",
                 "sky",
                 "alias_vertex",
                 "alias_fragment",

@@ -47,7 +47,7 @@ use crate::console::{CommandLine, ConsoleKind};
 use crate::debug::Debugger;
 use crate::host_commands::{COLOR_MASK, COLOR_SHIFT, ClientStage, KickBy, SignonCommand, Words};
 use crate::input::Button;
-use crate::messages::{ClientMessages, GameKind, ServerCounts, ServerMessages};
+use crate::messages::{ClientMessages, GameKind, ProgsCrc, ServerCounts, ServerMessages};
 use crate::offsets::{FieldOffset, GlobalOffset};
 use crate::physics::MoveType;
 use crate::physics::Sound;
@@ -793,10 +793,11 @@ impl World {
             Game::Quake | Game::Hexen2 => ModelChecks::default(),
             Game::QuakeWorld => ModelChecks::read(&files)?,
         };
-        // PROGS-6.2, H2-13.5: the serverinfo prints `pr_crc`, the CRC of the whole file
-        // (PROGS-6.1), not the header's.
-        let file_crc = i32::from(crc_block(progs.bytes()));
-        let messages = ServerMessages::new(bsp, file_crc, maxplayers, game);
+        let crc = ProgsCrc {
+            header: progs.header().crc,
+            file: crc_block(progs.bytes()),
+        };
+        let messages = ServerMessages::new(bsp, crc, maxplayers, game);
         // QW-22.4: QuakeWorld's clients go on in their slots; the parms stay for `restart`.
         let mut carried = options.carried;
         let kept = carried.as_mut().and_then(|parms| parms.quakeworld.take());

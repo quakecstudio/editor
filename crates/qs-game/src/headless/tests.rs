@@ -2,8 +2,7 @@
 
 #![expect(
     clippy::unwrap_used,
-    clippy::arithmetic_side_effects,
-    reason = "test code: a failed unwrap is a failed test, and its sums are small"
+    reason = "test code: a failed unwrap is a failed test"
 )]
 
 use qs_client::{BigFont, HudItem, KeyDest, Menu, MenuSettings, ScreenSettings};
@@ -63,6 +62,9 @@ fn the_menu_moves_with_the_frames_and_not_the_shot() {
         expected += ((1.0 - expected) / 0.5 * FRAME).max(0.004);
     }
     let shown = title(&mut overlay);
-    assert!((f64::from(shown) - expected).abs() < 1e-4, "{shown} {expected}");
+    assert!(
+        (f64::from(shown) - expected).abs() < 1e-4,
+        "{shown} {expected}"
+    );
     assert_eq!(title(&mut overlay), shown, "a shot moves nothing");
 }

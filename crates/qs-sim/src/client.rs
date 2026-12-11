@@ -390,7 +390,7 @@ impl SimCall<'_, '_, '_> {
         // H2-17.5: times the player's `friction`, which 1.11's progs leaves 0, so a progs not
         // 1.12's has it set to 1 first.
         let friction = if self.game() == Game::Hexen2 {
-            if self.sim.messages.crc != H2_PROGS_V112_CRC {
+            if self.sim.messages.crc.header != H2_PROGS_V112_CRC {
                 self.set_float(ent, "friction", 1.0);
             }
             friction * self.float(ent, "friction")

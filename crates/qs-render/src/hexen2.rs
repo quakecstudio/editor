@@ -393,7 +393,7 @@ impl Looks {
         stretch
     }
 
-    /// A brush entity's light in place of its lightmaps (H2-22.6): `MLS_ABSLIGHT`'s
+    /// A brush entity's light in place of its lightmaps (H2-22.14): `MLS_ABSLIGHT`'s
     /// "`(float)e->abslight / 255.0f`", else 1 for a `DRF_TRANSLUCENT` one; `None` for the
     /// lightmaps.
     pub(crate) fn brush_light(self) -> Option<f32> {
@@ -406,7 +406,7 @@ impl Looks {
         }
     }
 
-    /// A brush entity's alpha (H2-22.6): `r_wateralpha` for a `DRF_TRANSLUCENT` one, else
+    /// A brush entity's alpha (H2-22.14): `r_wateralpha` for a `DRF_TRANSLUCENT` one, else
     /// none of its own.
     pub(crate) fn brush_alpha(self, water_alpha: f32) -> Option<f32> {
         (self.0.drawflags & DRF_TRANSLUCENT != 0).then_some(water_alpha)

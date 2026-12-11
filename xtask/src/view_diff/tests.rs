@@ -10,9 +10,9 @@
 )]
 
 use super::{
-    CONSOLE_TOLERANCE, Frames, HOST_PROTOCOL, MENU_TOLERANCE, PPM_HEADER, Side, Sound, Tolerance,
-    ViewGame, compare_frames, compare_sound, host_protocol, monster_near, parse_tolerances, route,
-    shot_tolerance, start_of, tolerance_of,
+    CONSOLE_TOLERANCE, Frames, HEXEN2_CONSOLE_TOLERANCE, HEXEN2_MENU_TOLERANCE, HOST_PROTOCOL,
+    MENU_TOLERANCE, PPM_HEADER, Side, Sound, Tolerance, ViewGame, compare_frames, compare_sound,
+    host_protocol, monster_near, parse_tolerances, route, start_of, tolerance_of,
 };
 
 /// A 320 by 240 binary PPM of one grey `level`, its pixel `at` set to `other`.
@@ -319,10 +319,11 @@ fn the_menu_and_console_have_their_own_tolerances() {
         brightness: 0.15,
         sound: 0.35,
     };
-    assert_eq!(shot_tolerance("ahead", map), map);
-    assert_eq!(shot_tolerance("behind", map), map);
-    assert_eq!(shot_tolerance("menu", map), MENU_TOLERANCE);
-    assert_eq!(shot_tolerance("console", map), CONSOLE_TOLERANCE);
+    let quake = ViewGame::Quake;
+    assert_eq!(quake.shot_tolerance("ahead", map), map);
+    assert_eq!(quake.shot_tolerance("behind", map), map);
+    assert_eq!(quake.shot_tolerance("menu", map), MENU_TOLERANCE);
+    assert_eq!(quake.shot_tolerance("console", map), CONSOLE_TOLERANCE);
     // The widest measured on LibreQuake's maps fits; no menu or console at all does not.
     let measured = |difference, brightness| Frames {
         difference,
@@ -384,4 +385,44 @@ fn hexen2_oracle_draws_the_whole_view() {
         assert!(c[place..].contains(setting), "{setting}");
     }
     assert!(!c.contains(r#"Cvar_Set("viewsize", "120");"#));
+}
+
+// spec VIEWDIFF-7.4: Hexen II's menu and console are held to their own tolerances, the view's
+// shots to the map's
+#[test]
+fn hexen2_menu_and_console_have_their_own_tolerances() {
+    let map = Tolerance {
+        frame: 6.0,
+        brightness: 0.15,
+        sound: 0.35,
+    };
+    let hexen2 = ViewGame::Hexen2;
+    assert_eq!(hexen2.shot_tolerance("ahead", map), map);
+    assert_eq!(hexen2.shot_tolerance("behind", map), map);
+    assert_eq!(hexen2.shot_tolerance("menu", map), HEXEN2_MENU_TOLERANCE);
+    assert_eq!(
+        hexen2.shot_tolerance("console", map),
+        HEXEN2_CONSOLE_TOLERANCE
+    );
+    assert_ne!(HEXEN2_MENU_TOLERANCE, MENU_TOLERANCE);
+    assert_ne!(HEXEN2_CONSOLE_TOLERANCE, CONSOLE_TOLERANCE);
+}
+
+// spec VIEWDIFF-7.5: a Hexen II map with a rider anywhere has its sound not compared; Quake's
+// has no riders, and a rider's path is not a rider
+#[test]
+fn a_hexen2_rider_rides_into_earshot() {
+    let text =
+        |class: &str| format!("{{\n\"classname\" \"{class}\"\n\"origin\" \"9000 0 0\"\n}}\n");
+    for rider in [
+        "rider_famine",
+        "rider_death",
+        "rider_pestilence",
+        "rider_war",
+    ] {
+        assert!(ViewGame::Hexen2.rider_in(&text(rider)), "{rider}");
+        assert!(!ViewGame::Quake.rider_in(&text(rider)), "{rider}");
+    }
+    assert!(!ViewGame::Hexen2.rider_in(&text("rider_path")));
+    assert!(!ViewGame::Hexen2.rider_in("{\n\"target\" \"rider_war\"\n}\n"));
 }

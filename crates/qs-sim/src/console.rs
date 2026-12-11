@@ -1159,7 +1159,7 @@ impl World {
         let request = ClassRequest::read(
             words,
             self.builtins.messages.hexen2.mission_pack,
-            active.then_some(self.builtins.messages.crc),
+            active.then_some(self.builtins.messages.crc.header),
         );
         match request {
             ClassRequest::Show => {

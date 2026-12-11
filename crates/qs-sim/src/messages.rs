@@ -528,8 +528,8 @@ pub(crate) struct ServerMessages {
     pub(crate) vis: Vis,
     /// `standard_quake`: not `-rogue` or `-hipnotic` (NET-4.4).
     pub(crate) game: GameKind,
-    /// The progs CRC the serverinfo names (NET-2.2).
-    pub(crate) crc: i32,
+    /// The progs' two CRCs: the header's names its release, the file's the serverinfo prints.
+    pub(crate) crc: ProgsCrc,
     /// `sv.protocol` and `sv.protocolflags` (NET-6.1).
     pub(crate) protocol: Protocol,
     /// Each edict's `ent->alpha`, QuakeSpasm's byte beside the fields, by edict number
@@ -543,6 +543,16 @@ pub(crate) struct ServerMessages {
     pub(crate) counts: ServerCounts,
     /// What a Hexen II server keeps beside these (H2-13).
     pub(crate) hexen2: hexen2::Hexen2Server,
+}
+
+/// A progs' two CRCs, which the engine keeps apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProgsCrc {
+    /// `progs->crc`, the header's, which names the system definitions the progs was compiled
+    /// against: Hexen II tests it against `PROGS_V112_CRC` (H2-1.1, H2-17.5).
+    pub(crate) header: i32,
+    /// `pr_crc`, the CRC of the whole file (PROGS-6.1), which the serverinfo prints (PROGS-6.2).
+    pub(crate) file: u16,
 }
 
 /// What one server frame gives QuakeSpasm's developer statistics, `dev_stats` (VIEW-7.11).
@@ -568,7 +578,7 @@ pub struct PacketSize {
 }
 
 impl ServerMessages {
-    pub(crate) fn new(bsp: &Bsp<'_>, crc: i32, max: MaxPlayers, game: qc_progs::Game) -> Self {
+    pub(crate) fn new(bsp: &Bsp<'_>, crc: ProgsCrc, max: MaxPlayers, game: qc_progs::Game) -> Self {
         Self {
             datagram: Message::new(NET_MAX_DATAGRAM, Overflow::Fatal),
             reliable_datagram: Message::new(NET_MAX_DATAGRAM, Overflow::Fatal),
@@ -1346,7 +1356,7 @@ impl SimCall<'_, '_, '_> {
             .take(sent)
             .map(|s| s.as_bytes().to_vec())
             .collect();
-        let crc = self.sim.messages.crc;
+        let crc = self.sim.messages.crc.file;
         // H2-13.5: Hexen II's level name, CD track and MIDI name.
         let (version, message_text, track, midi) = if hexen2 {
             let music = &self.sim.messages.hexen2.music;

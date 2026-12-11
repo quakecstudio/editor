@@ -16,7 +16,7 @@ use qs_client::{
 };
 use qs_wad::{WAD_MAGIC, WAD_TYP_QPIC};
 
-use super::{FogState, Model, Pics, Play, PlayError, fog_parse_worldspawn};
+use super::{CONBACK, FogState, Model, Pics, Play, PlayError, fog_parse_worldspawn};
 use crate::alias::tests::{MdlSpec, SkinSpec, mdl};
 use crate::camera::Camera;
 use crate::gpu::{EntityPass, FlatBlend, FlatDraw, Fog, ModelDepth, Rows, ViewRect, ViewSetup};

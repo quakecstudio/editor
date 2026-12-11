@@ -2241,16 +2241,9 @@ QuakeSpasm look its RGBA build.
   draws it with `R_DrawAliasModel`, whose `MLS_*` and `EF_ROTATE` light (H2-22.1) and colour
   shade (H2-22.2) still apply, from the view's `drawflags` and `colorshade`
   (`svc_set_view_flags`, `svc_clear_view_flags`, `svc_set_view_tint`).
-- **H2-22.6** `R_RenderBrushPoly` draws a brush entity's faces with
-  "`glColor4f_fp(intensity, intensity, intensity, alpha_val)`": `intensity` is
-  "`(float)e->abslight / 255.0f`" when "`(e->drawflags & MLS_ABSLIGHT) == MLS_ABSLIGHT`", else
-  1, and `alpha_val` is "`r_wateralpha.value`" for `DRF_TRANSLUCENT`, else 1. Either flag
-  draws the faces under `GL_MODULATE` with no lightmap (`DrawGLPoly` in place of
-  `DrawGLPolyMTex`, and "`if (!Translucent && (e->drawflags & MLS_ABSLIGHT) != MLS_ABSLIGHT
-  ...) R_BlendLightmaps`"); its water (`EmitWaterPolys`) takes the same colour. Without either,
-  the faces take their lightmaps as Quake's (REND-1.7). A `DRF_TRANSLUCENT` brush entity is on
-  the translucent list (H2-22.4), drawn in our alpha pass. The world's water is blended at
-  `r_wateralpha` too (`R_DrawWaterSurfaces`), as Quake's water alpha is (REND-9.1).
+- **H2-22.6** **Withdrawn** 2026-12-11: it said the world's water is blended at
+  `r_wateralpha` as Quake's is, where uHexen2 blends only the liquids `Mod_SetDrawingFlags`
+  marks `SURF_TRANSLUCENT`; replaced by H2-22.14.
 - **H2-22.7** `Mod_LoadAllSkins` uploads a model's skins, after `Mod_FloodFillSkin`, with
   "`if (mdl_flags & EF_TRANSPARENT) tex_mode |= TEX_TRANSPARENT; else if (mdl_flags &
   EF_HOLEY) tex_mode |= TEX_HOLEY; else if (mdl_flags & EF_SPECIAL_TRANS) tex_mode |=
@@ -2365,6 +2358,23 @@ QuakeSpasm look its RGBA build.
   its GL renderer only as `vid.fullbright`, set from the colormap and read nowhere in drawing,
   and the `r_fullbright` setting, which draws every surface unlit. So a texel or skin texel of
   224 or above is lit as any other, where QuakeSpasm's look splits it into a glow (REND-13.24).
+- **H2-22.14** `R_RenderBrushPoly` draws a brush entity's faces with
+  "`glColor4f_fp(intensity, intensity, intensity, alpha_val)`": `intensity` is
+  "`(float)e->abslight / 255.0f`" when "`(e->drawflags & MLS_ABSLIGHT) == MLS_ABSLIGHT`", else
+  1, and `alpha_val` is "`r_wateralpha.value`" for `DRF_TRANSLUCENT`, else 1. Either flag
+  draws the faces under `GL_MODULATE` with no lightmap (`DrawGLPoly` in place of
+  `DrawGLPolyMTex`, and "`if (!Translucent && (e->drawflags & MLS_ABSLIGHT) != MLS_ABSLIGHT
+  ...) R_BlendLightmaps`"); its water (`EmitWaterPolys`) takes the same colour. Without either,
+  the faces take their lightmaps as Quake's (REND-1.7). A `DRF_TRANSLUCENT` brush entity is on
+  the translucent list (H2-22.4), drawn in our alpha pass. Of the world's liquids only those
+  `Mod_SetDrawingFlags` marks `SURF_TRANSLUCENT`, as `Mod_LoadFaces_V29` and
+  `Mod_LoadFaces_BSP2` read them, are blended at `r_wateralpha`: "`if
+  (!q_strncasecmp(out->texinfo->texture->name,"*rtex078",8) ||
+  !q_strncasecmp(out->texinfo->texture->name,"*lowlight",9) ) out->flags |=
+  SURF_TRANSLUCENT;`"; `R_DrawWaterSurfaces` draws every other at "`glColor4f_fp (1,1,1,1)`",
+  where Quake blends every liquid (REND-9.1). Source: `engine/h2shared/gl_rsurf.c`
+  (`R_RenderBrushPoly`, `R_DrawWaterSurfaces`), `engine/h2shared/gl_model.c`
+  (`Mod_LoadFaces_V29`, `Mod_SetDrawingFlags`).
 
 ### Constants
 

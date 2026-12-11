@@ -307,11 +307,7 @@ impl Pics {
     /// # Errors
     ///
     /// [`PlayError::Wad`] when the file is not a picture.
-    pub fn add_hexen2_conback(
-        &mut self,
-        bytes: &[u8],
-        palette: &Palette,
-    ) -> Result<(), PlayError> {
+    pub fn add_hexen2_conback(&mut self, bytes: &[u8], palette: &Palette) -> Result<(), PlayError> {
         self.add_lmp(CONBACK, bytes, palette)
     }
 
@@ -1304,7 +1300,7 @@ impl Play {
                 *value *= scale;
             }
         }
-        // REND-14.2: the entity's alpha, unless it is the default; H2-22.6: Hexen II's from
+        // REND-14.2: the entity's alpha, unless it is the default; H2-22.14: Hexen II's from
         // its draw flags, and its light.
         let looks = entity.looks.map(Looks);
         let alpha = match looks {
