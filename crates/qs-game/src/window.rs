@@ -31,7 +31,7 @@ use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
 
 use crate::Error;
 use crate::args::{Args, GameMenu};
-use crate::audio::Audio;
+use crate::audio::{Audio, BgmType};
 use crate::bridge::Bridge;
 use crate::clock::{ClockSettings, FramePace, HostClock};
 use crate::contents::contents_at;
@@ -1243,6 +1243,7 @@ impl Viewer {
     fn apply_settings(&mut self) {
         let world = self.game.world();
         let read = HostSettings::read(|name| world.setting(name), self.mesh.look);
+        let bgmtype = BgmType::read(world.setting_text("bgmtype"));
         // VIEW-6.1: what the view's bounds moved, set as `Cvar_Set` does.
         for (name, value) in self.client.set_view_settings(read.view) {
             self.game.set_setting(name, value);
@@ -1256,6 +1257,7 @@ impl Viewer {
         read.drawing.apply(&mut self.play);
         self.audio.set_volume(read.volume);
         self.audio.set_music_volume(read.music);
+        self.audio.set_bgmtype(bgmtype);
         // REND-13.15 to REND-13.17: a change to the surfaces' settings textures and lights
         // the map again, as QuakeSpasm's callbacks reload its textures and lightmaps.
         let surfaces = self.game.surfaces(&mut self.surfaces, self.mesh.look);

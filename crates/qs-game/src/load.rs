@@ -41,7 +41,7 @@ use qs_wad::MapWad;
 use crate::AXES;
 use crate::Error;
 use crate::args::{Args, GameDefinition, Show};
-use crate::audio::{Audio, CdImage, Device};
+use crate::audio::{Audio, CdImage, Device, RootMusic};
 use crate::demos::{Connection, Demos, Level};
 use crate::game::{Game, HeldSpawn, HostAction, NextLevel, Reporting};
 use crate::keys::host_files;
@@ -1426,12 +1426,17 @@ impl Args {
                 })
                 .and_then(|cue| CdImage::open(&cue)),
         };
-        // RRE-3.5: the music files, from the same search path, and never in a capture, as the CD.
+        // RRE-3.5: the music files, from the same search path, and never in a capture, as the CD;
+        // H2-26.6: then Hexen II's install's own `music/`.
         let music: qs_sound::Reader = match output {
             Device::Capture => Box::new(|_: &str| None),
             Device::Default | Device::None => {
                 let music = Rc::clone(&sounds);
-                Box::new(move |name: &str| music(name))
+                let base = self.basedir.clone().unwrap_or_else(|| PathBuf::from("."));
+                let root = RootMusic::open(self.definition, &base);
+                Box::new(move |name: &str| {
+                    music(name).or_else(|| root.as_ref().and_then(|root| root.read(name)))
+                })
             }
         };
         let mut audio = Audio::open(Box::new(move |name: &str| sounds(name)), output, cd, music);

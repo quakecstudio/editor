@@ -13,7 +13,10 @@ use std::sync::{Arc, Mutex};
 use qs_client::Event;
 use qs_sound::{MusicStream, Output, Random, Read};
 
-use super::{Audio, CdImage, Device, Queue, TrackFile, seconds_of_samples};
+use super::{
+    Audio, BgmType, CdImage, Device, Playing, Queue, RootMusic, TrackFile, seconds_of_samples,
+};
+use crate::args::GameDefinition;
 
 fn queue(most: usize) -> Queue {
     Queue {
@@ -179,6 +182,7 @@ fn hexen2_plays_its_music_by_name() {
         _ => None,
     });
     let mut audio = Audio::open(Box::new(|_: &str| None), Device::None, None, files);
+    audio.set_bgmtype(BgmType::Midi);
     let music = |audio: &mut Audio, name: &[u8]| {
         audio.handle(&[Event::Music(b"casa1".to_vec())], &mut NoRand);
         assert!(audio.music.playing());
@@ -194,6 +198,119 @@ fn hexen2_plays_its_music_by_name() {
             String::from_utf8_lossy(none)
         );
     }
+}
+
+/// The host's sound with track 2's file and the song `casa1`, under `bgmtype`.
+fn music_under(bgmtype: BgmType) -> Audio {
+    let files: qs_sound::Reader = Box::new(|name: &str| match name {
+        "music/track02.ogg" | "music/casa1.ogg" => Some(TONE.to_vec()),
+        _ => None,
+    });
+    let mut audio = Audio::open(Box::new(|_: &str| None), Device::None, None, files);
+    audio.set_bgmtype(bgmtype);
+    audio
+}
+
+/// The server's two music messages in `SV_SendServerinfo`'s order.
+fn serverinfo_music() -> [Event; 2] {
+    [
+        Event::CdTrack {
+            track: 2,
+            loop_track: 2,
+        },
+        Event::Music(b"casa1".to_vec()),
+    ]
+}
+
+// spec H2-26.5: `bgmtype` is compared as `q_strcasecmp` compares it, `cd` with no setting
+#[test]
+fn bgmtype_reads_as_uhexen2_compares_it() {
+    assert_eq!(BgmType::read(None), BgmType::Cd);
+    assert_eq!(BgmType::read(Some("CD")), BgmType::Cd);
+    assert_eq!(BgmType::read(Some("Midi")), BgmType::Midi);
+    assert_eq!(BgmType::read(Some("none")), BgmType::Neither);
+    assert_eq!(BgmType::read(Some("")), BgmType::Neither);
+}
+
+// spec H2-26.5: under `cd` the song's message stops only background music, so the CD's track
+// the server sent before it plays on; under `midi` the track's message stops the CD and the
+// song plays; under neither, nothing plays
+#[test]
+fn bgmtype_chooses_the_track_or_the_song() {
+    let mut cd = music_under(BgmType::Cd);
+    cd.handle(&serverinfo_music(), &mut NoRand);
+    assert!(cd.music.playing());
+    assert_eq!(cd.playing, Playing::CdTrack);
+    let mut midi = music_under(BgmType::Midi);
+    midi.handle(&serverinfo_music(), &mut NoRand);
+    assert_eq!(midi.playing, Playing::Song);
+    midi.handle(&serverinfo_music()[..1], &mut NoRand);
+    assert_eq!(midi.playing, Playing::Song, "CDAudio_Stop leaves the song");
+    assert!(midi.music.playing());
+    let mut neither = music_under(BgmType::Neither);
+    neither.handle(&serverinfo_music(), &mut NoRand);
+    assert!(!neither.music.playing());
+    assert_eq!(neither.playing, Playing::Nothing);
+}
+
+// spec H2-26.5: a CD track the song's message would not stop is stopped by the track's
+// message once `bgmtype` leaves `cd`, and a song by the song's once it leaves `midi`
+#[test]
+fn each_message_stops_only_its_own_music() {
+    let mut audio = music_under(BgmType::Cd);
+    audio.handle(&serverinfo_music()[..1], &mut NoRand);
+    audio.set_bgmtype(BgmType::Midi);
+    audio.handle(&serverinfo_music()[1..], &mut NoRand);
+    assert_eq!(
+        audio.playing,
+        Playing::Song,
+        "BGM_PlayMIDIorMusic takes the music"
+    );
+    audio.set_bgmtype(BgmType::Cd);
+    audio.handle(&serverinfo_music()[1..], &mut NoRand);
+    assert!(!audio.music.playing(), "BGM_Stop stops the song");
+    audio.handle(&serverinfo_music()[..1], &mut NoRand);
+    audio.set_bgmtype(BgmType::Neither);
+    audio.handle(&serverinfo_music()[..1], &mut NoRand);
+    assert!(!audio.music.playing(), "CDAudio_Stop stops the track");
+}
+
+// spec H2-26.5: `BGM_RestartMusic` plays the song under `midi`, the track under `cd`, and
+// stops both otherwise
+#[test]
+fn restarting_the_music_follows_bgmtype() {
+    let mut audio = music_under(BgmType::Cd);
+    audio.handle(&serverinfo_music(), &mut NoRand);
+    audio.set_bgmtype(BgmType::Midi);
+    audio.restart_music(2, b"casa1");
+    assert_eq!(audio.playing, Playing::Song);
+    audio.set_bgmtype(BgmType::Cd);
+    audio.restart_music(2, b"casa1");
+    assert_eq!(audio.playing, Playing::CdTrack);
+    audio.set_bgmtype(BgmType::Neither);
+    audio.restart_music(2, b"casa1");
+    assert!(!audio.music.playing());
+    assert_eq!(audio.playing, Playing::Nothing);
+}
+
+// spec H2-26.6: Hexen II's install's root `music/` is read by name with the case ignored, only
+// under `music/`; Quake and QuakeWorld, and an install with no such directory, have none
+#[test]
+fn hexen2_reads_the_install_root_music() {
+    let dir = std::env::temp_dir().join(format!("quakec-engine-root-music-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("music")).unwrap();
+    std::fs::write(dir.join("music").join("Track02.ogg"), TONE).unwrap();
+    let root = RootMusic::open(GameDefinition::Hexen2, &dir).unwrap();
+    assert_eq!(root.read("music/track02.ogg").as_deref(), Some(TONE));
+    assert_eq!(root.read("music/TRACK02.OGG").as_deref(), Some(TONE));
+    assert!(root.read("music/track03.ogg").is_none());
+    assert!(root.read("sound/track02.ogg").is_none());
+    assert!(root.read("musictrack02.ogg").is_none());
+    for other in [GameDefinition::Quake, GameDefinition::QuakeWorld] {
+        assert!(RootMusic::open(other, &dir).is_none());
+    }
+    assert!(RootMusic::open(GameDefinition::Hexen2, &dir.join("missing")).is_none());
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// `rand ()` always 0.

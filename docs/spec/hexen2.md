@@ -2678,3 +2678,24 @@ INPUT-3 and INPUT-4's; these statements say where Hexen II's differ.
   are; Escape from the console still closes it (MENU-1.1). This is a divergence from uHexen2,
   whose `M_ToggleMenu_f` and `M_Menu_Main_f` open its own menu, and it lasts until that menu
   is ported.
+- **H2-26.5** `bgmtype` chooses the music: "`cvar_t bgmtype = {"bgmtype", "cd", CVAR_ARCHIVE};
+  // cd or midi`" (`engine/h2shared/snd_dma.c`). `CL_ParseServerMessage`
+  (`engine/hexen2/cl_parse.c`) reads `svc_cdtrack` as "`if (q_strcasecmp(bgmtype.string,"cd")
+  != 0) CDAudio_Stop (); ... else CDAudio_Play ((byte)cl.cdtrack, true);`" and
+  `svc_midi_name` as "`if (q_strcasecmp(bgmtype.string,"midi") != 0) BGM_Stop(); else
+  BGM_PlayMIDIorMusic(cl.midi_name);`". The CD (`CDAudio_*`) and the background music
+  (`BGM_*`) are apart, so `BGM_Stop` leaves a CD track playing and `CDAudio_Stop` a song: the
+  server sends `svc_cdtrack` and then `svc_midi_name` (`SV_SendServerinfo`, `sv_main.c`), and
+  under the default `cd` the track plays on. This host's CD is the CD image or a track's file
+  (SND-6.4, RRE-3.5), played as `BGM_PlayCDtrack` plays one, and it has no MIDI driver
+  (H2-18.13). A change to `bgmtype` takes the next message; leaving the main menu after one
+  runs `BGM_RestartMusic` (`menu.c`): "`if (q_strcasecmp(bgmtype.string,"midi") == 0) {
+  CDAudio_Stop(); BGM_PlayMIDIorMusic(cl.midi_name); } else if
+  (q_strcasecmp(bgmtype.string,"cd") == 0) { BGM_Stop(); CDAudio_Play ((byte)cl.cdtrack,
+  true); } else { CDAudio_Stop(); BGM_Stop(); }`".
+- **H2-26.6** The host also reads a track's file from `music/` at the install's root, after the
+  search path and with its case ignored. This is the host's own, not uHexen2's, whose
+  `BGM_PlayCDtrack` reads the search path only: the GOG release of Hexen II keeps the CD's
+  tracks there, `music/Track02.ogg` to `Track17.ogg`, outside `data1`, where no game directory reaches
+  them, while the mission pack's are in `portals/music/`. Quake and QuakeWorld read the search
+  path only (RRE-3.5).

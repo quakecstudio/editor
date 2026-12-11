@@ -571,6 +571,7 @@ fn hexen2_loaded(settings: &[(&str, &str)]) -> Running {
 // spec H2-23.8: and the status bar's dm_mode 1, sbtrans 0 and dmtrans 0, archived, and
 // barspeed 5, not archived
 // spec H2-25.14: and crosshaircolor 75, archived with cl_crossx and cl_crossy
+// spec H2-26.5: and bgmtype "cd", archived
 #[test]
 fn hexen2_registers_its_light_settings() {
     let run = hexen2_loaded(&[("gl_extra_dynamic_lights", "1")]);
@@ -587,13 +588,14 @@ fn hexen2_registers_its_light_settings() {
     assert_eq!(w.setting("dmtrans"), Some(0.0));
     assert_eq!(w.setting("barspeed"), Some(5.0));
     assert_eq!(w.setting("crosshaircolor"), Some(75.0));
+    assert_eq!(w.setting_text("bgmtype"), Some("cd"));
     let text = w.archived_settings();
     assert!(
         text.ends_with(
             "gl_colored_dynamic_lights \"0\"\ngl_extra_dynamic_lights \"1\"\nr_wateralpha \"0.33\"\n\
              gl_glows \"0\"\ngl_other_glows \"0\"\ngl_missile_glows \"1\"\n\
              dm_mode \"1\"\nsbtrans \"0\"\ndmtrans \"0\"\n\
-             cl_crossx \"0\"\ncl_crossy \"0\"\ncrosshaircolor \"75\"\n"
+             cl_crossx \"0\"\ncl_crossy \"0\"\ncrosshaircolor \"75\"\nbgmtype \"cd\"\n"
         ),
         "{text}"
     );
