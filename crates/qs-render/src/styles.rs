@@ -11,6 +11,9 @@
 //! strings the progs set with `lightstyle`, which scale a face's lightmaps and the light an
 //! alias model is shaded by.
 
+use qc_builtins::hexen2_math::animate_light;
+use qs_client::{Scene, StyleRates};
+
 /// `MAX_LIGHTSTYLES`: how many styles there are (REND-5.1).
 pub const MAX_LIGHTSTYLES: usize = 64;
 
@@ -76,6 +79,32 @@ impl LightStyles {
             };
         }
         Self(values)
+    }
+
+    /// The styles of `scene` at its time, as its game's `R_AnimateLight` animates them: id's,
+    /// blended as `lerp` says ([`LightStyles::at`]), or Hexen II's rates (H2-4.18), which
+    /// uHexen2 never blends.
+    #[must_use]
+    pub fn of_scene(scene: &Scene, lerp: StyleLerp) -> Self {
+        let strings = |style: usize| {
+            scene
+                .lightstyles
+                .get(style)
+                .map(Vec::as_slice)
+                .filter(|s| !s.is_empty())
+        };
+        match scene.style_rates {
+            StyleRates::Quake => Self::at(strings, scene.time, lerp),
+            StyleRates::Hexen2 => {
+                let mut values = [UNSET_STYLE; MAX_LIGHTSTYLES];
+                for (style, value) in values.iter_mut().enumerate() {
+                    if let Some(string) = strings(style) {
+                        *value = animate_light(string, f64::from(scene.time));
+                    }
+                }
+                Self(values)
+            }
+        }
     }
 
     /// The value of style `style`; 0 for a style past the 64, which `R_BuildLightMap` never

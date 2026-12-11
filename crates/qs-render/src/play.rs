@@ -872,17 +872,7 @@ impl Play {
         mesh: &mut MapMesh,
         aspect: f32,
     ) -> MapCallback {
-        let styles = LightStyles::at(
-            |style| {
-                scene
-                    .lightstyles
-                    .get(style)
-                    .map(Vec::as_slice)
-                    .filter(|s| !s.is_empty())
-            },
-            scene.time,
-            self.style_lerp,
-        );
+        let styles = LightStyles::of_scene(scene, self.style_lerp);
         let lightmap = mesh.relight_with(&styles, &scene.lights);
         let refdef = &scene.view;
         // VIEW-6.8, VIEW-6.9: GLQuake's look draws `lcd_x`'s two views on alternate rows;

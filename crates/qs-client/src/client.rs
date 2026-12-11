@@ -69,7 +69,7 @@ use crate::particles::hexen2::Hexen2ParticleError;
 use crate::particles::{EXPLOSION_PARTICLES, PART_GRAVITY, Particles, Trail, TrailSpacing};
 use crate::scene::{
     DrawLooks, DynamicLight, EntitySlot, ParticleTexture, PoseBlend, Scene, SceneEntity,
-    SceneParticle, WHITE_LIGHT, Wearing,
+    SceneParticle, StyleRates, WHITE_LIGHT, Wearing,
 };
 use crate::screen::{
     Link, Pause, Plaque, ScreenFrame, ScreenPic, ScreenSettings, ScreenState, Source,
@@ -2081,6 +2081,10 @@ impl Client {
                 None => ParticleTexture::Quake,
             },
             lightstyles: self.lightstyles.clone(),
+            style_rates: match self.hexen2 {
+                Some(_) => StyleRates::Hexen2,
+                None => StyleRates::Quake,
+            },
             colors: self.scores.iter().map(|score| score.colors).collect(),
             wearing: match (self.quake_world.as_deref(), self.hexen2.as_deref()) {
                 (Some(qw), _) => qw.wearing(),

@@ -1656,6 +1656,11 @@ fn hexen2_the_move_carries_the_light_at_the_view_model() {
     c.dlights[0] = dlight([40.0, 20.0, 0.0], 15.5);
     c.dlights[1] = dlight([400.0, 20.0, 10.0], 15.5);
     assert_eq!(measured(&mut c, 100), 105);
+    // The length is Q_sqrt's: 10.25 for 100, so 11.1 reaches 0.85 and 100.85 is 100, where
+    // the exact root's 101.1 would be 101.
+    c.dlights[0] = dlight([40.0, 20.0, 0.0], 11.1);
+    c.dlights[1] = DLight::default();
+    assert_eq!(measured(&mut c, 100), 100);
     // Each addition is truncated: 100 + 0.6 is 100, twice.
     c.dlights[0] = dlight(VIEW_MODEL, 0.6);
     c.dlights[1] = dlight(VIEW_MODEL, 0.6);
@@ -1913,7 +1918,10 @@ fn hexen2_health_decides_the_dead_view() {
     );
     read(&mut c, health(0)).unwrap();
     c.stats[stat::HEALTH] = 100;
+    c.view_model_origin = None;
     assert_eq!(view_roll_and_weapon(&mut c), (80.0, ModelIndex::NONE));
+    // spec H2-17.8: the light is measured at the view model a dead player does not see
+    assert!(c.view_model_origin.is_some(), "lit before it is hidden");
 }
 
 // spec H2-25.4: the roll drifts toward the ideal roll on the player's own camera, and not on

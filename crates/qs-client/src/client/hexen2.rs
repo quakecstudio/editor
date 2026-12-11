@@ -57,6 +57,7 @@ use crate::light::{StyleScale, light_point};
 use crate::message::{Reader, StringEnd};
 use crate::models::{Models, Random};
 use crate::particles::EXPLOSION_PARTICLES;
+use crate::particles::hexen2::q_sqrt;
 use crate::particles::hexen2::{H2_TRANSLUCENT, Hexen2ParticleType, Hexen2Particles};
 use crate::scene::{ClassSkin, DrawLooks, ParticleShade, ParticleSprite, SceneParticle, Wearing};
 use crate::view::{AXES, Dialect, FULL_TURN, HALF_TURN};
@@ -828,8 +829,9 @@ impl Client {
     /// kept as `cl.light_level` for the next move: `R_LightPoint` of `bsp` under `styles`,
     /// at least 24, each live dynamic light's reach added, "`add = dl->radius -
     /// VectorLengthFast(dist);`" when positive, or a dark light's "`add =
-    /// VectorLengthFast(dist) + dl->radius;`" when negative, the `int` sum truncated after
-    /// each, then kept within 0 and 128. With no view model the last level stays; Quake's client has none.
+    /// VectorLengthFast(dist) + dl->radius;`" when negative, the length `Q_sqrt`'s, the `int`
+    /// sum truncated after each, then kept within 0 and 128. With no view model the last
+    /// level stays; Quake's client has none.
     pub fn measure_light_level(&mut self, bsp: &Bsp<'_>, styles: StyleScale<'_>) {
         let (Some(origin), Some(_)) = (self.view_model_origin, self.hexen2.as_deref()) else {
             return;
@@ -842,7 +844,7 @@ impl Client {
         {
             let [x, y, z] = origin;
             let [lx, ly, lz] = light.origin;
-            let length = ((x - lx) * (x - lx) + (y - ly) * (y - ly) + (z - lz) * (z - lz)).sqrt();
+            let length = q_sqrt((x - lx) * (x - lx) + (y - ly) * (y - ly) + (z - lz) * (z - lz));
             let add = if light.radius > 0.0 {
                 Some(light.radius - length).filter(|add| *add > 0.0)
             } else {

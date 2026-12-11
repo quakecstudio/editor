@@ -1665,11 +1665,15 @@ Quake does (PHYS-9) but for the differences below.
   with a radius that has not died (`if (!dl->radius) continue; if (dl->die < cl.time)
   continue;`) adds "`add = dl->radius - VectorLengthFast(dist);`" when that is above 0, or,
   for a negative radius, "`add = VectorLengthFast(dist) + dl->radius;`" when that is below 0,
-  each `ambientlight += add` storing the float sum back in the `int`. The sum is kept within 0
+  `VectorLengthFast` being `Q_sqrt`'s estimate (H2-19.11), each `ambientlight += add` storing
+  the float sum back in the `int`. The loop runs "`if (r_dynamic.integer)`", registered
+  "`{"r_dynamic", "1", CVAR_NONE}`"; this host has no `r_dynamic` and always adds them, as
+  that default does. The styles are H2-22.12's. The sum is kept within 0
   and 128 and becomes `cl.light_level = r_viewlighting.ambientlight;`. The monsters' QuakeC
   reads it as the player's `light_level` (H2-17.6) to judge whether they can see the player,
-  so a client that sends 0 is invisible to them until it attacks. Quake's client has no
-  light level.
+  so a client that sends 0 is invisible to them until it attacks. It is measured only on a
+  frame that is drawn, so a headless host that draws no frame sends the last level it
+  measured, 0 before its first. Quake's client has no light level.
 
 ### Constants
 
@@ -2345,6 +2349,14 @@ QuakeSpasm look its RGBA build.
   points "`lightorigin[j] + vright[j]*cos(a)*radius + vup[j]*sin(a)*radius`". Wound clockwise
   as the eye sees it, the fan survives `R_SetupGL`'s "`glCullFace_fp(GL_FRONT)`"; it is drawn
   unculled here.
+- **H2-22.12** The lightmaps and the light at a point are scaled by the styles as
+  `h2shared/r_light.c`'s `R_AnimateLight` animates them, the rule `lightstylevalue` reads
+  (H2-4.18): a style starting `1`, `2` or `3` steps through the letters after it at
+  "`locusHz[1] = (int)(cl.time*20)`" and the like, one with no letters after the rate is 256,
+  and any other steps at 10 a second, its first byte a letter. uHexen2 has no blend between
+  letters, so a Hexen II map's styles are never blended, whatever the look's
+  `r_lerplightstyles` (REND-5.8) says; Quake's rule would read the rate's digit as a letter,
+  `('2'-'a')*22`, below 0.
 
 ### Constants
 

@@ -551,12 +551,6 @@ impl Headless {
         let [pitch, yaw, _] = self.client.viewangles();
         let mut angles = [pitch, yaw, 0.0];
         let (mut cmd, drift) = self.input.frame(&settings, seconds, &mut angles, [0.0; 2]);
-        // H2-17.8: Hexen II's light at the view model, which a drawn frame measures, measured
-        // here with nothing drawn.
-        if self.client.hexen2_state().is_some() {
-            let scene = self.client.scene();
-            self.bsp.measure_light_level(&mut self.client, &scene);
-        }
         // H2-17.6: the inventory slot the status bar chose rides with the move.
         self.client.select_into(&mut cmd);
         self.client.set_viewangles(angles);
@@ -767,6 +761,8 @@ impl Headless {
         // The view size and gamma first: the scene places the weapon and blends by them.
         self.apply_settings();
         let mut scene = self.client.scene();
+        // H2-17.8: a drawn frame measures Hexen II's light at the view model.
+        self.bsp.measure_light_level(&mut self.client, &scene);
         if let Some((origin, yaw)) = eye {
             scene.view.origin = origin;
             scene.view.angles = [0.0, yaw, 0.0];
@@ -812,6 +808,8 @@ impl Headless {
     /// `r_drawviewmodel 0` (P3-28).
     fn view_callback(&mut self, aspect: f32, hud: &Hud) -> qs_render::MapCallback {
         let mut scene = self.client.scene();
+        // H2-17.8: a drawn frame measures Hexen II's light at the view model.
+        self.bsp.measure_light_level(&mut self.client, &scene);
         // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
         let contents = contents_at(self.bsp.bsp(), scene.view.origin);
         self.client.tint(&mut scene, contents);

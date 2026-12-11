@@ -62,14 +62,12 @@ impl MapBsp {
 
     /// Hexen II's `cl.light_level` for `client`'s next move, measured in this map at the view
     /// model `scene` placed (H2-17.8), under the light styles as uHexen2's `R_AnimateLight`
-    /// sets them at the scene's time: each letter held for its tenth of a second (REND-5.3),
-    /// whatever the look blends.
+    /// sets them at the scene's time (H2-4.18); nothing for another game's client.
     pub(crate) fn measure_light_level(&self, client: &mut Client, scene: &Scene) {
-        let styles = LightStyles::at(
-            |style| scene.lightstyles.get(style).map(Vec::as_slice),
-            scene.time,
-            StyleLerp::Off,
-        );
+        if client.hexen2_state().is_none() {
+            return;
+        }
+        let styles = LightStyles::of_scene(scene, StyleLerp::Off);
         client.measure_light_level(self.bsp(), &|style| styles.value(style).cast_unsigned());
     }
 }
