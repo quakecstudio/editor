@@ -291,7 +291,7 @@ mod tests {
         dir
     }
 
-    // spec PRJ-3.6, H2-9: --game takes a Quake folder or a Hexen II one, and the games check
+    // spec PRJ-3.6, H2-9.1: --game takes a Quake folder or a Hexen II one, and the games check
     // names each install's game; a folder with neither base is refused, naming both
     #[test]
     fn a_hexen2_folder_is_a_game() {

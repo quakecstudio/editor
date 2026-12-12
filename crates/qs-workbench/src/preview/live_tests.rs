@@ -912,7 +912,7 @@ fn a_program_built_for_another_game_is_not_played() {
     assert!(spec.is_none(), "no game was started");
 }
 
-// spec PRJ-3.6, H2-9: a Hexen II project plays as Hexen II over a folder with data1, linked as
+// spec PRJ-3.6, H2-9.1: a Hexen II project plays as Hexen II over a folder with data1, linked as
 // data1 in its run root, and a folder with only Quake's id1 is no game for it
 #[test]
 fn a_hexen2_project_plays_over_data1() {

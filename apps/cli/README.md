@@ -10,7 +10,7 @@ any command of the IDE by its id. The binary is `quakec-ide`
   prints `--help`, each subcommand's help and `--version`, and says what is wrong with a
   command line.
 - **Spec sections:** none of `docs/spec/`; the build is `qs-workbench`'s `project.build`
-  (PRJ-3.2, LNO-1.4).
+  (PRJ-3.7, LNO-1.4).
 - **Shipped:** yes.
 
 ## Usage

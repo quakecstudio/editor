@@ -256,7 +256,7 @@ own builtin tables are fact sources, so its table is what its source implements.
   version, such as FTE's 32-bit layout for more than 65530 globals (FTE-24.1), that has more
   globals, or that uses another opcode, is refused when built, with the reason (an opcode's
   function and line among it), and not written; an output an earlier build wrote stays, as a
-  build with errors leaves it (PRJ-3.2). Its strings are
+  build with errors leaves it (PRJ-3.7). Its strings are
   written as they are, a `$` key included, which the engine localizes (RRE-1.3).
 - **ENGT-3.13** Each engine has a display name (`Vanilla`, `QuakeSpasm`, `Ironwail`, `vkQuake`,
   `FTEQW`, `DarkPlaces`, `KEX`, `QuakeWorld`, `Hexen II`) and an id (`vanilla`, `quakespasm`,

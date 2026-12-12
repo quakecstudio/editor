@@ -159,7 +159,7 @@ fn the_rereleases_add_ons_are_offered() {
     );
 }
 
-// spec PRJ-3.6, H2-9: a Hexen II project's game data is a folder with data1, found and played;
+// spec PRJ-3.6, H2-9.1: a Hexen II project's game data is a folder with data1, found and played;
 // one with only Quake's id1 is missing data1's two paks, and a Quake project's is the reverse
 #[test]
 fn a_hexen2_project_looks_for_data1() {
