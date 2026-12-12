@@ -19,6 +19,7 @@ use qs_sim::protocol::quakeworld::MAX_CLIENTS;
 
 use super::download::{DownloadType, Fetch, strip_extension};
 use super::{PLAYER_MODEL, Stage};
+use crate::client::GameState;
 use crate::client::{Client, Event, ModelIndex};
 use crate::models::Models;
 use crate::scene::{PlayerTexture, SkinSource, TextureUpload, Wearing};
@@ -200,7 +201,10 @@ impl Client {
     /// The client's `baseskin` (QW-25.2), which the host gives each frame. Nothing for a
     /// client of Quake's protocol.
     pub fn set_base_skin(&mut self, baseskin: &[u8]) {
-        if let Some(qw) = self.state.quake_world_mut() {
+        if let Some(qw) = match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        } {
             baseskin.clone_into(&mut qw.baseskin);
         }
     }
@@ -209,7 +213,10 @@ impl Client {
     /// client of Quake's protocol.
     pub fn skins_command(&mut self, models: &mut dyn Models) -> Vec<Event> {
         let mut events = Vec::new();
-        if self.state.quake_world().is_some() {
+        if match &self.state {
+            GameState::QuakeWorld(_) => true,
+            GameState::Quake | GameState::Hexen2(_) => false,
+        } {
             self.skins_quakeworld(models, &mut events);
             self.forward_server_commands(&events);
         }
@@ -220,7 +227,10 @@ impl Client {
     /// Nothing for a client of Quake's protocol.
     pub fn allskins_command(&mut self, words: &[Vec<u8>], models: &mut dyn Models) -> Vec<Event> {
         let mut events = Vec::new();
-        if self.state.quake_world().is_some() {
+        if match &self.state {
+            GameState::QuakeWorld(_) => true,
+            GameState::Quake | GameState::Hexen2(_) => false,
+        } {
             let word = words.get(1).cloned().unwrap_or_default();
             self.allskins(&word, models, &mut events);
             self.forward_server_commands(&events);

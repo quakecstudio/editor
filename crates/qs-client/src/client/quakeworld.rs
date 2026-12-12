@@ -874,7 +874,10 @@ impl Client {
     /// the map it loads, `cl.worldmodel->checksum2`, and the host, which reads the map, gives
     /// it. Nothing for a client of Quake's protocol.
     pub fn set_map_check(&mut self, map_check: u32) {
-        if let Some(qw) = self.state.quake_world_mut() {
+        if let Some(qw) = match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        } {
             qw.map_check = map_check;
         }
     }
@@ -1118,7 +1121,10 @@ impl Client {
     /// The client's QuakeWorld state, which a client reading QuakeWorld's messages has; `None`
     /// for another game's client, which is never given one.
     fn qw_mut(&mut self) -> Option<&mut QuakeWorld> {
-        self.state.quake_world_mut()
+        match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }
     }
 
     /// [`Self::qw_mut`] for a reader of QuakeWorld's messages.
@@ -1344,10 +1350,11 @@ impl Client {
         let blood = r.byte();
         let from = [r.coord(), r.coord(), r.coord()];
         // "`VectorSubtract (from, cl.simorg, from);`", "`AngleVectors (cl.simangles, ...)`".
-        let (origin, angles) = self
-            .state
-            .quake_world()
-            .map_or_default(|qw| (qw.simorg, qw.simangles));
+        let (origin, angles) = match &self.state {
+            GameState::QuakeWorld(state) => Some(&**state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }
+        .map_or_default(|qw| (qw.simorg, qw.simangles));
         let hit = Hit {
             armor,
             blood,
@@ -1365,7 +1372,10 @@ impl Client {
     /// and the last command sent's `forwardmove`, which the drift reads; the eye is `cl.simorg`,
     /// never the view entity, which has no model before a mod gives the player one.
     pub(super) fn quakeworld_view(&mut self) -> Option<SimulatedView> {
-        let qw = self.state.quake_world_mut()?;
+        let qw = match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }?;
         qw.simangles[2] = 0.0;
         let flags = qw
             .frame(qw.netchan.incoming())
@@ -1545,10 +1555,12 @@ impl Client {
     /// The precache index of the server's model `name`, 0 when it has none (`cl_playerindex`
     /// and `cl_spikeindex` are -1 then, which draws nothing).
     fn model_index(&self, name: &str) -> usize {
-        self.state
-            .quake_world()
-            .and_then(|qw| qw.model_names.iter().position(|n| n == name))
-            .map_or(0, |i| i.saturating_add(1))
+        match &self.state {
+            GameState::QuakeWorld(state) => Some(&**state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }
+        .and_then(|qw| qw.model_names.iter().position(|n| n == name))
+        .map_or(0, |i| i.saturating_add(1))
     }
 
     /// `CL_ParsePacketEntities (delta)` (QW-14.12): the frame of the packet's sequence
@@ -1801,12 +1813,13 @@ impl Client {
             return;
         };
         // `pl = &cl.frames[parsecountmod].playerstate[i-1];`
-        let state = self
-            .state
-            .quake_world()
-            .and_then(|qw| qw.frame(qw.parsecount))
-            .and_then(|f| f.playerstate.get(player).copied())
-            .unwrap_or_default();
+        let state = match &self.state {
+            GameState::QuakeWorld(state) => Some(&**state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }
+        .and_then(|qw| qw.frame(qw.parsecount))
+        .and_then(|f| f.playerstate.get(player).copied())
+        .unwrap_or_default();
         let (forward, _, _) = makevectors(state.viewangles);
         let jitter = rand.rand() & FLASH_JITTER;
         let time = self.time;
@@ -1887,7 +1900,11 @@ impl Client {
     /// frame, and its footing, `view_message->onground`; its flags give the view's height
     /// (VIEW-5.1).
     fn place_view(&mut self, state: &PlayerState) {
-        let simvel = self.state.quake_world().map_or([0.0; AXES], |qw| qw.simvel);
+        let simvel = match &self.state {
+            GameState::QuakeWorld(state) => Some(&**state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }
+        .map_or([0.0; AXES], |qw| qw.simvel);
         if self.intermission == 0 {
             self.mvelocity = [simvel; 2];
         }
@@ -1904,7 +1921,10 @@ impl Client {
             return;
         };
         let time = self.mtime[0];
-        if let Some(qw) = self.state.quake_world_mut() {
+        if let Some(qw) = match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        } {
             qw.linked.push(n);
         }
         let Some(ent) = self.entities.get_mut(n) else {
@@ -1927,7 +1947,10 @@ impl Client {
     /// The frame's QuakeWorld work after the relink (QW-14.12, QW-14.6): the nails and the
     /// explosion sprites drawn, and the punch angle dropped, `DropPunchAngle`.
     pub(super) fn finish_quakeworld(&mut self) {
-        if self.state.quake_world().is_none() {
+        if match &self.state {
+            GameState::QuakeWorld(_) => false,
+            GameState::Quake | GameState::Hexen2(_) => true,
+        } {
             return;
         }
         let time = self.time;
@@ -1946,7 +1969,10 @@ impl Client {
                     ModelKind::Sprite { frames } => frames,
                     ModelKind::Alias { .. } | ModelKind::Brush => 0,
                 });
-        let Some(qw) = self.state.quake_world_mut() else {
+        let Some(qw) = (match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }) else {
             return;
         };
         // `DropPunchAngle`, which `V_RenderView` runs before `V_CalcRefdef` reads the punch:

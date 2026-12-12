@@ -331,7 +331,11 @@ impl Palette {
             && (texture.palette.is_none() || valve_fullbright_name(&texture.name)))
         .then(|| self.fullbright_split(&pixels, size))
         .flatten();
-        if look == Look::QuakeSpasm && texture.name.first() == Some(&FENCE_MARK) {
+        let fence = match look {
+            Look::QuakeSpasm => texture.name.first() == Some(&FENCE_MARK),
+            Look::GlQuake | Look::Hexen2 => false,
+        };
+        if fence {
             image.fence(&pixels, FenceColour::Palette);
             for layer in split.iter_mut().flatten() {
                 layer.fence(&pixels, FenceColour::Black);

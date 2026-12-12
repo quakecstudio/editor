@@ -14,7 +14,7 @@ use crate::ir::{
     BodyStatement, Effect, Immediate, ImmediateKind, Name, StatementIndex, StringIndex,
 };
 use qc_preproc::FteFlag;
-use qc_progs::{Op, OpcodeTarget, TargetFormat};
+use qc_progs::{Op, OpcodeTarget};
 use qc_sema::CScalar;
 use qc_sema::tree::{
     Accessor, Animated, BinaryOp, ConstType, Constant, Expr, IfTest, Init, Kind, Node, NodeId,
@@ -8709,7 +8709,7 @@ impl<'t> Fteqcc<'t, '_> {
             *slot = Some(self.random_arg(node, self.node(arg)?, random.of, gap)?.0);
         }
         let format = self.context_target(node).format();
-        let hexen2 = matches!(format, TargetFormat::Hexen2 | TargetFormat::Uhexen2);
+        let hexen2 = format.random_into_return();
         if hexen2 {
             self.clobber();
         }

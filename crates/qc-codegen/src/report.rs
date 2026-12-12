@@ -113,14 +113,24 @@ impl WriteReport<'_> {
                         );
                         Some(Uhexen2::No)
                     }
-                    Some(Fte32Reason::Globals) if self.target == TargetFormat::Hexen2 => {
-                        text.push_str("Forcing target to uHexen2 due to numpr_globals\n");
-                        Some(Uhexen2::Yes)
-                    }
-                    Some(Fte32Reason::Globals) => {
-                        text.push_str("Forcing target to FTE32 due to numpr_globals\n");
-                        Some(Uhexen2::No)
-                    }
+                    Some(Fte32Reason::Globals) => match self.target {
+                        TargetFormat::Hexen2 => {
+                            text.push_str("Forcing target to uHexen2 due to numpr_globals\n");
+                            Some(Uhexen2::Yes)
+                        }
+                        TargetFormat::Standard
+                        | TargetFormat::Qss
+                        | TargetFormat::Uhexen2
+                        | TargetFormat::Kk7
+                        | TargetFormat::Fte
+                        | TargetFormat::Fteh2
+                        | TargetFormat::FteDebug
+                        | TargetFormat::Darkplaces
+                        | TargetFormat::Qtest => {
+                            text.push_str("Forcing target to FTE32 due to numpr_globals\n");
+                            Some(Uhexen2::No)
+                        }
+                    },
                     None => {
                         match self.target {
                             TargetFormat::Hexen2 => {
@@ -129,11 +139,22 @@ impl WriteReport<'_> {
                             TargetFormat::Darkplaces => {
                                 text.push_str("Progs execution uses extended opcodes.\n");
                             }
-                            _ if globals >= SIGNED_GLOBALS => text.push_str(
-                                "Globals exceeds 32k - an enhanced QCVM will be required\n",
-                            ),
-                            _ if verbose => text.push_str("Progs should run on any QuakeC VM\n"),
-                            _ => {}
+                            TargetFormat::Standard
+                            | TargetFormat::Qss
+                            | TargetFormat::Uhexen2
+                            | TargetFormat::Kk7
+                            | TargetFormat::Fte
+                            | TargetFormat::Fteh2
+                            | TargetFormat::FteDebug
+                            | TargetFormat::Qtest => {
+                                if globals >= SIGNED_GLOBALS {
+                                    text.push_str(
+                                        "Globals exceeds 32k - an enhanced QCVM will be required\n",
+                                    );
+                                } else if verbose {
+                                    text.push_str("Progs should run on any QuakeC VM\n");
+                                }
+                            }
                         }
                         None
                     }

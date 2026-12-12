@@ -9,6 +9,7 @@
 //! branches the keys and the intermission take.
 
 use super::QuakeWorld;
+use crate::client::GameState;
 use crate::client::{Client, INTERMISSION_FINALE, INTERMISSION_LEVEL_END, Score};
 use crate::console::KeyDest;
 use crate::hud::{BarPlayer, HudSwap, Placed, QuakeWorldBar, Sbar};
@@ -50,7 +51,10 @@ impl Client {
         screen: [i32; 2],
         dest: KeyDest,
     ) -> Option<(Sbar, Vec<Placed>, Vec<Placed>)> {
-        let qw = self.state.quake_world_mut()?;
+        let qw = match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }?;
         let viewsize = self.view_settings.viewsize;
         let sbar = Sbar::of(qw.settings.sbar, viewsize);
         let players = qw.bar_players(&self.scores);

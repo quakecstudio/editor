@@ -23,7 +23,9 @@ the files agree with it:
   in every table it spells out with plain keys only. The clippy table below, between its
   `conventions:clippy-deny` markers, must list exactly the lints that are `deny`. The command
   also checks the rules that are not single values: CalVer, the exact toolchain, pinned
-  workspace dependencies, inherited package fields and lints, and reasons on cargo-deny skips.
+  workspace dependencies, inherited package fields and lints, and reasons on cargo-deny skips,
+  then the code rules: CONV-17's, and [branches on a game](#branches-on-a-game) through
+  `scripts/game-seam.py --check`, which needs ast-grep 0.51 or later.
 
 Change this document and the configuration in the same PR.
 
@@ -516,6 +518,39 @@ impl Qualifier {
 let quals: Vec<Qualifier> = qualifiers(decl);
 let redefinable = quals.iter().any(|q| q.is_redefinable());
 ```
+
+### Branches on a game
+
+A branch on a game type (`qc_progs::Game`, and each crate's own: `BspFormat`, `Look`,
+`GameState` and the rest `scripts/game-seam.py` lists in `GAME_TYPES`) outside that type's own
+`impl` is a `match` that names every variant, or a call of a method whose own `match` does
+(ADR-0033). A new game is then a list of compile errors, one at each place that has to answer
+for it. The branches a new game would pass silently are refused: `==` or `!=` against a
+variant, `matches!`, `if let`, `while let` and `let ... else` on one, a `match` with a `_` arm,
+and a read of a per-game `Option` (`OPTION_FIELDS`, and accessors such as `quake_world()` that
+hand one game's state out as an `Option`).
+
+```rust
+// Refused: a fourth game takes the `else` without the compiler saying so.
+if game == Game::Hexen2 {
+    self.hexen2_call_operands(progs, st, argc)?;
+}
+
+// Accepted: a fourth game does not compile until it answers.
+match game {
+    Game::Hexen2 => self.hexen2_call_operands(progs, st, argc)?,
+    Game::Quake | Game::QuakeWorld => {}
+}
+```
+
+A question asked in several places is a method on the type (`Game::has_player_classes`,
+`TargetFormat::targets_hexen2_engine`), its rustdoc citing the spec statement it answers. A
+`_` that covers a number paired with the game (hull sizes, move types) is split so the game's
+part is exhaustive and only the number's has a `_`. A guard may test something else
+(`Game::Quake if words.argv.len() != 1`), never the game; a test of the game in an arm's guard
+is a `bool` worked out by a `match` before it. A new enum with a variant named after a game
+goes in `GAME_TYPES` or `NOT_GAME_TYPES`, or `cargo xtask conventions` fails. Test code is left
+out.
 
 ### Newtypes for IDs and units
 

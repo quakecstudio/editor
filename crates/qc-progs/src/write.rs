@@ -194,7 +194,7 @@ struct Encoded {
 ///
 /// A [`WriteError`] when a value does not fit the format (PROGS-22.4).
 pub fn write(file: &ProgsFile) -> Result<Vec<u8>, WriteError> {
-    if file.format == Format::V6 && file.fte != FteParts::default() {
+    if !file.format.has_fte_header() && file.fte != FteParts::default() {
         return Err(WriteError::FtePartsInV6);
     }
     let mut encoded = encode_tables(file)?;
@@ -368,7 +368,7 @@ fn encode_tables(file: &ProgsFile) -> Result<Vec<Encoded>, WriteError> {
         ),
         entry(TableId::Globals, globals),
     ];
-    if format != Format::V6 {
+    if format.has_fte_header() {
         if let Some(lines) = &file.fte.line_numbers {
             if lines.len() != file.statements.len() {
                 return Err(WriteError::LineNumberCount {

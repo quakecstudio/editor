@@ -1222,8 +1222,8 @@ fn a_bot_reads_a_hexen2_player() {
     let bodies = run.world.bodies(&progs);
     let player = bodies.iter().find(|body| body.number == P).unwrap();
     assert_eq!(
-        player.hexen2,
-        Some(crate::Hexen2Body {
+        player.game,
+        crate::GameBody::Hexen2(Some(crate::Hexen2Body {
             playerclass: 3.0,
             bluemana: 11.0,
             greenmana: 12.0,
@@ -1232,8 +1232,12 @@ fn a_bot_reads_a_hexen2_player() {
             cnt_h_boost: 2.0,
             flags2: 2048.0,
             armour: [20.0, 0.0, 0.0, 5.0],
-        })
+        }))
     );
     let world = bodies.iter().find(|body| body.number == 0).unwrap();
-    assert_eq!(world.hexen2, None, "the world is no client");
+    assert_eq!(
+        world.game,
+        crate::GameBody::Hexen2(None),
+        "the world is no client"
+    );
 }

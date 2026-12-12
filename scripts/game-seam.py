@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """List every place a crate branches on the game, for docs/audits/game-seam.md (L-127).
 
-    scripts/game-seam.py [--rows] [--dropped] [--candidates] [<root>]
+    scripts/game-seam.py [--rows] [--dropped] [--candidates] [--check] [<root>]
 
 A game type is an enum outside test code that tells the games or their mission packs apart, listed
 in GAME_TYPES; `--candidates` lists every enum with a variant named after one, which GAME_TYPES and
@@ -15,7 +15,11 @@ game type. Test code is left out: `tests.rs`, `tests/` directories, and modules 
 `#[cfg(test)]`, inline or in files of their own. Needs ast-grep 0.51 or later on the path.
 
 Prints the summary tables; with --rows every site as a Markdown table row too, and with
---dropped the candidate sites that named no game type's variant.
+--dropped the candidate sites that named no game type's variant. With --check it prints
+nothing but the branches a new game would pass silently (ADR-0033) and fails if there is one:
+any site outside its type's own impl that is not a `match`, a `match` with a `_` arm, and an
+enum `--candidates` would refuse. `cargo xtask conventions` runs it. A crate of GAME_TYPES that
+is not under <root> has nothing to find.
 """
 import collections
 import functools
@@ -50,6 +54,7 @@ GAME_TYPES = {
     ("qs-sim", "ParseRules"): "rule",
     ("qs-sim", "Lifecycle"): "rule",
     ("qs-sim", "KeptLevel"): "rule",
+    ("qs-sim", "GameBody"): "rule",
     ("qs-sim", "SwimScale"): "rule",
     ("qs-sim", "ProtocolVersion"): "rule",
     ("qs-client", "RefdefBounds"): "look",
@@ -66,6 +71,8 @@ GAME_TYPES = {
     ("qs-client", "Link"): "look",
     ("qs-client", "ColorPoint"): "look",
     ("qs-client", "GameState"): {"qs-game": "choice", "*": "look"},
+    ("qs-client", "GameStateMut"): {"qs-game": "choice", "*": "look"},
+    ("qs-client", "MenuLook"): "look",
     ("qs-render", "ModelGame"): "look",
     ("qs-render", "Turn"): "look",
     ("qs-render", "SkinUpload"): "look",
@@ -107,7 +114,6 @@ ACCESSORS = {
 # crate or one that depends on it uses the read as an `Option` (an `Option` method after it,
 # or `Some(..) =` before it).
 OPTION_FIELDS = {
-    ("qs-bots", "Body"): ("hexen2",),
 }
 OPTION_USE_AFTER = re.compile(
     r"\s*\.\s*(as_ref|as_mut|as_deref|as_deref_mut|take|is_some|is_none|is_some_and|is_none_or"
@@ -172,7 +178,8 @@ def scan(root):
         rule_file.write("\n---\n".join(docs) + "\n")
         rule_file.flush()
         run = subprocess.run(
-            ["ast-grep", "scan", "-r", rule_file.name, "--json=stream", "crates", "apps"],
+            ["ast-grep", "scan", "-r", rule_file.name, "--json=stream",
+             *[top for top in ("crates", "apps") if (root / top).is_dir()]],
             cwd=root, check=False, capture_output=True, text=True)
     if run.returncode != 0:
         sys.exit(run.stderr)
@@ -207,6 +214,8 @@ def variants(root):
     """Each game type's variants, read from its declaration in its crate."""
     found = {}
     for crate, name in GAME_TYPES:
+        if not (root / "crates" / crate).is_dir():
+            continue
         bodies = {}
         for source in sorted((root / "crates" / crate / "src").rglob("*.rs")):
             body = re.search(rf"\benum {name}\b[^{{]*\{{\n(.*?)\n\}}", source.read_text(), re.S)
@@ -451,11 +460,44 @@ class Inventory:
                 yield f"{file}:{line} {name}: {state}"
 
 
+def wild_arm(root, file, line):
+    """Whether the `match` from `line` of `file` has a `_` arm of its own, guarded or not."""
+    text = "\n".join((root / file).read_text().split("\n")[line - 1:])
+    start = text.index("{", text.index("match"))
+    depth = 0
+    for at in range(start, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[at], 0)
+        if depth == 0:
+            return False
+        if depth == 1 and text[at] == "\n" and re.match(r"\s*_\s*(if\b[^=]*)?=>",
+                                                          text[at + 1:at + 120]):
+            return True
+    return False
+
+
+def silent(root, inventory, hits):
+    """Each branch a new game would pass silently, as `file:line kind reads`."""
+    rows, _ = inventory.sites(hits)
+    for _, file, line, kind, read, home, _ in rows:
+        if home == "outside" and (kind != "match" or wild_arm(root, file, line)):
+            yield f"{file}:{line} {kind} {read}" + (" with a `_` arm" if kind == "match" else "")
+    for found in inventory.candidates(hits):
+        if found.endswith("NOT CLASSIFIED"):
+            yield f"{found}: add it to GAME_TYPES or NOT_GAME_TYPES"
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     root = pathlib.Path(args[0] if args else ".")
     inventory = Inventory(root)
     hits = scan(root)
+    if "--check" in sys.argv:
+        found = list(silent(root, inventory, hits))
+        print(*found, sep="\n")
+        if found:
+            sys.exit(f"{len(found)} branches on a game a new game would pass silently: make each "
+                     "a `match` naming every variant, or a method on the type (ADR-0033)")
+        return
     if "--candidates" in sys.argv:
         found = list(inventory.candidates(hits))
         print(*found, sep="\n")

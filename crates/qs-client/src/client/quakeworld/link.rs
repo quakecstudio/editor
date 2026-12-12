@@ -17,6 +17,7 @@ use qs_sim::quakeworld_client::Role;
 use super::{
     Client, EntityState, PITCH_SCALE, ParseError, PlayerNum, ROLL_SCALE, Stage, scene_entity,
 };
+use crate::client::GameState;
 use crate::client::{Event, ModelIndex};
 use crate::models::{Models, Random, flags};
 use crate::particles::{Trail, TrailSpacing};
@@ -68,7 +69,10 @@ impl Client {
         rand: &mut dyn Random,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
-        let Some(qw) = self.state.quake_world_mut() else {
+        let Some(qw) = (match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }) else {
             return Ok(());
         };
         qw.flags.clear();
@@ -88,7 +92,10 @@ impl Client {
     /// own, drawn with `progs/player.mdl` and a player's colormap, `ent->scoreboard`, has that
     /// player's skin found when it has none.
     fn draw_player_skins(&mut self, models: &mut dyn Models, events: &mut Vec<Event>) {
-        let Some(qw) = self.state.quake_world() else {
+        let Some(qw) = (match &self.state {
+            GameState::QuakeWorld(state) => Some(&**state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }) else {
             return;
         };
         let own = qw.playernum.entity();
@@ -108,7 +115,10 @@ impl Client {
     /// `cl_numvisedicts = 0;`: each slot this frame did not link loses its model, as the
     /// relink drops a slot the latest message did not name, whether or not the clock moved.
     fn unlink_the_rest(&mut self) {
-        let Some(qw) = self.state.quake_world_mut() else {
+        let Some(qw) = (match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }) else {
             return;
         };
         let mut linked = vec![false; self.entities.len()];
@@ -134,7 +144,10 @@ impl Client {
         let life = self.life();
         let intermission = self.intermission;
         let view_settings = self.view_settings;
-        let Some(qw) = self.state.quake_world_mut() else {
+        let Some(qw) = (match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }) else {
             return Ok(());
         };
         let playertime = qw.player_time();
@@ -251,7 +264,10 @@ impl Client {
     /// and leaving its model's trail from where it was drawn last frame, none when it was not
     /// or moved more than 128 units on an axis.
     fn link_packet_entities(&mut self, rand: &mut dyn Random) {
-        let Some(qw) = self.state.quake_world_mut() else {
+        let Some(qw) = (match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }) else {
             return;
         };
         let pack = qw
@@ -368,11 +384,12 @@ impl Client {
     /// player by 14 units and more in its pain and attack frames, 22 to its right and 16 down,
     /// tilted 45 degrees; nothing when the level has no flag model.
     fn add_flag_model(&mut self, origin: [f32; 3], angles: [f32; 3], frame: i32, team: i32) {
-        let flag = self
-            .state
-            .quake_world()
-            .and_then(|qw| qw.model_names.iter().position(|n| n == FLAG_MODEL))
-            .map(|i| i.saturating_add(1));
+        let flag = match &self.state {
+            GameState::QuakeWorld(state) => Some(&**state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }
+        .and_then(|qw| qw.model_names.iter().position(|n| n == FLAG_MODEL))
+        .map(|i| i.saturating_add(1));
         let Some(flag) = flag else {
             return;
         };

@@ -683,7 +683,11 @@ impl<H: HostFs> Vfs<H> {
     /// has a `..` component (FS-3.8), or when it is not UTF-8.
     fn loose_components<'a>(&self, name: &'a [u8]) -> Option<Vec<&'a str>> {
         let has_separator = name.iter().any(|&b| b == b'/' || b == b'\\');
-        if self.rules == Rules::Quake && !self.registered && has_separator {
+        let shareware = match self.rules {
+            Rules::Quake => !self.registered,
+            Rules::Hexen2 => false,
+        };
+        if shareware && has_separator {
             return None;
         }
         let name = core::str::from_utf8(name).ok()?;

@@ -10,6 +10,7 @@
 use super::QuakeWorld;
 use super::send::{CHOKED, DROPPED, INVALID_DELTA, timing_index};
 use crate::client::Client;
+use crate::client::GameState;
 use crate::hud::{Anchor, CHAR_SIZE, HUD_SBAR_HEIGHT, HudItem, NET_GRAPH_SIZE, Placed};
 use crate::menu::text_box;
 
@@ -85,7 +86,10 @@ impl Client {
         [width, height]: [i32; 2],
         lines: i32,
     ) -> Vec<Placed> {
-        let Some(qw) = self.state.quake_world_mut() else {
+        let Some(qw) = (match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }) else {
             return Vec::new();
         };
         // QW-17.1: "`if (r_netgraph.value)`".

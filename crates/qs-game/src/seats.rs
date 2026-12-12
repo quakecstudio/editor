@@ -10,6 +10,7 @@
 use qc_builtins::math::q_atof;
 use qc_progs::Game as GameKind;
 use qc_progs::Progs;
+use qs_client::GameState;
 use qs_client::{Client, Event, Models, ParseError, QuakeWorld, QuakeWorldSettings, Random};
 use qs_sim::{ClientId, NetAdr, UserCmd, World, WorldError};
 
@@ -46,8 +47,9 @@ impl Loopback {
     /// QW-14.9: a QuakeWorld slot's link is driven by the host's own client, which sends its
     /// packets and reads the server's as they are.
     pub(crate) fn drive(self, world: &mut World) {
-        if world.game() == GameKind::QuakeWorld {
-            world.drive_from_outside(self.0);
+        match world.game() {
+            GameKind::QuakeWorld => world.drive_from_outside(self.0),
+            GameKind::Quake | GameKind::Hexen2 => {}
         }
     }
 
@@ -186,10 +188,14 @@ impl Loopback {
     /// server stuffed into the client to the client's console, as id's Quake and QuakeWorld
     /// clients both do (CLIENT-1.8, QW-15.10).
     pub(crate) fn answer(self, world: &mut World, events: &[Event]) {
+        // QW-14.10: a QuakeWorld client sends its answers itself.
+        let answers_itself = match world.game() {
+            GameKind::QuakeWorld => true,
+            GameKind::Quake | GameKind::Hexen2 => false,
+        };
         for event in events {
             match event {
-                // QW-14.10: a QuakeWorld client sends its answers itself.
-                Event::ServerCommand(_) if world.game() == GameKind::QuakeWorld => {}
+                Event::ServerCommand(_) if answers_itself => {}
                 Event::ServerCommand(text) => world.client_command(self.0, text),
                 Event::StuffText(text) => world.stuff_text(self.0, text),
                 _ => {}
@@ -260,7 +266,12 @@ impl Seat {
     /// The seat on a level that kept its client (QW-22.4): the same client, which signs on
     /// again, sending the new map's `checksum2`, which `first`, the level's first client, has.
     pub(crate) fn keep(&mut self, first: &Client) {
-        if let Some(check) = first.game_state().quake_world().map(QuakeWorld::map_check) {
+        if let Some(check) = match first.game_state() {
+            GameState::QuakeWorld(state) => Some(&**state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }
+        .map(QuakeWorld::map_check)
+        {
             self.client.set_map_check(check);
         }
     }
@@ -280,7 +291,10 @@ impl Seat {
         // RRE-5.2: a centre print among the messages is kept as `scr_usekfont` says now.
         self.client
             .set_center_wrap(HostSettings::center_wrap(|name| world.setting(name)));
-        let events = if self.client.game_state().quake_world().is_some() {
+        let events = if match self.client.game_state() {
+            GameState::QuakeWorld(_) => true,
+            GameState::Quake | GameState::Hexen2(_) => false,
+        } {
             self.player
                 .loopback
                 .exchange(world, &mut self.client, seconds, (models, rand))?

@@ -19,6 +19,7 @@ use super::{
     Client, ParseError, PlayerNum, PlayerState, PredictedPlayer, Presence, QuakeWorld, Stage,
     UPDATE_BACKUP_LIMIT, stat, too_old,
 };
+use crate::client::GameState;
 use crate::view::AXES;
 
 /// `if (u->msec > 50)`: a longer command is predicted as two halves (QW-14.14).
@@ -260,7 +261,10 @@ impl Client {
         let life = self.life();
         let (paused, intermission) = (self.paused, self.intermission);
         let viewangles = self.viewangles;
-        let Some(qw) = self.state.quake_world_mut() else {
+        let Some(qw) = (match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }) else {
             return Ok(());
         };
         if paused {

@@ -726,7 +726,7 @@ fn extent(
 
 /// PROGS-19.2, PROGS-19.6 and PROGS-21.4: the version 7 header and its layout.
 fn fte_layout(bytes: &[u8], format: Format) -> Result<(Format, Option<FteHeader>), ReadError> {
-    if format == Format::V6 {
+    if !format.has_fte_header() {
         return Ok((format, None));
     }
     let fte = FteHeader::decode(bytes).ok_or(ReadError::TooShort {

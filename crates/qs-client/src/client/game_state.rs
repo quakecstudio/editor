@@ -35,7 +35,27 @@ impl core::fmt::Display for GameStateError {
 
 impl core::error::Error for GameStateError {}
 
+/// [`GameState`] borrowed to change: each game's state, but never another game's in its place.
+#[derive(Debug)]
+pub enum GameStateMut<'a> {
+    /// Quake keeps nothing of its own.
+    Quake,
+    /// QuakeWorld's client state (QW-14).
+    QuakeWorld(&'a mut QuakeWorld),
+    /// Hexen II's client state (H2-18).
+    Hexen2(&'a mut Hexen2),
+}
+
 impl GameState {
+    /// Itself, to change in place.
+    pub(super) fn as_mut(&mut self) -> GameStateMut<'_> {
+        match self {
+            Self::Quake => GameStateMut::Quake,
+            Self::QuakeWorld(state) => GameStateMut::QuakeWorld(state),
+            Self::Hexen2(state) => GameStateMut::Hexen2(state),
+        }
+    }
+
     /// The game it is the state of.
     #[must_use]
     pub const fn game(&self) -> qc_progs::Game {

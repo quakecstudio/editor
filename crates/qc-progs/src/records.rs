@@ -138,6 +138,16 @@ impl Format {
         }
     }
 
+    /// Whether its header is version 7's, with the FTE parts after id's (PROGS-19.2); version
+    /// 6 has none.
+    #[must_use]
+    pub const fn has_fte_header(self) -> bool {
+        match self {
+            Self::V6 => false,
+            Self::Fte16 | Self::Fte32 | Self::Uhexen2 => true,
+        }
+    }
+
     /// Bytes in the header.
     #[must_use]
     pub const fn header_size(self) -> usize {

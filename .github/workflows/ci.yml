@@ -419,8 +419,9 @@ jobs:
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
-      - name: Install PyYAML for the plan checks
-        run: python -m pip install PyYAML==6.0.3
+      # The conventions step runs scripts/game-seam.py, which reads the code with ast-grep.
+      - name: Install PyYAML for the plan checks and ast-grep for the conventions
+        run: python -m pip install PyYAML==6.0.3 ast-grep-cli==0.51.3
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: xtask-ci-${{ runner.os }}

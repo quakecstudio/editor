@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use eframe::egui;
 use eframe::egui_wgpu::{self, wgpu};
+use qs_client::GameState;
 use qs_client::{
     CLIENT_SIGNONS, CON_TEXTSIZE, CON_TEXTSIZE_QUAKESPASM, Client, Connection, Console,
     ConsoleHold, ConsoleKey, ConsoleSpeed, Event, Grabbed, KeyDest, Menu, MenuEvent, MenuFrame,
@@ -484,7 +485,10 @@ impl Viewer {
         let read = if self.connection() == Connection::Disconnected {
             // H2-27.11: with no server the client reads nothing.
             Ok(Vec::new())
-        } else if self.client.game_state().quake_world().is_some() {
+        } else if match self.client.game_state() {
+            GameState::QuakeWorld(_) => true,
+            GameState::Quake | GameState::Hexen2(_) => false,
+        } {
             // QW-26: a demo being recorded by the client, or one played in its server's place.
             self.demos
                 .frame_quakeworld(
@@ -1192,11 +1196,10 @@ impl Viewer {
                 // H2-27.3: `BGM_RestartMusic` by the music type the options left.
                 MenuEvent::RestartMusic => {
                     self.audio.follow_settings(self.game.world());
-                    let midi = self
-                        .client
-                        .game_state()
-                        .hexen2()
-                        .map_or_default(|hexen2| hexen2.midi_name().to_vec());
+                    let midi = match self.client.game_state() {
+                        GameState::Hexen2(hexen2) => hexen2.midi_name().to_vec(),
+                        GameState::Quake | GameState::QuakeWorld(_) => Vec::new(),
+                    };
                     self.audio.restart_music(self.client.cdtrack(), &midi);
                 }
                 // H2-27.7: `Host_DeleteSave`, then `M_ScanSaves`.
@@ -1322,7 +1325,7 @@ impl Viewer {
         } else if lines > 0 {
             let mut drawn = self.console.draw(lines, height, realtime, typing);
             // H2-28.5: uHexen2's version on its background, this host's here.
-            if look == qs_render::Look::Hexen2 {
+            if look.watermarks_console() {
                 let version = format!("QuakeC Studio {}", env!("CARGO_PKG_VERSION"));
                 Console::watermark(&mut drawn, lines, con_width, version.as_bytes());
             }

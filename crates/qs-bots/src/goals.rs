@@ -3,8 +3,8 @@
 //! Where a bot goes (BOT-4): its need of each item and friend, weighed by the route's length.
 
 use qc_vm::convert::float_to_int;
-use qs_sim::Body;
 use qs_sim::spawn::PlayerClass;
+use qs_sim::{Body, GameBody};
 
 use crate::weapons::{Ammo, Weapons};
 
@@ -74,11 +74,15 @@ impl Weapons {
             };
         }
         // BOT-10.4: a Hexen II player's full health is its `max_health`.
-        let full = me.hexen2.as_ref().map_or(FULL_HEALTH, |h2| h2.max_health);
+        let hexen2 = match &me.game {
+            GameBody::Hexen2(h2) => h2.as_ref(),
+            GameBody::Quake | GameBody::QuakeWorld => None,
+        };
+        let full = hexen2.map_or(FULL_HEALTH, |h2| h2.max_health);
         if class == b"item_health" {
             return (full - me.health).max(0.0);
         }
-        if let Some(h2) = &me.hexen2
+        if let Some(h2) = hexen2
             && let Some(at) = H2_ARMOUR.iter().position(|name| *name == class)
         {
             let lacks = h2.armour.get(at).is_some_and(|&piece| piece <= 0.0);
@@ -98,7 +102,7 @@ impl Weapons {
         if POWERUPS.contains(&class) {
             return POWERUP;
         }
-        if let Some(h2) = &me.hexen2
+        if let Some(h2) = hexen2
             && class == H2_FLASK
         {
             let crusader = float_to_int(h2.playerclass) == PlayerClass::CRUSADER.number();

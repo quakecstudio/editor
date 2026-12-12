@@ -101,6 +101,7 @@ mod exec;
 mod format_corpus;
 mod fteqcc_profile;
 mod fuzz;
+mod game_seam;
 mod hexen2;
 mod hexen2_play;
 mod host;

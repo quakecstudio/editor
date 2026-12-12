@@ -50,6 +50,7 @@ use super::{
     SU_INWATER, SU_ONGROUND, SU_PUNCH1, SU_VELOCITY1, SU_VIEWHEIGHT, SU_WEAPON, SU_WEAPONFRAME,
     Score, SoundRef, SoundStart, U_SIGNAL, U_SIGNAL_BITS, VELOCITY_STEP, stat,
 };
+use crate::client::GameStateMut;
 use crate::console::KeyDest;
 use crate::entity::Entity;
 use crate::hud::{BarOutcome, BarState};
@@ -818,14 +819,26 @@ impl Client {
         }
     }
 
+    /// Its game's own state to change; which game's stays as the client was made.
+    pub fn game_state_mut(&mut self) -> GameStateMut<'_> {
+        self.state.as_mut()
+    }
+
     /// Its Hexen II state to change, `None` for a client of another game.
-    pub fn hexen2_state_mut(&mut self) -> Option<&mut Hexen2> {
-        self.state.hexen2_mut()
+    #[cfg(test)]
+    pub(crate) fn hexen2_state_mut(&mut self) -> Option<&mut Hexen2> {
+        match self.game_state_mut() {
+            GameStateMut::Hexen2(state) => Some(state),
+            GameStateMut::Quake | GameStateMut::QuakeWorld(_) => None,
+        }
     }
 
     /// Hexen II's status bar's settings (H2-23.8); nothing for another game's client.
     pub fn set_bar_settings(&mut self, settings: BarSettings) {
-        if let Some(hexen2) = self.state.hexen2_mut() {
+        if let Some(hexen2) = match &mut self.state {
+            GameState::Hexen2(state) => Some(&mut **state),
+            GameState::Quake | GameState::QuakeWorld(_) => None,
+        } {
             hexen2.set_bar_settings(settings);
         }
     }
@@ -835,7 +848,11 @@ impl Client {
     pub fn bar_command(&mut self, command: BarCommand, dest: KeyDest) -> BarOutcome {
         let viewsize = float_to_int(self.view_settings.viewsize);
         let (time, intermission) = (self.time, self.intermission);
-        self.state.hexen2_mut().map_or_default(|hexen2| {
+        match &mut self.state {
+            GameState::Hexen2(state) => Some(&mut **state),
+            GameState::Quake | GameState::QuakeWorld(_) => None,
+        }
+        .map_or_default(|hexen2| {
             hexen2.bar_command(command, (time, intermission), (viewsize, dest))
         })
     }
@@ -848,7 +865,13 @@ impl Client {
     /// sum truncated after each, then kept within 0 and 128. With no view model the last
     /// level stays; Quake's client has none.
     pub fn measure_light_level(&mut self, bsp: &Bsp<'_>, styles: StyleScale<'_>) {
-        let (Some(origin), Some(_)) = (self.view_model_origin, self.state.hexen2()) else {
+        let (Some(origin), Some(_)) = (
+            self.view_model_origin,
+            match &self.state {
+                GameState::Hexen2(state) => Some(&**state),
+                GameState::Quake | GameState::QuakeWorld(_) => None,
+            },
+        ) else {
             return;
         };
         let mut ambient = light_point(bsp, styles, origin).max(VIEW_MODEL_LEAST_LIGHT);
@@ -885,7 +908,12 @@ impl Client {
     /// status bar sent since the last move, taken, into `cmd`.
     pub fn select_into(&mut self, cmd: &mut UserCmd) {
         cmd.light_level = self.light_level;
-        if let Some(selection) = self.state.hexen2_mut().and_then(Hexen2::take_selection) {
+        if let Some(selection) = match &mut self.state {
+            GameState::Hexen2(state) => Some(&mut **state),
+            GameState::Quake | GameState::QuakeWorld(_) => None,
+        }
+        .and_then(Hexen2::take_selection)
+        {
             cmd.inventory = Some(selection);
         }
     }

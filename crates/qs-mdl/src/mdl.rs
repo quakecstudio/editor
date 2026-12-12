@@ -656,9 +656,13 @@ impl MdlFormat {
     fn of(bytes: &[u8], rules: MdlRules) -> Result<Self, MdlError> {
         // One 32-bit comparison each, which coverage-guided fuzzers can solve.
         let ident = le_i32(bytes, 0);
+        let raven = match rules {
+            MdlRules::Hexen2 => ident == Some(i32::from_le_bytes(MDL_H2_MAGIC)),
+            MdlRules::Quake => false,
+        };
         if ident == Some(i32::from_le_bytes(MDL_MAGIC)) {
             Ok(Self::Id)
-        } else if rules == MdlRules::Hexen2 && ident == Some(i32::from_le_bytes(MDL_H2_MAGIC)) {
+        } else if raven {
             Ok(Self::Raven)
         } else {
             Err(MdlError::WrongId)

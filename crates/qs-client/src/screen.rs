@@ -254,9 +254,11 @@ impl ScreenState {
         if behind && frame.source == Source::Server {
             out.push(ScreenPic::Net);
         }
-        if let Link::QuakeWorld { .. } = frame.link
-            && settings.show_fps != 0.0
-        {
+        let quake_world = match frame.link {
+            Link::QuakeWorld { .. } => true,
+            Link::Quake => false,
+        };
+        if quake_world && settings.show_fps != 0.0 {
             if self.realtime - self.fps_time >= FPS_PERIOD {
                 self.last_fps = self.fps_count;
                 self.fps_count = 0;

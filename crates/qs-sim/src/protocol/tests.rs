@@ -178,3 +178,16 @@ fn hexen2_protocol_rounds_in_floats() {
     assert_eq!(h2.angle16(-0.003), WireAngle::Short(65535));
     assert_eq!(h2.angle16(0.003), WireAngle::Short(1));
 }
+
+// spec CLIENT-9.2: under 999 alone the protocol flags follow the number
+#[test]
+fn only_rmq_sends_its_flags() {
+    let with_flags = [
+        ProtocolVersion::NetQuake,
+        ProtocolVersion::FitzQuake,
+        ProtocolVersion::Rmq,
+        ProtocolVersion::Hexen2,
+    ]
+    .map(ProtocolVersion::has_flags);
+    assert_eq!(with_flags, [false, false, true, false]);
+}

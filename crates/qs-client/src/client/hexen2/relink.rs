@@ -16,6 +16,7 @@ use super::super::{
     BRIGHT_RADIUS, BRIGHT_UP, Client, DIM_RADIUS, DLight, FLASH_AHEAD, FLASH_MINLIGHT,
     FLASH_RADIUS, FLASH_UP, LIGHT_JITTER,
 };
+use crate::client::GameState;
 use crate::entity::Entity;
 use crate::models::Random;
 use crate::particles::hexen2::Hexen2Trail;
@@ -219,7 +220,10 @@ impl Client {
         };
         let key = i32::try_from(i).unwrap_or(0);
         if effects & EF_DARKFIELD != 0
-            && let Some(h2) = self.state.hexen2_mut()
+            && let Some(h2) = match &mut self.state {
+                GameState::Hexen2(state) => Some(&mut **state),
+                GameState::Quake | GameState::QuakeWorld(_) => None,
+            }
         {
             h2.particles.dark_field(rand, time, origin);
         }
@@ -257,7 +261,12 @@ impl Client {
             return;
         };
         let leaves = flag != EF_MAGICMISSILE || rand.rand() & MAGIC_MISSILE_ODDS < 1;
-        if leaves && let Some(h2) = self.state.hexen2_mut() {
+        if leaves
+            && let Some(h2) = match &mut self.state {
+                GameState::Hexen2(state) => Some(&mut **state),
+                GameState::Quake | GameState::QuakeWorld(_) => None,
+            }
+        {
             h2.particles
                 .rocket_trail(rand, time, (oldorg, origin), trail);
         }

@@ -37,7 +37,7 @@ mod game_state;
 mod hexen2;
 mod quakeworld;
 
-pub use self::game_state::{GameState, GameStateError};
+pub use self::game_state::{GameState, GameStateError, GameStateMut};
 pub use self::quakeworld::{
     PlayerNum, QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT,
     SKIN_WIDTH, SkinFault, SkinPic, Stage,
@@ -1183,7 +1183,10 @@ impl Client {
         match &self.state {
             GameState::QuakeWorld(qw) => {
                 let mut client = Self::quake_world(self.game, qw.map_check(), qw.qport());
-                if let Some(new) = client.state.quake_world_mut() {
+                if let Some(new) = match &mut client.state {
+                    GameState::QuakeWorld(state) => Some(&mut **state),
+                    GameState::Quake | GameState::Hexen2(_) => None,
+                } {
                     new.share_files(qw);
                 }
                 client
@@ -1215,12 +1218,21 @@ impl Client {
     /// set as `Cvar_Set` does.
     #[must_use]
     pub fn set_view_settings(&mut self, mut settings: ViewSettings) -> Vec<(&'static str, f32)> {
-        let mut moved = settings.bound(if self.state.hexen2().is_some() {
-            RefdefBounds::Hexen2
-        } else {
-            RefdefBounds::Quake
-        });
-        if self.state.quake_world().is_none() && self.maxclients > 1 {
+        let mut moved = settings.bound(
+            if match &self.state {
+                GameState::Hexen2(_) => true,
+                GameState::Quake | GameState::QuakeWorld(_) => false,
+            } {
+                RefdefBounds::Hexen2
+            } else {
+                RefdefBounds::Quake
+            },
+        );
+        if match &self.state {
+            GameState::QuakeWorld(_) => false,
+            GameState::Quake | GameState::Hexen2(_) => true,
+        } && self.maxclients > 1
+        {
             for (name, offset) in OFFSET_SETTINGS.into_iter().zip(&mut settings.offsets) {
                 if *offset != 0.0 {
                     *offset = 0.0;
@@ -1271,7 +1283,10 @@ impl Client {
     /// are the game's, `Sbar_Draw`, the plaque and the objectives.
     fn hexen2_hud(&mut self, screen: [i32; 2], dest: KeyDest) -> Option<Hexen2Hud> {
         let viewsize = float_to_int(self.view_settings.viewsize);
-        let hexen2 = self.state.hexen2_mut()?;
+        let hexen2 = match &mut self.state {
+            GameState::Hexen2(state) => Some(&mut **state),
+            GameState::Quake | GameState::QuakeWorld(_) => None,
+        }?;
         // "`if (cl.intermission_flags & INTERMISSION_NOT_CONNECTED) elapsed = (realtime -
         // cl.completed_time) * 20; else elapsed = (cl.time - cl.completed_time) * 20;`"
         // (H2-27.6).
@@ -1391,10 +1406,14 @@ impl Client {
             }
             _ => Branch::Ordinary,
         };
+        // H2-25.14: "`if (crosshair.integer && !cls.demoplayback)`".
+        let playback_hides_crosshair = match dialect {
+            Dialect::Hexen2 => self.playback.is_some(),
+            Dialect::Quake | Dialect::QuakeWorld => false,
+        };
         let crosshair = match ordinary {
             Branch::Intermission => None,
-            // H2-25.14: "`if (crosshair.integer && !cls.demoplayback)`".
-            Branch::Ordinary if dialect == Dialect::Hexen2 && self.playback.is_some() => None,
+            Branch::Ordinary if playback_hides_crosshair => None,
             Branch::Ordinary => Some((self.view_settings.crosshair, dialect)),
         };
         let quake_bar = |input: &HudInput<'_>| match &hexen2_hud {
@@ -1640,7 +1659,10 @@ impl Client {
     /// screen before the mission pack's first map, with no server, its time counted from
     /// "`cl.completed_time = realtime;`". `false` for another game's client.
     pub fn start_menu_intermission(&mut self) -> bool {
-        let Some(hexen2) = self.state.hexen2_mut() else {
+        let Some(hexen2) = (match &mut self.state {
+            GameState::Hexen2(state) => Some(&mut **state),
+            GameState::Quake | GameState::QuakeWorld(_) => None,
+        }) else {
             return false;
         };
         let Ok(number) = hexen2.setup_intermission(hexen2::MENU_INTERMISSION) else {
@@ -1657,7 +1679,10 @@ impl Client {
     #[must_use]
     pub fn key_starts_mission(&self, key: u8) -> bool {
         key != K_ESCAPE
-            && self.state.hexen2().is_some()
+            && match &self.state {
+                GameState::Hexen2(_) => true,
+                GameState::Quake | GameState::QuakeWorld(_) => false,
+            }
             && self.intermission == hexen2::MENU_INTERMISSION
     }
 
@@ -1666,11 +1691,12 @@ impl Client {
     #[must_use]
     pub fn menus_hidden(&self) -> bool {
         self.intermission != 0
-            && self
-                .state
-                .hexen2()
-                .and_then(Hexen2::intermission)
-                .is_some_and(|screen| screen.flags & hexen2::NO_MENUS != 0)
+            && match &self.state {
+                GameState::Hexen2(state) => Some(&**state),
+                GameState::Quake | GameState::QuakeWorld(_) => None,
+            }
+            .and_then(Hexen2::intermission)
+            .is_some_and(|screen| screen.flags & hexen2::NO_MENUS != 0)
     }
 
     /// `cl.cdtrack`, the track `svc_cdtrack` named (RRE-3).
@@ -1782,7 +1808,10 @@ impl Client {
         models: &mut dyn Models,
         rand: &mut dyn Random,
     ) -> Result<Vec<Event>, ParseError> {
-        if self.state.quake_world().is_some() {
+        if match &self.state {
+            GameState::QuakeWorld(_) => true,
+            GameState::Quake | GameState::Hexen2(_) => false,
+        } {
             return self.frame_quakeworld(frametime, packets, models, rand);
         }
         self.screen_error()?;
@@ -1800,7 +1829,12 @@ impl Client {
     /// H2-24.5: a `Host_Error` the last screen raised, which stops the next frame, recorded or
     /// not.
     fn screen_error(&mut self) -> Result<(), ParseError> {
-        match self.state.hexen2_mut().and_then(Hexen2::take_screen_error) {
+        match match &mut self.state {
+            GameState::Hexen2(state) => Some(&mut **state),
+            GameState::Quake | GameState::QuakeWorld(_) => None,
+        }
+        .and_then(Hexen2::take_screen_error)
+        {
             Some(error) => Err(error),
             None => Ok(()),
         }
@@ -1830,13 +1864,19 @@ impl Client {
         let mut tempents = self.update_temp_entities(rand);
         // H2-21.7: `CL_UpdateTEnts`, Hexen II's streams.
         tempents = tempents.saturating_add(self.update_streams_hexen2(rand));
-        if self.state.quake_world().is_none() {
+        if match &self.state {
+            GameState::QuakeWorld(_) => false,
+            GameState::Quake | GameState::Hexen2(_) => true,
+        } {
             self.count_frame(tempents);
         }
         self.finish_quakeworld();
         self.decay_lights();
         let frametime = self.time - self.oldtime;
-        if let Some(h2) = self.state.hexen2_mut() {
+        if let Some(h2) = match &mut self.state {
+            GameState::Hexen2(state) => Some(&mut **state),
+            GameState::Quake | GameState::QuakeWorld(_) => None,
+        } {
             // H2-19.6: `Mod_PointInLeaf (p->org, cl.worldmodel)->contents`; a point the walk
             // cannot place is not empty.
             let world = self.world.as_ref();
@@ -1986,16 +2026,23 @@ impl Client {
             (refdef.weapon.model != ModelIndex::NONE).then_some(refdef.weapon.origin);
         // `R_DrawViewModel`: no weapon while invisible or dead (REND-4.11), nor for a
         // QuakeWorld spectator but from a player's eyes, `!Cam_DrawViewModel()` (QW-19.8).
-        let watching = self
-            .state
-            .quake_world()
-            .is_some_and(|qw| !qw.cam_draw_view_model());
+        let watching = match &self.state {
+            GameState::QuakeWorld(state) => Some(&**state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }
+        .is_some_and(|qw| !qw.cam_draw_view_model());
         // H2-25.2: Hexen II's "`//rjr (cl.items & IT_INVISIBILITY) ||`" draws it while invisible.
-        let unseen = self.state.hexen2().is_none() && self.items & IT_INVISIBILITY != 0;
+        let unseen = match &self.state {
+            GameState::Hexen2(_) => false,
+            GameState::Quake | GameState::QuakeWorld(_) => true,
+        } && self.items & IT_INVISIBILITY != 0;
         if watching || unseen || self.body() != Body::Alive {
             refdef.weapon.model = ModelIndex::NONE;
         }
-        if let Some(h2) = self.state.hexen2_mut() {
+        if let Some(h2) = match &mut self.state {
+            GameState::Hexen2(state) => Some(&mut **state),
+            GameState::Quake | GameState::QuakeWorld(_) => None,
+        } {
             // H2-21.4: `r_origin`, which the next frame's snow reads.
             h2.set_view_origin(refdef.origin);
         }
@@ -2011,7 +2058,10 @@ impl Client {
                 .and_then(|e| e.lerpflags.finish);
             self.alias_poses_for_weapon()
         };
-        let h2 = self.state.hexen2();
+        let h2 = match &self.state {
+            GameState::Hexen2(state) => Some(&**state),
+            GameState::Quake | GameState::QuakeWorld(_) => None,
+        };
         let statics = self
             .statics
             .iter()
@@ -2046,7 +2096,11 @@ impl Client {
             view: refdef,
             weapon_poses,
             weapon_alpha: self.weapon.alpha,
-            weapon_looks: self.state.hexen2().map(|h2| {
+            weapon_looks: match &self.state {
+                GameState::Hexen2(state) => Some(&**state),
+                GameState::Quake | GameState::QuakeWorld(_) => None,
+            }
+            .map(|h2| {
                 let (_, colorshade) = h2.view_looks();
                 DrawLooks {
                     drawflags: i32::from(h2.weapon_drawflags(self.viewentity)),
@@ -2067,7 +2121,11 @@ impl Client {
                     kind: l.kind,
                 })
                 .collect(),
-            particles: self.state.hexen2().map_or_else(
+            particles: match &self.state {
+                GameState::Hexen2(state) => Some(&**state),
+                GameState::Quake | GameState::QuakeWorld(_) => None,
+            }
+            .map_or_else(
                 || {
                     self.particles
                         .active()
@@ -2126,16 +2184,23 @@ impl Client {
     /// QuakeWorld client is active, "`if (cls.state != ca_active) return;`".
     fn renders_view(&self) -> bool {
         self.entities.get(self.viewentity).is_some()
-            && self
-                .state
-                .quake_world()
-                .is_none_or(|qw| qw.stage() == Stage::Active)
+            && match &self.state {
+                GameState::QuakeWorld(state) => Some(&**state),
+                GameState::Quake | GameState::Hexen2(_) => None,
+            }
+            .is_none_or(|qw| qw.stage() == Stage::Active)
     }
 
     /// Whose view the frame is: QuakeWorld's from its simulated player, Hexen II's from
     /// `cl.v`, else Quake's.
     fn view_game(&self, quake_world: Option<SimulatedView>) -> ViewGame {
-        match (quake_world, self.state.hexen2()) {
+        match (
+            quake_world,
+            match &self.state {
+                GameState::Hexen2(state) => Some(&**state),
+                GameState::Quake | GameState::QuakeWorld(_) => None,
+            },
+        ) {
             (Some(sim), _) => ViewGame::QuakeWorld(sim.view),
             (None, Some(h2)) => ViewGame::Hexen2(Hexen2View {
                 motion: Motion::of(h2.inventory("movetype").unwrap_or(0.0)),
@@ -2147,7 +2212,10 @@ impl Client {
     /// Whether the player is dead: Quake's "`cl.stats[STAT_HEALTH] <= 0`" (VIEW-3.2,
     /// REND-4.11), Hexen II's "`cl.v.health <= 0`", the float `svc_update_inv` sent (H2-25.1).
     fn body(&self) -> Body {
-        let dead = match self.state.hexen2() {
+        let dead = match match &self.state {
+            GameState::Hexen2(state) => Some(&**state),
+            GameState::Quake | GameState::QuakeWorld(_) => None,
+        } {
             Some(h2) => h2.inventory("health").unwrap_or(0.0) <= 0.0,
             None => self.stats[stat::HEALTH] <= 0,
         };
@@ -2163,7 +2231,13 @@ impl Client {
             return Refdef::default();
         };
         let intermission = self.intermission != 0;
-        if !intermission && self.paused && self.state.quake_world().is_none() {
+        if !intermission
+            && self.paused
+            && match &self.state {
+                GameState::QuakeWorld(_) => false,
+                GameState::Quake | GameState::Hexen2(_) => true,
+            }
+        {
             return self.held_view;
         }
         let refdef = self.calc_view(&entity);
@@ -2198,7 +2272,13 @@ impl Client {
                 frametime: self.host_frametime,
                 footing,
                 forwardmove: self.forwardmove,
-                rules: match (game, self.state.hexen2()) {
+                rules: match (
+                    game,
+                    match &self.state {
+                        GameState::Hexen2(state) => Some(&**state),
+                        GameState::Quake | GameState::QuakeWorld(_) => None,
+                    },
+                ) {
                     // H2-25.3: held while flying or passing through walls, a move counted
                     // from the haste.
                     (ViewGame::Hexen2(view), Some(h2)) => DriftRules::Hexen2 {
@@ -2213,7 +2293,11 @@ impl Client {
             },
         };
         // H2-25.4: "`if (!cl.v.cameramode) { V_DriftPitch (); V_DriftRoll (); }`".
-        let camera = self.state.hexen2().map_or(Camera::Own, |h2| {
+        let camera = match &self.state {
+            GameState::Hexen2(state) => Some(&**state),
+            GameState::Quake | GameState::QuakeWorld(_) => None,
+        }
+        .map_or(Camera::Own, |h2| {
             Camera::of(h2.inventory("cameramode").unwrap_or(0.0))
         });
         if !intermission && camera == Camera::Own {
@@ -2222,10 +2306,17 @@ impl Client {
         }
         // H2-25.4: `V_DriftRoll` returns "`if (cl.v.movetype == MOVETYPE_NOCLIP ||
         // cls.demoplayback)`".
-        if let (ViewGame::Hexen2(view), Camera::Own, None) = (game, camera, &self.playback)
+        let hexen2_view = match game {
+            ViewGame::Hexen2(view) => Some(view),
+            ViewGame::Quake | ViewGame::QuakeWorld(_) => None,
+        };
+        if let (Some(view), Camera::Own, None) = (hexen2_view, camera, &self.playback)
             && !intermission
             && view.motion != Motion::Noclip
-            && let Some(h2) = self.state.hexen2()
+            && let Some(h2) = match &self.state {
+                GameState::Hexen2(state) => Some(&**state),
+                GameState::Quake | GameState::QuakeWorld(_) => None,
+            }
         {
             self.view.drift_roll(
                 self.host_frametime,
@@ -2268,7 +2359,10 @@ impl Client {
     /// from `cl.v.artifact_active` (H2-25.10), its `cls.state == ca_active` always so for a
     /// client that is connected, as `ca_active` is `ca_connected` there.
     fn update_palette(&mut self) {
-        match self.state.hexen2() {
+        match match &self.state {
+            GameState::Hexen2(state) => Some(&**state),
+            GameState::Quake | GameState::QuakeWorld(_) => None,
+        } {
             Some(h2) => self
                 .view
                 .powerup_shift_hexen2(h2.inventory("artifact_active").unwrap_or(0.0)),
@@ -2299,7 +2393,10 @@ impl Client {
         rand: &mut dyn Random,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
-        if self.state.hexen2().is_some() {
+        if match &self.state {
+            GameState::Hexen2(_) => true,
+            GameState::Quake | GameState::QuakeWorld(_) => false,
+        } {
             self.read_message_hexen2(bytes, models, rand, events)
         } else {
             self.read_message_quake(bytes, models, rand, events)
@@ -2571,12 +2668,16 @@ impl Client {
         dialect: Dialect,
         events: &mut Vec<Event>,
     ) {
+        // H2-25.12: Hexen II's `V_Init` adds "`df`" and "`wf`".
+        let hexen2_flashes = match dialect {
+            Dialect::Hexen2 => true,
+            Dialect::Quake | Dialect::QuakeWorld => false,
+        };
         match words.argv.first().map(Vec::as_slice) {
             None => {}
             Some(b"bf") => self.view.bonus_flash(),
-            // H2-25.12: Hexen II's `V_Init` adds "`df`" and "`wf`".
-            Some(b"df") if dialect == Dialect::Hexen2 => self.view.dark_flash(),
-            Some(b"wf") if dialect == Dialect::Hexen2 => self.view.white_flash(),
+            Some(b"df") if hexen2_flashes => self.view.dark_flash(),
+            Some(b"wf") if hexen2_flashes => self.view.white_flash(),
             Some(_) => {
                 let mut line = line.to_vec();
                 line.push(b'\n');
@@ -2604,7 +2705,7 @@ impl Client {
         let number = r.long();
         let version = ProtocolVersion::from_number(number).ok_or(ParseError::Version(number))?;
         // CLIENT-9.2: 999's flags follow; the others have none.
-        let flags = if version == ProtocolVersion::Rmq {
+        let flags = if version.has_flags() {
             ProtocolFlags::from_bits(u32::from_le_bytes(r.long().to_le_bytes()))
         } else {
             ProtocolFlags::NONE
@@ -3198,7 +3299,10 @@ impl Client {
         // interpolation right now", and its clock (QW-14.14) is the host's, `cl.time = realtime - cls.latency -
         // cl_pushlatency.value*0.001; if (cl.time > realtime) cl.time = realtime;` with
         // `pushlatency` -999, never held to the messages' times.
-        if self.state.quake_world().is_some() {
+        if match &self.state {
+            GameState::QuakeWorld(_) => true,
+            GameState::Quake | GameState::Hexen2(_) => false,
+        } {
             return 1.0;
         }
         let mut f = self.mtime[0] - self.mtime[1];
@@ -3262,7 +3366,11 @@ impl Client {
         for i in 1..self.entities.len() {
             // H2-20.1: a Hexen II entity the frames have, `BE_ON`, stays when the latest
             // message leaves it out.
-            let kept = self.state.hexen2().is_some_and(|h2| h2.kept(i));
+            let kept = match &self.state {
+                GameState::Hexen2(state) => Some(&**state),
+                GameState::Quake | GameState::QuakeWorld(_) => None,
+            }
+            .is_some_and(|h2| h2.kept(i));
             let Some(ent) = self.entities.get_mut(i) else {
                 break;
             };
@@ -3346,7 +3454,10 @@ impl Client {
             ent.forcelink = false;
             let effects = ent.effects;
             let moved = (oldorg, ent.origin);
-            if self.state.hexen2().is_some() {
+            if match &self.state {
+                GameState::Hexen2(_) => true,
+                GameState::Quake | GameState::QuakeWorld(_) => false,
+            } {
                 self.relink_effects_hexen2(rand, i, moved, model_flags);
             } else {
                 self.relink_effects(rand, i, moved, model_flags);
@@ -3355,7 +3466,11 @@ impl Client {
                 continue;
             }
             // H2-20.5: "`if (ent->effects & EF_NODRAW) continue;`".
-            if self.state.hexen2().is_some() && effects & H2_EF_NODRAW != 0 {
+            if match &self.state {
+                GameState::Hexen2(_) => true,
+                GameState::Quake | GameState::QuakeWorld(_) => false,
+            } && effects & H2_EF_NODRAW != 0
+            {
                 continue;
             }
             if self.visedicts.len() < self.limits.visedicts {
@@ -3440,7 +3555,10 @@ impl Client {
             (flags::TRACER3, Trail::Voor),
         ]
         .into_iter()
-        .filter(|_| self.state.quake_world().is_none())
+        .filter(|_| match &self.state {
+            GameState::QuakeWorld(_) => false,
+            GameState::Quake | GameState::Hexen2(_) => true,
+        })
         .find(|&(flag, _)| model_flags & flag != 0);
         if let Some((_, trail)) = trail {
             self.particles
@@ -3485,11 +3603,12 @@ impl Client {
             poses,
             alpha: ent.alpha,
             scale: ent.scale,
-            looks: self
-                .state
-                .hexen2()
-                .and_then(|h| h.entity(i))
-                .map(|h| h.looks.draw()),
+            looks: match &self.state {
+                GameState::Hexen2(state) => Some(&**state),
+                GameState::Quake | GameState::QuakeWorld(_) => None,
+            }
+            .and_then(|h| h.entity(i))
+            .map(|h| h.looks.draw()),
         }
     }
 
@@ -3506,7 +3625,10 @@ impl Client {
         let time = self.time;
         let mut count = 0;
         // QW-14.17: QuakeWorld's own beams start at `cl.simorg`.
-        let viewentity_origin = match self.state.quake_world() {
+        let viewentity_origin = match match &self.state {
+            GameState::QuakeWorld(state) => Some(&**state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        } {
             Some(qw) => qw.simorg(),
             None => self
                 .entities

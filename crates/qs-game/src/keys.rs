@@ -247,10 +247,14 @@ pub(crate) fn host_files(
     definition: Game,
     config: impl Fn() -> Option<Vec<u8>> + 'static,
 ) -> qs_sim::ModelFiles {
+    let has_default_cfg = match look {
+        Look::QuakeSpasm | Look::Hexen2 => true,
+        Look::GlQuake => false,
+    };
     std::rc::Rc::new(move |name: &str| {
         if name.eq_ignore_ascii_case("config.cfg") {
             Some(config().unwrap_or_default())
-        } else if look != Look::GlQuake && name.eq_ignore_ascii_case("default.cfg") {
+        } else if has_default_cfg && name.eq_ignore_ascii_case("default.cfg") {
             Some(match definition {
                 Game::Quake | Game::QuakeWorld => DEFAULT_CFG.to_vec(),
                 Game::Hexen2 => {

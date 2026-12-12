@@ -345,12 +345,15 @@ impl ColorTrace<'_, '_> {
             if ds > sext || dt > text {
                 continue;
             }
-            if self.engine == ColorPoint::Uhexen2 {
-                // "`if (surf->samples) { ... } return true; // success`"
-                if self.bsp.version.lightdata_start(face.lightofs).is_some() {
-                    self.add_samples(face, ds, dt);
+            match self.engine {
+                ColorPoint::Uhexen2 => {
+                    // "`if (surf->samples) { ... } return true; // success`"
+                    if self.bsp.version.lightdata_start(face.lightofs).is_some() {
+                        self.add_samples(face, ds, dt);
+                    }
+                    return true;
                 }
-                return true;
+                ColorPoint::QuakeSpasm => {}
             }
             let sfront = dot(self.origin, surface.normal) - surface.dist;
             let sback = dot(end, surface.normal) - surface.dist;

@@ -24,7 +24,7 @@ pub use hexen2::{
 use crate::console::{ConsoleHold, KeyDest};
 use crate::hud::{Anchor, CHAR_SIZE, Fade, HudItem, LmpX, Placed};
 use crate::models::Random;
-use hexen2::Hexen2Menu;
+use hexen2::{Hexen2Menu, MenuLook};
 
 /// `MAIN_ITEMS` (MENU-2.1).
 const MAIN_ITEMS: usize = 5;
@@ -620,10 +620,9 @@ impl Menu {
     /// of the host: Hexen II's sets `timelimit` (H2-27.4).
     pub fn single_player(&mut self) -> (KeyDest, Vec<MenuEvent>) {
         let mut events = Vec::new();
-        let dest = if self.is_hexen2() {
-            self.hexen2_single_player(&mut events)
-        } else {
-            self.open(MenuState::SinglePlayer)
+        let dest = match self.look() {
+            MenuLook::Hexen2(_) => self.hexen2_single_player(&mut events),
+            MenuLook::Quake => self.open(MenuState::SinglePlayer),
         };
         (dest, events)
     }
@@ -677,15 +676,21 @@ impl Menu {
     /// `M_Menu_Options_f`: the options (MENU-7.1); Hexen II's notes the music type they open
     /// on (H2-27.14).
     pub fn options(&mut self, game: &MenuGame<'_>) -> KeyDest {
-        if self.is_hexen2() {
-            self.note_music(&game.settings);
+        match self.look() {
+            MenuLook::Hexen2(_) => {
+                self.note_music(&game.settings);
+            }
+            MenuLook::Quake => {}
         }
         self.open(MenuState::Options)
     }
 
     /// `M_ScanSaves` (MENU-6.1, H2-27.7), as a saved game's deletion asks again.
     pub fn scan(&mut self, game: &MenuGame<'_>) {
-        let hexen2 = self.is_hexen2();
+        let hexen2 = match self.look() {
+            MenuLook::Hexen2(_) => true,
+            MenuLook::Quake => false,
+        };
         self.slots = (game.saves)()
             .into_iter()
             .map(|text| {
@@ -703,9 +708,12 @@ impl Menu {
     /// after it and what it asks of the host (MENU-1.2 to MENU-7.4).
     pub fn key(&mut self, key: MenuKey, game: &MenuGame<'_>) -> (KeyDest, Vec<MenuEvent>) {
         let mut events = Vec::new();
-        if self.is_hexen2() {
-            let dest = self.hexen2_key(key, game, &mut events);
-            return (dest, events);
+        match self.look() {
+            MenuLook::Hexen2(_) => {
+                let dest = self.hexen2_key(key, game, &mut events);
+                return (dest, events);
+            }
+            MenuLook::Quake => {}
         }
         let dest = match self.state {
             MenuState::None => KeyDest::Game,
@@ -1077,31 +1085,34 @@ impl Menu {
                     height: frame.screen_height,
                     forced: frame.console_forced,
                 }
-            } else if self.is_hexen2() {
-                HudItem::Fade(Fade::Gold(
-                    (0..SPECKS).map(|_| Speck::draw(random)).collect(),
-                ))
             } else {
-                HudItem::Fade(Fade::Black)
+                match self.look() {
+                    MenuLook::Hexen2(_) => HudItem::Fade(Fade::Gold(
+                        (0..SPECKS).map(|_| Speck::draw(random)).collect(),
+                    )),
+                    MenuLook::Quake => HudItem::Fade(Fade::Black),
+                }
             },
         });
-        if self.is_hexen2() {
-            let first = out.len();
-            self.hexen2_draw_state(self.state, frame, &mut out, &mut events);
-            // H2-27.12: uHexen2 draws the same 320 columns from the screen's top.
-            for placed in out.get_mut(first..).unwrap_or_default() {
-                if placed.anchor == Anchor::Centered {
-                    placed.anchor = Anchor::Top;
+        match self.look() {
+            MenuLook::Hexen2(_) => {
+                let first = out.len();
+                self.hexen2_draw_state(self.state, frame, &mut out, &mut events);
+                // H2-27.12: uHexen2 draws the same 320 columns from the screen's top.
+                for placed in out.get_mut(first..).unwrap_or_default() {
+                    if placed.anchor == Anchor::Centered {
+                        placed.anchor = Anchor::Top;
+                    }
                 }
             }
-        } else {
-            self.draw_state(self.state, frame, &mut out);
+            MenuLook::Quake => {
+                self.draw_state(self.state, frame, &mut out);
+            }
         }
         if core::mem::take(&mut self.enter_sound) {
-            let sound = if self.is_hexen2() {
-                "raven/menu2.wav"
-            } else {
-                "misc/menu2.wav"
+            let sound = match self.look() {
+                MenuLook::Hexen2(_) => "raven/menu2.wav",
+                MenuLook::Quake => "misc/menu2.wav",
             };
             events.push(MenuEvent::Sound(sound));
         }

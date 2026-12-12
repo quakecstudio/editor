@@ -89,7 +89,7 @@ impl FrameRate {
     /// The rate `OP_STATE` runs at for a target, `qcc_targetformat_ishexen2()?20:10`: Hexen
     /// II's engine's, or Quake's.
     fn engine_rate(format: TargetFormat) -> f32 {
-        if format.is_hexen2() {
+        if format.targets_hexen2_engine() {
             HEXEN2_RATE
         } else {
             QUAKE_RATE

@@ -233,6 +233,16 @@ pub enum Look {
 }
 
 impl Look {
+    /// Whether the console's background carries the engine's version, as uHexen2's does
+    /// (H2-28.5).
+    #[must_use]
+    pub const fn watermarks_console(self) -> bool {
+        match self {
+            Self::Hexen2 => true,
+            Self::QuakeSpasm | Self::GlQuake => false,
+        }
+    }
+
     /// The look `game` is drawn in when none is chosen: QuakeSpasm's for Quake and QuakeWorld
     /// (REND-13.1), uHexen2's GL build's for Hexen II (H2-28.1).
     #[must_use]
@@ -468,8 +478,9 @@ impl Look {
             self.bar_lines((size, bar), width, canvases)
         };
         let (w, h) = (f32_of(width), f32_of(height));
-        if bar == BarLayout::Hexen2 {
-            return Self::hexen2_view_rect(screen, size, sb_lines);
+        match bar {
+            BarLayout::Hexen2 => return Self::hexen2_view_rect(screen, size, sb_lines),
+            BarLayout::Centred | BarLayout::Across | BarLayout::QuakeWorld(_) => {}
         }
         match self {
             Self::GlQuake | Self::Hexen2 => {

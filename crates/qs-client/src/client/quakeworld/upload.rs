@@ -12,6 +12,7 @@
 use qs_sim::protocol::quakeworld::CLC_UPLOAD;
 
 use super::Stage;
+use crate::client::GameState;
 use crate::client::{Client, Event};
 
 /// "`if (r > 768) r = 768;`": the most bytes one chunk carries.
@@ -32,16 +33,21 @@ impl Client {
     /// Quake's protocol.
     #[must_use]
     pub fn remote_screenshot_wanted(&self) -> bool {
-        self.state
-            .quake_world()
-            .is_some_and(|qw| qw.upload.is_none() && qw.stage != Stage::Connected)
+        match &self.state {
+            GameState::QuakeWorld(state) => Some(&**state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }
+        .is_some_and(|qw| qw.upload.is_none() && qw.stage != Stage::Connected)
     }
 
     /// `CL_StartUpload` (QW-18.6): nothing before `ca_onserver`; else `data` replaces any
     /// upload in progress and its first chunk goes, `CL_NextUpload`.
     pub fn start_upload(&mut self, data: Vec<u8>) -> Vec<Event> {
         let developer = self.screen_settings.developer != 0.0;
-        let Some(qw) = self.state.quake_world_mut() else {
+        let Some(qw) = (match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }) else {
             return Vec::new();
         };
         if qw.stage == Stage::Connected {
@@ -64,7 +70,10 @@ impl Client {
     /// with `developer`.
     pub fn next_upload(&mut self) -> Vec<Event> {
         let developer = self.screen_settings.developer != 0.0;
-        let Some(qw) = self.state.quake_world_mut() else {
+        let Some(qw) = (match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }) else {
             return Vec::new();
         };
         let Some(upload) = &mut qw.upload else {
@@ -105,7 +114,10 @@ impl Client {
 
     /// `stopul`, `CL_StopUpload` (QW-18.6): the upload forgotten.
     pub fn stop_upload(&mut self) {
-        if let Some(qw) = self.state.quake_world_mut() {
+        if let Some(qw) = match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        } {
             qw.upload = None;
         }
     }

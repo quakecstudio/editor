@@ -20,6 +20,7 @@
 
 use std::path::{Path, PathBuf};
 
+use qs_client::GameStateMut;
 use qs_client::{
     Client, Demo, DemoError, DemoFrameError, DemoPace, DemoRecorder, DemoState, DemoTrack, Event,
     GameState, GameStateError, Hexen2, Intro, Models, ParseError, QuakeWorldDemo, Random,
@@ -273,7 +274,10 @@ impl Demos {
     /// client command is not this module's.
     pub(crate) fn command(&mut self, command: &ClientCommand, host: &mut DemoHost<'_>) -> Started {
         // QW-26: a QuakeWorld client records and stops its own demos.
-        let quake_world = host.client.game_state().quake_world().is_some();
+        let quake_world = match host.client.game_state() {
+            GameState::QuakeWorld(_) => true,
+            GameState::Quake | GameState::Hexen2(_) => false,
+        };
         match command {
             ClientCommand::Record(words) if quake_world => {
                 Self::print_quake_world(host.client.record_quakeworld(words), host.game);
@@ -451,7 +455,10 @@ impl Demos {
     ///
     /// Implements CLIENT-10.8 and CLIENT-10.9.
     fn play(&mut self, words: &[Vec<u8>], pace: DemoPace, host: &mut DemoHost<'_>) -> Started {
-        let quake_world = host.client.game_state().quake_world().is_some();
+        let quake_world = match host.client.game_state() {
+            GameState::QuakeWorld(_) => true,
+            GameState::Quake | GameState::Hexen2(_) => false,
+        };
         if words.len() != PLAY_WORDS {
             host.game.console_line(match (pace, quake_world) {
                 (DemoPace::Timed, false) => "playdemo <demoname> : plays a demo\n",
@@ -511,7 +518,12 @@ impl Demos {
         };
         self.forcetrack = demo.forcetrack();
         // H2-24.6: with the mission pack, `t9` as typed is its intro.
-        let intro = match host.client.game_state().hexen2().map(Hexen2::mission_pack) {
+        let intro = match match host.client.game_state() {
+            GameState::Hexen2(state) => Some(&**state),
+            GameState::Quake | GameState::QuakeWorld(_) => None,
+        }
+        .map(Hexen2::mission_pack)
+        {
             Some(MissionPack::Present) if word(words, 1).eq_ignore_ascii_case(INTRO_DEMO) => {
                 Intro::Playing
             }
@@ -748,12 +760,13 @@ impl Demos {
     /// The client's `intro_playing` (H2-24.6), the demo playing's: kept across the maps the
     /// demo loads, and cleared once it stops.
     fn show_intro(&self, client: &mut Client) {
-        if let Some(hexen2) = client.hexen2_state_mut() {
-            hexen2.set_intro(
+        match client.game_state_mut() {
+            GameStateMut::Hexen2(hexen2) => hexen2.set_intro(
                 self.playing
                     .as_ref()
                     .map_or_default(|playing| playing.intro),
-            );
+            ),
+            GameStateMut::Quake | GameStateMut::QuakeWorld(_) => {}
         }
     }
 
@@ -787,10 +800,13 @@ impl Demos {
             playing.second = Some(realtime);
         }
         playing.frames = playing.frames.saturating_add(1);
-        let Played::Quake(demo) = &mut playing.demo else {
-            return client
-                .frame_recorded(frametime, packets, &mut self.recorder, models, rand)
-                .map_err(DemoFrameError::Parse);
+        let demo = match &mut playing.demo {
+            Played::Quake(demo) => demo,
+            Played::QuakeWorld(_) => {
+                return client
+                    .frame_recorded(frametime, packets, &mut self.recorder, models, rand)
+                    .map_err(DemoFrameError::Parse);
+            }
         };
         let played = client.demo_frame(frametime, demo, playing.pace, models, rand);
         let frame = match played {

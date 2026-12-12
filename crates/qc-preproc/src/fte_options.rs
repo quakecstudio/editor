@@ -788,7 +788,7 @@ impl CommandLine {
                 }
             }
         }
-        if self.target().is_hexen2() {
+        if self.target().targets_hexen2_engine() {
             for flag in [
                 FteFlag::ThinktimeKeyword,
                 FteFlag::UntilKeyword,

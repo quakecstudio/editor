@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use eframe::egui_wgpu::wgpu;
 use std::path::Path;
 
+use qs_client::GameState;
 use qs_client::{
     Client, Connection, Console, ConsoleHold, ConsoleSpeed, Event, Hud, KeyDest, Menu, MenuEvent,
     MenuFrame, MenuGame, MenuKey, MenuSettings, Random, Scores, ScreenSettings,
@@ -550,7 +551,7 @@ impl Overlay {
             let typing = self.dest.input_line();
             let mut drawn = self.console.draw(self.lines, height, self.realtime, typing);
             // H2-28.5: uHexen2's version on its background, this host's here.
-            if look == Look::Hexen2 {
+            if look.watermarks_console() {
                 let version = format!("QuakeC Studio {}", env!("CARGO_PKG_VERSION"));
                 let [con_width, _] = look.console_size(screen, canvases);
                 Console::watermark(&mut drawn, self.lines, con_width, version.as_bytes());
@@ -1023,11 +1024,10 @@ impl Headless {
                 // H2-27.3: `BGM_RestartMusic` by the music type the options left.
                 MenuEvent::RestartMusic => {
                     self.audio.follow_settings(self.game.world());
-                    let midi = self
-                        .client
-                        .game_state()
-                        .hexen2()
-                        .map_or_default(|hexen2| hexen2.midi_name().to_vec());
+                    let midi = match self.client.game_state() {
+                        GameState::Hexen2(hexen2) => hexen2.midi_name().to_vec(),
+                        GameState::Quake | GameState::QuakeWorld(_) => Vec::new(),
+                    };
                     self.audio.restart_music(self.client.cdtrack(), &midi);
                 }
                 // H2-27.7: `Host_DeleteSave`, then `M_ScanSaves`.
@@ -1092,7 +1092,10 @@ impl Headless {
         self.game.take_printed();
         let seconds = frametime_f32(frametime);
         // QW-14.9: a QuakeWorld client runs its own frames, sending and reading its packets.
-        let read = if self.client.game_state().quake_world().is_some() {
+        let read = if match self.client.game_state() {
+            GameState::QuakeWorld(_) => true,
+            GameState::Quake | GameState::Hexen2(_) => false,
+        } {
             // QW-26: a demo being recorded by the client, or one played in its server's place.
             self.demos
                 .frame_quakeworld(

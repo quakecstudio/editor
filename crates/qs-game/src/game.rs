@@ -266,7 +266,10 @@ impl HostAction {
     pub(crate) fn removes_console(&self, definition: qc_progs::Game) -> bool {
         match self {
             Self::Level(next) => next.connection == Connection::New,
-            Self::Load(_) => definition == qc_progs::Game::Hexen2,
+            Self::Load(_) => match definition {
+                qc_progs::Game::Hexen2 => true,
+                qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => false,
+            },
             Self::Spawned(_) | Self::Save(_) | Self::Quit => false,
         }
     }
@@ -613,6 +616,11 @@ impl Game {
         // state copies every setting and alias (#966).
         let mut host = self.world.host_state();
         let spot = Some(self.world.startspot().to_owned()).filter(|spot| !spot.is_empty());
+        // PHYS-13.6: `map` starts a new game, but on QuakeWorld's running server (QW-22.3).
+        let map_starts_new_game = match self.world.game() {
+            GameKind::QuakeWorld => self.server == Server::Inactive,
+            GameKind::Quake | GameKind::Hexen2 => true,
+        };
         let action = match command {
             HostCommand::Restart(from) => HostAction::Level(NextLevel {
                 map: self.world.map().to_owned(),
@@ -627,9 +635,7 @@ impl Game {
                 },
             }),
             // PHYS-13.6: a new game, carrying nothing.
-            HostCommand::Map(map)
-                if self.world.game() != GameKind::QuakeWorld || self.server == Server::Inactive =>
-            {
+            HostCommand::Map(map) if map_starts_new_game => {
                 host.new_game();
                 HostAction::Level(NextLevel {
                     map,
@@ -1346,9 +1352,11 @@ impl Game {
     /// QuakeWorld server kept in its slot plays on, signing on again itself (QW-22.4).
     fn rejoin_local_players(&mut self, players: Vec<LocalPlayer>) {
         for player in players {
-            if self.world.game() == GameKind::QuakeWorld
-                && self.world.is_client_active(player.loopback.id())
-            {
+            let kept = match self.world.game() {
+                GameKind::QuakeWorld => self.world.is_client_active(player.loopback.id()),
+                GameKind::Quake | GameKind::Hexen2 => false,
+            };
+            if kept {
                 self.local_players.push(player);
                 continue;
             }
