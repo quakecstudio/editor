@@ -4603,3 +4603,25 @@ groups:
     verify:
     - python3 plan/check.py --write-coverage
     - cargo xtask ci
+  - key: L-128
+    title: Decide where each crate learns which game it runs
+    labels:
+    - repo
+    - area:preview
+    - type:decision
+    - needs:human
+    size: S
+    reqs:
+    - ARCH-1
+    - ENG-2
+    depends:
+    - L-127
+    summary: |
+      docs/audits/game-seam.md (L-127) lists the 531 places on main where a crate branches on Quake, QuakeWorld or Hexen II and ranks four ways to draw the seam: derive each crate's types from one `qc_progs::Game` (recommended: 145 sites, `GameDefinition` and the client's two per-game `Option`s replaced), keep the branches as they are, carry one game type through every layer, or a trait per layer each game implements. Justin chooses one, and whether the 154 `==`, `matches!` and `if let` branches that a new game would pass silently become exhaustive too. The work follows from his choice as new issues.
+    deliverable:
+    - 'docs/adr/0033-game-seam.md: an ADR that chooses one of the four options of docs/audits/game-seam.md, and whether the non-exhaustive branches it counts become `match`es or methods, from the report''s counts and prior art'
+    - The chosen option's work filed in plan/ as issues, each naming the sites it changes from the report's inventory
+    acceptance:
+    - The ADR is Accepted with Justin's choice, and the issues that carry it out exist in plan/
+    verify:
+    - ADR link
