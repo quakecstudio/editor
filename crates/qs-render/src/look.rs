@@ -233,6 +233,16 @@ pub enum Look {
 }
 
 impl Look {
+    /// The look `game` is drawn in when none is chosen: QuakeSpasm's for Quake and QuakeWorld
+    /// (REND-13.1), uHexen2's GL build's for Hexen II (H2-28.1).
+    #[must_use]
+    pub const fn default_for(game: qc_progs::Game) -> Self {
+        match game {
+            qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => Self::QuakeSpasm,
+            qc_progs::Game::Hexen2 => Self::Hexen2,
+        }
+    }
+
     /// The 8-bit pixels of `texture`'s first mip level as this look uploads them: QuakeSpasm's
     /// `TexMgr_LoadImage8` "`HACK HACK HACK -- taken from tomazquake`" copies the bottom row
     /// over the top one of a 32 by 32 texture named with `shot1sid` whose 1024 pixels' CRC is

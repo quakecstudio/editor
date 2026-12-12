@@ -524,3 +524,15 @@ fn uhexen2s_view_widens_with_the_image() {
     assert!(adapted > 106.0);
     assert_eq!(Look::Hexen2.fov_x(90.0, 16.0 / 9.0, FovAdapt::Kept), 90.0);
 }
+
+// spec H2-28.1: Hexen II is drawn in uHexen2's GL look without `--look`, Quake and QuakeWorld
+// in QuakeSpasm's (REND-13.1)
+#[test]
+fn each_game_has_its_own_default_look() {
+    assert_eq!(Look::default_for(qc_progs::Game::Quake), Look::QuakeSpasm);
+    assert_eq!(
+        Look::default_for(qc_progs::Game::QuakeWorld),
+        Look::QuakeSpasm
+    );
+    assert_eq!(Look::default_for(qc_progs::Game::Hexen2), Look::Hexen2);
+}

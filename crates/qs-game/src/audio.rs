@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::Error;
-use crate::args::GameDefinition;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use qc_builtins::math::makevectors;
+use qc_progs::Game;
 use qs_bsp::{Bsp, PathId};
 use qs_client::{Event, SoundRef, SoundStart};
 use qs_sound::{
@@ -196,10 +196,10 @@ pub(crate) struct RootMusic {
 impl RootMusic {
     /// The root `music/` of `definition`'s install at `basedir`: Hexen II's only, and `None`
     /// when the directory does not list.
-    pub(crate) fn open(definition: GameDefinition, basedir: &Path) -> Option<Self> {
+    pub(crate) fn open(definition: Game, basedir: &Path) -> Option<Self> {
         match definition {
-            GameDefinition::Hexen2 => {}
-            GameDefinition::Quake | GameDefinition::QuakeWorld => return None,
+            Game::Hexen2 => {}
+            Game::Quake | Game::QuakeWorld => return None,
         }
         let mut files = HashMap::new();
         for entry in std::fs::read_dir(basedir.join(RRE_MUSIC_DIR))

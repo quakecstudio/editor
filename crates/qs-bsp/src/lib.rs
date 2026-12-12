@@ -328,6 +328,16 @@ pub enum BspFormat {
     Hexen2,
 }
 
+impl From<qc_progs::Game> for BspFormat {
+    /// The format of `game`'s maps: Hexen II's models have eight hulls (H2-10.1).
+    fn from(game: qc_progs::Game) -> Self {
+        match game {
+            qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => Self::Quake,
+            qc_progs::Game::Hexen2 => Self::Hexen2,
+        }
+    }
+}
+
 impl BspFormat {
     /// `sizeof(dmodel_t)` (BSP-15.1, H2-10.1).
     #[must_use]

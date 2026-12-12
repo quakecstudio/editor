@@ -11,7 +11,7 @@ use eframe::egui;
 use qs_client::KeyDest;
 use qs_render::Look;
 
-use crate::args::GameDefinition;
+use qc_progs::Game;
 use qs_sim::keys::{
     K_ALT, K_BACKSPACE, K_CTRL, K_DEL, K_DOWNARROW, K_END, K_ENTER, K_ESCAPE, K_F1, K_HOME, K_INS,
     K_LEFTARROW, K_MOUSE1, K_MWHEELDOWN, K_MWHEELUP, K_PGDN, K_PGUP, K_RIGHTARROW, K_SHIFT,
@@ -244,7 +244,7 @@ bind MOUSE1 +attack
 pub(crate) fn host_files(
     files: qs_sim::ModelFiles,
     look: Look,
-    definition: GameDefinition,
+    definition: Game,
     config: impl Fn() -> Option<Vec<u8>> + 'static,
 ) -> qs_sim::ModelFiles {
     std::rc::Rc::new(move |name: &str| {
@@ -252,8 +252,8 @@ pub(crate) fn host_files(
             Some(config().unwrap_or_default())
         } else if look != Look::GlQuake && name.eq_ignore_ascii_case("default.cfg") {
             Some(match definition {
-                GameDefinition::Quake | GameDefinition::QuakeWorld => DEFAULT_CFG.to_vec(),
-                GameDefinition::Hexen2 => {
+                Game::Quake | Game::QuakeWorld => DEFAULT_CFG.to_vec(),
+                Game::Hexen2 => {
                     let mut text = files(name).unwrap_or_default();
                     text.extend_from_slice(HEXEN2_DEFAULT_CFG);
                     text

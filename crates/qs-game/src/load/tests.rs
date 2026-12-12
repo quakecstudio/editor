@@ -19,7 +19,7 @@ use qs_bsp::{BSP_LIT_MAGIC, BSP_LIT_VERSION, ConsolePrint, LitChoice, PathId, en
 use qs_mdl::mdl::MdlRules;
 
 use super::{Describer, EntSearch, GameMusic, is_external_brush_model};
-use crate::args::{Args, GameDefinition, engine_style};
+use crate::args::{Args, engine_style};
 use crate::audio::{MusicFiles, MusicPlace, RootMusic};
 
 /// A game root removed when the test ends.
@@ -338,7 +338,7 @@ fn the_first_level_follows_the_game_and_the_map_given() {
 #[test]
 fn a_hexen2_host_runs_hexen2s_progs() {
     let hexen2 = args(&["--definition", "hexen2"]);
-    assert_eq!(hexen2.progs_game(), qc_progs::Game::Hexen2);
+    assert_eq!(hexen2.definition, qc_progs::Game::Hexen2);
     assert_eq!(hexen2.maxplayers(), qs_sim::MaxPlayers::SINGLE);
     let listen = args(&["--definition", "hexen2", "-listen", "4"]);
     assert_eq!(listen.maxplayers().get(), 4);
@@ -716,7 +716,7 @@ fn music_the_search_path_does_not_read_plays_from_the_install_root() {
         read: Rc::new(|_: &str| None),
         rank: Box::new(|name: &str| (name == "music/track02.ogg").then_some(0)),
         path_ids: vec![PathId::FIRST],
-        root: RootMusic::open(GameDefinition::Hexen2, &root.0),
+        root: RootMusic::open(qc_progs::Game::Hexen2, &root.0),
     };
     assert_eq!(
         music.place("music/track02.ogg"),
@@ -732,4 +732,28 @@ fn music_the_search_path_does_not_read_plays_from_the_install_root() {
     );
     assert_eq!(music.place("music/track03.ogg"), None);
     assert_eq!(music.read("music/track03.ogg"), None);
+}
+
+// spec BSP-19.1: Quake's server takes the `.ent` file QuakeSpasm finds
+// spec H2-10.4: Hexen II's takes the one uHexen2 finds, and QuakeWorld's only the lump
+#[test]
+fn each_game_searches_for_its_own_ent_file() {
+    assert_eq!(
+        EntSearch::from(qc_progs::Game::Quake),
+        EntSearch::QuakeSpasm
+    );
+    assert_eq!(EntSearch::from(qc_progs::Game::Hexen2), EntSearch::Hexen2);
+    let lump = b"{\n\"classname\" \"worldspawn\"\n}\n\0";
+    let [crc, plain] = ent_file_names("maps/demo1.bsp", lump);
+    let bsp = ("maps/demo1.bsp".to_owned(), Vec::new(), MOD);
+    let files = two_directories(vec![
+        bsp,
+        (crc, b"crc".to_vec(), MOD),
+        (plain, b"plain".to_vec(), MOD),
+    ]);
+    let search = EntSearch::from(qc_progs::Game::QuakeWorld);
+    assert_eq!(search, EntSearch::Lump);
+    let found = files.external_entities(search, "maps/demo1.bsp", lump);
+    assert_eq!(found.text, None, "QuakeWorld reads no .ent file");
+    assert!(found.printed.is_empty(), "and tries none");
 }

@@ -3751,6 +3751,7 @@ name = "qs-bsp"
 version = "2026.12.1"
 dependencies = [
  "proptest",
+ "qc-progs",
  "qs-bytes",
  "qs-wad",
  "tracing",
@@ -3781,6 +3782,7 @@ dependencies = [
  "proptest",
  "qc-builtins",
  "qc-edict",
+ "qc-progs",
  "qc-vm",
  "qs-bsp",
  "qs-mdl",
@@ -4025,6 +4027,7 @@ version = "2026.12.1"
 dependencies = [
  "miniz_oxide 0.9.1",
  "proptest",
+ "qc-progs",
  "qs-bytes",
 ]
 
@@ -4066,6 +4069,7 @@ dependencies = [
  "image",
  "pollster",
  "qc-builtins",
+ "qc-progs",
  "qs-bsp",
  "qs-bytes",
  "qs-client",

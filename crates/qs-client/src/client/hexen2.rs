@@ -797,6 +797,18 @@ impl Client {
         client
     }
 
+    /// The game it plays, by the state it holds.
+    #[must_use]
+    pub const fn progs_game(&self) -> qc_progs::Game {
+        if self.hexen2.is_some() {
+            qc_progs::Game::Hexen2
+        } else if self.quake_world.is_some() {
+            qc_progs::Game::QuakeWorld
+        } else {
+            qc_progs::Game::Quake
+        }
+    }
+
     /// Its Hexen II state, `None` for a client of another game.
     #[must_use]
     pub fn hexen2_state(&self) -> Option<&Hexen2> {

@@ -6,8 +6,8 @@ dynamic lights, temporary entities and beams; the particle system; the view; and
 handed to the renderer. The server's messages come from `qs-sim`, byte for byte as id writes
 them (NET), so the client knows exactly what id's client knows.
 
-- **Layer:** L4 bridges. It depends on `qc-builtins` and `qc-vm` (L1) and `qs-mdl` and
-  `qs-bsp` (L0);
+- **Layer:** L4 bridges. It depends on `qc-builtins` and `qc-vm` (L1) and `qs-mdl`,
+  `qs-bsp` and `qc-progs` (L0), reading `qc_progs::Game` for the game it plays (ADR-0033);
   its tests build packets with `qs-sim`'s writers.
 - **Public surface:** the whole engine model is public, as `qs-sim`'s is
   (`docs/audits/boundaries-and-conv-17.md`): the host does not call every part of the port yet.

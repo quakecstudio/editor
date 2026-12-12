@@ -292,3 +292,15 @@ fn a_facing_model_pitches_after_it_turns() {
     let moved = turn.place([0.0; 3], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
     assert_eq!(moved.map(f32::round).map(|c| c + 0.0), [0.0, 0.0, -1.0]);
 }
+
+// spec H2-22.7: Hexen II draws its own models, Quake and QuakeWorld Quake's
+#[test]
+fn each_game_draws_its_own_models() {
+    use super::ModelGame;
+    assert_eq!(ModelGame::from(qc_progs::Game::Quake), ModelGame::Quake);
+    assert_eq!(
+        ModelGame::from(qc_progs::Game::QuakeWorld),
+        ModelGame::Quake
+    );
+    assert_eq!(ModelGame::from(qc_progs::Game::Hexen2), ModelGame::Hexen2);
+}

@@ -107,6 +107,17 @@ pub enum GlowingColours {
     None,
 }
 
+impl From<qc_progs::Game> for GlowingColours {
+    /// The colours `game`'s textures and skins draw at full brightness: Quake's 224 to 255
+    /// (REND-13.24), none in Hexen II (H2-22.13).
+    fn from(game: qc_progs::Game) -> Self {
+        match game {
+            qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => Self::Quake,
+            qc_progs::Game::Hexen2 => Self::None,
+        }
+    }
+}
+
 impl From<&WadPalette> for Palette {
     /// The same colours as a WAD's texture palette, as `gfx/palette.lmp` holds them.
     fn from(palette: &WadPalette) -> Self {
@@ -651,6 +662,17 @@ pub enum Liquids {
 /// marks `SURF_TRANSLUCENT`: "`!q_strncasecmp(out->texinfo->texture->name,"*rtex078",8) ||
 /// !q_strncasecmp(out->texinfo->texture->name,"*lowlight",9)`" (H2-22.14).
 const HEXEN2_BLENDED_LIQUIDS: [&[u8]; 2] = [b"*rtex078", b"*lowlight"];
+
+impl From<qc_progs::Game> for Liquids {
+    /// The liquids `game` blends at `r_wateralpha`: Quake's every one (REND-9.1), Hexen II's
+    /// two (H2-22.14).
+    fn from(game: qc_progs::Game) -> Self {
+        match game {
+            qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => Self::Quake,
+            qc_progs::Game::Hexen2 => Self::Hexen2,
+        }
+    }
+}
 
 impl Liquids {
     /// How a liquid of the texture `name` is drawn.

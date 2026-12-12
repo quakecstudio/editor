@@ -52,7 +52,7 @@ Reads Quake's models other than brush models, and writes and makes alias models.
   that reads the rerelease's files, cited for description only; nothing is ported from it.
   Where its checks are missing or wrong, the spec fixes a stricter answer.
 
-- **Layer:** L0 formats, with no dependencies. The `qs-vfs` example `walk` decodes every
+- **Layer:** L0 formats. It depends on `qs-bytes` and on `qc-progs` for the game a model is read for: it reads `qc_progs::Game` and turns it into its `MdlRules` (ADR-0033). The `qs-vfs` example `walk` decodes every
   `.mdl`, `.spr`, `.md5mesh` and `.md5anim` of an install with it.
 - **Spec sections:** MDL-1 to MDL-5 in [`mdl.md`](../../docs/spec/mdl.md); SPR-1 and SPR-2
   in [`spr.md`](../../docs/spec/spr.md); MD5-1 to MD5-3 in

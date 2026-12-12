@@ -29,7 +29,7 @@ use qs_sim::keys::{Bindings, K_ESCAPE, key_name};
 use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
 
 use crate::Error;
-use crate::args::Args;
+use crate::args::{Args, HostGame};
 use crate::audio::Audio;
 use crate::bridge::Bridge;
 use crate::clock::{ClockSettings, FramePace, HostClock};

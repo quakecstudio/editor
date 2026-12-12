@@ -9,6 +9,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The game the client plays (ADR-0033).
+qc-progs = { workspace = true }
 qc-builtins = { workspace = true }
 qc-vm = { workspace = true }
 # A sound's entity, which the mixer takes as the client parses it.

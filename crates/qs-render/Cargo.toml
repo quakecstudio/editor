@@ -9,6 +9,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The game a frame is drawn for (ADR-0033): `From<Game>` for its game types.
+qc-progs = { workspace = true }
 qs-units = { workspace = true }
 egui-wgpu = { workspace = true }
 epaint = { workspace = true }

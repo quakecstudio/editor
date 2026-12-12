@@ -2194,3 +2194,15 @@ fn hexen2_distance_in_double() {
         assert_eq!(axial.distance_double(at), at[axis] - 2.0);
     }
 }
+
+// spec H2-10.1: Hexen II's maps are read with eight hulls per model, Quake's and QuakeWorld's
+// with four
+#[test]
+fn each_game_reads_its_own_bsp_format() {
+    assert_eq!(BspFormat::from(qc_progs::Game::Quake), BspFormat::Quake);
+    assert_eq!(
+        BspFormat::from(qc_progs::Game::QuakeWorld),
+        BspFormat::Quake
+    );
+    assert_eq!(BspFormat::from(qc_progs::Game::Hexen2), BspFormat::Hexen2);
+}

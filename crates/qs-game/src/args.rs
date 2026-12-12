@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 use crate::Error;
+use qc_progs::Game;
 use qs_render::Look;
 use qs_sim::protocol::ProtocolVersion;
 use qs_sim::{BotSkill, LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MaxPlayers};
@@ -60,7 +61,7 @@ pub struct Args {
     pub hipnotic: bool,
     /// How frames look: QuakeSpasm's (gamma 1, trilinear filtering, glowing fullbrights,
     /// overbright light, the view widened to the window's shape), GLQuake's (REND-13) or
-    /// uHexen2's GL build's (H2-28); without it, the game's own (`GameDefinition::look`).
+    /// uHexen2's GL build's (H2-28); without it, the game's own (`Args::drawn_look`).
     #[arg(long = "look", value_enum)]
     pub look: Option<LookArg>,
     /// GLQuake's `-gamma` (REND-3.1); without it, the look's (REND-13.2).
@@ -85,8 +86,8 @@ pub struct Args {
     /// progs' CRC names, and each local player a QuakeWorld client that signs on over the
     /// frames; or Hexen II's, from `data1` and the mission pack (H2-8), its progs the one
     /// `maplist.txt` names for the map (H2-2.4).
-    #[arg(long, value_enum, default_value_t = GameDefinition::Quake)]
-    pub definition: GameDefinition,
+    #[arg(long, value_parser = DefinitionParser, default_value = "quake")]
+    pub definition: Game,
     /// The local players, 1 to 4 (L-86): the first in the window or the Game tab, each other
     /// one in a window of its own, joined after the first; it needs as many slots
     /// (`-listen`).
@@ -220,85 +221,65 @@ pub enum Rules {
     Deathmatch,
 }
 
-/// What `--definition` takes: the game definition the host plays (QW-1.2).
-#[derive(clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum GameDefinition {
-    /// id's Quake, protocol 15: WinQuake's server and client.
-    #[default]
-    Quake,
-    /// id's QuakeWorld, protocol 28: its server, `qwsv`, and its client.
-    #[value(name = "quakeworld")]
-    QuakeWorld,
-    /// Raven's Hexen II, protocol 19: uHexen2's `hexen2` server and client (H2-8, H2-13).
-    #[value(name = "hexen2")]
-    Hexen2,
-}
+/// The host's own facts about each game: where its files start and what it runs first.
+pub(crate) trait HostGame {
+    /// The name `--definition` takes for it.
+    fn value_name(self) -> &'static str;
 
-impl GameDefinition {
-    /// The look the game is drawn in without `--look`: QuakeSpasm's for Quake and QuakeWorld
-    /// (REND-13.1), uHexen2's GL build's for Hexen II (H2-28.1).
-    pub const fn look(self) -> Look {
-        match self {
-            Self::Quake | Self::QuakeWorld => Look::QuakeSpasm,
-            Self::Hexen2 => Look::Hexen2,
-        }
-    }
+    /// What `--help` says of it.
+    fn value_help(self) -> &'static str;
 
     /// The game directory every search path starts with: id's `GAMENAME` (FS-1.7), or
     /// Hexen II's `data1` (H2-27.7).
-    pub const fn base_dir(self) -> &'static str {
+    fn base_dir(self) -> &'static str;
+
+    /// The line `Host_Init` runs before the first map (INPUT-3.7): QuakeSpasm's "`exec
+    /// quake.rc`", and uHexen2's "`Cbuf_InsertText ("exec hexen.rc\n");`" (H2-26.1).
+    fn startup(self) -> &'static [u8];
+
+    /// The host's own configuration file for the game, in its config directory (INPUT-4.5):
+    /// each game keeps its bindings and settings apart (H2-26.2).
+    fn config_file(self) -> &'static str;
+
+    /// [`Self::config_file`] in the host's config directory (`qs-paths`), or none when the
+    /// platform has no such directory.
+    fn config_path(self) -> Option<PathBuf>;
+}
+
+impl HostGame for Game {
+    fn value_name(self) -> &'static str {
+        match self {
+            Self::Quake => "quake",
+            Self::QuakeWorld => "quakeworld",
+            Self::Hexen2 => "hexen2",
+        }
+    }
+
+    fn value_help(self) -> &'static str {
+        match self {
+            Self::Quake => "id's Quake, protocol 15: WinQuake's server and client",
+            Self::QuakeWorld => "id's QuakeWorld, protocol 28: its server, `qwsv`, and its client",
+            Self::Hexen2 => {
+                "Raven's Hexen II, protocol 19: uHexen2's `hexen2` server and client (H2-8, H2-13)"
+            }
+        }
+    }
+
+    fn base_dir(self) -> &'static str {
         match self {
             Self::Quake | Self::QuakeWorld => qs_vfs::FS_GAMENAME,
             Self::Hexen2 => qs_vfs::H2_GAMENAME,
         }
     }
 
-    /// The game whose progs it runs.
-    pub const fn game(self) -> qc_progs::Game {
-        match self {
-            Self::Quake => qc_progs::Game::Quake,
-            Self::QuakeWorld => qc_progs::Game::QuakeWorld,
-            Self::Hexen2 => qc_progs::Game::Hexen2,
-        }
-    }
-
-    /// The format of its maps: Hexen II's models have eight hulls (H2-10.1).
-    pub const fn bsp_format(self) -> qs_bsp::BspFormat {
-        match self {
-            Self::Quake | Self::QuakeWorld => qs_bsp::BspFormat::Quake,
-            Self::Hexen2 => qs_bsp::BspFormat::Hexen2,
-        }
-    }
-
-    /// The colours its textures and skins draw at full brightness: Quake's 224 to 255, none in
-    /// Hexen II (H2-22.13).
-    pub const fn glowing_colours(self) -> qs_render::GlowingColours {
-        match self {
-            Self::Quake | Self::QuakeWorld => qs_render::GlowingColours::Quake,
-            Self::Hexen2 => qs_render::GlowingColours::None,
-        }
-    }
-
-    /// Which liquids it blends at `r_wateralpha`: Quake's every one, Hexen II's two (H2-22.14).
-    pub const fn liquids(self) -> qs_render::Liquids {
-        match self {
-            Self::Quake | Self::QuakeWorld => qs_render::Liquids::Quake,
-            Self::Hexen2 => qs_render::Liquids::Hexen2,
-        }
-    }
-
-    /// The line `Host_Init` runs before the first map (INPUT-3.7): QuakeSpasm's "`exec
-    /// quake.rc`", and uHexen2's "`Cbuf_InsertText ("exec hexen.rc\n");`" (H2-26.1).
-    pub const fn startup(self) -> &'static [u8] {
+    fn startup(self) -> &'static [u8] {
         match self {
             Self::Quake | Self::QuakeWorld => b"exec quake.rc",
             Self::Hexen2 => b"exec hexen.rc",
         }
     }
 
-    /// The host's own configuration file for the game, in its config directory (INPUT-4.5):
-    /// each game keeps its bindings and settings apart (H2-26.2).
-    pub const fn config_file(self) -> &'static str {
+    fn config_file(self) -> &'static str {
         match self {
             Self::Quake => "quakec-engine.cfg",
             Self::QuakeWorld => "quakec-engine-quakeworld.cfg",
@@ -306,12 +287,40 @@ impl GameDefinition {
         }
     }
 
-    /// [`Self::config_file`] in the host's config directory (`qs-paths`), or none when the
-    /// platform has no such directory.
-    pub(crate) fn config_path(self) -> Option<std::path::PathBuf> {
+    fn config_path(self) -> Option<PathBuf> {
         qs_paths::current()
             .ok()
             .map(|dirs| dirs.config().join(self.config_file()))
+    }
+}
+
+/// What `--definition` takes: a game by its [`HostGame::value_name`] (QW-1.2).
+#[derive(Clone, Copy, Debug)]
+struct DefinitionParser;
+
+impl clap::builder::TypedValueParser for DefinitionParser {
+    type Value = Game;
+
+    fn parse_ref(
+        &self,
+        cmd: &clap::Command,
+        arg: Option<&clap::Arg>,
+        value: &std::ffi::OsStr,
+    ) -> Result<Game, clap::Error> {
+        let name = clap::builder::PossibleValuesParser::new(Game::ALL.map(HostGame::value_name))
+            .parse_ref(cmd, arg, value)?;
+        Game::ALL
+            .into_iter()
+            .find(|game| game.value_name() == name)
+            .ok_or_else(|| clap::Error::new(clap::error::ErrorKind::InvalidValue).with_cmd(cmd))
+    }
+
+    fn possible_values(
+        &self,
+    ) -> Option<Box<dyn Iterator<Item = clap::builder::PossibleValue> + '_>> {
+        Some(Box::new(Game::ALL.into_iter().map(|game| {
+            clap::builder::PossibleValue::new(game.value_name()).help(game.value_help())
+        })))
     }
 }
 
@@ -390,24 +399,24 @@ impl Args {
         engine
     }
 
-    /// The game whose progs the host runs (QW-1.2): QuakeWorld's with `--definition quakeworld`,
-    /// which refuses Quake's progs as QuakeWorld's server does, else Quake's.
-    #[must_use]
-    pub const fn progs_game(&self) -> qc_progs::Game {
-        self.definition.game()
-    }
-
     /// The server's slots (NET-7.1): `-listen`'s count, `Host_FindMaxClients`' 8 for none or
     /// fewer than 1, else one; with `--definition quakeworld` and no `-listen`, QuakeWorld's
     /// server's `maxclients`, `cvar_t maxclients = {"maxclients","8", false, true};` (QW-14.9).
     pub fn maxplayers(&self) -> MaxPlayers {
         let unset = match self.definition {
-            GameDefinition::Quake | GameDefinition::Hexen2 => MaxPlayers::SINGLE,
-            GameDefinition::QuakeWorld => MaxPlayers::new(QW_MAXCLIENTS),
+            Game::Quake | Game::Hexen2 => MaxPlayers::SINGLE,
+            Game::QuakeWorld => MaxPlayers::new(QW_MAXCLIENTS),
         };
         self.listen.map_or(unset, |n| {
             MaxPlayers::new(if n < 1 { LISTEN_SLOTS } else { n })
         })
+    }
+
+    /// The look frames are drawn in: `--look`'s, else the game's own (REND-13.1, H2-28.1).
+    #[must_use]
+    pub fn drawn_look(&self) -> Look {
+        self.look
+            .map_or_else(|| Look::default_for(self.definition), LookArg::look)
     }
 
     /// Whether `maxplayers` slots hold `--players` local players.
