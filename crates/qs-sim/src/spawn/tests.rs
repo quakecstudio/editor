@@ -531,3 +531,24 @@ fn hexen2_music_keys() {
         assert_eq!(music.cd_track(), track);
     }
 }
+
+// spec H2-29.2: the classes go Paladin, Crusader, Necromancer, Assassin and round again, from
+// the first player's; the Demoness or no class counts as the Paladin, and none is given her
+#[test]
+fn classes_are_given_in_turn() {
+    let turn = |first: i32| -> Vec<i32> {
+        (0..6)
+            .map(|places| PlayerClass::new(first).in_turn(places).number())
+            .collect()
+    };
+    assert_eq!(turn(1), [1, 2, 3, 4, 1, 2]);
+    assert_eq!(turn(3), [3, 4, 1, 2, 3, 4]);
+    assert_eq!(turn(5), [1, 2, 3, 4, 1, 2], "the Demoness");
+    assert_eq!(turn(0), [1, 2, 3, 4, 1, 2], "no class");
+    assert_eq!(PlayerClass::ASSASSIN.number(), 4);
+    assert_eq!(
+        PlayerClass::PALADIN.in_turn(usize::MAX).number(),
+        4,
+        "the last slot wraps"
+    );
+}

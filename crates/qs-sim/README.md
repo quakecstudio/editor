@@ -20,7 +20,9 @@ server runs them. Collision, monster movement, physics and the player all follow
   entity's spawn function added to `total_monsters` and `total_secrets` (`World::map_counts`).
   BOT-1 of [`bots.md`](../../docs/spec/bots.md): the slots of the bots the host drives and the
   console's `addbot` and `removebot`, this project's design, and BOT-1.8's console of a bot,
-  which runs what the server stuffs into it. QW-15 of
+  which runs what the server stuffs into it; BOT-10.1 and BOT-10.2, a Hexen II bot's class and
+  what it reads of a player, and H2-29 of [`hexen2.md`](../../docs/spec/hexen2.md), the class
+  each Hexen II client after the first sends in turn (`PlayerClass::in_turn`). QW-15 of
   [`quakeworld.md`](../../docs/spec/quakeworld.md): QuakeWorld's `gamedir`, `sv_gamedir`,
   `serverinfo`, `localinfo` and `user` on the server's console, the client's userinfo settings
   and `color` on a local player's, and stuffed text run in the player's console

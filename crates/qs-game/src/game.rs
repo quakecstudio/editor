@@ -18,7 +18,7 @@ use qs_sim::{
 use serde_json::{Map, Value, json};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use qs_bots::{BotError, Bots, Graph};
+use qs_bots::{BotError, Bots, Graph, Weapons};
 use qs_sim::spawn::Deathmatch;
 use qs_sim::{BotSkill, ClientId};
 
@@ -356,6 +356,8 @@ impl Game {
         } else {
             qs_sim::Tracking::Off
         });
+        // BOT-10.3: the bots hold the game's own weapons.
+        let weapons = Weapons::of(world.game());
         Self {
             world,
             progs,
@@ -380,7 +382,7 @@ impl Game {
             files: None,
             progs_path: "progs.dat".to_owned(),
             swap: None,
-            bots: Bots::default(),
+            bots: Bots::default().with_weapons(weapons),
             bot_graph: None,
             bots_waiting: Vec::new(),
             local_players: Vec::new(),

@@ -31,6 +31,17 @@ const POWERUPS: [&[u8]; 4] = [
     b"item_artifact_envirosuit",
 ];
 const POWERUP: f32 = 60.0;
+/// Hexen II's armour pieces (`items.hc`), in the order of [`qs_sim::Hexen2Body::armour`], and
+/// what a bot without one needs it (BOT-10.4).
+const H2_ARMOUR: [&[u8]; 4] = [
+    b"item_armor_amulet",
+    b"item_armor_bracer",
+    b"item_armor_breastplate",
+    b"item_armor_helmet",
+];
+const H2_ARMOUR_NEED: f32 = 30.0;
+/// The start of each Hexen II artifact's classname (`artifact.hc`), each needed as a powerup.
+const H2_ARTIFACT: &[u8] = b"art_";
 /// How far from its nearest friend a bot in coop goes to it, and how much it needs to then
 /// (BOT-4.3).
 pub(crate) const FOLLOW_DISTANCE: f32 = 256.0;
@@ -50,28 +61,36 @@ impl Weapons {
             return 0.0;
         }
         let class = item.classname.as_slice();
-        if let Some(weapon) = self.by_pickup(class) {
+        if let Some(weapon) = self.by_pickup(me, class) {
             return if weapon.held(me) {
                 HELD_WEAPON
             } else {
                 weapon.value
             };
         }
+        // BOT-10.4: a Hexen II player's full health is its `max_health`.
+        let full = me.hexen2.as_ref().map_or(FULL_HEALTH, |h2| h2.max_health);
         if class == b"item_health" {
-            return (FULL_HEALTH - me.health).max(0.0);
+            return (full - me.health).max(0.0);
+        }
+        if let Some(h2) = &me.hexen2
+            && let Some(at) = H2_ARMOUR.iter().position(|name| *name == class)
+        {
+            let lacks = h2.armour.get(at).is_some_and(|&piece| piece <= 0.0);
+            return if lacks { H2_ARMOUR_NEED } else { 0.0 };
         }
         if let Some(&(_, below, need)) = ARMOURS.iter().find(|(name, _, _)| *name == class) {
             return if me.armorvalue < below { need } else { 0.0 };
         }
         if let Some(ammo) = Ammo::of_box(class) {
-            let low = ammo.of(me) < ammo.most() / 2.0;
+            let low = ammo.of(me) < ammo.most(me) / 2.0;
             return if low && self.uses(me, ammo) {
                 LOW_AMMO
             } else {
                 SPARE_AMMO
             };
         }
-        if POWERUPS.contains(&class) {
+        if POWERUPS.contains(&class) || me.hexen2.is_some() && class.starts_with(H2_ARTIFACT) {
             return POWERUP;
         }
         0.0

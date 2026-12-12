@@ -18,6 +18,8 @@ use qs_sim::{Body, BotSkill, ClientId, UserCmd};
 use crate::aim::{FIRE_CONE, angle_between};
 use crate::{Aim, Ammo, BotRng, Bots, Mind, Mode, View, Weapons, choose, follow_need};
 
+mod hexen2;
+
 /// A frame of 1/72 of a second.
 const FRAME: f64 = 1.0 / 72.0;
 /// The bot's slot in these tests, edict 2.
@@ -211,6 +213,7 @@ fn body(n: usize, origin: [f32; 3]) -> Body {
         team: 0.0,
         modelindex: 1.0,
         waterlevel: 0.0,
+        hexen2: None,
     }
 }
 
@@ -285,7 +288,7 @@ fn each_kind_of_need_is_weighed() {
     };
     assert_eq!(weapons.item_need(&me, &taken), 0.0, "picked up");
     assert_eq!(Ammo::of_box(b"item_spikes"), Some(Ammo::Nails));
-    assert_eq!(Ammo::Nails.most(), 200.0);
+    assert_eq!(Ammo::Nails.most(&body(2, [0.0; 3])), 200.0);
 }
 
 // spec BOT-4.1: the goal of the greatest need over one plus its route's length over 256, none
@@ -847,7 +850,7 @@ fn the_need_bounds_are_exact() {
     };
     assert_eq!(weapons.item_need(&half, &item(9, "item_shells")), 2.0);
     assert_eq!(Ammo::of_box(b"item_cells"), Some(Ammo::Cells));
-    assert_eq!(Ammo::Cells.most(), 100.0);
+    assert_eq!(Ammo::Cells.most(&body(2, [0.0; 3])), 100.0);
     assert_eq!(choose(&[(10.0, Some(0.0)), (10.0, Some(0.0))]), Some(0));
 }
 
@@ -990,10 +993,13 @@ fn a_bot_in_water_does_not_hold_the_lightning_gun() {
     assert_eq!(weapons.best(&armed(1.0)).unwrap().impulse, 8);
     assert_eq!(weapons.best(&armed(2.0)).unwrap().impulse, 2);
     assert_eq!(weapons.best(&armed(3.0)).unwrap().impulse, 2);
-    let lightning = weapons.by_pickup(b"weapon_lightning").unwrap();
+    let lightning = weapons.by_pickup(&armed(1.0), b"weapon_lightning").unwrap();
     assert_eq!(lightning.water, Water::Discharges);
     assert_eq!(
-        weapons.by_pickup(b"weapon_rocketlauncher").unwrap().water,
+        weapons
+            .by_pickup(&armed(1.0), b"weapon_rocketlauncher")
+            .unwrap()
+            .water,
         Water::Fires
     );
 }

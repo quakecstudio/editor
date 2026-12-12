@@ -803,6 +803,10 @@ fn a_host_bot_moves_by_the_hosts_command() {
     assert_eq!(body.origin, after);
     assert_eq!(body.health, 100.0);
     assert_eq!(bodies.first().unwrap().number, 0, "the world first");
+    assert!(
+        bodies.iter().all(|b| b.hexen2.is_none()),
+        "BOT-10.2: only Hexen II's"
+    );
 }
 
 // spec BOT-1.2, BOT-1.3: a slot's kind and name are read while it is active, and none after

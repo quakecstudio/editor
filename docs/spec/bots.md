@@ -10,7 +10,8 @@ own player QuakeC plays it and the server stays id-exact. The prior art is Quake
 bot library (navigation areas, goals weighted by item, aim and combat apart from moving); the
 Reaper Bot and Frogbot are bots written in QuakeC. Implemented by `qs-sim` (the slots and the
 console, BOT-1), `qs-map-gen` (the graph, BOT-2), `qs-bots` (the mind, BOT-3 to BOT-8) and
-`qs-game` and `qs-workbench` (the host and the commands, BOT-9).
+`qs-game` and `qs-workbench` (the host and the commands, BOT-9). BOT-10 is what differs for
+Hexen II's bots.
 
 The QuakeC values a bot reads are id's, from
 id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73 `qcc/v101qc/defs.qc`:
@@ -223,3 +224,36 @@ cell).
   the last level's bots in only once it is loaded again to its end, after the player.
 - **BOT-9.5** After the map is swapped for a new build of it in play (BRIDGE-4.14), the host
   makes the bots' graph again from the new map, and the bots route along it once it is made.
+
+## BOT-10 Hexen II's bots
+
+**Source:** this design, over Hexen II's game code at
+`sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`: `gamecode/hc/h2/constant.hc`,
+`entity.hc`, `weapons.hc` (`W_ChangeWeapon`, `W_CheckNoAmmo`), `items.hc`, `wp_art.hc`,
+`artifact.hc`, `impulse.hc` (`ImpulseCommands`) and `invntory.hc` (`Inventory_Quick`).
+
+A Hexen II bot is brought in, sees, routes, aims and moves as a Quake bot does (BOT-1 to BOT-9);
+what differs is its class, what it reads of a player, its weapons, its goals and its inventory.
+Hexen II's `FL_CLIENT` 8, `FL_MONSTER` 32, `SOLID_TRIGGER` 1 and `DEAD_NO` 0 are Quake's.
+
+- **BOT-10.1** A Hexen II bot sends "`playerclass %i\n`" between its `name` and `color`, as
+  `CL_SignonReply` does (H2-29.1), with the class of its slot in turn (H2-29.2).
+- **BOT-10.2** A Hexen II bot's mind reads, besides BOT-1.6, a player's `playerclass`,
+  `bluemana`, `greenmana`, `max_mana`, `max_health`, `cnt_h_boost` and its four armour pieces
+  `armor_amulet`, `armor_bracer`, `armor_breastplate` and `armor_helmet`.
+- **BOT-10.3** Its weapons are its class's four, best first, each selected by its impulse,
+  `W_ChangeWeapon`'s 4, 3, 2 and 1, and held when it holds the weapon's bit, `IT_WEAPON4` 4,
+  `IT_WEAPON3` 2, `IT_WEAPON2` 1 or `IT_WEAPON1` 4096, and the mana `W_CheckNoAmmo` asks of its
+  class without the Tome of Power: the Paladin's second weapon none, its third 2 green, its
+  fourth 2 of each; the Crusader's 1 blue, 8 green, 2 of each; the Necromancer's 2 blue,
+  1 green, 8 of each; the Assassin's 3 blue, 3 green, 1 of each. The first weapon needs none.
+- **BOT-10.4** It needs: `item_health` as much as its `max_health` is above its `health`; an
+  armour piece, 30, when that piece is 0; `item_mana_blue`, `item_mana_green` and
+  `item_mana_both` as Quake's ammunition boxes are needed (BOT-4.2), low below half its
+  `max_mana`; `wp_weapon2` and `wp_weapon3`, 50 and 70, and `wp_weapon4_head` and
+  `wp_weapon4_staff`, 100, when it does not hold the weapon, 5 when it does; and an artifact,
+  `art_` and the rest of its classname, 60, as Quake's powerups.
+- **BOT-10.5** A bot whose `health` is below half its `max_health` with a flask, `cnt_h_boost`
+  above 0, drinks it: it sends impulse 101, which `ImpulseCommands` passes to
+  "`Inventory_Quick(self.impulse - 99)`", `INV_HP_BOOST` 2, at most once every half second, the
+  impulse's time apart (BOT-6.2), and before a change of weapon.

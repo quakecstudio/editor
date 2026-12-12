@@ -3039,3 +3039,48 @@ view-diff's oracle only (VIEWDIFF-7).
   else the slices go on while it is above 0. There is no `host_maxfps` nor `host_timescale`.
 - **H2-28.8** The view's width: `AdaptFovx` with "`{"fov_adapt", "1", CVAR_ARCHIVE}; //
   "Hor+" scaling`", QuakeSpasm's (REND-13.6).
+
+## H2-29 Several players
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`:
+`engine/hexen2/cl_main.c` (`CL_SignonReply`), `engine/hexen2/host_cmd.c` (`Host_Class_f`,
+`Host_Spawn_f`), `engine/h2shared/pr_cmds.c` (`PF_setclass`), and the game code's
+`gamecode/hc/h2/client.hc` (`PutClientInServer`).
+
+The inventory of Hexen II's server and client path beyond one player (L-126), against Quake's
+(NET-7, BOT-1). What is not listed here runs as Quake's: the server keeps each client's slot
+(`Lifecycle::Hexen2`), each local client joins through its loopback (NET-7.3) and reads only
+what its slot was sent, and the frame, the moves and the messages are per slot as in Quake.
+
+- **H2-29.1** A client tells the server its class as it signs on: `CL_SignonReply` sends
+  "`name \"%s\"\n`", then "`playerclass %i\n`" of `cl_playerclass.integer`, then
+  "`color %i %i\n`" (H2-13.6), so `Host_Class_f`, run for that client, sets
+  "`host_client->playerclass = newClass;`" before `Host_Spawn_f` copies it to the edict,
+  "`ent->v.playerclass = host_client->playerclass;`", ahead of `ClientConnect` and
+  `PutClientInServer`. The first local client's class is `_cl_playerclass`; each other local
+  client sends a class of its own the same way (H2-29.2), and so does a bot (BOT-10.1).
+  A class a client sent stays its slot's on the next level, since `Host_Class_f` keeps the
+  class a client already has ("`if (sv.loadgame || host_client->playerclass)`").
+- **H2-29.2** The preview host's local clients after the first, and its bots (BOT-10.1), each
+  send a class: the one in slot `n`, the first player's being 0, takes the class `n` places
+  after the first player's `_cl_playerclass` in turn, Paladin, Crusader, Necromancer and
+  Assassin, the Assassin followed by the Paladin, so no two players share a class until there
+  are five. A first class that is none of the four, the Demoness's or 0, counts as the Paladin;
+  the Demoness is never given, since `Host_Class_f` takes her only with the mission pack's
+  progs ("`progs.dat in use doesn't support that class.`").
+- **H2-29.3** A client whose class is 0 is given one by the game code:
+  `PutClientInServer`'s "`if (self.playerclass == CLASS_NONE)`" calls `setclass` with
+  "`rint(random(1,4))`" on a registered game. Besides the edict's field (H2-4.16), `PF_setclass`
+  sends the client `svc_stufftext` and "`playerclass %i\n`" of the class, by
+  `Host_ClientCommands` ("`MSG_WriteByte (&host_client->message, svc_stufftext);`"), and sets
+  "`client->playerclass = newclass;`", so the server's slot holds the class the game chose and
+  tells it to every client that joins after (`Host_Spawn_f`'s `svc_updateclass`); an edict that
+  is not a client's is left as H2-4.16 says. With `randomclass` in deathmatch,
+  "`if(deathmatch&&randomclass)`" clears the class each time the client is put in the server,
+  so a class sent at signon gives way to a random one there as for any client.
+- **H2-29.4** Hexen II's `Host_Spawn_f` clears the client's message before the entrance script,
+  "`// send all current names, colors, and frag counts`" then "`SZ_Clear
+  (&host_client->message);`" ahead of "`// run the entrance script`", where Quake's clears it
+  after `PutClientInServer` (NET-2.4): what `ClientConnect` and `PutClientInServer` write to the
+  client, `setclass`'s "`playerclass %i\n`" (H2-29.3) and `sprint` among them, is sent ahead of
+  the spawn message, for a loaded game or a restored player as for a new one.

@@ -5,7 +5,7 @@
 //
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_main.c, SV_StartSound, SV_StopSound, SV_UpdateSoundPos, SV_StartParticle2, SV_StartParticle3, SV_StartParticle4
 // Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/sv_effect.c, SV_SendEffect, SV_UpdateEffects
-// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_cmds.c, PF_rain_go, PF_particleexplosion, PF_doWhiteFlash, PF_endeffect, PF_makestatic, PF_ambientsound, PF_plaque_draw, PF_lightstylestatic
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/pr_cmds.c, PF_rain_go, PF_particleexplosion, PF_doWhiteFlash, PF_endeffect, PF_makestatic, PF_ambientsound, PF_plaque_draw, PF_lightstylestatic, PF_setclass
 
 //! The bytes of Hexen II's message builtins where they are not Quake's (H2-13.16), written
 //! once the mock has accepted the call, as Quake's are (NET-5.1).
@@ -223,6 +223,23 @@ impl SimCall<'_, '_, '_> {
         let reliable = &mut self.sim.messages.reliable_datagram;
         reliable.write_byte(SVC_STUFFTEXT);
         reliable.write_string(WHITE_FLASH);
+    }
+
+    /// `setclass(e, class)`'s part beyond the field, `PF_setclass` (H2-29.3): a client's slot is
+    /// sent `svc_stufftext` and "`playerclass %i\n`" of the class, `Host_ClientCommands`, and
+    /// takes the class, "`client->playerclass = newclass;`"; any other edict is left alone.
+    pub(crate) fn hexen2_setclass(&mut self) {
+        let n = self.edict_of(self.context.parm_raw(PARM0));
+        let class = self.context.parm_float(PARM1);
+        let text = format!("playerclass {}\n", float_to_int(class));
+        if let Some(client) = self.sim.messages.clients.of_edict_mut(n) {
+            client.message.write_byte(SVC_STUFFTEXT);
+            client.message.write_string(text.as_bytes());
+            client.stuff_bot(text.as_bytes());
+            if let Some(hexen2) = client.hexen2_mut() {
+                hexen2.playerclass = class;
+            }
+        }
     }
 
     /// `plaque_draw(to, index)`'s bytes, `PF_plaque_draw` (H2-13.16): `svc_plaque` and the

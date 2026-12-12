@@ -1441,6 +1441,14 @@ impl SimCall<'_, '_, '_> {
         slot.sendsignon = false;
     }
 
+    /// `SZ_Clear (&host_client->message)`, where Hexen II's `Host_Spawn_f` makes it, before the
+    /// entrance script (H2-29.4).
+    pub(crate) fn clear_client_message(&mut self, client: ClientId) {
+        if let Some(slot) = self.sim.messages.clients.get_mut(client) {
+            slot.message.clear();
+        }
+    }
+
     /// `Host_Spawn_f`'s message, after the client has entered (NET-2.4).
     pub(crate) fn spawn_message(&mut self, client: ClientId) -> Result<(), RunError> {
         let time = double_to_float(self.clock());
@@ -1463,8 +1471,9 @@ impl SimCall<'_, '_, '_> {
         ]
         .map(|(stat, name)| (stat, float_to_int(self.global(name).as_f32())));
         let angles = self.vector(client.edict(), "angles");
+        let hexen2 = self.game() == Game::Hexen2;
         // H2-13.17: Hexen II's `SV_UpdateEffects`, after the stats.
-        let effects = if self.game() == Game::Hexen2 {
+        let effects = if hexen2 {
             self.hexen2_update_effects()?
         } else {
             Vec::new()
@@ -1487,8 +1496,11 @@ impl SimCall<'_, '_, '_> {
             };
             let message = &mut slot.message;
             // "send all current names, colors, and frag counts": `SZ_Clear` first, so what
-            // `ClientConnect` and `PutClientInServer` wrote to the client is dropped.
-            message.clear();
+            // `ClientConnect` and `PutClientInServer` wrote to the client is dropped; Hexen II
+            // cleared it before them (H2-29.4).
+            if !hexen2 {
+                message.clear();
+            }
             message.write_byte(SVC_TIME);
             message.write_float(time);
             for (i, (name, class, old_frags, colors)) in scores.iter().enumerate() {

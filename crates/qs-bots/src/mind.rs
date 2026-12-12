@@ -232,13 +232,20 @@ impl Mind {
                 cmd.buttons |= ATTACK;
             }
         }
-        // The weapon (BOT-6.2).
-        if let Some(best) = weapons.best(me)
-            && !best.in_hand(me)
-            && view.time - self.impulse_at >= IMPULSE_TIME
-        {
-            cmd.impulse = best.impulse;
-            self.impulse_at = view.time;
+        // A flask (BOT-10.5), else the weapon (BOT-6.2).
+        if view.time - self.impulse_at >= IMPULSE_TIME {
+            let impulse = if drinks(me) {
+                Some(IMPULSE_FLASK)
+            } else {
+                weapons
+                    .best(me)
+                    .filter(|best| !best.in_hand(me))
+                    .map(|best| best.impulse)
+            };
+            if let Some(impulse) = impulse {
+                cmd.impulse = impulse;
+                self.impulse_at = view.time;
+            }
         }
         cmd
     }
@@ -478,6 +485,18 @@ pub(crate) fn is_foe(me: &Body, body: &Body, mode: Mode) -> bool {
         Mode::Deathmatch => is_client(body) && body.modelindex != 0.0,
         Mode::Coop => has_flag(body, FL_MONSTER) && body.takedamage != 0.0,
     }
+}
+
+/// Hexen II's impulse that uses the health flask, `Inventory_Quick(self.impulse - 99)` of
+/// `INV_HP_BOOST` 2 (`impulse.hc`, BOT-10.5).
+const IMPULSE_FLASK: u8 = 101;
+
+/// Whether a Hexen II player `me` drinks a flask (BOT-10.5): it carries one and its health is
+/// below half its `max_health`.
+fn drinks(me: &Body) -> bool {
+    me.hexen2
+        .as_ref()
+        .is_some_and(|h2| h2.cnt_h_boost > 0.0 && me.health < h2.max_health / 2.0)
 }
 
 /// How far a bot sees, and how far to either side of where it looks (BOT-3.2).

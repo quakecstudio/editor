@@ -151,6 +151,29 @@ pub struct Body {
     pub modelindex: f32,
     /// `waterlevel`: 0 out of water to 3 under it.
     pub waterlevel: f32,
+    /// What a Hexen II player has besides (BOT-10.2); `None` in Quake and QuakeWorld.
+    pub hexen2: Option<Hexen2Body>,
+}
+
+/// The fields of a Hexen II edict a bot's mind reads besides [`Body`]'s (BOT-10.2), each as the
+/// game code holds it (`entity.hc`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hexen2Body {
+    /// `playerclass`: 1 Paladin, 2 Crusader, 3 Necromancer, 4 Assassin, 5 Demoness.
+    pub playerclass: f32,
+    /// `bluemana`.
+    pub bluemana: f32,
+    /// `greenmana`.
+    pub greenmana: f32,
+    /// `max_mana`: the most of each mana its class and level carry.
+    pub max_mana: f32,
+    /// `max_health`.
+    pub max_health: f32,
+    /// `cnt_h_boost`: the health flasks it carries.
+    pub cnt_h_boost: f32,
+    /// `armor_amulet`, `armor_bracer`, `armor_breastplate` and `armor_helmet`, each 0 when it
+    /// lacks the piece.
+    pub armour: [f32; 4],
 }
 
 impl World {
@@ -225,7 +248,14 @@ impl World {
         let mut named = b"name \"".to_vec();
         named.extend_from_slice(&name);
         named.extend_from_slice(b"\"\n");
-        for text in [named, format!("color {top} {bottom}\n").into_bytes()] {
+        let mut sent = vec![named];
+        // BOT-10.1: a Hexen II bot sends its class between the two, as a client does.
+        if self.game() == Game::Hexen2 {
+            let class = self.class_in_turn(id).number();
+            sent.push(format!("playerclass {class}\n").into_bytes());
+        }
+        sent.push(format!("color {top} {bottom}\n").into_bytes());
+        for text in sent {
             SimCall::frame(&mut self.machine, progs, &mut self.builtins)
                 .client_command(id.edict(), &text, ClientStage::Connecting)
                 .map_err(WorldError::Frame)?;
@@ -354,6 +384,20 @@ impl World {
                 team: float(n, "team"),
                 modelindex: float(n, "modelindex"),
                 waterlevel: float(n, "waterlevel"),
+                hexen2: (self.game() == Game::Hexen2).then(|| Hexen2Body {
+                    playerclass: float(n, "playerclass"),
+                    bluemana: float(n, "bluemana"),
+                    greenmana: float(n, "greenmana"),
+                    max_mana: float(n, "max_mana"),
+                    max_health: float(n, "max_health"),
+                    cnt_h_boost: float(n, "cnt_h_boost"),
+                    armour: [
+                        float(n, "armor_amulet"),
+                        float(n, "armor_bracer"),
+                        float(n, "armor_breastplate"),
+                        float(n, "armor_helmet"),
+                    ],
+                }),
             })
             .collect()
     }

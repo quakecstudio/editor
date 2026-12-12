@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The weapon table (BOT-6): which weapon a bot holds, by the impulses of id's
-//! `W_ChangeWeapon` (`weapons.qc`), and what each weapon's pickup is worth to a bot without it.
+//! `W_ChangeWeapon` (`weapons.qc`), or Hexen II's for each class (BOT-10.3), and what each
+//! weapon's pickup is worth to a bot without it.
 
+use qc_progs::Game;
 use qc_vm::convert::float_to_int;
 use qs_sim::Body;
+use qs_sim::spawn::PlayerClass;
 
 /// `IT_*` of `defs.qc`, the weapons' bits in `items`.
 const IT_SHOTGUN: u32 = 1;
@@ -29,6 +32,12 @@ pub enum Ammo {
     Rockets,
     /// `ammo_cells`.
     Cells,
+    /// Hexen II's `bluemana`.
+    BlueMana,
+    /// Hexen II's `greenmana`.
+    GreenMana,
+    /// Both of Hexen II's manas, each needed: the less of the two.
+    BothMana,
 }
 
 /// The most of each ammunition id's `bound_other_ammo` lets a player carry (`items.qc`).
@@ -38,32 +47,45 @@ const MOST_ROCKETS: f32 = 100.0;
 const MOST_CELLS: f32 = 100.0;
 
 impl Ammo {
-    /// How much of it `body` has; any amount for [`Ammo::None`].
+    /// How much of it `body` has; any amount for [`Ammo::None`], and none of a mana for a body
+    /// that is not Hexen II's.
     #[must_use]
     pub fn of(self, body: &Body) -> f32 {
         let [shells, nails, rockets, cells] = body.ammo;
+        let mana = body
+            .hexen2
+            .as_ref()
+            .map_or((0.0, 0.0), |h2| (h2.bluemana, h2.greenmana));
         match self {
             Self::None => f32::INFINITY,
             Self::Shells => shells,
             Self::Nails => nails,
             Self::Rockets => rockets,
             Self::Cells => cells,
+            Self::BlueMana => mana.0,
+            Self::GreenMana => mana.1,
+            Self::BothMana => mana.0.min(mana.1),
         }
     }
 
-    /// The most of it a player carries.
+    /// The most of it `body` carries: id's for Quake's, the body's `max_mana` for a mana
+    /// (BOT-10.4).
     #[must_use]
-    pub const fn most(self) -> f32 {
+    pub fn most(self, body: &Body) -> f32 {
         match self {
             Self::None => 0.0,
             Self::Shells => MOST_SHELLS,
             Self::Nails => MOST_NAILS,
             Self::Rockets => MOST_ROCKETS,
             Self::Cells => MOST_CELLS,
+            Self::BlueMana | Self::GreenMana | Self::BothMana => {
+                body.hexen2.as_ref().map_or(0.0, |h2| h2.max_mana)
+            }
         }
     }
 
-    /// The ammunition box of id's `items.qc` that gives it, by classname.
+    /// The ammunition box that gives it, by classname: id's of `items.qc`, and Hexen II's
+    /// mana of `items.hc` (BOT-10.4).
     #[must_use]
     pub(crate) fn of_box(classname: &[u8]) -> Option<Self> {
         match classname {
@@ -71,6 +93,9 @@ impl Ammo {
             b"item_spikes" => Some(Self::Nails),
             b"item_rockets" => Some(Self::Rockets),
             b"item_cells" => Some(Self::Cells),
+            b"item_mana_blue" => Some(Self::BlueMana),
+            b"item_mana_green" => Some(Self::GreenMana),
+            b"item_mana_both" => Some(Self::BothMana),
             _ => None,
         }
     }
@@ -87,8 +112,11 @@ pub struct Weapon {
     pub ammo: Ammo,
     /// The least of it the weapon fires with, below which its impulse is refused.
     pub least: f32,
-    /// The classname of its pickup, empty for one that lies nowhere.
-    pub pickup: Vec<u8>,
+    /// The classnames of its pickups, none for one that lies nowhere; Hexen II's fourth weapon
+    /// lies in two halves.
+    pub pickups: Vec<Vec<u8>>,
+    /// The Hexen II class whose weapon it is, `None` for a weapon of any player (BOT-10.3).
+    pub class: Option<PlayerClass>,
     /// How much a bot without it needs its pickup (BOT-4.2).
     pub value: f32,
     /// What it does fired in water (BOT-6.3).
@@ -107,6 +135,33 @@ pub enum Water {
 
 /// The `waterlevel` from which a weapon that discharges does (`if (self.waterlevel > 1)`).
 const WAIST_DEEP: f32 = 1.0;
+
+/// Hexen II's weapon bits in `items` (`constant.hc`).
+const H2_WEAPON1: u32 = 4096;
+const H2_WEAPON2: u32 = 1;
+const H2_WEAPON3: u32 = 2;
+const H2_WEAPON4: u32 = 4;
+/// Hexen II's `W_ChangeWeapon` impulses.
+const IMPULSE_WEAPON1: u8 = 1;
+const IMPULSE_WEAPON2: u8 = 2;
+const IMPULSE_WEAPON3: u8 = 3;
+const IMPULSE_WEAPON4: u8 = 4;
+/// The pickups of Hexen II's weapons (`wp_art.hc`): the fourth lies in two halves.
+const H2_PICKUPS_2: &[&str] = &["wp_weapon2"];
+const H2_PICKUPS_3: &[&str] = &["wp_weapon3"];
+const H2_PICKUPS_4: &[&str] = &["wp_weapon4_head", "wp_weapon4_staff"];
+/// What each of Hexen II's weapons is worth to a bot without it (BOT-10.4).
+const H2_VALUE_2: f32 = 50.0;
+const H2_VALUE_3: f32 = 70.0;
+const H2_VALUE_4: f32 = 100.0;
+/// Each class's least mana for its fourth, third and second weapons, `W_CheckNoAmmo` without
+/// the Tome of Power (BOT-10.3).
+const H2_LEAST: [(PlayerClass, [f32; 3]); 4] = [
+    (PlayerClass::PALADIN, [2.0, 2.0, 0.0]),
+    (PlayerClass::CRUSADER, [2.0, 8.0, 1.0]),
+    (PlayerClass::NECROMANCER, [8.0, 1.0, 2.0]),
+    (PlayerClass::ASSASSIN, [1.0, 3.0, 3.0]),
+];
 
 /// One weapon of id's table: its bit, impulse, ammunition, the least it fires with
 /// (`W_ChangeWeapon`'s `am` checks), its pickup, its value as a goal, and what it does in
@@ -200,16 +255,29 @@ impl Weapon {
         self.held(body) && self.ammo.of(body) >= self.least && !drowned
     }
 
-    /// Whether `body` holds it.
+    /// Whether `body` holds it: it has the weapon's bit, and for a class's weapon, is of that
+    /// class (BOT-10.3).
     #[must_use]
     pub fn held(&self, body: &Body) -> bool {
-        u32::try_from(float_to_int(body.items)).is_ok_and(|items| items & self.bit != 0)
+        self.is_for(body)
+            && u32::try_from(float_to_int(body.items)).is_ok_and(|items| items & self.bit != 0)
+    }
+
+    /// Whether it is a weapon `body`'s player can hold: any player's, or its class's.
+    #[must_use]
+    pub(crate) fn is_for(&self, body: &Body) -> bool {
+        self.class.is_none_or(|class| {
+            body.hexen2
+                .as_ref()
+                .is_some_and(|h2| float_to_int(h2.playerclass) == class.number())
+        })
     }
 
     /// Whether it is `body`'s weapon in hand.
     #[must_use]
     pub(crate) fn in_hand(&self, body: &Body) -> bool {
-        u32::try_from(float_to_int(body.weapon)).is_ok_and(|weapon| weapon == self.bit)
+        self.is_for(body)
+            && u32::try_from(float_to_int(body.weapon)).is_ok_and(|weapon| weapon == self.bit)
     }
 }
 
@@ -238,11 +306,76 @@ impl Weapons {
             impulse,
             ammo,
             least,
-            pickup: pickup.as_bytes().to_vec(),
+            pickups: if pickup.is_empty() {
+                Vec::new()
+            } else {
+                vec![pickup.as_bytes().to_vec()]
+            },
+            class: None,
             value,
             water,
         };
         Self(ID_WEAPONS.into_iter().map(weapon).collect())
+    }
+
+    /// Hexen II's weapons (BOT-10.3): each class's four, best first, with `W_ChangeWeapon`'s
+    /// impulses and the mana `W_CheckNoAmmo` asks of the class without the Tome of Power.
+    #[must_use]
+    pub fn hexen2() -> Self {
+        let mut weapons = Vec::new();
+        for (class, [fourth, third, second]) in H2_LEAST {
+            for (bit, impulse, ammo, least, pickups, value) in [
+                (
+                    H2_WEAPON4,
+                    IMPULSE_WEAPON4,
+                    Ammo::BothMana,
+                    fourth,
+                    H2_PICKUPS_4,
+                    H2_VALUE_4,
+                ),
+                (
+                    H2_WEAPON3,
+                    IMPULSE_WEAPON3,
+                    Ammo::GreenMana,
+                    third,
+                    H2_PICKUPS_3,
+                    H2_VALUE_3,
+                ),
+                (
+                    H2_WEAPON2,
+                    IMPULSE_WEAPON2,
+                    Ammo::BlueMana,
+                    second,
+                    H2_PICKUPS_2,
+                    H2_VALUE_2,
+                ),
+                (H2_WEAPON1, IMPULSE_WEAPON1, Ammo::None, 0.0, &[][..], 0.0),
+            ] {
+                weapons.push(Weapon {
+                    bit,
+                    impulse,
+                    ammo,
+                    least,
+                    pickups: pickups
+                        .iter()
+                        .map(|name| name.as_bytes().to_vec())
+                        .collect(),
+                    class: Some(class),
+                    value,
+                    water: Water::Fires,
+                });
+            }
+        }
+        Self(weapons)
+    }
+
+    /// The table of `game`'s own weapons: Hexen II's, else id's.
+    #[must_use]
+    pub fn of(game: Game) -> Self {
+        match game {
+            Game::Hexen2 => Self::hexen2(),
+            Game::Quake | Game::QuakeWorld => Self::id(),
+        }
     }
 
     /// The weapon `body` should hold: the first it has with the ammunition it fires with
@@ -252,12 +385,12 @@ impl Weapons {
         self.0.iter().find(|weapon| weapon.ready(body))
     }
 
-    /// The weapon whose pickup has `classname`.
+    /// The weapon of `body`'s player one of whose pickups has `classname`.
     #[must_use]
-    pub(crate) fn by_pickup(&self, classname: &[u8]) -> Option<&Weapon> {
-        self.0
-            .iter()
-            .find(|weapon| !weapon.pickup.is_empty() && weapon.pickup == classname)
+    pub(crate) fn by_pickup(&self, body: &Body, classname: &[u8]) -> Option<&Weapon> {
+        self.0.iter().find(|weapon| {
+            weapon.is_for(body) && weapon.pickups.iter().any(|pickup| pickup == classname)
+        })
     }
 
     /// Whether `body` holds a weapon that uses `ammo`.

@@ -1456,9 +1456,16 @@ impl World {
     /// `color` string commands from `_cl_name` and `_cl_color`, and Hexen II's `playerclass`
     /// from `_cl_playerclass` (H2-13.6), which the server runs as
     /// PHYS-11.7 says, so a name or colour the console set before the client connected is the
-    /// spawned player's. Another local client keeps the slot's (NET-7.4).
+    /// spawned player's. Another local client keeps the slot's (NET-7.4), and in Hexen II sends
+    /// its class in turn (H2-29.2).
     fn signon_reply_identity(&mut self, progs: &Progs<'_>, id: ClientId) -> Result<(), WorldError> {
         if id != ClientId::FIRST {
+            if self.game() == Game::Hexen2 {
+                let class = format!("playerclass {}\n", self.class_in_turn(id).number());
+                SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+                    .client_command(id.edict(), class.as_bytes(), ClientStage::Connecting)
+                    .map_err(WorldError::Frame)?;
+            }
             return Ok(());
         }
         let cvars = &self.builtins.mock.engine().cvars;
@@ -1480,6 +1487,13 @@ impl World {
                 .map_err(WorldError::Frame)?;
         }
         Ok(())
+    }
+
+    /// The Hexen II class a client other than the first sends in slot `id` (H2-29.2, BOT-10.1):
+    /// the class as many places after the first player's `_cl_playerclass` as the slot's number.
+    pub(crate) fn class_in_turn(&self, id: ClientId) -> PlayerClass {
+        let first = self.builtins.mock.engine().cvars.value("_cl_playerclass");
+        PlayerClass::new(ftoi(first.unwrap_or(0.0))).in_turn(id.slot())
     }
 
     /// One stage of client `id`'s entry (PHYS-10.7): a local client's take a frame each, the
@@ -1546,6 +1560,11 @@ impl World {
         let name = self.make_string(name);
         let loaded = self.builtins.loaded;
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        // H2-29.4: Hexen II clears the message before the entrance script, so what it writes
+        // to the client is sent; Quake's spawn message clears it after (NET-2.4).
+        if call.game() == Game::Hexen2 {
+            call.clear_client_message(id);
+        }
         // PHYS-10.5: a saved game's world is "fully inited allready": no spawn functions.
         if loaded {
             return call.spawn_message(id).map_err(WorldError::Frame);
@@ -2198,7 +2217,7 @@ pub fn command_words(text: &[u8]) -> Vec<Vec<Vec<u8>>> {
 }
 
 mod bots;
-pub use bots::{BOT_NAMES, Body, BotChange, BotSkill};
+pub use bots::{BOT_NAMES, Body, BotChange, BotSkill, Hexen2Body};
 mod changes;
 mod edit;
 mod evaluate;
