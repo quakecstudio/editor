@@ -41,6 +41,24 @@ within tolerances recorded per map; it is not an exact match.
   commands do (CON-4.8, MENU-1.1). The host also reads `fog <density>`, one finite number, as
   QuakeSpasm's `fog` command with one argument (REND-10.5); the oracle refuses it, since id's
   engine has no fog. Any other line refuses the script.
+- **VIEWDIFF-1.5** The host and Hexen II's oracle also read `key <name>` and `hud`; id's view
+  oracle refuses both. `key` presses and lets go a key: `enter`, `escape`, `uparrow`,
+  `downarrow`, `leftarrow` or `rightarrow` in any case (`Key_StringToKeynum`'s names), or one
+  letter or digit, read in lower case as `Key_Event` passes it to the menus; anything else
+  refuses the script. The oracle presses the `key` lines in a row at the next other line, so a
+  key that opens `SCR_ModalMessage`'s prompt, which waits in `Sys_SendKeyEvents` until it is
+  answered, is answered by the key after it, as a player's next key would be; a prompt the
+  script leaves waiting is an error. The host gives each key to its menus as they are when the
+  line is read; with no menu open, Escape opens the main menu, as `Key_Event` does, and any
+  other key refuses the script. A level the keys start,
+  as a new game's `map demo1`, is loaded by both as the game loads it, and the steps after it
+  run on it. `hud` draws the whole status bar and the weapon from the next shot on: the oracle
+  sets `viewsize 100` and `r_drawviewmodel 1`, and the host draws its status bar at 100 with
+  the weapon, as its configuration sets it. The host works out its status bar at every frame,
+  as its window does and as the oracle's `Sbar_Draw` runs at every frame it draws, below the
+  screen at a view size of 130, so the bar and its health chain (H2-23.3) have moved as far at
+  a shot. Each `key` and `hud` draws, as a `place` does
+  (VIEWDIFF-2.4), so the menus and the bar they show can be shot.
 
 ## VIEWDIFF-2 Drawing the view
 
@@ -238,16 +256,19 @@ The other ports run at their defaults and stay within VIEWDIFF-5's
   `-hipnotic` as its own options and every other engine word, `-portals` among them, after `--`. A route's start is read through Hexen II's search
   path (H2-8) from its BSP's 80-byte models (H2-10.1). Hexen II's tolerances are a table of their
   own, between the `view-diff hexen2` markers below, read as VIEWDIFF-5.2 reads Quake's.
-- **VIEWDIFF-7.4** A run moves an open menu a frame at each of its frames, as uHexen2's `M_Draw`
+- **VIEWDIFF-7.4** **Withdrawn** 2026-12-11: it had the host draw the console in QuakeSpasm's
+  look; it draws uHexen2's GL console now (H2-28.5). Replaced by VIEWDIFF-7.8.
+- **VIEWDIFF-7.8** A run moves an open menu a frame at each of its frames, as uHexen2's `M_Draw`
   scrolls its titles in each frame it draws (H2-27.2), and a shot draws the menu where it is
   without moving it. Hexen II's menu's and console's shots are held to tolerances of their own,
   not Quake's (VIEWDIFF-5.5): the host fades the view behind the menu with the GL build's gold
   and specks (H2-27.13), where the software oracle blends it through `gfx/tinttab2.lmp`, and draws
-  the console in QuakeSpasm's look (VIEWDIFF-5.5) over `gfx/menu/conback.lmp` (H2-23.10), where
-  the oracle draws it opaque. The menu's shot fits within a difference of 16 and a brightness
-  within 0.2 of 1, the console's within 24 and 0.5. On the 42 maps of `data1`, on macOS
-  (2026-12-11), the menu measured differences of 4.0 to 14.9 at brightnesses of 0.91 to 1.17,
-  and the console 7.8 to 22.5 at 0.83 to 1.45. They catch a menu or console not drawn or drawn
+  the console as the GL build does (H2-28.5) over `gfx/menu/conback.lmp` (H2-23.10),
+  with the GL build's alpha and its own name and version where the oracle writes uHexen2's.
+  The menu's shot fits within a difference of 12 and a brightness within 0.15 of 1, the
+  console's within 20 and 0.35. On the 42 maps of `data1` and keep1, on macOS (2026-12-11), the
+  menu measured differences of 4.0 to 10.9 at brightnesses of 0.90 to 1.09, and the console 5.9
+  to 17.2 at 0.73 to 1.17. They catch a menu or console not drawn or drawn
   in the wrong place (H2-27.12 moved the menu 20 lines up), which the menu's own tests pin.
 - **VIEWDIFF-7.5** A Hexen II map with a rider anywhere in it, an entity of class
   `rider_famine`, `rider_death`, `rider_pestilence` or `rider_war`, has its sound not compared,
@@ -256,6 +277,33 @@ The other ports run at their defaults and stay within VIEWDIFF-5's
   (meso9's `rider_death` stands 1569 units from the start, its path points 173), and its sounds
   fall at another time in each engine, which start at different frames (VIEWDIFF-5.3). On
   rider1a, Famine's level, the sound measured 0.37.
+- **VIEWDIFF-7.6** With no `--map`, Hexen II's routes go on past the maps' starts to a new game
+  in each of `data1`'s four classes, named by its map and its class (`demo1-paladin`), and
+  `--map` takes those names too. A new game loads `demo1`, places the view at its start, opens
+  the main menu and presses Enter on SINGLE PLAYER and on NEW GAME, `y` to the prompt the
+  running level asks (`SCR_ModalMessage`), the down arrow to the class, the class menu's
+  cursor starting on the paladin (H2-27.5), and shoots the class menu (`class`); Enter, and
+  the difficulty menu is shot (`difficulty`); Enter on the first difficulty starts the game's
+  own `map demo1` (H2-27.6), and at its start, with `hud` (VIEWDIFF-1.5), the view, the status
+  bar and the weapon are shot (`hud`), then the frames for the sound. The status bar's shot
+  differs for causes of the game and of the GL build, so its route's row holds it: a new
+  player's health is rolled at random, `stats_NewPlayer`'s "`e.health =
+  stats_compute(hitpoint_table[index], hitpoint_table[index+1]);`" with "`value =
+  (max-min+1)*random() + min;`" (`stats.hc`), and the two servers have drawn from the one
+  generator (VIEWDIFF-2.3) a different number of times by the time the player spawns, so the health
+  rolled differs (74 against 66 for the crusader) and with it the digits; the GL build leaves "`sb_lines = 36;`" under the view
+  where the software build leaves 46, so its view is taller and `AdaptFovx` (H2-28.8) widens
+  it less; and the GL build's lightmap and weapon are darker (H2-28.2, H2-28.6).
+- **VIEWDIFF-7.7** The host draws Hexen II as uHexen2's GL build does (H2-28), and the GL build
+  lights a face with a lightmap that only darkens it: `R_BuildLightMap` shifts each sum
+  "`q >>= 7;`" and holds it to 255, and `R_BlendLightmaps` and `R_RenderBrushPoly` modulate the texture by it
+  ("`glTexEnvf_fp(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);`"), where the software
+  build's colour map takes a brightly lit texel above its own colour. A brightly lit view is
+  darker in the host than in the oracle; a
+  route's row records each shot it darkens past the `*` row, with what was measured. On the 42
+  maps of `data1`, on macOS (2026-12-11), the view's shots measured differences of 0 to 23.0
+  at brightnesses of 0.54 to 1.09, the darkest lit by the lightmap or held by another cause in
+  their row.
 
 <!-- view-diff hexen2 -->
 | Map | Frame | Brightness | Sound | Why |
@@ -263,11 +311,24 @@ The other ports run at their defaults and stay within VIEWDIFF-5's
 | `*` | 6 | 0.15 | 0.35 | |
 | `demo3` | 8 | 0.15 | 0.35 | the ahead shot looks down a long corridor, id's software engine point-sampled and ours filtered `GL_LINEAR` (REND-3.3) (6.62 measured) |
 | `village1` | 6 | 0.3 | 0.35 | the behind shot looks at doors with `abslight` 0.3, which the GL build and ours light at "`(float)e->abslight / 255.0f`" (H2-22.14), as Raven's own GL build does (videogamepreservation/hexen2@eac5fd50832ce2509226761b3b1a387c468e7a50, `H2MP/code/gl_rsurf.c`, "`intensity = ( float )currententity->abslight / 255.0f;`"), and the software oracle from "`light = (255-currententity->abslight)<<VID_CBITS;`" (`R_SURF.C`; 0.717 measured) |
-| `rider1a` | 12 | 0.25 | 0.35 | Famine, in sight of the start, picks her attack at random (`gamecode/hc/h2/famhorse.hc`: "`if (random() < 0.5)`" and the like): in the run the oracle's fires three missiles, each hurting `random(8,16)`, and ours pulls with the beam, hurting 2 once a second, so the damage tint differs in time, strength and length; `sim-diff` finds the two servers the same on all 540 frames of `demo1.route` here (9.37 and 0.813 measured) |
+| `rider1a` | 12 | 0.35 | 0.35 | Famine, in sight of the start, picks her attack at random (`gamecode/hc/h2/famhorse.hc`: "`if (random() < 0.5)`" and the like): in the run the oracle's fires three missiles, each hurting `random(8,16)`, and ours pulls with the beam, hurting 2 once a second, so the damage tint differs in time, strength and length; `sim-diff` finds the two servers the same on all 540 frames of `demo1.route` here (9.37 and 0.813 measured); the ahead shot is also lit darker by the GL build's lightmap (VIEWDIFF-7.7; 11.02 and 0.711 measured) |
 | `meso5` | 10 | 0.15 | 0.35 | a monster stands in the ahead shot's doorway, moving at another time in each (VIEWDIFF-5.3; 8.17 measured) |
-| `meso9` | 10 | 0.15 | 0.35 | the behind shot looks at lava, warped by the software build's `D_DrawTurbulent8Span` and by ours as the GL build's (7.94 measured) |
-| `egypt3` | 14 | 0.15 | 0.35 | the behind shot looks at a `light_torch_eqypt`'s glow, which the GL build and ours draw (H2-22.11) and the software build does not (11.18 measured) |
-| `romeric6` | 8 | 0.15 | 0.35 | the ahead shot looks along a floor, point-sampled in the oracle and filtered in ours (REND-3.3; 7.11 measured) |
+| `meso9` | 14 | 0.15 | 0.35 | the behind shot looks at lava, warped by the software build's `D_DrawTurbulent8Span` and by ours as the GL build's (12.19 measured with the GL build's lightmap, VIEWDIFF-7.7) |
+| `egypt3` | 16 | 0.15 | 0.35 | the behind shot looks at a `light_torch_eqypt`'s glow, which the GL build and ours draw (H2-22.11) and the software build does not (14.34 measured with the GL build's lightmap, VIEWDIFF-7.7) |
+| `romeric6` | 12 | 0.2 | 0.35 | the ahead shot looks along a floor, point-sampled in the oracle and filtered in ours (REND-3.3), and the behind shot is lit darker by the GL build's lightmap (VIEWDIFF-7.7; 7.43 ahead, 11.21 and 0.830 behind measured) |
 | `romeric7` | 18 | 0.5 | 0.35 | four `monster_spider_red_large` within 400 units of the start bite the player at random times, so the damage tint falls at other times in each (VIEWDIFF-5.3); `sim-diff` finds the two servers the same on 400 frames standing at the start and on `demo1.route`'s 540 (15.92 and 0.547 ahead, 11.82 behind measured) |
-| `ravdm4` | 10 | 0.15 | 0.35 | the ahead shot looks at a floor decal, point-sampled in the oracle and filtered in ours (REND-3.3; 8.13 measured) |
+| `ravdm4` | 25 | 0.25 | 0.35 | the ahead shot looks at a floor decal, point-sampled in the oracle and filtered in ours (REND-3.3), lit darker by the GL build's lightmap (VIEWDIFF-7.7; 22.95 and 0.778 measured) |
+| `village3` | 10 | 0.2 | 0.35 | the ahead shot is lit darker by the GL build's lightmap (VIEWDIFF-7.7) (9.02 and 0.851 measured) |
+| `village4` | 17 | 0.25 | 0.35 | the ahead shot looks at a banner and a floor lit darker by the GL build's lightmap (VIEWDIFF-7.7), and filtered `GL_LINEAR` where the oracle point-samples (REND-3.3; 15.62 and 0.787 measured) |
+| `meso1` | 16 | 0.3 | 0.35 | the behind shot is lit darker by the GL build's lightmap (VIEWDIFF-7.7) (14.23 and 0.741 measured) |
+| `meso3` | 14 | 0.2 | 0.35 | the ahead shot is lit darker by the GL build's lightmap (VIEWDIFF-7.7) (12.74 and 0.834 measured) |
+| `romeric2` | 12 | 0.2 | 0.35 | the behind shot looks at a door lit darker by the GL build's lightmap (VIEWDIFF-7.7) (10.36 and 0.827 measured) |
+| `romeric3` | 12 | 0.2 | 0.35 | the behind shot is lit darker by the GL build's lightmap (VIEWDIFF-7.7) (10.21 and 0.816 measured) |
+| `romeric4` | 9 | 0.15 | 0.35 | the behind shot is lit darker by the GL build's lightmap (VIEWDIFF-7.7) (8.15 and 0.868 measured) |
+| `romeric5` | 11 | 0.2 | 0.35 | the behind shot is lit darker by the GL build's lightmap (VIEWDIFF-7.7) (9.74 and 0.839 measured) |
+| `ravdm2` | 8 | 0.15 | 0.35 | the ahead shot is lit darker by the GL build's lightmap (VIEWDIFF-7.7) (6.62 and 0.870 measured) |
+| `demo1-paladin` | 12 | 0.2 | 0.35 | the new game's status bar shot (VIEWDIFF-7.6; 9.82 and 0.874 measured) |
+| `demo1-crusader` | 12 | 0.2 | 0.35 | the new game's status bar shot (VIEWDIFF-7.6; 10.15 and 0.860 measured) |
+| `demo1-necromancer` | 12 | 0.2 | 0.35 | the new game's status bar shot (VIEWDIFF-7.6; 10.32 and 0.879 measured) |
+| `demo1-assassin` | 12 | 0.2 | 0.35 | the new game's status bar shot (VIEWDIFF-7.6; 10.03 and 0.880 measured) |
 <!-- /view-diff hexen2 -->

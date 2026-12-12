@@ -94,7 +94,7 @@ pub use scene::{
 pub use screen::{Row, ScreenPic, ScreenSettings};
 pub use view::{
     Body, Camera, Contents, CrossPixmap, Crosshair, CrosshairSettings, Dialect, Drift, DriftRules,
-    Footing, Hexen2View, Hit, IdleSettings, LcdSettings, Motion, QuakeWorldView, Refdef, Shift,
-    Stereo, StereoEye, VIEW_NUM_CSHIFTS, VIEWSIZE_NO_BAR, ViewGame, ViewInput, ViewSettings,
-    ViewSize, ViewState, Weapon, angledelta, gamma_table,
+    Footing, Hexen2View, Hit, IdleSettings, LcdSettings, Motion, QuakeWorldView, Refdef,
+    RefdefBounds, Shift, Stereo, StereoEye, VIEW_NUM_CSHIFTS, VIEWSIZE_NO_BAR, ViewGame, ViewInput,
+    ViewSettings, ViewSize, ViewState, Weapon, angledelta, gamma_table,
 };

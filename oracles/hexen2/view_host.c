@@ -91,7 +91,53 @@ char *Sys_DateTimeString(char *buf) {
 }
 
 const char *Sys_ConsoleInput(void) { return NULL; }
-void Sys_SendKeyEvents(void) {}
+
+// The script's keys (VIEWDIFF-1.5): the `key` lines in a row, pressed and let go in order at
+// the next other line. A key that opens SCR_ModalMessage's prompt waits there for a key, which
+// Sys_SendKeyEvents gives from the keys still to press, as a player's next key.
+#define QS_KEYS 64
+static int qs_keys[QS_KEYS];
+static int qs_key_count;
+static int qs_key_next;
+static qboolean qs_pressing;
+
+static void press(int key) {
+    Key_Event(key, true);
+    Key_Event(key, false);
+}
+
+void Sys_SendKeyEvents(void) {
+    if (!qs_pressing)
+        return;
+    if (qs_key_next >= qs_key_count)
+        Sys_Error("a prompt waits for a key the script does not give");
+    press(qs_keys[qs_key_next++]);
+}
+
+static void press_keys(void) {
+    qs_pressing = true;
+    while (qs_key_next < qs_key_count)
+        press(qs_keys[qs_key_next++]);
+    qs_pressing = false;
+    qs_key_count = qs_key_next = 0;
+}
+
+// `Key_StringToKeynum`'s names the script takes, in any case, or a letter or digit.
+static int key_number(const char *name) {
+    static const struct {
+        const char *name;
+        int key;
+    } names[] = {{"enter", K_ENTER},         {"escape", K_ESCAPE},
+                 {"uparrow", K_UPARROW},     {"downarrow", K_DOWNARROW},
+                 {"leftarrow", K_LEFTARROW}, {"rightarrow", K_RIGHTARROW}};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (!strcasecmp(name, names[i].name))
+            return names[i].key;
+    if (name[0] && !name[1] && ((name[0] >= 'a' && name[0] <= 'z') || (name[0] >= 'A' && name[0] <= 'Z') ||
+                                (name[0] >= '0' && name[0] <= '9')))
+        return name[0] >= 'A' && name[0] <= 'Z' ? name[0] - 'A' + 'a' : name[0];
+    return -1;
+}
 char *Sys_GetClipboardData(void) { return NULL; }
 
 int Sys_mkdir(const char *path, qboolean crash) {
@@ -357,6 +403,8 @@ int main(int argc, char **argv) {
         if (!*text || *text == '#')
             continue;
         char *end;
+        if (mapped && strncmp(text, "key ", 4))
+            press_keys();
         if (!mapped) {
             if (strncmp(text, "map ", 4) || !text[4] || strchr(text + 4, ' ')) {
                 fprintf(stderr, "hexen2-view-oracle: a view script starts with `map <name>`\n");
@@ -393,6 +441,20 @@ int main(int argc, char **argv) {
             // VIEWDIFF-2.4: drawing again, the console up.
             scr_con_current = 0;
             block_drawing = false;
+        } else if (!strncmp(text, "key ", 4)) {
+            int key = key_number(text + 4);
+            if (key < 0 || qs_key_count >= QS_KEYS) {
+                fprintf(stderr, "hexen2-view-oracle: refused: %s\n", text);
+                return QS_EXIT_REFUSED;
+            }
+            qs_keys[qs_key_count++] = key;
+            // VIEWDIFF-1.5: the menus the keys open are drawn, as after a place.
+            block_drawing = false;
+        } else if (!strcmp(text, "hud")) {
+            // VIEWDIFF-1.5: the whole status bar and the weapon.
+            Cvar_Set("viewsize", "100");
+            Cvar_Set("r_drawviewmodel", "1");
+            block_drawing = false;
         } else if (!strcmp(text, "toggleconsole") || !strcmp(text, "togglemenu")) {
             // VIEWDIFF-1.4: the engine's own commands, run at once.
             Cbuf_AddText(text);
@@ -408,5 +470,6 @@ int main(int argc, char **argv) {
         }
     }
     fclose(script);
+    press_keys();
     return fclose(qs_audio) == 0 ? QS_EXIT_DONE : QS_EXIT_IO;
 }

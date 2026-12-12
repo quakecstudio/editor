@@ -2632,7 +2632,7 @@ one, each message broken into lines by one function. The GL build is the authori
 `V_CalcIntermissionRefdef`, `V_CalcRefdef`, `V_RenderView`, `V_Init`, `V_ParseDamage`,
 `V_CalcPowerupCshift`, `V_CalcBlend`, `V_DarkFlash_f`, `V_WhiteFlash_f`),
 `engine/hexen2/gl_rmain.c` (`R_DrawViewModel`), `engine/h2shared/gl_draw.c` (`Draw_Crosshair`,
-`GL_LoadPixmap`) and `engine/h2shared/gl_screen.c` (`SCR_UpdateScreen`). Hexen II's view is
+`GL_LoadPixmap`) and `engine/h2shared/gl_screen.c` (`SCR_UpdateScreen`, `SCR_CalcRefdef`). Hexen II's view is
 Quake's (VIEW-1 to VIEW-6) but where it reads the player's edict as `svc_update_inv` sent it,
 `cl.v` (H2-18), and where its code differs; this section lists each difference.
 
@@ -2694,6 +2694,12 @@ Quake's (VIEW-1 to VIEW-6) but where it reads the player's edict as `svc_update_
   are the view's centre plus `cl_crossx.value` and `cl_crossy.value`. `crosshaircolor`
   defaults to 75, "`{"crosshaircolor", "75", CVAR_ARCHIVE}; // 79 seemed too bright`", and
   it, `cl_crossx` and `cl_crossy` are archived.
+- **H2-25.15** `viewsize` defaults to 110, "`cvar_t scr_viewsize = {"viewsize", "110",
+  CVAR_ARCHIVE};`" (`gl_screen.c`), where Quake's is 100, so a new player sees the small
+  full-screen bar (H2-23.3). `SCR_CalcRefdef` bounds it from 30 to 130 and `fov` from 10 to
+  170, each by its `integer`: "`if (scr_viewsize.integer < 30) Cvar_SetQuick (&scr_viewsize,
+  "30"); else if (scr_viewsize.integer > 130) Cvar_SetQuick (&scr_viewsize, "130");`", so 130.5
+  stands and 29.5 is 30.
 
 ### Constants
 
@@ -2975,7 +2981,10 @@ view-diff's oracle only (VIEWDIFF-7).
   1.0f : 1.1f * lines / y;`" with "`y = (vid.height * 3) >> 2;`", held to 1 as a colour is,
   and drawn by `Draw_ConsolePic` from the layer's top to `lines`, its texture from "`ofs =
   (gl_constretch.integer) ? 0.0f : (vid.conheight - lines) / (float) vid.conheight;`" to 1
-  with `gl_constretch` "0": the picture's foot at the console's.
+  with `gl_constretch` "0": the picture's foot at the console's. `Draw_ConsoleVersionInfo`
+  then writes the engine's name and version on it in the font's second half, "`*ptr |
+  0x100`", from "`int x = vid.conwidth - (strlen(ver) * 8 + 11);`" and "`int y = lines -
+  14;`"; the host writes its own, `QuakeC Studio` and its version.
 - **H2-28.6** Alias models' light, the RGBA build's. `R_LightPointColor` is 255 in each channel
   with no light data, else the light of the first lit world face below the point within 2048
   units ("`end[2] = p[2] - 2048;`"), the texel found as "`ds = (int) ((float)

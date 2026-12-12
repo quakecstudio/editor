@@ -575,6 +575,9 @@ impl Client {
         let mut events = Vec::new();
         let nop = u8::try_from(SVC_NOP).unwrap_or_default();
         for packet in packets {
+            // VIEW-7.4: "`cl.last_received_message = realtime;`" for each message read, a
+            // keepalive among them, as `frame` does.
+            self.screen.received();
             if packet.as_slice() == [nop] {
                 events.push(Event::Print(b"<-- server to client keepalive\n".to_vec()));
                 continue;

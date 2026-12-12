@@ -92,7 +92,7 @@ impl args::Args {
                 .as_deref()
                 .and_then(|values| <[u32; 2]>::try_from(values).ok())
                 .unwrap_or(headless::VIEW_SIZE);
-            return loaded.view_script(&script, &audio, size);
+            return loaded.view_script(args, &script, &audio, size);
         }
         if args.headless {
             let args = args::Args {

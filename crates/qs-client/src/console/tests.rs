@@ -12,7 +12,7 @@ use super::{
     CON_HISTORY, CON_TEXTSIZE, Connection, Console, ConsoleFont, ConsoleHold, ConsoleKey,
     ConsoleSpeed, InputLine, KeyDest, Typed,
 };
-use crate::hud::{HudItem, Layout, Placed};
+use crate::hud::{Anchor, HudItem, Layout, Placed};
 
 /// A console for a 640-wide screen: lines of 78 characters (CON-1.1).
 fn wide() -> Console {
@@ -764,4 +764,47 @@ fn the_download_bar_shows_the_file_and_its_percent() {
     bar.extend((0..28).map(|j| if j == 1 { 0x83 } else { 0x81 }));
     bar.extend(b"\x82 05%");
     assert_eq!(chars, bar);
+}
+
+// spec H2-28.5: the watermark is written in the font's second half after the background, its
+// first character at `width - (len * 8 + 11)` and `lines - 14`, eight pixels apart
+#[test]
+fn the_watermark_follows_the_background() {
+    let background = Placed {
+        anchor: Anchor::Screen,
+        item: HudItem::Char {
+            x: 0,
+            y: 0,
+            ch: b'#',
+        },
+    };
+    let mut drawn = vec![background.clone(), background.clone()];
+    Console::watermark(&mut drawn, 200, 640, b"QS 1");
+    let marks: Vec<_> = drawn[1..5]
+        .iter()
+        .map(|p| match p.item {
+            HudItem::HighChar { x, y, ch } => (x, y, ch),
+            _ => panic!("a watermark character"),
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            (597, 186, b'Q'),
+            (605, 186, b'S'),
+            (613, 186, b' '),
+            (621, 186, b'1')
+        ]
+    );
+    assert_eq!(drawn.first(), Some(&background));
+    assert_eq!(drawn.get(5), Some(&background));
+    let mut alone = Vec::new();
+    Console::watermark(&mut alone, 14, 8, b"Q");
+    assert!(
+        matches!(
+            alone.first().map(|p| &p.item),
+            Some(HudItem::HighChar { x: -11, y: 0, .. })
+        ),
+        "nothing drawn before it puts it first"
+    );
 }

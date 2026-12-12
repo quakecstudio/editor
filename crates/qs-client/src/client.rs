@@ -78,7 +78,7 @@ use crate::view::{
     AXES, Contents, CrosshairSettings, Dialect, Drift, DriftRules, FULL_TURN, Footing, HALF_TURN,
     Hit, Refdef, ViewInput, ViewSettings, ViewSize, ViewState,
 };
-use crate::view::{Body, Camera, Hexen2View, Motion, ViewGame};
+use crate::view::{Body, Camera, Hexen2View, Motion, RefdefBounds, ViewGame};
 use qs_bsp::BSP_CONTENTS_SOLID;
 use qs_sim::collision::Collision;
 use qs_sim::keys::K_ESCAPE;
@@ -1214,7 +1214,11 @@ impl Client {
     /// set as `Cvar_Set` does.
     #[must_use]
     pub fn set_view_settings(&mut self, mut settings: ViewSettings) -> Vec<(&'static str, f32)> {
-        let mut moved = settings.bound();
+        let mut moved = settings.bound(if self.hexen2.is_some() {
+            RefdefBounds::Hexen2
+        } else {
+            RefdefBounds::Quake
+        });
         if self.quake_world.is_none() && self.maxclients > 1 {
             for (name, offset) in OFFSET_SETTINGS.into_iter().zip(&mut settings.offsets) {
                 if *offset != 0.0 {

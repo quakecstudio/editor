@@ -70,6 +70,37 @@ const DEFAULT_CROSSHAIRCOLOR: f32 = 79.0;
 /// `SCR_CalcRefdef`'s bounds of `viewsize` and `fov` (VIEW-6.1).
 const VIEWSIZE_BOUNDS: (f32, f32) = (30.0, 120.0);
 const FOV_BOUNDS: (f32, f32) = (10.0, 170.0);
+/// uHexen2's `SCR_CalcRefdef`: "`else if (scr_viewsize.integer > 130)`" (H2-25.15).
+const HEXEN2_VIEWSIZE_BOUNDS: (f32, f32) = (30.0, 130.0);
+
+/// Whose `SCR_CalcRefdef` bounds `viewsize` and `fov` (VIEW-6.1, H2-25.15).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RefdefBounds {
+    /// id's: the values compared, `viewsize` up to 120.
+    #[default]
+    Quake,
+    /// uHexen2's: each value's `integer` compared, `viewsize` up to 130.
+    Hexen2,
+}
+
+impl RefdefBounds {
+    /// The bounds of `viewsize`.
+    const fn viewsize(self) -> (f32, f32) {
+        match self {
+            Self::Quake => VIEWSIZE_BOUNDS,
+            Self::Hexen2 => HEXEN2_VIEWSIZE_BOUNDS,
+        }
+    }
+
+    /// What the bounds are compared with: id's "`scr_viewsize.value < 30`" the value,
+    /// uHexen2's "`scr_viewsize.integer < 30`" the value truncated toward zero.
+    fn compared(self, value: f32) -> f32 {
+        match self {
+            Self::Quake => value,
+            Self::Hexen2 => value.trunc(),
+        }
+    }
+}
 /// `crosshair 2`, QuakeWorld's drawn cross (VIEW-6.3).
 const CROSSHAIR_CROSS: f32 = 2.0;
 /// `Draw_Crosshair`: the character's offset back to its centre, `-4`, and the cross's, `- 3`
@@ -440,18 +471,20 @@ impl Default for ViewSettings {
 
 impl ViewSettings {
     /// `SCR_CalcRefdef`'s bounds (VIEW-6.1): "`if (scr_viewsize.value < 30) Cvar_Set
-    /// ("viewsize","30");`" and up to 120, and `fov` from 10 to 170; each setting moved, with
-    /// its new value, for the host to set as `Cvar_Set` does.
+    /// ("viewsize","30");`" and up to 120, and `fov` from 10 to 170, or by `bounds` uHexen2's
+    /// (H2-25.15); each setting moved, with its new value, for the host to set as `Cvar_Set`
+    /// does.
     #[must_use]
-    pub fn bound(&mut self) -> Vec<(&'static str, f32)> {
+    pub fn bound(&mut self, bounds: RefdefBounds) -> Vec<(&'static str, f32)> {
         let mut moved = Vec::new();
         for (name, value, (low, high)) in [
-            ("viewsize", &mut self.viewsize, VIEWSIZE_BOUNDS),
+            ("viewsize", &mut self.viewsize, bounds.viewsize()),
             ("fov", &mut self.fov, FOV_BOUNDS),
         ] {
-            let bounded = if *value < low {
+            let compared = bounds.compared(*value);
+            let bounded = if compared < low {
                 low
-            } else if *value > high {
+            } else if compared > high {
                 high
             } else {
                 continue;

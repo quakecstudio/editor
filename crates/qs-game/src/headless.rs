@@ -15,8 +15,8 @@ use eframe::egui_wgpu::wgpu;
 use std::path::Path;
 
 use qs_client::{
-    Client, Connection, Console, ConsoleHold, ConsoleSpeed, Event, Hud, KeyDest, Menu, MenuFrame,
-    MenuSettings, Random, Scores, ScreenSettings,
+    Client, Connection, Console, ConsoleHold, ConsoleSpeed, Event, Hud, KeyDest, Menu, MenuEvent,
+    MenuFrame, MenuGame, MenuKey, MenuSettings, Random, Scores, ScreenSettings,
 };
 use qs_render::{Canvases, Look, MapMesh, MapRenderer, Offscreen, Play, SurfaceSettings};
 use qs_sim::ClientCommand;
@@ -24,11 +24,11 @@ use qs_sim::input::{Input, MoveSettings};
 
 use crate::Error;
 use crate::args::Args;
-use crate::audio::Audio;
+use crate::audio::{Audio, BgmType, ExtMusic};
 use crate::bridge::Bridge;
 use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos};
-use crate::game::{Eye, Game, PendingSwap, Screen};
+use crate::game::{Eye, Game, PendingSwap, Screen, Server};
 use crate::keys::focus;
 use crate::load::{Acted, ClientLink, Describer, Loaded, Rand, WorldMesh};
 use crate::map_bsp::MapBsp;
@@ -228,13 +228,16 @@ impl Loaded {
     /// `--view-script <script> <audio>` (P3-28): the loaded map played as `script` says, its
     /// shots written as binary PPMs and the sound mixed meanwhile written to `audio` as 16-bit
     /// little-endian stereo at 11025 Hz, as the view oracle writes them (VIEWDIFF-1, VIEWDIFF-2).
+    /// A level the game or the menus start is loaded as `args` loads it in the window
+    /// (VIEWDIFF-1.5).
     ///
     /// # Errors
     ///
-    /// Why the GPU device, a frame, the player's place or a file failed, or that the map asked
-    /// the host to change level, start a game or quit.
+    /// Why the GPU device, a frame, the player's place, a level or a file failed, that the map
+    /// asked the host to quit, or that the script pressed a key outside the menus.
     pub(crate) fn view_script(
         self,
+        args: &Args,
         script: &ViewScript,
         audio: &Path,
         size: [u32; 2],
@@ -255,6 +258,7 @@ impl Loaded {
             menu: world.describer.menu(&world.client),
             ..Overlay::default()
         };
+        let mut view = ScriptView::Alone;
         overlay.console.set_font(world.client.console_font());
         for text in core::mem::take(&mut world.printed) {
             overlay.console.print(&text, 0.0);
@@ -266,10 +270,25 @@ impl Loaded {
                         // PHYS-11.9: the menu or the console up pauses the game.
                         world.game.world_mut().set_focus(focus(overlay.dest));
                         let ran = world.game.frame(FRAME);
-                        if world.game.host_action().is_some() {
-                            return Err(Error::Script(
-                                "the map changed level, started a game or quit".to_owned(),
-                            ));
+                        if let Some(action) = world.game.host_action() {
+                            if action.removes_console(args.definition) {
+                                overlay.dest = KeyDest::Game;
+                            }
+                            let demos = (&mut world.demos, &mut world.client);
+                            match args.act(&mut world.game, action, demos) {
+                                Acted::Load(loaded) => {
+                                    sound.extend(world.audio.take_captured());
+                                    let next = Headless::new(*loaded, Some(&drawer));
+                                    let old = core::mem::replace(&mut world, next);
+                                    world.game.carry_from(old.game);
+                                    world.set_script_view(view);
+                                    continue;
+                                }
+                                Acted::Quit => {
+                                    return Err(Error::Script("the map quit".to_owned()));
+                                }
+                                Acted::Stay => {}
+                            }
                         }
                         // No demo is played here, so the clock a `timedemo` reads stands.
                         world.read_messages(if ran { FRAME } else { 0.0 }, 0.0, Some(&drawer));
@@ -283,24 +302,35 @@ impl Loaded {
                         );
                         overlay.frame(
                             screen,
-                            settings,
+                            (settings, world.connection()),
                             (world.mesh.look, &world.play.canvases),
                             &mut world.rand,
                         );
+                        // VIEWDIFF-1.5: the status bar is drawn at each frame, as the window's
+                        // is and the oracle's `Sbar_Draw`, below the screen at a view size of
+                        // 130, so it and its chain have moved as they would at a shot.
+                        let _moved = world.client.hud(screen, overlay.dest);
                     }
                 }
                 Step::Place { origin, angles } => {
                     world
                         .game
                         .place_player(*origin, [angles[0], angles[1], 0.0])?;
+                    view = ScriptView::Alone;
+                    world.set_script_view(view);
                 }
+                Step::Hud => {
+                    view = ScriptView::Hud;
+                    world.set_script_view(view);
+                }
+                Step::Key(key) => world.script_key(*key, &mut overlay, args)?,
                 Step::ToggleConsole => {
-                    overlay.dest = overlay.console.toggle(overlay.dest, Connection::Connected)
+                    overlay.dest = overlay.console.toggle(overlay.dest, world.connection());
                 }
                 Step::ToggleMenu => {
                     overlay.dest = match overlay.dest {
                         KeyDest::Console => {
-                            overlay.console.toggle(overlay.dest, Connection::Connected)
+                            overlay.console.toggle(overlay.dest, world.connection())
                         }
                         dest => overlay.menu.toggle(dest),
                     };
@@ -316,14 +346,30 @@ impl Loaded {
                         MenuSettings::read(&|name| game.setting(name).unwrap_or(0.0), &|name| {
                             game.setting_text(name).map(str::to_owned)
                         });
-                    let hud = overlay.hud(
+                    let overlaid = overlay.hud(
                         screen,
                         (world.mesh.look, &world.play.canvases),
                         settings,
                         world.client.download_progress(),
                         &mut world.rand,
                     );
-                    let callback = world.view_callback(aspect, &hud);
+                    // The view's rectangle is the view size's, as `SCR_CalcRefdef` makes it.
+                    let drawn = world.client.hud(screen, overlay.dest);
+                    let hud = match view {
+                        ScriptView::Alone => Hud {
+                            view_size: drawn.view_size,
+                            bar_layout: drawn.bar_layout,
+                            ..overlaid
+                        },
+                        // VIEWDIFF-1.5: the status bar and the centre print, as the window's.
+                        ScriptView::Hud => {
+                            let mut hud = drawn;
+                            hud.set_console(overlaid.console);
+                            hud.menu = overlaid.menu;
+                            hud
+                        }
+                    };
+                    let callback = world.view_callback(aspect, &hud, view);
                     let frame = drawer.draw(callback, size)?;
                     std::fs::write(path, frame.ppm())
                         .map_err(|error| Error::Script(format!("{}: {error}", path.display())))?;
@@ -351,27 +397,80 @@ struct Overlay {
     lines: i32,
     /// The `screen.c` and `console.c` settings of the last frame (VIEW-7.1).
     settings: ScreenSettings,
+    /// Whether the console is forced down, with no level running.
+    hold: Hold,
+}
+
+/// [`ConsoleHold`] for an overlay, sliding until a frame says no level runs.
+#[derive(Clone, Copy, Debug)]
+struct Hold(ConsoleHold);
+
+impl Default for Hold {
+    fn default() -> Self {
+        Self(ConsoleHold::Sliding)
+    }
+}
+
+/// What a view script's shots draw over the 3D view (VIEWDIFF-2.2, VIEWDIFF-1.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScriptView {
+    /// The view alone, as the oracle draws it after a `place`: the largest view, no crosshair,
+    /// no weapon, no notify lines.
+    Alone,
+    /// After `hud`: the view at `viewsize 100`, the status bar and the weapon drawn.
+    Hud,
+}
+
+/// `viewsize` for the whole frame, no status bar (VIEWDIFF-2.2): id's 120.
+const QUAKE_VIEWSIZE_ALONE: f32 = 120.0;
+/// uHexen2's 130, its largest (VIEWDIFF-7.2).
+const HEXEN2_VIEWSIZE_ALONE: f32 = 130.0;
+/// `viewsize` for the whole status bar (VIEWDIFF-1.5).
+const VIEWSIZE_HUD: f32 = 100.0;
+
+impl ScriptView {
+    /// The settings the oracle sets for it, in `game`.
+    const fn settings(self, game: qc_progs::Game) -> [(&'static str, f32); 4] {
+        let (viewsize, viewmodel) = match (self, game) {
+            (Self::Alone, qc_progs::Game::Hexen2) => (HEXEN2_VIEWSIZE_ALONE, 0.0),
+            (Self::Alone, qc_progs::Game::Quake | qc_progs::Game::QuakeWorld) => {
+                (QUAKE_VIEWSIZE_ALONE, 0.0)
+            }
+            (Self::Hud, _) => (VIEWSIZE_HUD, 1.0),
+        };
+        [
+            ("viewsize", viewsize),
+            ("crosshair", 0.0),
+            ("r_drawviewmodel", viewmodel),
+            ("con_notifytime", 0.0),
+        ]
+    }
 }
 
 impl Overlay {
     /// One frame of 1/72 of a second: the console slides as `settings` say (CON-3.1, VIEW-7.1),
     /// and a menu open moves its titles a frame, as uHexen2's `M_Draw` does in each frame it
-    /// draws (H2-27.2, VIEWDIFF-7.4).
+    /// draws (H2-27.2, VIEWDIFF-7.8).
     fn frame(
         &mut self,
         screen: [i32; 2],
-        (settings, menu_settings): (ScreenSettings, MenuSettings),
+        ((settings, menu_settings), connection): ((ScreenSettings, MenuSettings), Connection),
         (look, canvases): (Look, &Canvases),
         random: &mut dyn Random,
     ) {
         self.settings = settings;
+        // CON-3.1, H2-27.11: `con_forcedup` while no level runs.
+        self.hold = Hold(match connection {
+            Connection::Connected => ConsoleHold::Sliding,
+            Connection::Disconnected => ConsoleHold::Forced,
+        });
         self.realtime += FRAME;
         let [con_width, _] = look.console_size(screen, canvases);
         let [_, height] = screen;
         self.console.resize(con_width);
         self.lines = self.console.slide(
             height,
-            (ConsoleHold::Sliding, self.dest),
+            (self.hold.0, self.dest),
             frametime_f32(FRAME),
             // REND-13.13: the run's frame is the time passed, which `host_timescale` would
             // scale and the console divide back out.
@@ -403,7 +502,7 @@ impl Overlay {
                 realtime: self.realtime,
                 frametime,
                 console_down: down,
-                console_forced: ConsoleHold::Sliding,
+                console_forced: self.hold.0,
                 screen_height: height,
                 settings,
                 bound: Vec::new(),
@@ -444,6 +543,12 @@ impl Overlay {
         } else if self.lines > 0 {
             let typing = self.dest.input_line();
             let mut drawn = self.console.draw(self.lines, height, self.realtime, typing);
+            // H2-28.5: uHexen2's version on its background, this host's here.
+            if look == Look::Hexen2 {
+                let version = format!("QuakeC Studio {}", env!("CARGO_PKG_VERSION"));
+                let [con_width, _] = look.console_size(screen, canvases);
+                Console::watermark(&mut drawn, self.lines, con_width, version.as_bytes());
+            }
             // QW-24.5: the download bar under the console's text.
             if let Some((name, percent)) = download {
                 drawn.extend(self.console.download_bar(self.lines, name, percent));
@@ -620,6 +725,20 @@ impl Headless {
                     self.demos.command(&command, &mut host);
                 }
                 ClientCommand::Impulse(n) => self.input.set_impulse(n),
+                // H2-27.11: `CL_Disconnect_f`, every sound and the music stopped and the
+                // server shut down, as the window's.
+                ClientCommand::Disconnect => {
+                    let describer = &self.describer;
+                    let mut host = DemoHost {
+                        args,
+                        game: &mut self.game,
+                        client: &mut self.client,
+                        read: &|name| describer.read(name),
+                    };
+                    self.demos.command(&command, &mut host);
+                    self.audio.stop_everything();
+                    self.game.shut_down_server();
+                }
                 // H2-23.8: Hexen II's status bar keys, their sounds and impulses.
                 ClientCommand::Bar(command) => {
                     let outcome = self.client.bar_command(command, KeyDest::Game);
@@ -697,7 +816,6 @@ impl Headless {
                 | ClientCommand::MenuQuit
                 | ClientCommand::MenuKeys
                 | ClientCommand::MenuClass
-                | ClientCommand::Disconnect
                 | ClientCommand::Bind(_)
                 | ClientCommand::Unbind(_)
                 | ClientCommand::UnbindAll => {}
@@ -828,6 +946,102 @@ impl Headless {
         read.drawing.apply(&mut self.play);
     }
 
+    /// `cls.state`'s connection: none while the host runs no server (PHYS-13.14, H2-27.11).
+    fn connection(&self) -> Connection {
+        match self.game.server() {
+            Server::Active => Connection::Connected,
+            Server::Inactive => Connection::Disconnected,
+        }
+    }
+
+    /// The settings the view oracle sets for `view`, at a `place` or a `hud` (VIEWDIFF-2.2,
+    /// VIEWDIFF-7.2, VIEWDIFF-1.5), set and read into the client's view as `SCR_CalcRefdef`
+    /// reads them.
+    fn set_script_view(&mut self, view: ScriptView) {
+        for (name, value) in view.settings(self.game.world().game()) {
+            self.game.set_setting(name, value);
+        }
+        let world = self.game.world();
+        let read = HostSettings::read(|name| world.setting(name), self.mesh.look);
+        for (name, value) in self.client.set_view_settings(read.view) {
+            self.game.set_setting(name, value);
+        }
+    }
+
+    /// A script's `key` (VIEWDIFF-1.5): into the menus, as the window's `menu_key`, what they
+    /// ask done; Escape with them closed opens them, as `M_ToggleMenu_f`.
+    ///
+    /// # Errors
+    ///
+    /// Another key with the menus closed, which would reach the bindings.
+    fn script_key(
+        &mut self,
+        key: MenuKey,
+        overlay: &mut Overlay,
+        args: &Args,
+    ) -> Result<(), Error> {
+        if overlay.dest != KeyDest::Menu {
+            if key != MenuKey::Escape {
+                return Err(Error::Script(format!("{key:?} pressed outside the menus")));
+            }
+            overlay.dest = overlay.menu.toggle(overlay.dest);
+            return Ok(());
+        }
+        let random = self.rand.rand();
+        let world = self.game.world();
+        let settings = MenuSettings::read(&|name| world.setting(name).unwrap_or(0.0), &|name| {
+            world.setting_text(name).map(str::to_owned)
+        });
+        let slots = || args.saves();
+        let game = MenuGame {
+            random,
+            server_active: self.game.server() == Server::Active,
+            can_save: self.client.intermission() == 0,
+            settings,
+            saves: &slots,
+            keys_bound: &|_| 0,
+        };
+        let (dest, events) = overlay.menu.key(key, &game);
+        overlay.dest = dest;
+        for event in events {
+            match event {
+                MenuEvent::Sound(name) => self.audio.local(name, &mut self.rand),
+                MenuEvent::Set { name, value } => self.game.set_setting(name, value),
+                MenuEvent::Run(line) => {
+                    self.game.type_console(line.as_bytes());
+                    self.client_commands(args);
+                }
+                // No bindings without a window.
+                MenuEvent::Unbind(_) => {}
+                // H2-27.3: `BGM_RestartMusic` by the music type the options left.
+                MenuEvent::RestartMusic => {
+                    let world = self.game.world();
+                    let bgmtype = BgmType::read(world.setting_text("bgmtype"));
+                    let extmusic = ExtMusic::read(world.setting("bgm_extmusic"));
+                    self.audio.set_bgmtype(bgmtype, extmusic);
+                    let midi = self
+                        .client
+                        .hexen2_state()
+                        .map_or_default(|hexen2| hexen2.midi_name().to_vec());
+                    self.audio.restart_music(self.client.cdtrack(), &midi);
+                }
+                // H2-27.7: `Host_DeleteSave`, then `M_ScanSaves`.
+                MenuEvent::DeleteSave(slot) => {
+                    args.delete_hexen2_save(slot);
+                    overlay.menu.scan(&game);
+                }
+                // H2-27.6: `CL_SetupIntermission (12)`.
+                MenuEvent::MissionPackStart => {
+                    if !self.client.start_menu_intermission() {
+                        tracing::warn!("no intermission 12 for a client that is not Hexen II's");
+                    }
+                }
+                MenuEvent::PlayCd { track } => self.audio.play_cd_once(track),
+            }
+        }
+        Ok(())
+    }
+
     /// The later engines' drawing settings alone (CON-7.6), for the view oracle's frames, whose
     /// view size and gamma are the script's.
     fn apply_drawing_settings(&mut self) {
@@ -835,17 +1049,24 @@ impl Headless {
         DrawingSettings::read(|name| world.setting(name)).apply(&mut self.play);
     }
 
-    /// The client's view alone, on an image `aspect` wide per unit of height: no status bar,
-    /// centre print or weapon, as the view oracle draws it with `viewsize 120` and
-    /// `r_drawviewmodel 0` (P3-28).
-    fn view_callback(&mut self, aspect: f32, hud: &Hud) -> qs_render::MapCallback {
+    /// The client's view on an image `aspect` wide per unit of height, under `hud`: with no
+    /// weapon unless `view` draws it, as the view oracle draws it with `r_drawviewmodel 0`
+    /// (P3-28, VIEWDIFF-1.5).
+    fn view_callback(
+        &mut self,
+        aspect: f32,
+        hud: &Hud,
+        view: ScriptView,
+    ) -> qs_render::MapCallback {
         let mut scene = self.client.scene();
         // H2-17.8: a drawn frame measures Hexen II's light at the view model.
         self.bsp.measure_light_level(&mut self.client, &scene);
         // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
         let contents = contents_at(self.bsp.bsp(), scene.view.origin);
         self.client.tint(&mut scene, contents);
-        scene.view.weapon.model = qs_client::ModelIndex::NONE;
+        if view == ScriptView::Alone {
+            scene.view.weapon.model = qs_client::ModelIndex::NONE;
+        }
         self.apply_drawing_settings();
         self.play
             .frame(&scene, hud, self.bsp.bsp(), &mut self.mesh, aspect)

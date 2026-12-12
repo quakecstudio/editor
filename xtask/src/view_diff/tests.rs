@@ -11,8 +11,9 @@
 
 use super::{
     CONSOLE_TOLERANCE, Frames, HEXEN2_CONSOLE_TOLERANCE, HEXEN2_MENU_TOLERANCE, HOST_PROTOCOL,
-    HostWords, MENU_TOLERANCE, PPM_HEADER, Side, Sound, Tolerance, ViewGame, compare_frames,
-    compare_sound, host_protocol, monster_near, parse_tolerances, route, start_of, tolerance_of,
+    Hexen2Class, HostWords, MENU_TOLERANCE, PPM_HEADER, Route, Side, Sound, Tolerance, ViewGame,
+    compare_frames, compare_sound, host_protocol, monster_near, new_game, parse_tolerances, route,
+    start_of, tolerance_of,
 };
 
 /// A 320 by 240 binary PPM of one grey `level`, its pixel `at` set to `other`.
@@ -182,6 +183,29 @@ fn hexen2_tolerances_are_their_own_table() {
     assert!(parse_tolerances(quake_only, ViewGame::Hexen2.markers()).is_err());
 }
 
+// spec VIEWDIFF-7.7: every route the spec's Hexen II table names is one a run takes, a map
+// darkened by the GL build's lightmap among them, and the `*` row stays the tightest
+// spec VIEWDIFF-7.6: each new game has its own row for its status bar's shot
+#[test]
+fn hexen2s_rows_name_its_routes() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let doc = std::fs::read_to_string(root.join("docs/spec/engine/view-diff.md")).unwrap();
+    let rows = parse_tolerances(&doc, ViewGame::Hexen2.markers()).unwrap();
+    let routes: Vec<String> = ViewGame::Hexen2.routes().iter().map(Route::name).collect();
+    let all = tolerance_of(&rows, "*").unwrap();
+    for (name, tolerance) in &rows {
+        if name != "*" {
+            assert!(routes.contains(name), "{name} is not a route");
+            assert!(tolerance.frame >= all.frame && tolerance.brightness >= all.brightness);
+        }
+    }
+    for class in Hexen2Class::ALL {
+        let name = Route::NewGame(class).name();
+        assert!(rows.iter().any(|(row, _)| *row == name), "{name}");
+    }
+    assert!(tolerance_of(&rows, "village4").unwrap().brightness > all.brightness);
+}
+
 // spec VIEWDIFF-5.7: the host turns its fog off; a route settles, shoots the start's view and
 // the one behind it, the main menu and the console over the start's view each after a place,
 // closes them, keeps a second quiet, then holds for the sound
@@ -213,6 +237,64 @@ fn a_route_shoots_the_start_both_ways() {
         Some(([1.0, 2.0, 3.0], 0.0))
     );
     assert_eq!(start_of("{\n\"classname\" \"worldspawn\"\n}\n"), None);
+}
+
+// spec VIEWDIFF-7.6: with no `--map`, Hexen II's routes are its maps' starts, then a new game
+// in each class on demo1, named by the map and the class; Quake has no new-game routes
+#[test]
+fn hexen2_runs_a_new_game_in_each_class() {
+    let routes = ViewGame::Hexen2.routes();
+    let names: Vec<String> = routes.iter().map(Route::name).collect();
+    assert_eq!(names.first().map(String::as_str), Some("demo1"));
+    assert_eq!(
+        &names[names.len() - 4..],
+        [
+            "demo1-paladin",
+            "demo1-crusader",
+            "demo1-necromancer",
+            "demo1-assassin"
+        ]
+    );
+    let new_game = routes.last().unwrap();
+    assert_eq!(new_game.map(), "demo1");
+    assert_eq!(new_game.shots(), ["class", "difficulty", "hud"]);
+    assert!(
+        ViewGame::Quake
+            .routes()
+            .iter()
+            .all(|route| matches!(route, Route::Start(_)))
+    );
+}
+
+// spec VIEWDIFF-7.6: a new game opens the main menu over demo1's start, takes SINGLE PLAYER and
+// NEW GAME, answers the running level's prompt with `y`, moves down to the class and shoots
+// its menu, then the difficulty's, starts on the first difficulty and shoots the status bar
+// at demo1's start
+#[test]
+fn a_new_game_shoots_its_menus_and_the_status_bar() {
+    let start = ([16.0, -8.0, 24.0], 90.0);
+    let text = new_game(Hexen2Class::Necromancer, start, Side::Id);
+    let place = "place 16 -8 24 0 90\n";
+    assert_eq!(
+        text,
+        format!(
+            "map demo1\nframes 216\n{place}frames 18\ntogglemenu\nframes 36\nkey enter\n\
+             frames 36\nkey enter\nkey y\nframes 36\nkey downarrow\nkey downarrow\n\
+             frames 18\nshot id-class.ppm\nkey enter\nframes 36\nshot id-difficulty.ppm\n\
+             key enter\nframes 216\n{place}hud\nframes 18\nshot id-hud.ppm\nframes 216\n"
+        )
+    );
+    let paladin = new_game(Hexen2Class::Paladin, start, Side::Host);
+    assert!(
+        !paladin.contains("downarrow"),
+        "the cursor starts on the paladin"
+    );
+    assert_eq!(paladin.matches("fog 0\n").count(), 2, "after each map");
+    assert!(paladin.contains("shot qs-hud.ppm"));
+    assert_eq!(
+        Route::NewGame(Hexen2Class::Assassin).script(start, Side::Id),
+        new_game(Hexen2Class::Assassin, start, Side::Id)
+    );
 }
 
 /// The view oracle's harness.
@@ -387,7 +469,31 @@ fn hexen2_oracle_draws_the_whole_view() {
     assert!(!c.contains(r#"Cvar_Set("viewsize", "120");"#));
 }
 
-// spec VIEWDIFF-7.4: Hexen II's menu and console are held to their own tolerances, the view's
+// spec VIEWDIFF-1.5: Hexen II's oracle presses the queued keys at the next other line and at
+// the end, answers a prompt from the keys still queued and fails on one left waiting, and its
+// hud line draws the bar and the weapon; id's view oracle reads neither line
+#[test]
+fn hexen2_oracle_presses_the_scripts_keys() {
+    let c = hexen2_harness();
+    for line in [
+        "if (mapped && strncmp(text, \"key \", 4))\n            press_keys();",
+        "Sys_Error(\"a prompt waits for a key the script does not give\");",
+        "press(qs_keys[qs_key_next++]);",
+        r#"Cvar_Set("viewsize", "100");"#,
+        r#"Cvar_Set("r_drawviewmodel", "1");"#,
+    ] {
+        assert!(c.contains(line), "{line}");
+    }
+    let end = c.rfind("fclose(script);").unwrap();
+    assert!(
+        c[end..].contains("press_keys();"),
+        "the last keys are pressed"
+    );
+    let id = harness();
+    assert!(!id.contains("\"key ") && !id.contains("\"hud\""));
+}
+
+// spec VIEWDIFF-7.8: Hexen II's menu and console are held to their own tolerances, the view's
 // shots to the map's
 #[test]
 fn hexen2_menu_and_console_have_their_own_tolerances() {

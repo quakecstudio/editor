@@ -23,9 +23,9 @@ use crate::{
     Contents, Dialect, Drift, DriftRules, Event, Footing, FrameInfo, Hit, IdleSettings,
     LcdSettings, LerpSettings, MissionPacks, ModelIndex, ModelInfo, ModelKind, Models,
     PART_ABSOLUTE_MIN_PARTICLES, PART_RAMP1, PART_RAMP3, ParseError, ParticleType, Particles,
-    Random, Reader, Scores, ScreenPic, ScreenSettings, SoundEntity, SoundRef, Trail, TrailSpacing,
-    ViewGame, ViewInput, ViewSettings, ViewSize, ViewState, WHITE_LIGHT, angledelta, flags,
-    gamma_table, stat,
+    Random, Reader, RefdefBounds, Scores, ScreenPic, ScreenSettings, SoundEntity, SoundRef, Trail,
+    TrailSpacing, ViewGame, ViewInput, ViewSettings, ViewSize, ViewState, WHITE_LIGHT, angledelta,
+    flags, gamma_table, stat,
 };
 
 /// `rand ()` returning the values given, then 0.
@@ -4146,6 +4146,35 @@ fn the_view_settings_are_bounded() {
         ]
     );
     assert_eq!(many.view_settings().offsets, [0.0; 3]);
+}
+
+// spec H2-25.15: uHexen2 bounds viewsize to 30 to 130 by its integer, so 130.5 stays and 29.5
+// becomes 30; fov keeps id's bounds
+#[test]
+fn hexen2s_viewsize_is_bounded_by_its_integer() {
+    let bounded = |viewsize, fov| {
+        let mut settings = ViewSettings {
+            viewsize,
+            fov,
+            ..ViewSettings::default()
+        };
+        let moved = settings.bound(RefdefBounds::Hexen2);
+        (moved, settings.viewsize)
+    };
+    assert_eq!(bounded(130.5, 90.0), (vec![], 130.5));
+    assert_eq!(bounded(131.0, 90.0), (vec![("viewsize", 130.0)], 130.0));
+    assert_eq!(bounded(29.5, 90.0), (vec![("viewsize", 30.0)], 30.0));
+    assert_eq!(bounded(30.0, 90.0), (vec![], 30.0));
+    assert_eq!(bounded(125.0, 171.0), (vec![("fov", 170.0)], 125.0));
+    assert_eq!(
+        ViewSettings {
+            viewsize: 125.0,
+            ..ViewSettings::default()
+        }
+        .bound(RefdefBounds::Quake),
+        [("viewsize", 120.0)],
+        "id's bounds stop at 120"
+    );
 }
 
 // spec VIEW-6.3: no crosshair at 0; Quake's '+' at the view's centre; QuakeWorld's '+' 4 back

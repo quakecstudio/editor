@@ -1324,6 +1324,11 @@ impl Viewer {
                 .draw_quakespasm(visible, con_height, realtime, typing, version.as_bytes())
         } else if lines > 0 {
             let mut drawn = self.console.draw(lines, height, realtime, typing);
+            // H2-28.5: uHexen2's version on its background, this host's here.
+            if look == qs_render::Look::Hexen2 {
+                let version = format!("QuakeC Studio {}", env!("CARGO_PKG_VERSION"));
+                Console::watermark(&mut drawn, lines, con_width, version.as_bytes());
+            }
             // QW-24.5: the download bar under the console's text.
             if let Some((name, percent)) = self.client.download_progress() {
                 drawn.extend(self.console.download_bar(lines, name, percent));
