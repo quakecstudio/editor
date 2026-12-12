@@ -224,7 +224,11 @@ fn reading_a_tab_answers_its_new_output_and_exit() {
     };
     assert_eq!(exit, json!({ "code": 2 }));
     assert!(text.starts_with("> echo listed"), "{text:?}");
-    assert!(text.contains("listed\n"), "{text:?}");
+    // The command's own line ends as its shell ends lines, `\r\n` on Windows.
+    assert!(
+        text.lines().skip(1).any(|line| line.trim_end() == "listed"),
+        "{text:?}"
+    );
     let again = session.execute(TERMINAL_READ, json!({ "tab": 0 })).unwrap();
     assert_eq!(
         again,
