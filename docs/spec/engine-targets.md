@@ -216,9 +216,8 @@ own builtin tables are fact sources, so its table is what its source implements.
   numbers.
 - **ENGT-3.3** **Withdrawn** 2026-10-19: it gave vkQuake no extension names, but ADR-0016
   made its `qcextensions` list a fact source; replaced by ENGT-3.10.
-- **ENGT-3.4** Each engine has a display name (`Vanilla`, `QuakeSpasm`, `Ironwail`,
-  `vkQuake`, `FTEQW`, `DarkPlaces`, `KEX`) and an id (`vanilla`, `quakespasm`, `ironwail`,
-  `vkquake`, `fteqw`, `darkplaces`, `kex`); reading any other id gives no engine.
+- **ENGT-3.4** **Withdrawn** (L-148, #1301): it named seven engines, with no QuakeWorld or Hexen
+  II. Replaced by ENGT-3.13.
 - **ENGT-3.5** A project file's target (PRJ-2.9) selects an engine: `quake` is Vanilla,
   `rerelease` KEX, `fte` FTEQW and `dp` DarkPlaces.
 - **ENGT-3.6** The targets `quakespasm`, `ironwail` and `vkquake` (PRJ-2.9) select QuakeSpasm,
@@ -229,21 +228,8 @@ own builtin tables are fact sources, so its table is what its source implements.
 - **ENGT-3.8** **Withdrawn** 2026-10-19: it gave only FTEQW and DarkPlaces client QuakeC
   tables, but ADR-0016 made Ironwail's and vkQuake's client builtins fact sources; replaced by
   ENGT-3.11.
-- **ENGT-3.9** There are seven engines, in this order: Vanilla (id's engine), QuakeSpasm,
-  Ironwail, vkQuake, FTEQW, DarkPlaces and KEX (the 2021 rerelease). Each engine's server
-  QuakeC table is the union of these layers, the first layer that has a key giving its
-  entry: Vanilla, id's table (BUILTIN-5); QuakeSpasm, id's table, then the `quakespasm`
-  builtins, then the `quakespasm-rerelease` names; Ironwail, id's table and then the
-  `ironwail` server builtins; vkQuake, the `vkquake-ext` server builtins, then id's table,
-  then the `vkquake` server builtins; FTEQW, the `fteqw` builtins; DarkPlaces, id's table and
-  then the `darkplaces` builtins; KEX, the `rerelease` builtins alone. id's layer gives id's
-  names and prototypes for its numbers, and adds no key to the QuakeSpasm lineage, whose own
-  tables have every number of id's. vkQuake's extension builtins come first because its
-  `PR_EnableExtensions` (`pr_ext.c`) puts them in place of the array's, `if (num &&
-  extensionbuiltins[i].ssqcfunc && qcvm->builtins[num] != PF_Fixme) qcvm->builtins[num] =
-  extensionbuiltins[i].ssqcfunc;`, and its `PF_Fixme` runs one for a `PF_Fixme` slot
-  (`qcvm->builtins[binum] = bi;`): so vkQuake's `#51` is `vectoangles2` and its `#80`
-  `infokey`.
+- **ENGT-3.9** **Withdrawn** (L-148, #1301): it gave seven engines, all of Quake, so a
+  QuakeWorld or Hexen II module was checked against Vanilla's table. Replaced by ENGT-3.14.
 - **ENGT-3.10** The server QuakeC extension names are: FTEQW's the `fteqw` file's,
   DarkPlaces' the `darkplaces` file's, KEX's the `rerelease` file's, which declares none
   (ENGT-2.6), and vkQuake's the `vkquake-ext` list (ENGT-2.17). Vanilla, QuakeSpasm and
@@ -272,6 +258,23 @@ own builtin tables are fact sources, so its table is what its source implements.
   function and line among it), and not written; an output an earlier build wrote stays, as a
   build with errors leaves it (PRJ-3.2). Its strings are
   written as they are, a `$` key included, which the engine localizes (RRE-1.3).
+- **ENGT-3.13** Each engine has a display name (`Vanilla`, `QuakeSpasm`, `Ironwail`, `vkQuake`,
+  `FTEQW`, `DarkPlaces`, `KEX`, `QuakeWorld`, `Hexen II`) and an id (`vanilla`, `quakespasm`,
+  `ironwail`, `vkquake`, `fteqw`, `darkplaces`, `kex`, `quakeworld`, `hexen2`); reading any
+  other id gives no engine. Replaces ENGT-3.4.
+- **ENGT-3.14** There are nine engines, in this order: the seven of Quake, Vanilla (id's
+  engine), QuakeSpasm, Ironwail, vkQuake, FTEQW, DarkPlaces and KEX (the 2021 rerelease), with
+  their server QuakeC tables as ENGT-3.9 gave them; then QuakeWorld (id's `qwsv`), whose table
+  is id's but #48 and then #79 `logfrag`, #80 `infokey`, #81 `stof` and #82 `multicast` (QW-3.2,
+  QW-3.3); then Hexen II, whose table is id's builtin at the numbers H2-4.1 keeps, under id's
+  name, and its own at the others H2-4.1 lists, under the names it gives, its `PF_Fixme` slots
+  being no entry. An entry of QuakeWorld's or Hexen II's own has no prototype, as their engines'
+  tables are positional C arrays. Neither has a client or menu QuakeC table or an extension
+  name. Replaces ENGT-3.9.
+- **ENGT-3.15** A module is checked against the engine of its target (ENGT-3.5, ENGT-3.6) when
+  the project's game (PRJ-3.6) is Quake, and against its game's engine, QuakeWorld or Hexen II,
+  otherwise, whatever its target. The hover of a builtin names the engines of the project's game
+  whose table for the module's kind has it.
 
 ## ENGT-4 Missing builtins
 
@@ -550,3 +553,6 @@ taken from them, as from the builtin sources. The KEX rerelease's engine has no 
   | poses | 1024 refused: `#define MAXALIASFRAMES 1024` | 1024 refused | 2048 refused: `#define MAXALIASFRAMES 2048` | none | none |
   | skins | 32 refused: `#define MAX_SKINS 32` | 32 refused | 32 refused | none | 65535 refused: `BOUNDI(loadmodel->numskins,0,65536);` |
   | skin height | 480 warned: `glquake.h`, `#define MAX_LBM_HEIGHT 480`, and `Con_DWarning ("model %s has a skin taller than %d", ...)` | 480 warned | 480 warned | none | 65535 refused: `BOUNDI(skinheight,0,65536);` |
+- **ENGT-5.14** Every map and model limit of QuakeWorld's and Hexen II's engines is unknown, as
+  KEX's is (ENGT-5.7, ENGT-5.12): no limit file reads their sources, so none is guessed, and a
+  map or model measured against them is past no bound.

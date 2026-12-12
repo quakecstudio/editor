@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::{BridgeEvent, Client, ClientError, InspectWhat, base64_decode};
-use qs_sim::BotSkill;
+use qs_sim::{ADDBOT_NO_ROOM, BotSkill};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -124,6 +124,15 @@ fn quoted_name(name: &str) -> String {
 }
 
 impl GameAddBotParams {
+    /// What the command answers for the console's `lines`: them, and after a refusal for want
+    /// of a free slot how to start a game with room for bots (BOT-9.6).
+    fn answered(mut lines: Vec<String>) -> Vec<String> {
+        if lines.iter().any(|line| line.starts_with(ADDBOT_NO_ROOM)) {
+            lines.push(NO_ROOM_REMEDY.to_owned());
+        }
+        lines
+    }
+
     /// The console line: `addbot [skill] ["name"]` (BOT-9.3).
     ///
     /// # Errors
@@ -429,7 +438,8 @@ struct GameAddBot;
 impl<C: HasPreview + 'static> Command<C> for GameAddBot {
     const ID: &'static str = GAME_ADD_BOT;
     const SUMMARY: &'static str = "Brings a bot into the running game, which needs room for \
-        another player (the host started with -listen), and answers what the console printed.";
+        another player: a coop or deathmatch game, as preview.play's game or preview.set_game \
+        starts one. Answers what the console printed.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameAddBotParams;
     type Output = Vec<String>;
@@ -442,9 +452,14 @@ impl<C: HasPreview + 'static> Command<C> for GameAddBot {
     ) -> Result<Outcome<Vec<String>, C>, PreviewError> {
         let (_, preview) = context.workbench_and_preview();
         let lines = preview.console_lines(&params.console_line()?)?;
-        Ok(Outcome::outside_history(lines))
+        Ok(Outcome::outside_history(GameAddBotParams::answered(lines)))
     }
 }
+
+/// How to start a game with room for a bot, after the console's refusal.
+pub(crate) const NO_ROOM_REMEDY: &str = "To play with bots, start a coop or deathmatch game, \
+    which has room for at least 8 players: preview.play with game {\"mode\": \"deathmatch\", \
+    \"bots\": 1}, preview.set_game before Play, or Play options in the toolbar.";
 
 /// `game.remove_bot`: drops a bot from the running game (BOT-9.3).
 struct GameRemoveBot;

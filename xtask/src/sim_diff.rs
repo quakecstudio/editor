@@ -30,8 +30,6 @@ use qs_sim::hexen2_strings::HostStrings;
 
 use crate::corpus;
 
-/// The strings Hexen II's server loads (`engine/hexen2/host_string.c`, Host_LoadStrings).
-const HEXEN2_STRINGS: &str = "strings.txt";
 use crate::oracles::{self, Game as Server};
 
 /// `cargo xtask sim-diff <route> [-- <engine word>...]`.
@@ -257,8 +255,8 @@ impl Game {
             Server::Hexen2 => {
                 let bytes = self
                     .vfs
-                    .load(HEXEN2_STRINGS.as_bytes())
-                    .map_err(|e| format!("{HEXEN2_STRINGS}: {e:?}"))?
+                    .load(HostStrings::FILE.as_bytes())
+                    .map_err(|e| format!("{}: {e:?}", HostStrings::FILE))?
                     .ok_or("Host_LoadStrings: couldn't load strings.txt")?;
                 HostStrings::parse(&bytes.into_bytes()).map_err(|e| e.to_string())?
             }

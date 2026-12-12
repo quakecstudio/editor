@@ -1291,7 +1291,7 @@ impl Args {
             qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => HostStrings::default(),
             qc_progs::Game::Hexen2 => {
                 let bytes = vfs
-                    .load(HEXEN2_STRINGS.as_bytes())
+                    .load(HostStrings::FILE.as_bytes())
                     .ok()
                     .flatten()
                     .ok_or_else(|| {
@@ -1865,9 +1865,6 @@ impl Start {
 
 /// A Hexen II saved game's description, beside its `.gip` files (H2-16.8).
 const HEXEN2_INFO: &str = "info.dat";
-
-/// Hexen II's strings file, `Host_LoadStrings`' `"strings.txt"` (H2-6.1).
-const HEXEN2_STRINGS: &str = "strings.txt";
 /// Hexen II's font, `Draw_Init`'s `char_texture` (H2-23.1).
 const HEXEN2_CONCHARS: &str = "gfx/menu/conchars.lmp";
 /// Hexen II's console background, `Draw_Init`'s `conback` (H2-23.10).

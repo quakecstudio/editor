@@ -430,7 +430,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectSymbols {
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EngineBuiltinsParams {
-    /// The engine's id, such as `ironwail` (ENGT-3.4); the open project's when absent.
+    /// The engine's id, such as `ironwail` (ENGT-3.13); the open project's when absent.
     #[serde(default)]
     pub engine: Option<String>,
     /// The module kind: `ssqc`, `csqc` or `menuqc`; `ssqc` when absent.
@@ -458,7 +458,7 @@ pub struct BuiltinFound {
 pub(crate) struct EngineBuiltins {
     /// The engine's id.
     pub engine: String,
-    /// Its builtins for the kind, in table order (ENGT-3.9, ENGT-3.11).
+    /// Its builtins for the kind, in table order (ENGT-3.14, ENGT-3.11).
     pub builtins: Vec<BuiltinFound>,
 }
 

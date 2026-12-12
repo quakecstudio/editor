@@ -167,8 +167,8 @@ fn launched(
 ) -> Result<Vec<String>, String> {
     let mut args = vec![
         LaunchSpec::HEADLESS.to_owned(),
-        "--definition".to_owned(),
-        "hexen2".to_owned(),
+        LaunchSpec::DEFINITION.to_owned(),
+        qc_progs::Game::Hexen2.name().to_owned(),
     ];
     args.extend_from_slice(extra);
     let spec = LaunchSpec {

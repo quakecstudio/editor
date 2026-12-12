@@ -7,6 +7,7 @@ use crate::PROGS_HEADER_CRC;
 use crate::limits::{
     LIMIT_MAX_CLIENTS, LIMIT_MAX_EDICTS, LIMIT_MAX_STACK_DEPTH, LIMIT_NUM_BUILTINS, LIMIT_RUNAWAY,
 };
+use crate::records::Header;
 
 /// The header CRC of QuakeWorld's `QW/server/progdefs.h`, `PROGHEADER_CRC` (QW-1.2).
 pub const QW_PROGS_HEADER_CRC: i32 = 54730;
@@ -118,6 +119,49 @@ pub enum Game {
 impl Game {
     /// Every game, Quake first.
     pub const ALL: [Self; 3] = [Self::Quake, Self::QuakeWorld, Self::Hexen2];
+
+    /// The name a project file and the preview host's `--definition` give it (PRJ-2.20,
+    /// QW-1.2): `quake`, `quakeworld` or `hexen2`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Quake => "quake",
+            Self::QuakeWorld => "quakeworld",
+            Self::Hexen2 => "hexen2",
+        }
+    }
+
+    /// Every game's [`Game::name`], Quake's first.
+    pub const NAMES: [&'static str; 3] = [
+        Self::Quake.name(),
+        Self::QuakeWorld.name(),
+        Self::Hexen2.name(),
+    ];
+
+    /// The game [`Game::name`] gives as `name`, if any.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|game| game.name() == name)
+    }
+
+    /// The game whose system definitions the program `bytes`' header CRC names (PROGS-3.2,
+    /// QW-1.2, H2-1.1): what the program was built for; `None` for bytes too short for a
+    /// header or a CRC no game's definitions have.
+    #[must_use]
+    pub fn of_program(bytes: &[u8]) -> Option<Self> {
+        let header = Header::decode(bytes)?;
+        Definitions::of_header_crc(header.crc).map(Definitions::game)
+    }
+
+    /// Its title, as a message names it: `Quake`, `QuakeWorld` or `Hexen II`.
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Quake => "Quake",
+            Self::QuakeWorld => "QuakeWorld",
+            Self::Hexen2 => "Hexen II",
+        }
+    }
 
     /// The system definitions its engine loads, each named by its header CRC: Quake's
     /// (PROGS-3.2), QuakeWorld's (QW-1.2), or Hexen II's three (H2-1.1).

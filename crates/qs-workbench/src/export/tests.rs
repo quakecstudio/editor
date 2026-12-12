@@ -361,3 +361,38 @@ fn the_mods_own_files_are_packed_when_given() {
         exported.files
     );
 }
+
+// spec PRJ-3.6: the export of a Hexen II project says it needs Hexen II, and its README says to
+// unzip it beside data1
+#[test]
+fn a_hexen2_project_needs_hexen2() {
+    let root = project(
+        "hexen2",
+        &ProjectSpec {
+            files: vec![(
+                "quakec.toml",
+                b"[project]\ngame = \"hexen2\"\n\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n"
+                    .to_vec(),
+            )],
+            ..ProjectSpec::default()
+        },
+    );
+    let exported = export(&root, &ExportParams::default()).unwrap();
+    assert_eq!(exported.game, GameNeeded::Hexen2);
+    let zip = std::fs::read(&exported.path).unwrap();
+    let readme = String::from_utf8(member(&zip, "hexen2mod/README.txt").unwrap()).unwrap();
+    assert!(
+        readme.contains("A Hexen II mod, made with QuakeC Studio."),
+        "{readme}"
+    );
+    assert!(
+        readme.contains("It needs Hexen II: data1/pak0.pak and data1/pak1.pak."),
+        "{readme}"
+    );
+    assert!(
+        readme.contains("any of Raven Software's game data"),
+        "{readme}"
+    );
+    assert!(readme.contains("hexen2mod sits beside data1"), "{readme}");
+    assert!(!readme.contains("id1"), "{readme}");
+}

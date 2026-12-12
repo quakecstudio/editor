@@ -56,6 +56,9 @@ impl StringsUser {
 }
 
 impl HostStrings {
+    /// The file's name, `Host_LoadStrings`' `"strings.txt"` (H2-6.1).
+    pub const FILE: &'static str = "strings.txt";
+
     /// `argument`, the builtin's float argument truncated, as `user` checks it against
     /// `host_string_count` (H2-6.3): from the builtin's least index to the count, both
     /// included.

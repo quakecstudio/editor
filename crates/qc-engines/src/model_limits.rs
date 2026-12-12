@@ -160,7 +160,7 @@ impl Engine {
             Self::VkQuake => tables::VKQUAKE_MODEL_LIMITS,
             Self::Fteqw => tables::FTEQW_MODEL_LIMITS,
             Self::DarkPlaces => tables::DARKPLACES_MODEL_LIMITS,
-            Self::Kex => &[],
+            Self::Kex | Self::QuakeWorld | Self::Hexen2 => &[],
         }
     }
 
@@ -168,7 +168,7 @@ impl Engine {
     /// [`ModelBound::Unlimited`] when its source states none; [`ModelBound::Unknown`] for KEX.
     #[must_use]
     pub fn model_bound(self, limit: ModelLimit) -> ModelBound {
-        if self == Self::Kex {
+        if self.limits_unknown() {
             return ModelBound::Unknown;
         }
         self.model_limit_facts()

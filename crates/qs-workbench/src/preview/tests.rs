@@ -123,7 +123,9 @@ fn play_needs_a_game_and_a_host() {
     let error = no_game
         .play(&mut workbench, None, crate::GameOptions::default())
         .unwrap_err();
-    assert!(matches!(&error, PreviewError::NoGame(Some(path)) if *path == empty));
+    assert!(
+        matches!(&error, PreviewError::NoGame { folder: Some(path), title: qs_install::Title::Quake } if *path == empty)
+    );
     assert!(error.to_string().contains("no Quake game here"));
     // A folder holding id1/pak0.pak is a game (FS-6.1); the host is still missing.
     let game = root("a-game");
@@ -235,7 +237,16 @@ fn play_uses_the_game_the_project_is_for() {
     let error = preview_of
         .play(&mut workbench, None, crate::GameOptions::default())
         .unwrap_err();
-    assert!(matches!(error, PreviewError::NoGame(Some(_))), "{error}");
+    assert!(
+        matches!(
+            error,
+            PreviewError::NoGame {
+                folder: Some(_),
+                ..
+            }
+        ),
+        "{error}"
+    );
 }
 
 // No spec statement: the controls need a running game; a reload without one does nothing

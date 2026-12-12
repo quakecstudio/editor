@@ -10,15 +10,17 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use qs_install::{GameBase, LinkError, link_dir};
+use qs_install::{GameBase, LinkError, Title, link_dir};
 
 /// Which game a run root runs (ADR-0008).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Flavour {
-    /// The original game, `<install>/id1`.
+    /// The original game, `<install>/id1`: Quake's, which QuakeWorld plays over too.
     Original,
     /// The 2021 rerelease, `<install>/rerelease/id1`.
     Rerelease,
+    /// Hexen II, `<install>/data1` (H2-8.1).
+    Hexen2,
 }
 
 impl Flavour {
@@ -28,6 +30,16 @@ impl Flavour {
         match self {
             Self::Original => "original",
             Self::Rerelease => "rerelease",
+            Self::Hexen2 => "hexen2",
+        }
+    }
+
+    /// The game whose installs it plays over: Quake's, or Hexen II's.
+    #[must_use]
+    pub const fn title(self) -> Title {
+        match self {
+            Self::Original | Self::Rerelease => Title::Quake,
+            Self::Hexen2 => Title::Hexen2,
         }
     }
 }
@@ -123,7 +135,8 @@ impl From<LinkError> for RunRootError {
 }
 
 /// Makes or repairs the `flavour` run root of `project` for the mod `mod_name` over the
-/// install's base directory `base` (ADR-0008): its `id1` link, its `<mod>` link to
+/// install's base directory `base` (ADR-0008): its link to the base game directory, `id1`, or
+/// `data1` for Hexen II ([`Title::base_game`]), its `<mod>` link to
 /// `<project>/build/<mod>` (made if it is not there yet) and, for the rerelease on macOS and
 /// Linux, its `QuakeEX.kpf` link. With `built_on`, the add-on the project is built on
 /// (PRJ-2.14), it also links the install's directory of that name, found whatever its case
@@ -131,7 +144,8 @@ impl From<LinkError> for RunRootError {
 ///
 /// # Errors
 ///
-/// [`RunRootError`] for a mod name that is not one folder name or is `id1` in any case, a mod
+/// [`RunRootError`] for a mod name that is not one folder name or is the base game directory's
+/// name in any case, a mod
 /// folder of the add-on's name, an add-on the install does not have, a link that cannot be
 /// made (a real folder in its place, an install that is gone) or a folder that cannot be made.
 pub fn prepare_run_root(
@@ -141,11 +155,13 @@ pub fn prepare_run_root(
     mod_name: &str,
     built_on: Option<&str>,
 ) -> Result<RunRoot, RunRootError> {
-    // The run root's own `id1` link holds the install's; a mod of that name would repoint it.
+    // The run root's own base game link holds the install's; a mod of that name would
+    // repoint it.
+    let base_game = flavour.title().base_game();
     let plain = !mod_name.is_empty()
         && mod_name != "."
         && mod_name != ".."
-        && !mod_name.eq_ignore_ascii_case(qs_vfs::FS_GAMENAME)
+        && !mod_name.eq_ignore_ascii_case(base_game)
         && !mod_name.contains(['/', '\\', ':']);
     if !plain {
         return Err(RunRootError::BadModName(mod_name.to_owned()));
@@ -160,7 +176,7 @@ pub fn prepare_run_root(
         error,
     })?;
     let root = build.join("run").join(flavour.dir_name());
-    link_dir(&base.id1, &root.join("id1"))?;
+    link_dir(&base.id1, &root.join(base_game))?;
     let built_on = match built_on {
         Some(name) => {
             let dir = base
@@ -179,7 +195,7 @@ pub fn prepare_run_root(
     link_dir(&output, &root.join(mod_name))?;
     let kpf = match (flavour, &base.kpf) {
         (Flavour::Rerelease, Some(kpf)) => link_kpf(kpf, &root)?,
-        (Flavour::Rerelease | Flavour::Original, _) => None,
+        (Flavour::Rerelease | Flavour::Original | Flavour::Hexen2, _) => None,
     };
     Ok(RunRoot {
         path: root,

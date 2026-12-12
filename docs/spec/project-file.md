@@ -76,6 +76,7 @@ dialect = "fteqcc"         # optional; vanilla (default), fteqcc, gmqcc or preqc
 target = "quake"           # optional; quake (default), quakespasm, ironwail, vkquake,
                            # rerelease, fte or dp
 title = "Copper"           # optional; the mod's name in the engines' Mods menu (PRJ-2.15)
+game = "quake"             # optional; quake, quakeworld or hexen2; default: PRJ-3.6
 
 [[module]]
 kind = "ssqc"              # required; ssqc, csqc or menuqc
@@ -83,7 +84,7 @@ src = "progs.src"          # required; the module's progs.src, or a root source 
 name = "server"            # optional; default: the kind
 dialect = "fteqcc"         # optional; default: the project's
 target = "fte"             # optional; default: the project's
-output = "build/copper/progs.dat"  # optional; default: PRJ-3.2
+output = "build/copper/progs.dat"  # optional; default: PRJ-3.7
 defines = ["CSQC", "VERSION=2"]    # optional; macros defined before the first file
 fixed = ["CSQC"]                   # optional; names no file's #define or #undef changes (PRJ-5.19)
 include_dirs = ["lib"]             # optional; searched after the including file's directory
@@ -209,6 +210,9 @@ command = "+hook"
   (GMQ-35.1). Each setting is the option that makes it, after the module's options, and GMQCC's
   message of the file is the warning `W0403` at the line it names, in the file it names
   (`QCD-7.122`); a module with no such file reads nothing more.
+- **PRJ-2.20** `game` is one of `quake`, `quakeworld` and `hexen2`: the game whose engine the
+  project's programs run in (PRJ-3.6). Any other value is an error that names the three. A
+  project without `game`, and a bare project, has the game PRJ-3.6 finds.
 
 ## PRJ-3 Modules and output paths
 
@@ -223,11 +227,9 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
   its file graph (PRJ-6). Modules are separate programs, each with its own symbol table
   (LANG-3): a macro, include directory or `#pragma once` of one module does not carry into
   another.
-- **PRJ-3.2** A module's output path is its `output` when `quakec.toml` gives one, and
-  otherwise `build/<mod>/<file>` with the file name of its kind: `PRJ_SSQC_OUTPUT`,
-  `PRJ_CSQC_OUTPUT` or `PRJ_MENUQC_OUTPUT`. The output the `progs.src` itself declares
-  (PRJ-4.12, PRJ-5.6) is kept as the module's declared output and does not change where the
-  IDE writes (ADR-0008: nothing is written outside the project).
+- **PRJ-3.2** **Withdrawn** (L-148, #1301): it gave a server program the file name
+  `PRJ_SSQC_OUTPUT` whatever the game, so a QuakeWorld project wrote `progs.dat`, which
+  QuakeWorld's server reads only when there is no `qwprogs.dat` (QW-1.1). Replaced by PRJ-3.7.
 - **PRJ-3.3** In a bare project a module's kind is `csqc` when the file name of its declared
   output is `csprogs.dat`, `menuqc` when it is `menu.dat`, compared without regard to ASCII
   case, and `ssqc` otherwise, including when it declares none.
@@ -242,6 +244,29 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
   are unknown keys. What each compiler sets up for code generation before its first file, id's
   `PR_BeginCompilation` among it, has no part in reading the files and is the compiler's
   (`crates/qc-codegen/src/program.rs`, L-01).
+- **PRJ-3.6** The game a project is for is its `game` (PRJ-2.20); else QuakeWorld when the file
+  name of a module's declared output (PRJ-3.7) is `qwprogs.dat`, compared without regard to
+  ASCII case, the file QuakeWorld's server loads (QW-1.1); else the game whose system
+  definitions the header CRC of its first built server program names (PROGS-3.2, QW-1.2,
+  H2-1.1), read when the project opens and after each build; else Quake. Each module is checked
+  against its game's engine (ENGT-3.15). Play, `project.test`, `scenario.run` and `vm.run` read
+  the program as a program of that game, and start the preview host with `--definition` and the
+  game's name; the game is played over an install of its title, Quake's `id1` for Quake and
+  QuakeWorld and Hexen II's `data1` for Hexen II (H2-9), which the game-folder check,
+  `preview.game_files`, `project.export` and `quakec-ide doctor` look for.
+- **PRJ-3.7** A module's output path is its `output` when `quakec.toml` gives one, and otherwise
+  `build/<mod>/<file>` with the file name of its kind: for `ssqc` the first file the server of
+  the project's game loads (PRJ-3.6), `qwprogs.dat` for QuakeWorld (QW-1.1) and
+  `PRJ_SSQC_OUTPUT` for Quake and Hexen II; `PRJ_CSQC_OUTPUT` or `PRJ_MENUQC_OUTPUT` for the
+  others. The output the `progs.src` itself declares (PRJ-4.12, PRJ-5.6) is kept as the module's
+  declared output and does not change where the IDE writes (ADR-0008: nothing is written outside
+  the project). Replaces PRJ-3.2.
+- **PRJ-3.8** A built program whose header CRC names another game's system definitions than the
+  project's game (PRJ-3.6) is not played: Play, `project.test`, `scenario.run` and `vm.run`
+  refuse it with a message naming the program, both games and the two ways to agree them (build
+  with the project's game's system definitions, or name the program's game in `quakec.toml`),
+  never playing the base game's own program in its place. A CRC no game's definitions have is
+  the engine's to refuse (PROGS-15.8).
 
 ### Constants
 

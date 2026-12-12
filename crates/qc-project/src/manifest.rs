@@ -6,7 +6,8 @@ use std::fmt;
 use std::num::NonZeroU8;
 use std::path::{Component, Path};
 
-use serde::Deserialize;
+use qc_progs::Game;
+use serde::{Deserialize, Deserializer};
 
 use crate::{Define, Dialect, ModuleKind, Target};
 
@@ -20,6 +21,17 @@ pub(crate) struct ProjectTable {
     pub(crate) dialect: Option<Dialect>,
     pub(crate) target: Option<Target>,
     pub(crate) title: Option<String>,
+    #[serde(default, deserialize_with = "game")]
+    pub(crate) game: Option<Game>,
+}
+
+/// A project file's `game` (PRJ-2.20): `quake`, `quakeworld` or `hexen2`, any other value
+/// refused as an unknown variant is.
+fn game<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Game>, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    Game::named(&name)
+        .map(Some)
+        .ok_or_else(|| serde::de::Error::unknown_variant(&name, &Game::NAMES))
 }
 
 #[derive(Debug, Deserialize)]

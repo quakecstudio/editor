@@ -73,7 +73,7 @@ fn building_or_checking_needs_a_project() {
     assert_eq!(WorkbenchError::NoProject.to_string(), "no project is open");
 }
 
-// spec PRJ-3.2, LNO-1.4: a bare project's module is written to `build/<mod>/progs.dat`, and its
+// spec PRJ-3.7, LNO-1.4: a bare project's module is written to `build/<mod>/progs.dat`, and its
 // line map beside it with the extension `.lno`
 #[test]
 fn a_module_is_written_to_its_output_with_its_line_map() {
@@ -105,7 +105,7 @@ fn a_module_is_written_to_its_output_with_its_line_map() {
     );
 }
 
-// spec PRJ-3.2: a module with an error writes nothing, and its error is placed in its file
+// spec PRJ-3.7: a module with an error writes nothing, and its error is placed in its file
 #[test]
 fn a_module_with_an_error_writes_nothing() {
     let dir = root("error");
@@ -547,7 +547,7 @@ fn a_gmqcc_modules_errors_are_the_checks() {
     assert_eq!(from_build, errors(&workbench.check().unwrap()));
 }
 
-// spec PRJ-3.2: a GMQCC project's server, client and menu modules are each written, and no
+// spec PRJ-3.7: a GMQCC project's server, client and menu modules are each written, and no
 // problem says the compiler stopped
 #[test]
 fn a_gmqcc_project_builds_its_three_modules() {
