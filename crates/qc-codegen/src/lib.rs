@@ -481,7 +481,9 @@ fn compile_lowered(
     };
     // FTEF-21.40: `sourceaswell |= flag_embedsrc;`, with `debugtarget` the `ftedebug` target's.
     let sources = if compiler.end_flags().has(qc_preproc::FteFlag::Embedsrc)
-        || resolve.target == Some(qc_progs::TargetFormat::FteDebug)
+        || resolve
+            .target
+            .is_some_and(qc_progs::TargetFormat::embeds_sources)
     {
         Sources::Written
     } else {
@@ -536,21 +538,29 @@ fn compile_lowered(
     if compiler.dialect == Dialect::Fteqcc {
         // FTE-24.4: a Hexen II format's calls pass their first two arguments as operands by
         // the opcodes `OP_CALL1` to `OP_CALL8` themselves.
-        if matches!(
-            resolve.target,
-            Some(
-                qc_progs::TargetFormat::Hexen2
-                    | qc_progs::TargetFormat::Uhexen2
-                    | qc_progs::TargetFormat::Fteh2
-            )
-        ) {
+        if resolve
+            .target
+            .is_some_and(qc_progs::TargetFormat::targets_hexen2_engine)
+        {
             write::hexen2_calls(&mut progs).map_err(CompileError::unlocated)?;
         }
         let reason = write::Fte32Reason::of(&progs);
-        if resolve.target == Some(qc_progs::TargetFormat::Uhexen2)
-            || (resolve.target == Some(qc_progs::TargetFormat::Hexen2)
-                && reason == Some(write::Fte32Reason::Globals))
-        {
+        let uhexen2 = match resolve.target {
+            Some(qc_progs::TargetFormat::Uhexen2) => true,
+            Some(qc_progs::TargetFormat::Hexen2) => reason == Some(write::Fte32Reason::Globals),
+            Some(
+                qc_progs::TargetFormat::Standard
+                | qc_progs::TargetFormat::Qss
+                | qc_progs::TargetFormat::Kk7
+                | qc_progs::TargetFormat::Fte
+                | qc_progs::TargetFormat::Fteh2
+                | qc_progs::TargetFormat::FteDebug
+                | qc_progs::TargetFormat::Darkplaces
+                | qc_progs::TargetFormat::Qtest,
+            )
+            | None => false,
+        };
+        if uhexen2 {
             // FTE-24.5: uHexen2's target always, and Hexen II's past 65530 globals, write
             // uHexen2's 32-bit layout.
             progs.format = Format::Uhexen2;

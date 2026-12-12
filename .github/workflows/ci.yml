@@ -229,6 +229,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+      # xtask's conventions test, run on both paths, runs scripts/game-seam.py, which needs
+      # Python 3.11 or later and reads the code with ast-grep.
+      - uses: actions/setup-python@v7.1.0
+        if: env.CI_PATH == 'light' || github.event_name != 'push'
+        with:
+          python-version: "3.12"
+      - name: Install ast-grep for the conventions test
+        if: env.CI_PATH == 'light' || github.event_name != 'push'
+        run: python -m pip install ast-grep-cli==0.51.3
       # A push to main only fills the caches: the tests passed on the pull request.
       - if: env.CI_PATH == 'full' && github.event_name != 'push'
         run: cargo nextest run --locked --workspace --all-features
@@ -419,8 +428,9 @@ jobs:
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
-      - name: Install PyYAML for the plan checks
-        run: python -m pip install PyYAML==6.0.3
+      # The conventions step runs scripts/game-seam.py, which reads the code with ast-grep.
+      - name: Install PyYAML for the plan checks and ast-grep for the conventions
+        run: python -m pip install PyYAML==6.0.3 ast-grep-cli==0.51.3
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: xtask-ci-${{ runner.os }}

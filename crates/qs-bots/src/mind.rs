@@ -6,7 +6,7 @@
 
 use qc_vm::convert::{double_to_float, float_to_int};
 use qs_map_gen::playable::{Graph, Place};
-use qs_sim::{Body, BotSkill, ClientId, UserCmd};
+use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd};
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
 use crate::goals::{choose, follow_need};
@@ -586,7 +586,11 @@ const FL_CHAINED: u32 = 2048;
 /// Whether a Hexen II player `me` drinks a flask (BOT-10.5): it carries one, its health is
 /// below half its `max_health`, and it is not held by chains.
 fn drinks(me: &Body) -> bool {
-    me.hexen2.as_ref().is_some_and(|h2| {
+    match &me.game {
+        GameBody::Hexen2(h2) => h2.as_ref(),
+        GameBody::Quake | GameBody::QuakeWorld => None,
+    }
+    .is_some_and(|h2| {
         let chained = u32::try_from(float_to_int(h2.flags2)).is_ok_and(|f| f & FL_CHAINED != 0);
         h2.cnt_h_boost > 0.0 && me.health < h2.max_health / 2.0 && !chained
     })

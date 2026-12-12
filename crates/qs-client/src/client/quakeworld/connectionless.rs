@@ -17,7 +17,7 @@ use qs_sim::protocol::quakeworld::{
 use qs_sim::quakeworld_client::{NetAdr, Netchan, Side};
 
 use super::{Client, Event, QuakeWorld, Stage};
-use crate::client::GameStateError;
+use crate::client::{GameState, GameStateError};
 use crate::message::Reader;
 
 /// `if (connect_time && realtime - connect_time < 5.0) return;`: how long the client waits
@@ -322,7 +322,10 @@ impl Client {
     /// The `localid` setting, which a client command packet from this machine must give once
     /// the client has connected (QW-21.10).
     pub fn set_local_id(&mut self, localid: &[u8]) {
-        if let Some(qw) = self.state.quake_world_mut() {
+        if let Some(qw) = match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        } {
             qw.link.localid = localid.to_vec();
         }
     }
@@ -331,7 +334,11 @@ impl Client {
     /// `from`, read now: what it printed and asked for. Nothing for a client of Quake's
     /// protocol.
     pub fn connectionless_packet(&mut self, from: NetAdr, packet: &[u8]) -> Vec<Event> {
-        self.state.quake_world_mut().map_or_else(Vec::new, |qw| {
+        match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }
+        .map_or_else(Vec::new, |qw| {
             // QW-26.2: `CL_GetMessage` writes every packet it reads to a recording.
             let realtime = qw.realtime;
             qw.demos.write_message(realtime, packet);
@@ -342,9 +349,11 @@ impl Client {
     /// The out-of-band packets the client sent since the last call and where to, oldest
     /// first, for the host to carry.
     pub fn take_sent_out_of_band(&mut self) -> Vec<(NetAdr, Vec<u8>)> {
-        self.state
-            .quake_world_mut()
-            .map_or_else(Vec::new, |qw| core::mem::take(&mut qw.link.sent))
+        match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }
+        .map_or_else(Vec::new, |qw| core::mem::take(&mut qw.link.sent))
     }
 
     /// `CL_ReadPackets`' packet before `CL_ParseServerMessage` (QW-21.10, QW-21.12): one out

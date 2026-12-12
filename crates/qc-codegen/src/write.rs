@@ -35,7 +35,7 @@ impl ProgdefsAuthor {
     /// The comment FTEQCC writes on `target`: HCC's on `QCF_HEXEN2`, `QCF_UHEXEN2` and
     /// `QCF_FTEH2`, qcc's on any other or none (FTE-24.6).
     pub(crate) fn of(target: Option<qc_progs::TargetFormat>) -> Self {
-        if target.is_some_and(qc_progs::TargetFormat::is_hexen2) {
+        if target.is_some_and(qc_progs::TargetFormat::targets_hexen2_engine) {
             Self::Hcc
         } else {
             Self::Qcc

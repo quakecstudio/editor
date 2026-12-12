@@ -14,6 +14,8 @@ use qs_bsp::{
     VisFile, VisMiss, companion_name, ent_file_names, mod_load_lighting,
 };
 use qs_bytes::crc::crc_block;
+use qs_client::GameState;
+use qs_client::GameStateMut;
 use qs_client::{
     BarTexts, BigFont, ClassColors, Client, DemoRecorder, Event, Hexen2, Hexen2Bar, InfoStrings,
     MENU_BIGFONT, MENU_BIGFONT_OLD, MENU_BIGFONT_SIZES, MENU_HEXEN2_HELP, MENU_HEXEN2_PICTURES,
@@ -171,7 +173,12 @@ impl Loaded {
     fn keep_client(&mut self, client: &mut Client) {
         if self.client_link == ClientLink::Kept {
             core::mem::swap(&mut self.client, client);
-            if let Some(check) = client.game_state().quake_world().map(QuakeWorld::map_check) {
+            if let Some(check) = match client.game_state() {
+                GameState::QuakeWorld(state) => Some(&**state),
+                GameState::Quake | GameState::Hexen2(_) => None,
+            }
+            .map(QuakeWorld::map_check)
+            {
                 self.client.set_map_check(check);
             }
         }
@@ -234,7 +241,10 @@ impl Describer {
     /// The menus of the game `client` plays (MENU, H2-27): Hexen II's, with the big font's
     /// widths `M_Init` reads from `fontsize.lmp` or measures from the font, else Quake's.
     pub(crate) fn menu(&self, client: &Client) -> Menu {
-        let Some(hexen2) = client.game_state().hexen2() else {
+        let Some(hexen2) = (match client.game_state() {
+            GameState::Hexen2(state) => Some(&**state),
+            GameState::Quake | GameState::QuakeWorld(_) => None,
+        }) else {
             return Menu::new();
         };
         let font = self
@@ -770,6 +780,11 @@ impl Args {
         action: HostAction,
         (demos, client): (&mut Demos, &mut Client),
     ) -> Acted {
+        // H2-16.6: Hexen II saves and loads its levels' state itself.
+        let hexen2_saves = match game.world().game() {
+            qc_progs::Game::Hexen2 => true,
+            qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => false,
+        };
         match action {
             HostAction::Level(next) => {
                 // CLIENT-10.6: no level follows the one a demo plays over.
@@ -795,11 +810,11 @@ impl Args {
                 }
                 acted
             }
-            HostAction::Save(name) if game.world().game() == qc_progs::Game::Hexen2 => {
+            HostAction::Save(name) if hexen2_saves => {
                 self.save_hexen2(game, &name);
                 Acted::Stay
             }
-            HostAction::Load(name) if game.world().game() == qc_progs::Game::Hexen2 => {
+            HostAction::Load(name) if hexen2_saves => {
                 let acted = self.load_hexen2(game, &name, (demos, client));
                 Self::loaded_or_stayed(acted, game, (demos, client))
             }
@@ -904,10 +919,11 @@ impl Args {
             .collect();
         let save = Hexen2Save { info, files };
         let masks = ObjectiveMasks::from(
-            client
-                .game_state()
-                .hexen2()
-                .map_or_default(Hexen2::mission_pack),
+            match client.game_state() {
+                GameState::Hexen2(state) => Some(&**state),
+                GameState::Quake | GameState::QuakeWorld(_) => None,
+            }
+            .map_or_default(Hexen2::mission_pack),
         );
         let mut host = game.world().host_state();
         let map = match host.load_hexen2_game(&save, masks) {
@@ -995,8 +1011,9 @@ impl Args {
         host: Option<&HostState>,
         startup: &mut Vec<u8>,
     ) -> Option<String> {
-        if self.definition != qc_progs::Game::QuakeWorld {
-            return None;
+        match self.definition {
+            qc_progs::Game::QuakeWorld => {}
+            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => return None,
         }
         if let Some(host) = host {
             return host.quake_world_gamedir().map(str::to_owned);
@@ -1010,8 +1027,9 @@ impl Args {
     /// startup text, so its console warns of what it cannot run from then on (QW-15.11); a
     /// kept host's setting stands, and Quake has none.
     fn warn_after_startup(&self, host: Option<&HostState>, startup: &mut Vec<u8>) {
-        if host.is_none() && self.definition == qc_progs::Game::QuakeWorld {
-            startup.extend_from_slice(WARNCMD_ON);
+        match self.definition {
+            qc_progs::Game::QuakeWorld if host.is_none() => startup.extend_from_slice(WARNCMD_ON),
+            qc_progs::Game::QuakeWorld | qc_progs::Game::Quake | qc_progs::Game::Hexen2 => {}
         }
     }
 
@@ -1024,7 +1042,10 @@ impl Args {
             .last()
             .map(String::as_str)
             .filter(|dir| ![FS_GAMENAME, QW_GAMENAME].contains(dir));
-        self.definition == qc_progs::Game::QuakeWorld && left != read_through
+        match self.definition {
+            qc_progs::Game::QuakeWorld => left != read_through,
+            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => false,
+        }
     }
 
     /// `com_basedir`: `-basedir`'s, or the current directory, `.` (QW-15.3).
@@ -1339,9 +1360,11 @@ impl Args {
         let mut world = World::prepare(&progs, &map, &bsp, files()?, options)
             .map_err(|e| Error::Load(e.to_string()))?;
         // QW-22.4: the last level's clients are still in their slots.
-        let client_link = if world.game() == qc_progs::Game::QuakeWorld
-            && world.is_client_active(ClientId::FIRST)
-        {
+        let kept = match world.game() {
+            qc_progs::Game::QuakeWorld => world.is_client_active(ClientId::FIRST),
+            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => false,
+        };
+        let client_link = if kept {
             ClientLink::Kept
         } else {
             ClientLink::Connected
@@ -1350,7 +1373,11 @@ impl Args {
         // leaves while `external_vis` is set, before its entities spawn (BSP-26.5).
         let mut vis_printed = Vec::new();
         let mut vis_file = None;
-        if self.definition == qc_progs::Game::Quake
+        let reads_vis = match self.definition {
+            qc_progs::Game::Quake => true,
+            qc_progs::Game::QuakeWorld | qc_progs::Game::Hexen2 => false,
+        };
+        if reads_vis
             && bsp.version == BspVersion::Bsp29
             && world.setting("external_vis").is_some_and(|on| on != 0.0)
         {
@@ -1409,8 +1436,11 @@ impl Args {
                     .map_err(|e| Error::Load(e.to_string()))?;
             }
             // QW-21.16: a QuakeWorld client connects itself once it is made.
-            if world.game() != qc_progs::Game::QuakeWorld {
-                stopped = world.connect(&progs).err();
+            match world.game() {
+                qc_progs::Game::QuakeWorld => {}
+                qc_progs::Game::Quake | qc_progs::Game::Hexen2 => {
+                    stopped = world.connect(&progs).err()
+                }
             }
         }
         let spawned = runs && held.is_none() && stopped.is_none();
@@ -1455,25 +1485,26 @@ impl Args {
         // The client reads the serverinfo and the spawn messages the connection wrote; a
         // QuakeWorld client signs on over the frames, sending `prespawn` with the map's
         // `checksum2` (QW-14.2).
-        let mut client = if game.world().game() == qc_progs::Game::QuakeWorld {
-            // QW-21.1: the first local client's qport, as the world connected it.
-            let mut client =
-                Client::quake_world(played, map_checksum2, qs_sim::NetAdr::local_client(0).1);
-            // QW-24.6: its downloads, on the disk under `com_basedir`.
-            client.set_files(
-                qs_sim::Files::new(Rc::new(DiskFiles)),
-                &self.base_dir_name(),
-            );
-            client
-        } else if let qs_vfs::GameEdition::Hexen2 {
-            edition,
-            mission_pack,
-        } = vfs.edition()
-        {
-            // H2-18: Hexen II's client, reading protocol 19 with its edition's intermissions.
-            Client::hexen2(edition, mission_pack)
-        } else {
-            Client::new(played)
+        let mut client = match game.world().game() {
+            qc_progs::Game::QuakeWorld => {
+                // QW-21.1: the first local client's qport, as the world connected it.
+                let mut client =
+                    Client::quake_world(played, map_checksum2, qs_sim::NetAdr::local_client(0).1);
+                // QW-24.6: its downloads, on the disk under `com_basedir`.
+                client.set_files(
+                    qs_sim::Files::new(Rc::new(DiskFiles)),
+                    &self.base_dir_name(),
+                );
+                client
+            }
+            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => match vfs.edition() {
+                // H2-18: Hexen II's client, reading protocol 19 with its edition's intermissions.
+                qs_vfs::GameEdition::Hexen2 {
+                    edition,
+                    mission_pack,
+                } => Client::hexen2(edition, mission_pack),
+                qs_vfs::GameEdition::Quake(_) => Client::new(played),
+            },
         };
         // RRE-5.2: a centre print among the spawn messages is kept as `scr_usekfont` says.
         client.set_center_wrap(HostSettings::center_wrap(|name| game.world().setting(name)));
@@ -1482,18 +1513,24 @@ impl Args {
         // level that kept the last one's clients connects none (QW-22.4).
         let handshake = if spawned
             && client_link == ClientLink::Connected
-            && client.game_state().quake_world().is_some()
-        {
+            && match client.game_state() {
+                GameState::QuakeWorld(_) => true,
+                GameState::Quake | GameState::Hexen2(_) => false,
+            } {
             Loopback::FIRST.handshake(game.world_mut(), &progs, &mut client)?
         } else {
             Vec::new()
         };
         // CLIENT-10.2: a demo being recorded takes the connection's messages as they are read.
         // QW-14.9: a QuakeWorld client's first frame waits for the host's clock.
+        let quake_world_client = match client.game_state() {
+            GameState::QuakeWorld(_) => true,
+            GameState::Quake | GameState::Hexen2(_) => false,
+        };
         let events = match recorder {
             // QW-22.4: the kept client reads its slot's packets, and this one none.
             _ if client_link == ClientLink::Kept => Ok(Vec::new()),
-            _ if client.game_state().quake_world().is_some() => Loopback::FIRST.exchange(
+            _ if quake_world_client => Loopback::FIRST.exchange(
                 game.world_mut(),
                 &mut client,
                 0.0,
@@ -1559,10 +1596,13 @@ impl Args {
         };
         let mut audio = Audio::open(Box::new(move |name: &str| sounds(name)), output, cd, music);
         // H2-18.16: only Hexen II plays MIDI songs, on the SoundFont read while the map loads.
-        if self.definition == qc_progs::Game::Hexen2
-            && let Err(error) = qs_sound::MidiStream::prepare()
-        {
-            tracing::debug!(%error, "the SoundFont is read with the first song");
+        match self.definition {
+            qc_progs::Game::Hexen2 => {
+                if let Err(error) = qs_sound::MidiStream::prepare() {
+                    tracing::debug!(%error, "the SoundFont is read with the first song");
+                }
+            }
+            qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => {}
         }
         audio.follow_settings(game.world());
         audio.handle(&events, &mut rand);
@@ -1575,71 +1615,74 @@ impl Args {
                     .map_err(|e| Error::Load(e.to_string()))?;
             }
         }
-        if let Some(hexen2) = client.hexen2_state_mut() {
-            // H2-23.1: Hexen II's own font, which `Draw_Init` fails without.
-            pics.add_hexen2_conchars(&read(HEXEN2_CONCHARS)?, &palette)
-                .map_err(|e| Error::Load(e.to_string()))?;
-            // H2-23.9: the backtile around the view, which `Draw_Init` fails without too.
-            pics.add_hexen2_backtile(&read(HEXEN2_BACKTILE)?, &palette)
-                .map_err(|e| Error::Load(e.to_string()))?;
-            // H2-23.10: the console's background, which `Draw_Init` fails without as well.
-            pics.add_hexen2_conback(&read(HEXEN2_CONBACK)?, &palette)
-                .map_err(|e| Error::Load(e.to_string()))?;
-            // H2-23.7: `CL_LoadPuzzleStrings`, nothing without the file.
-            let puzzles = read(HEXEN2_PUZZLES).map_or_else(
-                |_| PuzzleNames::default(),
-                |bytes| PuzzleNames::parse(&bytes),
-            );
-            // H2-23.2: the bar's pictures, each one `Draw_CachePic` would find.
-            for lmp in Hexen2Bar::pictures(&puzzles) {
-                if let Ok(bytes) = read(&lmp) {
-                    pics.add_lmp(&lmp, &bytes, &palette)
-                        .map_err(|e| Error::Load(e.to_string()))?;
-                }
-            }
-            // H2-27: the menus' pictures, the help pages opaque as `Draw_CachePicNoTrans` loads
-            // them, and the big font with its 0s transparent.
-            for lmp in MENU_HEXEN2_PICTURES {
-                if let Ok(bytes) = read(lmp) {
-                    pics.add_lmp(lmp, &bytes, &palette)
-                        .map_err(|e| Error::Load(e.to_string()))?;
-                }
-            }
-            for lmp in MENU_HEXEN2_HELP {
-                if let Ok(bytes) = read(lmp) {
-                    pics.add_opaque_lmp(lmp, &bytes, &palette)
-                        .map_err(|e| Error::Load(e.to_string()))?;
-                }
-            }
-            if let Ok(bytes) = read(MENU_BIGFONT).or_else(|_| read(MENU_BIGFONT_OLD)) {
-                pics.add_hexen2_bigfont(&bytes, &palette)
+        match client.game_state_mut() {
+            GameStateMut::Hexen2(hexen2) => {
+                // H2-23.1: Hexen II's own font, which `Draw_Init` fails without.
+                pics.add_hexen2_conchars(&read(HEXEN2_CONCHARS)?, &palette)
                     .map_err(|e| Error::Load(e.to_string()))?;
-            }
-            // H2-24.5: the intermissions' pictures, their transparent index drawn white.
-            for lmp in Hexen2::intermission_pictures() {
-                if let Ok(bytes) = read(lmp) {
-                    pics.add_opaque_lmp(lmp, &bytes, &palette)
+                // H2-23.9: the backtile around the view, which `Draw_Init` fails without too.
+                pics.add_hexen2_backtile(&read(HEXEN2_BACKTILE)?, &palette)
+                    .map_err(|e| Error::Load(e.to_string()))?;
+                // H2-23.10: the console's background, which `Draw_Init` fails without as well.
+                pics.add_hexen2_conback(&read(HEXEN2_CONBACK)?, &palette)
+                    .map_err(|e| Error::Load(e.to_string()))?;
+                // H2-23.7: `CL_LoadPuzzleStrings`, nothing without the file.
+                let puzzles = read(HEXEN2_PUZZLES).map_or_else(
+                    |_| PuzzleNames::default(),
+                    |bytes| PuzzleNames::parse(&bytes),
+                );
+                // H2-23.2: the bar's pictures, each one `Draw_CachePic` would find.
+                for lmp in Hexen2Bar::pictures(&puzzles) {
+                    if let Ok(bytes) = read(&lmp) {
+                        pics.add_lmp(&lmp, &bytes, &palette)
+                            .map_err(|e| Error::Load(e.to_string()))?;
+                    }
+                }
+                // H2-27: the menus' pictures, the help pages opaque as `Draw_CachePicNoTrans` loads
+                // them, and the big font with its 0s transparent.
+                for lmp in MENU_HEXEN2_PICTURES {
+                    if let Ok(bytes) = read(lmp) {
+                        pics.add_lmp(lmp, &bytes, &palette)
+                            .map_err(|e| Error::Load(e.to_string()))?;
+                    }
+                }
+                for lmp in MENU_HEXEN2_HELP {
+                    if let Ok(bytes) = read(lmp) {
+                        pics.add_opaque_lmp(lmp, &bytes, &palette)
+                            .map_err(|e| Error::Load(e.to_string()))?;
+                    }
+                }
+                if let Ok(bytes) = read(MENU_BIGFONT).or_else(|_| read(MENU_BIGFONT_OLD)) {
+                    pics.add_hexen2_bigfont(&bytes, &palette)
                         .map_err(|e| Error::Load(e.to_string()))?;
                 }
-            }
-            // H2-24.4: `CL_LoadInfoStrings`, the mission pack's objectives, which it needs.
-            let objectives = match hexen2.mission_pack() {
-                MissionPack::Present => {
-                    InfoStrings::parse(&read(HEXEN2_OBJECTIVES).map_err(|_| {
-                        Error::Load("CL_LoadInfoStrings: couldn't load infolist.txt".to_owned())
-                    })?)
-                    .ok_or_else(|| {
-                        Error::Load("CL_LoadInfoStrings: no string lines found".to_owned())
-                    })?
+                // H2-24.5: the intermissions' pictures, their transparent index drawn white.
+                for lmp in Hexen2::intermission_pictures() {
+                    if let Ok(bytes) = read(lmp) {
+                        pics.add_opaque_lmp(lmp, &bytes, &palette)
+                            .map_err(|e| Error::Load(e.to_string()))?;
+                    }
                 }
-                MissionPack::Absent => InfoStrings::default(),
-            };
-            hexen2.set_bar_texts(BarTexts {
-                strings: bar_strings,
-                puzzles,
-                class_colors: read(HEXEN2_PLAYER_COLORS).ok().map(ClassColors::new),
-                objectives,
-            });
+                // H2-24.4: `CL_LoadInfoStrings`, the mission pack's objectives, which it needs.
+                let objectives = match hexen2.mission_pack() {
+                    MissionPack::Present => {
+                        InfoStrings::parse(&read(HEXEN2_OBJECTIVES).map_err(|_| {
+                            Error::Load("CL_LoadInfoStrings: couldn't load infolist.txt".to_owned())
+                        })?)
+                        .ok_or_else(|| {
+                            Error::Load("CL_LoadInfoStrings: no string lines found".to_owned())
+                        })?
+                    }
+                    MissionPack::Absent => InfoStrings::default(),
+                };
+                hexen2.set_bar_texts(BarTexts {
+                    strings: bar_strings,
+                    puzzles,
+                    class_colors: read(HEXEN2_PLAYER_COLORS).ok().map(ClassColors::new),
+                    objectives,
+                });
+            }
+            GameStateMut::Quake | GameStateMut::QuakeWorld(_) => {}
         }
         // BSP-19.1: the client reads the world's keys from the text the server spawned.
         let mut play = Play::new(palette.clone(), pics, game.world().map_text());

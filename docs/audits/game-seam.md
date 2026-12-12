@@ -13,6 +13,9 @@ branches on a game only through `match`es naming every game (L-131): its compari
 `match`es, a client slot's state is read through `match slot.lifecycle()`, the slot's
 `hexen2()`, `hexen2_mut()`, `quake_world()` and `quake_world_mut()` are test-only, and
 `SpawnParms.quakeworld` is `KeptLevel`, one variant per game.
+Every other crate follows the same rule (L-132): qs-bots' `Body.hexen2` is `GameBody`, the
+`is_hexen2()` methods are gone, and `cargo xtask conventions` fails on a branch over a game
+that is not a `match` naming every game (`python3 scripts/game-seam.py --check`).
 `python3 scripts/game-seam.py --rows` lists the sites as they are now.
 
 ## What it found

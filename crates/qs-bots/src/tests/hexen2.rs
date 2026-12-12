@@ -15,7 +15,7 @@ use qc_progs::Game;
 use qs_bsp::BspFormat;
 use qs_sim::spawn::PlayerClass;
 use qs_sim::spawn::{Deathmatch, Hexen2Play, Inhibit};
-use qs_sim::{Body, BotSkill, Hexen2Body};
+use qs_sim::{Body, BotSkill, GameBody, Hexen2Body};
 
 use super::{bot, item, view};
 use crate::{Bots, Mind, Reach, Weapons};
@@ -39,14 +39,14 @@ fn player(class: PlayerClass, blue: f32, green: f32) -> Body {
         items: WEAPON1 + WEAPON2,
         weapon: WEAPON1,
         health: 70.0,
-        hexen2: Some(Hexen2Body {
+        game: GameBody::Hexen2(Some(Hexen2Body {
             playerclass: class.number() as f32,
             bluemana: blue,
             greenmana: green,
             max_mana: 100.0,
             max_health: 100.0,
             ..Hexen2Body::default()
-        }),
+        })),
         ..super::body(2, [0.0; 3])
     }
 }
@@ -54,7 +54,11 @@ fn player(class: PlayerClass, blue: f32, green: f32) -> Body {
 /// `body`'s Hexen II fields changed by `change`.
 fn with(body: Body, change: impl FnOnce(&mut Hexen2Body)) -> Body {
     let mut body = body;
-    change(body.hexen2.as_mut().unwrap());
+    let h2 = match &mut body.game {
+        GameBody::Hexen2(h2) => h2.as_mut(),
+        GameBody::Quake | GameBody::QuakeWorld => None,
+    };
+    change(h2.unwrap());
     body
 }
 
@@ -128,7 +132,7 @@ fn another_classes_weapon_is_not_held() {
         .collect();
     assert_eq!(held, [Some(PlayerClass::PALADIN)]);
     let quake = Body {
-        hexen2: None,
+        game: GameBody::Quake,
         ..paladin
     };
     assert!(weapons.best(&quake).is_none());
@@ -226,7 +230,10 @@ fn a_hexen2_bot_weighs_its_own_items() {
     );
     assert_eq!(flasks(PlayerClass::CRUSADER, 29.0), 60.0);
     assert_eq!(flasks(PlayerClass::CRUSADER, 30.0), 0.0);
-    let quake = Body { hexen2: None, ..me };
+    let quake = Body {
+        game: GameBody::Quake,
+        ..me
+    };
     assert_eq!(need(&quake, "art_HealthBoost"), 0.0);
     assert_eq!(need(&quake, "item_armor_amulet"), 0.0);
 }

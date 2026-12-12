@@ -15,6 +15,7 @@
 use qs_sim::Files;
 
 use super::{CHECKED_MODELS, QuakeWorld, Stage};
+use crate::client::GameState;
 use crate::client::{Client, Event, ParseError};
 use crate::message::Reader;
 use crate::models::Models;
@@ -196,7 +197,10 @@ impl Client {
     /// `com_basedir` (QW-24.6), which the host gives; the game directory is `qw` again, as
     /// `COM_InitFilesystem` leaves it. Nothing for a client of Quake's protocol.
     pub fn set_files(&mut self, files: Files, basedir: &str) {
-        if let Some(qw) = self.state.quake_world_mut() {
+        if let Some(qw) = match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        } {
             qw.gamedir = GameDir::under(files, basedir);
         }
     }
@@ -205,7 +209,10 @@ impl Client {
     /// `if (cls.download)` (QW-24.5); `None` while none is.
     #[must_use]
     pub fn download_progress(&self) -> Option<(&str, i32)> {
-        let qw = self.state.quake_world()?;
+        let qw = match &self.state {
+            GameState::QuakeWorld(state) => Some(&**state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }?;
         qw.download
             .is_open()
             .then_some((qw.download.name.as_str(), qw.download.percent))
@@ -500,7 +507,10 @@ impl Client {
     /// directories made, is opened under its own name and asked for, `download %s\n`. What it
     /// printed. Nothing for a client of Quake's protocol.
     pub fn download_file(&mut self, words: &[Vec<u8>]) -> Vec<Event> {
-        let Some(qw) = self.state.quake_world_mut() else {
+        let Some(qw) = (match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }) else {
             return Vec::new();
         };
         if qw.stage == Stage::Disconnected {

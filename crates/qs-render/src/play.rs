@@ -786,8 +786,9 @@ impl Play {
     /// is, read as `Draw_CachePic` reads a picture and uploaded `TEX_ALPHA`, added to the skins.
     fn load_extra_skins(&mut self, read: &dyn Fn(&str) -> Option<Vec<u8>>) {
         self.extra_skins.clear();
-        if self.model_game == ModelGame::Quake {
-            return;
+        match self.model_game {
+            ModelGame::Quake => return,
+            ModelGame::Hexen2 => {}
         }
         for n in FIRST_EXTRA_SKIN..=LAST_EXTRA_SKIN {
             let image = read(&format!("gfx/skin{n}.lmp")).and_then(|bytes| {
@@ -1170,14 +1171,16 @@ impl Play {
             let at = (origin, scene.time);
             // H2-22.5: Hexen II's view model takes the light at it, at least 24, and the
             // dynamic lights, uncapped, unless its draw flags give one.
-            let found = || match (looks, look) {
-                (Some(_), Look::GlQuake) => AliasLight::Absolute(entity_light(
+            let found = || match look {
+                Look::GlQuake if looks.is_some() => AliasLight::Absolute(entity_light(
                     qs_client::light_point(bsp, &scale, origin),
                     AliasKind::ViewModel,
                     origin,
                     &scene.lights,
                 )),
-                _ => light(drawn, origin, AliasKind::ViewModel),
+                Look::GlQuake | Look::QuakeSpasm | Look::Hexen2 => {
+                    light(drawn, origin, AliasKind::ViewModel)
+                }
             };
             let alias = AliasEntity {
                 origin,
@@ -1351,14 +1354,16 @@ impl Play {
         self.draw_crosshair(hud, flat);
         // QuakeSpasm's `Sbar_Draw`: "`if (cl.intermission) return; //johnfitz -- never draw
         // sbar during intermission`" (VIEW-6.7).
-        let bar = match (self.look, hud.view_size, hud.bar_layout) {
-            (
-                Look::QuakeSpasm,
-                ViewSize::Intermission(_),
-                BarLayout::Centred | BarLayout::Across,
-            ) => &[][..],
-            _ => hud.bar.as_slice(),
+        let hidden = match self.look {
+            Look::QuakeSpasm => match hud.bar_layout {
+                BarLayout::Centred | BarLayout::Across => {
+                    matches!(hud.view_size, ViewSize::Intermission(_))
+                }
+                BarLayout::QuakeWorld(_) | BarLayout::Hexen2 => false,
+            },
+            Look::GlQuake | Look::Hexen2 => false,
         };
+        let bar = if hidden { &[][..] } else { hud.bar.as_slice() };
         self.draw_screen_pics(hud, flat);
         // `SCR_CheckDrawCenterString` after the finale's overlay and before `Sbar_Draw`; then
         // `SCR_DrawConsole`, on QuakeSpasm's console canvas (REND-13.10), and `M_Draw` (CON-3).
@@ -1625,7 +1630,10 @@ impl Play {
         // H2-23.9: Hexen II's `SCR_TileClear` on a screen wider than 320 tiles the sides, and
         // the rows above and below the view, to the screen's foot, under its bar too, and the
         // row above even when the view starts at the top.
-        let hexen2_wide = hud.bar_layout == BarLayout::Hexen2 && width > BAR_WIDTH;
+        let hexen2_wide = match hud.bar_layout {
+            BarLayout::Hexen2 => width > BAR_WIDTH,
+            BarLayout::Centred | BarLayout::Across | BarLayout::QuakeWorld(_) => false,
+        };
         let foot = if hexen2_wide { height } else { above_bar };
         if x > 0 {
             rects.push([0, 0, x, foot]);
@@ -1669,16 +1677,24 @@ impl Play {
                     let w = self.canvases.bar_width(width);
                     if screen_width > w {
                         let side = (screen_width - w) / 2.0;
-                        if hud.bar_layout == BarLayout::Across {
-                            rects.push([
-                                truncate(w),
-                                above_bar,
-                                truncate(screen_width - w),
-                                sb_lines,
-                            ]);
-                        } else {
-                            rects.push([0, above_bar, truncate(side), sb_lines]);
-                            rects.push([truncate(side + w), above_bar, truncate(side), sb_lines]);
+                        match hud.bar_layout {
+                            BarLayout::Across => {
+                                rects.push([
+                                    truncate(w),
+                                    above_bar,
+                                    truncate(screen_width - w),
+                                    sb_lines,
+                                ]);
+                            }
+                            BarLayout::Centred | BarLayout::QuakeWorld(_) | BarLayout::Hexen2 => {
+                                rects.push([0, above_bar, truncate(side), sb_lines]);
+                                rects.push([
+                                    truncate(side + w),
+                                    above_bar,
+                                    truncate(side),
+                                    sb_lines,
+                                ]);
+                            }
                         }
                     }
                 }
@@ -1902,11 +1918,11 @@ impl Play {
             HudItem::Pic { name, x, y } | HudItem::BarBack { name, x, y } => {
                 // REND-13.10: QuakeSpasm draws the bar's backgrounds with `Sbar_DrawPicAlpha`,
                 // "`glDisable (GL_ALPHA_TEST); glEnable (GL_BLEND); glColor4f(1,1,1,alpha);`".
-                let (blend, alpha) = match (item, self.look) {
-                    (HudItem::BarBack { .. }, Look::QuakeSpasm) => {
+                let (blend, alpha) = match self.look {
+                    Look::QuakeSpasm if matches!(item, HudItem::BarBack { .. }) => {
                         (FlatBlend::Blended, self.canvases.bar_alpha)
                     }
-                    _ => (FlatBlend::AlphaTest, 1.0),
+                    Look::QuakeSpasm | Look::GlQuake | Look::Hexen2 => (FlatBlend::AlphaTest, 1.0),
                 };
                 if let Some((pic, image)) = self.pics.get(name) {
                     let at = [*x, *y].map(f32_of_i32);

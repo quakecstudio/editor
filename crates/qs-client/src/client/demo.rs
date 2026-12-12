@@ -25,6 +25,7 @@ use super::{
     SVC_DISCONNECT, SVC_LIGHTSTYLE, SVC_NOP, SVC_PRINT, SVC_SERVERINFO, SVC_SETVIEW, SVC_SIGNONNUM,
     SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME, SVC_UPDATESTAT, stat,
 };
+use crate::client::GameState;
 use crate::message::Reader;
 
 /// `MAX_MSGLEN` of `quakedef.h`, the longest message a demo may hold (CLIENT-10.4).
@@ -268,7 +269,7 @@ impl Demo {
             }
         }
         let version = ProtocolVersion::from_number(reader.long())?;
-        if version == ProtocolVersion::Rmq {
+        if version.has_flags() {
             // The protocol's flags.
             reader.long();
         }
@@ -487,7 +488,10 @@ impl Client {
     pub fn stop_playback(&mut self) {
         self.playback = None;
         // QW-26.5: QuakeWorld's `CL_StopPlayback`.
-        if let Some(qw) = self.state.quake_world_mut() {
+        if let Some(qw) = match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        } {
             qw.stop_playback();
         }
     }
@@ -567,7 +571,10 @@ impl Client {
         rand: &mut dyn Random,
     ) -> Result<Vec<Event>, ParseError> {
         // QW-14.9: a QuakeWorld client records no Quake demo.
-        if self.state.quake_world().is_some() {
+        if match &self.state {
+            GameState::QuakeWorld(_) => true,
+            GameState::Quake | GameState::Hexen2(_) => false,
+        } {
             return self.frame(frametime, packets, models, rand);
         }
         self.screen_error()?;

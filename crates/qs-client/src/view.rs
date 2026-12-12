@@ -1068,7 +1068,10 @@ impl ViewState {
     /// `V_SetContentsColor` (VIEW-4.3, VIEW-5.5): Quake's, or QuakeWorld's, which gives
     /// `cshift_empty` for any contents under `v_contentblend 0` and slime's for solid.
     pub fn set_contents(&mut self, contents: Contents, dialect: Dialect, settings: &ViewSettings) {
-        let quake_world = dialect == Dialect::QuakeWorld;
+        let quake_world = match dialect {
+            Dialect::QuakeWorld => true,
+            Dialect::Quake | Dialect::Hexen2 => false,
+        };
         self.shifts[CSHIFT_CONTENTS] = if quake_world && settings.contentblend == 0.0 {
             self.empty
         } else {
@@ -1187,8 +1190,9 @@ impl ViewState {
             ViewGame::Quake | ViewGame::Hexen2(_) => input.entity_angles,
         };
         let mut origin = input.origin;
-        if let ViewGame::Hexen2(_) = input.game {
-            origin[2] += input.viewheight;
+        match input.game {
+            ViewGame::Hexen2(_) => origin[2] += input.viewheight,
+            ViewGame::Quake | ViewGame::QuakeWorld(_) => {}
         }
         let idle = IdleSettings {
             scale: 1.0,

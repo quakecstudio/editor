@@ -243,6 +243,16 @@ impl ProtocolVersion {
         }
     }
 
+    /// Whether `svc_serverinfo` sends the protocol flags after the number: 999's only
+    /// (CLIENT-9.2, NET-6.1).
+    #[must_use]
+    pub const fn has_flags(self) -> bool {
+        match self {
+            Self::Rmq => true,
+            Self::NetQuake | Self::FitzQuake | Self::Hexen2 => false,
+        }
+    }
+
     /// The protocol of the number `number`, `None` for one QuakeSpasm's `CL_ParseServerInfo`
     /// refuses.
     #[must_use]

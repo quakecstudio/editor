@@ -344,9 +344,11 @@ impl BarValues {
         if !(0..MAX_PLAYER_CLASS).contains(&index) {
             index = 1;
         }
-        if mission_pack == MissionPack::Absent
-            && index > MAX_PLAYER_CLASS.saturating_sub(PORTALS_EXTRA_CLASSES)
-        {
+        let last = match mission_pack {
+            MissionPack::Present => MAX_PLAYER_CLASS,
+            MissionPack::Absent => MAX_PLAYER_CLASS.saturating_sub(PORTALS_EXTRA_CLASSES),
+        };
+        if index > last {
             index = 1;
         }
         let index = usize::try_from(index).unwrap_or(1);
@@ -449,9 +451,11 @@ impl Hexen2Bar<'_> {
         if !(1..=MAX_PLAYER_CLASS).contains(&class) {
             return 1;
         }
-        if self.mission_pack == MissionPack::Absent
-            && class > MAX_PLAYER_CLASS.saturating_sub(PORTALS_EXTRA_CLASSES)
-        {
+        let last = match self.mission_pack {
+            MissionPack::Present => MAX_PLAYER_CLASS,
+            MissionPack::Absent => MAX_PLAYER_CLASS.saturating_sub(PORTALS_EXTRA_CLASSES),
+        };
+        if class > last {
             return 1;
         }
         class

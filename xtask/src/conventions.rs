@@ -9,7 +9,8 @@
 //! in the file. The clippy lint table between the `conventions:clippy-deny`
 //! markers lists every lint that is `deny`. The rest are structural rules from
 //! the document that are not single values: pinned dependencies, inherited
-//! package fields, lint inheritance and reasons on cargo-deny skips.
+//! package fields, lint inheritance and reasons on cargo-deny skips. Then the
+//! code rules: CONV-17 (`conv17`) and the branches on a game (`game_seam`).
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -17,7 +18,7 @@ use std::path::Path;
 
 use toml::{Table, Value};
 
-use crate::{Report, conv17};
+use crate::{Report, conv17, game_seam};
 
 const DOC: &str = "docs/conventions.md";
 const CLIPPY_TABLE_START: &str = "<!-- conventions:clippy-deny -->";
@@ -117,6 +118,7 @@ pub(crate) fn check(root: &Path) -> Result<Report, String> {
         );
     }
     conv17::check(root, &mut report)?;
+    game_seam::check(root, &mut report)?;
     Ok(report)
 }
 

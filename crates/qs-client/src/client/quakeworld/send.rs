@@ -22,6 +22,7 @@ use super::{
     Client, Entities, Event, Models, NET_TIMINGS, ParseError, QuakeWorld, Random, Reply, Stage,
     UPDATE_BACKUP_LIMIT, too_old,
 };
+use crate::client::GameState;
 use crate::client::Score;
 
 /// The view `CL_SendCmd` makes its command from (QW-19.2).
@@ -185,7 +186,10 @@ impl Client {
     /// oldrealtime < 1.0/fps) return;`; its length, at most 0.2 seconds, or `None` when none
     /// runs. Nothing for a client of Quake's protocol.
     pub fn quakeworld_frame_due(&mut self, time: f64, settings: QuakeWorldSettings) -> Option<f32> {
-        let qw = self.state.quake_world_mut()?;
+        let qw = match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }?;
         qw.settings = settings;
         qw.realtime += time;
         if qw.oldrealtime > qw.realtime {
@@ -203,7 +207,10 @@ impl Client {
     /// `Cmd_ForwardToServer` (QW-14.10): `text` written on the reliable message as
     /// `clc_stringcmd`, sent with the next packet.
     pub fn forward_to_server(&mut self, text: &[u8]) {
-        if let Some(qw) = self.state.quake_world_mut() {
+        if let Some(qw) = match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        } {
             qw.forward(text);
         }
     }
@@ -211,7 +218,10 @@ impl Client {
     /// The move the input made for the next command, `CL_BaseMove`'s (QW-14.10); an impulse
     /// not yet sent stands when `cmd` carries none, as `in_impulse` does.
     pub fn set_move(&mut self, cmd: UserCmd) {
-        if let Some(qw) = self.state.quake_world_mut() {
+        if let Some(qw) = match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        } {
             let impulse = if cmd.impulse == 0 {
                 qw.pending.impulse
             } else {
@@ -225,7 +235,10 @@ impl Client {
     /// against (QW-14.13), or a Quake client's static entities take their efrags in
     /// (VIEW-7.12): the host's to give once the model list is read.
     pub fn set_collision(&mut self, collision: Collision) {
-        if let Some(qw) = self.state.quake_world_mut() {
+        if let Some(qw) = match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        } {
             qw.collision = Some(collision);
             qw.set_solid_entities();
         } else {
@@ -238,9 +251,11 @@ impl Client {
     /// The packets the client sent since the last call, oldest first, for the host to carry
     /// to the server.
     pub fn take_sent_packets(&mut self) -> Vec<Vec<u8>> {
-        self.state
-            .quake_world_mut()
-            .map_or_else(Vec::new, |qw| core::mem::take(&mut qw.sent))
+        match &mut self.state {
+            GameState::QuakeWorld(state) => Some(&mut **state),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }
+        .map_or_else(Vec::new, |qw| core::mem::take(&mut qw.sent))
     }
 
     /// `Host_Frame` from `CL_ReadPackets` on (QW-14.9): each packet out of band read as such
@@ -277,7 +292,10 @@ impl Client {
         let playing = self.quakeworld_demo_playing();
         if !self.resend_if_disconnected(&mut events)
             && !playing
-            && let Some(qw) = self.state.quake_world_mut()
+            && let Some(qw) = match &mut self.state {
+                GameState::QuakeWorld(state) => Some(&mut **state),
+                GameState::Quake | GameState::Hexen2(_) => None,
+            }
         {
             let moves = qw
                 .cam_track(&self.scores, &mut self.viewangles)

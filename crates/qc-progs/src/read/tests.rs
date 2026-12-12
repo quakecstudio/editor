@@ -1305,3 +1305,12 @@ fn only_hexen2_has_player_classes() {
         [false, false, true]
     );
 }
+
+// spec PROGS-19.2: every layout but version 6 has the version 7 header
+#[test]
+fn only_version_7_layouts_have_the_fte_header() {
+    assert!(!Format::V6.has_fte_header());
+    for format in [Format::Fte16, Format::Fte32, Format::Uhexen2] {
+        assert!(format.has_fte_header(), "{format:?}");
+    }
+}

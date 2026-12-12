@@ -10,7 +10,7 @@
 
 use qc_diag::{Code, Span};
 use qc_preproc::FteFlag;
-use qc_progs::{Op, TargetFormat};
+use qc_progs::Op;
 use qc_syntax::ast::{self, AstNode as _, Negation};
 
 use crate::VECTOR_WORDS;
@@ -422,10 +422,11 @@ impl Checker<'_> {
     fn if_stmt(&mut self, s: &ast::IfStmt, line: u32) -> Result<(), Fatal> {
         let span = s.syntax().span();
         let negation = s.negation();
-        let hexen2 = matches!(
-            self.env.target_at(span.start).format(),
-            TargetFormat::Hexen2 | TargetFormat::Uhexen2 | TargetFormat::Fteh2
-        );
+        let hexen2 = self
+            .env
+            .target_at(span.start)
+            .format()
+            .targets_hexen2_engine();
         match negation {
             Some(Negation::Bang) => {
                 let message = "if !() is specific to fteqcc".to_owned();

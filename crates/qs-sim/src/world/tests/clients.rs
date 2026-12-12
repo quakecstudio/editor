@@ -804,7 +804,7 @@ fn a_host_bot_moves_by_the_hosts_command() {
     assert_eq!(body.health, 100.0);
     assert_eq!(bodies.first().unwrap().number, 0, "the world first");
     assert!(
-        bodies.iter().all(|b| b.hexen2.is_none()),
+        bodies.iter().all(|b| b.game == crate::GameBody::Quake),
         "BOT-10.2: only Hexen II's"
     );
 }

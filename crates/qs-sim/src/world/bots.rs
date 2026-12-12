@@ -151,8 +151,19 @@ pub struct Body {
     pub modelindex: f32,
     /// `waterlevel`: 0 out of water to 3 under it.
     pub waterlevel: f32,
-    /// What a Hexen II player has besides (BOT-10.2); `None` in Quake and QuakeWorld.
-    pub hexen2: Option<Hexen2Body>,
+    /// What its game keeps of it besides (BOT-10.2).
+    pub game: GameBody,
+}
+
+/// What a [`Body`] holds for its game alone (BOT-10.2).
+#[derive(Clone, Debug, PartialEq)]
+pub enum GameBody {
+    /// Quake keeps nothing more.
+    Quake,
+    /// QuakeWorld keeps nothing more.
+    QuakeWorld,
+    /// A Hexen II player's fields; `None` for an edict that is no client.
+    Hexen2(Option<Hexen2Body>),
 }
 
 /// The fields of a Hexen II player [`Hexen2Body`] holds, in its order, the armour pieces last.
@@ -444,7 +455,11 @@ impl World {
                 team: float(n, "team"),
                 modelindex: float(n, "modelindex"),
                 waterlevel: float(n, "waterlevel"),
-                hexen2: hexen2_body(n),
+                game: match self.game() {
+                    Game::Quake => GameBody::Quake,
+                    Game::QuakeWorld => GameBody::QuakeWorld,
+                    Game::Hexen2 => GameBody::Hexen2(hexen2_body(n)),
+                },
             })
             .collect()
     }

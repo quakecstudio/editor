@@ -398,26 +398,32 @@ impl SurfaceSettings {
         }
         let mut surfaces = look.surfaces();
         surfaces.mode = self.mode;
-        if look == Look::QuakeSpasm {
-            let on = |name: &str| value(name).is_none_or(|v| v != 0.0);
-            if !on(FULLBRIGHTS) {
-                surfaces.fullbrights = Fullbrights::Lit;
+        match look {
+            Look::QuakeSpasm => {
+                let on = |name: &str| value(name).is_none_or(|v| v != 0.0);
+                if !on(FULLBRIGHTS) {
+                    surfaces.fullbrights = Fullbrights::Lit;
+                }
+                if !on(OVERBRIGHT) {
+                    surfaces.overbright = Overbright::Plain;
+                }
+                if !on(OVERBRIGHT_MODELS) {
+                    surfaces.models = Overbright::Plain;
+                }
             }
-            if !on(OVERBRIGHT) {
-                surfaces.overbright = Overbright::Plain;
-            }
-            if !on(OVERBRIGHT_MODELS) {
-                surfaces.models = Overbright::Plain;
-            }
+            Look::GlQuake | Look::Hexen2 => {}
         }
-        if look != Look::GlQuake {
-            match Anisotropy::change(value(ANISOTROPY).unwrap_or(1.0)) {
-                AnisotropyChange::Take(anisotropy) => surfaces.anisotropy = anisotropy,
-                AnisotropyChange::Write(text) => effects.push(SurfaceEffect::Set {
-                    name: ANISOTROPY,
-                    text,
-                }),
+        match look {
+            Look::QuakeSpasm | Look::Hexen2 => {
+                match Anisotropy::change(value(ANISOTROPY).unwrap_or(1.0)) {
+                    AnisotropyChange::Take(anisotropy) => surfaces.anisotropy = anisotropy,
+                    AnisotropyChange::Write(text) => effects.push(SurfaceEffect::Set {
+                        name: ANISOTROPY,
+                        text,
+                    }),
+                }
             }
+            Look::GlQuake => {}
         }
         (surfaces, effects)
     }

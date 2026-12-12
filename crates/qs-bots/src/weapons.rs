@@ -6,8 +6,8 @@
 
 use qc_progs::Game;
 use qc_vm::convert::float_to_int;
-use qs_sim::Body;
 use qs_sim::spawn::PlayerClass;
+use qs_sim::{Body, GameBody};
 
 /// `IT_*` of `defs.qc`, the weapons' bits in `items`.
 const IT_SHOTGUN: u32 = 1;
@@ -52,10 +52,11 @@ impl Ammo {
     #[must_use]
     pub fn of(self, body: &Body) -> f32 {
         let [shells, nails, rockets, cells] = body.ammo;
-        let mana = body
-            .hexen2
-            .as_ref()
-            .map_or((0.0, 0.0), |h2| (h2.bluemana, h2.greenmana));
+        let mana = match &body.game {
+            GameBody::Hexen2(h2) => h2.as_ref(),
+            GameBody::Quake | GameBody::QuakeWorld => None,
+        }
+        .map_or((0.0, 0.0), |h2| (h2.bluemana, h2.greenmana));
         match self {
             Self::None => f32::INFINITY,
             Self::Shells => shells,
@@ -78,9 +79,11 @@ impl Ammo {
             Self::Nails => MOST_NAILS,
             Self::Rockets => MOST_ROCKETS,
             Self::Cells => MOST_CELLS,
-            Self::BlueMana | Self::GreenMana | Self::BothMana => {
-                body.hexen2.as_ref().map_or(0.0, |h2| h2.max_mana)
+            Self::BlueMana | Self::GreenMana | Self::BothMana => match &body.game {
+                GameBody::Hexen2(h2) => h2.as_ref(),
+                GameBody::Quake | GameBody::QuakeWorld => None,
             }
+            .map_or(0.0, |h2| h2.max_mana),
         }
     }
 
@@ -335,9 +338,11 @@ impl Weapon {
     #[must_use]
     pub(crate) fn is_for(&self, body: &Body) -> bool {
         self.class.is_none_or(|class| {
-            body.hexen2
-                .as_ref()
-                .is_some_and(|h2| float_to_int(h2.playerclass) == class.number())
+            match &body.game {
+                GameBody::Hexen2(h2) => h2.as_ref(),
+                GameBody::Quake | GameBody::QuakeWorld => None,
+            }
+            .is_some_and(|h2| float_to_int(h2.playerclass) == class.number())
         })
     }
 

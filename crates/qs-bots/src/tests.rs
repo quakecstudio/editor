@@ -13,7 +13,7 @@ use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_map_gen::playable::{Ground, Moves, Skill};
 use qs_sim::spawn::{Deathmatch, Inhibit};
-use qs_sim::{Body, BotSkill, ClientId, UserCmd};
+use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd};
 
 use crate::aim::{FIRE_CONE, angle_between};
 use crate::{
@@ -228,7 +228,7 @@ fn body(n: usize, origin: [f32; 3]) -> Body {
         team: 0.0,
         modelindex: 1.0,
         waterlevel: 0.0,
-        hexen2: None,
+        game: GameBody::Quake,
     }
 }
 

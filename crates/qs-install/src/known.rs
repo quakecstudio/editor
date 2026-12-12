@@ -49,13 +49,19 @@ impl KnownFile {
     /// Whether this is the registered game's `id1/pak1.pak`.
     #[must_use]
     pub fn is_registered_pak1(&self) -> bool {
-        self.game_dir == "id1" && self.name == "pak1.pak" && self.release == Release::Original
+        match self.release {
+            Release::Original => self.game_dir == "id1" && self.name == "pak1.pak",
+            Release::Rerelease | Release::Hexen2 => false,
+        }
     }
 
     /// Whether this is an original `id1/pak0.pak`, the file shareware and registered share.
     #[must_use]
     pub fn is_original_pak0(&self) -> bool {
-        self.game_dir == "id1" && self.name == "pak0.pak" && self.release == Release::Original
+        match self.release {
+            Release::Original => self.game_dir == "id1" && self.name == "pak0.pak",
+            Release::Rerelease | Release::Hexen2 => false,
+        }
     }
 }
 

@@ -692,11 +692,21 @@ struct Scroll {
     steve: bool,
 }
 
+/// Whose menus a [`Menu`] draws: Quake's, or Hexen II's with the mission pack or not (H2-27).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum MenuLook {
+    /// Quake's.
+    #[default]
+    Quake,
+    /// Hexen II's.
+    Hexen2(MissionPack),
+}
+
 /// Hexen II's menus' own state (H2-27).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Hexen2Menu {
-    /// `gameflags & GAME_PORTALS`.
-    mission_pack: Option<MissionPack>,
+    /// Whose menus they are, and for Hexen II's `gameflags & GAME_PORTALS`.
+    look: MenuLook,
     font: BigFont,
     titles: Titles,
     class_cursor: usize,
@@ -714,7 +724,7 @@ impl Hexen2Menu {
     /// Hexen II's menus, with the mission pack or not, and the big font's widths.
     pub(super) fn new(mission_pack: MissionPack, font: BigFont) -> Self {
         Self {
-            mission_pack: Some(mission_pack),
+            look: MenuLook::Hexen2(mission_pack),
             font,
             ..Self::default()
         }
@@ -722,7 +732,10 @@ impl Hexen2Menu {
 
     /// Whether the mission pack is played.
     fn portals(&self) -> bool {
-        self.mission_pack == Some(MissionPack::Present)
+        match self.look {
+            MenuLook::Hexen2(MissionPack::Present) => true,
+            MenuLook::Hexen2(MissionPack::Absent) | MenuLook::Quake => false,
+        }
     }
 
     /// The classes the class menu offers (H2-27.5): the demoness only for the mission
@@ -786,9 +799,9 @@ impl Menu {
         }
     }
 
-    /// Whether these are Hexen II's menus.
-    pub(super) const fn is_hexen2(&self) -> bool {
-        self.hexen2.mission_pack.is_some()
+    /// Whose menus these are.
+    pub(super) const fn look(&self) -> MenuLook {
+        self.hexen2.look
     }
 
     /// `M_ToggleMenu_f`'s titles slid in again as the main menu opens (H2-27.2).
@@ -1237,20 +1250,18 @@ impl Menu {
 
     /// `M_Keybind`'s click: Hexen II's (H2-27.14) or Quake's (MENU-8.3).
     pub(super) fn click_sound(&self) -> &'static str {
-        if self.is_hexen2() {
-            SOUND_MOVE
-        } else {
-            "misc/menu1.wav"
+        match self.look() {
+            MenuLook::Hexen2(_) => SOUND_MOVE,
+            MenuLook::Quake => "misc/menu1.wav",
         }
     }
 
     /// The commands the keys menu binds: Hexen II's or Quake's.
     #[must_use]
     pub fn bindings(&self) -> &'static [(&'static str, &'static str)] {
-        if self.is_hexen2() {
-            &MENU_HEXEN2_BINDINGS
-        } else {
-            &super::MENU_BINDINGS
+        match self.look() {
+            MenuLook::Hexen2(_) => &MENU_HEXEN2_BINDINGS,
+            MenuLook::Quake => &super::MENU_BINDINGS,
         }
     }
 

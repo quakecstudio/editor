@@ -635,10 +635,7 @@ impl Checker<'_> {
         // The opcode of its arguments, which the call's node records, the target's or not.
         self.record.opcodes.insert((span.start, span.end), op);
         if target.valid(Op::Randv0) {
-            if matches!(
-                target.format(),
-                qc_progs::TargetFormat::Hexen2 | qc_progs::TargetFormat::Uhexen2
-            ) {
+            if target.format().random_into_return() {
                 return Ok(self.random_to_return(op, &values, vector, span));
             }
             return Ok(self.random_opcode(op, &values, vector, span));
@@ -707,10 +704,7 @@ impl Checker<'_> {
             self.record.opcodes.insert((span.start, span.end), op);
             // "hexen2 requires the output be def_ret": the opcode names no result, and the
             // value is the return global's, as a call's is.
-            if matches!(
-                target.format(),
-                qc_progs::TargetFormat::Hexen2 | qc_progs::TargetFormat::Uhexen2
-            ) {
+            if target.format().random_into_return() {
                 return Ok(self.random_to_return(op, args, float, span));
             }
             let float = Value {

@@ -536,3 +536,12 @@ fn each_game_has_its_own_default_look() {
     );
     assert_eq!(Look::default_for(qc_progs::Game::Hexen2), Look::Hexen2);
 }
+
+// spec H2-28.5: only uHexen2's console background carries the engine's version
+#[test]
+fn only_hexen2s_console_carries_the_version() {
+    assert_eq!(
+        [Look::QuakeSpasm, Look::GlQuake, Look::Hexen2].map(Look::watermarks_console),
+        [false, false, true]
+    );
+}

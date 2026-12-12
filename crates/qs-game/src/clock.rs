@@ -180,7 +180,11 @@ impl HostClock {
     pub(crate) fn maxfps_warning(&mut self, look: Look, maxfps: f32) -> Option<&'static str> {
         let changed = maxfps.to_bits() != self.maxfps.to_bits();
         self.maxfps = maxfps;
-        (look == Look::QuakeSpasm && changed && maxfps > MAXFPS_PHYSICS).then_some(MAXFPS_WARNING)
+        let has_setting = match look {
+            Look::QuakeSpasm => true,
+            Look::GlQuake | Look::Hexen2 => false,
+        };
+        (has_setting && changed && maxfps > MAXFPS_PHYSICS).then_some(MAXFPS_WARNING)
     }
 }
 

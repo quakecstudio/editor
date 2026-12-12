@@ -855,8 +855,9 @@ impl Machine {
     ) -> Result<Control, RunError> {
         let game = self.edicts.layout().game();
         // H2-3.3: Hexen II's CALL1 to CALL8 first copy b and c to the first two parameters.
-        if game == Game::Hexen2 {
-            self.hexen2_call_operands(progs, st, argc)?;
+        match game {
+            Game::Hexen2 => self.hexen2_call_operands(progs, st, argc)?,
+            Game::Quake | Game::QuakeWorld => {}
         }
         let index = read_slot(self, progs, st.a)?.as_i32();
         // VM-14.1: set pr_argc to the number in the opcode name.

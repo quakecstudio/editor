@@ -121,10 +121,18 @@ impl OpcodeTarget {
     /// (FTEF-21.36).
     #[must_use]
     pub const fn pointer_relocs(&self) -> bool {
-        matches!(
-            self.format,
-            TargetFormat::Fte | TargetFormat::Fteh2 | TargetFormat::FteDebug
-        ) && self.revision.0 >= Revision::FTE_MAX.0
+        match self.format {
+            TargetFormat::Fte | TargetFormat::Fteh2 | TargetFormat::FteDebug => {
+                self.revision.0 >= Revision::FTE_MAX.0
+            }
+            TargetFormat::Standard
+            | TargetFormat::Qss
+            | TargetFormat::Hexen2
+            | TargetFormat::Uhexen2
+            | TargetFormat::Kk7
+            | TargetFormat::Darkplaces
+            | TargetFormat::Qtest => false,
+        }
     }
 
     /// `QCC_OPCode_StorePOffset`: whether a store through a pointer takes an offset, on FTE's
@@ -599,11 +607,56 @@ impl TargetFormat {
         matches!(self, Self::Hexen2 | Self::Uhexen2)
     }
 
-    /// Whether `QCC_SetDefaultProperties` turns on `thinktime`, `until` and `loop` for it:
-    /// `QCF_HEXEN2`, `QCF_UHEXEN2` or `QCF_FTEH2` (FTEF-20.3).
+    /// Whether it targets Hexen II's engine, FTEQCC's `qcc_targetformat_ishexen2`:
+    /// `QCF_HEXEN2`, `QCF_UHEXEN2` or `QCF_FTEH2`, for which `QCC_SetDefaultProperties` turns
+    /// on `thinktime`, `until` and `loop` (FTEF-20.3).
     #[must_use]
-    pub const fn is_hexen2(self) -> bool {
-        matches!(self, Self::Hexen2 | Self::Uhexen2 | Self::Fteh2)
+    pub const fn targets_hexen2_engine(self) -> bool {
+        match self {
+            Self::Hexen2 | Self::Uhexen2 | Self::Fteh2 => true,
+            Self::Standard
+            | Self::Qss
+            | Self::Kk7
+            | Self::Fte
+            | Self::FteDebug
+            | Self::Darkplaces
+            | Self::Qtest => false,
+        }
+    }
+
+    /// Whether `random()`'s opcodes leave their value in the return global, "hexen2 requires
+    /// the output be def_ret": `QCF_HEXEN2` and `QCF_UHEXEN2` (FTEF-27.23).
+    #[must_use]
+    pub const fn random_into_return(self) -> bool {
+        match self {
+            Self::Hexen2 | Self::Uhexen2 => true,
+            Self::Standard
+            | Self::Qss
+            | Self::Kk7
+            | Self::Fte
+            | Self::Fteh2
+            | Self::FteDebug
+            | Self::Darkplaces
+            | Self::Qtest => false,
+        }
+    }
+
+    /// Whether it writes the sources into the program, as `ftedebug`'s `debugtarget` does
+    /// (`sourceaswell |= flag_embedsrc;`, FTEF-21.40).
+    #[must_use]
+    pub const fn embeds_sources(self) -> bool {
+        match self {
+            Self::FteDebug => true,
+            Self::Standard
+            | Self::Qss
+            | Self::Hexen2
+            | Self::Uhexen2
+            | Self::Kk7
+            | Self::Fte
+            | Self::Fteh2
+            | Self::Darkplaces
+            | Self::Qtest => false,
+        }
     }
 
     /// The `flag_undefwordsize` `QCC_OPCodeSetTarget` sets for it, `true` only for
@@ -763,5 +816,53 @@ mod tests {
         assert!(target.valid(Op::AddI));
         target.disable(Op::AddF);
         assert!(!target.valid(Op::AddF));
+    }
+
+    const EVERY_FORMAT: [TargetFormat; 10] = [
+        TargetFormat::Standard,
+        TargetFormat::Qss,
+        TargetFormat::Hexen2,
+        TargetFormat::Uhexen2,
+        TargetFormat::Kk7,
+        TargetFormat::Fte,
+        TargetFormat::Fteh2,
+        TargetFormat::FteDebug,
+        TargetFormat::Darkplaces,
+        TargetFormat::Qtest,
+    ];
+
+    fn formats_where(question: fn(TargetFormat) -> bool) -> Vec<TargetFormat> {
+        EVERY_FORMAT.into_iter().filter(|&f| question(f)).collect()
+    }
+
+    // spec FTEF-20.3: `thinktime`, `until` and `loop` are on for Hexen II's three targets
+    #[test]
+    fn hexen2_engine_targets() {
+        assert_eq!(
+            formats_where(TargetFormat::targets_hexen2_engine),
+            [
+                TargetFormat::Hexen2,
+                TargetFormat::Uhexen2,
+                TargetFormat::Fteh2
+            ]
+        );
+    }
+
+    // spec FTEF-27.23: only QCF_HEXEN2 and QCF_UHEXEN2 put random()'s value in the return global
+    #[test]
+    fn random_into_return_on_hexen2_formats() {
+        assert_eq!(
+            formats_where(TargetFormat::random_into_return),
+            [TargetFormat::Hexen2, TargetFormat::Uhexen2]
+        );
+    }
+
+    // spec FTEF-21.40: only the ftedebug target embeds the sources
+    #[test]
+    fn only_ftedebug_embeds_sources() {
+        assert_eq!(
+            formats_where(TargetFormat::embeds_sources),
+            [TargetFormat::FteDebug]
+        );
     }
 }

@@ -371,14 +371,20 @@ impl BspFormat {
     /// a hull the format gives no size.
     #[must_use]
     pub const fn hull_box(self, hull: usize) -> Option<([f32; 3], [f32; 3])> {
-        match (self, hull) {
-            (Self::Quake | Self::Hexen2, 1) => Some((BSP_HULL1_MINS, BSP_HULL1_MAXS)),
-            (Self::Quake, 2) => Some((BSP_HULL2_MINS, BSP_HULL2_MAXS)),
-            (Self::Hexen2, 2) => Some((BSP_H2_HULL2_MINS, BSP_H2_HULL2_MAXS)),
-            (Self::Hexen2, 3) => Some((BSP_H2_HULL3_MINS, BSP_H2_HULL3_MAXS)),
-            (Self::Hexen2, 4) => Some((BSP_H2_HULL4_MINS, BSP_H2_HULL4_MAXS)),
-            (Self::Hexen2, 5) => Some((BSP_H2_HULL5_MINS, BSP_H2_HULL5_MAXS)),
-            _ => None,
+        match self {
+            Self::Quake => match hull {
+                1 => Some((BSP_HULL1_MINS, BSP_HULL1_MAXS)),
+                2 => Some((BSP_HULL2_MINS, BSP_HULL2_MAXS)),
+                _ => None,
+            },
+            Self::Hexen2 => match hull {
+                1 => Some((BSP_HULL1_MINS, BSP_HULL1_MAXS)),
+                2 => Some((BSP_H2_HULL2_MINS, BSP_H2_HULL2_MAXS)),
+                3 => Some((BSP_H2_HULL3_MINS, BSP_H2_HULL3_MAXS)),
+                4 => Some((BSP_H2_HULL4_MINS, BSP_H2_HULL4_MAXS)),
+                5 => Some((BSP_H2_HULL5_MINS, BSP_H2_HULL5_MAXS)),
+                _ => None,
+            },
         }
     }
 }
