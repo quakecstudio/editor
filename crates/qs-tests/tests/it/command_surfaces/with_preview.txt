@@ -181,6 +181,8 @@ preview.watch
 preview.watch_names
 project.build
 project.check
+project.check_files
+project.choose_module
 project.compile
 project.entities
 project.export

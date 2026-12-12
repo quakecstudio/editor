@@ -63,6 +63,16 @@ impl Precached {
             Self::Sound => "precache_sound",
         }
     }
+
+    /// The file the game reads for the precached `name` (QCD-7.123): a model's path as it is,
+    /// a sound's under `sound/`, as `S_LoadSound` reads it.
+    #[must_use]
+    pub fn file(self, name: &str) -> String {
+        match self {
+            Self::Model => name.to_owned(),
+            Self::Sound => format!("sound/{name}"),
+        }
+    }
 }
 
 /// A quick fix: what it does and the edits that do it.
@@ -119,18 +129,6 @@ pub struct Precache {
     /// The name the literal holds, without its quotes: a model's path, or a sound's path under
     /// `sound/`.
     pub name: String,
-}
-
-impl Precached {
-    /// The file the game reads for the precached `name` (QCD-7.123): a model's path as it is,
-    /// a sound's under `sound/`, as `S_LoadSound` reads it.
-    #[must_use]
-    pub fn file(self, name: &str) -> String {
-        match self {
-            Self::Model => name.to_owned(),
-            Self::Sound => format!("sound/{name}"),
-        }
-    }
 }
 
 /// Each call of `parse` that precaches a model or a sound named by a string literal: what it

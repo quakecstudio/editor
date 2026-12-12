@@ -49,7 +49,7 @@ use qs_workbench::search::{
 };
 use qs_workbench::sources::WorkspaceSources;
 use qs_workbench::terminal::TaskInfo;
-use qs_workbench::tools::{FunctionFound, PROJECT_FILES, PROJECT_FUNCTIONS, PROJECT_SEARCH};
+use qs_workbench::tools::{FunctionFound, PROJECT_FUNCTIONS, PROJECT_SEARCH};
 use qs_workbench::{ActionInfo, CODE_ACTIONS, CODE_FIX, Code, CodeActionParams, FORMAT_FILE};
 use qs_workbench::{
     AtParams, CHECK_FILES, CHOOSE_GAME, CLOSE_FILE, COMPLETE, Candidate, CheckAfterTyping,
@@ -1770,6 +1770,10 @@ impl Shell {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the toolbar drawn left to right in one place: Play, its options and module, the host, the layout and search"
+    )]
     fn toolbar(&mut self, ui: &mut Ui) {
         let unmet = self.toolbar_reasons();
         let theme = &self.theme;
@@ -1782,8 +1786,7 @@ impl Shell {
         let mut layout_command = None;
         let mut play = self.session.context().workbench.game();
         let mut play_changed = false;
-        let modules = self.session.context().workbench.module_names();
-        let module = self.session.context().workbench.module().map(str::to_owned);
+        let workbench = &self.session.context().workbench;
         let mut module_picked = None;
         let preview = &self.session.context().preview;
         let state = preview.state();
@@ -1812,7 +1815,8 @@ impl Shell {
                 ui.horizontal_centered(|ui| {
                     control = theme.play_controls(ui, state, unmet);
                     play_changed = theme.play_options(ui, &mut play, unmet);
-                    module_picked = theme.module_choice(ui, &modules, module.as_deref());
+                    module_picked =
+                        theme.module_choice(ui, &workbench.module_names(), workbench.module());
                     Topic::Toolbar.button(ui, theme);
                     ui.separator();
                     ui.label(Text::PreviewHost.get());
@@ -1912,21 +1916,7 @@ impl Shell {
         if play_changed {
             self.choose_game(play);
         }
-        if let (Some(picked), Some(root)) = (
-            module_picked,
-            self.session
-                .context()
-                .workbench
-                .root()
-                .map(Path::to_path_buf),
-        ) {
-            let settings = self.settings_file.clone();
-            ProjectFeature::choose_module(
-                &mut self.commands(),
-                (settings.as_deref(), &root),
-                picked,
-            );
-        }
+        self.choose_module(module_picked);
         if let Some(panel) = toggled
             && let Err(error) = self.toggle(panel)
         {
@@ -1963,6 +1953,25 @@ impl Shell {
             }
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, "the play options were not kept"),
+        }
+    }
+
+    /// Makes `picked`, the module the toolbar's choice picked, the one Play builds and runs,
+    /// and keeps it in the project's settings (L-152); nothing for none.
+    fn choose_module(&mut self, picked: Option<String>) {
+        let root = self
+            .session
+            .context()
+            .workbench
+            .root()
+            .map(Path::to_path_buf);
+        if let (Some(picked), Some(root)) = (picked, root) {
+            let settings = self.settings_file.clone();
+            ProjectFeature::choose_module(
+                &mut self.commands(),
+                (settings.as_deref(), &root),
+                picked,
+            );
         }
     }
 
@@ -2896,10 +2905,10 @@ impl Shell {
             MultiAction::Search => self.search_project(),
             MultiAction::ReplaceAll => {
                 let form = self.features.editors.multibuffer.form.clone();
-                let files: Vec<PathBuf> = self
-                    .run(PROJECT_FILES, &serde_json::json!({}))
-                    .unwrap_or_default();
-                // One file at a time, each its own undoable step, saved.
+                // The files the search reads, not every file listed: a map is never rewritten
+                // by a replacement it was not searched for. One file at a time, each its own
+                // undoable step, saved.
+                let files = Shell::workbench(self).project_files();
                 for path in files {
                     let params = ReplaceInFileParams {
                         path,

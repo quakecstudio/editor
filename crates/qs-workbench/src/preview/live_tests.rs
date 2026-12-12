@@ -793,8 +793,10 @@ fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
 // pause, step, resume or restart, each through the host
 #[test]
 fn the_reload_status_is_cleared_by_the_next_action() {
+    use crate::preview::PreviewError;
     let (mut preview, _) = playing_test();
-    let actions: [fn(&mut Preview) -> Result<(), crate::preview::PreviewError>; 4] = [
+    type Action = fn(&mut Preview) -> Result<(), PreviewError>;
+    let actions: [Action; 4] = [
         Preview::pause,
         Preview::step,
         Preview::resume,
@@ -878,7 +880,7 @@ fn a_precached_file_the_game_lacks_is_said_before_play() {
         PreviewConfig {
             host: Some(dir.join("no-host")),
             app: PathBuf::from("/nowhere/app"),
-            game: Some(game.clone()),
+            game: Some(game),
             extra: Vec::new(),
         },
         Box::new(Window {

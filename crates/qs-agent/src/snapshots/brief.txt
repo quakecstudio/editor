@@ -74,8 +74,9 @@ Its engine's builtins (65), as a program declares them, the only ones it may cal
 - string(string s) precache_file2 = #77;
 - void(entity e) setspawnparms = #78;
 
-Its 2 source files:
+Its 3 source files:
 - defs.qc
+- progs.src
 - weapons.qc
 
 The open map is maps/start.map.

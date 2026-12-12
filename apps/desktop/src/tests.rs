@@ -1485,7 +1485,7 @@ fn recent_projects_open_from_the_project_section() {
         "gone is not listed"
     );
     harness
-        .get_all_by_label(Text::ForgetRecent.get())
+        .get_all_by_label(Text::Remove.get())
         .next()
         .unwrap()
         .click();

@@ -2937,7 +2937,7 @@ impl<C: HasPreview + 'static> Command<C> for CheckFilesCommand {
     ) -> Result<Outcome<Vec<MissingFileFound>, C>, PreviewError> {
         let (workbench, preview) = context.workbench_and_preview();
         workbench.set_game_base(preview.game_base_path());
-        let root = workbench.root().map(Path::to_path_buf).unwrap_or_default();
+        let root = workbench.root().map_or_default(Path::to_path_buf);
         let found = workbench
             .missing_files()
             .iter()

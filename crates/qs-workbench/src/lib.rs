@@ -1161,9 +1161,7 @@ impl Error for WorkbenchError {
             | Self::NotBuilt => None,
             Self::Wad { error, .. } => Some(error),
             Self::WadWrite { error, .. } => Some(error),
-            Self::NoMapSource { .. } | Self::UnsavedChanges { .. } | Self::NoWorldBrushes => {
-                None
-            }
+            Self::NoMapSource { .. } | Self::UnsavedChanges { .. } | Self::NoWorldBrushes => None,
             Self::ProfilesRead { error, .. } => Some(error),
             Self::ProfilesParse { error, .. } => Some(error),
             Self::PortalFile { error, .. } => Some(error),

@@ -596,6 +596,7 @@ fn settings_commands_change_the_files_and_undo() {
             "appearance.theme",
             "log.filter",
             "game.folder",
+            "game.module",
             "agent.profile",
             "agent.tool_permissions",
             "agent.external",

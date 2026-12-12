@@ -13,6 +13,7 @@ use qc_project::MemoryLoader;
 use qs_commands::{Registry, Session};
 use serde_json::json;
 
+use crate::tools::COMPILE;
 use crate::{
     BUILD_PROJECT, CHECK_PROJECT, Config, Dialect, Gravity, ModuleBuilt, OPEN_PROJECT, PlaceForm,
     Reported, Workbench, WorkbenchError, register,
@@ -644,15 +645,15 @@ fn compile_builds_the_module_named() {
             .map(|module| module["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    let every = session.execute(crate::tools::COMPILE, json!({})).unwrap();
+    let every = session.execute(COMPILE, json!({})).unwrap();
     assert_eq!(built(every), names);
     let second = &names[1];
     let one = session
-        .execute(crate::tools::COMPILE, json!({ "module": second }))
+        .execute(COMPILE, json!({ "module": second }))
         .unwrap();
-    assert_eq!(built(one), [second.clone()]);
+    assert_eq!(built(one), std::slice::from_ref(second));
     let refused = session
-        .execute(crate::tools::COMPILE, json!({ "module": "nope" }))
+        .execute(COMPILE, json!({ "module": "nope" }))
         .unwrap_err()
         .to_string();
     assert!(

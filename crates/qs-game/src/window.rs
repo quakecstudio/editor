@@ -86,6 +86,9 @@ const DEPTH_BITS: u8 = 32;
 const TRIANGLE_CORNERS: usize = 3;
 /// The longest frame the view steps by, in seconds, as `Host_FilterTime`'s longest (CLIENT-11.1).
 const LONGEST_VIEW_FRAME: f32 = 0.1;
+/// The shortest frame, in seconds, the title's frame rate is figured from (L-145): a frame
+/// measured as taking no time is not counted as infinitely fast.
+const SHORTEST_FRAME: f32 = 1e-3;
 /// The benchmark's turn, in degrees a second.
 const BENCHMARK_TURN: f32 = 30.0;
 
@@ -737,7 +740,7 @@ impl Viewer {
                 entities,
                 // The eye: the client's in play, the free camera's with `--fly`.
                 eye: self.eye,
-                fps: 1.0 / seconds.max(1e-3),
+                fps: 1.0 / seconds.max(SHORTEST_FRAME),
             };
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(
                 self.stats.title(&self.map, &figures),

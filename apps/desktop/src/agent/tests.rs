@@ -19,6 +19,7 @@ use super::{AgentAction, AgentPanel, ThreadIndex};
 use crate::App;
 use crate::shell::Shell;
 use crate::strings::Text;
+use crate::theme::{Mode, Theme};
 
 /// A model that waits for its first reply from the test, then answers with the replies the
 /// test has sent, and once they run out with the last one again (the run asks again while
@@ -556,7 +557,7 @@ fn disabled(now: &'static Met) -> [bool; 3] {
     use egui_kittest::kittest::{NodeT as _, Queryable as _};
     let mut panel = AgentPanel::new(Box::new(|_config| Err("no model".to_owned())));
     panel.set_config(ProviderConfig::new(ProviderKind::Ollama, "local"));
-    let theme = crate::theme::Theme::load(crate::theme::Mode::Dark).unwrap();
+    let theme = Theme::load(Mode::Dark).unwrap();
     let mut harness = theme.harness().build_ui_state(
         move |ui, panel: &mut AgentPanel| {
             let _asked = panel.ui(ui, &theme, (&[], now));

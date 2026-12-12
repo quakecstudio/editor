@@ -9978,7 +9978,7 @@ Parameters:
   "properties": {
     "module": {
       "default": null,
-      "description": "The module to compile alone; every module when absent (L-152).",
+      "description": "The module to compile alone (L-152); every module when absent.",
       "type": [
         "string",
         "null"

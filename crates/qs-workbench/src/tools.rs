@@ -236,6 +236,48 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
             .map(|(name, file)| FunctionFound { name, file })
             .collect()
     }
+
+    /// The module Play builds and runs, when one was chosen (L-152).
+    #[must_use]
+    pub fn module(&self) -> Option<&str> {
+        self.module.as_deref()
+    }
+
+    /// The names of the open project's modules, in the order declared.
+    #[must_use]
+    pub fn module_names(&self) -> Vec<String> {
+        self.host.module_names().map(str::to_owned).collect()
+    }
+
+    /// Chooses `module` as the one Play builds and runs, or none (L-152).
+    ///
+    /// # Errors
+    ///
+    /// [`WorkbenchError::NoProject`] with no project open, and
+    /// [`WorkbenchError::UnknownModule`] when it has no module of that name.
+    pub fn choose_module(&mut self, module: Option<String>) -> Result<(), WorkbenchError> {
+        if self.root().is_none() {
+            return Err(WorkbenchError::NoProject);
+        }
+        if let Some(name) = &module {
+            self.known_module(name)?;
+        }
+        self.module = module;
+        Ok(())
+    }
+
+    /// `Ok` when the open project has a module called `name`.
+    pub(crate) fn known_module(&self, name: &str) -> Result<(), WorkbenchError> {
+        let modules = self.module_names();
+        if modules.iter().any(|module| module == name) {
+            Ok(())
+        } else {
+            Err(WorkbenchError::UnknownModule {
+                name: name.to_owned(),
+                modules,
+            })
+        }
+    }
 }
 
 /// `project.files`: the open project's files.
@@ -351,7 +393,7 @@ impl Compiled {
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CompileParams {
-    /// The module to compile alone; every module when absent (L-152).
+    /// The module to compile alone (L-152); every module when absent.
     #[serde(default)]
     pub module: Option<String>,
 }
@@ -363,50 +405,6 @@ pub struct ChooseModuleParams {
     /// The module Play builds and runs; the first that builds when absent.
     #[serde(default)]
     pub module: Option<String>,
-}
-
-impl<L: qc_project::Loader> crate::Workbench<L> {
-    /// The module Play builds and runs, when one was chosen (L-152).
-    #[must_use]
-    pub fn module(&self) -> Option<&str> {
-        self.module.as_deref()
-    }
-
-    /// The names of the open project's modules, in the order declared.
-    #[must_use]
-    pub fn module_names(&self) -> Vec<String> {
-        self.host.module_names().map(str::to_owned).collect()
-    }
-
-    /// Chooses `module` as the one Play builds and runs, or none (L-152).
-    ///
-    /// # Errors
-    ///
-    /// [`WorkbenchError::NoProject`] with no project open, and
-    /// [`WorkbenchError::UnknownModule`] when it has no module of that name.
-    pub fn choose_module(&mut self, module: Option<String>) -> Result<(), WorkbenchError> {
-        if self.root().is_none() {
-            return Err(WorkbenchError::NoProject);
-        }
-        if let Some(name) = &module {
-            self.known_module(name)?;
-        }
-        self.module = module;
-        Ok(())
-    }
-
-    /// `Ok` when the open project has a module called `name`.
-    pub(crate) fn known_module(&self, name: &str) -> Result<(), WorkbenchError> {
-        let modules = self.module_names();
-        if modules.iter().any(|module| module == name) {
-            Ok(())
-        } else {
-            Err(WorkbenchError::UnknownModule {
-                name: name.to_owned(),
-                modules,
-            })
-        }
-    }
 }
 
 /// `project.choose_module`: chooses the module Play builds and runs (L-152).

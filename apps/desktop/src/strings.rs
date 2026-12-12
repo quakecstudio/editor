@@ -567,9 +567,7 @@ pub enum Text {
     NewProjectTitle,
     /// The heading over the recent projects.
     RecentProjects,
-    /// The button that takes a project off the recent projects (L-143).
-    ForgetRecent,
-    /// What that button's tooltip says.
+    /// The tooltip of the button that takes a project off the recent projects (L-143).
     ForgetRecentHelp,
     /// The toolbar's choice of the module Play builds and runs (L-152).
     PlayModule,
@@ -1353,7 +1351,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 657] = [
+    pub const ALL: [Self; 656] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1562,7 +1560,6 @@ impl Text {
         Self::NewProjectChoose,
         Self::NewProjectTitle,
         Self::RecentProjects,
-        Self::ForgetRecent,
         Self::ForgetRecentHelp,
         Self::PlayModule,
         Self::PlayModuleHint,
@@ -2289,7 +2286,6 @@ impl Text {
             Self::NewProjectChoose => "Choose Folder\u{2026}",
             Self::NewProjectTitle => "Name the new project's folder",
             Self::RecentProjects => "Recent projects",
-            Self::ForgetRecent => "\u{d7}",
             Self::ForgetRecentHelp => "Remove from recent projects",
             Self::PlayModule => "Module",
             Self::PlayModuleHint => "The module Play builds and runs",
