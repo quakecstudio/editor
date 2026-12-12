@@ -67,8 +67,8 @@ pub use groups::{
 };
 pub use inspect::{EntityInfo, InspectParams, MapInspected, RoomInfo, RoomShape};
 pub use issues::{
-    MAP_FIX, MAP_ISSUES, MAP_SEARCH, MapFixParams, MapFound, MapIssue, MapIssues, MapSearchParams,
-    QuickFix,
+    ADD_A_WAD, MAP_FIX, MAP_ISSUES, MAP_SEARCH, MapFixParams, MapFound, MapIssue, MapIssues,
+    MapSearchParams, NO_WORLD_BRUSHES, QuickFix,
 };
 pub use links::{LinkParams, MAP_LINK};
 pub use live::LiveChange;
@@ -110,6 +110,7 @@ mod query;
 mod report;
 mod review;
 mod shapes;
+pub mod solid;
 mod store;
 mod survey;
 pub mod texture_import;
@@ -1213,23 +1214,48 @@ impl<C: HasMap + 'static> Command<C> for MapSelect {
 /// `map.place_entity`.
 struct MapPlace;
 
+/// What `map.place_entity` answers.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Placed {
+    /// The entity placed, by its place in the file.
+    pub entity: Option<EntityIndex>,
+    /// When its class's box is in a solid brush there, what is wrong and the nearest place out
+    /// of it (START-4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_solid: Option<solid::InSolid>,
+}
+
 impl<C: HasMap + 'static> Command<C> for MapPlace {
     const ID: &'static str = MAP_PLACE;
     const SOURCES: &'static [(&'static str, ValueSource)] =
         &[("classname", ValueSource::Classnames)];
     const SUMMARY: &'static str = "Places a point entity of a classname at an origin in the \
-        open map, with the keys given, and selects it.";
+        open map, with the keys given, and selects it; it says when the class's box is in a \
+        solid brush there, with the nearest place out of it.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = PlaceParams;
-    type Output = MapEdited;
+    type Output = Placed;
     type Error = MapEditError;
 
     fn run(
         &self,
         context: &mut C,
         params: PlaceParams,
-    ) -> Result<Outcome<MapEdited, C>, MapEditError> {
+    ) -> Result<Outcome<Placed, C>, MapEditError> {
+        let size = context
+            .map_project()
+            .entity_class(&params.classname)
+            .and_then(|class| class.size)
+            .map(|[min, max]| solid::BoxSize::new(min.map(f64::from), max.map(f64::from)));
+        let mut in_solid = None;
         let (entity, step) = edit_map(context, |document| {
+            if let Some(size) = size {
+                in_solid = solid::Solids::of(&document.file).in_solid(
+                    &params.classname,
+                    size,
+                    params.origin,
+                );
+            }
             let mut entity = Entity::new();
             let origin = origin_text(params.origin);
             let mut pairs = vec![
@@ -1248,8 +1274,9 @@ impl<C: HasMap + 'static> Command<C> for MapPlace {
             Ok(index)
         })?;
         Ok(Outcome::undoable(
-            MapEdited {
+            Placed {
                 entity: Some(entity),
+                in_solid,
             },
             step,
         ))

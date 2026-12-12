@@ -404,3 +404,86 @@ fn the_workbench_s_check_reaches_map_issues_for_a_class() {
         }
     );
 }
+
+// No spec statement: L-139: map.check of the open map checks it as the map view holds it, an
+// entity placed and not saved included, and map.issues lists the same unknown class
+#[test]
+fn checking_the_open_map_reads_its_unsaved_edits() {
+    let (mut session, _) = keep_issues("unsaved", "");
+    let path = session
+        .context()
+        .workbench
+        .map()
+        .unwrap()
+        .path()
+        .to_path_buf();
+    session
+        .execute(
+            qs_map_edit::MAP_PLACE,
+            json!({ "classname": "not_a_thing", "origin": [0, 64, 24] }),
+        )
+        .unwrap();
+    let checked = session.execute(MAP_CHECK, json!({ "path": path })).unwrap();
+    let said = checked["diagnostics"].to_string();
+    assert!(said.contains("not_a_thing"), "{said}");
+    assert!(
+        map_issues(&mut session)
+            .iter()
+            .any(|issue| issue.message.contains("not_a_thing")),
+    );
+    // A map not open is read from its file.
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(!saved.contains("not_a_thing"));
+}
+
+// No spec statement: L-138: map.check says a world with brushes names no WAD with the command
+// that names one, and says nothing of it for a world with no brushes, which uses no texture
+#[test]
+fn no_wad_is_said_with_its_remedy_and_only_for_a_textured_map() {
+    let (dir, mut session) = project("no-wad");
+    let bare = dir.join("maps/bare.map");
+    std::fs::write(&bare, "{\n\"classname\" \"worldspawn\"\n}\n").unwrap();
+    let checked = session.execute(MAP_CHECK, json!({ "path": bare })).unwrap();
+    assert_eq!(checked["diagnostics"], json!([]));
+    let floor = "{\n( -128 0 0 ) ( -128 1 0 ) ( -128 0 1 ) wall 0 0 0 1 1\n\
+        ( 128 0 0 ) ( 128 0 1 ) ( 128 1 0 ) wall 0 0 0 1 1\n\
+        ( 0 -128 0 ) ( 0 -128 1 ) ( 1 -128 0 ) wall 0 0 0 1 1\n\
+        ( 0 128 0 ) ( 1 128 0 ) ( 0 128 1 ) wall 0 0 0 1 1\n\
+        ( 0 0 -16 ) ( 1 0 -16 ) ( 0 1 -16 ) wall 0 0 0 1 1\n\
+        ( 0 0 0 ) ( 0 1 0 ) ( 1 0 0 ) wall 0 0 0 1 1\n}\n";
+    let built = dir.join("maps/built.map");
+    std::fs::write(
+        &built,
+        format!("{{\n\"classname\" \"worldspawn\"\n{floor}}}\n"),
+    )
+    .unwrap();
+    let checked = session
+        .execute(MAP_CHECK, json!({ "path": built }))
+        .unwrap();
+    assert_eq!(
+        checked["diagnostics"][0]["message"],
+        format!("the world names no WAD: {}", qs_map_edit::ADD_A_WAD)
+    );
+}
+
+// spec START-4.1, START-4.2: through the workbench, map.issues finds a monster whose class's box,
+// from the project's QuakeC, is in the floor, and map.apply_fix moves it up out of it; a player
+// start is left to its own check
+#[test]
+fn an_entity_in_solid_is_an_issue_with_a_way_out() {
+    let ogre = "{\n\"classname\" \"monster_ogre\"\n\"origin\" \"0 64 0\"\n}\n";
+    let (mut session, issues) = keep_issues("in-solid", ogre);
+    let stuck: Vec<_> = issues
+        .iter()
+        .filter(|issue| issue.message.contains("box is in a solid brush"))
+        .collect();
+    assert_eq!(stuck.len(), 1, "{issues:?}");
+    assert_eq!(stuck[0].entity, Some(EntityIndex::new(2)));
+    assert_eq!(
+        fixed(&mut session, &issues, "monster_ogre's box"),
+        QuickFix::MoveTo {
+            entity: EntityIndex::new(2),
+            origin: [0.0, 64.0, 24.0],
+        }
+    );
+}

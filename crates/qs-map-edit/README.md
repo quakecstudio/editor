@@ -10,7 +10,8 @@ Map editing (P6-40): the open map and the map commands that need no QuakeC, move
   `cargo xtask layers` checks it.
 - **Decision:** plan requirement ARCH-1 and the P6-40 refactor (#941); not engine behaviour.
 - **Spec sections:** its tests cite MAP-6, MAP-9 to MAP-13 and MAP-15
-  ([`map.md`](../../docs/spec/map.md)), WAD-6 to WAD-8 and BSP-19.
+  ([`map.md`](../../docs/spec/map.md)), WAD-6 to WAD-8, BSP-19 and START-4
+  ([`starts.md`](../../docs/spec/starts.md)).
 - **Shipped:** yes.
 
 ## Prior art

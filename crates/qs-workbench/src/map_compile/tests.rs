@@ -885,3 +885,32 @@ fn the_report_counts_each_lump() {
     // A compile does not light or vis the map.
     assert_eq!((lumps.lighting, lumps.visibility), (0, 0));
 }
+
+// No spec statement: L-137: a world with no brushes is refused by map.find_leaks, map.compile and
+// map.play_from_here for that reason, not called sealed and not left to fail in light
+#[test]
+fn a_world_with_no_brushes_is_refused_as_such() {
+    let dir = std::env::temp_dir().join(format!("qs-wb-no-brushes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("room.map");
+    std::fs::write(
+        &path,
+        "{\n\"classname\" \"worldspawn\"\n}\n\
+         {\n\"classname\" \"info_player_start\"\n\"origin\" \"0 0 24\"\n}\n\
+         {\n\"classname\" \"monster_ogre\"\n\"origin\" \"64 0 24\"\n}\n",
+    )
+    .unwrap();
+    let mut session = open(&path);
+    for (id, params) in [
+        (MAP_LEAKS, json!({})),
+        (MAP_COMPILE, json!({})),
+        (super::MAP_PLAY_FROM_HERE, json!({ "eye": [0, 0, 48] })),
+    ] {
+        let error = session.execute(id, params).unwrap_err();
+        assert!(
+            error.to_string().contains(qs_map_edit::NO_WORLD_BRUSHES),
+            "{id}: {error}"
+        );
+    }
+    assert!(!path.with_extension("bsp").exists(), "nothing was compiled");
+}

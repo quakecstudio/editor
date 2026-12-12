@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use qc_entities::{EntitySchema, MapDiagnosticKind};
 use qc_project::ModuleKind;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
-use qs_map::MapFile;
+use qs_map::{DiagnosticKind, Entity, MapFile};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -19,8 +19,9 @@ use crate::editing::{Change, Source};
 use crate::editing::{Saved, TextStep};
 use crate::entity_classes::class_info;
 use crate::map_budget::BudgetKey;
+use crate::map_starts::ClassBoxes;
 use crate::{EntityCheck, EntityProblem, HasWorkbench, MapProject, Workbench, WorkbenchError};
-use qs_map_edit::{ClassInfo, EntityIndex, QuickFix};
+use qs_map_edit::{ADD_A_WAD, ClassInfo, EntityIndex, QuickFix};
 
 /// The id of `map.check`.
 pub(crate) const MAP_CHECK: &str = "map.check";
@@ -124,10 +125,16 @@ impl<L: crate::Loader> MapProject for Workbench<L> {
         // FIRE-5.3: what `map.logic_issues` last found, while the map and the sources are the same.
         let logic = self.logic.clone();
         let sources = self.source_key();
+        // START-4: the boxes of the project's classes, for the entities in solid.
+        let boxes = match self.server_entities() {
+            Ok(entities) => ClassBoxes::of(&entities.classes),
+            Err(_) => ClassBoxes::default(),
+        };
         Some(Box::new(move |map| {
             let text = map.to_bytes();
             let mut problems = entity_problems(&schema, map);
             problems.extend(game.start_problems(map));
+            problems.extend(boxes.problems(map));
             problems.extend(logic.problems(&text, sources));
             problems.extend(playable.problems(&text));
             problems.extend(budget_problems(&text));
@@ -204,8 +211,16 @@ impl<L: crate::Loader> Workbench<L> {
         Ok(schema)
     }
 
-    /// The map at `path` as its editor holds it, else as on disk.
+    /// The map at `path` as its editor holds it: the map view's, unsaved edits included, when
+    /// it is the open map (L-139), else the text editor's, else as on disk.
     fn map_file(&mut self, path: &Path) -> Result<MapFile, WorkbenchError> {
+        let in_project = self.root().map(|root| root.join(path));
+        if let Some(document) = self.map()
+            && (document.path() == path || in_project.as_deref() == Some(document.path()))
+            && let qs_map_edit::MapSource::Map = document.source()
+        {
+            return Ok(document.file().clone());
+        }
         let text = self.text(path).ok_or_else(|| WorkbenchError::NoFile {
             path: path.to_path_buf(),
         })?;
@@ -224,15 +239,23 @@ impl<L: crate::Loader> Workbench<L> {
     pub(crate) fn check_map(&mut self, path: &Path) -> Result<Vec<MapProblem>, WorkbenchError> {
         let schema = self.entity_schema()?;
         let map = self.map_file(path)?;
-        let mut problems: Vec<MapProblem> = map
-            .check()
-            .into_iter()
-            .map(|d| MapProblem {
+        // L-138: a map with no brushes uses no texture, so it needs no WAD yet.
+        let textured = map.entities.iter().any(Entity::has_brushes);
+        let mut problems: Vec<MapProblem> = Vec::new();
+        for d in map.check() {
+            let message = if d.kind != DiagnosticKind::NoWad {
+                d.kind.to_string()
+            } else if textured {
+                format!("{}: {ADD_A_WAD}", d.kind)
+            } else {
+                continue;
+            };
+            problems.push(MapProblem {
                 line: d.line,
-                message: d.kind.to_string(),
+                message,
                 suggestion: None,
-            })
-            .collect();
+            });
+        }
         for d in schema.check(&map) {
             let suggestion = match &d.kind {
                 MapDiagnosticKind::UnknownClass { suggestion, .. }
@@ -311,9 +334,10 @@ impl<C: HasWorkbench + 'static> Command<C> for MapCheck {
     const SUMMARY: &'static str = "Checks a .map: what id's qbsp and ericw-tools read \
         otherwise, and its entities against the project's server QuakeC as the engine reads \
         them: unknown classnames and keys with the closest name, values their field cannot \
-        read, and targets and targetnames nothing matches. It reads the file alone, so it \
-        says a world that names no WAD is one as id's qbsp does; map.issues and map.find_leaks say \
-        whether a texture of the open map is missing.";
+        read, and targets and targetnames nothing matches. The open map is checked as the map \
+        view holds it, unsaved edits included. It says a world with brushes that names no WAD \
+        is one as id's qbsp does; map.issues and map.find_leaks say whether a texture of the \
+        open map is missing.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = MapCheckParams;
     type Output = MapChecked;
