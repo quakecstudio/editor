@@ -8,8 +8,8 @@ server stays id-exact.
 - **Layer:** L4 bridges (`layers.toml`). It depends on `qs-sim` and `qs-map-gen` (L4), and
   `qc-progs`, `qc-vm` and `qs-bsp` (L0 and L1); its tests compile maps with `qs-map` and
   `qs-map-bsp`.
-- **Spec:** [`docs/spec/bots.md`](../../docs/spec/bots.md), BOT-2 to BOT-9, this project's
-  design; BOT-1 is `qs-sim`'s.
+- **Spec:** [`docs/spec/bots.md`](../../docs/spec/bots.md), BOT-2 to BOT-9 and BOT-10.3 to
+  BOT-10.7, Hexen II's bots, this project's design; BOT-1, BOT-10.1 and BOT-10.2 are `qs-sim`'s.
 - **Shipped:** yes, in the preview host (`qs-game`) and `scenario.run` (`qs-workbench`).
 
 ## Public shape
@@ -24,5 +24,7 @@ server stays id-exact.
 - `Mind::decide(view, graph, weapons)`: one bot's move from what it sees (`View`): the foe it
   fights (BOT-3), the goal it needs most weighed by the route's length (`choose`, over
   `item_need` and `follow_need` inside the crate, BOT-4), its aim at its skill (`Aim`, BOT-5), the weapon it holds
-  (`Weapons`, id's by default, BOT-6), its moves along the route (BOT-7), and fire pressed in
+  (`Weapons`, id's by default, Hexen II's per class with `Weapons::hexen2`, and a game's own with
+  `Weapons::of`, BOT-6, BOT-10.3), the chase of its foe with a blade or a fist in hand (`Reach`,
+  BOT-6.4), the health flask a hurt Hexen II bot drinks (BOT-10.5), its moves along the route (BOT-7), and fire pressed in
   turn to respawn (BOT-3.3). Each bot's random numbers are its own (`BotRng`, BOT-8).

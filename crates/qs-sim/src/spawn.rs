@@ -810,11 +810,47 @@ const H2_SPAWNFLAG_NOT_COOP: i32 = 0x10000;
 /// `SPAWNFLAG_NOT_SINGLE`.
 const H2_SPAWNFLAG_NOT_SINGLE: i32 = 0x20000;
 
+/// The original game's four classes in the turn the preview host gives them out (H2-29.2).
+const IN_TURN: [PlayerClass; 4] = [
+    PlayerClass::PALADIN,
+    PlayerClass::CRUSADER,
+    PlayerClass::NECROMANCER,
+    PlayerClass::ASSASSIN,
+];
+
 impl PlayerClass {
+    /// The Paladin, 1.
+    pub const PALADIN: Self = Self(CLASS_PALADIN);
+    /// The Crusader, 2.
+    pub const CRUSADER: Self = Self(CLASS_CLERIC);
+    /// The Necromancer, 3.
+    pub const NECROMANCER: Self = Self(CLASS_NECROMANCER);
+    /// The Assassin, 4.
+    pub const ASSASSIN: Self = Self(CLASS_THEIF);
+
     /// The class `cl_playerclass.integer` names.
     #[must_use]
     pub const fn new(number: i32) -> Self {
         Self(number)
+    }
+
+    /// Its number, as `playerclass %i` sends it.
+    #[must_use]
+    pub const fn number(self) -> i32 {
+        self.0
+    }
+
+    /// The class `places` after this one in turn, Paladin, Crusader, Necromancer, Assassin and
+    /// the Paladin again (H2-29.2): a number that is none of the four, the Demoness's among
+    /// them, counts as the Paladin.
+    #[must_use]
+    pub fn in_turn(self, places: usize) -> Self {
+        let at = IN_TURN.iter().position(|&class| class == self).unwrap_or(0);
+        let next = at
+            .wrapping_add(places)
+            .checked_rem(IN_TURN.len())
+            .unwrap_or(0);
+        IN_TURN.get(next).copied().unwrap_or(Self::PALADIN)
     }
 
     /// The flag that keeps an entity from this class's single player game, as the `switch`

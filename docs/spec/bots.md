@@ -10,7 +10,8 @@ own player QuakeC plays it and the server stays id-exact. The prior art is Quake
 bot library (navigation areas, goals weighted by item, aim and combat apart from moving); the
 Reaper Bot and Frogbot are bots written in QuakeC. Implemented by `qs-sim` (the slots and the
 console, BOT-1), `qs-map-gen` (the graph, BOT-2), `qs-bots` (the mind, BOT-3 to BOT-8) and
-`qs-game` and `qs-workbench` (the host and the commands, BOT-9).
+`qs-game` and `qs-workbench` (the host and the commands, BOT-9). BOT-10 is what differs for
+Hexen II's bots.
 
 The QuakeC values a bot reads are id's, from
 id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73 `qcc/v101qc/defs.qc`:
@@ -138,6 +139,9 @@ opens them.
 - **BOT-4.5** An item a bot comes within 48 units of across, and 48 up or down, is passed over
   as a goal for ten seconds, so that one it cannot take, as a weapon it holds in coop, does
   not hold it there.
+- **BOT-4.6** An item a bot goes for and is stuck short of, when it has moved less than 32
+  units in two seconds (BOT-4.1), is passed over as a goal for ten seconds, as one it reached
+  is (BOT-4.5), so that one it cannot reach, as behind a window, does not hold it there.
 
 ## BOT-5 Aim
 
@@ -176,6 +180,19 @@ cell).
   discharges: `W_FireLightning` (`weapons.qc`) has "`// explode if under water`" and "`if
   (self.waterlevel > 1) { T_RadiusDamage (self, self, 35*self.ammo_cells, world);`", so a bot
   with a `waterlevel` above 1 does not hold one that discharges.
+- **BOT-6.4** A weapon of the table says how far it strikes: from afar, or only within reach of
+  its holder. id's axe strikes within reach: `W_FireAxe` traces
+  "`traceline (source, source + v_forward*64, FALSE, self);`", and so do Hexen II's first weapon
+  of each class and the Paladin's second (BOT-10.3): `gauntlet_fire`, `vorpal_melee`,
+  `sickle_fire` and `fire_punchdagger` each trace "`source + v_forward*64`", and the
+  Crusader's warhammer strikes with `warhammer_fire`'s "`v_forward*64*self.scale`". A bot whose
+  weapon in hand strikes only within reach chases the foe it fights: its goal is the foe, its
+  route the graph's to the foe's place, chosen afresh every half second and when it starts or
+  stops chasing or chases another; with no route to the foe it chooses as BOT-4.1 says, once
+  for that foe; once the foe is within 128 units across, twice the reach,
+  and a step, 18, up or down, it runs straight at it from where it looks in place of walking
+  its route. With a weapon that strikes from afar, or with no foe, it chooses its goals as
+  BOT-4.1 says; with no graph it stands (BOT-7.2).
 
 ## BOT-7 How a bot moves
 
@@ -223,3 +240,57 @@ cell).
   the last level's bots in only once it is loaded again to its end, after the player.
 - **BOT-9.5** After the map is swapped for a new build of it in play (BRIDGE-4.14), the host
   makes the bots' graph again from the new map, and the bots route along it once it is made.
+
+## BOT-10 Hexen II's bots
+
+**Source:** this design, over Hexen II's game code at
+`sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`: `gamecode/hc/h2/constant.hc`,
+`entity.hc`, `weapons.hc` (`W_ChangeWeapon`, `W_CheckNoAmmo`), `items.hc`, `wp_art.hc`,
+`artifact.hc`, `impulse.hc` (`ImpulseCommands`) and `invntory.hc` (`Inventory_Quick`).
+
+A Hexen II bot is brought in, sees, routes, aims and moves as a Quake bot does (BOT-1 to BOT-9);
+what differs is its class, what it reads of a player, its weapons, its goals and its inventory.
+Hexen II's `FL_CLIENT` 8, `FL_MONSTER` 32, `SOLID_TRIGGER` 1 and `DEAD_NO` 0 are Quake's.
+
+- **BOT-10.1** A Hexen II bot sends "`playerclass %i\n`" between its `name` and `color`, as
+  `CL_SignonReply` does (H2-29.1), with the class of its slot in turn (H2-29.2).
+- **BOT-10.2** A Hexen II bot's mind reads, besides BOT-1.6, a player's `playerclass`,
+  `bluemana`, `greenmana`, `max_mana`, `max_health`, `cnt_h_boost`, `flags2` and its four
+  armour pieces `armor_amulet`, `armor_bracer`, `armor_breastplate` and `armor_helmet`, of the
+  client edicts, 1 to `maxclients`, alone.
+- **BOT-10.3** Its weapons are its class's four, best first, each selected by its impulse,
+  `W_ChangeWeapon`'s 4, 3, 2 and 1, and held when it holds the weapon's bit, `IT_WEAPON4` 4,
+  `IT_WEAPON3` 2, `IT_WEAPON2` 1 or `IT_WEAPON1` 4096, and the mana `W_CheckNoAmmo` asks of its
+  class without the Tome of Power: the Paladin's second weapon none, its third 2 green, its
+  fourth 2 of each; the Crusader's 1 blue, 8 green, 2 of each; the Necromancer's 2 blue,
+  1 green, 8 of each; the Assassin's 3 blue, 3 green, 1 of each. The first weapon needs none.
+- **BOT-10.4** It needs: `item_health` as much as its `max_health` is above its `health`; an
+  armour piece, 30, when that piece is 0; `item_mana_blue`, `item_mana_green` and
+  `item_mana_both` as Quake's ammunition boxes are needed (BOT-4.2), low below half its
+  `max_mana`, a box of one mana refilling a weapon that fires with both and a box of both a
+  weapon that fires with either; `wp_weapon2` and `wp_weapon3`, 50 and 70, and
+  `wp_weapon4_head` and `wp_weapon4_staff`, 100, when it does not hold the weapon, and 5 when
+  it does or carries the pickup's own bit, which `weapon_touch` refuses in coop ("`if
+  (other.items&self.items) return;`"): the head's "`self.items=IT_WEAPON4_1;`" 16, the staff's
+  "`self.items=IT_WEAPON4_2;`" 32; and the flask, `art_HealthBoost`, 60, as Quake's powerups,
+  while it carries fewer than `artifact_touch` takes ("`if ((other.cnt_h_boost + 1) >
+  30||(other.playerclass!=CLASS_CRUSADER&&other.cnt_h_boost + 1 > 15))`"), 30 for the
+  Crusader and 15 for the rest. It needs no other artifact, since it uses none (BOT-10.5).
+- **BOT-10.5** A bot whose `health` is below half its `max_health` with a flask, `cnt_h_boost`
+  above 0, drinks it: it sends impulse 101, which `ImpulseCommands` passes to
+  "`Inventory_Quick(self.impulse - 99)`", `INV_HP_BOOST` 2, at most once every half second, the
+  impulse's time apart (BOT-6.2), and before a change of weapon; not when it is held by chains,
+  `flags2` with `FL_CHAINED` 2048, as `UseInventoryItem` refuses it then
+  ("`if(self.flags2&FL_CHAINED&&self.inventory!=INV_TELEPORT&&self.inventory!=INV_BLAST)
+  return;`").
+- **BOT-10.6** The graph is read from the map in its game's format (`World::bsp_format`):
+  Hexen II's models have eight hull head nodes (H2-10.1), so a Hexen II map read as Quake's, or
+  a Quake map read as Hexen II's, fails, and its bots would stand where they are (BOT-7.2). Its
+  entities are the ones the world's spawn keeps (`World::inhibit`, BOT-2.1): Hexen II's by its
+  own flags (H2-13.8), Quake's and QuakeWorld's by theirs.
+- **BOT-10.7** A bot measures where it stands against its graph (BOT-4.1 to BOT-4.4) from its
+  feet: its `absmin` height and the 1 `SV_LinkEdict` takes off it ("`ent->v.absmin[2] -= 1;`"),
+  and 24 above them, where a Quake player's origin is and the graph's places are. A Hexen II
+  player's box starts at its origin, "`setsize (self, '-16 -16 0', '16 16 56');`"
+  (`PutClientInServer`), so its origin is 24 below the places it stands on; a Quake player's
+  origin is where it stands.

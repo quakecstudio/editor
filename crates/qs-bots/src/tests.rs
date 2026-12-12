@@ -9,14 +9,18 @@
     reason = "test code: a failed unwrap or index is a failed test, and the values are exact"
 )]
 
-use qs_bsp::{Bsp, BspLoader};
+use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_map_gen::playable::{Ground, Moves, Skill};
-use qs_sim::spawn::Deathmatch;
+use qs_sim::spawn::{Deathmatch, Inhibit};
 use qs_sim::{Body, BotSkill, ClientId, UserCmd};
 
 use crate::aim::{FIRE_CONE, angle_between};
-use crate::{Aim, Ammo, BotRng, Bots, Mind, Mode, View, Weapons, choose, follow_need};
+use crate::{
+    Aim, Ammo, BotRng, Bots, Graph, Mind, Mode, Reach, View, Weapons, choose, follow_need,
+};
+
+mod hexen2;
 
 /// A frame of 1/72 of a second.
 const FRAME: f64 = 1.0 / 72.0;
@@ -145,7 +149,7 @@ fn a_route_passes_a_door_and_rides_a_lift() {
     let end = points.last().unwrap();
     assert!(end[0] > 320.0 && end[2] > 128.0, "{end:?}");
     assert!(route.length() > 800.0);
-    let graph = Bots::graph_of(&bsp_bytes, Deathmatch::Off).unwrap();
+    let graph = Bots::graph_of(&bsp_bytes, BspFormat::Quake, quake(Deathmatch::Off)).unwrap();
     let start = graph.nearest([-400.0, 0.0, 24.0]).unwrap();
     let alone = graph.route(start, start).unwrap();
     assert_eq!(alone.points().len(), 1);
@@ -156,7 +160,12 @@ fn a_route_passes_a_door_and_rides_a_lift() {
 // its height, and a point off the graph still finds the nearest of all
 #[test]
 fn a_points_place_is_the_nearest() {
-    let graph = Bots::graph_of(&compiled(&lift_and_door()), Deathmatch::Off).unwrap();
+    let graph = Bots::graph_of(
+        &compiled(&lift_and_door()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
     let low = graph.nearest([-200.0, 0.0, 24.0]).unwrap();
     let point = graph.point(low).unwrap();
     assert!(
@@ -174,8 +183,8 @@ fn a_points_place_is_the_nearest() {
 #[test]
 fn the_graph_starts_from_the_spawns() {
     let bsp_bytes = compiled(&lift_and_door());
-    let dm = Bots::graph_of(&bsp_bytes, Deathmatch::On).unwrap();
-    let sp = Bots::graph_of(&bsp_bytes, Deathmatch::Off).unwrap();
+    let dm = Bots::graph_of(&bsp_bytes, BspFormat::Quake, quake(Deathmatch::On)).unwrap();
+    let sp = Bots::graph_of(&bsp_bytes, BspFormat::Quake, quake(Deathmatch::Off)).unwrap();
     assert!(dm.len() >= sp.len());
     let high = dm.nearest([448.0, 0.0, 152.0]).unwrap();
     let low = dm.nearest([-400.0, 0.0, 24.0]).unwrap();
@@ -183,7 +192,15 @@ fn the_graph_starts_from_the_spawns() {
         dm.route(high, low).is_some(),
         "the high floor falls back down"
     );
-    assert!(Bots::graph_of(b"not a bsp", Deathmatch::Off).is_err());
+    assert!(Bots::graph_of(b"not a bsp", BspFormat::Quake, quake(Deathmatch::Off)).is_err());
+}
+
+/// Quake's rule for what a map's spawn frees, at normal skill.
+const fn quake(deathmatch: Deathmatch) -> Inhibit {
+    Inhibit::Quake {
+        deathmatch,
+        skill: 1,
+    }
 }
 
 /// A living client's edict `n` at `origin`, looking east, with the shotgun and the axe.
@@ -211,6 +228,7 @@ fn body(n: usize, origin: [f32; 3]) -> Body {
         team: 0.0,
         modelindex: 1.0,
         waterlevel: 0.0,
+        hexen2: None,
     }
 }
 
@@ -285,7 +303,7 @@ fn each_kind_of_need_is_weighed() {
     };
     assert_eq!(weapons.item_need(&me, &taken), 0.0, "picked up");
     assert_eq!(Ammo::of_box(b"item_spikes"), Some(Ammo::Nails));
-    assert_eq!(Ammo::Nails.most(), 200.0);
+    assert_eq!(Ammo::Nails.most(&body(2, [0.0; 3])), 200.0);
 }
 
 // spec BOT-4.1: the goal of the greatest need over one plus its route's length over 256, none
@@ -546,7 +564,12 @@ fn a_bot_runs_along_its_route() {
         &Weapons::id(),
     );
     assert_eq!((still.forward, still.side), (0.0, 0.0));
-    let graph = Bots::graph_of(&compiled(&lift_and_door()), Deathmatch::Off).unwrap();
+    let graph = Bots::graph_of(
+        &compiled(&lift_and_door()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
     let rocket = Body {
         origin: [-100.0, 0.0, 0.0],
         ..item(9, "weapon_rocketlauncher")
@@ -561,6 +584,124 @@ fn a_bot_runs_along_its_route() {
     let speed = cmd.forward.hypot(cmd.side);
     assert!((speed - 400.0).abs() < 0.5, "{cmd:?}");
     assert!(cmd.forward > 300.0, "the item is ahead, east: {cmd:?}");
+}
+
+// spec BOT-6.4: a bot whose weapon in hand strikes only within reach, id's axe, chases the foe
+// it fights along its graph, and runs straight at it once within 128 across and a step up or
+// down; with a weapon that strikes from afar it does not chase, and with no graph it stands
+#[test]
+fn a_bot_with_a_blade_chases_its_foe() {
+    let weapons = Weapons::id();
+    let reach = |weapon| {
+        let me = Body {
+            weapon,
+            ..body(2, [0.0; 3])
+        };
+        weapons.in_hand(&me).map(|held| held.reach)
+    };
+    assert_eq!(reach(AXE), Some(Reach::Melee));
+    assert_eq!(reach(SHOTGUN), Some(Reach::Ranged));
+    assert_eq!(reach(0.0), None, "no weapon of the table in hand");
+    let graph = Bots::graph_of(
+        &compiled(&lift_and_door()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
+    // The bot looks east, at its foe.
+    let fight = |weapon, foe_at, graph: Option<&Graph>| {
+        let me = Body {
+            weapon,
+            ..body(2, [-400.0, 0.0, 24.0])
+        };
+        let bodies = [me, body(3, foe_at)];
+        let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+        let cmd = mind.decide(&view(&bodies[0], &bodies, &[3], 0.0), graph, &weapons);
+        (cmd, mind.foe_goal())
+    };
+    let near = [-300.0, 0.0, 24.0];
+    let (at_foe, chased) = fight(AXE, near, Some(&graph));
+    assert!(
+        at_foe.forward > 350.0 && at_foe.side.abs() < 100.0,
+        "{at_foe:?}"
+    );
+    assert_eq!(chased, Some(3));
+    // Past the doorway and up the lift: along its route, chasing.
+    let (_, chased) = fight(AXE, [448.0, 0.0, 152.0], Some(&graph));
+    assert_eq!(chased, Some(3));
+    let (_, chased) = fight(SHOTGUN, near, Some(&graph));
+    assert_eq!(chased, None, "it shoots from where it is");
+    let (still, _) = fight(AXE, near, None);
+    assert_eq!((still.forward, still.side), (0.0, 0.0), "no graph");
+}
+
+/// Two sealed rooms side by side, the start in the west one and a deathmatch spawn in the east
+/// one, with no way between them.
+fn two_rooms() -> Vec<u8> {
+    let (long, wide, high, wall) = (512.0, 128.0, 256.0, 16.0);
+    let brushes = vec![
+        cuboid(
+            [-long - wall, -wide - wall, -wall],
+            [long + wall, wide + wall, 0.0],
+        ),
+        cuboid(
+            [-long - wall, -wide - wall, high],
+            [long + wall, wide + wall, high + wall],
+        ),
+        cuboid(
+            [-long - wall, -wide - wall, 0.0],
+            [-long, wide + wall, high],
+        ),
+        cuboid([long, -wide - wall, 0.0], [long + wall, wide + wall, high]),
+        cuboid([-long, -wide - wall, 0.0], [long, -wide, high]),
+        cuboid([-long, wide, 0.0], [long, wide + wall, high]),
+        cuboid([0.0, -wide, 0.0], [wall, wide, high]),
+    ];
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-400 0 24")],
+        Vec::new(),
+    ));
+    file.push_entity(entity(
+        "info_player_deathmatch",
+        &[("origin", "400 0 24")],
+        Vec::new(),
+    ));
+    file.to_bytes()
+}
+
+// spec BOT-6.4: a foe it sees with a blade in hand but has no route to does not make it choose
+// again each frame: it keeps the goal it chose instead
+#[test]
+fn a_foe_out_of_reach_is_not_chased() {
+    let graph = Bots::graph_of(
+        &compiled(&two_rooms()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
+    let me = Body {
+        weapon: AXE,
+        ..body(2, [-400.0, 0.0, 24.0])
+    };
+    let bodies = [me, body(3, [400.0, 0.0, 24.0])];
+    let weapons = Weapons::id();
+    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+    let mut routes = Vec::new();
+    for frame in 0..72_u32 {
+        let time = f64::from(frame) / 72.0;
+        mind.decide(
+            &view(&bodies[0], &bodies, &[3], time),
+            Some(&graph),
+            &weapons,
+        );
+        assert_eq!(mind.foe_goal(), None, "no route to it");
+        routes.push(mind.route().to_vec());
+    }
+    routes.dedup();
+    assert_eq!(routes.len(), 1, "it chose once in a second");
 }
 
 /// The move of a bot at `me` walking `route`, with no graph to choose another.
@@ -618,7 +759,12 @@ fn a_bot_walks_jumps_waits_and_swims_along_its_route() {
 // spec BOT-4.5: an item the bot came within 48 of is passed over as a goal for ten seconds
 #[test]
 fn an_item_reached_is_passed_over() {
-    let graph = Bots::graph_of(&compiled(&lift_and_door()), Deathmatch::Off).unwrap();
+    let graph = Bots::graph_of(
+        &compiled(&lift_and_door()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
     let rocket = Body {
         origin: [-200.0, 0.0, 0.0],
         ..item(9, "weapon_rocketlauncher")
@@ -657,6 +803,41 @@ fn an_item_reached_is_passed_over() {
     let mut short = Mind::new(bot(), BotSkill::Normal, 1);
     assert_eq!(at(&mut short, -400.0, 0.0), Some(9));
     assert_eq!(at(&mut short, -251.0, 0.1), Some(9), "49 across");
+}
+
+// spec BOT-4.6: an item a bot is stuck short of, moving less than 32 units in two seconds, is
+// passed over as a goal for ten seconds, as one it reached
+#[test]
+fn an_item_stuck_short_of_is_passed_over() {
+    let graph = Bots::graph_of(
+        &compiled(&lift_and_door()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
+    let rocket = Body {
+        origin: [-100.0, 0.0, 0.0],
+        ..item(9, "weapon_rocketlauncher")
+    };
+    // It stands where it is, as against a wall it cannot pass.
+    let bodies = [body(2, [-400.0, 0.0, 24.0]), rocket];
+    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+    let mut goal_at = |time: f64| {
+        mind.decide(
+            &view(&bodies[0], &bodies, &[], time),
+            Some(&graph),
+            &Weapons::id(),
+        );
+        mind.item_goal()
+    };
+    assert_eq!(goal_at(0.0), Some(9));
+    // Its first check, at 2 seconds, starts from where it stands.
+    assert_eq!(goal_at(2.0), Some(9));
+    assert_eq!(goal_at(3.9), Some(9));
+    assert_eq!(goal_at(4.0), None, "stuck two seconds: passed over");
+    assert_eq!(goal_at(13.9), None, "within ten seconds");
+    // Past ten seconds, at its next choice, it goes for the item again.
+    assert_eq!(goal_at(18.0), Some(9));
 }
 
 // spec BOT-8.1: the source is SplitMix64: started at 0 (the seed GOLDEN for slot 0), its first
@@ -847,14 +1028,19 @@ fn the_need_bounds_are_exact() {
     };
     assert_eq!(weapons.item_need(&half, &item(9, "item_shells")), 2.0);
     assert_eq!(Ammo::of_box(b"item_cells"), Some(Ammo::Cells));
-    assert_eq!(Ammo::Cells.most(), 100.0);
+    assert_eq!(Ammo::Cells.most(&body(2, [0.0; 3])), 100.0);
     assert_eq!(choose(&[(10.0, Some(0.0)), (10.0, Some(0.0))]), Some(0));
 }
 
 // spec BOT-4.3: in coop a bot far from its friend goes to it, and to none within 256 or dead
 #[test]
 fn a_bot_in_coop_goes_to_its_friend() {
-    let graph = Bots::graph_of(&compiled(&lift_and_door()), Deathmatch::Off).unwrap();
+    let graph = Bots::graph_of(
+        &compiled(&lift_and_door()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
     let goal = |friend: Body| {
         let bodies = [body(2, [-400.0, 0.0, 24.0]), friend];
         let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
@@ -883,7 +1069,12 @@ fn a_bot_in_coop_goes_to_its_friend() {
 // again; one that moves does not
 #[test]
 fn a_stuck_bot_jumps() {
-    let graph = Bots::graph_of(&compiled(&lift_and_door()), Deathmatch::Off).unwrap();
+    let graph = Bots::graph_of(
+        &compiled(&lift_and_door()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
     let rocket = Body {
         origin: [-100.0, 0.0, 0.0],
         ..item(9, "weapon_rocketlauncher")
@@ -913,7 +1104,12 @@ fn a_stuck_bot_jumps() {
 // spec BOT-4.1: a bot keeps its route until four seconds have passed, then chooses again
 #[test]
 fn a_bot_chooses_again_every_four_seconds() {
-    let graph = Bots::graph_of(&compiled(&lift_and_door()), Deathmatch::Off).unwrap();
+    let graph = Bots::graph_of(
+        &compiled(&lift_and_door()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
     let far = Body {
         origin: [-100.0, 0.0, 0.0],
         ..item(9, "weapon_supershotgun")
@@ -964,9 +1160,16 @@ fn the_bots_take_a_table_a_graph_and_a_seed() {
         .with_weapons(Weapons::new(Vec::new()))
         .with_seed(9);
     assert_eq!(own.weapons(), &Weapons::new(Vec::new()));
-    own.set_graph(Bots::graph_of(&compiled(&lift_and_door()), Deathmatch::Off).unwrap());
+    own.set_graph(
+        Bots::graph_of(
+            &compiled(&lift_and_door()),
+            BspFormat::Quake,
+            quake(Deathmatch::Off),
+        )
+        .unwrap(),
+    );
     assert!(own.has_graph());
-    let error = Bots::graph_of(b"no", Deathmatch::Off).unwrap_err();
+    let error = Bots::graph_of(b"no", BspFormat::Quake, quake(Deathmatch::Off)).unwrap_err();
     assert!(
         error.to_string().starts_with("the map did not read"),
         "{error}"
@@ -990,19 +1193,24 @@ fn a_bot_in_water_does_not_hold_the_lightning_gun() {
     assert_eq!(weapons.best(&armed(1.0)).unwrap().impulse, 8);
     assert_eq!(weapons.best(&armed(2.0)).unwrap().impulse, 2);
     assert_eq!(weapons.best(&armed(3.0)).unwrap().impulse, 2);
-    let lightning = weapons.by_pickup(b"weapon_lightning").unwrap();
+    let (lightning, _) = weapons.by_pickup(&armed(1.0), b"weapon_lightning").unwrap();
     assert_eq!(lightning.water, Water::Discharges);
-    assert_eq!(
-        weapons.by_pickup(b"weapon_rocketlauncher").unwrap().water,
-        Water::Fires
-    );
+    let (rockets, _) = weapons
+        .by_pickup(&armed(1.0), b"weapon_rocketlauncher")
+        .unwrap();
+    assert_eq!(rockets.water, Water::Fires);
 }
 
 // spec BOT-4.1: a bot whose route is done, or that found none, chooses again at most every
 // half second
 #[test]
 fn a_bot_with_nowhere_to_go_chooses_twice_a_second() {
-    let graph = Bots::graph_of(&compiled(&lift_and_door()), Deathmatch::Off).unwrap();
+    let graph = Bots::graph_of(
+        &compiled(&lift_and_door()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
     let rocket = Body {
         origin: [-100.0, 0.0, 0.0],
         ..item(9, "weapon_rocketlauncher")

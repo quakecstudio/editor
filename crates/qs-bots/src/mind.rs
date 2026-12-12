@@ -11,7 +11,7 @@ use qs_sim::{Body, BotSkill, ClientId, UserCmd};
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
 use crate::goals::{choose, follow_need};
 use crate::rng::BotRng;
-use crate::weapons::Weapons;
+use crate::weapons::{Reach, Weapons};
 
 /// The buttons of a move (PHYS-9.6): attack, and jump.
 const ATTACK: u8 = 1;
@@ -38,6 +38,9 @@ const REACHED_HEIGHT: f32 = 48.0;
 /// The heights and widths of BOT-4.4: a step a bot walks up, the most it jumps up, how near
 /// across a ledge it jumps onto, and how far a gap is that it jumps.
 const STEP: f32 = 18.0;
+/// How near a foe is, across, that a bot with a blade in hand runs straight at it, twice the
+/// blade's reach of 64 (BOT-6.4).
+const CLOSE_IN: f32 = 128.0;
 const JUMP_HEIGHT: f32 = 48.0;
 const JUMP_NEAR: f32 = 64.0;
 const GAP: f32 = 40.0;
@@ -48,6 +51,8 @@ const IMPULSE_TIME: f64 = 0.5;
 /// A player's origin above the floor it stands on (`VEC_HULL_MIN`), where an item's place is
 /// looked for.
 const STANDING: f32 = 24.0;
+/// What `SV_LinkEdict` takes off the bottom of a body's `absmin` that is not an item.
+const LINK_MARGIN: f32 = 1.0;
 /// How many places a bot with nothing to go to tries at random (BOT-4.1).
 const WANDER_TRIES: usize = 4;
 /// The origin, where a new mind takes the bot to be until it looks, and no aim error.
@@ -103,6 +108,8 @@ enum Goal {
     Item(usize),
     /// The friend of this edict.
     Friend(usize),
+    /// The foe of this edict, which it chases with a blade in hand (BOT-6.4).
+    Foe(usize),
     /// A place of the graph.
     Wander,
 }
@@ -133,6 +140,8 @@ pub struct Mind {
     visited: Vec<(usize, f64)>,
     /// Whether its route is done and it should choose again.
     stale: bool,
+    /// The foe it last chose its goal for, with or without a route to it (BOT-6.4).
+    chased: Option<usize>,
 }
 
 /// How far apart `a` and `b` are across, and up or down.
@@ -144,6 +153,13 @@ pub(crate) fn apart(a: [f32; 3], b: [f32; 3]) -> (f32, f32) {
 pub(crate) fn middle(body: &Body) -> [f32; 3] {
     let ([a, b, c], [d, e, f]) = (body.absmin, body.absmax);
     [(a + d) / 2.0, (b + e) / 2.0, (c + f) / 2.0]
+}
+
+/// Where `body` stands in its graph's heights (BOT-10.7): its feet, `absmin` and the margin
+/// `SV_LinkEdict` took off it, and [`STANDING`] above them, a Quake player's origin.
+pub(crate) fn standing(body: &Body) -> [f32; 3] {
+    let [x, y, _] = body.origin;
+    [x, y, body.absmin[2] + LINK_MARGIN + STANDING]
 }
 
 /// `body`'s eye.
@@ -179,6 +195,7 @@ impl Mind {
             pressed: false,
             visited: Vec::new(),
             stale: true,
+            chased: None,
         }
     }
 
@@ -207,9 +224,10 @@ impl Mind {
         // What to fight (BOT-3.2): the foe it fights while it still sees it, else the nearest.
         self.foe = self.pick_foe(view);
         let aim = self.aim_at(view);
-        // Where to go (BOT-4).
+        // Where to go (BOT-4), after the foe it fights with a blade in hand (BOT-6.4).
+        let chase = self.chased(view, weapons);
         if let Some(graph) = graph {
-            self.walk(view, graph, weapons, &mut cmd);
+            self.walk(view, graph, weapons, chase, &mut cmd);
         }
         self.advance(me);
         let want = aim.unwrap_or_else(|| {
@@ -221,8 +239,12 @@ impl Mind {
         });
         let [pitch, yaw] = turned(look, want, step);
         cmd.angles = [pitch, yaw, 0.0];
-        // The move asked for is where it goes, from where it now looks (BOT-7.1).
-        self.steer(me, yaw, &mut cmd);
+        // The move asked for is where it goes, from where it now looks (BOT-7.1): straight at
+        // the foe it chases once it is close and level (BOT-6.4), else along its route.
+        match chase.filter(|foe| graph.is_some() && is_close(me, foe)) {
+            Some(foe) => run_toward(me, yaw, foe.origin, &mut cmd),
+            None => self.steer(me, yaw, &mut cmd),
+        }
         // Fire (BOT-5.3).
         if let (Some(aim), Some((_, since))) = (aim, self.foe) {
             let seen_long = view.time - since >= f64::from(self.aim.reaction);
@@ -232,13 +254,20 @@ impl Mind {
                 cmd.buttons |= ATTACK;
             }
         }
-        // The weapon (BOT-6.2).
-        if let Some(best) = weapons.best(me)
-            && !best.in_hand(me)
-            && view.time - self.impulse_at >= IMPULSE_TIME
-        {
-            cmd.impulse = best.impulse;
-            self.impulse_at = view.time;
+        // A flask (BOT-10.5), else the weapon (BOT-6.2).
+        if view.time - self.impulse_at >= IMPULSE_TIME {
+            let impulse = if drinks(me) {
+                Some(IMPULSE_FLASK)
+            } else {
+                weapons
+                    .best(me)
+                    .filter(|best| !best.in_hand(me))
+                    .map(|best| best.impulse)
+            };
+            if let Some(impulse) = impulse {
+                cmd.impulse = impulse;
+                self.impulse_at = view.time;
+            }
         }
         cmd
     }
@@ -288,7 +317,14 @@ impl Mind {
 
     /// Walks its route, choosing a goal and a route to it when it needs one (BOT-4.1,
     /// BOT-4.4).
-    fn walk(&mut self, view: &View<'_>, graph: &Graph, weapons: &Weapons, cmd: &mut UserCmd) {
+    fn walk(
+        &mut self,
+        view: &View<'_>,
+        graph: &Graph,
+        weapons: &Weapons,
+        chase: Option<&Body>,
+        cmd: &mut UserCmd,
+    ) {
         let me = view.me;
         self.visited.retain(|&(_, at)| view.time - at < VISITED);
         if let Some(Goal::Item(item)) = self.goal
@@ -305,20 +341,30 @@ impl Mind {
             if distance(self.moved.1, me.origin) < STUCK_DISTANCE && !self.route.is_empty() {
                 self.stale = true;
                 cmd.buttons |= JUMP;
+                // An item it is stuck short of is passed over as one reached is (BOT-4.6).
+                if let Some(Goal::Item(item)) = self.goal {
+                    self.visited.push((item, view.time));
+                }
             }
             self.moved = (view.time, me.origin);
         }
         let since = view.time - self.chosen_at;
         let done = self.next >= self.route.len() && since >= RETRY;
-        if self.stale || done || since >= RECHOOSE {
-            self.choose(view, graph, weapons);
+        // A foe it chases moves: its route to it is chosen afresh every half second, and when
+        // it starts or stops chasing, or chases another; a foe with no route to it leaves the
+        // goal it chose instead as BOT-4.1 says (BOT-6.4).
+        let chased = chase.map(|foe| foe.number);
+        let chasing = matches!(self.goal, Some(Goal::Foe(_)));
+        let rechase = chased != self.chased || chasing && since >= RETRY;
+        if self.stale || done || rechase || since >= RECHOOSE {
+            self.choose(view, graph, weapons, chase);
         }
     }
 
     /// Takes the places of its route it has come to (BOT-4.4).
     fn advance(&mut self, me: &Body) {
         while let Some(&point) = self.route.get(self.next) {
-            let (across, up) = apart(me.origin, point);
+            let (across, up) = apart(standing(me), point);
             if across <= REACHED_ACROSS && (-REACHED_HEIGHT..=STEP).contains(&up) {
                 self.next = self.next.saturating_add(1);
             } else {
@@ -341,7 +387,22 @@ impl Mind {
     pub(crate) const fn friend_goal(&self) -> Option<usize> {
         match self.goal {
             Some(Goal::Friend(n)) => Some(n),
-            Some(Goal::Item(_) | Goal::Wander) | None => None,
+            Some(Goal::Item(_) | Goal::Foe(_) | Goal::Wander) | None => None,
+        }
+    }
+
+    /// The route it walks.
+    #[cfg(test)]
+    pub(crate) fn route(&self) -> &[[f32; 3]] {
+        &self.route
+    }
+
+    /// The foe it chases, if any.
+    #[cfg(test)]
+    pub(crate) const fn foe_goal(&self) -> Option<usize> {
+        match self.goal {
+            Some(Goal::Foe(n)) => Some(n),
+            Some(Goal::Item(_) | Goal::Friend(_) | Goal::Wander) | None => None,
         }
     }
 
@@ -350,21 +411,32 @@ impl Mind {
     pub(crate) const fn item_goal(&self) -> Option<usize> {
         match self.goal {
             Some(Goal::Item(n)) => Some(n),
-            Some(Goal::Friend(_) | Goal::Wander) | None => None,
+            Some(Goal::Friend(_) | Goal::Foe(_) | Goal::Wander) | None => None,
         }
     }
 
-    /// Chooses a goal and its route (BOT-4.1 to BOT-4.3, BOT-4.5).
-    fn choose(&mut self, view: &View<'_>, graph: &Graph, weapons: &Weapons) {
+    /// Chooses a goal and its route (BOT-4.1 to BOT-4.3, BOT-4.5): the foe it chases, when it
+    /// has a route to it (BOT-6.4).
+    fn choose(&mut self, view: &View<'_>, graph: &Graph, weapons: &Weapons, chase: Option<&Body>) {
         let me = view.me;
         self.chosen_at = view.time;
         self.stale = false;
         self.route.clear();
         self.next = 0;
         self.goal = None;
-        let Some(from) = graph.nearest(me.origin) else {
+        self.chased = chase.map(|foe| foe.number);
+        let Some(from) = graph.nearest(standing(me)) else {
             return;
         };
+        if let Some(foe) = chase
+            && let Some(route) = graph
+                .nearest(standing(foe))
+                .and_then(|place| graph.route(from, place))
+        {
+            self.goal = Some(Goal::Foe(foe.number));
+            self.route = route.points().to_vec();
+            return;
+        }
         let mut goals: Vec<(Goal, f32, Place)> = Vec::new();
         for body in view.bodies {
             if self.visited.iter().any(|&(n, _)| n == body.number) {
@@ -384,7 +456,7 @@ impl Mind {
         {
             // A friend near enough weighs nothing, which `choose` passes over.
             let need = follow_need(distance(me.origin, friend.origin));
-            if let Some(place) = graph.nearest(friend.origin) {
+            if let Some(place) = graph.nearest(standing(friend)) {
                 goals.push((Goal::Friend(friend.number), need, place));
             }
         }
@@ -415,22 +487,28 @@ impl Mind {
         }
     }
 
+    /// The foe it fights, when its weapon in hand strikes only within reach, so it chases it
+    /// (BOT-6.4).
+    fn chased<'a>(&self, view: &View<'a>, weapons: &Weapons) -> Option<&'a Body> {
+        let (foe, _) = self.foe?;
+        weapons
+            .in_hand(view.me)
+            .filter(|weapon| weapon.reach == Reach::Melee)?;
+        view.bodies.iter().find(|body| body.number == foe)
+    }
+
     /// The speeds, jump and swim of its move toward the next place of its route, from where it
     /// looks at `yaw` (BOT-4.4, BOT-7.1).
     fn steer(&self, me: &Body, yaw: f32, cmd: &mut UserCmd) {
         let Some(&point) = self.route.get(self.next) else {
             return;
         };
-        let (across, up) = apart(me.origin, point);
+        let (across, up) = apart(standing(me), point);
         // On a lift going up, it waits.
         if up > JUMP_HEIGHT && across <= REACHED_ACROSS {
             return;
         }
-        let [_, toward] = angles_to(me.origin, point);
-        let off = angle_between(yaw, toward).to_radians();
-        cmd.forward = RUN * off.cos();
-        // `side` is to the right, a negative angle from the view.
-        cmd.side = -RUN * off.sin();
+        run_toward(me, yaw, point, cmd);
         let ledge = up > STEP && up <= JUMP_HEIGHT && across <= JUMP_NEAR;
         // A move of the graph longer than a pace or two is a leap across a gap.
         let gap = self
@@ -445,6 +523,23 @@ impl Mind {
             cmd.up = SWIM_UP;
         }
     }
+}
+
+/// Whether `foe` is close enough to `me`, across, and level enough, within a step, that a bot
+/// runs straight at it (BOT-6.4).
+fn is_close(me: &Body, foe: &Body) -> bool {
+    let (across, up) = apart(me.origin, foe.origin);
+    across <= CLOSE_IN && up.abs() <= STEP
+}
+
+/// The forward and side speeds of a run from `me` toward `point`, from where it looks at `yaw`
+/// (BOT-7.1).
+fn run_toward(me: &Body, yaw: f32, point: [f32; 3], cmd: &mut UserCmd) {
+    let [_, toward] = angles_to(me.origin, point);
+    let off = angle_between(yaw, toward).to_radians();
+    cmd.forward = RUN * off.cos();
+    // `side` is to the right, a negative angle from the view.
+    cmd.side = -RUN * off.sin();
 }
 
 /// `FL_CLIENT` and `FL_MONSTER` (`defs.qc`).
@@ -478,6 +573,23 @@ pub(crate) fn is_foe(me: &Body, body: &Body, mode: Mode) -> bool {
         Mode::Deathmatch => is_client(body) && body.modelindex != 0.0,
         Mode::Coop => has_flag(body, FL_MONSTER) && body.takedamage != 0.0,
     }
+}
+
+/// Hexen II's impulse that uses the health flask, `Inventory_Quick(self.impulse - 99)` of
+/// `INV_HP_BOOST` 2 (`impulse.hc`, BOT-10.5).
+const IMPULSE_FLASK: u8 = 101;
+
+/// `FL_CHAINED` of `flags2` (`constant.hc`), held by chains: `UseInventoryItem` refuses the
+/// flask then.
+const FL_CHAINED: u32 = 2048;
+
+/// Whether a Hexen II player `me` drinks a flask (BOT-10.5): it carries one, its health is
+/// below half its `max_health`, and it is not held by chains.
+fn drinks(me: &Body) -> bool {
+    me.hexen2.as_ref().is_some_and(|h2| {
+        let chained = u32::try_from(float_to_int(h2.flags2)).is_ok_and(|f| f & FL_CHAINED != 0);
+        h2.cnt_h_boost > 0.0 && me.health < h2.max_health / 2.0 && !chained
+    })
 }
 
 /// How far a bot sees, and how far to either side of where it looks (BOT-3.2).

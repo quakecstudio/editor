@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The release preview host, built as the app ships it, for `cargo xtask bench` and
-//! `cargo xtask view-diff`.
+//! The release preview host, built as the app ships it, for `cargo xtask bench`,
+//! `cargo xtask view-diff` and `cargo xtask hexen2-play`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

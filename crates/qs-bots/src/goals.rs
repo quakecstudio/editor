@@ -2,7 +2,9 @@
 
 //! Where a bot goes (BOT-4): its need of each item and friend, weighed by the route's length.
 
+use qc_vm::convert::float_to_int;
 use qs_sim::Body;
+use qs_sim::spawn::PlayerClass;
 
 use crate::weapons::{Ammo, Weapons};
 
@@ -31,6 +33,20 @@ const POWERUPS: [&[u8]; 4] = [
     b"item_artifact_envirosuit",
 ];
 const POWERUP: f32 = 60.0;
+/// Hexen II's armour pieces (`items.hc`), in the order of [`qs_sim::Hexen2Body::armour`], and
+/// what a bot without one needs it (BOT-10.4).
+const H2_ARMOUR: [&[u8]; 4] = [
+    b"item_armor_amulet",
+    b"item_armor_bracer",
+    b"item_armor_breastplate",
+    b"item_armor_helmet",
+];
+const H2_ARMOUR_NEED: f32 = 30.0;
+/// The flask, the one Hexen II artifact a bot uses (BOT-10.5), needed as a powerup while it
+/// carries fewer than `artifact_touch` takes: 15, or 30 for the Crusader.
+const H2_FLASK: &[u8] = b"art_HealthBoost";
+const H2_MOST_FLASKS: f32 = 15.0;
+const H2_CRUSADERS_MOST_FLASKS: f32 = 30.0;
 /// How far from its nearest friend a bot in coop goes to it, and how much it needs to then
 /// (BOT-4.3).
 pub(crate) const FOLLOW_DISTANCE: f32 = 256.0;
@@ -50,21 +66,29 @@ impl Weapons {
             return 0.0;
         }
         let class = item.classname.as_slice();
-        if let Some(weapon) = self.by_pickup(class) {
-            return if weapon.held(me) {
+        if let Some((weapon, pickup)) = self.by_pickup(me, class) {
+            return if weapon.held(me) || pickup.held(me) {
                 HELD_WEAPON
             } else {
                 weapon.value
             };
         }
+        // BOT-10.4: a Hexen II player's full health is its `max_health`.
+        let full = me.hexen2.as_ref().map_or(FULL_HEALTH, |h2| h2.max_health);
         if class == b"item_health" {
-            return (FULL_HEALTH - me.health).max(0.0);
+            return (full - me.health).max(0.0);
+        }
+        if let Some(h2) = &me.hexen2
+            && let Some(at) = H2_ARMOUR.iter().position(|name| *name == class)
+        {
+            let lacks = h2.armour.get(at).is_some_and(|&piece| piece <= 0.0);
+            return if lacks { H2_ARMOUR_NEED } else { 0.0 };
         }
         if let Some(&(_, below, need)) = ARMOURS.iter().find(|(name, _, _)| *name == class) {
             return if me.armorvalue < below { need } else { 0.0 };
         }
         if let Some(ammo) = Ammo::of_box(class) {
-            let low = ammo.of(me) < ammo.most() / 2.0;
+            let low = ammo.of(me) < ammo.most(me) / 2.0;
             return if low && self.uses(me, ammo) {
                 LOW_AMMO
             } else {
@@ -73,6 +97,17 @@ impl Weapons {
         }
         if POWERUPS.contains(&class) {
             return POWERUP;
+        }
+        if let Some(h2) = &me.hexen2
+            && class == H2_FLASK
+        {
+            let crusader = float_to_int(h2.playerclass) == PlayerClass::CRUSADER.number();
+            let most = if crusader {
+                H2_CRUSADERS_MOST_FLASKS
+            } else {
+                H2_MOST_FLASKS
+            };
+            return if h2.cnt_h_boost < most { POWERUP } else { 0.0 };
         }
         0.0
     }

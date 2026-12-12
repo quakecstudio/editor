@@ -133,6 +133,8 @@ const H2_PRECACHE_PUZZLE_MODEL: u32 = 90;
 const H2_SETPUZZLEMODEL: u32 = 87;
 /// Hexen II's `SpawnTemp` (H2-5.3).
 const H2_SPAWN_TEMP: u32 = 93;
+/// Hexen II's `setclass` (H2-4.16, H2-29.3).
+const H2_SETCLASS: u32 = 66;
 /// `end[2] -= 256` in `PF_droptofloor` (WORLD-8.5).
 const DROP_DEPTH: f32 = 256.0;
 /// `FL_ONGROUND`.
@@ -554,6 +556,12 @@ impl Builtins for SimBuiltins {
         }
         if hexen2 && let Some(result) = self.hexen2_model(number, context) {
             return result;
+        }
+        // H2-29.3: the mock sets the edict's class; the server's slot takes it and is told.
+        if hexen2 && number == H2_SETCLASS {
+            self.mock.call(number, context)?;
+            SimCall::new(context, self).hexen2_setclass();
+            return Ok(());
         }
         match number {
             // WORLD-8.1: the mock sets the fields; the world links.

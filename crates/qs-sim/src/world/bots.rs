@@ -151,6 +151,46 @@ pub struct Body {
     pub modelindex: f32,
     /// `waterlevel`: 0 out of water to 3 under it.
     pub waterlevel: f32,
+    /// What a Hexen II player has besides (BOT-10.2); `None` in Quake and QuakeWorld.
+    pub hexen2: Option<Hexen2Body>,
+}
+
+/// The fields of a Hexen II player [`Hexen2Body`] holds, in its order, the armour pieces last.
+const H2_BODY_FIELDS: [&str; 11] = [
+    "playerclass",
+    "bluemana",
+    "greenmana",
+    "max_mana",
+    "max_health",
+    "cnt_h_boost",
+    "flags2",
+    "armor_amulet",
+    "armor_bracer",
+    "armor_breastplate",
+    "armor_helmet",
+];
+
+/// The fields of a Hexen II player a bot's mind reads besides [`Body`]'s (BOT-10.2), each as
+/// the game code holds it (`entity.hc`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hexen2Body {
+    /// `playerclass`: 1 Paladin, 2 Crusader, 3 Necromancer, 4 Assassin, 5 Demoness.
+    pub playerclass: f32,
+    /// `bluemana`.
+    pub bluemana: f32,
+    /// `greenmana`.
+    pub greenmana: f32,
+    /// `max_mana`: the most of each mana its class and level carry.
+    pub max_mana: f32,
+    /// `max_health`.
+    pub max_health: f32,
+    /// `cnt_h_boost`: the health flasks it carries.
+    pub cnt_h_boost: f32,
+    /// `flags2`, whose `FL_CHAINED` 2048 refuses the flask (`UseInventoryItem`).
+    pub flags2: f32,
+    /// `armor_amulet`, `armor_bracer`, `armor_breastplate` and `armor_helmet`, each 0 when it
+    /// lacks the piece.
+    pub armour: [f32; 4],
 }
 
 impl World {
@@ -225,7 +265,14 @@ impl World {
         let mut named = b"name \"".to_vec();
         named.extend_from_slice(&name);
         named.extend_from_slice(b"\"\n");
-        for text in [named, format!("color {top} {bottom}\n").into_bytes()] {
+        let mut sent = vec![named];
+        // BOT-10.1: a Hexen II bot sends its class between the two, as a client does.
+        if self.game() == Game::Hexen2 {
+            let class = self.class_in_turn(id).number();
+            sent.push(format!("playerclass {class}\n").into_bytes());
+        }
+        sent.push(format!("color {top} {bottom}\n").into_bytes());
+        for text in sent {
             SimCall::frame(&mut self.machine, progs, &mut self.builtins)
                 .client_command(id.edict(), &text, ClientStage::Connecting)
                 .map_err(WorldError::Frame)?;
@@ -323,6 +370,38 @@ impl World {
                     .as_f32()
             })
         };
+        // BOT-10.2: a player's Hexen II fields, each resolved once; a client's only.
+        let hexen2 =
+            (self.game() == Game::Hexen2).then(|| H2_BODY_FIELDS.map(|name| self.field_slot(name)));
+        let clients = self.builtins.messages.clients.max().get();
+        let hexen2_body = |n: usize| {
+            let slots = hexen2.as_ref().filter(|_| (1..=clients).contains(&n))?;
+            let [
+                class,
+                blue,
+                green,
+                max_mana,
+                max_health,
+                flasks,
+                flags2,
+                a,
+                b,
+                c,
+                d,
+            ] = slots.map(|slot| {
+                slot.map_or(0.0, |slot| self.slot_of(n, FieldOffset::new(slot)).as_f32())
+            });
+            Some(Hexen2Body {
+                playerclass: class,
+                bluemana: blue,
+                greenmana: green,
+                max_mana,
+                max_health,
+                cnt_h_boost: flasks,
+                flags2,
+                armour: [a, b, c, d],
+            })
+        };
         (0..self.num_edicts())
             .filter(|&n| self.in_use(n))
             .map(|n| Body {
@@ -354,6 +433,7 @@ impl World {
                 team: float(n, "team"),
                 modelindex: float(n, "modelindex"),
                 waterlevel: float(n, "waterlevel"),
+                hexen2: hexen2_body(n),
             })
             .collect()
     }

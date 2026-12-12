@@ -22,10 +22,10 @@ mod weapons;
 use std::collections::BTreeMap;
 
 use qc_progs::Progs;
-use qs_bsp::{Bsp, BspLoader};
-use qs_map_gen::playable::{Ground, Moves, PlayError, Skill};
+use qs_bsp::{Bsp, BspFormat, BspLoader};
+use qs_map_gen::playable::{Ground, Moves, PlayError};
 use qs_sim::scenario::Driver;
-use qs_sim::spawn::Deathmatch;
+use qs_sim::spawn::Inhibit;
 use qs_sim::{BotChange, BotSkill, ClientId, SlotKind, World, WorldError};
 
 pub use aim::Aim;
@@ -35,7 +35,7 @@ pub use goals::{choose, weigh};
 pub use mind::{Mind, Mode, View};
 pub use qs_map_gen::playable::Graph;
 pub use rng::BotRng;
-pub use weapons::{Ammo, Water, Weapon, Weapons};
+pub use weapons::{Ammo, Pickup, Reach, Water, Weapon, Weapons};
 
 /// The seed a host gives its bots when it has none of its own (BOT-8.1).
 pub(crate) const DEFAULT_SEED: u64 = 1996;
@@ -123,16 +123,16 @@ impl Bots {
         self.graph.is_some()
     }
 
-    /// The graph of the compiled map `bsp` (BOT-2.1), as a game with `deathmatch` keeps its
-    /// entities, from its spawns, with a player's moves.
+    /// The graph of the compiled map `bsp` of `format` (BOT-2.1, BOT-10.6), with the entities a
+    /// game that frees those `inhibit` names keeps, from its spawns, with a player's moves.
     ///
     /// # Errors
     ///
     /// [`BotError`] when the map does not read or is too large.
-    pub fn graph_of(bsp: &[u8], deathmatch: Deathmatch) -> Result<Graph, BotError> {
-        let bsp = Bsp::read(bsp, BspLoader::default()).map_err(|e| BotError::Bsp(e.to_string()))?;
-        let ground = Ground::in_game(&bsp, Moves::Player, Skill::Normal, deathmatch)
-            .map_err(BotError::Ground)?;
+    pub fn graph_of(bsp: &[u8], format: BspFormat, inhibit: Inhibit) -> Result<Graph, BotError> {
+        let bsp = Bsp::read_format(bsp, BspLoader::default(), format, &[])
+            .map_err(|e| BotError::Bsp(e.to_string()))?;
+        let ground = Ground::in_game(&bsp, Moves::Player, inhibit).map_err(BotError::Ground)?;
         ground.graph(ground.spawns()).ok_or(BotError::TooLarge)
     }
 

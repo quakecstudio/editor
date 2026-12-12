@@ -1135,3 +1135,105 @@ fn hexen2_stuffcmds_sets_the_class_from_the_command_line() {
     run.world.execute_console(&progs);
     assert!(run.world.take_console_output().is_empty());
 }
+
+// spec H2-29.1: each client sends its class as it signs on, so the server's slot and the
+// edict PutClientInServer runs on hold it
+// spec H2-29.2: the first local client's class is _cl_playerclass, and each local client or
+// bot after it takes the class as many places after the first's, in turn, as its slot
+// spec BOT-10.1: a bot sends its class between its name and its colours, as a client does
+#[test]
+fn hexen2_clients_and_bots_join_with_their_classes() {
+    let source = "void() ClassChangeWeapon = {};\n\
+        void() PutClientInServer = { self.health = 100; self.frags = self.playerclass; };\n";
+    let options = LoadOptions {
+        maxplayers: crate::MaxPlayers::new(5),
+        settings: std::iter::once(("_cl_playerclass".to_owned(), "2".to_owned())).collect(),
+        ..LoadOptions::default()
+    };
+    let mut run = hexen2_with(&hexen2_ledge(), source, "", Vec::new(), options);
+    run.connect();
+    run.connect();
+    run.world.console("addbot\naddbot\n");
+    let progs = qc_progs::Progs::read_with(&run.progs, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    run.world.execute_console(&progs);
+    let classes: Vec<(f32, f32)> = (0..4)
+        .map(|slot| {
+            let id = crate::ClientId::new(slot).unwrap();
+            let held = run.world.builtins.messages.clients.get(id).unwrap();
+            let held = held.hexen2().unwrap().playerclass;
+            (held, run.world.float(id.edict(), "frags"))
+        })
+        .collect();
+    // The Crusader, then the Necromancer, the Assassin and the Paladin in turn.
+    assert_eq!(
+        classes,
+        [(2.0, 2.0), (3.0, 3.0), (4.0, 4.0), (1.0, 1.0)],
+        "each slot's class and its edict's as it was put in"
+    );
+    assert_eq!(run.world.host_bots().len(), 2);
+}
+
+// spec H2-29.3: setclass on a client's edict sets its slot's class and sends it svc_stufftext
+// "playerclass N"; on another edict it does neither
+// spec H2-29.4: what PutClientInServer writes to the client is sent, the message cleared before
+// the entrance script
+#[test]
+fn hexen2_setclass_tells_the_clients_slot() {
+    let source = "void(entity e, float c) setclass = #66;\n\
+        void() ClassChangeWeapon = {};\n\
+        void() PutClientInServer = { self.health = 100; \
+        if (!self.playerclass) setclass(self, 3); setclass(world, 2); };\n";
+    let options = LoadOptions {
+        settings: std::iter::once(("_cl_playerclass".to_owned(), "0".to_owned())).collect(),
+        ..LoadOptions::default()
+    };
+    let mut run = hexen2_with(&hexen2_ledge(), source, "", Vec::new(), options);
+    run.connect();
+    let first = crate::ClientId::FIRST;
+    let slot = run.world.builtins.messages.clients.get(first).unwrap();
+    assert_eq!(slot.hexen2().unwrap().playerclass, 3.0);
+    assert_eq!(run.world.float(P, "playerclass"), 3.0);
+    assert_eq!(
+        run.world.float(0, "playerclass"),
+        0.0,
+        "the world is no client"
+    );
+    run.frames(1, 1.0 / 72.0).unwrap();
+    let sent = run.world.take_messages(first).packets.concat();
+    let stuffed = b"\x09playerclass 3\n\0";
+    assert!(
+        sent.windows(stuffed.len()).any(|bytes| bytes == stuffed),
+        "svc_stufftext and the class: {:?}",
+        String::from_utf8_lossy(&sent)
+    );
+}
+
+// spec BOT-10.2: a bot reads a Hexen II player's class, manas, max_mana, max_health, flasks,
+// flags2 and four armour pieces, of the client edicts alone
+#[test]
+fn a_bot_reads_a_hexen2_player() {
+    let source = "void() PutClientInServer = { self.health = 100; self.playerclass = 3; \
+        self.bluemana = 11; self.greenmana = 12; self.max_mana = 90; self.max_health = 70; \
+        self.cnt_h_boost = 2; self.flags2 = 2048; self.armor_amulet = 20; \
+        self.armor_helmet = 5; };\n";
+    let mut run = hexen2_run(source, "");
+    run.connect();
+    let progs = qc_progs::Progs::read_with(&run.progs, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    let bodies = run.world.bodies(&progs);
+    let player = bodies.iter().find(|body| body.number == P).unwrap();
+    assert_eq!(
+        player.hexen2,
+        Some(crate::Hexen2Body {
+            playerclass: 3.0,
+            bluemana: 11.0,
+            greenmana: 12.0,
+            max_mana: 90.0,
+            max_health: 70.0,
+            cnt_h_boost: 2.0,
+            flags2: 2048.0,
+            armour: [20.0, 0.0, 0.0, 5.0],
+        })
+    );
+    let world = bodies.iter().find(|body| body.number == 0).unwrap();
+    assert_eq!(world.hexen2, None, "the world is no client");
+}

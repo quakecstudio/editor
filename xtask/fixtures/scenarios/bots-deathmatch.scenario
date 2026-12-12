@@ -16,7 +16,7 @@ console addbot 1
 frames 2880
 expect field 2 netname == "Ash"
 expect field 5 netname == "Dune"
-expect field 2 frags == 1
-expect field 3 frags == 1
+expect field 2 frags == 2
+expect field 3 frags == 0
 expect field 4 frags == 0
-expect field 5 frags == -1
+expect field 5 frags == 0

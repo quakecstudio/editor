@@ -18,8 +18,7 @@ use qs_sim::{
 use serde_json::{Map, Value, json};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use qs_bots::{BotError, Bots, Graph};
-use qs_sim::spawn::Deathmatch;
+use qs_bots::{BotError, Bots, Graph, Weapons};
 use qs_sim::{BotSkill, ClientId};
 
 use qs_sim::ClientCommand;
@@ -356,6 +355,8 @@ impl Game {
         } else {
             qs_sim::Tracking::Off
         });
+        // BOT-10.3: the bots hold the game's own weapons.
+        let weapons = Weapons::of(world.game());
         Self {
             world,
             progs,
@@ -380,7 +381,7 @@ impl Game {
             files: None,
             progs_path: "progs.dat".to_owned(),
             swap: None,
-            bots: Bots::default(),
+            bots: Bots::default().with_weapons(weapons),
             bot_graph: None,
             bots_waiting: Vec::new(),
             local_players: Vec::new(),
@@ -391,11 +392,12 @@ impl Game {
     /// Makes the bots' graph of the compiled map `bsp` on a thread of its own, which can take
     /// seconds on a large map; until it is made, the bots stand where they are (BOT-7.2).
     pub(crate) fn make_bot_graph(&mut self, bsp: Vec<u8>) {
-        let deathmatch = Deathmatch::from_setting(self.world.setting("deathmatch").unwrap_or(0.0));
+        let inhibit = self.world.inhibit();
+        let format = self.world.bsp_format();
         let (send, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             // The game may have gone on to another level, which no longer waits for it.
-            drop(send.send(Bots::graph_of(&bsp, deathmatch)));
+            drop(send.send(Bots::graph_of(&bsp, format, inhibit)));
         });
         self.bot_graph = Some(receive);
     }
