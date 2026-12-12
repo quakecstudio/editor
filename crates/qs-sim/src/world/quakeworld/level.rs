@@ -12,12 +12,12 @@
 use std::collections::BTreeMap;
 
 use qc_builtins::info::InfoString;
-use qc_progs::Progs;
+use qc_progs::{Game, Progs};
 use qc_types::Slot;
 
 use super::{World, WorldError};
 use crate::builtins::SimCall;
-use crate::clients::{ClientId, ClientSlot, NUM_SPAWN_PARMS};
+use crate::clients::{ClientId, ClientSlot, Lifecycle, NUM_SPAWN_PARMS};
 use crate::console::Flow;
 use crate::host_commands::Words;
 use crate::world::{HostCommand, LocalConsole, SpawnParms};
@@ -25,6 +25,38 @@ use crate::world::{HostCommand, LocalConsole, SpawnParms};
 /// What a QuakeWorld server keeps over a level change besides the parms (QW-22.4): every
 /// slot of `svs.clients`, and what the world's own clients keep of their own, as id's client
 /// goes on over the change.
+/// What a server keeps over a level change besides the parms, by its game.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum KeptLevel {
+    /// Quake's keeps nothing more (PHYS-10.4).
+    Quake,
+    /// QuakeWorld's keeps its clients (QW-22.4), until the next level takes them.
+    QuakeWorld(Option<Box<KeptClients>>),
+    /// Hexen II's keeps its levels apart from the parms (H2-16.7).
+    Hexen2,
+}
+
+impl KeptLevel {
+    /// QuakeWorld's kept clients, taken for the next level; nothing for another game's.
+    pub(crate) fn take_quake_world(&mut self) -> Option<Box<KeptClients>> {
+        match self {
+            Self::QuakeWorld(kept) => kept.take(),
+            Self::Quake | Self::Hexen2 => None,
+        }
+    }
+}
+
+impl From<Game> for KeptLevel {
+    /// The game's kept state, before any level has kept clients.
+    fn from(game: Game) -> Self {
+        match game {
+            Game::Quake => Self::Quake,
+            Game::QuakeWorld => Self::QuakeWorld(None),
+            Game::Hexen2 => Self::Hexen2,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct KeptClients {
     slots: Vec<ClientSlot>,
@@ -103,7 +135,10 @@ impl World {
                 .messages
                 .clients
                 .get_mut(id)
-                .and_then(ClientSlot::quake_world_mut)
+                .and_then(|slot| match slot.lifecycle_mut() {
+                    Lifecycle::QuakeWorld(client) => Some(&mut **client),
+                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                })
                 .filter(|state| state.connection.is_spawned())
             else {
                 clients.push(None);
@@ -129,7 +164,7 @@ impl World {
         Ok(SpawnParms {
             serverflags,
             clients,
-            quakeworld: Some(Box::new(kept)),
+            kept: KeptLevel::QuakeWorld(Some(Box::new(kept))),
         })
     }
 

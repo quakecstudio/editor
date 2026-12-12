@@ -396,7 +396,10 @@ impl Protocol {
     /// Whether it is id's 15, which has none of FitzQuake's extensions.
     #[must_use]
     pub const fn is_netquake(self) -> bool {
-        matches!(self.version, ProtocolVersion::NetQuake)
+        match self.version {
+            ProtocolVersion::NetQuake => true,
+            ProtocolVersion::FitzQuake | ProtocolVersion::Rmq | ProtocolVersion::Hexen2 => false,
+        }
     }
 
     /// `MSG_WriteCoord (sb, f, flags)` (NET-6.2): id's `(int)(f*8)` under 15, and under the
@@ -408,8 +411,11 @@ impl Protocol {
         if self.is_netquake() {
             return WireCoord::Short(float_to_int(f * COORD16_SCALE));
         }
-        if self.version == ProtocolVersion::Hexen2 {
-            return WireCoord::Short(raven_round(f * RAVEN_COORD_SCALE));
+        match self.version {
+            ProtocolVersion::Hexen2 => {
+                return WireCoord::Short(raven_round(f * RAVEN_COORD_SCALE));
+            }
+            ProtocolVersion::NetQuake | ProtocolVersion::FitzQuake | ProtocolVersion::Rmq => {}
         }
         if self.flags.has(ProtocolFlags::FLOAT_COORD) {
             WireCoord::Float(f)
@@ -438,8 +444,13 @@ impl Protocol {
                     & BYTE_MASK,
             );
         }
-        if self.version == ProtocolVersion::Hexen2 {
-            return WireAngle::Byte(raven_round(f * (RAVEN_BYTE_STEPS / RAVEN_TURN)) & BYTE_MASK);
+        match self.version {
+            ProtocolVersion::Hexen2 => {
+                return WireAngle::Byte(
+                    raven_round(f * (RAVEN_BYTE_STEPS / RAVEN_TURN)) & BYTE_MASK,
+                );
+            }
+            ProtocolVersion::NetQuake | ProtocolVersion::FitzQuake | ProtocolVersion::Rmq => {}
         }
         if self.flags.has(ProtocolFlags::FLOAT_ANGLE) {
             WireAngle::Float(f)
@@ -472,10 +483,13 @@ impl Protocol {
     /// `Q_rint(f * 65536.0 / 360.0) & 65535` as a short.
     #[must_use]
     pub fn angle16(self, f: f32) -> WireAngle {
-        if self.version == ProtocolVersion::Hexen2 {
-            return WireAngle::Short(
-                raven_round(f * (RAVEN_SHORT_STEPS / RAVEN_TURN)) & SHORT_MASK,
-            );
+        match self.version {
+            ProtocolVersion::Hexen2 => {
+                return WireAngle::Short(
+                    raven_round(f * (RAVEN_SHORT_STEPS / RAVEN_TURN)) & SHORT_MASK,
+                );
+            }
+            ProtocolVersion::NetQuake | ProtocolVersion::FitzQuake | ProtocolVersion::Rmq => {}
         }
         if self.flags.has(ProtocolFlags::FLOAT_ANGLE) {
             WireAngle::Float(f)

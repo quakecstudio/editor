@@ -26,7 +26,7 @@ use super::{BIT_MASK, BYTE_SHIFT, Baseline, MAX_LIGHTSTYLES, ORIGIN_TOLERANCE, V
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4, SimCall};
 use crate::clients::connection::{MAX_MSGLEN, Msg, OnOverflow, SizeBuf, SizeError};
 use crate::clients::connection::{NetAdr, Shown};
-use crate::clients::{ClientId, ClientSlot, Link, NO_PING, Role};
+use crate::clients::{ClientId, ClientSlot, Lifecycle, Link, NO_PING, Role};
 use crate::collision::Solid;
 use crate::physics::quakeworld::QuakeWorldServer;
 use crate::pmove::MoveCmd;
@@ -548,7 +548,10 @@ impl SimCall<'_, '_, '_> {
             .messages
             .clients
             .get(id)
-            .and_then(ClientSlot::quake_world)
+            .and_then(|slot| match slot.lifecycle() {
+                Lifecycle::QuakeWorld(client) => Some(&**client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            })
             .and_then(|client| client.connection.link())
     }
 
@@ -674,7 +677,10 @@ impl SimCall<'_, '_, '_> {
             .messages
             .clients
             .get(id)
-            .and_then(ClientSlot::quake_world)
+            .and_then(|slot| match slot.lifecycle() {
+                Lifecycle::QuakeWorld(client) => Some(&**client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            })
             .is_some_and(|client| level < client.message_level);
         if below {
             return Ok(());
@@ -704,7 +710,10 @@ impl SimCall<'_, '_, '_> {
                 .messages
                 .clients
                 .get(id)
-                .and_then(ClientSlot::quake_world)
+                .and_then(|slot| match slot.lifecycle() {
+                    Lifecycle::QuakeWorld(client) => Some(&**client),
+                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                })
                 .is_some_and(|client| {
                     level >= client.message_level && client.connection.is_in_use()
                 });
@@ -1203,7 +1212,10 @@ impl SimCall<'_, '_, '_> {
         let i = i32::try_from(slot.get()).unwrap_or(0);
         let id = ClientId::of_edict(slot.get().saturating_add(1));
         let client = id.and_then(|id| self.sim.messages.clients.get(id));
-        let state = client.and_then(ClientSlot::quake_world);
+        let state = client.and_then(|slot| match slot.lifecycle() {
+            Lifecycle::QuakeWorld(client) => Some(&**client),
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+        });
         let old_frags = client.map_or(0, |slot| slot.old_frags);
         let ping = state
             .and_then(|state| state.connection.link())
@@ -1343,12 +1355,15 @@ impl SimCall<'_, '_, '_> {
         let player = id.edict();
         let gravity = self.progs_field(player, "gravity").map(Slot::as_f32);
         let maxspeed = self.progs_field(player, "maxspeed").map(Slot::as_f32);
-        let Some(state) = self
-            .sim
-            .messages
-            .clients
-            .get_mut(id)
-            .and_then(ClientSlot::quake_world_mut)
+        let Some(state) =
+            self.sim
+                .messages
+                .clients
+                .get_mut(id)
+                .and_then(|slot| match slot.lifecycle_mut() {
+                    Lifecycle::QuakeWorld(client) => Some(&mut **client),
+                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                })
         else {
             return Ok(());
         };
@@ -1673,7 +1688,10 @@ impl SimCall<'_, '_, '_> {
             .messages
             .clients
             .get(id)
-            .and_then(ClientSlot::quake_world)
+            .and_then(|slot| match slot.lifecycle() {
+                Lifecycle::QuakeWorld(client) => Some(&**client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            })
             .and_then(|state| state.spec_track);
         let sv_time = self.sim.mock.engine().clock;
         let mut parts = Vec::new();
@@ -1681,7 +1699,10 @@ impl SimCall<'_, '_, '_> {
             let Some(cl) = self.sim.messages.clients.get(j) else {
                 continue;
             };
-            let Some(state) = cl.quake_world() else {
+            let Some(state) = (match cl.lifecycle() {
+                Lifecycle::QuakeWorld(client) => Some(&**client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            }) else {
                 continue;
             };
             if !state.connection.is_spawned() {
@@ -1805,7 +1826,10 @@ impl SimCall<'_, '_, '_> {
             .messages
             .clients
             .get(id)
-            .and_then(ClientSlot::quake_world);
+            .and_then(|slot| match slot.lifecycle() {
+                Lifecycle::QuakeWorld(client) => Some(&**client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            });
         let spectator = state.is_some_and(|state| state.role == Role::Spectator);
         // `if (client->spectator && client->spec_track > 0) ent =
         // svs.clients[client->spec_track - 1].edict;`
@@ -1894,13 +1918,12 @@ impl SimCall<'_, '_, '_> {
             return Ok(());
         }
         let realtime = self.sim.quakeworld.realtime;
-        let spectator = match self
-            .sim
-            .messages
-            .clients
-            .get_mut(id)
-            .and_then(ClientSlot::quake_world_mut)
-        {
+        let spectator = match self.sim.messages.clients.get_mut(id).and_then(|slot| {
+            match slot.lifecycle_mut() {
+                Lifecycle::QuakeWorld(client) => Some(&mut **client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            }
+        }) {
             Some(state) => {
                 state.connection_started = realtime;
                 state.role == Role::Spectator
@@ -2134,7 +2157,10 @@ impl SimCall<'_, '_, '_> {
                 .messages
                 .clients
                 .get(id)
-                .and_then(ClientSlot::quake_world)
+                .and_then(|slot| match slot.lifecycle() {
+                    Lifecycle::QuakeWorld(client) => Some(&**client),
+                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                })
                 .is_some_and(|client| client.connection.is_in_use())
             {
                 continue;

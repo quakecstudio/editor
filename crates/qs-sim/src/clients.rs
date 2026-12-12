@@ -423,7 +423,19 @@ impl ClientSlot {
         }
     }
 
+    /// Its game's own part of the slot, which a caller reads through a `match` naming every
+    /// game (ADR-0033).
+    pub(crate) const fn lifecycle(&self) -> &Lifecycle {
+        &self.lifecycle
+    }
+
+    /// Its game's own part of the slot, to change.
+    pub(crate) const fn lifecycle_mut(&mut self) -> &mut Lifecycle {
+        &mut self.lifecycle
+    }
+
     /// What Hexen II's server keeps; `None` for another game's slot.
+    #[cfg(test)]
     pub(crate) fn hexen2(&self) -> Option<&Hexen2Client> {
         match &self.lifecycle {
             Lifecycle::Hexen2(client) => Some(client),
@@ -432,6 +444,7 @@ impl ClientSlot {
     }
 
     /// What Hexen II's server keeps, to change; `None` for another game's slot.
+    #[cfg(test)]
     pub(crate) fn hexen2_mut(&mut self) -> Option<&mut Hexen2Client> {
         match &mut self.lifecycle {
             Lifecycle::Hexen2(client) => Some(client),
@@ -440,6 +453,7 @@ impl ClientSlot {
     }
 
     /// What QuakeWorld's server keeps; `None` for a Quake slot.
+    #[cfg(test)]
     pub(crate) fn quake_world(&self) -> Option<&QuakeWorldClient> {
         match &self.lifecycle {
             Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
@@ -448,6 +462,7 @@ impl ClientSlot {
     }
 
     /// What QuakeWorld's server keeps, to change; `None` for a Quake slot.
+    #[cfg(test)]
     pub(crate) fn quake_world_mut(&mut self) -> Option<&mut QuakeWorldClient> {
         match &mut self.lifecycle {
             Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
@@ -457,8 +472,10 @@ impl ClientSlot {
 
     /// The link of a QuakeWorld slot in use, to change.
     pub(crate) fn link_mut(&mut self) -> Option<&mut Link> {
-        self.quake_world_mut()
-            .and_then(|client| client.connection.link_mut())
+        match &mut self.lifecycle {
+            Lifecycle::QuakeWorld(client) => client.connection.link_mut(),
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+        }
     }
 
     /// `SV_SendClientMessages` sending its message (NET-1.6): a local client's becomes a
@@ -660,14 +677,14 @@ impl SimCall<'_, '_, '_> {
             ConnectParms::Saved => saved,
             ConnectParms::Carried(carried) => carried,
             // H2-13.3: Hexen II's `SV_ConnectClient` leaves the parms the `memset` cleared.
-            ConnectParms::New if self.game() == Game::Hexen2 => {
-                [Slot::from_i32(0); NUM_SPAWN_PARMS]
-            }
-            ConnectParms::New => {
-                let new_parms = self.global("SetNewParms").as_i32();
-                self.run(new_parms)?;
-                core::array::from_fn(|n| self.global(&format!("parm{}", n.saturating_add(1))))
-            }
+            ConnectParms::New => match self.game() {
+                Game::Hexen2 => [Slot::from_i32(0); NUM_SPAWN_PARMS],
+                Game::Quake | Game::QuakeWorld => {
+                    let new_parms = self.global("SetNewParms").as_i32();
+                    self.run(new_parms)?;
+                    core::array::from_fn(|n| self.global(&format!("parm{}", n.saturating_add(1))))
+                }
+            },
         };
         if let Some(slot) = self.sim.messages.clients.get_mut(id) {
             slot.spawn_parms = parms;
@@ -772,11 +789,14 @@ impl SimCall<'_, '_, '_> {
             slot.commands.clear();
         }
         // H2-5.4: Hexen II's `ED_ClearEdict(host_client->edict);`.
-        if self.game() == Game::Hexen2 {
-            self.context
-                .machine()
-                .edicts_mut()
-                .clear_edict(EdictNumber::new(id.edict()));
+        match self.game() {
+            Game::Hexen2 => {
+                self.context
+                    .machine()
+                    .edicts_mut()
+                    .clear_edict(EdictNumber::new(id.edict()));
+            }
+            Game::Quake | Game::QuakeWorld => {}
         }
         if let Some(active) = self.sim.mock.engine_mut().clients_active.get_mut(id.slot()) {
             *active = false;
@@ -821,9 +841,12 @@ impl SimCall<'_, '_, '_> {
     pub(crate) fn name_client_edict(&mut self, id: ClientId, name: i32, colors: i32) {
         let ent = id.edict();
         // `ent->v.colormap = NUM_FOR_EDICT(ent);`, which Hexen II's comments out (H2-13.3).
-        if self.game() != Game::Hexen2 {
-            let colormap = i32::try_from(ent).map_or(0.0, int_to_float);
-            self.set_float(ent, "colormap", colormap);
+        match self.game() {
+            Game::Quake | Game::QuakeWorld => {
+                let colormap = i32::try_from(ent).map_or(0.0, int_to_float);
+                self.set_float(ent, "colormap", colormap);
+            }
+            Game::Hexen2 => {}
         }
         // PHYS-10.1: "`ent->v.team = (host_client->colors & 15) + 1;`"; QW-8.2: QuakeWorld's
         // `ent->v.team = 0;	// FIXME`.
@@ -839,7 +862,10 @@ impl SimCall<'_, '_, '_> {
             .messages
             .clients
             .get(id)
-            .and_then(ClientSlot::hexen2)
+            .and_then(|slot| match slot.lifecycle() {
+                Lifecycle::Hexen2(client) => Some(&**client),
+                Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
+            })
             .map(|client| client.playerclass);
         if let Some(playerclass) = playerclass {
             self.set_float(ent, "playerclass", playerclass);

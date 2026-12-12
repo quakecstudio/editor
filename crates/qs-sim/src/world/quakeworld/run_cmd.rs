@@ -17,7 +17,7 @@ use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float}
 
 use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::client::UserCmd;
-use crate::clients::{ClientId, ClientSlot, Role};
+use crate::clients::{ClientId, Lifecycle, Role};
 use crate::collision::{CollisionError, Host, Solid};
 use crate::pmove::{
     Life, MAX_PHYSENTS, MoveCmd, MoveVars, PLAYER_MINS, PhysEnt, PlayerMove, PmoveGlobals, Shape,
@@ -103,7 +103,10 @@ impl SimCall<'_, '_, '_> {
         let Some(slot) = self.sim.messages.clients.get(id) else {
             return Ok(());
         };
-        let Some(state) = slot.quake_world() else {
+        let Some(state) = (match slot.lifecycle() {
+            Lifecycle::QuakeWorld(client) => Some(&**client),
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+        }) else {
             return Ok(());
         };
         if !state.connection.is_spawned() || self.sim.paused {
@@ -222,7 +225,10 @@ impl SimCall<'_, '_, '_> {
             .messages
             .clients
             .get(id)
-            .and_then(ClientSlot::quake_world)
+            .and_then(|slot| match slot.lifecycle() {
+                Lifecycle::QuakeWorld(client) => Some(&**client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            })
             .map_or_default(|state| (state.oldbuttons, state.entgravity, state.maxspeed));
         let collision = &self.sim.collision;
         let world = collision
@@ -357,12 +363,15 @@ impl SimCall<'_, '_, '_> {
         touched: &mut BTreeSet<usize>,
     ) -> Result<(), RunError> {
         let player = id.edict();
-        if let Some(state) = self
-            .sim
-            .messages
-            .clients
-            .get_mut(id)
-            .and_then(ClientSlot::quake_world_mut)
+        if let Some(state) =
+            self.sim
+                .messages
+                .clients
+                .get_mut(id)
+                .and_then(|slot| match slot.lifecycle_mut() {
+                    Lifecycle::QuakeWorld(client) => Some(&mut **client),
+                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                })
         {
             state.oldbuttons = moved.oldbuttons;
         }

@@ -244,8 +244,11 @@ impl SimBuiltins {
         let world = format!("maps/{name}.bsp");
         self.messages.vis = Vis::new(bsp, game);
         // QW-7.5: the new build's checksums are the ones `prespawn` checks.
-        if game == Game::QuakeWorld {
-            self.quakeworld.map_checksums = bsp.map_checksums();
+        match game {
+            Game::QuakeWorld => {
+                self.quakeworld.map_checksums = bsp.map_checksums();
+            }
+            Game::Quake | Game::Hexen2 => {}
         }
         self.checkpvs.clear();
         let bounds = &mut self.mock.engine_mut().model_bounds;
@@ -330,12 +333,15 @@ impl SimBuiltins {
             (self.files)(name)
                 .and_then(|bytes| Sprite::read(&bytes).ok().map(|s| s.bounds()))
                 .map(|(mins, maxs)| (mins.map(f32_of), maxs.map(f32_of)))
-        } else if game == Game::Hexen2 && name.ends_with(".mdl") {
-            (self.files)(name).and_then(|bytes| {
-                Mdl::read_for(&bytes, IdLimits::Unchecked, MdlRules::Hexen2)
-                    .ok()
-                    .map(|mdl| mdl.hexen2_bounds())
-            })
+        } else if name.ends_with(".mdl") {
+            match game {
+                Game::Hexen2 => (self.files)(name).and_then(|bytes| {
+                    Mdl::read_for(&bytes, IdLimits::Unchecked, MdlRules::Hexen2)
+                        .ok()
+                        .map(|mdl| mdl.hexen2_bounds())
+                }),
+                Game::Quake | Game::QuakeWorld => None,
+            }
         } else {
             None
         };
@@ -513,8 +519,11 @@ impl Builtins for SimBuiltins {
         // QW-3.9: QuakeWorld's message builtins write to its own buffers and clients, which
         // Quake's message mirrors do not model: the mock checks and counts them, and what they
         // send each client is sized after (QW-13.3, QW-13.4).
-        let quake_world =
-            Vm::Builtin(context).machine_view().edicts().layout().game() == Game::QuakeWorld;
+        let game = Vm::Builtin(context).machine_view().edicts().layout().game();
+        let quake_world = match game {
+            Game::QuakeWorld => true,
+            Game::Quake | Game::Hexen2 => false,
+        };
         // QW-9.9: a serverinfo setting's change, which the mock counts, is written.
         if quake_world && number == CVAR_SET {
             let before = self.mock.engine().buffers.reliable;
@@ -550,7 +559,10 @@ impl Builtins for SimBuiltins {
             self.mock.call(number, context)?;
             return SimCall::new(context, self).quake_world_message(number, signon);
         }
-        let hexen2 = Vm::Builtin(context).machine_view().edicts().layout().game() == Game::Hexen2;
+        let hexen2 = match game {
+            Game::Hexen2 => true,
+            Game::Quake | Game::QuakeWorld => false,
+        };
         if hexen2 && let Some(result) = self.hexen2_message(number, context) {
             return result;
         }
@@ -615,12 +627,10 @@ impl Builtins for SimBuiltins {
                 // NET-5.1: the static's bytes are read before the mock frees the edict.
                 let ent = Vm::Builtin(context).parm_edict(PARM0)?;
                 let mut call = SimCall::new(context, self);
-                let bytes = if quake_world {
-                    call.static_bytes_quakeworld(ent)?
-                } else if call.game() == Game::Hexen2 {
-                    call.hexen2_static_bytes()?
-                } else {
-                    call.static_bytes()?
+                let bytes = match call.game() {
+                    Game::QuakeWorld => call.static_bytes_quakeworld(ent)?,
+                    Game::Hexen2 => call.hexen2_static_bytes()?,
+                    Game::Quake => call.static_bytes()?,
                 };
                 let before = self.mock.engine().buffers.signon;
                 self.mock.call(number, context)?;
@@ -1159,8 +1169,11 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         ent: usize,
         f: impl FnOnce(&mut Self) -> Result<T, RunError>,
     ) -> Result<T, RunError> {
-        if self.game() != Game::Hexen2 {
-            return f(self);
+        match self.game() {
+            Game::Quake | Game::QuakeWorld => {
+                return f(self);
+            }
+            Game::Hexen2 => {}
         }
         let hull = self.float(ent, "hull");
         self.set_float(ent, "hull", 0.0);
@@ -1240,7 +1253,10 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     )]
     fn aim(&mut self) -> Result<(), RunError> {
         let ent = self.context.parm_edict(PARM0)?;
-        let hexen2 = self.game() == Game::Hexen2;
+        let hexen2 = match self.game() {
+            Game::Hexen2 => true,
+            Game::Quake | Game::QuakeWorld => false,
+        };
         // H2-14.8: Hexen II shoots from its second argument.
         let shot = if hexen2 {
             self.context.parm_vector(PARM1)
@@ -1252,9 +1268,10 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         let forward = self.global_vector("v_forward");
         // QW-3.9: QuakeWorld's "noaim option", a client below slot 32 whose userinfo's `noaim`
         // is above 0, `if (i>0 && i<MAX_CLIENTS)`, aims straight ahead.
-        if self.game() == Game::QuakeWorld
-            && ent < QW_LIMIT_MAX_CLIENTS
-            && let Some(slot) = ent.checked_sub(1)
+        if match self.game() {
+            Game::QuakeWorld => ent < QW_LIMIT_MAX_CLIENTS,
+            Game::Quake | Game::Hexen2 => false,
+        } && let Some(slot) = ent.checked_sub(1)
         {
             let engine = self.sim.mock.engine_mut();
             let noaim = engine

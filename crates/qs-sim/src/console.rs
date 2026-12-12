@@ -429,8 +429,11 @@ impl World {
     /// Hexen II's status bar command `name` (H2-23.8), or its `+crouch` and `-crouch`
     /// (H2-17.7), for a world of Hexen II's.
     fn hexen2_client_command(&self, name: &str, words: &Words) -> Option<ClientCommand> {
-        if self.game() != qc_progs::Game::Hexen2 {
-            return None;
+        match self.game() {
+            qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => {
+                return None;
+            }
+            qc_progs::Game::Hexen2 => {}
         }
         ClientCommand::HEXEN2
             .iter()
@@ -501,7 +504,10 @@ impl World {
     pub fn stuff_text(&mut self, id: ClientId, text: &[u8]) {
         if id == ClientId::FIRST
             && self.slot_kind(id) != Some(SlotKind::HostBot)
-            && self.game() == qc_progs::Game::Quake
+            && match self.game() {
+                qc_progs::Game::Quake => true,
+                qc_progs::Game::QuakeWorld | qc_progs::Game::Hexen2 => false,
+            }
         {
             self.builtins
                 .mock
@@ -697,56 +703,63 @@ impl World {
         // QW-15.7: QuakeWorld's operator commands come before Quake's of the same name, on the
         // host's console only: a client has none of the server's, and forwards `serverinfo`,
         // `Cmd_AddCommand ("serverinfo", NULL);`.
-        if self.game() == qc_progs::Game::QuakeWorld {
-            match self.console_kind {
-                // QW-22.1: `SV_Map_f`, which keeps the clients over the level change.
-                ConsoleKind::Host if name == "map" => return self.map_quake_world(progs, &words),
-                // QW-23.7: `SV_Quit_f`'s final message and shutdown, then `Sys_Quit`.
-                ConsoleKind::Host if name == "quit" => {
-                    if let Err(WorldError::Frame(error)) = self.quit_quake_world(progs) {
-                        self.print(format!("{}\n", error.message()));
+        match self.game() {
+            qc_progs::Game::QuakeWorld => {
+                match self.console_kind {
+                    // QW-22.1: `SV_Map_f`, which keeps the clients over the level change.
+                    ConsoleKind::Host if name == "map" => {
+                        return self.map_quake_world(progs, &words);
                     }
-                    return Flow::Host(HostCommand::Quit);
-                }
-                ConsoleKind::Host => match self.quake_world_operator(progs, &name, &words) {
-                    Ok(true) => return Flow::Next,
-                    Ok(false) => {}
-                    // QW-9.4: a serverinfo change's overflow, which the console reports.
-                    Err(error) => {
-                        if let WorldError::Frame(error) = error {
+                    // QW-23.7: `SV_Quit_f`'s final message and shutdown, then `Sys_Quit`.
+                    ConsoleKind::Host if name == "quit" => {
+                        if let Err(WorldError::Frame(error)) = self.quit_quake_world(progs) {
                             self.print(format!("{}\n", error.message()));
                         }
+                        return Flow::Host(HostCommand::Quit);
+                    }
+                    ConsoleKind::Host => match self.quake_world_operator(progs, &name, &words) {
+                        Ok(true) => return Flow::Next,
+                        Ok(false) => {}
+                        // QW-9.4: a serverinfo change's overflow, which the console reports.
+                        Err(error) => {
+                            if let WorldError::Frame(error) = error {
+                                self.print(format!("{}\n", error.message()));
+                            }
+                            return Flow::Next;
+                        }
+                    },
+                    ConsoleKind::Client | ConsoleKind::Bot if name == "serverinfo" => {
+                        self.forward(&words, Forward::Named);
                         return Flow::Next;
                     }
-                },
-                ConsoleKind::Client | ConsoleKind::Bot if name == "serverinfo" => {
-                    self.forward(&words, Forward::Named);
+                    ConsoleKind::Client | ConsoleKind::Bot => {}
+                }
+                // QW-21.14: the client's own out-of-band commands, from its address.
+                match name.as_str() {
+                    "rcon" => {
+                        self.rcon_quakeworld(&words);
+                        return Flow::Next;
+                    }
+                    "packet" => {
+                        self.packet_quakeworld(&words);
+                        return Flow::Next;
+                    }
+                    _ => {}
+                }
+                // QW-24.5, QW-25.4, QW-26.4: the client's commands that take words.
+                let taking = QUAKEWORLD_WORD_COMMANDS.iter().find(|(n, _)| *n == name);
+                if let Some((_, command)) = taking {
+                    self.client_commands.push(command(words.argv.clone()));
                     return Flow::Next;
                 }
-                ConsoleKind::Client | ConsoleKind::Bot => {}
-            }
-            // QW-21.14: the client's own out-of-band commands, from its address.
-            match name.as_str() {
-                "rcon" => {
-                    self.rcon_quakeworld(&words);
+                if let Some((_, command)) =
+                    ClientCommand::QUAKEWORLD.iter().find(|(n, _)| *n == name)
+                {
+                    self.client_commands.push(command.clone());
                     return Flow::Next;
                 }
-                "packet" => {
-                    self.packet_quakeworld(&words);
-                    return Flow::Next;
-                }
-                _ => {}
             }
-            // QW-24.5, QW-25.4, QW-26.4: the client's commands that take words.
-            let taking = QUAKEWORLD_WORD_COMMANDS.iter().find(|(n, _)| *n == name);
-            if let Some((_, command)) = taking {
-                self.client_commands.push(command(words.argv.clone()));
-                return Flow::Next;
-            }
-            if let Some((_, command)) = ClientCommand::QUAKEWORLD.iter().find(|(n, _)| *n == name) {
-                self.client_commands.push(command.clone());
-                return Flow::Next;
-            }
+            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => {}
         }
         // H2-23.8: Hexen II's status bar commands besides the client's.
         if let Some(command) = self
@@ -756,17 +769,27 @@ impl World {
             self.client_commands.push(command);
             return Flow::Next;
         }
-        match name.as_str() {
-            // QW-15.9: QuakeWorld's client keeps these in its userinfo; on the host's console a
-            // name the server registers too, `password`, is the server's.
-            setting
-                if self.game() == qc_progs::Game::QuakeWorld
-                    && USERINFO_SETTINGS.iter().any(|(name, _)| *name == setting)
+        // QW-15.9: QuakeWorld's client keeps these in its userinfo; on the host's console a
+        // name the server registers too, `password`, is the server's.
+        let userinfo_setting = match self.game() {
+            Game::QuakeWorld => {
+                USERINFO_SETTINGS
+                    .iter()
+                    .any(|(setting, _)| *setting == name)
                     && !(self.console_kind == ConsoleKind::Host
                         && QUAKEWORLD_SERVER_SETTINGS
                             .iter()
-                            .any(|(server, _)| *server == setting)) =>
-            {
+                            .any(|(server, _)| *server == name))
+            }
+            Game::Quake | Game::Hexen2 => false,
+        };
+        // H2-16.6: Hexen II's level commands take a start spot after the map.
+        let hexen2_levels = match self.game() {
+            Game::Hexen2 => true,
+            Game::Quake | Game::QuakeWorld => false,
+        };
+        match name.as_str() {
+            _ if userinfo_setting => {
                 self.userinfo_setting_quakeworld(self.console_client, &words);
             }
             "wait" => return Flow::Wait,
@@ -775,22 +798,24 @@ impl World {
             "alias" => self.alias(&words),
             "exec" => self.exec(&words),
             // PHYS-13.13: QuakeWorld's has no usage check; uHexen2's neither (H2-26.7).
-            "stuffcmds" if words.argv.len() != 1 && self.game() == Game::Quake => {
-                self.print("stuffcmds : execute command line parameters\n");
-            }
-            "stuffcmds" => {
-                let text = self.command_line.commands(self.game());
-                if !text.is_empty() {
-                    self.insert_text(&text);
+            "stuffcmds" => match self.game() {
+                Game::Quake if words.argv.len() != 1 => {
+                    self.print("stuffcmds : execute command line parameters\n");
                 }
-            }
+                Game::Quake | Game::QuakeWorld | Game::Hexen2 => {
+                    let text = self.command_line.commands(self.game());
+                    if !text.is_empty() {
+                        self.insert_text(&text);
+                    }
+                }
+            },
             "cmd" => self.cmd(&words),
             "name" => self.name(&words),
-            "color" if self.game() == qc_progs::Game::QuakeWorld => {
-                self.color_quake_world(self.console_client, &words);
-            }
-            "color" => self.color(&words),
-            "playerclass" if self.game() == Game::Hexen2 => self.player_class(&words),
+            "color" => match self.game() {
+                Game::QuakeWorld => self.color_quake_world(self.console_client, &words),
+                Game::Quake | Game::Hexen2 => self.color(&words),
+            },
+            "playerclass" if self.game().has_player_classes() => self.player_class(&words),
             "status" => self.status(progs),
             "kick" => {
                 // A `ClientDisconnect` that stops is reported where the command was typed.
@@ -813,8 +838,7 @@ impl World {
             }
             "map" if words.argv.len() >= 2 => return Flow::Host(HostCommand::Map(arg(1))),
             "map" => {}
-            // H2-16.6: Hexen II's level commands take a start spot after the map.
-            "changelevel" | "changelevel2" | "restart" | "save" if self.game() == Game::Hexen2 => {
+            "changelevel" | "changelevel2" | "restart" | "save" if hexen2_levels => {
                 return self.hexen2_level_command(&name, &words);
             }
             "changelevel" if words.argv.len() == 2 => {
@@ -1012,7 +1036,10 @@ impl World {
             .get(1)
             .is_some_and(|word| word.eq_ignore_ascii_case(b"snap"));
         if snap
-            && self.game() == qc_progs::Game::QuakeWorld
+            && match self.game() {
+                qc_progs::Game::QuakeWorld => true,
+                qc_progs::Game::Quake | qc_progs::Game::Hexen2 => false,
+            }
             && self
                 .builtins
                 .messages

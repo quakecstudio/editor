@@ -202,18 +202,21 @@ impl SimCall<'_, '_, '_> {
             self.set_float(ent, "impulse", f32::from(cmd.impulse));
         }
         // H2-17.6: the crouch bit, the light level and the inventory slot.
-        if self.game() == Game::Hexen2 {
-            let flags2 = float_to_int(self.float(ent, "flags2"));
-            let flags2 = if cmd.buttons & CROUCH_BUTTON != 0 {
-                flags2 | FL2_CROUCHED
-            } else {
-                flags2 & !FL2_CROUCHED
-            };
-            self.set_float(ent, "flags2", int_to_float(flags2));
-            self.set_float(ent, "light_level", f32::from(cmd.light_level));
-            if let Some(slot) = cmd.inventory {
-                self.set_float(ent, "inventory", f32::from(slot));
+        match self.game() {
+            Game::Hexen2 => {
+                let flags2 = float_to_int(self.float(ent, "flags2"));
+                let flags2 = if cmd.buttons & CROUCH_BUTTON != 0 {
+                    flags2 | FL2_CROUCHED
+                } else {
+                    flags2 & !FL2_CROUCHED
+                };
+                self.set_float(ent, "flags2", int_to_float(flags2));
+                self.set_float(ent, "light_level", f32::from(cmd.light_level));
+                if let Some(slot) = cmd.inventory {
+                    self.set_float(ent, "inventory", f32::from(slot));
+                }
             }
+            Game::Quake | Game::QuakeWorld => {}
         }
         cmd
     }
@@ -253,7 +256,10 @@ impl SimCall<'_, '_, '_> {
             self.water_jump(ent);
             return Ok(());
         }
-        let hexen2 = self.game() == Game::Hexen2;
+        let hexen2 = match self.game() {
+            Game::Hexen2 => true,
+            Game::Quake | Game::QuakeWorld => false,
+        };
         let movetype = self.movetype(ent);
         // H2-17.1: `if (sv_player->v.movetype == MOVETYPE_NOCLIP && sv_altnoclip.integer)`.
         if hexen2
@@ -389,13 +395,14 @@ impl SimCall<'_, '_, '_> {
         };
         // H2-17.5: times the player's `friction`, which 1.11's progs leaves 0, so a progs not
         // 1.12's has it set to 1 first.
-        let friction = if self.game() == Game::Hexen2 {
-            if self.sim.messages.crc.header != H2_PROGS_V112_CRC {
-                self.set_float(ent, "friction", 1.0);
+        let friction = match self.game() {
+            Game::Hexen2 => {
+                if self.sim.messages.crc.header != H2_PROGS_V112_CRC {
+                    self.set_float(ent, "friction", 1.0);
+                }
+                friction * self.float(ent, "friction")
             }
-            friction * self.float(ent, "friction")
-        } else {
-            friction
+            Game::Quake | Game::QuakeWorld => friction,
         };
         let stop_speed = self.setting(Setting::StopSpeed);
         let control = if speed < stop_speed {
@@ -467,10 +474,9 @@ impl SimCall<'_, '_, '_> {
         } else {
             wishvel[2] += cmd.up;
         }
-        let scale = if self.game() == Game::Hexen2 {
-            SwimScale::Hexen2Class
-        } else {
-            SwimScale::Quake
+        let scale = match self.game() {
+            Game::Hexen2 => SwimScale::Hexen2Class,
+            Game::Quake | Game::QuakeWorld => SwimScale::Quake,
         };
         self.swim(ent, wishvel, scale, frametime);
     }
@@ -555,7 +561,10 @@ impl SimCall<'_, '_, '_> {
         frametime: f64,
         sv_player: usize,
     ) -> Result<(), RunError> {
-        let hexen2 = self.game() == Game::Hexen2;
+        let hexen2 = match self.game() {
+            Game::Hexen2 => true,
+            Game::Quake | Game::QuakeWorld => false,
+        };
         let value = self.value_of(ent);
         self.set_time(self.clock());
         self.set_global("self", Slot::from_i32(value));

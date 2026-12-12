@@ -407,7 +407,10 @@ impl World {
     ) -> Result<(), SaveError> {
         out.extend_from_slice(b"{\n");
         let number = EdictNumber::new(n);
-        let hexen2 = self.game() == Game::Hexen2;
+        let hexen2 = match self.game() {
+            Game::Hexen2 => true,
+            Game::Quake | Game::QuakeWorld => false,
+        };
         if self.machine.edicts().is_free(number) != Some(true) {
             for def in progs.field_defs().iter().skip(1) {
                 let name = progs.string(def.s_name).unwrap_or_default();
@@ -501,8 +504,11 @@ impl World {
         references: References,
     ) -> Result<Vec<u8>, SaveError> {
         let mut text = self.ugly_text(progs, etype, values, name, references)?;
-        if self.game() == Game::Hexen2 {
-            text.truncate(HEXEN2_VALUE_LINE);
+        match self.game() {
+            Game::Hexen2 => {
+                text.truncate(HEXEN2_VALUE_LINE);
+            }
+            Game::Quake | Game::QuakeWorld => {}
         }
         Ok(text)
     }
@@ -525,20 +531,21 @@ impl World {
             Etype::Entity => {
                 let edicts = self.machine.edicts();
                 let number = edicts.num_for_edict(EntityRef::from(first));
-                let index = if self.game() == Game::Hexen2 {
-                    // H2-16.3: NUM_FOR_EDICT's `return 0;` for a bad pointer, and for a freed
-                    // edict `if (e->free && RemoveBadReferences)`.
-                    number.ok().map_or(0, |number| {
-                        let free = edicts.is_free(number) == Some(true);
-                        let past = number.index() >= edicts.num_edicts();
-                        if past || (free && references == References::Removed) {
-                            0
-                        } else {
-                            number.index()
-                        }
-                    })
-                } else {
-                    number.map_err(|_| bad())?.index()
+                let index = match self.game() {
+                    Game::Hexen2 => {
+                        // H2-16.3: NUM_FOR_EDICT's `return 0;` for a bad pointer, and for a freed
+                        // edict `if (e->free && RemoveBadReferences)`.
+                        number.ok().map_or(0, |number| {
+                            let free = edicts.is_free(number) == Some(true);
+                            let past = number.index() >= edicts.num_edicts();
+                            if past || (free && references == References::Removed) {
+                                0
+                            } else {
+                                number.index()
+                            }
+                        })
+                    }
+                    Game::Quake | Game::QuakeWorld => number.map_err(|_| bad())?.index(),
                 };
                 index.to_string().into_bytes()
             }

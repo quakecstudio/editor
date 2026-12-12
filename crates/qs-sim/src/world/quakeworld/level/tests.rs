@@ -14,6 +14,7 @@ use super::super::tests::{
     REPLY_FRAMES, connect, first, frames, link, quake_world_progs_with, second, settled_with,
     sign_on,
 };
+use super::KeptLevel;
 use crate::builtins::SimCall;
 use crate::clients::{ClientSlot, Phase};
 use crate::fixtures::{MapSpec, bsp};
@@ -166,7 +167,7 @@ fn spawned_clients_need_to_reconnect() {
     assert_eq!(state(second()), Some(Phase::Connected));
     assert_eq!(slot(&world, first()).spawn_parms[0].as_f32(), 7.0);
     assert_eq!(slot(&world, second()).spawn_parms[0].as_f32(), 3.0);
-    assert_eq!(parms.quakeworld.as_ref().unwrap().slots.len(), 2);
+    assert!(matches!(&parms.kept, KeptLevel::QuakeWorld(Some(kept)) if kept.slots.len() == 2));
 }
 
 // spec QW-22.4: the next level keeps every slot, its link, its userinfo and its parms, with

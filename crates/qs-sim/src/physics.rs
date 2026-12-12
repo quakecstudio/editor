@@ -183,7 +183,10 @@ impl SimCall<'_, '_, '_> {
         self.set_time(self.clock());
         let start = self.global("StartFrame").as_i32();
         self.run(start)?;
-        let hexen2 = self.game() == Game::Hexen2;
+        let hexen2 = match self.game() {
+            Game::Hexen2 => true,
+            Game::Quake | Game::QuakeWorld => false,
+        };
         // H2-12.6: `sv_player`, the last client `SV_RunClients` ran.
         let sv_player = clients
             .iter()
@@ -291,8 +294,11 @@ impl SimCall<'_, '_, '_> {
                 return Ok(false);
             }
             // H2-12.10: Hexen II's thinks once, as Quake's.
-            if self.game() != Game::QuakeWorld {
-                return Ok(true);
+            match self.game() {
+                Game::Quake | Game::Hexen2 => {
+                    return Ok(true);
+                }
+                Game::QuakeWorld => {}
             }
         }
         Err(self.context.run_error(ErrorKind::Fatal {
@@ -352,8 +358,10 @@ impl SimCall<'_, '_, '_> {
             double_to_float(frametime)
         };
         // H2-12.5: a Hexen II pusher with an angular velocity turns.
-        let turning =
-            self.game() == Game::Hexen2 && self.vector(ent, "avelocity").iter().any(|&v| v != 0.0);
+        let turning = match self.game() {
+            Game::Hexen2 => self.vector(ent, "avelocity").iter().any(|&v| v != 0.0),
+            Game::Quake | Game::QuakeWorld => false,
+        };
         if movetime != 0.0 {
             if turning {
                 self.push_rotate(ent, movetime)?;
@@ -458,8 +466,11 @@ impl SimCall<'_, '_, '_> {
 
     /// `SV_PushEntity` (PHYS-3.6), Hexen II's its own (H2-12.4).
     pub(crate) fn push_entity(&mut self, ent: usize, push: [f32; 3]) -> Result<Trace, RunError> {
-        if self.game() == Game::Hexen2 {
-            return self.push_entity_hexen2(ent, push);
+        match self.game() {
+            Game::Hexen2 => {
+                return self.push_entity_hexen2(ent, push);
+            }
+            Game::Quake | Game::QuakeWorld => {}
         }
         let origin = self.vector(ent, "origin");
         let end = add(origin, push);
@@ -509,9 +520,12 @@ impl SimCall<'_, '_, '_> {
             return Ok(());
         }
         // QW-6.3: QuakeWorld's leaves the ground when it moves up.
-        if self.game() == Game::QuakeWorld && self.vector(ent, "velocity")[2] > 0.0 {
-            let flags = self.flags(ent) & !FL_ONGROUND;
-            self.set_flags(ent, flags);
+        match self.game() {
+            Game::QuakeWorld if self.vector(ent, "velocity")[2] > 0.0 => {
+                let flags = self.flags(ent) & !FL_ONGROUND;
+                self.set_flags(ent, flags);
+            }
+            Game::QuakeWorld | Game::Quake | Game::Hexen2 => {}
         }
         if self.flags(ent) & FL_ONGROUND != 0 {
             return Ok(());
@@ -648,9 +662,12 @@ impl SimCall<'_, '_, '_> {
 
     /// `SV_CheckVelocity` (PHYS-6.3), Hexen II's its own (H2-12.3).
     pub(crate) fn check_velocity(&mut self, ent: usize) {
-        if self.game() == Game::Hexen2 {
-            self.check_velocity_hexen2(ent);
-            return;
+        match self.game() {
+            Game::Hexen2 => {
+                self.check_velocity_hexen2(ent);
+                return;
+            }
+            Game::Quake | Game::QuakeWorld => {}
         }
         let velocity = self.vector(ent, "velocity");
         let origin = self.vector(ent, "origin");
@@ -709,8 +726,9 @@ impl SimCall<'_, '_, '_> {
         for _ in 0..BUMPS {
             let velocity = self.vector(ent, "velocity");
             // QW-6: QuakeWorld's traces on with no velocity, which no program sees.
-            if self.game() == Game::Quake && is_zero(velocity) {
-                break;
+            match self.game() {
+                Game::Quake if is_zero(velocity) => break,
+                Game::Quake | Game::QuakeWorld | Game::Hexen2 => {}
             }
             let origin = self.vector(ent, "origin");
             let end = ma(origin, time_left, velocity);

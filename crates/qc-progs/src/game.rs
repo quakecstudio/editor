@@ -224,4 +224,14 @@ impl Game {
             Self::Hexen2 => H2_MAX_TEMP_EDICTS,
         }
     }
+
+    /// Whether its players choose a class with `playerclass`, a client command its server
+    /// runs: Hexen II's only (H2-13.6).
+    #[must_use]
+    pub const fn has_player_classes(self) -> bool {
+        match self {
+            Self::Quake | Self::QuakeWorld => false,
+            Self::Hexen2 => true,
+        }
+    }
 }

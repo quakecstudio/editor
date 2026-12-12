@@ -20,6 +20,7 @@ use super::super::{
 };
 use crate::ClientId;
 use crate::builtins::{FL_ONGROUND, SimCall, field_slot};
+use crate::clients::Lifecycle;
 use crate::protocol::hexen2::{
     InvWire, SC1_FIELDS, SC2_FIELDS, SC2_OBJECTIVES, SU_IDEALROLL, SVC_UPDATE_INV,
 };
@@ -154,7 +155,10 @@ impl SimCall<'_, '_, '_> {
             .messages
             .clients
             .get_mut(id)
-            .and_then(|slot| slot.hexen2_mut())
+            .and_then(|slot| match slot.lifecycle_mut() {
+                Lifecycle::Hexen2(client) => Some(&mut **client),
+                Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
+            })
             .map_or_default(|client| core::mem::take(&mut client.view));
         let masks = self.sim.mock.engine().objectives.masks();
         let (mut bits, sc) = self.hexen2_changes(ent, &sent, masks);
@@ -218,12 +222,15 @@ impl SimCall<'_, '_, '_> {
             .edicts()
             .fields(EdictNumber::new(ent))
             .map_or_default(<[Slot]>::to_vec);
-        if let Some(client) = self
-            .sim
-            .messages
-            .clients
-            .get_mut(id)
-            .and_then(|slot| slot.hexen2_mut())
+        if let Some(client) =
+            self.sim
+                .messages
+                .clients
+                .get_mut(id)
+                .and_then(|slot| match slot.lifecycle_mut() {
+                    Lifecycle::Hexen2(client) => Some(&mut **client),
+                    Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
+                })
         {
             client.view = sent;
         }

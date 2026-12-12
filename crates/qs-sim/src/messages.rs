@@ -34,7 +34,7 @@ use qs_bsp::Bsp;
 
 use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4};
-use crate::clients::{ClientId, ClientSlot, Clients, MaxPlayers, SlotKind};
+use crate::clients::{ClientId, ClientSlot, Clients, Lifecycle, MaxPlayers, SlotKind};
 use crate::collision::{CONTENTS_SOLID, MoveKind};
 use crate::physics::MoveType;
 use crate::protocol::hexen2::{SVC_MIDI_NAME, SVC_UPDATECLASS};
@@ -711,10 +711,14 @@ impl SimCall<'_, '_, '_> {
             .and_then(|i| i32::try_from(i).ok());
         match index {
             Some(index) => Ok(index),
-            None if self.game() == Game::Hexen2 => Ok(self.hexen2_model_not_precached(name)),
-            None => Err(self.context.run_error(qc_vm::ErrorKind::Builtin {
-                message: format!("SV_ModelIndex: model {text} not precached"),
-            })),
+            None => match self.game() {
+                Game::Hexen2 => Ok(self.hexen2_model_not_precached(name)),
+                Game::Quake | Game::QuakeWorld => {
+                    Err(self.context.run_error(qc_vm::ErrorKind::Builtin {
+                        message: format!("SV_ModelIndex: model {text} not precached"),
+                    }))
+                }
+            },
         }
     }
 
@@ -1034,11 +1038,16 @@ impl SimCall<'_, '_, '_> {
             if alpha != EntAlpha::DEFAULT {
                 bits |= B_ALPHA;
             }
-            if protocol.version() == ProtocolVersion::Rmq {
-                scale = self.scale_of(ent);
-                if scale != EntScale::DEFAULT {
-                    bits |= B_SCALE;
+            match protocol.version() {
+                ProtocolVersion::Rmq => {
+                    scale = self.scale_of(ent);
+                    if scale != EntScale::DEFAULT {
+                        bits |= B_SCALE;
+                    }
                 }
+                ProtocolVersion::NetQuake
+                | ProtocolVersion::FitzQuake
+                | ProtocolVersion::Hexen2 => {}
             }
         }
         let mut out = messages.message(messages.sizes().signon, Overflow::Fatal);
@@ -1151,12 +1160,15 @@ impl SimCall<'_, '_, '_> {
             if !client && n != 0 && self.float(n, "modelindex") == 0.0 {
                 continue;
             }
-            if self.game() == Game::Hexen2 {
-                let baseline = self.hexen2_baseline(n)?;
-                if let Some(slot) = baselines.get_mut(n) {
-                    *slot = baseline;
+            match self.game() {
+                Game::Hexen2 => {
+                    let baseline = self.hexen2_baseline(n)?;
+                    if let Some(slot) = baselines.get_mut(n) {
+                        *slot = baseline;
+                    }
+                    continue;
                 }
-                continue;
+                Game::Quake | Game::QuakeWorld => {}
             }
             let (colormap, modelindex) = if client {
                 (
@@ -1172,10 +1184,11 @@ impl SimCall<'_, '_, '_> {
             let (alpha, scale) = if client {
                 (EntAlpha::DEFAULT, EntScale::DEFAULT)
             } else {
-                let scale = if protocol.version() == ProtocolVersion::Rmq {
-                    self.scale_of(n)
-                } else {
-                    EntScale::DEFAULT
+                let scale = match protocol.version() {
+                    ProtocolVersion::Rmq => self.scale_of(n),
+                    ProtocolVersion::NetQuake
+                    | ProtocolVersion::FitzQuake
+                    | ProtocolVersion::Hexen2 => EntScale::DEFAULT,
                 };
                 (self.sim.messages.alpha(n), scale)
             };
@@ -1192,12 +1205,15 @@ impl SimCall<'_, '_, '_> {
                 hexen2: hexen2::Hexen2Look::default(),
             };
             // QW-3.10: QuakeWorld's baseline has no protocol to fit and no high bytes to drop.
-            if self.game() == Game::QuakeWorld {
-                self.quake_world_baseline_signon(n, &baseline)?;
-                if let Some(slot) = baselines.get_mut(n) {
-                    *slot = baseline;
+            match self.game() {
+                Game::QuakeWorld => {
+                    self.quake_world_baseline_signon(n, &baseline)?;
+                    if let Some(slot) = baselines.get_mut(n) {
+                        *slot = baseline;
+                    }
+                    continue;
                 }
-                continue;
+                Game::Quake | Game::Hexen2 => {}
             }
             let mut bits = 0;
             if protocol.is_netquake() {
@@ -1320,7 +1336,10 @@ impl SimCall<'_, '_, '_> {
                 .text(name)
                 .map_or(0.0, |t| c_atof(t.as_bytes()))
         };
-        let hexen2 = self.game() == Game::Hexen2;
+        let hexen2 = match self.game() {
+            Game::Hexen2 => true,
+            Game::Quake | Game::QuakeWorld => false,
+        };
         // H2-13.5: Hexen II tests `coop.integer` and `deathmatch.integer`, the values truncated.
         let deathmatch = if hexen2 {
             float_to_int(cvar("coop")) == 0 && float_to_int(cvar("deathmatch")) != 0
@@ -1382,8 +1401,11 @@ impl SimCall<'_, '_, '_> {
         message.write_string(format!("\x02\nVERSION {version} SERVER ({crc} CRC)").as_bytes());
         message.write_byte(SVC_SERVERINFO);
         message.write_long(protocol.version().number());
-        if protocol.version() == ProtocolVersion::Rmq {
-            message.write_long(i32::from_le_bytes(protocol.flags().bits().to_le_bytes()));
+        match protocol.version() {
+            ProtocolVersion::Rmq => {
+                message.write_long(i32::from_le_bytes(protocol.flags().bits().to_le_bytes()));
+            }
+            ProtocolVersion::NetQuake | ProtocolVersion::FitzQuake | ProtocolVersion::Hexen2 => {}
         }
         message.write_byte(maxclients);
         message.write_byte(game);
@@ -1471,7 +1493,10 @@ impl SimCall<'_, '_, '_> {
         ]
         .map(|(stat, name)| (stat, float_to_int(self.global(name).as_f32())));
         let angles = self.vector(client.edict(), "angles");
-        let hexen2 = self.game() == Game::Hexen2;
+        let hexen2 = match self.game() {
+            Game::Hexen2 => true,
+            Game::Quake | Game::QuakeWorld => false,
+        };
         // H2-13.17: Hexen II's `SV_UpdateEffects`, after the stats.
         let effects = if hexen2 {
             self.hexen2_update_effects()?
@@ -1486,7 +1511,11 @@ impl SimCall<'_, '_, '_> {
             .clients
             .iter()
             .map(|(_, slot)| {
-                let class = slot.hexen2().map(|client| client.playerclass);
+                let class = match slot.lifecycle() {
+                    Lifecycle::Hexen2(client) => Some(&**client),
+                    Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
+                }
+                .map(|client| client.playerclass);
                 (slot.name.clone(), class, slot.old_frags, slot.colors)
             })
             .collect();
@@ -1663,10 +1692,13 @@ impl SimCall<'_, '_, '_> {
         msg.write_byte(SVC_TIME);
         msg.write_float(double_to_float(self.clock()));
         self.write_clientdata(client, &mut msg, Inventory::ClientMessage)?;
-        if self.game() == Game::Hexen2 {
-            self.hexen2_entities(id, &mut msg)?;
-        } else {
-            self.write_entities(client, &mut msg);
+        match self.game() {
+            Game::Hexen2 => {
+                self.hexen2_entities(id, &mut msg)?;
+            }
+            Game::Quake | Game::QuakeWorld => {
+                self.write_entities(client, &mut msg);
+            }
         }
         // VIEW-7.11: QuakeSpasm's `stats:` label, where the entities end.
         let size = PacketSize {
@@ -1679,12 +1711,15 @@ impl SimCall<'_, '_, '_> {
             msg.write_bytes(datagram.bytes());
         }
         // H2-13.17: then Hexen II's own datagram, if there is room, which is emptied.
-        if let Some(hexen2) = self
-            .sim
-            .messages
-            .clients
-            .get_mut(id)
-            .and_then(|slot| slot.hexen2_mut())
+        if let Some(hexen2) =
+            self.sim
+                .messages
+                .clients
+                .get_mut(id)
+                .and_then(|slot| match slot.lifecycle_mut() {
+                    Lifecycle::Hexen2(client) => Some(&mut **client),
+                    Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
+                })
         {
             let own = hexen2.datagram.bytes();
             if msg.len().saturating_add(own.len()) < msg.max() {
@@ -1932,11 +1967,14 @@ impl SimCall<'_, '_, '_> {
             self.set_float(ent, "fixangle", 0.0);
         }
         // H2-13.14: Hexen II's bits and its inventory.
-        if self.game() == Game::Hexen2 {
-            return match ClientId::of_edict(ent) {
-                Some(id) => self.hexen2_clientdata(id, msg, inventory),
-                None => Ok(()),
-            };
+        match self.game() {
+            Game::Hexen2 => {
+                return match ClientId::of_edict(ent) {
+                    Some(id) => self.hexen2_clientdata(id, msg, inventory),
+                    None => Ok(()),
+                };
+            }
+            Game::Quake | Game::QuakeWorld => {}
         }
         // NET-4.4: the bits.
         let view_ofs = self.vector(ent, "view_ofs");
@@ -2093,8 +2131,11 @@ impl SimCall<'_, '_, '_> {
         if self.flags(ent) & FL_ONGROUND == 0 {
             return Ok(());
         }
-        if self.game() != Game::Hexen2 {
-            return self.ideal_pitch_probes(ent);
+        match self.game() {
+            Game::Quake | Game::QuakeWorld => {
+                return self.ideal_pitch_probes(ent);
+            }
+            Game::Hexen2 => {}
         }
         if self.movetype(ent) == MoveType::Fly {
             return Ok(());

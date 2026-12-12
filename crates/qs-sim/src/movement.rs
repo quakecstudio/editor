@@ -184,7 +184,10 @@ impl SimCall<'_, '_, '_> {
         let mins = self.vector(ent, "mins");
         let maxs = self.vector(ent, "maxs");
         let flags = self.flags(ent);
-        let hexen2 = self.game() == Game::Hexen2;
+        let hexen2 = match self.game() {
+            Game::Hexen2 => true,
+            Game::Quake | Game::QuakeWorld => false,
+        };
         // MOVE-2.1: flying and swimming monsters do not step up; H2-14.2: in Hexen II, unless
         // they hunt the face or keep their height.
         if flags & (FL_SWIM | FL_FLY) != 0 {
@@ -344,13 +347,12 @@ impl SimCall<'_, '_, '_> {
         let step = step(yaw, dist);
         let oldorigin = self.vector(ent, "origin");
         // H2-14.4: a Hexen II monster with `FL_SET_TRACE` writes the trace globals.
-        let call = if self.game() == Game::Hexen2 && self.flags(ent) & FL_SET_TRACE != 0 {
-            StepCall {
+        let call = match self.game() {
+            Game::Hexen2 if self.flags(ent) & FL_SET_TRACE != 0 => StepCall {
                 trace: TraceGlobals::Write,
                 ..StepCall::quake(Relink::Hold)
-            }
-        } else {
-            StepCall::quake(Relink::Hold)
+            },
+            Game::Hexen2 | Game::Quake | Game::QuakeWorld => StepCall::quake(Relink::Hold),
         };
         if self.movestep(ent, step, call)? {
             let delta = self.vector(ent, "angles")[1] - self.float(ent, "ideal_yaw");
@@ -459,7 +461,10 @@ impl SimCall<'_, '_, '_> {
         let ent = self.self_edict();
         let goal = self.entity(ent, "goalentity");
         let dist = self.context.parm_float(PARM0);
-        let hexen2 = self.game() == Game::Hexen2;
+        let hexen2 = match self.game() {
+            Game::Hexen2 => true,
+            Game::Quake | Game::QuakeWorld => false,
+        };
         if hexen2 {
             self.set_global_vector("trace_plane_normal", ZERO);
         }
@@ -494,14 +499,13 @@ impl SimCall<'_, '_, '_> {
         let ent = self.self_edict();
         let yaw = self.context.parm_float(PARM0);
         let dist = self.context.parm_float(PARM1);
-        let call = if self.game() == Game::Hexen2 {
-            StepCall {
+        let call = match self.game() {
+            Game::Hexen2 => StepCall {
                 relink: Relink::Link,
                 enemy: Enemy::Ignore,
                 trace: TraceGlobals::of(self.context.parm_float(PARM2)),
-            }
-        } else {
-            StepCall::quake(Relink::Link)
+            },
+            Game::Quake | Game::QuakeWorld => StepCall::quake(Relink::Link),
         };
         if self.flags(ent) & (FL_ONGROUND | FL_FLY | FL_SWIM) == 0 {
             return self.set_return(0.0);

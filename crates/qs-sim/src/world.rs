@@ -38,11 +38,11 @@ use qs_bsp::Bsp;
 use qs_vfs::GameEdition;
 use std::collections::{BTreeMap, BTreeSet};
 
-use self::quakeworld::{KeptClients, Reconnect};
+use self::quakeworld::{KeptLevel, Reconnect};
 use crate::ZERO;
 use crate::builtins::{self, ModelFiles, SimBuiltins, SimCall};
 use crate::client::UserCmd;
-use crate::clients::{ClientId, ConnectParms, MaxPlayers, NUM_SPAWN_PARMS, SlotKind};
+use crate::clients::{ClientId, ConnectParms, Lifecycle, MaxPlayers, NUM_SPAWN_PARMS, SlotKind};
 use crate::console::{CommandLine, ConsoleKind};
 use crate::debug::Debugger;
 use crate::host_commands::{COLOR_MASK, COLOR_SHIFT, ClientStage, KickBy, SignonCommand, Words};
@@ -618,9 +618,8 @@ pub struct SpawnParms {
     serverflags: Slot,
     /// Each slot's parms, `None` for a slot that was not active.
     clients: Vec<Option<[Slot; NUM_SPAWN_PARMS]>>,
-    /// QuakeWorld's `svs.clients`, which its server keeps over a level change (QW-22.4);
-    /// `None` for Quake's.
-    quakeworld: Option<Box<KeptClients>>,
+    /// What the game's server keeps beside the parms (QW-22.4).
+    kept: KeptLevel,
 }
 
 impl SpawnParms {
@@ -751,21 +750,24 @@ impl World {
             // QuakeWorld's server's instead of Quake's.
             None => {
                 engine.cvars = Cvars::of(game);
-                if game == Game::QuakeWorld {
-                    register_serverinfo(&mut engine.cvars, server_settings(game));
-                    // QW-23.4: `Info_SetValueForStarKey (svs.info, "*cheats", "ON",
-                    // MAX_SERVERINFO_STRING);`.
-                    if options.cheats == Cheats::Allowed {
-                        let high = engine.cvars.high_chars();
-                        let _refused = engine.cvars.info_mut().set_value_for_star_key(
-                            InfoTable::Server,
-                            b"*cheats",
-                            b"ON",
-                            high,
-                        );
+                match game {
+                    Game::QuakeWorld => {
+                        register_serverinfo(&mut engine.cvars, server_settings(game));
+                        // QW-23.4: `Info_SetValueForStarKey (svs.info, "*cheats", "ON",
+                        // MAX_SERVERINFO_STRING);`.
+                        if options.cheats == Cheats::Allowed {
+                            let high = engine.cvars.high_chars();
+                            let _refused = engine.cvars.info_mut().set_value_for_star_key(
+                                InfoTable::Server,
+                                b"*cheats",
+                                b"ON",
+                                high,
+                            );
+                        }
+                        // QW-9.4: each set looks the key up in one of the info buffers.
+                        engine.sync_info_buffers();
                     }
-                    // QW-9.4: each set looks the key up in one of the info buffers.
-                    engine.sync_info_buffers();
+                    Game::Quake | Game::Hexen2 => {}
                 }
                 for (name, value) in registered_settings(game) {
                     engine.cvars.create(name, value);
@@ -802,7 +804,9 @@ impl World {
         let messages = ServerMessages::new(bsp, crc, maxplayers, game);
         // QW-22.4: QuakeWorld's clients go on in their slots; the parms stay for `restart`.
         let mut carried = options.carried;
-        let kept = carried.as_mut().and_then(|parms| parms.quakeworld.take());
+        let kept = carried
+            .as_mut()
+            .and_then(|parms| parms.kept.take_quake_world());
         let mut world = Self {
             machine,
             builtins: SimBuiltins::new(engine, map, bsp, files, options.builtins, messages),
@@ -924,10 +928,9 @@ impl World {
         };
         // NET-6.11: `SV_SpawnServer`'s `sv.protocol = sv_protocol;`; H2-13.1: a Hexen II
         // server speaks only its own.
-        let protocol = if world.game() == Game::Hexen2 {
-            Protocol::HEXEN2
-        } else {
-            Protocol::new(world.protocol, Protocol::RMQ.flags())
+        let protocol = match world.game() {
+            Game::Hexen2 => Protocol::HEXEN2,
+            Game::Quake | Game::QuakeWorld => Protocol::new(world.protocol, Protocol::RMQ.flags()),
         };
         world.builtins.messages.set_protocol(protocol);
         // H2-13.6: whether the Demoness may be chosen.
@@ -973,43 +976,49 @@ impl World {
         world.set_global("deathmatch", Slot::from_f32(deathmatch));
         world.set_global("coop", Slot::from_f32(coop));
         // H2-13.8: `*sv_globals.randomclass = randomclass.value;`.
-        if game == Game::Hexen2 {
-            let cvars = &world.builtins.mock.engine().cvars;
-            let randomclass = cvars.value("randomclass").unwrap_or(0.0);
-            let playerclass = cvars.value("_cl_playerclass").unwrap_or(0.0);
-            world.set_global("randomclass", Slot::from_f32(randomclass));
-            // H2-13.19: `PR_LoadProgs`'s "`*sv_globals.cl_playerclass =
-            // cl_playerclass.value;`", for a progs that has the global.
-            world.set_global("cl_playerclass", Slot::from_f32(playerclass));
-            // H2-16.1: `*sv_globals.startspot = PR_SetEngineString(sv.startspot);`.
-            let startspot = world.make_string(world.startspot.clone().into_bytes());
-            world.set_global("startspot", Slot::from_i32(startspot));
+        match game {
+            Game::Hexen2 => {
+                let cvars = &world.builtins.mock.engine().cvars;
+                let randomclass = cvars.value("randomclass").unwrap_or(0.0);
+                let playerclass = cvars.value("_cl_playerclass").unwrap_or(0.0);
+                world.set_global("randomclass", Slot::from_f32(randomclass));
+                // H2-13.19: `PR_LoadProgs`'s "`*sv_globals.cl_playerclass =
+                // cl_playerclass.value;`", for a progs that has the global.
+                world.set_global("cl_playerclass", Slot::from_f32(playerclass));
+                // H2-16.1: `*sv_globals.startspot = PR_SetEngineString(sv.startspot);`.
+                let startspot = world.make_string(world.startspot.clone().into_bytes());
+                world.set_global("startspot", Slot::from_i32(startspot));
+            }
+            Game::Quake | Game::QuakeWorld => {}
         }
         // QW-7.1: `svs.spawncount++`, from 0 on a new server, its clocks going on.
-        if game == Game::QuakeWorld {
-            // QW-15.2: the game directory as the startup text left it.
-            let gamedir = core::mem::take(&mut world.builtins.quakeworld.gamedir);
-            world.builtins.quakeworld = QuakeWorldServer {
-                model_checks,
-                map_checksums: bsp.map_checksums(),
-                gamedir,
-                ..quakeworld.next_level()
-            };
-            if let Some(kept) = kept {
-                world.keep_clients(*kept);
+        match game {
+            Game::QuakeWorld => {
+                // QW-15.2: the game directory as the startup text left it.
+                let gamedir = core::mem::take(&mut world.builtins.quakeworld.gamedir);
+                world.builtins.quakeworld = QuakeWorldServer {
+                    model_checks,
+                    map_checksums: bsp.map_checksums(),
+                    gamedir,
+                    ..quakeworld.next_level()
+                };
+                if let Some(kept) = kept {
+                    world.keep_clients(*kept);
+                }
+                // QW-9.4: `PR_LoadProgs`'s `sprintf (num, "%i", CRC_Block ((byte *)progs,
+                // com_filesize));`, the progs file's CRC in the serverinfo's `*progs`.
+                let crc = crc_block(progs.bytes()).to_string();
+                let cvars = &mut world.builtins.mock.engine_mut().cvars;
+                let high = cvars.high_chars();
+                let _refused = cvars.info_mut().set_value_for_star_key(
+                    InfoTable::Server,
+                    b"*progs",
+                    crc.as_bytes(),
+                    high,
+                );
+                world.builtins.mock.engine_mut().sync_info_buffers();
             }
-            // QW-9.4: `PR_LoadProgs`'s `sprintf (num, "%i", CRC_Block ((byte *)progs,
-            // com_filesize));`, the progs file's CRC in the serverinfo's `*progs`.
-            let crc = crc_block(progs.bytes()).to_string();
-            let cvars = &mut world.builtins.mock.engine_mut().cvars;
-            let high = cvars.high_chars();
-            let _refused = cvars.info_mut().set_value_for_star_key(
-                InfoTable::Server,
-                b"*progs",
-                crc.as_bytes(),
-                high,
-            );
-            world.builtins.mock.engine_mut().sync_info_buffers();
+            Game::Quake | Game::Hexen2 => {}
         }
         world.inhibit = inhibit;
         world.pending_spawn = Some(PendingSpawn {
@@ -1037,10 +1046,13 @@ impl World {
         // QW-9.4: `sv.state = ss_loading;`, from which a serverinfo setting's change is sent.
         self.builtins.mock.engine_mut().level = LevelState::Begun;
         // QW-7.1: QuakeWorld's server runs `StartFrame` before the entities spawn.
-        if self.game() == Game::QuakeWorld {
-            SimCall::frame(&mut self.machine, progs, &mut self.builtins)
-                .prog_start_frame()
-                .map_err(|error| WorldError::Spawn(LoadError::Run(error)))?;
+        match self.game() {
+            Game::QuakeWorld => {
+                SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+                    .prog_start_frame()
+                    .map_err(|error| WorldError::Spawn(LoadError::Run(error)))?;
+            }
+            Game::Quake | Game::Hexen2 => {}
         }
         let mut spawner = Spawner {
             world: self,
@@ -1082,22 +1094,28 @@ impl World {
             .map_err(WorldError::Frame)?;
         }
         // QW-7.3: then the level's movement settings.
-        if game == Game::QuakeWorld {
-            call.set_move_vars();
+        match game {
+            Game::QuakeWorld => {
+                call.set_move_vars();
+            }
+            Game::Quake | Game::Hexen2 => {}
         }
         call.create_baselines().map_err(WorldError::Frame)?;
         // QW-9.4: the level's name in the serverinfo once it has spawned, `Info_SetValueForKey
         // (svs.info, "map", sv.name, MAX_SERVERINFO_STRING);`.
-        if game == Game::QuakeWorld {
-            let cvars = &mut self.builtins.mock.engine_mut().cvars;
-            let high = cvars.high_chars();
-            let _refused = cvars.info_mut().set_value_for_key(
-                InfoTable::Server,
-                b"map",
-                self.map.as_bytes(),
-                high,
-            );
-            self.builtins.mock.engine_mut().sync_info_buffers();
+        match game {
+            Game::QuakeWorld => {
+                let cvars = &mut self.builtins.mock.engine_mut().cvars;
+                let high = cvars.high_chars();
+                let _refused = cvars.info_mut().set_value_for_key(
+                    InfoTable::Server,
+                    b"map",
+                    self.map.as_bytes(),
+                    high,
+                );
+                self.builtins.mock.engine_mut().sync_info_buffers();
+            }
+            Game::Quake | Game::Hexen2 => {}
         }
         // QW-22.5: `SV_Map_f`'s `SV_BroadcastCommand ("reconnect\n");` once the level spawned.
         if core::mem::take(&mut self.reconnect) == Reconnect::Due {
@@ -1167,8 +1185,11 @@ impl World {
     ///
     /// [`WorldError::Frame`] when a function the frame runs fails, or the engine stops.
     pub fn frame(&mut self, progs: &Progs<'_>, frametime: f64) -> Result<(), WorldError> {
-        if self.game() == Game::QuakeWorld {
-            return self.frame_quakeworld(progs, frametime);
+        match self.game() {
+            Game::QuakeWorld => {
+                return self.frame_quakeworld(progs, frametime);
+            }
+            Game::Quake | Game::Hexen2 => {}
         }
         // MOVE-6.2: `_Host_Frame`'s `rand ();`, "keep the random time dependent".
         self.builtins.messages.counts = ServerCounts::default();
@@ -1312,7 +1333,10 @@ impl World {
                 if let Some(slot) = call.sim.messages.clients.get_mut(id) {
                     slot.record_ping(now);
                     // H2-13.13: `clc_frame`, which comes with each move.
-                    if let Some(hexen2) = slot.hexen2_mut() {
+                    if let Some(hexen2) = match slot.lifecycle_mut() {
+                        Lifecycle::Hexen2(client) => Some(&mut **client),
+                        Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
+                    } {
                         hexen2.entities.read_acknowledgement();
                     }
                 }
@@ -1400,8 +1424,11 @@ impl World {
         let Some(id) = self.builtins.messages.clients.free() else {
             return Ok(None);
         };
-        if self.game() == Game::QuakeWorld {
-            return Ok(self.connect_local_quakeworld(progs, id)?.then_some(id));
+        match self.game() {
+            Game::QuakeWorld => {
+                return Ok(self.connect_local_quakeworld(progs, id)?.then_some(id));
+            }
+            Game::Quake | Game::Hexen2 => {}
         }
         self.connect_stages(progs, id)?;
         Ok(Some(id))
@@ -1425,8 +1452,11 @@ impl World {
         if !free {
             return Ok(false);
         }
-        if self.game() == Game::QuakeWorld {
-            return self.connect_local_quakeworld(progs, id);
+        match self.game() {
+            Game::QuakeWorld => {
+                return self.connect_local_quakeworld(progs, id);
+            }
+            Game::Quake | Game::Hexen2 => {}
         }
         self.connect_stages(progs, id)?;
         Ok(true)
@@ -1465,11 +1495,14 @@ impl World {
     /// its class in turn (H2-29.2).
     fn signon_reply_identity(&mut self, progs: &Progs<'_>, id: ClientId) -> Result<(), WorldError> {
         if id != ClientId::FIRST {
-            if self.game() == Game::Hexen2 {
-                let class = format!("playerclass {}\n", self.class_in_turn(id).number());
-                SimCall::frame(&mut self.machine, progs, &mut self.builtins)
-                    .client_command(id.edict(), class.as_bytes(), ClientStage::Connecting)
-                    .map_err(WorldError::Frame)?;
+            match self.game() {
+                Game::Hexen2 => {
+                    let class = format!("playerclass {}\n", self.class_in_turn(id).number());
+                    SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+                        .client_command(id.edict(), class.as_bytes(), ClientStage::Connecting)
+                        .map_err(WorldError::Frame)?;
+                }
+                Game::Quake | Game::QuakeWorld => {}
             }
             return Ok(());
         }
@@ -1481,9 +1514,12 @@ impl World {
         let mut replies = vec![format!("name \"{name}\"\n")];
         // H2-13.6: Hexen II's client sends `playerclass %i` of `cl_playerclass.integer` between
         // the two.
-        if self.game() == Game::Hexen2 {
-            let class = ftoi(cvars.value("_cl_playerclass").unwrap_or(0.0));
-            replies.push(format!("playerclass {class}\n"));
+        match self.game() {
+            Game::Hexen2 => {
+                let class = ftoi(cvars.value("_cl_playerclass").unwrap_or(0.0));
+                replies.push(format!("playerclass {class}\n"));
+            }
+            Game::Quake | Game::QuakeWorld => {}
         }
         replies.push(format!("color {top} {bottom}\n"));
         for text in replies {
@@ -1567,8 +1603,11 @@ impl World {
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         // H2-29.4: Hexen II clears the message before the entrance script, so what it writes
         // to the client is sent; Quake's spawn message clears it after (NET-2.4).
-        if call.game() == Game::Hexen2 {
-            call.clear_client_message(id);
+        match call.game() {
+            Game::Hexen2 => {
+                call.clear_client_message(id);
+            }
+            Game::Quake | Game::QuakeWorld => {}
         }
         // PHYS-10.5: a saved game's world is "fully inited allready": no spawn functions.
         if loaded {
@@ -1577,16 +1616,20 @@ impl World {
         let ent = id.edict();
         // H2-13.3: a Hexen II player whose stats a level change restored keeps its edict and
         // runs no entry point, but under `deathmatch.integer`.
-        let restored = call.game() == Game::Hexen2
-            && call.float(ent, "stats_restored") != 0.0
-            && float_to_int(
-                call.sim
-                    .mock
-                    .engine()
-                    .cvars
-                    .value("deathmatch")
-                    .unwrap_or(0.0),
-            ) == 0;
+        let restored = match call.game() {
+            Game::Hexen2 => {
+                call.float(ent, "stats_restored") != 0.0
+                    && float_to_int(
+                        call.sim
+                            .mock
+                            .engine()
+                            .cvars
+                            .value("deathmatch")
+                            .unwrap_or(0.0),
+                    ) == 0
+            }
+            Game::Quake | Game::QuakeWorld => false,
+        };
         if restored {
             return call.spawn_message(id).map_err(WorldError::Frame);
         }
@@ -1743,8 +1786,11 @@ impl World {
     ///
     /// [`WorldError::Frame`] when `SetChangeParms` fails.
     pub fn save_spawn_parms(&mut self, progs: &Progs<'_>) -> Result<SpawnParms, WorldError> {
-        if self.game() == Game::QuakeWorld {
-            return self.save_spawn_parms_quake_world(progs);
+        match self.game() {
+            Game::QuakeWorld => {
+                return self.save_spawn_parms_quake_world(progs);
+            }
+            Game::Quake | Game::Hexen2 => {}
         }
         let active = self.builtins.messages.clients.active();
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
@@ -1757,20 +1803,22 @@ impl World {
                 continue;
             }
             // H2-13.3: Hexen II's runs no `SetChangeParms`, so each client keeps its parms.
-            let parms: [Slot; NUM_SPAWN_PARMS] = if call.game() == Game::Hexen2 {
-                call.sim
+            let parms: [Slot; NUM_SPAWN_PARMS] = match call.game() {
+                Game::Hexen2 => call
+                    .sim
                     .messages
                     .clients
                     .get(id)
                     .map_or([Slot::from_i32(0); NUM_SPAWN_PARMS], |slot| {
                         slot.spawn_parms
-                    })
-            } else {
-                let value = call.value_of(id.edict());
-                call.set_global("self", Slot::from_i32(value));
-                let change = call.global("SetChangeParms").as_i32();
-                call.run(change).map_err(WorldError::Frame)?;
-                core::array::from_fn(|n| call.global(&format!("parm{}", n.saturating_add(1))))
+                    }),
+                Game::Quake | Game::QuakeWorld => {
+                    let value = call.value_of(id.edict());
+                    call.set_global("self", Slot::from_i32(value));
+                    let change = call.global("SetChangeParms").as_i32();
+                    call.run(change).map_err(WorldError::Frame)?;
+                    core::array::from_fn(|n| call.global(&format!("parm{}", n.saturating_add(1))))
+                }
             };
             if let Some(slot) = call.sim.messages.clients.get_mut(id) {
                 slot.spawn_parms = parms;
@@ -1780,7 +1828,7 @@ impl World {
         Ok(SpawnParms {
             serverflags,
             clients,
-            quakeworld: None,
+            kept: KeptLevel::from(self.game()),
         })
     }
 

@@ -22,7 +22,7 @@ use crate::ZERO;
 use crate::builtins::SimCall;
 use crate::clients::connection::{Msg, NetAdr, Phase};
 use crate::clients::{
-    ClientId, ClientSlot, Connection, NUM_SPAWN_PARMS, QuakeWorldClient, Role, SlotKind,
+    ClientId, ClientSlot, Connection, Lifecycle, NUM_SPAWN_PARMS, QuakeWorldClient, Role, SlotKind,
 };
 use crate::host_commands::atoi;
 use crate::messages::PRINT_HIGH;
@@ -163,7 +163,10 @@ impl World {
                 .messages
                 .clients
                 .get(*id)
-                .and_then(ClientSlot::quake_world)
+                .and_then(|slot| match slot.lifecycle() {
+                    Lifecycle::QuakeWorld(client) => Some(&**client),
+                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                })
                 .is_some_and(|state| !state.connection.is_in_use())
         };
         let realtime = self.builtins.quakeworld.realtime;
@@ -201,7 +204,10 @@ impl World {
         if let Some(client) = self.builtins.messages.clients.get_mut(id) {
             client.kind = SlotKind::Local;
             client.name.clear();
-            if let Some(state) = client.quake_world_mut() {
+            if let Some(state) = match client.lifecycle_mut() {
+                Lifecycle::QuakeWorld(client) => Some(&mut **client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            } {
                 *state = QuakeWorldClient {
                     connection: Connection::connect(from, qport, realtime),
                     role,
@@ -232,7 +238,10 @@ impl World {
             .clients
             .iter()
             .find_map(|(id, slot)| {
-                let state = slot.quake_world()?;
+                let state = match slot.lifecycle() {
+                    Lifecycle::QuakeWorld(client) => Some(&**client),
+                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                }?;
                 let link = state.connection.link()?;
                 let remote = link.netchan.remote_address;
                 let same =
@@ -314,7 +323,10 @@ impl World {
             let Some(client) = self.builtins.messages.clients.get(id) else {
                 continue;
             };
-            let Some(state) = client.quake_world() else {
+            let Some(state) = (match client.lifecycle() {
+                Lifecycle::QuakeWorld(client) => Some(&**client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            }) else {
                 continue;
             };
             if !state.connection.is_in_use() {
@@ -381,7 +393,10 @@ impl World {
         let starts = val.text().starts_with(&client.name);
         let old_name = client.name.clone();
         if !starts {
-            let Some(state) = client.quake_world_mut() else {
+            let Some(state) = (match client.lifecycle_mut() {
+                Lifecycle::QuakeWorld(client) => Some(&mut **client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            }) else {
                 return Ok(());
             };
             if !paused {
@@ -442,7 +457,10 @@ impl World {
             .messages
             .clients
             .get_mut(id)
-            .and_then(ClientSlot::quake_world_mut)
+            .and_then(|slot| match slot.lifecycle_mut() {
+                Lifecycle::QuakeWorld(client) => Some(&mut **client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            })
         {
             if !rate.is_empty()
                 && let Some(link) = state.connection.link_mut()
@@ -594,7 +612,10 @@ impl World {
         let Some(client) = self.builtins.messages.clients.get(id) else {
             return Ok(());
         };
-        let Some(state) = client.quake_world() else {
+        let Some(state) = (match client.lifecycle() {
+            Lifecycle::QuakeWorld(client) => Some(&**client),
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+        }) else {
             return Ok(());
         };
         let (spawned, role) = (state.connection.is_spawned(), state.role);
@@ -642,7 +663,10 @@ impl World {
         if let Some(client) = self.builtins.messages.clients.get_mut(id) {
             client.old_frags = 0;
             client.name.clear();
-            if let Some(state) = client.quake_world_mut() {
+            if let Some(state) = match client.lifecycle_mut() {
+                Lifecycle::QuakeWorld(client) => Some(&mut **client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            } {
                 state.connection.drop_at(realtime);
                 state.connection_started = realtime;
                 // QW-18.8: `fclose (drop->download)`, `fclose (drop->upload)`, `*drop->uploadfn
@@ -684,12 +708,15 @@ impl World {
         let droptime = double_to_float(realtime - f64::from(self.setting_value("timeout")));
         let mut players = 0_usize;
         for id in self.maxplayers().ids() {
-            let Some(state) = self
-                .builtins
-                .messages
-                .clients
-                .get(id)
-                .and_then(ClientSlot::quake_world)
+            let Some(state) =
+                self.builtins
+                    .messages
+                    .clients
+                    .get(id)
+                    .and_then(|slot| match slot.lifecycle() {
+                        Lifecycle::QuakeWorld(client) => Some(&**client),
+                        Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                    })
             else {
                 continue;
             };

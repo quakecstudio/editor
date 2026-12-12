@@ -469,9 +469,12 @@ pub fn hull_for_entity<'a>(
         let mut offset = sub(hull.clip_mins, mins);
         // H2-11.2: a monster's box is not moved across. C clears x and y only when one is not
         // 0, which leaves the same offset as clearing them always.
-        if set.format == BspFormat::Hexen2 && mover.flags & FL_MONSTER != 0 {
-            let [_, _, z] = offset;
-            offset = [0.0, 0.0, z];
+        match set.format {
+            BspFormat::Hexen2 if mover.flags & FL_MONSTER != 0 => {
+                let [_, _, z] = offset;
+                offset = [0.0, 0.0, z];
+            }
+            BspFormat::Hexen2 | BspFormat::Quake => {}
         }
         return Ok((EntityHull::Brush(hull), add(offset, ent.origin)));
     }

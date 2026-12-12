@@ -231,12 +231,15 @@ impl World {
         name: &[u8],
     ) -> Result<bool, WorldError> {
         let slot = self.builtins.messages.clients.get(id);
-        if self.game() == Game::QuakeWorld
-            && slot.is_some_and(|slot| slot.is_active() && slot.kind == SlotKind::HostBot)
-        {
-            self.bot_reconnect_quakeworld(id);
-            self.bot_changes.push(BotChange::Joined { id, skill });
-            return Ok(true);
+        match self.game() {
+            Game::QuakeWorld
+                if slot.is_some_and(|slot| slot.is_active() && slot.kind == SlotKind::HostBot) =>
+            {
+                self.bot_reconnect_quakeworld(id);
+                self.bot_changes.push(BotChange::Joined { id, skill });
+                return Ok(true);
+            }
+            Game::QuakeWorld | Game::Quake | Game::Hexen2 => {}
         }
         if !slot.is_some_and(|slot| !slot.is_active()) {
             return Ok(false);
@@ -255,11 +258,14 @@ impl World {
     ) -> Result<(), WorldError> {
         let name = self.bot_name(name);
         let (top, bottom) = BOT_COLOURS.get(id.slot()).copied().unwrap_or_default();
-        if self.game() == Game::QuakeWorld {
-            if self.bring_in_bot_quakeworld(progs, id, &name, (top, bottom))? {
-                self.bot_changes.push(BotChange::Joined { id, skill });
+        match self.game() {
+            Game::QuakeWorld => {
+                if self.bring_in_bot_quakeworld(progs, id, &name, (top, bottom))? {
+                    self.bot_changes.push(BotChange::Joined { id, skill });
+                }
+                return Ok(());
             }
-            return Ok(());
+            Game::Quake | Game::Hexen2 => {}
         }
         self.signon_connect(progs, id, SlotKind::HostBot)?;
         let mut named = b"name \"".to_vec();
@@ -267,9 +273,12 @@ impl World {
         named.extend_from_slice(b"\"\n");
         let mut sent = vec![named];
         // BOT-10.1: a Hexen II bot sends its class between the two, as a client does.
-        if self.game() == Game::Hexen2 {
-            let class = self.class_in_turn(id).number();
-            sent.push(format!("playerclass {class}\n").into_bytes());
+        match self.game() {
+            Game::Hexen2 => {
+                let class = self.class_in_turn(id).number();
+                sent.push(format!("playerclass {class}\n").into_bytes());
+            }
+            Game::Quake | Game::QuakeWorld => {}
         }
         sent.push(format!("color {top} {bottom}\n").into_bytes());
         for text in sent {
@@ -371,8 +380,10 @@ impl World {
             })
         };
         // BOT-10.2: a player's Hexen II fields, each resolved once; a client's only.
-        let hexen2 =
-            (self.game() == Game::Hexen2).then(|| H2_BODY_FIELDS.map(|name| self.field_slot(name)));
+        let hexen2 = match self.game() {
+            Game::Hexen2 => Some(H2_BODY_FIELDS.map(|name| self.field_slot(name))),
+            Game::Quake | Game::QuakeWorld => None,
+        };
         let clients = self.builtins.messages.clients.max().get();
         let hexen2_body = |n: usize| {
             let slots = hexen2.as_ref().filter(|_| (1..=clients).contains(&n))?;

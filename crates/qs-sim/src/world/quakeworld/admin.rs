@@ -17,7 +17,7 @@ use super::{World, WorldError};
 use crate::builtins::SimCall;
 use crate::clients::connection::Shown;
 use crate::clients::connection::{Msg, NetAdr};
-use crate::clients::{ClientId, ClientSlot, Phase, Role};
+use crate::clients::{ClientId, ClientSlot, Lifecycle, Phase, Role};
 use crate::host_commands::{FL_GODMODE, Words, atoi};
 use crate::messages::PRINT_HIGH;
 use crate::physics::MoveType;
@@ -128,9 +128,12 @@ impl World {
             .clients
             .iter()
             .find_map(|(id, slot)| {
-                slot.quake_world()
-                    .filter(|state| state.connection.is_in_use() && state.userid == idnum)
-                    .map(|_| id)
+                match slot.lifecycle() {
+                    Lifecycle::QuakeWorld(client) => Some(&**client),
+                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                }
+                .filter(|state| state.connection.is_in_use() && state.userid == idnum)
+                .map(|_| id)
             })
     }
 
@@ -215,7 +218,10 @@ impl World {
         let frags =
             SimCall::frame(&mut self.machine, progs, &mut self.builtins).float(id.edict(), "frags");
         let slot = self.builtins.messages.clients.get(id)?;
-        let state = slot.quake_world()?;
+        let state = match slot.lifecycle() {
+            Lifecycle::QuakeWorld(client) => Some(&**client),
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+        }?;
         let phase = state.connection.phase()?;
         let link = state.connection.link()?;
         let chan = &link.netchan;

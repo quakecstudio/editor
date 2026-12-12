@@ -20,7 +20,7 @@ use super::{World, WorldError};
 use crate::builtins::SimCall;
 use crate::clients::connection::{Msg, NetAdr, Shown};
 use crate::clients::{
-    ClientId, ClientSlot, Driver, Link, NO_PING, NUM_SPAWN_PARMS, Phase, Role, SlotKind,
+    ClientId, ClientSlot, Driver, Lifecycle, Link, NO_PING, NUM_SPAWN_PARMS, Phase, Role, SlotKind,
 };
 use crate::host_commands::{atoi, tokenize};
 use crate::messages::{PRINT_HIGH, PrecacheList};
@@ -60,7 +60,7 @@ pub(crate) use self::admin::FloodProt;
 pub(crate) use self::connectionless::Challenges;
 pub use self::files::{FileRefused, Files, MemoryFiles, ServerFiles};
 pub(crate) use self::filter::IpFilters;
-pub(crate) use self::level::{KeptClients, Reconnect};
+pub(crate) use self::level::{KeptLevel, Reconnect};
 pub(crate) use self::log::ServerLog;
 pub(crate) use self::master::Masters;
 pub(crate) use self::stats::FrameStats;
@@ -416,7 +416,10 @@ impl World {
             .messages
             .clients
             .get(id)
-            .and_then(ClientSlot::quake_world)
+            .and_then(|slot| match slot.lifecycle() {
+                Lifecycle::QuakeWorld(client) => Some(&**client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            })
             .and_then(|state| state.connection.link())
             .map_or(NO_PING, Link::ping);
         self.builtins
@@ -476,7 +479,11 @@ impl World {
         let Some(slot) = self.builtins.messages.clients.get_mut(id) else {
             return Ok(());
         };
-        let mut moves = slot.quake_world().and_then(|state| state.movemessages);
+        let mut moves = match slot.lifecycle() {
+            Lifecycle::QuakeWorld(client) => Some(&**client),
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+        }
+        .and_then(|state| state.movemessages);
         let Some(link) = slot.link_mut() else {
             return Ok(());
         };
@@ -512,7 +519,10 @@ impl World {
         else {
             return Ok(());
         };
-        if let Some(state) = slot.quake_world_mut() {
+        if let Some(state) = match slot.lifecycle_mut() {
+            Lifecycle::QuakeWorld(client) => Some(&mut **client),
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+        } {
             state.movemessages = moves;
         }
         self.read_client_packet(progs, id, &packet)
@@ -538,10 +548,12 @@ impl World {
         let Some(slot) = self.builtins.messages.clients.get_mut(id) else {
             return Ok(());
         };
-        let zombie = matches!(
-            slot.quake_world().and_then(|s| s.connection.phase()),
-            Some(Phase::Zombie { .. })
-        );
+        let zombie = match slot.lifecycle() {
+            Lifecycle::QuakeWorld(client) => {
+                matches!(client.connection.phase(), Some(Phase::Zombie { .. }))
+            }
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => false,
+        };
         let Some(link) = slot.link_mut() else {
             return Ok(());
         };
@@ -741,14 +753,17 @@ impl World {
         names: (&[u8], &[u8]),
     ) -> Result<SignonCheck, WorldError> {
         let (word, function) = names;
-        let connected = self
-            .builtins
-            .messages
-            .clients
-            .get(id)
-            .and_then(ClientSlot::quake_world)
-            .and_then(|state| state.connection.phase())
-            == Some(Phase::Connected);
+        let connected =
+            self.builtins
+                .messages
+                .clients
+                .get(id)
+                .is_some_and(|slot| match slot.lifecycle() {
+                    Lifecycle::QuakeWorld(client) => {
+                        client.connection.phase() == Some(Phase::Connected)
+                    }
+                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => false,
+                });
         if !connected {
             let mut print = word.to_vec();
             print.extend_from_slice(b" not valid -- allready spawned\n");
@@ -899,12 +914,15 @@ impl World {
         let maxspeed = call.setting(Setting::MaxSpeed);
         call.set_progs_field(ent, "maxspeed", Slot::from_f32(maxspeed));
         // `host_client->entgravity = 1.0;`, `host_client->maxspeed = sv_maxspeed.value;`.
-        if let Some(state) = call
-            .sim
-            .messages
-            .clients
-            .get_mut(id)
-            .and_then(ClientSlot::quake_world_mut)
+        if let Some(state) =
+            call.sim
+                .messages
+                .clients
+                .get_mut(id)
+                .and_then(|slot| match slot.lifecycle_mut() {
+                    Lifecycle::QuakeWorld(client) => Some(&mut **client),
+                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                })
         {
             state.entgravity = 1.0;
             state.maxspeed = maxspeed;
@@ -928,7 +946,10 @@ impl World {
             return Ok(());
         }
         let parms = slot.spawn_parms;
-        let Some(state) = slot.quake_world_mut() else {
+        let Some(state) = (match slot.lifecycle_mut() {
+            Lifecycle::QuakeWorld(client) => Some(&mut **client),
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+        }) else {
             return Ok(());
         };
         state.connection.begin();
