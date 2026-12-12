@@ -288,20 +288,29 @@ impl<L: Loader> Workbench<L> {
     }
 
     /// Whether a map can name what `caution`, from a rename to `new_name`, is about: a function
-    /// that is a spawn function now named `new_name` or that a project map names as a
-    /// classname or a key's value; a field a spawn function reads as a key, or that a project
-    /// map sets as one.
+    /// that is a spawn function now named `new_name` or that the open map or a project map
+    /// names as a classname or a key's value; a field a spawn function reads as a key, or that
+    /// the open map or a project map sets as one.
     pub(crate) fn map_may_name(&mut self, caution: &Caution, new_name: &str) -> bool {
         let classes = self.entity_classes().unwrap_or_default();
         let old = caution.name().as_bytes();
         let maps = self.project_maps();
+        // The open map as it is now, edits not yet saved included; the others from their files.
+        let open = self.maps_mut().map();
+        let names = |map: &qs_map::MapFile, named: &dyn Fn(&qs_map::Pair) -> bool| {
+            map.entities.iter().any(|entity| entity.pairs().any(named))
+        };
         let in_maps = |named: &dyn Fn(&qs_map::Pair) -> bool| {
-            maps.iter().any(|path| {
-                std::fs::read(path)
-                    .ok()
-                    .and_then(|text| qs_map::MapFile::parse(&text).ok())
-                    .is_some_and(|map| map.entities.iter().any(|entity| entity.pairs().any(named)))
-            })
+            open.is_some_and(|document| names(document.file(), named))
+                || maps
+                    .iter()
+                    .filter(|path| open.is_none_or(|document| document.path() != path.as_path()))
+                    .any(|path| {
+                        std::fs::read(path)
+                            .ok()
+                            .and_then(|text| qs_map::MapFile::parse(&text).ok())
+                            .is_some_and(|map| names(&map, named))
+                    })
         };
         match caution {
             Caution::MapFunction(_) => {

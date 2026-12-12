@@ -409,14 +409,25 @@ impl Repo {
     ///
     /// Git failed: nothing is staged, the message is empty, or no author is configured.
     pub fn commit(&self, message: &str) -> Result<String, GitError> {
-        // `git diff --cached --quiet` exits 0 when the index matches HEAD: nothing to commit.
-        if run_in(&self.root, &["diff", "--cached", "--quiet"], None)?
+        if let Err(refused) = self.git(&["commit", "-q", "-F", "-"], Some(message.as_bytes())) {
+            // Asked only once git refuses, since a merge whose result matches HEAD still
+            // commits: `git diff --cached --quiet` exits 0 when the index matches HEAD.
+            let unchanged = run_in(&self.root, &["diff", "--cached", "--quiet"], None)?
+                .status
+                .success();
+            let merging = run_in(
+                &self.root,
+                &["rev-parse", "-q", "--verify", "MERGE_HEAD"],
+                None,
+            )?
             .status
-            .success()
-        {
-            return Err(GitError::NothingStaged);
+            .success();
+            return Err(if unchanged && !merging {
+                GitError::NothingStaged
+            } else {
+                refused
+            });
         }
-        self.git(&["commit", "-q", "-F", "-"], Some(message.as_bytes()))?;
         let id = self.git(&["rev-parse", "HEAD"], None)?;
         Ok(String::from_utf8_lossy(&id).trim().to_owned())
     }

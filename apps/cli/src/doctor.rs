@@ -118,9 +118,20 @@ enum Requirement {
 }
 
 /// The game folder `chosen` (by `--game`, `QS_GAME_DIR` or in the app), then the installs
-/// found, by store and folder; with neither, a warning saying how to choose one, or a failure
-/// when one is required.
+/// found, by store and folder; with neither, or a chosen folder that is not there, a warning
+/// saying how to choose one, or a failure when one is required.
 fn games(chosen: Option<&Path>, installs: &[Install], requirement: Requirement) -> Outcome {
+    if let Some(folder) = chosen.filter(|folder| !folder.is_dir()) {
+        let gone = format!(
+            "the chosen game folder {} is not there; name one with --game, or choose the game \
+             folder in QuakeC Studio again",
+            folder.display()
+        );
+        return match requirement {
+            Requirement::Required => Err(gone),
+            Requirement::Optional => Ok(Found::Warn(gone)),
+        };
+    }
     let mut found: Vec<String> = chosen
         .map(|folder| format!("chosen: {}", folder.display()))
         .into_iter()
@@ -237,8 +248,6 @@ mod tests {
 
     use qs_models::{KeyStore as _, MemoryKeys};
 
-    use std::path::Path;
-
     use super::{Check, Doctor, Found, NO_GAME, Requirement, games, keychain};
 
     // No spec statement: P4-18: the keychain check writes, reads back and deletes its entry,
@@ -251,7 +260,8 @@ mod tests {
     }
 
     // No spec statement: P4-18, L-133: finding no game warns, saying how to choose one, and
-    // fails when one is required; a folder chosen by --game or in the app is a game found
+    // fails when one is required; a folder chosen by --game or in the app is a game found when
+    // it is there
     #[test]
     fn no_game_warns_and_fails_only_when_one_is_required() {
         assert_eq!(
@@ -263,11 +273,23 @@ mod tests {
             games(None, &[], Requirement::Required),
             Err(NO_GAME.to_owned())
         );
-        let chosen = Path::new("/games/quake");
+        let chosen = std::env::temp_dir();
         assert_eq!(
-            games(Some(chosen), &[], Requirement::Required),
+            games(Some(&chosen), &[], Requirement::Required),
             Ok(Found::Ok(format!("chosen: {}", chosen.display())))
         );
+        let gone = chosen.join(format!("qs-doctor-gone-{}", std::process::id()));
+        let refused = games(Some(&gone), &[], Requirement::Required);
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|why| why.contains("is not there")),
+            "{refused:?}"
+        );
+        assert!(matches!(
+            games(Some(&gone), &[], Requirement::Optional),
+            Ok(Found::Warn(_))
+        ));
     }
 
     // No spec statement: P4-18: only the checks asked for run, each a line

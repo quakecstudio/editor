@@ -415,3 +415,37 @@ fn a_refused_commit_says_why() {
         "{error:?}"
     );
 }
+
+// No spec statement: L-157: a merge resolved to our side changes nothing staged against HEAD
+// and still commits; refused there, the commit carries git's reason, not "nothing is staged"
+#[test]
+fn a_merge_that_keeps_our_side_commits() {
+    let (dir, repo) = repo("merge-ours", &RepoSpec::default());
+    let file = dir.join("a.qc");
+    repo.create_branch("theirs").unwrap();
+    std::fs::write(&file, "THEIRS\n").unwrap();
+    repo.stage(&file).unwrap();
+    repo.commit("Theirs").unwrap();
+    repo.switch("main").unwrap();
+    std::fs::write(&file, "OURS\n").unwrap();
+    repo.stage(&file).unwrap();
+    repo.commit("Ours").unwrap();
+    let merged = Command::new("git")
+        .args(["merge", "-q", "theirs"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(!merged.status.success(), "the merge conflicts");
+    std::fs::write(&file, "OURS\n").unwrap();
+    repo.stage(&file).unwrap();
+    let error = repo.commit("").unwrap_err();
+    assert!(
+        matches!(&error, crate::GitError::Failed { .. }),
+        "{error:?}"
+    );
+    repo.commit("Merge theirs, keeping ours").unwrap();
+    assert_eq!(
+        git(&dir, &["rev-list", "--count", "--merges", "HEAD"]).trim(),
+        "1"
+    );
+}

@@ -113,7 +113,8 @@ fn renaming_a_field_rewrites_the_key_in_open_maps_after_confirmation() {
 }
 
 // No spec statement: L-136: a renamed function gets a caution only when a map can name it: a
-// spawn function, saying what it warns of; a function no map and no spawn names, none
+// spawn function, saying what it warns of; a function no map and no spawn names, none; one the
+// open map names in an edit not yet saved, a caution
 #[test]
 fn a_renamed_function_is_cautioned_only_when_a_map_can_name_it() {
     let (dir, mut session) = project("caution");
@@ -144,6 +145,24 @@ fn a_renamed_function_is_cautioned_only_when_a_map_can_name_it() {
         )
         .unwrap();
     assert_eq!(renamed["caution"], Value::Null, "{renamed}");
+    // An edit of the open map not yet saved counts: its key now names the function.
+    std::fs::write(dir.join("room.map"), "{\n\"classname\" \"worldspawn\"\n}\n").unwrap();
+    session
+        .execute("map.open", json!({ "path": dir.join("room.map") }))
+        .unwrap();
+    session
+        .execute(
+            "map.set_key",
+            json!({ "entity": 0, "key": "think", "value": "aide" }),
+        )
+        .unwrap();
+    let renamed = session
+        .execute(
+            RENAME,
+            json!({ "path": dir.join("a.qc"), "offset": helper, "name": "helper" }),
+        )
+        .unwrap();
+    assert_ne!(renamed["caution"], Value::Null, "{renamed}");
 }
 
 /// A workbench with a project of `code` open, in a fresh directory named `name`.

@@ -987,6 +987,72 @@ fn a_map_outside_the_write_roots_is_not_written() {
     assert_eq!(app.join().unwrap(), json!([]));
 }
 
+// No spec statement: L-136: connected to an app with no map open, a map tool that writes is
+// refused under its own name, saying which tool opens a map, never under the tool the server
+// asks first
+#[test]
+fn a_connected_refusal_names_the_tool_called() {
+    let root = project("connected-no-map", WORLD);
+    let socket = if cfg!(windows) {
+        PathBuf::from(format!(
+            r"\\.\pipe\qs-mcp-connected-no-map-{}",
+            std::process::id()
+        ))
+    } else {
+        root.join("app.sock")
+    };
+    let host = Host::listen(&socket, || {}).unwrap();
+    let open = root.clone();
+    // The app: its project open, no map; it answers the list, the inspect and the tool.
+    let app = std::thread::spawn(move || {
+        let mut registry = Registry::new();
+        register(&mut registry).unwrap();
+        let mut session = Session::new(Workbench::new(FsLoader, Config::default()), registry);
+        session
+            .execute("project.open", json!({ "path": open }))
+            .unwrap();
+        for _ in 0..3 {
+            assert!(host.answer_next(&mut session));
+        }
+    });
+    let settings = ServerSettings {
+        project: root.clone(),
+        read: vec![root.clone()],
+        write: vec![root],
+        name: "quakec-ide".to_owned(),
+        version: "0".to_owned(),
+    };
+    let connected = Server::start(
+        move || Connected::connect(&socket).map_err(|e| e.to_string()),
+        settings,
+    )
+    .unwrap();
+    let [init, initialized] = opening("2025-11-25");
+    let answers = exchange(
+        connected,
+        &[
+            init,
+            initialized,
+            call(
+                1,
+                "map.place_entity",
+                &json!({ "classname": "light", "origin": [0.0, 0.0, 64.0] }),
+            ),
+        ],
+    );
+    app.join().unwrap();
+    let refused = &answers["1"]["result"];
+    assert_eq!(refused["isError"], true, "{refused}");
+    let text = refused["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains(
+            "map.place_entity needs an open map: open or create a map (map.open, map.new)"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("map.list_entities"), "{text}");
+}
+
 // No spec statement: L-43 (the review's findings): with no map open, undo is the session's to
 // answer: the server asks nothing of a map and adds no refusal of its own
 #[test]
