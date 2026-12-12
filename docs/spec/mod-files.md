@@ -81,7 +81,7 @@ mod-defined actions to the key bindings menu (from Ironwail)"). Implemented by `
 
 - **MODF-3.1** `project.build` writes `descript.ion` when the project has a `title`, and
   `bindlist.lst` when it has one or more actions, into the folder its server program is written
-  to, `build/<mod>/` unless the module sets its own `output` (PRJ-3.2), which is the folder Play
+  to, `build/<mod>/` unless the module sets its own `output` (PRJ-3.7), which is the folder Play
   runs and the export packs. A file the project gives nothing for is not written,
   and one left there by an earlier build is removed, so the folder never holds a stale file.
 - **MODF-3.2** `project.export` packs each of the two files the build output holds into the

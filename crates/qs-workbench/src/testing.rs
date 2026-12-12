@@ -8,7 +8,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use qc_progs::Progs;
+use qc_progs::{Game, Progs, ReadOptions};
 use qc_project::Loader;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::{Flavour, prepare_run_root};
@@ -17,7 +17,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::preview::scenario::{engine_words, play_on_game};
-use crate::preview::{game_base, mod_folder, place_played};
+use crate::preview::{game_base, mod_folder, place_played, refuse_another_game};
 use crate::vm_run::VmRunParams;
 use crate::{HasWorkbench, ModuleBuilt, Workbench, WorkbenchError};
 
@@ -188,12 +188,12 @@ fn scenario_tests(root: &Path) -> Vec<(String, PathBuf)> {
 }
 
 /// A unit test's result from its call (QCT-2.2).
-fn unit_result(name: String, progs: &Path, bytes: &[u8]) -> TestResult {
+fn unit_result(name: String, progs: &Path, bytes: &[u8], game: Game) -> TestResult {
     let params = VmRunParams {
         function: name.clone(),
         ..VmRunParams::default()
     };
-    let (verdict, message) = match params.run(progs.to_path_buf(), bytes) {
+    let (verdict, message) = match params.run(progs.to_path_buf(), bytes, game) {
         Ok(ran) => match ran.error {
             None => (Verdict::Passed, None),
             Some(error) => (Verdict::Failed, Some(error)),
@@ -247,12 +247,16 @@ impl<L: Loader> Workbench<L> {
         let progs = built.output.clone();
         let bytes = std::fs::read(&progs)
             .map_err(|e| TestRunError::Progs(format!("{}: {e}", progs.display())))?;
-        let program = Progs::read(&bytes).map_err(|e| TestRunError::Progs(e.to_string()))?;
+        // PRJ-3.6, PRJ-3.8: the program read as the project's game, never as another's.
+        let game = self.project_game();
+        refuse_another_game(&progs, game).map_err(|e| TestRunError::Progs(e.to_string()))?;
+        let program = Progs::read_with(&bytes, ReadOptions::of(game))
+            .map_err(|e| TestRunError::Progs(e.to_string()))?;
         let kept = |name: &str| params.filter.as_deref().is_none_or(|f| name.contains(f));
         let mut tests: Vec<TestResult> = unit_tests(&program)
             .into_iter()
             .filter(|name| kept(name))
-            .map(|name| unit_result(name, &progs, &bytes))
+            .map(|name| unit_result(name, &progs, &bytes, game))
             .collect();
         let scenarios: Vec<(String, PathBuf)> = scenario_tests(&root)
             .into_iter()
@@ -262,6 +266,7 @@ impl<L: Loader> Workbench<L> {
             let game = PlayedOver {
                 folder: params.game.as_deref(),
                 flavour: self.flavour(),
+                game,
                 built_on: self.host.project_base().map(str::to_owned),
             };
             let beside = |map: &str| self.beside_open_map(map);
@@ -275,8 +280,10 @@ impl<L: Loader> Workbench<L> {
 struct PlayedOver<'a> {
     /// The game's folder; the first install found without one.
     folder: Option<&'a Path>,
-    /// The game the project is for.
+    /// The install the project is played over.
     flavour: Flavour,
+    /// The game the project is for (PRJ-3.6).
+    game: Game,
     /// The add-on of the game the project is built on (PRJ-2.13).
     built_on: Option<String>,
 }
@@ -329,7 +336,7 @@ impl PlayedOver<'_> {
                     let beside = beside(&scenario.map);
                     place_played(root, &mod_name, &scenario.map, beside.as_deref())
                         .map_err(|e| e.to_string())?;
-                    play_on_game(&engine_words(&run_root, &scenario), &scenario)
+                    play_on_game(&engine_words(&run_root, &scenario), &scenario, self.game)
                         .map_err(|e| e.to_string())
                 });
             out.push(match played {

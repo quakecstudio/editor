@@ -240,6 +240,9 @@ cell).
   the last level's bots in only once it is loaded again to its end, after the player.
 - **BOT-9.5** After the map is swapped for a new build of it in play (BRIDGE-4.14), the host
   makes the bots' graph again from the new map, and the bots route along it once it is made.
+- **BOT-9.6** When `game.add_bot` is refused because every client slot is taken, its answer adds
+  after the console's line how to start a game with room for bots: a coop or deathmatch game,
+  from `preview.play`'s `game`, `preview.set_game` or the toolbar's Play options.
 
 ## BOT-10 Hexen II's bots
 

@@ -40,7 +40,7 @@ pub use builtins::{ModelFiles, SimBuiltins};
 pub use client::UserCmd;
 pub use clients::connection::NetAdr;
 pub use clients::{
-    ClientId, LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD, MaxPlayers, SlotKind,
+    ADDBOT_NO_ROOM, ClientId, LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD, MaxPlayers, SlotKind,
 };
 pub use console::{CommandLine, ConsoleName, next_line};
 pub use host_commands::{Words, atoi, tokenize};

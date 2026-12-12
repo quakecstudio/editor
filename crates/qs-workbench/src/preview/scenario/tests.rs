@@ -7,10 +7,15 @@
 
 use std::path::{Path, PathBuf};
 
+use qc_edict::system::SystemDefs;
+use qc_progs::Game;
 use qc_project::MemoryLoader;
+use qs_sim::scenario::Scenario;
 
 use super::{ScenarioRunError, image_path};
+use crate::full_build::tests::compiled_room;
 use crate::preview::{Preview, PreviewConfig, PreviewError};
+use crate::vm_run::tests::system_defs_of;
 use crate::{Config, Workbench};
 
 /// A fresh directory for the test `name`.
@@ -132,4 +137,72 @@ fn a_scenario_plays_a_map_the_project_compiled() {
         let played = placed.with_file_name(format!("{name}.bsp"));
         assert_eq!(played.is_file(), there, "{name}");
     }
+}
+
+/// The program a project of `defs` and an empty `worldspawn` builds.
+fn program_of(name: &str, defs: SystemDefs) -> Vec<u8> {
+    let root = dir(&format!("program-{name}"));
+    std::fs::write(root.join("progs.src"), "progs.dat\nworld.qc\n").unwrap();
+    std::fs::write(
+        root.join("world.qc"),
+        format!("{}void() worldspawn = {{}};\n", system_defs_of(defs)),
+    )
+    .unwrap();
+    let mut workbench = Workbench::new(qc_project::FsLoader, Config::default());
+    workbench.open_project(&root).unwrap();
+    let built = workbench.build().unwrap();
+    let output = &built.iter().find(|module| module.built).unwrap().output;
+    std::fs::read(output).unwrap()
+}
+
+// spec SCN-2.8, QW-1.1, QW-1.2: a scenario plays as the project's game: QuakeWorld's reads
+// qwprogs.dat with QuakeWorld's header CRC and starts QuakeWorld's server, and else progs.dat,
+// which must still have that CRC; Quake's reads progs.dat alone
+#[test]
+fn a_scenario_plays_as_the_projects_game() {
+    let game = dir("as-game");
+    let id1 = game.join("id1");
+    std::fs::create_dir_all(id1.join("maps")).unwrap();
+    // The registered game, whose loose files in folders are read (FS-4.1, FS-4.2).
+    std::fs::create_dir_all(id1.join("gfx")).unwrap();
+    let pop: Vec<u8> = qs_vfs::FS_POP_TABLE
+        .iter()
+        .flat_map(|value| value.to_be_bytes())
+        .collect();
+    std::fs::write(id1.join(qs_vfs::FS_POP_PATH), pop).unwrap();
+    std::fs::write(id1.join("maps/room.bsp"), compiled_room().bsp).unwrap();
+    std::fs::write(
+        id1.join("qwprogs.dat"),
+        program_of("qw", SystemDefs::QUAKE_WORLD),
+    )
+    .unwrap();
+    let words = ["-basedir".to_owned(), game.to_string_lossy().into_owned()];
+    let scenario = Scenario::parse("map room\nframes 1\n").unwrap();
+    // QuakeWorld's server took qwprogs.dat and the map, and checks its models as it starts
+    // (QW-13.8), which only QuakeWorld's does.
+    let error = super::play_on_game(&words, &scenario, Game::QuakeWorld).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "QuakeWorld's server cannot start without progs/player.mdl"
+    );
+    let error = super::play_on_game(&words, &scenario, Game::Quake).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "progs.dat is not on the game's search path"
+    );
+    std::fs::remove_file(id1.join("qwprogs.dat")).unwrap();
+    std::fs::write(
+        id1.join("progs.dat"),
+        program_of("quake", SystemDefs::QUAKE),
+    )
+    .unwrap();
+    // Quake's server took progs.dat and ran a frame, which the empty program fails (no player
+    // model precached), past every load.
+    let error = super::play_on_game(&words, &scenario, Game::Quake).unwrap_err();
+    assert!(
+        error.to_string().starts_with("a server frame failed: "),
+        "{error}"
+    );
+    let error = super::play_on_game(&words, &scenario, Game::QuakeWorld).unwrap_err();
+    assert!(error.to_string().starts_with("progs.dat: "), "{error}");
 }

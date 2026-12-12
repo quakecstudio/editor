@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use qc_engines::Engine;
 use qc_ide::ModuleBuild;
+use qc_progs::Game;
 use qc_project::Loader;
 use qs_engine::{
     Applied, Client, ClientError, EmbeddedHost, EntityTarget, ErrorCode, Flavour, InspectWhat,
@@ -153,7 +154,21 @@ pub enum PreviewError {
     /// The module's program is not under `build/<mod>/`, where the run root links it.
     OutsideBuild(PathBuf),
     /// No game was found, or the folder given holds none.
-    NoGame(Option<PathBuf>),
+    NoGame {
+        /// The folder given, if any.
+        folder: Option<PathBuf>,
+        /// The game looked for.
+        title: qs_install::Title,
+    },
+    /// The program built is for another game than the one the project is for (PRJ-3.8).
+    WrongGame {
+        /// The program.
+        program: PathBuf,
+        /// The game its header names.
+        built_for: Game,
+        /// The game the project is for.
+        plays: Game,
+    },
     /// The run root could not be made.
     RunRoot(RunRootError),
     /// The host did not start or connect.
@@ -207,8 +222,30 @@ impl core::fmt::Display for PreviewError {
                 "{} is not under the project's build/<mod>/ folder, which the game plays",
                 path.display()
             ),
-            Self::NoGame(Some(path)) => write!(f, "{}: no Quake game here", path.display()),
-            Self::NoGame(None) => f.write_str("no Quake install was found"),
+            Self::NoGame {
+                folder: Some(path),
+                title,
+            } => write!(f, "{}: no {} game here", path.display(), title.name()),
+            Self::NoGame {
+                folder: None,
+                title,
+            } => {
+                write!(f, "no {} install was found", title.name())
+            }
+            Self::WrongGame {
+                program,
+                built_for,
+                plays,
+            } => write!(
+                f,
+                "{} is built for {}, and the project is for {}: build it with {}'s system \
+                 definitions, or name game = \"{}\" in quakec.toml",
+                program.display(),
+                built_for.title(),
+                plays.title(),
+                plays.title(),
+                built_for.name()
+            ),
             Self::RunRoot(error) => write!(f, "{error}"),
             Self::Launch(error) => write!(f, "{error}"),
             Self::Bridge(error) => write!(f, "{error}"),
@@ -753,7 +790,9 @@ impl Preview {
             mod_name,
             base: built_on,
             flavour,
+            game: plays,
         } = built;
+        refuse_another_game(&progs, plays)?;
         self.stop();
         place_project_assets(&project, &mod_name, map.as_deref())?;
         // ADR-0008: the project's own game, the rerelease's files for a rerelease project.
@@ -771,6 +810,8 @@ impl Preview {
         };
         let mut extra = self.config.extra.clone();
         extra.extend(words);
+        // QW-1.2, H2-1: the host plays the project's game.
+        extra.extend([LaunchSpec::DEFINITION.to_owned(), plays.name().to_owned()]);
         if start == GameStart::Paused {
             extra.push(LaunchSpec::PAUSED.to_owned());
         }
@@ -1479,11 +1520,13 @@ impl<L: Loader> Workbench<L> {
             mod_name,
             base: self.host.project_base().map(str::to_owned),
             flavour,
+            game: self.host.game(),
         })
     }
 
-    /// Which game the open project is for (ADR-0008): the rerelease when one of its modules
-    /// is compiled for the rerelease's engine (ENGT-3.5), else the original.
+    /// Which game the open project is for (ADR-0008): Hexen II's for a Hexen II project
+    /// (PRJ-3.6), else the rerelease when one of its modules is compiled for the rerelease's
+    /// engine (ENGT-3.5), else the original.
     pub(crate) fn flavour(&mut self) -> Flavour {
         self.flavour_where(|_| true)
     }
@@ -1491,6 +1534,10 @@ impl<L: Loader> Workbench<L> {
     /// The rerelease when a module `wanted` is true of is compiled for the rerelease's
     /// engine, else the original.
     fn flavour_where(&mut self, wanted: impl Fn(&ModuleBuild<'_>) -> bool) -> Flavour {
+        match self.host.game() {
+            Game::Hexen2 => return Flavour::Hexen2,
+            Game::Quake | Game::QuakeWorld => {}
+        }
         let rerelease = self
             .host
             .project_modules()
@@ -1521,6 +1568,7 @@ pub(crate) struct BuiltProgram {
     pub(crate) mod_name: String,
     pub(crate) base: Option<String>,
     pub(crate) flavour: Flavour,
+    pub(crate) game: Game,
 }
 
 /// Puts what a game on the map `map` reads of the project at `project` where the game
@@ -1743,9 +1791,10 @@ pub(crate) fn game_base(
     flavour: Flavour,
     built_on: Option<&str>,
 ) -> Result<(qs_install::GameBase, Flavour), PreviewError> {
+    let title = flavour.title();
     let installs = match folder {
-        Some(folder) => qs_install::examine_folder(folder).into_iter().collect(),
-        None => qs_install::find_installs(),
+        Some(folder) => title.examine_folder(folder).into_iter().collect(),
+        None => title.find_installs(),
     };
     let rereleases: Vec<_> = installs
         .iter()
@@ -1761,8 +1810,14 @@ pub(crate) fn game_base(
     let found = match flavour {
         Flavour::Rerelease => rerelease().or_else(original),
         Flavour::Original => original(),
+        Flavour::Hexen2 => {
+            base_with(&originals, built_on).map(|base| (base.clone(), Flavour::Hexen2))
+        }
     };
-    found.ok_or_else(|| PreviewError::NoGame(folder.map(Path::to_path_buf)))
+    found.ok_or_else(|| PreviewError::NoGame {
+        folder: folder.map(Path::to_path_buf),
+        title: flavour.title(),
+    })
 }
 
 /// The base directory to play over of `bases`, in the order the installs were found: the first
@@ -1785,6 +1840,23 @@ fn base_with<'a>(
         .copied()
         .find(holds)
         .or_else(|| bases.first().copied())
+}
+
+/// Refuses the program at `progs` when its header names another game's system definitions than
+/// `plays`, the game the project is for (PRJ-3.8), rather than letting the host load the base
+/// game's program in its place; a program no game's definitions match is the host's to refuse.
+pub(crate) fn refuse_another_game(progs: &Path, plays: Game) -> Result<(), PreviewError> {
+    let built_for = std::fs::read(progs)
+        .ok()
+        .and_then(|bytes| Game::of_program(&bytes));
+    match built_for {
+        Some(built_for) if built_for != plays => Err(PreviewError::WrongGame {
+            program: progs.to_path_buf(),
+            built_for,
+            plays,
+        }),
+        Some(_) | None => Ok(()),
+    }
 }
 
 /// The folder name `<mod>` of a program at `<project>/build/<mod>/<file>`.

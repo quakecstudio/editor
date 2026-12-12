@@ -248,11 +248,7 @@ pub(crate) trait HostGame {
 
 impl HostGame for Game {
     fn value_name(self) -> &'static str {
-        match self {
-            Self::Quake => "quake",
-            Self::QuakeWorld => "quakeworld",
-            Self::Hexen2 => "hexen2",
-        }
+        self.name()
     }
 
     fn value_help(self) -> &'static str {

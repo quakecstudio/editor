@@ -11,7 +11,7 @@ use qc_progs::{Game, Progs};
 use super::{Signon, World, WorldError};
 use crate::ZERO;
 use crate::builtins::SimCall;
-use crate::clients::{ClientId, SlotKind};
+use crate::clients::{ADDBOT_NO_ROOM, ClientId, SlotKind};
 use crate::host_commands::{ClientStage, Words, atoi};
 use crate::offsets::FieldOffset;
 
@@ -511,7 +511,7 @@ impl World {
             Ok(Some(_)) => {}
             Ok(None) => {
                 let max = self.maxplayers().get();
-                self.print_line(format!("addbot: every client slot is taken ({max} max)\n"));
+                self.print_line(format!("{ADDBOT_NO_ROOM} ({max} max)\n"));
             }
             Err(error) => self.print_line(format!("{error}\n")),
         }

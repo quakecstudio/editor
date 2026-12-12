@@ -22,8 +22,8 @@ use serde_json::{Value, json};
 
 use super::{
     BotSkillParam, ENGINE_CONSOLE, ENGINE_INSPECT, ENGINE_SCREENSHOT, EngineInspectParams,
-    GAME_ADD_BOT, GAME_REMOVE_BOT, GameAddBotParams, GameRemoveBotParams, Inspected, ShotSize,
-    console_output, next_screenshot_path, register_engine, screenshot_to,
+    GAME_ADD_BOT, GAME_REMOVE_BOT, GameAddBotParams, GameRemoveBotParams, Inspected,
+    NO_ROOM_REMEDY, ShotSize, console_output, next_screenshot_path, register_engine, screenshot_to,
 };
 use crate::ids::Edict;
 use crate::preview::{HasPreview, Preview, PreviewConfig, PreviewError, register_preview};
@@ -396,4 +396,26 @@ fn the_bot_commands_type_addbot_and_removebot() {
         name: Some("Ash".to_owned()),
     };
     assert_eq!(gone.console_line(), "removebot \"Ash\"");
+}
+
+// spec BOT-9.6: a refusal for want of a free slot is answered with how to start a game with
+// room for bots; any other answer is the console's alone
+#[test]
+fn a_bot_refused_for_room_says_how_to_make_room() {
+    let full = vec!["addbot: every client slot is taken (1 max)".to_owned()];
+    let answered = GameAddBotParams::answered(full.clone());
+    assert_eq!(answered.first(), full.first());
+    assert_eq!(answered.last().map(String::as_str), Some(NO_ROOM_REMEDY));
+    assert_eq!(answered.len(), 2);
+    for wanted in [
+        "coop or deathmatch",
+        "preview.play",
+        "preview.set_game",
+        "Play options",
+    ] {
+        assert!(NO_ROOM_REMEDY.contains(wanted), "{wanted}");
+    }
+    let joined = vec!["Moss joined the game".to_owned()];
+    assert_eq!(GameAddBotParams::answered(joined.clone()), joined);
+    assert!(GameAddBotParams::answered(Vec::new()).is_empty());
 }

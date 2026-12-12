@@ -407,7 +407,7 @@ impl Engine {
             Self::VkQuake => tables::VKQUAKE_LIMITS,
             Self::Fteqw => tables::FTEQW_LIMITS,
             Self::DarkPlaces => tables::DARKPLACES_LIMITS,
-            Self::Kex => &[],
+            Self::Kex | Self::QuakeWorld | Self::Hexen2 => &[],
         }
     }
 
@@ -416,7 +416,7 @@ impl Engine {
     /// KEX.
     #[must_use]
     pub fn bound(self, limit: MapLimit, format: MapFormat) -> Bound {
-        if self == Self::Kex {
+        if self.limits_unknown() {
             return Bound::Unknown;
         }
         self.limit_facts()
@@ -440,7 +440,22 @@ impl Engine {
             Self::VkQuake => tables::VKQUAKE_BSP2,
             Self::Fteqw => tables::FTEQW_BSP2,
             Self::DarkPlaces => tables::DARKPLACES_BSP2,
-            Self::Kex => Bsp2::Unknown,
+            Self::Kex | Self::QuakeWorld | Self::Hexen2 => Bsp2::Unknown,
+        }
+    }
+
+    /// Whether every limit of it is unknown: KEX's, whose engine has no source (ENGT-5.7), and
+    /// QuakeWorld's and Hexen II's, whose limits are not read from any source
+    /// (ENGT-5.14).
+    pub(crate) const fn limits_unknown(self) -> bool {
+        match self {
+            Self::Kex | Self::QuakeWorld | Self::Hexen2 => true,
+            Self::Vanilla
+            | Self::QuakeSpasm
+            | Self::Ironwail
+            | Self::VkQuake
+            | Self::Fteqw
+            | Self::DarkPlaces => false,
         }
     }
 }

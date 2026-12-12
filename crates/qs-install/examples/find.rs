@@ -21,7 +21,7 @@
 
 use std::path::PathBuf;
 
-use qs_install::{FileStatus, GameBase, Install, examine_folder, find_installs, size_and_md5};
+use qs_install::{FileStatus, GameBase, Install, Title, size_and_md5};
 use qs_vfs::StdFs;
 
 fn print_base(label: &str, base: Option<&GameBase>) {
@@ -68,7 +68,7 @@ fn print_install(install: &Install) {
     }
 }
 
-/// Finds the Quake installs on this machine, or examines the folders named.
+/// Finds the Quake and Hexen II installs on this machine, or examines the folders named.
 #[derive(clap::Parser, Debug)]
 struct Args {
     /// Folders to examine instead of searching.
@@ -78,12 +78,17 @@ struct Args {
 fn main() -> Result<(), String> {
     let Args { folders } = <Args as clap::Parser>::parse();
     let installs: Vec<Install> = if folders.is_empty() {
-        find_installs()
+        Title::ALL
+            .into_iter()
+            .flat_map(Title::find_installs)
+            .collect()
     } else {
         folders
             .iter()
             .filter_map(|folder| {
-                let install = examine_folder(folder);
+                let install = Title::ALL
+                    .into_iter()
+                    .find_map(|title| title.examine_folder(folder));
                 if install.is_none() {
                     println!("no game in {}", folder.display());
                 }

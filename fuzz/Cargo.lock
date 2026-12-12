@@ -395,6 +395,7 @@ dependencies = [
  "qc-diag",
  "qc-engines",
  "qc-lexer",
+ "qc-progs",
  "qc-project",
  "qc-sema",
  "qc-syntax",
@@ -434,6 +435,7 @@ version = "2026.12.1"
 dependencies = [
  "qc-lexer",
  "qc-preproc",
+ "qc-progs",
  "serde",
  "toml",
 ]

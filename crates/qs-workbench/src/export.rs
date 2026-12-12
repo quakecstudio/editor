@@ -78,6 +78,8 @@ pub enum GameNeeded {
     Original,
     /// The 2021 rerelease.
     Rerelease,
+    /// Hexen II: `data1/pak0.pak` and `data1/pak1.pak` (H2-8.1).
+    Hexen2,
 }
 
 impl GameNeeded {
@@ -88,6 +90,23 @@ impl GameNeeded {
                 "the original Quake (1996), registered: id1/pak0.pak and id1/pak1.pak"
             }
             Self::Rerelease => "Quake's 2021 rerelease (Quake Enhanced)",
+            Self::Hexen2 => "Hexen II: data1/pak0.pak and data1/pak1.pak",
+        }
+    }
+
+    /// The game's name in the README's opening line.
+    const fn title(self) -> &'static str {
+        match self {
+            Self::Original | Self::Rerelease => "Quake",
+            Self::Hexen2 => "Hexen II",
+        }
+    }
+
+    /// Whose game data the mod leaves out: the game's developer's.
+    const fn data_owner(self) -> &'static str {
+        match self {
+            Self::Original | Self::Rerelease => "id Software",
+            Self::Hexen2 => "Raven Software",
         }
     }
 }
@@ -239,12 +258,14 @@ impl<L: qc_project::Loader> Workbench<L> {
         let game = match self.flavour() {
             Flavour::Rerelease => GameNeeded::Rerelease,
             Flavour::Original => GameNeeded::Original,
+            Flavour::Hexen2 => GameNeeded::Hexen2,
         };
         let assets = collect_assets(&root)?;
         let notices = collect_notices(&root)?;
+        let title = self.flavour().title();
         let install = match &params.game {
-            Some(folder) => qs_install::examine_folder(folder),
-            None => qs_install::find_installs().into_iter().next(),
+            Some(folder) => title.examine_folder(folder),
+            None => title.find_installs().into_iter().next(),
         };
         let id_files = IdFiles::of(install.as_ref());
         for piece in programs.iter().chain(&assets).chain(&notices) {
@@ -465,6 +486,11 @@ const MISSION_PACK_OPTIONS: [&str; 2] = ["hipnotic", "rogue"];
 /// built on one, holding `pieces`.
 fn readme(mod_name: &str, game: GameNeeded, base: Option<&str>, pieces: &[Piece]) -> String {
     let install = match (base, game) {
+        (Some(base), GameNeeded::Hexen2) => format!(
+            "1. Unzip this archive into your Hexen II folder, the one that holds data1 and\n   \
+             {base}, so that {mod_name} sits beside them.\n\
+             2. Start a Hexen II engine with {base} and then -game {mod_name}.\n"
+        ),
         (Some(base), GameNeeded::Original | GameNeeded::Rerelease) => format!(
             "1. Unzip this archive into the folder of your Quake install that holds {base},\n   \
              so that {mod_name} sits beside it and id1.\n\
@@ -485,15 +511,23 @@ fn readme(mod_name: &str, game: GameNeeded, base: Option<&str>, pieces: &[Piece]
              2. Start an engine that plays the rerelease with -game {mod_name}, for example:\n   \
              ironwail -game {mod_name}\n   vkquake -game {mod_name}\n"
             ),
+            GameNeeded::Hexen2 => format!(
+                "1. Unzip this archive into your Hexen II folder, the one that holds data1, so\n   \
+             that {mod_name} sits beside data1.\n\
+             2. Start a Hexen II engine with -game {mod_name}, for example:\n   \
+             glhexen2 -game {mod_name}\n"
+            ),
         },
     };
     let needs = base.map_or_else(String::new, |base| format!(" and its add-on {base}"));
     let mut text = format!(
-        "{mod_name}\n{}\n\nA Quake mod, made with QuakeC Studio.\n\n\
-         It needs {}{needs}. It does not include any of id Software's game data: you need your\n\
+        "{mod_name}\n{}\n\nA {} mod, made with QuakeC Studio.\n\n\
+         It needs {}{needs}. It does not include any of {}'s game data: you need your\n\
          own copy of the game.\n\nInstalling\n----------\n\n{install}\nContents\n--------\n\n",
         "=".repeat(mod_name.chars().count()),
-        game.described()
+        game.title(),
+        game.described(),
+        game.data_owner()
     );
     for piece in pieces {
         _ = writeln!(text, "{mod_name}/{}", piece.name);
