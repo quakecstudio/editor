@@ -664,8 +664,17 @@ impl Audio {
         }
     }
 
-    /// Hexen II's `bgmtype` setting (H2-26.10), read where the menus leave the settings.
-    pub(crate) const fn set_bgmtype(&mut self, bgmtype: BgmType, extmusic: ExtMusic) {
+    /// Hexen II's `bgmtype` and `bgm_extmusic` (H2-26.10, H2-27.14) as `world`'s settings
+    /// hold them: read before a loaded map's first events, so the song the map names plays by
+    /// the type the startup configuration left, and again each frame and after the menus.
+    pub(crate) fn follow_settings(&mut self, world: &qs_sim::World) {
+        self.set_bgmtype(
+            BgmType::read(world.setting_text("bgmtype")),
+            ExtMusic::read(world.setting("bgm_extmusic")),
+        );
+    }
+
+    const fn set_bgmtype(&mut self, bgmtype: BgmType, extmusic: ExtMusic) {
         self.bgmtype = bgmtype;
         self.extmusic = extmusic;
     }

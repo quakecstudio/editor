@@ -30,7 +30,7 @@ use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
 
 use crate::Error;
 use crate::args::Args;
-use crate::audio::{Audio, BgmType, ExtMusic};
+use crate::audio::Audio;
 use crate::bridge::Bridge;
 use crate::clock::{ClockSettings, FramePace, HostClock};
 use crate::contents::contents_at;
@@ -1191,8 +1191,7 @@ impl Viewer {
                 MenuEvent::Unbind(command) => self.bindings.unbind_command(command.as_bytes()),
                 // H2-27.3: `BGM_RestartMusic` by the music type the options left.
                 MenuEvent::RestartMusic => {
-                    let (bgmtype, extmusic) = self.music_settings();
-                    self.audio.set_bgmtype(bgmtype, extmusic);
+                    self.audio.follow_settings(self.game.world());
                     let midi = self
                         .client
                         .hexen2_state()
@@ -1229,15 +1228,6 @@ impl Viewer {
             MouseLook::Released
         };
         settings
-    }
-
-    /// Hexen II's `bgmtype` and `bgm_extmusic` (H2-26.10, H2-27.14).
-    fn music_settings(&self) -> (BgmType, ExtMusic) {
-        let world = self.game.world();
-        (
-            BgmType::read(world.setting_text("bgmtype")),
-            ExtMusic::read(world.setting("bgm_extmusic")),
-        )
     }
 
     /// `cls.state`'s connection: none while the host runs no server (PHYS-13.14, H2-27.11).
@@ -1377,8 +1367,7 @@ impl Viewer {
         read.drawing.apply(&mut self.play);
         self.audio.set_volume(read.volume);
         self.audio.set_music_volume(read.music);
-        let (bgmtype, extmusic) = self.music_settings();
-        self.audio.set_bgmtype(bgmtype, extmusic);
+        self.audio.follow_settings(self.game.world());
         // REND-13.15 to REND-13.17: a change to the surfaces' settings textures and lights
         // the map again, as QuakeSpasm's callbacks reload its textures and lightmaps.
         let surfaces = self.game.surfaces(&mut self.surfaces, self.mesh.look);

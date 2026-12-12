@@ -1535,6 +1535,7 @@ impl Args {
             }
         };
         let mut audio = Audio::open(Box::new(move |name: &str| sounds(name)), output, cd, music);
+        audio.follow_settings(game.world());
         audio.handle(&events, &mut rand);
         let mut pics = Pics::new();
         pics.add_wad(&read("gfx.wad")?, &palette)
