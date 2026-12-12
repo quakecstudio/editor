@@ -259,6 +259,8 @@ impl Loaded {
             ..Overlay::default()
         };
         let mut view = ScriptView::Alone;
+        // The status bar the last frame drew, which a shot shows as the oracle's does.
+        let mut last_hud = None;
         overlay.console.set_font(world.client.console_font());
         for text in core::mem::take(&mut world.printed) {
             overlay.console.print(&text, 0.0);
@@ -309,7 +311,7 @@ impl Loaded {
                         // VIEWDIFF-1.5: the status bar is drawn at each frame, as the window's
                         // is and the oracle's `Sbar_Draw`, below the screen at a view size of
                         // 130, so it and its chain have moved as they would at a shot.
-                        let _moved = world.client.hud(screen, overlay.dest);
+                        last_hud = Some(world.client.hud(screen, overlay.dest));
                     }
                 }
                 Step::Place { origin, angles } => {
@@ -327,14 +329,7 @@ impl Loaded {
                 Step::ToggleConsole => {
                     overlay.dest = overlay.console.toggle(overlay.dest, world.connection());
                 }
-                Step::ToggleMenu => {
-                    overlay.dest = match overlay.dest {
-                        KeyDest::Console => {
-                            overlay.console.toggle(overlay.dest, world.connection())
-                        }
-                        dest => overlay.menu.toggle(dest),
-                    };
-                }
+                Step::ToggleMenu => overlay.toggle_menu(world.connection()),
                 Step::Fog(density) => {
                     let now = world.client.scene().time;
                     world.play.fog.command_density(*density, now);
@@ -354,7 +349,9 @@ impl Loaded {
                         &mut world.rand,
                     );
                     // The view's rectangle is the view size's, as `SCR_CalcRefdef` makes it.
-                    let drawn = world.client.hud(screen, overlay.dest);
+                    let drawn = last_hud
+                        .take()
+                        .unwrap_or_else(|| world.client.hud(screen, overlay.dest));
                     let hud = match view {
                         ScriptView::Alone => Hud {
                             view_size: drawn.view_size,
@@ -451,6 +448,15 @@ impl Overlay {
     /// One frame of 1/72 of a second: the console slides as `settings` say (CON-3.1, VIEW-7.1),
     /// and a menu open moves its titles a frame, as uHexen2's `M_Draw` does in each frame it
     /// draws (H2-27.2, VIEWDIFF-7.8).
+    /// `togglemenu`, or Escape outside the menus, as `M_ToggleMenu_f` does: the console down
+    /// goes up, anything else opens or closes the main menu (MENU-1.1, CON-4.8).
+    fn toggle_menu(&mut self, connection: Connection) {
+        self.dest = match self.dest {
+            KeyDest::Console => self.console.toggle(self.dest, connection),
+            dest => self.menu.toggle(dest),
+        };
+    }
+
     fn frame(
         &mut self,
         screen: [i32; 2],
@@ -513,7 +519,7 @@ impl Overlay {
     }
 
     /// The console and the menu as the window draws them on `screen`, in QuakeSpasm's layout
-    /// under `look`'s native 2D layer (CON-5), the options showing `settings`.
+    /// on `look`'s 2D layer (CON-5, H2-28.4), the options showing `settings`.
     fn hud(
         &mut self,
         screen: [i32; 2],
@@ -984,7 +990,7 @@ impl Headless {
             if key != MenuKey::Escape {
                 return Err(Error::Script(format!("{key:?} pressed outside the menus")));
             }
-            overlay.dest = overlay.menu.toggle(overlay.dest);
+            overlay.toggle_menu(self.connection());
             return Ok(());
         }
         let random = self.rand.rand();

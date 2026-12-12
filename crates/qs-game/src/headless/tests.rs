@@ -71,3 +71,17 @@ fn the_menu_moves_with_the_frames_and_not_the_shot() {
     );
     assert_eq!(title(&mut overlay), shown, "a shot moves nothing");
 }
+
+// spec VIEWDIFF-1.5: Escape outside the menus does as `togglemenu`, `M_ToggleMenu_f`: the
+// console down goes up, and with nothing open the main menu opens
+#[test]
+fn escape_outside_the_menus_toggles_as_togglemenu_does() {
+    let mut overlay = Overlay {
+        dest: KeyDest::Console,
+        ..Overlay::default()
+    };
+    overlay.toggle_menu(Connection::Connected);
+    assert_eq!(overlay.dest, KeyDest::Game, "the console goes up");
+    overlay.toggle_menu(Connection::Connected);
+    assert_eq!(overlay.dest, KeyDest::Menu, "the main menu opens");
+}

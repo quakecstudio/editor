@@ -221,10 +221,10 @@ bind \ +mlook
 "#;
 
 /// What Hexen II's host adds after the game's own `default.cfg` in QuakeSpasm's look
-/// (H2-26.3): the movement on W, A, S and D, rising on E and sinking on Z, jumping on the space
+/// (H2-26.9): the movement on W, A, S and D, rising on E and sinking on Z, jumping on the space
 /// bar, crouching on C and the mouse looking, the game's other bindings kept.
 pub(crate) const HEXEN2_DEFAULT_CFG: &[u8] = br#"
-// QuakeC Studio's bindings over Hexen II's own (H2-26.3).
+// QuakeC Studio's bindings over Hexen II's own (H2-26.9).
 bind w +forward
 bind s +back
 bind a +moveleft
@@ -240,7 +240,7 @@ bind MOUSE1 +attack
 /// `files` as the host's console reads them (INPUT-3.5, INPUT-4.5): `config.cfg` is the
 /// host's own configuration, the text `config` gives, or nothing before the host has written
 /// one; outside GLQuake's look, `default.cfg` is [`DEFAULT_CFG`], or for Hexen II the game's
-/// own followed by [`HEXEN2_DEFAULT_CFG`] (H2-26.3); every other file is the game's.
+/// own followed by [`HEXEN2_DEFAULT_CFG`] (H2-26.9); every other file is the game's.
 pub(crate) fn host_files(
     files: qs_sim::ModelFiles,
     look: Look,

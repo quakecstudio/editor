@@ -405,13 +405,19 @@ impl Viewer {
             host_frame.unwrap_or(0.0)
         } else {
             host_frame.map_or(0.0, |frametime| {
-                // H2-28.7: uHexen2's long frame runs the server in slices.
+                // H2-28.7: uHexen2's long frame runs the server in slices. A slice that does
+                // not run (a pause, or a stop at a breakpoint) ends them, and the client moves
+                // by the slices that ran.
                 let (slices, frametime) = self.clock.adaptive(self.mesh.look, frametime);
-                let mut ran = true;
-                for slice in slices {
-                    ran &= self.advance(slice) > 0.0;
+                let mut ran = 0.0;
+                for slice in &slices {
+                    let moved = self.advance(*slice);
+                    if moved <= 0.0 {
+                        return ran;
+                    }
+                    ran += moved;
                 }
-                if ran { frametime } else { 0.0 }
+                frametime
             })
         };
         // The progs' `localcmd` and `stuffcmd` reach the client's commands too.

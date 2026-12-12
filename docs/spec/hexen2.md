@@ -2731,16 +2731,8 @@ INPUT-3 and INPUT-4's; these statements say where Hexen II's differ.
   game's bindings and settings: Hexen II's `default.cfg` binds commands Quake's console does
   not have (`+crouch`, `invuse`, `+showinfo`), and a file shared with Quake would hand each
   game the other's `unbindall` and bindings.
-- **H2-26.3** Under a look with a native 2D layer (INPUT-3.5), Hexen II's `default.cfg` is the
-  game's own followed by the host's bindings: "`bind w +forward`", "`bind s +back`", "`bind a
-  +moveleft`", "`bind d +moveright`", "`bind e +moveup`", "`bind z +movedown`", "`bind SPACE
-  +jump`", "`bind c +crouch`", "`bind MOUSE1 +attack`" and "`+mlook`". They take the keys the
-  game's file binds otherwise ("`bind a +lookup`", "`bind d +moveup`", "`bind z +lookdown`",
-  "`bind c +movedown`", "`bind SPACE +crouch`"), as QuakeSpasm's look moves Quake's movement
-  to W, A, S and D (INPUT-3.5); mouse look stands for the two look keys, and rising and
-  sinking keep a key each. Every other binding of the game's stays: the arrows, the
-  inventory, the weapons, the status bar's keys and `\`'s "`impulse 44`", which drops an item.
-  Under GLQuake's look the game's `default.cfg` is read alone.
+- **H2-26.3** **Withdrawn** 2026-12-11: it held the host's bindings to a look with a native 2D
+  layer, and uHexen2's look has GLQuake's 640-wide one (H2-28.4). Replaced by H2-26.9.
 - **H2-26.4** **Withdrawn** 2026-12-11: Hexen II's menu is ported; replaced by H2-27.
 - **H2-26.5** `bgmtype` chooses the music: "`cvar_t bgmtype = {"bgmtype", "cd", CVAR_ARCHIVE};
   // cd or midi`" (`engine/h2shared/snd_dma.c`). `CL_ParseServerMessage`
@@ -2778,7 +2770,17 @@ INPUT-3 and INPUT-4's; these statements say where Hexen II's differ.
   mission pack level started with `_cl_playerclass` 0, whose `worldspawn` objerrors "You must
   choose a playerclass!", leaves the host at its console and the menu `hexen.rc` opened
   (H2-26.1), where the class is chosen.
-
+- **H2-26.9** Under QuakeSpasm's look and uHexen2's (INPUT-3.5, H2-28), every look but
+  GLQuake's, Hexen II's `default.cfg` is the game's own followed by the host's bindings: "`bind
+  w +forward`", "`bind s +back`", "`bind a +moveleft`", "`bind d +moveright`", "`bind e
+  +moveup`", "`bind z +movedown`", "`bind SPACE +jump`", "`bind c +crouch`", "`bind MOUSE1
+  +attack`" and "`+mlook`". They take the keys the game's file binds otherwise ("`bind a
+  +lookup`", "`bind d +moveup`", "`bind z +lookdown`", "`bind c +movedown`", "`bind SPACE
+  +crouch`"), as QuakeSpasm's look moves Quake's movement to W, A, S and D (INPUT-3.5); mouse
+  look stands for the two look keys, and rising and sinking keep a key each. Every other binding
+  of the game's stays: the arrows, the inventory, the weapons, the status bar's keys and `\`'s
+  "`impulse 44`", which drops an item. Under GLQuake's look the game's `default.cfg` is read
+  alone.
 
 ## H2-27 The menus
 
