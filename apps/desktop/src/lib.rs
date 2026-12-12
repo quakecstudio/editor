@@ -68,6 +68,7 @@ mod picker;
 mod play_options;
 pub mod project;
 pub mod shell;
+pub mod stage_manager;
 pub mod strings;
 mod suggest;
 mod terminal;

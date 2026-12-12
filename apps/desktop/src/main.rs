@@ -119,6 +119,9 @@ fn main() -> ExitCode {
         }
         #[cfg(not(target_os = "macos"))]
         app.shell_mut().set_menu_in_window();
+        // L-144: with Stage Manager on, the game stays in the IDE's Game tab.
+        app.shell_mut()
+            .set_stage_manager(quakec_studio::stage_manager::StageManager::read());
         // AGT-7: `quakec-ide mcp --connect` runs the agent's tools in this window.
         if let Some(socket) = &app_socket {
             let ctx = cc.egui_ctx.clone();
