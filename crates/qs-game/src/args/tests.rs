@@ -220,3 +220,33 @@ fn each_game_has_its_own_look() {
     assert_eq!(args.look.map(LookArg::look), Some(Look::Hexen2));
     assert_eq!(parse(&[]).unwrap().look, None);
 }
+
+// spec H2-28.1: with no --look Hexen II is drawn in uHexen2's GL look
+// spec REND-13.1: and Quake and QuakeWorld in QuakeSpasm's; --look overrides either
+#[test]
+fn the_drawn_look_is_the_games_unless_chosen() {
+    use qs_render::Look;
+    let drawn = |words: &[&str]| parse(words).unwrap().drawn_look();
+    assert_eq!(drawn(&["--definition", "hexen2"]), Look::Hexen2);
+    assert_eq!(drawn(&["--definition", "quakeworld"]), Look::QuakeSpasm);
+    assert_eq!(drawn(&[]), Look::QuakeSpasm);
+    assert_eq!(
+        drawn(&["--definition", "hexen2", "--look", "glquake"]),
+        Look::GlQuake
+    );
+}
+
+// --definition takes each game by its name, and --help says what each one is
+#[test]
+fn definition_takes_each_games_name() {
+    use super::HostGame;
+    for game in qc_progs::Game::ALL {
+        let args = parse(&["--definition", game.value_name()]).unwrap();
+        assert_eq!(args.definition, game);
+    }
+    assert!(parse(&["--definition", "quake2"]).is_err());
+    let help = <super::Args as clap::CommandFactory>::command()
+        .render_long_help()
+        .to_string();
+    assert!(help.contains("Raven's Hexen II, protocol 19"), "{help}");
+}

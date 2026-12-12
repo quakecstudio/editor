@@ -61,7 +61,7 @@ pub struct Args {
     pub hipnotic: bool,
     /// How frames look: QuakeSpasm's (gamma 1, trilinear filtering, glowing fullbrights,
     /// overbright light, the view widened to the window's shape), GLQuake's (REND-13) or
-    /// uHexen2's GL build's (H2-28); without it, the game's own (`qs_render::Look::default_for`).
+    /// uHexen2's GL build's (H2-28); without it, the game's own (`Args::drawn_look`).
     #[arg(long = "look", value_enum)]
     pub look: Option<LookArg>,
     /// GLQuake's `-gamma` (REND-3.1); without it, the look's (REND-13.2).
@@ -226,6 +226,9 @@ pub(crate) trait HostGame {
     /// The name `--definition` takes for it.
     fn value_name(self) -> &'static str;
 
+    /// What `--help` says of it.
+    fn value_help(self) -> &'static str;
+
     /// The game directory every search path starts with: id's `GAMENAME` (FS-1.7), or
     /// Hexen II's `data1` (H2-27.7).
     fn base_dir(self) -> &'static str;
@@ -249,6 +252,16 @@ impl HostGame for Game {
             Self::Quake => "quake",
             Self::QuakeWorld => "quakeworld",
             Self::Hexen2 => "hexen2",
+        }
+    }
+
+    fn value_help(self) -> &'static str {
+        match self {
+            Self::Quake => "id's Quake, protocol 15: WinQuake's server and client",
+            Self::QuakeWorld => "id's QuakeWorld, protocol 28: its server, `qwsv`, and its client",
+            Self::Hexen2 => {
+                "Raven's Hexen II, protocol 19: uHexen2's `hexen2` server and client (H2-8, H2-13)"
+            }
         }
     }
 
@@ -306,7 +319,7 @@ impl clap::builder::TypedValueParser for DefinitionParser {
         &self,
     ) -> Option<Box<dyn Iterator<Item = clap::builder::PossibleValue> + '_>> {
         Some(Box::new(Game::ALL.into_iter().map(|game| {
-            clap::builder::PossibleValue::new(game.value_name())
+            clap::builder::PossibleValue::new(game.value_name()).help(game.value_help())
         })))
     }
 }
@@ -397,6 +410,13 @@ impl Args {
         self.listen.map_or(unset, |n| {
             MaxPlayers::new(if n < 1 { LISTEN_SLOTS } else { n })
         })
+    }
+
+    /// The look frames are drawn in: `--look`'s, else the game's own (REND-13.1, H2-28.1).
+    #[must_use]
+    pub fn drawn_look(&self) -> Look {
+        self.look
+            .map_or_else(|| Look::default_for(self.definition), LookArg::look)
     }
 
     /// Whether `maxplayers` slots hold `--players` local players.

@@ -36,7 +36,7 @@ GAME_TYPES = {
     ("qs-bsp", "BspFormat"): "rule",
     ("qs-mdl", "MdlRules"): "rule",
     ("qc-progs", "Definitions"): "rule",
-    ("qc-progs", "Game"): "rule",
+    ("qc-progs", "Game"): {"qs-game": "choice", "*": "rule"},
     ("qc-progs", "TargetFormat"): "rule",
     ("qc-progs", "Format"): "rule",
     ("qs-vfs", "Rules"): "choice",

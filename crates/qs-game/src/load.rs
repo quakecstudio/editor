@@ -301,8 +301,8 @@ impl Describer {
     fn external_entities(&self, search: EntSearch, bsp_name: &str, lump: &[u8]) -> EntFile {
         let mut printed = Vec::new();
         let mut found = None;
-        for name in search.names(bsp_name, lump) {
-            printed.push((search.trying(), format!("trying to load {name}")));
+        for (print, name) in search.names(bsp_name, lump) {
+            printed.push((print, format!("trying to load {name}")));
             if let Some(text) = self.read(&name) {
                 found = Some((name, text));
                 break;
@@ -554,21 +554,19 @@ impl From<qc_progs::Game> for EntSearch {
 }
 
 impl EntSearch {
-    /// The names it tries for the BSP `bsp_name` whose entity lump is `lump`, in order.
-    fn names(self, bsp_name: &str, lump: &[u8]) -> Vec<String> {
-        match self {
-            Self::QuakeSpasm => ent_file_names(bsp_name, lump).to_vec(),
-            Self::Hexen2 => vec![companion_name(bsp_name, BSP_ENT_EXTENSION)],
-            Self::Lump => Vec::new(),
-        }
-    }
-
-    /// How it prints each name it tries: QuakeSpasm's `Con_DPrintf2`, uHexen2's
+    /// The names it tries for the BSP `bsp_name` whose entity lump is `lump`, in order, each
+    /// with the console print its name goes through: QuakeSpasm's `Con_DPrintf2`, uHexen2's
     /// `Con_DPrintf`; the lump alone tries none.
-    const fn trying(self) -> ConsolePrint {
+    fn names(self, bsp_name: &str, lump: &[u8]) -> Vec<(ConsolePrint, String)> {
         match self {
-            Self::QuakeSpasm => ConsolePrint::Verbose,
-            Self::Hexen2 | Self::Lump => ConsolePrint::Developer,
+            Self::QuakeSpasm => ent_file_names(bsp_name, lump)
+                .map(|name| (ConsolePrint::Verbose, name))
+                .to_vec(),
+            Self::Hexen2 => vec![(
+                ConsolePrint::Developer,
+                companion_name(bsp_name, BSP_ENT_EXTENSION),
+            )],
+            Self::Lump => Vec::new(),
         }
     }
 }
@@ -1141,9 +1139,7 @@ impl Args {
             .at
             .as_deref()
             .and_then(|values| <[f32; 4]>::try_from(values).ok());
-        let look = self
-            .look
-            .map_or_else(|| Look::default_for(self.definition), crate::LookArg::look);
+        let look = self.drawn_look();
         let gamma = self.gamma.unwrap_or_else(|| look.gamma());
         let ends_on_stop = host.ends_on_stop();
         let (mut host, mut startup) = host.host_and_startup(self.definition);

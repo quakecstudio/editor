@@ -13,8 +13,6 @@ use std::io::Write as _;
 use std::time::Instant;
 
 use eframe::egui;
-
-use crate::args::HostGame;
 use eframe::egui_wgpu::{self, wgpu};
 use qs_client::{
     CLIENT_SIGNONS, CON_TEXTSIZE, CON_TEXTSIZE_QUAKESPASM, Client, Connection, Console,
@@ -31,7 +29,7 @@ use qs_sim::keys::{Bindings, K_ESCAPE, key_name};
 use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
 
 use crate::Error;
-use crate::args::Args;
+use crate::args::{Args, HostGame};
 use crate::audio::Audio;
 use crate::bridge::Bridge;
 use crate::clock::{ClockSettings, FramePace, HostClock};
