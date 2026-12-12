@@ -64,7 +64,7 @@ impl MapBsp {
     /// model `scene` placed (H2-17.8), under the light styles as uHexen2's `R_AnimateLight`
     /// sets them at the scene's time (H2-4.18); nothing for another game's client.
     pub(crate) fn measure_light_level(&self, client: &mut Client, scene: &Scene) {
-        if client.hexen2_state().is_none() {
+        if client.game_state().hexen2().is_none() {
             return;
         }
         let styles = LightStyles::of_scene(scene, StyleLerp::Off);

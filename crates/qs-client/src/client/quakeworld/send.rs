@@ -185,7 +185,7 @@ impl Client {
     /// oldrealtime < 1.0/fps) return;`; its length, at most 0.2 seconds, or `None` when none
     /// runs. Nothing for a client of Quake's protocol.
     pub fn quakeworld_frame_due(&mut self, time: f64, settings: QuakeWorldSettings) -> Option<f32> {
-        let qw = self.quake_world.as_deref_mut()?;
+        let qw = self.state.quake_world_mut()?;
         qw.settings = settings;
         qw.realtime += time;
         if qw.oldrealtime > qw.realtime {
@@ -203,7 +203,7 @@ impl Client {
     /// `Cmd_ForwardToServer` (QW-14.10): `text` written on the reliable message as
     /// `clc_stringcmd`, sent with the next packet.
     pub fn forward_to_server(&mut self, text: &[u8]) {
-        if let Some(qw) = self.quake_world.as_deref_mut() {
+        if let Some(qw) = self.state.quake_world_mut() {
             qw.forward(text);
         }
     }
@@ -211,7 +211,7 @@ impl Client {
     /// The move the input made for the next command, `CL_BaseMove`'s (QW-14.10); an impulse
     /// not yet sent stands when `cmd` carries none, as `in_impulse` does.
     pub fn set_move(&mut self, cmd: UserCmd) {
-        if let Some(qw) = self.quake_world.as_deref_mut() {
+        if let Some(qw) = self.state.quake_world_mut() {
             let impulse = if cmd.impulse == 0 {
                 qw.pending.impulse
             } else {
@@ -225,7 +225,7 @@ impl Client {
     /// against (QW-14.13), or a Quake client's static entities take their efrags in
     /// (VIEW-7.12): the host's to give once the model list is read.
     pub fn set_collision(&mut self, collision: Collision) {
-        if let Some(qw) = self.quake_world.as_deref_mut() {
+        if let Some(qw) = self.state.quake_world_mut() {
             qw.collision = Some(collision);
             qw.set_solid_entities();
         } else {
@@ -238,8 +238,8 @@ impl Client {
     /// The packets the client sent since the last call, oldest first, for the host to carry
     /// to the server.
     pub fn take_sent_packets(&mut self) -> Vec<Vec<u8>> {
-        self.quake_world
-            .as_deref_mut()
+        self.state
+            .quake_world_mut()
             .map_or_else(Vec::new, |qw| core::mem::take(&mut qw.sent))
     }
 
@@ -264,7 +264,7 @@ impl Client {
         } else {
             for packet in packets {
                 // QW-26.2: `CL_GetMessage`'s `CL_WriteDemoMessage (&net_message);`.
-                let qw = self.qw_mut();
+                let qw = self.qw_reading()?;
                 let realtime = qw.realtime;
                 qw.demos.write_message(realtime, packet);
                 self.read_packet(packet, models, rand, &mut events)?;
@@ -277,7 +277,7 @@ impl Client {
         let playing = self.quakeworld_demo_playing();
         if !self.resend_if_disconnected(&mut events)
             && !playing
-            && let Some(qw) = self.quake_world.as_deref_mut()
+            && let Some(qw) = self.state.quake_world_mut()
         {
             let moves = qw
                 .cam_track(&self.scores, &mut self.viewangles)
@@ -291,11 +291,11 @@ impl Client {
             qw.print_netchan(&mut events);
         }
         let life = self.life();
-        self.qw_mut()
+        self.qw_reading()?
             .set_up_player_prediction(PlayerPrediction::Unmoved, life)
             .map_err(|e| ParseError::Predict(e.to_string()))?;
         self.predict_move()?;
-        self.qw_mut()
+        self.qw_reading()?
             .set_up_player_prediction(PlayerPrediction::Moved, life)
             .map_err(|e| ParseError::Predict(e.to_string()))?;
         self.emit_entities(models, rand, &mut events)?;
@@ -331,7 +331,7 @@ impl Client {
             })
             .collect();
         for text in answers {
-            self.qw_mut().forward(&text);
+            self.qw_reading()?.forward(&text);
         }
         Ok(())
     }

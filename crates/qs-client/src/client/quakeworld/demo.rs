@@ -710,24 +710,24 @@ impl Client {
     /// `cls.demoplayback` (QW-26.5): whether a demo is read in the server's place.
     #[must_use]
     pub fn quakeworld_demo_playing(&self) -> bool {
-        self.quake_world
-            .as_deref()
+        self.state
+            .quake_world()
             .is_some_and(|qw| qw.demos.playing())
     }
 
     /// `cls.demorecording` (QW-26.2).
     #[must_use]
     pub fn quakeworld_recording(&self) -> bool {
-        self.quake_world
-            .as_deref()
+        self.state
+            .quake_world()
             .is_some_and(|qw| qw.demos.recording())
     }
 
     /// `cls.timedemo` (QW-26.7): a demo played as fast as the frames run.
     #[must_use]
     pub fn quakeworld_timedemo(&self) -> bool {
-        self.quake_world
-            .as_deref()
+        self.state
+            .quake_world()
             .is_some_and(|qw| qw.demos.timedemo())
     }
 
@@ -736,8 +736,8 @@ impl Client {
     /// (QW-26.7); once.
     pub fn take_quakeworld_timedemo_start(&mut self) -> bool {
         let Some(playback) = self
-            .quake_world
-            .as_deref_mut()
+            .state
+            .quake_world_mut()
             .and_then(|qw| qw.demos.playback.as_mut())
         else {
             return false;
@@ -753,8 +753,8 @@ impl Client {
     /// name with `.qwd` after it when it has no extension (QW-26.3).
     fn demo_path(&self, name: &[u8]) -> String {
         let gamedir = self
-            .quake_world
-            .as_deref()
+            .state
+            .quake_world()
             .map_or_default(|qw| qw.gamedir.path.clone());
         let name = String::from_utf8_lossy(name);
         with_default_extension(&format!("{gamedir}/{name}"))
@@ -772,7 +772,7 @@ impl Client {
     /// written. What it printed.
     pub fn record_quakeworld(&mut self, words: &[Vec<u8>]) -> Vec<Event> {
         let print = |text: &str| vec![Event::Print(text.as_bytes().to_vec())];
-        let Some(qw) = self.quake_world.as_deref() else {
+        let Some(qw) = self.state.quake_world() else {
             return Vec::new();
         };
         let [_, name] = words else {
@@ -784,7 +784,9 @@ impl Client {
         let mut events = self.stop_quakeworld_recording_if_any();
         let path = self.demo_path(name);
         let frags = self.scores.iter().map(|score| score.frags).collect();
-        let qw = self.qw_mut();
+        let Some(qw) = self.qw_mut() else {
+            return Vec::new();
+        };
         if !qw.demos.open(&qw.gamedir.files, &path) {
             events.extend(print("ERROR: couldn't open.\n"));
             return events;
@@ -798,7 +800,7 @@ impl Client {
             lightstyles: &self.lightstyles,
             stats: &self.stats,
         };
-        if let Some(qw) = self.quake_world.as_deref_mut() {
+        if let Some(qw) = self.state.quake_world_mut() {
             qw.write_start(&state);
         }
         events
@@ -809,7 +811,7 @@ impl Client {
     /// `CL_BeginServerConnect`. What it printed.
     pub fn rerecord_quakeworld(&mut self, words: &[Vec<u8>]) -> Vec<Event> {
         let print = |text: &str| vec![Event::Print(text.as_bytes().to_vec())];
-        if self.quake_world.is_none() {
+        if self.state.quake_world().is_none() {
             return Vec::new();
         }
         let [_, name] = words else {
@@ -817,14 +819,18 @@ impl Client {
         };
         let mut events = self.stop_quakeworld_recording_if_any();
         let path = self.demo_path(name);
-        let qw = self.qw_mut();
+        let Some(qw) = self.qw_mut() else {
+            return Vec::new();
+        };
         if !qw.demos.open(&qw.gamedir.files, &path) {
             events.extend(print("ERROR: couldn't open.\n"));
             return events;
         }
         events.extend(print(&format!("recording to {path}.\n")));
         self.disconnect_quake_world(&mut events);
-        self.qw_mut().begin_server_connect(&mut events);
+        if let Some(qw) = self.qw_mut() {
+            qw.begin_server_connect(&mut events);
+        }
         events
     }
 
@@ -840,7 +846,7 @@ impl Client {
     /// `CL_Stop_f` (QW-26.4): "`Not recording a demo.`", or the recording ended with
     /// "`Completed demo`".
     pub fn stop_quakeworld_recording(&mut self) -> Vec<Event> {
-        let Some(qw) = self.quake_world.as_deref_mut() else {
+        let Some(qw) = self.state.quake_world_mut() else {
             return Vec::new();
         };
         if !qw.demos.recording() {
@@ -855,7 +861,9 @@ impl Client {
     /// from its next record, at `pace`, the client at `ca_demostart` with a new channel and
     /// `realtime` 0; `timedemo`'s clock not yet started (QW-26.7).
     pub fn play_quakeworld_demo(&mut self, demo: QuakeWorldDemo, pace: DemoPace) {
-        let qw = self.qw_mut();
+        let Some(qw) = self.qw_mut() else {
+            return;
+        };
         let serverdata_at = demo.at;
         qw.demos.playback = Some(Playback {
             demo,
@@ -875,7 +883,7 @@ impl Client {
     /// The map of a level the playing demo's model list named, and the demo from the record
     /// that holds its serverdata, for the host to load and play again (QW-26.6); once.
     pub fn take_quakeworld_demo_level(&mut self) -> Option<(String, QuakeWorldDemo)> {
-        self.quake_world.as_deref_mut()?.demos.level.take()
+        self.state.quake_world_mut()?.demos.level.take()
     }
 
     /// `CL_ReadPackets` over a playing demo (QW-26.5): each record whose time has come, a
@@ -893,12 +901,12 @@ impl Client {
             } else {
                 Clock::Running
             };
-            let Some((demotime, record)) = self.qw_mut().demo_message(clock)? else {
+            let Some((demotime, record)) = self.qw_reading()?.demo_message(clock)? else {
                 return Ok(());
             };
             match record {
                 Record::Cmd { cmd, viewangles } => {
-                    let qw = self.qw_mut();
+                    let qw = self.qw_reading()?;
                     let sequence = qw.netchan.outgoing();
                     if let Some(frame) = qw.frame_mut(sequence) {
                         frame.cmd = cmd;
@@ -912,7 +920,7 @@ impl Client {
                 }
                 Record::Read(packet) => self.read_packet(&packet, models, rand, events)?,
                 Record::Set { outgoing, incoming } => {
-                    self.qw_mut().netchan.set_sequences(outgoing, incoming);
+                    self.qw_reading()?.netchan.set_sequences(outgoing, incoming);
                 }
                 Record::Corrupted => {
                     events.push(Event::Print(b"Corrupted demo.\n".to_vec()));
@@ -928,7 +936,7 @@ impl Client {
 
     /// The level a playing demo's model list names (QW-26.6), once it is whole.
     pub(super) fn demo_level(&mut self) {
-        let Some(qw) = self.quake_world.as_deref_mut() else {
+        let Some(qw) = self.state.quake_world_mut() else {
             return;
         };
         let (Some(playback), Some(world)) = (qw.demos.playback.as_ref(), qw.model_names.first())

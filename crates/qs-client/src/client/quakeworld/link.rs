@@ -68,7 +68,7 @@ impl Client {
         rand: &mut dyn Random,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
-        let Some(qw) = self.quake_world.as_deref_mut() else {
+        let Some(qw) = self.state.quake_world_mut() else {
             return Ok(());
         };
         qw.flags.clear();
@@ -88,7 +88,7 @@ impl Client {
     /// own, drawn with `progs/player.mdl` and a player's colormap, `ent->scoreboard`, has that
     /// player's skin found when it has none.
     fn draw_player_skins(&mut self, models: &mut dyn Models, events: &mut Vec<Event>) {
-        let Some(qw) = self.quake_world.as_deref() else {
+        let Some(qw) = self.state.quake_world() else {
             return;
         };
         let own = qw.playernum.entity();
@@ -108,7 +108,7 @@ impl Client {
     /// `cl_numvisedicts = 0;`: each slot this frame did not link loses its model, as the
     /// relink drops a slot the latest message did not name, whether or not the clock moved.
     fn unlink_the_rest(&mut self) {
-        let Some(qw) = self.quake_world.as_deref_mut() else {
+        let Some(qw) = self.state.quake_world_mut() else {
             return;
         };
         let mut linked = vec![false; self.entities.len()];
@@ -134,7 +134,7 @@ impl Client {
         let life = self.life();
         let intermission = self.intermission;
         let view_settings = self.view_settings;
-        let Some(qw) = self.quake_world.as_deref_mut() else {
+        let Some(qw) = self.state.quake_world_mut() else {
             return Ok(());
         };
         let playertime = qw.player_time();
@@ -166,7 +166,7 @@ impl Client {
                 continue;
             }
             // QW-19.8: `if (!Cam_DrawPlayer(j)) continue;`.
-            if !self.qw_mut().cam_draw_player(j) {
+            if !self.qw_reading()?.cam_draw_player(j) {
                 continue;
             }
             let pitch = -state.viewangles[0] / PITCH_SCALE;
@@ -176,7 +176,7 @@ impl Client {
                 yaw,
                 view_settings.calc_roll([pitch, yaw, 0.0], state.velocity) * ROLL_SCALE,
             ];
-            let qw = self.qw_mut();
+            let qw = self.qw_reading()?;
             let origin = match qw.half_move(state, playertime) {
                 // "predict players movement"
                 Some(command) => {
@@ -251,7 +251,7 @@ impl Client {
     /// and leaving its model's trail from where it was drawn last frame, none when it was not
     /// or moved more than 128 units on an axis.
     fn link_packet_entities(&mut self, rand: &mut dyn Random) {
-        let Some(qw) = self.quake_world.as_deref_mut() else {
+        let Some(qw) = self.state.quake_world_mut() else {
             return;
         };
         let pack = qw
@@ -337,7 +337,9 @@ impl Client {
                 }
             }
         }
-        self.qw_mut().old_origins = drawn;
+        if let Some(qw) = self.qw_mut() {
+            qw.old_origins = drawn;
+        }
     }
 
     /// `CL_NewDlight` for an entity's effects (QW-14.16): red and blue together, blue, red,
@@ -367,8 +369,8 @@ impl Client {
     /// tilted 45 degrees; nothing when the level has no flag model.
     fn add_flag_model(&mut self, origin: [f32; 3], angles: [f32; 3], frame: i32, team: i32) {
         let flag = self
-            .quake_world
-            .as_deref()
+            .state
+            .quake_world()
             .and_then(|qw| qw.model_names.iter().position(|n| n == FLAG_MODEL))
             .map(|i| i.saturating_add(1));
         let Some(flag) = flag else {
@@ -390,7 +392,9 @@ impl Client {
         let mut entity: SceneEntity =
             scene_entity(flag, at, [angles[0], angles[1], angles[2] - FLAG_TILT], 0);
         entity.skin = team;
-        self.qw_mut().flags.push(entity);
+        if let Some(qw) = self.qw_mut() {
+            qw.flags.push(entity);
+        }
     }
 }
 

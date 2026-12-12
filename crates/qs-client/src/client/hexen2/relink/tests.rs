@@ -66,7 +66,7 @@ fn light(c: &mut Client, draw: i32) -> Option<DLight> {
 }
 
 fn particles(c: &Client) -> usize {
-    c.hexen2_state().unwrap().particles().active().len()
+    c.game_state().hexen2().unwrap().particles().active().len()
 }
 
 const WHITE: DynamicLightSettings = DynamicLightSettings {
@@ -199,9 +199,7 @@ fn hexen2_kept_entities_snap() {
         ent.msg_origins = [[1.0, 2.0, 3.0], [0.0; 3]];
         ent.msg_angles = [[0.0, 45.0, 0.0], [0.0; 3]];
         if kept {
-            let mut h2 = c.hexen2.take().unwrap();
-            h2.slot_mut(1).unwrap().flags = BE_ON;
-            c.hexen2 = Some(h2);
+            c.hexen2_state_mut().unwrap().slot_mut(1).unwrap().flags = BE_ON;
         }
         c.relink_entities(&mut Always(0));
         (

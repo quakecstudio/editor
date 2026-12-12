@@ -50,7 +50,7 @@ impl Client {
         screen: [i32; 2],
         dest: KeyDest,
     ) -> Option<(Sbar, Vec<Placed>, Vec<Placed>)> {
-        let qw = self.quake_world.as_deref_mut()?;
+        let qw = self.state.quake_world_mut()?;
         let viewsize = self.view_settings.viewsize;
         let sbar = Sbar::of(qw.settings.sbar, viewsize);
         let players = qw.bar_players(&self.scores);

@@ -85,7 +85,7 @@ impl Client {
         [width, height]: [i32; 2],
         lines: i32,
     ) -> Vec<Placed> {
-        let Some(qw) = self.quake_world.as_deref_mut() else {
+        let Some(qw) = self.state.quake_world_mut() else {
             return Vec::new();
         };
         // QW-17.1: "`if (r_netgraph.value)`".

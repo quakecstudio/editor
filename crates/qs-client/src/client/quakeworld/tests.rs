@@ -23,7 +23,7 @@ use qs_sim::protocol::quakeworld::{
 use qs_sim::quakeworld_client::{MoveCmd, Show, Shown};
 
 use super::{Entities, QuakeWorld, QuakeWorldSettings, Role, Stage, UPDATE_BACKUP_LIMIT};
-use crate::client::{BarLayout, Client, Event, MissionPacks, ParseError, Scores, stat};
+use crate::client::{BarLayout, Client, Event, GameState, MissionPacks, ParseError, Scores, stat};
 use crate::console::KeyDest;
 use crate::hud::{Anchor, HudItem, LmpX, Placed, Sbar};
 use crate::models::{ModelInfo, ModelKind, Models, Random, flags};
@@ -220,7 +220,7 @@ pub(super) fn read(
 ) -> Result<Vec<Event>, ParseError> {
     let packet = packet(client, msg);
     // `Host_Frame`'s clock, with no frame held back for the rate.
-    client.qw_mut().realtime += f64::from(frametime);
+    client.qw_mut().unwrap().realtime += f64::from(frametime);
     client.frame(frametime, &[packet], &mut AnyModel, &mut NoRand)
 }
 
@@ -258,7 +258,7 @@ pub(super) fn signed_on() -> Client {
 }
 
 pub(super) fn qw(client: &Client) -> &QuakeWorld {
-    client.quake_world_state().unwrap()
+    client.game_state().quake_world().unwrap()
 }
 
 // spec QW-14.2: the serverdata clears the client, takes the slot without the spectator bit,
@@ -282,7 +282,10 @@ fn the_serverdata_starts_the_signon() {
     };
     assert_eq!(name, b"\x02The Room\n");
     read(&mut client, 0.0, serverdata(0)).unwrap();
-    assert_eq!(client.quake_world_state().unwrap().role(), Role::Player);
+    assert_eq!(
+        client.game_state().quake_world().unwrap().role(),
+        Role::Player
+    );
     let mut wrong = Msg::default().byte(SVC_SERVERDATA).long(15);
     wrong.0.extend(&serverdata(0).0[5..]);
     assert!(matches!(
@@ -664,7 +667,7 @@ fn delta_packets_change_the_frame_they_delta_from() {
         "kept from the old frame"
     );
     // `cl_nodelta 1`: no delta asked.
-    client.qw_mut().settings.nodelta = 1.0;
+    client.qw_mut().unwrap().settings.nodelta = 1.0;
     read(&mut client, 0.0, Msg::default()).unwrap();
     let valid = qw(&client).validsequence;
     assert_ne!(valid, 0);
@@ -698,7 +701,12 @@ fn a_delta_from_a_frame_too_old_is_flushed() {
     assert!(!sent.last().unwrap().contains(&CLC_DELTA));
     // The server answers a move that asked for a delta from that old frame.
     let next = qw(&client).netchan.incoming().wrapping_add(1);
-    client.qw_mut().frame_mut(next).unwrap().delta_sequence = Some(valid);
+    client
+        .qw_mut()
+        .unwrap()
+        .frame_mut(next)
+        .unwrap()
+        .delta_sequence = Some(valid);
     let delta = Msg::default()
         .byte(SVC_DELTAPACKETENTITIES)
         .byte(u8::try_from(valid & 0xff).unwrap())
@@ -869,7 +877,7 @@ fn sent_cmd(client: &Client, sequence: u32) -> MoveCmd {
 /// The client's frame at `frametime` with no packet, the move `cmd` made for it.
 fn moved(client: &mut Client, frametime: f32, cmd: qs_sim::UserCmd) {
     client.set_move(cmd);
-    client.qw_mut().realtime += f64::from(frametime);
+    client.qw_mut().unwrap().realtime += f64::from(frametime);
     client
         .frame(frametime, &[], &mut AnyModel, &mut NoRand)
         .unwrap();
@@ -963,7 +971,7 @@ fn the_latency_is_the_quickest_reply() {
     assert!(first > 0.0 && first <= 1.0, "{first}");
     // Answered at once: the latency drops to 0.
     let acked = qw(&client).netchan.outgoing() - 1;
-    client.qw_mut().frame_mut(acked).unwrap().senttime = qw(&client).realtime;
+    client.qw_mut().unwrap().frame_mut(acked).unwrap().senttime = qw(&client).realtime;
     read(&mut client, 0.0, Msg::default()).unwrap();
     assert_eq!(qw(&client).latency, 0.0);
     // A slower one drifts it up.
@@ -999,7 +1007,7 @@ fn a_chokecount_marks_the_frames_before() {
 #[test]
 fn no_prediction_puts_the_view_where_the_server_last_had_it() {
     let mut client = signed_on();
-    client.qw_mut().settings.nopred = 1.0;
+    client.qw_mut().unwrap().settings.nopred = 1.0;
     let mut msg = playerinfo(0, [8.0, 16.0, 24.0], [0.0; 3], 0);
     msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
     read(&mut client, 1.0, msg).unwrap();
@@ -1012,7 +1020,7 @@ fn no_prediction_puts_the_view_where_the_server_last_had_it() {
 #[test]
 fn the_eye_is_the_predicted_origin_without_a_model() {
     let mut client = signed_on();
-    client.qw_mut().settings.nopred = 1.0;
+    client.qw_mut().unwrap().settings.nopred = 1.0;
     let mut msg = playerinfo(0, [-1852.0, -484.0, 75.625], [0.0; 3], PF_MODEL).byte(0);
     msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
     read(&mut client, 1.0, msg).unwrap();
@@ -1074,7 +1082,7 @@ fn the_leaf_of_this_frames_eye_tints_the_view() {
 #[test]
 fn the_own_beam_starts_at_the_predicted_origin() {
     let mut client = signed_on();
-    client.qw_mut().settings.nopred = 1.0;
+    client.qw_mut().unwrap().settings.nopred = 1.0;
     let mut msg = playerinfo(0, [8.0, 16.0, 24.0], [0.0; 3], PF_MODEL).byte(0);
     msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
     msg.0.extend(
@@ -1143,15 +1151,15 @@ fn a_frame_runs_at_the_rate() {
 #[test]
 fn other_players_are_predicted_half_their_time() {
     let mut client = signed_on();
-    client.qw_mut().realtime = 10.0;
-    client.qw_mut().latency = 0.0;
+    client.qw_mut().unwrap().realtime = 10.0;
+    client.qw_mut().unwrap().latency = 0.0;
     let state = super::PlayerState {
         state_time: 9.98,
         ..super::PlayerState::default()
     };
     let playertime = qw(&client).player_time();
     assert!((playertime - 10.0).abs() < 1e-9, "no later than realtime");
-    client.qw_mut().latency = 0.05;
+    client.qw_mut().unwrap().latency = 0.05;
     let playertime = qw(&client).player_time();
     // 500 * (9.97 - 9.98) is negative: not predicted.
     assert_eq!(qw(&client).half_move(&state, playertime), None);
@@ -1167,9 +1175,9 @@ fn other_players_are_predicted_half_their_time() {
     };
     // 500 * (9.97 - 9.9) is 34.99..., truncated.
     assert_eq!(qw(&client).half_move(&state, playertime).unwrap().msec, 34);
-    client.qw_mut().settings.predict_players = 0.0;
+    client.qw_mut().unwrap().settings.predict_players = 0.0;
     assert!(qw(&client).half_move(&state, playertime).is_some());
-    client.qw_mut().settings.predict_players2 = 0.0;
+    client.qw_mut().unwrap().settings.predict_players2 = 0.0;
     assert_eq!(qw(&client).half_move(&state, playertime), None);
 }
 
@@ -1305,7 +1313,7 @@ fn the_scores_ask_for_the_pings() {
     alive(&mut client);
     acknowledge_reliable(&mut client);
     let _ = client.take_sent_packets();
-    client.qw_mut().realtime = 10.0;
+    client.qw_mut().unwrap().realtime = 10.0;
     drop(client.hud([640, 480], KeyDest::Game));
     assert!(!asked(&mut client));
     client.set_showscores(Scores::Shown);
@@ -1314,7 +1322,7 @@ fn the_scores_ask_for_the_pings() {
     drop(client.hud([640, 480], KeyDest::Game));
     assert!(!asked(&mut client));
     acknowledge_reliable(&mut client);
-    client.qw_mut().realtime = 12.5;
+    client.qw_mut().unwrap().realtime = 12.5;
     drop(client.hud([640, 480], KeyDest::Game));
     assert!(asked(&mut client));
 }
@@ -1512,7 +1520,7 @@ fn cmd_snap_runs_the_clients_snap() {
 #[test]
 fn the_clients_channel_prints_what_it_is_shown() {
     let mut client = signed_on();
-    client.qw_mut().settings.shown = Shown {
+    client.qw_mut().unwrap().settings.shown = Shown {
         packets: Show::On,
         drops: Show::On,
     };
@@ -1546,4 +1554,13 @@ fn the_clients_channel_prints_what_it_is_shown() {
         dropped.ends_with(&format!(":Dropped 1 packets at {sequence}")),
         "{text}"
     );
+}
+
+// A QuakeWorld message read by a client of another game fails, and leaves it as it was.
+#[test]
+fn a_quake_client_gains_no_quakeworld_state() {
+    let mut quake = Client::new(MissionPacks::Standard);
+    assert_eq!(quake.qw_reading().err(), Some(ParseError::NotQuakeWorld));
+    assert!(quake.qw_mut().is_none());
+    assert!(matches!(quake.game_state(), GameState::Quake));
 }

@@ -15,7 +15,7 @@ use qc_builtins::math::makevectors;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 use qs_bsp::BSP_CONTENTS_SOLID;
 
-use super::super::{Client, EntitySlot, ModelIndex, ParseError};
+use super::super::{Client, EntitySlot, GameState, ModelIndex, ParseError};
 use super::Hexen2;
 use crate::entity::Entity;
 use crate::models::{ModelKind, Models, Random};
@@ -1143,17 +1143,17 @@ impl Client {
         &mut self,
         rand: &mut dyn Random,
     ) -> Result<(), ParseError> {
-        let Some(mut h2) = self.hexen2.take() else {
+        let Some(mut h2) = self.state.take_hexen2() else {
             return Ok(());
         };
         let frametime = self.time - self.oldtime;
         // H2-21.4: "`if (!frametime) return;`"
         if frametime == 0.0 {
-            self.hexen2 = Some(h2);
+            self.state = GameState::Hexen2(h2);
             return Ok(());
         }
         let result = self.run_effects(&mut h2, frametime, rand);
-        self.hexen2 = Some(h2);
+        self.state = GameState::Hexen2(h2);
         result
     }
 

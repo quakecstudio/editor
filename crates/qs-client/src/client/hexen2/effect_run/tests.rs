@@ -146,7 +146,7 @@ fn floats(m: &mut Message, v: [f32; 3]) {
 }
 
 fn h2(c: &Client) -> &Hexen2 {
-    c.hexen2_state().unwrap()
+    c.game_state().hexen2().unwrap()
 }
 
 /// The effect entities in use.

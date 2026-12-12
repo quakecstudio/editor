@@ -173,13 +173,14 @@ fn a_client_signs_on_and_is_placed() {
     for _ in 0..200 {
         frame(&mut world, &progs, id, &mut client);
         if client
-            .quake_world_state()
+            .game_state()
+            .quake_world()
             .is_some_and(|qw| qw.stage() == Stage::Active)
         {
             break;
         }
     }
-    let qw = client.quake_world_state().unwrap();
+    let qw = client.game_state().quake_world().unwrap();
     assert_eq!(qw.stage(), Stage::Active);
     assert_eq!(qw.playernum(), qs_client::PlayerNum::new(0));
     assert!(world.is_spawned(id));
@@ -219,7 +220,8 @@ fn until_active(
             }
         }
         let active = client
-            .quake_world_state()
+            .game_state()
+            .quake_world()
             .is_some_and(|qw| qw.stage() == Stage::Active);
         if active && String::from_utf8_lossy(&printed).contains(after) {
             break;
@@ -288,7 +290,7 @@ fn a_client_follows_the_server_to_the_next_level() {
     let reconnected = printed.find("reconnecting...\n");
     assert!(changed.is_some() && changed < reconnected, "{printed}");
     assert!(next.is_spawned(id));
-    let qw = client.quake_world_state().unwrap();
+    let qw = client.game_state().quake_world().unwrap();
     assert_eq!(qw.stage(), Stage::Active);
     assert_eq!(qw.qport(), NetAdr::local_client(0).1);
 }
@@ -402,7 +404,8 @@ fn walk_east(map: &[u8], frames: usize) -> (Vec<f32>, [f32; 3], Client, World) {
     for _ in 0..200 {
         frame(&mut world, &progs, id, &mut client);
         if client
-            .quake_world_state()
+            .game_state()
+            .quake_world()
             .is_some_and(|qw| qw.stage() == Stage::Active)
         {
             break;
@@ -575,7 +578,8 @@ fn a_recorded_demo_plays_back_the_server() {
                 .unwrap();
         }
         active |= player
-            .quake_world_state()
+            .game_state()
+            .quake_world()
             .is_some_and(|qw| qw.stage() == Stage::Active);
     }
     assert!(active, "the demo signs the client on");

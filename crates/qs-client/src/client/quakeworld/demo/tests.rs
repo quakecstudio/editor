@@ -256,7 +256,7 @@ fn rerecord_while_disconnected_records_the_next_connection() {
     let files = Rc::new(MemoryFiles::default());
     let mut client = Client::quake_world(MissionPacks::Standard, 0, QPORT);
     client.set_files(Files::new(files), "base");
-    client.qw_mut().stage = Stage::Disconnected;
+    client.qw_mut().unwrap().stage = Stage::Disconnected;
     let events = client.rerecord_quakeworld(&words("rerecord d1"));
     assert_eq!(
         printed(&events),
@@ -347,8 +347,8 @@ fn command_and_set_records_move_the_channel() {
         .demo();
     let mut client = playing(demo, DemoPace::Timed);
     // On the server, past the records' time, so each is read as it is.
-    client.qw_mut().stage = Stage::OnServer;
-    client.qw_mut().realtime = 4.0;
+    client.qw_mut().unwrap().stage = Stage::OnServer;
+    client.qw_mut().unwrap().realtime = 4.0;
     frame(&mut client, 0.0).unwrap();
     assert_eq!(client.viewangles, [10.0, 20.0, 30.0]);
     assert_eq!(qw(&client).netchan.outgoing(), 41);
@@ -376,14 +376,14 @@ fn a_timed_demo_waits_for_each_record() {
         .read(10.0, 3, &late())
         .demo();
     let mut client = playing(demo, DemoPace::Timed);
-    client.qw_mut().stage = Stage::OnServer;
+    client.qw_mut().unwrap().stage = Stage::OnServer;
     let events = frame(&mut client, 0.0).unwrap();
     assert_eq!(events, [Event::StuffText(b"echo a\n".to_vec())]);
     assert!((qw(&client).realtime - 9.0).abs() < 1e-9, "a second behind");
-    client.qw_mut().realtime = 9.5;
+    client.qw_mut().unwrap().realtime = 9.5;
     let events = frame(&mut client, 0.0).unwrap();
     assert!(events.is_empty(), "still ahead");
-    client.qw_mut().realtime = 10.0;
+    client.qw_mut().unwrap().realtime = 10.0;
     let events = frame(&mut client, 0.0).unwrap();
     assert_eq!(events.len(), 2, "both records of the time: {events:?}");
 }
@@ -410,7 +410,7 @@ fn a_timedemo_reads_a_frame_a_frame_and_starts_its_clock_once() {
     let events = frame(&mut client, 0.0).unwrap();
     assert!(!events.contains(&Event::StuffText(b"echo b\n".to_vec())));
     assert!(!client.take_quakeworld_timedemo_start(), "not active");
-    client.qw_mut().stage = Stage::Active;
+    client.qw_mut().unwrap().stage = Stage::Active;
     let events = frame(&mut client, 0.0).unwrap();
     assert!(events.contains(&Event::StuffText(b"echo b\n".to_vec())));
     assert!(client.take_quakeworld_timedemo_start());

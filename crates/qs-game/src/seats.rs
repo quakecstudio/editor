@@ -253,7 +253,7 @@ impl Seat {
     /// The seat on a level that kept its client (QW-22.4): the same client, which signs on
     /// again, sending the new map's `checksum2`, which `first`, the level's first client, has.
     pub(crate) fn keep(&mut self, first: &Client) {
-        if let Some(check) = first.quake_world_state().map(QuakeWorld::map_check) {
+        if let Some(check) = first.game_state().quake_world().map(QuakeWorld::map_check) {
             self.client.set_map_check(check);
         }
     }
@@ -273,7 +273,7 @@ impl Seat {
         // RRE-5.2: a centre print among the messages is kept as `scr_usekfont` says now.
         self.client
             .set_center_wrap(HostSettings::center_wrap(|name| world.setting(name)));
-        let events = if self.client.quake_world_state().is_some() {
+        let events = if self.client.game_state().quake_world().is_some() {
             self.player
                 .loopback
                 .exchange(world, &mut self.client, seconds, (models, rand))?

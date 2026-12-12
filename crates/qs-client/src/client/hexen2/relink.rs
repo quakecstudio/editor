@@ -219,7 +219,7 @@ impl Client {
         };
         let key = i32::try_from(i).unwrap_or(0);
         if effects & EF_DARKFIELD != 0
-            && let Some(h2) = self.hexen2.as_deref_mut()
+            && let Some(h2) = self.state.hexen2_mut()
         {
             h2.particles.dark_field(rand, time, origin);
         }
@@ -257,7 +257,7 @@ impl Client {
             return;
         };
         let leaves = flag != EF_MAGICMISSILE || rand.rand() & MAGIC_MISSILE_ODDS < 1;
-        if leaves && let Some(h2) = self.hexen2.as_deref_mut() {
+        if leaves && let Some(h2) = self.state.hexen2_mut() {
             h2.particles
                 .rocket_trail(rand, time, (oldorg, origin), trail);
         }
