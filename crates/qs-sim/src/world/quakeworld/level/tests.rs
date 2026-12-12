@@ -14,11 +14,11 @@ use super::super::tests::{
     REPLY_FRAMES, connect, first, frames, link, quake_world_progs_with, second, settled_with,
     sign_on,
 };
-use super::KeptLevel;
 use crate::builtins::SimCall;
 use crate::clients::{ClientSlot, Phase};
 use crate::fixtures::{MapSpec, bsp};
 use crate::protocol::quakeworld::SVC_STUFFTEXT;
+use crate::world::KeptLevel;
 use crate::world::{BotChange, BotSkill, HostCommand, LoadOptions, World};
 
 /// The progs' `SetNewParms` and `SetChangeParms`, which tell the two apart by `parm1`, and a

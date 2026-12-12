@@ -60,7 +60,7 @@ pub(crate) use self::admin::FloodProt;
 pub(crate) use self::connectionless::Challenges;
 pub use self::files::{FileRefused, Files, MemoryFiles, ServerFiles};
 pub(crate) use self::filter::IpFilters;
-pub(crate) use self::level::{KeptLevel, Reconnect};
+pub(crate) use self::level::{KeptClients, Reconnect};
 pub(crate) use self::log::ServerLog;
 pub(crate) use self::master::Masters;
 pub(crate) use self::stats::FrameStats;

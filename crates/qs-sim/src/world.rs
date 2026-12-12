@@ -38,7 +38,7 @@ use qs_bsp::Bsp;
 use qs_vfs::GameEdition;
 use std::collections::{BTreeMap, BTreeSet};
 
-use self::quakeworld::{KeptLevel, Reconnect};
+use self::quakeworld::{KeptClients, Reconnect};
 use crate::ZERO;
 use crate::builtins::{self, ModelFiles, SimBuiltins, SimCall};
 use crate::client::UserCmd;
@@ -620,6 +620,38 @@ pub struct SpawnParms {
     clients: Vec<Option<[Slot; NUM_SPAWN_PARMS]>>,
     /// What the game's server keeps beside the parms (QW-22.4).
     kept: KeptLevel,
+}
+
+/// What a server keeps over a level change besides the parms, by its game.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum KeptLevel {
+    /// Quake's keeps nothing more (PHYS-10.4).
+    Quake,
+    /// QuakeWorld's keeps its clients (QW-22.4), until the next level takes them.
+    QuakeWorld(Option<Box<KeptClients>>),
+    /// Hexen II's keeps its levels apart from the parms (H2-16.7).
+    Hexen2,
+}
+
+impl KeptLevel {
+    /// QuakeWorld's kept clients, taken for the next level; nothing for another game's.
+    pub(crate) fn take_quake_world(&mut self) -> Option<Box<KeptClients>> {
+        match self {
+            Self::QuakeWorld(kept) => kept.take(),
+            Self::Quake | Self::Hexen2 => None,
+        }
+    }
+}
+
+impl From<Game> for KeptLevel {
+    /// The game's kept state, before any level has kept clients.
+    fn from(game: Game) -> Self {
+        match game {
+            Game::Quake => Self::Quake,
+            Game::QuakeWorld => Self::QuakeWorld(None),
+            Game::Hexen2 => Self::Hexen2,
+        }
+    }
 }
 
 impl SpawnParms {
