@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use eframe::egui::{self, Button, RichText, Ui};
+use eframe::egui::{self, RichText, Ui};
 use qs_commands::{CommandError, Precondition, Session};
 use qs_map_edit::MapDocument;
 use qs_workbench::git::GIT_STATUS;
@@ -519,12 +519,8 @@ impl Theme {
                 .color(self.color(Token::TextMuted)),
         );
         for folder in recent {
-            let name = project::root_name(folder);
-            let row = ui
-                .add(Button::new(name).frame_when_inactive(false))
-                .on_hover_text(folder.to_string_lossy());
-            if row.clicked() {
-                action = Some(LeftAction::Open(folder.clone()));
+            if let Some(chosen) = project::recent_row(ui, folder) {
+                action = Some(chosen);
             }
         }
         action
@@ -608,6 +604,8 @@ pub(crate) enum LeftAction {
     Jump(Jump),
     /// Open this project folder.
     Open(PathBuf),
+    /// Take this folder off the recent projects (L-143).
+    Forget(PathBuf),
     /// Ask for a project folder with the system's dialog.
     OpenFolder,
     /// Ask which game a new project is for, then make it.

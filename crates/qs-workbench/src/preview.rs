@@ -726,13 +726,27 @@ impl Preview {
         map: Option<String>,
         game: GameOptions,
     ) -> Result<(), PreviewError> {
-        let built = workbench.built_program()?;
+        let built = workbench.built_program().map_err(PreviewError::from);
+        let built = self.noted(built)?;
         // P6-44: a map the project compiled is read from where the game reads maps.
         if let Some(name) = &map {
             let beside = workbench.beside_open_map(name);
-            place_project_map(&built.project, &built.mod_name, name, beside.as_deref())?;
+            let placed =
+                place_project_map(&built.project, &built.mod_name, name, beside.as_deref());
+            self.noted(placed)?;
         }
         self.play_built(built, map, GameStart::Running, game)
+    }
+
+    /// `result`, its error said on the toolbar and in the console first (L-150): a Play that
+    /// fails shows why in the window, whoever asked for it.
+    fn noted<T>(&mut self, result: Result<T, PreviewError>) -> Result<T, PreviewError> {
+        if let Err(error) = &result {
+            let said = format!("Play failed: {error}");
+            self.push_line(&said, "error");
+            self.status = Some(said);
+        }
+        result
     }
 
     /// Starts the host on the program `built` gives, the project, its program and its mod
@@ -740,6 +754,18 @@ impl Preview {
     /// playing the game `game` names; a host already running is stopped first. Options that do
     /// not make a game are refused before anything is built or stopped.
     pub(crate) fn play_built(
+        &mut self,
+        built: BuiltProgram,
+        map: Option<String>,
+        start: GameStart,
+        game: GameOptions,
+    ) -> Result<(), PreviewError> {
+        let started = self.start_built(built, map, start, game);
+        self.noted(started)
+    }
+
+    /// [`Self::play_built`], before its error is said.
+    fn start_built(
         &mut self,
         built: BuiltProgram,
         map: Option<String>,
@@ -843,6 +869,8 @@ impl Preview {
     /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
     pub fn pause(&mut self) -> Result<(), PreviewError> {
         self.live_client()?.pause()?;
+        // L-147: what the toolbar said of the last action is not this one's.
+        self.status = None;
         self.state = PlayState::Paused;
         Ok(())
     }
@@ -854,6 +882,8 @@ impl Preview {
     /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
     pub fn resume(&mut self) -> Result<(), PreviewError> {
         self.live_client()?.resume()?;
+        // L-147: what the toolbar said of the last action is not this one's.
+        self.status = None;
         self.state = PlayState::Playing;
         self.debugger.resumed();
         match self.entities.selected().map(|s| s.edict) {
@@ -873,6 +903,8 @@ impl Preview {
             self.pause()?;
         }
         self.live_client()?.step(StepKind::Frame)?;
+        // L-147: what the toolbar said of the last action is not this one's.
+        self.status = None;
         self.state = PlayState::Paused;
         Ok(())
     }
@@ -884,6 +916,8 @@ impl Preview {
     /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
     pub fn restart(&mut self) -> Result<(), PreviewError> {
         self.live_client()?.console("restart")?;
+        // L-147: what the toolbar said of the last action is not this one's.
+        self.status = None;
         Ok(())
     }
 
@@ -901,7 +935,7 @@ impl Preview {
         if self.live.is_none() {
             return Ok(None);
         }
-        let started = Instant::now();
+        let saved = workbench.take_saved_at();
         let progs = workbench.built_program()?.progs;
         let path = progs.to_string_lossy().into_owned();
         if on_loss == OnLoss::Ask {
@@ -920,9 +954,10 @@ impl Preview {
         if let Some(live) = &mut self.live {
             live.progs = progs;
         }
-        self.status = Some(format!(
-            "Reloaded {:.1} s after save",
-            started.elapsed().as_secs_f32()
+        // L-147: the time is from the save that asked for the reload, when one did.
+        self.status = Some(saved.map_or_else(
+            || "Reloaded".to_owned(),
+            |saved| format!("Reloaded {:.1} s after save", saved.elapsed().as_secs_f32()),
         ));
         Ok(Some(migrated))
     }

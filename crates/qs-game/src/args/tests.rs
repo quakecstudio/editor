@@ -250,3 +250,27 @@ fn definition_takes_each_games_name() {
         .to_string();
     assert!(help.contains("Raven's Hexen II, protocol 19"), "{help}");
 }
+
+// No spec statement: L-145: the window's title names the map alone, and the frame's figures
+// follow it only with `--stats title`
+#[test]
+fn the_title_names_the_map_and_the_figures_only_when_asked() {
+    use super::{FrameFigures, Stats};
+    assert_eq!(parse(&[]).unwrap().stats, Stats::Hidden);
+    assert_eq!(parse(&["--stats", "title"]).unwrap().stats, Stats::Title);
+    assert!(parse(&["--stats", "loud"]).is_err());
+    let figures = FrameFigures {
+        triangles: 15818,
+        entities: 45,
+        eye: [544.0, 288.0, 50.0],
+        fps: 465.0,
+    };
+    assert_eq!(
+        Stats::Hidden.title("start", &figures),
+        "QuakeC Studio preview: start"
+    );
+    assert_eq!(
+        Stats::Title.title("start", &figures),
+        "QuakeC Studio preview: start  15818 triangles  45 entities  (544 288 50)  465 fps"
+    );
+}

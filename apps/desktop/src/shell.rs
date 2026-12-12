@@ -2767,6 +2767,9 @@ impl Shell {
             FeatureAction::Bottom(BottomAction::Jump(_)) => {}
             FeatureAction::Agent(action) => self.agent_action(action, ctx),
             FeatureAction::Left(LeftAction::Open(folder)) => self.open_asked(&folder),
+            FeatureAction::Left(LeftAction::Forget(folder)) => {
+                self.features.project.forget_recent(&folder);
+            }
             FeatureAction::Left(LeftAction::OpenFolder) => self.open_folder(),
             FeatureAction::Left(LeftAction::New) => self.ask_new_project(),
             FeatureAction::Left(LeftAction::Jump(_)) => {}

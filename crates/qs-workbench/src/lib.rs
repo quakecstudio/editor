@@ -400,6 +400,8 @@ pub struct Workbench<L> {
     /// The project's files it does not compile that its tree lists (L-160), found when it
     /// opens or its files come back from a checkpoint or a branch.
     uncompiled: Vec<PathBuf>,
+    /// When a file was last saved, until a reload measures from it (L-147).
+    saved_at: Option<std::time::Instant>,
     problems: Vec<Problem>,
     symbols: Vec<Symbol>,
     open: Option<OpenFile>,
@@ -469,6 +471,7 @@ impl<L: Loader> Workbench<L> {
             root: None,
             tree: Vec::new(),
             uncompiled: Vec::new(),
+            saved_at: None,
             problems: Vec::new(),
             symbols: Vec::new(),
             open: None,

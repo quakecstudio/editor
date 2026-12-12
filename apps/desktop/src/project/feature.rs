@@ -50,13 +50,20 @@ pub(crate) struct ProjectFeature {
 impl ProjectFeature {
     /// Reads the recent projects from `file`, and keeps them there.
     pub(crate) fn set_recent_file(&mut self, file: PathBuf) {
-        self.recent = RecentProjects::load(&file);
+        // L-143: a folder no longer there is not offered.
+        self.recent = RecentProjects::load(&file).without_missing();
         self.recent_file = Some(file);
     }
 
     /// The projects opened most recently, the latest first.
     pub(crate) fn recent_projects(&self) -> &[PathBuf] {
         self.recent.projects()
+    }
+
+    /// Takes `folder` off the recent projects, as its button in either list asks (L-143).
+    pub(crate) fn forget_recent(&mut self, folder: &Path) {
+        self.recent.forget(folder);
+        self.save_recent();
     }
 
     /// Opens the project in `path`, through its command.

@@ -230,10 +230,16 @@ impl<L: Loader> Workbench<L> {
             std::fs::create_dir_all(folder).map_err(unwritten)?;
         }
         std::fs::write(&path, text).map_err(unwritten)?;
+        self.saved_at = Some(std::time::Instant::now());
         if !waiting {
             self.unsaved.remove(&path);
         }
         Ok(())
+    }
+
+    /// When a file was last saved, once: the save a reload that follows measures from (L-147).
+    pub(crate) const fn take_saved_at(&mut self) -> Option<std::time::Instant> {
+        self.saved_at.take()
     }
 
     /// Where the name at byte `offset` of `path` is defined.

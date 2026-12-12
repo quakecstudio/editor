@@ -58,6 +58,10 @@ impl Host for Recording {
             "entity/remove",
             "map/swap",
             "player/spawn_at",
+            "pause",
+            "resume",
+            "step",
+            "console",
         ])
     }
 
@@ -775,4 +779,38 @@ fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
         sent.iter().any(|(method, _)| method == "player/spawn_at"),
         "the player was put at the start: {sent:?}"
     );
+}
+
+// No spec statement: L-147: what the toolbar said of a reload is cleared by the next action,
+// pause, step, resume or restart, each through the host
+#[test]
+fn the_reload_status_is_cleared_by_the_next_action() {
+    let (mut preview, _) = playing_test();
+    let actions: [fn(&mut Preview) -> Result<(), crate::preview::PreviewError>; 4] = [
+        Preview::pause,
+        Preview::step,
+        Preview::resume,
+        Preview::restart,
+    ];
+    for action in actions {
+        preview.set_status("Reloaded 0.0 s after save".to_owned());
+        action(&mut preview).unwrap();
+        assert_eq!(preview.status(), None);
+    }
+}
+
+// No spec statement: L-147: a save is what the next reload measures from, once; a reload with
+// no save since measures from none
+#[test]
+fn a_reload_measures_from_the_save_once() {
+    let dir = std::env::temp_dir().join(format!("qs-wb-saved-at-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("progs.src"), "progs.dat\nmain.qc\n").unwrap();
+    std::fs::write(dir.join("main.qc"), "void() worldspawn = {};\n").unwrap();
+    let mut workbench = Workbench::new(FsLoader, crate::Config::default());
+    workbench.open_project(&dir).unwrap();
+    assert!(workbench.take_saved_at().is_none());
+    workbench.save(&dir.join("main.qc")).unwrap();
+    assert!(workbench.take_saved_at().is_some());
+    assert!(workbench.take_saved_at().is_none());
 }

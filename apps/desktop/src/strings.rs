@@ -567,6 +567,10 @@ pub enum Text {
     NewProjectTitle,
     /// The heading over the recent projects.
     RecentProjects,
+    /// The button that takes a project off the recent projects (L-143).
+    ForgetRecent,
+    /// What that button's tooltip says.
+    ForgetRecentHelp,
     /// The Welcome page's heading.
     WelcomeTitle,
     /// Under the Welcome page's heading.
@@ -1345,7 +1349,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 653] = [
+    pub const ALL: [Self; 655] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1554,6 +1558,8 @@ impl Text {
         Self::NewProjectChoose,
         Self::NewProjectTitle,
         Self::RecentProjects,
+        Self::ForgetRecent,
+        Self::ForgetRecentHelp,
         Self::WelcomeTitle,
         Self::WelcomeTagline,
         Self::WelcomeGame,
@@ -2277,6 +2283,8 @@ impl Text {
             Self::NewProjectChoose => "Choose Folder\u{2026}",
             Self::NewProjectTitle => "Name the new project's folder",
             Self::RecentProjects => "Recent projects",
+            Self::ForgetRecent => "\u{d7}",
+            Self::ForgetRecentHelp => "Remove from recent projects",
             Self::WelcomeTitle => "Welcome to QuakeC Studio",
             Self::WelcomeTagline => "Write QuakeC, press Play, and see it run in Quake.",
             Self::WelcomeGame => "Find Quake's files",

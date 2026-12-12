@@ -297,6 +297,29 @@ pub(crate) fn root_name(root: &Path) -> String {
     )
 }
 
+/// A recent project's row: its name, which opens it, and a button that takes it off the list
+/// (L-143); what was clicked, if either.
+pub(crate) fn recent_row(ui: &mut egui::Ui, folder: &Path) -> Option<crate::features::LeftAction> {
+    use crate::features::LeftAction;
+    use crate::strings::Text;
+    ui.horizontal(|ui| {
+        let open = ui
+            .add(egui::Button::new(root_name(folder)).frame_when_inactive(false))
+            .on_hover_text(folder.to_string_lossy());
+        let forget = ui
+            .add(egui::Button::new(Text::ForgetRecent.get()).frame_when_inactive(false))
+            .on_hover_text(Text::ForgetRecentHelp.get());
+        if open.clicked() {
+            Some(LeftAction::Open(folder.to_path_buf()))
+        } else if forget.clicked() {
+            Some(LeftAction::Forget(folder.to_path_buf()))
+        } else {
+            None
+        }
+    })
+    .inner
+}
+
 mod feature;
 
 pub(crate) use feature::ProjectFeature;

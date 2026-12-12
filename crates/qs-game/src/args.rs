@@ -132,6 +132,10 @@ pub struct Args {
     /// A free camera instead of the player.
     #[arg(long)]
     pub fly: bool,
+    /// Where the frame's statistics go: nowhere, or the window's title after the map's name,
+    /// with the triangles, entities, eye and frame rate (L-145).
+    #[arg(long, value_enum, default_value = "hidden")]
+    pub stats: Stats,
     /// No vsync, a free camera turning slowly, and after this many seconds the frame rate on
     /// stdout and exit (P2-152).
     #[arg(long, value_name = "seconds")]
@@ -208,6 +212,46 @@ impl ProtocolArg {
             Self::NetQuake => ProtocolVersion::NetQuake,
             Self::FitzQuake => ProtocolVersion::FitzQuake,
             Self::Rmq => ProtocolVersion::Rmq,
+        }
+    }
+}
+
+/// What `--stats` names: where the frame's statistics are shown (L-145).
+#[derive(clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stats {
+    /// Nowhere: the title names the map alone.
+    #[default]
+    Hidden,
+    /// In the window's title.
+    Title,
+}
+
+/// What a frame drew, for the title when `--stats title` asks for it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FrameFigures {
+    /// The triangles drawn.
+    pub(crate) triangles: usize,
+    /// The models and sprites drawn.
+    pub(crate) entities: usize,
+    /// Where the eye is.
+    pub(crate) eye: [f32; 3],
+    /// The frames a second.
+    pub(crate) fps: f32,
+}
+
+impl Stats {
+    /// The window's title on `map`: its name, then `figures` when they are asked for (L-145).
+    pub(crate) fn title(self, map: &str, figures: &FrameFigures) -> String {
+        match self {
+            Self::Hidden => format!("QuakeC Studio preview: {map}"),
+            Self::Title => {
+                let [x, y, z] = figures.eye;
+                format!(
+                    "QuakeC Studio preview: {map}  {} triangles  {} entities  ({x:.0} {y:.0} \
+                     {z:.0})  {:.0} fps",
+                    figures.triangles, figures.entities, figures.fps
+                )
+            }
         }
     }
 }
