@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a failed test"
+)]
+
+use qs_map::MapFile;
+
+use super::{BoxSize, Solids};
+
+/// A box brush from `min` to `max`, faced with `texture`.
+fn cuboid(min: [i32; 3], max: [i32; 3], texture: &str) -> String {
+    let [x0, y0, z0] = min;
+    let [x1, y1, z1] = max;
+    format!(
+        "{{\n( {x0} 0 0 ) ( {x0} 1 0 ) ( {x0} 0 1 ) {texture} 0 0 0 1 1\n\
+         ( {x1} 0 0 ) ( {x1} 0 1 ) ( {x1} 1 0 ) {texture} 0 0 0 1 1\n\
+         ( 0 {y0} 0 ) ( 0 {y0} 1 ) ( 1 {y0} 0 ) {texture} 0 0 0 1 1\n\
+         ( 0 {y1} 0 ) ( 1 {y1} 0 ) ( 0 {y1} 1 ) {texture} 0 0 0 1 1\n\
+         ( 0 0 {z0} ) ( 1 0 {z0} ) ( 0 1 {z0} ) {texture} 0 0 0 1 1\n\
+         ( 0 0 {z1} ) ( 0 1 {z1} ) ( 1 0 {z1} ) {texture} 0 0 0 1 1\n}}\n"
+    )
+}
+
+/// The solids of a map whose world is `world` and whose other entities are `rest`.
+fn solids(world: &str, rest: &str) -> Solids {
+    let text = format!("{{\n\"classname\" \"worldspawn\"\n{world}}}\n{rest}");
+    Solids::of(&MapFile::parse(text.as_bytes()).unwrap())
+}
+
+/// The ogre's box in id1's `/*QUAKED*/` comment.
+const OGRE: BoxSize = BoxSize::new([-32.0, -32.0, -24.0], [32.0, 32.0, 64.0]);
+
+// spec START-4.1: a box sharing a volume with a world brush is in solid, one only touching it
+// is not, and the box is the class's size placed at the origin
+#[test]
+fn a_box_in_a_brush_is_in_solid_and_one_touching_is_not() {
+    let floor = solids(&cuboid([-128, -128, -16], [128, 128, 0], "wall"), "");
+    assert_eq!(
+        OGRE.at([0.0, 0.0, 24.0]),
+        [[-32.0, -32.0, 0.0], [32.0, 32.0, 88.0]]
+    );
+    assert!(!floor.hold(OGRE.at([0.0, 0.0, 24.0])));
+    assert!(floor.hold(OGRE.at([0.0, 0.0, 23.0])));
+    assert!(
+        floor
+            .in_solid("monster_ogre", OGRE, [0.0, 0.0, 24.0])
+            .is_none()
+    );
+    let found = floor
+        .in_solid("monster_ogre", OGRE, [0.0, 0.0, 0.0])
+        .unwrap();
+    assert!(
+        found
+            .message
+            .starts_with("this monster_ogre's box is in a solid brush")
+            && found
+                .message
+                .ends_with("the nearest place out of solid is 0 0 24"),
+        "{}",
+        found.message
+    );
+}
+
+// spec START-4.1: liquid brushes, an illusionary brush entity and a point entity are not
+// solid; a func_ brush entity's brushes are
+#[test]
+fn only_solid_brushes_hold_a_box() {
+    let at = OGRE.at([0.0, 0.0, 0.0]);
+    let slab = |texture| cuboid([-128, -128, -16], [128, 128, 0], texture);
+    assert!(!solids(&slab("*water"), "").hold(at));
+    let illusion = format!(
+        "{{\n\"classname\" \"func_illusionary\"\n{}}}\n",
+        slab("wall")
+    );
+    assert!(!solids("", &illusion).hold(at));
+    let door = format!("{{\n\"classname\" \"func_door\"\n{}}}\n", slab("wall"));
+    assert!(solids("", &door).hold(at));
+    let light = "{\n\"classname\" \"light\"\n\"origin\" \"0 0 0\"\n}\n";
+    assert!(!solids("", light).hold(at));
+}
+
+// spec START-4.2: the way out is the nearest free height above, then below, then the first of
+// the eight places 64 units away, and none when none is free
+#[test]
+fn the_way_out_is_up_then_down_then_aside() {
+    let floor = cuboid([-128, -128, -16], [128, 128, 0], "wall");
+    assert_eq!(
+        solids(&floor, "").free_near(OGRE, [0.0, 0.0, 10.0]),
+        Some([0.0, 0.0, 24.0])
+    );
+    // A slab just above, too thick to climb over within reach: the nearest place is below it.
+    let slab = cuboid([-128, -128, 0], [128, 128, 200], "wall");
+    assert_eq!(
+        solids(&slab, "").free_near(OGRE, [0.0, 0.0, 0.0]),
+        Some([0.0, 0.0, -64.0])
+    );
+    // A pillar too tall to climb out of: east of it is free.
+    let pillar = cuboid([-24, -24, -512], [24, 24, 512], "wall");
+    assert_eq!(
+        solids(&pillar, "").free_near(OGRE, [0.0, 0.0, 0.0]),
+        Some([64.0, 0.0, 0.0])
+    );
+    // A block bigger than the reach: none is free.
+    let block = cuboid([-512, -512, -512], [512, 512, 512], "wall");
+    let solid = solids(&block, "");
+    assert_eq!(solid.free_near(OGRE, [0.0, 0.0, 0.0]), None);
+    let found = solid
+        .in_solid("monster_ogre", OGRE, [0.0, 0.0, 0.0])
+        .unwrap();
+    assert_eq!(found.free, None);
+    assert!(
+        found
+            .message
+            .ends_with("no place within 64 units of it is out of solid")
+    );
+}

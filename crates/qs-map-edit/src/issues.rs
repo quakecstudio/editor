@@ -294,9 +294,14 @@ impl MapDocument {
             .filter(|d| d.kind != DiagnosticKind::NoWad || textures == Textures::SomeMissing)
             .map(|d| {
                 let (entity, brush) = place_of(places, d.line);
+                let message = if d.kind == DiagnosticKind::NoWad {
+                    format!("{}: {ADD_A_WAD}", d.kind)
+                } else {
+                    d.kind.to_string()
+                };
                 MapIssue {
                     line: d.line,
-                    message: d.kind.to_string(),
+                    message,
                     entity,
                     brush,
                     fix: None,
@@ -327,6 +332,16 @@ impl MapDocument {
                 line,
                 message: PAST_REACH.to_owned(),
                 entity: Some(EntityIndex::new(e)),
+                brush: None,
+                fix: None,
+                point: None,
+            });
+        }
+        if !file.world().is_some_and(Entity::has_brushes) {
+            issues.push(MapIssue {
+                line: file.world().map_or(0, Entity::line),
+                message: NO_WORLD_BRUSHES.to_owned(),
+                entity: file.world().map(|_| EntityIndex::new(0)),
                 brush: None,
                 fix: None,
                 point: None,
@@ -475,6 +490,15 @@ fn past_reach(file: &MapFile) -> Option<(usize, u32)> {
             far.then(|| (place, entity.line()))
         })
 }
+
+/// What is said after a world that names no WAD: the command that names one (L-138).
+pub const ADD_A_WAD: &str = "map.add_wad names one, or the textures are looked for in the \
+    game's own levels";
+
+/// The message of a map whose world has no brushes (L-137).
+pub const NO_WORLD_BRUSHES: &str = "the world has no brushes: a level is the world's brushes, \
+    floors, walls and a ceiling closing every entity in, so with none there is nothing to \
+    compile, light or play; map.build_room makes a room";
 
 /// The message of a map with no player start.
 const NO_START: &str = "no info_player_start: the game cannot put a player in the map";

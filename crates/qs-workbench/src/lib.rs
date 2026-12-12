@@ -891,6 +891,8 @@ pub enum WorkbenchError {
         /// Why.
         error: WadWriteError,
     },
+    /// The open map's world has no brushes, so there is no level to compile (L-137).
+    NoWorldBrushes,
     /// The open map is a BSP with no `.map` source, so there is nothing to compile (P6-13).
     NoMapSource {
         /// The BSP.
@@ -1028,6 +1030,7 @@ impl fmt::Display for WorkbenchError {
             Self::NotBuilt => f.write_str("the project's server QuakeC does not compile"),
             Self::Wad { path, error } => write!(f, "{}: {error}", path.display()),
             Self::WadWrite { path, error } => write!(f, "{}: {error}", path.display()),
+            Self::NoWorldBrushes => f.write_str(qs_map_edit::NO_WORLD_BRUSHES),
             Self::NoMapSource { path } => {
                 write!(
                     f,
@@ -1103,7 +1106,7 @@ impl Error for WorkbenchError {
             | Self::NotBuilt => None,
             Self::Wad { error, .. } => Some(error),
             Self::WadWrite { error, .. } => Some(error),
-            Self::NoMapSource { .. } => None,
+            Self::NoMapSource { .. } | Self::NoWorldBrushes => None,
             Self::ProfilesRead { error, .. } => Some(error),
             Self::ProfilesParse { error, .. } => Some(error),
             Self::PortalFile { error, .. } => Some(error),

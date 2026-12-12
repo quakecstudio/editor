@@ -71,6 +71,10 @@ impl<L: crate::Loader> Workbench<L> {
             .map(|region| region.of(document.file()))
             .transpose()?;
         let mut file = document.file().without_omitted_layers();
+        // L-137: with no world brushes there is no level, and the compile would call it sealed.
+        if !file.world().is_some_and(qs_map::Entity::has_brushes) {
+            return Err(WorkbenchError::NoWorldBrushes);
+        }
         // The seal's `skip` is not the map's: a WAD with no `skip` is not reported for it.
         let seal_only = region.is_some() && !uses_texture(&file, SEAL_TEXTURE);
         if let Some(region) = &region {
