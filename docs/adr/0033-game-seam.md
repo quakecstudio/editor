@@ -1,9 +1,9 @@
 # ADR-0033: Derive each crate's game types from one qc_progs::Game
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
-- **Decided by:** pending
-- **Issue:** [#1275](https://github.com/quakecstudio/editor/issues/1275) (L-128)
+- **Decided by:** Justin Plock, 2026-12-12, choosing option A with exhaustive branches (2)
+- **Issue:** [#1275](https://github.com/quakecstudio/editor/issues/1275) (L-128); carried out by [#1278](https://github.com/quakecstudio/editor/issues/1278) to [#1281](https://github.com/quakecstudio/editor/issues/1281) (L-129 to L-132)
 - **Requirements:** ARCH-1, ENG-2
 
 ## Question
@@ -88,36 +88,43 @@ arm).
 
 ## Decision
 
-Recommended: **A with 2.** Option A removes the one duplicated list (`GameDefinition`) and the
-one state that two games could hold at once (the client's two `Option`s), with 158 sites, and
-leaves the per-crate types whose behaviour is already methods, which is what CONV-17 asks for.
-It is FTEQW's model, one answer to "which game" read where the games differ, which the server
-already follows. Adding 2 is what makes the next game a compile error list rather than an
-audit: without it a fourth game still passes up to 209 branches silently, most of them in qs-sim
-where a wrong rule is a wrong game. The cost of 2 is mostly mechanical, and the check keeps it
-from coming back. If the work is too much now, A alone is still worth taking, with 2 left to
-the next game.
+Option A with 2. `qc_progs::Game` is the one list of games: `--definition` reads it and qs-game's
+`GameDefinition` goes. Each crate keeps its own game types, with their behaviour as methods, and
+turns `Game` into them itself with `From<Game>` beside each type; `Look` takes its default from
+the game and `--look` still overrides it. The client holds one game's state, as one enum, not an
+`Option` per game. Every branch on a game outside that type's own `impl` is a `match` naming
+every game or a method whose `match` does, so adding a game is a list of compile errors, and
+`cargo xtask conventions` fails on a new comparison, `matches!`, `if let` or `_` arm over a game.
+
+Why: A removes the one duplicated list and the one state two games could hold at once, and
+keeps the per-crate types CONV-17 asks for. It is FTEQW's model, one answer to "which game" read
+where the games differ, which the server already follows. 2 is what turns the next game from an
+audit of up to 209 silent branches, most of them in qs-sim where a wrong rule is a wrong game,
+into a list the compiler gives; the check keeps it so. B, C and D were not chosen for the
+reasons in Options: B keeps two lists with no check that they agree, C undoes the behaviour on
+the per-crate types, and D pulls each difference out of the function it ports.
 
 ## Consequences
 
-If A with 2 is accepted, the PR that accepts this ADR adds these issues to `plan/` (LATER,
-`area:preview`), each naming its sites from the report's inventory, in this order:
+Four issues in `plan/backlog/p5-p7.yaml` (LATER, `area:preview`), each naming its sites from the
+report's inventory:
 
-- **L-129** (S): `GameDefinition` replaced by `qc_progs::Game` in qs-game (24 sites);
-  `From<Game>` for `BspFormat`, `MdlRules`, `GlowingColours`, `Liquids`, `ModelGame` and
-  `EntSearch` beside each type, and `Look::default_for`; qs-bsp, qs-mdl, qs-client and
-  qs-render depend on qc-progs; `layers.toml` unchanged, `docs/layers.md` regenerated.
-- **L-130** (M): the client's `quake_world` and `hexen2` become one enum of the game's state
-  (115 field reads in qs-client, 19 accessor calls in qs-game); `qw_mut()` stops creating
-  state.
-- **L-131** (M, with 2): qs-sim's 86 comparisons, its `Lifecycle` and `quake_world()` /
-  `hexen2_mut()` accessors, and the `_` arms, turned into methods on `Game` or `match`es.
-- **L-132** (S, with 2): the rest (qs-client, qs-render, qs-game, qs-bots, qc-* crates) the
-  same way, and the `cargo xtask conventions` check that fails on a new silent branch.
+- **L-129** ([#1278](https://github.com/quakecstudio/editor/issues/1278), S): `GameDefinition`
+  replaced by `qc_progs::Game` in qs-game (24 sites); `From<Game>` for `BspFormat`, `MdlRules`,
+  `GlowingColours`, `Liquids`, `ModelGame` and `EntSearch` beside each type, and
+  `Look::default_for`; qs-bsp, qs-mdl, qs-client and qs-render depend on qc-progs, with no new
+  layer edge; `docs/layers.md` regenerated.
+- **L-130** ([#1279](https://github.com/quakecstudio/editor/issues/1279), M): the client's
+  `quake_world` and `hexen2` become one enum fixed when the client is made (115 field reads in
+  qs-client, 19 accessor calls in qs-game); `qw_mut()` stops creating state.
+- **L-131** ([#1280](https://github.com/quakecstudio/editor/issues/1280), M): qs-sim's 86
+  comparisons, its per-game accessors and its `_` arms become methods on `Game` or `match`es.
+- **L-132** ([#1281](https://github.com/quakecstudio/editor/issues/1281), M): the rest the same
+  way, qs-bots' `Body.hexen2` as an enum, and the `cargo xtask conventions` check;
+  `docs/conventions.md` states the rule.
 
-With A alone, only L-129 and L-130. With B, no issues, and the report stays the record. The
-crate READMEs of qs-bsp, qs-mdl, qs-client and qs-render say they read `qc_progs::Game`, and
-`docs/conventions.md` gains the rule the check enforces (with 2).
+The crate READMEs of qs-bsp, qs-mdl, qs-client and qs-render say they read `qc_progs::Game`.
+A new game is then one variant of `Game` and the answers the compiler asks for.
 
 ## Links
 
