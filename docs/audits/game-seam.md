@@ -8,26 +8,30 @@ ways the seam could be drawn. It changes no code; the choice goes to Justin as
 
 ## What it found
 
-- **531 places branch on the game**, in 16 crates: 236 decide a game rule, 218 the
+- **551 places branch on the game**, in 16 crates: 243 decide a game rule, 231 the
   look and 77 which game is running. The full list is [at the end](#every-site).
 - **The server asks one question, the client and the renderer many.** qs-sim reads
-  `qc_progs::Game` at 103 of its 164 sites, the way FTEQW's server reads `progstype`.
-  qs-client and qs-render read 21 types of their own, each a choice with its behaviour
+  `qc_progs::Game` at 103 of its 165 sites, the way FTEQW's server reads `progstype`.
+  qs-client and qs-render declare 20 types of their own, each a choice with its behaviour
   as methods (`ConsoleFont`, `GlowingColours`, `Turn`), which is what CONV-17 asks for.
 - **Which game it is, is decided at the top.** qs-game (L7) holds `GameDefinition`, a copy of
   `qc_progs::Game` variant for variant (`crates/qs-game/src/args.rs:258`), and turns it into
   each lower crate's type itself (`look`, `bsp_format`, `glowing_colours`, `liquids`, and
-  `MdlRules` and `EntSearch` in `load.rs`). It has to: qs-bsp, qs-mdl, qs-vfs, qs-install,
-  qs-client and qs-render do not depend on qc-progs, so none of them can name the game.
+  `MdlRules` and `EntSearch` in `load.rs`). qs-bsp, qs-mdl, qs-vfs and qs-install have no path
+  to qc-progs, so today they cannot name the game. qs-client and qs-render already link it
+  through qs-sim, qc-vm and qc-builtins (`cargo tree -i qc-progs`); for them a direct
+  dependency is one line in `Cargo.toml` and no new layer edge.
 - **The client keeps each game's state in an `Option`.** `Client` has `quake_world:
   Option<Box<QuakeWorld>>` and `hexen2: Option<Box<Hexen2>>` side by side
-  (`crates/qs-client/src/client.rs:1036`). 102 of qs-client's sites read one of them and
-  19 of qs-game's call `hexen2_state()` or `quake_world_state()`. Nothing stops
-  both being `Some`, and a fourth game would add a third `Option`.
-- **154 branches would miss a new game silently.** 219 are `match`es, which
-  the compiler makes name every game. The other 154 are `==`, `!=`, `matches!` and
-  `if let` (86 of them in qs-sim), and a new game takes their `else` path without a
-  word, as do the 121 `Option` reads above.
+  (`crates/qs-client/src/client.rs:1036`). 115 of qs-client's sites read one of them and 19
+  of qs-game's call `hexen2_state()` or `quake_world_state()`. Nothing stops both being `Some`,
+  and a fourth game would add a third `Option`. qs-bots' `Body` holds Hexen II's fields the
+  same way (`hexen2: Option<Hexen2Body>`, 7 reads).
+- **332 branches would miss a new game silently.** 219 are `match`es, which the compiler
+  makes name every game. Of the rest, 153 are `==`, `!=`, `matches!` and `if let` (86 of them
+  in qs-sim), and 179 are reads of a per-game `Option` or calls of an accessor that is `None`
+  or `false` for any other game (`hexen2_state()`, `quake_world()`, `is_hexen2()` and the
+  rest). A new game takes the `else` path of each without a word.
 - **The look is a choice of its own.** `Look` has `QuakeSpasm`, `GlQuake` and `Hexen2`
   (`crates/qs-render/src/look.rs:221`): the first two are two Quake engines' looks, so the
   look cannot be derived from the game alone. The game gives its default
@@ -54,13 +58,15 @@ It works in three steps.
    `Present`) is added by hand, since its variants name no game. `--candidates` fails when
    an enum it finds is in neither list.
 2. **The branches.** ast-grep rules find, outside test code (`tests.rs`, `tests/` and modules
-   under `#[cfg(test)]`): a `match` with an arm on a game type's variant; an `if let`, `while
-   let` or `let ... else` on one; `==` or `!=` against one; `matches!` naming one; a call of an
-   accessor that returns one game's state (`hexen2_state()`, `quake_world()` and the rest); and
-   a read of a field holding one game's state through `self` in its struct's impl. A `Self::`
-   variant counts inside the game type's own impl. A name resolves as the compiler would: the
-   crate's own enum of that name, else the one its `use` declarations bring in, else a path
-   through a crate (`qc_progs::Game::Quake`).
+   under `#[cfg(test)]`, inline or in files of their own): a `match` with an arm on a game
+   type's variant; an `if let`, `while let` or `let ... else` on one; `==` or `!=` against
+   one; `matches!` naming one; a call of an accessor that returns one game's state
+   (`hexen2_state()`, `quake_world()` and the rest); and a read of a field holding one game's
+   state (`Client.hexen2`, `Body.hexen2`, `SpawnParms.quakeworld`), through `self` in its
+   struct's impl or used as an `Option` anywhere. A `Self::` variant counts inside the game
+   type's own impl. A name resolves as the compiler would: a path through a crate
+   (`qc_progs::Game::Quake`) is that crate's, a bare name is the one the file's `use`
+   declarations bring in, else the crate's own enum of that name.
 3. **The class.** Each site takes its type's class, by what the type decides: a **game rule**
    (the server, the VM, the compiler and the formats they read), the **look** (the client and
    the renderer, the client's reading of the server's messages included), or the **choice**
@@ -68,12 +74,13 @@ It works in three steps.
    host, qs-game, reads a rule's type, it is choosing which crate's path runs, so the site is a
    choice. Accessors and fields take their crate's class.
 
-What it cannot see: a branch on an `Option` that holds one game's data under a name that does
-not say so, such as qs-render's entity `looks` (`crates/qs-render/src/play.rs:997`, Hexen II's
+What it cannot see: a per-game field read some other way (passed on whole, or matched with
+`match`), a branch on an `Option` that holds one game's data under a name that does not say
+so, such as qs-render's entity `looks` (`crates/qs-render/src/play.rs:997`, Hexen II's
 model flags, `None` for Quake's), and a branch on a number that only one game sends. These
 are not counted; the options below change them with the type they belong to.
 
-Recorded result: run on main at `23a464c9c6f9d5c2ed7be5e81573641f15d13ba6`, 531 sites, each classified in the table at the end.
+Recorded result: run on main at `23a464c9c6f9d5c2ed7be5e81573641f15d13ba6`, 551 sites, each classified in the table at the end.
 
 ## The game types
 
@@ -138,9 +145,9 @@ By crate, with how many sites sit in the game type's own `impl` (behaviour on th
 | L2 | qc-preproc | 2 | 0 | 2 | 0 | 0 |
 | L3 | qc-sema | 3 | 0 | 3 | 0 | 0 |
 | L4 | qc-codegen | 10 | 0 | 10 | 0 | 0 |
-| L4 | qs-bots | 1 | 0 | 1 | 0 | 0 |
-| L4 | qs-client | 150 | 13 | 3 | 147 | 0 |
-| L4 | qs-sim | 164 | 4 | 164 | 0 | 0 |
+| L4 | qs-bots | 8 | 0 | 8 | 0 | 0 |
+| L4 | qs-client | 162 | 13 | 2 | 160 | 0 |
+| L4 | qs-sim | 165 | 4 | 165 | 0 | 0 |
 | L7 | qs-game | 73 | 11 | 0 | 9 | 64 |
 | L7 | qs-render | 62 | 22 | 0 | 62 | 0 |
 
@@ -149,14 +156,14 @@ By the type, accessor or field each reads first, with how many sites sit outside
 | Type or accessor | Sites | Outside its impl | Crates that branch on it |
 | --- | --- | --- | --- |
 | `Game` | 137 | 128 | qc-builtins, qc-edict, qc-progs, qc-vm, qs-bots, qs-game, qs-sim |
-| `Client.quake_world` | 58 | 58 | qs-client |
+| `Client.quake_world` | 68 | 68 | qs-client |
 | `Look` | 49 | 34 | qs-game, qs-render |
-| `Client.hexen2` | 44 | 44 | qs-client |
+| `Client.hexen2` | 47 | 47 | qs-client |
 | `GameDefinition` | 24 | 16 | qs-game |
 | `TargetFormat` | 22 | 16 | qc-codegen, qc-progs, qc-sema |
 | `BspFormat` | 14 | 10 | qs-bsp, qs-sim |
 | `Format` | 13 | 8 | qc-progs, qc-vm |
-| `ProtocolVersion` | 13 | 12 | qs-client, qs-sim |
+| `ProtocolVersion` | 12 | 11 | qs-client, qs-sim |
 | `is_hexen2()` | 11 | 11 | qc-preproc, qs-client |
 | `quake_world()` | 11 | 11 | qs-sim |
 | `Lifecycle` | 9 | 9 | qs-sim |
@@ -167,6 +174,7 @@ By the type, accessor or field each reads first, with how many sites sit outside
 | `hexen2_mut()` | 8 | 8 | qs-sim |
 | `hexen2_state()` | 8 | 8 | qs-game |
 | `BarLayout` | 7 | 6 | qs-client, qs-render |
+| `Body.hexen2` | 7 | 7 | qs-bots |
 | `Title` | 7 | 3 | qs-install |
 | `quake_world_mut()` | 6 | 6 | qs-sim |
 | `MdlRules` | 4 | 1 | qs-mdl |
@@ -193,6 +201,7 @@ By the type, accessor or field each reads first, with how many sites sit outside
 | `Liquids` | 1 | 0 | qs-render |
 | `LookArg` | 1 | 0 | qs-game |
 | `ParseRules` | 1 | 0 | qs-sim |
+| `SpawnParms.quakeworld` | 1 | 1 | qs-sim |
 | `StyleRates` | 1 | 1 | qs-render |
 | `SwimScale` | 1 | 1 | qs-sim |
 | `Turn` | 1 | 0 | qs-render |
@@ -203,7 +212,7 @@ Where each game type's variants are built (a `Self::` variant in its own `impl` 
 | Type | Built in its own crate | Built in other crates |
 | --- | --- | --- |
 | `BarLayout` (qs-client) | 4 | 0 |
-| `BspFormat` (qs-bsp) | 2 | qs-game 2, qs-sim 4 |
+| `BspFormat` (qs-bsp) | 2 | qs-game 2, qs-sim 3 |
 | `ColorPoint` (qs-client) | 2 | 0 |
 | `ConsoleFont` (qs-client) | 3 | 0 |
 | `CrossPixmap` (qs-client) | 2 | 0 |
@@ -223,14 +232,14 @@ Where each game type's variants are built (a `Self::` variant in its own `impl` 
 | `Liquids` (qs-render) | 1 | qs-game 2 |
 | `Look` (qs-render) | 0 | qs-game 6, quakec-studio 4 |
 | `MdlRules` (qs-mdl) | 1 | qs-game 2, qs-render 2, qs-sim 1 |
-| `MissionPack` (qs-vfs) | 5 | 0 |
 | `MissionPack` (qs-client) | 9 | 0 |
-| `MissionPacks` (qs-client) | 5 | 0 |
+| `MissionPack` (qs-vfs) | 5 | 0 |
+| `MissionPacks` (qs-client) | 3 | 0 |
 | `ModelGame` (qs-render) | 1 | qs-game 2 |
 | `ParseRules` (qs-sim) | 12 | qs-client 2 |
 | `ParticleTexture` (qs-client) | 2 | qs-render 3 |
 | `Played` (qs-game) | 3 | 0 |
-| `ProtocolVersion` (qs-sim) | 4 | qs-client 2, qs-game 3 |
+| `ProtocolVersion` (qs-sim) | 4 | qs-game 3 |
 | `RefdefBounds` (qs-client) | 2 | 0 |
 | `Release` (qs-install) | 16 | 0 |
 | `Rules` (qs-vfs) | 3 | 0 |
@@ -338,28 +347,28 @@ methods, and each is made from `Game` in its own crate.
   a new game's value for each is written, and checked by the compiler, where it is used. qs-bsp,
   qs-mdl, qs-client and qs-render gain a dependency on qc-progs (L0 from L0, L4 and L7).
 - `Client`'s two `Option`s become one enum of the game's own state, so the compiler names every
-  place a new game must answer: 121 sites (102 field reads in qs-client,
-  19 accessor calls in qs-game).
-- In all 145 sites in qs-game and qs-client, plus a `From<Game>` beside each type in
-  qs-bsp, qs-mdl, qs-client and qs-render. The 236 rule branches and the other
-  116 look branches stay as they are.
+  place a new game must answer: 134 sites (115 field reads in qs-client, 19 accessor calls in
+  qs-game).
+- In all 158 sites in qs-game and qs-client, plus a `From<Game>` beside each type in qs-bsp,
+  qs-mdl, qs-client and qs-render. The other branches stay as they are.
 
 A later game is then one variant of `Game`, and the compiler lists every derivation and every
-`match` that must name it. The 154 comparisons still would not be listed; turning
-them into `match`es or methods on their types is a further 154 sites (qs-sim
-86), which the decision may take or leave. This is FTEQW's model with Rust's checks:
+`match` that must name it. 198 sites still would not be listed: the 153 comparisons (qs-sim
+86) and 45 other `Option` reads and accessor calls (qs-sim's `Lifecycle` accessors, qs-bots'
+`Body.hexen2`, the menu's `is_hexen2()`). Turning them into `match`es or methods on their
+types is a further 198 sites, which the decision may take or leave. This is FTEQW's model with Rust's checks:
 one answer to "which game", read where the games differ.
 
 ### 2. Keep the branches as they are
 
 Nothing changes: 0 sites. Hexen II was added this way. A later game adds a variant to each of
 41 types and a case to each `match` the compiler lists, then has to be found by hand at the
-154 comparisons and 121 `Option` reads; `GameDefinition` and
+other 332 sites; `GameDefinition` and
 `qc_progs::Game` stay two copies of one list.
 
 ### 3. One game type carried through every layer
 
-Every per-crate type goes and each branch reads `Game` itself: the 394 sites that read
+Every per-crate type goes and each branch reads `Game` itself: the 414 sites that read
 another type change, and the 40 types are deleted, in all 16 crates; every
 crate that names a game depends on qc-progs. It is QuakeSpasm's and Ironwail's model (globals
 read everywhere). Two things work against it: the look is not a function of the game (`Look`'s
@@ -370,17 +379,17 @@ CONV-17 ("behaviour that reads one type is a method on it") asks against.
 ### 4. A trait per layer, implemented by each game
 
 `trait` per layer (formats, server, client, renderer), one struct per game implementing each,
-and the branches become method calls: the 446 sites outside a type's own impl change and
-the 85 inside move into the games' impls, 531 in all, in 16 crates. A later game
+and the branches become method calls: the 466 sites outside a type's own impl change and
+the 85 inside move into the games' impls, 551 in all, in 16 crates. A later game
 is one impl per trait. None of the four engines does this, and it works against how the code
-is ported: most rule branches sit inside a port of one upstream function (157 of qs-sim's
-164 are in files whose header names the id or uHexen2 function they port), and a trait
+is ported: most rule branches sit inside a port of one upstream function (158 of qs-sim's
+165 are in files whose header names the id or uHexen2 function they port), and a trait
 method per difference moves each line away from the function it ports.
 
 ## The decision
 
 [L-128](https://github.com/quakecstudio/editor/issues/1275), "Decide where each crate learns
-which game it runs", asks Justin to choose among the four, with option 1 recommended and, within it, whether the 154 comparisons become
+which game it runs", asks Justin to choose among the four, with option 1 recommended and, within it, whether the 198 sites it leaves become
 exhaustive too.
 
 ## Every site
@@ -470,23 +479,35 @@ Each site the script finds, by layer and crate: the branch, the type or accessor
 | L4 | qc-codegen | `crates/qc-codegen/src/report.rs:116` | compare | `TargetFormat` | outside | rule |
 | L4 | qc-codegen | `crates/qc-codegen/src/report.rs:125` | match | `TargetFormat` | outside | rule |
 | L4 | qc-codegen | `crates/qc-codegen/src/report.rs:192` | match | `TargetFormat` | outside | rule |
+| L4 | qs-bots | `crates/qs-bots/src/goals.rs:77` | field | `Body.hexen2` | outside | rule |
+| L4 | qs-bots | `crates/qs-bots/src/goals.rs:81` | field | `Body.hexen2` | outside | rule |
+| L4 | qs-bots | `crates/qs-bots/src/goals.rs:101` | field | `Body.hexen2` | outside | rule |
+| L4 | qs-bots | `crates/qs-bots/src/mind.rs:589` | field | `Body.hexen2` | outside | rule |
+| L4 | qs-bots | `crates/qs-bots/src/weapons.rs:55` | field | `Body.hexen2` | outside | rule |
+| L4 | qs-bots | `crates/qs-bots/src/weapons.rs:82` | field | `Body.hexen2` | outside | rule |
+| L4 | qs-bots | `crates/qs-bots/src/weapons.rs:338` | field | `Body.hexen2` | outside | rule |
 | L4 | qs-bots | `crates/qs-bots/src/weapons.rs:463` | match | `Game` | outside | rule |
 | L4 | qs-client | `crates/qs-client/src/client.rs:798` | match | `BarLayout` | impl | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:897` | match | `MissionPacks, MissionPack` | impl | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:908` | match | `MissionPacks, MissionPack` | impl | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:920` | match | `MissionPacks` | impl | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:1180` | field | `Client.quake_world` | outside | look |
+| L4 | qs-client | `crates/qs-client/src/client.rs:1183` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:1188` | field | `Client.hexen2` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:1217` | field | `Client.hexen2` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:1222` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:1273` | field | `Client.hexen2` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:1393` | match | `Dialect` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:1396` | compare | `Dialect` | outside | look |
+| L4 | qs-client | `crates/qs-client/src/client.rs:1450` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:1642` | field | `Client.hexen2` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:1658` | field | `Client.hexen2` | outside | look |
+| L4 | qs-client | `crates/qs-client/src/client.rs:1666` | field | `Client.hexen2` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:1782` | field | `Client.quake_world` | outside | look |
+| L4 | qs-client | `crates/qs-client/src/client.rs:1800` | field | `Client.hexen2` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:1834` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:1840` | field | `Client.hexen2` | outside | look |
+| L4 | qs-client | `crates/qs-client/src/client.rs:1990` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:1995` | field | `Client.hexen2` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:1999` | field | `Client.hexen2` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:2015` | field | `Client.hexen2` | outside | look |
@@ -500,6 +521,7 @@ Each site the script finds, by layer and crate: the branch, the type or accessor
 | L4 | qs-client | `crates/qs-client/src/client.rs:2095` | field | `Client.hexen2` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:2105` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:2105` | field | `Client.hexen2` | outside | look |
+| L4 | qs-client | `crates/qs-client/src/client.rs:2130` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:2139` | field | `Client.hexen2` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:2151` | field | `Client.hexen2` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:2167` | field | `Client.quake_world` | outside | look |
@@ -521,6 +543,7 @@ Each site the script finds, by layer and crate: the branch, the type or accessor
 | L4 | qs-client | `crates/qs-client/src/client.rs:3348` | field | `Client.hexen2` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:3357` | field | `Client.hexen2` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:3442` | field | `Client.quake_world` | outside | look |
+| L4 | qs-client | `crates/qs-client/src/client.rs:3487` | field | `Client.hexen2` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client.rs:3508` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/demo.rs:271` | compare | `ProtocolVersion` | outside | rule |
 | L4 | qs-client | `crates/qs-client/src/client/demo.rs:490` | field | `Client.quake_world` | outside | look |
@@ -546,8 +569,11 @@ Each site the script finds, by layer and crate: the branch, the type or accessor
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld.rs:884` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld.rs:1124` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld.rs:1155` | field | `Client.quake_world` | outside | look |
+| L4 | qs-client | `crates/qs-client/src/client/quakeworld.rs:1342` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld.rs:1363` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld.rs:1543` | field | `Client.quake_world` | outside | look |
+| L4 | qs-client | `crates/qs-client/src/client/quakeworld.rs:1795` | field | `Client.quake_world` | outside | look |
+| L4 | qs-client | `crates/qs-client/src/client/quakeworld.rs:1877` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld.rs:1897` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld.rs:1920` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld.rs:1939` | field | `Client.quake_world` | outside | look |
@@ -558,6 +584,8 @@ Each site the script finds, by layer and crate: the branch, the type or accessor
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld/demo.rs:713` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld/demo.rs:721` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld/demo.rs:729` | field | `Client.quake_world` | outside | look |
+| L4 | qs-client | `crates/qs-client/src/client/quakeworld/demo.rs:738` | field | `Client.quake_world` | outside | look |
+| L4 | qs-client | `crates/qs-client/src/client/quakeworld/demo.rs:755` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld/demo.rs:775` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld/demo.rs:801` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld/demo.rs:812` | field | `Client.quake_world` | outside | look |
@@ -572,6 +600,7 @@ Each site the script finds, by layer and crate: the branch, the type or accessor
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld/link.rs:111` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld/link.rs:137` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld/link.rs:254` | field | `Client.quake_world` | outside | look |
+| L4 | qs-client | `crates/qs-client/src/client/quakeworld/link.rs:369` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld/net_graph.rs:88` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld/predict.rs:263` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld/send.rs:188` | field | `Client.quake_world` | outside | look |
@@ -589,7 +618,6 @@ Each site the script finds, by layer and crate: the branch, the type or accessor
 | L4 | qs-client | `crates/qs-client/src/client/quakeworld/upload.rs:108` | field | `Client.quake_world` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/console.rs:181` | match | `ConsoleFont` | impl | look |
 | L4 | qs-client | `crates/qs-client/src/console.rs:190` | match | `ConsoleFont` | impl | look |
-| L4 | qs-client | `crates/qs-client/src/fitz_tests.rs:70` | compare | `ProtocolVersion` | outside | rule |
 | L4 | qs-client | `crates/qs-client/src/hud/hexen2.rs:347` | compare | `MissionPack` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/hud/hexen2.rs:452` | compare | `MissionPack` | outside | look |
 | L4 | qs-client | `crates/qs-client/src/light.rs:168` | match | `ColorPoint` | impl | look |
@@ -740,6 +768,7 @@ Each site the script finds, by layer and crate: the branch, the type or accessor
 | L4 | qs-sim | `crates/qs-sim/src/spawn.rs:913` | match | `Inhibit` | impl | rule |
 | L4 | qs-sim | `crates/qs-sim/src/world.rs:754` | compare | `Game` | outside | rule |
 | L4 | qs-sim | `crates/qs-sim/src/world.rs:794` | match | `Game` | outside | rule |
+| L4 | qs-sim | `crates/qs-sim/src/world.rs:805` | field | `SpawnParms.quakeworld` | outside | rule |
 | L4 | qs-sim | `crates/qs-sim/src/world.rs:861` | match | `Game, to Inhibit` | outside | rule |
 | L4 | qs-sim | `crates/qs-sim/src/world.rs:927` | compare | `Game` | outside | rule |
 | L4 | qs-sim | `crates/qs-sim/src/world.rs:945` | match | `Game` | outside | rule |
@@ -803,8 +832,8 @@ Each site the script finds, by layer and crate: the branch, the type or accessor
 | L7 | qs-game | `crates/qs-game/src/clock.rs:183` | compare | `Look` | outside | look |
 | L7 | qs-game | `crates/qs-game/src/demos.rs:276` | accessor | `quake_world_state()` | outside | choice |
 | L7 | qs-game | `crates/qs-game/src/demos.rs:448` | accessor | `quake_world_state()` | outside | choice |
-| L7 | qs-game | `crates/qs-game/src/demos.rs:508` | accessor | `hexen2_state()` | outside | choice |
 | L7 | qs-game | `crates/qs-game/src/demos.rs:508` | match | `MissionPack` | outside | choice |
+| L7 | qs-game | `crates/qs-game/src/demos.rs:508` | accessor | `hexen2_state()` | outside | choice |
 | L7 | qs-game | `crates/qs-game/src/demos.rs:655` | match | `Played` | outside | choice |
 | L7 | qs-game | `crates/qs-game/src/demos.rs:658` | accessor | `hexen2_state()` | outside | choice |
 | L7 | qs-game | `crates/qs-game/src/demos.rs:731` | accessor | `hexen2_state_mut()` | outside | choice |

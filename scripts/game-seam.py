@@ -9,9 +9,10 @@ listed in GAME_TYPES; `--candidates` lists every enum with a variant named after
 GAME_TYPES and NOT_GAME_TYPES between them must cover; it fails on one neither lists. An accessor in ACCESSORS hands out one
 game's state as an `Option`. A branch is a `match` with an arm on a game type's variant, an
 `if let`, `while let` or `let ... else` on one, `==` or `!=` against one, a `matches!` naming
-one, a call of an accessor, or a read through `self` of a field in OPTION_FIELDS. A `Self::`
-variant counts inside an `impl` of the game type.
-Test code is left out: `tests.rs`, `tests/` directories and modules under `#[cfg(test)]`.
+one, a call of an accessor, or a read of a field in OPTION_FIELDS (through `self` in its
+struct's impl, or used as an `Option` anywhere). A `Self::` variant counts inside an `impl` of
+the game type. Test code is left out: `tests.rs`, `tests/` directories, and modules under
+`#[cfg(test)]`, inline or in files of their own.
 Needs ast-grep 0.51 or later on the path.
 
 Prints the summary tables; with --rows every site as a Markdown table row too, and with
@@ -24,6 +25,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 
 # Each game type by its crate and name, and what its branches decide: a game rule (what the
@@ -101,11 +103,22 @@ ACCESSORS = {
 }
 
 # Fields that hold one game's state, `None` under any other game, by the crate and struct
-# that declares them: reading one through `self` in that struct's impl is a branch.
+# that declares them. A read is a branch through `self` in that struct's impl, or anywhere the
+# crate or one that depends on it uses the read as an `Option` (an `Option` method after it,
+# or `Some(..) =` before it).
 OPTION_FIELDS = {
     ("qs-client", "Client"): ("hexen2", "quake_world"),
     ("qs-sim", "SpawnParms"): ("quakeworld",),
+    ("qs-bots", "Body"): ("hexen2",),
 }
+OPTION_USE_AFTER = re.compile(
+    r"\s*\.\s*(as_ref|as_mut|as_deref|as_deref_mut|take|is_some|is_none|is_some_and|is_none_or"
+    r"|map|map_or|map_or_else|and_then|filter|ok_or|ok_or_else|unwrap_or|unwrap_or_default"
+    r"|unwrap_or_else|iter|replace|insert|get_or_insert_with|zip|or|xor)\b")
+OPTION_USE_BEFORE = re.compile(r"Some\([^=]*\)\s*=\s*&?\s*(mut\s+)?$")
+
+# Where a game type is declared, for a crate that declares two enums of its name.
+DECLARED_IN = {("qs-bsp", "BspFormat"): "crates/qs-bsp/src/lib.rs"}
 
 # The class of a branch in each crate: the rules run in the formats, the VM, the compiler and
 # the server; the look in the client and the renderer. The host (qs-game) reads both kinds of
@@ -141,7 +154,10 @@ def rules():
                        {"kind": "binary_expression", "regex": "^[^\\n]*[!=]="},
                        {"kind": "tuple_struct_pattern"}, {"kind": "struct_pattern"}]}}}
     fields = "|".join(sorted({f for names in OPTION_FIELDS.values() for f in names}))
-    yield "field", {"kind": "field_expression", "regex": rf"^self\.({fields})$"}
+    yield "field", {"kind": "field_expression",
+                    "has": {"field": "field", "regex": rf"^({fields})$"}}
+    yield "testmod", {"kind": "mod_item", "not": {"has": {"kind": "declaration_list"}},
+                      "follows": {"kind": "attribute_item", "regex": r"cfg\(test\)"}}
     holders = "|".join(sorted({name for _, name in OPTION_FIELDS}))
     yield "holder", {"kind": "impl_item", "has": {"field": "type", "regex": rf"^({holders})$"}}
     yield "impl", {"kind": "impl_item", "has": {"field": "type", "regex": rf"^({names})$"}}
@@ -154,40 +170,68 @@ def scan(root):
     docs = [json.dumps({"id": f"{kind}-{n}", "language": "rust",
                         "rule": {"all": [rule, NOT_TEST]}})
             for n, (kind, rule) in enumerate(rules())]
-    rule_file = root.resolve() / ".game-seam-rules.yml"
-    rule_file.write_text("\n---\n".join(docs) + "\n")
-    try:
+    with tempfile.NamedTemporaryFile("w", suffix=".yml") as rule_file:
+        rule_file.write("\n---\n".join(docs) + "\n")
+        rule_file.flush()
         run = subprocess.run(
-            ["ast-grep", "scan", "-r", str(rule_file), "--json=stream", "crates", "apps"],
+            ["ast-grep", "scan", "-r", rule_file.name, "--json=stream", "crates", "apps"],
             cwd=root, check=False, capture_output=True, text=True)
-    finally:
-        rule_file.unlink()
     if run.returncode != 0:
         sys.exit(run.stderr)
     hits = []
     for line in run.stdout.splitlines():
         hit = json.loads(line)
-        file = hit["file"]
-        if "/tests/" in file or file.endswith("/tests.rs") or "/benches/" in file:
-            continue
         span = hit["range"]["byteOffset"]
-        hits.append((hit["ruleId"].rsplit("-", 1)[0], file, hit["range"]["start"]["line"] + 1,
-                     (span["start"], span["end"]), hit["text"]))
-    return hits
+        hits.append((hit["ruleId"].rsplit("-", 1)[0], hit["file"],
+                     hit["range"]["start"]["line"] + 1, (span["start"], span["end"]),
+                     hit["text"]))
+    test_files = [module_path(file, re.search(r"\bmod (\w+)", text).group(1))
+                  for kind, file, _, _, text in hits if kind == "testmod"]
+    return [hit for hit in hits if not is_test(hit[1], test_files)]
+
+
+def module_path(file, name):
+    """The path, without `.rs`, of the out-of-line module `name` that `file` declares."""
+    parent = pathlib.PurePosixPath(file)
+    folder = parent.parent if parent.name in ("lib.rs", "main.rs", "mod.rs") else (
+        parent.parent / parent.stem)
+    return str(folder / name)
+
+
+def is_test(file, test_files):
+    """Whether `file` is test code: a test directory or file, or a `#[cfg(test)]` module."""
+    if "/tests/" in file or file.endswith("/tests.rs") or "/benches/" in file:
+        return True
+    return any(file == f"{module}.rs" or file.startswith(f"{module}/") for module in test_files)
 
 
 def variants(root):
     """Each game type's variants, read from its declaration in its crate."""
     found = {}
     for crate, name in GAME_TYPES:
+        bodies = {}
         for source in sorted((root / "crates" / crate / "src").rglob("*.rs")):
             body = re.search(rf"\benum {name}\b[^{{]*\{{\n(.*?)\n\}}", source.read_text(), re.S)
             if body:
-                found[(crate, name)] = set(re.findall(r"^    (\w+)\b", body.group(1), re.M))
-                break
-        else:
-            sys.exit(f"no enum {name} in {crate}")
+                bodies[str(source.relative_to(root))] = body.group(1)
+        declared = DECLARED_IN.get((crate, name))
+        if declared is None and len(bodies) != 1:
+            sys.exit(f"{crate} declares {len(bodies)} enums {name}: name one in DECLARED_IN")
+        body = bodies.get(declared) if declared else next(iter(bodies.values()))
+        if body is None:
+            sys.exit(f"no enum {name} in {declared or crate}")
+        found[(crate, name)] = set(re.findall(r"^    (\w+)\b", body, re.M))
     return found
+
+
+def own_arguments(call):
+    """Where the argument list of the call `call` opens: the `(` matching its last `)`."""
+    depth = 0
+    for at in range(len(call) - 1, -1, -1):
+        depth += {")": 1, "(": -1}.get(call[at], 0)
+        if depth == 0:
+            return at
+    return 0
 
 
 def innermost(spans, file, at):
@@ -241,9 +285,10 @@ class Inventory:
                 for name in re.findall(r"\benum (\w+)", source.read_text())}
 
     def types_in(self, text, owner, file):
-        """The game types whose variants `text` names, `Self::` as `owner`'s. A name is the
-        crate's own enum when it declares one, else the game type of that name and variant;
-        a path through a crate (`qc_progs::Game::Quake`) is that crate's."""
+        """The game types whose variants `text` names, `Self::` as `owner`'s. A path through a
+        crate (`qc_progs::Game::Quake`) is that crate's; a bare name is the crate's that the
+        file's `use` declarations bring it from, else the crate's own enum of that name, else
+        the one game type of that name with that variant."""
         read = set()
         crate = self.crate(file)
         aliases = self.aliases(file)
@@ -267,6 +312,32 @@ class Inventory:
                 read.add(keys[0])
         return read
 
+    def declares_other(self, file, key):
+        """Whether `file` declares an enum of `key`'s name that is not the game type."""
+        declared = DECLARED_IN.get(key)
+        text = (self.root / file).read_text()
+        return declared is not None and file != declared and re.search(
+            rf"\benum {key[1]}\b", text) is not None
+
+    def field_of(self, file, span, text, holders):
+        """The struct whose per-game field the read `text` at `span` of `file` is, if it is
+        one and a branch: through `self` in that struct's impl, or used as an `Option`."""
+        receiver, field = text.rsplit(".", 1)
+        receiver = receiver.strip()
+        if receiver == "self":
+            holder = innermost(holders, file, span[0])
+            return holder if holder and field in OPTION_FIELDS[holder] else None
+        source = (self.root / file).read_bytes()
+        after = source[span[1]:span[1] + 80].decode(errors="replace")
+        before = source[max(0, span[0] - 80):span[0]].decode(errors="replace")
+        whole = re.match(r"\s*[.\[(]", after) is None
+        if not (OPTION_USE_AFTER.match(after) or whole and OPTION_USE_BEFORE.search(before)):
+            return None
+        crate = self.crate(file)
+        keys = [k for k, names in OPTION_FIELDS.items()
+                if field in names and self.declarer(crate, k[0]) is not None]
+        return keys[0] if len(keys) == 1 else None
+
     def declarer(self, crate, declarers):
         """Which of `declarers` `crate` is or depends on, if any."""
         declarers = (declarers,) if isinstance(declarers, str) else declarers
@@ -287,6 +358,8 @@ class Inventory:
             if kind == "impl":
                 name = re.match(r"impl(?:<[^>]*>)?\s+(?:[\w:<>]+\s+for\s+)?(\w+)", text)
                 key = (self.crate(file), name.group(1)) if name else None
+                if key in GAME_TYPES and self.declares_other(file, key):
+                    continue
                 if key in GAME_TYPES:
                     impls.append((file, span, key))
         holders = []
@@ -304,7 +377,7 @@ class Inventory:
                     home.append(text)
         rows, dropped = [], []
         for kind, file, line, span, text in hits:
-            if kind in ("arm", "impl", "enum", "made", "holder"):
+            if kind in ("arm", "impl", "enum", "made", "holder", "testmod"):
                 continue
             crate = self.crate(file)
             if self.layers.get(crate) in ("tests", "tooling"):
@@ -316,15 +389,13 @@ class Inventory:
             elif kind == "let":
                 text = re.split(r"\s=\s", text, maxsplit=1)[0]
             if kind == "field":
-                holder = innermost(holders, file, span[0])
-                field = text.split(".", 1)[1]
-                if holder is None or field not in OPTION_FIELDS[holder]:
-                    continue
-                rows.append((crate, file, line, kind, f"{holder[1]}.{field}", "outside",
-                             CRATE_CLASS.get(crate, "rule")))
+                key = self.field_of(file, span, text, holders)
+                if key is not None:
+                    rows.append((crate, file, line, kind, f"{key[1]}.{text.rsplit('.', 1)[1]}",
+                                 "outside", CRATE_CLASS.get(crate, "rule")))
                 continue
             if kind == "accessor":
-                name = re.findall(rf"\.({'|'.join(ACCESSORS)})\s*\(", text)[-1]
+                name = re.search(r"(\w+)\s*$", text[:own_arguments(text)]).group(1)
                 home = self.declarer(crate, ACCESSORS[name])
                 if home is None:
                     dropped.append(f"{file}:{line} {kind}")
