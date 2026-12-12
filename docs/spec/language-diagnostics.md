@@ -880,8 +880,10 @@ differs from what it appears to say, most of them listed by id itself in the `qc
   `PF_precache_model` in `WinQuake/pr_cmds.c` loads it with `sv.models[i] = Mod_ForName (s, true);`,
   and `Mod_LoadModel` in `WinQuake/model.c` then gives `Sys_Error ("Mod_NumForName: %s not found",
   mod->name)`; a missing sound only prints `Con_Printf ("Couldn't load %s\n", namebuffer)` in
-  `S_LoadSound`. So Play refuses a missing model, naming the precache call, and says each missing
-  sound in the console once the game starts.
+  `S_LoadSound`. That stop comes only when the call runs, as when a map spawns the entity whose
+  spawn function precaches the model, so Play still starts; a Play that fails naming a missing file
+  says the precache call that asks for it, and each missing sound is said in the console once the
+  game starts.
 
 ## QCD-8 Preprocessor errors
 

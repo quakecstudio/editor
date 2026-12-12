@@ -826,11 +826,10 @@ fn a_reload_measures_from_the_save_once() {
 }
 
 // spec QCD-7.123: a model or sound precached by a literal that is in neither the project nor
-// the game is a W0327 warning at the call once the game is known; Play refuses a missing model,
-// naming the call, before it builds a run root or starts anything, and a missing sound alone
-// lets Play go on
+// the game is a W0327 warning at the call once the game is known; Play still starts, and a Play
+// that fails naming such a file says the call that precaches it
 #[test]
-fn a_precached_file_the_game_lacks_is_said_before_play() {
+fn a_precached_file_the_game_lacks_is_warned_and_named_when_play_fails() {
     use crate::preview::{PreviewConfig, PreviewError};
     let dir = std::env::temp_dir().join(format!("qs-wb-precached-{}", std::process::id()));
     let _gone = std::fs::remove_dir_all(&dir);
@@ -876,44 +875,64 @@ fn a_precached_file_the_game_lacks_is_said_before_play() {
         warned(&workbench),
         ["6: sound/gone.wav is in neither the project nor the game"]
     );
-    let mut preview = Preview::with_embedded(
-        PreviewConfig {
-            host: Some(dir.join("no-host")),
-            app: PathBuf::from("/nowhere/app"),
-            game: Some(game),
-            extra: Vec::new(),
-        },
-        Box::new(Window {
-            shows: false,
-            counts: std::rc::Rc::default(),
-            seen: std::rc::Rc::default(),
-        }),
-    );
+    // The game in the app's window, which stops as id's does on a model it cannot load.
+    let failing = |why: &str| {
+        Preview::with_embedded(
+            PreviewConfig {
+                host: Some(dir.join("no-host")),
+                app: PathBuf::from("/nowhere/app"),
+                game: Some(game.clone()),
+                extra: Vec::new(),
+            },
+            Box::new(Stops(why.to_owned())),
+        )
+    };
+    let mut preview = failing("the window is closed");
     let error = preview
         .play(&mut workbench, None, crate::GameOptions::default())
         .unwrap_err();
     assert!(
         matches!(error, PreviewError::Launch(_)),
-        "a sound alone: {error}"
+        "a failure that names no missing file is as it was: {error}"
     );
 
     let lacking = format!("{kept}precache_model (\"progs/sight.spr\");\n");
     std::fs::write(project.join("world.qc"), world(&lacking)).unwrap();
     workbench.open_project(&project).unwrap();
     assert_eq!(warned(&workbench).len(), 2, "{:?}", warned(&workbench));
+    let mut preview = failing("client: Model progs/sight.spr not found");
     let error = preview
         .play(&mut workbench, None, crate::GameOptions::default())
         .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "progs/sight.spr is in neither the project nor the game: the game stops when \
-         world.qc:6 precaches it"
+        "the game did not start: client: Model progs/sight.spr not found: world.qc:6 \
+         precaches progs/sight.spr, which is in neither the project nor the game"
     );
     let said: Vec<_> = preview.console().map(|line| line.text.clone()).collect();
     assert!(
         said.iter().any(|line| line.contains("world.qc:6")),
         "{said:?}"
     );
+}
+
+/// A game in the app's window that stops as it starts, saying why.
+struct Stops(String);
+
+impl qs_engine::EmbeddedHost for Stops {
+    fn shows(&self) -> bool {
+        true
+    }
+
+    fn start(
+        &mut self,
+        _spec: &qs_engine::LaunchSpec,
+        _client_name: &str,
+    ) -> Result<Client, qs_engine::LaunchError> {
+        Err(qs_engine::LaunchError::Embedded(self.0.clone()))
+    }
+
+    fn stop(&mut self) {}
 }
 
 /// A project at `<dir>/project` whose `world.qc` is `defs` and a `worldspawn`, its `progs.src`

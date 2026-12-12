@@ -432,6 +432,8 @@ pub struct Workbench<L> {
     module: Option<String>,
     /// The base folder of the game Play plays, whose files precaches are looked up in (L-151).
     game_base: Option<PathBuf>,
+    /// That game's search path, kept while the game and the project's add-on stay the same.
+    search_path: Option<precaches::GameSearchPath>,
     /// What the last `paths.open` opened, until the window takes it.
     opened_paths: Option<open_paths::PathsOpened>,
     /// The issues `map.logic_issues` last found, which `map.issues` lists (FIRE-5.3).
@@ -493,6 +495,7 @@ impl<L: Loader> Workbench<L> {
             profile: None,
             module: None,
             game_base: None,
+            search_path: None,
             opened_paths: None,
             logic: map_logic::LogicFound::default(),
             playable: map_playable::PlayFound::default(),

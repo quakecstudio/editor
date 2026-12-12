@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use qc_engines::Engine;
-use qc_ide::ModuleBuild;
+use qc_ide::{ModuleBuild, Precached};
 use qc_progs::Game;
 use qc_project::Loader;
 use qs_engine::{
@@ -151,10 +151,12 @@ pub enum PreviewError {
     Build(WorkbenchError),
     /// The project built no program, so there is nothing to play.
     NothingBuilt(Vec<ModuleBuilt>),
-    /// A model the program precaches is in neither the project nor the game, so the game would
-    /// stop as it loads (QCD-7.123): the file and where it is precached, `defs.qc:12`.
-    MissingModel {
-        /// The model's file.
+    /// Play failed on a file the program precaches that is in neither the project nor the game
+    /// (QCD-7.123, L-151): the failure, the file and where it is precached, `defs.qc:12`.
+    Precached {
+        /// The failure, which names the file.
+        failure: Box<PreviewError>,
+        /// The file.
         file: String,
         /// Where the call that precaches it is.
         at: String,
@@ -225,10 +227,9 @@ impl core::fmt::Display for PreviewError {
                     "the project built no program ({failed} modules with errors)"
                 )
             }
-            Self::MissingModel { file, at } => write!(
+            Self::Precached { failure, file, at } => write!(
                 f,
-                "{file} is in neither the project nor the game: the game stops when {at} \
-                 precaches it"
+                "{failure}: {at} precaches {file}, which is in neither the project nor the game"
             ),
             Self::OutsideBuild(path) => write!(
                 f,
@@ -349,9 +350,10 @@ pub struct Preview {
     /// What the reload held back would reset, from the host's dry run (BRIDGE-4.11, P3-10):
     /// each value lost, as `kind name: reason`. Empty when no reload waits.
     would_reset: Vec<String>,
-    /// What the console says of the sounds the game will not find once the game Play starts
-    /// has cleared it (QCD-7.123).
-    sounds_missing: Vec<String>,
+    /// The precached files the last build found in neither the project nor the game
+    /// (QCD-7.123): a failure that names one is said with the call that precaches it, and the
+    /// sounds, which the game plays on without, are said in the console once Play starts.
+    missing: Vec<(Precached, MissingFileFound)>,
     /// The classname of the edict a click in the game's window picked, for the shell to open
     /// its spawn function (P3-15).
     picked: Option<String>,
@@ -394,7 +396,7 @@ impl Preview {
             entities: Entities::new(),
             picked: None,
             would_reset: Vec::new(),
-            sounds_missing: Vec::new(),
+            missing: Vec::new(),
             pending: Vec::new(),
             debugger: Debugger::new(),
             dock: (None, None),
@@ -791,40 +793,49 @@ impl Preview {
         self.play_built(built, map, GameStart::Running, game)
     }
 
-    /// Builds the open project to play, its error said in the window (L-150): refused when a
-    /// model it precaches is in neither the project nor the game, which would stop the game as
-    /// it loads (QCD-7.123), and with each such sound said in the console after.
+    /// Builds the open project to play, its error said in the window (L-150), and keeps the
+    /// files it precaches that are in neither the project nor the game (QCD-7.123). id's engine
+    /// stops only when a missing model's precache runs, so Play still starts.
     pub(crate) fn checked_build<L: Loader>(
         &mut self,
         workbench: &mut Workbench<L>,
     ) -> Result<BuiltProgram, PreviewError> {
         workbench.set_game_base(self.game_base_path());
-        self.sounds_missing.clear();
+        self.missing.clear();
         let built = workbench.built_program();
         let built = self.noted(built)?;
-        let missing = workbench.missing_files();
-        for file in &missing {
+        for file in workbench.missing_files() {
             let at = file.at(&built.project);
-            match file.kind {
-                qc_ide::Precached::Model => {
-                    let refused = Err(PreviewError::MissingModel {
-                        file: file.file.clone(),
-                        at,
-                    });
-                    return self.noted(refused);
-                }
-                qc_ide::Precached::Sound => self.sounds_missing.push(format!(
-                    "{} is in neither the project nor the game: {at} precaches it",
-                    file.file
-                )),
-            }
+            self.missing.push((
+                file.kind,
+                MissingFileFound {
+                    file: file.file,
+                    at,
+                },
+            ));
         }
         Ok(built)
     }
 
     /// `result`, its error said on the toolbar and in the console first (L-150): a Play that
-    /// fails shows why in the window, whoever asked for it.
+    /// fails shows why in the window, whoever asked for it, and with the call that precaches
+    /// the file when the failure names one the game lacks (L-151).
     fn noted<T>(&mut self, result: Result<T, PreviewError>) -> Result<T, PreviewError> {
+        let result = result.map_err(|failure| {
+            let named = failure.to_string();
+            let Some((_, found)) = self
+                .missing
+                .iter()
+                .find(|(_, found)| named.contains(&found.file))
+            else {
+                return failure;
+            };
+            PreviewError::Precached {
+                failure: Box::new(failure),
+                file: found.file.clone(),
+                at: found.at.clone(),
+            }
+        });
         if let Err(error) = &result {
             let said = format!("Play failed: {error}");
             self.push_line(&said, "error");
@@ -931,7 +942,18 @@ impl Preview {
         };
         self.status = Some(format!("Playing {mod_name}"));
         self.console.clear();
-        for said in std::mem::take(&mut self.sounds_missing) {
+        let sounds: Vec<String> = self
+            .missing
+            .iter()
+            .filter(|(kind, _)| *kind == Precached::Sound)
+            .map(|(_, found)| {
+                format!(
+                    "{} is in neither the project nor the game: {} precaches it",
+                    found.file, found.at
+                )
+            })
+            .collect();
+        for said in sounds {
             self.push_line(&said, "warning");
         }
         self.set_breakpoints();

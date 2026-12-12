@@ -13,6 +13,16 @@ use qs_vfs::{StdFs, Vfs};
 
 use crate::{Location, Problem, Workbench};
 
+/// The game's search path precached files are looked up on, with the engine's words that
+/// opened it.
+#[derive(Debug)]
+pub(crate) struct GameSearchPath {
+    /// `-basedir` and, for an add-on, `-game`, as the engine is given them.
+    words: Vec<String>,
+    /// The search path they open.
+    vfs: Vfs<StdFs>,
+}
+
 /// A precache whose file neither the project nor the game has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MissingFile {
@@ -45,8 +55,19 @@ impl<L: Loader> Workbench<L> {
         if let Some(add_on) = self.host.project_base() {
             words.extend(["-game".to_owned(), add_on.to_owned()]);
         }
-        let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        let Ok(game) = Vfs::new(StdFs, &words, ".") else {
+        let precaches = self.host.precaches();
+        // The search path is read once per game and add-on, not at every edit: opening it
+        // reads each archive's directory.
+        if self
+            .search_path
+            .as_ref()
+            .is_none_or(|files| files.words != words)
+        {
+            self.search_path = Vfs::new(StdFs, &words, ".")
+                .ok()
+                .map(|vfs| GameSearchPath { words, vfs });
+        }
+        let Some(GameSearchPath { vfs: game, .. }) = &self.search_path else {
             return Vec::new();
         };
         let mut missing = Vec::new();
@@ -55,7 +76,7 @@ impl<L: Loader> Workbench<L> {
             span,
             kind,
             name,
-        } in self.host.precaches()
+        } in precaches
         {
             let file = kind.file(&name);
             if root.join(&file).is_file() || game.find(file.as_bytes()).is_some() {
@@ -79,15 +100,16 @@ impl<L: Loader> Workbench<L> {
         missing
     }
 
-    /// The project's problems: the analysis's, then the precached files the game will not
-    /// find, each file's in source order.
+    /// The project's problems by file: in each, the analysis's, then the precached files the
+    /// game will not find.
     pub(crate) fn all_problems(&mut self) -> Vec<Problem> {
         let mut problems = crate::problems(&mut self.host);
         self.add_missing_files(&mut problems);
         problems
     }
 
-    /// `problems` with the precached files the game will not find put among them.
+    /// `problems` with the precached files the game will not find put after the other
+    /// problems of their files; the sort keeps each file's order.
     pub(crate) fn add_missing_files(&mut self, problems: &mut Vec<Problem>) {
         let missing = self.missing_files();
         if missing.is_empty() {
