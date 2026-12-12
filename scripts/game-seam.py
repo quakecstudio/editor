@@ -194,7 +194,7 @@ def scan(root):
     for line in run.stdout.splitlines():
         hit = json.loads(line)
         span = hit["range"]["byteOffset"]
-        hits.append((hit["ruleId"].rsplit("-", 1)[0], hit["file"],
+        hits.append((hit["ruleId"].rsplit("-", 1)[0], pathlib.PurePath(hit["file"]).as_posix(),
                      hit["range"]["start"]["line"] + 1, (span["start"], span["end"]),
                      hit["text"]))
     test_files = [module_path(file, re.search(r"\bmod (\w+)", text).group(1))
@@ -225,9 +225,9 @@ def variants(root):
             continue
         bodies = {}
         for source in sorted((root / "crates" / crate / "src").rglob("*.rs")):
-            body = re.search(rf"\benum {name}\b[^{{]*\{{\n(.*?)\n\}}", source.read_text(), re.S)
+            body = re.search(rf"\benum {name}\b[^{{]*\{{\n(.*?)\n\}}", source.read_text(encoding="utf-8"), re.S)
             if body:
-                bodies[str(source.relative_to(root))] = body.group(1)
+                bodies[source.relative_to(root).as_posix()] = body.group(1)
         declared = DECLARED_IN.get((crate, name))
         if declared is None and len(bodies) != 1:
             sys.exit(f"{crate} declares {len(bodies)} enums {name}: name one in DECLARED_IN")
@@ -260,28 +260,28 @@ def innermost(spans, file, at):
 class Inventory:
     def __init__(self, root):
         self.root = root
-        self.layers = tomllib.loads((root / "layers.toml").read_text())["crates"]
+        self.layers = tomllib.loads((root / "layers.toml").read_text(encoding="utf-8"))["crates"]
         self.variants = variants(root)
         self.crates = {}
 
     def crate(self, file):
         top = "/".join(file.split("/")[:2])
         if top not in self.crates:
-            manifest = tomllib.loads((self.root / top / "Cargo.toml").read_text())
+            manifest = tomllib.loads((self.root / top / "Cargo.toml").read_text(encoding="utf-8"))
             self.crates[top] = manifest["package"]["name"]
         return self.crates[top]
 
     @functools.cache
     def aliases(self, file):
         """The names `file`'s `use` declarations give types, `use a::Game as GameKind`."""
-        text = (self.root / file).read_text()
+        text = (self.root / file).read_text(encoding="utf-8")
         return {alias: name for block in re.findall(r"\buse [^;]*;", text)
                 for name, alias in re.findall(r"\b(\w+) as (\w+)\b", block)}
 
     @functools.cache
     def imports(self, file):
         """The crate each type name `file`'s `use` declarations bring in comes from."""
-        text = (self.root / file).read_text()
+        text = (self.root / file).read_text(encoding="utf-8")
         found = {}
         for root, rest in re.findall(r"\buse (\w+)::([^;]*);", text):
             home = root.replace("_", "-")
@@ -296,7 +296,7 @@ class Inventory:
         """The names of the enums `crate` declares."""
         top = next(t for t, name in self.crates.items() if name == crate)
         return {name for source in (self.root / top / "src").rglob("*.rs")
-                for name in re.findall(r"\benum (\w+)", source.read_text())}
+                for name in re.findall(r"\benum (\w+)", source.read_text(encoding="utf-8"))}
 
     def types_in(self, text, owner, file):
         """The game types whose variants `text` names, `Self::` as `owner`'s. A path through a
@@ -329,7 +329,7 @@ class Inventory:
     def declares_other(self, file, key):
         """Whether `file` declares an enum of `key`'s name that is not the game type."""
         declared = DECLARED_IN.get(key)
-        text = (self.root / file).read_text()
+        text = (self.root / file).read_text(encoding="utf-8")
         return declared is not None and file != declared and re.search(
             rf"\benum {key[1]}\b", text) is not None
 
@@ -358,7 +358,7 @@ class Inventory:
         if crate in declarers:
             return crate
         top = next(t for t, name in self.crates.items() if name == crate)
-        manifest = (self.root / top / "Cargo.toml").read_text()
+        manifest = (self.root / top / "Cargo.toml").read_text(encoding="utf-8")
         return next((d for d in declarers if re.search(rf"^{d}\s*=", manifest, re.M)), None)
 
     @staticmethod
