@@ -229,6 +229,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+      # xtask's conventions test, run on both paths, runs scripts/game-seam.py, which needs
+      # Python 3.11 or later and reads the code with ast-grep.
+      - uses: actions/setup-python@v7.1.0
+        if: env.CI_PATH == 'light' || github.event_name != 'push'
+        with:
+          python-version: "3.12"
+      - name: Install ast-grep for the conventions test
+        if: env.CI_PATH == 'light' || github.event_name != 'push'
+        run: python -m pip install ast-grep-cli==0.51.3
       # A push to main only fills the caches: the tests passed on the pull request.
       - if: env.CI_PATH == 'full' && github.event_name != 'push'
         run: cargo nextest run --locked --workspace --all-features
