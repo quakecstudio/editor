@@ -122,7 +122,7 @@ fn connected() -> Client {
 }
 
 fn h2(c: &Client) -> &Hexen2 {
-    c.hexen2_state().unwrap()
+    c.game_state().hexen2().unwrap()
 }
 
 fn prints(events: &[Event]) -> Vec<Vec<u8>> {
@@ -1030,11 +1030,15 @@ fn hexen2_view_plaque_music_and_intermission() {
     assert_eq!(h2(&oem).intermission().unwrap().message_index.index(), 391);
     // H2-18.2: a client for the same server is Hexen II's of the same edition.
     let again = oem.for_same_server();
-    assert_eq!(again.hexen2_state().unwrap().edition(), Hexen2Edition::Oem);
+    assert_eq!(
+        again.game_state().hexen2().unwrap().edition(),
+        Hexen2Edition::Oem
+    );
     assert!(
         Client::new(oem.game())
             .for_same_server()
-            .hexen2_state()
+            .game_state()
+            .hexen2()
             .is_none()
     );
 }

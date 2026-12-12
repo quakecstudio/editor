@@ -484,7 +484,7 @@ impl Viewer {
         let read = if self.connection() == Connection::Disconnected {
             // H2-27.11: with no server the client reads nothing.
             Ok(Vec::new())
-        } else if self.client.quake_world_state().is_some() {
+        } else if self.client.game_state().quake_world().is_some() {
             // QW-26: a demo being recorded by the client, or one played in its server's place.
             self.demos
                 .frame_quakeworld(
@@ -1194,7 +1194,8 @@ impl Viewer {
                     self.audio.follow_settings(self.game.world());
                     let midi = self
                         .client
-                        .hexen2_state()
+                        .game_state()
+                        .hexen2()
                         .map_or_default(|hexen2| hexen2.midi_name().to_vec());
                     self.audio.restart_music(self.client.cdtrack(), &midi);
                 }

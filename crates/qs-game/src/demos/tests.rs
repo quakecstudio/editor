@@ -1212,11 +1212,14 @@ fn the_mission_packs_t9_is_its_intro() {
         let playing = host.demos.playing.as_ref().unwrap();
         assert_eq!(playing.intro, intro, "{line} with {pack:?}");
         host.demos.show_intro(&mut host.client);
-        assert_eq!(host.client.hexen2_state().unwrap().intro(), intro);
+        assert_eq!(host.client.game_state().hexen2().unwrap().intro(), intro);
         host.starts_playing();
         host.say("stopdemo");
         host.demos.show_intro(&mut host.client);
-        assert_eq!(host.client.hexen2_state().unwrap().intro(), Intro::Absent);
+        assert_eq!(
+            host.client.game_state().hexen2().unwrap().intro(),
+            Intro::Absent
+        );
         host.game.frame(FRAME);
         let commands = host.game.world_mut().take_client_commands();
         assert_eq!(

@@ -32,8 +32,8 @@ impl Client {
     /// Quake's protocol.
     #[must_use]
     pub fn remote_screenshot_wanted(&self) -> bool {
-        self.quake_world
-            .as_deref()
+        self.state
+            .quake_world()
             .is_some_and(|qw| qw.upload.is_none() && qw.stage != Stage::Connected)
     }
 
@@ -41,7 +41,7 @@ impl Client {
     /// upload in progress and its first chunk goes, `CL_NextUpload`.
     pub fn start_upload(&mut self, data: Vec<u8>) -> Vec<Event> {
         let developer = self.screen_settings.developer != 0.0;
-        let Some(qw) = self.quake_world.as_deref_mut() else {
+        let Some(qw) = self.state.quake_world_mut() else {
             return Vec::new();
         };
         if qw.stage == Stage::Connected {
@@ -64,7 +64,7 @@ impl Client {
     /// with `developer`.
     pub fn next_upload(&mut self) -> Vec<Event> {
         let developer = self.screen_settings.developer != 0.0;
-        let Some(qw) = self.quake_world.as_deref_mut() else {
+        let Some(qw) = self.state.quake_world_mut() else {
             return Vec::new();
         };
         let Some(upload) = &mut qw.upload else {
@@ -105,7 +105,7 @@ impl Client {
 
     /// `stopul`, `CL_StopUpload` (QW-18.6): the upload forgotten.
     pub fn stop_upload(&mut self) {
-        if let Some(qw) = self.quake_world.as_deref_mut() {
+        if let Some(qw) = self.state.quake_world_mut() {
             qw.upload = None;
         }
     }

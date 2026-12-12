@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use qs_client::{
     Client, Demo, DemoError, DemoFrameError, DemoPace, DemoRecorder, DemoState, DemoTrack, Event,
-    Hexen2, Intro, Models, ParseError, QuakeWorldDemo, Random,
+    GameState, GameStateError, Hexen2, Intro, Models, ParseError, QuakeWorldDemo, Random,
 };
 use qs_sim::ClientCommand;
 use qs_vfs::MissionPack;
@@ -273,15 +273,13 @@ impl Demos {
     /// client command is not this module's.
     pub(crate) fn command(&mut self, command: &ClientCommand, host: &mut DemoHost<'_>) -> Started {
         // QW-26: a QuakeWorld client records and stops its own demos.
-        let quake_world = host.client.quake_world_state().is_some();
+        let quake_world = host.client.game_state().quake_world().is_some();
         match command {
             ClientCommand::Record(words) if quake_world => {
-                let events = host.client.record_quakeworld(words);
-                Self::print(&events, host.game);
+                Self::print_quake_world(host.client.record_quakeworld(words), host.game);
             }
             ClientCommand::ReRecord(words) if quake_world => {
-                let events = host.client.rerecord_quakeworld(words);
-                Self::print(&events, host.game);
+                Self::print_quake_world(host.client.rerecord_quakeworld(words), host.game);
             }
             ClientCommand::StopDemo if quake_world => {
                 let events = host.client.stop_quakeworld_recording();
@@ -341,6 +339,14 @@ impl Demos {
             if let Event::Print(text) = event {
                 game.console_line(&String::from_utf8_lossy(text));
             }
+        }
+    }
+
+    /// What a QuakeWorld demo command printed, or why the client could not run it.
+    fn print_quake_world(events: Result<Vec<Event>, GameStateError>, game: &mut Game) {
+        match events {
+            Ok(events) => Self::print(&events, game),
+            Err(error) => game.console_line(&format!("ERROR: {error}\n")),
         }
     }
 
@@ -445,7 +451,7 @@ impl Demos {
     ///
     /// Implements CLIENT-10.8 and CLIENT-10.9.
     fn play(&mut self, words: &[Vec<u8>], pace: DemoPace, host: &mut DemoHost<'_>) -> Started {
-        let quake_world = host.client.quake_world_state().is_some();
+        let quake_world = host.client.game_state().quake_world().is_some();
         if words.len() != PLAY_WORDS {
             host.game.console_line(match (pace, quake_world) {
                 (DemoPace::Timed, false) => "playdemo <demoname> : plays a demo\n",
@@ -505,7 +511,7 @@ impl Demos {
         };
         self.forcetrack = demo.forcetrack();
         // H2-24.6: with the mission pack, `t9` as typed is its intro.
-        let intro = match host.client.hexen2_state().map(Hexen2::mission_pack) {
+        let intro = match host.client.game_state().hexen2().map(Hexen2::mission_pack) {
             Some(MissionPack::Present) if word(words, 1).eq_ignore_ascii_case(INTRO_DEMO) => {
                 Intro::Playing
             }
@@ -655,16 +661,30 @@ impl Demos {
                     match &playing.demo {
                         // H2-18: a Hexen II client stays one, of its edition.
                         Played::Quake(_) => {
-                            *client = match client.hexen2_state() {
-                                Some(h2) => Client::hexen2(h2.edition(), h2.mission_pack()),
-                                None => Client::new(client.game()),
+                            *client = match client.game_state() {
+                                GameState::Hexen2(h2) => {
+                                    Client::hexen2(h2.edition(), h2.mission_pack())
+                                }
+                                GameState::Quake | GameState::QuakeWorld(_) => {
+                                    Client::new(client.game())
+                                }
                             };
                         }
                         // QW-26.5: a QuakeWorld client of its own reads the demo from its
                         // serverdata.
                         Played::QuakeWorld(demo) => {
                             *client = client.for_same_server();
-                            client.play_quakeworld_demo(demo.clone(), playing.pace);
+                            if let Err(error) =
+                                client.play_quakeworld_demo(demo.clone(), playing.pace)
+                            {
+                                game.console_line(&format!("ERROR: {error}\n"));
+                                // The level stays, played as a game, as when no demo runs.
+                                self.next = None;
+                                self.playing = None;
+                                self.resume = None;
+                                self.showing = Showing::Game;
+                                return;
+                            }
                         }
                     }
                     playing.stage = Stage::Playing;

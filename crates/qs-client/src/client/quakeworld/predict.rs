@@ -260,7 +260,7 @@ impl Client {
         let life = self.life();
         let (paused, intermission) = (self.paused, self.intermission);
         let viewangles = self.viewangles;
-        let Some(qw) = self.quake_world.as_deref_mut() else {
+        let Some(qw) = self.state.quake_world_mut() else {
             return Ok(());
         };
         if paused {

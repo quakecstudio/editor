@@ -251,7 +251,14 @@ fn hexen2_sunstaff_draws_beams_trail_and_ends() {
         drawn(&c, "models/stsunsf4.mdl")[0].looks.unwrap().scale,
         150
     );
-    assert!(!c.hexen2_state().unwrap().particles.active().is_empty());
+    assert!(
+        !c.game_state()
+            .hexen2()
+            .unwrap()
+            .particles
+            .active()
+            .is_empty()
+    );
 }
 
 // spec H2-21.7: the ice chunks start "(int)(cl.time*40)%30" units along

@@ -10,7 +10,7 @@
 
 use qc_vm::convert::{double_to_int, int_to_float};
 
-use super::super::{Client, EntitySlot, ModelIndex};
+use super::super::{Client, EntitySlot, GameState, ModelIndex};
 use super::{Hexen2, StreamKind};
 use crate::models::Random;
 use crate::particles::hexen2::{normalize_fast, q_sqrt};
@@ -105,11 +105,11 @@ impl Client {
     /// drawn as entities every 30 units, at most 128 a frame; the sunstaff's trail and ends.
     /// Returns how many it drew.
     pub(in crate::client) fn update_streams_hexen2(&mut self, rand: &mut dyn Random) -> usize {
-        let Some(mut h2) = self.hexen2.take() else {
+        let Some(mut h2) = self.state.take_hexen2() else {
             return 0;
         };
         let count = self.run_streams(&mut h2, rand);
-        self.hexen2 = Some(h2);
+        self.state = GameState::Hexen2(h2);
         count
     }
 

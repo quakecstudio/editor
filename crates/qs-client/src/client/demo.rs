@@ -487,7 +487,7 @@ impl Client {
     pub fn stop_playback(&mut self) {
         self.playback = None;
         // QW-26.5: QuakeWorld's `CL_StopPlayback`.
-        if let Some(qw) = self.quake_world.as_deref_mut() {
+        if let Some(qw) = self.state.quake_world_mut() {
             qw.stop_playback();
         }
     }
@@ -567,7 +567,7 @@ impl Client {
         rand: &mut dyn Random,
     ) -> Result<Vec<Event>, ParseError> {
         // QW-14.9: a QuakeWorld client records no Quake demo.
-        if self.quake_world.is_some() {
+        if self.state.quake_world().is_some() {
             return self.frame(frametime, packets, models, rand);
         }
         self.screen_error()?;

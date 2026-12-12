@@ -385,5 +385,5 @@ fn a_stray_chunk_with_no_list_names_no_type() {
 }
 
 fn qw_mut(client: &mut Client) -> &mut super::QuakeWorld {
-    client.qw_mut()
+    client.qw_mut().unwrap()
 }

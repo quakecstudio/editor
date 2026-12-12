@@ -40,12 +40,12 @@ pub use client::{
     CLIENT_TENT_SOUNDS, Chunks, Client, ClientEffect, ClientLimits, DEMO_MAX_MESSAGE,
     DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame, DemoFrameError, DemoMessage,
     DemoPace, DemoRecorder, DemoState, DemoTrack, DynamicLightSettings, EffectEntity,
-    EffectEntityId, EffectRun, Event, ExtraLights, FlashWay, H2_MAX_MODELS, H2_MAX_SOUNDS,
-    H2_MAX_STATIC_ENTITIES, Hexen2, Hexen2Entity, Hud, IntermissionScreen, Intro, LerpSettings,
-    LightColors, Looks, MissionPack, MissionPacks, ModelIndex, ParseError, PlayerNum,
-    QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH,
-    Score, Scores, SkinFault, SkinPic, SoundRef, SoundStart, Stage, Stream, StreamKind,
-    StreamOwner, StringLine, stat,
+    EffectEntityId, EffectRun, Event, ExtraLights, FlashWay, GameState, GameStateError,
+    H2_MAX_MODELS, H2_MAX_SOUNDS, H2_MAX_STATIC_ENTITIES, Hexen2, Hexen2Entity, Hud,
+    IntermissionScreen, Intro, LerpSettings, LightColors, Looks, MissionPack, MissionPacks,
+    ModelIndex, ParseError, PlayerNum, QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo,
+    QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH, Score, Scores, SkinFault, SkinPic, SoundRef,
+    SoundStart, Stage, Stream, StreamKind, StreamOwner, StringLine, stat,
 };
 pub use console::{
     CON_CURSOR_SPEED, CON_HISTORY, CON_MAX_LINE, CON_NUM_TIMES, CON_TEXTSIZE,

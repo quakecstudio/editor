@@ -200,7 +200,7 @@ impl Client {
     /// The client's `baseskin` (QW-25.2), which the host gives each frame. Nothing for a
     /// client of Quake's protocol.
     pub fn set_base_skin(&mut self, baseskin: &[u8]) {
-        if let Some(qw) = self.quake_world.as_deref_mut() {
+        if let Some(qw) = self.state.quake_world_mut() {
             baseskin.clone_into(&mut qw.baseskin);
         }
     }
@@ -209,7 +209,7 @@ impl Client {
     /// client of Quake's protocol.
     pub fn skins_command(&mut self, models: &mut dyn Models) -> Vec<Event> {
         let mut events = Vec::new();
-        if self.quake_world.is_some() {
+        if self.state.quake_world().is_some() {
             self.skins_quakeworld(models, &mut events);
             self.forward_server_commands(&events);
         }
@@ -220,7 +220,7 @@ impl Client {
     /// Nothing for a client of Quake's protocol.
     pub fn allskins_command(&mut self, words: &[Vec<u8>], models: &mut dyn Models) -> Vec<Event> {
         let mut events = Vec::new();
-        if self.quake_world.is_some() {
+        if self.state.quake_world().is_some() {
             let word = words.get(1).cloned().unwrap_or_default();
             self.allskins(&word, models, &mut events);
             self.forward_server_commands(&events);
@@ -231,9 +231,12 @@ impl Client {
     /// The string commands among `events` written on the reliable message, as id's console
     /// commands write them.
     fn forward_server_commands(&mut self, events: &[Event]) {
+        let Some(qw) = self.qw_mut() else {
+            return;
+        };
         for event in events {
             if let Event::ServerCommand(text) = event {
-                self.qw_mut().forward(text);
+                qw.forward(text);
             }
         }
     }
@@ -245,14 +248,18 @@ impl Client {
         models: &mut dyn Models,
         events: &mut Vec<Event>,
     ) {
-        word.clone_into(&mut self.qw_mut().skins.allskins);
+        if let Some(qw) = self.qw_mut() {
+            word.clone_into(&mut qw.skins.allskins);
+        }
         self.skins_quakeworld(models, events);
     }
 
     /// `Skin_Skins_f` (QW-25.4): the cache emptied and `Skin_NextDownload` from the first
     /// player.
     pub(super) fn skins_quakeworld(&mut self, models: &mut dyn Models, events: &mut Vec<Event>) {
-        let qw = self.qw_mut();
+        let Some(qw) = self.qw_mut() else {
+            return;
+        };
         qw.skins.cache.clear();
         qw.download.number = 0;
         qw.download.kind = DownloadType::Skin;
@@ -265,13 +272,18 @@ impl Client {
     /// named player's skin is read and forgotten, GLQuakeWorld's `sc->skin = NULL;`, and a
     /// client not yet active asks to begin.
     pub(super) fn skin_next_download(&mut self, models: &mut dyn Models, events: &mut Vec<Event>) {
-        let qw = self.qw_mut();
+        let Some(qw) = self.qw_mut() else {
+            return;
+        };
         if qw.download.number == 0 {
             events.push(Event::Print(b"Checking skins...\n".to_vec()));
         }
         qw.download.kind = DownloadType::Skin;
-        while self.qw_mut().download.number != MAX_CLIENTS {
-            let i = self.qw_mut().download.number;
+        while let Some(i) = self
+            .qw_mut()
+            .map(|qw| qw.download.number)
+            .filter(|&i| i != MAX_CLIENTS)
+        {
             if self.has_name(i) {
                 let found = self.skin_find(i, models, events);
                 // A full cache ran `Skin_Skins_f`, whose own `Skin_NextDownload` went through
@@ -279,12 +291,10 @@ impl Client {
                 let Found::At(at) = found else {
                     return;
                 };
-                if self.qw_mut().settings.noskins == 0.0 {
+                if self.qw_mut().is_some_and(|qw| qw.settings.noskins == 0.0) {
                     let name = self
                         .qw_mut()
-                        .skins
-                        .cache
-                        .get(at)
+                        .and_then(|qw| qw.skins.cache.get(at))
                         .map_or_default(|s| s.name.clone());
                     let file = format!("skins/{}.pcx", String::from_utf8_lossy(&name));
                     if self.check_or_download(&file, models, events) == Fetch::Started {
@@ -292,23 +302,33 @@ impl Client {
                     }
                 }
             }
-            let qw = self.qw_mut();
+            let Some(qw) = self.qw_mut() else {
+                return;
+            };
             qw.download.number = qw.download.number.saturating_add(1);
         }
-        self.qw_mut().download.kind = DownloadType::None;
+        if let Some(qw) = self.qw_mut() {
+            qw.download.kind = DownloadType::None;
+        }
         // "now load them in for real"
         for i in 0..MAX_CLIENTS {
             if !self.has_name(i) {
                 continue;
             }
-            if let Some(at) = self.qw_mut().players.get(i).and_then(|p| p.skin) {
+            if let Some(at) = self
+                .qw_mut()
+                .and_then(|qw| qw.players.get(i))
+                .and_then(|p| p.skin)
+            {
                 let _pic = self.skin_cache(at, models, events);
             }
-            if let Some(player) = self.qw_mut().players.get_mut(i) {
+            if let Some(player) = self.qw_mut().and_then(|qw| qw.players.get_mut(i)) {
                 player.skin = None;
             }
         }
-        let qw = self.qw_mut();
+        let Some(qw) = self.qw_mut() else {
+            return;
+        };
         if qw.stage != Stage::Active {
             // "get next signon phase"
             events.push(Event::ServerCommand(
@@ -327,14 +347,17 @@ impl Client {
     /// `Skin_Find (sc)` (QW-25.2): `allskins`, else the userinfo's `skin`, else `baseskin`,
     /// `base` for a name with `..` or starting with `.`, to its first `.`; the cache's skin of
     /// that name, compared whole with the cache's 15 characters, or a new one at its end; a
-    /// full cache is emptied and every skin found again, `Skin_Skins_f`.
+    /// full cache is emptied and every skin found again, `Skin_Skins_f`. Another game's
+    /// client has no skin cache: it finds nothing and reports the cache flushed.
     pub(super) fn skin_find(
         &mut self,
         i: usize,
         models: &mut dyn Models,
         events: &mut Vec<Event>,
     ) -> Found {
-        let qw = self.qw_mut();
+        let Some(qw) = self.qw_mut() else {
+            return Found::Flushed;
+        };
         let Some(player) = qw.players.get(i) else {
             return Found::Flushed;
         };
@@ -385,7 +408,7 @@ impl Client {
         models: &mut dyn Models,
         events: &mut Vec<Event>,
     ) -> Option<Arc<SkinPic>> {
-        let qw = self.qw_mut();
+        let qw = self.qw_mut()?;
         if qw.download.kind == DownloadType::Skin {
             // "use base until downloaded"
             return None;
@@ -453,7 +476,9 @@ impl Client {
         if !self.has_name(i) {
             return;
         }
-        let qw = self.qw_mut();
+        let Some(qw) = self.qw_mut() else {
+            return;
+        };
         let Some(player) = qw.players.get_mut(i) else {
             return;
         };
@@ -477,11 +502,17 @@ impl Client {
         if player.skin.is_none() {
             let _found = self.skin_find(i, models, events);
         }
-        let pic = match self.qw_mut().players.get(i).and_then(|p| p.skin) {
+        let pic = match self
+            .qw_mut()
+            .and_then(|qw| qw.players.get(i))
+            .and_then(|p| p.skin)
+        {
             Some(at) => self.skin_cache(at, models, events),
             None => None,
         };
-        let qw = self.qw_mut();
+        let Some(qw) = self.qw_mut() else {
+            return;
+        };
         qw.uploads = qw.uploads.wrapping_add(1);
         let texture = PlayerTexture {
             source: pic.map_or(SkinSource::Base, SkinSource::Pic),
@@ -503,7 +534,9 @@ impl Client {
         models: &mut dyn Models,
         events: &mut Vec<Event>,
     ) {
-        let qw = self.qw_mut();
+        let Some(qw) = self.qw_mut() else {
+            return;
+        };
         if qw.settings.nocolors != 0.0 || qw.players.get(i).is_none_or(|p| p.skin.is_some()) {
             return;
         }

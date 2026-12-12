@@ -171,7 +171,7 @@ impl Loaded {
     fn keep_client(&mut self, client: &mut Client) {
         if self.client_link == ClientLink::Kept {
             core::mem::swap(&mut self.client, client);
-            if let Some(check) = client.quake_world_state().map(QuakeWorld::map_check) {
+            if let Some(check) = client.game_state().quake_world().map(QuakeWorld::map_check) {
                 self.client.set_map_check(check);
             }
         }
@@ -234,7 +234,7 @@ impl Describer {
     /// The menus of the game `client` plays (MENU, H2-27): Hexen II's, with the big font's
     /// widths `M_Init` reads from `fontsize.lmp` or measures from the font, else Quake's.
     pub(crate) fn menu(&self, client: &Client) -> Menu {
-        let Some(hexen2) = client.hexen2_state() else {
+        let Some(hexen2) = client.game_state().hexen2() else {
             return Menu::new();
         };
         let font = self
@@ -903,8 +903,12 @@ impl Args {
             })
             .collect();
         let save = Hexen2Save { info, files };
-        let masks =
-            ObjectiveMasks::from(client.hexen2_state().map_or_default(Hexen2::mission_pack));
+        let masks = ObjectiveMasks::from(
+            client
+                .game_state()
+                .hexen2()
+                .map_or_default(Hexen2::mission_pack),
+        );
         let mut host = game.world().host_state();
         let map = match host.load_hexen2_game(&save, masks) {
             Ok(map) => map,
@@ -1478,11 +1482,9 @@ impl Args {
         // level that kept the last one's clients connects none (QW-22.4).
         let handshake = if spawned
             && client_link == ClientLink::Connected
-            && client.quake_world_state().is_some()
+            && client.game_state().quake_world().is_some()
         {
-            Loopback::FIRST
-                .handshake(game.world_mut(), &progs, &mut client)
-                .map_err(|e| Error::Load(e.to_string()))?
+            Loopback::FIRST.handshake(game.world_mut(), &progs, &mut client)?
         } else {
             Vec::new()
         };
@@ -1491,7 +1493,7 @@ impl Args {
         let events = match recorder {
             // QW-22.4: the kept client reads its slot's packets, and this one none.
             _ if client_link == ClientLink::Kept => Ok(Vec::new()),
-            _ if client.quake_world_state().is_some() => Loopback::FIRST.exchange(
+            _ if client.game_state().quake_world().is_some() => Loopback::FIRST.exchange(
                 game.world_mut(),
                 &mut client,
                 0.0,

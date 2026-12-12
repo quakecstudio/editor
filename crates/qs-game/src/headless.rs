@@ -1025,7 +1025,8 @@ impl Headless {
                     self.audio.follow_settings(self.game.world());
                     let midi = self
                         .client
-                        .hexen2_state()
+                        .game_state()
+                        .hexen2()
                         .map_or_default(|hexen2| hexen2.midi_name().to_vec());
                     self.audio.restart_music(self.client.cdtrack(), &midi);
                 }
@@ -1091,7 +1092,7 @@ impl Headless {
         self.game.take_printed();
         let seconds = frametime_f32(frametime);
         // QW-14.9: a QuakeWorld client runs its own frames, sending and reading its packets.
-        let read = if self.client.quake_world_state().is_some() {
+        let read = if self.client.game_state().quake_world().is_some() {
             // QW-26: a demo being recorded by the client, or one played in its server's place.
             self.demos
                 .frame_quakeworld(

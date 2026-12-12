@@ -35,13 +35,13 @@ use qs_sim::{BarCommand, UserCmd};
 use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::{
-    CLIENT_MAX_BEAMS, CLIENT_MAX_DLIGHTS, CLIENT_MAX_TEMP_ENTITIES, PARTICLE_DIRECTION_STEP,
-    PARTICLE_EXPLOSION_MARKER, SVC_CDTRACK, SVC_CENTERPRINT, SVC_CLIENTDATA, SVC_DAMAGE,
-    SVC_DISCONNECT, SVC_FOUNDSECRET, SVC_INTERMISSION, SVC_KILLEDMONSTER, SVC_LIGHTSTYLE, SVC_NOP,
-    SVC_PARTICLE, SVC_PRINT, SVC_SERVERINFO, SVC_SETANGLE, SVC_SETPAUSE, SVC_SETVIEW,
-    SVC_SIGNONNUM, SVC_SOUND, SVC_SPAWNBASELINE, SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND,
-    SVC_STOPSOUND, SVC_STUFFTEXT, SVC_TEMP_ENTITY, SVC_TIME, SVC_UPDATECOLORS, SVC_UPDATEFRAGS,
-    SVC_UPDATENAME, SVC_UPDATESTAT, SVC_VERSION,
+    CLIENT_MAX_BEAMS, CLIENT_MAX_DLIGHTS, CLIENT_MAX_TEMP_ENTITIES, GameState,
+    PARTICLE_DIRECTION_STEP, PARTICLE_EXPLOSION_MARKER, SVC_CDTRACK, SVC_CENTERPRINT,
+    SVC_CLIENTDATA, SVC_DAMAGE, SVC_DISCONNECT, SVC_FOUNDSECRET, SVC_INTERMISSION,
+    SVC_KILLEDMONSTER, SVC_LIGHTSTYLE, SVC_NOP, SVC_PARTICLE, SVC_PRINT, SVC_SERVERINFO,
+    SVC_SETANGLE, SVC_SETPAUSE, SVC_SETVIEW, SVC_SIGNONNUM, SVC_SOUND, SVC_SPAWNBASELINE,
+    SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STOPSOUND, SVC_STUFFTEXT, SVC_TEMP_ENTITY, SVC_TIME,
+    SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME, SVC_UPDATESTAT, SVC_VERSION,
 };
 use super::{
     CLIENT_MAX_EDICTS, Client, ClientLimits, Event, Footing, Hit, MissionPacks, ParseError,
@@ -793,46 +793,39 @@ impl Client {
     #[must_use]
     pub fn hexen2(edition: Hexen2Edition, mission_pack: MissionPack) -> Self {
         let mut client = Self::with_limits(MissionPacks::Standard, ClientLimits::HEXEN2);
-        client.hexen2 = Some(Box::new(Hexen2::new(edition, mission_pack)));
+        client.state = GameState::Hexen2(Box::new(Hexen2::new(edition, mission_pack)));
         client
     }
 
     /// The game it plays, by the state it holds.
     #[must_use]
     pub const fn progs_game(&self) -> qc_progs::Game {
-        if self.hexen2.is_some() {
-            qc_progs::Game::Hexen2
-        } else if self.quake_world.is_some() {
-            qc_progs::Game::QuakeWorld
-        } else {
-            qc_progs::Game::Quake
-        }
+        self.state.game()
     }
 
-    /// Its Hexen II state, `None` for a client of another game.
+    /// Its game's own state.
     #[must_use]
-    pub fn hexen2_state(&self) -> Option<&Hexen2> {
-        self.hexen2.as_deref()
+    pub const fn game_state(&self) -> &GameState {
+        &self.state
     }
 
     /// The font its console's text is in: Hexen II's for a Hexen II client (H2-24.7).
     #[must_use]
     pub const fn console_font(&self) -> crate::ConsoleFont {
-        if self.hexen2.is_some() {
-            crate::ConsoleFont::Hexen2
-        } else {
-            crate::ConsoleFont::Quake
+        match self.state {
+            GameState::Hexen2(_) => crate::ConsoleFont::Hexen2,
+            GameState::Quake | GameState::QuakeWorld(_) => crate::ConsoleFont::Quake,
         }
     }
 
     /// Its Hexen II state to change, `None` for a client of another game.
     pub fn hexen2_state_mut(&mut self) -> Option<&mut Hexen2> {
-        self.hexen2.as_deref_mut()
+        self.state.hexen2_mut()
     }
 
     /// Hexen II's status bar's settings (H2-23.8); nothing for another game's client.
     pub fn set_bar_settings(&mut self, settings: BarSettings) {
-        if let Some(hexen2) = self.hexen2.as_deref_mut() {
+        if let Some(hexen2) = self.state.hexen2_mut() {
             hexen2.set_bar_settings(settings);
         }
     }
@@ -842,7 +835,7 @@ impl Client {
     pub fn bar_command(&mut self, command: BarCommand, dest: KeyDest) -> BarOutcome {
         let viewsize = float_to_int(self.view_settings.viewsize);
         let (time, intermission) = (self.time, self.intermission);
-        self.hexen2.as_deref_mut().map_or_default(|hexen2| {
+        self.state.hexen2_mut().map_or_default(|hexen2| {
             hexen2.bar_command(command, (time, intermission), (viewsize, dest))
         })
     }
@@ -855,7 +848,7 @@ impl Client {
     /// sum truncated after each, then kept within 0 and 128. With no view model the last
     /// level stays; Quake's client has none.
     pub fn measure_light_level(&mut self, bsp: &Bsp<'_>, styles: StyleScale<'_>) {
-        let (Some(origin), Some(_)) = (self.view_model_origin, self.hexen2.as_deref()) else {
+        let (Some(origin), Some(_)) = (self.view_model_origin, self.state.hexen2()) else {
             return;
         };
         let mut ambient = light_point(bsp, styles, origin).max(VIEW_MODEL_LEAST_LIGHT);
@@ -892,7 +885,7 @@ impl Client {
     /// status bar sent since the last move, taken, into `cmd`.
     pub fn select_into(&mut self, cmd: &mut UserCmd) {
         cmd.light_level = self.light_level;
-        if let Some(selection) = self.hexen2.as_deref_mut().and_then(Hexen2::take_selection) {
+        if let Some(selection) = self.state.hexen2_mut().and_then(Hexen2::take_selection) {
             cmd.inventory = Some(selection);
         }
     }
@@ -914,11 +907,11 @@ impl Client {
         rand: &mut dyn Random,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
-        let Some(mut h2) = self.hexen2.take() else {
+        let Some(mut h2) = self.state.take_hexen2() else {
             return Ok(());
         };
         let read = self.read_hexen2_commands(&mut h2, bytes, models, rand, events);
-        self.hexen2 = Some(h2);
+        self.state = GameState::Hexen2(h2);
         read
     }
 

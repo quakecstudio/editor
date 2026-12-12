@@ -64,6 +64,7 @@ GAME_TYPES = {
     ("qs-client", "ParticleTexture"): "look",
     ("qs-client", "Link"): "look",
     ("qs-client", "ColorPoint"): "look",
+    ("qs-client", "GameState"): {"qs-game": "choice", "*": "look"},
     ("qs-render", "ModelGame"): "look",
     ("qs-render", "Turn"): "look",
     ("qs-render", "SkinUpload"): "look",
@@ -95,9 +96,9 @@ NOT_GAME_TYPES = {
 # Accessors that give one game's state, `None` or `false` under any other game, by the crate
 # that declares each: a call is a branch in that crate or one that depends on it.
 ACCESSORS = {
-    "hexen2_state": "qs-client", "hexen2_state_mut": "qs-client",
-    "quake_world_state": "qs-client", "hexen2": "qs-sim", "hexen2_mut": "qs-sim",
-    "quake_world": "qs-sim", "quake_world_mut": "qs-sim", "is_hexen2": ("qs-client", "qc-progs"),
+    "hexen2_state_mut": "qs-client", "hexen2": ("qs-sim", "qs-client"),
+    "hexen2_mut": ("qs-sim", "qs-client"), "quake_world": ("qs-sim", "qs-client"),
+    "quake_world_mut": ("qs-sim", "qs-client"), "is_hexen2": ("qs-client", "qc-progs"),
 }
 
 # Fields that hold one game's state, `None` under any other game, by the crate and struct
@@ -105,7 +106,6 @@ ACCESSORS = {
 # crate or one that depends on it uses the read as an `Option` (an `Option` method after it,
 # or `Some(..) =` before it).
 OPTION_FIELDS = {
-    ("qs-client", "Client"): ("hexen2", "quake_world"),
     ("qs-sim", "SpawnParms"): ("quakeworld",),
     ("qs-bots", "Body"): ("hexen2",),
 }

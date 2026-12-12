@@ -196,7 +196,7 @@ impl Client {
     /// `com_basedir` (QW-24.6), which the host gives; the game directory is `qw` again, as
     /// `COM_InitFilesystem` leaves it. Nothing for a client of Quake's protocol.
     pub fn set_files(&mut self, files: Files, basedir: &str) {
-        if let Some(qw) = self.quake_world.as_deref_mut() {
+        if let Some(qw) = self.state.quake_world_mut() {
             qw.gamedir = GameDir::under(files, basedir);
         }
     }
@@ -205,7 +205,7 @@ impl Client {
     /// `if (cls.download)` (QW-24.5); `None` while none is.
     #[must_use]
     pub fn download_progress(&self) -> Option<(&str, i32)> {
-        let qw = self.quake_world.as_deref()?;
+        let qw = self.state.quake_world()?;
         qw.download
             .is_open()
             .then_some((qw.download.name.as_str(), qw.download.percent))
@@ -222,7 +222,9 @@ impl Client {
         stuffed: &mut Vec<u8>,
     ) {
         let dir = String::from_utf8_lossy(dir).into_owned();
-        let qw = self.qw_mut();
+        let Some(qw) = self.qw_mut() else {
+            return;
+        };
         let new = !qw.gamedir.file.eq_ignore_ascii_case(&dir);
         if new {
             events.push(Event::WriteConfiguration);
@@ -258,7 +260,9 @@ impl Client {
         if models.load(filename).is_some() {
             return Fetch::Here;
         }
-        let qw = self.qw_mut();
+        let Some(qw) = self.qw_mut() else {
+            return Fetch::Here;
+        };
         // QW-26.2: "`ZOID - can't download when recording`", naming the download before.
         if qw.demos.recording() {
             events.push(Event::Print(
@@ -287,7 +291,9 @@ impl Client {
     /// from the one it is at checked under `sound/`, stopping at one that starts a download;
     /// with every one there, the model list asked for.
     pub(super) fn sound_next_download(&mut self, models: &mut dyn Models, events: &mut Vec<Event>) {
-        let qw = self.qw_mut();
+        let Some(qw) = self.qw_mut() else {
+            return;
+        };
         if qw.download.number == 0 {
             events.push(Event::Print(b"Checking sounds...\n".to_vec()));
             qw.download.number = 1;
@@ -299,7 +305,9 @@ impl Client {
             }
             self.next_entry();
         }
-        events.push(self.qw_mut().list_command("modellist", 0));
+        if let Some(qw) = self.qw_mut() {
+            events.push(qw.list_command("modellist", 0));
+        }
     }
 
     /// `Model_NextDownload` (QW-24.3): "`Checking models...`" at the list's start, each model
@@ -312,7 +320,7 @@ impl Client {
         models: &mut dyn Models,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
-        let qw = self.qw_mut();
+        let qw = self.qw_reading()?;
         if qw.download.number == 0 {
             events.push(Event::Print(b"Checking models...\n".to_vec()));
             qw.download.number = 1;
@@ -339,7 +347,7 @@ impl Client {
         models: &mut dyn Models,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
-        let qw = self.qw_mut();
+        let qw = self.qw_reading()?;
         let listed = qw.model_names.len();
         let mut names: Vec<String> = qw.model_names.clone();
         names.extend(QuakeWorld::client_models().map(str::to_owned));
@@ -359,7 +367,7 @@ impl Client {
                     format!(
                         "You may need to download or purchase a {} client pack in order to play \
                          on this server.\n\n",
-                        self.qw_mut().gamedir.file
+                        self.qw_reading()?.gamedir.file
                     )
                     .into_bytes(),
                 ));
@@ -381,14 +389,16 @@ impl Client {
 
     /// The list entry `cls.downloadnumber` is at, counted from 1, `None` past the list's end.
     fn list_entry(&mut self, list: impl Fn(&QuakeWorld) -> &Vec<String>) -> Option<String> {
-        let qw = self.qw_mut();
+        let qw = self.qw_mut()?;
         let at = qw.download.number.checked_sub(1)?;
         list(qw).get(at).cloned()
     }
 
     /// `cls.downloadnumber++`.
     fn next_entry(&mut self) {
-        let qw = self.qw_mut();
+        let Some(qw) = self.qw_mut() else {
+            return;
+        };
         qw.download.number = qw.download.number.saturating_add(1);
     }
 
@@ -399,7 +409,7 @@ impl Client {
         models: &mut dyn Models,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
-        match self.qw_mut().download.kind {
+        match self.qw_reading()?.download.kind {
             DownloadType::Single => {}
             DownloadType::Skin => self.skin_next_download(models, events),
             DownloadType::Model => self.model_next_download(models, events)?,
@@ -436,7 +446,7 @@ impl Client {
         }
         if size == NOT_FOUND {
             events.push(Event::Print(b"File not found.\n".to_vec()));
-            let download = &mut self.qw_mut().download;
+            let download = &mut self.qw_reading()?.download;
             if download.is_open() {
                 events.push(Event::Print(
                     b"cls.download shouldn't have been set\n".to_vec(),
@@ -448,7 +458,7 @@ impl Client {
         // QW-24.4: a size below -1 moves `msg_readcount` back and writes from before the
         // buffer, which no server sends; the message is refused.
         let size = usize::try_from(size).map_err(|_| ParseError::BadMessage)?;
-        let qw = self.qw_mut();
+        let qw = self.qw_reading()?;
         if !qw.download.is_open() {
             let path = qw
                 .gamedir
@@ -490,7 +500,7 @@ impl Client {
     /// directories made, is opened under its own name and asked for, `download %s\n`. What it
     /// printed. Nothing for a client of Quake's protocol.
     pub fn download_file(&mut self, words: &[Vec<u8>]) -> Vec<Event> {
-        let Some(qw) = self.quake_world.as_deref_mut() else {
+        let Some(qw) = self.state.quake_world_mut() else {
             return Vec::new();
         };
         if qw.stage == Stage::Disconnected {

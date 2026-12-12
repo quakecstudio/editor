@@ -157,7 +157,7 @@ fn a_player_finds_their_skin_or_the_base() {
 fn a_full_cache_starts_again() {
     let mut disk = Disk::default();
     let (mut client, _) = wearing(&mut disk, 2, "\\name\\Ranger\\skin\\red");
-    let state = client.qw_mut();
+    let state = client.qw_mut().unwrap();
     while state.skins.cache.len() < MAX_CACHED_SKINS {
         state.skins.cache.push(super::Skin {
             name: b"filler".to_vec(),
@@ -230,7 +230,7 @@ fn noskins_wears_the_model_skin() {
     let mut disk = Disk::default();
     disk.files.insert("skins/red.pcx".to_owned(), small_pcx());
     let mut client = signed_on();
-    client.qw_mut().settings.noskins = 1.0;
+    client.qw_mut().unwrap().settings.noskins = 1.0;
     read_with(
         &mut client,
         &mut disk,
@@ -241,11 +241,11 @@ fn noskins_wears_the_model_skin() {
         qw(&client).textures[2].clone().unwrap().source,
         SkinSource::Base
     );
-    client.qw_mut().settings.noskins = 2.0;
-    client.qw_mut().download.kind = super::DownloadType::Skin;
+    client.qw_mut().unwrap().settings.noskins = 2.0;
+    client.qw_mut().unwrap().download.kind = super::DownloadType::Skin;
     let mut events = Vec::new();
     assert_eq!(client.skin_cache(0, &mut disk, &mut events), None);
-    client.qw_mut().download.kind = super::DownloadType::None;
+    client.qw_mut().unwrap().download.kind = super::DownloadType::None;
     assert!(client.skin_cache(0, &mut disk, &mut events).is_some());
 }
 
@@ -307,7 +307,7 @@ fn a_player_texture_follows_their_colours() {
     let mut disk = Disk::default();
     disk.files.insert("skins/red.pcx".to_owned(), small_pcx());
     let mut client = signed_on();
-    client.qw_mut().settings.playermip = 1.0;
+    client.qw_mut().unwrap().settings.playermip = 1.0;
     let info = "\\name\\Ranger\\skin\\red\\topcolor\\4\\bottomcolor\\20";
     read_with(&mut client, &mut disk, userinfo(2, info)).unwrap();
     let first = qw(&client).textures[2].clone().unwrap();
@@ -331,7 +331,7 @@ fn a_texture_is_made_again_for_the_skin_named() {
     assert_eq!(qw(&client).textures[2], None);
     read_with(&mut client, &mut disk, userinfo(2, "\\name\\R\\skin\\red")).unwrap();
     let first = qw(&client).textures[2].clone().unwrap().upload;
-    client.qw_mut().players[2].skin = Some(0);
+    client.qw_mut().unwrap().players[2].skin = Some(0);
     let mut events = Vec::new();
     client.translate_player_skin(2, &mut disk, &mut events);
     assert_ne!(qw(&client).textures[2].clone().unwrap().upload, first);
@@ -356,12 +356,12 @@ fn drawing_a_player_dresses_them() {
     let (mut client, _) = wearing(&mut disk, 2, "\\name\\Ranger\\skin\\red");
     assert!(client.is_player_model(ModelIndex::new(2)));
     assert!(!client.is_player_model(ModelIndex::new(3)));
-    client.qw_mut().players[2].skin = None;
-    client.qw_mut().settings.nocolors = 1.0;
+    client.qw_mut().unwrap().players[2].skin = None;
+    client.qw_mut().unwrap().settings.nocolors = 1.0;
     let mut events = Vec::new();
     client.draw_player_skin(2, &mut disk, &mut events);
     assert_eq!(qw(&client).players[2].skin, None);
-    client.qw_mut().settings.nocolors = 0.0;
+    client.qw_mut().unwrap().settings.nocolors = 0.0;
     client.draw_player_skin(2, &mut disk, &mut events);
     assert_eq!(skin_name(&client, 2), b"red");
     let Wearing::Textures(textures) = qw(&client).wearing() else {
@@ -376,7 +376,7 @@ fn drawing_a_player_dresses_them() {
 fn a_cache_filled_while_checking_starts_the_check_again() {
     let mut disk = Disk::default();
     let (mut client, _) = wearing(&mut disk, 2, "\\name\\Ranger\\skin\\red");
-    let state = client.qw_mut();
+    let state = client.qw_mut().unwrap();
     state.players[2].skin = None;
     state.skins.cache.clear();
     while state.skins.cache.len() < MAX_CACHED_SKINS {
