@@ -6,16 +6,53 @@
 //! parameter is asked for; a command names which source each parameter takes
 //! ([`qs_commands::Command::SOURCES`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use qs_commands::params::{Offer, ValueSource};
 use qs_map_edit::MapProject;
 use qs_map_edit::textures::TextureSources;
 
-use crate::HasWorkbench;
+use crate::{HasWorkbench, Workbench};
 
 /// The ending of a map's file.
 const MAP_ENDING: &str = "map";
+
+impl<L: crate::Loader> Workbench<L> {
+    /// Every `.map` file under the open project's root, in path order; none with no project.
+    #[must_use]
+    pub fn project_maps(&self) -> Vec<PathBuf> {
+        let Some(root) = self.root() else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            // As `map.game_files` walks a folder: a link is not followed, so the walk ends,
+            // and a folder named with a leading `.`, such as `.git`, is passed over.
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let hidden = entry.file_name().to_string_lossy().starts_with('.');
+                match entry.file_type() {
+                    Ok(kind) if kind.is_dir() && !hidden => dirs.push(path),
+                    Ok(kind)
+                        if kind.is_file()
+                            && path
+                                .extension()
+                                .is_some_and(|ending| ending.eq_ignore_ascii_case(MAP_ENDING)) =>
+                    {
+                        found.push(path);
+                    }
+                    Ok(_) | Err(_) => {}
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+}
 
 /// A context that answers the sources from its workbench and its open map.
 pub trait WorkspaceSources: HasWorkbench {
@@ -50,36 +87,12 @@ pub trait WorkspaceSources: HasWorkbench {
     /// Every `.map` file under the project's root, in path order, shown by its path from the
     /// root.
     fn map_offers(&mut self) -> Vec<Offer> {
-        let Some(root) = self.workbench().root().map(Path::to_path_buf) else {
+        let workbench = self.workbench();
+        let Some(root) = workbench.root().map(Path::to_path_buf) else {
             return Vec::new();
         };
-        let mut found = Vec::new();
-        let mut dirs = vec![root.clone()];
-        while let Some(dir) = dirs.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            // As `map.game_files` walks a folder: a link is not followed, so the walk ends,
-            // and a folder named with a leading `.`, such as `.git`, is passed over.
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let hidden = entry.file_name().to_string_lossy().starts_with('.');
-                match entry.file_type() {
-                    Ok(kind) if kind.is_dir() && !hidden => dirs.push(path),
-                    Ok(kind)
-                        if kind.is_file()
-                            && path
-                                .extension()
-                                .is_some_and(|ending| ending.eq_ignore_ascii_case(MAP_ENDING)) =>
-                    {
-                        found.push(path);
-                    }
-                    Ok(_) | Err(_) => {}
-                }
-            }
-        }
-        found.sort();
-        found
+        workbench
+            .project_maps()
             .iter()
             .map(|path| Offer::shown_as(path.display().to_string(), relative(&root, path)))
             .collect()

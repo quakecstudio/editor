@@ -11,6 +11,7 @@
 //! quakec-ide test [<project>] [--dialect <vanilla|fteqcc>] [--filter <text>] [--game <folder>]
 //!                 [-- <compiler options>...]
 //! quakec-ide run <command> [<json>] [--project <project> [--dialect <vanilla|fteqcc>]]
+//!                [--game <folder>]
 //! quakec-ide mcp [<project>] [--dialect <vanilla|fteqcc>] [--read <dir>]... [--write <dir>]...
 //!                [--read-only] [--game <folder> | --connect [<socket>]]
 //! quakec-ide new <id1|rerelease> <dir> [--from <folder>]
@@ -23,7 +24,11 @@
 //! the project's problems (`project.check`). `test` runs the project's tests (`project.test`,
 //! QCT-4.3) and prints each one's verdict. `run` runs the command `<command>` with the JSON
 //! object `<json>` as its parameters (`{}` when absent), after opening `--project` when given,
-//! and prints what it returned as JSON. `commands` lists every command (`commands.list`). The
+//! and prints what it returned as JSON. `commands` lists the commands `run` and `mcp` offer
+//! (`commands.list`): every command but the window's own, the settings' and the layout's, which
+//! run in the app or over `mcp --connect`. Where a game is played, `--game` names its folder;
+//! without it, `QS_GAME_DIR`, then the folder chosen in the app (the user's settings'
+//! `game.folder`), then the first install found in the stores' usual places. The
 //! project is the current directory when none is named; `--dialect` reads a project with no
 //! `quakec.toml` in that dialect (PRJ-2.17), vanilla otherwise. The options after `--` are the
 //! compiler's, id's `qcc` or FTEQCC's by the dialect, added to each module's own (PRJ-2.18):
@@ -119,6 +124,10 @@ enum Verb {
         /// The dialect a project with no quakec.toml is read in.
         #[arg(long, value_enum, requires = "project")]
         dialect: Option<DialectArg>,
+        /// The game folder a command that plays plays over; the one chosen in the app, or the
+        /// first install found, otherwise.
+        #[arg(long)]
+        game: Option<PathBuf>,
     },
     /// Make a new project from a starter template, fetched from GitHub by its pinned commit.
     New {
@@ -132,7 +141,8 @@ enum Verb {
         #[arg(long)]
         from: Option<PathBuf>,
     },
-    /// List every command with its id, summary and parameter schema, as JSON.
+    /// List the commands `run` and `mcp` offer, each with its id, summary and parameter
+    /// schema, as JSON: every command but the app window's own.
     Commands,
     /// Check what this install can reach: the games found, the preview host started on one,
     /// and the system keychain.
@@ -237,6 +247,7 @@ enum Request {
         command: String,
         params: Value,
         project: Option<Open>,
+        game: Option<PathBuf>,
     },
     /// List every command.
     Commands,
@@ -285,154 +296,186 @@ struct Open {
     options: Vec<String>,
 }
 
-/// What the command line's commands work on.
-#[derive(Debug)]
-struct Cli<L> {
-    workbench: Workbench<L>,
+/// What the command line reads from where it runs, beyond its arguments.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Launch {
+    /// The game folder `QS_GAME_DIR` names.
+    pub game_dir_var: Option<PathBuf>,
+    /// The game folder the user chose in the app, their settings' `game.folder` (P3-44).
+    pub saved_game: Option<PathBuf>,
 }
 
-impl<L: Loader> qs_commands::Preconditions for Cli<L> {
-    fn is_met(&self, precondition: qs_commands::Precondition) -> bool {
-        self.workbench.is_met(precondition)
-    }
-}
-
-impl<L: Loader> qs_map_edit::HasMap for Cli<L> {
-    type Project = Workbench<L>;
-    type Live = Preview;
-
-    fn map_store(&mut self) -> &mut qs_map_edit::MapStore {
-        self.workbench.maps_mut()
-    }
-
-    fn map_project(&mut self) -> &mut Workbench<L> {
-        &mut self.workbench
-    }
-
-    fn live_map(&mut self) -> Option<&mut Preview> {
-        None
-    }
-}
-
-impl<L: Loader> HasWorkbench for Cli<L> {
-    type Loader = L;
-
-    fn workbench(&mut self) -> &mut Workbench<L> {
-        &mut self.workbench
-    }
-}
-
-/// Runs the command line `args`, reading files through `loader`, writing what it prints to
-/// `out` and its errors to `err`.
-pub fn run<L: Loader + Send + 'static>(
-    args: &[OsString],
-    loader: L,
-    out: &mut impl Write,
-    err: &mut impl Write,
-) -> Exit {
-    run_on(args, loader, McpInput::Stdio, out, err)
-}
-
-/// [`run`], `mcp` reading the client's messages from `input` in place of stdin and writing its
-/// answers to `out` once `input` ends.
-pub fn run_with_input<L: Loader + Send + 'static>(
-    args: &[OsString],
-    loader: L,
-    mut input: impl Read,
-    out: &mut impl Write,
-    err: &mut impl Write,
-) -> Exit {
-    let mut bytes = Vec::new();
-    if let Err(error) = input.read_to_end(&mut bytes) {
-        writeln!(err, "quakec-ide: {error}").unwrap_or(());
-        return Exit::Failure;
-    }
-    run_on(args, loader, McpInput::Bytes(bytes), out, err)
-}
-
-/// [`run`], with `mcp` reading from `input`.
-fn run_on<L: Loader + Send + 'static>(
-    args: &[OsString],
-    loader: L,
-    input: McpInput,
-    out: &mut impl Write,
-    err: &mut impl Write,
-) -> Exit {
-    let request = match parse(args) {
-        Ok(request) => request,
-        Err(Refused::Shown(text)) => {
-            // Nothing more can be told when the output itself fails.
-            write!(out, "{text}").unwrap_or(());
-            return Exit::Success;
+impl Launch {
+    /// The user's: the game folder their settings file names, none when there is no file or
+    /// it cannot be read.
+    #[must_use]
+    pub fn of_user() -> Self {
+        let saved_game = qs_paths::current()
+            .ok()
+            .map(|dirs| qs_settings::user_settings_path(dirs.config()))
+            .and_then(|file| qs_settings::SettingsFile::load(&file).ok())
+            .and_then(|settings| settings.game.folder);
+        Self {
+            game_dir_var: std::env::var_os(GAME_DIR_VAR).map(PathBuf::from),
+            saved_game,
         }
-        Err(Refused::Wrong(text)) => {
-            write!(err, "{text}").unwrap_or(());
+    }
+
+    /// The game folder to play: `named` by `--game`, else `QS_GAME_DIR`, else the one chosen
+    /// in the app; `None` leaves the first install found in the stores' usual places.
+    fn game(&self, named: Option<PathBuf>) -> Option<PathBuf> {
+        named
+            .or_else(|| self.game_dir_var.clone())
+            .or_else(|| self.saved_game.clone())
+    }
+
+    /// Runs the command line `args`, reading files through `loader`, writing what it prints to
+    /// `out` and its errors to `err`.
+    pub fn run<L: Loader + Send + 'static>(
+        &self,
+        args: &[OsString],
+        loader: L,
+        out: &mut impl Write,
+        err: &mut impl Write,
+    ) -> Exit {
+        self.run_on(args, loader, McpInput::Stdio, out, err)
+    }
+
+    /// [`Launch::run`], `mcp` reading the client's messages from `input` in place of stdin and writing its
+    /// answers to `out` once `input` ends.
+    pub fn run_with_input<L: Loader + Send + 'static>(
+        &self,
+        args: &[OsString],
+        loader: L,
+        mut input: impl Read,
+        out: &mut impl Write,
+        err: &mut impl Write,
+    ) -> Exit {
+        let mut bytes = Vec::new();
+        if let Err(error) = input.read_to_end(&mut bytes) {
+            writeln!(err, "quakec-ide: {error}").unwrap_or(());
             return Exit::Failure;
         }
-    };
-    let opened = match &request {
-        Request::Build(open) | Request::Check(open) | Request::Test { project: open, .. } => {
-            Some(open)
+        self.run_on(args, loader, McpInput::Bytes(bytes), out, err)
+    }
+
+    /// [`Launch::run`], with `mcp` reading from `input`.
+    fn run_on<L: Loader + Send + 'static>(
+        &self,
+        args: &[OsString],
+        loader: L,
+        input: McpInput,
+        out: &mut impl Write,
+        err: &mut impl Write,
+    ) -> Exit {
+        let request = match parse(args) {
+            Ok(request) => request,
+            Err(Refused::Shown(text)) => {
+                // Nothing more can be told when the output itself fails.
+                write!(out, "{text}").unwrap_or(());
+                return Exit::Success;
+            }
+            Err(Refused::Wrong(text)) => {
+                write!(err, "{text}").unwrap_or(());
+                return Exit::Failure;
+            }
+        };
+        let opened = match &request {
+            Request::Build(open) | Request::Check(open) | Request::Test { project: open, .. } => {
+                Some(open)
+            }
+            Request::Run { project, .. } => project.as_ref(),
+            Request::Commands | Request::New { .. } | Request::Doctor(_) => None,
+            Request::Mcp(mcp) => Some(&mcp.project),
+        };
+        let config = Config {
+            dialect: opened.and_then(|open| open.dialect),
+            options: opened.map_or_default(|open| open.options.clone()),
+            ..Config::default()
+        };
+        if let Request::Doctor(doctor) = &request {
+            let doctor = doctor::Doctor {
+                game: self.game(doctor.game.clone()),
+                ..doctor.clone()
+            };
+            return match doctor.run(out) {
+                Ok(true) => Exit::Success,
+                Ok(false) => Exit::Problems,
+                Err(error) => {
+                    writeln!(err, "quakec-ide: {error}").unwrap_or(());
+                    Exit::Failure
+                }
+            };
         }
-        Request::Run { project, .. } => project.as_ref(),
-        Request::Commands | Request::New { .. } | Request::Doctor(_) => None,
-        Request::Mcp(mcp) => Some(&mcp.project),
-    };
-    let config = Config {
-        dialect: opened.and_then(|open| open.dialect),
-        options: opened.map_or_default(|open| open.options.clone()),
-        ..Config::default()
-    };
-    if let Request::Doctor(doctor) = &request {
-        return match doctor.run(out) {
-            Ok(true) => Exit::Success,
-            Ok(false) => Exit::Problems,
+        if let Request::Mcp(mcp) = &request {
+            return match mcp.serve(self, loader, config, input, out) {
+                Ok(()) => Exit::Success,
+                Err(error) => {
+                    writeln!(err, "quakec-ide: {error}").unwrap_or(());
+                    Exit::Failure
+                }
+            };
+        }
+        let fetch: Arc<dyn Fetch> = match &request {
+            Request::New {
+                template,
+                from: Some(folder),
+                ..
+            } => Arc::new(Folder::of(*template, folder.clone())),
+            _ => Arc::new(GitHub::new()),
+        };
+        let registry = match registry(fetch) {
+            Ok(registry) => registry,
             Err(error) => {
+                // Nothing more can be told when the error output itself fails.
+                writeln!(err, "quakec-ide: {error}").unwrap_or(());
+                return Exit::Failure;
+            }
+        };
+        let game = match &request {
+            Request::Run { game, .. } => game.clone(),
+            Request::Build(_)
+            | Request::Check(_)
+            | Request::Test { .. }
+            | Request::New { .. }
+            | Request::Commands
+            | Request::Mcp(_)
+            | Request::Doctor(_) => None,
+        };
+        let mut session = Session::new(
+            Headless {
+                workbench: Workbench::new(loader, config),
+                preview: Preview::new(own_preview(self.game(game))),
+            },
+            registry,
+        );
+        let request = match request {
+            Request::Test { project, params } => {
+                let named = params
+                    .get("game")
+                    .and_then(Value::as_str)
+                    .map(PathBuf::from);
+                let mut params = params;
+                if let Some(fields) = params.as_object_mut() {
+                    fields.insert("game".to_owned(), json!(self.game(named)));
+                }
+                Request::Test { project, params }
+            }
+            other => other,
+        };
+        match request.execute(&mut session, out) {
+            Ok(exit) => exit,
+            Err(error) => {
+                // Nothing more can be told when the error output itself fails.
                 writeln!(err, "quakec-ide: {error}").unwrap_or(());
                 Exit::Failure
             }
-        };
-    }
-    if let Request::Mcp(mcp) = &request {
-        return match mcp.serve(loader, config, input, out) {
-            Ok(()) => Exit::Success,
-            Err(error) => {
-                writeln!(err, "quakec-ide: {error}").unwrap_or(());
-                Exit::Failure
-            }
-        };
-    }
-    let mut registry = Registry::new();
-    let fetch: Arc<dyn Fetch> = match &request {
-        Request::New {
-            template,
-            from: Some(folder),
-            ..
-        } => Arc::new(Folder::of(*template, folder.clone())),
-        _ => Arc::new(GitHub::new()),
-    };
-    if let Err(error) = qs_workbench::register(&mut registry)
-        .and_then(|()| qs_templates::register(&mut registry, fetch))
-    {
-        // Nothing more can be told when the error output itself fails.
-        writeln!(err, "quakec-ide: {error}").unwrap_or(());
-        return Exit::Failure;
-    }
-    let mut session = Session::new(
-        Cli {
-            workbench: Workbench::new(loader, config),
-        },
-        registry,
-    );
-    match request.execute(&mut session, out) {
-        Ok(exit) => exit,
-        Err(error) => {
-            // Nothing more can be told when the error output itself fails.
-            writeln!(err, "quakec-ide: {error}").unwrap_or(());
-            Exit::Failure
         }
     }
 }
+
+/// The variable that names the game folder in place of `--game`, as the preview reads it.
+const GAME_DIR_VAR: &str = "QS_GAME_DIR";
 
 /// Why a request did not finish.
 #[derive(Debug)]
@@ -453,6 +496,8 @@ enum Stopped {
     Mcp(qs_mcp::McpError),
     /// The app's directories, where its socket is, are not known.
     NoAppDirs(qs_paths::PathsError),
+    /// A command of the app's window, which the command line does not offer.
+    WindowCommand(String),
 }
 
 impl core::fmt::Display for Stopped {
@@ -466,6 +511,11 @@ impl core::fmt::Display for Stopped {
             Self::Register(error) => write!(f, "the commands could not be registered: {error}"),
             Self::Mcp(error) => error.fmt(f),
             Self::NoAppDirs(error) => write!(f, "the app's socket is not known: {error}"),
+            Self::WindowCommand(id) => write!(
+                f,
+                "{id} is a command of the app's window, which the command line does not run: run \
+                 it in QuakeC Studio, or have an agent call it over `quakec-ide mcp --connect`"
+            ),
             Self::NotUnicode(path) => write!(
                 f,
                 "{}: the path is not Unicode, and the IDE's commands take paths as text",
@@ -491,7 +541,7 @@ impl Request {
     /// Runs this request in `session`, printing to `out`.
     fn execute<L: Loader + 'static>(
         &self,
-        session: &mut Session<Cli<L>>,
+        session: &mut Session<Headless<L>>,
         out: &mut impl Write,
     ) -> Result<Exit, Stopped> {
         let mut call =
@@ -596,13 +646,20 @@ impl Request {
                 command,
                 params,
                 project,
+                ..
             } => {
                 if let Some(project) = project {
                     open(project)?;
                 }
-                let output = session
-                    .execute(command, params.clone())
-                    .map_err(Stopped::Command)?;
+                let output =
+                    session
+                        .execute(command, params.clone())
+                        .map_err(|error| match error {
+                            CommandError::Unknown { id } if is_window_command(id.as_str()) => {
+                                Stopped::WindowCommand(id.as_str().to_owned())
+                            }
+                            other => Stopped::Command(other),
+                        })?;
                 print_json(out, &output)?;
                 Ok(Exit::Success)
             }
@@ -659,19 +716,20 @@ fn print_tests(out: &mut impl Write, run: &TestRun) -> Result<(), Stopped> {
     .map_err(Stopped::Write)
 }
 
-/// What `mcp` serves: the workbench and the preview, as the window has them.
-struct McpContext<L> {
+/// What the command line's commands and `mcp`'s own session work on: the workbench and a
+/// preview with no window, as the app has them.
+struct Headless<L> {
     workbench: Workbench<L>,
     preview: Preview,
 }
 
-impl<L: Loader> qs_commands::Preconditions for McpContext<L> {
+impl<L: Loader> qs_commands::Preconditions for Headless<L> {
     fn is_met(&self, precondition: qs_commands::Precondition) -> bool {
         self.workbench.is_met(precondition) || self.preview.is_met(precondition)
     }
 }
 
-impl<L: Loader> qs_map_edit::HasMap for McpContext<L> {
+impl<L: Loader> qs_map_edit::HasMap for Headless<L> {
     type Project = Workbench<L>;
     type Live = Preview;
 
@@ -688,7 +746,7 @@ impl<L: Loader> qs_map_edit::HasMap for McpContext<L> {
     }
 }
 
-impl<L: Loader> HasWorkbench for McpContext<L> {
+impl<L: Loader> HasWorkbench for Headless<L> {
     type Loader = L;
 
     fn workbench(&mut self) -> &mut Workbench<L> {
@@ -696,7 +754,7 @@ impl<L: Loader> HasWorkbench for McpContext<L> {
     }
 }
 
-impl<L: Loader> HasPreview for McpContext<L> {
+impl<L: Loader> HasPreview for Headless<L> {
     fn workbench_and_preview(&mut self) -> (&mut Workbench<L>, &mut Preview) {
         (&mut self.workbench, &mut self.preview)
     }
@@ -715,6 +773,7 @@ impl McpRequest {
     /// `mcp`'s project open, or with `--connect` in the running app's.
     fn serve<L: Loader + Send + 'static>(
         &self,
+        launch: &Launch,
         loader: L,
         config: Config,
         input: McpInput,
@@ -742,7 +801,7 @@ impl McpRequest {
         };
         let server = match &mcp.session {
             McpSession::Own { game } => {
-                let make = own_session(loader, config, game.clone(), project, path);
+                let make = own_session(loader, config, launch.game(game.clone()), project, path);
                 Server::start(make, settings)
             }
             McpSession::App { socket } => {
@@ -780,9 +839,7 @@ impl McpRequest {
 /// nothing on the person's screen. A game to watch is the app's, with `--connect`.
 fn own_preview(game: Option<PathBuf>) -> PreviewConfig {
     let mut config = PreviewConfig::from_env(std::env::current_exe().unwrap_or_default());
-    if game.is_some() {
-        config.game = game;
-    }
+    config.game = game;
     config
         .extra
         .push(qs_engine::LaunchSpec::HEADLESS.to_owned());
@@ -797,16 +854,14 @@ fn own_session<L: Loader + Send + 'static>(
     game: Option<PathBuf>,
     project: PathBuf,
     path: String,
-) -> impl FnOnce() -> Result<Session<McpContext<L>>, String> + Send + 'static {
+) -> impl FnOnce() -> Result<Session<Headless<L>>, String> + Send + 'static {
     let preview_config = own_preview(game);
     let no_project = Stopped::NoProject(project).to_string();
     move || {
-        let mut registry = Registry::new();
-        qs_workbench::register(&mut registry)
-            .and_then(|()| register_preview(&mut registry))
+        let registry = registry(Arc::new(GitHub::new()))
             .map_err(|error| Stopped::Register(error.to_string()).to_string())?;
         let mut session = Session::new(
-            McpContext {
+            Headless {
                 workbench: Workbench::new(loader, config),
                 preview: Preview::new(preview_config),
             },
@@ -820,6 +875,25 @@ fn own_session<L: Loader + Send + 'static>(
         }
         Ok(session)
     }
+}
+
+/// The commands the command line and `mcp`'s own session offer: the workbench's, the
+/// preview's and the templates', every command but the window's own (`docs/commands.md`).
+fn registry<L: Loader + 'static>(
+    fetch: Arc<dyn Fetch>,
+) -> Result<Registry<Headless<L>>, qs_commands::RegisterError> {
+    let mut registry = Registry::new();
+    qs_workbench::register(&mut registry)?;
+    register_preview(&mut registry)?;
+    qs_templates::register(&mut registry, fetch)?;
+    Ok(registry)
+}
+
+/// Whether `id` is a command of the app's window: one the layout's key tables name, which every
+/// command of the app is, that the command line's registry does not hold.
+fn is_window_command(id: &str) -> bool {
+    qs_layout::UNKEYED.iter().any(|(command, _)| *command == id)
+        || qs_layout::DEFAULT_KEYS.iter().any(|key| key.command == id)
 }
 
 /// Writes `value` to `out` as indented JSON and a line break.
@@ -901,6 +975,7 @@ fn parse(args: &[OsString]) -> Result<Request, Refused> {
             params,
             project,
             dialect,
+            game,
         } => {
             let params = match params {
                 Some(text) => serde_json::from_str(&text).map_err(|e| {
@@ -919,6 +994,7 @@ fn parse(args: &[OsString]) -> Result<Request, Refused> {
                     dialect: dialect.map(DialectArg::dialect),
                     options: Vec::new(),
                 }),
+                game,
             }
         }
         Verb::Commands => Request::Commands,

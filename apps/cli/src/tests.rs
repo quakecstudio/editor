@@ -16,7 +16,7 @@ use qc_types::Etype;
 use qs_workbench::FsLoader;
 use serde_json::Value;
 
-use super::{Exit, Open, Refused, Request, parse, project_dir, run, run_with_input};
+use super::{Exit, Launch, Open, Refused, Request, parse, project_dir};
 
 fn args(list: &[&str]) -> Vec<OsString> {
     list.iter().map(OsString::from).collect()
@@ -55,7 +55,7 @@ fn project(name: &str, spec: &ProjectSpec) -> PathBuf {
 /// Runs the command line `list` and gives how it ended, what it printed and its errors.
 fn cli(list: &[&str]) -> (Exit, String, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let exit = run(&args(list), FsLoader, &mut out, &mut err);
+    let exit = Launch::default().run(&args(list), FsLoader, &mut out, &mut err);
     (
         exit,
         String::from_utf8(out).unwrap(),
@@ -103,6 +103,7 @@ fn each_command_line_is_read() {
             command: "symbol.hover".to_owned(),
             params: serde_json::json!({ "a": 1 }),
             project: Some(open("p", None)),
+            game: None,
         }
     );
     assert_eq!(
@@ -111,6 +112,7 @@ fn each_command_line_is_read() {
             command: "commands.list".to_owned(),
             params: serde_json::json!({}),
             project: None,
+            game: None,
         }
     );
     assert_eq!(parse(&args(&["commands"])).unwrap(), Request::Commands);
@@ -343,7 +345,7 @@ fn run_runs_any_command_and_prints_its_json() {
     let (exit, _, err) = cli(&["run", "project.check"]);
     assert_eq!(exit, Exit::Failure);
     assert!(
-        err.contains("project.check needs an open project: open a folder or create a new project"),
+        err.contains("project.check needs an open project: open a folder or create a new project (project.open, project.new)"),
         "{err}"
     );
     let empty = dir.join("empty");
@@ -434,7 +436,7 @@ fn mcp_serves_the_agents_tools() {
         ),
     );
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let exit = run_with_input(
+    let exit = Launch::default().run_with_input(
         &args(&["mcp", text(&dir)]),
         FsLoader,
         input.as_bytes(),
@@ -470,7 +472,7 @@ fn mcp_serves_the_agents_tools() {
     let empty = dir.join("empty");
     std::fs::create_dir_all(&empty).unwrap();
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let exit = run_with_input(
+    let exit = Launch::default().run_with_input(
         &args(&["mcp", text(&empty)]),
         FsLoader,
         "".as_bytes(),
@@ -489,7 +491,7 @@ fn mcp_connect_needs_the_app() {
     let dir = project("mcp-connect", &ProjectSpec::default());
     let socket = dir.join("nobody.sock");
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let exit = run_with_input(
+    let exit = Launch::default().run_with_input(
         &args(&["mcp", text(&dir), "--connect", text(&socket)]),
         FsLoader,
         "".as_bytes(),
@@ -551,7 +553,7 @@ fn output_that_cannot_be_written_is_a_failure() {
         &["run", "commands.list"][..],
     ] {
         let mut err = Vec::new();
-        let exit = run(&args(list), FsLoader, &mut Closed, &mut err);
+        let exit = Launch::default().run(&args(list), FsLoader, &mut Closed, &mut err);
         assert_eq!(exit, Exit::Failure, "{list:?}");
         let err = String::from_utf8(err).unwrap();
         assert!(err.contains("cannot write the output"), "{list:?}: {err}");
@@ -651,7 +653,7 @@ fn a_path_that_is_not_utf8_is_refused() {
     for verb in ["build", "check"] {
         let list = [OsString::from(verb), path.clone()];
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let exit = run(&list, FsLoader, &mut out, &mut err);
+        let exit = Launch::default().run(&list, FsLoader, &mut out, &mut err);
         assert_eq!(exit, Exit::Failure, "{verb}");
         let err = String::from_utf8(err).unwrap();
         assert!(err.contains("a\u{fffd}: the path is not Unicode"), "{err}");
@@ -672,7 +674,10 @@ fn run_refuses_a_project_path_that_is_not_utf8() {
         path,
     ];
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    assert_eq!(run(&list, FsLoader, &mut out, &mut err), Exit::Failure);
+    assert_eq!(
+        Launch::default().run(&list, FsLoader, &mut out, &mut err),
+        Exit::Failure
+    );
     assert!(out.is_empty(), "the command must not run");
     let err = String::from_utf8(err).unwrap();
     assert!(err.contains("the path is not Unicode"), "{err}");
@@ -692,7 +697,7 @@ fn an_argument_that_is_not_utf8_is_a_wrong_command_line() {
         vec![word("run"), word("commands.list"), bad],
     ] {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let exit = run(&list, FsLoader, &mut out, &mut err);
+        let exit = Launch::default().run(&list, FsLoader, &mut out, &mut err);
         assert_eq!(exit, Exit::Failure, "{list:?}");
         assert!(!err.is_empty(), "{list:?}");
     }
@@ -824,4 +829,141 @@ fn msvcstyle_problems_are_printed_in_msvcs_form() {
     assert_eq!(exit, Exit::Problems);
     let place = format!("{}(3) : error ", dir.join("world.qc").display());
     assert!(out.contains(&place), "{out}");
+}
+
+// No spec statement: L-133: the game folder is the one --game names, else QS_GAME_DIR's, else
+// the one chosen in the app
+#[test]
+fn the_game_is_named_then_the_variable_then_the_saved_folder() {
+    let launch = Launch {
+        game_dir_var: Some(PathBuf::from("/var-game")),
+        saved_game: Some(PathBuf::from("/saved-game")),
+    };
+    assert_eq!(
+        launch.game(Some(PathBuf::from("/named"))),
+        Some(PathBuf::from("/named"))
+    );
+    assert_eq!(launch.game(None), Some(PathBuf::from("/var-game")));
+    let saved = Launch {
+        game_dir_var: None,
+        ..launch
+    };
+    assert_eq!(saved.game(None), Some(PathBuf::from("/saved-game")));
+    assert_eq!(Launch::default().game(None), None);
+}
+
+/// Runs `list` with the game folder `saved` chosen in the app, `input` as `mcp`'s messages:
+/// how it ended and what it printed.
+fn with_saved(list: &[&str], saved: &Path, input: &str) -> (Exit, String, String) {
+    let launch = Launch {
+        game_dir_var: None,
+        saved_game: Some(saved.to_path_buf()),
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let exit = launch.run_with_input(&args(list), FsLoader, input.as_bytes(), &mut out, &mut err);
+    (
+        exit,
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    )
+}
+
+// No spec statement: L-133: test, doctor, run and mcp play over the game folder chosen in the
+// app when --game names none, and --game still wins
+#[test]
+fn every_front_end_reads_the_game_folder_chosen_in_the_app() {
+    let dir = project("saved-game", &ProjectSpec::default());
+    engine_defs(&dir);
+    std::fs::create_dir_all(dir.join("tests")).unwrap();
+    std::fs::write(dir.join("tests/start.scenario"), "map start\n").unwrap();
+    let saved = dir.join("chosen-in-the-app");
+    std::fs::create_dir_all(&saved).unwrap();
+
+    let (_, out, err) = with_saved(&["test", text(&dir)], &saved, "");
+    assert!(out.contains("chosen-in-the-app"), "{out}{err}");
+    let named = dir.join("named-by-flag");
+    std::fs::create_dir_all(&named).unwrap();
+    let (_, out, _) = with_saved(&["test", text(&dir), "--game", text(&named)], &saved, "");
+    assert!(
+        out.contains("named-by-flag") && !out.contains("chosen-in-the-app"),
+        "{out}"
+    );
+
+    let (_, out, _) = with_saved(&["doctor", "--check", "games"], &saved, "");
+    assert!(out.starts_with("ok    games: chosen: "), "{out}");
+    assert!(out.contains("chosen-in-the-app"), "{out}");
+
+    let (_, out, err) = with_saved(
+        &["run", "preview.game_files", "--project", text(&dir)],
+        &saved,
+        "",
+    );
+    assert!(out.contains("chosen-in-the-app"), "{out}{err}");
+
+    let input = format!(
+        "{}\n{}\n{}\n",
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"preview.game_files","arguments":{}}}"#,
+    );
+    let (_, out, err) = with_saved(&["mcp", text(&dir)], &saved, &input);
+    assert!(out.contains("chosen-in-the-app"), "{out}{err}");
+}
+
+// No spec statement: L-135: run and mcp offer the same commands, the preview's and project.new
+// among them; a command of the app's window is refused saying where it runs, and an id no
+// command has is refused as unknown
+#[test]
+fn run_and_mcp_offer_one_set_of_commands() {
+    let (_, out, _) = cli(&["commands"]);
+    let list: Value = serde_json::from_str(&out).unwrap();
+    let mut ids: Vec<String> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap().to_owned())
+        .collect();
+    for id in [
+        "map.compile",
+        "map.find_leaks",
+        "map.play_from_here",
+        "preview.play",
+        "engine.screenshot",
+        "project.new",
+    ] {
+        assert!(ids.iter().any(|known| known == id), "{id}");
+    }
+    let dir = project("one-set", &ProjectSpec::default());
+    let input = format!(
+        "{}\n{}\n{}\n",
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+    );
+    let (_, out, _) = with_saved(&["mcp", text(&dir)], &dir, &input);
+    let tools: Value = out
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|answer| answer["id"] == 2)
+        .unwrap();
+    let mut tools: Vec<String> = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect();
+    tools.sort();
+    ids.sort();
+    assert_eq!(ids, tools, "run and mcp offer the same commands");
+
+    let (exit, _, err) = cli(&["run", "view.focus_editor"]);
+    assert_eq!(exit, Exit::Failure);
+    assert!(
+        err.contains("view.focus_editor is a command of the app's window")
+            && err.contains("quakec-ide mcp --connect"),
+        "{err}"
+    );
+    let (exit, _, err) = cli(&["run", "no.such_command"]);
+    assert_eq!(exit, Exit::Failure);
+    assert!(err.contains("no command has the id"), "{err}");
 }

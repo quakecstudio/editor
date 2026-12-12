@@ -314,14 +314,10 @@ fn read(path: &Path) -> Result<Vec<u8>, ExportError> {
     fs::read(path).map_err(|e| io(path, &e))
 }
 
-/// Every file under the project's [`ASSET_DIRS`], by its path in the mod folder, never through a
-/// link, map sources left out.
+/// The project's assets as Play places them ([`asset_files`]), each read: of the `maps` folder
+/// the compiled maps alone, never what a compile or an autosave leaves beside them.
 fn collect_assets(root: &Path) -> Result<Vec<Piece>, ExportError> {
-    let mut found = BTreeMap::new();
-    for dir in ASSET_DIRS {
-        walk(&root.join(dir), dir, &mut found)?;
-    }
-    found
+    asset_files(root)?
         .into_iter()
         .map(|(name, from)| {
             Ok(Piece {

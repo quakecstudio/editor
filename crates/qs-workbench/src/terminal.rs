@@ -39,6 +39,8 @@ pub const TERMINAL_SEND: &str = "terminal.send";
 pub const TERMINAL_POLL: &str = "terminal.poll";
 /// The id of the command that closes a terminal tab, ending its process.
 pub const TERMINAL_CLOSE: &str = "terminal.close";
+/// The id of the command that answers what a terminal tab wrote since it was last read.
+pub const TERMINAL_READ: &str = "terminal.read";
 
 /// The most output a tab keeps, in bytes; older lines are dropped past it.
 pub(crate) const KEPT_OUTPUT: usize = 1 << 20;
@@ -96,6 +98,8 @@ pub struct Terminal {
     stdin: Option<ChildStdin>,
     output: Receiver<Vec<u8>>,
     text: String,
+    /// How much of `text` [`Terminal::read`] has answered.
+    read: usize,
     exit: Option<Exit>,
 }
 
@@ -143,6 +147,7 @@ impl Terminal {
             stdin,
             output,
             text,
+            read: 0,
             exit: None,
         })
     }
@@ -169,6 +174,15 @@ impl Terminal {
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Polls the tab ([`Terminal::poll`]) and gives the output written since the last read,
+    /// or since it opened: what the oldest-line limit dropped before it was read is gone.
+    pub fn read(&mut self) -> String {
+        self.poll();
+        let new = self.text.get(self.read..).unwrap_or_default().to_owned();
+        self.read = self.text.len();
+        new
     }
 
     /// How the process ended, once it has.
@@ -253,6 +267,7 @@ impl Terminal {
                 .find(|at| self.text.is_char_boundary(*at))
                 .unwrap_or(self.text.len());
             self.text.drain(..cut);
+            self.read = self.read.saturating_sub(cut);
         }
     }
 }
@@ -390,6 +405,24 @@ pub struct SendParams {
     pub tab: TerminalIndex,
     /// The line to write.
     pub line: String,
+}
+
+/// The parameters of `terminal.read`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadParams {
+    /// The tab, from 0 in the order opened.
+    pub tab: TerminalIndex,
+}
+
+/// What `terminal.read` answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TerminalOutput {
+    /// What the tab wrote since it was last read: a task's command line first, a shell's lines
+    /// as `$ line`, then what the process printed on stdout and stderr.
+    pub text: String,
+    /// How its process ended, once it has: a task's status; a shell ends only when it exits.
+    pub exit: Option<Exit>,
 }
 
 /// The parameters of `terminal.close`.
@@ -539,6 +572,36 @@ impl<C: HasWorkbench + 'static> Command<C> for PollTerminals {
     }
 }
 
+/// `terminal.read`.
+struct ReadTerminal;
+
+impl<C: HasWorkbench + 'static> Command<C> for ReadTerminal {
+    const ID: &'static str = TERMINAL_READ;
+    const ACCESS: qs_commands::Access = qs_commands::Access::Read;
+    const SUMMARY: &'static str = "Answers what a terminal tab wrote since it was last read, \
+        without waiting, and how its process ended once it has: a task's exit status.";
+    type Params = ReadParams;
+    type Output = TerminalOutput;
+    type Error = TerminalError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        params: ReadParams,
+    ) -> Result<Outcome<TerminalOutput, C>, Self::Error> {
+        let tab = context
+            .workbench()
+            .terminals_mut()
+            .get_mut(params.tab)
+            .ok_or(TerminalError::NoTab(params.tab))?;
+        let text = tab.read();
+        Ok(Outcome::outside_history(TerminalOutput {
+            text,
+            exit: tab.exit(),
+        }))
+    }
+}
+
 /// `terminal.close`.
 struct CloseTerminal;
 
@@ -572,6 +635,7 @@ pub(crate) fn register_terminal<C: HasWorkbench + 'static>(
     registry.register(NewTerminal)?;
     registry.register(SendLine)?;
     registry.register(PollTerminals)?;
+    registry.register(ReadTerminal)?;
     registry.register(CloseTerminal)
 }
 

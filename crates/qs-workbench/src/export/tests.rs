@@ -175,6 +175,40 @@ fn an_export_holds_the_mod_folder() {
     }
 }
 
+// No spec statement: L-158: an export ships a compiled map with its light and entity files,
+// never what a compile or an autosave leaves beside it: portal, leak and log files, backups
+#[test]
+fn an_export_leaves_out_compile_by_products() {
+    let mut spec = ProjectSpec::default();
+    for (path, bytes) in [
+        ("maps/start.lit", b"QLIT".as_slice()),
+        ("maps/start.ent", b"{}"),
+        ("maps/start.prt", b"PRT1"),
+        ("maps/start.pts", b"0 0 0"),
+        ("maps/start.lin", b"0 0 0"),
+        ("maps/start.log", b"qbsp"),
+        ("maps/autosave/start.1.map", b"{}"),
+    ] {
+        spec.files.push((path, bytes.to_vec()));
+    }
+    let root = project("by-products", &spec);
+    let exported = export(&root, &ExportParams::default()).unwrap();
+    let maps: Vec<&str> = exported
+        .files
+        .iter()
+        .map(String::as_str)
+        .filter(|file| file.contains("/maps/"))
+        .collect();
+    assert_eq!(
+        maps,
+        [
+            "by-productsmod/maps/start.bsp",
+            "by-productsmod/maps/start.ent",
+            "by-productsmod/maps/start.lit",
+        ]
+    );
+}
+
 // No spec statement: P4-28, the acceptance criterion: exporting twice from the same sources
 // gives the same zip, packed or not
 #[test]

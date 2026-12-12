@@ -35,7 +35,7 @@ mod tests;
 pub(crate) use builtin::BUILTIN_IDS;
 pub use builtin::{LIST_COMMANDS, REDO, REPEAT, UNDO};
 pub use command::{
-    Access, BoxError, Command, NoParams, Outcome, Precondition, Preconditions, UndoStep,
+    Access, BoxError, Command, NoParams, Outcome, PathUse, Precondition, Preconditions, UndoStep,
 };
 pub use error::{CommandError, RegisterError};
 #[cfg(test)]

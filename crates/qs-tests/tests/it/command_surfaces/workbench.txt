@@ -164,5 +164,6 @@ task.run
 terminal.close
 terminal.new
 terminal.poll
+terminal.read
 terminal.send
 vm.run

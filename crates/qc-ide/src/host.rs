@@ -77,6 +77,7 @@ struct Output {
     name: String,
     path: PathBuf,
     base: PathBuf,
+    named: Dialect,
 }
 
 /// One project module as the build compiles it: its name, where its program goes, its
@@ -102,6 +103,9 @@ pub struct ModuleBuild<'a> {
     pub kind: ModuleKind,
     /// The dialect it is read in.
     pub dialect: qc_syntax::Dialect,
+    /// The dialect its project file names, which may read as another: PreQCC's QuakeC is read
+    /// as FTEQCC's (PRJ-2.17).
+    pub named_dialect: Dialect,
     /// The project graph's diagnostics (PRJ-6.5) on files the compiler does not read itself,
     /// such as a list-form `progs.src` or `quakec.toml`: an error among them stops its build as
     /// a compile error does (PRJ-6.6). One in a file it compiles, or an `#include` there, the
@@ -452,6 +456,7 @@ impl<L: Loader> AnalysisHost<L> {
                 name: module.name.clone(),
                 path: module.output.clone(),
                 base: module.src.parent().map_or_else(PathBuf::new, normalize),
+                named: dialect,
             });
             self.modules.push(state);
         }
@@ -681,6 +686,7 @@ impl<L: Loader> AnalysisHost<L> {
                 engine: module.engine,
                 kind: module.kind,
                 dialect: module.dialect,
+                named_dialect: output.named,
                 graph,
             });
         }
