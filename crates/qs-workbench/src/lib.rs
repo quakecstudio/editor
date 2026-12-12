@@ -101,7 +101,7 @@ pub use crate::staged::{
     ACCEPT_HUNKS, APPLY_EDIT, Decision, HunkId, REJECT_HUNKS, StagedHunk, Waiting,
 };
 pub use crate::terminal::{
-    TASK_LIST, TASK_RUN, TERMINAL_CLOSE, TERMINAL_NEW, TERMINAL_POLL, TERMINAL_SEND,
+    TASK_LIST, TASK_RUN, TERMINAL_CLOSE, TERMINAL_NEW, TERMINAL_POLL, TERMINAL_READ, TERMINAL_SEND,
 };
 pub use crate::testing::{RUN_TESTS, RunTestsParams, TestKind, TestResult, TestRun, Verdict};
 pub use crate::vm_run::VmRunParams;
@@ -139,6 +139,51 @@ impl Location {
             line: one_based(breaks),
             column: one_based(chars),
         }
+    }
+
+    /// Line `line`, column `column`, both from 1.
+    #[must_use]
+    pub const fn new(line: u32, column: u32) -> Self {
+        Self { line, column }
+    }
+
+    /// The byte offset of this location in `text`, the inverse of [`Location::of`]: a column
+    /// one past a line's last character is its end. `None` when `text` has no such line or the
+    /// line no such column.
+    #[must_use]
+    pub fn offset_in(self, text: &[u8]) -> Option<usize> {
+        let skip = usize::try_from(self.line.checked_sub(1)?).ok()?;
+        let start = if skip == 0 {
+            0
+        } else {
+            text.iter()
+                .enumerate()
+                .filter(|&(_, &b)| b == b'\n')
+                .nth(skip.checked_sub(1)?)?
+                .0
+                .checked_add(1)?
+        };
+        let line = text.get(start..)?;
+        let line = line.split(|&b| b == b'\n').next().unwrap_or(line);
+        let mut left = usize::try_from(self.column.checked_sub(1)?).ok()?;
+        let mut at = start;
+        for chunk in line.utf8_chunks() {
+            for c in chunk.valid().chars() {
+                if left == 0 {
+                    return Some(at);
+                }
+                left = left.saturating_sub(1);
+                at = at.saturating_add(c.len_utf8());
+            }
+            if !chunk.invalid().is_empty() {
+                if left == 0 {
+                    return Some(at);
+                }
+                left = left.saturating_sub(1);
+                at = at.saturating_add(chunk.invalid().len());
+            }
+        }
+        (left == 0).then_some(at)
     }
 
     /// The line, from 1.
@@ -799,6 +844,19 @@ pub enum WorkbenchError {
         /// The file's length in bytes.
         len: usize,
     },
+    /// A command asked at a place was given no place, or two: an offset and a line and
+    /// column.
+    Place {
+        /// The file.
+        path: PathBuf,
+    },
+    /// A line and column the file does not have.
+    Outside {
+        /// The file.
+        path: PathBuf,
+        /// The place asked for.
+        location: Location,
+    },
     /// A range that ends before it starts.
     Reversed {
         /// The file.
@@ -948,6 +1006,18 @@ impl fmt::Display for WorkbenchError {
                 "{}: offset {offset} is past the end of the file, {len} bytes",
                 path.display()
             ),
+            Self::Place { path } => write!(
+                f,
+                "{}: give the place as an offset, or as a line and a column",
+                path.display()
+            ),
+            Self::Outside { path, location } => write!(
+                f,
+                "{}: the file has no line {}, column {}",
+                path.display(),
+                location.line(),
+                location.column()
+            ),
             Self::Reversed { path, start, end } => write!(
                 f,
                 "{}: the range ends at {end}, before its start at {start}",
@@ -1026,6 +1096,8 @@ impl Error for WorkbenchError {
             | Self::NoHunk { .. }
             | Self::Pattern { .. }
             | Self::Offset { .. }
+            | Self::Place { .. }
+            | Self::Outside { .. }
             | Self::Reversed { .. }
             | Self::NoMap
             | Self::NotBuilt => None,

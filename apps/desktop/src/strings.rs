@@ -2083,10 +2083,12 @@ impl Text {
             Self::Editor => "Editor",
             Self::Game => "Game",
             Self::NoProject => "No project open.",
-            Self::UnmetProject => "Needs an open project: open a folder or create a new project.",
-            Self::UnmetMap => "Needs an open map: open or create a map.",
-            Self::UnmetGame => "Needs the game running: press Play.",
-            Self::UnmetPausedGame => "Needs the game paused: pause the game.",
+            Self::UnmetProject => {
+                "Needs an open project: open a folder or create a new project (project.open, project.new)."
+            }
+            Self::UnmetMap => "Needs an open map: open or create a map (map.open, map.new).",
+            Self::UnmetGame => "Needs the game running: press Play (preview.play).",
+            Self::UnmetPausedGame => "Needs the game paused: pause the game (preview.pause).",
             Self::PlayNeedsGameFiles => {
                 "Needs Quake's files and a project: find Quake's files first, the Welcome page's \
                  first step, then open a folder or create a new project."

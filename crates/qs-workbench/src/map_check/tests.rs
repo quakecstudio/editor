@@ -79,7 +79,11 @@ fn renaming_a_field_rewrites_the_key_in_open_maps_after_confirmation() {
             json!({ "path": dir.join("a.qc"), "offset": offset, "name": "pace" }),
         )
         .unwrap();
-    assert_eq!(renamed["caution"], json!("speed"), "a map may name it");
+    assert_eq!(
+        renamed["caution"],
+        json!("a map whose entities set the field speed as a key still names the old name"),
+        "a map of the project sets it"
+    );
     let text = |session: &mut Session<Workbench<FsLoader>>| -> String {
         let read: Value = session.execute(READ_FILE, json!({ "path": map })).unwrap();
         read["text"].as_str().unwrap().to_owned()
@@ -106,6 +110,59 @@ fn renaming_a_field_rewrites_the_key_in_open_maps_after_confirmation() {
     assert_eq!(none["maps"], json!([]));
     let bad = session.execute(MAP_RENAME_KEY, json!({ "from": "speed", "to": "a\"b" }));
     assert!(bad.is_err(), "a key cannot hold a quote");
+}
+
+// No spec statement: L-136: a renamed function gets a caution only when a map can name it: a
+// spawn function, saying what it warns of; a function no map and no spawn names, none; one the
+// open map names in an edit not yet saved, a caution
+#[test]
+fn a_renamed_function_is_cautioned_only_when_a_map_can_name_it() {
+    let (dir, mut session) = project("caution");
+    let spawn = CODE.find("func_door = {").unwrap();
+    let renamed = session
+        .execute(
+            RENAME,
+            json!({ "path": dir.join("a.qc"), "offset": spawn, "name": "func_gate" }),
+        )
+        .unwrap();
+    assert_eq!(
+        renamed["caution"],
+        json!(
+            "a map that names the function func_door as a classname or a key's value still \
+             names the old name"
+        )
+    );
+    let (dir, mut session) = project("caution-helper");
+    std::fs::write(dir.join("a.qc"), format!("{CODE}void() helper = {{}};\n")).unwrap();
+    session
+        .execute("project.open", json!({ "path": dir }))
+        .unwrap();
+    let helper = format!("{CODE}void() ").len();
+    let renamed = session
+        .execute(
+            RENAME,
+            json!({ "path": dir.join("a.qc"), "offset": helper, "name": "aide" }),
+        )
+        .unwrap();
+    assert_eq!(renamed["caution"], Value::Null, "{renamed}");
+    // An edit of the open map not yet saved counts: its key now names the function.
+    std::fs::write(dir.join("room.map"), "{\n\"classname\" \"worldspawn\"\n}\n").unwrap();
+    session
+        .execute("map.open", json!({ "path": dir.join("room.map") }))
+        .unwrap();
+    session
+        .execute(
+            "map.set_key",
+            json!({ "entity": 0, "key": "think", "value": "aide" }),
+        )
+        .unwrap();
+    let renamed = session
+        .execute(
+            RENAME,
+            json!({ "path": dir.join("a.qc"), "offset": helper, "name": "helper" }),
+        )
+        .unwrap();
+    assert_ne!(renamed["caution"], Value::Null, "{renamed}");
 }
 
 /// A workbench with a project of `code` open, in a fresh directory named `name`.

@@ -107,6 +107,19 @@ pub enum DialectName {
     Fteqcc,
     /// GMQCC's QuakeC.
     Gmqcc,
+    /// PreQCC's QuakeC, which Team Fortress 2.5 and 2.82 are built with.
+    Preqcc,
+}
+
+impl From<qc_project::Dialect> for DialectName {
+    fn from(dialect: qc_project::Dialect) -> Self {
+        match dialect {
+            qc_project::Dialect::Vanilla => Self::Vanilla,
+            qc_project::Dialect::Fteqcc => Self::Fteqcc,
+            qc_project::Dialect::Gmqcc => Self::Gmqcc,
+            qc_project::Dialect::Preqcc => Self::Preqcc,
+        }
+    }
 }
 
 impl From<qc_syntax::Dialect> for DialectName {
@@ -126,8 +139,11 @@ pub struct ModuleInfo {
     pub name: String,
     /// What it is.
     pub kind: KindName,
-    /// The dialect it is read in.
+    /// The dialect its project file names.
     pub dialect: DialectName,
+    /// The dialect it is read in, when not that one: PreQCC's QuakeC is read as FTEQCC's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_as: Option<DialectName>,
     /// The id of the engine it targets (ENGT-3.5), which `engine.builtins` takes.
     pub engine: String,
     /// That engine's name.
@@ -156,7 +172,9 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
             .map(|module| ModuleInfo {
                 name: module.name.to_owned(),
                 kind: module.kind.into(),
-                dialect: module.dialect.into(),
+                dialect: module.named_dialect.into(),
+                read_as: Some(DialectName::from(module.dialect))
+                    .filter(|read| *read != DialectName::from(module.named_dialect)),
                 engine: module.engine.id().to_owned(),
                 engine_name: module.engine.name().to_owned(),
                 output: module.output.to_path_buf(),

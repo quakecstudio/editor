@@ -302,7 +302,7 @@ fn only_an_open_map_source_compiles() {
         assert!(
             error
                 .to_string()
-                .ends_with("needs an open map: open or create a map"),
+                .ends_with("needs an open map: open or create a map (map.open, map.new)"),
             "{id}: {error}"
         );
     }

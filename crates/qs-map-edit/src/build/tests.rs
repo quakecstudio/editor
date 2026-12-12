@@ -374,7 +374,7 @@ fn a_map_is_open_before_a_game_is_read() {
     ] {
         let error = none.execute(id, params).unwrap_err().to_string();
         assert!(
-            error.ends_with("needs an open map: open or create a map"),
+            error.ends_with("needs an open map: open or create a map (map.open, map.new)"),
             "{error}"
         );
     }

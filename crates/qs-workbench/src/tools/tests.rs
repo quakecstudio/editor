@@ -268,6 +268,48 @@ fn project_info_names_each_modules_dialect_and_engine() {
     assert_eq!(builtins["engine"], engine);
 }
 
+// No spec statement: L-153: project.info names the dialect the project file names, and the
+// one it is read in when that differs: PreQCC's QuakeC is read as FTEQCC's (PRJ-2.17)
+#[test]
+fn project_info_names_the_project_files_dialect() {
+    for (named, read_as) in [
+        ("preqcc", Some("fteqcc")),
+        ("fteqcc", None),
+        ("gmqcc", None),
+    ] {
+        let mut loader = MemoryLoader::new();
+        for (name, text) in [
+            (
+                "quakec.toml".to_owned(),
+                format!(
+                    "[project]\ndialect = \"{named}\"\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n"
+                ),
+            ),
+            ("progs.src".to_owned(), "progs.dat\nworld.qc\n".to_owned()),
+            (
+                "world.qc".to_owned(),
+                "void() worldspawn = {};\n".to_owned(),
+            ),
+        ] {
+            loader.insert(Path::new(ROOT).join(name), text.into_bytes());
+        }
+        let mut registry = Registry::new();
+        register(&mut registry).unwrap();
+        let mut session = Session::new(Workbench::new(loader, Config::default()), registry);
+        session
+            .execute(OPEN_PROJECT, json!({ "path": ROOT }))
+            .unwrap();
+        let info = session.execute(PROJECT_INFO, json!({})).unwrap();
+        let module = &info["modules"][0];
+        assert_eq!(module["dialect"], named, "{info}");
+        assert_eq!(
+            module.get("read_as").and_then(Value::as_str),
+            read_as,
+            "{info}"
+        );
+    }
+}
+
 // No spec statement: UI-24: project.functions lists the functions the server QuakeC defines
 // with a body, each once with the file it is first declared in, the ones a running game's function field may hold; a
 // builtin and a prototype with no body are left out

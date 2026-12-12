@@ -50,7 +50,9 @@ claude mcp add quakec -- quakec-ide mcp /path/to/your/mod
 Add `--scope project` to share the server with everyone who opens the repository: Claude Code
 then writes it to the repository's `.mcp.json`. Add `--dialect fteqcc` after the path for an
 FTEQCC project with no `quakec.toml`, and `--game <folder>` when the game is not where
-`quakec-ide` finds it.
+`quakec-ide` finds it. Without `--game` the server plays the folder `QS_GAME_DIR` names, then
+the one chosen in QuakeC Studio (the user's settings' `game.folder`), then the first install
+found in the stores' usual places, as `quakec-ide test`, `run` and `doctor` do.
 
 ### Other clients
 
@@ -86,9 +88,12 @@ when it starts.
 
 ## Tools
 
-Every command of the app is a tool (PRIN-3): the server lists the session's registry, so a new
-command is a tool with no list to add it to. [`commands.md`](commands.md) is the whole list,
-generated from the registry, and `commands.list` answers it. Each tool tells the client
+The server's own session offers the commands `quakec-ide run` offers (PRIN-3): every command
+of the app but the window's own, the settings' (`settings.*`) and the layout's (`view.*`,
+`panel.*` and the like), which act on a window the server does not have. With `--connect` the
+tools are the running app's, the window's own among them. The server lists the session's
+registry, so a new command is a tool with no list to add it to. [`commands.md`](commands.md) is
+the whole list, generated from the registry, and `commands.list` answers the session's. Each tool tells the client
 whether it only reads (MCP 2026-07-28, `ToolAnnotations.readOnlyHint`: "If true, the tool does
 not modify its environment."), as its command declares (`Command::ACCESS`; a command that does
 not say may write). A client can so run the reading tools without asking. Nothing is said of
@@ -213,8 +218,11 @@ A tool may only touch files under the roots the server was started with:
 - **Writing:** the project, unless `--read-only`, and each `--write` directory.
 
 Every path a tool's arguments name (a `path` field, or one ending in `_path`) must lie under a
-root the tool may use, after `.` and `..` are worked out. A tool that writes (a build, an edit,
-a checkpoint, the game) also needs the project under a write root. A call outside the roots is
+root the tool may use, after `.` and `..` are worked out: a read root for a tool that only
+reads, and a write root for one that writes, unless its command declares that it only reads
+the paths it names (`Command::PATHS`): `preview.choose_game` reads the game in place and keeps
+the choice in the user's own settings, so `--read ~/Games` is enough for it. A tool that writes
+(a build, an edit, a checkpoint, the game) also needs the project under a write root. A call outside the roots is
 refused as a tool error before the command runs.
 
 ## Tests

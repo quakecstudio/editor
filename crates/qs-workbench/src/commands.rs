@@ -7,7 +7,7 @@ use crate::git::register_git;
 use crate::ids::ActionIndex;
 use crate::terminal::register_terminal;
 use qs_commands::params::ValueSource;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use qc_project::{Loader, normalize};
 use qs_commands::{
@@ -37,8 +37,8 @@ use crate::testing::register_tests;
 use crate::tools::register_tools;
 use crate::vm_run::register_vm;
 use crate::{
-    Caution, DefKind, EntryKind, FileRange, HasMap, Location, MapStore, ModuleBuilt, Reported,
-    Workbench, WorkbenchError,
+    DefKind, EntryKind, FileRange, HasMap, Location, MapStore, ModuleBuilt, Reported, Workbench,
+    WorkbenchError,
 };
 use qs_map_edit::register_map_edit;
 
@@ -374,8 +374,92 @@ impl<L: Loader> Workbench<L> {
 pub struct AtParams {
     /// The file.
     pub path: PathBuf,
-    /// The byte offset of the place, in the file's current text.
-    pub offset: usize,
+    /// The byte offset of the place, in the file's current text; `line` and `column` name the
+    /// place when absent.
+    #[serde(default)]
+    pub offset: Option<usize>,
+    /// The line of the place, from 1, as answers give it, with `column`; `offset` names the
+    /// place when absent.
+    #[serde(default)]
+    pub line: Option<u32>,
+    /// The column of the place, from 1, in characters, with `line`; `offset` names the place
+    /// when absent.
+    #[serde(default)]
+    pub column: Option<u32>,
+}
+
+impl AtParams {
+    /// The place at byte `offset` of `path`.
+    #[must_use]
+    pub const fn at(path: PathBuf, offset: usize) -> Self {
+        Self {
+            path,
+            offset: Some(offset),
+            line: None,
+            column: None,
+        }
+    }
+
+    const fn spot(&self) -> Spot {
+        Spot {
+            offset: self.offset,
+            line: self.line,
+            column: self.column,
+        }
+    }
+}
+
+/// A place as a command was given it: a byte offset, or a line and a column.
+#[derive(Clone, Copy)]
+struct Spot {
+    offset: Option<usize>,
+    line: Option<u32>,
+    column: Option<u32>,
+}
+
+impl Spot {
+    /// The byte offset in `path`'s current text, in `workbench`, that the spot names.
+    fn offset_in<L: Loader>(
+        self,
+        workbench: &mut Workbench<L>,
+        path: &Path,
+    ) -> Result<usize, WorkbenchError> {
+        let text = workbench.text(path).ok_or_else(|| WorkbenchError::NoFile {
+            path: path.to_path_buf(),
+        })?;
+        match self {
+            Spot {
+                offset: Some(offset),
+                line: None,
+                column: None,
+            } => {
+                if offset > text.len() {
+                    return Err(WorkbenchError::Offset {
+                        path: path.to_path_buf(),
+                        offset,
+                        len: text.len(),
+                    });
+                }
+                Ok(offset)
+            }
+            Spot {
+                offset: None,
+                line: Some(line),
+                column: Some(column),
+            } => {
+                let location = Location::new(line, column);
+                location
+                    .offset_in(&text)
+                    .ok_or_else(|| WorkbenchError::Outside {
+                        path: path.to_path_buf(),
+                        location,
+                    })
+            }
+            Spot { .. } => Err(WorkbenchError::Place {
+                path: path.to_path_buf(),
+            }),
+        }
+    }
 }
 
 /// The parameters of `file.update`.
@@ -540,12 +624,44 @@ impl<C: HasWorkbench + 'static> Command<C> for FormatFile {
 pub struct CodeActionParams {
     /// The file.
     pub path: PathBuf,
-    /// The byte offset the fixes are for: the diagnostics there.
-    pub offset: usize,
+    /// The byte offset the fixes are for (the diagnostics there); `line` and `column` name the
+    /// place when absent.
+    #[serde(default)]
+    pub offset: Option<usize>,
+    /// The line of the place, from 1, as answers give it, with `column`; `offset` names the
+    /// place when absent.
+    #[serde(default)]
+    pub line: Option<u32>,
+    /// The column of the place, from 1, in characters, with `line`; `offset` names the place
+    /// when absent.
+    #[serde(default)]
+    pub column: Option<u32>,
     /// With `code.fix`, which fix, by its index in `code.actions`' list at the same place; the
     /// first when absent.
     #[serde(default)]
     pub index: Option<ActionIndex>,
+}
+
+impl CodeActionParams {
+    /// The fixes at byte `offset` of `path`, fix `index` of them.
+    #[must_use]
+    pub const fn at(path: PathBuf, offset: usize, index: Option<ActionIndex>) -> Self {
+        Self {
+            path,
+            offset: Some(offset),
+            line: None,
+            column: None,
+            index,
+        }
+    }
+
+    const fn spot(&self) -> Spot {
+        Spot {
+            offset: self.offset,
+            line: self.line,
+            column: self.column,
+        }
+    }
 }
 
 /// One quick fix, as `code.actions` lists it.
@@ -578,9 +694,9 @@ impl<C: HasWorkbench + 'static> Command<C> for CodeActions {
         context: &mut C,
         params: CodeActionParams,
     ) -> Result<Outcome<Vec<ActionInfo>, C>, WorkbenchError> {
-        let actions = context
-            .workbench()
-            .code_actions(&params.path, params.offset, params.offset);
+        let workbench = context.workbench();
+        let offset = params.spot().offset_in(workbench, &params.path)?;
+        let actions = workbench.code_actions(&params.path, offset, offset);
         Ok(Outcome::outside_history(
             actions
                 .into_iter()
@@ -612,12 +728,13 @@ impl<C: HasWorkbench + 'static> Command<C> for CodeFix {
         params: CodeActionParams,
     ) -> Result<Outcome<ActionInfo, C>, WorkbenchError> {
         let workbench = context.workbench();
-        let actions = workbench.code_actions(&params.path, params.offset, params.offset);
+        let offset = params.spot().offset_in(workbench, &params.path)?;
+        let actions = workbench.code_actions(&params.path, offset, offset);
         let action = actions
             .get(params.index.map_or(0, ActionIndex::get))
             .ok_or_else(|| WorkbenchError::NoFix {
                 path: params.path.clone(),
-                offset: params.offset,
+                offset,
             })?;
         workbench.apply_action(action)?;
         Ok(Outcome::outside_history(ActionInfo {
@@ -699,7 +816,7 @@ impl<C: HasWorkbench + 'static> Command<C> for Definition {
     const SUMMARY: &'static str = "Finds where the name at a place is defined.";
     type Params = AtParams;
     type Output = Option<Place>;
-    type Error = !;
+    type Error = WorkbenchError;
 
     fn run(
         &self,
@@ -707,8 +824,9 @@ impl<C: HasWorkbench + 'static> Command<C> for Definition {
         params: AtParams,
     ) -> Result<Outcome<Option<Place>, C>, Self::Error> {
         let workbench = context.workbench();
+        let offset = params.spot().offset_in(workbench, &params.path)?;
         let place = workbench
-            .definition(&params.path, params.offset)
+            .definition(&params.path, offset)
             .map(|range| workbench.place(range));
         Ok(Outcome::unchanged(place))
     }
@@ -725,7 +843,7 @@ impl<C: HasWorkbench + 'static> Command<C> for References {
         every file.";
     type Params = AtParams;
     type Output = Vec<Place>;
-    type Error = !;
+    type Error = WorkbenchError;
 
     fn run(
         &self,
@@ -733,8 +851,9 @@ impl<C: HasWorkbench + 'static> Command<C> for References {
         params: AtParams,
     ) -> Result<Outcome<Vec<Place>, C>, Self::Error> {
         let workbench = context.workbench();
+        let offset = params.spot().offset_in(workbench, &params.path)?;
         let places = workbench
-            .references(&params.path, params.offset)
+            .references(&params.path, offset)
             .into_iter()
             .map(|range| workbench.place(range))
             .collect();
@@ -764,7 +883,7 @@ impl<C: HasWorkbench + 'static> Command<C> for HoverCommand {
         comment.";
     type Params = AtParams;
     type Output = Option<HoverInfo>;
-    type Error = !;
+    type Error = WorkbenchError;
 
     fn run(
         &self,
@@ -772,8 +891,9 @@ impl<C: HasWorkbench + 'static> Command<C> for HoverCommand {
         params: AtParams,
     ) -> Result<Outcome<Option<HoverInfo>, C>, Self::Error> {
         let workbench = context.workbench();
+        let offset = params.spot().offset_in(workbench, &params.path)?;
         let info = workbench
-            .hover(&params.path, params.offset)
+            .hover(&params.path, offset)
             .map(|hover| HoverInfo {
                 place: workbench.place(hover.range),
                 declaration: hover.declaration,
@@ -832,16 +952,17 @@ impl<C: HasWorkbench + 'static> Command<C> for Complete {
     const SUMMARY: &'static str = "Lists the names that may be written at a place.";
     type Params = AtParams;
     type Output = Vec<Candidate>;
-    type Error = !;
+    type Error = WorkbenchError;
 
     fn run(
         &self,
         context: &mut C,
         params: AtParams,
     ) -> Result<Outcome<Vec<Candidate>, C>, Self::Error> {
-        let candidates = context
-            .workbench()
-            .completions(&params.path, params.offset)
+        let workbench = context.workbench();
+        let offset = params.spot().offset_in(workbench, &params.path)?;
+        let candidates = workbench
+            .completions(&params.path, offset)
             .into_iter()
             .map(|c| Candidate {
                 label: c.label,
@@ -859,10 +980,39 @@ impl<C: HasWorkbench + 'static> Command<C> for Complete {
 pub struct RenameParams {
     /// The file.
     pub path: PathBuf,
-    /// The byte offset of the name.
-    pub offset: usize,
+    /// The byte offset of the name; `line` and `column` name it when absent.
+    #[serde(default)]
+    pub offset: Option<usize>,
+    /// The line of the name, from 1, with `column`; `offset` names it when absent.
+    #[serde(default)]
+    pub line: Option<u32>,
+    /// The column of the name, from 1, in characters, with `line`; `offset` names it when absent.
+    #[serde(default)]
+    pub column: Option<u32>,
     /// The new name.
     pub name: String,
+}
+
+impl RenameParams {
+    /// Renames the name at byte `offset` of `path` to `name`.
+    #[must_use]
+    pub const fn at(path: PathBuf, offset: usize, name: String) -> Self {
+        Self {
+            path,
+            offset: Some(offset),
+            line: None,
+            column: None,
+            name,
+        }
+    }
+
+    const fn spot(&self) -> Spot {
+        Spot {
+            offset: self.offset,
+            line: self.line,
+            column: self.column,
+        }
+    }
 }
 
 /// What `symbol.rename` returns.
@@ -870,7 +1020,9 @@ pub struct RenameParams {
 pub(crate) struct RenameDone {
     /// The files changed, unsaved.
     pub files: Vec<PathBuf>,
-    /// What a map may still name by the old name: a function's or field's name, if any.
+    /// What a map may still name by the old name, given only when one can: a function the
+    /// project spawns entities with or a project map names, a field a spawn function reads
+    /// as a key or a project map sets.
     pub caution: Option<String>,
 }
 
@@ -891,14 +1043,15 @@ impl<C: HasWorkbench + 'static> Command<C> for RenameCommand {
         context: &mut C,
         params: RenameParams,
     ) -> Result<Outcome<RenameDone, C>, WorkbenchError> {
-        let renamed = context
-            .workbench()
-            .rename(&params.path, params.offset, &params.name)?;
+        let workbench = context.workbench();
+        let offset = params.spot().offset_in(workbench, &params.path)?;
+        let renamed = workbench.rename(&params.path, offset, &params.name)?;
         let done = RenameDone {
             files: renamed.changes.iter().map(|c| c.path.clone()).collect(),
-            caution: renamed.caution.map(|caution| match caution {
-                Caution::MapFunction(name) | Caution::MapField(name) => name,
-            }),
+            caution: renamed
+                .caution
+                .filter(|caution| workbench.map_may_name(caution, &params.name))
+                .map(|caution| caution.to_string()),
         };
         Ok(Outcome::undoable(
             done,

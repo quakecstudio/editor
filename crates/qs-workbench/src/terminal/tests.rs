@@ -14,7 +14,7 @@ use qs_commands::{Registry, Session};
 use serde_json::json;
 
 use super::{Exit, KEPT_OUTPUT, Running, TASK_LIST, TASK_RUN, TERMINAL_CLOSE, TERMINAL_NEW};
-use super::{TERMINAL_POLL, TERMINAL_SEND, Terminal};
+use super::{TERMINAL_POLL, TERMINAL_READ, TERMINAL_SEND, Terminal};
 use crate::{Config, Workbench, register};
 
 /// A project for test `name` with `tasks` in its `quakec.toml`: its directory.
@@ -197,4 +197,60 @@ fn with_no_project_the_terminal_commands_are_refused() {
     let mut session = Session::new(Workbench::new(FsLoader, Config::default()), registry);
     assert!(session.execute(TASK_LIST, json!({})).is_err());
     assert!(session.execute(TERMINAL_NEW, json!({})).is_err());
+}
+
+// No spec statement: L-159: terminal.read answers what a tab wrote since it was last read and
+// how its process ended, so an agent sees whether a task worked; a tab that is not there is
+// refused
+#[test]
+fn reading_a_tab_answers_its_new_output_and_exit() {
+    let tasks = format!(
+        "[[task]]\nname = \"list\"\ncommand = \"{}\"\n",
+        print_and_exit("listed", 2)
+    );
+    let root = project("read", &tasks);
+    let mut session = session(&root);
+    session
+        .execute(TASK_RUN, json!({ "name": "list" }))
+        .unwrap();
+    let mut text = String::new();
+    let exit = loop {
+        let read = session.execute(TERMINAL_READ, json!({ "tab": 0 })).unwrap();
+        text.push_str(read["text"].as_str().unwrap());
+        if !read["exit"].is_null() {
+            break read["exit"].clone();
+        }
+        std::thread::yield_now();
+    };
+    assert_eq!(exit, json!({ "code": 2 }));
+    assert!(text.starts_with("> echo listed"), "{text:?}");
+    // The command's own line ends as its shell ends lines, `\r\n` on Windows.
+    assert!(
+        text.lines().skip(1).any(|line| line.trim_end() == "listed"),
+        "{text:?}"
+    );
+    let again = session.execute(TERMINAL_READ, json!({ "tab": 0 })).unwrap();
+    assert_eq!(
+        again,
+        json!({ "text": "", "exit": { "code": 2 } }),
+        "read once"
+    );
+    assert!(session.execute(TERMINAL_READ, json!({ "tab": 4 })).is_err());
+}
+
+// No spec statement: L-159: what the kept-output limit drops is never answered twice by a read
+#[test]
+fn a_read_follows_the_kept_output_limit() {
+    let root = project("read-limit", "");
+    let mut tab = Terminal::start(Running::Shell, &root).unwrap();
+    let line = "x".repeat(1023);
+    let lines = KEPT_OUTPUT / 1024;
+    for _ in 0..lines {
+        tab.push(format!("{line}\n").as_bytes());
+    }
+    assert!(tab.read().len() >= KEPT_OUTPUT - 1024);
+    tab.push(format!("{line}\nlast\n").as_bytes());
+    assert_eq!(tab.read(), format!("{line}\nlast\n"));
+    tab.send("exit 0").unwrap();
+    tab.wait().unwrap();
 }

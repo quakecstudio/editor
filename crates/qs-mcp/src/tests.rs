@@ -243,6 +243,105 @@ fn errors_are_reported_as_mcp_says() {
     assert_eq!(answers["4"]["result"]["structuredContent"]["clean"], false);
 }
 
+// No spec statement: L-156, PLAT-6: preview.choose_game reads the game where it is, so a folder
+// under a read root is enough; a folder under no root is still refused, and a tool that writes
+// what it names is still held to the write roots
+#[test]
+fn choosing_a_game_needs_only_a_read_root() {
+    let (_, map) = map_server("choose-game", false);
+    let root = map.parent().unwrap().parent().unwrap().to_path_buf();
+    let games = root
+        .parent()
+        .unwrap()
+        .join(format!("qs-mcp-games-{}", std::process::id()));
+    std::fs::create_dir_all(games.join("quake")).unwrap();
+    let elsewhere = games.parent().unwrap().join("qs-mcp-no-root");
+    let settings = ServerSettings {
+        project: root.clone(),
+        read: vec![root.clone(), games.clone()],
+        write: vec![root.clone()],
+        name: "quakec-ide".to_owned(),
+        version: "0".to_owned(),
+    };
+    let project = root;
+    let server = Server::start(
+        move || {
+            let mut registry = Registry::new();
+            register(&mut registry).map_err(|e| e.to_string())?;
+            register_preview(&mut registry).map_err(|e| e.to_string())?;
+            let mut session = Session::new(
+                MapContext {
+                    workbench: Workbench::new(FsLoader, Config::default()),
+                    preview: Preview::new(PreviewConfig {
+                        host: None,
+                        app: PathBuf::from("/nowhere/app"),
+                        game: None,
+                        extra: Vec::new(),
+                    }),
+                },
+                registry,
+            );
+            session
+                .execute("project.open", json!({ "path": project }))
+                .map_err(|e| e.to_string())?;
+            Ok(session)
+        },
+        settings,
+    )
+    .unwrap();
+    let [init, initialized] = opening("2025-11-25");
+    let answers = exchange(
+        server,
+        &[
+            init,
+            initialized,
+            call(
+                1,
+                "preview.choose_game",
+                &json!({ "path": games.join("quake") }),
+            ),
+            call(2, "preview.choose_game", &json!({ "path": elsewhere })),
+            call(3, "file.save", &json!({ "path": games.join("quake/x.qc") })),
+        ],
+    );
+    let read = answers["1"]["result"].to_string();
+    assert!(!read.contains("outside the roots"), "{read}");
+    let outside = answers["2"]["result"].to_string();
+    assert!(outside.contains("outside the roots"), "{outside}");
+    let written = answers["3"]["result"].to_string();
+    assert!(written.contains("outside the roots"), "{written}");
+}
+
+// No spec statement: L-136: a map tool called with no map open is refused under its own name,
+// saying which tool opens one, never under the tool the server asks first; one that needs the
+// game names the tool that starts it
+#[test]
+fn a_refusal_names_the_tool_called_and_the_tool_to_call() {
+    let (server, _map) = map_server("refusals", false);
+    let [init, initialized] = opening("2025-11-25");
+    let answers = exchange(
+        server,
+        &[
+            init,
+            initialized,
+            call(1, "map.compile", &json!({})),
+            call(2, "engine.screenshot", &json!({})),
+        ],
+    );
+    let refused = &answers["1"]["result"];
+    assert_eq!(refused["isError"], true, "{refused}");
+    let text = refused["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("map.compile needs an open map: open or create a map (map.open, map.new)"),
+        "{text}"
+    );
+    assert!(!text.contains("map.list_entities"), "{text}");
+    let text = answers["2"]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(text.ends_with("press Play (preview.play)"), "{text}");
+}
+
 // No spec statement: P4-13, a tool that writes needs the project under a write root: with the
 // project only readable, compile is refused and nothing is built, while a read tool runs
 #[test]
@@ -563,10 +662,10 @@ fn every_command_is_a_tool_with_its_access() {
     }
     let git_commit = tools.iter().find(|t| t["name"] == "git.commit").unwrap();
     assert!(
-        git_commit["description"]
-            .as_str()
-            .unwrap()
-            .ends_with(" Needs an open project: open a folder or create a new project."),
+        git_commit["description"].as_str().unwrap().ends_with(
+            " Needs an open project: open a folder or create a new project (project.open, \
+                 project.new)."
+        ),
         "{git_commit}"
     );
     let access = |id: &str| offered.iter().find(|tool| &*tool.id == id).unwrap().access;
@@ -886,6 +985,72 @@ fn a_map_outside_the_write_roots_is_not_written() {
         assert!(answer.to_string().contains("outside the roots"), "{answer}");
     }
     assert_eq!(app.join().unwrap(), json!([]));
+}
+
+// No spec statement: L-136: connected to an app with no map open, a map tool that writes is
+// refused under its own name, saying which tool opens a map, never under the tool the server
+// asks first
+#[test]
+fn a_connected_refusal_names_the_tool_called() {
+    let root = project("connected-no-map", WORLD);
+    let socket = if cfg!(windows) {
+        PathBuf::from(format!(
+            r"\\.\pipe\qs-mcp-connected-no-map-{}",
+            std::process::id()
+        ))
+    } else {
+        root.join("app.sock")
+    };
+    let host = Host::listen(&socket, || {}).unwrap();
+    let open = root.clone();
+    // The app: its project open, no map; it answers the list, the inspect and the tool.
+    let app = std::thread::spawn(move || {
+        let mut registry = Registry::new();
+        register(&mut registry).unwrap();
+        let mut session = Session::new(Workbench::new(FsLoader, Config::default()), registry);
+        session
+            .execute("project.open", json!({ "path": open }))
+            .unwrap();
+        for _ in 0..3 {
+            assert!(host.answer_next(&mut session));
+        }
+    });
+    let settings = ServerSettings {
+        project: root.clone(),
+        read: vec![root.clone()],
+        write: vec![root],
+        name: "quakec-ide".to_owned(),
+        version: "0".to_owned(),
+    };
+    let connected = Server::start(
+        move || Connected::connect(&socket).map_err(|e| e.to_string()),
+        settings,
+    )
+    .unwrap();
+    let [init, initialized] = opening("2025-11-25");
+    let answers = exchange(
+        connected,
+        &[
+            init,
+            initialized,
+            call(
+                1,
+                "map.place_entity",
+                &json!({ "classname": "light", "origin": [0.0, 0.0, 64.0] }),
+            ),
+        ],
+    );
+    app.join().unwrap();
+    let refused = &answers["1"]["result"];
+    assert_eq!(refused["isError"], true, "{refused}");
+    let text = refused["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains(
+            "map.place_entity needs an open map: open or create a map (map.open, map.new)"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("map.list_entities"), "{text}");
 }
 
 // No spec statement: L-43 (the review's findings): with no map open, undo is the session's to

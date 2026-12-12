@@ -6850,7 +6850,8 @@ fn a_random_map_is_made_from_the_menu_and_the_map_tab() {
     let shell = harness.state().as_ref().unwrap().shell();
     assert_eq!(shell.centre_tab(), CentreTab::Editor);
     let said = shell.toolbar_error().unwrap().to_owned();
-    let reason = "needs an open project: open a folder or create a new project";
+    let reason =
+        "needs an open project: open a folder or create a new project (project.open, project.new)";
     assert!(said.ends_with(reason), "{said}");
     harness.get_by_label_contains(reason);
 
