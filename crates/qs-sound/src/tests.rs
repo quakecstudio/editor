@@ -454,7 +454,7 @@ fn stopping_scans_the_first_eight_channels() {
     assert_eq!(mixer.channels()[7].end, 0);
 }
 
-// spec H2-18.13: Hexen II's S_UpdateSoundPos moves the first dynamic channel, past the
+// spec H2-18.14: Hexen II's S_UpdateSoundPos moves the first dynamic channel, past the
 // ambients, playing on the entity's channel, a later one too, and no other
 #[test]
 fn hexen2_moves_a_playing_sound() {

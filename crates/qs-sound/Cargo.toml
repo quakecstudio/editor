@@ -14,6 +14,7 @@ qc-builtins = { workspace = true }
 qc-edict = { workspace = true }
 qc-vm = { workspace = true }
 qs-wav = { workspace = true }
+rustysynth = { workspace = true }
 symphonia = { workspace = true, features = ["ogg", "vorbis"] }
 
 [lints]

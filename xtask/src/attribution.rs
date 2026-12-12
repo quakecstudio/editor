@@ -19,15 +19,17 @@ pub(crate) const DOC: &str = "ATTRIBUTION.md";
 const COLUMNS: [&str; 4] = ["Path", "Author", "Source", "License"];
 
 /// File types that are assets.
-const ASSET_EXTENSIONS: [&str; 24] = [
+const ASSET_EXTENSIONS: [&str; 26] = [
     "png", "jpg", "jpeg", "gif", "bmp", "tga", "pcx", "webp", "svg", "ico", "icns", "ttf", "otf",
-    "woff", "woff2", "wav", "ogg", "mp3", "flac", "mdl", "bsp", "wad", "lmp", "spr",
+    "woff", "woff2", "wav", "ogg", "mp3", "flac", "mid", "sf2", "mdl", "bsp", "wad", "lmp", "spr",
 ];
 
 /// The licenses an asset may carry: GPL-3.0-or-later itself and licenses whose
 /// works may be distributed with a GPL-3.0-or-later program. A row may also join them with
-/// ` AND `, for a file whose parts carry different licenses.
-pub(crate) const ASSET_LICENSES: [&str; 9] = [
+/// ` AND `, for a file whose parts carry different licenses. `LicenseRef-GeneralUser-GS` is the
+/// GeneralUser GS SoundFont's own license, which lets it be used and changed in software and
+/// distributed with it (`crates/qs-sound/assets/GeneralUser-GS-LICENSE.txt`).
+pub(crate) const ASSET_LICENSES: [&str; 10] = [
     "GPL-3.0-or-later",
     "GPL-2.0-or-later",
     "CC0-1.0",
@@ -37,6 +39,7 @@ pub(crate) const ASSET_LICENSES: [&str; 9] = [
     "Apache-2.0",
     "OFL-1.1",
     "ISC",
+    "LicenseRef-GeneralUser-GS",
 ];
 
 /// Whether `license` is one of [`ASSET_LICENSES`], or several joined with ` AND `.

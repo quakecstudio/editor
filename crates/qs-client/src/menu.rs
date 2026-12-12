@@ -358,7 +358,7 @@ pub struct MenuSettings {
     pub lookspring: f32,
     /// `lookstrafe`.
     pub lookstrafe: f32,
-    /// Hexen II's own (H2-27.8).
+    /// Hexen II's own (H2-27.14).
     pub hexen2: Hexen2Settings,
 }
 
@@ -675,7 +675,7 @@ impl Menu {
     }
 
     /// `M_Menu_Options_f`: the options (MENU-7.1); Hexen II's notes the music type they open
-    /// on (H2-27.8).
+    /// on (H2-27.14).
     pub fn options(&mut self, game: &MenuGame<'_>) -> KeyDest {
         if self.is_hexen2() {
             self.note_music(&game.settings);

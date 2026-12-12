@@ -1216,7 +1216,7 @@ impl Viewer {
     }
 
     /// The menu's settings as the host holds them, mouse look as `+mlook` holds it
-    /// (MENU-7.4, H2-27.8).
+    /// (MENU-7.4, H2-27.14).
     fn menu_settings(&self) -> MenuSettings {
         let world = self.game.world();
         let mut settings =
@@ -1231,7 +1231,7 @@ impl Viewer {
         settings
     }
 
-    /// Hexen II's `bgmtype` and `bgm_extmusic` (H2-26.5, H2-27.8).
+    /// Hexen II's `bgmtype` and `bgm_extmusic` (H2-26.10, H2-27.14).
     fn music_settings(&self) -> (BgmType, ExtMusic) {
         let world = self.game.world();
         (

@@ -291,9 +291,9 @@ pub(crate) const HEXEN2_CLIENT_SETTINGS: [(&str, &str); 18] = [
     ("v_centerrollspeed", "125"),
     // H2-25.14: `view.c`'s `{"crosshaircolor", "75", CVAR_ARCHIVE}; // 79 seemed too bright`.
     ("crosshaircolor", "75"),
-    // H2-26.5: `snd_dma.c`'s `{"bgmtype", "cd", CVAR_ARCHIVE};	// cd or midi`.
+    // H2-26.10: `snd_dma.c`'s `{"bgmtype", "cd", CVAR_ARCHIVE};	// cd or midi`.
     ("bgmtype", "cd"),
-    // H2-27.8: the options' own: `bgmusic.c`'s `{"bgm_extmusic", "1", CVAR_ARCHIVE}`,
+    // H2-27.14: the options' own: `bgmusic.c`'s `{"bgm_extmusic", "1", CVAR_ARCHIVE}`,
     // `vid_sdl.c`'s `{"_enable_mouse", "1", CVAR_ARCHIVE}` and `chase.c`'s
     // `{"chase_active", "0", CVAR_NONE}`.
     ("bgm_extmusic", "1"),

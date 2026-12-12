@@ -14,10 +14,11 @@ use qs_client::Event;
 use qs_sound::{MusicStream, Output, Random, Read, Repeat};
 
 use super::{
-    Audio, BgmType, CdImage, Device, ExtMusic, Playing, Queue, RootMusic, TrackFile,
-    seconds_of_samples,
+    Audio, BgmType, CdImage, Device, ExtMusic, MusicFile, MusicPlace, MusicReader, Playing, Queue,
+    RootMusic, TrackFile, seconds_of_samples,
 };
 use crate::args::GameDefinition;
+use qs_bsp::PathId;
 
 fn queue(most: usize) -> Queue {
     Queue {
@@ -137,16 +138,40 @@ fn a_cd_image_that_does_not_open() {
 /// The tone `qs-sound`'s Ogg tests decode, generated for them (ATTRIBUTION.md).
 const TONE: &[u8] = include_bytes!("../../../../crates/qs-sound/src/ogg/tone-stereo.ogg");
 
+/// A standard MIDI file: piano's middle C for a quarter note at 96 ticks a quarter.
+const SONG: &[u8] = &[
+    b'M', b'T', b'h', b'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, b'M', b'T', b'r', b'k', 0, 0, 0, 15,
+    0x00, 0xC0, 0x00, 0x00, 0x90, 60, 100, 0x60, 0x80, 60, 0, 0x00, 0xFF, 0x2F, 0x00,
+];
+
+/// The first game directory's files, `data1`'s.
+const DATA1: MusicPlace = MusicPlace::SearchPath(PathId::FIRST);
+/// The game directory after it, a mod's or the mission pack's.
+const MOD: MusicPlace = MusicPlace::SearchPath(PathId::FIRST.next());
+
+/// Music files by name, each where it was found.
+fn music_files(files: &[(&'static str, MusicPlace, &'static [u8])]) -> MusicReader {
+    let files = files.to_vec();
+    Box::new(move |name: &str| {
+        files
+            .iter()
+            .find(|(path, _, _)| *path == name)
+            .map(|&(_, place, bytes)| MusicFile {
+                place,
+                bytes: bytes.to_vec(),
+            })
+    })
+}
+
 // spec RRE-3.5: with no CD image the host plays `music/track<NN>.ogg` from the search path,
 // `NN` the track as two digits, looping; no file is "Couldn't find a cdrip", and a file that
 // does not open "Couldn't handle music file", and either leaves no music
 #[test]
 fn a_track_with_no_cd_plays_its_ogg_file() {
-    let files: qs_sound::Reader = Box::new(|name: &str| match name {
-        "music/track02.ogg" => Some(TONE.to_vec()),
-        "music/track05.ogg" => Some(b"not ogg".to_vec()),
-        _ => None,
-    });
+    let files = music_files(&[
+        ("music/track02.ogg", DATA1, TONE),
+        ("music/track05.ogg", DATA1, b"not ogg"),
+    ]);
     let mut audio = Audio::open(Box::new(|_: &str| None), Device::None, None, files);
     let TrackFile::Found(stream) = audio.track_file(2) else {
         panic!("track 2's file");
@@ -171,17 +196,16 @@ fn a_track_with_no_cd_plays_its_ogg_file() {
     assert!(!audio.music.playing());
 }
 
-// spec H2-18.13: Hexen II's music plays `music/<name>.ogg` looping, a name with the extension
+// spec H2-18.15: Hexen II's music plays `music/<name>.ogg` looping, a name with the extension
 // as it is; an extension the host does not decode, a missing or undecodable file, or an empty
 // name each leave no music, the music before it stopped
 #[test]
 fn hexen2_plays_its_music_by_name() {
-    let files: qs_sound::Reader = Box::new(|name: &str| match name {
-        "music/casa1.ogg" => Some(TONE.to_vec()),
-        "music/casa2.ogg" => Some(b"not ogg".to_vec()),
-        "music/casa1.mp3" => Some(TONE.to_vec()),
-        _ => None,
-    });
+    let files = music_files(&[
+        ("music/casa1.ogg", DATA1, TONE),
+        ("music/casa2.ogg", DATA1, b"not ogg"),
+        ("music/casa1.mp3", DATA1, TONE),
+    ]);
     let mut audio = Audio::open(Box::new(|_: &str| None), Device::None, None, files);
     audio.set_bgmtype(BgmType::Midi, ExtMusic::On);
     let music = |audio: &mut Audio, name: &[u8]| {
@@ -201,12 +225,99 @@ fn hexen2_plays_its_music_by_name() {
     }
 }
 
+/// The host's sound with `files`, under `bgmtype midi` with `bgm_extmusic` at `extmusic`,
+/// after the server named the song `casa1`: which music plays.
+fn casa1_from(files: &[(&'static str, MusicPlace, &'static [u8])], extmusic: ExtMusic) -> Audio {
+    let mut audio = Audio::open(
+        Box::new(|_: &str| None),
+        Device::None,
+        None,
+        music_files(files),
+    );
+    audio.set_bgmtype(BgmType::Midi, extmusic);
+    audio.handle(&[Event::Music(b"casa1".to_vec())], &mut NoRand);
+    audio
+}
+
+// spec H2-18.15: under `bgmtype midi` a song with no Ogg file plays `midi/<name>.mid`, looping,
+// and a song named with a `.mid` extension, in any case, plays from `midi/` by the name as
+// given; a MIDI file that does not read plays nothing
+#[test]
+fn hexen2_plays_its_midi_songs() {
+    let audio = casa1_from(&[("midi/casa1.mid", DATA1, SONG)], ExtMusic::On);
+    assert_eq!(audio.playing, Playing::Song);
+    assert_eq!(audio.music.repeat(), Some(Repeat::Loop));
+    // `BGM_Play` matches the extension with `q_strcasecmp` and keeps the name as it is given.
+    let mut audio = casa1_from(&[("midi/casa2.MID", DATA1, SONG)], ExtMusic::On);
+    assert!(!audio.music.playing(), "no casa1 anywhere");
+    audio.handle(&[Event::Music(b"casa2.MID".to_vec())], &mut NoRand);
+    assert!(audio.music.playing(), "BGM_Play: the handler's directory");
+    let audio = casa1_from(&[("midi/casa1.mid", DATA1, b"MThd")], ExtMusic::On);
+    assert!(!audio.music.playing());
+    assert_eq!(audio.playing, Playing::Nothing);
+}
+
+// spec H2-18.15: of a song's Ogg and MIDI files the one from the highest search path plays, the
+// Ogg file on a tie, and the install's own `music/` is below every game directory
+#[test]
+fn the_highest_search_path_chooses_the_song() {
+    // The file not chosen does not open, so the song plays only when the other one is chosen.
+    let midi_wins = |ogg: MusicPlace, midi: MusicPlace| {
+        let files = [
+            ("music/casa1.ogg", ogg, &b"not ogg"[..]),
+            ("midi/casa1.mid", midi, SONG),
+        ];
+        casa1_from(&files, ExtMusic::On).music.playing()
+    };
+    assert!(midi_wins(DATA1, MOD), "the mod's MIDI over data1's Ogg");
+    assert!(!midi_wins(MOD, DATA1), "the mod's Ogg over data1's MIDI");
+    assert!(!midi_wins(DATA1, DATA1), "a tie keeps the first handler's");
+    assert!(midi_wins(MusicPlace::InstallRoot, DATA1));
+    let ogg_wins = |midi: MusicPlace| {
+        let files = [
+            ("music/casa1.ogg", DATA1, TONE),
+            ("midi/casa1.mid", midi, &b"not midi"[..]),
+        ];
+        casa1_from(&files, ExtMusic::On).music.playing()
+    };
+    assert!(ogg_wins(DATA1));
+    assert!(!ogg_wins(MOD));
+}
+
+// spec H2-27.14: `bgm_extmusic` 0, MIDI ONLY, leaves out the Ogg file but still plays the MIDI one
+#[test]
+fn midi_only_still_plays_midi() {
+    let files = [
+        ("music/casa1.ogg", MOD, TONE),
+        ("midi/casa1.mid", DATA1, SONG),
+    ];
+    let audio = casa1_from(&files, ExtMusic::Off);
+    assert_eq!(audio.playing, Playing::Song);
+    let audio = casa1_from(&files[..1], ExtMusic::Off);
+    assert!(!audio.music.playing());
+}
+
+// spec H2-26.10: under `bgmtype cd` a map's MIDI song does not play, and its track does
+#[test]
+fn bgmtype_cd_plays_no_midi() {
+    let mut audio = Audio::open(
+        Box::new(|_: &str| None),
+        Device::None,
+        None,
+        music_files(&[("midi/casa1.mid", DATA1, SONG)]),
+    );
+    audio.set_bgmtype(BgmType::Cd, ExtMusic::On);
+    audio.handle(&[Event::Music(b"casa1".to_vec())], &mut NoRand);
+    assert!(!audio.music.playing());
+    assert_eq!(audio.playing, Playing::Nothing);
+}
+
 /// The host's sound with track 2's file and the song `casa1`, under `bgmtype`.
 fn music_under(bgmtype: BgmType) -> Audio {
-    let files: qs_sound::Reader = Box::new(|name: &str| match name {
-        "music/track02.ogg" | "music/casa1.ogg" => Some(TONE.to_vec()),
-        _ => None,
-    });
+    let files = music_files(&[
+        ("music/track02.ogg", DATA1, TONE),
+        ("music/casa1.ogg", DATA1, TONE),
+    ]);
     let mut audio = Audio::open(Box::new(|_: &str| None), Device::None, None, files);
     audio.set_bgmtype(bgmtype, ExtMusic::On);
     audio
@@ -223,7 +334,7 @@ fn serverinfo_music() -> [Event; 2] {
     ]
 }
 
-// spec H2-26.5: `bgmtype` is compared as `q_strcasecmp` compares it, `cd` with no setting
+// spec H2-26.10: `bgmtype` is compared as `q_strcasecmp` compares it, `cd` with no setting
 #[test]
 fn bgmtype_reads_as_uhexen2_compares_it() {
     assert_eq!(BgmType::read(None), BgmType::Cd);
@@ -233,7 +344,7 @@ fn bgmtype_reads_as_uhexen2_compares_it() {
     assert_eq!(BgmType::read(Some("")), BgmType::Neither);
 }
 
-// spec H2-26.5: under `cd` the song's message stops only background music, so the CD's track
+// spec H2-26.10: under `cd` the song's message stops only background music, so the CD's track
 // the server sent before it plays on; under `midi` the track's message stops the CD and the
 // song plays; under neither, nothing plays
 #[test]
@@ -254,7 +365,7 @@ fn bgmtype_chooses_the_track_or_the_song() {
     assert_eq!(neither.playing, Playing::Nothing);
 }
 
-// spec H2-26.5: a CD track the song's message would not stop is stopped by the track's
+// spec H2-26.10: a CD track the song's message would not stop is stopped by the track's
 // message once `bgmtype` leaves `cd`, and a song by the song's once it leaves `midi`
 #[test]
 fn each_message_stops_only_its_own_music() {
@@ -276,7 +387,7 @@ fn each_message_stops_only_its_own_music() {
     assert!(!audio.music.playing(), "CDAudio_Stop stops the track");
 }
 
-// spec H2-26.5: `BGM_RestartMusic` plays the song under `midi`, the track under `cd`, and
+// spec H2-26.10: `BGM_RestartMusic` plays the song under `midi`, the track under `cd`, and
 // stops both otherwise
 #[test]
 fn restarting_the_music_follows_bgmtype() {
@@ -294,7 +405,7 @@ fn restarting_the_music_follows_bgmtype() {
     assert_eq!(audio.playing, Playing::Nothing);
 }
 
-// spec H2-27.8: `bgm_extmusic` is off only at zero, of either sign, and on for a game with no
+// spec H2-27.14: `bgm_extmusic` is off only at zero, of either sign, and on for a game with no
 // such setting
 #[test]
 fn extmusic_reads_as_c_tests_it() {
@@ -305,14 +416,14 @@ fn extmusic_reads_as_c_tests_it() {
     assert_eq!(ExtMusic::read(Some(-0.0)), ExtMusic::Off);
 }
 
-// spec H2-27.8: with `bgm_extmusic` off a song named with no extension and a CD track with no
+// spec H2-27.14: with `bgm_extmusic` off a song named with no extension and a CD track with no
 // CD play no file; a song named with its extension still plays
 #[test]
 fn extmusic_off_plays_no_file_but_one_named_whole() {
     let mut audio = music_under(BgmType::Midi);
     audio.set_bgmtype(BgmType::Midi, ExtMusic::Off);
     audio.handle(&[Event::Music(b"casa1".to_vec())], &mut NoRand);
-    assert!(!audio.music.playing(), "MIDI ONLY: no MIDI driver, no song");
+    assert!(!audio.music.playing(), "MIDI ONLY: no Ogg file");
     audio.handle(&[Event::Music(b"casa1.ogg".to_vec())], &mut NoRand);
     assert!(audio.music.playing(), "BGM_Play uses the name as it is");
     let mut cd = music_under(BgmType::Cd);

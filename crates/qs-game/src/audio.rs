@@ -14,12 +14,12 @@ use crate::Error;
 use crate::args::GameDefinition;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use qc_builtins::math::makevectors;
-use qs_bsp::Bsp;
+use qs_bsp::{Bsp, PathId};
 use qs_client::{Event, SoundRef, SoundStart};
 use qs_sound::{
-    CueSheet, CueTrack, Listener, ListenerLeaf, Mixer, MixerSpec, Music, MusicStream, NullOutput,
-    OggStream, Output, RRE_MUSIC_DIR, Random, Read, Repeat, SND_CD_RATE, SfxId, SoundTable, Start,
-    track_files,
+    CueSheet, CueTrack, Listener, ListenerLeaf, MidiStream, Mixer, MixerSpec, Music, MusicStream,
+    NullOutput, OggStream, Output, RRE_MUSIC_DIR, Random, Read, Repeat, SND_CD_RATE, SfxId,
+    SoundTable, Start, track_files,
 };
 
 /// A 16-bit sample's scale to a float from -1 to 1.
@@ -27,9 +27,80 @@ const SAMPLE_SCALE: f32 = 32768.0;
 /// A CD frame's bytes less one, two 16-bit samples, the mask a read rounds down by.
 const FRAME_MASK: usize = 3;
 
-/// The music files' extensions this host decodes, of QuakeSpasm's `RRE_MUSIC_EXTENSIONS`
+/// The CD tracks' file extensions this host decodes, of QuakeSpasm's `RRE_MUSIC_EXTENSIONS`
 /// (RRE-3.5).
-const MUSIC_CODECS: [&str; 1] = ["ogg"];
+const MUSIC_CODECS: [&str; 1] = [Codec::Vorbis.extension()];
+
+/// uHexen2's `midi` directory, "`#define MIDI_DIRNAME "midi"`" (`engine/h2shared/bgmusic.c`).
+const MIDI_DIR: &str = "midi";
+
+/// A song's player, of uHexen2's `music_handlers` (H2-18.15): the streaming codecs this host
+/// decodes, then MIDI, "`/* midi must be last before NULL terminator. */`".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Codec {
+    /// Ogg Vorbis from `music/`, `CODECTYPE_VORBIS`.
+    Vorbis,
+    /// A standard MIDI file from `midi/`, played on the bundled SoundFont (H2-18.16) where
+    /// uHexen2 has its MIDI driver and `CODECTYPE_MID` streamer.
+    Midi,
+}
+
+impl Codec {
+    /// The players in `music_handlers`' order.
+    const ALL: [Self; 2] = [Self::Vorbis, Self::Midi];
+
+    /// The handler's `ext`.
+    const fn extension(self) -> &'static str {
+        match self {
+            Self::Vorbis => "ogg",
+            Self::Midi => "mid",
+        }
+    }
+
+    /// The handler's `dir`.
+    const fn directory(self) -> &'static str {
+        match self {
+            Self::Vorbis => RRE_MUSIC_DIR,
+            Self::Midi => MIDI_DIR,
+        }
+    }
+
+    /// Whether `bgm_extmusic` 0 leaves it out: "`if (! MIDITYPE(handler->type) && (no_extmusic
+    /// || !bgm_extmusic.value)) goto _next;`" (H2-27.14).
+    const fn is_extmusic(self) -> bool {
+        match self {
+            Self::Vorbis => true,
+            Self::Midi => false,
+        }
+    }
+
+    /// The file `bytes` opened as this player's stream.
+    fn open(self, bytes: Vec<u8>) -> Result<Box<dyn MusicStream>, Box<dyn std::error::Error>> {
+        Ok(match self {
+            Self::Vorbis => Box::new(OggStream::new(bytes)?),
+            Self::Midi => Box::new(MidiStream::new(&bytes)?),
+        })
+    }
+}
+
+/// Where a music file is found, in rising priority (H2-18.15): the install's own `music/`
+/// (H2-26.6), below every game directory, then each game directory by its path id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum MusicPlace {
+    /// `music/` at the install's root.
+    InstallRoot,
+    /// The search path, in the game directory of this path id.
+    SearchPath(PathId),
+}
+
+/// A music file and where it was found.
+pub(crate) struct MusicFile {
+    pub(crate) place: MusicPlace,
+    pub(crate) bytes: Vec<u8>,
+}
+
+/// Reads a music file by its name on the search path, with where it was found.
+pub(crate) type MusicReader = Box<dyn FnMut(&str) -> Option<MusicFile>>;
 
 /// What the search path has for a track (RRE-3.5).
 enum TrackFile {
@@ -41,7 +112,7 @@ enum TrackFile {
     Undecodable(String),
 }
 
-/// Hexen II's `bgmtype` (H2-26.5), "`{"bgmtype", "cd", CVAR_ARCHIVE}; // cd or midi`"
+/// Hexen II's `bgmtype` (H2-26.10), "`{"bgmtype", "cd", CVAR_ARCHIVE}; // cd or midi`"
 /// (`engine/h2shared/snd_dma.c`): which of the server's two music messages plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BgmType {
@@ -65,7 +136,7 @@ impl BgmType {
     }
 }
 
-/// uHexen2's `bgm_extmusic` (H2-27.8), "`{"bgm_extmusic", "1", CVAR_ARCHIVE}`": whether
+/// uHexen2's `bgm_extmusic` (H2-27.14), "`{"bgm_extmusic", "1", CVAR_ARCHIVE}`": whether
 /// music plays from files other than MIDI's, which the options menu's MIDI ONLY turns off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExtMusic {
@@ -87,7 +158,7 @@ impl ExtMusic {
     }
 }
 
-/// What the music plays (H2-26.5): uHexen2 keeps the CD (`CDAudio_*`) apart from the
+/// What the music plays (H2-26.10): uHexen2 keeps the CD (`CDAudio_*`) apart from the
 /// background music (`BGM_*`), so stopping one leaves the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Playing {
@@ -204,15 +275,16 @@ pub(crate) struct Audio {
     /// The CD music and where its tracks come from (SND-6).
     music: Music,
     cd: Option<CdImage>,
-    /// Reads `music/track<NN>.ogg` from the game's search path (RRE-3.5).
-    music_files: qs_sound::Reader,
+    /// Reads `music/track<NN>.ogg` and Hexen II's songs from the game's search path (RRE-3.5,
+    /// H2-18.15).
+    music_files: MusicReader,
     /// `bgmvolume` (CON-7.4).
     music_volume: f32,
-    /// Hexen II's `bgmtype` (H2-26.5).
+    /// Hexen II's `bgmtype` (H2-26.10).
     bgmtype: BgmType,
-    /// Hexen II's `bgm_extmusic` (H2-27.8).
+    /// Hexen II's `bgm_extmusic` (H2-27.14).
     extmusic: ExtMusic,
-    /// Whether the music is the CD's or a song (H2-26.5).
+    /// Whether the music is the CD's or a song (H2-26.10).
     playing: Playing,
 }
 
@@ -316,7 +388,7 @@ impl Audio {
         read: qs_sound::Reader,
         output: Device,
         cd: Option<CdImage>,
-        music_files: qs_sound::Reader,
+        music_files: MusicReader,
     ) -> Self {
         let opened = match output {
             Device::Default => device(),
@@ -378,18 +450,18 @@ impl Audio {
                 Event::Sound(start) => self.start(start, rand),
                 Event::StopSound { entity, channel } => self.mixer.stop_sound(*entity, *channel),
                 // `BGM_PlayCDtrack ((byte)cl.cdtrack, true)` (RRE-3.5); Hexen II's
-                // "`if (q_strcasecmp(bgmtype.string,"cd") != 0) CDAudio_Stop ();`" (H2-26.5).
+                // "`if (q_strcasecmp(bgmtype.string,"cd") != 0) CDAudio_Stop ();`" (H2-26.10).
                 Event::CdTrack { track, .. } => match self.bgmtype {
                     BgmType::Cd => self.play_track(*track, Repeat::Loop),
                     BgmType::Midi | BgmType::Neither => self.stop(Playing::CdTrack),
                 },
-                // Hexen II's `S_UpdateSoundPos` and `BGM_PlayMIDIorMusic` (H2-18.13).
+                // Hexen II's `S_UpdateSoundPos` (H2-18.14).
                 Event::SoundPosition {
                     entity,
                     channel,
                     origin,
                 } => self.mixer.update_sound_pos(*entity, *channel, *origin),
-                // H2-26.5: "`if (q_strcasecmp(bgmtype.string,"midi") != 0) BGM_Stop();`".
+                // H2-26.10: "`if (q_strcasecmp(bgmtype.string,"midi") != 0) BGM_Stop();`".
                 Event::Music(name) => match self.bgmtype {
                     BgmType::Midi => self.play_music(name),
                     BgmType::Cd | BgmType::Neither => self.stop(Playing::Song),
@@ -479,7 +551,7 @@ impl Audio {
             self.playing = Playing::CdTrack;
             return;
         }
-        // `BGM_PlayCDtrack`: "`if (no_extmusic || !bgm_extmusic.value) return;`" (H2-27.8).
+        // `BGM_PlayCDtrack`: "`if (no_extmusic || !bgm_extmusic.value) return;`" (H2-27.14).
         if self.extmusic == ExtMusic::Off {
             return;
         }
@@ -495,10 +567,10 @@ impl Audio {
         }
     }
 
-    /// Hexen II's `BGM_PlayMIDIorMusic (name)` (H2-18.13): the music stops; a name with an
-    /// extension this host decodes plays from `music/`, and one without plays as
-    /// `music/<name>.<ext>` for the first such extension the search path has. This host has
-    /// no MIDI driver, so `midi/<name>.mid` is never a candidate.
+    /// Hexen II's `BGM_PlayMIDIorMusic (name)` (H2-18.15): the music stops; a name with an
+    /// extension plays from its player's directory as `BGM_Play` plays it, and one without
+    /// plays the file of the highest search path among `<dir>/<name>.<ext>` for each player,
+    /// the first player's on a tie.
     fn play_music(&mut self, name: &[u8]) {
         self.music.stop(&mut self.mixer);
         self.playing = Playing::Nothing;
@@ -507,35 +579,29 @@ impl Audio {
             return;
         }
         let name = String::from_utf8_lossy(name).into_owned();
-        let candidates = match Path::new(&name).extension().and_then(|ext| ext.to_str()) {
-            Some(ext) if MUSIC_CODECS.iter().any(|c| c.eq_ignore_ascii_case(ext)) => {
-                vec![format!("{RRE_MUSIC_DIR}/{name}")]
+        let found = match Path::new(&name).extension().and_then(|ext| ext.to_str()) {
+            Some(ext) => {
+                // `BGM_Play`: "`if (handler->is_available && !q_strcasecmp(ext, handler->ext))`".
+                let Some(codec) = Codec::ALL
+                    .into_iter()
+                    .find(|codec| codec.extension().eq_ignore_ascii_case(ext))
+                else {
+                    tracing::info!("Unhandled extension for {name}");
+                    return;
+                };
+                let path = format!("{}/{name}", codec.directory());
+                (self.music_files)(&path).map(|file| (codec, path, file))
             }
-            Some(_) => {
-                tracing::info!("Unhandled extension for {name}");
-                return;
-            }
-            // `BGM_PlayMIDIorMusic`: "`if (! MIDITYPE(handler->type) && (no_extmusic ||
-            // !bgm_extmusic.value)) goto _next;`", which leaves this host no candidate
-            // (H2-27.8).
-            None if self.extmusic == ExtMusic::Off => Vec::new(),
-            None => MUSIC_CODECS
-                .iter()
-                .map(|ext| format!("{RRE_MUSIC_DIR}/{name}.{ext}"))
-                .collect(),
+            None => self.highest_song(&name),
         };
-        let Some((path, bytes)) = candidates
-            .into_iter()
-            .find_map(|path| (self.music_files)(&path).map(|bytes| (path, bytes)))
-        else {
+        let Some((codec, path, file)) = found else {
             tracing::info!("Couldn't handle music file {name}");
             return;
         };
-        match OggStream::new(bytes) {
+        match codec.open(file.bytes) {
             Ok(stream) => {
                 tracing::info!(%path, "music");
-                self.music
-                    .play(&mut self.mixer, Box::new(stream), Repeat::Loop);
+                self.music.play(&mut self.mixer, stream, Repeat::Loop);
                 self.playing = Playing::Song;
             }
             Err(error) => {
@@ -545,14 +611,37 @@ impl Audio {
         }
     }
 
+    /// `BGM_PlayMIDIorMusic`'s search for the song `name`: each player's file in turn, kept
+    /// when "`if (path_id > prev_id)`", so a later player's file wins only from a higher search
+    /// path; with `bgm_extmusic` off only MIDI is tried (H2-27.14).
+    fn highest_song(&mut self, name: &str) -> Option<(Codec, String, MusicFile)> {
+        let mut best: Option<(Codec, String, MusicFile)> = None;
+        for codec in Codec::ALL {
+            if codec.is_extmusic() && self.extmusic == ExtMusic::Off {
+                continue;
+            }
+            let path = format!("{}/{name}.{}", codec.directory(), codec.extension());
+            let Some(file) = (self.music_files)(&path) else {
+                continue;
+            };
+            if best
+                .as_ref()
+                .is_none_or(|(_, _, kept)| file.place > kept.place)
+            {
+                best = Some((codec, path, file));
+            }
+        }
+        best
+    }
+
     /// The file of track `number`: `music/track<NN>.<ext>` for the first extension this host
     /// decodes that the search path has, opened (RRE-3.5).
     fn track_file(&mut self, number: u8) -> TrackFile {
         for name in track_files(number, &MUSIC_CODECS) {
-            let Some(bytes) = (self.music_files)(&name) else {
+            let Some(file) = (self.music_files)(&name) else {
                 continue;
             };
-            return match OggStream::new(bytes) {
+            return match OggStream::new(file.bytes) {
                 Ok(stream) => {
                     tracing::info!(track = number, %name, "music: the track's file");
                     TrackFile::Found(Box::new(stream))
@@ -567,7 +656,7 @@ impl Audio {
     }
 
     /// `CDAudio_Stop` for [`Playing::CdTrack`] and `BGM_Stop` for [`Playing::Song`]: the
-    /// music stops when it is `which` (H2-26.5).
+    /// music stops when it is `which` (H2-26.10).
     fn stop(&mut self, which: Playing) {
         if self.playing == which {
             self.music.stop(&mut self.mixer);
@@ -575,7 +664,7 @@ impl Audio {
         }
     }
 
-    /// Hexen II's `bgmtype` setting (H2-26.5), read where the menus leave the settings.
+    /// Hexen II's `bgmtype` setting (H2-26.10), read where the menus leave the settings.
     pub(crate) const fn set_bgmtype(&mut self, bgmtype: BgmType, extmusic: ExtMusic) {
         self.bgmtype = bgmtype;
         self.extmusic = extmusic;
@@ -596,7 +685,7 @@ impl Audio {
     }
 
     /// uHexen2's `BGM_RestartMusic`, which the main menu calls on Escape when `bgmtype` changed
-    /// while it was open (H2-26.5): the song `midi_name` under `midi`, the track `cdtrack`
+    /// while it was open (H2-26.10): the song `midi_name` under `midi`, the track `cdtrack`
     /// under `cd`, and neither otherwise.
     pub(crate) fn restart_music(&mut self, cdtrack: i32, midi_name: &[u8]) {
         match self.bgmtype {

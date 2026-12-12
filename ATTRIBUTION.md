@@ -1,14 +1,16 @@
 # Attribution
 
-Every asset in this repository (images, fonts, sounds and Quake formats such as `.mdl`, `.bsp`
-and `.wad`: files that cannot carry an SPDX header) has one row below saying who made it, where
-it came from and its license. `cargo xtask attribution` fails when an asset has no row, when a
-row names a file that is not in the repository, when a path is listed twice, when the author or
-source is empty, or when the license is not one of these SPDX identifiers: `GPL-3.0-or-later`,
-`GPL-2.0-or-later`, `CC0-1.0`, `CC-BY-4.0`, `CC-BY-SA-4.0`, `MIT`, `Apache-2.0`, `OFL-1.1`,
-`ISC`, or several of them joined with ` AND ` for a file whose parts differ. Adding another
-license is a PR that changes this list and `ASSET_LICENSES` in `xtask/src/attribution.rs`,
-after checking that it may be distributed with a GPL-3.0-or-later program.
+Every asset in this repository (images, fonts, sounds, MIDI files and SoundFonts, and Quake
+formats such as `.mdl`, `.bsp` and `.wad`: files that cannot carry an SPDX header) has one row
+below saying who made it, where it came from and its license. `cargo xtask attribution` fails
+when an asset has no row, when a row names a file that is not in the repository, when a path is
+listed twice, when the author or source is empty, or when the license is not one of these SPDX
+identifiers: `GPL-3.0-or-later`, `GPL-2.0-or-later`, `CC0-1.0`, `CC-BY-4.0`, `CC-BY-SA-4.0`,
+`MIT`, `Apache-2.0`, `OFL-1.1`, `ISC`, `LicenseRef-GeneralUser-GS` (the GeneralUser GS
+SoundFont's own license), or several of them joined with ` AND ` for a file whose parts differ.
+Adding another license is a PR that changes this list and `ASSET_LICENSES` in
+`xtask/src/attribution.rs`, after checking that it may be distributed with a GPL-3.0-or-later
+program.
 
 Quake's game data (`pak0.pak`, `pak1.pak` and anything taken from them) is never committed and
 never listed here.
@@ -32,6 +34,7 @@ Format: one row per file, the path in backticks relative to the repository root.
 | `apps/desktop/assets/fonts/JetBrainsMono-Regular.ttf` | The JetBrains Mono Project Authors | JetBrains/JetBrainsMono release `v2.304`, `JetBrainsMono-2.304.zip` (sha256 `6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf`); license in `apps/desktop/assets/fonts/JetBrainsMono-OFL.txt` | OFL-1.1 |
 | `apps/desktop/assets/fonts/NotoSansSC-Regular.otf` | Adobe (the Noto CJK fonts, for Google) | notofonts/noto-cjk at `523d033d6cb47f4a80c58a35753646f5c3608a78` (tag `Sans2.004`), `Sans/SubsetOTF/SC/NotoSansSC-Regular.otf` (sha256 `faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9`); license in `apps/desktop/assets/fonts/NotoSansCJK-OFL.txt` | OFL-1.1 |
 | `apps/desktop/assets/fonts/lucide.ttf` | Lucide Icons and Contributors; Cole Bemis for the icons derived from Feather | lucide-icons/lucide release `1.57.0`, `lucide-font-1.57.0.zip` (sha256 `297023825c613e950345aa2c1b941788538497b7be0fc88d5b0dca23f85bacee`); license in `apps/desktop/assets/fonts/Lucide-LICENSE.txt` | ISC AND MIT |
+| `crates/qs-sound/assets/GeneralUser-GS.sf2` | S. Christian Collins | mrbumpy409/GeneralUser-GS at `684543d5e5efaef08d02be50dcda8d552478fa60` (v2.0.3), `GeneralUser-GS.sf2` (sha256 `9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe`); license in `crates/qs-sound/assets/GeneralUser-GS-LICENSE.txt` | LicenseRef-GeneralUser-GS |
 | `apps/desktop/assets/icon.png` | QuakeC Studio contributors | `packaging/linux/com.quakecstudio.QuakeCStudio.svg` rendered at 256 pixels with `rsvg-convert`, for the About window (P7-17) | GPL-3.0-or-later |
 | `packaging/linux/com.quakecstudio.QuakeCStudio.svg` | QuakeC Studio contributors | Drawn for the app's Linux packages (P4-18), in the ember accent of `docs/design/tokens.toml` | GPL-3.0-or-later |
 | `packaging/macos/QuakeCStudio.icns` | QuakeC Studio contributors | `packaging/linux/com.quakecstudio.QuakeCStudio.svg` rendered at 16 to 1024 pixels with `rsvg-convert` and packed with `iconutil -c icns` | GPL-3.0-or-later |
