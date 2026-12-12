@@ -8,13 +8,15 @@
 //! and its view written as `class-<n>.png`, and the player is put in `demo1`'s exit to `demo2`,
 //! which must load (`exit.png`). Then the host is launched twice more for several players (L-126):
 //! `ravdm1` in deathmatch with two local players and two bots, and `demo1` in coop with a bot;
-//! each plays for a while, every player's class is checked against the classes in turn (H2-29.2),
-//! and each bot must have moved and fought (`deathmatch.png`, `coop.png`).
+//! each plays for a while, every player's class is checked against the first player's and the
+//! classes after it in turn (H2-29.2), and each bot must have moved and fought (`deathmatch.png`,
+//! `coop.png`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use qs_engine::{Client, InspectWhat, LaunchSpec, RunRoot, StepKind};
+use qs_sim::spawn::PlayerClass;
 use qs_workbench::ids::Edict;
 use serde_json::Value;
 
@@ -56,8 +58,9 @@ const FRAMES_A_SECOND: u32 = 72;
 /// graph is made beside the game, which takes minutes for `demo1` in an unoptimised build.
 const MOST_SECONDS: u32 = 300;
 /// The fields a failed fight check shows of each slot.
-const SHOWN: [&str; 7] = [
+const SHOWN: [&str; 8] = [
     "frags",
+    "experience",
     "health",
     "weapon",
     "items",
@@ -68,26 +71,22 @@ const SHOWN: [&str; 7] = [
 /// How far from where it came in a bot must be to have moved.
 const MOVED: f64 = 64.0;
 
-/// A run of several players: its map, its rules, its local players and bots, the classes its
-/// slots must play, from slot 0, with `_cl_playerclass` 1, and its picture.
+/// A run of several players: its map, its rules, its local players and bots, and its picture.
 struct Party {
     map: &'static str,
     rules: &'static str,
     players: u8,
     bots: u8,
-    classes: &'static [u8],
     shot: &'static str,
 }
 
-/// `ravdm1` with two local players and two bots, and `demo1` in coop with a bot: the Paladin
-/// first, then the classes in turn (H2-29.2).
+/// `ravdm1` with two local players and two bots, and `demo1` in coop with a bot.
 const PARTIES: [Party; 2] = [
     Party {
         map: DEATHMATCH_MAP,
         rules: "deathmatch",
         players: 2,
         bots: 2,
-        classes: &[1, 2, 3, 4],
         shot: "deathmatch.png",
     },
     Party {
@@ -95,7 +94,6 @@ const PARTIES: [Party; 2] = [
         rules: "coop",
         players: 1,
         bots: 1,
-        classes: &[1, 2],
         shot: "coop.png",
     },
 ];
@@ -286,15 +284,18 @@ fn play(client: &mut Client, run: &Path) -> Result<Vec<String>, String> {
 }
 
 /// A run of several players (L-126): after a second of `party`'s map each slot must play its
-/// class; then it plays a second at a time, up to [`MOST_SECONDS`], until each bot has moved
-/// from where it came in and the bots have fought: in deathmatch a bot's frag or a local player
-/// hurt, in coop a monster killed.
+/// class, the first player's `_cl_playerclass`, as the host keeps it, and the classes after it
+/// in turn (H2-29.2); then it plays a second at a time, up to [`MOST_SECONDS`], until each bot
+/// has moved from where it came in and the bots have fought: in deathmatch a bot's frag or a
+/// local player hurt, in coop a bot's experience gained, which `AwardExperience` gives a
+/// client for a monster it kills.
 fn play_party(client: &mut Client, run: &Path, party: &Party) -> Result<Vec<String>, String> {
     let mut steps = Vec::new();
     loaded(client, party.map)?;
     client.pause().map_err(|e| format!("pause: {e}"))?;
     // Each slot, from 0, with its edict, the slot's number and 1.
-    let slots: Vec<(usize, u32)> = (0..party.classes.len())
+    let count = usize::from(party.players).saturating_add(usize::from(party.bots));
+    let slots: Vec<(usize, u32)> = (0..count)
         .filter_map(|slot| Some((slot, u32::try_from(slot.checked_add(1)?).ok()?)))
         .collect();
     let players = usize::from(party.players);
@@ -305,16 +306,28 @@ fn play_party(client: &mut Client, run: &Path, party: &Party) -> Result<Vec<Stri
     for &(_, edict) in bots {
         start.push(vector_field(client, edict, "origin")?);
     }
-    for (&(slot, edict), &class) in slots.iter().zip(party.classes) {
-        let played = float_field(client, edict, "playerclass")?;
+    let mut experience = Vec::new();
+    for &(_, edict) in bots {
+        experience.push(float_field(client, edict, "experience")?);
+    }
+    let mut health = Vec::new();
+    for &(_, edict) in locals {
+        health.push(float_field(client, edict, "health")?);
+    }
+    let first = PlayerClass::new(class_number(float_field(client, 1, "playerclass")?));
+    let mut classes = Vec::new();
+    for &(slot, edict) in &slots {
+        let played = class_number(float_field(client, edict, "playerclass")?);
+        let class = first.in_turn(slot).number();
         expect(
-            played.to_string() == class.to_string(),
+            played == class,
             &format!("slot {slot} plays class {class}, not {played}"),
         )?;
+        classes.push(played);
     }
     steps.push(format!(
-        "{} {}: {} local players and {} bots join as classes {:?}",
-        party.rules, party.map, party.players, party.bots, party.classes
+        "{} {}: {} local players and {} bots join as classes {classes:?}",
+        party.rules, party.map, party.players, party.bots
     ));
     let mut seconds: u32 = 0;
     let (moved, fought) = loop {
@@ -326,22 +339,19 @@ fn play_party(client: &mut Client, run: &Path, party: &Party) -> Result<Vec<Stri
             let apart = from.iter().zip(&to).map(|(a, b)| (a - b).powi(2));
             moved.push(apart.sum::<f64>().sqrt());
         }
-        let fought = if party.rules == "coop" {
-            let globals = client
-                .inspect(InspectWhat::Globals)
-                .map_err(|e| e.to_string())?;
-            global_float(&globals, "killed_monsters").is_some_and(|killed| killed > 0.0)
+        let mut fought = false;
+        if party.rules == "coop" {
+            for (&(_, edict), &before) in bots.iter().zip(&experience) {
+                fought |= float_field(client, edict, "experience")? > before;
+            }
         } else {
-            let mut fought = false;
             for &(_, edict) in bots {
-                fought |= float_field(client, edict, "frags")? != 0.0;
+                fought |= float_field(client, edict, "frags")? > 0.0;
             }
-            for &(_, edict) in locals {
-                let health = float_field(client, edict, "health")?;
-                fought |= health < float_field(client, edict, "max_health")?;
+            for (&(_, edict), &before) in locals.iter().zip(&health) {
+                fought |= float_field(client, edict, "health")? < before;
             }
-            fought
-        };
+        }
         let all_moved = moved.iter().all(|&apart| apart > MOVED);
         if (all_moved && fought) || seconds >= MOST_SECONDS {
             break (moved, fought);
@@ -365,7 +375,8 @@ fn play_party(client: &mut Client, run: &Path, party: &Party) -> Result<Vec<Stri
         expect(
             false,
             &format!(
-                "{} {}: the bots fought within {seconds} s: a frag, a kill or a player hurt; {}",
+                "{} {}: the bots fought within {seconds} s: a frag, a player hurt or experience \
+                 gained; {}",
                 party.rules,
                 party.map,
                 state.join("; ")
@@ -379,6 +390,11 @@ fn play_party(client: &mut Client, run: &Path, party: &Party) -> Result<Vec<Stri
     shoot(client, &run.join(party.shot))?;
     client.resume().map_err(|e| format!("resume: {e}"))?;
     Ok(steps)
+}
+
+/// A class field's value as the class's number; a value that is no whole number is none.
+fn class_number(value: f64) -> i32 {
+    format!("{value}").parse().unwrap_or_default()
 }
 
 /// A second of frames, stepped one at a time while paused.
@@ -413,18 +429,6 @@ fn vector_field(client: &mut Client, edict: u32, name: &str) -> Result<[f64; 3],
         .ok_or_else(|| format!("edict {edict}'s {name} is a vector: {value}"))?;
     let at = |n: usize| parts.get(n).and_then(Value::as_f64).unwrap_or(f64::NAN);
     Ok([at(0), at(1), at(2)])
-}
-
-/// The float global `name` among `globals`, the answer of [`InspectWhat::Globals`].
-fn global_float(globals: &Value, name: &str) -> Option<f64> {
-    globals
-        .get("globals")?
-        .as_array()?
-        .iter()
-        .find(|g| g.get("name").and_then(Value::as_str) == Some(name))?
-        .get("value")?
-        .get("value")?
-        .as_f64()
 }
 
 /// Waits for `map/loaded` and checks it names `map`.

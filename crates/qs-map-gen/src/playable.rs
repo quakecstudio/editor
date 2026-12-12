@@ -883,11 +883,18 @@ impl<'a> Ground<'a> {
     /// [`PlayError::Lump`] when the lump does not parse and [`PlayError::NoWorld`] for a BSP
     /// with no models.
     pub fn new(bsp: &'a Bsp<'a>, moves: Moves, skill: Skill) -> Result<Self, PlayError> {
-        Self::in_game(bsp, moves, skill, Deathmatch::Off)
+        Self::in_game(
+            bsp,
+            moves,
+            Inhibit::Quake {
+                deathmatch: Deathmatch::Off,
+                skill: skill.level(),
+            },
+        )
     }
 
-    /// The ground of `bsp` as a game at `skill` with `deathmatch` spawns it, for a player with
-    /// `moves`.
+    /// The ground of `bsp` as a game that frees the entities `inhibit` names spawns it, for a
+    /// player with `moves`.
     ///
     /// # Errors
     ///
@@ -896,16 +903,11 @@ impl<'a> Ground<'a> {
         clippy::too_many_lines,
         reason = "one pass over the lump reads every class the check follows"
     )]
-    pub fn in_game(
-        bsp: &'a Bsp<'a>,
-        moves: Moves,
-        skill: Skill,
-        deathmatch: Deathmatch,
-    ) -> Result<Self, PlayError> {
+    pub fn in_game(bsp: &'a Bsp<'a>, moves: Moves, inhibit: Inhibit) -> Result<Self, PlayError> {
         let lump = MapFile::parse(bsp.entity_lump).map_err(PlayError::Lump)?;
         let world = Volume::of_model(bsp, 0).ok_or(PlayError::NoWorld)?;
-        // The entities the engine keeps in a game at `skill` and `deathmatch`: it frees the rest
-        // before their spawn functions run (EDICT-8.4); never the world.
+        // The entities the engine keeps in the game: it frees the rest before their spawn
+        // functions run (EDICT-8.4, QW-7.2, H2-13.8); never the world.
         let read: Vec<Read<'_>> = lump
             .entities
             .iter()
@@ -915,12 +917,7 @@ impl<'a> Ground<'a> {
                     .value(b"spawnflags")
                     .and_then(|text| std::str::from_utf8(text).ok()?.trim().parse::<f32>().ok())
                     .unwrap_or(0.0);
-                place == 0
-                    || !Inhibit::Quake {
-                        deathmatch,
-                        skill: skill.level(),
-                    }
-                    .inhibits(flags)
+                place == 0 || !inhibit.inhibits(flags)
             })
             .map(|(place, entity)| Read {
                 place,

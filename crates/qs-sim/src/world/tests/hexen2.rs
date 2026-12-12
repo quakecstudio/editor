@@ -1208,13 +1208,14 @@ fn hexen2_setclass_tells_the_clients_slot() {
     );
 }
 
-// spec BOT-10.2: a bot reads a Hexen II player's class, manas, max_mana, max_health, flasks and
-// four armour pieces
+// spec BOT-10.2: a bot reads a Hexen II player's class, manas, max_mana, max_health, flasks,
+// flags2 and four armour pieces, of the client edicts alone
 #[test]
 fn a_bot_reads_a_hexen2_player() {
     let source = "void() PutClientInServer = { self.health = 100; self.playerclass = 3; \
         self.bluemana = 11; self.greenmana = 12; self.max_mana = 90; self.max_health = 70; \
-        self.cnt_h_boost = 2; self.armor_amulet = 20; self.armor_helmet = 5; };\n";
+        self.cnt_h_boost = 2; self.flags2 = 2048; self.armor_amulet = 20; \
+        self.armor_helmet = 5; };\n";
     let mut run = hexen2_run(source, "");
     run.connect();
     let progs = qc_progs::Progs::read_with(&run.progs, qc_progs::ReadOptions::UNCHECKED).unwrap();
@@ -1229,7 +1230,10 @@ fn a_bot_reads_a_hexen2_player() {
             max_mana: 90.0,
             max_health: 70.0,
             cnt_h_boost: 2.0,
+            flags2: 2048.0,
             armour: [20.0, 0.0, 0.0, 5.0],
         })
     );
+    let world = bodies.iter().find(|body| body.number == 0).unwrap();
+    assert_eq!(world.hexen2, None, "the world is no client");
 }

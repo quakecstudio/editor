@@ -84,6 +84,18 @@ impl Ammo {
         }
     }
 
+    /// Whether a box of it gives what a weapon that uses `used` fires with: the same, or one of
+    /// Hexen II's manas and both (BOT-10.4).
+    #[must_use]
+    pub(crate) fn refills(self, used: Self) -> bool {
+        self == used
+            || matches!(
+                (self, used),
+                (Self::BothMana, Self::BlueMana | Self::GreenMana)
+                    | (Self::BlueMana | Self::GreenMana, Self::BothMana)
+            )
+    }
+
     /// The ammunition box that gives it, by classname: id's of `items.qc`, and Hexen II's
     /// mana of `items.hc` (BOT-10.4).
     #[must_use]
@@ -112,9 +124,9 @@ pub struct Weapon {
     pub ammo: Ammo,
     /// The least of it the weapon fires with, below which its impulse is refused.
     pub least: f32,
-    /// The classnames of its pickups, none for one that lies nowhere; Hexen II's fourth weapon
-    /// lies in two halves.
-    pub pickups: Vec<Vec<u8>>,
+    /// Its pickups, none for one that lies nowhere; Hexen II's fourth weapon lies in two
+    /// halves.
+    pub pickups: Vec<Pickup>,
     /// The Hexen II class whose weapon it is, `None` for a weapon of any player (BOT-10.3).
     pub class: Option<PlayerClass>,
     /// How much a bot without it needs its pickup (BOT-4.2).
@@ -123,6 +135,25 @@ pub struct Weapon {
     pub water: Water,
     /// How far it strikes (BOT-6.4).
     pub reach: Reach,
+}
+
+/// A weapon's pickup: its classname, and the bit in `items` a player who took it holds, the
+/// weapon's own, or for each half of Hexen II's fourth weapon the half's (`IT_WEAPON4_1`,
+/// `IT_WEAPON4_2`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pickup {
+    /// The pickup's classname.
+    pub classname: Vec<u8>,
+    /// The bit of `items` it gives.
+    pub bit: u32,
+}
+
+impl Pickup {
+    /// Whether `body` holds what it gives: `weapon_touch` refuses it in coop then (BOT-10.4).
+    #[must_use]
+    pub fn held(&self, body: &Body) -> bool {
+        u32::try_from(float_to_int(body.items)).is_ok_and(|items| items & self.bit != 0)
+    }
 }
 
 /// How far a weapon strikes (BOT-6.4).
@@ -154,15 +185,22 @@ const H2_WEAPON1: u32 = 4096;
 const H2_WEAPON2: u32 = 1;
 const H2_WEAPON3: u32 = 2;
 const H2_WEAPON4: u32 = 4;
+/// The halves of the fourth weapon, `IT_WEAPON4_1` and `IT_WEAPON4_2`, which
+/// `wp_weapon4_head` and `wp_weapon4_staff` give.
+const H2_WEAPON4_1: u32 = 16;
+const H2_WEAPON4_2: u32 = 32;
 /// Hexen II's `W_ChangeWeapon` impulses.
 const IMPULSE_WEAPON1: u8 = 1;
 const IMPULSE_WEAPON2: u8 = 2;
 const IMPULSE_WEAPON3: u8 = 3;
 const IMPULSE_WEAPON4: u8 = 4;
 /// The pickups of Hexen II's weapons (`wp_art.hc`): the fourth lies in two halves.
-const H2_PICKUPS_2: &[&str] = &["wp_weapon2"];
-const H2_PICKUPS_3: &[&str] = &["wp_weapon3"];
-const H2_PICKUPS_4: &[&str] = &["wp_weapon4_head", "wp_weapon4_staff"];
+const H2_PICKUPS_2: &[(&str, u32)] = &[("wp_weapon2", H2_WEAPON2)];
+const H2_PICKUPS_3: &[(&str, u32)] = &[("wp_weapon3", H2_WEAPON3)];
+const H2_PICKUPS_4: &[(&str, u32)] = &[
+    ("wp_weapon4_head", H2_WEAPON4_1),
+    ("wp_weapon4_staff", H2_WEAPON4_2),
+];
 /// What each of Hexen II's weapons is worth to a bot without it (BOT-10.4).
 const H2_VALUE_2: f32 = 50.0;
 const H2_VALUE_3: f32 = 70.0;
@@ -339,7 +377,10 @@ impl Weapons {
             pickups: if pickup.is_empty() {
                 Vec::new()
             } else {
-                vec![pickup.as_bytes().to_vec()]
+                vec![Pickup {
+                    classname: pickup.as_bytes().to_vec(),
+                    bit,
+                }]
             },
             class: None,
             value,
@@ -401,7 +442,10 @@ impl Weapons {
                     least,
                     pickups: pickups
                         .iter()
-                        .map(|name| name.as_bytes().to_vec())
+                        .map(|&(name, bit)| Pickup {
+                            classname: name.as_bytes().to_vec(),
+                            bit,
+                        })
                         .collect(),
                     class: Some(class),
                     value,
@@ -435,19 +479,26 @@ impl Weapons {
         self.0.iter().find(|weapon| weapon.in_hand(body))
     }
 
-    /// The weapon of `body`'s player one of whose pickups has `classname`.
+    /// The weapon of `body`'s player one of whose pickups has `classname`, with that pickup.
     #[must_use]
-    pub(crate) fn by_pickup(&self, body: &Body, classname: &[u8]) -> Option<&Weapon> {
-        self.0.iter().find(|weapon| {
-            weapon.is_for(body) && weapon.pickups.iter().any(|pickup| pickup == classname)
-        })
+    pub(crate) fn by_pickup(&self, body: &Body, classname: &[u8]) -> Option<(&Weapon, &Pickup)> {
+        self.0
+            .iter()
+            .filter(|weapon| weapon.is_for(body))
+            .find_map(|weapon| {
+                let pickup = weapon
+                    .pickups
+                    .iter()
+                    .find(|pickup| pickup.classname == classname)?;
+                Some((weapon, pickup))
+            })
     }
 
-    /// Whether `body` holds a weapon that uses `ammo`.
+    /// Whether `body` holds a weapon a box of `ammo` refills.
     #[must_use]
     pub fn uses(&self, body: &Body, ammo: Ammo) -> bool {
         self.0
             .iter()
-            .any(|weapon| weapon.ammo == ammo && weapon.held(body))
+            .any(|weapon| ammo.refills(weapon.ammo) && weapon.held(body))
     }
 }

@@ -2,7 +2,9 @@
 
 //! Where a bot goes (BOT-4): its need of each item and friend, weighed by the route's length.
 
+use qc_vm::convert::float_to_int;
 use qs_sim::Body;
+use qs_sim::spawn::PlayerClass;
 
 use crate::weapons::{Ammo, Weapons};
 
@@ -40,8 +42,11 @@ const H2_ARMOUR: [&[u8]; 4] = [
     b"item_armor_helmet",
 ];
 const H2_ARMOUR_NEED: f32 = 30.0;
-/// The start of each Hexen II artifact's classname (`artifact.hc`), each needed as a powerup.
-const H2_ARTIFACT: &[u8] = b"art_";
+/// The flask, the one Hexen II artifact a bot uses (BOT-10.5), needed as a powerup while it
+/// carries fewer than `artifact_touch` takes: 15, or 30 for the Crusader.
+const H2_FLASK: &[u8] = b"art_HealthBoost";
+const H2_MOST_FLASKS: f32 = 15.0;
+const H2_CRUSADERS_MOST_FLASKS: f32 = 30.0;
 /// How far from its nearest friend a bot in coop goes to it, and how much it needs to then
 /// (BOT-4.3).
 pub(crate) const FOLLOW_DISTANCE: f32 = 256.0;
@@ -61,8 +66,8 @@ impl Weapons {
             return 0.0;
         }
         let class = item.classname.as_slice();
-        if let Some(weapon) = self.by_pickup(me, class) {
-            return if weapon.held(me) {
+        if let Some((weapon, pickup)) = self.by_pickup(me, class) {
+            return if weapon.held(me) || pickup.held(me) {
                 HELD_WEAPON
             } else {
                 weapon.value
@@ -90,8 +95,19 @@ impl Weapons {
                 SPARE_AMMO
             };
         }
-        if POWERUPS.contains(&class) || me.hexen2.is_some() && class.starts_with(H2_ARTIFACT) {
+        if POWERUPS.contains(&class) {
             return POWERUP;
+        }
+        if let Some(h2) = &me.hexen2
+            && class == H2_FLASK
+        {
+            let crusader = float_to_int(h2.playerclass) == PlayerClass::CRUSADER.number();
+            let most = if crusader {
+                H2_CRUSADERS_MOST_FLASKS
+            } else {
+                H2_MOST_FLASKS
+            };
+            return if h2.cnt_h_boost < most { POWERUP } else { 0.0 };
         }
         0.0
     }

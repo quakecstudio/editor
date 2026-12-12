@@ -13,8 +13,8 @@
 
 use qc_progs::Game;
 use qs_bsp::BspFormat;
-use qs_sim::spawn::Deathmatch;
 use qs_sim::spawn::PlayerClass;
+use qs_sim::spawn::{Deathmatch, Hexen2Play, Inhibit};
 use qs_sim::{Body, BotSkill, Hexen2Body};
 
 use super::{bot, item, view};
@@ -25,6 +25,10 @@ const WEAPON1: f32 = 4096.0;
 const WEAPON2: f32 = 1.0;
 const WEAPON3: f32 = 2.0;
 const WEAPON4: f32 = 4.0;
+/// `IT_WEAPON4_1`, the fourth weapon's head (`constant.hc`).
+const WEAPON4_1: f32 = 16.0;
+/// `FL_CHAINED` of `flags2` (`constant.hc`).
+const FL_CHAINED: f32 = 2048.0;
 /// Hexen II's impulse for the health flask.
 const FLASK: u8 = 101;
 
@@ -163,8 +167,10 @@ fn a_hexen2_classes_blades_strike_within_reach() {
 }
 
 // spec BOT-10.4: health to its max_health; a missing armour piece 30 and one worn nothing; a
-// mana box as an ammunition box; a weapon's pickups, both halves of the fourth, at its value
-// when not held and 5 when held; an artifact 60, and nothing to a Quake player
+// mana box as an ammunition box, low for a weapon that fires with that mana or with both; a
+// weapon's pickups, both halves of the fourth, at its value when not held and 5 when held or
+// when the half is carried; the flask 60 while it carries fewer than it may, no other artifact,
+// and nothing to a Quake player
 #[test]
 fn a_hexen2_bot_weighs_its_own_items() {
     let weapons = Weapons::hexen2();
@@ -188,19 +194,46 @@ fn a_hexen2_bot_weighs_its_own_items() {
         20.0,
         "low, for the second weapon"
     );
+    assert_eq!(need(&low, "item_mana_both"), 20.0, "both refill the second");
+    // With the fourth weapon alone, which fires with both: each mana refills it.
+    let fourth = Body {
+        items: WEAPON1 + WEAPON4,
+        ..with(me.clone(), |h2| (h2.bluemana, h2.greenmana) = (0.0, 50.0))
+    };
+    assert_eq!(need(&fourth, "item_mana_blue"), 20.0);
+    assert_eq!(need(&fourth, "item_mana_green"), 2.0, "not low");
     assert_eq!(need(&me, "wp_weapon2"), 5.0, "held");
     assert_eq!(need(&me, "wp_weapon3"), 70.0);
     assert_eq!(need(&me, "wp_weapon4_head"), 100.0);
     assert_eq!(need(&me, "wp_weapon4_staff"), 100.0);
-    assert_eq!(need(&me, "art_haste"), 60.0);
+    let head = Body {
+        items: me.items + WEAPON4_1,
+        ..me.clone()
+    };
+    assert_eq!(need(&head, "wp_weapon4_head"), 5.0, "its half carried");
+    assert_eq!(need(&head, "wp_weapon4_staff"), 100.0);
+    assert_eq!(need(&me, "art_haste"), 0.0, "a bot uses no other artifact");
     assert_eq!(need(&me, "art_HealthBoost"), 60.0);
+    let flasks = |class, count| {
+        let body = with(player(class, 0.0, 0.0), |h2| h2.cnt_h_boost = count);
+        need(&body, "art_HealthBoost")
+    };
+    assert_eq!(flasks(PlayerClass::PALADIN, 14.0), 60.0);
+    assert_eq!(
+        flasks(PlayerClass::PALADIN, 15.0),
+        0.0,
+        "artifact_touch refuses"
+    );
+    assert_eq!(flasks(PlayerClass::CRUSADER, 29.0), 60.0);
+    assert_eq!(flasks(PlayerClass::CRUSADER, 30.0), 0.0);
     let quake = Body { hexen2: None, ..me };
-    assert_eq!(need(&quake, "art_haste"), 0.0);
+    assert_eq!(need(&quake, "art_HealthBoost"), 0.0);
     assert_eq!(need(&quake, "item_armor_amulet"), 0.0);
 }
 
 // spec BOT-10.5: a bot below half its max_health with a flask drinks it, impulse 101, at most
-// every half second, before a change of weapon; one with none, or at half or above, does not
+// every half second, before a change of weapon; one with none, at half or above, or held by
+// chains, does not
 #[test]
 fn a_hurt_bot_drinks_a_flask() {
     let weapons = Weapons::hexen2();
@@ -229,6 +262,8 @@ fn a_hurt_bot_drinks_a_flask() {
     assert_eq!(impulse(&half, 1.0), 3, "the best weapon instead");
     let none = with(hurt.clone(), |h2| h2.cnt_h_boost = 0.0);
     assert_eq!(impulse(&none, 1.0), 3);
+    let chained = with(hurt.clone(), |h2| h2.flags2 = FL_CHAINED);
+    assert_eq!(impulse(&chained, 1.0), 3, "UseInventoryItem refuses it");
     let bodies = [hurt];
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
     let mut send = |time| {
@@ -303,7 +338,7 @@ fn as_hexen2(quake: &[u8]) -> Vec<u8> {
 fn a_hexen2_maps_graph_reads_in_its_format() {
     let quake = super::compiled(&super::lift_and_door());
     let hexen2 = as_hexen2(&quake);
-    let of = |bsp: &[u8], format| Bots::graph_of(bsp, format, Deathmatch::Off);
+    let of = |bsp: &[u8], format| Bots::graph_of(bsp, format, super::quake(Deathmatch::Off));
     let graph = of(&hexen2, BspFormat::Hexen2).unwrap();
     assert_eq!(graph.len(), of(&quake, BspFormat::Quake).unwrap().len());
     let start = graph.nearest([-400.0, 0.0, 24.0]).unwrap();
@@ -314,4 +349,59 @@ fn a_hexen2_maps_graph_reads_in_its_format() {
     );
     assert!(of(&hexen2, BspFormat::Quake).is_err());
     assert!(of(&quake, BspFormat::Hexen2).is_err());
+}
+
+/// Hexen II's `SPAWNFLAG_NOT_COOP` (H2-13.8), which Quake's rule does not read.
+const NOT_COOP: &str = "65536";
+
+// spec BOT-2.1, BOT-10.6: the graph keeps the entities the game keeps, by Hexen II's own flags
+// for a Hexen II game: a lift flagged not in coop is freed in coop, so the high floor has no
+// route from the start, while Quake's rule keeps it
+#[test]
+fn a_hexen2_graph_keeps_what_the_game_keeps() {
+    let map = String::from_utf8(super::lift_and_door()).unwrap();
+    let plain = "\"height\" \"128\"";
+    assert_eq!(map.matches(plain).count(), 1);
+    let flagged = map.replace(plain, &format!("{plain}\n\"spawnflags\" \"{NOT_COOP}\""));
+    let hexen2 = as_hexen2(&super::compiled(flagged.as_bytes()));
+    let up = |inhibit| {
+        let graph = Bots::graph_of(&hexen2, BspFormat::Hexen2, inhibit).unwrap();
+        let start = graph.nearest([-400.0, 0.0, 24.0]).unwrap();
+        let high = graph.nearest([448.0, 0.0, 152.0]).unwrap();
+        graph.route(start, high).is_some()
+    };
+    let coop = |play| Inhibit::Hexen2 { play, skill: 1 };
+    assert!(!up(coop(Hexen2Play::Coop)), "the lift is freed in coop");
+    assert!(up(coop(Hexen2Play::Deathmatch)));
+    assert!(up(super::quake(Deathmatch::Off)));
+}
+
+// spec BOT-10.7: a bot measures where it stands against its graph from its feet, so a Hexen II
+// player, whose origin is at its feet, takes the place it stands on and runs for the next
+#[test]
+fn a_hexen2_bot_walks_its_route_from_its_feet() {
+    // `setsize (self, '-16 -16 0', '16 16 56')`, and SV_LinkEdict's margin of 1.
+    let me = Body {
+        absmin: [-17.0, -17.0, -1.0],
+        absmax: [17.0, 17.0, 57.0],
+        ..player(PlayerClass::PALADIN, 0.0, 0.0)
+    };
+    let me = Body {
+        origin: [0.0; 3],
+        ..me
+    };
+    let bodies = [me];
+    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+    // The graph's places are at a Quake player's origin, 24 above the floor.
+    mind.follow(vec![[0.0, 0.0, 24.0], [0.0, 200.0, 24.0]], 0.0);
+    let cmd = mind.decide(
+        &view(&bodies[0], &bodies, &[], 0.0),
+        None,
+        &Weapons::hexen2(),
+    );
+    // It looks east and the next place is north: to its left.
+    assert!(
+        cmd.forward.abs() < 100.0 && cmd.side.abs() > 350.0,
+        "{cmd:?}"
+    );
 }
