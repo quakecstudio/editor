@@ -181,7 +181,9 @@ fn rejecting_every_hunk_leaves_the_file_as_it_was() {
     assert!(hunks.len() >= 2, "{hunks:?}");
     assert!(workbench.is_unsaved(&path("world.qc")));
     let left = workbench.decide(&[hunks[0].id], Decision::Reject).unwrap();
-    assert_eq!(left, hunks[1..]);
+    assert_eq!(ids(&left), ids(&hunks[1..]));
+    // The first hunk added a line; rejected, it no longer moves the others down.
+    assert_eq!(left[0].line, hunks[1].line - 1);
     workbench.decide(&ids(&left), Decision::Reject).unwrap();
     assert_eq!(
         workbench.text(&path("world.qc")).unwrap(),
@@ -365,13 +367,18 @@ fn the_edit_commands() {
     );
 }
 
-/// `before` with the accepted hunks of `hunks` put in place, by their lines.
+/// `before` with the accepted hunks of `hunks` put in place, by their lines, which are lines of
+/// the text with every hunk (L-146): each earlier hunk's lines added, less those it removed.
 fn expected(before: &str, hunks: &[StagedHunk], accepted: &[bool]) -> String {
     let lines: Vec<&str> = before.split_inclusive('\n').collect();
+    let count = |text: &str| text.split_inclusive('\n').count();
     let mut out = String::new();
     let mut at = 0;
+    let (mut removed, mut added) = (0, 0);
     for (hunk, &accept) in hunks.iter().zip(accepted) {
-        let start = hunk.line - 1;
+        let start = hunk.line - 1 + removed - added;
+        removed += count(&hunk.removed);
+        added += count(&hunk.added);
         out.extend(lines[at..start].iter().copied());
         out.push_str(if accept { &hunk.added } else { &hunk.removed });
         at = start + hunk.removed.split_inclusive('\n').count();
@@ -434,4 +441,65 @@ proptest! {
             prop_assert_eq!(&text, &after);
         }
     }
+}
+
+// No spec statement: L-154, AGT-3: saving a file while a hunk of it waits writes the file
+// without the hunk, which still waits, and the file is still unsaved; an accepted hunk is saved
+#[test]
+fn saving_writes_no_hunk_that_waits() {
+    let dir = on_disk("save-waiting", &ProjectSpec::default());
+    let world = dir.join("world.qc");
+    let mut workbench = Workbench::new(FsLoader, Config::default());
+    workbench.open_project(&dir).unwrap();
+    let hunks = workbench
+        .stage(vec![(world.clone(), WORLD.as_bytes().to_vec())])
+        .unwrap();
+    assert_eq!(hunks.len(), 2, "{hunks:?}");
+    workbench.save(&world).unwrap();
+    let on_disk = || std::fs::read_to_string(&world).unwrap();
+    assert_eq!(on_disk(), ProjectSpec::default().world);
+    assert_eq!(workbench.staged_hunks(), hunks, "the hunks still wait");
+    assert!(workbench.is_unsaved(&world));
+    assert_eq!(
+        workbench.reviewed_text(&world).unwrap(),
+        ProjectSpec::default().world.as_bytes()
+    );
+    // The first accepted, the second waiting: only the first is saved.
+    workbench.decide(&[hunks[0].id], Decision::Accept).unwrap();
+    workbench.save(&world).unwrap();
+    assert_eq!(
+        on_disk(),
+        "void() worldspawn = {\n\tlocal float x;\n\tx = speed * 3;\n};\n"
+    );
+    assert!(workbench.is_unsaved(&world));
+    workbench.decide(&[hunks[1].id], Decision::Accept).unwrap();
+    assert_eq!(workbench.reviewed_text(&world), None);
+    workbench.save(&world).unwrap();
+    assert_eq!(on_disk(), WORLD);
+    assert!(!workbench.is_unsaved(&world));
+}
+
+// No spec statement: L-146: a hunk's line is where it is in the text the editor shows, after
+// the earlier hunks that are not rejected, and the first hunk waiting is counted there too
+#[test]
+fn a_hunks_line_follows_the_text_shown() {
+    let mut workbench = in_memory(&ProjectSpec::default());
+    let world = path("world.qc");
+    // Two lines added before line 2, and line 3's 2 made 3.
+    let text = "void() worldspawn = {\n\tlocal float a;\n\tlocal float b;\n\
+        \tlocal float x;\n\tx = speed * 3;\n};\n";
+    let hunks = workbench
+        .stage(vec![(world.clone(), text.as_bytes().to_vec())])
+        .unwrap();
+    assert_eq!(hunks.len(), 2, "{hunks:?}");
+    assert_eq!(hunks[0].line, 2);
+    assert_eq!(
+        hunks[1].line, 5,
+        "line 3 of the file, after the two lines added"
+    );
+    assert_eq!(workbench.waiting().first, Some((world.clone(), 2)));
+    // Once the first is rejected, its lines are gone from the text shown.
+    let left = workbench.decide(&[hunks[0].id], Decision::Reject).unwrap();
+    assert_eq!(left[0].line, 3);
+    assert_eq!(workbench.waiting().first, Some((world, 3)));
 }

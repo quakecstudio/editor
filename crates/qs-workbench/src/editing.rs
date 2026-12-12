@@ -146,7 +146,7 @@ impl<L: Loader> Workbench<L> {
             .map_err(WorkbenchError::Project)?;
         self.unsaved.insert(path.clone());
         if let Some(root) = &self.root {
-            self.tree = tree(&self.host.files(), root);
+            self.tree = tree(&self.listed_files(), root);
         }
         // P3-35: the editor's edit is checked on the background thread; the frame keeps the
         // last results until `take_checked` finds the new ones.
@@ -202,7 +202,8 @@ impl<L: Loader> Workbench<L> {
         self.host.formatted(path)
     }
 
-    /// Writes the current text of `path` to disk.
+    /// Writes the current text of `path` to disk, without the staged hunks still waiting for a
+    /// decision (L-154).
     ///
     /// # Errors
     ///
@@ -210,10 +211,16 @@ impl<L: Loader> Workbench<L> {
     /// [`WorkbenchError::Save`] when it cannot be written.
     pub fn save(&mut self, path: &Path) -> Result<(), WorkbenchError> {
         let path = normalize(path);
-        let text = self
-            .host
-            .text(&path)
-            .ok_or_else(|| WorkbenchError::NoFile { path: path.clone() })?;
+        // L-154: a hunk waiting for a decision is not written; the file stays unsaved with it.
+        let reviewed = self.reviewed_text(&path);
+        let waiting = reviewed.is_some();
+        let text = match reviewed {
+            Some(text) => text,
+            None => self
+                .host
+                .text(&path)
+                .ok_or_else(|| WorkbenchError::NoFile { path: path.clone() })?,
+        };
         let unwritten = |error| WorkbenchError::Save {
             path: path.clone(),
             error,
@@ -223,7 +230,9 @@ impl<L: Loader> Workbench<L> {
             std::fs::create_dir_all(folder).map_err(unwritten)?;
         }
         std::fs::write(&path, text).map_err(unwritten)?;
-        self.unsaved.remove(&path);
+        if !waiting {
+            self.unsaved.remove(&path);
+        }
         Ok(())
     }
 

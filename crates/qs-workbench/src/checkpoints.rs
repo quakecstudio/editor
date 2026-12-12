@@ -158,7 +158,8 @@ impl<L: Loader> Workbench<L> {
         }
         // The files are not the ones the suggestions were made from.
         self.next_edits.forget();
-        self.tree = tree(&self.host.files(), &root);
+        self.find_project_files();
+        self.tree = tree(&self.listed_files(), &root);
         self.problems = problems(&mut self.host);
         self.symbols = self.host.workspace_symbols();
         Ok(CheckpointRestored {

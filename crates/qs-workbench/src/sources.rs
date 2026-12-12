@@ -17,13 +17,38 @@ use crate::{HasWorkbench, Workbench};
 /// The ending of a map's file.
 const MAP_ENDING: &str = "map";
 
+/// The endings of the files a project lists besides those it compiles (L-160): QuakeC and its
+/// project files, maps and their entity files, scenario tests, configs and notes.
+const PROJECT_ENDINGS: [&str; 12] = [
+    "qc", "qh", "src", "toml", "map", "ent", "def", "fgd", "scenario", "cfg", "txt", "md",
+];
+
+/// The folder of the project's root a build and Play write into, which is not listed.
+const BUILD_FOLDER: &str = "build";
+
+/// Whether `path` ends in one of `endings`, in any case.
+fn ends_in(path: &Path, endings: &[&str]) -> bool {
+    path.extension().is_some_and(|ending| {
+        endings
+            .iter()
+            .any(|wanted| ending.eq_ignore_ascii_case(wanted))
+    })
+}
+
 impl<L: crate::Loader> Workbench<L> {
     /// Every `.map` file under the open project's root, in path order; none with no project.
     #[must_use]
     pub fn project_maps(&self) -> Vec<PathBuf> {
+        self.files_under_root(&[MAP_ENDING])
+    }
+
+    /// Every file under the open project's root that ends in one of `endings`, in path order,
+    /// but those of its build folder; none with no project.
+    fn files_under_root(&self, endings: &[&str]) -> Vec<PathBuf> {
         let Some(root) = self.root() else {
             return Vec::new();
         };
+        let build = root.join(BUILD_FOLDER);
         let mut found = Vec::new();
         let mut dirs = vec![root.to_path_buf()];
         while let Some(dir) = dirs.pop() {
@@ -36,21 +61,31 @@ impl<L: crate::Loader> Workbench<L> {
                 let path = entry.path();
                 let hidden = entry.file_name().to_string_lossy().starts_with('.');
                 match entry.file_type() {
-                    Ok(kind) if kind.is_dir() && !hidden => dirs.push(path),
-                    Ok(kind)
-                        if kind.is_file()
-                            && path
-                                .extension()
-                                .is_some_and(|ending| ending.eq_ignore_ascii_case(MAP_ENDING)) =>
-                    {
-                        found.push(path);
-                    }
+                    Ok(kind) if kind.is_dir() && !hidden && path != build => dirs.push(path),
+                    Ok(kind) if kind.is_file() && ends_in(&path, endings) => found.push(path),
                     Ok(_) | Err(_) => {}
                 }
             }
         }
         found.sort();
         found
+    }
+
+    /// Reads again which of the project's files it does not compile are listed (L-160): its
+    /// maps, tests, project files and other text files, under its root.
+    pub(crate) fn find_project_files(&mut self) {
+        self.uncompiled = self.files_under_root(&PROJECT_ENDINGS);
+    }
+
+    /// Every file of the open project, in path order: the sources it compiles, and its maps,
+    /// tests, project files and other text files under its root (L-160).
+    #[must_use]
+    pub fn listed_files(&self) -> Vec<PathBuf> {
+        let mut files = self.host.files();
+        files.extend(self.uncompiled.iter().cloned());
+        files.sort();
+        files.dedup();
+        files
     }
 }
 

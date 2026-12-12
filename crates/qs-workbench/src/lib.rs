@@ -397,6 +397,9 @@ pub struct Workbench<L> {
     line_program: Option<preview::LineProgram>,
     root: Option<PathBuf>,
     tree: Vec<TreeEntry>,
+    /// The project's files it does not compile that its tree lists (L-160), found when it
+    /// opens or its files come back from a checkpoint or a branch.
+    uncompiled: Vec<PathBuf>,
     problems: Vec<Problem>,
     symbols: Vec<Symbol>,
     open: Option<OpenFile>,
@@ -465,6 +468,7 @@ impl<L: Loader> Workbench<L> {
             line_program: None,
             root: None,
             tree: Vec::new(),
+            uncompiled: Vec::new(),
             problems: Vec::new(),
             symbols: Vec::new(),
             open: None,
@@ -579,9 +583,16 @@ impl<L: Loader> Workbench<L> {
     ///
     /// # Errors
     ///
-    /// [`WorkbenchError::Project`] when the project file cannot be read or is invalid. The
-    /// project open before, if any, is then read again, so the workbench stays as it was.
+    /// [`WorkbenchError::UnsavedChanges`] for another project while the open one has unsaved
+    /// changes, before anything is read; [`WorkbenchError::Project`] when the project file
+    /// cannot be read or is invalid. The project open before, if any, is then read again, so
+    /// the workbench stays as it was.
     pub fn open_project(&mut self, root: &Path) -> Result<(), WorkbenchError> {
+        // L-149: another project never takes the place of unsaved changes.
+        if !self.is_open_project(root) && !self.unsaved.is_empty() {
+            let paths = self.unsaved.iter().cloned().collect();
+            return Err(WorkbenchError::UnsavedChanges { paths });
+        }
         if let Err(error) = self.host.open(root) {
             if let Some(previous) = &self.root
                 && let Err(again) = self.host.open(previous)
@@ -594,8 +605,9 @@ impl<L: Loader> Workbench<L> {
         if let Some(checker) = &self.checker {
             checker.open(&root);
         }
-        self.tree = tree(&self.host.files(), &root);
-        self.root = Some(root);
+        self.root = Some(root.clone());
+        self.find_project_files();
+        self.tree = tree(&self.listed_files(), &root);
         self.problems = problems(&mut self.host);
         self.symbols = self.host.workspace_symbols();
         self.open = None;
@@ -891,6 +903,12 @@ pub enum WorkbenchError {
         /// Why.
         error: WadWriteError,
     },
+    /// Another project was asked to open while the open one has unsaved changes, which
+    /// opening it would drop (L-149).
+    UnsavedChanges {
+        /// The files with unsaved changes, in path order.
+        paths: Vec<PathBuf>,
+    },
     /// The open map is a BSP with no `.map` source, so there is nothing to compile (P6-13).
     NoMapSource {
         /// The BSP.
@@ -1028,6 +1046,15 @@ impl fmt::Display for WorkbenchError {
             Self::NotBuilt => f.write_str("the project's server QuakeC does not compile"),
             Self::Wad { path, error } => write!(f, "{}: {error}", path.display()),
             Self::WadWrite { path, error } => write!(f, "{}: {error}", path.display()),
+            Self::UnsavedChanges { paths } => {
+                let names: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+                write!(
+                    f,
+                    "the open project has unsaved changes in {}: save or close them before \
+                     opening another project",
+                    names.join(", ")
+                )
+            }
             Self::NoMapSource { path } => {
                 write!(
                     f,
@@ -1103,7 +1130,7 @@ impl Error for WorkbenchError {
             | Self::NotBuilt => None,
             Self::Wad { error, .. } => Some(error),
             Self::WadWrite { error, .. } => Some(error),
-            Self::NoMapSource { .. } => None,
+            Self::NoMapSource { .. } | Self::UnsavedChanges { .. } => None,
             Self::ProfilesRead { error, .. } => Some(error),
             Self::ProfilesParse { error, .. } => Some(error),
             Self::PortalFile { error, .. } => Some(error),

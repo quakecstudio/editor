@@ -127,8 +127,18 @@ impl EditorsFeature {
             .workbench
             .open()
             .map(OpenFile::path);
+        // L-149: a file of a project no longer open is not sent into the one open now.
+        let root = commands
+            .session()
+            .context()
+            .workbench
+            .root()
+            .map(Path::to_path_buf);
         if let Some(editor) = self.editor.as_mut()
             && open_path != Some(editor.path.as_path())
+            && root
+                .as_deref()
+                .is_some_and(|root| editor.path.starts_with(root))
             && let Some(text) = editor.unsent()
         {
             let path = editor.path.clone();
@@ -164,6 +174,10 @@ impl EditorsFeature {
             && let Some((_, line)) = self.pending_line.take_if(|(path, _)| *path == editor.path)
         {
             editor.go_to_line(line_index(line));
+        }
+        if let Some(editor) = self.editor.as_mut() {
+            let workbench = &commands.session().context().workbench;
+            editor.show_review(workbench.reviewed_text(&editor.path));
         }
     }
 

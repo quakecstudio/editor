@@ -246,6 +246,9 @@ pub(crate) struct Editor {
     resting: Option<(Position, f64)>,
     /// The open file's revision the inlay hints were read at (P4-34).
     pub(crate) hints_at: Option<u64>,
+    /// The file's text without its staged hunks that wait, which the view draws the hunks
+    /// against as a diff, while one waits (L-146).
+    review: Option<Vec<u8>>,
 }
 
 impl Editor {
@@ -267,6 +270,7 @@ impl Editor {
             resting: None,
             inline_from: None,
             hints_at: None,
+            review: None,
         };
         editor.place(open);
         editor.set_folds(open);
@@ -537,6 +541,19 @@ impl Editor {
                 ui.close();
             }
         });
+    }
+
+    /// Draws the open file's staged hunks that wait as a diff from `base`, its text without
+    /// them, or none when `base` is none (L-146); an inline edit's answer keeps its own diff.
+    pub(crate) fn show_review(&mut self, base: Option<Vec<u8>>) {
+        if base == self.review || matches!(self.popup, Some(Popup::InlineProposed)) {
+            return;
+        }
+        let shown = base
+            .as_deref()
+            .map(|text| String::from_utf8_lossy(text).into_owned());
+        self.view.set_diff_base(shown);
+        self.review = base;
     }
 
     /// Shows an inline edit's answer: the selection it was asked about becomes `text`, one

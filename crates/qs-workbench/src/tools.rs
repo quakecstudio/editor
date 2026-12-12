@@ -242,7 +242,8 @@ struct ProjectFiles;
 impl<C: HasWorkbench + 'static> Command<C> for ProjectFiles {
     const ID: &'static str = PROJECT_FILES;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
-    const SUMMARY: &'static str = "Lists every source file the open project compiles, by path.";
+    const SUMMARY: &'static str = "Lists every file of the open project, by path: the \
+        sources it compiles, and its maps, tests, project files and other text files.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = qs_commands::NoParams;
     type Output = Vec<PathBuf>;
@@ -254,7 +255,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectFiles {
         _params: qs_commands::NoParams,
     ) -> Result<Outcome<Vec<PathBuf>, C>, WorkbenchError> {
         let workbench = context.workbench();
-        Ok(Outcome::unchanged(workbench.project_files()))
+        Ok(Outcome::unchanged(workbench.listed_files()))
     }
 }
 
