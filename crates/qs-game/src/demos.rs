@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use qs_client::{
     Client, Demo, DemoError, DemoFrameError, DemoPace, DemoRecorder, DemoState, DemoTrack, Event,
-    GameState, Hexen2, Intro, Models, ParseError, QuakeWorldDemo, Random,
+    GameState, GameStateError, Hexen2, Intro, Models, ParseError, QuakeWorldDemo, Random,
 };
 use qs_sim::ClientCommand;
 use qs_vfs::MissionPack;
@@ -276,12 +276,10 @@ impl Demos {
         let quake_world = host.client.game_state().quake_world().is_some();
         match command {
             ClientCommand::Record(words) if quake_world => {
-                let events = host.client.record_quakeworld(words);
-                Self::print(&events, host.game);
+                Self::print_quake_world(host.client.record_quakeworld(words), host.game);
             }
             ClientCommand::ReRecord(words) if quake_world => {
-                let events = host.client.rerecord_quakeworld(words);
-                Self::print(&events, host.game);
+                Self::print_quake_world(host.client.rerecord_quakeworld(words), host.game);
             }
             ClientCommand::StopDemo if quake_world => {
                 let events = host.client.stop_quakeworld_recording();
@@ -341,6 +339,14 @@ impl Demos {
             if let Event::Print(text) = event {
                 game.console_line(&String::from_utf8_lossy(text));
             }
+        }
+    }
+
+    /// What a QuakeWorld demo command printed, or why the client could not run it.
+    fn print_quake_world(events: Result<Vec<Event>, GameStateError>, game: &mut Game) {
+        match events {
+            Ok(events) => Self::print(&events, game),
+            Err(error) => game.console_line(&format!("ERROR: {error}\n")),
         }
     }
 
@@ -668,7 +674,17 @@ impl Demos {
                         // serverdata.
                         Played::QuakeWorld(demo) => {
                             *client = client.for_same_server();
-                            client.play_quakeworld_demo(demo.clone(), playing.pace);
+                            if let Err(error) =
+                                client.play_quakeworld_demo(demo.clone(), playing.pace)
+                            {
+                                game.console_line(&format!("ERROR: {error}\n"));
+                                // The level stays, played as a game, as when no demo runs.
+                                self.next = None;
+                                self.playing = None;
+                                self.resume = None;
+                                self.showing = Showing::Game;
+                                return;
+                            }
                         }
                     }
                     playing.stage = Stage::Playing;

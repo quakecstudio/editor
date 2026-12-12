@@ -37,7 +37,7 @@ mod game_state;
 mod hexen2;
 mod quakeworld;
 
-pub use self::game_state::GameState;
+pub use self::game_state::{GameState, GameStateError};
 pub use self::quakeworld::{
     PlayerNum, QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT,
     SKIN_WIDTH, SkinFault, SkinPic, Stage,

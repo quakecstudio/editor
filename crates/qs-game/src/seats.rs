@@ -13,6 +13,7 @@ use qc_progs::Progs;
 use qs_client::{Client, Event, Models, ParseError, QuakeWorld, QuakeWorldSettings, Random};
 use qs_sim::{ClientId, NetAdr, UserCmd, World, WorldError};
 
+use crate::Error;
 use crate::settings::HostSettings;
 
 /// The out-of-band exchanges of `CL_BeginServerConnect`'s handshake: `getchallenge`
@@ -152,18 +153,24 @@ impl Loopback {
     ///
     /// # Errors
     ///
-    /// [`WorldError::Frame`] when `ClientConnect` or another function the packets run fails.
+    /// [`Error::Load`] when the client is not QuakeWorld's, or when `ClientConnect` or another
+    /// function the packets run fails.
     pub(crate) fn handshake(
         self,
         world: &mut World,
         progs: &Progs<'_>,
         client: &mut Client,
-    ) -> Result<Vec<Event>, WorldError> {
-        let mut events = client.begin_server_connect(NetAdr::SERVER, world.local_userinfo(self.0));
+    ) -> Result<Vec<Event>, Error> {
+        let load = |error: &dyn core::error::Error| Error::Load(error.to_string());
+        let mut events = client
+            .begin_server_connect(NetAdr::SERVER, world.local_userinfo(self.0))
+            .map_err(|error| load(&error))?;
         // `getchallenge`, then `connect`.
         for _ in 0..HANDSHAKE_STEPS {
             self.send_out_of_band(world, client);
-            world.read_out_of_band(progs)?;
+            world
+                .read_out_of_band(progs)
+                .map_err(|error| load(&error))?;
             events.extend(self.read_out_of_band(world, client));
         }
         Ok(events)

@@ -6,6 +6,11 @@ rule and which the look, shows how four established engines separate their games
 ways the seam could be drawn. It changes no code; the choice goes to Justin as
 [L-128](https://github.com/quakecstudio/editor/issues/1275), and the work follows from it.
 
+It describes `main` at d881c3ba (2026-12-11). Since then ADR-0033's work has changed the code
+it counts: `Client`'s two `Option`s are one `GameState` enum (L-130), so the client-state
+sites and the `hexen2_state()` and `quake_world_state()` accessors below are gone.
+`python3 scripts/game-seam.py --rows` lists the sites as they are now.
+
 ## What it found
 
 - **551 places branch on the game**, in 16 crates: 243 decide a game rule, 231 the

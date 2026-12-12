@@ -15,15 +15,21 @@ use qs_sim::protocol::quakeworld::{
     CLC_DELTA, CLC_MOVE, CLC_UPLOAD, PF_COMMAND, PF_DEAD, PF_GIB, PF_MODEL, PF_MSEC, PF_SKINNUM,
     PF_VELOCITY1, PF_WEAPONFRAME, PROTOCOL_VERSION, STAT_ITEMS, SVC_BIGKICK, SVC_CHOKECOUNT,
     SVC_DELTAPACKETENTITIES, SVC_DISCONNECT, SVC_INTERMISSION, SVC_MODELLIST, SVC_NAILS,
-    SVC_PACKETENTITIES, SVC_PLAYERINFO, SVC_SERVERDATA, SVC_SERVERINFO, SVC_SETINFO, SVC_SOUNDLIST,
-    SVC_STUFFTEXT, SVC_TEMP_ENTITY, SVC_UPDATESTAT, SVC_UPDATEUSERINFO, TE_BLOOD, TE_EXPLOSION,
-    TE_GUNSHOT, TE_LIGHTNING2, TE_LIGHTNINGBLOOD, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_COLORMAP,
-    U_MODEL, U_MOREBITS, U_ORIGIN1, U_REMOVE,
+    SVC_PACKETENTITIES, SVC_PLAYERINFO, SVC_SERVERDATA, SVC_SERVERINFO, SVC_SETINFO, SVC_SMALLKICK,
+    SVC_SOUNDLIST, SVC_STUFFTEXT, SVC_TEMP_ENTITY, SVC_UPDATESTAT, SVC_UPDATEUSERINFO, TE_BLOOD,
+    TE_EXPLOSION, TE_GUNSHOT, TE_LIGHTNING2, TE_LIGHTNINGBLOOD, U_ANGLE1, U_ANGLE2, U_ANGLE3,
+    U_COLORMAP, U_MODEL, U_MOREBITS, U_ORIGIN1, U_REMOVE,
 };
 use qs_sim::quakeworld_client::{MoveCmd, Show, Shown};
 
 use super::{Entities, QuakeWorld, QuakeWorldSettings, Role, Stage, UPDATE_BACKUP_LIMIT};
-use crate::client::{BarLayout, Client, Event, GameState, MissionPacks, ParseError, Scores, stat};
+use qc_builtins::info::{InfoString, MAX_INFO_STRING};
+use qs_sim::quakeworld_client::NetAdr;
+
+use crate::client::{
+    BarLayout, Client, DemoPace, Event, GameState, GameStateError, MissionPacks, ParseError,
+    Scores, stat,
+};
 use crate::console::KeyDest;
 use crate::hud::{Anchor, HudItem, LmpX, Placed, Sbar};
 use crate::models::{ModelInfo, ModelKind, Models, Random, flags};
@@ -1558,9 +1564,32 @@ fn the_clients_channel_prints_what_it_is_shown() {
 
 // A QuakeWorld message read by a client of another game fails, and leaves it as it was.
 #[test]
-fn a_quake_client_gains_no_quakeworld_state() {
+fn a_quake_client_reading_a_quakeworld_message_gains_no_quakeworld_state() {
     let mut quake = Client::new(MissionPacks::Standard);
-    assert_eq!(quake.qw_reading().err(), Some(ParseError::NotQuakeWorld));
-    assert!(quake.qw_mut().is_none());
+    let mut events = Vec::new();
+    let read = quake.read_quakeworld(&[SVC_SMALLKICK], &mut AnyModel, &mut NoRand, &mut events);
+    assert_eq!(read, Err(ParseError::NotQuakeWorld));
+    assert!(events.is_empty());
+    assert!(matches!(quake.game_state(), GameState::Quake));
+}
+
+// A QuakeWorld command given to a client of another game is refused, and leaves it as it was.
+#[test]
+fn a_quake_client_refuses_quakeworld_commands() {
+    let mut quake = Client::new(MissionPacks::Standard);
+    let refused = Err(GameStateError::NotQuakeWorld);
+    let demo = super::QuakeWorldDemo::open(Vec::new());
+    assert_eq!(
+        quake.play_quakeworld_demo(demo, DemoPace::EveryFrame),
+        Err(GameStateError::NotQuakeWorld)
+    );
+    let userinfo = InfoString::of(b"\\name\\one", MAX_INFO_STRING);
+    assert_eq!(
+        quake.begin_server_connect(NetAdr::SERVER, userinfo),
+        refused
+    );
+    let words = [b"record".to_vec(), b"d1".to_vec()];
+    assert_eq!(quake.record_quakeworld(&words), refused);
+    assert_eq!(quake.rerecord_quakeworld(&words), refused);
     assert!(matches!(quake.game_state(), GameState::Quake));
 }

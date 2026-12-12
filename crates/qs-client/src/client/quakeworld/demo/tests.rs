@@ -114,7 +114,7 @@ fn serverdata(protocol: i32) -> Msg {
 /// A client playing `demo` at `pace`.
 fn playing(demo: QuakeWorldDemo, pace: DemoPace) -> Client {
     let mut client = Client::quake_world(MissionPacks::Standard, 0, QPORT);
-    client.play_quakeworld_demo(demo, pace);
+    client.play_quakeworld_demo(demo, pace).unwrap();
     client
 }
 
@@ -129,9 +129,9 @@ fn record_needs_a_name_and_an_active_client() {
     let files = Rc::new(MemoryFiles::default());
     let mut client = signed_on();
     client.set_files(Files::new(files.clone()), "base");
-    let events = client.record_quakeworld(&words("record"));
+    let events = client.record_quakeworld(&words("record")).unwrap();
     assert_eq!(printed(&events), ["record <demoname>\n"]);
-    let events = client.record_quakeworld(&words("record d1"));
+    let events = client.record_quakeworld(&words("record d1")).unwrap();
     assert_eq!(printed(&events), ["You must be connected to record.\n"]);
     assert!(!client.quakeworld_recording());
     assert_eq!(files.file(DEMO), None);
@@ -142,7 +142,7 @@ fn record_needs_a_name_and_an_active_client() {
 fn record_says_the_file_it_writes() {
     let files = Rc::new(MemoryFiles::default());
     let mut client = active(&files);
-    let events = client.record_quakeworld(&words("record d1"));
+    let events = client.record_quakeworld(&words("record d1")).unwrap();
     assert_eq!(printed(&events), [format!("recording to {DEMO}.\n")]);
     assert!(client.quakeworld_recording());
     assert!(files.file(DEMO).is_some());
@@ -156,7 +156,7 @@ fn record_says_the_file_it_writes() {
 fn record_writes_the_state_that_brings_a_client_here() {
     let files = Rc::new(MemoryFiles::default());
     let mut client = active(&files);
-    client.record_quakeworld(&words("record d1"));
+    client.record_quakeworld(&words("record d1")).unwrap();
     let records = records(&files.file(DEMO).unwrap());
     let (kind, first) = &records[0];
     assert_eq!(*kind, DEM_READ);
@@ -191,7 +191,7 @@ fn record_writes_the_state_that_brings_a_client_here() {
 fn a_recording_takes_each_packet_and_command() {
     let files = Rc::new(MemoryFiles::default());
     let mut client = active(&files);
-    client.record_quakeworld(&words("record d1"));
+    client.record_quakeworld(&words("record d1")).unwrap();
     let before = records(&files.file(DEMO).unwrap()).len();
     let msg = Msg::default().byte(SVC_STUFFTEXT).string("echo hi\n");
     let sent = packet(&client, msg);
@@ -212,7 +212,7 @@ fn stop_ends_the_recording_with_end_of_demo() {
     let mut client = active(&files);
     let events = client.stop_quakeworld_recording();
     assert_eq!(printed(&events), ["Not recording a demo.\n"]);
-    client.record_quakeworld(&words("record d1"));
+    client.record_quakeworld(&words("record d1")).unwrap();
     let events = client.stop_quakeworld_recording();
     assert_eq!(printed(&events), ["Completed demo\n"]);
     assert!(!client.quakeworld_recording());
@@ -229,9 +229,9 @@ fn stop_ends_the_recording_with_end_of_demo() {
 fn rerecord_on_a_connected_client_ends_its_own_recording() {
     let files = Rc::new(MemoryFiles::default());
     let mut client = active(&files);
-    let events = client.rerecord_quakeworld(&words("rerecord"));
+    let events = client.rerecord_quakeworld(&words("rerecord")).unwrap();
     assert_eq!(printed(&events), ["rerecord <demoname>\n"]);
-    let events = client.rerecord_quakeworld(&words("rerecord d1"));
+    let events = client.rerecord_quakeworld(&words("rerecord d1")).unwrap();
     assert_eq!(
         printed(&events)[..2],
         [
@@ -257,7 +257,7 @@ fn rerecord_while_disconnected_records_the_next_connection() {
     let mut client = Client::quake_world(MissionPacks::Standard, 0, QPORT);
     client.set_files(Files::new(files), "base");
     client.qw_mut().unwrap().stage = Stage::Disconnected;
-    let events = client.rerecord_quakeworld(&words("rerecord d1"));
+    let events = client.rerecord_quakeworld(&words("rerecord d1")).unwrap();
     assert_eq!(
         printed(&events),
         [

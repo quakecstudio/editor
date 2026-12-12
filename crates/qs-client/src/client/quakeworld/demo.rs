@@ -21,7 +21,9 @@ use qs_sim::protocol::quakeworld::{
 };
 
 use super::{MoveCmd, NetAdr, Netchan, QuakeWorld, Reply, SPECTATOR_BIT, Side, Stage};
-use crate::client::{CLIENT_MAX_MODELS, Client, DemoPace, Event, MissionPacks, ParseError};
+use crate::client::{
+    CLIENT_MAX_MODELS, Client, DemoPace, Event, GameStateError, MissionPacks, ParseError,
+};
 use crate::entity::{Baseline, Entity};
 use crate::models::{ModelInfo, Models, Random};
 
@@ -140,7 +142,9 @@ impl QuakeWorldDemo {
     #[must_use]
     pub fn map(&self) -> Option<String> {
         let mut client = Client::quake_world(MissionPacks::Standard, 0, 0);
-        client.play_quakeworld_demo(self.clone(), DemoPace::EveryFrame);
+        client
+            .play_quakeworld_demo(self.clone(), DemoPace::EveryFrame)
+            .ok()?;
         while client.quakeworld_demo_playing() {
             client.frame(0.0, &[], &mut Unloaded, &mut NoRandom).ok()?;
             if let Some((map, _)) = client.take_quakeworld_demo_level() {
@@ -770,26 +774,29 @@ impl Client {
     /// `CL_Record_f` (QW-26.3) of the command's `words`: a recording of the active client
     /// started in its game directory, with the state that brings a client to this one
     /// written. What it printed.
-    pub fn record_quakeworld(&mut self, words: &[Vec<u8>]) -> Vec<Event> {
+    ///
+    /// # Errors
+    ///
+    /// [`GameStateError::NotQuakeWorld`] for a client of another game.
+    pub fn record_quakeworld(&mut self, words: &[Vec<u8>]) -> Result<Vec<Event>, GameStateError> {
         let print = |text: &str| vec![Event::Print(text.as_bytes().to_vec())];
-        let Some(qw) = self.state.quake_world() else {
-            return Vec::new();
-        };
+        let qw = self
+            .state
+            .quake_world()
+            .ok_or(GameStateError::NotQuakeWorld)?;
         let [_, name] = words else {
-            return print("record <demoname>\n");
+            return Ok(print("record <demoname>\n"));
         };
         if qw.stage != Stage::Active {
-            return print("You must be connected to record.\n");
+            return Ok(print("You must be connected to record.\n"));
         }
         let mut events = self.stop_quakeworld_recording_if_any();
         let path = self.demo_path(name);
         let frags = self.scores.iter().map(|score| score.frags).collect();
-        let Some(qw) = self.qw_mut() else {
-            return Vec::new();
-        };
+        let qw = self.qw_mut().ok_or(GameStateError::NotQuakeWorld)?;
         if !qw.demos.open(&qw.gamedir.files, &path) {
             events.extend(print("ERROR: couldn't open.\n"));
-            return events;
+            return Ok(events);
         }
         events.extend(print(&format!("recording to {path}.\n")));
         let state = RecordedState {
@@ -800,38 +807,41 @@ impl Client {
             lightstyles: &self.lightstyles,
             stats: &self.stats,
         };
-        if let Some(qw) = self.state.quake_world_mut() {
-            qw.write_start(&state);
-        }
-        events
+        self.state
+            .quake_world_mut()
+            .ok_or(GameStateError::NotQuakeWorld)?
+            .write_start(&state);
+        Ok(events)
     }
 
     /// `CL_ReRecord_f` (QW-26.4) of the command's `words`: a recording started, then
     /// `CL_Disconnect`, which ends it again when the client was connected, and
     /// `CL_BeginServerConnect`. What it printed.
-    pub fn rerecord_quakeworld(&mut self, words: &[Vec<u8>]) -> Vec<Event> {
+    ///
+    /// # Errors
+    ///
+    /// [`GameStateError::NotQuakeWorld`] for a client of another game.
+    pub fn rerecord_quakeworld(&mut self, words: &[Vec<u8>]) -> Result<Vec<Event>, GameStateError> {
         let print = |text: &str| vec![Event::Print(text.as_bytes().to_vec())];
         if self.state.quake_world().is_none() {
-            return Vec::new();
+            return Err(GameStateError::NotQuakeWorld);
         }
         let [_, name] = words else {
-            return print("rerecord <demoname>\n");
+            return Ok(print("rerecord <demoname>\n"));
         };
         let mut events = self.stop_quakeworld_recording_if_any();
         let path = self.demo_path(name);
-        let Some(qw) = self.qw_mut() else {
-            return Vec::new();
-        };
+        let qw = self.qw_mut().ok_or(GameStateError::NotQuakeWorld)?;
         if !qw.demos.open(&qw.gamedir.files, &path) {
             events.extend(print("ERROR: couldn't open.\n"));
-            return events;
+            return Ok(events);
         }
         events.extend(print(&format!("recording to {path}.\n")));
         self.disconnect_quake_world(&mut events);
-        if let Some(qw) = self.qw_mut() {
-            qw.begin_server_connect(&mut events);
-        }
-        events
+        self.qw_mut()
+            .ok_or(GameStateError::NotQuakeWorld)?
+            .begin_server_connect(&mut events);
+        Ok(events)
     }
 
     /// "`if (cls.demorecording) CL_Stop_f();`".
@@ -860,10 +870,16 @@ impl Client {
     /// `CL_PlayDemo_f` from the opened file on (QW-26.5): the demo read in the server's place
     /// from its next record, at `pace`, the client at `ca_demostart` with a new channel and
     /// `realtime` 0; `timedemo`'s clock not yet started (QW-26.7).
-    pub fn play_quakeworld_demo(&mut self, demo: QuakeWorldDemo, pace: DemoPace) {
-        let Some(qw) = self.qw_mut() else {
-            return;
-        };
+    ///
+    /// # Errors
+    ///
+    /// [`GameStateError::NotQuakeWorld`] for a client of another game.
+    pub fn play_quakeworld_demo(
+        &mut self,
+        demo: QuakeWorldDemo,
+        pace: DemoPace,
+    ) -> Result<(), GameStateError> {
+        let qw = self.qw_mut().ok_or(GameStateError::NotQuakeWorld)?;
         let serverdata_at = demo.at;
         qw.demos.playback = Some(Playback {
             demo,
@@ -878,6 +894,7 @@ impl Client {
         qw.netchan = Netchan::setup(Side::Client { qport: 0 }, NetAdr::default(), realtime);
         qw.realtime = 0.0;
         qw.oldrealtime = 0.0;
+        Ok(())
     }
 
     /// The map of a level the playing demo's model list named, and the demo from the record

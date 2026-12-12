@@ -71,7 +71,9 @@ fn disconnected() -> Client {
 fn connecting() -> (Client, Vec<Event>) {
     let mut client = Client::quake_world(MissionPacks::Standard, 0, 1000);
     let userinfo = InfoString::of(b"\\name\\one", MAX_INFO_STRING);
-    let events = client.begin_server_connect(NetAdr::SERVER, userinfo);
+    let events = client
+        .begin_server_connect(NetAdr::SERVER, userinfo)
+        .unwrap();
     (client, events)
 }
 

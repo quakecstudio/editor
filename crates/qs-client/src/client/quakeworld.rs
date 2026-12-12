@@ -1673,7 +1673,7 @@ impl Client {
                 *byte = r.byte();
             }
             let Some(qw) = self.qw_mut() else {
-                return;
+                continue;
             };
             if qw.projectiles.len() == MAX_PROJECTILES {
                 continue;

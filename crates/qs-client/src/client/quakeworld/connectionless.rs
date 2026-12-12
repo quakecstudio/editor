@@ -17,6 +17,7 @@ use qs_sim::protocol::quakeworld::{
 use qs_sim::quakeworld_client::{NetAdr, Netchan, Side};
 
 use super::{Client, Event, QuakeWorld, Stage};
+use crate::client::GameStateError;
 use crate::message::Reader;
 
 /// `if (connect_time && realtime - connect_time < 5.0) return;`: how long the client waits
@@ -282,16 +283,22 @@ impl QuakeWorld {
 impl Client {
     /// `CL_BeginServerConnect` (QW-21.11): the client, disconnected, connects to `server` with
     /// `userinfo`, `connect_time = 0`, and asks it for a challenge at once. What it printed.
-    pub fn begin_server_connect(&mut self, server: NetAdr, userinfo: InfoString) -> Vec<Event> {
-        let Some(qw) = self.qw_mut() else {
-            return Vec::new();
-        };
+    ///
+    /// # Errors
+    ///
+    /// [`GameStateError::NotQuakeWorld`] for a client of another game.
+    pub fn begin_server_connect(
+        &mut self,
+        server: NetAdr,
+        userinfo: InfoString,
+    ) -> Result<Vec<Event>, GameStateError> {
+        let qw = self.qw_mut().ok_or(GameStateError::NotQuakeWorld)?;
         qw.stage = Stage::Disconnected;
         qw.link.server = server;
         qw.link.userinfo = userinfo;
         let mut events = Vec::new();
         qw.begin_server_connect(&mut events);
-        events
+        Ok(events)
     }
 
     /// `CL_Reconnect_f` (QW-22.6): every sound stopped; a client connected prints

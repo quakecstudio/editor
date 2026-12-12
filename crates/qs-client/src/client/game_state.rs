@@ -17,6 +17,24 @@ pub enum GameState {
     Hexen2(Box<Hexen2>),
 }
 
+/// A game's own command given to a client of another game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameStateError {
+    /// A QuakeWorld command (a demo played or recorded, a server connected to) given to a
+    /// client of another game, which has no QuakeWorld state.
+    NotQuakeWorld,
+}
+
+impl core::fmt::Display for GameStateError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::NotQuakeWorld => write!(f, "a QuakeWorld command for a client of another game"),
+        }
+    }
+}
+
+impl core::error::Error for GameStateError {}
+
 impl GameState {
     /// The game it is the state of.
     #[must_use]
@@ -88,7 +106,7 @@ mod tests {
     use super::super::{Client, MissionPacks};
     use super::GameState;
 
-    // spec QW-14.2: a QuakeWorld client keeps QuakeWorld's state alone, and a Quake client none
+    // ADR-0033: a QuakeWorld client keeps QuakeWorld's state alone, and a Quake client none.
     #[test]
     fn quake_and_quakeworld_clients_hold_only_their_own_state() {
         let quake = Client::new(MissionPacks::Standard);
@@ -104,7 +122,7 @@ mod tests {
         assert_eq!(qw.for_same_server().progs_game(), Game::QuakeWorld);
     }
 
-    // spec H2-18.1: a Hexen II client keeps Hexen II's state alone
+    // ADR-0033: a Hexen II client keeps Hexen II's state alone.
     #[test]
     fn a_hexen2_client_holds_only_its_own_state() {
         let mut h2 = Client::hexen2(Hexen2Edition::Registered, MissionPack::Absent);

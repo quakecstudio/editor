@@ -1484,9 +1484,7 @@ impl Args {
             && client_link == ClientLink::Connected
             && client.game_state().quake_world().is_some()
         {
-            Loopback::FIRST
-                .handshake(game.world_mut(), &progs, &mut client)
-                .map_err(|e| Error::Load(e.to_string()))?
+            Loopback::FIRST.handshake(game.world_mut(), &progs, &mut client)?
         } else {
             Vec::new()
         };

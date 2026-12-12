@@ -95,7 +95,9 @@ fn connecting(world: &mut World, checksum: u32) -> (ClientId, Client, Vec<Event>
     let id = ClientId::FIRST;
     let (_, qport) = world.local_address(id);
     let mut client = Client::quake_world(MissionPacks::Standard, checksum, qport);
-    let events = client.begin_server_connect(NetAdr::SERVER, world.local_userinfo(id));
+    let events = client
+        .begin_server_connect(NetAdr::SERVER, world.local_userinfo(id))
+        .unwrap();
     send_out_of_band(world, id, &mut client);
     (id, client, events)
 }
@@ -551,7 +553,7 @@ fn a_recorded_demo_plays_back_the_server() {
             .map(|w| w.as_bytes().to_vec())
             .collect::<Vec<_>>()
     };
-    let events = client.record_quakeworld(&words("record d1"));
+    let events = client.record_quakeworld(&words("record d1")).unwrap();
     assert_eq!(text(&events), "recording to base/qw/d1.qwd.\n");
     for _ in 0..30 {
         frame(&mut world, &progs, id, &mut client);
@@ -563,10 +565,12 @@ fn a_recorded_demo_plays_back_the_server() {
     let recorded = client.entities().get(1).unwrap().origin;
 
     let mut player = Client::quake_world(MissionPacks::Standard, 0, 0);
-    player.play_quakeworld_demo(
-        qs_client::QuakeWorldDemo::open(files.file("base/qw/d1.qwd").unwrap()),
-        qs_client::DemoPace::Timed,
-    );
+    player
+        .play_quakeworld_demo(
+            qs_client::QuakeWorldDemo::open(files.file("base/qw/d1.qwd").unwrap()),
+            qs_client::DemoPace::Timed,
+        )
+        .unwrap();
     let mut active = false;
     for _ in 0..200 {
         if !player.quakeworld_demo_playing() {
