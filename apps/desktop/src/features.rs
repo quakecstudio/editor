@@ -202,7 +202,7 @@ impl Features {
                 }
                 self.agent
                     .panel
-                    .ui(ui, theme, &workbench.staged_hunks())
+                    .ui(ui, theme, (&workbench.staged_hunks(), workspace))
                     .map(FeatureAction::Agent)
                     .into_iter()
                     .collect()

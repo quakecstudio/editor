@@ -15,13 +15,13 @@ use qs_agent::{
     AgentProfile, Asking, Message, Model, ModelError, Outcome, Permissions, Permit, Reply, Request,
     Run, RunConfig, RunReport, history,
 };
-use qs_commands::{Preconditions, Session};
+use qs_commands::{Precondition, Preconditions, Session};
 use qs_models::{KeyStore, Keychain, ProviderConfig, ProviderKind, ProviderModel, Secret};
 use qs_settings::ExternalAgent;
 use qs_workbench::{HunkId, StagedHunk};
 
 use crate::markdown::Part;
-use crate::strings::{Text, queued_count, tokens_used};
+use crate::strings::{Text, icon_hint, queued_count, tokens_used};
 
 mod external;
 mod feature;
@@ -882,9 +882,18 @@ impl AgentPanel {
     }
 
     /// Draws the panel: the provider form until one is set up, then the threads, the task box
-    /// and the proposed changes; what was asked for.
-    pub fn ui(&mut self, ui: &mut Ui, theme: &Theme, staged: &[StagedHunk]) -> Option<AgentAction> {
+    /// and the proposed changes; what was asked for. A control that cannot act in `now` is
+    /// disabled, its tooltip saying why (UI-25): Run and History need a project, Attach
+    /// screenshot the game running too.
+    pub fn ui(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        (staged, now): (&[StagedHunk], &impl Preconditions),
+    ) -> Option<AgentAction> {
         let mut action = None;
+        let needs_project = Gate::of(now, &[Precondition::Project]);
+        let needs_game = Gate::of(now, &[Precondition::Project, Precondition::Game]);
         if (self.config.is_none() && self.agents.is_empty()) || self.setup.open {
             if self.config.is_none() && self.agents.is_empty() {
                 theme.muted_wrapped(ui, Text::NoAgent.get());
@@ -913,10 +922,10 @@ impl AgentPanel {
             if ui.checkbox(&mut follow, Text::AgentFollow.get()).changed() {
                 self.follow = if follow { Follow::On } else { Follow::Off };
             }
-            if ui.small_button(Text::AgentHistory.get()).clicked() {
+            if needs_project.button(ui, Text::AgentHistory).clicked() {
                 action = Some(AgentAction::OpenHistory);
             }
-            if ui.small_button(Text::AgentScreenshot.get()).clicked() {
+            if needs_game.button(ui, Text::AgentScreenshot).clicked() {
                 action = Some(AgentAction::AttachScreenshot);
             }
         });
@@ -986,7 +995,7 @@ impl AgentPanel {
         );
         task.accessible_name(Text::AgentTaskHint.get());
         ui.horizontal(|ui| {
-            if ui.button(Text::AgentRun.get()).clicked() && !self.task.trim().is_empty() {
+            if needs_project.button(ui, Text::AgentRun).clicked() && !self.task.trim().is_empty() {
                 action = Some(AgentAction::Start(std::mem::take(&mut self.task)));
             }
             let mut profile = self.permissions.profile;
@@ -1411,4 +1420,32 @@ fn edit_messages(
         }
     }
     action
+}
+
+/// Whether a panel control can act now, and if not the first thing it waits for (UI-25).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gate {
+    Open,
+    Waits(Precondition),
+}
+
+impl Gate {
+    /// The gate of a control that needs every one of `needs` met in `now`.
+    fn of(now: &impl Preconditions, needs: &[Precondition]) -> Self {
+        needs
+            .iter()
+            .copied()
+            .find(|&need| !now.is_met(need))
+            .map_or(Self::Open, Self::Waits)
+    }
+
+    /// A small button labelled `text`, disabled with a tooltip saying why while the gate waits.
+    fn button(self, ui: &mut Ui, text: Text) -> egui::Response {
+        match self {
+            Self::Open => ui.small_button(text.get()),
+            Self::Waits(need) => ui
+                .add_enabled(false, egui::Button::new(text.get()).small())
+                .on_disabled_hover_text(icon_hint(text.get(), Text::unmet(need).get())),
+        }
+    }
 }
