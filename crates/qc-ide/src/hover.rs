@@ -6,7 +6,7 @@
 //! A builtin is bound to the engine by its number or engine name alone (QC-13.3, ENGT-2.4),
 //! and engines differ in which they have, so the hover of a builtin names the module's target
 //! engine's entry for it and every engine whose table for the module's kind has it or lacks it
-//! (ENGT-3.9, ENGT-3.11), from the engine-target database (`qc-engines`, LANG-6).
+//! (ENGT-3.14, ENGT-3.11), from the engine-target database (`qc-engines`, LANG-6).
 
 use std::path::Path;
 
@@ -47,8 +47,8 @@ pub struct BuiltinInfo {
     pub kind: ModuleKind,
     /// The engine the module targets.
     pub target: Engine,
-    /// Each engine with a table for the module's kind, in `Engine::ALL` order, with its entry
-    /// for the builtin when it has one (ENGT-3.9).
+    /// Each engine of the target's game with a table for the module's kind, in `Engine::ALL`
+    /// order, with its entry for the builtin when it has one (ENGT-3.14, ENGT-3.15).
     pub engines: Vec<(Engine, Option<Builtin>)>,
 }
 
@@ -151,8 +151,7 @@ fn builtin_info(state: &ModuleState, data: &ModuleData, def: &Definition) -> Opt
         return None;
     }
     let key = data.builtins.get(&def.name)?.clone();
-    let engines = Engine::ALL
-        .into_iter()
+    let engines = Engine::of_game(state.engine.game())
         .filter(|engine| engine.has_table(state.kind))
         .map(|engine| (engine, key.lookup(engine, state.kind)))
         .collect();

@@ -652,7 +652,10 @@ impl HostWords {
 }
 
 /// The host's option that plays Hexen II (QW-1.2, H2-8).
-const HEXEN2_DEFINITION: [&str; 2] = ["--definition", "hexen2"];
+const HEXEN2_DEFINITION: [&str; 2] = [
+    qs_engine::LaunchSpec::DEFINITION,
+    qc_progs::Game::Hexen2.name(),
+];
 
 /// How far a monster's idle sound carries: `SND_NOMINAL_CLIP_DIST` over an attenuation of 1,
 /// the least an idle sound has (SND-3.2, VIEWDIFF-5.3).

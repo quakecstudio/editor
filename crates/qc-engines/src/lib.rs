@@ -27,6 +27,7 @@
 //! Written from the spec, not ported.
 
 pub mod check;
+mod games;
 pub mod limits;
 pub mod model_limits;
 mod tables;
@@ -38,7 +39,7 @@ pub use tables::{LIMIT_SOURCES, SOURCES};
 
 use qc_builtins::table::BUILTINS;
 use qc_progs::opcode::Opcode;
-use qc_progs::{PROGS_VERSION, ProgsFile};
+use qc_progs::{Game, PROGS_VERSION, ProgsFile};
 use qc_project::{ModuleKind, Target};
 
 /// How a progs names a builtin to the engine (ENGT-2.4).
@@ -89,7 +90,7 @@ pub struct Source {
     pub release: Option<&'static str>,
 }
 
-/// An engine a project can target (ENGT-3.9), written by its id (ENGT-3.4).
+/// An engine a project can target (ENGT-3.14), written by its id (ENGT-3.13).
 #[derive(
     Clone,
     Copy,
@@ -117,9 +118,15 @@ pub enum Engine {
     DarkPlaces,
     /// The 2021 KEX rerelease engine.
     Kex,
+    /// id's QuakeWorld server, `qwsv` (QW-3).
+    #[serde(rename = "quakeworld")]
+    QuakeWorld,
+    /// Hexen II's engine, as uHexen2 builds it (H2-4).
+    #[serde(rename = "hexen2")]
+    Hexen2,
 }
 
-/// One part of an engine's table (ENGT-3.9, ENGT-3.11).
+/// One part of an engine's table (ENGT-3.14, ENGT-3.11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Layer {
     /// id's vanilla table, `qc-builtins` (BUILTIN-5).
@@ -154,6 +161,10 @@ enum Layer {
     VkQuakeExt,
     /// vkQuake's `extensionbuiltins`, client QuakeC.
     VkQuakeExtCsqc,
+    /// QuakeWorld's `pr_builtin` (QW-3.2).
+    QuakeWorld,
+    /// Hexen II's `pr_builtin` (H2-4.1).
+    Hexen2,
 }
 
 /// id's builtin as a table entry.
@@ -169,10 +180,11 @@ impl From<&qc_builtins::Builtin> for Builtin {
 }
 
 impl Layer {
-    /// The generated table of a layer; empty for [`Layer::Vanilla`], which is not generated.
+    /// The generated table of a layer; empty for [`Layer::Vanilla`], [`Layer::QuakeWorld`]
+    /// and [`Layer::Hexen2`], which are not generated.
     const fn generated(self) -> &'static [Builtin] {
         match self {
-            Self::Vanilla => &[],
+            Self::Vanilla | Self::QuakeWorld | Self::Hexen2 => &[],
             Self::Rerelease => tables::RERELEASE_SSQC_BUILTINS,
             Self::Fteqw => tables::FTEQW_SSQC_BUILTINS,
             Self::FteqwCsqc => tables::FTEQW_CSQC_BUILTINS,
@@ -195,6 +207,8 @@ impl Layer {
     fn builtins(self) -> Vec<Builtin> {
         match self {
             Self::Vanilla => BUILTINS.iter().map(Builtin::from).collect(),
+            Self::QuakeWorld => games::QUAKEWORLD_BUILTINS.clone(),
+            Self::Hexen2 => games::HEXEN2_BUILTINS.clone(),
             Self::Rerelease
             | Self::Fteqw
             | Self::FteqwCsqc
@@ -220,6 +234,14 @@ impl Layer {
                 .builtin()
                 .map(Builtin::from),
             (Self::Vanilla, BuiltinKey::Name(_)) => None,
+            (Self::QuakeWorld, _) => games::QUAKEWORLD_BUILTINS
+                .iter()
+                .find(|b| b.key == key)
+                .copied(),
+            (Self::Hexen2, _) => games::HEXEN2_BUILTINS
+                .iter()
+                .find(|b| b.key == key)
+                .copied(),
             (
                 Self::Rerelease
                 | Self::Fteqw
@@ -316,8 +338,8 @@ impl Engine {
             })
     }
 
-    /// Every engine, in the order of ENGT-3.9.
-    pub const ALL: [Self; 7] = [
+    /// Every engine, in the order of ENGT-3.14.
+    pub const ALL: [Self; 9] = [
         Self::Vanilla,
         Self::QuakeSpasm,
         Self::Ironwail,
@@ -325,9 +347,11 @@ impl Engine {
         Self::Fteqw,
         Self::DarkPlaces,
         Self::Kex,
+        Self::QuakeWorld,
+        Self::Hexen2,
     ];
 
-    /// The display name, such as `Ironwail` (ENGT-3.4).
+    /// The display name, such as `Ironwail` (ENGT-3.13).
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -338,10 +362,12 @@ impl Engine {
             Self::Fteqw => "FTEQW",
             Self::DarkPlaces => "DarkPlaces",
             Self::Kex => "KEX",
+            Self::QuakeWorld => "QuakeWorld",
+            Self::Hexen2 => "Hexen II",
         }
     }
 
-    /// The id, such as `ironwail` (ENGT-3.4).
+    /// The id, such as `ironwail` (ENGT-3.13).
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
@@ -352,10 +378,12 @@ impl Engine {
             Self::Fteqw => "fteqw",
             Self::DarkPlaces => "darkplaces",
             Self::Kex => "kex",
+            Self::QuakeWorld => "quakeworld",
+            Self::Hexen2 => "hexen2",
         }
     }
 
-    /// The engine with the id `id`, if any (ENGT-3.4); the tests read it.
+    /// The engine with the id `id`, if any (ENGT-3.13); the tests read it.
     #[cfg(test)]
     #[must_use]
     pub(crate) fn from_id(id: &str) -> Option<Self> {
@@ -376,8 +404,42 @@ impl Engine {
         }
     }
 
+    /// The engine a module is checked against (ENGT-3.15): its game's own, QuakeWorld's or
+    /// Hexen II's, whatever its target; for Quake, the engine its target selects.
+    #[must_use]
+    pub const fn of(target: Target, game: Game) -> Self {
+        match game {
+            Game::Quake => Self::from_target(target),
+            Game::QuakeWorld => Self::QuakeWorld,
+            Game::Hexen2 => Self::Hexen2,
+        }
+    }
+
+    /// The game whose programs it runs (ENGT-3.15).
+    #[must_use]
+    pub const fn game(self) -> Game {
+        match self {
+            Self::Vanilla
+            | Self::QuakeSpasm
+            | Self::Ironwail
+            | Self::VkQuake
+            | Self::Fteqw
+            | Self::DarkPlaces
+            | Self::Kex => Game::Quake,
+            Self::QuakeWorld => Game::QuakeWorld,
+            Self::Hexen2 => Game::Hexen2,
+        }
+    }
+
+    /// The engines of `game`, in [`Engine::ALL`] order.
+    pub fn of_game(game: Game) -> impl Iterator<Item = Self> {
+        Self::ALL
+            .into_iter()
+            .filter(move |engine| engine.game() == game)
+    }
+
     /// The layers of this engine's table for `kind`, first first; none when the engine has no
-    /// table for that kind (ENGT-3.9, ENGT-3.11).
+    /// table for that kind (ENGT-3.14, ENGT-3.11).
     const fn layers(self, kind: ModuleKind) -> &'static [Layer] {
         match (self, kind) {
             (Self::Vanilla, ModuleKind::Ssqc) => &[Layer::Vanilla],
@@ -399,8 +461,10 @@ impl Engine {
             (Self::DarkPlaces, ModuleKind::Csqc) => &[Layer::DarkPlacesCsqc],
             (Self::DarkPlaces, ModuleKind::Menuqc) => &[Layer::DarkPlacesMenuqc],
             (Self::Kex, ModuleKind::Ssqc) => &[Layer::Rerelease],
+            (Self::QuakeWorld, ModuleKind::Ssqc) => &[Layer::QuakeWorld],
+            (Self::Hexen2, ModuleKind::Ssqc) => &[Layer::Hexen2],
             (
-                Self::Vanilla | Self::QuakeSpasm | Self::Kex,
+                Self::Vanilla | Self::QuakeSpasm | Self::Kex | Self::QuakeWorld | Self::Hexen2,
                 ModuleKind::Csqc | ModuleKind::Menuqc,
             )
             | (Self::Ironwail | Self::VkQuake, ModuleKind::Menuqc) => &[],
@@ -416,7 +480,7 @@ impl Engine {
     }
 
     /// The engine's builtin table for modules of `kind`: each key once, the first layer that
-    /// has it giving the entry, in layer and then source order (ENGT-3.9, ENGT-3.11). Empty
+    /// has it giving the entry, in layer and then source order (ENGT-3.14, ENGT-3.11). Empty
     /// when the engine has no table for that kind; `engine.builtins` lists it (P4-03).
     #[must_use]
     pub fn builtins(self, kind: ModuleKind) -> Vec<Builtin> {
@@ -432,14 +496,14 @@ impl Engine {
     }
 
     /// The engine's entry for `key` in its table for modules of `kind`, if it has one
-    /// (ENGT-3.9, ENGT-3.11).
+    /// (ENGT-3.14, ENGT-3.11).
     #[must_use]
     pub fn builtin(self, kind: ModuleKind, key: BuiltinKey) -> Option<Builtin> {
         self.layers(kind).iter().find_map(|layer| layer.find(key))
     }
 
     /// The engine's entry for the engine name `name` in its table for modules of `kind`, if it
-    /// has one: [`Self::builtin`] of the [`BuiltinKey::Name`] `name` (ENGT-3.9, ENGT-4.17).
+    /// has one: [`Self::builtin`] of the [`BuiltinKey::Name`] `name` (ENGT-3.14, ENGT-4.17).
     #[must_use]
     pub(crate) fn builtin_named(self, kind: ModuleKind, name: &str) -> Option<Builtin> {
         self.layers(kind)
@@ -460,7 +524,10 @@ impl Engine {
             (Self::Kex, ModuleKind::Ssqc) => tables::RERELEASE_SSQC_EXTENSIONS,
             (Self::VkQuake, ModuleKind::Ssqc) => tables::VKQUAKE_EXT_SSQC_EXTENSIONS,
             (Self::VkQuake, ModuleKind::Csqc) => tables::VKQUAKE_EXT_CSQC_EXTENSIONS,
-            (Self::Vanilla | Self::QuakeSpasm | Self::Ironwail, _)
+            (
+                Self::Vanilla | Self::QuakeSpasm | Self::Ironwail | Self::QuakeWorld | Self::Hexen2,
+                _,
+            )
             | (Self::VkQuake | Self::Kex, ModuleKind::Menuqc)
             | (Self::Kex, ModuleKind::Csqc) => &[],
         }

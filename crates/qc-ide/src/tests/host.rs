@@ -179,7 +179,7 @@ fn reloading_keeps_unchanged_modules() {
     assert_eq!(host.modules[0].db.counts().parse, parses);
 }
 
-// spec PRJ-3.2, QC-25.4: each project module is given to the build with its name, its output
+// spec PRJ-3.7, QC-25.4: each project module is given to the build with its name, its output
 // and each file named as its `progs.src` lists it; a file no module compiles is not built
 #[test]
 fn the_build_gets_each_project_module() {
@@ -394,4 +394,36 @@ fn editing_a_gmqcc_settings_file_reads_the_project_again() {
     assert_eq!(codes(&mut host, "gmqcc.ini"), []);
     host.remove_overlay(&path("gmqcc.ini")).unwrap();
     assert_eq!(codes(&mut host, "a.qc"), []);
+}
+
+// spec ENGT-3.15, PRJ-3.6: a QuakeWorld project's module is checked against QuakeWorld's table,
+// so multicast (#82) is no W0311 there, whether the project file names the game or the module
+// declares qwprogs.dat; a Quake project's is checked against its target's, which lacks it
+#[test]
+fn a_quakeworld_module_is_checked_against_quakeworlds_table() {
+    const FILES: &[(&str, &str)] = &[(
+        "a.qc",
+        "void(vector where, float set) multicast = #82;\nvoid() f = { multicast('0 0 0', 1); };\n",
+    )];
+    const NAMES_QW: &[(&str, &str)] = &[(
+        "quakec.toml",
+        "[project]\ngame = \"quakeworld\"\n\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
+    )];
+    const DECLARES_QW: &[(&str, &str)] = &[("progs.src", "qwprogs.dat\na.qc\n")];
+    let w0311 = |extra: &'static [(&'static str, &'static str)]| {
+        let mut host = host(&ProjectSpec {
+            files: FILES,
+            extra,
+            ..ProjectSpec::default()
+        });
+        let count = host
+            .diagnostics(&path("a.qc"))
+            .iter()
+            .filter(|d| d.code == qc_diag::Code::W0311)
+            .count();
+        (count, host.game())
+    };
+    assert_eq!(w0311(&[]), (1, qc_progs::Game::Quake));
+    assert_eq!(w0311(NAMES_QW), (0, qc_progs::Game::QuakeWorld));
+    assert_eq!(w0311(DECLARES_QW), (0, qc_progs::Game::QuakeWorld));
 }

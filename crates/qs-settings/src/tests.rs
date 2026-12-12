@@ -883,6 +883,7 @@ proptest! {
         theme in theme(),
         filter in proptest::option::of(".*"),
         folder in proptest::option::of("[A-Za-z0-9 _./-]{1,40}"),
+        module in proptest::option::of(".*"),
     ) {
         let dir = TempDir::new("round-trip");
         let (path, _, mut store) = store(&dir, &StoreSpec::default());
@@ -890,7 +891,7 @@ proptest! {
         let file = SettingsFile {
             appearance: crate::Appearance { theme },
             log: crate::Log { filter: filter.clone() },
-            game: crate::Game { folder: folder.clone() },
+            game: crate::Game { folder: folder.clone(), module: module.clone() },
             editor: crate::Editor::default(),
             agent: crate::Agent::default(),
             updates: crate::Updates::default(),
@@ -906,6 +907,7 @@ proptest! {
                 folder.map(|f| serde_json::to_value(f).unwrap()),
             )
             .unwrap();
+        store.put(Scope::User, Setting::GameModule, module.map(Value::from)).unwrap();
         prop_assert_eq!(store.file(Scope::User), Some(&file));
         prop_assert_eq!(SettingsFile::load(&path).unwrap(), file);
     }

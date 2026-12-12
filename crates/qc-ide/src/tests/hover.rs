@@ -63,8 +63,8 @@ fn hover_of_functions_parameters_and_locals() {
     assert!(host.hover(&path("a.qc"), nth(text, "{", 0)).is_none());
 }
 
-// spec ENGT-3.9: the hover of a builtin names the engines whose table has it, and the target's
-// entry
+// spec ENGT-3.14, ENGT-3.15: the hover of a builtin names the engines of the project's game whose
+// table has it, and the target's entry
 #[test]
 fn hover_of_a_builtin_names_its_engines() {
     let text = "void(entity e, vector o) setorigin = #2;\nvoid() print_it = #0:ex_bprint;\n";
@@ -82,7 +82,12 @@ fn hover_of_a_builtin_names_its_engines() {
     assert_eq!(info.kind, ModuleKind::Ssqc);
     assert_eq!(info.target, Engine::Kex);
     assert_eq!(info.on_target().map(|b| b.name), Some("setorigin"));
-    assert_eq!(info.engines.len(), Engine::ALL.len());
+    assert_eq!(info.engines.len(), 7, "Quake's engines alone");
+    assert!(
+        info.engines
+            .iter()
+            .all(|(engine, _)| engine.game() == qc_progs::Game::Quake)
+    );
     assert!(info.engines.iter().all(|(_, b)| b.is_some()));
     let named = host.hover(&path("a.qc"), nth(text, "print_it", 0)).unwrap();
     let info = named.builtin.unwrap();

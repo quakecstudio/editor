@@ -38,7 +38,7 @@ an edit, so both commands run outside the edit history
 - `Location`, `Problem`, `TreeEntry` and `EntryKind`, `OpenFile` and `WorkbenchError`.
 - `build` and `check`: each module of the open project compiled with `qc-codegen` from the
   editor's text of each open file, its progs.dat written to its output and its .lno beside it
-  (PRJ-3.2, LNO-1.4), a module with errors writing nothing; and the project's problems, as
+  (PRJ-3.7, LNO-1.4), a module with errors writing nothing; and the project's problems, as
   `ModuleBuilt` and `Reported` values the commands return.
 - Tabs, as Zed keeps them: each file opened gets one (`tabs`), the most recent first in
   `history`; `close_file` and `file.close` close one, returning to the tab open before it

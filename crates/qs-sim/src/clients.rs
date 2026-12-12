@@ -36,6 +36,8 @@ use crate::pmove::MoveCmd;
 pub const MAX_SCOREBOARD: usize = 16;
 /// `Host_FindMaxClients`' slots for a `-listen` with no number, or one below 1 (NET-7.1).
 pub const LISTEN_SLOTS: i32 = 8;
+/// What `addbot` prints, before the server's slots, when no slot is free (BOT-1.1).
+pub const ADDBOT_NO_ROOM: &str = "addbot: every client slot is taken";
 /// The most local players the preview host plays, the first and three more, each in a window
 /// of its own (ADR-0031, NET-7.13).
 pub const MAX_LOCAL_PLAYERS: u8 = 4;

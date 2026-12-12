@@ -157,7 +157,7 @@ pub struct BudgetLine {
 /// One engine's budget.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct EngineBudget {
-    /// The engine (ENGT-3.4).
+    /// The engine (ENGT-3.13).
     pub engine: Engine,
     /// Its display name, such as `QuakeSpasm`.
     pub name: String,

@@ -8,19 +8,20 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use qc_progs::Progs;
+use qc_progs::{Game, Progs, ReadOptions};
 use qs_bots::{Bots, Weapons};
-use qs_bsp::{Bsp, BspLoader};
+use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_engine::{
     Client, ClientError, LaunchError, LaunchSpec, RunRoot, RunRootError, StepKind, locate_host,
     prepare_run_root,
 };
+use qs_sim::hexen2_strings::HostStrings;
 use qs_sim::scenario::{HostWords, Report, Scenario, ScenarioError, Shot};
 use qs_sim::{LoadOptions, World};
 use qs_vfs::{LoadedFile, StdFs, Vfs};
 use serde::Serialize;
 
-use super::{Preview, PreviewError, game_base, place_played, socket_path};
+use super::{Preview, PreviewError, game_base, place_played, refuse_another_game, socket_path};
 use crate::Workbench;
 use qc_project::Loader;
 
@@ -113,6 +114,7 @@ impl Preview {
         let scenario = Scenario::parse(&text)
             .map_err(|error| ScenarioRunError::Parse(path.to_path_buf(), error))?;
         let built = workbench.built_program()?;
+        refuse_another_game(&built.progs, built.game)?;
         let beside = workbench.beside_open_map(&scenario.map);
         place_played(
             &built.project,
@@ -133,7 +135,7 @@ impl Preview {
             built.base.as_deref(),
         )
         .map_err(ScenarioRunError::RunRoot)?;
-        let report = play_on_game(&engine_words(&run_root, &scenario), &scenario)?;
+        let report = play_on_game(&engine_words(&run_root, &scenario), &scenario, built.game)?;
         let mut images = Vec::new();
         if report.screenshots.is_empty() {
             return Ok(ScenarioRun { report, images });
@@ -146,7 +148,11 @@ impl Preview {
             run_root,
             map: Some(scenario.map),
             socket: socket_path(),
-            extra: vec![LaunchSpec::HEADLESS.to_owned()],
+            extra: vec![
+                LaunchSpec::HEADLESS.to_owned(),
+                LaunchSpec::DEFINITION.to_owned(),
+                built.game.name().to_owned(),
+            ],
         };
         let mut running = spec
             .launch("QuakeC Studio")
@@ -177,29 +183,51 @@ pub(crate) fn engine_words(run_root: &RunRoot, scenario: &Scenario) -> Vec<Strin
     words
 }
 
-/// The scenario played in `qs-sim` on the game the engine command line `words` names, its
-/// progs and map read from that game's search path (SCN-2.1): what `scenario.run` plays once
-/// the project is built, and what `cargo xtask scenario` plays on a test game.
+/// The scenario played in `qs-sim` as `game` on the game the engine command line `words` names,
+/// its progs and map read from that game's search path as `game`'s server reads them (SCN-2.1,
+/// SCN-2.8): what `scenario.run` plays once the project is built, and what
+/// `cargo xtask scenario` plays on a test game.
 ///
 /// # Errors
 ///
-/// [`ScenarioRunError::Game`] when the search path, the progs or the map do not load.
-pub fn play_on_game(words: &[String], scenario: &Scenario) -> Result<Report, ScenarioRunError> {
-    let game = |why: String| ScenarioRunError::Game(why);
-    let vfs = Vfs::new(StdFs, words, ".").map_err(|e| game(format!("{e:?}")))?;
+/// [`ScenarioRunError::Game`] when the search path, the progs, the map or Hexen II's
+/// `strings.txt` do not load.
+pub fn play_on_game(
+    words: &[String],
+    scenario: &Scenario,
+    game: Game,
+) -> Result<Report, ScenarioRunError> {
+    let game_error = |why: String| ScenarioRunError::Game(why);
+    let vfs = Vfs::new(StdFs, words, ".").map_err(|e| game_error(format!("{e:?}")))?;
     let read = |name: &str| -> Result<Vec<u8>, ScenarioRunError> {
         vfs.load(name.as_bytes())
-            .map_err(|e| game(format!("{name}: {e:?}")))?
+            .map_err(|e| game_error(format!("{name}: {e:?}")))?
             .map(LoadedFile::into_bytes)
-            .ok_or_else(|| game(format!("{name} is not on the game's search path")))
+            .ok_or_else(|| game_error(format!("{name} is not on the game's search path")))
     };
-    let progs_bytes = read("progs.dat")?;
+    // SCN-2.8, QW-1.1: QuakeWorld's server reads `qwprogs.dat`, and `progs.dat` without one;
+    // H2-2.4: Hexen II's the one `maplist.txt` names for the map.
+    let progs_name = match game {
+        Game::QuakeWorld if vfs.find(b"qwprogs.dat").is_some() => "qwprogs.dat".to_owned(),
+        Game::Quake | Game::QuakeWorld => "progs.dat".to_owned(),
+        Game::Hexen2 => vfs.hexen2_progs(&scenario.map),
+    };
+    let progs_bytes = read(&progs_name)?;
     let map = format!("maps/{}.bsp", scenario.map);
     let bsp_bytes = read(&map)?;
-    let progs = Progs::read(&progs_bytes).map_err(|e| game(format!("progs.dat: {e}")))?;
-    let bsp =
-        Bsp::read(&bsp_bytes, BspLoader::default()).map_err(|e| game(e.message(&scenario.map)))?;
-    let files = Vfs::new(StdFs, words, ".").map_err(|e| game(format!("{e:?}")))?;
+    let progs = Progs::read_with(&progs_bytes, ReadOptions::of(game))
+        .map_err(|e| game_error(format!("{progs_name}: {e}")))?;
+    // H2-10.1: Hexen II's maps are BSP29 with eight hulls in each model.
+    let bsp = Bsp::read_format(&bsp_bytes, BspLoader::default(), BspFormat::from(game), &[])
+        .map_err(|e| game_error(e.message(&scenario.map)))?;
+    // H2-6.1: only Hexen II's server loads strings.txt, and fails without a line of it.
+    let host_strings = match game {
+        Game::Quake | Game::QuakeWorld => HostStrings::default(),
+        Game::Hexen2 => {
+            HostStrings::parse(&read(HostStrings::FILE)?).map_err(|e| game_error(e.to_string()))?
+        }
+    };
+    let files = Vfs::new(StdFs, words, ".").map_err(|e| game_error(format!("{e:?}")))?;
     let reader = Rc::new(move |name: &str| {
         files
             .load(name.as_bytes())
@@ -215,16 +243,19 @@ pub fn play_on_game(words: &[String], scenario: &Scenario) -> Result<Report, Sce
         seed: scenario.seed,
         maxplayers: host.maxplayers,
         settings: host.settings,
+        host_strings,
         ..LoadOptions::default()
     };
     let mut world = World::load(&progs, &scenario.map, &bsp, reader, options)
-        .map_err(|e| game(e.to_string()))?;
-    world.settle(&progs).map_err(|e| game(e.to_string()))?;
+        .map_err(|e| game_error(e.to_string()))?;
+    world
+        .settle(&progs)
+        .map_err(|e| game_error(e.to_string()))?;
     // BOT-9.1: a game with room for bots plays them along its map's graph, with the entities its
     // spawn kept (BOT-2.1). A scenario is Quake's (SCN-2.1), and its bots hold its weapons.
     let bots = if host.maxplayers.is_multiplayer() {
         let graph = Bots::graph_of(&bsp_bytes, world.bsp_format(), world.inhibit())
-            .map_err(|e| game(e.to_string()))?;
+            .map_err(|e| game_error(e.to_string()))?;
         Bots::new(Some(graph))
     } else {
         Bots::new(None)

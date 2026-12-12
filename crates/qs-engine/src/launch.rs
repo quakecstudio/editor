@@ -145,6 +145,9 @@ impl LaunchSpec {
     /// The extra word that runs the host with no window and no sound, its frames drawn
     /// offscreen for a screenshot.
     pub const HEADLESS: &'static str = "--headless";
+    /// The extra word, followed by a game's name (`quake`, `quakeworld` or `hexen2`), that
+    /// plays that game (QW-1.2, H2-1).
+    pub const DEFINITION: &'static str = "--definition";
     /// The extra word that starts the game paused, before a frame runs after the map loads.
     pub const PAUSED: &'static str = "--paused";
 

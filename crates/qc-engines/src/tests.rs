@@ -11,6 +11,7 @@ use std::path::Path;
 
 use qc_builtins::table::BUILTINS;
 use qc_diag::{Code, Severity, Span};
+use qc_progs::Game;
 use qc_project::{MemoryLoader, ModuleKind, Target, open_dir};
 use qc_sema::lower::lower_file;
 use qc_sema::{FileDiagnostic, FileId, ModuleIndex, ResolveOptions, resolve_module};
@@ -133,7 +134,7 @@ fn the_tables_record_their_sources() {
     }
 }
 
-// spec ENGT-3.9: Vanilla is id's table; each engine's table holds each key once, and
+// spec ENGT-3.14: Vanilla is id's table; each engine's table holds each key once, and
 // `builtin` agrees with `builtins`
 #[test]
 fn vanilla_is_ids_table() {
@@ -167,7 +168,7 @@ fn vanilla_is_ids_table() {
     }
 }
 
-// spec ENGT-3.9: id's layer adds no key to the QuakeSpasm lineage: each engine's own server
+// spec ENGT-3.14: id's layer adds no key to the QuakeSpasm lineage: each engine's own server
 // table has every number of id's, and id's entry names it
 #[test]
 fn the_lineage_has_every_id_number() {
@@ -195,7 +196,7 @@ fn the_lineage_has_every_id_number() {
     }
 }
 
-// spec ENGT-3.9, ENGT-2.14, ENGT-2.16: QuakeSpasm has id's builtins, the rerelease's numbers
+// spec ENGT-3.14, ENGT-2.14, ENGT-2.16: QuakeSpasm has id's builtins, the rerelease's numbers
 // it implements and the rerelease's `ex_` names it patches to an implemented number
 #[test]
 fn quakespasm_is_its_own_table() {
@@ -227,7 +228,7 @@ fn quakespasm_is_its_own_table() {
     }
 }
 
-// spec ENGT-3.9, ENGT-2.15: Ironwail is id's table then its own pr_builtindefs, numbered rows
+// spec ENGT-3.14, ENGT-2.15: Ironwail is id's table then its own pr_builtindefs, numbered rows
 // by number and the rest by name, with each row's extension
 #[test]
 fn ironwail_is_its_own_table() {
@@ -247,7 +248,7 @@ fn ironwail_is_its_own_table() {
     }
 }
 
-// spec ENGT-3.9, ENGT-2.15: vkQuake is its extension builtins, then id's table, then its own
+// spec ENGT-3.14, ENGT-2.15: vkQuake is its extension builtins, then id's table, then its own
 // array, so an extension builtin with a documented number takes that number's place
 #[test]
 fn vkquake_is_its_own_table() {
@@ -281,7 +282,7 @@ fn vkquake_is_its_own_table() {
     );
 }
 
-// spec ENGT-3.9: FTEQW is its own file's server builtins; DarkPlaces is id's table then its
+// spec ENGT-3.14: FTEQW is its own file's server builtins; DarkPlaces is id's table then its
 // own file's
 #[test]
 fn fteqw_and_darkplaces_tables() {
@@ -381,7 +382,7 @@ fn extensions_per_engine() {
     }
 }
 
-// spec ENGT-3.4: each engine has a display name and an id, and an unknown id gives none
+// spec ENGT-3.13: each engine has a display name and an id, and an unknown id gives none
 #[test]
 fn names_and_ids() {
     let names: Vec<&str> = Engine::ALL.map(Engine::name).to_vec();
@@ -394,7 +395,9 @@ fn names_and_ids() {
             "vkQuake",
             "FTEQW",
             "DarkPlaces",
-            "KEX"
+            "KEX",
+            "QuakeWorld",
+            "Hexen II"
         ]
     );
     let ids: Vec<&str> = Engine::ALL.map(Engine::id).to_vec();
@@ -407,7 +410,9 @@ fn names_and_ids() {
             "vkquake",
             "fteqw",
             "darkplaces",
-            "kex"
+            "kex",
+            "quakeworld",
+            "hexen2"
         ]
     );
     for engine in Engine::ALL {
@@ -427,16 +432,45 @@ fn project_targets_select_engines() {
     assert_eq!(Engine::from_target(Target::Dp), Engine::DarkPlaces);
 }
 
-// spec ENGT-3.6: quakespasm, ironwail and vkquake select their engines, and every engine is
-// some target's
+// spec ENGT-3.6: quakespasm, ironwail and vkquake select their engines, and every engine of
+// Quake is some target's
 #[test]
 fn every_engine_is_some_targets() {
     assert_eq!(Engine::from_target(Target::QuakeSpasm), Engine::QuakeSpasm);
     assert_eq!(Engine::from_target(Target::Ironwail), Engine::Ironwail);
     assert_eq!(Engine::from_target(Target::VkQuake), Engine::VkQuake);
     let reached: Vec<Engine> = Target::ALL.map(Engine::from_target).to_vec();
-    for engine in Engine::ALL {
+    let quake: Vec<Engine> = Engine::of_game(Game::Quake).collect();
+    assert_eq!(quake.len(), 7);
+    for engine in quake {
         assert!(reached.contains(&engine), "{}", engine.name());
+    }
+}
+
+// spec ENGT-3.15: a Quake project's module is checked against its target's engine, and a
+// QuakeWorld or Hexen II project's against its game's whatever the target
+#[test]
+fn a_module_is_checked_against_its_games_engine() {
+    for target in Target::ALL {
+        assert_eq!(Engine::of(target, Game::Quake), Engine::from_target(target));
+        assert_eq!(Engine::of(target, Game::QuakeWorld), Engine::QuakeWorld);
+        assert_eq!(Engine::of(target, Game::Hexen2), Engine::Hexen2);
+        assert!(
+            !Target::ALL
+                .iter()
+                .any(|t| Engine::from_target(*t) == Engine::Hexen2)
+        );
+    }
+    assert_eq!(
+        Engine::of_game(Game::QuakeWorld).collect::<Vec<_>>(),
+        [Engine::QuakeWorld]
+    );
+    assert_eq!(
+        Engine::of_game(Game::Hexen2).collect::<Vec<_>>(),
+        [Engine::Hexen2]
+    );
+    for engine in Engine::ALL {
+        assert!(Engine::of_game(engine.game()).any(|e| e == engine));
     }
 }
 
@@ -486,7 +520,7 @@ fn an_fte_builtin_targeting_ironwail_is_w0311() {
     );
 }
 
-// spec ENGT-4.1: the extensions come from the first engine, in ENGT-3.9 order, that lists the
+// spec ENGT-4.1: the extensions come from the first engine, in ENGT-3.14 order, that lists the
 // number with some; a number every listing engine has without extensions adds none
 #[test]
 fn the_message_names_the_engine_and_extensions() {
@@ -1264,7 +1298,7 @@ fn reviewer_the_name_follows_the_colon() {
     );
 }
 
-// spec ENGT-3.9, ENGT-4.2: a QuakeSpasm-only builtin is no W0311 targeting QuakeSpasm, and
+// spec ENGT-3.14, ENGT-4.2: a QuakeSpasm-only builtin is no W0311 targeting QuakeSpasm, and
 // still one targeting Vanilla
 #[test]
 fn a_quakespasm_builtin_targeting_quakespasm_is_not_w0311() {
@@ -1506,4 +1540,75 @@ fn kex_loads_only_what_the_rereleases_build_makes() {
         .to_string(),
         "statement 1 has opcode 66, which id's VM, and the KEX rerelease, lacks"
     );
+}
+
+// spec ENGT-3.14, QW-3.2, QW-3.3: QuakeWorld's table is id's but #48, then logfrag, infokey,
+// stof and multicast at 79 to 82, with no client or menu table and no extension
+#[test]
+fn quakeworld_has_ids_table_but_48_and_its_own_four() {
+    let table = Engine::QuakeWorld.builtins(ModuleKind::Ssqc);
+    let at = |n: u32| Engine::QuakeWorld.builtin(ModuleKind::Ssqc, BuiltinKey::Number(n));
+    assert_eq!(table.len(), BUILTINS.len() - 1 + 4);
+    assert_eq!(at(48), None, "particle is a PF_Fixme in QuakeWorld");
+    for builtin in BUILTINS.iter().filter(|b| b.number.get() != 48) {
+        let ours = at(builtin.number.get()).unwrap();
+        assert_eq!(ours.name, builtin.name, "#{}", builtin.number.get());
+    }
+    for (n, name) in [
+        (79, "logfrag"),
+        (80, "infokey"),
+        (81, "stof"),
+        (82, "multicast"),
+    ] {
+        let own = at(n).unwrap();
+        assert_eq!(own.name, name);
+        assert_eq!(own.signature, "", "a positional C entry has no prototype");
+    }
+    assert_eq!(at(83), None);
+    assert!(Engine::QuakeWorld.extensions(ModuleKind::Ssqc).is_empty());
+    assert!(!Engine::QuakeWorld.has_table(ModuleKind::Csqc));
+    assert!(!Engine::QuakeWorld.has_table(ModuleKind::Menuqc));
+}
+
+// spec ENGT-3.14, H2-4.1: Hexen II's table keeps id's builtin at the numbers H2-4.1 lists under
+// id's name, has its own at the others it lists, and none at its PF_Fixme slots
+#[test]
+fn hexen2_keeps_ids_builtins_where_h2_4_1_says() {
+    let at = |n: u32| Engine::Hexen2.builtin(ModuleKind::Ssqc, BuiltinKey::Number(n));
+    let id = |n: u32| BUILTINS.iter().find(|b| b.number.get() == n).unwrap().name;
+    for n in [1, 4, 6, 32, 34, 41, 43, 49, 51, 59, 67, 70, 72, 74, 77, 78] {
+        assert_eq!(at(n).unwrap().name, id(n), "#{n}");
+    }
+    for (n, name) in [
+        (5, "lightstylestatic"),
+        (33, "tracearea"),
+        (42, "particle2"),
+        (50, "vhlen"),
+        (60, "dprintf"),
+        (66, "setclass"),
+        (71, "lightstylevalue"),
+        (75, "precache_model2"),
+        (79, "plaque_draw"),
+        (92, "GetString"),
+        (106, "StopSound"),
+    ] {
+        assert_eq!(at(n).unwrap().name, name, "#{n}");
+    }
+    for n in [0, 39, 107, 113] {
+        assert_eq!(at(n), None, "#{n} is a PF_Fixme");
+    }
+    let table = Engine::Hexen2.builtins(ModuleKind::Ssqc);
+    assert_eq!(table.len(), 105, "1 to 106 but 39");
+    let numbers: Vec<u32> = table
+        .iter()
+        .map(|b| match b.key {
+            BuiltinKey::Number(n) => n,
+            BuiltinKey::Name(_) => u32::MAX,
+        })
+        .collect();
+    assert!(
+        numbers.windows(2).all(|pair| pair[0] < pair[1]),
+        "in number order"
+    );
+    assert!(!Engine::Hexen2.has_table(ModuleKind::Csqc));
 }

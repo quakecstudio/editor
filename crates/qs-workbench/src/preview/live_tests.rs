@@ -10,7 +10,7 @@
 )]
 
 use std::io::{BufReader, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use interprocess::local_socket::traits::Listener as _;
@@ -26,7 +26,10 @@ use qs_map_light::Sidecars;
 use serde_json::{Value, json};
 
 use crate::full_build::tests::{Scratch, compiled_room};
+use crate::preview::{PreviewConfig, PreviewError};
+use crate::vm_run::tests::{system_defs, system_defs_of};
 use crate::{Config, HasWorkbench, Preview, Workbench};
+use qc_edict::system::SystemDefs;
 use qs_map_edit::{MAP_DUPLICATE, MAP_MOVE, MAP_OPEN, MAP_PLACE, register_map_edit};
 
 /// The world, a monster and a light.
@@ -513,7 +516,7 @@ impl qs_engine::EmbeddedHost for Window {
 // when it does not, the preview host's process is asked for as before
 #[test]
 fn a_play_starts_the_game_in_the_apps_own_window_when_it_shows_it() {
-    use crate::preview::{GameStart, PlayState, PreviewConfig, PreviewError};
+    use crate::preview::{GameStart, PlayState};
     let dir = std::env::temp_dir().join(format!("qs-wb-embedded-{}", std::process::id()));
     let _gone = std::fs::remove_dir_all(&dir);
     let project = dir.join("project");
@@ -562,7 +565,7 @@ fn a_play_starts_the_game_in_the_apps_own_window_when_it_shows_it() {
         let counts = counts.borrow();
         let spec = &counts.0[0];
         assert_eq!(spec.map.as_deref(), Some("start"));
-        assert_eq!(spec.extra, ["--nosound"]);
+        assert_eq!(spec.extra, ["--nosound", "--definition", "quake"]);
         assert_eq!(spec.host, PathBuf::new(), "no host program is looked for");
     }
     shown.stop();
@@ -581,7 +584,10 @@ fn a_play_starts_the_game_in_the_apps_own_window_when_it_shows_it() {
         )
         .unwrap();
     assert_eq!(shown.state(), PlayState::Paused);
-    assert_eq!(counts.borrow().0[1].extra, ["--nosound", "--paused"]);
+    assert_eq!(
+        counts.borrow().0[1].extra,
+        ["--nosound", "--definition", "quake", "--paused"]
+    );
     shown.stop();
     let _gone = std::fs::remove_dir_all(&dir);
 }
@@ -727,7 +733,6 @@ fn a_breakpoint_the_host_did_not_answer_is_kept() {
 fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
     use crate::map_compile::MAP_PLAY_FROM_HERE;
     use crate::map_compile::tests::Context;
-    use crate::preview::PreviewConfig;
     use crate::{SET_GAME, register, register_preview};
     use qs_map_edit::testing::{Opening, room};
     let dir = std::env::temp_dir().join(format!("qs-wb-dm-bots-{}", std::process::id()));
@@ -770,7 +775,10 @@ fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
     session.execute(MAP_PLAY_FROM_HERE, json!({})).unwrap();
     let counts = counts.borrow();
     let spec = &counts.0[0];
-    assert_eq!(spec.extra, ["-listen", "8", "--bots", "3"]);
+    assert_eq!(
+        spec.extra,
+        ["-listen", "8", "--bots", "3", "--definition", "quake"]
+    );
     let words = spec.extra.join(" ");
     assert!(!words.contains("--rules"), "deathmatch is -listen's own");
     let seen = seen.borrow();
@@ -904,4 +912,163 @@ fn a_precached_file_the_game_lacks_is_said_before_play() {
         said.iter().any(|line| line.contains("world.qc:6")),
         "{said:?}"
     );
+}
+
+/// A project at `<dir>/project` whose `world.qc` is `defs` and a `worldspawn`, its `progs.src`
+/// declaring `output` and its `quakec.toml`, when `game` is given, stating that game; and a
+/// folder at `<dir>/game` holding `base/pak0.pak`, which makes it a game of that base (FS-6.1,
+/// H2-9).
+fn game_project(name: &str, defs: &str, output: &str, game: Option<&str>, base: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("qs-wb-game-{name}-{}", std::process::id()));
+    let _gone = std::fs::remove_dir_all(&dir);
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("progs.src"), format!("{output}\nworld.qc\n")).unwrap();
+    std::fs::write(
+        project.join("world.qc"),
+        format!("{defs}void() worldspawn = {{}};\n"),
+    )
+    .unwrap();
+    if let Some(game) = game {
+        std::fs::write(
+            project.join("quakec.toml"),
+            format!(
+                "[project]\ngame = \"{game}\"\n\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n"
+            ),
+        )
+        .unwrap();
+    }
+    std::fs::create_dir_all(dir.join("game").join(base)).unwrap();
+    std::fs::write(dir.join("game").join(base).join("pak0.pak"), b"PACK").unwrap();
+    dir
+}
+
+/// A Play of the project at `<dir>/project` over the game at `<dir>/game` in the app's own
+/// window; what it answered, and the launch it asked for when it played.
+fn play_project(dir: &Path) -> (Result<(), PreviewError>, Option<qs_engine::LaunchSpec>) {
+    let mut workbench = Workbench::new(FsLoader, Config::default());
+    workbench.open_project(&dir.join("project")).unwrap();
+    let counts: std::rc::Rc<std::cell::RefCell<(Vec<qs_engine::LaunchSpec>, u32)>> =
+        std::rc::Rc::default();
+    let config = PreviewConfig {
+        host: None,
+        app: PathBuf::from("/nowhere/app"),
+        game: Some(dir.join("game")),
+        extra: Vec::new(),
+    };
+    let window = Box::new(Window {
+        shows: true,
+        counts: std::rc::Rc::clone(&counts),
+        seen: std::rc::Rc::default(),
+    });
+    let mut preview = Preview::with_embedded(config, window);
+    let played = preview.play(
+        &mut workbench,
+        Some("start".to_owned()),
+        crate::GameOptions::default(),
+    );
+    preview.stop();
+    let spec = counts.borrow().0.first().cloned();
+    (played, spec)
+}
+
+/// The words after `--definition` in a launch's extra words.
+fn definition(spec: &qs_engine::LaunchSpec) -> Option<&str> {
+    let at = spec.extra.iter().position(|word| word == "--definition")?;
+    spec.extra.get(at.checked_add(1)?).map(String::as_str)
+}
+
+// spec PRJ-3.6, PRJ-3.7, QW-1.1, QW-1.2: a bare project whose progs.src declares qwprogs.dat is
+// QuakeWorld's, writes build/<mod>/qwprogs.dat, and plays as QuakeWorld; one whose program has
+// QuakeWorld's header CRC is QuakeWorld's after its build, whatever file it declares
+#[test]
+fn a_quakeworld_program_plays_as_quakeworld() {
+    let qw = system_defs_of(SystemDefs::QUAKE_WORLD);
+    let declared = game_project("qw-declared", &qw, "qwprogs.dat", None, "id1");
+    let (played, spec) = play_project(&declared);
+    played.unwrap();
+    let spec = spec.unwrap();
+    assert_eq!(definition(&spec), Some("quakeworld"));
+    assert!(declared.join("project/build/project/qwprogs.dat").is_file());
+    assert!(!declared.join("project/build/project/progs.dat").exists());
+
+    let by_header = game_project("qw-header", &qw, "progs.dat", None, "id1");
+    let mut workbench = Workbench::new(FsLoader, Config::default());
+    workbench.open_project(&by_header.join("project")).unwrap();
+    assert_eq!(
+        workbench.project_game(),
+        qc_progs::Game::Quake,
+        "nothing built yet"
+    );
+    workbench.build().unwrap();
+    assert_eq!(workbench.project_game(), qc_progs::Game::QuakeWorld);
+    let (played, spec) = play_project(&by_header);
+    played.unwrap();
+    assert_eq!(definition(&spec.unwrap()), Some("quakeworld"));
+
+    let quake = system_defs();
+    let plain = game_project("quake", &quake, "progs.dat", None, "id1");
+    let (played, spec) = play_project(&plain);
+    played.unwrap();
+    assert_eq!(definition(&spec.unwrap()), Some("quake"));
+}
+
+// spec PRJ-3.8, PRJ-2.20: a program built with Quake's definitions in a project that states
+// QuakeWorld is refused, naming both games, and nothing is started
+#[test]
+fn a_program_built_for_another_game_is_not_played() {
+    let quake = system_defs();
+    let dir = game_project("wrong", &quake, "progs.dat", Some("quakeworld"), "id1");
+    let (played, spec) = play_project(&dir);
+    let error = played.unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            PreviewError::WrongGame {
+                built_for: qc_progs::Game::Quake,
+                plays: qc_progs::Game::QuakeWorld,
+                ..
+            }
+        ),
+        "{error}"
+    );
+    let text = error.to_string();
+    assert!(
+        text.contains("is built for Quake, and the project is for QuakeWorld"),
+        "{text}"
+    );
+    assert!(text.contains("game = \"quake\""), "{text}");
+    assert!(spec.is_none(), "no game was started");
+}
+
+// spec PRJ-3.6, H2-9.1: a Hexen II project plays as Hexen II over a folder with data1, linked as
+// data1 in its run root, and a folder with only Quake's id1 is no game for it
+#[test]
+fn a_hexen2_project_plays_over_data1() {
+    let dir = game_project("h2", "", "progs.dat", Some("hexen2"), "data1");
+    let (played, spec) = play_project(&dir);
+    played.unwrap();
+    let spec = spec.unwrap();
+    assert_eq!(definition(&spec), Some("hexen2"));
+    assert!(spec.run_root.path.join("data1").exists());
+    assert!(!spec.run_root.path.join("id1").exists());
+
+    let quake_only = game_project("h2-on-quake", "", "progs.dat", Some("hexen2"), "id1");
+    let (played, spec) = play_project(&quake_only);
+    let error = played.unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            PreviewError::NoGame {
+                title: qs_install::Title::Hexen2,
+                ..
+            }
+        ),
+        "{error}"
+    );
+    assert!(
+        error.to_string().ends_with("no Hexen II game here"),
+        "{error}"
+    );
+    assert!(spec.is_none());
 }

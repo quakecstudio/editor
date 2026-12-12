@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use qs_engine::Flavour;
-use qs_install::{Install, MissingReason};
+use qs_install::{Install, MissingReason, Title};
 use qs_templates::Template;
 use qs_vfs::StdFs;
 use schemars::JsonSchema;
@@ -37,11 +37,11 @@ impl GameState {
     }
 }
 
-/// The install at `folder`, or with `None` the first install found on this machine.
-fn install_at(folder: Option<&Path>) -> Option<Install> {
+/// The install of `title` at `folder`, or with `None` the first one found on this machine.
+fn install_at(folder: Option<&Path>, title: Title) -> Option<Install> {
     match folder {
-        Some(folder) => qs_install::examine_folder(folder),
-        None => qs_install::find_installs().into_iter().next(),
+        Some(folder) => title.examine_folder(folder),
+        None => title.find_installs().into_iter().next(),
     }
 }
 
@@ -59,10 +59,11 @@ pub enum Games {
 }
 
 impl Games {
-    /// What `folder` holds, or with `None` the first install found on this machine.
+    /// What `folder` holds of Quake, or with `None` the first Quake install found on this
+    /// machine: the games the starters are for.
     #[must_use]
     pub fn check(folder: Option<&Path>) -> Self {
-        install_at(folder).map_or(Self::None, |install| Self::of(&install))
+        install_at(folder, Title::Quake).map_or(Self::None, |install| Self::of(&install))
     }
 
     /// What `install` holds.
@@ -94,8 +95,8 @@ impl Starters {
     #[must_use]
     pub fn check(folder: Option<&Path>) -> Self {
         let installs: Vec<Install> = match folder {
-            Some(folder) => qs_install::examine_folder(folder).into_iter().collect(),
-            None => qs_install::find_installs(),
+            Some(folder) => Title::Quake.examine_folder(folder).into_iter().collect(),
+            None => Title::Quake.find_installs(),
         };
         let holds = |base: &str| {
             installs
@@ -121,21 +122,26 @@ pub struct GameFiles {
     pub state: GameState,
     /// The folder looked in, or the install found; `None` when nothing was found anywhere.
     pub folder: Option<PathBuf>,
-    /// The original game's files it lacks, relative to the folder, such as `id1/pak1.pak`.
+    /// The game's files it lacks, relative to the folder, such as `id1/pak1.pak`.
     pub missing: Vec<String>,
 }
 
 impl GameFiles {
-    /// What `folder` holds, or with `None` the first install found on this machine, for a
-    /// project for the game of `flavour` (ADR-0008).
+    /// What `folder` holds, or with `None` the first install found on this machine, of the
+    /// game a project for `flavour` plays over (ADR-0008, H2-9): its base folder's two PAKs
+    /// missing when there is none.
     #[must_use]
     pub fn check(folder: Option<&Path>, flavour: Flavour) -> Self {
-        match install_at(folder) {
+        let title = flavour.title();
+        match install_at(folder, title) {
             Some(install) => Self::of(&install, flavour),
             None => Self {
                 state: GameState::Missing,
                 folder: folder.map(Path::to_path_buf),
-                missing: vec!["id1/pak0.pak".to_owned(), "id1/pak1.pak".to_owned()],
+                missing: ["pak0.pak", "pak1.pak"]
+                    .into_iter()
+                    .map(|pak| format!("{}/{pak}", title.base_game()))
+                    .collect(),
             },
         }
     }
@@ -143,7 +149,11 @@ impl GameFiles {
     /// What `install` holds: its missing files (FS-6.5) say whether it is partial. A project
     /// for the rerelease lacks nothing of an install with the rerelease.
     fn of(install: &Install, flavour: Flavour) -> Self {
-        if flavour == Flavour::Rerelease && install.rerelease.is_some() {
+        let rerelease_plays = match flavour {
+            Flavour::Rerelease => install.rerelease.is_some(),
+            Flavour::Original | Flavour::Hexen2 => false,
+        };
+        if rerelease_plays {
             return Self {
                 state: GameState::Found,
                 folder: Some(install.root.clone()),

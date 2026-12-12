@@ -272,3 +272,22 @@ fn each_past_says_what_the_engine_does() {
         }
     }
 }
+
+// spec ENGT-5.14: every map and model limit of QuakeWorld's and Hexen II's engines is unknown,
+// and whether they read BSP2
+#[test]
+fn quakeworld_and_hexen2_limits_are_unknown() {
+    for engine in [Engine::QuakeWorld, Engine::Hexen2] {
+        for limit in MapLimit::ALL {
+            for format in [MapFormat::Bsp29, MapFormat::Bsp2] {
+                assert_eq!(engine.bound(limit, format), Bound::Unknown);
+            }
+        }
+        for limit in crate::ModelLimit::ALL {
+            assert_eq!(engine.model_bound(limit), crate::ModelBound::Unknown);
+        }
+        assert!(engine.limit_facts().is_empty());
+        assert_eq!(engine.bsp2(), Bsp2::Unknown);
+        assert_eq!(engine.release(), None);
+    }
+}

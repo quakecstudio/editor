@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use qc_builtins::{MockBuiltins, MockEngine};
-use qc_progs::Progs;
+use qc_progs::{Game, Progs, ReadOptions};
 use qc_types::{DefType, EntityRef, Etype, Slot};
 use qc_vm::{Machine, NoObserver, ServerState};
 use qs_sim::{FieldOffset, GlobalOffset, NamedValue, QcValue, RawState, State, read_state};
@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 
+use crate::preview::refuse_another_game;
 use crate::{HasWorkbench, WorkbenchError};
 
 /// The id of the command that calls a QuakeC function in the VM over the mock engine.
@@ -101,15 +102,17 @@ const SEED: u32 = 1;
 const VECTOR_SLOTS: usize = 3;
 
 impl VmRunParams {
-    /// Runs `params.function` in the program `bytes`, read from `progs`.
+    /// Runs `params.function` in the program `bytes`, read from `progs` as a program of `game`
+    /// (PRJ-3.6).
     ///
     /// # Errors
     ///
     /// [`VmRunError`] when the program does not read, the function or a global or field is not
     /// there, or a value is not of its type. A run error in the call is not an error: it is
     /// answered in [`VmRun::error`] with what changed before it.
-    pub fn run(&self, progs: PathBuf, bytes: &[u8]) -> Result<VmRun, VmRunError> {
-        let program = Progs::read(bytes).map_err(|e| VmRunError::Progs(e.to_string()))?;
+    pub fn run(&self, progs: PathBuf, bytes: &[u8], game: Game) -> Result<VmRun, VmRunError> {
+        let program = Progs::read_with(bytes, ReadOptions::of(game))
+            .map_err(|e| VmRunError::Progs(e.to_string()))?;
         let function = (0..program.functions().len())
             .find(|&n| {
                 program
@@ -199,7 +202,13 @@ impl<C: HasWorkbench + 'static> Command<C> for VmRunCommand {
             .ok_or(VmRunError::NothingBuilt)?;
         let bytes = std::fs::read(&built.output)
             .map_err(|e| VmRunError::Progs(format!("{}: {e}", built.output.display())))?;
-        Ok(Outcome::outside_history(params.run(built.output, &bytes)?))
+        let game = context.workbench().project_game();
+        refuse_another_game(&built.output, game).map_err(|e| VmRunError::Progs(e.to_string()))?;
+        Ok(Outcome::outside_history(params.run(
+            built.output,
+            &bytes,
+            game,
+        )?))
     }
 }
 

@@ -1314,3 +1314,39 @@ fn only_version_7_layouts_have_the_fte_header() {
         assert!(format.has_fte_header(), "{format:?}");
     }
 }
+
+// spec PRJ-2.20: each game's name in quakec.toml reads back as that game, and no other text does
+#[test]
+fn each_game_is_named() {
+    assert_eq!(Game::NAMES, ["quake", "quakeworld", "hexen2"]);
+    for game in Game::ALL {
+        assert_eq!(Game::named(game.name()), Some(game));
+    }
+    for other in ["", "Quake", "qw", "hexen", "hexen2 "] {
+        assert_eq!(Game::named(other), None, "{other:?}");
+    }
+    assert_eq!(
+        Game::ALL.map(Game::title),
+        ["Quake", "QuakeWorld", "Hexen II"]
+    );
+}
+
+// spec PRJ-3.6, PROGS-3.2, QW-1.2, H2-1.1: a program's game is the one whose definitions its
+// header CRC names, none for another CRC or bytes too short for a header
+#[test]
+fn a_programs_game_is_its_header_crcs() {
+    let mut bytes = minimal();
+    for (crc, game) in [
+        (PROGS_HEADER_CRC, Some(Game::Quake)),
+        (QW_PROGS_HEADER_CRC, Some(Game::QuakeWorld)),
+        (H2_PROGS_V103_CRC, Some(Game::Hexen2)),
+        (H2_PROGS_V111_CRC, Some(Game::Hexen2)),
+        (H2_PROGS_V112_CRC, Some(Game::Hexen2)),
+        (1, None),
+    ] {
+        patch(&mut bytes, 1, crc);
+        assert_eq!(Game::of_program(&bytes), game, "{crc}");
+    }
+    assert_eq!(Game::of_program(&bytes[..PROGS_HEADER_SIZE - 1]), None);
+    assert_eq!(Game::of_program(&[]), None);
+}

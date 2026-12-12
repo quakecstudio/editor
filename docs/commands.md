@@ -43,7 +43,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`file.save`](#filesave) | Writes a file's current text, as the editor has it, to disk. |
 | [`file.update`](#fileupdate) | Takes the whole text of a file as an editor has it, unsaved, and checks the project again. |
 | [`files.changed`](#fileschanged) | Takes files another program changed: the open map is read again when it has no unsaved edits, else kept for map.resolve_disk_change; changed QuakeC is read again with the entity definitions derived from it. |
-| [`game.add_bot`](#gameadd_bot) | Brings a bot into the running game, which needs room for another player (the host started with -listen), and answers what the console printed. |
+| [`game.add_bot`](#gameadd_bot) | Brings a bot into the running game, which needs room for another player: a coop or deathmatch game, as preview.play's game or preview.set_game starts one. Answers what the console printed. |
 | [`game.remove_bot`](#gameremove_bot) | Drops a bot from the running game, the one named or the last brought in, and answers what the console printed. |
 | [`git.blame`](#gitblame) | Says who last changed each line of a file, and in which commit. |
 | [`git.branches`](#gitbranches) | Lists the repository's local branches, the checked-out one marked. |
@@ -907,7 +907,7 @@ Parameters:
   "properties": {
     "engine": {
       "default": null,
-      "description": "The engine's id, such as `ironwail` (ENGT-3.4); the open project's when absent.",
+      "description": "The engine's id, such as `ironwail` (ENGT-3.13); the open project's when absent.",
       "type": [
         "string",
         "null"
@@ -1416,7 +1416,7 @@ Parameters:
 
 ## `game.add_bot`
 
-Brings a bot into the running game, which needs room for another player (the host started with -listen), and answers what the console printed.
+Brings a bot into the running game, which needs room for another player: a coop or deathmatch game, as preview.play's game or preview.set_game starts one. Answers what the console printed.
 
 Needs the game running: press Play (preview.play).
 

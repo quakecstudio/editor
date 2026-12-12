@@ -12,15 +12,19 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use qc_progs::Game;
 use qs_engine::{Flavour, LaunchSpec, locate_host, prepare_run_root};
-use qs_install::{Install, examine_folder, find_installs};
+use qs_install::{Install, Title};
 use qs_models::{KeyStore, Keychain, Secret};
 
 /// The keychain entry the check writes and deletes; the agent's keys are under other names.
 const KEYCHAIN_PROBE: &str = "quakec-ide-doctor";
 
-/// The map the host is started on, which every edition and LibreQuake has.
-const START_MAP: &str = "start";
+/// The map the host is started on for Quake, which every edition and LibreQuake has.
+const QUAKE_START_MAP: &str = "start";
+
+/// The map the host is started on for Hexen II, the first of every edition (H2-9.4).
+const HEXEN2_START_MAP: &str = "demo1";
 
 /// The checks `doctor` runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, clap::ValueEnum)]
@@ -77,7 +81,10 @@ const NO_GAME: &str = "none found in the stores' usual places; name one with --g
 impl Doctor {
     /// Runs `doctor`, writing a line per check to `out`; whether every check passed.
     pub(crate) fn run(&self, out: &mut impl Write) -> std::io::Result<bool> {
-        let installs = find_installs();
+        let installs: Vec<Install> = Title::ALL
+            .into_iter()
+            .flat_map(Title::find_installs)
+            .collect();
         let mut passed = true;
         for check in Check::ALL {
             if !self.checks.contains(&check) {
@@ -118,7 +125,7 @@ enum Requirement {
 }
 
 /// The game folder `chosen` (by `--game`, `QS_GAME_DIR` or in the app), then the installs
-/// found, by store and folder; with neither, or a chosen folder that is not there, a warning
+/// found, by game, store and folder; with neither, or a chosen folder that is not there, a warning
 /// saying how to choose one, or a failure when one is required.
 fn games(chosen: Option<&Path>, installs: &[Install], requirement: Requirement) -> Outcome {
     if let Some(folder) = chosen.filter(|folder| !folder.is_dir()) {
@@ -136,11 +143,14 @@ fn games(chosen: Option<&Path>, installs: &[Install], requirement: Requirement) 
         .map(|folder| format!("chosen: {}", folder.display()))
         .into_iter()
         .collect();
-    found.extend(
-        installs
-            .iter()
-            .map(|install| format!("{:?} at {}", install.source, install.root.display())),
-    );
+    found.extend(installs.iter().map(|install| {
+        format!(
+            "{} ({:?}) at {}",
+            install.title.name(),
+            install.source,
+            install.root.display()
+        )
+    }));
     if !found.is_empty() {
         return Ok(Found::Ok(found.join("; ")));
     }
@@ -150,15 +160,13 @@ fn games(chosen: Option<&Path>, installs: &[Install], requirement: Requirement) 
     }
 }
 
-/// The host beside this program, started headless on `game` (or the first install with the
-/// original game) and stopped over its bridge.
+/// The host beside this program, started headless on `game`, a Quake or a Hexen II folder (or
+/// the first install with an original game), as that game, and stopped over its bridge.
 fn host(game: Option<&Path>, installs: &[Install]) -> Result<String, String> {
     let me = std::env::current_exe().map_err(|e| format!("this program's path: {e}"))?;
     let path = locate_host(None, &me).map_err(|e| e.to_string())?;
     let install = match game {
-        Some(folder) => {
-            examine_folder(folder).ok_or_else(|| format!("{}: no game here", folder.display()))?
-        }
+        Some(folder) => examined(folder)?,
         None => installs
             .iter()
             .find(|install| install.original.is_some())
@@ -170,20 +178,28 @@ fn host(game: Option<&Path>, installs: &[Install]) -> Result<String, String> {
                 )
             })?,
     };
+    let (flavour, definition, start_map) = match install.title {
+        Title::Quake => (Flavour::Original, Game::Quake, QUAKE_START_MAP),
+        Title::Hexen2 => (Flavour::Hexen2, Game::Hexen2, HEXEN2_START_MAP),
+    };
     let base = install
         .original
         .ok_or_else(|| format!("{}: no original game here", install.root.display()))?;
     let scratch = std::env::temp_dir().join(format!("quakec-ide-doctor-{}", std::process::id()));
-    let mut run_root = prepare_run_root(&scratch, Flavour::Original, &base, "doctor", None)
-        .map_err(|e| e.to_string())?;
+    let mut run_root =
+        prepare_run_root(&scratch, flavour, &base, "doctor", None).map_err(|e| e.to_string())?;
     // A game that is not the registered one refuses a mod (FS-4.5); `id1` alone always plays.
     run_root.game = None;
     let spec = LaunchSpec {
         host: path.clone(),
         run_root,
-        map: Some(START_MAP.to_owned()),
+        map: Some(start_map.to_owned()),
         socket: socket(),
-        extra: vec![LaunchSpec::HEADLESS.to_owned()],
+        extra: vec![
+            LaunchSpec::HEADLESS.to_owned(),
+            LaunchSpec::DEFINITION.to_owned(),
+            definition.name().to_owned(),
+        ],
     };
     let mut running = spec
         .launch("quakec-ide doctor")
@@ -205,10 +221,24 @@ fn host(game: Option<&Path>, installs: &[Install]) -> Result<String, String> {
         return Err(format!("{} stopped with {status}", path.display()));
     }
     Ok(format!(
-        "{} played {START_MAP} on {} and stopped",
+        "{} played {start_map} on {} ({}) and stopped",
         path.display(),
-        base.path.display()
+        base.path.display(),
+        install.title.name()
     ))
+}
+
+/// The install of Quake or of Hexen II at `folder`, the one `--game` names.
+fn examined(folder: &Path) -> Result<Install, String> {
+    Title::ALL
+        .into_iter()
+        .find_map(|title| title.examine_folder(folder))
+        .ok_or_else(|| {
+            format!(
+                "{}: no game here: neither Quake's id1 nor Hexen II's data1",
+                folder.display()
+            )
+        })
 }
 
 /// The socket or named pipe the host listens at, unique to this run.
@@ -248,7 +278,38 @@ mod tests {
 
     use qs_models::{KeyStore as _, MemoryKeys};
 
-    use super::{Check, Doctor, Found, NO_GAME, Requirement, games, keychain};
+    use qs_install::Title;
+
+    use super::{Check, Doctor, Found, NO_GAME, Requirement, examined, games, keychain};
+
+    /// A fresh folder for test `name` holding an empty `pak0.pak` in `base`.
+    fn game_folder(name: &str, base: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("qs-doctor-{name}-{}", std::process::id()));
+        let _gone = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(base)).unwrap();
+        std::fs::write(dir.join(base).join("pak0.pak"), b"PACK").unwrap();
+        dir
+    }
+
+    // spec PRJ-3.6, H2-9.1: --game takes a Quake folder or a Hexen II one, and the games check
+    // names each install's game; a folder with neither base is refused, naming both
+    #[test]
+    fn a_hexen2_folder_is_a_game() {
+        let h2 = game_folder("hexen2", "data1");
+        let install = examined(&h2).unwrap();
+        assert_eq!(install.title, Title::Hexen2);
+        let found = games(None, std::slice::from_ref(&install), Requirement::Required).unwrap();
+        let line = format!("Hexen II ({:?}) at {}", install.source, h2.display());
+        assert_eq!(found, Found::Ok(line));
+        let quake = examined(&game_folder("quake", "id1")).unwrap();
+        assert_eq!(quake.title, Title::Quake);
+        let neither = game_folder("neither", "maps");
+        let error = examined(&neither).unwrap_err();
+        assert!(
+            error.ends_with("no game here: neither Quake's id1 nor Hexen II's data1"),
+            "{error}"
+        );
+    }
 
     // No spec statement: P4-18: the keychain check writes, reads back and deletes its entry,
     // leaving the store as it found it

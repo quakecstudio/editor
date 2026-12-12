@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Building and checking the open project: `project.build` compiles each module with
-//! `qc-codegen` into its program and line map (PRJ-3.2, LNO-1), and `project.check` reports
+//! `qc-codegen` into its program and line map (PRJ-3.7, LNO-1), and `project.check` reports
 //! its problems, so the toolbar, the CLI and the agent build and check it the same way.
 
 use std::path::{Path, PathBuf};
@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use qc_codegen::{CompileError, Compiled, compile_module};
 use qc_engines::Unloadable;
 use qc_ide::ModuleBuild;
+use qc_progs::Game;
 use qc_project::{Loader, ModuleKind};
 use qc_sema::FileDiagnostic;
 use serde::{Deserialize, Serialize};
@@ -83,7 +84,7 @@ pub struct Reported {
 pub struct ModuleBuilt {
     /// The module's name (PRJ-2.4).
     pub name: String,
-    /// Where its program was written, or would have been (PRJ-3.2).
+    /// Where its program was written, or would have been (PRJ-3.7).
     pub output: PathBuf,
     /// Whether it compiled and its program was written, or was up to date; an error of a step
     /// after the writing, `-copy`, `-pak` or `-bspmodels`, is among its problems.
@@ -99,12 +100,13 @@ pub struct ModuleBuilt {
 impl<L: Loader> Workbench<L> {
     /// Compiles each module of the open project, the editor's text of each open file
     /// included, and writes its program to its output and its line map beside it, the
-    /// output with the extension `lno` (PRJ-3.2, LNO-1). A module with errors writes nothing.
+    /// output with the extension `lno` (PRJ-3.7, LNO-1). A module with errors writes nothing.
     ///
     /// # Errors
     ///
-    /// [`WorkbenchError::NoProject`] when no project is open, and [`WorkbenchError::Save`]
-    /// when a program or a line map cannot be written.
+    /// [`WorkbenchError::NoProject`] when no project is open, [`WorkbenchError::Save`]
+    /// when a program or a line map cannot be written, and [`WorkbenchError::Project`] when the
+    /// project, read again for the game its program was built for, no longer reads.
     pub fn build(&mut self) -> Result<Vec<ModuleBuilt>, WorkbenchError> {
         self.build_only(None)
     }
@@ -136,6 +138,9 @@ impl<L: Loader> Workbench<L> {
             built.push(one);
         }
         self.write_mod_files(&mut built, server)?;
+        // PRJ-3.6: a project that does not state its game takes the one this build wrote its
+        // server program for.
+        self.host.refresh_game().map_err(WorkbenchError::Project)?;
         Ok(built)
     }
 
@@ -169,6 +174,13 @@ impl<L: Loader> Workbench<L> {
             .problems
             .extend(texts.untested(&progs, manifest, &files.manifest_text));
         Ok(())
+    }
+
+    /// The game the open project is for (PRJ-3.6), which Play, `project.test`, `scenario.run`
+    /// and `vm.run` play its program as; Quake with no project open.
+    #[must_use]
+    pub const fn project_game(&self) -> Game {
+        self.host.game()
     }
 
     /// Every problem of the open project, as the Problems panel lists them.

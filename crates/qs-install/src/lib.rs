@@ -65,6 +65,18 @@ pub enum Title {
 }
 
 impl Title {
+    /// Every game an install can be of.
+    pub const ALL: [Self; 2] = [Self::Quake, Self::Hexen2];
+
+    /// Its name, as a message gives it: `Quake` or `Hexen II`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Quake => "Quake",
+            Self::Hexen2 => "Hexen II",
+        }
+    }
+
     /// Its Steam app id.
     #[must_use]
     pub const fn steam_app_id(self) -> u32 {
@@ -341,18 +353,6 @@ impl Install {
         }
         validation
     }
-}
-
-/// Finds Quake on this machine, as [`Finder::find`] does for the running OS.
-#[must_use]
-pub fn find_installs() -> Vec<Install> {
-    Title::Quake.find_installs()
-}
-
-/// Looks at a folder the user chose for Quake, as [`Finder::examine`] does.
-#[must_use]
-pub fn examine_folder(folder: &Path) -> Option<Install> {
-    Title::Quake.examine_folder(folder)
 }
 
 /// Looks for installs through a filesystem, a registry, a platform's rules and its store

@@ -158,3 +158,21 @@ fn the_rereleases_add_ons_are_offered() {
         }
     );
 }
+
+// spec PRJ-3.6, H2-9.1: a Hexen II project's game data is a folder with data1, found and played;
+// one with only Quake's id1 is missing data1's two paks, and a Quake project's is the reverse
+#[test]
+fn a_hexen2_project_looks_for_data1() {
+    let h2 = folder("hexen2", &["data1/pak0.pak", "data1/pak1.pak"]);
+    let files = GameFiles::check(Some(&h2), Flavour::Hexen2);
+    assert_eq!(files.state, GameState::Found);
+    assert!(files.missing.is_empty());
+    assert_eq!(files.folder.as_deref(), Some(h2.as_path()));
+    let quake = folder("hexen2-on-quake", &["id1/pak0.pak", "id1/pak1.pak"]);
+    let files = GameFiles::check(Some(&quake), Flavour::Hexen2);
+    assert_eq!(files.state, GameState::Missing);
+    assert_eq!(files.missing, ["data1/pak0.pak", "data1/pak1.pak"]);
+    let files = check(&h2);
+    assert_eq!(files.state, GameState::Missing);
+    assert_eq!(files.missing, ["id1/pak0.pak", "id1/pak1.pak"]);
+}

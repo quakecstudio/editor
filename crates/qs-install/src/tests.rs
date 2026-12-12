@@ -18,8 +18,8 @@ use crate::fixtures::{MemFs, MemRegistry, env, find, known, pak};
 use crate::hexen2::H2_PAK_NAMES;
 use crate::{
     Edition, FS_KNOWN_FILES, FileStatus, Finder, GOG_QUAKE_ENHANCED_ID, GOG_QUAKE_ID, Install,
-    InstallFs, LinkError, LinkOutcome, Missing, MissingReason, Release, Source, examine_folder,
-    identify, link_dir, size_and_md5,
+    InstallFs, LinkError, LinkOutcome, Missing, MissingReason, Release, Source, Title, identify,
+    link_dir, size_and_md5,
 };
 
 const STEAM_ORIGINAL: [&str; 4] = [
@@ -554,10 +554,10 @@ fn folders_without_id1_pak0_are_refused() {
 #[test]
 fn examining_a_real_folder_without_game_data() {
     let dir = TempDir::new("examine");
-    assert_eq!(examine_folder(dir.path()), None);
+    assert_eq!(Title::Quake.examine_folder(dir.path()), None);
     fs::create_dir_all(dir.path().join("id1")).unwrap();
     fs::write(dir.path().join("id1").join("PAK0.PAK"), pak("stand-in")).unwrap();
-    let install = examine_folder(dir.path()).unwrap();
+    let install = Title::Quake.examine_folder(dir.path()).unwrap();
     assert_eq!(install.source, Source::Folder);
     assert!(install.original.unwrap().pak0.ends_with("PAK0.PAK"));
 }
@@ -576,7 +576,11 @@ fn linked_game_folders_are_found() {
     fs::create_dir_all(&root).unwrap();
     std::os::unix::fs::symlink(&id1, root.join("id1")).unwrap();
     std::os::unix::fs::symlink(&ad, root.join("ad")).unwrap();
-    let base = examine_folder(&root).unwrap().original.unwrap();
+    let base = Title::Quake
+        .examine_folder(&root)
+        .unwrap()
+        .original
+        .unwrap();
     assert_eq!(base.id1, root.join("id1"));
     let names: Vec<&str> = base.game_dirs.iter().map(|d| d.name.as_str()).collect();
     assert_eq!(names, ["ad"]);
@@ -1179,7 +1183,7 @@ fn a_non_not_found_error_at_the_link_is_an_io_error() {
 // The public entry point finds whatever this machine has, each install a folder that exists.
 #[test]
 fn find_installs_reads_this_machine() {
-    for install in crate::find_installs() {
+    for install in Title::Quake.find_installs() {
         assert!(install.root.is_dir(), "{}", install.root.display());
     }
 }
@@ -1213,7 +1217,7 @@ fn a_game_dir_whose_name_is_not_utf8_is_skipped() {
     fs::create_dir_all(dir.join("id1")).unwrap();
     fs::write(dir.join("id1/pak0.pak"), pak("pak0.pak")).unwrap();
     fs::create_dir_all(dir.join(OsStr::from_bytes(b"mod\xff"))).unwrap();
-    let install = examine_folder(&dir);
+    let install = Title::Quake.examine_folder(&dir);
     let _ignored = fs::remove_dir_all(&dir);
     let base = install.unwrap().original.unwrap();
     assert!(base.game_dirs.is_empty(), "{:?}", base.game_dirs);

@@ -59,7 +59,8 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
     let host = root
         .join("target/debug")
         .join(format!("quakec-engine{}", std::env::consts::EXE_SUFFIX));
-    let install = qs_install::examine_folder(&args.basedir)
+    let install = qs_install::Title::Quake
+        .examine_folder(&args.basedir)
         .ok_or_else(|| format!("{}: no game here", args.basedir.display()))?;
     let base = install
         .original
