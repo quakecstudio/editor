@@ -347,7 +347,8 @@ impl Client {
     /// `Skin_Find (sc)` (QW-25.2): `allskins`, else the userinfo's `skin`, else `baseskin`,
     /// `base` for a name with `..` or starting with `.`, to its first `.`; the cache's skin of
     /// that name, compared whole with the cache's 15 characters, or a new one at its end; a
-    /// full cache is emptied and every skin found again, `Skin_Skins_f`.
+    /// full cache is emptied and every skin found again, `Skin_Skins_f`. Another game's
+    /// client has no skin cache: it finds nothing and reports the cache flushed.
     pub(super) fn skin_find(
         &mut self,
         i: usize,
