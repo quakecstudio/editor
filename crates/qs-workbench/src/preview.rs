@@ -1498,7 +1498,14 @@ impl<L: Loader> Workbench<L> {
             .root()
             .map(Path::to_path_buf)
             .ok_or(PreviewError::Build(WorkbenchError::NoProject))?;
-        let modules = self.build().map_err(PreviewError::Build)?;
+        // L-152: the module chosen alone, while the project still has it.
+        let chosen = self
+            .module
+            .clone()
+            .filter(|name| self.known_module(name).is_ok());
+        let modules = self
+            .build_only(chosen.as_deref())
+            .map_err(PreviewError::Build)?;
         let Some(built) = modules.iter().find(|m| m.built) else {
             return Err(PreviewError::NothingBuilt(modules));
         };
@@ -2102,6 +2109,10 @@ pub struct PlayParams {
     /// the one `preview.set_game` chose when absent, single player with no bots until then.
     #[serde(default)]
     pub game: Option<GameOptions>,
+    /// The module to build and run, chosen for the next Plays too (L-152); the one
+    /// `project.choose_module` chose when absent, else the first that builds.
+    #[serde(default)]
+    pub module: Option<String>,
 }
 
 /// The parameters of `preview.select`.
@@ -2626,9 +2637,14 @@ impl<C: HasPreview + 'static> Command<C> for PlayCommand {
     fn run(
         &self,
         context: &mut C,
-        PlayParams { map, game }: PlayParams,
+        PlayParams { map, game, module }: PlayParams,
     ) -> Result<Outcome<PreviewStatus, C>, PreviewError> {
         let (workbench, preview) = context.workbench_and_preview();
+        if module.is_some() {
+            workbench
+                .choose_module(module)
+                .map_err(PreviewError::Build)?;
+        }
         let game = game.unwrap_or_else(|| workbench.game());
         preview.play(workbench, map, game)?;
         Ok(Outcome::outside_history(PreviewStatus::of(preview)))

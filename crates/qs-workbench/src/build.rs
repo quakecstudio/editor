@@ -106,12 +106,28 @@ impl<L: Loader> Workbench<L> {
     /// [`WorkbenchError::NoProject`] when no project is open, and [`WorkbenchError::Save`]
     /// when a program or a line map cannot be written.
     pub fn build(&mut self) -> Result<Vec<ModuleBuilt>, WorkbenchError> {
+        self.build_only(None)
+    }
+
+    /// [`Self::build`], of the module called `only` alone when it names one (L-152).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::build`]'s, and [`WorkbenchError::UnknownModule`] when the project has no
+    /// module called `only`.
+    pub fn build_only(&mut self, only: Option<&str>) -> Result<Vec<ModuleBuilt>, WorkbenchError> {
         if self.root.is_none() {
             return Err(WorkbenchError::NoProject);
+        }
+        if let Some(name) = only {
+            self.known_module(name)?;
         }
         let mut built = Vec::new();
         let mut server = None;
         for module in self.host.project_modules() {
+            if only.is_some_and(|name| name != module.name) {
+                continue;
+            }
             let kind = module.kind;
             let one = build_module(module)?;
             if kind == ModuleKind::Ssqc && server.is_none() {

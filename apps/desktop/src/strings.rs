@@ -571,6 +571,10 @@ pub enum Text {
     ForgetRecent,
     /// What that button's tooltip says.
     ForgetRecentHelp,
+    /// The toolbar's choice of the module Play builds and runs (L-152).
+    PlayModule,
+    /// Its tooltip.
+    PlayModuleHint,
     /// The Welcome page's heading.
     WelcomeTitle,
     /// Under the Welcome page's heading.
@@ -1349,7 +1353,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 655] = [
+    pub const ALL: [Self; 657] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1560,6 +1564,8 @@ impl Text {
         Self::RecentProjects,
         Self::ForgetRecent,
         Self::ForgetRecentHelp,
+        Self::PlayModule,
+        Self::PlayModuleHint,
         Self::WelcomeTitle,
         Self::WelcomeTagline,
         Self::WelcomeGame,
@@ -2285,6 +2291,8 @@ impl Text {
             Self::RecentProjects => "Recent projects",
             Self::ForgetRecent => "\u{d7}",
             Self::ForgetRecentHelp => "Remove from recent projects",
+            Self::PlayModule => "Module",
+            Self::PlayModuleHint => "The module Play builds and runs",
             Self::WelcomeTitle => "Welcome to QuakeC Studio",
             Self::WelcomeTagline => "Write QuakeC, press Play, and see it run in Quake.",
             Self::WelcomeGame => "Find Quake's files",

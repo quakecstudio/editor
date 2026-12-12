@@ -427,6 +427,8 @@ pub struct Workbench<L> {
     maps: MapStore,
     /// The compile profile chosen, which `map.run_profile` runs when given none (P6-20).
     profile: Option<String>,
+    /// The module Play builds and runs, when one was chosen (L-152).
+    module: Option<String>,
     /// What the last `paths.open` opened, until the window takes it.
     opened_paths: Option<open_paths::PathsOpened>,
     /// The issues `map.logic_issues` last found, which `map.issues` lists (FIRE-5.3).
@@ -486,6 +488,7 @@ impl<L: Loader> Workbench<L> {
             terminals: terminal::Terminals::default(),
             maps: MapStore::default(),
             profile: None,
+            module: None,
             opened_paths: None,
             logic: map_logic::LogicFound::default(),
             playable: map_playable::PlayFound::default(),
@@ -592,7 +595,8 @@ impl<L: Loader> Workbench<L> {
     /// the workbench stays as it was.
     pub fn open_project(&mut self, root: &Path) -> Result<(), WorkbenchError> {
         // L-149: another project never takes the place of unsaved changes.
-        if !self.is_open_project(root) && !self.unsaved.is_empty() {
+        let same = self.is_open_project(root);
+        if !same && !self.unsaved.is_empty() {
             let paths = self.unsaved.iter().cloned().collect();
             return Err(WorkbenchError::UnsavedChanges { paths });
         }
@@ -618,6 +622,9 @@ impl<L: Loader> Workbench<L> {
         self.history.clear();
         self.unsaved.clear();
         self.next_edits.forget();
+        if !same {
+            self.module = None;
+        }
         Ok(())
     }
 
@@ -943,6 +950,13 @@ pub enum WorkbenchError {
         /// The name.
         name: String,
     },
+    /// The open project has no module of this name (L-152).
+    UnknownModule {
+        /// The name.
+        name: String,
+        /// The modules it has.
+        modules: Vec<String>,
+    },
     /// The map compiler stopped (P6-13, QBSP-1).
     MapCompile {
         /// Why.
@@ -1077,6 +1091,11 @@ impl fmt::Display for WorkbenchError {
             }
             Self::PortalFile { path, error } => write!(f, "{}: {error}", path.display()),
             Self::UnknownProfile { name } => write!(f, "no compile profile is called {name:?}"),
+            Self::UnknownModule { name, modules } => write!(
+                f,
+                "the project has no module called {name:?}; its modules are {}",
+                modules.join(", ")
+            ),
             Self::MapCompile { error } => write!(f, "the map does not compile: {error}"),
             Self::MapLight { error } => write!(f, "the map does not light: {error}"),
             Self::MapLump { path, error } => write!(f, "{}: {error}", path.display()),
@@ -1137,7 +1156,7 @@ impl Error for WorkbenchError {
             Self::ProfilesRead { error, .. } => Some(error),
             Self::ProfilesParse { error, .. } => Some(error),
             Self::PortalFile { error, .. } => Some(error),
-            Self::UnknownProfile { .. } => None,
+            Self::UnknownProfile { .. } | Self::UnknownModule { .. } => None,
             Self::MapCompile { error } => Some(error),
             Self::MapLight { error } => Some(error),
             Self::MapLump { error, .. } => Some(error),

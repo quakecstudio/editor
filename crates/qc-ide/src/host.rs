@@ -653,6 +653,14 @@ impl<L: Loader> AnalysisHost<L> {
         self.loader.load(&path).ok()
     }
 
+    /// The names of the project's modules that build a program, in the order declared or
+    /// found, as [`Self::project_modules`] gives them.
+    pub fn module_names(&self) -> impl Iterator<Item = &str> {
+        self.modules
+            .iter()
+            .filter_map(|module| module.output.as_ref().map(|output| output.name.as_str()))
+    }
+
     /// The project's modules, in the order declared or found, each as the build compiles it.
     pub fn project_modules(&mut self) -> Vec<ModuleBuild<'_>> {
         let mut graphs = Vec::with_capacity(self.modules.len());

@@ -22,6 +22,8 @@ pub const PROJECT_SYMBOLS: &str = "project.symbols";
 pub(crate) const ENGINE_BUILTINS: &str = "engine.builtins";
 /// The id of the command that compiles the open project and says whether it is clean.
 pub const COMPILE: &str = "project.compile";
+/// The id of the command that chooses the module Play builds and runs.
+pub const CHOOSE_MODULE: &str = "project.choose_module";
 /// The id of the command that lists the open project's source files.
 pub const PROJECT_FILES: &str = "project.files";
 /// The id of the command that searches the open project's text.
@@ -345,25 +347,112 @@ impl Compiled {
     }
 }
 
-/// `project.compile`: builds the open project, as `project.build` does, and says whether it is
-/// clean.
+/// The parameters of `project.compile`.
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompileParams {
+    /// The module to compile alone; every module when absent (L-152).
+    #[serde(default)]
+    pub module: Option<String>,
+}
+
+/// The parameters of `project.choose_module`.
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChooseModuleParams {
+    /// The module Play builds and runs; the first that builds when absent.
+    #[serde(default)]
+    pub module: Option<String>,
+}
+
+impl<L: qc_project::Loader> crate::Workbench<L> {
+    /// The module Play builds and runs, when one was chosen (L-152).
+    #[must_use]
+    pub fn module(&self) -> Option<&str> {
+        self.module.as_deref()
+    }
+
+    /// The names of the open project's modules, in the order declared.
+    #[must_use]
+    pub fn module_names(&self) -> Vec<String> {
+        self.host.module_names().map(str::to_owned).collect()
+    }
+
+    /// Chooses `module` as the one Play builds and runs, or none (L-152).
+    ///
+    /// # Errors
+    ///
+    /// [`WorkbenchError::NoProject`] with no project open, and
+    /// [`WorkbenchError::UnknownModule`] when it has no module of that name.
+    pub fn choose_module(&mut self, module: Option<String>) -> Result<(), WorkbenchError> {
+        if self.root().is_none() {
+            return Err(WorkbenchError::NoProject);
+        }
+        if let Some(name) = &module {
+            self.known_module(name)?;
+        }
+        self.module = module;
+        Ok(())
+    }
+
+    /// `Ok` when the open project has a module called `name`.
+    pub(crate) fn known_module(&self, name: &str) -> Result<(), WorkbenchError> {
+        let modules = self.module_names();
+        if modules.iter().any(|module| module == name) {
+            Ok(())
+        } else {
+            Err(WorkbenchError::UnknownModule {
+                name: name.to_owned(),
+                modules,
+            })
+        }
+    }
+}
+
+/// `project.choose_module`: chooses the module Play builds and runs (L-152).
+struct ChooseModuleCommand;
+
+impl<C: HasWorkbench + 'static> Command<C> for ChooseModuleCommand {
+    const ID: &'static str = CHOOSE_MODULE;
+    const SUMMARY: &'static str = "Chooses the module of the open project that Play builds and \
+        runs, or the first that builds when none is named.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
+    type Params = ChooseModuleParams;
+    type Output = Option<String>;
+    type Error = WorkbenchError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        params: ChooseModuleParams,
+    ) -> Result<Outcome<Option<String>, C>, WorkbenchError> {
+        let workbench = context.workbench();
+        workbench.choose_module(params.module)?;
+        Ok(Outcome::outside_history(
+            workbench.module().map(str::to_owned),
+        ))
+    }
+}
+
+/// `project.compile`: builds the open project, or one module of it, as `project.build` does,
+/// and says whether it is clean.
 struct CompileCommand;
 
 impl<C: HasWorkbench + 'static> Command<C> for CompileCommand {
     const ID: &'static str = COMPILE;
-    const SUMMARY: &'static str =
-        "Compiles the open project and says whether it is clean, with its error counts.";
+    const SUMMARY: &'static str = "Compiles the open project, or the module named, and says whether it is clean, with its \
+         error counts.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
-    type Params = qs_commands::NoParams;
+    type Params = CompileParams;
     type Output = Compiled;
     type Error = WorkbenchError;
 
     fn run(
         &self,
         context: &mut C,
-        _params: qs_commands::NoParams,
+        params: CompileParams,
     ) -> Result<Outcome<Compiled, C>, WorkbenchError> {
-        let modules = context.workbench().build()?;
+        let modules = context.workbench().build_only(params.module.as_deref())?;
         Ok(Outcome::outside_history(Compiled::of(modules)))
     }
 }
@@ -608,6 +697,7 @@ pub(crate) fn register_tools<C: HasWorkbench + 'static>(
     registry.register(ProjectSymbols)?;
     registry.register(EngineBuiltinsCommand)?;
     registry.register(CompileCommand)?;
+    registry.register(ChooseModuleCommand)?;
     registry.register(ProjectFiles)?;
     registry.register(ProjectInfoCommand)?;
     registry.register(ProjectFunctions)?;

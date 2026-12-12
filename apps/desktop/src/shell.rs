@@ -874,9 +874,12 @@ impl Shell {
         let _: Option<PreviewStatus> = self.run(DOCK, &frame);
     }
 
-    /// Puts the project just opened first in the recent projects.
+    /// Puts the project just opened first in the recent projects, and chooses again the module
+    /// it keeps for Play (L-152).
     fn note_project(&mut self) {
-        self.features.project.note_project(self.session.context());
+        if let Some(root) = self.features.project.note_project(self.session.context()) {
+            ProjectFeature::choose_kept_module(&mut self.commands(), &root);
+        }
     }
 
     /// Gives the shell the window's wgpu device and formats, which the map view draws with.
@@ -1765,6 +1768,9 @@ impl Shell {
         let mut layout_command = None;
         let mut play = self.session.context().workbench.game();
         let mut play_changed = false;
+        let modules = self.session.context().workbench.module_names();
+        let module = self.session.context().workbench.module().map(str::to_owned);
+        let mut module_picked = None;
         let preview = &self.session.context().preview;
         let state = preview.state();
         let place = self.session.context().layout.game_place;
@@ -1792,6 +1798,7 @@ impl Shell {
                 ui.horizontal_centered(|ui| {
                     control = theme.play_controls(ui, state, unmet);
                     play_changed = theme.play_options(ui, &mut play, unmet);
+                    module_picked = theme.module_choice(ui, &modules, module.as_deref());
                     Topic::Toolbar.button(ui, theme);
                     ui.separator();
                     ui.label(Text::PreviewHost.get());
@@ -1891,6 +1898,21 @@ impl Shell {
         if play_changed {
             self.choose_game(play);
         }
+        if let (Some(picked), Some(root)) = (
+            module_picked,
+            self.session
+                .context()
+                .workbench
+                .root()
+                .map(Path::to_path_buf),
+        ) {
+            let settings = self.settings_file.clone();
+            ProjectFeature::choose_module(
+                &mut self.commands(),
+                (settings.as_deref(), &root),
+                picked,
+            );
+        }
         if let Some(panel) = toggled
             && let Err(error) = self.toggle(panel)
         {
@@ -1968,6 +1990,7 @@ impl Shell {
             let params = PlayParams {
                 map: None,
                 game: None,
+                module: None,
             };
             serde_json::to_value(params)
                 .map_err(ShellError::from)

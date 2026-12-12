@@ -7,10 +7,13 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
-use qs_settings::{Scope as SettingsScope, Setting, SettingsStore};
+use qs_settings::{
+    Scope as SettingsScope, Setting, SettingsFile, SettingsStore, project_settings_path,
+};
 use qs_templates::{NEW_PROJECT, NewProjectParams, Template};
 use qs_workbench::export::{ExportParams, Exported, PROJECT_EXPORT};
 use qs_workbench::game_files::GameFiles;
+use qs_workbench::tools::{CHOOSE_MODULE, ChooseModuleParams};
 use qs_workbench::{
     CHOOSE_GAME, ChooseGameParams, GAME, OPEN_PROJECT, OpenProjectParams, RecentProjects,
 };
@@ -170,18 +173,66 @@ impl ProjectFeature {
         self.export_note = Some(exported.map(|exported| exported.path));
     }
 
-    /// Puts the project just opened in `workspace` first in the recent projects.
-    pub(crate) fn note_project(&mut self, workspace: &Workspace) {
+    /// Puts the project just opened in `workspace` first in the recent projects; that project,
+    /// when one opened since the last call.
+    pub(crate) fn note_project(&mut self, workspace: &Workspace) -> Option<PathBuf> {
         let root = workspace.workbench.root().map(Path::to_path_buf);
         if root == self.seen_root {
-            return;
+            return None;
         }
         if let Some(root) = &root
             && self.recent.opened(root)
         {
             self.save_recent();
         }
-        self.seen_root = root;
+        self.seen_root.clone_from(&root);
+        root
+    }
+
+    /// Chooses again the module Play builds and runs that the project at `root` keeps in its
+    /// settings (L-152); a module it no longer has is left unchosen.
+    pub(crate) fn choose_kept_module(commands: &mut Commands<'_>, root: &Path) {
+        let kept = SettingsFile::load(&project_settings_path(root))
+            .map_err(|error| tracing::warn!(%error, "the project's settings were not read"))
+            .ok()
+            .and_then(|settings| settings.game.module);
+        if let Some(module) = kept {
+            let module = Some(module);
+            let _: Option<Option<String>> =
+                commands.run(CHOOSE_MODULE, &ChooseModuleParams { module });
+        }
+    }
+
+    /// Chooses `module` as the one Play builds and runs, and keeps it in the settings of the
+    /// project at `root`, so it is chosen again when the project next opens (L-152).
+    pub(crate) fn choose_module(
+        commands: &mut Commands<'_>,
+        (settings_file, root): (Option<&Path>, &Path),
+        module: String,
+    ) {
+        let chosen: Option<Option<String>> = commands.run(
+            CHOOSE_MODULE,
+            &ChooseModuleParams {
+                module: Some(module.clone()),
+            },
+        );
+        if chosen.is_none() {
+            return;
+        }
+        let Some(file) = settings_file else {
+            return;
+        };
+        let saved = SettingsStore::open(file.to_path_buf(), Some(project_settings_path(root)))
+            .and_then(|mut store| {
+                store.put(
+                    SettingsScope::Project,
+                    Setting::GameModule,
+                    Some(serde_json::Value::from(module)),
+                )
+            });
+        if let Err(error) = saved {
+            tracing::warn!(%error, "the module chosen was not kept");
+        }
     }
 
     /// Writes the recent projects to their file, if they have one.
