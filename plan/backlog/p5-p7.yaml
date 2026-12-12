@@ -4625,3 +4625,98 @@ groups:
     - The ADR is Accepted with Justin's choice, and the issues that carry it out exist in plan/
     verify:
     - ADR link
+  - key: L-129
+    title: Read the game from qc_progs::Game and derive each crate's game types from it
+    labels:
+    - L7-ui
+    - area:preview
+    - type:chore
+    size: S
+    reqs:
+    - ARCH-1
+    - ENG-2
+    depends:
+    - L-128
+    summary: |
+      ADR-0033, option A, first step. qs-game's `GameDefinition` (`crates/qs-game/src/args.rs`) is a copy of `qc_progs::Game` variant for variant (`Quake`, `QuakeWorld`, `Hexen2`; checked in both files on main at d881c3ba) and turns itself into each lower crate's type. It goes: `--definition` reads a `qc_progs::Game`, and each crate turns `Game` into its own type beside that type. Sites, from docs/audits/game-seam.md and `rg` on main at d881c3ba: the 24 `GameDefinition` sites in qs-game (`args.rs`, `load.rs`, `audio.rs`, `lib.rs`, `game.rs`, `keys.rs`); the conversions `GameDefinition::bsp_format`, `glowing_colours`, `liquids` and `look` (`args.rs`), `MdlRules` at `load.rs:1249`, `ModelGame` at `load.rs:413` and `EntSearch` at `load.rs:1258`. Checked: qs-bsp, qs-mdl, qs-client and qs-render have no direct dependency on qc-progs (`rg '^qc-progs' crates/<c>/Cargo.toml`); qc-progs is L0 and depends only on qc-types and qs-bytes (`cargo tree -p qc-progs --depth 1`), so each new edge is downward and makes no cycle. `Look` is not a function of the game (`QuakeSpasm` and `GlQuake` are both Quake): the game gives the default and `--look` still overrides it.
+    deliverable:
+    - 'crates/qs-game: `GameDefinition` deleted; `--definition` parses into `qc_progs::Game`'
+    - '`From<qc_progs::Game>` for `qs_bsp::BspFormat`, `qs_mdl::MdlRules`, `qs_render::GlowingColours`, `qs_render::Liquids`, `qs_render::ModelGame` and qs-game''s `EntSearch`, each beside its type with an exhaustive `match`; `qs_render::Look::default_for(Game)`'
+    - qs-bsp, qs-mdl, qs-client and qs-render depend on qc-progs; their READMEs say they read `qc_progs::Game`; docs/layers.md regenerated
+    acceptance:
+    - '`rg GameDefinition crates apps` finds nothing'
+    - Each `From<Game>` has a unit test per game in its own crate
+    - '`cargo xtask layers` passes'
+    - 'Recorded result: `cargo xtask bridge-client` and `cargo xtask hexen2-play` give the same results as before'
+    verify:
+    - cargo xtask ci
+  - key: L-130
+    title: Hold the client's per-game state in one enum
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:chore
+    size: M
+    reqs:
+    - ARCH-1
+    - ENG-2
+    depends:
+    - L-129
+    summary: |
+      ADR-0033, option A, second step. `Client` keeps `quake_world: Option<Box<QuakeWorld>>` and `hexen2: Option<Box<Hexen2>>` side by side (`crates/qs-client/src/client.rs`), so nothing says they are exclusive. They become one enum, `Quake`, `QuakeWorld(Box<QuakeWorld>)` and `Hexen2(Box<Hexen2>)`, fixed when the client is made (`Client::new`, `Client::quake_world`, `Client::hexen2`). Sites, from docs/audits/game-seam.md: 115 reads of the two fields in qs-client and 19 calls of `hexen2_state()`, `hexen2_state_mut()` and `quake_world_state()` in qs-game, 134 in all. Checked on main at d881c3ba: the fields are set only by those constructors, by `parse_serverdata` keeping a QuakeWorld client's state (`client/quakeworld.rs:1155`), and by three `take()` and put-back sites that borrow Hexen II's state beside `self` (`hexen2.rs:905`, `stream_run.rs:108`, `effect_run.rs:1146`); `qw_mut()` (`client/quakeworld.rs:1123`, 89 calls) creates QuakeWorld state on first use, but with that creation made a panic the 676 tests of qs-client and qs-game and the 163 of qs-tests and quakec-engine all pass, so no test relies on it.
+    deliverable:
+    - 'crates/qs-client: one enum of the game''s own state in place of `Client.quake_world` and `Client.hexen2`; `qw_mut()` no longer creates state'
+    - crates/qs-game: the 19 accessor calls read the enum
+    acceptance:
+    - '`python3 scripts/game-seam.py --rows` lists no `Client.quake_world` or `Client.hexen2` field read'
+    - A test per game makes each client and checks it holds only its own game's state
+    - 'Recorded result: `cargo xtask bridge-client`, `cargo xtask hexen2-play` and the QuakeWorld demo tests give the same results as before'
+    verify:
+    - cargo xtask ci
+  - key: L-131
+    title: Make the simulation's branches on the game exhaustive
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:chore
+    size: M
+    reqs:
+    - ARCH-1
+    - ENG-2
+    depends:
+    - L-129
+    summary: |
+      ADR-0033, exhaustive branches. qs-sim's branches that a new game would pass without a compile error become methods on the type they read, each with an exhaustive `match`, or `match`es naming every game, so a new game is listed by the compiler. Sites, from docs/audits/game-seam.md's inventory and on main at d881c3ba: qs-sim's 86 comparisons, `matches!` and `if let` on a game type; its accessor calls `quake_world()` (11), `hexen2_mut()` (8), `quake_world_mut()` (6) and `hexen2()` (1), which `Lifecycle` holds per game; `SpawnParms.quakeworld` (1); and the `match`es with a `_` arm over a game (`collision/area.rs:535`, `host_commands.rs:302`). Checked with `rg -o` on main: of qs-sim's 63 `==` and `!=` against `Game`, 40 ask whether it is Hexen II, 20 QuakeWorld and 3 Quake, so most become a few named methods on `qc_progs::Game`. Each branch stays inside the function it ports; only the question moves to the method.
+    deliverable:
+    - 'crates/qs-sim: no comparison, `matches!`, `if let` or `_` arm over a game type outside that type''s own `impl`; `Lifecycle`''s per-game state read through `match`'
+    - crates/qc-progs/src/game.rs gains the methods the branches ask, each with rustdoc citing the spec statement its callers implement
+    acceptance:
+    - '`python3 scripts/game-seam.py --rows` lists, for qs-sim, only `match` sites with no `_` arm over a game'
+    - Every sim-diff result for Quake, QuakeWorld and Hexen II is what it was before
+    verify:
+    - cargo xtask ci
+    - cargo xtask sim-diff --game hexen2 <route> --map demo1
+  - key: L-132
+    title: Make the other crates' branches on the game exhaustive and keep them so
+    labels:
+    - repo
+    - area:preview
+    - type:chore
+    size: M
+    reqs:
+    - ARCH-1
+    - ENG-2
+    depends:
+    - L-130
+    - L-131
+    summary: |
+      ADR-0033, exhaustive branches, the rest and the check. Every remaining branch a new game would pass silently, outside qs-sim and the client state L-130 replaces, becomes a method with an exhaustive `match` or a `match` naming every game, and `cargo xtask conventions` stops new ones. Sites, from docs/audits/game-seam.md's inventory on main at d881c3ba: the comparisons, `matches!` and `if let` in qc-progs, qc-vm, qc-edict, qc-builtins, qc-preproc, qc-sema, qc-codegen, qs-client, qs-render, qs-game and qs-install; `is_hexen2()` (11, qc-preproc and qs-client's menu); qs-bots' `Body.hexen2` (7), which becomes an enum as the client's state does; and the `match`es with a `_` arm over a game, found by a brace-balanced scan of the report's 219 `match` sites: `qs-bsp/src/lib.rs:364`, `qc-vm/src/exec.rs:351`, `qc-codegen/src/report.rs:125`, `qs-game/src/demos.rs:508`, `qs-render/src/play.rs:1173`, `1354` and `1905` (`qs-game/src/seats.rs:183` and `qs-sim/src/console.rs:759` test the game in a guard). A `_` that also covers a number paired with the game (hull sizes, move types) is split so the game part is exhaustive.
+    deliverable:
+    - Every crate the report lists has no comparison, `matches!`, `if let` or `_` arm over a game type outside that type's own `impl`
+    - 'qs-bots: `Body`''s Hexen II state held per game in an enum'
+    - '`cargo xtask conventions` runs the inventory of `scripts/game-seam.py` and fails on such a branch; docs/conventions.md states the rule'
+    acceptance:
+    - '`cargo xtask conventions` passes on the branch and fails on a test fixture holding `game == Game::Hexen2` outside `Game`''s `impl`'
+    - 'Recorded result: `cargo xtask bridge-client`, `cargo xtask hexen2-play` and the compiler differential''s CI subset give the same results as before'
+    verify:
+    - cargo xtask ci
