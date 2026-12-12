@@ -41,13 +41,16 @@ const LOG_FIELDS: usize = 4;
 pub enum GitError {
     /// The `git` program could not be run: it is not installed or not on the path.
     NoGit(String),
-    /// A git command ended with an error: the command and what git wrote to stderr.
+    /// A git command ended with an error: the command and what git wrote to stderr, or to
+    /// stdout when it wrote nothing there, as `git commit` does.
     Failed {
         /// The arguments after `git`.
         command: String,
-        /// What git wrote to stderr, trimmed.
+        /// What git wrote, trimmed.
         message: String,
     },
+    /// A commit was asked for with nothing staged.
+    NothingStaged,
     /// Git's output was not what the command gives.
     Unexpected(String),
     /// The file has no hunk at this index.
@@ -61,6 +64,9 @@ impl fmt::Display for GitError {
             Self::Failed { command, message } => write!(f, "git {command}: {message}"),
             Self::Unexpected(what) => write!(f, "git's output was not as expected: {what}"),
             Self::NoHunk(index) => write!(f, "the file has no hunk {}", index.get()),
+            Self::NothingStaged => {
+                f.write_str("nothing is staged to commit: stage a file's changes first")
+            }
         }
     }
 }
@@ -269,9 +275,14 @@ impl Repo {
         if output.status.success() {
             Ok(output.stdout)
         } else {
+            let said = if output.stderr.trim_ascii().is_empty() {
+                &output.stdout
+            } else {
+                &output.stderr
+            };
             Err(GitError::Failed {
                 command: args.join(" "),
-                message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                message: String::from_utf8_lossy(said).trim().to_owned(),
             })
         }
     }
@@ -398,6 +409,13 @@ impl Repo {
     ///
     /// Git failed: nothing is staged, the message is empty, or no author is configured.
     pub fn commit(&self, message: &str) -> Result<String, GitError> {
+        // `git diff --cached --quiet` exits 0 when the index matches HEAD: nothing to commit.
+        if run_in(&self.root, &["diff", "--cached", "--quiet"], None)?
+            .status
+            .success()
+        {
+            return Err(GitError::NothingStaged);
+        }
         self.git(&["commit", "-q", "-F", "-"], Some(message.as_bytes()))?;
         let id = self.git(&["rev-parse", "HEAD"], None)?;
         Ok(String::from_utf8_lossy(&id).trim().to_owned())

@@ -2955,7 +2955,7 @@ impl Shell {
         if !self.is_settings_file(&at.path) {
             return self.run(COMPLETE, &at).unwrap_or_default();
         }
-        let offset = at.offset;
+        let offset = at.offset.unwrap_or_default();
         let file: Option<FileText> = self.run(READ_FILE, &SaveFileParams { path: at.path });
         file.map_or_default(|file| {
             SettingsFile::completions(&file.text, offset)
@@ -2987,10 +2987,7 @@ impl Shell {
                     },
                 );
             }
-            let at = |offset| AtParams {
-                path: path.clone(),
-                offset,
-            };
+            let at = |offset| AtParams::at(path.clone(), offset);
             let popup = match request {
                 Request::Update(text) => {
                     let _: Option<()> = self.run(UPDATE_FILE, &UpdateFileParams { path, text });
@@ -3062,16 +3059,12 @@ impl Shell {
                     })
                 }
                 Request::Rename(offset, name) => {
-                    let params = RenameParams { path, offset, name };
+                    let params = RenameParams::at(path, offset, name);
                     let done: Option<serde_json::Value> = self.run(RENAME, &params);
                     done.is_none().then_some(Popup::Note(Text::RenameFailed))
                 }
                 Request::Fixes(offset) => {
-                    let params = CodeActionParams {
-                        path,
-                        offset,
-                        index: None,
-                    };
+                    let params = CodeActionParams::at(path, offset, None);
                     let fixes: Vec<ActionInfo> =
                         self.run(CODE_ACTIONS, &params).unwrap_or_default();
                     Some(if fixes.is_empty() {
@@ -3081,11 +3074,7 @@ impl Shell {
                     })
                 }
                 Request::Fix(offset, index) => {
-                    let params = CodeActionParams {
-                        path,
-                        offset,
-                        index: Some(ActionIndex::new(index)),
-                    };
+                    let params = CodeActionParams::at(path, offset, Some(ActionIndex::new(index)));
                     let _: Option<ActionInfo> = self.run(CODE_FIX, &params);
                     self.sync_editor();
                     None

@@ -287,6 +287,36 @@ impl<L: Loader> Workbench<L> {
         })
     }
 
+    /// Whether a map can name what `caution`, from a rename to `new_name`, is about: a function
+    /// that is a spawn function now named `new_name` or that a project map names as a
+    /// classname or a key's value; a field a spawn function reads as a key, or that a project
+    /// map sets as one.
+    pub(crate) fn map_may_name(&mut self, caution: &Caution, new_name: &str) -> bool {
+        let classes = self.entity_classes().unwrap_or_default();
+        let old = caution.name().as_bytes();
+        let maps = self.project_maps();
+        let in_maps = |named: &dyn Fn(&qs_map::Pair) -> bool| {
+            maps.iter().any(|path| {
+                std::fs::read(path)
+                    .ok()
+                    .and_then(|text| qs_map::MapFile::parse(&text).ok())
+                    .is_some_and(|map| map.entities.iter().any(|entity| entity.pairs().any(named)))
+            })
+        };
+        match caution {
+            Caution::MapFunction(_) => {
+                classes.iter().any(|class| class.name == new_name)
+                    || in_maps(&|pair| pair.value() == old)
+            }
+            Caution::MapField(_) => {
+                classes
+                    .iter()
+                    .any(|class| class.keys.iter().any(|key| key.name == new_name))
+                    || in_maps(&|pair| pair.key() == old)
+            }
+        }
+    }
+
     /// The quick fixes for the diagnostics of `path` between bytes `start` and `end` (P4-34).
     pub fn code_actions(&mut self, path: &Path, start: usize, end: usize) -> Vec<CodeAction> {
         self.host

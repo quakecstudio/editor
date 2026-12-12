@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::builtin::Builtin;
-use crate::command::{Access, Command, Effect, Precondition};
+use crate::command::{Access, Command, Effect, PathUse, Precondition};
 use crate::error::{CommandError, RegisterError};
 use crate::id::CommandId;
 use crate::params::SOURCE_KEY;
@@ -22,6 +22,7 @@ pub struct CommandInfo {
     summary: &'static str,
     params: Value,
     access: Access,
+    paths: PathUse,
     /// The states it can run only in (UI-25).
     preconditions: &'static [Precondition],
 }
@@ -32,6 +33,7 @@ impl CommandInfo {
         summary: &'static str,
         params: Value,
         access: Access,
+        paths: PathUse,
         preconditions: &'static [Precondition],
     ) -> Self {
         Self {
@@ -39,8 +41,15 @@ impl CommandInfo {
             summary,
             params,
             access,
+            paths,
             preconditions,
         }
+    }
+
+    /// What it does with the paths its parameters name.
+    #[must_use]
+    pub const fn paths(&self) -> PathUse {
+        self.paths
     }
 
     /// The states it can run only in (UI-25); none when it runs anywhere.
@@ -191,7 +200,14 @@ impl<C: 'static> Registry<C> {
                 Value::String(source.keyword().to_owned()),
             );
         }
-        let info = CommandInfo::new(id.clone(), T::SUMMARY, params, T::ACCESS, T::PRECONDITIONS);
+        let info = CommandInfo::new(
+            id.clone(),
+            T::SUMMARY,
+            params,
+            T::ACCESS,
+            T::PATHS,
+            T::PRECONDITIONS,
+        );
         self.entries.insert(
             id,
             Entry {
@@ -226,7 +242,10 @@ impl<C: 'static> Registry<C> {
              Do not edit by hand. -->\n\n\
              # Commands\n\n\
              Every command in QuakeC Studio's command registry (PRIN-3): the one list behind the \
-             menus, keystrokes, command palette, CLI, agent tools and MCP tools. Each command \
+             menus, keystrokes, command palette, CLI, agent tools and MCP tools. The app runs \
+             every one; `quakec-ide run` and `quakec-ide mcp` run every one but the window's \
+             own, the settings' and the layout's, which run in the app or over \
+             `quakec-ide mcp --connect`. Each command \
              has a stable id and takes one JSON object as its parameters, described by the \
              JSON Schema (2020-12) below. Commands that change state can be undone with \
              `edit.undo`.\n\n\

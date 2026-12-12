@@ -241,7 +241,7 @@ fn no_level_is_made_without_a_project_or_a_texture() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.ends_with("needs an open project: open a folder or create a new project"),
+        error.ends_with("needs an open project: open a folder or create a new project (project.open, project.new)"),
         "{error}"
     );
 

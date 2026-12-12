@@ -182,8 +182,8 @@ fn a_tool_description_says_the_preconditions() {
     assert_eq!(Precondition::describe("Saves.", &[]), "Saves.");
     assert_eq!(
         Precondition::describe("Saves.", &[Precondition::Project, Precondition::Map]),
-        "Saves. Needs an open project: open a folder or create a new project. \
-         Needs an open map: open or create a map."
+        "Saves. Needs an open project: open a folder or create a new project (project.open, project.new). \
+         Needs an open map: open or create a map (map.open, map.new)."
     );
 }
 
@@ -205,24 +205,24 @@ fn the_refusal_names_the_need_and_how_to_meet_it() {
         said,
         [
             (
-                "place.x needs an open project: open a folder or create a new project".to_owned(),
+                "place.x needs an open project: open a folder or create a new project (project.open, project.new)".to_owned(),
                 "an open project",
-                "open a folder or create a new project",
+                "open a folder or create a new project (project.open, project.new)",
             ),
             (
-                "place.x needs an open map: open or create a map".to_owned(),
+                "place.x needs an open map: open or create a map (map.open, map.new)".to_owned(),
                 "an open map",
-                "open or create a map",
+                "open or create a map (map.open, map.new)",
             ),
             (
-                "place.x needs the game running: press Play".to_owned(),
+                "place.x needs the game running: press Play (preview.play)".to_owned(),
                 "the game running",
-                "press Play",
+                "press Play (preview.play)",
             ),
             (
-                "place.x needs the game paused: pause the game".to_owned(),
+                "place.x needs the game paused: pause the game (preview.pause)".to_owned(),
                 "the game paused",
-                "pause the game",
+                "pause the game (preview.pause)",
             ),
         ]
     );
@@ -254,8 +254,8 @@ fn the_list_and_the_reference_say_the_preconditions() {
     let markdown = session.registry().markdown();
     assert!(markdown.contains(
         "\n## `place.on_map`\n\nCounts a run on a map.\n\n\
-         Needs an open project: open a folder or create a new project.\n\n\
-         Needs an open map: open or create a map.\n\nParameters:\n"
+         Needs an open project: open a folder or create a new project (project.open, project.new).\n\n\
+         Needs an open map: open or create a map (map.open, map.new).\n\nParameters:\n"
     ));
     assert!(markdown.contains("\n## `place.anywhere`\n\nCounts a run anywhere.\n\nParameters:\n"));
 }

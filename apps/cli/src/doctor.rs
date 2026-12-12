@@ -6,7 +6,8 @@
 //! install tests run it from each package, the Flatpak's from inside its sandbox, so a package
 //! that cannot find Steam, start the host or reach the keychain fails before it ships.
 //!
-//! Each check prints one `ok` or `FAIL` line, as the repository's other checks do.
+//! Each check prints one `ok`, `WARN` or `FAIL` line, as the repository's other checks do: a
+//! warning is what does not stop the IDE but stops Play, such as no game found.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -58,7 +59,20 @@ pub(crate) struct Doctor {
 }
 
 /// One check's outcome: what it found, or why it failed.
-type Outcome = Result<String, String>;
+type Outcome = Result<Found, String>;
+
+/// What a check that did not fail found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Found {
+    /// All is well: what was found.
+    Ok(String),
+    /// Something the user should act on, with how.
+    Warn(String),
+}
+
+/// What `games` says when it finds nothing, with how to choose a game.
+const NO_GAME: &str = "none found in the stores' usual places; name one with --game, or choose \
+    the game folder in QuakeC Studio, which the command line then uses";
 
 impl Doctor {
     /// Runs `doctor`, writing a line per check to `out`; whether every check passed.
@@ -76,13 +90,14 @@ impl Doctor {
                     } else {
                         Requirement::Optional
                     };
-                    games(&installs, requirement)
+                    games(self.game.as_deref(), &installs, requirement)
                 }
-                Check::Host => host(self.game.as_deref(), &installs),
-                Check::Keychain => keychain(&Keychain),
+                Check::Host => host(self.game.as_deref(), &installs).map(Found::Ok),
+                Check::Keychain => keychain(&Keychain).map(Found::Ok),
             };
             match outcome {
-                Ok(found) => writeln!(out, "ok    {}: {found}", check.name())?,
+                Ok(Found::Ok(found)) => writeln!(out, "ok    {}: {found}", check.name())?,
+                Ok(Found::Warn(what)) => writeln!(out, "WARN  {}: {what}", check.name())?,
                 Err(why) => {
                     passed = false;
                     writeln!(out, "FAIL  {}: {why}", check.name())?;
@@ -102,26 +117,31 @@ enum Requirement {
     Optional,
 }
 
-/// The installs found, by store and folder.
-fn games(installs: &[Install], requirement: Requirement) -> Outcome {
-    let require = requirement == Requirement::Required;
-    if installs.is_empty() {
-        return if require {
-            Err("none found in the stores' usual places".to_owned())
-        } else {
-            Ok("none found".to_owned())
-        };
-    }
-    let found: Vec<String> = installs
-        .iter()
-        .map(|install| format!("{:?} at {}", install.source, install.root.display()))
+/// The game folder `chosen` (by `--game`, `QS_GAME_DIR` or in the app), then the installs
+/// found, by store and folder; with neither, a warning saying how to choose one, or a failure
+/// when one is required.
+fn games(chosen: Option<&Path>, installs: &[Install], requirement: Requirement) -> Outcome {
+    let mut found: Vec<String> = chosen
+        .map(|folder| format!("chosen: {}", folder.display()))
+        .into_iter()
         .collect();
-    Ok(found.join("; "))
+    found.extend(
+        installs
+            .iter()
+            .map(|install| format!("{:?} at {}", install.source, install.root.display())),
+    );
+    if !found.is_empty() {
+        return Ok(Found::Ok(found.join("; ")));
+    }
+    match requirement {
+        Requirement::Required => Err(NO_GAME.to_owned()),
+        Requirement::Optional => Ok(Found::Warn(NO_GAME.to_owned())),
+    }
 }
 
 /// The host beside this program, started headless on `game` (or the first install with the
 /// original game) and stopped over its bridge.
-fn host(game: Option<&Path>, installs: &[Install]) -> Outcome {
+fn host(game: Option<&Path>, installs: &[Install]) -> Result<String, String> {
     let me = std::env::current_exe().map_err(|e| format!("this program's path: {e}"))?;
     let path = locate_host(None, &me).map_err(|e| e.to_string())?;
     let install = match game {
@@ -191,7 +211,7 @@ fn socket() -> PathBuf {
 }
 
 /// An entry written to `store`, read back the same and deleted.
-fn keychain(store: &impl KeyStore) -> Outcome {
+fn keychain(store: &impl KeyStore) -> Result<String, String> {
     let probe = Secret::new(format!("doctor-{}", std::process::id()));
     store
         .set(KEYCHAIN_PROBE, &probe)
@@ -217,7 +237,9 @@ mod tests {
 
     use qs_models::{KeyStore as _, MemoryKeys};
 
-    use super::{Check, Doctor, Requirement, games, keychain};
+    use std::path::Path;
+
+    use super::{Check, Doctor, Found, NO_GAME, Requirement, games, keychain};
 
     // No spec statement: P4-18: the keychain check writes, reads back and deletes its entry,
     // leaving the store as it found it
@@ -228,11 +250,24 @@ mod tests {
         assert_eq!(store.get(super::KEYCHAIN_PROBE).unwrap(), None);
     }
 
-    // No spec statement: P4-18: finding no game passes unless one is required
+    // No spec statement: P4-18, L-133: finding no game warns, saying how to choose one, and
+    // fails when one is required; a folder chosen by --game or in the app is a game found
     #[test]
-    fn no_game_fails_only_when_one_is_required() {
-        assert!(games(&[], Requirement::Optional).is_ok());
-        assert!(games(&[], Requirement::Required).is_err());
+    fn no_game_warns_and_fails_only_when_one_is_required() {
+        assert_eq!(
+            games(None, &[], Requirement::Optional),
+            Ok(Found::Warn(NO_GAME.to_owned()))
+        );
+        assert!(NO_GAME.contains("--game") && NO_GAME.contains("QuakeC Studio"));
+        assert_eq!(
+            games(None, &[], Requirement::Required),
+            Err(NO_GAME.to_owned())
+        );
+        let chosen = Path::new("/games/quake");
+        assert_eq!(
+            games(Some(chosen), &[], Requirement::Required),
+            Ok(Found::Ok(format!("chosen: {}", chosen.display())))
+        );
     }
 
     // No spec statement: P4-18: only the checks asked for run, each a line
@@ -247,6 +282,9 @@ mod tests {
         assert!(doctor.run(&mut out).unwrap());
         let text = String::from_utf8(out).unwrap();
         assert_eq!(text.lines().count(), 1, "{text}");
-        assert!(text.starts_with("ok    games: "), "{text}");
+        assert!(
+            text.starts_with("ok    games: ") || text.starts_with("WARN  games: "),
+            "{text}"
+        );
     }
 }

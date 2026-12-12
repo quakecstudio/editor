@@ -206,7 +206,11 @@ fn a_rename_changes_every_file_and_undoes() {
         done["files"],
         json!([json_path("code.qc"), json_path("defs.qc")])
     );
-    assert_eq!(done["caution"], json!("health"), "a map may name a field");
+    assert_eq!(
+        done["caution"],
+        Value::Null,
+        "no spawn function reads health and no map of the project sets it"
+    );
     let renamed = session.context().open().unwrap().clone();
     assert_eq!(
         renamed.text(),

@@ -271,7 +271,7 @@ fn the_engine_commands_need_a_running_game() {
         assert!(
             error
                 .to_string()
-                .ends_with("needs the game running: press Play"),
+                .ends_with("needs the game running: press Play (preview.play)"),
             "{id}: {error}"
         );
     }

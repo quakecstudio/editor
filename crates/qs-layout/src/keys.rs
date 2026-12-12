@@ -1141,7 +1141,7 @@ pub const VIEW_KEYS: [ViewKeyRow; 55] = [
 ];
 
 /// Every command with no key of its own, and why.
-pub const UNKEYED: [(&str, Unkeyed); 201] = [
+pub const UNKEYED: [(&str, Unkeyed); 202] = [
     ("checkpoint.list", Unkeyed::Query),
     ("checkpoint.restore", Unkeyed::Typed),
     ("code.actions", Unkeyed::Typed),
@@ -1327,6 +1327,7 @@ pub const UNKEYED: [(&str, Unkeyed); 201] = [
     ("task.run", Unkeyed::Typed),
     ("terminal.close", Unkeyed::Typed),
     ("terminal.poll", Unkeyed::Window),
+    ("terminal.read", Unkeyed::Typed),
     ("terminal.send", Unkeyed::Typed),
     ("texture.import", Unkeyed::Typed),
     ("view.map_camera", Unkeyed::Query),

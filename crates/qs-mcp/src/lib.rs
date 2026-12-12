@@ -33,7 +33,7 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 use qs_commands::remote::{Client, Described, RemoteError};
-use qs_commands::{CommandError, Precondition, Preconditions, Session};
+use qs_commands::{CommandError, PathUse, Precondition, Preconditions, Session};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
     ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool as McpTool,
@@ -56,6 +56,8 @@ pub struct Tool {
     pub id: Arc<str>,
     /// Whether it only reads.
     pub access: Access,
+    /// What it does with the paths it names: a tool that writes may still only read there.
+    pub paths: PathUse,
 }
 
 /// The prefix of the map's commands.
@@ -111,8 +113,16 @@ impl Tool {
         }
         let open = match session.run(INSPECT_MAP, Value::Object(serde_json::Map::new())) {
             Ok(open) => open,
-            // With no map open, undo and redo have no map edit to reach.
+            // With no map open, undo and redo have no map edit to reach, and nothing lies
+            // beside an open map to hold to a root: the tool answers for itself, refusing under
+            // its own name when it needs a map.
             Err(_) if history => return session.run(&self.id, arguments),
+            Err(error) if error.is_no_map() && !settings.write.is_empty() => {
+                return session.run(&self.id, arguments);
+            }
+            Err(_) if settings.write.is_empty() => {
+                return Err(ToolError::ReadOnly { tool: self.clone() });
+            }
             Err(error) => return Err(error),
         };
         if settings.write.is_empty() {
@@ -190,6 +200,26 @@ pub enum ToolError {
         /// The tool.
         tool: Tool,
     },
+}
+
+impl ToolError {
+    /// Whether it is the refusal of a command that needs an open map, with none open.
+    fn is_no_map(&self) -> bool {
+        match self {
+            Self::Command(CommandError::PreconditionUnmet { precondition, .. }) => {
+                *precondition == Precondition::Map
+            }
+            Self::Remote(why) => why.ends_with(&format!(
+                "needs {}: {}",
+                Precondition::Map.what(),
+                Precondition::Map.how()
+            )),
+            Self::Command(_)
+            | Self::Connection(_)
+            | Self::OutsideRoots { .. }
+            | Self::ReadOnly { .. } => false,
+        }
+    }
 }
 
 impl std::fmt::Display for ToolError {
@@ -324,6 +354,7 @@ impl Server {
                     let tool = Tool {
                         id: command.id().into(),
                         access: command.access(),
+                        paths: command.paths(),
                     };
                     // Nothing is said of the open world: the terminal and tasks run whatever
                     // they are given, which no command declares.
@@ -441,14 +472,22 @@ impl Server {
         if tool.access == Access::Write && settings.write.is_empty() {
             return Err(ToolError::ReadOnly { tool: tool.clone() });
         }
-        let roots: Vec<&PathBuf> = match tool.access {
-            Access::Read => settings.read.iter().chain(&settings.write).collect(),
-            Access::Write => settings.write.iter().collect(),
+        let roots: Vec<&PathBuf> = match (tool.access, tool.paths) {
+            (Access::Read, _) | (Access::Write, PathUse::Read) => {
+                settings.read.iter().chain(&settings.write).collect()
+            }
+            (Access::Write, PathUse::Written) => settings.write.iter().collect(),
         };
         let mut paths = Vec::new();
         collect_paths(arguments, &mut paths);
-        if tool.access == Access::Write {
-            paths.push(settings.project.to_string_lossy().into_owned());
+        let project = lexical(&settings.project);
+        if tool.access == Access::Write
+            && !settings.write.iter().any(|root| lies_under(&project, root))
+        {
+            return Err(ToolError::OutsideRoots {
+                path: project,
+                tool: tool.clone(),
+            });
         }
         for path in paths {
             let full = lexical(Path::new(&path));

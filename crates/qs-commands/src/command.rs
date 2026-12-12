@@ -29,6 +29,19 @@ pub enum Access {
     Write,
 }
 
+/// What a command does with the paths its parameters name: an MCP server holds a path the
+/// command writes to its write roots, and one it only reads to its read roots.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PathUse {
+    /// It may write there. What a command is taken to do when it does not say.
+    #[default]
+    Written,
+    /// It only reads there, though the command writes elsewhere: `preview.choose_game` reads
+    /// the game in place and keeps the choice in the user's own settings.
+    Read,
+}
+
 /// A state a command can run only in (UI-25), as the IntelliJ Platform's `AnAction.update()`
 /// disables an action while no project is open: the context says whether it is met now
 /// ([`Preconditions`]), and a command with an unmet precondition is shown disabled with the
@@ -60,14 +73,15 @@ impl Precondition {
         }
     }
 
-    /// How to meet it.
+    /// How to meet it: the button a person presses, and the command a caller with no button,
+    /// the CLI, the agent or an MCP client, runs.
     #[must_use]
     pub const fn how(self) -> &'static str {
         match self {
-            Self::Project => "open a folder or create a new project",
-            Self::Map => "open or create a map",
-            Self::Game => "press Play",
-            Self::PausedGame => "pause the game",
+            Self::Project => "open a folder or create a new project (project.open, project.new)",
+            Self::Map => "open or create a map (map.open, map.new)",
+            Self::Game => "press Play (preview.play)",
+            Self::PausedGame => "pause the game (preview.pause)",
         }
     }
 
@@ -137,6 +151,10 @@ pub trait Command<C>: Send + Sync + 'static {
     /// The states it can run only in (UI-25), checked by the session before the command sees
     /// its parameters. A command that runs anywhere has none.
     const PRECONDITIONS: &'static [Precondition] = &[];
+
+    /// What it does with the paths its parameters name. A command that does not say may write
+    /// there, as [`Command::ACCESS`] does.
+    const PATHS: PathUse = PathUse::Written;
 
     /// Where the values of each parameter that takes a name of something in the workspace
     /// come from (L-119), by the parameter's name: the line and the palette offer them, and

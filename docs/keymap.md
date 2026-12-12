@@ -338,6 +338,7 @@ A command that answers a question is read by a panel, the agent or MCP. A comman
 | `task.run` | needs a value | Runs one of the open project's tasks in a new terminal tab, by the user's shell in the project directory. |
 | `terminal.close` | needs a value | Closes a terminal tab, ending its process. |
 | `terminal.poll` | run by the window | Takes what the terminal tabs have written and how their processes ended, without waiting; true when any tab changed. |
+| `terminal.read` | needs a value | Answers what a terminal tab wrote since it was last read, without waiting, and how its process ended once it has: a task's exit status. |
 | `terminal.send` | needs a value | Writes a line to a terminal tab's shell. |
 | `texture.import` | needs a value | Imports a PNG image as a texture: quantized to the game's palette with its mip levels, written into the project's own WAD in textures/, in place of a texture of the same name, and that WAD named in the open map's world. |
 | `view.map_camera` | answers a question | Sets the map editor's camera: the 3D view's field of view, 50 to 150 degrees, how fast the mouse and keys move it, 0.1 to 10 times, and which way a vertical look and the wheel go. Settings not given are kept. |

@@ -594,3 +594,94 @@ fn the_workbench_shows_a_map_error_as_it_is() {
     );
     assert!(WorkbenchError::from(MapEditError::NoMap).source().is_none());
 }
+
+// No spec statement: L-134: a line and column turn back into the byte offset Location::of
+// gives, at every byte that starts a character, a line's end included; one past is no place
+#[test]
+fn a_location_turns_back_into_its_offset() {
+    let text = [
+        b"ab\n".as_slice(),
+        "\u{e9}t".as_bytes(),
+        &[0xff, 0xfe],
+        b"\n\nlast",
+    ]
+    .concat();
+    let starts = (0..=text.len()).filter(|&at| at != 4);
+    for offset in starts {
+        let location = Location::of(&text, offset);
+        assert_eq!(location.offset_in(&text), Some(offset), "{offset}");
+    }
+    assert_eq!(Location::new(1, 3).offset_in(b"ab\ncd"), Some(2));
+    assert_eq!(Location::new(1, 4).offset_in(b"ab\ncd"), None);
+    assert_eq!(Location::new(3, 1).offset_in(b"ab\ncd"), None);
+    assert_eq!(Location::new(0, 1).offset_in(b"ab"), None);
+    assert_eq!(Location::new(1, 0).offset_in(b"ab"), None);
+    assert_eq!(Location::new(1, 1).offset_in(b""), Some(0));
+}
+
+// No spec statement: L-134: the commands asked at a place take the line and column answers
+// give as well as a byte offset, and refuse a place the file does not have, none, or two
+#[test]
+fn a_place_is_an_offset_or_a_line_and_column() {
+    let mut session = session(PROJECT);
+    session
+        .execute(OPEN_PROJECT, json!({ "path": ROOT }))
+        .unwrap();
+    let speed = ".float health;\nfloat speed".len() - 1;
+    let by_offset = session
+        .execute(
+            "symbol.hover",
+            json!({ "path": "/p/defs.qc", "offset": speed }),
+        )
+        .unwrap();
+    let by_line = session
+        .execute(
+            "symbol.hover",
+            json!({ "path": "/p/defs.qc", "line": 2, "column": 8 }),
+        )
+        .unwrap();
+    assert_eq!(by_offset, by_line);
+    assert_eq!(
+        by_line["place"]["location"],
+        json!({ "line": 2, "column": 7 })
+    );
+    let definition = session
+        .execute(
+            "symbol.definition",
+            json!({ "path": "/p/defs.qc", "line": 2, "column": 7 }),
+        )
+        .unwrap();
+    assert_eq!(definition["start"], speed - 4);
+    let refused = |session: &mut Session<Workbench<MemoryLoader>>, params| match session
+        .execute("symbol.hover", params)
+        .unwrap_err()
+    {
+        CommandError::Failed { error, .. } => error.to_string(),
+        other => format!("not a failure: {other:?}"),
+    };
+    assert!(
+        refused(
+            &mut session,
+            json!({ "path": "/p/defs.qc", "line": 9, "column": 1 })
+        )
+        .contains("no line 9, column 1"),
+    );
+    assert!(
+        refused(
+            &mut session,
+            json!({ "path": "/p/defs.qc", "line": 1, "column": 40 })
+        )
+        .contains("no line 1, column 40"),
+    );
+    assert!(
+        refused(&mut session, json!({ "path": "/p/defs.qc", "offset": 999 }))
+            .contains("past the end"),
+    );
+    for params in [
+        json!({ "path": "/p/defs.qc" }),
+        json!({ "path": "/p/defs.qc", "line": 2 }),
+        json!({ "path": "/p/defs.qc", "offset": 1, "line": 1, "column": 2 }),
+    ] {
+        assert!(refused(&mut session, params).contains("give the place"));
+    }
+}

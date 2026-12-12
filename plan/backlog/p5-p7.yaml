@@ -4720,3 +4720,706 @@ groups:
     - 'Recorded result: `cargo xtask bridge-client`, `cargo xtask hexen2-play` and the compiler differential''s CI subset give the same results as before'
     verify:
     - cargo xtask ci
+  - key: L-133
+    title: The command line and MCP server ignore the game folder chosen in the app
+    labels:
+    - apps
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - PLAT-2
+    - QA-10
+    - AGT-7
+    summary: |
+      The user's settings (`~/Library/Application Support/QuakeC Studio/settings.toml`) hold `[game] folder = "/Users/jplock/Games/quake-gog"`, and the app's welcome page says "Found Quake" there. The command line and the MCP server do not read it:
+
+      - `quakec-ide test mymod` (a new id1 project): `skipped tests/start.scenario: no Quake install was found`
+      - `quakec-ide doctor`: `ok    games: none found` and `FAIL  preview host: ... no game to start it on: name one with --game` (also: "none found" is reported as `ok`)
+      - `quakec-ide mcp mymod`, then `preview.play` and `project.test`: `preview.play failed: no Quake install was found`
+
+      Each works with `--game ~/Games/quake-gog`. A user who set the game up once in the app expects every front end to find it.
+
+      Found in play testing before the next release, round 1.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - The CLI's `test`, `doctor` and `run`, and `quakec-ide mcp`, fall back to the user's `game.folder` setting before the store search when `--game` is not given
+    - '`doctor` reports no game found as a failure or a warning, not `ok`, and says how to choose one'
+    - tests for each front end reading the setting
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-134
+    title: Symbol tools over MCP take only a byte offset while other tools answer line and column
+    labels:
+    - L5-commands
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-2
+    - AGT-7
+    summary: |
+      `symbol.hover`, `symbol.definition`, `symbol.references`, `symbol.rename`, `code.actions` and `code.fix` accept only `{path, offset}` (a byte offset). `symbol.hover {"path":"weapons.qc","line":10,"column":5}` answers `unknown field column, expected path or offset`.
+
+      The tools an agent finds names with answer line and column: `project.symbols` gives `{"line":55,"column":8}` for `W_FireAxe`, and diagnostics give `location.line/column`. To chain them the agent must read the file and count bytes itself; a wrong count lands in a comment and the tool answers `null` with no hint (I hit this: offset 1916 was the `W_FireAxe` banner comment).
+
+      Found in play testing before the next release, round 1.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - the position-taking commands accept `line` and `column` (1-based, as the answers give them) as well as `offset`
+    - tests for both forms and for a position outside the file
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-135
+    title: The CLI, the MCP server and the app offer different command sets without saying so
+    labels:
+    - L5-commands
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - GOAL-4
+    - AGT-7
+    summary: |
+      - `quakec-ide commands` ("List every command") lists 169 commands; the MCP server lists 209. The 40 missing ones include `map.compile`, `map.find_leaks`, `map.play_from_here`, `preview.play` and `engine.screenshot`, all in `docs/commands.md`.
+      - `quakec-ide run --project mymod map.find_leaks '{}'` answers `quakec-ide: no command has the id "map.find_leaks"`, as if the id were mistyped.
+      - `project.new` is a CLI command but not an MCP tool, so an outside agent cannot start a new project: it has to be started on an existing folder.
+
+      Found in play testing before the next release, round 1.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - one rule for which commands each front end offers, stated in `docs/commands.md` and `docs/mcp.md`
+    - '`quakec-ide run` with a command it does not offer says where it runs (the app or `quakec-ide mcp`) rather than "no command has the id"'
+    - '`project.new` offered over MCP (it writes only under a write root), or the reason it is not documented'
+    - tests
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-136
+    title: MCP tool answers name the wrong tool, the app's buttons or an unexplained caution
+    labels:
+    - L5-commands
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-7
+    summary: |
+      Text an outside agent reads that does not fit it:
+
+      - `map.compile` with no open map: `map.list_entities needs an open map: open or create a map` (names a tool that was not called)
+      - `engine.screenshot` with no game: `engine.screenshot needs the game running: press Play` (an agent has no Play button; the tool is `preview.play`)
+      - `symbol.rename` of `W_FireAxe` answers `"caution": "W_FireAxe"` and nothing else: the field means "a map may still name it", which the answer does not say, and it is raised for a function no map in the project names
+
+      Found in play testing before the next release, round 1.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - a needs-an-open-map refusal names the command that was called
+    - refusals given to MCP name the tool to call, not the button
+    - '`caution` says what it warns of, and is given only when a map of the project (or a spawn function) can name it'
+    - tests
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-137
+    title: A map with no world brushes is reported sealed and then fails to light with no reason
+    labels:
+    - L4-bridges
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-7
+    summary: |
+      `map.new maps/room.map`, then `map.place_entity` an `info_player_start`, a `monster_ogre` and another entity, with no brushes. `map.find_leaks` answers `"seal": "sealed"`, `"leak": []`, `faces: 0`. `map.play_from_here` then fails with `the map does not light: the BSP cannot be lit`. Nothing says the world has no brushes, which is the actual cause and the first thing a new mapper meets.
+
+      Found in play testing before the next release, round 1.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - '`map.find_leaks`, `map.compile` and the Issues tab report a world with no brushes as its own problem, not as sealed'
+    - '`map.play_from_here` refuses such a map with that reason'
+    - tests
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-138
+    title: A new map names no WAD, so its first check already has a problem
+    labels:
+    - L5-commands
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-5
+    - MAP-7
+    summary: |
+      `map.new maps/room.map` with no keys writes a world with no `wad` key. `map.check maps/room.map` immediately answers `the world names no WAD`, and the Map tab's texture bar shows `no WAD, 541 textures`. A new map starts with a problem the user did not make, and nothing says how to add a WAD (`map.add_wad`).
+
+      Found in play testing before the next release, round 1.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - '`map.new` gives the world the project''s or the game''s WAD when one is found (as `map.generate`''s levels get their textures), or the diagnostic says which command adds one'
+    - tests
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-139
+    title: map.check reads the saved file, not the open map's edits
+    labels:
+    - L5-commands
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-2
+    - MAP-7
+    summary: |
+      With `maps/room.map` open, `map.place_entity {"classname":"not_a_thing", ...}` then `map.check {"path":"maps/room.map"}` reports only `the world names no WAD`. After `map.save` the same check adds `no spawn function not_a_thing, so the game frees the entity`. An agent or user checking what they just did is told it is fine. The summary says it reads the file alone, but `map.issues` does not report unknown classnames either.
+
+      Found in play testing before the next release, round 1.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - checking the open map checks the editor's text, unsaved edits included (or `map.issues` covers unknown classnames, keys and targets)
+    - tests
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-140
+    title: An entity placed inside a brush is accepted without a warning
+    labels:
+    - L5-commands
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-4
+    - MAP-7
+    summary: |
+      In a `map.build_room` hall (`middle [0,0]`, `half [256,256]`), `map.place_entity {"classname":"monster_ogre","origin":[128,128,24]}` lands inside a pillar. The answer is `{"entity": 2}`; `map.play_from_here` lists it under `dark` with `light: 0`, and in game the ogre draws black, half inside the pillar. Nothing says it is stuck in solid, which Quake's `walkmonster_start` would also leave it in.
+
+      Found in play testing before the next release, round 1.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - '`map.place_entity` (and the Issues tab) say when an entity''s box starts in a solid brush, with the nearest free spot'
+    - '`play_from_here`''s `dark` list does not stand in for that'
+    - tests
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-141
+    title: Adding a bot to a single-player game fails without saying how to make room
+    labels:
+    - L5-commands
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-18
+    summary: |
+      `preview.play` then `game.add_bot {}` answers `["addbot: every client slot is taken (1 max)"]`. `docs/mcp.md` says the host needs `-listen` for room, but the answer does not, and `preview.play`'s parameters do not make it obvious how to start a game with room for bots.
+
+      Found in play testing before the next release, round 1.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - the refusal says how to start a game with room (the `preview.play` option or the toolbar's player count)
+    - tests
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-142
+    title: The agent panel's controls stay enabled with no project open
+    labels:
+    - L7-ui
+    - area:editor
+    - type:bug
+    size: S
+    reqs:
+    - UI-25
+    summary: |
+      Launch QuakeC Studio with no project. The toolbar's Pause, Step and Restart map are disabled, but the Agent panel's Start, History and Attach screenshot buttons are enabled. With a project open and the game stopped, Attach screenshot is still enabled, though there is no frame to attach. UI-25: "A control that cannot act now (no project open, no game running, no map open) is shown disabled with a tooltip saying why".
+
+      Found in play testing before the next release, round 1.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - the agent panel's controls are disabled with a tooltip when they cannot act (no project; Attach screenshot with no game running)
+    - a test over the panel's enabled state
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-143
+    title: Recent projects lists folders that no longer exist
+    labels:
+    - L7-ui
+    - area:editor
+    - type:bug
+    size: S
+    reqs:
+    - QA-10
+    summary: |
+      `recent-projects.json` holds 8 projects; 7 of the folders are gone. The sidebar and the welcome page both list all 8 by name, with no sign which are missing and no way to remove one.
+
+      Found in play testing before the next release, round 1.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - a missing folder is marked (or dropped) in both lists, and an entry can be removed
+    - tests
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-144
+    title: With Stage Manager on, Play hides the IDE behind the docked game window
+    labels:
+    - L7-ui
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-9
+    - UI-3
+    summary: |
+      Open a project and press Play (here `preview.play` over `--connect`). The preview host is its own process, so when its window comes forward macOS Stage Manager moves the IDE into the side strip. The game, "docked right" at 552x345, is then alone on the screen and the IDE is gone until it is clicked in the strip. ENG-9: "engine window placed beside the IDE and following focus".
+
+      Found in play testing before the next release, round 1.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); Stage Manager on
+    deliverable:
+    - Play keeps the IDE on screen beside the game with Stage Manager on (e.g. the game in the IDE's Game tab, or the IDE kept in the same stage)
+    - the case written up in docs/design or the user guide
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-145
+    title: The preview window's title shows debugging statistics
+    labels:
+    - apps
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-2
+    summary: |
+      While playing, the preview host's window title is `QuakeC Studio preview: start  15818 triangles  45 entities  (544 288 50)  465 fps`. Triangle and entity counts, the player's position and the frame rate change every frame and crowd the title; they read as debugging output.
+
+      Found in play testing before the next release, round 1.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - the title names the game and map; the statistics move to an opt-in overlay or the Game tab
+    - tests
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-146
+    title: Staged edits show in the editor as if applied, and the review panel's lines go stale
+    labels:
+    - L7-ui
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - UI-5
+    - AGT-3
+    summary: |
+      Over `--connect`, `edit.stage_change` with two hunks for `weapons.qc` (a new local at line 57, damage 20 to 75 at line 71). The editor shows both changes inline as ordinary text with nothing marking them as proposed; only the Agent panel's "Proposed changes" shows the diff. The panel lists the second hunk as `weapons.qc:71` while the editor, with the first hunk added, has it at line 72.
+
+      Found in play testing before the next release, round 1.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - proposed lines are marked in the editor (gutter or background, as Zed does)
+    - the panel's line numbers follow the text the editor shows
+    - tests
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-147
+    title: The toolbar's reload status sticks through later actions
+    labels:
+    - L7-ui
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - UI-3
+    summary: |
+      Play, save a file, then `preview.reload`: status `Reloaded 0.0 s after save`, though the save was seconds earlier. Then `preview.pause`, `preview.step`, `preview.resume` and `preview.restart` all still answer and show `Reloaded 0.0 s after save`.
+
+      Found in play testing before the next release, round 1.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - the reload status is cleared by the next action, and measures from the save that caused it
+    - tests
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-148
+    title: The IDE never plays a QuakeWorld program as QuakeWorld
+    labels:
+    - L5-commands
+    - area:preview
+    - type:bug
+    size: M
+    reqs:
+    - GOAL-3
+    - ENG-2
+    summary: |
+      The preview host takes `--definition quakeworld`, but nothing in the workbench passes it, and a project has no way to say it is a QuakeWorld mod (`quakec.toml`'s `target` lists only Quake engines). From the IDE and over MCP:
+
+      - id's QuakeWorld QuakeC (`qw/` of the GOG install, opened as a folder): `preview.play` fails with `the preview host stopped as it started: progs.dat: progs.dat system vars have been modified, progdefs.h is out of date`; `quakec-ide test` fails with the same text. The build ignores `progs.src`'s `./qwprogs.dat` and writes `build/qwmod/progs.dat`.
+      - Team Fortress 2.9 (corpus project, output `qwprogs.dat`): `preview.play {map: dm4, deathmatch, 1 bot}` answers `Playing quakeworld`, but the host, started as Quake, ignores `qwprogs.dat` and runs id1's `progs.dat`: stock Quake deathmatch with a shotgun and no class menu. Nothing says the mod's program was not loaded.
+      - Checking a QuakeWorld module warns `multicast is builtin #82, which Vanilla does not have` and `infokey is builtin #80 ...` (34 and 50 times in TF 2.82), as if it were vanilla Quake.
+
+      The raw "progdefs.h is out of date" text is id's and tells a modder nothing about the cause.
+
+      Found in play testing before the next release, round 2.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - the project knows its game (Quake, QuakeWorld, Hexen II), from `quakec.toml` or from the built program's header, and Play, `project.test`, `scenario.run` and the checks use it (`--definition`)
+    - a program built for another game than the one Play starts is refused with a message naming both, never replaced by the base game's program
+    - a bare QuakeWorld folder builds `qwprogs.dat`
+    - tests for each path
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-149
+    title: Opening another project keeps the last project's open file and checks it as part of the new one
+    labels:
+    - L5-commands
+    - area:editor
+    - type:bug
+    size: S
+    reqs:
+    - LANG-3
+    - UI-3
+    summary: |
+      In the running app: open a new id1 project `mymod`, open `weapons.qc`, then `project.open` Team Fortress 2.82 (over `--connect`, as File, Open would). The new project's tree shows `/ > private > tmp > claude-501 > ... > mymod > weapons.qc` above its own files, and the status bar reads 1065 errors, 328 warnings. Every one of the 1065 errors is in mymod's `weapons.qc` (`Unknown value "self"` 301 times, `MSG_BROADCAST`, `weapon`, ...), checked against TF's definitions. `project.compile` of TF itself is clean with 0 errors.
+
+      Found in play testing before the next release, round 2.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - opening a project closes the previous project's files (asking about unsaved ones), so neither the tree nor the checks see them
+    - a test over the workbench switching projects
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-150
+    title: A Play that fails to start shows nothing in the window
+    labels:
+    - L7-ui
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - UI-3
+    - UI-25
+    summary: |
+      With Team Fortress 2.82 open in the app, Play fails: the host stops as it starts with `client: Model progs/sight.spr not found` (TF's game data is not installed). The MCP answer carries that text, but the window shows only `Preview host stopped` in the status bar and the Play button back to idle: no toast, no console line, no Problems entry.
+
+      Found in play testing before the next release, round 2.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - a failed Play shows its reason in the window (toast or status with the host's message, and the log line)
+    - a test over the failure reaching the UI state
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-151
+    title: A mod whose models or sounds are missing builds clean and fails only at Play
+    labels:
+    - L3-semantics
+    - area:language
+    - type:bug
+    size: S
+    reqs:
+    - ENG-16
+    - UI-3
+    summary: |
+      Team Fortress 2.82's source, with no TF game data, compiles all four modules clean. Play then stops at once with `client: Model progs/sight.spr not found`. A `precache_model` or `precache_sound` of a file that is in neither the project nor the game's search path is a certain failure the checks could report, with the file and line, before Play.
+
+      Found in play testing before the next release, round 2.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - a warning for a precached file found in neither the project nor the game folder (when one is set), at the precache call
+    - the Play failure names the precache that asked for the file
+    - tests
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-152
+    title: Play and the build cannot choose one module of a project with several
+    labels:
+    - L5-commands
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - LANG-3
+    - UI-3
+    summary: |
+      Team Fortress 2.82's project has four server modules (`lan`, `internet`, `quakeworld`, `lan-quakeworld`), one per build of the same source. `preview.play` takes only `map` and `game`, and `project.compile` takes nothing: every Play builds all four, and nothing says which one is played or lets the modder pick. The toolbar has no module choice either.
+
+      Found in play testing before the next release, round 2.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - a choice of the module Play runs (toolbar and `preview.play`), remembered per project
+    - '`project.compile` takes an optional module'
+    - tests
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-153
+    title: project.info reports a PreQCC project's dialect as fteqcc
+    labels:
+    - L5-commands
+    - area:language
+    - type:bug
+    size: S
+    reqs:
+    - LANG-3
+    summary: |
+      Team Fortress 2.82's `quakec.toml` says `dialect = "preqcc"`; `project.info` answers `"dialect": "fteqcc"` for each of its four modules.
+
+      Found in play testing before the next release, round 2.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - '`project.info` gives the dialect the project file names (and the one it is read under, if that differs)'
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-154
+    title: Saving a file writes proposed hunks that were never accepted
+    labels:
+    - L5-commands
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-3
+    - PRIN-4
+    summary: |
+      In the running app (over `--connect`), with `items.qc` open: `edit.stage_change` proposes `void() SUB_regen = oops` (answered as hunk id 2). Without accepting it, `file.save {"path":"items.qc"}`. The file on disk now has `void() SUB_regen = oops` at line 24 (`grep` and `git diff` confirm), while the window still says `1 edit to review in 1 file` and lists the hunk under Proposed changes. The following reload fails with `the project built no program (1 modules with errors)`.
+
+      AGT-3: "Edits arrive as hunks accepted or rejected one by one; nothing touches disk until accepted".
+
+      Found in play testing before the next release, round 3.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - saving a file with undecided hunks writes the file without them (or refuses, naming the hunks)
+    - 'a test: stage, save, the file on disk unchanged and the hunk still pending'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-155
+    title: A Hexen II install is not accepted as the game folder
+    labels:
+    - L0-formats
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - PLAT-2
+    summary: |
+      With Raven's HexenC (the corpus `hexen2` codebase) and the GOG Hexen II install at `~/Games/hexen2-gog` (`data1/pak0.pak`, `pak1.pak`):
+
+      - `quakec-ide doctor --game ~/Games/hexen2-gog`: `FAIL  preview host: /Users/jplock/Games/hexen2-gog: no game here`
+      - `quakec-ide mcp h2mod --game ~/Games/hexen2-gog`, `preview.play`: `/Users/jplock/Games/hexen2-gog: no Quake game here`
+      - `preview.game_files`: `missing: [id1/pak0.pak, id1/pak1.pak]`
+
+      The preview host plays Hexen II (`--definition hexen2`), but the install detection and the game-folder check know only Quake's `id1`, so the IDE cannot be pointed at Hexen II at all.
+
+      Found in play testing before the next release, round 3.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - install detection and the game-folder check recognise a Hexen II install (`data1`), and the project's game decides which one is wanted
+    - '`doctor` reports it'
+    - tests over a Hexen II layout
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-156
+    title: Choosing a game folder over MCP needs write access to it
+    labels:
+    - L5-commands
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-7
+    - PLAT-6
+    summary: |
+      `quakec-ide mcp h2mod --write h2mod --read ~/Games`, then `preview.choose_game {"path":"/Users/jplock/Games/quake-gog"}` answers `/Users/jplock/Games/quake-gog is outside the roots preview.choose_game may write under`. The game data is read in place and never written (PLAT-6), so a read root should be enough; asking an agent's user to grant write access to their game install is the wrong ask.
+
+      Found in play testing before the next release, round 3.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - '`preview.choose_game` is held to the read roots for the folder it reads (the setting it writes is the user''s own)'
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-157
+    title: git.commit with nothing staged fails with an empty message
+    labels:
+    - L5-commands
+    - area:editor
+    - type:bug
+    size: S
+    reqs:
+    - AGT-7
+    summary: |
+      In a project that is a git repository, with nothing staged: `git.commit {"message":"Raise health box"}` answers `git.commit failed: git commit -q -F -: ` and nothing after the colon. git's own reason (nothing to commit) is lost.
+
+      Found in play testing before the next release, round 3.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - the failure carries git's message (stdout and stderr), and "nothing staged" is reported in plain words
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-158
+    title: Exporting a mod ships the map's portal file
+    labels:
+    - L5-commands
+    - area:release
+    - type:bug
+    size: S
+    reqs:
+    - QA-15
+    summary: |
+      After `map.compile` of `maps/random7.map`, `project.export {}` writes `build/mymod.zip` with `mymod/maps/random7.bsp` and also `mymod/maps/random7.prt` (63 KB), the portal file vis reads while compiling. Players' engines never read it.
+
+      Found in play testing before the next release, round 3.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - export leaves out compile by-products (`.prt`, `.pts`/`.lin` leak files, `.log`, autosave backups)
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-159
+    title: An agent cannot read what a terminal or task printed
+    labels:
+    - L5-commands
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-7
+    - GOAL-4
+    summary: |
+      `task.run {"name":"list"}` answers `{"tab":0,"title":"list"}`; `terminal.new` then `terminal.send {"tab":1,"line":"echo hi"}`; `terminal.poll {}` answers only `true`. The window's Terminal shows `$ echo hi` / `hi`, but no tool returns that text, so an agent that runs a task cannot see whether it worked.
+
+      Found in play testing before the next release, round 3.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - a tool (or `terminal.poll` with a tab) answers a terminal's new output since the last read, and whether its command has finished with its status
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-160
+    title: The project's file list holds only the compiled sources
+    labels:
+    - L5-commands
+    - area:editor
+    - type:bug
+    size: S
+    reqs:
+    - LANG-3
+    - UI-3
+    summary: |
+      In a new id1 project with `maps/random7.map`, `maps/room.map`, `tests/start.scenario`, `quakec.toml` and `progs.src`, `project.files` answers only the 32 `.qc` files `progs.src` compiles. The Project panel lists the same `.qc` files. The maps, the scenario tests and the project file are not there to open from the tree.
+
+      Found in play testing before the next release, round 3.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 9861eced (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - the project's files include its maps, tests, project file and other text files (grouped as the panel sees fit), not only what `progs.src` compiles
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci

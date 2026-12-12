@@ -32,6 +32,10 @@ qs-models = { workspace = true }
 qs-paths = { workspace = true }
 # new: the starter templates (P4-17).
 qs-templates = { workspace = true }
+# The game folder chosen in the app, its user settings' game.folder.
+qs-settings = { workspace = true }
+# run: whether a command it does not offer is one of the window's.
+qs-layout = { workspace = true }
 qs-workbench = { workspace = true }
 serde_json = { workspace = true, features = ["std"] }
 
