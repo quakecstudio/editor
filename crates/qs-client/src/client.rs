@@ -2272,21 +2272,18 @@ impl Client {
                 frametime: self.host_frametime,
                 footing,
                 forwardmove: self.forwardmove,
-                rules: match (
-                    game,
-                    match &self.state {
-                        GameState::Hexen2(state) => Some(&**state),
-                        GameState::Quake | GameState::QuakeWorld(_) => None,
-                    },
-                ) {
+                rules: match (game, &self.state) {
                     // H2-25.3: held while flying or passing through walls, a move counted
                     // from the haste.
-                    (ViewGame::Hexen2(view), Some(h2)) => DriftRules::Hexen2 {
+                    (ViewGame::Hexen2(view), GameState::Hexen2(h2)) => DriftRules::Hexen2 {
                         idealpitch: self.idealpitch,
                         motion: view.motion,
                         hasted: h2.inventory("hasted").unwrap_or(0.0),
                     },
-                    _ => DriftRules::Quake {
+                    (
+                        ViewGame::Quake | ViewGame::QuakeWorld(_) | ViewGame::Hexen2(_),
+                        GameState::Quake | GameState::QuakeWorld(_) | GameState::Hexen2(_),
+                    ) => DriftRules::Quake {
                         idealpitch: self.idealpitch,
                     },
                 },

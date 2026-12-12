@@ -15,25 +15,42 @@ use crate::Report;
 const SCRIPT: &str = "scripts/game-seam.py";
 /// Where the fixture is written, under the build directory.
 const FIXTURE: &str = "target/game-seam-fixture";
-/// The fixture: a workspace of one crate, qc-progs, declaring its game types and comparing a
-/// `Game` outside its `impl`.
-const FIXTURE_FILES: [(&str, &str); 3] = [
-    ("layers.toml", "[crates]\nqc-progs = \"L0\"\n"),
-    (
-        "crates/qc-progs/Cargo.toml",
-        "[package]\nname = \"qc-progs\"\n",
-    ),
-    (
-        "crates/qc-progs/src/lib.rs",
-        "pub enum Game {\n    Quake,\n    QuakeWorld,\n    Hexen2,\n}\n\n\
-         pub enum Definitions {\n    Id,\n}\n\n\
-         pub enum TargetFormat {\n    Standard,\n}\n\n\
-         pub enum Format {\n    V6,\n}\n\n\
-         pub fn hexen2(game: Game) -> bool {\n    game == Game::Hexen2\n}\n",
-    ),
+/// The fixture's workspace: one crate, qc-progs.
+const FIXTURE_LAYERS: &str = "[crates]\nqc-progs = \"L0\"\n";
+const FIXTURE_MANIFEST: &str = "[package]\nname = \"qc-progs\"\n";
+/// The fixture's branches, at the top of its `lib.rs`: a comparison, and a `match` whose last
+/// arm takes any game by a binding. The game types follow, from the script's own list.
+const FIXTURE_BRANCHES: &str = "pub fn hexen2(game: Game) -> bool {\n    game == Game::Hexen2\n}\n\n\
+    pub fn class(game: Game) -> u8 {\n    match game {\n        Game::Hexen2 => 1,\n        \
+    other => 0,\n    }\n}\n";
+/// What the check must print for the fixture's two branches.
+const FIXTURE_FINDINGS: [&str; 2] = [
+    "crates/qc-progs/src/lib.rs:2 compare Game",
+    "crates/qc-progs/src/lib.rs:6 match Game with a `_` arm",
 ];
-/// The line the fixture's comparison is reported on.
-const FIXTURE_FINDING: &str = "crates/qc-progs/src/lib.rs:20 compare Game";
+/// `Game`'s variants, the ones the fixture's branches name; another type has one stub variant.
+const GAME_ENUM: &str = "pub enum Game {\n    Quake,\n    QuakeWorld,\n    Hexen2,\n}\n";
+
+/// The fixture's `lib.rs`: its branches, then every qc-progs game type the script lists.
+fn fixture_lib(root: &Path) -> Result<String, String> {
+    let script = fs::read_to_string(root.join(SCRIPT)).map_err(|e| format!("{SCRIPT}: {e}"))?;
+    let mut lib = FIXTURE_BRANCHES.to_owned();
+    for name in script
+        .split("(\"qc-progs\", \"")
+        .skip(1)
+        .filter_map(|rest| rest.split_once("\")").map(|(name, _)| name))
+    {
+        lib.push('\n');
+        if name == "Game" {
+            lib.push_str(GAME_ENUM);
+        } else {
+            lib.push_str("pub enum ");
+            lib.push_str(name);
+            lib.push_str(" {\n    Stub,\n}\n");
+        }
+    }
+    Ok(lib)
+}
 
 /// Records whether the check refuses the fixture, then each branch it finds in `root`.
 pub(crate) fn check(root: &Path, report: &mut Report) -> Result<(), String> {
@@ -41,7 +58,13 @@ pub(crate) fn check(root: &Path, report: &mut Report) -> Result<(), String> {
     if fixture.exists() {
         fs::remove_dir_all(&fixture).map_err(|e| format!("{FIXTURE}: {e}"))?;
     }
-    for (path, text) in FIXTURE_FILES {
+    let lib = fixture_lib(root)?;
+    let files = [
+        ("layers.toml", FIXTURE_LAYERS),
+        ("crates/qc-progs/Cargo.toml", FIXTURE_MANIFEST),
+        ("crates/qc-progs/src/lib.rs", lib.as_str()),
+    ];
+    for (path, text) in files {
         let file = fixture.join(path);
         if let Some(parent) = file.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -50,8 +73,11 @@ pub(crate) fn check(root: &Path, report: &mut Report) -> Result<(), String> {
     }
     let (refused, found) = run(root, &fixture)?;
     report.record(
-        refused && found.iter().any(|line| line == FIXTURE_FINDING),
-        format!("{SCRIPT} --check refuses `game == Game::Hexen2` outside Game's impl"),
+        refused
+            && FIXTURE_FINDINGS
+                .iter()
+                .all(|want| found.iter().any(|line| line == want)),
+        format!("{SCRIPT} --check refuses a comparison and a catch-all arm over Game"),
     );
     let (refused, found) = run(root, root)?;
     if !refused {

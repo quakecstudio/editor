@@ -12,12 +12,14 @@ variant, an `if let`, `while let` or `let ... else` on one, `==` or `!=` against
 naming one, a call of an accessor, or a read of a field in OPTION_FIELDS (through `self` in its
 struct's impl, or used as an `Option` anywhere). A `Self::` variant counts inside an `impl` of the
 game type. Test code is left out: `tests.rs`, `tests/` directories, and modules under
-`#[cfg(test)]`, inline or in files of their own. Needs ast-grep 0.51 or later on the path.
+`#[cfg(test)]`, inline or in files of their own. Needs Python 3.11 or later (`tomllib`) and
+ast-grep 0.51 or later on the path.
 
 Prints the summary tables; with --rows every site as a Markdown table row too, and with
 --dropped the candidate sites that named no game type's variant. With --check it prints
 nothing but the branches a new game would pass silently (ADR-0033) and fails if there is one:
-any site outside its type's own impl that is not a `match`, a `match` with a `_` arm, and an
+any site outside its type's own impl that is not a `match`, a `match` with an arm that takes
+any value (`_`, a binding or `x @ ...`, guarded or not), and an
 enum `--candidates` would refuse. `cargo xtask conventions` runs it. A crate of GAME_TYPES that
 is not under <root> has nothing to find.
 """
@@ -131,6 +133,8 @@ CRATE_CLASS = {"qs-sim": "rule", "qs-client": "look", "qs-render": "look", "qs-g
 
 GAME_VARIANT = r"^(Quake|QuakeWorld|Hexen2|Hexen2V1\d\d|Uhexen2|Hipnotic|Rogue)$"
 SCOPED = r"(^|[^\w])(\w+::)*[A-Z]\w*::[A-Z]\w*"
+# An arm's pattern that takes every value, guarded or not: `_`, a binding, or `x @ ...`.
+CATCH_ALL = r"^(_|(ref\s+)?(mut\s+)?[a-z_]\w*(\s*@[\s\S]*)?)(\s+if\b[\s\S]*)?$"
 NOT_TEST = {"not": {"inside": {"kind": "mod_item", "stopBy": "end",
                                "follows": {"kind": "attribute_item", "regex": r"cfg\(test\)"}}}}
 
@@ -140,6 +144,9 @@ def rules():
     arm = {"kind": "match_block", "has": {"kind": "match_arm", "has": {
         "kind": "match_pattern", "regex": SCOPED}}}
     yield "match", {"kind": "match_expression", "has": arm}
+    yield "wild", {"kind": "match_expression", "has": {"field": "body", "kind": "match_block",
+                   "has": {"kind": "match_arm", "has": {"field": "pattern",
+                                                        "regex": CATCH_ALL}}}}
     yield "arm", {"kind": "match_pattern", "regex": SCOPED}
     let_else = {"kind": "let_declaration", "has": {"field": "alternative", "kind": "block"}}
     yield "let", {"any": [{"kind": "let_condition"}, let_else], "regex": SCOPED}
@@ -384,7 +391,7 @@ class Inventory:
                     home.append(text)
         rows, dropped = [], []
         for kind, file, line, span, text in hits:
-            if kind in ("arm", "impl", "enum", "made", "holder", "testmod"):
+            if kind in ("arm", "impl", "enum", "made", "holder", "testmod", "wild"):
                 continue
             crate = self.crate(file)
             if self.layers.get(crate) in ("tests", "tooling"):
@@ -460,27 +467,19 @@ class Inventory:
                 yield f"{file}:{line} {name}: {state}"
 
 
-def wild_arm(root, file, line):
-    """Whether the `match` from `line` of `file` has a `_` arm of its own, guarded or not."""
-    text = "\n".join((root / file).read_text().split("\n")[line - 1:])
-    start = text.index("{", text.index("match"))
-    depth = 0
-    for at in range(start, len(text)):
-        depth += {"{": 1, "}": -1}.get(text[at], 0)
-        if depth == 0:
-            return False
-        if depth == 1 and text[at] == "\n" and re.match(r"\s*_\s*(if\b[^=]*)?=>",
-                                                          text[at + 1:at + 120]):
-            return True
-    return False
-
-
-def silent(root, inventory, hits):
+def silent(inventory, hits):
     """Each branch a new game would pass silently, as `file:line kind reads`."""
     rows, _ = inventory.sites(hits)
+    # A `match` in another's scrutinee starts on its line: the line is reported once.
+    wild = {(file, line) for kind, file, line, _, _ in hits if kind == "wild"}
     for _, file, line, kind, read, home, _ in rows:
-        if home == "outside" and (kind != "match" or wild_arm(root, file, line)):
-            yield f"{file}:{line} {kind} {read}" + (" with a `_` arm" if kind == "match" else "")
+        if home != "outside":
+            continue
+        if kind != "match":
+            yield f"{file}:{line} {kind} {read}"
+        elif (file, line) in wild:
+            wild.discard((file, line))
+            yield f"{file}:{line} {kind} {read} with a `_` arm"
     for found in inventory.candidates(hits):
         if found.endswith("NOT CLASSIFIED"):
             yield f"{found}: add it to GAME_TYPES or NOT_GAME_TYPES"
@@ -492,7 +491,7 @@ def main():
     inventory = Inventory(root)
     hits = scan(root)
     if "--check" in sys.argv:
-        found = list(silent(root, inventory, hits))
+        found = list(silent(inventory, hits))
         print(*found, sep="\n")
         if found:
             sys.exit(f"{len(found)} branches on a game a new game would pass silently: make each "

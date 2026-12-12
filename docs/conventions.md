@@ -526,8 +526,8 @@ A branch on a game type (`qc_progs::Game`, and each crate's own: `BspFormat`, `L
 `impl` is a `match` that names every variant, or a call of a method whose own `match` does
 (ADR-0033). A new game is then a list of compile errors, one at each place that has to answer
 for it. The branches a new game would pass silently are refused: `==` or `!=` against a
-variant, `matches!`, `if let`, `while let` and `let ... else` on one, a `match` with a `_` arm,
-and a read of a per-game `Option` (`OPTION_FIELDS`, and accessors such as `quake_world()` that
+variant, `matches!`, `if let`, `while let` and `let ... else` on one, a `match` with an arm that takes
+any value (`_` or a binding, guarded or not), and a read of a per-game `Option` (`OPTION_FIELDS`, and accessors such as `quake_world()` that
 hand one game's state out as an `Option`).
 
 ```rust
@@ -545,6 +545,8 @@ match game {
 
 A question asked in several places is a method on the type (`Game::has_player_classes`,
 `TargetFormat::targets_hexen2_engine`), its rustdoc citing the spec statement it answers. A
+method that hands one game's state out as an `Option` is not such a question: its callers
+branch on the `Option`, so the state is read through a `match` where it is used. A
 `_` that covers a number paired with the game (hull sizes, move types) is split so the game's
 part is exhaustive and only the number's has a `_`. A guard may test something else
 (`Game::Quake if words.argv.len() != 1`), never the game; a test of the game in an arm's guard

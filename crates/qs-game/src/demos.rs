@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use qs_client::GameStateMut;
 use qs_client::{
     Client, Demo, DemoError, DemoFrameError, DemoPace, DemoRecorder, DemoState, DemoTrack, Event,
-    GameState, GameStateError, Hexen2, Intro, Models, ParseError, QuakeWorldDemo, Random,
+    GameState, GameStateError, Intro, Models, ParseError, QuakeWorldDemo, Random,
 };
 use qs_sim::ClientCommand;
 use qs_vfs::MissionPack;
@@ -518,16 +518,14 @@ impl Demos {
         };
         self.forcetrack = demo.forcetrack();
         // H2-24.6: with the mission pack, `t9` as typed is its intro.
-        let intro = match match host.client.game_state() {
-            GameState::Hexen2(state) => Some(&**state),
-            GameState::Quake | GameState::QuakeWorld(_) => None,
-        }
-        .map(Hexen2::mission_pack)
-        {
-            Some(MissionPack::Present) if word(words, 1).eq_ignore_ascii_case(INTRO_DEMO) => {
-                Intro::Playing
-            }
-            _ => Intro::Absent,
+        let intro = match host.client.game_state() {
+            GameState::Hexen2(state) => match state.mission_pack() {
+                MissionPack::Present if word(words, 1).eq_ignore_ascii_case(INTRO_DEMO) => {
+                    Intro::Playing
+                }
+                MissionPack::Present | MissionPack::Absent => Intro::Absent,
+            },
+            GameState::Quake | GameState::QuakeWorld(_) => Intro::Absent,
         };
         self.playing = Some(Playing {
             demo: Played::Quake(demo),

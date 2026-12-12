@@ -10,8 +10,9 @@
 //!
 //! The plan checks (`plan/check.py` and its tests, P0-05) need `python3` with
 //! PyYAML, and the conventions check's game branches (`scripts/game-seam.py`)
-//! `python3` and ast-grep. The cached-spec check (`scripts/refresh-specs.sh --verify`, P0-26)
-//! needs `bash` and `sha256sum` or `shasum`, and no network.
+//! `python3` 3.11 or later (`tomllib`) and ast-grep. The cached-spec check
+//! (`scripts/refresh-specs.sh --verify`, P0-26) needs `bash` and `sha256sum` or
+//! `shasum`, and no network.
 
 use std::path::Path;
 use std::process::Command;
