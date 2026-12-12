@@ -459,8 +459,9 @@ impl World {
     ///
     /// [`SaveError`] for a client [`World::save_gamestate`] cannot write.
     pub fn save_leaving_clients(&mut self, progs: &Progs<'_>) -> Result<(), SaveError> {
-        if self.game() != Game::Hexen2 || !self.builtins.mock.engine().changelevel_issued {
-            return Ok(());
+        match self.game() {
+            Game::Hexen2 if self.builtins.mock.engine().changelevel_issued => {}
+            Game::Hexen2 | Game::Quake | Game::QuakeWorld => return Ok(()),
         }
         let text = self.save_gamestate(progs, GamestateScope::Clients)?;
         self.hub.clients = Some(text);

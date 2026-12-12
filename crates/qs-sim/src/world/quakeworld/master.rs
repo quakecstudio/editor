@@ -12,7 +12,7 @@
 use qc_progs::Progs;
 
 use super::{World, WorldError};
-use crate::clients::ClientSlot;
+use crate::clients::Lifecycle;
 use crate::clients::connection::NetAdr;
 use crate::host_commands::Words;
 use crate::protocol::quakeworld::A2A_PING;
@@ -107,7 +107,10 @@ impl World {
                     .messages
                     .clients
                     .get(id)
-                    .and_then(ClientSlot::quake_world)
+                    .and_then(|slot| match slot.lifecycle() {
+                        Lifecycle::QuakeWorld(client) => Some(&**client),
+                        Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                    })
                     .is_some_and(|state| state.connection.is_active())
             })
             .count();

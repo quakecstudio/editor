@@ -18,6 +18,7 @@ use super::{
 };
 use crate::ClientId;
 use crate::builtins::SimCall;
+use crate::clients::Lifecycle;
 
 mod builtins;
 mod clientdata;
@@ -386,12 +387,15 @@ impl SimCall<'_, '_, '_> {
     ) -> Result<(), RunError> {
         let client = id.edict();
         let slot = id.slot();
-        let Some(hexen2) = self
-            .sim
-            .messages
-            .clients
-            .get_mut(id)
-            .and_then(|slot| slot.hexen2_mut())
+        let Some(hexen2) =
+            self.sim
+                .messages
+                .clients
+                .get_mut(id)
+                .and_then(|slot| match slot.lifecycle_mut() {
+                    Lifecycle::Hexen2(client) => Some(&mut **client),
+                    Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
+                })
         else {
             return Ok(());
         };
@@ -675,12 +679,15 @@ impl SimCall<'_, '_, '_> {
         if let Some(kept) = frames.frames.get_mut(current) {
             *kept = build;
         }
-        if let Some(hexen2) = self
-            .sim
-            .messages
-            .clients
-            .get_mut(id)
-            .and_then(|slot| slot.hexen2_mut())
+        if let Some(hexen2) =
+            self.sim
+                .messages
+                .clients
+                .get_mut(id)
+                .and_then(|slot| match slot.lifecycle_mut() {
+                    Lifecycle::Hexen2(client) => Some(&mut **client),
+                    Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
+                })
         {
             hexen2.entities = frames;
         }

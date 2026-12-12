@@ -456,13 +456,17 @@ impl Scenario {
                                         world.client_command(client, client.signon_name());
                                         // DIFF-16.9: Hexen II's client sends its class
                                         // between the two.
-                                        if world.game() == Game::Hexen2 {
-                                            let class =
-                                                world.setting("_cl_playerclass").map_or(0, ftoi);
-                                            world.client_command(
-                                                client,
-                                                format!("playerclass {class}\n"),
-                                            );
+                                        match world.game() {
+                                            Game::Hexen2 => {
+                                                let class = world
+                                                    .setting("_cl_playerclass")
+                                                    .map_or(0, ftoi);
+                                                world.client_command(
+                                                    client,
+                                                    format!("playerclass {class}\n"),
+                                                );
+                                            }
+                                            Game::Quake | Game::QuakeWorld => {}
                                         }
                                         world.client_command(client, "color 0 0\n");
                                         world.client_command(client, "spawn ");

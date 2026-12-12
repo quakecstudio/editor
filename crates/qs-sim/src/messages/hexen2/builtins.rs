@@ -22,6 +22,7 @@ use super::super::{
 use super::{ABSLIGHT_STEPS, BYTE, SCALE_STEPS};
 use crate::ClientId;
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4, PARM5, SimCall};
+use crate::clients::Lifecycle;
 use crate::protocol::hexen2::{
     SND_OVERFLOW, SVC_END_EFFECT, SVC_PARTICLE_EXPLOSION, SVC_PARTICLE2, SVC_PARTICLE3,
     SVC_PARTICLE4, SVC_PLAQUE, SVC_RAINEFFECT, SVC_SOUND_UPDATE_POS, SVC_START_EFFECT,
@@ -236,7 +237,10 @@ impl SimCall<'_, '_, '_> {
             client.message.write_byte(SVC_STUFFTEXT);
             client.message.write_string(text.as_bytes());
             client.stuff_bot(text.as_bytes());
-            if let Some(hexen2) = client.hexen2_mut() {
+            if let Some(hexen2) = match client.lifecycle_mut() {
+                Lifecycle::Hexen2(client) => Some(&mut **client),
+                Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
+            } {
                 hexen2.playerclass = class;
             }
         }
@@ -430,13 +434,12 @@ impl SimCall<'_, '_, '_> {
                     if dx * dx + dy * dy + dz * dz > reach {
                         continue;
                     }
-                    let Some(hexen2) = self
-                        .sim
-                        .messages
-                        .clients
-                        .get_mut(id)
-                        .and_then(|slot| slot.hexen2_mut())
-                    else {
+                    let Some(hexen2) = self.sim.messages.clients.get_mut(id).and_then(|slot| {
+                        match slot.lifecycle_mut() {
+                            Lifecycle::Hexen2(client) => Some(&mut **client),
+                            Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
+                        }
+                    }) else {
                         continue;
                     };
                     #[expect(

@@ -1296,3 +1296,12 @@ proptest! {
         }
     }
 }
+
+// spec H2-13.6: only Hexen II's players choose a class with `playerclass`
+#[test]
+fn only_hexen2_has_player_classes() {
+    assert_eq!(
+        Game::ALL.map(Game::has_player_classes),
+        [false, false, true]
+    );
+}

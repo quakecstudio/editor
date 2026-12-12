@@ -14,14 +14,14 @@
 //! `prespawn`, `spawn` and `begin`, which the world runs.
 
 use qc_builtins::mock::BUILTIN_FL_NOTARGET;
-use qc_progs::{Game, H2_PROGS_V112_CRC};
+use qc_progs::H2_PROGS_V112_CRC;
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{float_to_int, int_to_float};
 use qs_vfs::MissionPack;
 
 use crate::builtins::SimCall;
-use crate::clients::{ClientId, ClientSlot, SlotKind, UNCONNECTED};
+use crate::clients::{ClientId, Lifecycle, SlotKind, UNCONNECTED};
 use crate::console::VERSION;
 use crate::messages::SVC_PRINT;
 use crate::physics::MoveType;
@@ -96,8 +96,11 @@ impl ClassRequest {
             reason = "spec H2-13.6: `newClass == CLASS_DEMON` compares the float exactly"
         )]
         if class == H2_CLASS_DEMON {
-            if mission_pack == MissionPack::Absent {
-                return Self::Refused(b"That class is only available in the mission pack.\n");
+            match mission_pack {
+                MissionPack::Absent => {
+                    return Self::Refused(b"That class is only available in the mission pack.\n");
+                }
+                MissionPack::Present => {}
             }
             if active_crc.is_some_and(|crc| crc != H2_PROGS_V112_CRC) {
                 return Self::Refused(b"progs.dat in use doesn't support that class.\n");
@@ -281,7 +284,7 @@ impl SimCall<'_, '_, '_> {
     ) -> Result<Option<SignonCommand>, RunError> {
         // PHYS-11.1: a command none of the prefixes match is not run; H2-13.6: Hexen II's
         // list adds `playerclass`.
-        let extra: &[&[u8]] = if self.game() == Game::Hexen2 {
+        let extra: &[&[u8]] = if self.game().has_player_classes() {
             &[H2_PLAYERCLASS]
         } else {
             &[]
@@ -320,7 +323,7 @@ impl SimCall<'_, '_, '_> {
             b"kill" => self.kill(ent)?,
             b"name" => self.name(ent, &words),
             b"color" => self.color(ent, &words),
-            b"playerclass" if self.game() == Game::Hexen2 => self.player_class(ent, &words)?,
+            b"playerclass" if self.game().has_player_classes() => self.player_class(ent, &words)?,
             b"pause" => self.pause(ent),
             b"say" => self.say(ent, &words, SayTo::All),
             b"say_team" => self.say(ent, &words, SayTo::Team),
@@ -508,7 +511,10 @@ impl SimCall<'_, '_, '_> {
             .messages
             .clients
             .get(id)
-            .and_then(ClientSlot::hexen2)
+            .and_then(|slot| match slot.lifecycle() {
+                Lifecycle::Hexen2(client) => Some(&**client),
+                Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
+            })
             .map_or(0.0, |client| client.playerclass);
         if self.sim.loaded || held != 0.0 {
             let own = self.float(ent, "playerclass");
@@ -518,12 +524,15 @@ impl SimCall<'_, '_, '_> {
                 class = held;
             }
         }
-        if let Some(client) = self
-            .sim
-            .messages
-            .clients
-            .get_mut(id)
-            .and_then(ClientSlot::hexen2_mut)
+        if let Some(client) =
+            self.sim
+                .messages
+                .clients
+                .get_mut(id)
+                .and_then(|slot| match slot.lifecycle_mut() {
+                    Lifecycle::Hexen2(client) => Some(&mut **client),
+                    Lifecycle::Quake(_) | Lifecycle::QuakeWorld(_) => None,
+                })
         {
             client.playerclass = class;
         }

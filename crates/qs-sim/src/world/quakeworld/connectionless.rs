@@ -19,7 +19,7 @@ use qc_vm::convert::double_to_int;
 use super::{World, WorldError};
 use crate::builtins::SimCall;
 use crate::clients::connection::{Datagram, NetAdr};
-use crate::clients::{ClientId, ClientSlot, Link, NO_PING, Role};
+use crate::clients::{ClientId, ClientSlot, Lifecycle, Link, NO_PING, Role};
 use crate::console::{ConsoleKind, Flow};
 use crate::host_commands::{Words, atoi, tokenize};
 use crate::messages::{Redirect, RedirectTo};
@@ -423,7 +423,10 @@ impl World {
     /// slot free or a zombie, or a spectator.
     fn status_line(&mut self, id: ClientId, realtime: f64) -> Option<Vec<u8>> {
         let slot = self.builtins.messages.clients.get(id)?;
-        let state = slot.quake_world()?;
+        let state = match slot.lifecycle() {
+            Lifecycle::QuakeWorld(client) => Some(&**client),
+            Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+        }?;
         if !state.connection.is_active() || state.role == Role::Spectator {
             return None;
         }
@@ -528,7 +531,10 @@ impl World {
                 .messages
                 .clients
                 .get(id)
-                .and_then(ClientSlot::quake_world)
+                .and_then(|slot| match slot.lifecycle() {
+                    Lifecycle::QuakeWorld(client) => Some(&**client),
+                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                })
                 .is_some_and(|state| state.role == Role::Spectator);
             let mut text = if spectator {
                 b"Spectator ".to_vec()

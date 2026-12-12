@@ -372,9 +372,12 @@ pub fn link_edict<H: Host + ?Sized>(
         return Ok(());
     }
     // WORLD-6.2; H2-11.5: a turned Hexen II brush model's box holds it at any angle.
-    let turned = host.collision().format() == BspFormat::Hexen2
-        && body.solid == Solid::Bsp
-        && body.angles.iter().any(|&angle| angle != 0.0);
+    let turned = match host.collision().format() {
+        BspFormat::Hexen2 => {
+            body.solid == Solid::Bsp && body.angles.iter().any(|&angle| angle != 0.0)
+        }
+        BspFormat::Quake => false,
+    };
     let (mut absmin, mut absmax) = if turned {
         let reach = body
             .mins
@@ -443,7 +446,10 @@ fn touch_links<H: Host + ?Sized>(
     ent: usize,
     node: usize,
 ) -> Result<(), CollisionError> {
-    let hexen2 = host.collision().format() == BspFormat::Hexen2;
+    let hexen2 = match host.collision().format() {
+        BspFormat::Hexen2 => true,
+        BspFormat::Quake => false,
+    };
     if hexen2 {
         host.collision_mut().area.link_next = Some(None);
     }
@@ -532,12 +538,19 @@ impl MoveKind {
     /// the int.
     #[must_use]
     pub const fn from_int(value: i32, game: Game) -> Self {
-        match (value, game) {
-            (1, _) => Self::NoMonsters,
-            (2, _) => Self::Missile,
-            (H2_MOVE_WATER, Game::Hexen2) => Self::Water,
-            (H2_MOVE_PHASE, Game::Hexen2) => Self::Phase,
-            _ => Self::Normal,
+        match game {
+            Game::Quake | Game::QuakeWorld => match value {
+                1 => Self::NoMonsters,
+                2 => Self::Missile,
+                _ => Self::Normal,
+            },
+            Game::Hexen2 => match value {
+                1 => Self::NoMonsters,
+                2 => Self::Missile,
+                H2_MOVE_WATER => Self::Water,
+                H2_MOVE_PHASE => Self::Phase,
+                _ => Self::Normal,
+            },
         }
     }
 
@@ -644,8 +657,10 @@ impl MoveClip {
                 continue;
             }
             if touch.solid == Solid::Trigger {
-                let classname =
-                    (collision.format() == BspFormat::Hexen2).then(|| host.classname(number));
+                let classname = match collision.format() {
+                    BspFormat::Hexen2 => Some(host.classname(number)),
+                    BspFormat::Quake => None,
+                };
                 return Err(CollisionError::TriggerInClipList(classname));
             }
             if self.mover.kind.brushes_only() && touch.solid != Solid::Bsp {
@@ -699,14 +714,17 @@ impl MoveClip {
         };
         let (to_front, to_back) = (axis.of(self.boxmaxs) > dist, axis.of(self.boxmins) < dist);
         // H2-11.4: Hexen II goes down the back first.
-        if collision.format() == BspFormat::Hexen2 {
-            if to_back {
-                self.clip_to_links(host, back)?;
+        match collision.format() {
+            BspFormat::Hexen2 => {
+                if to_back {
+                    self.clip_to_links(host, back)?;
+                }
+                if to_front {
+                    self.clip_to_links(host, front)?;
+                }
+                return Ok(());
             }
-            if to_front {
-                self.clip_to_links(host, front)?;
-            }
-            return Ok(());
+            BspFormat::Quake => {}
         }
         if to_front {
             self.clip_to_links(host, front)?;

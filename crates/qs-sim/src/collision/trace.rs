@@ -254,7 +254,10 @@ impl Mover {
         let (hull, offset) = hull_for_entity(ent, model, sets, (mins, maxs), mover)?;
         let world = sets.first();
         let game = world.map_or(BspFormat::Quake, HullSet::format);
-        let hexen2 = game == BspFormat::Hexen2;
+        let hexen2 = match game {
+            BspFormat::Hexen2 => true,
+            BspFormat::Quake => false,
+        };
         // A box is walked as the world's game walks a hull.
         let hull = hull.hull().in_game(game);
         let mut start_l = sub(start, offset);

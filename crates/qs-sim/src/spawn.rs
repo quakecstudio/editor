@@ -615,11 +615,14 @@ pub(crate) fn apply_key<H: SpawnHost>(
     }
 
     // H2-13.4: "MIDI" and "CD", in any case, set the music and are not fields.
-    if host.game() == Game::Hexen2
-        && let Some(music) = MusicKey::named(key)
-    {
-        host.set_music(music, value);
-        return Ok(());
+    match host.game() {
+        Game::Hexen2 => {
+            if let Some(music) = MusicKey::named(key) {
+                host.set_music(music, value);
+                return Ok(());
+            }
+        }
+        Game::Quake | Game::QuakeWorld => {}
     }
 
     // NET-6.8: `ent->alpha = ENTALPHA_ENCODE(Q_atof(com_token))`, whether or not a field

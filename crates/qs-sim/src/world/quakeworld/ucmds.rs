@@ -18,7 +18,7 @@ use super::userinfo::{MAX_RATE, MIN_RATE};
 use crate::World;
 use crate::builtins::SimCall;
 use crate::clients::connection::Msg;
-use crate::clients::{ClientId, ClientSlot, Download, Flood, QuakeWorldClient, Role, WHENSAID};
+use crate::clients::{ClientId, Download, Flood, Lifecycle, QuakeWorldClient, Role, WHENSAID};
 use crate::host_commands::atoi;
 use crate::messages::PRINT_HIGH;
 use crate::protocol::quakeworld::{SVC_DOWNLOAD, SVC_UPDATEPING, SVC_UPDATEPL};
@@ -69,7 +69,10 @@ impl World {
             .messages
             .clients
             .get(id)
-            .and_then(ClientSlot::quake_world)
+            .and_then(|slot| match slot.lifecycle() {
+                Lifecycle::QuakeWorld(client) => Some(&**client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            })
     }
 
     /// Client `id`'s QuakeWorld state, to change.
@@ -78,7 +81,10 @@ impl World {
             .messages
             .clients
             .get_mut(id)
-            .and_then(ClientSlot::quake_world_mut)
+            .and_then(|slot| match slot.lifecycle_mut() {
+                Lifecycle::QuakeWorld(client) => Some(&mut **client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            })
     }
 
     /// Whether client `id` is a spectator, `host_client->spectator`.
@@ -132,7 +138,10 @@ impl World {
                 .messages
                 .clients
                 .get(other)
-                .and_then(ClientSlot::quake_world)
+                .and_then(|slot| match slot.lifecycle() {
+                    Lifecycle::QuakeWorld(client) => Some(&**client),
+                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                })
             else {
                 continue;
             };

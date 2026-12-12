@@ -17,10 +17,10 @@ use qc_types::Slot;
 
 use super::{World, WorldError};
 use crate::builtins::SimCall;
-use crate::clients::{ClientId, ClientSlot, NUM_SPAWN_PARMS};
+use crate::clients::{ClientId, ClientSlot, Lifecycle, NUM_SPAWN_PARMS};
 use crate::console::Flow;
 use crate::host_commands::Words;
-use crate::world::{HostCommand, LocalConsole, SpawnParms};
+use crate::world::{HostCommand, KeptLevel, LocalConsole, SpawnParms};
 
 /// What a QuakeWorld server keeps over a level change besides the parms (QW-22.4): every
 /// slot of `svs.clients`, and what the world's own clients keep of their own, as id's client
@@ -103,7 +103,10 @@ impl World {
                 .messages
                 .clients
                 .get_mut(id)
-                .and_then(ClientSlot::quake_world_mut)
+                .and_then(|slot| match slot.lifecycle_mut() {
+                    Lifecycle::QuakeWorld(client) => Some(&mut **client),
+                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                })
                 .filter(|state| state.connection.is_spawned())
             else {
                 clients.push(None);
@@ -129,7 +132,7 @@ impl World {
         Ok(SpawnParms {
             serverflags,
             clients,
-            quakeworld: Some(Box::new(kept)),
+            kept: KeptLevel::QuakeWorld(Some(Box::new(kept))),
         })
     }
 

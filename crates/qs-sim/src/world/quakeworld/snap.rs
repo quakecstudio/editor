@@ -14,7 +14,7 @@ use qc_progs::Progs;
 use super::{STOPUL_BYTES, World, WorldError};
 use crate::builtins::SimCall;
 use crate::clients::connection::Msg;
-use crate::clients::{ClientId, Role};
+use crate::clients::{ClientId, Lifecycle, Role};
 use crate::host_commands::{Words, atoi};
 use crate::messages::PRINT_HIGH;
 use crate::protocol::quakeworld::SVC_STUFFTEXT;
@@ -48,7 +48,10 @@ impl World {
             .messages
             .clients
             .iter()
-            .filter_map(|(_, slot)| slot.quake_world())
+            .filter_map(|(_, slot)| match slot.lifecycle() {
+                Lifecycle::QuakeWorld(client) => Some(&**client),
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+            })
             .filter(|state| state.connection.is_active() && state.role == Role::Player)
             .map(|state| state.userid)
             .collect();
@@ -68,9 +71,12 @@ impl World {
             .clients
             .iter()
             .find_map(|(id, slot)| {
-                slot.quake_world()
-                    .filter(|state| state.connection.is_in_use() && state.userid == uid)
-                    .map(|_| id)
+                match slot.lifecycle() {
+                    Lifecycle::QuakeWorld(client) => Some(&**client),
+                    Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => None,
+                }
+                .filter(|state| state.connection.is_in_use() && state.userid == uid)
+                .map(|_| id)
             });
         let Some(id) = found else {
             self.print("userid not found\n");

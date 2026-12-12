@@ -8,7 +8,11 @@ ways the seam could be drawn. It changes no code; the choice goes to Justin as
 
 It describes `main` at d881c3ba (2026-12-11). Since then ADR-0033's work has changed the code
 it counts: `Client`'s two `Option`s are one `GameState` enum (L-130), so the client-state
-sites and the `hexen2_state()` and `quake_world_state()` accessors below are gone.
+sites and the `hexen2_state()` and `quake_world_state()` accessors below are gone. qs-sim
+branches on a game only through `match`es naming every game (L-131): its comparisons are
+`match`es, a client slot's state is read through `match slot.lifecycle()`, the slot's
+`hexen2()`, `hexen2_mut()`, `quake_world()` and `quake_world_mut()` are test-only, and
+`SpawnParms.quakeworld` is `KeptLevel`, one variant per game.
 `python3 scripts/game-seam.py --rows` lists the sites as they are now.
 
 ## What it found

@@ -49,6 +49,7 @@ GAME_TYPES = {
     ("qs-sim", "Inhibit"): "rule",
     ("qs-sim", "ParseRules"): "rule",
     ("qs-sim", "Lifecycle"): "rule",
+    ("qs-sim", "KeptLevel"): "rule",
     ("qs-sim", "SwimScale"): "rule",
     ("qs-sim", "ProtocolVersion"): "rule",
     ("qs-client", "RefdefBounds"): "look",
@@ -106,7 +107,6 @@ ACCESSORS = {
 # crate or one that depends on it uses the read as an `Option` (an `Option` method after it,
 # or `Some(..) =` before it).
 OPTION_FIELDS = {
-    ("qs-sim", "SpawnParms"): ("quakeworld",),
     ("qs-bots", "Body"): ("hexen2",),
 }
 OPTION_USE_AFTER = re.compile(
