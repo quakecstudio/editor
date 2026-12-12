@@ -25,7 +25,6 @@ use qs_sim::ClientCommand;
 
 use crate::AXES;
 use crate::Error;
-use crate::args::GameDefinition;
 use crate::demos::Connection;
 use crate::screenshot::Frame;
 use crate::seats::{LocalPlayer, Loopback, SeatError};
@@ -264,10 +263,10 @@ impl HostAction {
     /// `Host_Map_f`'s "`key_dest = key_game; // remove console or menu`", and under
     /// `definition` Hexen II `Host_Loadgame_f`'s "`Key_SetDest (key_game); // remove console
     /// or menu`" (H2-27.11).
-    pub(crate) fn removes_console(&self, definition: GameDefinition) -> bool {
+    pub(crate) fn removes_console(&self, definition: qc_progs::Game) -> bool {
         match self {
             Self::Level(next) => next.connection == Connection::New,
-            Self::Load(_) => definition == GameDefinition::Hexen2,
+            Self::Load(_) => definition == qc_progs::Game::Hexen2,
             Self::Spawned(_) | Self::Save(_) | Self::Quit => false,
         }
     }

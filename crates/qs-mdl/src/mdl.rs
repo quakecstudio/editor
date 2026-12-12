@@ -604,6 +604,17 @@ pub enum MdlRules {
     Hexen2,
 }
 
+impl From<qc_progs::Game> for MdlRules {
+    /// The loader `game`'s engine reads models with: uHexen2's for Hexen II (H2-10.9), id's
+    /// for Quake and QuakeWorld.
+    fn from(game: qc_progs::Game) -> Self {
+        match game {
+            qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => Self::Quake,
+            qc_progs::Game::Hexen2 => Self::Hexen2,
+        }
+    }
+}
+
 impl MdlRules {
     /// Whether `numframes` is checked with the header, before the skins, as both of uHexen2's
     /// loaders do, rather than after the triangles, as id's does (MDL-1.4, H2-10.9).

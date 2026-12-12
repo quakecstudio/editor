@@ -20,7 +20,7 @@ use super::{
     Audio, BgmType, CdImage, Device, ExtMusic, MusicFiles, MusicPlace, NoMusic, Playing, Queue,
     RootMusic, TrackFile, seconds_of_samples,
 };
-use crate::args::GameDefinition;
+use qc_progs::Game;
 use qs_bsp::PathId;
 
 fn queue(most: usize) -> Queue {
@@ -514,16 +514,16 @@ fn hexen2_reads_the_install_root_music() {
     let dir = std::env::temp_dir().join(format!("quakec-engine-root-music-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("music")).unwrap();
     std::fs::write(dir.join("music").join("Track02.ogg"), TONE).unwrap();
-    let root = RootMusic::open(GameDefinition::Hexen2, &dir).unwrap();
+    let root = RootMusic::open(Game::Hexen2, &dir).unwrap();
     assert_eq!(root.read("music/track02.ogg").as_deref(), Some(TONE));
     assert_eq!(root.read("music/TRACK02.OGG").as_deref(), Some(TONE));
     assert!(root.read("music/track03.ogg").is_none());
     assert!(root.read("sound/track02.ogg").is_none());
     assert!(root.read("musictrack02.ogg").is_none());
-    for other in [GameDefinition::Quake, GameDefinition::QuakeWorld] {
+    for other in [Game::Quake, Game::QuakeWorld] {
         assert!(RootMusic::open(other, &dir).is_none());
     }
-    assert!(RootMusic::open(GameDefinition::Hexen2, &dir.join("missing")).is_none());
+    assert!(RootMusic::open(Game::Hexen2, &dir.join("missing")).is_none());
     std::fs::remove_dir_all(&dir).ok();
 }
 

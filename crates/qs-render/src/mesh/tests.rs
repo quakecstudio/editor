@@ -1730,3 +1730,29 @@ fn hexen2_blends_two_liquids() {
     assert!(!Surface::Lit.drawn_as(Surface::Sky));
     assert!(Surface::Sky.drawn_as(Surface::Sky));
 }
+
+// spec H2-22.13: Quake's colours 224 to 255 glow, QuakeWorld's too, and none of Hexen II's
+#[test]
+fn each_game_has_its_own_glowing_colours() {
+    use super::GlowingColours;
+    assert_eq!(
+        GlowingColours::from(qc_progs::Game::Quake),
+        GlowingColours::Quake
+    );
+    assert_eq!(
+        GlowingColours::from(qc_progs::Game::QuakeWorld),
+        GlowingColours::Quake
+    );
+    assert_eq!(
+        GlowingColours::from(qc_progs::Game::Hexen2),
+        GlowingColours::None
+    );
+}
+
+// spec H2-22.14: Quake and QuakeWorld blend every liquid, Hexen II only its two
+#[test]
+fn each_game_blends_its_own_liquids() {
+    assert_eq!(Liquids::from(qc_progs::Game::Quake), Liquids::Quake);
+    assert_eq!(Liquids::from(qc_progs::Game::QuakeWorld), Liquids::Quake);
+    assert_eq!(Liquids::from(qc_progs::Game::Hexen2), Liquids::Hexen2);
+}

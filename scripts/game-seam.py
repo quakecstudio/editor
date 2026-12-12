@@ -71,7 +71,6 @@ GAME_TYPES = {
     ("qs-render", "Liquids"): "look",
     ("qs-render", "Glyphs"): "look",
     ("qs-render", "Look"): "look",
-    ("qs-game", "GameDefinition"): "choice",
     ("qs-game", "LookArg"): "choice",
     ("qs-game", "Played"): "choice",
     ("qs-game", "EntSearch"): "choice",

@@ -13,6 +13,8 @@ use std::io::Write as _;
 use std::time::Instant;
 
 use eframe::egui;
+
+use crate::args::HostGame;
 use eframe::egui_wgpu::{self, wgpu};
 use qs_client::{
     CLIENT_SIGNONS, CON_TEXTSIZE, CON_TEXTSIZE_QUAKESPASM, Client, Connection, Console,

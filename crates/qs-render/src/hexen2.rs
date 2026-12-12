@@ -97,6 +97,17 @@ pub enum ModelGame {
     Hexen2,
 }
 
+impl From<qc_progs::Game> for ModelGame {
+    /// Whose models `game` draws: Hexen II's for Hexen II (H2-22.7), Quake's for Quake and
+    /// QuakeWorld.
+    fn from(game: qc_progs::Game) -> Self {
+        match game {
+            qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => Self::Quake,
+            qc_progs::Game::Hexen2 => Self::Hexen2,
+        }
+    }
+}
+
 /// How an alias entity is turned (H2-22.8).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Turn {

@@ -840,3 +840,11 @@ fn hexen2_bounds_of_no_vertex_are_the_start_widened() {
         )
     );
 }
+
+// spec H2-10.9: Hexen II reads models with uHexen2's loader, Quake and QuakeWorld with id's
+#[test]
+fn each_game_reads_models_by_its_own_rules() {
+    assert_eq!(MdlRules::from(qc_progs::Game::Quake), MdlRules::Quake);
+    assert_eq!(MdlRules::from(qc_progs::Game::QuakeWorld), MdlRules::Quake);
+    assert_eq!(MdlRules::from(qc_progs::Game::Hexen2), MdlRules::Hexen2);
+}

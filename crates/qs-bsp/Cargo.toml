@@ -9,6 +9,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The game a map is read for (ADR-0033): `From<Game>` for `BspFormat`.
+qc-progs = { workspace = true }
 qs-bytes = { workspace = true }
 qs-wad = { workspace = true }
 # QuakeSpasm's loading warnings (BSP-20.4).

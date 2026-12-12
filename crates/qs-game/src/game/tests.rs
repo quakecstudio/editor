@@ -1930,24 +1930,23 @@ fn a_breakpoint_outside_the_spawn_functions_loads_the_level_at_once() {
 // spec H2-26.1: a new windowed Hexen II host runs exec hexen.rc
 #[test]
 fn only_a_new_windowed_host_runs_its_startup_script() {
-    use crate::args::GameDefinition;
     use crate::load::{Start, Startup};
     let (game, _) = game();
     let host = game.world().host_state();
     assert_eq!(
-        Start::New(Startup::Script).host_and_startup(GameDefinition::Quake),
+        Start::New(Startup::Script).host_and_startup(qc_progs::Game::Quake),
         (None, b"exec quake.rc".to_vec())
     );
     assert_eq!(
-        Start::New(Startup::Script).host_and_startup(GameDefinition::Hexen2),
+        Start::New(Startup::Script).host_and_startup(qc_progs::Game::Hexen2),
         (None, b"exec hexen.rc".to_vec())
     );
     assert_eq!(
-        Start::New(Startup::Bare).host_and_startup(GameDefinition::Quake),
+        Start::New(Startup::Bare).host_and_startup(qc_progs::Game::Quake),
         (None, Vec::new())
     );
     assert_eq!(
-        Start::Kept(Box::new(host.clone())).host_and_startup(GameDefinition::Quake),
+        Start::Kept(Box::new(host.clone())).host_and_startup(qc_progs::Game::Quake),
         (Some(host), Vec::new())
     );
 }
@@ -2126,7 +2125,6 @@ fn with_no_server_the_level_commands_are_refused() {
 // spec H2-27.11: Hexen II's `Host_Loadgame_f` removes the console or the menu
 #[test]
 fn map_takes_the_keys_from_the_console() {
-    use crate::args::GameDefinition;
     let (mut host, _) = game();
     let mut action = |line: &str| {
         host.type_console(line.as_bytes());
@@ -2135,13 +2133,13 @@ fn map_takes_the_keys_from_the_console() {
     let map = action("map other");
     let changelevel = action("changelevel other");
     let load = action("load s0");
-    for definition in [GameDefinition::Quake, GameDefinition::Hexen2] {
+    for definition in [qc_progs::Game::Quake, qc_progs::Game::Hexen2] {
         assert!(map.removes_console(definition));
         assert!(!changelevel.removes_console(definition));
     }
-    assert!(!load.removes_console(GameDefinition::Quake));
-    assert!(load.removes_console(GameDefinition::Hexen2));
-    assert!(!HostAction::Quit.removes_console(GameDefinition::Hexen2));
+    assert!(!load.removes_console(qc_progs::Game::Quake));
+    assert!(load.removes_console(qc_progs::Game::Hexen2));
+    assert!(!HostAction::Quit.removes_console(qc_progs::Game::Hexen2));
 }
 
 // spec EDICT-8.10: an empty classname is not freed as classless: the engine calls function 0 for

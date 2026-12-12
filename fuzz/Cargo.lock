@@ -486,6 +486,7 @@ dependencies = [
 name = "qs-bsp"
 version = "2026.12.1"
 dependencies = [
+ "qc-progs",
  "qs-bytes",
  "qs-wad",
  "tracing",
@@ -573,6 +574,7 @@ name = "qs-mdl"
 version = "2026.12.1"
 dependencies = [
  "miniz_oxide",
+ "qc-progs",
  "qs-bytes",
 ]
 

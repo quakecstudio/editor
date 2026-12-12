@@ -41,7 +41,7 @@ use qs_wad::{MapWad, QPic};
 
 use crate::AXES;
 use crate::Error;
-use crate::args::{Args, GameDefinition, Show};
+use crate::args::{Args, HostGame, Show};
 use crate::audio::{Audio, CdImage, Device, MusicFiles, MusicPlace, NoMusic, RootMusic};
 use crate::demos::{Connection, Demos, Level};
 use crate::game::{Game, HeldSpawn, HostAction, NextLevel, Reporting};
@@ -409,11 +409,7 @@ impl Describer {
         map: &Bsp<'_>,
     ) -> Result<(), Error> {
         // H2-22.7: Hexen II's models upload their skins by their flags.
-        play.model_game = if client.hexen2_state().is_some() {
-            ModelGame::Hexen2
-        } else {
-            ModelGame::Quake
-        };
+        play.model_game = ModelGame::from(client.progs_game());
         play.load_models(client.model_names(), &*self.read, &*self.rank)
             .map_err(|e| Error::Load(e.to_string()))?;
         // QW-14.13: the prediction clips against the level's brush models, `*n` the map's own
@@ -541,6 +537,20 @@ pub(crate) enum EntSearch {
     QuakeSpasm,
     /// uHexen2's: `<map>.ent` alone, its name a developer line (H2-10.4).
     Hexen2,
+    /// QuakeWorld's: none, the entity lump alone.
+    Lump,
+}
+
+impl From<qc_progs::Game> for EntSearch {
+    /// Whose search `game`'s server makes: QuakeSpasm's for Quake (BSP-19.1), uHexen2's for
+    /// Hexen II (H2-10.4), and none for QuakeWorld.
+    fn from(game: qc_progs::Game) -> Self {
+        match game {
+            qc_progs::Game::Quake => Self::QuakeSpasm,
+            qc_progs::Game::QuakeWorld => Self::Lump,
+            qc_progs::Game::Hexen2 => Self::Hexen2,
+        }
+    }
 }
 
 impl EntSearch {
@@ -549,15 +559,16 @@ impl EntSearch {
         match self {
             Self::QuakeSpasm => ent_file_names(bsp_name, lump).to_vec(),
             Self::Hexen2 => vec![companion_name(bsp_name, BSP_ENT_EXTENSION)],
+            Self::Lump => Vec::new(),
         }
     }
 
     /// How it prints each name it tries: QuakeSpasm's `Con_DPrintf2`, uHexen2's
-    /// `Con_DPrintf`.
+    /// `Con_DPrintf`; the lump alone tries none.
     const fn trying(self) -> ConsolePrint {
         match self {
             Self::QuakeSpasm => ConsolePrint::Verbose,
-            Self::Hexen2 => ConsolePrint::Developer,
+            Self::Hexen2 | Self::Lump => ConsolePrint::Developer,
         }
     }
 }
@@ -982,7 +993,7 @@ impl Args {
         host: Option<&HostState>,
         startup: &mut Vec<u8>,
     ) -> Option<String> {
-        if self.definition != GameDefinition::QuakeWorld {
+        if self.definition != qc_progs::Game::QuakeWorld {
             return None;
         }
         if let Some(host) = host {
@@ -997,7 +1008,7 @@ impl Args {
     /// startup text, so its console warns of what it cannot run from then on (QW-15.11); a
     /// kept host's setting stands, and Quake has none.
     fn warn_after_startup(&self, host: Option<&HostState>, startup: &mut Vec<u8>) {
-        if host.is_none() && self.definition == GameDefinition::QuakeWorld {
+        if host.is_none() && self.definition == qc_progs::Game::QuakeWorld {
             startup.extend_from_slice(WARNCMD_ON);
         }
     }
@@ -1011,7 +1022,7 @@ impl Args {
             .last()
             .map(String::as_str)
             .filter(|dir| ![FS_GAMENAME, QW_GAMENAME].contains(dir));
-        self.definition == GameDefinition::QuakeWorld && left != read_through
+        self.definition == qc_progs::Game::QuakeWorld && left != read_through
     }
 
     /// `com_basedir`: `-basedir`'s, or the current directory, `.` (QW-15.3).
@@ -1044,8 +1055,8 @@ impl Args {
     pub(crate) fn first_level(&self) -> (&str, Opening) {
         match (&self.map, self.definition) {
             (Some(map), _) => (map, Opening::Level),
-            (None, GameDefinition::Hexen2) => (HEXEN2_MENU_MAP, Opening::Menu),
-            (None, GameDefinition::Quake | GameDefinition::QuakeWorld) => {
+            (None, qc_progs::Game::Hexen2) => (HEXEN2_MENU_MAP, Opening::Menu),
+            (None, qc_progs::Game::Quake | qc_progs::Game::QuakeWorld) => {
                 (START_MAP, Opening::Level)
             }
         }
@@ -1132,7 +1143,7 @@ impl Args {
             .and_then(|values| <[f32; 4]>::try_from(values).ok());
         let look = self
             .look
-            .map_or_else(|| self.definition.look(), crate::LookArg::look);
+            .map_or_else(|| Look::default_for(self.definition), crate::LookArg::look);
         let gamma = self.gamma.unwrap_or_else(|| look.gamma());
         let ends_on_stop = host.ends_on_stop();
         let (mut host, mut startup) = host.host_and_startup(self.definition);
@@ -1155,11 +1166,11 @@ impl Args {
         // `data1` and the mission pack; else Quake's.
         let open = || -> Result<Vfs<StdFs>, Error> {
             match self.definition {
-                GameDefinition::Quake => Vfs::new(StdFs, &engine, "."),
-                GameDefinition::QuakeWorld => {
+                qc_progs::Game::Quake => Vfs::new(StdFs, &engine, "."),
+                qc_progs::Game::QuakeWorld => {
                     Vfs::quake_world(StdFs, &engine, ".", gamedir.as_deref())
                 }
-                GameDefinition::Hexen2 => Vfs::hexen2(StdFs, &engine, "."),
+                qc_progs::Game::Hexen2 => Vfs::hexen2(StdFs, &engine, "."),
             }
             .map_err(|e| Error::Load(format!("{e:?}")))
         };
@@ -1177,11 +1188,11 @@ impl Args {
         let palette = Palette::read(&read("gfx/palette.lmp")?)
             .map_err(|e| Error::Load(e.to_string()))?
             .with_gamma(gamma)
-            .with_glowing(self.definition.glowing_colours());
+            .with_glowing(self.definition.into());
         let name = format!("maps/{map}.bsp");
         let bytes = read(&name)?;
         // H2-10.1: Hexen II's maps are BSP29 with eight hulls in each model.
-        let format = self.definition.bsp_format();
+        let format = qs_bsp::BspFormat::from(self.definition);
         let bsp = Bsp::read_format(&bytes, BspLoader::default(), format, &[])
             .map_err(|e| Error::Load(e.message(&name)))?;
         // QW-13.8: the map's `checksum2`, which a QuakeWorld client sends with `prespawn`.
@@ -1189,18 +1200,18 @@ impl Args {
         // QW-1.1: QuakeWorld's server reads `qwprogs.dat`, and `progs.dat` without one; H2-2.4:
         // Hexen II's the one `maplist.txt` names for the map.
         let progs_name = match self.definition {
-            GameDefinition::QuakeWorld if vfs.find(b"qwprogs.dat").is_some() => {
+            qc_progs::Game::QuakeWorld if vfs.find(b"qwprogs.dat").is_some() => {
                 "qwprogs.dat".to_owned()
             }
-            GameDefinition::Quake | GameDefinition::QuakeWorld => "progs.dat".to_owned(),
-            GameDefinition::Hexen2 => vfs.hexen2_progs(&map),
+            qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => "progs.dat".to_owned(),
+            qc_progs::Game::Hexen2 => vfs.hexen2_progs(&map),
         };
         let progs_name = progs_name.as_str();
         let mut progs_bytes = read(progs_name)?;
         // RRE-4.1: QuakeSpasm gives the rerelease's named functions their builtins as it loads the
         // progs, and RRE-4.2 its table then runs to 92.
         let builtins = patch_builtins(&mut progs_bytes);
-        let progs = Progs::read_with(&progs_bytes, ReadOptions::of(self.progs_game()))
+        let progs = Progs::read_with(&progs_bytes, ReadOptions::of(self.definition))
             .map_err(|e| Error::Load(format!("{progs_name}: {e}")))?;
         // The world reads the other models the progs precaches, such as the health boxes, from the
         // same search path; so do the client and the renderer.
@@ -1245,29 +1256,19 @@ impl Args {
             read: reader()?,
             rank: ranker()?,
             path_ids: vfs.path_ids(),
-            rules: match self.definition {
-                GameDefinition::Hexen2 => MdlRules::Hexen2,
-                GameDefinition::Quake | GameDefinition::QuakeWorld => MdlRules::Quake,
-            },
-            liquids: self.definition.liquids(),
+            rules: MdlRules::from(self.definition),
+            liquids: Liquids::from(self.definition),
         };
         // BSP-19.1: Quake's server spawns from the `.ent` file QuakeSpasm finds, H2-10.4:
         // Hexen II's from uHexen2's, and QuakeWorld's from the lump.
-        let ent_file = match self.definition {
-            GameDefinition::Quake => {
-                Some(describer.external_entities(EntSearch::QuakeSpasm, &name, bsp.entity_lump))
-            }
-            GameDefinition::Hexen2 => {
-                Some(describer.external_entities(EntSearch::Hexen2, &name, bsp.entity_lump))
-            }
-            GameDefinition::QuakeWorld => None,
-        };
-        let (external_entities, ent_printed) =
-            ent_file.map_or_default(|file| (file.text, file.printed));
+        let EntFile {
+            text: external_entities,
+            printed: ent_printed,
+        } = describer.external_entities(EntSearch::from(self.definition), &name, bsp.entity_lump);
         // H2-6.1: only Hexen II's server loads strings.txt, and fails without a line of it.
         let host_strings = match self.definition {
-            GameDefinition::Quake | GameDefinition::QuakeWorld => HostStrings::default(),
-            GameDefinition::Hexen2 => {
+            qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => HostStrings::default(),
+            qc_progs::Game::Hexen2 => {
                 let bytes = vfs
                     .load(HEXEN2_STRINGS.as_bytes())
                     .ok()
@@ -1349,7 +1350,7 @@ impl Args {
         // leaves while `external_vis` is set, before its entities spawn (BSP-26.5).
         let mut vis_printed = Vec::new();
         let mut vis_file = None;
-        if self.definition == GameDefinition::Quake
+        if self.definition == qc_progs::Game::Quake
             && bsp.version == BspVersion::Bsp29
             && world.setting("external_vis").is_some_and(|on| on != 0.0)
         {
@@ -1560,7 +1561,7 @@ impl Args {
         };
         let mut audio = Audio::open(Box::new(move |name: &str| sounds(name)), output, cd, music);
         // H2-18.16: only Hexen II plays MIDI songs, on the SoundFont read while the map loads.
-        if self.definition == GameDefinition::Hexen2
+        if self.definition == qc_progs::Game::Hexen2
             && let Err(error) = qs_sound::MidiStream::prepare()
         {
             tracing::debug!(%error, "the SoundFont is read with the first song");
@@ -1725,8 +1726,8 @@ impl Args {
         core::array::from_fn(|n| {
             let file = match self.definition {
                 // H2-27.7: Hexen II's `M_ScanSaves` reads `s<n>/info.dat`.
-                GameDefinition::Hexen2 => dir.join(format!("s{n}")).join(HEXEN2_INFO),
-                GameDefinition::Quake | GameDefinition::QuakeWorld => dir.join(format!("s{n}.sav")),
+                qc_progs::Game::Hexen2 => dir.join(format!("s{n}")).join(HEXEN2_INFO),
+                qc_progs::Game::Quake | qc_progs::Game::QuakeWorld => dir.join(format!("s{n}.sav")),
             };
             std::fs::read(file).ok()
         })
@@ -1811,7 +1812,7 @@ impl Start {
     /// it (INPUT-3.7, H2-26.1).
     pub(crate) fn host_and_startup(
         self,
-        definition: GameDefinition,
+        definition: qc_progs::Game,
     ) -> (Option<HostState>, Vec<u8>) {
         match self {
             Self::New(Startup::Script) => (None, definition.startup().to_vec()),

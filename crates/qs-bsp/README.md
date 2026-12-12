@@ -38,7 +38,7 @@ coloured light; and writes a BSP's entities back, for shipped maps with no `.map
   for a map's entry, and `Bsp::with_external_vis` to put its visibility and leaves in place
   (BSP-26).
 
-- **Layer:** L0 formats. It depends on `qs-bytes` for its reads and id's CRC, and on `qs-wad`. `qs-vfs`'s `walk` example loads
+- **Layer:** L0 formats. It depends on `qs-bytes` for its reads and id's CRC, on `qs-wad`, and on `qc-progs` for the game a map is read for: it reads `qc_progs::Game` and turns it into its `BspFormat` (ADR-0033). `qs-vfs`'s `walk` example loads
   every BSP and `.lit` of an install with it.
 - **Spec sections:** BSP-1 to BSP-26 in [`bsp.md`](../../docs/spec/bsp.md); WAD3-4 in
   [`wad3.md`](../../docs/spec/wad3.md); WORLD-2.1 (a point's distance from a plane,

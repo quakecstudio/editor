@@ -204,24 +204,18 @@ fn the_local_players_are_one_to_four() {
 fn quakeworld_has_its_eight_slots() {
     let args = parse(&["--definition", "quakeworld", "start"]).unwrap();
     assert_eq!(args.maxplayers().get(), 8);
-    assert_eq!(args.progs_game(), qc_progs::Game::QuakeWorld);
+    assert_eq!(args.definition, qc_progs::Game::QuakeWorld);
     let args = parse(&["--definition", "quakeworld", "-listen", "4", "start"]).unwrap();
     assert_eq!(args.maxplayers().get(), 4);
-    assert_eq!(
-        parse(&["start"]).unwrap().progs_game(),
-        qc_progs::Game::Quake
-    );
+    assert_eq!(parse(&["start"]).unwrap().definition, qc_progs::Game::Quake);
 }
 
-// spec H2-28.1: with no --look Hexen II is drawn in uHexen2's look and Quake and QuakeWorld in
-// QuakeSpasm's; --look uhexen2 chooses it for any game
+// spec H2-28.1: --look uhexen2 chooses uHexen2's look for any game; with no --look the game's
+// own is taken
 #[test]
 fn each_game_has_its_own_look() {
-    use super::{GameDefinition, LookArg};
+    use super::LookArg;
     use qs_render::Look;
-    assert_eq!(GameDefinition::Hexen2.look(), Look::Hexen2);
-    assert_eq!(GameDefinition::Quake.look(), Look::QuakeSpasm);
-    assert_eq!(GameDefinition::QuakeWorld.look(), Look::QuakeSpasm);
     let args = parse(&["--look", "uhexen2"]).unwrap();
     assert_eq!(args.look.map(LookArg::look), Some(Look::Hexen2));
     assert_eq!(parse(&[]).unwrap().look, None);
