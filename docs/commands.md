@@ -94,7 +94,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`map.budget_found`](#mapbudget_found) | Answers what map.budget found of the open map as it is now: the answer of a budget started with answer "later" once it is made, or the last answer while the map, the target and the sources have not changed since; null while one is being made, and when there is none. |
 | [`map.build_passage`](#mapbuild_passage) | Builds a passage between two doorways of the open map that face each other along x or along y, 112 wide and 128 high, with stairs where their floors differ, a light, and a door when one is asked for. |
 | [`map.build_room`](#mapbuild_room) | Builds one room of a shape of id's levels into the open map, sealed but for the doorways asked for, with its lights: a pillared hall, an eight-sided domed chamber, a hall around a pit crossed by bridges, a room on two levels, a courtyard, a cross of two aisles, a vaulted room, or an atrium with a balcony. Answers its doorways, for map.build_passage, and where things may stand. |
-| [`map.check`](#mapcheck) | Checks a .map: what id's qbsp and ericw-tools read otherwise, and its entities against the project's server QuakeC as the engine reads them: unknown classnames and keys with the closest name, values their field cannot read, and targets and targetnames nothing matches. It reads the file alone, so it says a world that names no WAD is one as id's qbsp does; map.issues and map.find_leaks say whether a texture of the open map is missing. |
+| [`map.check`](#mapcheck) | Checks a .map: what id's qbsp and ericw-tools read otherwise, and its entities against the project's server QuakeC as the engine reads them: unknown classnames and keys with the closest name, values their field cannot read, and targets and targetnames nothing matches. The open map is checked as the map view holds it, unsaved edits included. It says a world with brushes that names no WAD is one as id's qbsp does; map.issues and map.find_leaks say whether a texture of the open map is missing. |
 | [`map.choose_profile`](#mapchoose_profile) | Chooses the compile profile map.run_profile runs when given none; none given chooses Full again. |
 | [`map.compare_with_disk`](#mapcompare_with_disk) | How the open map's file, changed by another program, differs from the map being edited, entity by entity. |
 | [`map.compile`](#mapcompile) | Compiles the open map, as it is in the editor, or only a region of it, sealed, to a BSP beside it, with its portal and leak files, and reports whether it leaks and the textures its WADs lack. |
@@ -130,7 +130,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`map.open`](#mapopen) | Opens a .map in the map view, or a shipped .bsp's entities when the map has no .map source; nothing is selected. |
 | [`map.outline`](#mapoutline) | The open map's outline: the default layer and each layer, their groups and linked groups, then their entities by classname and targetname, with brush counts; with filter, only what holds the text and what is around it. |
 | [`map.paste`](#mappaste) | Adds a .map's text to the open map, its world's brushes to the world and its other entities after the map's: where the text has them, or with the middle of their floor at a point on the grid. |
-| [`map.place_entity`](#mapplace_entity) | Places a point entity of a classname at an origin in the open map, with the keys given, and selects it. |
+| [`map.place_entity`](#mapplace_entity) | Places a point entity of a classname at an origin in the open map, with the keys given, and selects it; it says when the class's box is in a solid brush there, with the nearest place out of it. |
 | [`map.place_prefab`](#mapplace_prefab) | Copies a prefab into the open map with its origin at a point on the grid: its world's brushes into the world, its other entities after the map's. |
 | [`map.play_from_here`](#mapplay_from_here) | Compiles the open map fast, with no vis and fast light, into the project's build, starts the game on it and puts the player's eye at a point, facing a way: the map view's camera (MAP-13), or with no eye the map's own player start. It answers where the player was put, the light there and the entities that stand in the dark; with start paused the game waits there with its monsters not yet awake, for a screenshot of the map as it was built. |
 | [`map.playability`](#mapplayability) | Checks that the open map can be finished, as a player moves through it compiled: walking, falling, swimming, riding lifts and teleporters, opening doors with keys, buttons and triggers, and jumping (or with moves "generator", no jump). Answers whether an exit is reached from the player start, each key, weapon, item and secret never reached, each place from which the exit can no longer be reached, with a point inside it, and each entity whose class the check does not follow. Its findings join map.issues until the map changes. With answer "later" it answers null at once and searches on its own thread; map.playability_found gives the answer. |
@@ -5143,7 +5143,7 @@ Parameters:
 
 ## `map.check`
 
-Checks a .map: what id's qbsp and ericw-tools read otherwise, and its entities against the project's server QuakeC as the engine reads them: unknown classnames and keys with the closest name, values their field cannot read, and targets and targetnames nothing matches. It reads the file alone, so it says a world that names no WAD is one as id's qbsp does; map.issues and map.find_leaks say whether a texture of the open map is missing.
+Checks a .map: what id's qbsp and ericw-tools read otherwise, and its entities against the project's server QuakeC as the engine reads them: unknown classnames and keys with the closest name, values their field cannot read, and targets and targetnames nothing matches. The open map is checked as the map view holds it, unsaved edits included. It says a world with brushes that names no WAD is one as id's qbsp does; map.issues and map.find_leaks say whether a texture of the open map is missing.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -7031,7 +7031,7 @@ Parameters:
 
 ## `map.place_entity`
 
-Places a point entity of a classname at an origin in the open map, with the keys given, and selects it.
+Places a point entity of a classname at an origin in the open map, with the keys given, and selects it; it says when the class's box is in a solid brush there, with the nearest place out of it.
 
 Needs an open map: open or create a map (map.open, map.new).
 

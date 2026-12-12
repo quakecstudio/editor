@@ -925,6 +925,8 @@ pub enum WorkbenchError {
         /// The files with unsaved changes, in path order.
         paths: Vec<PathBuf>,
     },
+    /// The open map's world has no brushes, so there is no level to compile (L-137).
+    NoWorldBrushes,
     /// The open map is a BSP with no `.map` source, so there is nothing to compile (P6-13).
     NoMapSource {
         /// The BSP.
@@ -1078,6 +1080,7 @@ impl fmt::Display for WorkbenchError {
                     names.join(", ")
                 )
             }
+            Self::NoWorldBrushes => f.write_str(qs_map_edit::NO_WORLD_BRUSHES),
             Self::NoMapSource { path } => {
                 write!(
                     f,
@@ -1158,7 +1161,9 @@ impl Error for WorkbenchError {
             | Self::NotBuilt => None,
             Self::Wad { error, .. } => Some(error),
             Self::WadWrite { error, .. } => Some(error),
-            Self::NoMapSource { .. } | Self::UnsavedChanges { .. } => None,
+            Self::NoMapSource { .. } | Self::UnsavedChanges { .. } | Self::NoWorldBrushes => {
+                None
+            }
             Self::ProfilesRead { error, .. } => Some(error),
             Self::ProfilesParse { error, .. } => Some(error),
             Self::PortalFile { error, .. } => Some(error),

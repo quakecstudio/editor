@@ -9,7 +9,8 @@ is id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73 `qcc/v101qc/
 (`SelectSpawnPoint`, `PutClientInServer`), `triggers.qc` (`spawn_tdeath`, `tdeath_touch`) and
 `defs.qc` (`VEC_HULL_MIN`, `VEC_HULL_MAX`); the engine is id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d
 `WinQuake/world.c` (`SV_LinkEdict`, `SV_TouchLinks`). Implemented by `qs-workbench`
-(`map_starts.rs`), for `map.issues`.
+(`map_starts.rs`), for `map.issues`, and `qs-map-edit` (`solid.rs`), for the solid brushes and
+`map.place_entity`.
 
 ## START-1 Where a player spawns
 
@@ -86,3 +87,21 @@ is id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73 `qcc/v101qc/
   it where a player stands and telefrags none of the group.
 - **START-3.5** A player stands at a place when a solid brush shares a volume with the 16 units
   below its box's bottom.
+
+## START-4 An entity in solid
+
+**Source:** this project's design, from START-3.3. The class's box is the size its
+`/*QUAKED*/` comment gives (MAP-8), which is the box the map editor draws; the game's own box
+is the one its spawn function sets.
+
+### Behaviour
+
+- **START-4.1** A point entity that is not a start (START-3.3), whose class has a box, is in
+  solid when that box placed at its origin shares a volume with a solid brush (START-3.3); boxes
+  that only touch share none. Each such entity is an issue, and `map.place_entity` says so in its
+  answer (`in_solid`) for the entity it places, start or not. An entity whose class has no box,
+  or that has brushes, is not checked.
+- **START-4.2** The way out of solid is the nearest height within 64 units, above first, a unit
+  at a time, where the box shares no volume with a solid brush, else the first of START-3.2's
+  eight places 64 units away where it shares none; there is none when no such place is free. The
+  issue's fix moves the entity there, and `map.place_entity`'s answer gives it as `free`.

@@ -10,8 +10,13 @@
 //! - a start whose player box is in a solid brush: the player is stuck there;
 //! - two starts of one group close enough that `spawn_tdeath` reaches across: one telefrags
 //!   the other.
+//!
+//! And any other point entity whose class's box is in a solid brush (START-4), stuck there.
 
-use qs_map::{Brush, Entity, MapFile};
+use std::collections::HashMap;
+
+use qs_map::{Entity, MapFile};
+use qs_map_edit::solid::{ASIDE, BoxSize, ROOM_SEARCH, STEP_ASIDE, Solids};
 use qs_map_edit::{EntityIndex, EntityProblem, QuickFix};
 
 use crate::{GameMode, GameOptions};
@@ -32,32 +37,8 @@ const TDEATH_GROW: f64 = 1.0;
 /// How much bigger than its box `SV_LinkEdict` links an entity that is not an item
 /// (START-2.2).
 const LINK_GROW: f64 = 1.0;
-/// How far up a start in solid is looked for room, then down, a unit at a time (START-3.3).
-const ROOM_SEARCH: u8 = 64;
-/// How far from a start another place for it is looked for, in each of eight directions
-/// (START-3.2).
-const STEP_ASIDE: f64 = 64.0;
 /// How far below its feet a player's place must have a floor (START-3.5).
 const FLOOR_REACH: f64 = 16.0;
-/// The eight directions a place beside a start is looked for in (START-3.2).
-const ASIDE: [[f64; 2]; 8] = [
-    [1.0, 0.0],
-    [-1.0, 0.0],
-    [0.0, 1.0],
-    [0.0, -1.0],
-    [1.0, 1.0],
-    [-1.0, 1.0],
-    [1.0, -1.0],
-    [-1.0, -1.0],
-];
-/// The brush entities whose brushes are not solid to a player: `func_illusionary` and the
-/// extended dialect's `func_detail_illusionary` (START-3.3).
-const NOT_SOLID: [&[u8]; 2] = [b"func_illusionary", b"func_detail_illusionary"];
-/// The classname prefix of the brush entities whose brushes are solid, `func_group` and
-/// `func_detail` among them (START-3.3).
-const SOLID_PREFIX: &[u8] = b"func_";
-/// The axes of a player's box.
-const BOX_AXES: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 /// The entities a player spawns at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,108 +147,10 @@ fn telefrag_reach() -> [f64; 2] {
     [hx - lx + grown, hz - lz + grown]
 }
 
-/// A box's eight corners.
-fn corners([lo, hi]: [[f64; 3]; 2]) -> [[f64; 3]; 8] {
-    let [lx, ly, lz] = lo;
-    let [hx, hy, hz] = hi;
-    [
-        [lx, ly, lz],
-        [hx, ly, lz],
-        [lx, hy, lz],
-        [hx, hy, lz],
-        [lx, ly, hz],
-        [hx, ly, hz],
-        [lx, hy, hz],
-        [hx, hy, hz],
-    ]
-}
-
-fn dot([a, b, c]: [f64; 3], [x, y, z]: [f64; 3]) -> f64 {
-    a * x + b * y + c * z
-}
-
-/// The least and greatest of `points` along `axis`.
-fn span(points: &[[f64; 3]], axis: [f64; 3]) -> [f64; 2] {
-    points
-        .iter()
-        .map(|&point| dot(point, axis))
-        .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], at| {
-            [lo.min(at), hi.max(at)]
-        })
-}
-
-/// A solid brush (START-3.3): its corners, and the axes a box is apart from it along when it
-/// is: the box's, the brush's faces' normals and each brush edge crossed with each box axis.
-struct Solid {
-    corners: Vec<[f64; 3]>,
-    axes: Vec<[f64; 3]>,
-}
-
-impl Solid {
-    /// `brush` as a player's box meets it: none for one with no volume, or a liquid, whose
-    /// faces' textures all start with `*`.
-    fn of(brush: &Brush) -> Option<Self> {
-        if !brush.is_valid()
-            || brush
-                .faces
-                .iter()
-                .all(|face| face.texture().starts_with(b"*"))
-        {
-            return None;
-        }
-        let corners = brush.vertices();
-        if corners.is_empty() {
-            return None;
-        }
-        let mut axes: Vec<[f64; 3]> = BOX_AXES.to_vec();
-        axes.extend(
-            brush
-                .faces
-                .iter()
-                .filter_map(qs_map::Face::plane)
-                .map(|plane| plane.normal),
-        );
-        for polygon in brush.polygons() {
-            let next = polygon.iter().cycle().skip(1);
-            for (&[fx, fy, fz], &[tx, ty, tz]) in polygon.iter().zip(next) {
-                let [ex, ey, ez] = [tx - fx, ty - fy, tz - fz];
-                for [ax, ay, az] in BOX_AXES {
-                    let cross = [ey * az - ez * ay, ez * ax - ex * az, ex * ay - ey * ax];
-                    if dot(cross, cross) > f64::EPSILON {
-                        axes.push(cross);
-                    }
-                }
-            }
-        }
-        Some(Self { corners, axes })
-    }
-
-    /// Whether `area`, a box, shares a volume with the brush: along no axis are the two apart
-    /// or only touching.
-    fn holds(&self, area: [[f64; 3]; 2]) -> bool {
-        let area = corners(area);
-        self.axes.iter().all(|&axis| {
-            let [a_lo, a_hi] = span(&self.corners, axis);
-            let [b_lo, b_hi] = span(&area, axis);
-            a_lo < b_hi && b_lo < a_hi
-        })
-    }
-}
-
-/// Whether `entity`'s brushes are solid to a player: the world's and a `func_` brush
-/// entity's, but for the illusionary ones (START-3.3).
-fn solid_entity(entity: &Entity) -> bool {
-    let Some(classname) = entity.classname() else {
-        return false;
-    };
-    classname == b"worldspawn"
-        || (classname.starts_with(SOLID_PREFIX) && !NOT_SOLID.contains(&classname))
-}
-
 /// What a check reads of the map: its starts and its solid brushes.
 struct Starts {
     starts: Vec<Start>,
-    solids: Vec<Solid>,
+    solids: Solids,
 }
 
 impl Starts {
@@ -286,14 +169,10 @@ impl Starts {
                 })
             })
             .collect();
-        let solids = map
-            .entities
-            .iter()
-            .filter(|entity| solid_entity(entity))
-            .flat_map(Entity::brushes)
-            .filter_map(Solid::of)
-            .collect();
-        Self { starts, solids }
+        Self {
+            starts,
+            solids: Solids::of(map),
+        }
     }
 
     fn of_class(&self, class: StartClass) -> impl Iterator<Item = &Start> {
@@ -324,7 +203,7 @@ impl Starts {
     /// Whether a player at `origin` would be in a solid brush (START-3.3).
     fn in_solid(&self, origin: [f64; 3]) -> bool {
         let area = player_box(origin, 0.0);
-        self.solids.iter().any(|solid| solid.holds(area))
+        self.solids.hold(area)
     }
 
     /// Whether a player at `origin` stands: a solid brush is within [`FLOOR_REACH`] below its
@@ -332,7 +211,7 @@ impl Starts {
     fn stands(&self, origin: [f64; 3]) -> bool {
         let [[lx, ly, feet], [hx, hy, _]] = player_box(origin, 0.0);
         let below = [[lx, ly, feet - FLOOR_REACH], [hx, hy, feet]];
-        self.solids.iter().any(|solid| solid.holds(below))
+        self.solids.hold(below)
     }
 
     /// Whether `origin` is a place for `start`: a player there is out of solid, stands, and
@@ -429,6 +308,61 @@ impl Starts {
                     point: None,
                 });
             }
+        }
+        problems
+    }
+}
+
+/// The boxes of the project's classes, by classname, as their `/*QUAKED*/` comments give them
+/// (START-4.1).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ClassBoxes(HashMap<String, BoxSize>);
+
+impl ClassBoxes {
+    /// The boxes of `classes`.
+    pub(crate) fn of<'a>(classes: impl IntoIterator<Item = &'a qc_entities::EntityClass>) -> Self {
+        Self(
+            classes
+                .into_iter()
+                .filter_map(|class| {
+                    let [min, max] = class.size?;
+                    let size = BoxSize::new(min.map(f64::from), max.map(f64::from));
+                    Some((class.name.clone(), size))
+                })
+                .collect(),
+        )
+    }
+
+    /// Each point entity of `map` but a start (START-3.3) whose class's box is in a solid brush
+    /// (START-4.1); the fix moves it to the nearest place out of solid (START-4.2).
+    pub(crate) fn problems(&self, map: &MapFile) -> Vec<EntityProblem> {
+        let solids = Solids::of(map);
+        let mut problems = Vec::new();
+        for (n, entity) in map.entities.iter().enumerate() {
+            if entity.has_brushes() || StartClass::of(entity).is_some() {
+                continue;
+            }
+            let Some(classname) = entity.classname() else {
+                continue;
+            };
+            let classname = String::from_utf8_lossy(classname);
+            let Some(&size) = self.0.get(classname.as_ref()) else {
+                continue;
+            };
+            let Some(found) = solids.in_solid(&classname, size, entity.origin()) else {
+                continue;
+            };
+            let index = EntityIndex::new(n);
+            problems.push(EntityProblem {
+                entity: Some(index),
+                line: entity.line(),
+                message: found.message,
+                fix: found.free.map(|origin| QuickFix::MoveTo {
+                    entity: index,
+                    origin,
+                }),
+                point: None,
+            });
         }
         problems
     }

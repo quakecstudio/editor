@@ -13,8 +13,8 @@ use qs_map::MapFile;
 use serde_json::json;
 
 use super::{
-    MAP_FIX, MAP_ISSUES, MAP_SEARCH, MapFound, MapIssue, MapIssues, NO_START, NO_VOLUME,
-    PAST_REACH, QuickFix,
+    ADD_A_WAD, MAP_FIX, MAP_ISSUES, MAP_SEARCH, MapFound, MapIssue, MapIssues, NO_START, NO_VOLUME,
+    NO_WORLD_BRUSHES, PAST_REACH, QuickFix,
 };
 use crate::testing::{MapContext, TestProject};
 use crate::{BrushIndex, ClassInfo, EntityIndex, EntityProblem, MAP_HIDE, MAP_LOCK, MAP_OPEN};
@@ -302,8 +302,8 @@ fn format_and_texture_issues_are_placed() {
 // nothing to fix, and one with a texture found nowhere is told of both
 #[test]
 fn no_wad_is_an_issue_only_with_a_texture_missing() {
-    const NO_WAD: &str = "the world names no WAD";
-    let named = |found: &[MapIssue]| found.iter().any(|issue| issue.message == NO_WAD);
+    let no_wad = format!("the world names no WAD: {ADD_A_WAD}");
+    let named = |found: &[MapIssue]| found.iter().any(|issue| issue.message == no_wad);
     // No WAD and no face: nothing is missing.
     let bare = format!("{{\n\"classname\" \"worldspawn\"\n}}\n{START}");
     let mut bare_session = session("no-wad-bare", &bare);
@@ -554,4 +554,63 @@ fn pairs_after_brushes_and_empty_brushes() {
         .find(|issue| issue.message == NO_START)
         .unwrap();
     assert!(start.fix.is_some(), "the empty brush holds no point");
+}
+
+// spec START-4.1, START-4.2: map.place_entity says when the class's box is in a solid brush,
+// with the nearest place out of it, and says nothing of one placed clear
+#[test]
+fn placing_an_entity_in_solid_says_so() {
+    let mut session = search_session(&map(&room(), START));
+    let mut place = |classname: &str, origin: [f64; 3]| -> crate::Placed {
+        let answer = session
+            .execute(
+                crate::MAP_PLACE,
+                json!({ "classname": classname, "origin": origin }),
+            )
+            .unwrap();
+        serde_json::from_value(answer).unwrap()
+    };
+    let stuck = place("monster_ogre", [0.0, 64.0, 0.0]);
+    assert_eq!(stuck.entity, Some(EntityIndex::new(2)));
+    let in_solid = stuck.in_solid.unwrap();
+    assert_eq!(in_solid.free, Some([0.0, 64.0, 24.0]));
+    assert!(
+        in_solid
+            .message
+            .starts_with("this monster_ogre's box is in a solid brush"),
+        "{}",
+        in_solid.message
+    );
+    let clear = place("monster_ogre", [0.0, 64.0, 48.0]);
+    assert_eq!(clear.in_solid, None);
+    // A class with no box is not checked.
+    assert_eq!(place("light", [0.0, 0.0, -8.0]).in_solid, None);
+    // The answer of an entity placed clear is the entity alone.
+    let answer = session
+        .execute(
+            crate::MAP_PLACE,
+            json!({ "classname": "monster_ogre", "origin": [0, -64, 48] }),
+        )
+        .unwrap();
+    assert_eq!(answer, json!({ "entity": 5 }));
+}
+
+// No spec statement: L-137: a world with no brushes is an issue of its own, not a sealed map,
+// and one with brushes is not
+#[test]
+fn a_world_with_no_brushes_is_an_issue() {
+    let ogre = "{\n\"classname\" \"monster_ogre\"\n\"origin\" \"0 64 24\"\n}\n";
+    let mut bare = session("no-brushes", &map("", &format!("{START}{ogre}")));
+    let found = issues(&mut bare);
+    let issue = found
+        .iter()
+        .find(|issue| issue.message == NO_WORLD_BRUSHES)
+        .unwrap();
+    assert_eq!(issue.entity, Some(EntityIndex::new(0)));
+    let mut built = session("with-brushes", &map(&room(), START));
+    assert!(
+        !issues(&mut built)
+            .iter()
+            .any(|issue| issue.message == NO_WORLD_BRUSHES)
+    );
 }
