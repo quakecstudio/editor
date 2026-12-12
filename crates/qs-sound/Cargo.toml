@@ -17,5 +17,8 @@ qs-wav = { workspace = true }
 rustysynth = { workspace = true }
 symphonia = { workspace = true, features = ["ogg", "vorbis"] }
 
+[dev-dependencies]
+proptest = { workspace = true, features = ["std"] }
+
 [lints]
 workspace = true

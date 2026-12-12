@@ -5,8 +5,12 @@
     clippy::panic,
     clippy::indexing_slicing,
     clippy::integer_division,
+    clippy::arithmetic_side_effects,
     reason = "test code: a failed unwrap or index is a failed test; the numbers are the file's"
 )]
+
+use proptest::collection::vec;
+use proptest::prelude::*;
 
 use super::*;
 use crate::{Mixer, MixerSpec, Music, Repeat};
@@ -49,18 +53,22 @@ impl SongSpec<'_> {
     }
 }
 
-/// Every frame of `stream` to its end, a block of 1024 frames at a time.
-fn render_all(stream: &mut MidiStream) -> Vec<i16> {
+/// The first `frames` frames of `stream`, a block of 1024 frames at a time.
+fn render(stream: &mut MidiStream, frames: usize) -> Vec<i16> {
     let mut all = Vec::new();
     let mut block = [0_i16; 2048];
-    loop {
+    while all.len() < frames * 2 {
         match stream.read(&mut block) {
             Read::Samples(n) => all.extend_from_slice(&block[..n]),
-            Read::End => return all,
-            Read::Failed(code) => panic!("read failed: {code}"),
+            other => panic!("the song stopped: {other:?}"),
         }
     }
+    all.truncate(frames * 2);
+    all
 }
+
+/// Half a second at 44100 Hz, [`MIDDLE_C`]'s length.
+const HALF_SECOND: usize = 22050;
 
 // spec H2-18.16: the host bundles GeneralUser GS, which the synthesizer reads
 #[test]
@@ -73,23 +81,60 @@ fn the_bundled_soundfont_reads() {
     );
 }
 
-// spec H2-18.16: a song renders at 44100 Hz in stereo until its last event, and rewound plays
-// the same frames again, which the music's loop does at its end
+// spec H2-18.16: a song renders at 44100 Hz in stereo and never ends, and rewound plays the
+// same frames again
 #[test]
 fn a_song_renders_and_plays_again_from_its_start() {
     let mut stream = MidiStream::new(&SongSpec::default().bytes()).unwrap();
     assert_eq!((stream.rate(), stream.channels()), (44100, 2));
-    let first = render_all(&mut stream);
-    let frames = first.len() / 2;
-    // The note off is at half a second, and the read that passes it fills its 1024 frames.
-    assert!((22050..22050 + 1024).contains(&frames), "{frames} frames");
+    let first = render(&mut stream, 3 * HALF_SECOND);
     assert!(
         first.iter().any(|&s| s.unsigned_abs() > 1000),
         "the note sounds"
     );
-    assert_eq!(stream.read(&mut [0; 64]), Read::End);
     assert!(stream.rewind());
-    assert_eq!(render_all(&mut stream), first);
+    assert_eq!(render(&mut stream, 3 * HALF_SECOND), first);
+}
+
+// spec H2-18.16: past its last event the song plays again from its first, its last note let go
+// to ring on: a note a quarter second into a half-second song still sounds after the loop,
+// in the quarter second before it is struck again, and is struck again in each pass
+#[test]
+fn the_last_note_rings_on_past_the_loop() {
+    let late_c: &[u8] = &[0x00, 0xC0, 0x00, 0x30, 0x90, 60, 100, 0x30, 0x80, 60, 0];
+    let tracks = [late_c];
+    let spec = SongSpec {
+        tracks: &tracks,
+        ..SongSpec::default()
+    };
+    let mut stream = MidiStream::new(&spec.bytes()).unwrap();
+    let samples = render(&mut stream, 6 * HALF_SECOND);
+    let quiet_start = &samples[..HALF_SECOND / 4];
+    assert!(
+        quiet_start.iter().all(|&s| s == 0),
+        "silent before the note"
+    );
+    // The 1024-frame read that passes the end runs a little past it.
+    let after_loop = &samples[(HALF_SECOND + 1024) * 2..(HALF_SECOND + 2048) * 2];
+    assert!(
+        after_loop.iter().any(|&s| s != 0),
+        "the note rings past the loop"
+    );
+    // The note struck in each pass, a quarter second in: the third as loud as the first.
+    let peak = |pass: usize| {
+        let strike = pass * HALF_SECOND + HALF_SECOND / 2;
+        samples[strike * 2..(strike + HALF_SECOND / 4) * 2]
+            .iter()
+            .map(|s| s.unsigned_abs())
+            .max()
+            .unwrap()
+    };
+    assert!(
+        peak(2) > peak(0) / 2,
+        "struck again: {} then {}",
+        peak(0),
+        peak(2)
+    );
 }
 
 // spec H2-18.16: the music loops a song: three quarters of a second of raw samples at 11025 Hz
@@ -120,7 +165,7 @@ fn running_status_reads() {
         .bytes(),
     )
     .unwrap();
-    assert!(render_all(&mut stream).iter().any(|&s| s != 0));
+    assert!(render(&mut stream, HALF_SECOND).iter().any(|&s| s != 0));
 }
 
 /// What `bytes` is refused with.
@@ -149,6 +194,17 @@ fn a_malformed_file_is_refused() {
     let mut long_header = song.clone();
     long_header[7] = 7;
     assert_eq!(malformed(&long_header), Malformed::Header);
+    let no_tracks = SongSpec {
+        tracks: &[],
+        ..SongSpec::default()
+    };
+    assert_eq!(malformed(&no_tracks.bytes()), Malformed::NoTracks);
+    // 0, and SMPTE's 25 frames a second (-25 in the high byte) at 40 ticks a frame.
+    for division in [[0, 0], [0xE7, 40]] {
+        let mut smpte = song.clone();
+        smpte[12..14].copy_from_slice(&division);
+        assert_eq!(malformed(&smpte), Malformed::Division, "{division:?}");
+    }
     let mut not_a_track = song.clone();
     not_a_track[14..18].copy_from_slice(b"MTrq");
     assert_eq!(malformed(&not_a_track), Malformed::Track);
@@ -198,4 +254,23 @@ fn a_file_the_synthesizer_refuses_is_refused() {
     let error = refused(&spec.bytes());
     assert!(matches!(error, MidiError::File(_)), "{error}");
     assert!(error.to_string().starts_with("not a MIDI file"));
+}
+
+proptest! {
+    // spec H2-18.16: whatever a track holds, the file is refused with an error or plays, never
+    // a panic, and a song that opens keeps playing
+    #[test]
+    fn any_track_is_refused_or_plays(events in vec(any::<u8>(), 0..64)) {
+        let tracks = [&events[..]];
+        let spec = SongSpec {
+            tracks: &tracks,
+            ..SongSpec::default()
+        };
+        if let Ok(mut stream) = MidiStream::new(&spec.bytes()) {
+            let mut block = [0_i16; 256];
+            for _ in 0..4 {
+                prop_assert_eq!(stream.read(&mut block), Read::Samples(256));
+            }
+        }
+    }
 }

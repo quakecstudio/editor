@@ -13,8 +13,11 @@ use std::sync::{Arc, Mutex};
 use qs_client::Event;
 use qs_sound::{MusicStream, Output, Random, Read, Repeat};
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use super::{
-    Audio, BgmType, CdImage, Device, ExtMusic, MusicFile, MusicPlace, MusicReader, Playing, Queue,
+    Audio, BgmType, CdImage, Device, ExtMusic, MusicFiles, MusicPlace, NoMusic, Playing, Queue,
     RootMusic, TrackFile, seconds_of_samples,
 };
 use crate::args::GameDefinition;
@@ -149,18 +152,44 @@ const DATA1: MusicPlace = MusicPlace::SearchPath(PathId::FIRST);
 /// The game directory after it, a mod's or the mission pack's.
 const MOD: MusicPlace = MusicPlace::SearchPath(PathId::FIRST.next());
 
-/// Music files by name, each where it was found.
-fn music_files(files: &[(&'static str, MusicPlace, &'static [u8])]) -> MusicReader {
-    let files = files.to_vec();
-    Box::new(move |name: &str| {
-        files
+/// Music files by name, each where it was found, and each name read, in turn.
+struct Files {
+    files: Vec<(&'static str, MusicPlace, &'static [u8])>,
+    read: Rc<RefCell<Vec<String>>>,
+}
+
+impl MusicFiles for Files {
+    fn place(&self, name: &str) -> Option<MusicPlace> {
+        self.files
             .iter()
             .find(|(path, _, _)| *path == name)
-            .map(|&(_, place, bytes)| MusicFile {
-                place,
-                bytes: bytes.to_vec(),
-            })
-    })
+            .map(|&(_, place, _)| place)
+    }
+
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        self.read.borrow_mut().push(name.to_owned());
+        self.files
+            .iter()
+            .find(|(path, _, _)| *path == name)
+            .map(|&(_, _, bytes)| bytes.to_vec())
+    }
+}
+
+/// Music files by name, each where it was found.
+fn music_files(files: &[(&'static str, MusicPlace, &'static [u8])]) -> Box<dyn MusicFiles> {
+    logged_music_files(files).0
+}
+
+/// [`music_files`] and the names read from it.
+fn logged_music_files(
+    files: &[(&'static str, MusicPlace, &'static [u8])],
+) -> (Box<dyn MusicFiles>, Rc<RefCell<Vec<String>>>) {
+    let read = Rc::default();
+    let files = Files {
+        files: files.to_vec(),
+        read: Rc::clone(&read),
+    };
+    (Box::new(files), read)
 }
 
 // spec RRE-3.5: with no CD image the host plays `music/track<NN>.ogg` from the search path,
@@ -282,6 +311,21 @@ fn the_highest_search_path_chooses_the_song() {
     };
     assert!(ogg_wins(DATA1));
     assert!(!ogg_wins(MOD));
+}
+
+// spec H2-18.15: only where each player's file is found is asked, and the chosen file alone is
+// read
+#[test]
+fn only_the_chosen_song_file_is_read() {
+    let (files, read) = logged_music_files(&[
+        ("music/casa1.ogg", DATA1, TONE),
+        ("midi/casa1.mid", MOD, SONG),
+    ]);
+    let mut audio = Audio::open(Box::new(|_: &str| None), Device::None, None, files);
+    audio.set_bgmtype(BgmType::Midi, ExtMusic::On);
+    audio.handle(&[Event::Music(b"casa1".to_vec())], &mut NoRand);
+    assert_eq!(audio.playing, Playing::Song);
+    assert_eq!(*read.borrow(), ["midi/casa1.mid"]);
 }
 
 // spec H2-27.14: `bgm_extmusic` 0, MIDI ONLY, leaves out the Ogg file but still plays the MIDI one
@@ -520,7 +564,7 @@ fn a_disconnect_stops_every_sound() {
         Box::new(|_: &str| Some(short_wav())),
         Device::None,
         None,
-        Box::new(|_: &str| None),
+        Box::new(NoMusic),
     );
     let new_map = Event::NewMap {
         level: Vec::new(),

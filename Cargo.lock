@@ -4113,6 +4113,7 @@ dependencies = [
 name = "qs-sound"
 version = "2026.12.1"
 dependencies = [
+ "proptest",
  "qc-builtins",
  "qc-edict",
  "qc-vm",

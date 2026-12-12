@@ -42,7 +42,7 @@ use qs_wad::{MapWad, QPic};
 use crate::AXES;
 use crate::Error;
 use crate::args::{Args, GameDefinition, Show};
-use crate::audio::{Audio, CdImage, Device, MusicFile, MusicPlace, MusicReader, RootMusic};
+use crate::audio::{Audio, CdImage, Device, MusicFiles, MusicPlace, NoMusic, RootMusic};
 use crate::demos::{Connection, Demos, Level};
 use crate::game::{Game, HeldSpawn, HostAction, NextLevel, Reporting};
 use crate::keys::host_files;
@@ -182,6 +182,40 @@ impl Loaded {
 type Reader = Rc<dyn Fn(&str) -> Option<Vec<u8>>>;
 /// The search-path element a file is found in, the first 0.
 type Ranker = Box<dyn Fn(&str) -> Option<usize>>;
+
+/// The music files of a game's search path, then Hexen II's install's own `music/` (RRE-3.5,
+/// H2-26.6), each ranked by where it is found (H2-18.15).
+struct GameMusic {
+    read: Reader,
+    rank: Ranker,
+    /// The path id of each search-path element, by the element's index as `rank` gives it;
+    /// both are of the same search path, opened from the same arguments.
+    path_ids: Vec<PathId>,
+    root: Option<RootMusic>,
+}
+
+impl MusicFiles for GameMusic {
+    fn place(&self, name: &str) -> Option<MusicPlace> {
+        match (self.rank)(name) {
+            Some(element) => self
+                .path_ids
+                .get(element)
+                .copied()
+                .map(MusicPlace::SearchPath),
+            None => self
+                .root
+                .as_ref()
+                .is_some_and(|root| root.contains(name))
+                .then_some(MusicPlace::InstallRoot),
+        }
+    }
+
+    /// The search path's file, else the install root's, as the music read before H2-18.15's
+    /// ranking: a file the search path finds but cannot read still plays from the root.
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        (self.read)(name).or_else(|| self.root.as_ref()?.read(name))
+    }
+}
 
 /// The models the client asks about, read from the install.
 pub(crate) struct Describer {
@@ -1512,29 +1546,25 @@ impl Args {
         // RRE-3.5: the music files, from the same search path, and never in a capture, as the CD;
         // H2-26.6: then Hexen II's install's own `music/`; H2-18.15: each with where it was
         // found, for a song's players to be ranked by it.
-        let music: MusicReader = match output {
-            Device::Capture => Box::new(|_: &str| None),
+        let music: Box<dyn MusicFiles> = match output {
+            Device::Capture => Box::new(NoMusic),
             Device::Default | Device::None => {
-                let music = Rc::clone(&sounds);
-                let rank = ranker()?;
-                let path_ids = vfs.path_ids();
                 let base = self.basedir.clone().unwrap_or_else(|| PathBuf::from("."));
-                let root = RootMusic::open(self.definition, &base);
-                Box::new(move |name: &str| match rank(name) {
-                    Some(element) => Some(MusicFile {
-                        place: MusicPlace::SearchPath(
-                            path_ids.get(element).copied().unwrap_or(PathId::FIRST),
-                        ),
-                        bytes: music(name)?,
-                    }),
-                    None => Some(MusicFile {
-                        place: MusicPlace::InstallRoot,
-                        bytes: root.as_ref()?.read(name)?,
-                    }),
+                Box::new(GameMusic {
+                    read: Rc::clone(&sounds),
+                    rank: ranker()?,
+                    path_ids: vfs.path_ids(),
+                    root: RootMusic::open(self.definition, &base),
                 })
             }
         };
         let mut audio = Audio::open(Box::new(move |name: &str| sounds(name)), output, cd, music);
+        // H2-18.16: only Hexen II plays MIDI songs, on the SoundFont read while the map loads.
+        if self.definition == GameDefinition::Hexen2
+            && let Err(error) = qs_sound::MidiStream::prepare()
+        {
+            tracing::debug!(%error, "the SoundFont is read with the first song");
+        }
         audio.follow_settings(game.world());
         audio.handle(&events, &mut rand);
         let mut pics = Pics::new();

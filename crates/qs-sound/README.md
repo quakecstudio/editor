@@ -49,8 +49,9 @@ SoundFont.
   track or have more channels.
 - `MidiStream::new(bytes)`: a standard MIDI file as a `MusicStream`, sequenced and synthesized
   by `rustysynth` with GeneralUser GS (`assets/GeneralUser-GS.sf2`) at 44100 Hz in stereo,
-  rewinding to loop (H2-18.16); `MidiError` when the bytes break a MIDI file's shape
-  (`Malformed`), are refused by `rustysynth`, or the synthesizer does not start.
+  looping by itself with its last notes ringing on (H2-18.16); `MidiError` when the bytes
+  break a MIDI file's shape (`Malformed`), are refused by `rustysynth`, or the synthesizer
+  does not start. `MidiStream::prepare()` reads the SoundFont on a thread of its own first.
 
 ## What it is not, yet
 
@@ -63,7 +64,8 @@ first and left: the `qs-ogg` fuzz target made it allocate 32 GB from a crafted h
 Hexen II's MIDI songs are synthesized with `rustysynth` (MIT, no dependencies), since
 uHexen2 hands them to the system's MIDI device, which a portable host cannot count on.
 The file is walked before `rustysynth` reads it, because a crafted file makes its reader
-overflow its tick count or allocate a negative length's gigabytes (H2-18.16).
+overflow its tick count, allocate a negative length's gigabytes, or time every event as not a
+number (H2-18.16); the `qs-midi` fuzz target and a property test hold the walk to that.
 The WAV reader and the mixer stay ports (`qs-wav`, this crate) because the engine
 differential compares the mixed frames with id's engine sample for sample (SND-5.4).
 The engine oracle's audio buffers (P3-23, #237) are not compared yet: every statement is

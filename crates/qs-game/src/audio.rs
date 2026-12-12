@@ -93,14 +93,29 @@ pub(crate) enum MusicPlace {
     SearchPath(PathId),
 }
 
-/// A music file and where it was found.
-pub(crate) struct MusicFile {
-    pub(crate) place: MusicPlace,
-    pub(crate) bytes: Vec<u8>,
+/// The music files a host reads (RRE-3.5, H2-26.6): where a file is found, asked without
+/// reading it so a song's players are ranked before one file is read (H2-18.15), and the
+/// file itself.
+pub(crate) trait MusicFiles {
+    /// Where `name` is found; `None` when nowhere.
+    fn place(&self, name: &str) -> Option<MusicPlace>;
+
+    /// The bytes of `name`; `None` when it is nowhere or does not read.
+    fn read(&self, name: &str) -> Option<Vec<u8>>;
 }
 
-/// Reads a music file by its name on the search path, with where it was found.
-pub(crate) type MusicReader = Box<dyn FnMut(&str) -> Option<MusicFile>>;
+/// No music files: a capture's, which plays no music (RRE-3.5).
+pub(crate) struct NoMusic;
+
+impl MusicFiles for NoMusic {
+    fn place(&self, _: &str) -> Option<MusicPlace> {
+        None
+    }
+
+    fn read(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+}
 
 /// What the search path has for a track (RRE-3.5).
 enum TrackFile {
@@ -198,14 +213,23 @@ impl RootMusic {
         Some(Self { files })
     }
 
-    /// The file `music/<name>` names, its case ignored; `None` for another directory or a
-    /// name the directory has not.
+    /// Whether the directory has the file `music/<name>` names, its case ignored.
+    pub(crate) fn contains(&self, path: &str) -> bool {
+        self.file(path).is_some()
+    }
+
+    /// The file `music/<name>` names, its case ignored; `None` for another directory, a name
+    /// the directory has not, or a file that does not read.
     pub(crate) fn read(&self, path: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.file(path)?).ok()
+    }
+
+    fn file(&self, path: &str) -> Option<&PathBuf> {
         let name = path
             .strip_prefix(RRE_MUSIC_DIR)?
             .strip_prefix('/')?
             .to_ascii_lowercase();
-        std::fs::read(self.files.get(&name)?).ok()
+        self.files.get(&name)
     }
 }
 
@@ -277,7 +301,7 @@ pub(crate) struct Audio {
     cd: Option<CdImage>,
     /// Reads `music/track<NN>.ogg` and Hexen II's songs from the game's search path (RRE-3.5,
     /// H2-18.15).
-    music_files: MusicReader,
+    music_files: Box<dyn MusicFiles>,
     /// `bgmvolume` (CON-7.4).
     music_volume: f32,
     /// Hexen II's `bgmtype` (H2-26.10).
@@ -388,7 +412,7 @@ impl Audio {
         read: qs_sound::Reader,
         output: Device,
         cd: Option<CdImage>,
-        music_files: MusicReader,
+        music_files: Box<dyn MusicFiles>,
     ) -> Self {
         let opened = match output {
             Device::Default => device(),
@@ -589,16 +613,18 @@ impl Audio {
                     tracing::info!("Unhandled extension for {name}");
                     return;
                 };
-                let path = format!("{}/{name}", codec.directory());
-                (self.music_files)(&path).map(|file| (codec, path, file))
+                Some((codec, format!("{}/{name}", codec.directory())))
             }
             None => self.highest_song(&name),
         };
-        let Some((codec, path, file)) = found else {
+        let Some((codec, path, bytes)) = found.and_then(|(codec, path)| {
+            let bytes = self.music_files.read(&path)?;
+            Some((codec, path, bytes))
+        }) else {
             tracing::info!("Couldn't handle music file {name}");
             return;
         };
-        match codec.open(file.bytes) {
+        match codec.open(bytes) {
             Ok(stream) => {
                 tracing::info!(%path, "music");
                 self.music.play(&mut self.mixer, stream, Repeat::Loop);
@@ -613,35 +639,33 @@ impl Audio {
 
     /// `BGM_PlayMIDIorMusic`'s search for the song `name`: each player's file in turn, kept
     /// when "`if (path_id > prev_id)`", so a later player's file wins only from a higher search
-    /// path; with `bgm_extmusic` off only MIDI is tried (H2-27.14).
-    fn highest_song(&mut self, name: &str) -> Option<(Codec, String, MusicFile)> {
-        let mut best: Option<(Codec, String, MusicFile)> = None;
+    /// path; with `bgm_extmusic` off only MIDI is tried (H2-27.14). Only where each file is
+    /// found is asked; the chosen one is read after.
+    fn highest_song(&self, name: &str) -> Option<(Codec, String)> {
+        let mut best: Option<(Codec, String, MusicPlace)> = None;
         for codec in Codec::ALL {
             if codec.is_extmusic() && self.extmusic == ExtMusic::Off {
                 continue;
             }
             let path = format!("{}/{name}.{}", codec.directory(), codec.extension());
-            let Some(file) = (self.music_files)(&path) else {
+            let Some(place) = self.music_files.place(&path) else {
                 continue;
             };
-            if best
-                .as_ref()
-                .is_none_or(|(_, _, kept)| file.place > kept.place)
-            {
-                best = Some((codec, path, file));
+            if best.as_ref().is_none_or(|(_, _, kept)| place > *kept) {
+                best = Some((codec, path, place));
             }
         }
-        best
+        best.map(|(codec, path, _)| (codec, path))
     }
 
     /// The file of track `number`: `music/track<NN>.<ext>` for the first extension this host
     /// decodes that the search path has, opened (RRE-3.5).
     fn track_file(&mut self, number: u8) -> TrackFile {
         for name in track_files(number, &MUSIC_CODECS) {
-            let Some(file) = (self.music_files)(&name) else {
+            let Some(bytes) = self.music_files.read(&name) else {
                 continue;
             };
-            return match OggStream::new(file.bytes) {
+            return match OggStream::new(bytes) {
                 Ok(stream) => {
                     tracing::info!(track = number, %name, "music: the track's file");
                     TrackFile::Found(Box::new(stream))

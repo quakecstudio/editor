@@ -28,8 +28,14 @@ static SOUND_FONT: LazyLock<Option<Arc<SoundFont>>> = LazyLock::new(|| {
 
 /// The rate a song is rendered at, a CD's (H2-18.16).
 pub const SND_MIDI_RATE: u32 = SND_CD_RATE;
-/// [`SND_MIDI_RATE`] as the synthesizer takes it.
-const SYNTH_RATE: i32 = 44100;
+/// [`SND_MIDI_RATE`] as the synthesizer takes it, so the rate the stream reports is the one
+/// it renders at.
+#[expect(
+    clippy::cast_possible_wrap,
+    clippy::as_conversions,
+    reason = "a const conversion: SND_MIDI_RATE, 44100, is far below i32::MAX"
+)]
+const SYNTH_RATE: i32 = SND_MIDI_RATE as i32;
 
 /// A sample of the synthesizer's, from -1 to 1, scaled to 16 bits.
 const SAMPLE_SCALE: f32 = 32767.0;
@@ -64,6 +70,10 @@ const VALUE_BITS: u8 = 0x7F;
 const VALUE_BITS_PER_BYTE: u32 = 7;
 /// The most bytes of a variable-length number `rustysynth` reads.
 const MOST_NUMBER_BYTES: usize = 4;
+/// The sequencer loops the song itself: at its end it starts again with `note_off_all(false)`,
+/// which lets the sounding notes go without cutting them, where a rewind resets the
+/// synthesizer and cuts them.
+const LOOP: bool = true;
 
 /// Why a MIDI file cannot be played (H2-18.16).
 #[derive(Debug)]
@@ -95,6 +105,12 @@ pub enum Malformed {
     Ticks,
     /// A track chunk's length is negative.
     TrackLength,
+    /// The header counts no track, so there is nothing to play.
+    NoTracks,
+    /// The header's division is not a positive number of ticks a quarter note: 0, which
+    /// makes every event's time not a number, or a negative SMPTE frame rate, which
+    /// `rustysynth` reads as negative ticks.
+    Division,
 }
 
 impl fmt::Display for MidiError {
@@ -117,6 +133,8 @@ impl fmt::Display for Malformed {
             Self::Number => "a number runs past four bytes",
             Self::Ticks => "a track runs past 2^31 ticks",
             Self::TrackLength => "a track's length is negative",
+            Self::NoTracks => "it has no track",
+            Self::Division => "its division is not ticks a quarter note",
         })
     }
 }
@@ -190,9 +208,13 @@ impl Walk<'_> {
         // The format, which `rustysynth` checks itself.
         self.skip(2)?;
         let tracks = self.big_i16()?;
-        // The resolution.
-        self.skip(2)?;
-        for _ in 0..tracks.max(0) {
+        if tracks <= 0 {
+            return Err(Malformed::NoTracks);
+        }
+        if self.big_i16()? <= 0 {
+            return Err(Malformed::Division);
+        }
+        for _ in 0..tracks {
             self.check_track()?;
         }
         Ok(())
@@ -240,7 +262,7 @@ impl Walk<'_> {
 }
 
 /// A MIDI file being played: its events, kept for a rewind, and the sequencer playing them on
-/// the bundled SoundFont (H2-18.16).
+/// the bundled SoundFont, looping (H2-18.16).
 pub struct MidiStream {
     file: Arc<MidiFile>,
     sequencer: MidiFileSequencer,
@@ -249,6 +271,19 @@ pub struct MidiStream {
 }
 
 impl MidiStream {
+    /// Reads the bundled SoundFont on a thread of its own, so the first song does not stall
+    /// the frame that starts it; a song started before it finishes waits for it.
+    ///
+    /// # Errors
+    ///
+    /// The thread does not start; the first song then reads the SoundFont itself.
+    pub fn prepare() -> std::io::Result<()> {
+        std::thread::Builder::new()
+            .name("soundfont".to_owned())
+            .spawn(|| LazyLock::force(&SOUND_FONT).is_some())
+            .map(drop)
+    }
+
     /// The standard MIDI file `bytes` ready to play from its start.
     ///
     /// # Errors
@@ -264,7 +299,7 @@ impl MidiStream {
         let synthesizer = Synthesizer::new(font, &SynthesizerSettings::new(SYNTH_RATE))
             .map_err(MidiError::Synthesizer)?;
         let mut sequencer = MidiFileSequencer::new(synthesizer);
-        sequencer.play(&file, false);
+        sequencer.play(&file, LOOP);
         Ok(Self {
             file,
             sequencer,
@@ -283,12 +318,9 @@ impl MusicStream for MidiStream {
         2
     }
 
-    /// The next frames, left and right interleaved, until the song's last event; the notes
-    /// still sounding then end with it, and the stream's loop starts it again.
+    /// The next frames, left and right interleaved. The song never ends: past its last event
+    /// it plays again from its start while the notes still sounding are let go and ring on.
     fn read(&mut self, out: &mut [i16]) -> Read {
-        if self.sequencer.end_of_sequence() {
-            return Read::End;
-        }
         let (frames, _) = out.as_chunks_mut::<2>();
         self.left.resize(frames.len(), 0.0);
         self.right.resize(frames.len(), 0.0);
@@ -300,7 +332,7 @@ impl MusicStream for MidiStream {
     }
 
     fn rewind(&mut self) -> bool {
-        self.sequencer.play(&self.file, false);
+        self.sequencer.play(&self.file, LOOP);
         true
     }
 }

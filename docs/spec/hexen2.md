@@ -1860,12 +1860,15 @@ what it draws from them is not in this section.
   installs, and plays nothing without one. This host plays it itself, so it needs no setup: a
   standard MIDI file is sequenced and synthesized by `rustysynth` with the General MIDI
   SoundFont GeneralUser GS v2.0.3, which the host bundles, at 44100 Hz in stereo, and fed to
-  the music as a stream (SND-6). A song ends at its last event, and the music's loop starts it
-  again from its first. A file that breaks a standard MIDI file's shape (no `MThd` header of
-  length 6, a track that is not `MTrk` or of negative length, a variable-length number of more
-  than four bytes, a track whose ticks pass 2^31 - 1, an event past the file's end), or one the
-  synthesizer refuses, is refused with an error and does not open, as H2-18.15's "`Couldn't
-  handle music file`".
+  the music as a stream (SND-6). The song loops by itself: past its last event it plays again
+  from its first, and the notes still sounding are let go to ring on rather than cut, as a
+  MIDI device left playing would let them. A file that breaks a standard MIDI file's shape (no
+  `MThd` header of length 6, no track, a division that is not a positive number of ticks a
+  quarter note, a track that is not `MTrk` or of negative length, a variable-length number of
+  more than four bytes, a track whose ticks pass 2^31 - 1, an event past the file's end), or
+  one the synthesizer refuses, is refused with an error and does not open, as H2-18.15's
+  "`Couldn't handle music file`". The SoundFont is read while a Hexen II map loads, on a
+  thread of its own, so the first song does not stall a frame.
 ### Constants
 
 | Name | Value | Source |
