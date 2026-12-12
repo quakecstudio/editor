@@ -621,7 +621,7 @@ fn the_load_menu_reads_and_deletes_saves() {
     );
 }
 
-// spec H2-27.8: the options' labels right-aligned to 22 columns, the music type's words and
+// spec H2-27.14: the options' labels right-aligned to 22 columns, the music type's words and
 // the checkboxes at 220; the music type steps through ALL CODECS, MIDI ONLY, CD and None as
 // menu.c sets bgmtype and bgm_extmusic; the view size moves by 10 within 30 and 130; the
 // mouse look runs +mlook or -mlook; the toggles set 1 or 0; the video row is skipped
@@ -712,7 +712,7 @@ fn the_options_set_hexen2s_settings() {
     assert_eq!(key(&mut menu, &spec, MenuKey::Enter).0, KeyDest::Console);
 }
 
-// spec H2-27.8: the keys menu binds Hexen II's 42 commands, 14 shown at a time with arrows
+// spec H2-27.14: the keys menu binds Hexen II's 42 commands, 14 shown at a time with arrows
 // when more are above or below, the list scrolled to keep the cursor shown
 #[test]
 fn the_keys_menu_scrolls_hexen2s_commands() {

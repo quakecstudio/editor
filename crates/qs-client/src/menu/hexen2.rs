@@ -110,13 +110,13 @@ const BIG_CP_EXTRA: i8 = 3;
 /// `M_BuildBigCharWidth`: an `After` row with no ink, and the gap two characters keep.
 const BIG_NO_INK: i32 = 20;
 const BIG_GAP: i32 = 15;
-/// The line cursor's left edge and the lists' first row, 8 apart (H2-27.7, H2-27.8).
+/// The line cursor's left edge and the lists' first row, 8 apart (H2-27.7, H2-27.14).
 const LIST_TOP: i32 = 60;
 const SLOTS_X: i32 = 16;
 const SLOTS_CURSOR_X: i32 = 8;
 /// `SAVEGAME_VERSION`: the version a saved game's `info.dat` must have to list (H2-27.7).
 const SAVEGAME_VERSION: i64 = 5;
-/// The options' rows of uHexen2's software build (H2-27.8).
+/// The options' rows of uHexen2's software build (H2-27.14).
 const OPT_CUSTOMIZE: usize = 0;
 const OPT_CONSOLE: usize = 1;
 const OPT_DEFAULTS: usize = 2;
@@ -134,32 +134,32 @@ const OPT_CROSSHAIR: usize = 13;
 const OPT_CHASE_ACTIVE: usize = 14;
 const OPT_VIDEO: usize = 15;
 const OPTIONS_ITEMS: usize = 16;
-/// The options' labels' left edge, the cursor's and the values' (H2-27.8).
+/// The options' labels' left edge, the cursor's and the values' (H2-27.14).
 const OPTIONS_LABEL_X: i32 = 16;
 const OPTIONS_CURSOR_X: i32 = 200;
 const OPTIONS_VALUE_X: i32 = 220;
-/// `SLIDER_RANGE`, and the slider's characters, `256` to `259` (H2-27.8).
+/// `SLIDER_RANGE`, and the slider's characters, `256` to `259` (H2-27.14).
 const SLIDER_RANGE: i32 = 10;
 const SLIDER_LEFT: u8 = 0;
 const SLIDER_TRACK: u8 = 1;
 const SLIDER_RIGHT: u8 = 2;
 const SLIDER_KNOB: u8 = 3;
-/// `scr_viewsize`'s step and the range `SCR_CalcRefdef` keeps it in (H2-27.8).
+/// `scr_viewsize`'s step and the range `SCR_CalcRefdef` keeps it in (H2-27.14).
 const VIEWSIZE_STEP: f32 = 10.0;
 const VIEWSIZE_MIN: f32 = 30.0;
 const VIEWSIZE_MAX: f32 = 130.0;
-/// `v_gamma`'s, `sensitivity`'s and the volumes' steps and ranges (H2-27.8).
+/// `v_gamma`'s, `sensitivity`'s and the volumes' steps and ranges (H2-27.14).
 const GAMMA_STEP: f64 = 0.05;
 const GAMMA_MIN: f32 = 0.5;
 const SENSITIVITY_STEP: f64 = 0.5;
 const SENSITIVITY_MIN: f32 = 1.0;
 const SENSITIVITY_MAX: f32 = 11.0;
 const VOLUME_STEP: f64 = 0.1;
-/// `cl_forwardspeed` walking and running (H2-27.8).
+/// `cl_forwardspeed` walking and running (H2-27.14).
 const WALK_SPEED: f32 = 200.0;
 const RUN_SPEED: f32 = 400.0;
 /// The keys menu: the commands shown at once, the arrows' left edge and characters, the
-/// prompt's row and left edges, the first binding's row, and the columns (H2-27.8).
+/// prompt's row and left edges, the first binding's row, and the columns (H2-27.14).
 const KEYS_SIZE: usize = 14;
 const KEYS_ARROW_X: i32 = 6;
 const KEYS_ARROW_UP: u8 = 128;
@@ -209,7 +209,7 @@ const DIFFICULTY_NAMES: [[&str; DIFFICULTIES]; CLASSES] = [
     ["LARVA", "SPAWN", "FIEND", "SHE BITCH"],
 ];
 
-/// `bindnames`: the commands Hexen II's keys menu binds and their labels (H2-27.8).
+/// `bindnames`: the commands Hexen II's keys menu binds and their labels (H2-27.14).
 pub const MENU_HEXEN2_BINDINGS: [(&str, &str); 42] = [
     ("+attack", "attack"),
     ("impulse 10", "next weapon"),
@@ -283,7 +283,7 @@ pub const MENU_HEXEN2_PICTURES: [&str; 23] = [
     "gfx/cport5.lmp",
 ];
 
-/// `bgmtype` and `bgm_extmusic` as the options show them (H2-27.8).
+/// `bgmtype` and `bgm_extmusic` as the options show them (H2-27.14).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MusicType {
     /// `bgmtype` `cd`.
@@ -325,7 +325,7 @@ impl MusicType {
         }
     }
 
-    /// `M_AdjustSliders`' `OPT_MUSICTYPE` (H2-27.8): the lines that set `bgmtype` and
+    /// `M_AdjustSliders`' `OPT_MUSICTYPE` (H2-27.14): the lines that set `bgmtype` and
     /// `bgm_extmusic` to the type `dir` steps to, in `menu.c`'s order.
     fn step(self, dir: i32, events: &mut Vec<MenuEvent>) {
         let mut run = |line: &str| events.push(MenuEvent::Run(line.to_owned()));
@@ -349,7 +349,7 @@ impl MusicType {
 }
 
 /// Whether mouse look is held, `in_mlook.state & 1`, which Hexen II's options show and a
-/// configuration keeps as `+mlook` (INPUT-4.1, H2-27.8).
+/// configuration keeps as `+mlook` (INPUT-4.1, H2-27.14).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MouseLook {
     /// It is held.
@@ -359,7 +359,7 @@ pub enum MouseLook {
     Released,
 }
 
-/// The settings Hexen II's options show beyond Quake's (H2-27.8).
+/// The settings Hexen II's options show beyond Quake's (H2-27.14).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hexen2Settings {
     /// `bgmtype` and `bgm_extmusic`.
@@ -1117,7 +1117,7 @@ impl Menu {
         }
     }
 
-    /// `M_Options_Key` (H2-27.8): as Quake's, over Hexen II's rows, the video row skipped.
+    /// `M_Options_Key` (H2-27.14): as Quake's, over Hexen II's rows, the video row skipped.
     fn hexen2_options_key(
         &mut self,
         key: MenuKey,
@@ -1169,7 +1169,7 @@ impl Menu {
         dest
     }
 
-    /// `M_Keys_Key` (H2-27.8): as Quake's over Hexen II's commands, the list scrolled to keep
+    /// `M_Keys_Key` (H2-27.14): as Quake's over Hexen II's commands, the list scrolled to keep
     /// the cursor among the 14 shown.
     fn hexen2_keys_key(
         &mut self,
@@ -1235,7 +1235,7 @@ impl Menu {
         }
     }
 
-    /// `M_Keybind`'s click: Hexen II's (H2-27.8) or Quake's (MENU-8.3).
+    /// `M_Keybind`'s click: Hexen II's (H2-27.14) or Quake's (MENU-8.3).
     pub(super) fn click_sound(&self) -> &'static str {
         if self.is_hexen2() {
             SOUND_MOVE
@@ -1380,7 +1380,7 @@ impl Menu {
         }
     }
 
-    /// `M_Keys_Draw` (H2-27.8).
+    /// `M_Keys_Draw` (H2-27.14).
     fn hexen2_draw_keys(&self, out: &mut Vec<Placed>, frame: &MenuFrame) {
         let top = self.hexen2.keys_top;
         if top > 0 {
@@ -1567,7 +1567,7 @@ fn big_cursor(out: &mut Vec<Placed>, cursor: usize, realtime: f64) {
 }
 
 impl MenuSettings {
-    /// `M_AdjustSliders (dir)` at Hexen II's row `cursor` (H2-27.8): `raven/menu3.wav`, then the
+    /// `M_AdjustSliders (dir)` at Hexen II's row `cursor` (H2-27.14): `raven/menu3.wav`, then the
     /// row's setting moved or turned over.
     fn hexen2_adjust(&self, cursor: usize, dir: i32, events: &mut Vec<MenuEvent>) {
         events.push(MenuEvent::Sound(SOUND_ADJUST));
@@ -1628,7 +1628,7 @@ impl MenuSettings {
         }
     }
 
-    /// `M_Options_Draw` of uHexen2's software build (H2-27.8): each label right-aligned to 22
+    /// `M_Options_Draw` of uHexen2's software build (H2-27.14): each label right-aligned to 22
     /// columns from 16, the sliders, the music type and the checkboxes at 220, and the cursor at
     /// 200.
     fn draw_hexen2_options(&self, out: &mut Vec<Placed>, cursor: usize, realtime: f64) {
@@ -1678,7 +1678,7 @@ impl MenuSettings {
     }
 }
 
-/// The options' labels, by row, the video row's not drawn without a video menu (H2-27.8).
+/// The options' labels, by row, the video row's not drawn without a video menu (H2-27.14).
 const OPTIONS_LABELS: [&str; OPT_VIDEO] = [
     "Customize controls",
     "Go to console",
@@ -1699,7 +1699,7 @@ const OPTIONS_LABELS: [&str; OPT_VIDEO] = [
 /// "we use 22 character option titles".
 const OPTIONS_LABEL_COLUMNS: usize = 22;
 
-/// `M_DrawSlider (220, y, range)` (H2-27.8): the range kept within 0 and 1, characters 256
+/// `M_DrawSlider (220, y, range)` (H2-27.14): the range kept within 0 and 1, characters 256
 /// and 258 around ten 257s, and 259 at `x + (SLIDER_RANGE-1)*8 * range`.
 fn slider(out: &mut Vec<Placed>, y: i32, range: f64) {
     let x = OPTIONS_VALUE_X;
@@ -1713,7 +1713,7 @@ fn slider(out: &mut Vec<Placed>, y: i32, range: f64) {
     high(out, cx, y, SLIDER_RIGHT);
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "spec H2-27.8: C's float argument to M_DrawCharacter's int, toward zero"
+        reason = "spec H2-27.14: C's float argument to M_DrawCharacter's int, toward zero"
     )]
     let knob = (f64::from(x) + f64::from((SLIDER_RANGE - 1) * CHAR_SIZE) * range) as i32;
     high(out, knob, y, SLIDER_KNOB);

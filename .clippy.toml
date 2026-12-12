@@ -41,6 +41,7 @@ absolute-paths-allowed-crates = [
     "regex_lite",
     "rfd",
     "rmcp",
+    "rustysynth",
     "schemars",
     "self_cell",
     "serde",

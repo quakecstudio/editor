@@ -24,7 +24,7 @@ use qs_sim::input::{Input, MoveSettings};
 
 use crate::Error;
 use crate::args::Args;
-use crate::audio::{Audio, BgmType, ExtMusic};
+use crate::audio::Audio;
 use crate::bridge::Bridge;
 use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos};
@@ -934,8 +934,8 @@ impl Headless {
     }
 
     /// The client's settings as the console left them (CON-7.4), as the window reads them each
-    /// frame: the view size and gamma for the view and the frame. Nothing is played, so the
-    /// volumes are left.
+    /// frame: the view size and gamma for the view and the frame, and Hexen II's music type.
+    /// Nothing is played, so the volumes are left.
     fn apply_settings(&mut self) {
         let world = self.game.world();
         let read = HostSettings::read(|name| world.setting(name), self.mesh.look);
@@ -950,6 +950,7 @@ impl Headless {
         self.play.gamma = read.frame_gamma;
         self.play.contrast = read.contrast;
         read.drawing.apply(&mut self.play);
+        self.audio.follow_settings(self.game.world());
     }
 
     /// `cls.state`'s connection: none while the host runs no server (PHYS-13.14, H2-27.11).
@@ -1021,10 +1022,7 @@ impl Headless {
                 MenuEvent::Unbind(_) => {}
                 // H2-27.3: `BGM_RestartMusic` by the music type the options left.
                 MenuEvent::RestartMusic => {
-                    let world = self.game.world();
-                    let bgmtype = BgmType::read(world.setting_text("bgmtype"));
-                    let extmusic = ExtMusic::read(world.setting("bgm_extmusic"));
-                    self.audio.set_bgmtype(bgmtype, extmusic);
+                    self.audio.follow_settings(self.game.world());
                     let midi = self
                         .client
                         .hexen2_state()

@@ -14,6 +14,8 @@
 *.wad binary
 *.lmp binary
 *.wav binary
+*.sf2 binary
+*.mid binary
 
 Cargo.lock linguist-generated=true
 

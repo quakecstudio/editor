@@ -571,8 +571,8 @@ fn hexen2_loaded(settings: &[(&str, &str)]) -> Running {
 // spec H2-23.8: and the status bar's dm_mode 1, sbtrans 0 and dmtrans 0, archived, and
 // barspeed 5, not archived
 // spec H2-25.14: and crosshaircolor 75, archived with cl_crossx and cl_crossy
-// spec H2-26.5: and bgmtype "cd", archived
-// spec H2-27.8: and the options' bgm_extmusic 1 and _enable_mouse 1, archived, and
+// spec H2-26.10: and bgmtype "cd", archived
+// spec H2-27.14: and the options' bgm_extmusic 1 and _enable_mouse 1, archived, and
 // chase_active 0, not archived
 #[test]
 fn hexen2_registers_its_light_settings() {

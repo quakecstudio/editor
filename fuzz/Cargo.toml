@@ -116,6 +116,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "qs-midi"
+path = "fuzz_targets/qs_midi.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "qs-ogg"
 path = "fuzz_targets/qs_ogg.rs"
 test = false

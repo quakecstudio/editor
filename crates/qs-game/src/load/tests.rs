@@ -18,8 +18,9 @@ use qs_bsp::{BSP_LIT_MAGIC, BSP_LIT_VERSION, ConsolePrint, LitChoice, PathId, en
 
 use qs_mdl::mdl::MdlRules;
 
-use super::{Describer, EntSearch, is_external_brush_model};
-use crate::args::{Args, engine_style};
+use super::{Describer, EntSearch, GameMusic, is_external_brush_model};
+use crate::args::{Args, GameDefinition, engine_style};
+use crate::audio::{MusicFiles, MusicPlace, RootMusic};
 
 /// A game root removed when the test ends.
 struct Root(PathBuf);
@@ -703,4 +704,32 @@ fn a_lit_file_from_a_lower_game_directory_is_ignored() {
     assert!(choice(MOD, MOD));
     assert!(choice(ID1, MOD));
     assert!(!choice(MOD, ID1));
+}
+
+// spec H2-26.6: a music file the search path finds but does not read plays from the install's
+// own `music/`, and a name only the install has is ranked below the search path (H2-18.15)
+#[test]
+fn music_the_search_path_does_not_read_plays_from_the_install_root() {
+    let root = Root::new("music-fallback");
+    root.write("music/Track02.ogg", b"root");
+    let music = GameMusic {
+        read: Rc::new(|_: &str| None),
+        rank: Box::new(|name: &str| (name == "music/track02.ogg").then_some(0)),
+        path_ids: vec![PathId::FIRST],
+        root: RootMusic::open(GameDefinition::Hexen2, &root.0),
+    };
+    assert_eq!(
+        music.place("music/track02.ogg"),
+        Some(MusicPlace::SearchPath(PathId::FIRST))
+    );
+    assert_eq!(
+        music.read("music/track02.ogg").as_deref(),
+        Some(&b"root"[..])
+    );
+    assert_eq!(
+        music.place("music/TRACK02.OGG"),
+        Some(MusicPlace::InstallRoot)
+    );
+    assert_eq!(music.place("music/track03.ogg"), None);
+    assert_eq!(music.read("music/track03.ogg"), None);
 }

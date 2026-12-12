@@ -617,7 +617,7 @@ impl Mixer {
     }
 
     /// Hexen II's `S_UpdateSoundPos (entnum, entchannel, origin)`: the first dynamic channel,
-    /// from `NUM_AMBIENTS`, started on that entity and channel moves to `origin` (H2-18.13).
+    /// from `NUM_AMBIENTS`, started on that entity and channel moves to `origin` (H2-18.14).
     pub fn update_sound_pos(&mut self, entnum: SoundEntity, entchannel: i32, origin: [f32; 3]) {
         let dynamic = self
             .channels

@@ -1835,20 +1835,40 @@ what it draws from them is not in this section.
   is all zero, so entity 0 with tag 0 matches it. The stream ends at `cl.time + duration`, and
   with `STREAM_ATTACHED` keeps its source less the entity's origin as its offset; without it,
   the slot's offset stays as it was. Any other type is `Sys_Error ("%s: bad type")`.
-- **H2-18.13** `S_UpdateSoundPos (entnum, entchannel, origin)` (`engine/h2shared/snd_dma.c`)
+- **H2-18.13** **Withdrawn** 2026-12-11: it said this host has no MIDI driver or MIDI streamer;
+  replaced by H2-18.14 (`S_UpdateSoundPos`), H2-18.15 (`BGM_PlayMIDIorMusic`) and H2-18.16 (the
+  host's synthesizer).
+- **H2-18.14** `S_UpdateSoundPos (entnum, entchannel, origin)` (`engine/h2shared/snd_dma.c`)
   copies the origin into the first channel from `NUM_AMBIENTS` to `NUM_AMBIENTS +
   MAX_DYNAMIC_CHANNELS - 1` started on that entity and channel, and does nothing when none
-  is; unlike `S_StopSound` (SND-2.6) it skips the ambient channels. `BGM_PlayMIDIorMusic
-  (filename)` (`engine/h2shared/bgmusic.c`) stops the music and, for an empty name, prints
-  `"null music file name\n"` to developers. A name with an extension is played by
-  `BGM_Play` as `music/<name>` when a handler takes the extension, else `"Unhandled extension
-  for %s\n"` is printed. A name without one tries `music/<name>.<ext>` for each available
-  streaming handler, then `midi/<name>.mid`, keeping the file from the highest search path;
-  with none, `"Couldn't handle music file %s\n"` is printed, as it is when the file found
-  does not open. The music loops, `bgmloop` being `true` from `BGM_Init`. This host's only
-  streaming handler is Ogg Vorbis (RRE-3.5) and it has no MIDI driver or MIDI streamer, so a
-  MIDI file is never a candidate.
-
+  is; unlike `S_StopSound` (SND-2.6) it skips the ambient channels.
+- **H2-18.15** `BGM_PlayMIDIorMusic (filename)` (`engine/h2shared/bgmusic.c`) stops the music
+  and, for an empty name, prints `"null music file name\n"` to developers. A name with an
+  extension is played by `BGM_Play` from the directory of the handler that takes the
+  extension, `music/` for a streamer and `midi/` (`MIDI_DIRNAME "midi"`) for `.mid`, else
+  `"Unhandled extension for %s\n"` is printed. A name without one walks the handlers in their
+  order, the streamers (Ogg Vorbis first) then MIDI, trying `music/<name>.<ext>` and
+  `midi/<name>.mid`, and keeps a file only from a higher search path than the one kept:
+  "`if (path_id > prev_id)`", so on the same path the first handler's file wins. With
+  `bgm_extmusic` 0 only MIDI is tried: "`if (! MIDITYPE(handler->type) && (no_extmusic ||
+  !bgm_extmusic.value)) goto _next;`". With no file, `"Couldn't handle music file %s\n"` is
+  printed, as it is when the file found does not open. The music loops, `bgmloop` being
+  `true` from `BGM_Init`. This host's streamer is Ogg Vorbis (RRE-3.5) and its MIDI handler
+  is H2-18.16's; a file in `music/` at the install's root (H2-26.6) ranks below every search
+  path.
+- **H2-18.16** uHexen2 sends a song to the system's MIDI device, or to a patch set the player
+  installs, and plays nothing without one. This host plays it itself, so it needs no setup: a
+  standard MIDI file is sequenced and synthesized by `rustysynth` with the General MIDI
+  SoundFont GeneralUser GS v2.0.3, which the host bundles, at 44100 Hz in stereo, and fed to
+  the music as a stream (SND-6). The song loops by itself: past its last event it plays again
+  from its first, and the notes still sounding are let go to ring on rather than cut, as a
+  MIDI device left playing would let them. A file that breaks a standard MIDI file's shape (no
+  `MThd` header of length 6, no track, a division that is not a positive number of ticks a
+  quarter note, a track that is not `MTrk` or of negative length, a variable-length number of
+  more than four bytes, a track whose ticks pass 2^31 - 1, an event past the file's end), or
+  one the synthesizer refuses, is refused with an error and does not open, as H2-18.15's
+  "`Couldn't handle music file`". The SoundFont is read while a Hexen II map loads, on a
+  thread of its own, so the first song does not stall a frame.
 ### Constants
 
 | Name | Value | Source |
@@ -2734,7 +2754,9 @@ INPUT-3 and INPUT-4's; these statements say where Hexen II's differ.
 - **H2-26.3** **Withdrawn** 2026-12-11: it held the host's bindings to a look with a native 2D
   layer, and uHexen2's look has GLQuake's 640-wide one (H2-28.4). Replaced by H2-26.9.
 - **H2-26.4** **Withdrawn** 2026-12-11: Hexen II's menu is ported; replaced by H2-27.
-- **H2-26.5** `bgmtype` chooses the music: "`cvar_t bgmtype = {"bgmtype", "cd", CVAR_ARCHIVE};
+- **H2-26.5** **Withdrawn** 2026-12-11: it said this host has no MIDI driver; replaced by
+  H2-26.10.
+- **H2-26.10** `bgmtype` chooses the music: "`cvar_t bgmtype = {"bgmtype", "cd", CVAR_ARCHIVE};
   // cd or midi`" (`engine/h2shared/snd_dma.c`). `CL_ParseServerMessage`
   (`engine/hexen2/cl_parse.c`) reads `svc_cdtrack` as "`if (q_strcasecmp(bgmtype.string,"cd")
   != 0) CDAudio_Stop (); ... else CDAudio_Play ((byte)cl.cdtrack, true);`" and
@@ -2743,8 +2765,8 @@ INPUT-3 and INPUT-4's; these statements say where Hexen II's differ.
   (`BGM_*`) are apart, so `BGM_Stop` leaves a CD track playing and `CDAudio_Stop` a song: the
   server sends `svc_cdtrack` and then `svc_midi_name` (`SV_SendServerinfo`, `sv_main.c`), and
   under the default `cd` the track plays on. This host's CD is the CD image or a track's file
-  (SND-6.4, RRE-3.5), played as `BGM_PlayCDtrack` plays one, and it has no MIDI driver
-  (H2-18.13). A change to `bgmtype` takes the next message; leaving the main menu after one
+  (SND-6.4, RRE-3.5), played as `BGM_PlayCDtrack` plays one, and its songs as H2-18.15 and
+  H2-18.16 play them. A change to `bgmtype` takes the next message; leaving the main menu after one
   runs `BGM_RestartMusic` (`menu.c`): "`if (q_strcasecmp(bgmtype.string,"midi") == 0) {
   CDAudio_Stop(); BGM_PlayMIDIorMusic(cl.midi_name); } else if
   (q_strcasecmp(bgmtype.string,"cd") == 0) { BGM_Stop(); CDAudio_Play ((byte)cl.cdtrack,
@@ -2826,7 +2848,7 @@ what they do not mention is Quake's.
   menu, the options, the help or the quit screen; the menus' Enter sound is
   `raven/menu2.wav`. Escape closes the menus, and when the options changed `bgmtype` it
   restarts the music: "`if (old_bgmtype[0] != 0 && strcmp(old_bgmtype,bgmtype.string) != 0)
-  BGM_RestartMusic ();`" (H2-26.5), comparing `bgmtype`'s text alone, so `bgm_extmusic`
+  BGM_RestartMusic ();`" (H2-26.10), comparing `bgmtype`'s text alone, so `bgm_extmusic`
   changed by itself does not restart it. Multiplayer stays in the main menu, as Quake's (MENU-2.4).
 - **H2-27.4** The single player menu (`gfx/menu/title1.lmp`, "`Cvar_Set ("timelimit",
   "0");`" when it opens) draws "NEW GAME", "LOAD" and "SAVE", and with the mission pack "NEW
@@ -2867,7 +2889,9 @@ what they do not mention is Quake's.
   on a slot that loads asks "Are you sure you want to\ndelete this saved game?\n" and on Yes
   deletes the slot's directory and lists the slots again. Escape returns to the single
   player menu.
-- **H2-27.8** The options menu (`gfx/menu/title3.lmp`) is the software build's
+- **H2-27.8** **Withdrawn** 2026-12-11: it said this host has no MIDI, so MIDI ONLY played
+  nothing; replaced by H2-27.14.
+- **H2-27.14** The options menu (`gfx/menu/title3.lmp`) is the software build's
   (`M_Options_Draw`): each label right-aligned to 22 columns from x 16, the sliders, the music
   type and the checkboxes at x 220, the cursor at x 200, and no video row: "`if
   (options_cursor == OPT_VIDEO && vid_menudrawfn == NULL)`" steps over it. Enter on "Customize
@@ -2877,7 +2901,7 @@ what they do not mention is Quake's.
   `bgm_extmusic`, shown "ALL CODECS" (`midi`, `bgm_extmusic` 1), "MIDI ONLY" (`midi`, 0), "CD"
   and "None", `bgm_extmusic` read as `bgm_extmusic.integer`. `bgm_extmusic` is "`{"bgm_extmusic", "1", CVAR_ARCHIVE}`"; at 0 a song named
   without an extension plays only as MIDI ("`if (! MIDITYPE(handler->type) && (no_extmusic ||
-  !bgm_extmusic.value)) goto _next;`"), which this host has not (H2-18.13), so nothing plays,
+  !bgm_extmusic.value)) goto _next;`"), which this host plays (H2-18.16),
   while a name with an extension plays as named, and a CD track that fails to play is not
   looked for as a file: "`if (no_extmusic || !bgm_extmusic.value) return;`". `menu_keys`
   opens the keys menu from the console.
