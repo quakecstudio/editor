@@ -30,6 +30,9 @@ const OVERBRIGHT_SCALE: f32 = 2.0;
 pub const TEXTURE_MODE_DEFAULT: &str = "GL_LINEAR_MIPMAP_LINEAR";
 /// The texture filter setting's name (REND-13.15 to REND-13.17).
 pub const TEXTURE_MODE: &str = "gl_texturemode";
+/// GLQuake's and uHexen2's refusal of a texture mode they do not name, "`Con_Printf ("bad
+/// filter name\n");`".
+const BAD_FILTER_NAME: &str = "bad filter name\n";
 /// The anisotropic filtering setting's name (REND-13.15 to REND-13.17).
 pub const ANISOTROPY: &str = "gl_texture_anisotropy";
 const FULLBRIGHTS: &str = "gl_fullbrights";
@@ -149,7 +152,9 @@ impl TextureMode {
     /// The setting's text `text` changed to, with `self` in use, in `look` (REND-13.16):
     /// QuakeSpasm's `TexMgr_TextureMode_f` takes an exact name, renames a name in another case
     /// or a number from 1 to 6, and refuses the rest, writing the setting back; GLQuake's
-    /// `Draw_TextureMode_f` takes a name in any case and refuses the rest.
+    /// `Draw_TextureMode_f` takes a name in any case and refuses the rest; uHexen2's takes an
+    /// exact name, renames a name in another case and refuses the rest, "`bad filter name`",
+    /// writing the setting back (H2-28.2).
     #[must_use]
     pub fn change(self, text: &str, look: Look) -> ModeChange {
         let named = |test: &dyn Fn(&str) -> bool| Self::ALL.into_iter().find(|m| test(m.name()));
@@ -174,11 +179,23 @@ impl TextureMode {
             }
             Look::GlQuake => named(&|name| name.eq_ignore_ascii_case(text)).map_or_else(
                 || ModeChange::Refuse {
-                    line: "bad filter name\n".to_owned(),
+                    line: BAD_FILTER_NAME.to_owned(),
                     restore: self.name(),
                 },
                 ModeChange::Take,
             ),
+            Look::Hexen2 => {
+                if let Some(mode) = named(&|name| name == text) {
+                    return ModeChange::Take(mode);
+                }
+                named(&|name| name.eq_ignore_ascii_case(text)).map_or_else(
+                    || ModeChange::Refuse {
+                        line: BAD_FILTER_NAME.to_owned(),
+                        restore: self.name(),
+                    },
+                    |mode| ModeChange::Rename(mode.name()),
+                )
+            }
         }
     }
 
@@ -293,7 +310,9 @@ impl Look {
     /// The surfaces as the look ships them: QuakeSpasm's `gl_fullbrights` "1",
     /// `gl_overbright` "1", `gl_overbright_models` "1", trilinear filtering and
     /// `gl_texture_anisotropy` "1"; GLQuake's none of them and `GL_LINEAR_MIPMAP_NEAREST`
-    /// (REND-13.1, REND-3.3, REND-13.21).
+    /// (REND-13.1, REND-3.3, REND-13.21); uHexen2's `GL_LINEAR_MIPMAP_NEAREST`, "`int
+    /// gl_filter_idx = 4; /* Bilinear */`", and `gl_texture_anisotropy` "1", no fullbright
+    /// texels and its lightmaps not doubled (H2-28.2).
     #[must_use]
     pub const fn surfaces(self) -> Surfaces {
         match self {
@@ -304,7 +323,7 @@ impl Look {
                 mode: TextureMode::LinearMipmapLinear,
                 anisotropy: Anisotropy(1),
             },
-            Self::GlQuake => Surfaces {
+            Self::GlQuake | Self::Hexen2 => Surfaces {
                 fullbrights: Fullbrights::Lit,
                 overbright: Overbright::Plain,
                 models: Overbright::Plain,
@@ -351,7 +370,8 @@ impl SurfaceSettings {
     /// The surfaces the settings give in `look`, `text` the setting `gl_texturemode`'s and
     /// `value` each setting's by name, and what the host must print and set (REND-13.15 to
     /// REND-13.17, REND-13.21). GLQuake's look has no `gl_fullbrights`, `gl_overbright`,
-    /// `gl_overbright_models` nor `gl_texture_anisotropy`.
+    /// `gl_overbright_models` nor `gl_texture_anisotropy`; uHexen2's has the last alone, read
+    /// as QuakeSpasm's is, "`if (var->value < 1) Cvar_SetQuick (var, "1");`" (H2-28.2).
     pub fn read(
         &mut self,
         look: Look,
@@ -389,6 +409,8 @@ impl SurfaceSettings {
             if !on(OVERBRIGHT_MODELS) {
                 surfaces.models = Overbright::Plain;
             }
+        }
+        if look != Look::GlQuake {
             match Anisotropy::change(value(ANISOTROPY).unwrap_or(1.0)) {
                 AnisotropyChange::Take(anisotropy) => surfaces.anisotropy = anisotropy,
                 AnisotropyChange::Write(text) => effects.push(SurfaceEffect::Set {

@@ -5,7 +5,7 @@
     reason = "test code: a failed unwrap is a failed test"
 )]
 
-use qs_client::{BigFont, HudItem, KeyDest, Menu, MenuSettings, ScreenSettings};
+use qs_client::{BigFont, Connection, HudItem, KeyDest, Menu, MenuSettings, ScreenSettings};
 use qs_render::{Canvases, Look};
 use qs_vfs::MissionPack;
 
@@ -40,7 +40,7 @@ fn title(overlay: &mut Overlay) -> f32 {
         .unwrap()
 }
 
-// spec VIEWDIFF-7.4: a run moves an open menu a frame at each of its frames, as uHexen2's
+// spec VIEWDIFF-7.8: a run moves an open menu a frame at each of its frames, as uHexen2's
 // `M_Draw` does each frame it draws, and a shot draws it where it is
 #[test]
 fn the_menu_moves_with_the_frames_and_not_the_shot() {
@@ -55,7 +55,10 @@ fn the_menu_moves_with_the_frames_and_not_the_shot() {
     for _ in 0..frames {
         overlay.frame(
             SCREEN,
-            (ScreenSettings::default(), menu_settings()),
+            (
+                (ScreenSettings::default(), menu_settings()),
+                Connection::Connected,
+            ),
             (Look::QuakeSpasm, &Canvases::default()),
             &mut Rand::new(),
         );
@@ -67,4 +70,18 @@ fn the_menu_moves_with_the_frames_and_not_the_shot() {
         "{shown} {expected}"
     );
     assert_eq!(title(&mut overlay), shown, "a shot moves nothing");
+}
+
+// spec VIEWDIFF-1.5: Escape outside the menus does as `togglemenu`, `M_ToggleMenu_f`: the
+// console down goes up, and with nothing open the main menu opens
+#[test]
+fn escape_outside_the_menus_toggles_as_togglemenu_does() {
+    let mut overlay = Overlay {
+        dest: KeyDest::Console,
+        ..Overlay::default()
+    };
+    overlay.toggle_menu(Connection::Connected);
+    assert_eq!(overlay.dest, KeyDest::Game, "the console goes up");
+    overlay.toggle_menu(Connection::Connected);
+    assert_eq!(overlay.dest, KeyDest::Menu, "the main menu opens");
 }

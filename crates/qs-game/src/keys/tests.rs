@@ -180,7 +180,7 @@ fn each_game_keeps_its_own_configuration() {
     );
 }
 
-// spec H2-26.3: Hexen II's default.cfg is the game's own, then the host's movement on W, A, S
+// spec H2-26.9: Hexen II's default.cfg is the game's own, then the host's movement on W, A, S
 // and D, E and Z, the space bar's jump, C's crouch and mouse look; GLQuake's look reads the
 // game's alone
 #[test]
@@ -195,6 +195,9 @@ fn hexen2s_default_is_the_games_then_the_hosts_bindings() {
         || None,
     );
     let text = files("default.cfg").unwrap();
+    // H2-28.1: uHexen2's look, Hexen II's own, takes the same bindings.
+    let uhexen2 = super::host_files(game.clone(), Look::Hexen2, GameDefinition::Hexen2, || None);
+    assert_eq!(uhexen2("default.cfg").unwrap(), text);
     let (own, added) = text.split_at(b"unbindall\nbind w +attack\n".len());
     assert_eq!(own, b"unbindall\nbind w +attack\n");
     assert_eq!(added, super::HEXEN2_DEFAULT_CFG);

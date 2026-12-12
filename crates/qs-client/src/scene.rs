@@ -103,6 +103,19 @@ pub struct DynamicLight {
     pub minlight: f32,
     /// QuakeSpasm's `color`, white but for the rerelease's power-up lights (CLIENT-5.8).
     pub color: [f32; 3],
+    /// Whether it lights or darkens the faces it reaches, uHexen2's `dark` (H2-20.6).
+    pub kind: LightKind,
+}
+
+/// What a dynamic light does to the lightmaps it reaches: uHexen2's `dl->dark`, which
+/// `R_AddDynamicLights` reads (H2-20.6). Quake's lights all add.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LightKind {
+    /// It adds its light.
+    #[default]
+    Bright,
+    /// It takes its light away, down to none: Hexen II's `EF_DARKLIGHT`.
+    Dark,
 }
 
 impl Default for DynamicLight {
@@ -112,6 +125,7 @@ impl Default for DynamicLight {
             radius: 0.0,
             minlight: 0.0,
             color: WHITE_LIGHT,
+            kind: LightKind::Bright,
         }
     }
 }

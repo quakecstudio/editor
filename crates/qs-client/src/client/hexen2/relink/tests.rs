@@ -21,7 +21,7 @@ use super::{
 use crate::client::hexen2::BE_ON;
 use crate::client::{Client, DLight};
 use crate::models::{ModelInfo, Random};
-use crate::scene::WHITE_LIGHT;
+use crate::scene::{LightKind, WHITE_LIGHT};
 
 /// `rand ()` always this.
 struct Always(i32);
@@ -78,9 +78,9 @@ const COLORED: DynamicLightSettings = DynamicLightSettings {
     extra: ExtraLights::On,
 };
 
-// spec H2-20.2: the muzzle flash lights 16 up and 18 ahead, of 200 + (rand & 31), minlight
+// spec H2-20.6: the muzzle flash lights 16 up and 18 ahead, of 200 + (rand & 31), minlight
 // 32, for 0.1; the bright light 16 up of 400 + (rand & 31); the dim and dark lights of 200 +
-// (rand & 31), the plain light of 200, each for 0.001
+// (rand & 31), the plain light of 200, each for 0.001; only the dark light takes its light away
 #[test]
 fn hexen2_effects_light() {
     let lit = |effects: i32| light(&mut client(effects, 0, WHITE), 37).unwrap();
@@ -92,19 +92,23 @@ fn hexen2_effects_light() {
     let bright = lit(EF_BRIGHTLIGHT);
     assert_eq!((bright.origin, bright.radius), ([10.0, 20.0, 46.0], 405.0));
     assert_eq!(bright.die, (f64::from(TIME) + 0.001) as f32);
-    for effect in [EF_DIMLIGHT, EF_DARKLIGHT] {
+    for (effect, kind) in [
+        (EF_DIMLIGHT, LightKind::Bright),
+        (EF_DARKLIGHT, LightKind::Dark),
+    ] {
         let dim = lit(effect);
         assert_eq!(
-            (dim.origin, dim.radius, dim.minlight),
-            ([10.0, 20.0, 30.0], 205.0, 0.0)
+            (dim.origin, dim.radius, dim.minlight, dim.kind),
+            ([10.0, 20.0, 30.0], 205.0, 0.0, kind)
         );
     }
+    assert_eq!(flash.kind, LightKind::Bright);
     assert_eq!(lit(EF_LIGHT).radius, 200.0);
     assert!(light(&mut client(0, 0, WHITE), 0).is_none());
     assert!(lit(EF_DIMLIGHT).color == WHITE_LIGHT);
 }
 
-// spec H2-20.2: the dark field's particles, and no brightfield: Hexen II's bit 1 is not one
+// spec H2-20.6: the dark field's particles, and no brightfield: Hexen II's bit 1 is not one
 #[test]
 fn hexen2_dark_field() {
     let mut c = client(EF_DARKFIELD, 0, WHITE);

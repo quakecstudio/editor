@@ -68,7 +68,7 @@ use crate::models::{FrameInfo, ModelInfo, ModelKind, Models, Random, flags};
 use crate::particles::hexen2::Hexen2ParticleError;
 use crate::particles::{EXPLOSION_PARTICLES, PART_GRAVITY, Particles, Trail, TrailSpacing};
 use crate::scene::{
-    DrawLooks, DynamicLight, EntitySlot, ParticleTexture, PoseBlend, Scene, SceneEntity,
+    DrawLooks, DynamicLight, EntitySlot, LightKind, ParticleTexture, PoseBlend, Scene, SceneEntity,
     SceneParticle, StyleRates, WHITE_LIGHT, Wearing,
 };
 use crate::screen::{
@@ -78,7 +78,7 @@ use crate::view::{
     AXES, Contents, CrosshairSettings, Dialect, Drift, DriftRules, FULL_TURN, Footing, HALF_TURN,
     Hit, Refdef, ViewInput, ViewSettings, ViewSize, ViewState,
 };
-use crate::view::{Body, Camera, Hexen2View, Motion, ViewGame};
+use crate::view::{Body, Camera, Hexen2View, Motion, RefdefBounds, ViewGame};
 use qs_bsp::BSP_CONTENTS_SOLID;
 use qs_sim::collision::Collision;
 use qs_sim::keys::K_ESCAPE;
@@ -823,6 +823,7 @@ struct DLight {
     minlight: f32,
     key: i32,
     color: [f32; 3],
+    kind: LightKind,
 }
 
 /// A beam, `beam_t` (CLIENT-6.2).
@@ -1213,7 +1214,11 @@ impl Client {
     /// set as `Cvar_Set` does.
     #[must_use]
     pub fn set_view_settings(&mut self, mut settings: ViewSettings) -> Vec<(&'static str, f32)> {
-        let mut moved = settings.bound();
+        let mut moved = settings.bound(if self.hexen2.is_some() {
+            RefdefBounds::Hexen2
+        } else {
+            RefdefBounds::Quake
+        });
         if self.quake_world.is_none() && self.maxclients > 1 {
             for (name, offset) in OFFSET_SETTINGS.into_iter().zip(&mut settings.offsets) {
                 if *offset != 0.0 {
@@ -2060,6 +2065,7 @@ impl Client {
                     radius: l.radius,
                     minlight: l.minlight,
                     color: l.color,
+                    kind: l.kind,
                 })
                 .collect(),
             particles: self.hexen2.as_deref().map_or_else(

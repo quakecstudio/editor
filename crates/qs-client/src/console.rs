@@ -80,6 +80,9 @@ const BAR_RIGHT: u8 = 0x82;
 const BAR_DOT: u8 = 0x83;
 /// "`y = con_vislines-22 + 8;`": the bar's height above the console's bottom.
 const BAR_ABOVE: i32 = 14;
+/// uHexen2's watermark: "`strlen(ver) * 8 + 11`" from the right and "`lines - 14`" (H2-28.5).
+const WATERMARK_RIGHT: i32 = 11;
+const WATERMARK_UP: i32 = 14;
 /// The lowest and highest key a typed line takes (CON-4.7).
 const TYPED_KEYS: core::ops::RangeInclusive<u8> = 32..=127;
 /// What a completion leaves of the line: the prompt, the space after it and the end
@@ -593,6 +596,31 @@ impl Console {
             self.draw_input(&mut out, lines, realtime);
         }
         out
+    }
+
+    /// uHexen2's `Draw_ConsoleVersionInfo` (H2-28.5): `version` in the font's second half,
+    /// "`Draw_Character (x + (int)(ptr - ver) * 8, y, *ptr | 0x100);`", from "`int x =
+    /// vid.conwidth - (strlen(ver) * 8 + 11);`" and "`int y = lines - 14;`" on a layer `width`
+    /// wide, put in `drawn` after the console's background, which comes first.
+    pub fn watermark(drawn: &mut Vec<Placed>, lines: i32, width: i32, version: &[u8]) {
+        let length = i32::try_from(version.len()).unwrap_or(0);
+        let x = width.saturating_sub(
+            length
+                .saturating_mul(CHAR_SIZE)
+                .saturating_add(WATERMARK_RIGHT),
+        );
+        let y = lines.saturating_sub(WATERMARK_UP);
+        let mut at = x;
+        let marked = version.iter().map(|&ch| {
+            let placed = Placed {
+                anchor: Anchor::Screen,
+                item: HudItem::HighChar { x: at, y, ch },
+            };
+            at = at.saturating_add(CHAR_SIZE);
+            placed
+        });
+        let after = usize::from(!drawn.is_empty());
+        drawn.splice(after..after, marked.collect::<Vec<_>>());
     }
 
     /// QuakeWorld's download bar under the console `lines` pixels high, "`if

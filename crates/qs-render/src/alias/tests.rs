@@ -13,7 +13,7 @@ use qs_client::{DynamicLight, LightColor, PoseBlend};
 
 use super::{
     AliasEntity, AliasKind, AliasLight, AliasModel, AliasVertex, Shading, entity_light,
-    flood_fill_skin, rotate_for_entity, shade_dots,
+    flood_fill_skin, rotate_for_entity, shade_dots, uhexen2_middle,
 };
 use crate::gpu::EntityPass;
 use crate::hexen2::{Facing, SkinBlend, SkinUpload};
@@ -1000,4 +1000,59 @@ fn the_face_view_flag_is_hexen2s() {
         "progs/x.mdl",
     );
     assert_eq!(quake.facing(), Facing::Entity);
+}
+
+// spec H2-28.6: uHexen2 finds a model's light at its bounds' middle, the vertices' bounds
+// widened by 10 each way, from 32768 and -32768 with none
+#[test]
+fn uhexen2_lights_a_model_at_its_middle() {
+    let model = read(
+        &MdlSpec {
+            frames: vec![FrameSpec::Single([1, 2, 3]), FrameSpec::Single([3, 6, 1])],
+            ..MdlSpec::default()
+        },
+        "progs/x.mdl",
+    );
+    // Scale 2 and origin (10, 20, 30): z 36 and 32.
+    assert_eq!(model.middle(), 34.0);
+    assert_eq!(uhexen2_middle([-5.0, 7.0, 1.0].into_iter()), 1.0);
+    assert_eq!(uhexen2_middle(std::iter::empty()), 0.0);
+}
+
+// spec H2-28.6: uHexen2's RGBA light raises the view model's channels to 24, adds each dynamic
+// light's reach by Q_sqrt times its colour, caps nothing, and is over 200, never doubled
+#[test]
+fn uhexen2s_light_is_its_colour_over_200() {
+    let dark = LightColor::new([10.0, 30.0, 300.0]);
+    let over = |rgb: [f32; 3]| AliasLight::Color {
+        // "`VectorScale(lightcolor, 1.0f / 200.0f, lightcolor);`"
+        rgb: rgb.map(|c| c * (1.0 / 200.0)),
+        overbright: Overbright::Plain,
+    };
+    assert_eq!(
+        AliasLight::uhexen2(dark, AliasKind::ViewModel, [0.0; 3], &[]),
+        over([24.0, 30.0, 300.0])
+    );
+    assert_eq!(
+        AliasLight::uhexen2(dark, AliasKind::Player, [0.0; 3], &[]),
+        over([10.0, 30.0, 300.0])
+    );
+    let red = DynamicLight {
+        origin: [0.0, 0.0, 16.0],
+        radius: 100.0,
+        color: [1.0, 0.5, 0.0],
+        ..DynamicLight::default()
+    };
+    // Q_sqrt (256) is 16 exactly: 84 is added.
+    let lit = AliasLight::uhexen2(dark, AliasKind::Other, [0.0; 3], &[red]);
+    assert_eq!(lit, over([94.0, 72.0, 300.0]));
+    let far = DynamicLight {
+        radius: 10.0,
+        ..red
+    };
+    let none = DynamicLight { radius: 0.0, ..red };
+    assert_eq!(
+        AliasLight::uhexen2(dark, AliasKind::Other, [0.0; 3], &[far, none]),
+        over([10.0, 30.0, 300.0])
+    );
 }

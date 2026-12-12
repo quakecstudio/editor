@@ -264,9 +264,11 @@ pub(crate) const QUAKE_VIEW_SETTINGS: [(&str, &str); 4] = [
     ("scr_ofsz", "0"),
 ];
 
-/// uHexen2's GL client's settings Quake's has not, with their defaults: `gl_rmain.c`'s
-/// dynamic lights (H2-20.3, H2-20.4), and those named below.
-pub(crate) const HEXEN2_CLIENT_SETTINGS: [(&str, &str); 17] = [
+/// uHexen2's GL client's settings Quake's has not, or has with another default, with their
+/// defaults: `gl_rmain.c`'s dynamic lights (H2-20.3, H2-20.4), and those named below.
+pub(crate) const HEXEN2_CLIENT_SETTINGS: [(&str, &str); 18] = [
+    // H2-25.15: `gl_screen.c`'s `{"viewsize", "110", CVAR_ARCHIVE}`, over Quake's 100.
+    ("viewsize", "110"),
     ("gl_colored_dynamic_lights", "0"),
     ("gl_extra_dynamic_lights", "0"),
     // H2-22.4: `gl_rmain.c`'s `{"r_wateralpha", "0.33", CVAR_ARCHIVE}`.
@@ -519,8 +521,9 @@ pub(crate) const fn server_settings(game: Game) -> &'static [(&'static str, &'st
 /// A list of settings, each with its default.
 type Settings = &'static [(&'static str, &'static str)];
 
-/// Every setting `game`'s host registers, with the default each is declared with: its
-/// server's, the client's and its own client's (PHYS-12.1, VIEW-6.2, QW-14.9, H2-20.4).
+/// Every setting `game`'s host registers, with the default each is declared with: its own
+/// client's first, so that a default of its own stands over the one it shares (H2-25.15), then
+/// its server's and the client's (PHYS-12.1, VIEW-6.2, QW-14.9, H2-20.4).
 pub(crate) fn registered_settings(
     game: Game,
 ) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
@@ -529,11 +532,10 @@ pub(crate) fn registered_settings(
         Game::Hexen2 => (&QUAKE_VIEW_SETTINGS, &HEXEN2_CLIENT_SETTINGS),
         Game::QuakeWorld => (&QUAKEWORLD_CLIENT_SETTINGS, &[]),
     };
-    server_settings(game)
-        .iter()
+    own.iter()
+        .chain(server_settings(game))
         .chain(&CLIENT_SETTINGS)
         .chain(client)
-        .chain(own)
 }
 
 #[cfg(test)]

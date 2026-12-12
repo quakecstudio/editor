@@ -194,3 +194,63 @@ fn the_texture_mode_setting_acts_on_a_change() {
         );
     }
 }
+
+// spec H2-28.2: uHexen2 takes an exact name, renames a name in another case, and refuses the
+// rest with "bad filter name", numbers included, writing the mode in use back
+#[test]
+fn uhexen2s_texture_mode_changes() {
+    let mode = TextureMode::LinearMipmapNearest;
+    let change = |text| mode.change(text, Look::Hexen2);
+    assert_eq!(change("GL_NEAREST"), ModeChange::Take(TextureMode::Nearest));
+    assert_eq!(change("gl_nearest"), ModeChange::Rename("GL_NEAREST"));
+    for refused in ["1", "6", "", "GL_BILINEAR"] {
+        assert_eq!(
+            change(refused),
+            ModeChange::Refuse {
+                line: "bad filter name\n".to_owned(),
+                restore: "GL_LINEAR_MIPMAP_NEAREST",
+            },
+            "{refused}"
+        );
+    }
+    for mode in TextureMode::ALL {
+        assert_eq!(
+            mode.change(mode.name(), Look::Hexen2),
+            ModeChange::Take(mode)
+        );
+    }
+}
+
+// spec H2-28.2: uHexen2 reads gl_texture_anisotropy as QuakeSpasm does, and has no
+// gl_fullbrights, gl_overbright nor gl_overbright_models
+#[test]
+fn uhexen2_reads_the_anisotropy_alone() {
+    let mut read = SurfaceSettings::new(Look::Hexen2);
+    let text = Some(TEXTURE_MODE_DEFAULT);
+    let on = settings(&[
+        ("gl_texture_anisotropy", 8.0),
+        ("gl_fullbrights", 1.0),
+        ("gl_overbright", 1.0),
+        ("gl_overbright_models", 1.0),
+    ]);
+    let (surfaces, effects) = read.read(Look::Hexen2, text, on);
+    assert_eq!(
+        (surfaces, effects),
+        (
+            Surfaces {
+                anisotropy: Anisotropy(8),
+                ..Look::Hexen2.surfaces()
+            },
+            Vec::new()
+        )
+    );
+    let low = settings(&[("gl_texture_anisotropy", 0.0)]);
+    let (_, effects) = read.read(Look::Hexen2, text, low);
+    assert_eq!(
+        effects,
+        vec![SurfaceEffect::Set {
+            name: "gl_texture_anisotropy",
+            text: "1",
+        }]
+    );
+}

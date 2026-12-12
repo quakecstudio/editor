@@ -8,11 +8,13 @@
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/host.c, Host_FilterTime
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/host.c, Host_FilterTime, Max_Fps_f
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/hexen2/host.c, Host_FilterTime, _Host_Frame
 
 //! The host's clock (`docs/spec/engine/client.md`, CLIENT-11): when a frame runs and how long
-//! it is, by id's `Host_FilterTime` in GLQuake's look and QuakeSpasm's in its own.
+//! it is, by id's `Host_FilterTime` in GLQuake's look, QuakeSpasm's in its own and uHexen2's
+//! in its, with uHexen2's `sys_adaptive` slices.
 //!
-//! Implements CLIENT-11.1, CLIENT-11.2.
+//! Implements CLIENT-11.1, CLIENT-11.2, H2-28.7.
 
 use qs_render::Look;
 
@@ -26,6 +28,11 @@ const MAXFPS_BOUNDS: (f32, f32) = (10.0, 1000.0);
 const MAXFPS_PHYSICS: f32 = 72.0;
 /// `host_maxfps`'s default, "`{"host_maxfps", "72", CVAR_ARCHIVE}`" (CLIENT-11.2).
 const DEFAULT_MAXFPS: f32 = 72.0;
+/// uHexen2's slice of a long frame, "`if (host_frametime > 0.05) host_frametime = 0.05;`", and
+/// its frame length past which only one slice runs, "`if (total_host_frametime > 1.0)
+/// total_host_frametime = 0.05;`" (H2-28.7).
+const UHEXEN2_SLICE: f64 = 0.05;
+const UHEXEN2_LONGEST: f64 = 1.0;
 /// `Max_Fps_f`'s warning, which `Con_Warning` prints after "`Warning: `" (CLIENT-11.2).
 const MAXFPS_WARNING: &str = "\x02Warning: host_maxfps above 72 breaks physics.";
 
@@ -52,11 +59,11 @@ impl ClockSettings {
     }
 
     /// QuakeSpasm's `SCR_SetUpToDrawConsole`'s "`timescale = (host_timescale.value > 0) ?
-    /// host_timescale.value : 1;`" in `look`; GLQuake's has none (REND-13.13).
+    /// host_timescale.value : 1;`" in `look`; GLQuake's and uHexen2's have none (REND-13.13).
     pub(crate) fn console_timescale(self, look: Look) -> f32 {
         match look {
             Look::QuakeSpasm if self.timescale > 0.0 => self.timescale,
-            Look::QuakeSpasm | Look::GlQuake => 1.0,
+            Look::QuakeSpasm | Look::GlQuake | Look::Hexen2 => 1.0,
         }
     }
 }
@@ -100,7 +107,7 @@ impl HostClock {
     ) -> Option<f64> {
         self.realtime += f64::from(time);
         let maxfps = match look {
-            Look::GlQuake => ID_MAXFPS,
+            Look::GlQuake | Look::Hexen2 => ID_MAXFPS,
             Look::QuakeSpasm => {
                 let (low, high) = MAXFPS_BOUNDS;
                 f64::from(clamp(low, settings.maxfps, high))
@@ -116,13 +123,51 @@ impl HostClock {
             Look::QuakeSpasm if settings.timescale > 0.0 => {
                 frametime * f64::from(settings.timescale)
             }
-            Look::QuakeSpasm | Look::GlQuake if settings.framerate > 0.0 => {
+            Look::QuakeSpasm | Look::GlQuake | Look::Hexen2 if settings.framerate > 0.0 => {
                 f64::from(settings.framerate)
             }
             Look::QuakeSpasm => clamp(low, frametime, high),
             // id's two tests, "`if (host_frametime > 0.1)`" then "`< 0.001`".
             Look::GlQuake => frametime.min(high).max(low),
+            // H2-28.7: "`if (host_frametime > 0.05 && !sys_adaptive.integer)`", `sys_adaptive`
+            // "1", so a long frame is sliced instead ([`HostClock::adaptive`]).
+            Look::Hexen2 => frametime.max(low),
         })
+    }
+
+    /// uHexen2's `sys_adaptive` loop over a host frame of `frametime` in `look` (H2-28.7): the
+    /// server frames it runs, each "`if (host_frametime > 0.05) host_frametime = 0.05;`", one
+    /// alone past a second, until less than a slice is left, which goes back to the next
+    /// frame, "`oldrealtime -= total_host_frametime;`"; and the host's frame time after them,
+    /// less that. Other looks run one server frame of the whole.
+    pub(crate) fn adaptive(&mut self, look: Look, frametime: f64) -> (Vec<f64>, f64) {
+        match look {
+            Look::QuakeSpasm | Look::GlQuake => (vec![frametime], frametime),
+            Look::Hexen2 => {
+                let slice = frametime.min(UHEXEN2_SLICE);
+                let mut total = if frametime > UHEXEN2_LONGEST {
+                    UHEXEN2_SLICE
+                } else {
+                    frametime
+                };
+                let (mut slices, mut host_frametime) = (Vec::new(), frametime);
+                loop {
+                    slices.push(slice);
+                    total -= UHEXEN2_SLICE;
+                    if total > 0.0 && total < UHEXEN2_SLICE {
+                        host_frametime -= total;
+                        self.oldrealtime -= total;
+                        break;
+                    }
+                    // "`} while (total_host_frametime > 0);`"
+                    if total > 0.0 {
+                        continue;
+                    }
+                    break;
+                }
+                (slices, host_frametime)
+            }
+        }
     }
 
     /// The host's clock starts again from now: a level's load is no frame's time.

@@ -449,3 +449,62 @@ fn the_color_reads_the_lit_file() {
         "past the samples is 0"
     );
 }
+
+/// uHexen2's light point's colour at `point`.
+fn uhexen2_color(map: &Bsp<'_>, point: [f32; 3]) -> [f32; 3] {
+    LightColor::uhexen2_at(map, &map.light_data(None), UNSET, point).rgb()
+}
+
+// spec H2-28.6: uHexen2's R_LightPointColor is 255 in each channel with no light data, and
+// looks 2048 units down, not QuakeSpasm's 8192
+#[test]
+fn uhexen2s_color_looks_2048_down() {
+    let unlit = LightColor::uhexen2_at(&bsp(&MapSpec::default(), &[]), &[], UNSET, [8.0; 3]);
+    assert_eq!(unlit.rgb(), [255.0; 3]);
+    let lighting = samples(&[64]);
+    let map = bsp(&MapSpec::default(), &lighting);
+    assert_eq!(uhexen2_color(&map, [8.0, 8.0, 2047.0]), [64.0; 3]);
+    assert_eq!(uhexen2_color(&map, [8.0, 8.0, 2049.0]), [0.0; 3]);
+    assert_eq!(color(&map, [8.0, 8.0, 2049.0]), [64.0; 3]);
+}
+
+// spec H2-28.6: uHexen2's samples are blended and scaled as QuakeSpasm's are
+#[test]
+fn uhexen2s_color_blends_and_scales_as_quakespasms() {
+    let lighting = numbered();
+    let map = bsp(&MapSpec::default(), &lighting);
+    for point in [[40.0, 20.0, 10.0], [32.0, 16.0, 10.0], [47.0, 16.0, 10.0]] {
+        assert_eq!(uhexen2_color(&map, point), color(&map, point), "{point:?}");
+    }
+    let lighting = samples(&[10, 21]);
+    let spec = MapSpec {
+        styles: [0, 1, 255, 255],
+        ..MapSpec::default()
+    };
+    let map = bsp(&spec, &lighting);
+    let half = |style: u8| if style == 1 { 128 } else { UNSET_STYLE_SCALE };
+    let lit = LightColor::uhexen2_at(&map, &map.light_data(None), &half, [8.0, 8.0, 1.0]);
+    assert_eq!(lit.rgb(), [20.0; 3]);
+}
+
+// spec H2-28.6: a lit face with no samples ends uHexen2's search with no light, where
+// QuakeSpasm's passes over it; a tiled face is passed over
+#[test]
+fn a_face_with_no_samples_ends_uhexen2s_search() {
+    let lighting = tree_lighting();
+    let mut map = tree(&lighting);
+    // Node 1's first face at z = 8, s = 16, t = 16: its first sample.
+    assert_eq!(uhexen2_color(&map, [6.0, 12.0, 10.0]), [10.0; 3]);
+    map.faces[0].lightofs = -1;
+    assert_eq!(uhexen2_color(&map, [6.0, 12.0, 10.0]), [0.0; 3]);
+    assert_eq!(color(&map, [6.0, 12.0, 10.0]), [110.0; 3]);
+    let tiled = MapSpec {
+        flags: SURF_DRAWTILED,
+        ..MapSpec::default()
+    };
+    let samples = samples(&[64]);
+    assert_eq!(
+        uhexen2_color(&bsp(&tiled, &samples), [8.0, 8.0, 1.0]),
+        [0.0; 3]
+    );
+}

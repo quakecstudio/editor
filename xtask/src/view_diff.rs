@@ -65,7 +65,8 @@ pub(crate) struct Args {
     /// The game: Quake's against id's engine, or Hexen II's against uHexen2's (L-124).
     #[arg(long, value_enum, default_value_t = ViewGame::Quake)]
     game: ViewGame,
-    /// Play this map's start; repeated, each in turn. Without it, every map of the game's.
+    /// Play this map's start, or the route of this name (`demo1-paladin`, VIEWDIFF-7.6);
+    /// repeated, each in turn. Without it, every route of the game's.
     #[arg(long = "map")]
     maps: Vec<String>,
     /// Another option for the preview host, repeated: `--host-arg=--look --host-arg=glquake`
@@ -105,20 +106,32 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
     let oracle_words = game.oracle_words(&built, &engine)?;
     let out = root.join("target/view-diff");
     fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let maps: Vec<String> = if args.maps.is_empty() {
-        game.maps().iter().map(|&map| map.to_owned()).collect()
+    let routes: Vec<Route> = if args.maps.is_empty() {
+        game.routes()
     } else {
-        args.maps.clone()
+        // A new game is named as its route is (`demo1-paladin`), any other name a map's start.
+        let all = game.routes();
+        args.maps
+            .iter()
+            .map(|name| {
+                all.iter()
+                    .find(|route| route.name() == *name)
+                    .cloned()
+                    .unwrap_or_else(|| Route::Start(name.clone()))
+            })
+            .collect()
     };
     let mut passed = true;
-    for map in &maps {
-        let tolerance = tolerance_of(&tolerances, map)?;
+    for route in &routes {
+        let name = route.name();
+        let map = route.map();
+        let tolerance = tolerance_of(&tolerances, &name)?;
         let (start, monsters) = game.player_start(&engine, map)?;
-        let dir = out.join(map);
+        let dir = out.join(&name);
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let run = |side: Side| -> Result<(), String> {
             let script = dir.join(format!("{side}.view"));
-            fs::write(&script, route(map, start, side))
+            fs::write(&script, route.script(start, side))
                 .map_err(|e| format!("{}: {e}", script.display()))?;
             let audio = dir.join(format!("{side}.raw"));
             let mut command = if side == Side::Id {
@@ -157,7 +170,7 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
         run(Side::Host)?;
         let mut lines = Vec::new();
         let mut ok = true;
-        for shot in SHOTS {
+        for &shot in route.shots() {
             let read = |side: Side| {
                 let path = dir.join(format!("{side}-{shot}.ppm"));
                 fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
@@ -201,7 +214,7 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
         ok &= verdict;
         lines.push(text);
         println!(
-            "{}  view-diff {map}: {}",
+            "{}  view-diff {name}: {}",
             if ok { "ok  " } else { "FAIL" },
             lines.join(", ")
         );
@@ -255,21 +268,21 @@ const CONSOLE_TOLERANCE: Tolerance = Tolerance {
     brightness: 0.3,
     sound: 0.0,
 };
-/// Hexen II's menu's shot's tolerances (VIEWDIFF-7.4): the host fades the view with the GL
+/// Hexen II's menu's shot's tolerances (VIEWDIFF-7.8): the host fades the view with the GL
 /// build's gold (H2-27.13), the oracle with the software build's `tinttab2.lmp`; on the 42
-/// maps of `data1` the shot measured differences of 4.0 to 14.9 and brightnesses of 0.91 to
-/// 1.17.
+/// maps of `data1` and keep1 the shot measured differences of 4.0 to 10.9 and brightnesses of
+/// 0.90 to 1.09.
 const HEXEN2_MENU_TOLERANCE: Tolerance = Tolerance {
-    frame: 16.0,
-    brightness: 0.2,
+    frame: 12.0,
+    brightness: 0.15,
     sound: 0.0,
 };
-/// Hexen II's console's shot's tolerances (VIEWDIFF-7.4): the host draws the console as
-/// Quake's (VIEWDIFF-5.5) over Hexen II's darker background, which the view behind it lightens
-/// more; differences of 7.8 to 22.5 and brightnesses of 0.83 to 1.45 were measured.
+/// Hexen II's console's shot's tolerances (VIEWDIFF-7.8): the host draws the console as
+/// uHexen2's GL build does (H2-28.5), the oracle opaque; differences of 5.9 to 17.2 and
+/// brightnesses of 0.73 to 1.17 were measured.
 const HEXEN2_CONSOLE_TOLERANCE: Tolerance = Tolerance {
-    frame: 24.0,
-    brightness: 0.5,
+    frame: 20.0,
+    brightness: 0.35,
     sound: 0.0,
 };
 
@@ -331,6 +344,120 @@ fn host_protocol(host_args: &[String]) -> &'static [&'static str] {
     }
 }
 
+/// A route through both engines: a map's start (VIEWDIFF-5.7), or Hexen II's new game in a
+/// class, through its menus (VIEWDIFF-7.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Route {
+    /// The start of the map named.
+    Start(String),
+    /// A new game from the main menu, in the class, on `demo1`.
+    NewGame(Hexen2Class),
+}
+
+/// The new game's shots: the class and difficulty menus and the status bar with the weapon,
+/// after the game starts (VIEWDIFF-7.6).
+const NEW_GAME_SHOTS: [&str; 3] = ["class", "difficulty", "hud"];
+/// The map Hexen II's new game starts on, "`Cbuf_AddText ("map demo1\n");`" (H2-27.6).
+const NEW_GAME_MAP: &str = "demo1";
+
+impl Route {
+    /// Its name: the map's, or the new game's map and class (`demo1-paladin`), its row in the
+    /// tolerances and its directory.
+    fn name(&self) -> String {
+        match self {
+            Self::Start(map) => map.clone(),
+            Self::NewGame(class) => format!("{NEW_GAME_MAP}-{}", class.name()),
+        }
+    }
+
+    /// The map it plays.
+    fn map(&self) -> &str {
+        match self {
+            Self::Start(map) => map,
+            Self::NewGame(_) => NEW_GAME_MAP,
+        }
+    }
+
+    /// The shots it takes.
+    const fn shots(&self) -> &'static [&'static str] {
+        match self {
+            Self::Start(_) => &SHOTS,
+            Self::NewGame(_) => &NEW_GAME_SHOTS,
+        }
+    }
+
+    /// Its script for `side`, from the map's start (VIEWDIFF-5.7, VIEWDIFF-7.6).
+    fn script(&self, start: ([f32; 3], f32), side: Side) -> String {
+        match self {
+            Self::Start(map) => route(map, start, side),
+            Self::NewGame(class) => new_game(*class, start, side),
+        }
+    }
+}
+
+/// The four classes of `data1`, in the class menu's order (H2-27.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hexen2Class {
+    Paladin,
+    Crusader,
+    Necromancer,
+    Assassin,
+}
+
+impl Hexen2Class {
+    /// Every class, in the menu's order.
+    const ALL: [Self; 4] = [
+        Self::Paladin,
+        Self::Crusader,
+        Self::Necromancer,
+        Self::Assassin,
+    ];
+
+    /// Its name in a route's name.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Paladin => "paladin",
+            Self::Crusader => "crusader",
+            Self::Necromancer => "necromancer",
+            Self::Assassin => "assassin",
+        }
+    }
+
+    /// Its row in the class menu, from the top, where the cursor starts.
+    const fn row(self) -> usize {
+        match self {
+            Self::Paladin => 0,
+            Self::Crusader => 1,
+            Self::Necromancer => 2,
+            Self::Assassin => 3,
+        }
+    }
+}
+
+/// The frames a menu's title takes to slide down and the plaque to settle: half a second
+/// (H2-27.2).
+const MENU_FRAMES: u32 = 36;
+
+/// The script of a new game in `class` for `side` (VIEWDIFF-7.6): the start's map loaded and the
+/// view placed, the main menu opened, Enter on "SINGLE PLAYER" and on "NEW GAME", `y` to the
+/// prompt a running level asks, the class chosen and its menu shot, Enter and the difficulty
+/// menu shot, Enter on the first difficulty, which starts `demo1`; then at its start the status
+/// bar and the weapon shot, and the frames for the sound.
+fn new_game(class: Hexen2Class, (origin, yaw): ([f32; 3], f32), side: Side) -> String {
+    let fog = side.fog_off();
+    let [x, y, z] = origin;
+    let place = format!("place {x} {y} {z} 0 {yaw}\n");
+    let down = "key downarrow\n".repeat(class.row());
+    format!(
+        "map {NEW_GAME_MAP}\n{fog}frames {SETTLE_FRAMES}\n{place}frames {PLACE_FRAMES}\n\
+         togglemenu\nframes {MENU_FRAMES}\nkey enter\nframes {MENU_FRAMES}\n\
+         key enter\nkey y\nframes {MENU_FRAMES}\n{down}frames {PLACE_FRAMES}\n\
+         shot {side}-class.ppm\nkey enter\nframes {MENU_FRAMES}\nshot {side}-difficulty.ppm\n\
+         key enter\nframes {SETTLE_FRAMES}\n{fog}{place}hud\nframes {PLACE_FRAMES}\n\
+         shot {side}-hud.ppm\nframes {SOUND_FRAMES}\n"
+    )
+}
+
 /// The host's line that turns off the fog a map's worldspawn sets, which id's engine does not
 /// draw (VIEWDIFF-5.7, REND-10.5).
 const NO_FOG: &str = "fog 0\n";
@@ -368,7 +495,7 @@ enum ViewGame {
 
 impl ViewGame {
     /// The tolerances a shot is held to: the menu's and the console's own, by the game, the
-    /// map's for the view (VIEWDIFF-5.2, VIEWDIFF-5.5, VIEWDIFF-7.4).
+    /// map's for the view (VIEWDIFF-5.2, VIEWDIFF-5.5, VIEWDIFF-7.8).
     fn shot_tolerance(self, shot: &str, map: Tolerance) -> Tolerance {
         match (shot, self) {
             ("menu", Self::Quake) => MENU_TOLERANCE,
@@ -387,12 +514,22 @@ impl ViewGame {
         }
     }
 
-    /// The maps run with no `--map`.
-    const fn maps(self) -> &'static [&'static str] {
-        match self {
+    /// The routes run with no `--map`: each map's start, and Hexen II's new game in each class
+    /// (VIEWDIFF-7.6).
+    fn routes(self) -> Vec<Route> {
+        let starts: &[&str] = match self {
             Self::Quake => &ID1_MAPS,
             Self::Hexen2 => &HEXEN2_MAPS,
-        }
+        };
+        let new_games: &[Hexen2Class] = match self {
+            Self::Quake => &[],
+            Self::Hexen2 => &Hexen2Class::ALL,
+        };
+        starts
+            .iter()
+            .map(|&map| Route::Start(map.to_owned()))
+            .chain(new_games.iter().map(|&class| Route::NewGame(class)))
+            .collect()
     }
 
     /// The markers around the game's table of tolerances.

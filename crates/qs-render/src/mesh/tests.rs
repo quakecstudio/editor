@@ -19,7 +19,7 @@ use qs_bsp::{
     Model, Node, Plane, SURF_DRAWSKY, SURF_DRAWTILED, SURF_DRAWTURB, Texinfo, Texture,
 };
 
-use qs_client::DynamicLight;
+use qs_client::{DynamicLight, LightKind};
 
 use super::{
     Changes, Extras, GlowingColours, Image, MapMesh, MeshBuilder, MeshError, NO_LIGHTMAP, Palette,
@@ -1202,6 +1202,44 @@ fn overbright_shifts_the_light_by_eight() {
     )
     .unwrap();
     assert_eq!(texel_for(&capped, &style(0, b"z"))[0], 255);
+}
+
+// spec H2-28.2: uHexen2's lightmap shifts each channel by 7 and caps it at 255, then greys it
+// as a third of each in float, truncated: 50's 100 is 99, 255's 255 is 252
+#[test]
+fn uhexen2s_lightmap_is_a_third_of_each_channel() {
+    let build = |sample| {
+        MapMesh::build(
+            &bsp(&MapSpec::default(), &samples(&[sample])),
+            &palette(),
+            Look::Hexen2,
+        )
+        .unwrap()
+    };
+    let mesh = build(50);
+    assert_eq!(texel(&mesh, 0, 0), [99, 99, 99, 255]);
+    // "z" is 550: 50 * 550 >> 7 is 214, of which 0.99 is 211.86.
+    assert_eq!(texel_for(&mesh, &style(0, b"z"))[0], 211);
+    assert_eq!(texel(&build(255), 0, 0), [252, 252, 252, 255]);
+    assert_eq!(texel(&build(0), 0, 0), [0, 0, 0, 255]);
+}
+
+// spec H2-20.6: a dark light takes its share away from each channel, down to none
+#[test]
+fn a_dark_light_takes_its_light_away() {
+    let dark = DynamicLight {
+        kind: LightKind::Dark,
+        ..light([0.0, 0.0, 10.0], 20.0, 0.0)
+    };
+    let mut mesh = build(&MapSpec::default(), &samples(&[50]));
+    assert!(!mesh.relight_with(&LightStyles::unset(), &[dark]).is_empty());
+    // 50 * 256 - 10 * 256 = 10240, >> 7 is 80; the texel it does not reach keeps 100.
+    assert_eq!(texel(&mesh, 0, 0), [80, 80, 80, 255]);
+    assert_eq!(texel(&mesh, 1, 0), [100, 100, 100, 255]);
+    let mut dim = build(&MapSpec::default(), &samples(&[5]));
+    assert!(!dim.relight_with(&LightStyles::unset(), &[dark]).is_empty());
+    assert_eq!(texel(&dim, 0, 0), [0, 0, 0, 255]);
+    assert_eq!(texel(&dim, 1, 0), [10, 10, 10, 255]);
 }
 
 // spec REND-13.15: gl_overbright 0 makes the whole lightmap again shifted by 7, as

@@ -8,9 +8,12 @@
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_screen.c, AdaptFovx, SCR_CalcRefdef, SCR_Conwidth_f
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_draw.c, GL_SetCanvas, Draw_ConsoleBackground
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_texmgr.c, TexMgr_LoadImage8
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/gl_draw.c, Draw_ConsoleBackground
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/gl_vidsdl.c, VID_ConWidth
 
 //! Which engine's look a frame takes (REND-13): QuakeSpasm's by default, GLQuake's as a mode a
-//! caller chooses, as ADR-0012 keeps the loaders' modes.
+//! caller chooses, as ADR-0012 keeps the loaders' modes, and uHexen2's GL build's, Hexen II's
+//! (H2-28).
 
 use std::borrow::Cow;
 
@@ -58,6 +61,13 @@ const CONWIDTH_ALIGN: i32 = !7;
 /// `1.2 * lines` over that (CON-3.2).
 const QUARTERS: i32 = 3;
 const CONSOLE_ALPHA_RISE: f32 = 1.2;
+/// uHexen2's rise, "`alpha = (lines > y) ? 1.0f : 1.1f * lines / y;`" (H2-28.5).
+const UHEXEN2_CONSOLE_ALPHA_RISE: f32 = 1.1;
+/// GLQuake's 2D layer, 640 wide (REND-13.7), and uHexen2's `vid_config_consize`, "`{"vid_config_consize",
+/// "640", CVAR_ARCHIVE}`" (H2-28.4).
+pub const CONWIDTH: i32 = 640;
+/// `VID_ConWidth`'s least height, "`if (h < 200 /* MIN_HEIGHT */`" (H2-28.4).
+const UHEXEN2_LAYER_MIN_HEIGHT: i32 = 200;
 /// `GLSLGamma_GammaCorrect`'s contrast, "`q_min(2.0f, q_max(1.0f, vid_contrast.value))`"
 /// (REND-13.14).
 const CONTRAST_BOUNDS: (f32, f32) = (1.0, 2.0);
@@ -215,6 +225,11 @@ pub enum Look {
     QuakeSpasm,
     /// GLQuake's, as REND-1 to REND-5 describe it (REND-13.1).
     GlQuake,
+    /// uHexen2's GL build's with its shipped settings, Hexen II's (H2-28.1): GLQuake's one 2D
+    /// layer and texture mode, its RGBA lightmaps unshifted, gamma 1 over the whole frame and
+    /// `fov_adapt` 1. Where uHexen2 has nothing to say, a Quake case alone, it is GLQuake's,
+    /// which its GL build comes from.
+    Hexen2,
 }
 
 impl Look {
@@ -239,34 +254,36 @@ impl Look {
                 fixed.copy_within(SHOT1SID_BYTES - SHOT1SID_ROW..SHOT1SID_BYTES, 0);
                 Cow::Owned(fixed)
             }
-            Self::QuakeSpasm | Self::GlQuake => Cow::Borrowed(pixels),
+            Self::QuakeSpasm | Self::GlQuake | Self::Hexen2 => Cow::Borrowed(pixels),
         }
     }
 
     /// The palette's gamma when the caller gives none: QuakeSpasm's `gamma` "1" leaves the
-    /// palette as it is (REND-13.2), GLQuake's 0.7 brightens it (REND-3.1).
+    /// palette as it is (REND-13.2), as uHexen2's does, which corrects the whole frame
+    /// (H2-28.3); GLQuake's 0.7 brightens it (REND-3.1).
     #[must_use]
     pub const fn gamma(self) -> f32 {
         match self {
-            Self::QuakeSpasm => 1.0,
+            Self::QuakeSpasm | Self::Hexen2 => 1.0,
             Self::GlQuake => GAMMA,
         }
     }
 
     /// `Draw_FadeScreen`'s black over the view behind a menu: QuakeSpasm's "`glColor4f (0, 0,
-    /// 0, 0.5)`", GLQuake's 0.8 (REND-13.7).
+    /// 0, 0.5)`", GLQuake's 0.8 (REND-13.7); uHexen2's fade is gold (H2-27.13), so a Quake menu
+    /// in its look darkens as GLQuake's does (H2-28.1).
     #[must_use]
     pub(crate) const fn fade_alpha(self) -> f32 {
         match self {
             Self::QuakeSpasm => QUAKESPASM_FADE,
-            Self::GlQuake => GLQUAKE_FADE,
+            Self::GlQuake | Self::Hexen2 => GLQUAKE_FADE,
         }
     }
 
     /// The console background's alpha for a console `lines` high on a screen `height` high,
     /// `forced` up or not: QuakeSpasm's "`alpha = (con_forcedup) ? 1.0f : scr_conalpha.value`"
     /// (REND-13.10); GLQuake's opaque past three quarters of the screen, else `1.2 * lines`
-    /// over that (CON-3.2, REND-13.7).
+    /// over that (CON-3.2, REND-13.7); uHexen2's the same with `1.1` (H2-28.5).
     #[must_use]
     pub(crate) fn console_alpha(
         self,
@@ -278,12 +295,16 @@ impl Look {
         match self {
             Self::QuakeSpasm if forced == ConsoleHold::Forced => 1.0,
             Self::QuakeSpasm => canvases.con_alpha,
-            Self::GlQuake => {
+            Self::GlQuake | Self::Hexen2 => {
+                let rise = match self {
+                    Self::Hexen2 => UHEXEN2_CONSOLE_ALPHA_RISE,
+                    Self::QuakeSpasm | Self::GlQuake => CONSOLE_ALPHA_RISE,
+                };
                 let three_quarters = height.saturating_mul(QUARTERS) >> 2;
                 if lines > three_quarters {
                     1.0
                 } else {
-                    (CONSOLE_ALPHA_RISE * f32_of(lines) / f32_of(three_quarters.max(1))).min(1.0)
+                    (rise * f32_of(lines) / f32_of(three_quarters.max(1))).min(1.0)
                 }
             }
         }
@@ -291,63 +312,88 @@ impl Look {
 
     /// The contrast the whole frame is multiplied by for the `contrast` setting `contrast`
     /// (REND-13.14): QuakeSpasm's "`q_min(2.0f, q_max(1.0f, vid_contrast.value))`"; GLQuake
-    /// has none, so 1 there.
+    /// and uHexen2 have none, so 1 there (H2-28.3).
     #[must_use]
     pub const fn frame_contrast(self, contrast: f32) -> f32 {
         match self {
             Self::QuakeSpasm => CONTRAST_BOUNDS.1.min(CONTRAST_BOUNDS.0.max(contrast)),
-            Self::GlQuake => 1.0,
+            Self::GlQuake | Self::Hexen2 => 1.0,
         }
     }
 
     /// The gamma the whole frame is raised to for the `gamma` setting `gamma` (REND-13.14):
-    /// QuakeSpasm's `GLSLGamma_GammaCorrect` applies it, GLQuake's palette ramps reach no
-    /// screen, so 1 there.
+    /// QuakeSpasm's `GLSLGamma_GammaCorrect` applies it, as uHexen2's hardware gamma ramps do
+    /// (H2-28.3); GLQuake's palette ramps reach no screen, so 1 there.
     #[must_use]
     pub const fn frame_gamma(self, gamma: f32) -> f32 {
         match self {
-            Self::QuakeSpasm => gamma,
+            Self::QuakeSpasm | Self::Hexen2 => gamma,
             Self::GlQuake => 1.0,
         }
     }
 
     /// The gamma the client's blend table is built with for `gamma` (REND-13.14, VIEW-4.7):
     /// GLQuake's `V_UpdatePalette` runs the blend through it; QuakeSpasm's `R_PolyBlend` draws
-    /// the blend as it is and corrects the whole frame instead, so 1 there.
+    /// the blend as it is and corrects the whole frame instead, as uHexen2's does (H2-28.3), so
+    /// 1 there.
     #[must_use]
     pub const fn blend_gamma(self, gamma: f32) -> f32 {
         match self {
-            Self::QuakeSpasm => 1.0,
+            Self::QuakeSpasm | Self::Hexen2 => 1.0,
             Self::GlQuake => gamma,
         }
     }
 
-    /// Whether the 2D layer is the window's own size, QuakeSpasm's canvases at scale 1, rather
-    /// than GLQuake's 640 wide layer (REND-13.7).
+    /// The 2D layer's size on a window `window` across and down, `aspect` its width over its
+    /// height (REND-13.7): QuakeSpasm's the window's own, its canvases scaled within it;
+    /// GLQuake's 640 wide and as tall as the window's shape; uHexen2's `VID_ConWidth`, its
+    /// `vid_config_consize` "640" held to 320 and the window's width, as tall as the window's
+    /// shape, or the window's own size when that is under 200 high (H2-28.4).
     #[must_use]
-    pub const fn native_2d(self) -> bool {
+    pub fn layer(self, window: [i32; 2], aspect: f32) -> [i32; 2] {
         match self {
-            Self::QuakeSpasm => true,
-            Self::GlQuake => false,
+            Self::QuakeSpasm => window,
+            Self::GlQuake => [
+                CONWIDTH,
+                round_to_int(f32_of(CONWIDTH) / aspect.max(MIN_ASPECT)),
+            ],
+            Self::Hexen2 => {
+                let [width, height] = window;
+                // "`if (w < MIN_WIDTH) w = MIN_WIDTH; else if (w > modelist[modenum].width) w =
+                // modelist[modenum].width;`", 640 being above the least.
+                let w = CONWIDTH.min(width);
+                // "`h = w * modelist[modenum].height / modelist[modenum].width;`"
+                let h = w
+                    .saturating_mul(height)
+                    .checked_div(width)
+                    .unwrap_or(height);
+                // "`if (h < 200 /* MIN_HEIGHT */ || ...)`": the mode's own size.
+                if h < UHEXEN2_LAYER_MIN_HEIGHT {
+                    window
+                } else {
+                    [w, h]
+                }
+            }
         }
     }
 
-    /// The client's 2D layout in this look (REND-13.10).
+    /// The client's 2D layout in this look (REND-13.10): uHexen2's is GLQuake's one layer
+    /// (H2-28.4).
     #[must_use]
     pub const fn layout(self) -> Layout {
         match self {
-            Self::GlQuake => Layout::GlQuake,
+            Self::GlQuake | Self::Hexen2 => Layout::GlQuake,
             Self::QuakeSpasm => Layout::QuakeSpasm,
         }
     }
 
     /// The layer the console and its notify lines are laid out on for a 2D layer of `screen`:
-    /// GLQuake's the layer itself, QuakeSpasm's `vid.conwidth` by `vid.conheight`
-    /// (REND-13.10).
+    /// GLQuake's and uHexen2's the layer itself, QuakeSpasm's `vid.conwidth` by
+    /// `vid.conheight` (REND-13.10, H2-28.4).
     #[must_use]
     pub fn console_size(self, screen: [i32; 2], canvases: &Canvases) -> [i32; 2] {
         match self {
-            Self::GlQuake => screen,
+            Self::GlQuake | Self::Hexen2 => screen,
             Self::QuakeSpasm => canvases.console(screen),
         }
     }
@@ -374,9 +420,8 @@ impl Look {
                     HEXEN2_SB_LINES
                 }
             }
-            (Self::GlQuake, _, _) | (Self::QuakeSpasm, BarLayout::QuakeWorld(_), _) => {
-                size.bar_lines()
-            }
+            (Self::GlQuake | Self::Hexen2, _, _)
+            | (Self::QuakeSpasm, BarLayout::QuakeWorld(_), _) => size.bar_lines(),
             (
                 Self::QuakeSpasm,
                 BarLayout::Centred | BarLayout::Across,
@@ -417,7 +462,7 @@ impl Look {
             return Self::hexen2_view_rect(screen, size, sb_lines);
         }
         match self {
-            Self::GlQuake => {
+            Self::GlQuake | Self::Hexen2 => {
                 // "`if (cl.intermission) size = 120;`"
                 let viewsize = match size {
                     ViewSize::Playing(viewsize) => viewsize,
@@ -484,12 +529,13 @@ impl Look {
 
     /// The field of view across for `fov_x` on an image `aspect` wide per unit of height:
     /// QuakeSpasm's `AdaptFovx` with `fov_adapt` set, which keeps the height a 4:3 image of
-    /// `fov_x` would have (REND-13.6); GLQuake's is `fov_x` (REND-3.4).
+    /// `fov_x` would have (REND-13.6), and uHexen2's, the same with the same default
+    /// (H2-28.8); GLQuake's is `fov_x` (REND-3.4).
     #[must_use]
     pub fn fov_x(self, fov_x: f32, aspect: f32, adapt: FovAdapt) -> f32 {
         match (self, adapt) {
-            (Self::GlQuake, _) | (Self::QuakeSpasm, FovAdapt::Kept) => fov_x,
-            (Self::QuakeSpasm, FovAdapt::Adapted) => adapt_fov_x(fov_x, aspect),
+            (Self::GlQuake, _) | (Self::QuakeSpasm | Self::Hexen2, FovAdapt::Kept) => fov_x,
+            (Self::QuakeSpasm | Self::Hexen2, FovAdapt::Adapted) => adapt_fov_x(fov_x, aspect),
         }
     }
 }
@@ -536,6 +582,18 @@ fn float_to_int(value: f32) -> i32 {
     )]
     let n = value as i32;
     n
+}
+
+/// The narrowest shape GLQuake's 2D layer's height is reckoned for, 10 times as tall as wide.
+const MIN_ASPECT: f32 = 0.1;
+
+/// A layer's height rounded to the nearest unit.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a rounded height of a few thousand units at most"
+)]
+fn round_to_int(value: f32) -> i32 {
+    value.round() as i32
 }
 
 /// A pixel count as a float, exactly for any screen.

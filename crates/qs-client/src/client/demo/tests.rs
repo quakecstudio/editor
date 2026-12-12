@@ -444,6 +444,30 @@ fn a_recording_started_while_connected_plays() {
     assert_eq!(demo.next_message(), Err(DemoError::Read));
 }
 
+// spec VIEW-7.4: a frame being recorded marks each message's time for the net icon as an
+// ordinary frame does, a keepalive among them, so a server that answers every frame shows none
+#[test]
+fn a_recorded_frame_hears_the_server() {
+    let mut recorder = DemoRecorder::new();
+    let mut ordinary = client();
+    let mut recorded = client();
+    for packets in [vec![vec![1]], vec![], vec![vec![1], vec![1]]] {
+        ordinary
+            .frame(0.25, &packets, &mut TestModels, &mut NoRandom)
+            .unwrap();
+        recorded
+            .frame_recorded(
+                0.25,
+                &packets,
+                &mut recorder,
+                &mut TestModels,
+                &mut NoRandom,
+            )
+            .unwrap();
+        assert_eq!(recorded.screen, ordinary.screen);
+    }
+}
+
 // spec CLIENT-10.2, CLIENT-10.5: a keepalive is neither read nor recorded; stop with nothing
 // recording says so; a file that cannot be written ends the recording and is said
 #[test]

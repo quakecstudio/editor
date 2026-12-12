@@ -5,6 +5,7 @@
 //! engine, so the two frames and sounds can be compared (VIEWDIFF-1).
 
 use crate::Error;
+use qs_client::MenuKey;
 use std::path::PathBuf;
 
 /// One step of a view script after its map (VIEWDIFF-1.4).
@@ -27,7 +28,21 @@ pub(crate) enum Step {
     ToggleMenu,
     /// `fog <density>`: QuakeSpasm's `fog` command with one argument (REND-10.5).
     Fog(f32),
+    /// `key <name>`: a key pressed and let go in the menus (VIEWDIFF-1.5).
+    Key(MenuKey),
+    /// `hud`: the shots after it draw the status bar and the view model (VIEWDIFF-1.5).
+    Hud,
 }
+
+/// The names `key` takes: `Key_StringToKeynum`'s, in any case (VIEWDIFF-1.5).
+const KEY_NAMES: [(&str, MenuKey); 6] = [
+    ("enter", MenuKey::Enter),
+    ("escape", MenuKey::Escape),
+    ("uparrow", MenuKey::Up),
+    ("downarrow", MenuKey::Down),
+    ("leftarrow", MenuKey::Left),
+    ("rightarrow", MenuKey::Right),
+];
 
 /// A view script: its map and its steps (VIEWDIFF-1).
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +90,7 @@ fn step(line: &str) -> Option<Step> {
     match line {
         "toggleconsole" => return Some(Step::ToggleConsole),
         "togglemenu" => return Some(Step::ToggleMenu),
+        "hud" => return Some(Step::Hud),
         _ => {}
     }
     let (word, rest) = line.split_once(' ')?;
@@ -104,6 +120,22 @@ fn step(line: &str) -> Option<Step> {
         "shot" => {
             let file = rest.trim();
             (!file.is_empty()).then(|| Step::Shot(PathBuf::from(file)))
+        }
+        "key" => {
+            let name = rest.trim();
+            let named = KEY_NAMES
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|&(_, key)| key);
+            // A single letter or digit is its own key, lower case as `Key_Event` reads it.
+            named
+                .or_else(|| match name.as_bytes() {
+                    &[c] if c.is_ascii_alphanumeric() => {
+                        Some(MenuKey::Char(c.to_ascii_lowercase()))
+                    }
+                    _ => None,
+                })
+                .map(Step::Key)
         }
         _ => None,
     }

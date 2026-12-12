@@ -9,6 +9,7 @@
 use qc_progs::{Game, Progs};
 
 use super::CommandLine;
+use crate::settings::registered_settings;
 use crate::world::tests::{Running, ledge, player, player_progs, running_from};
 use crate::world::{HostCommand, LoadOptions, RestartFrom};
 
@@ -606,6 +607,31 @@ fn the_console_lists_its_commands_then_its_settings() {
     let mut sorted = names.clone();
     sorted.sort_unstable();
     assert_eq!(names, sorted);
+}
+
+// spec H2-25.15: Hexen II's viewsize is 110, its own default standing over Quake's 100 in the
+// settings the host registers and the console lists
+#[test]
+fn hexen2s_own_viewsize_stands_over_quakes() {
+    let viewsize = |game| {
+        registered_settings(game)
+            .find(|(name, _)| *name == "viewsize")
+            .map(|&(_, default)| default)
+    };
+    assert_eq!(viewsize(Game::Hexen2), Some("110"));
+    assert_eq!(viewsize(Game::Quake), Some("100"));
+    let listed = super::ConsoleName::of(Game::Hexen2);
+    let defaults: Vec<_> = listed
+        .iter()
+        .filter(|name| name.name() == "viewsize")
+        .collect();
+    assert_eq!(
+        defaults,
+        [&super::ConsoleName::Setting {
+            name: "viewsize",
+            default: "110",
+        }]
+    );
 }
 
 // spec CON-6.5: the client's commands go to the client in order, with nothing printed and the

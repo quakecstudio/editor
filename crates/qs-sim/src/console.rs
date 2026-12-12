@@ -286,7 +286,7 @@ impl ConsoleName {
         };
         let mut settings: Vec<(&'static str, &'static str)> =
             registered_settings(game).chain(userinfo).copied().collect();
-        settings.sort_unstable();
+        settings.sort_by_key(|&(name, _)| name);
         settings.dedup_by_key(|(name, _)| *name);
         command_names(game)
             .into_iter()

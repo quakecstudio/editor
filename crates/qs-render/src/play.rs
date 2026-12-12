@@ -894,10 +894,11 @@ impl Play {
         let lightmap = mesh.relight_with(&styles, &scene.lights);
         let refdef = &scene.view;
         // VIEW-6.8, VIEW-6.9: GLQuake's look draws `lcd_x`'s two views on alternate rows;
-        // QuakeSpasm's has "`//johnfitz -- removed lcd code`".
+        // QuakeSpasm's has "`//johnfitz -- removed lcd code`", and uHexen2's no `lcd_x`
+        // (H2-28.4).
         let stereo = match self.look {
             Look::GlQuake => scene.stereo,
-            Look::QuakeSpasm => None,
+            Look::QuakeSpasm | Look::Hexen2 => None,
         };
         let (origin, angles) = stereo.map_or((refdef.origin, refdef.angles), |both| {
             (both.even.origin, both.even.angles)
@@ -923,7 +924,9 @@ impl Play {
         let scale = |style| styles.scale(style);
         let (look, surfaces) = (self.look, mesh.surfaces);
         // The light an alias or MD5 model is drawn in at `origin`: GLQuake's (REND-4.10,
-        // REND-4.11) or QuakeSpasm's (REND-13.20, REND-13.21).
+        // REND-4.11), QuakeSpasm's (REND-13.20, REND-13.21) or uHexen2's RGBA build's (H2-28.6),
+        // found at the model's middle, "`adjust_origin[2] += (e->model->mins[2] +
+        // e->model->maxs[2]) / 2;`", or at the view model's origin.
         let light = |drawn: &Model, origin: [f32; 3], kind| match look {
             Look::GlQuake => AliasLight::Ambient(entity_light(
                 qs_client::light_point(bsp, &scale, origin),
@@ -936,12 +939,21 @@ impl Play {
                 let color = LightColor::for_model((bsp, &mesh.lightdata), &scale, origin, top);
                 shading.color(color, kind, origin, &scene.lights, surfaces)
             }
+            Look::Hexen2 => {
+                let [x, y, z] = origin;
+                let point = match kind {
+                    AliasKind::ViewModel => origin,
+                    AliasKind::Player | AliasKind::Other => [x, y, z + drawn.middle()],
+                };
+                let color = LightColor::uhexen2_at(bsp, &mesh.lightdata, &scale, point);
+                AliasLight::uhexen2(color, kind, origin, &scene.lights)
+            }
         };
         // H2-22.1: Hexen II's light given rather than found, in the look's form: the
         // luminance build's `shadelight`, or the RGBA build's `lightcolor`, each over 200.
         let given = |value: f32| match look {
             Look::GlQuake => AliasLight::Absolute(value),
-            Look::QuakeSpasm => AliasLight::Color {
+            Look::QuakeSpasm | Look::Hexen2 => AliasLight::Color {
                 rgb: [value / SHADE_SCALE; AXES],
                 overbright: Overbright::Plain,
             },
@@ -1240,8 +1252,9 @@ impl Play {
             view.rect = Some(ViewRect {
                 vrect,
                 screen: self.screen,
+                // H2-28.4: uHexen2's `R_SetupGL` is GLQuake's.
                 setup: match self.look {
-                    Look::GlQuake => ViewSetup::GlQuake,
+                    Look::GlQuake | Look::Hexen2 => ViewSetup::GlQuake,
                     Look::QuakeSpasm => ViewSetup::QuakeSpasm,
                 },
             });
@@ -1441,7 +1454,7 @@ impl Play {
                     };
                     let [w, h] = [image.width, image.height].map(|n| i32::try_from(n).unwrap_or(0));
                     let (anchor, [area_w, area_h]) = match self.look {
-                        Look::GlQuake => (Anchor::Screen, [width, height]),
+                        Look::GlQuake | Look::Hexen2 => (Anchor::Screen, [width, height]),
                         Look::QuakeSpasm => (Anchor::Centered, [BAR_WIDTH, PAUSE_MENU_HEIGHT]),
                     };
                     let x = area_w.saturating_sub(w).checked_div(2).unwrap_or(0);
@@ -1618,8 +1631,11 @@ impl Play {
             rects.push([0, 0, x, foot]);
             let right = x.saturating_add(w);
             rects.push(match self.look {
-                // "`vid.width - r_refdef.vrect.x + r_refdef.vrect.width`".
-                Look::GlQuake => [right, 0, width.saturating_sub(x).saturating_add(w), foot],
+                // "`vid.width - r_refdef.vrect.x + r_refdef.vrect.width`", uHexen2's too
+                // (H2-28.4).
+                Look::GlQuake | Look::Hexen2 => {
+                    [right, 0, width.saturating_sub(x).saturating_add(w), foot]
+                }
                 // "`also fixed the dimentions of right and top panels`".
                 Look::QuakeSpasm => [right, 0, width.saturating_sub(right), foot],
             });
@@ -1627,7 +1643,7 @@ impl Play {
         if y > 0 || hexen2_wide {
             rects.push(match self.look {
                 // "`r_refdef.vrect.x + r_refdef.vrect.width`" wide.
-                Look::GlQuake => [x, 0, x.saturating_add(w), y],
+                Look::GlQuake | Look::Hexen2 => [x, 0, x.saturating_add(w), y],
                 Look::QuakeSpasm => [x, 0, w, y],
             });
             let below = y.saturating_add(h);
@@ -1640,8 +1656,10 @@ impl Play {
         };
         if sb_lines != 0 && quake_bar {
             match self.look {
-                Look::GlQuake if width > BAR_WIDTH => rects.push([0, above_bar, width, sb_lines]),
-                Look::GlQuake => {}
+                Look::GlQuake | Look::Hexen2 if width > BAR_WIDTH => {
+                    rects.push([0, above_bar, width, sb_lines]);
+                }
+                Look::GlQuake | Look::Hexen2 => {}
                 Look::QuakeSpasm => {
                     // REND-13.10: "`w = CLAMP (320.0f, scr_sbarscale.value * 320.0f,
                     // (float)glwidth); if (sb_lines && glwidth > w)`", beside the bar alone:
@@ -1710,7 +1728,8 @@ impl Play {
                 };
                 (ch, canvas)
             }
-            (Look::GlQuake, crosshair) => {
+            // H2-28.4: uHexen2's `Draw_Crosshair` draws at the view's centre on its one layer.
+            (Look::GlQuake | Look::Hexen2, crosshair) => {
                 (crosshair, self.canvas(Anchor::Screen, BarWidth::Centred))
             }
         };
@@ -1762,7 +1781,7 @@ impl Play {
         let [width, height] = self.screen;
         let centring = width.saturating_sub(BAR_WIDTH) >> 1;
         let char_top = match (self.look, anchor) {
-            (Look::GlQuake, _) => 0,
+            (Look::GlQuake | Look::Hexen2, _) => 0,
             (Look::QuakeSpasm, Anchor::Bar) => HUD_SBAR_HEIGHT,
             (Look::QuakeSpasm, Anchor::Centered | Anchor::Top | Anchor::Screen) => 0,
         };
@@ -1771,19 +1790,21 @@ impl Play {
             scale: [1.0; 2],
             width: w,
             char_top: match self.look {
-                Look::GlQuake => y,
+                Look::GlQuake | Look::Hexen2 => y,
                 Look::QuakeSpasm => char_top,
             },
         };
         let (w, h) = (f32_of_i32(width), f32_of_i32(height));
         match (anchor, self.look) {
-            (Anchor::Bar, Look::GlQuake) if bar == BarWidth::Screen => {
+            (Anchor::Bar, Look::GlQuake | Look::Hexen2) if bar == BarWidth::Screen => {
                 at(0, height.saturating_sub(HUD_SBAR_HEIGHT), width)
             }
-            (Anchor::Bar, Look::GlQuake) => {
+            (Anchor::Bar, Look::GlQuake | Look::Hexen2) => {
                 at(centring, height.saturating_sub(HUD_SBAR_HEIGHT), BAR_WIDTH)
             }
-            (Anchor::Centered | Anchor::Top, Look::GlQuake) => at(centring, 0, BAR_WIDTH),
+            (Anchor::Centered | Anchor::Top, Look::GlQuake | Look::Hexen2) => {
+                at(centring, 0, BAR_WIDTH)
+            }
             (Anchor::Screen, _) => at(0, 0, width),
             (Anchor::Bar, Look::QuakeSpasm) => {
                 // The canvas is 48 high; the client's bar items have their y 0 at its row 24,
@@ -1853,7 +1874,7 @@ impl Play {
     /// one layer.
     fn console_canvas(&self) -> Canvas {
         match self.look {
-            Look::GlQuake => self.canvas(Anchor::Screen, BarWidth::Centred),
+            Look::GlQuake | Look::Hexen2 => self.canvas(Anchor::Screen, BarWidth::Centred),
             Look::QuakeSpasm => {
                 let [con_width, con_height] = self.canvases.console(self.screen);
                 let [width, height] = self.screen;
@@ -2148,6 +2169,16 @@ impl Model {
             Self::Md5(..) | Self::Sprite(..) | Self::Submodel(_) | Self::External | Self::None => {
                 Rotates::No
             }
+        }
+    }
+
+    /// An alias or an MD5 model's bounds' middle, where uHexen2 finds its light (H2-28.6);
+    /// 0 for another, which is never lit.
+    fn middle(&self) -> f32 {
+        match self {
+            Self::Alias(model, _) => model.middle(),
+            Self::Md5(model, _) => model.middle(),
+            Self::Sprite(..) | Self::Submodel(_) | Self::External | Self::None => 0.0,
         }
     }
 

@@ -2,14 +2,16 @@
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_rlight.c, R_LightPoint, RecursiveLightPoint
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_rlight.c, R_LightPoint, RecursiveLightPoint
+// Ported from sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03: engine/h2shared/gl_rlight.c, R_LightPointColor, RecursiveLightPointColor
 
 //! The light at a point of the world, which an alias model is shaded by: GLQuake's
 //! (REND-4.10), which also says how dark a place of a map is before the game draws it, and
-//! QuakeSpasm's coloured one (REND-13.20).
+//! QuakeSpasm's coloured one (REND-13.20) and uHexen2's (H2-28.6).
 
 use qs_bsp::{Bsp, SURF_DRAWTILED};
 
@@ -149,8 +151,29 @@ const CORNERS: usize = 4;
 /// (REND-13.21).
 const RETRY_HEIGHT: f32 = 0.5;
 
+/// Whose coloured light point a trace follows (REND-13.20, H2-28.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ColorPoint {
+    /// QuakeSpasm's `R_LightPoint`: 8192 units down, the texel found in double precision, a
+    /// lit face with no samples passed over within 8 units.
+    QuakeSpasm,
+    /// uHexen2's `R_LightPointColor`: 2048 units down, the texel found in float, a lit face
+    /// with no samples the end of the search with no light.
+    Uhexen2,
+}
+
+impl ColorPoint {
+    /// How far below the point the light is looked for.
+    const fn depth(self) -> f32 {
+        match self {
+            Self::QuakeSpasm => COLOR_DEPTH,
+            Self::Uhexen2 => LIGHT_DEPTH,
+        }
+    }
+}
+
 /// The colour of the light at a point, QuakeSpasm's `lightcolor` after `R_LightPoint`
-/// (REND-13.20).
+/// (REND-13.20) or uHexen2's after `R_LightPointColor` (H2-28.6).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LightColor {
     rgb: [f32; CHANNELS],
@@ -183,20 +206,46 @@ impl LightColor {
     /// style's scaled as `styles` says (REND-13.20).
     #[must_use]
     pub fn at(bsp: &Bsp<'_>, lightdata: &[u8], styles: StyleScale<'_>, point: [f32; 3]) -> Self {
+        Self::traced(ColorPoint::QuakeSpasm, (bsp, lightdata), styles, point)
+    }
+
+    /// uHexen2's `R_LightPointColor`: 255 in each channel in a map with no light data, else
+    /// the light of the first lit world surface below `point` within 2048 units, read between
+    /// its four nearest samples from `lightdata` as QuakeSpasm's is, the texel found from the
+    /// float dot product, and none when that face has no samples (H2-28.6).
+    #[must_use]
+    pub fn uhexen2_at(
+        bsp: &Bsp<'_>,
+        lightdata: &[u8],
+        styles: StyleScale<'_>,
+        point: [f32; 3],
+    ) -> Self {
+        Self::traced(ColorPoint::Uhexen2, (bsp, lightdata), styles, point)
+    }
+
+    /// The light below `point` as `engine`'s light point finds it.
+    fn traced(
+        engine: ColorPoint,
+        (bsp, lightdata): (&Bsp<'_>, &[u8]),
+        styles: StyleScale<'_>,
+        point: [f32; 3],
+    ) -> Self {
         if lightdata.is_empty() {
             return Self::new([f32::from(u8::MAX); CHANNELS]);
         }
         let [x, y, z] = point;
+        let depth = engine.depth();
         let mut trace = ColorTrace {
+            engine,
             bsp,
             lightdata,
             styles,
             origin: point,
-            maxdist: COLOR_DEPTH,
+            maxdist: depth,
             rgb: [0.0; CHANNELS],
         };
         // A tree is never deeper than its node count; a cycle in a damaged one ends there.
-        trace.walk(0, point, [x, y, z - COLOR_DEPTH], bsp.nodes.len());
+        trace.walk(0, point, [x, y, z - depth], bsp.nodes.len());
         Self::new(trace.rgb)
     }
 
@@ -222,6 +271,7 @@ impl LightColor {
 /// QuakeSpasm's `RecursiveLightPoint`'s arguments that stay the same down the walk: the ray's
 /// start, `rayorg`, the shared `*maxdist` and the `color` it adds to.
 struct ColorTrace<'b, 's> {
+    engine: ColorPoint,
     bsp: &'b Bsp<'b>,
     lightdata: &'b [u8],
     styles: StyleScale<'s>,
@@ -275,10 +325,17 @@ impl ColorTrace<'_, '_> {
             else {
                 continue;
             };
-            // "added double casts to force 64-bit precision".
             let [(sdir, sofs), (tdir, tofs)] = tex.vecs.map(axis);
-            let s = truncate_double(dot_double(mid, sdir) + f64::from(sofs));
-            let t = truncate_double(dot_double(mid, tdir) + f64::from(tofs));
+            let [s, t] = match self.engine {
+                // "added double casts to force 64-bit precision".
+                ColorPoint::QuakeSpasm => [(sdir, sofs), (tdir, tofs)]
+                    .map(|(dir, ofs)| truncate_double(dot_double(mid, dir) + f64::from(ofs))),
+                // "`ds = (int) ((float) DotProduct(mid, surf->texinfo->vecs[0]) +
+                // surf->texinfo->vecs[0][3]);`"
+                ColorPoint::Uhexen2 => {
+                    [(sdir, sofs), (tdir, tofs)].map(|(dir, ofs)| truncate(dot(mid, dir) + ofs))
+                }
+            };
             let [smin, tmin] = face.texturemins.map(i32::from);
             if s < smin || t < tmin {
                 continue;
@@ -287,6 +344,13 @@ impl ColorTrace<'_, '_> {
             let [sext, text] = face.extents.map(i32::from);
             if ds > sext || dt > text {
                 continue;
+            }
+            if self.engine == ColorPoint::Uhexen2 {
+                // "`if (surf->samples) { ... } return true; // success`"
+                if self.bsp.version.lightdata_start(face.lightofs).is_some() {
+                    self.add_samples(face, ds, dt);
+                }
+                return true;
             }
             let sfront = dot(self.origin, surface.normal) - surface.dist;
             let sback = dot(end, surface.normal) - surface.dist;

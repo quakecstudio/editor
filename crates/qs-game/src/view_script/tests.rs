@@ -7,6 +7,8 @@
 
 use std::path::PathBuf;
 
+use qs_client::MenuKey;
+
 use super::{Step, ViewScript};
 
 // spec VIEWDIFF-1.1: the first line names the map; blank lines and comments are skipped
@@ -30,6 +32,34 @@ fn a_script_reads_its_map_and_steps() {
             Step::Shot(PathBuf::from("a.ppm")),
         ]
     );
+}
+
+// spec VIEWDIFF-1.5: key takes Key_StringToKeynum's names in any case and a letter or digit,
+// and hud stands alone
+#[test]
+fn a_script_reads_keys_and_the_hud() {
+    let script =
+        ViewScript::parse("map demo1\nkey enter\nkey DownArrow\nkey Y\nkey 3\nkey escape\nhud\n")
+            .unwrap();
+    assert_eq!(
+        script.steps,
+        [
+            Step::Key(MenuKey::Enter),
+            Step::Key(MenuKey::Down),
+            Step::Key(MenuKey::Char(b'y')),
+            Step::Key(MenuKey::Char(b'3')),
+            Step::Key(MenuKey::Escape),
+            Step::Hud,
+        ]
+    );
+    for text in [
+        "map demo1\nkey",
+        "map demo1\nkey yy",
+        "map demo1\nkey ;",
+        "map demo1\nhud 1",
+    ] {
+        assert!(ViewScript::parse(text).is_err(), "{text:?}");
+    }
 }
 
 // spec VIEWDIFF-1.1: a script that does not start with `map <name>` is refused
