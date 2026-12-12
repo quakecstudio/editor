@@ -10,7 +10,7 @@ use qc_project::{Loader, normalize};
 
 use qs_commands::{BoxError, UndoStep};
 
-use crate::{HasWorkbench, Workbench, WorkbenchError, problems, tree};
+use crate::{HasWorkbench, Workbench, WorkbenchError, tree};
 
 /// Where a new text of a file comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,7 +172,7 @@ impl<L: Loader> Workbench<L> {
             let open = self.open.as_ref().map(|open| open.path.clone());
             checker.text(&path, text.clone(), self.sent, open.as_deref());
         }
-        self.problems = problems(&mut self.host);
+        self.problems = self.all_problems();
         self.symbols = self.host.workspace_symbols();
         if let Some(open) = self.open.as_mut()
             && open.path == path

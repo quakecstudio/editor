@@ -814,3 +814,94 @@ fn a_reload_measures_from_the_save_once() {
     assert!(workbench.take_saved_at().is_some());
     assert!(workbench.take_saved_at().is_none());
 }
+
+// spec QCD-7.123: a model or sound precached by a literal that is in neither the project nor
+// the game is a W0327 warning at the call once the game is known; Play refuses a missing model,
+// naming the call, before it builds a run root or starts anything, and a missing sound alone
+// lets Play go on
+#[test]
+fn a_precached_file_the_game_lacks_is_said_before_play() {
+    use crate::preview::{PreviewConfig, PreviewError};
+    let dir = std::env::temp_dir().join(format!("qs-wb-precached-{}", std::process::id()));
+    let _gone = std::fs::remove_dir_all(&dir);
+    let project = dir.join("project");
+    std::fs::create_dir_all(project.join("progs")).unwrap();
+    std::fs::write(project.join("progs.src"), "progs.dat\nworld.qc\n").unwrap();
+    let world = |models: &str| {
+        format!(
+            "void(string s) precache_model = #20;\nvoid(string s) precache_sound = #19;\n\
+             void() worldspawn = {{\n{models}precache_sound (\"gone.wav\");\n}};\n"
+        )
+    };
+    let kept = "precache_model (\"progs/here.mdl\");\nprecache_model (\"progs/game.mdl\");\n";
+    std::fs::write(project.join("world.qc"), world(kept)).unwrap();
+    std::fs::write(project.join("progs/here.mdl"), b"IDPO").unwrap();
+    // A full game (FS-4.2) whose id1 has an empty PAK and a loose model (FS-6.1).
+    let game = dir.join("game");
+    std::fs::create_dir_all(game.join("id1/progs")).unwrap();
+    std::fs::create_dir_all(game.join("id1/gfx")).unwrap();
+    let pop: Vec<u8> = qs_vfs::FS_POP_TABLE
+        .iter()
+        .flat_map(|value| value.to_be_bytes())
+        .collect();
+    std::fs::write(game.join("id1").join(qs_vfs::FS_POP_PATH), pop).unwrap();
+    let mut pak = b"PACK".to_vec();
+    pak.extend_from_slice(&12_i32.to_le_bytes());
+    pak.extend_from_slice(&0_i32.to_le_bytes());
+    std::fs::write(game.join("id1/pak0.pak"), pak).unwrap();
+    std::fs::write(game.join("id1/progs/game.mdl"), b"IDPO").unwrap();
+    let mut workbench = Workbench::new(FsLoader, Config::default());
+    workbench.open_project(&project).unwrap();
+    let warned = |workbench: &Workbench<FsLoader>| -> Vec<String> {
+        workbench
+            .problems()
+            .iter()
+            .filter(|p| p.diagnostic.code == qc_ide::Code::W0327)
+            .map(|p| format!("{}: {}", p.location.line(), p.diagnostic.message))
+            .collect()
+    };
+    assert!(warned(&workbench).is_empty(), "no game is known yet");
+    workbench.set_game_base(Some(game.clone()));
+    assert_eq!(
+        warned(&workbench),
+        ["6: sound/gone.wav is in neither the project nor the game"]
+    );
+    let mut preview = Preview::with_embedded(
+        PreviewConfig {
+            host: Some(dir.join("no-host")),
+            app: PathBuf::from("/nowhere/app"),
+            game: Some(game.clone()),
+            extra: Vec::new(),
+        },
+        Box::new(Window {
+            shows: false,
+            counts: std::rc::Rc::default(),
+            seen: std::rc::Rc::default(),
+        }),
+    );
+    let error = preview
+        .play(&mut workbench, None, crate::GameOptions::default())
+        .unwrap_err();
+    assert!(
+        matches!(error, PreviewError::Launch(_)),
+        "a sound alone: {error}"
+    );
+
+    let lacking = format!("{kept}precache_model (\"progs/sight.spr\");\n");
+    std::fs::write(project.join("world.qc"), world(&lacking)).unwrap();
+    workbench.open_project(&project).unwrap();
+    assert_eq!(warned(&workbench).len(), 2, "{:?}", warned(&workbench));
+    let error = preview
+        .play(&mut workbench, None, crate::GameOptions::default())
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "progs/sight.spr is in neither the project nor the game: the game stops when \
+         world.qc:6 precaches it"
+    );
+    let said: Vec<_> = preview.console().map(|line| line.text.clone()).collect();
+    assert!(
+        said.iter().any(|line| line.contains("world.qc:6")),
+        "{said:?}"
+    );
+}

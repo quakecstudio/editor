@@ -41,6 +41,7 @@ pub mod model_budget;
 pub mod models;
 pub mod next_edit;
 pub mod open_paths;
+pub mod precaches;
 mod preview;
 mod recent;
 pub mod reference;
@@ -88,11 +89,11 @@ pub use crate::preview::{
     engine, game_files, scenario,
 };
 pub use crate::preview::{
-    CHOOSE_GAME, ChooseGameParams, ConsoleLine, FieldSet, GAME, GameStart, HasPreview, HeldEdit,
-    OnLoss, PAUSE, PLAY, POLL, PickParams, PlayParams, PlayState, Preview, PreviewConfig,
-    PreviewError, PreviewStatus, RELOAD, RESTART, RESUME, ReloadParams, SELECT, SET_FIELD, STEP,
-    STOP, SelectParams, SelectedEntity, SendLive, SetFieldParams, Stopped, entities,
-    register_preview,
+    CHECK_FILES, CHOOSE_GAME, ChooseGameParams, ConsoleLine, FieldSet, GAME, GameStart, HasPreview,
+    HeldEdit, MissingFileFound, OnLoss, PAUSE, PLAY, POLL, PickParams, PlayParams, PlayState,
+    Preview, PreviewConfig, PreviewError, PreviewStatus, RELOAD, RESTART, RESUME, ReloadParams,
+    SELECT, SET_FIELD, STEP, STOP, SelectParams, SelectedEntity, SendLive, SetFieldParams, Stopped,
+    entities, register_preview,
 };
 pub use crate::recent::{RecentProjects, recent_path};
 #[cfg(test)]
@@ -429,6 +430,8 @@ pub struct Workbench<L> {
     profile: Option<String>,
     /// The module Play builds and runs, when one was chosen (L-152).
     module: Option<String>,
+    /// The base folder of the game Play plays, whose files precaches are looked up in (L-151).
+    game_base: Option<PathBuf>,
     /// What the last `paths.open` opened, until the window takes it.
     opened_paths: Option<open_paths::PathsOpened>,
     /// The issues `map.logic_issues` last found, which `map.issues` lists (FIRE-5.3).
@@ -489,6 +492,7 @@ impl<L: Loader> Workbench<L> {
             maps: MapStore::default(),
             profile: None,
             module: None,
+            game_base: None,
             opened_paths: None,
             logic: map_logic::LogicFound::default(),
             playable: map_playable::PlayFound::default(),
@@ -558,7 +562,9 @@ impl<L: Loader> Workbench<L> {
         if checked.generation != self.sent {
             return false;
         }
-        self.problems = checked.problems;
+        let mut problems = checked.problems;
+        self.add_missing_files(&mut problems);
+        self.problems = problems;
         self.symbols = checked.symbols;
         // The edit has been checked: the typing has paused long enough to ask the rename.
         self.settle_next_edit();
@@ -615,7 +621,7 @@ impl<L: Loader> Workbench<L> {
         self.root = Some(root.clone());
         self.find_project_files();
         self.tree = tree(&self.listed_files(), &root);
-        self.problems = problems(&mut self.host);
+        self.problems = self.all_problems();
         self.symbols = self.host.workspace_symbols();
         self.open = None;
         self.tabs.clear();

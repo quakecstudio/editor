@@ -52,12 +52,12 @@ use qs_workbench::terminal::TaskInfo;
 use qs_workbench::tools::{FunctionFound, PROJECT_FILES, PROJECT_FUNCTIONS, PROJECT_SEARCH};
 use qs_workbench::{ActionInfo, CODE_ACTIONS, CODE_FIX, Code, CodeActionParams, FORMAT_FILE};
 use qs_workbench::{
-    AtParams, CHOOSE_GAME, CLOSE_FILE, COMPLETE, Candidate, CheckAfterTyping, ChooseGameParams,
-    CloseFileParams, Config, DEFINITION, DOCK, EntryKind, FsLoader, HOVER, HasPreview,
-    HasWorkbench, HoverInfo, OPEN_FILE, OpenFile, OpenFileParams, PAUSE, PLAY, POLL, Place,
-    PlayParams, PlayState, Preview, PreviewConfig, PreviewStatus, REFERENCES, RELOAD, RENAME,
-    RESTART, RESUME, ReloadParams, RenameParams, SAVE_FILE, STEP, STOP, SaveFileParams,
-    TAKE_CHECKED, UPDATE_FILE, UpdateFileParams, WATCH_NAMES, WatchName, Workbench,
+    AtParams, CHECK_FILES, CHOOSE_GAME, CLOSE_FILE, COMPLETE, Candidate, CheckAfterTyping,
+    ChooseGameParams, CloseFileParams, Config, DEFINITION, DOCK, EntryKind, FsLoader, HOVER,
+    HasPreview, HasWorkbench, HoverInfo, MissingFileFound, OPEN_FILE, OpenFile, OpenFileParams,
+    PAUSE, PLAY, POLL, Place, PlayParams, PlayState, Preview, PreviewConfig, PreviewStatus,
+    REFERENCES, RELOAD, RENAME, RESTART, RESUME, ReloadParams, RenameParams, SAVE_FILE, STEP, STOP,
+    SaveFileParams, TAKE_CHECKED, UPDATE_FILE, UpdateFileParams, WATCH_NAMES, WatchName, Workbench,
 };
 use qs_workbench::{CandidateKind, FileText, READ_FILE};
 use qs_workbench::{FieldSet, SELECT, SET_FIELD, SelectParams, SelectedEntity, SetFieldParams};
@@ -874,11 +874,13 @@ impl Shell {
         let _: Option<PreviewStatus> = self.run(DOCK, &frame);
     }
 
-    /// Puts the project just opened first in the recent projects, and chooses again the module
-    /// it keeps for Play (L-152).
+    /// Puts the project just opened first in the recent projects, chooses again the module it
+    /// keeps for Play (L-152) and looks up the files it precaches (L-151).
     fn note_project(&mut self) {
         if let Some(root) = self.features.project.note_project(self.session.context()) {
             ProjectFeature::choose_kept_module(&mut self.commands(), &root);
+            // L-151: the Problems panel says which precached files the game will not find.
+            let _: Option<Vec<MissingFileFound>> = self.run(CHECK_FILES, &serde_json::json!({}));
         }
     }
 

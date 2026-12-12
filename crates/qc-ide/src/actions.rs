@@ -36,9 +36,9 @@ const PRECACHE_MODEL: [&str; 2] = ["precache_model", "precache_model2"];
 /// As [`PRECACHE_MODEL`], for sounds.
 const PRECACHE_SOUND: [&str; 2] = ["precache_sound", "precache_sound2"];
 
-/// What a call uses a precached name for.
+/// What a call uses a precached name for, and what a precache call names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Precached {
+pub enum Precached {
     /// A model, which `precache_model` names.
     Model,
     /// A sound, which `precache_sound` names.
@@ -105,6 +105,56 @@ fn string_literal(expr: &ast::Expr) -> Option<(String, Span)> {
         String::from_utf8_lossy(token.text()).into_owned(),
         token.span(),
     ))
+}
+
+/// A model or sound a precache call names with a string literal (QCD-7.123).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Precache {
+    /// The file the call is in.
+    pub path: std::path::PathBuf,
+    /// Where its literal is.
+    pub span: Span,
+    /// A model or a sound.
+    pub kind: Precached,
+    /// The name the literal holds, without its quotes: a model's path, or a sound's path under
+    /// `sound/`.
+    pub name: String,
+}
+
+impl Precached {
+    /// The file the game reads for the precached `name` (QCD-7.123): a model's path as it is,
+    /// a sound's under `sound/`, as `S_LoadSound` reads it.
+    #[must_use]
+    pub fn file(self, name: &str) -> String {
+        match self {
+            Self::Model => name.to_owned(),
+            Self::Sound => format!("sound/{name}"),
+        }
+    }
+}
+
+/// Each call of `parse` that precaches a model or a sound named by a string literal: what it
+/// precaches, the name without its quotes and the literal's span. The empty name and a brush
+/// model's `*N` are the engine's own, and are left out.
+pub(crate) fn precaches(parse: &Parse) -> Vec<(Precached, String, Span)> {
+    let mut out = Vec::new();
+    for (callee, args) in calls(parse) {
+        let kind = if PRECACHE_MODEL.contains(&callee.as_str()) {
+            Precached::Model
+        } else if PRECACHE_SOUND.contains(&callee.as_str()) {
+            Precached::Sound
+        } else {
+            continue;
+        };
+        let Some((text, span)) = args.first().and_then(string_literal) else {
+            continue;
+        };
+        let name = text.trim_matches('"');
+        if !name.is_empty() && !name.starts_with('*') {
+            out.push((kind, name.to_owned(), span));
+        }
+    }
+    out
 }
 
 /// The editor's diagnostics of a module (QCD-7.115, QCD-7.116): unused locals, and models and

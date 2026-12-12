@@ -314,8 +314,10 @@ A command that answers a question is read by a panel, the agent or MCP. A comman
 | `preview.unwatch` | needs a value | Takes a watch away. |
 | `preview.watch` | needs a value | Adds a watch, an expression read each time the game stops in a frame. |
 | `preview.watch_names` | answers a question | Lists what a watch may read where the game stopped: the locals, parameters and globals visible on that line, and the fields of self, each with its type. |
+| `project.check_files` | run by the window | Looks up each model and sound the open project precaches in the project and on the game's search path, and lists those in neither, which the Problems panel then shows at their precache calls (QCD-7.123). |
+| `project.choose_module` | needs a value | Chooses the module of the open project that Play builds and runs, or the first that builds when none is named. |
 | `project.entities` | answers a question | Lists the entity classes the open project's server QuakeC defines, read from its spawn functions: each class's keys, defaults, spawnflags, comment, model and size; with fgd, also writes them as an FGD file for other map editors. |
-| `project.files` | answers a question | Lists every source file the open project compiles, by path. |
+| `project.files` | answers a question | Lists every file of the open project, by path: the sources it compiles, and its maps, tests, project files and other text files. |
 | `project.functions` | answers a question | Lists the functions the open project's server QuakeC defines with a body, each with its file: those a function field of the running game may hold. |
 | `project.info` | answers a question | Describes the open project: its directory and each module's kind, dialect, target engine and output. |
 | `project.new` | needs a value | Makes a new project from a starter template, id's QuakeC 1.01, the rerelease's or that of one of the rerelease's add-ons, with quakec.toml, a sample test and the GPLv2 notices; it builds and plays at once. |

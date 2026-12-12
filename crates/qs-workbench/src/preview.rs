@@ -150,6 +150,14 @@ pub enum PreviewError {
     Build(WorkbenchError),
     /// The project built no program, so there is nothing to play.
     NothingBuilt(Vec<ModuleBuilt>),
+    /// A model the program precaches is in neither the project nor the game, so the game would
+    /// stop as it loads (QCD-7.123): the file and where it is precached, `defs.qc:12`.
+    MissingModel {
+        /// The model's file.
+        file: String,
+        /// Where the call that precaches it is.
+        at: String,
+    },
     /// The module's program is not under `build/<mod>/`, where the run root links it.
     OutsideBuild(PathBuf),
     /// No game was found, or the folder given holds none.
@@ -202,6 +210,11 @@ impl core::fmt::Display for PreviewError {
                     "the project built no program ({failed} modules with errors)"
                 )
             }
+            Self::MissingModel { file, at } => write!(
+                f,
+                "{file} is in neither the project nor the game: the game stops when {at} \
+                 precaches it"
+            ),
             Self::OutsideBuild(path) => write!(
                 f,
                 "{} is not under the project's build/<mod>/ folder, which the game plays",
@@ -299,6 +312,9 @@ pub struct Preview {
     /// What the reload held back would reset, from the host's dry run (BRIDGE-4.11, P3-10):
     /// each value lost, as `kind name: reason`. Empty when no reload waits.
     would_reset: Vec<String>,
+    /// What the console says of the sounds the game will not find once the game Play starts
+    /// has cleared it (QCD-7.123).
+    sounds_missing: Vec<String>,
     /// The classname of the edict a click in the game's window picked, for the shell to open
     /// its spawn function (P3-15).
     picked: Option<String>,
@@ -341,6 +357,7 @@ impl Preview {
             entities: Entities::new(),
             picked: None,
             would_reset: Vec::new(),
+            sounds_missing: Vec::new(),
             pending: Vec::new(),
             debugger: Debugger::new(),
             dock: (None, None),
@@ -726,8 +743,7 @@ impl Preview {
         map: Option<String>,
         game: GameOptions,
     ) -> Result<(), PreviewError> {
-        let built = workbench.built_program().map_err(PreviewError::from);
-        let built = self.noted(built)?;
+        let built = self.checked_build(workbench)?;
         // P6-44: a map the project compiled is read from where the game reads maps.
         if let Some(name) = &map {
             let beside = workbench.beside_open_map(name);
@@ -736,6 +752,37 @@ impl Preview {
             self.noted(placed)?;
         }
         self.play_built(built, map, GameStart::Running, game)
+    }
+
+    /// Builds the open project to play, its error said in the window (L-150): refused when a
+    /// model it precaches is in neither the project nor the game, which would stop the game as
+    /// it loads (QCD-7.123), and with each such sound said in the console after.
+    pub(crate) fn checked_build<L: Loader>(
+        &mut self,
+        workbench: &mut Workbench<L>,
+    ) -> Result<BuiltProgram, PreviewError> {
+        workbench.set_game_base(self.game_base_path());
+        self.sounds_missing.clear();
+        let built = workbench.built_program();
+        let built = self.noted(built)?;
+        let missing = workbench.missing_files();
+        for file in &missing {
+            let at = file.at(&built.project);
+            match file.kind {
+                qc_ide::Precached::Model => {
+                    let refused = Err(PreviewError::MissingModel {
+                        file: file.file.clone(),
+                        at,
+                    });
+                    return self.noted(refused);
+                }
+                qc_ide::Precached::Sound => self.sounds_missing.push(format!(
+                    "{} is in neither the project nor the game: {at} precaches it",
+                    file.file
+                )),
+            }
+        }
+        Ok(built)
     }
 
     /// `result`, its error said on the toolbar and in the console first (L-150): a Play that
@@ -843,6 +890,9 @@ impl Preview {
         };
         self.status = Some(format!("Playing {mod_name}"));
         self.console.clear();
+        for said in std::mem::take(&mut self.sounds_missing) {
+            self.push_line(&said, "warning");
+        }
         self.set_breakpoints();
         self.refresh()
     }
@@ -2776,8 +2826,55 @@ impl<C: HasPreview + 'static> Command<C> for ChooseGameCommand {
         let files = game_files::GameFiles::check(Some(&params.path), workbench.flavour());
         if files.state.plays() {
             preview.config.game = Some(params.path);
+            workbench.set_game_base(preview.game_base_path());
         }
         Ok(Outcome::outside_history(files))
+    }
+}
+
+/// The id of the command that lists the files the project precaches that the game would not
+/// find.
+pub const CHECK_FILES: &str = "project.check_files";
+
+/// A precached file the game would not find, as `project.check_files` lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MissingFileFound {
+    /// The file: a model's path, or a sound's under `sound/`.
+    pub file: String,
+    /// Where the call that precaches it is, `defs.qc:12` from the project's folder.
+    pub at: String,
+}
+
+/// `project.check_files`: the precached files in neither the project nor the game (L-151).
+struct CheckFilesCommand;
+
+impl<C: HasPreview + 'static> Command<C> for CheckFilesCommand {
+    const ID: &'static str = CHECK_FILES;
+    const SUMMARY: &'static str = "Looks up each model and sound the open project precaches \
+        in the project and on the game's search path, and lists those in neither, which the \
+        Problems panel then shows at their precache calls (QCD-7.123).";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
+    type Params = qs_commands::NoParams;
+    type Output = Vec<MissingFileFound>;
+    type Error = PreviewError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        _params: qs_commands::NoParams,
+    ) -> Result<Outcome<Vec<MissingFileFound>, C>, PreviewError> {
+        let (workbench, preview) = context.workbench_and_preview();
+        workbench.set_game_base(preview.game_base_path());
+        let root = workbench.root().map(Path::to_path_buf).unwrap_or_default();
+        let found = workbench
+            .missing_files()
+            .iter()
+            .map(|missing| MissingFileFound {
+                file: missing.file.clone(),
+                at: missing.at(&root),
+            })
+            .collect();
+        Ok(Outcome::outside_history(found))
     }
 }
 
@@ -2800,6 +2897,7 @@ pub fn register_preview<C: HasPreview + 'static>(
     registry.register(ScenarioRunCommand)?;
     registry.register(GameCommand)?;
     registry.register(ChooseGameCommand)?;
+    registry.register(CheckFilesCommand)?;
     registry.register(game_options::SetGameCommand)?;
     registry.register(SelectCommand)?;
     registry.register(PickCommand)?;
