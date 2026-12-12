@@ -121,6 +121,19 @@ pub struct Weapon {
     pub value: f32,
     /// What it does fired in water (BOT-6.3).
     pub water: Water,
+    /// How far it strikes (BOT-6.4).
+    pub reach: Reach,
+}
+
+/// How far a weapon strikes (BOT-6.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// From afar: a shot, a missile or a beam.
+    Ranged,
+    /// Only what is just in front of its holder: id's `W_FireAxe` traces
+    /// "`source + v_forward*64`", as Hexen II's gauntlets, warhammer, sickle, punch dagger and
+    /// vorpal sword do (`gauntlet_fire`, `warhammer_fire`, `sickle_fire`, `fire_punchdagger`, `vorpal_melee`).
+    Melee,
 }
 
 /// What a weapon does fired with its holder waist deep in water or deeper (BOT-6.3).
@@ -155,18 +168,19 @@ const H2_VALUE_2: f32 = 50.0;
 const H2_VALUE_3: f32 = 70.0;
 const H2_VALUE_4: f32 = 100.0;
 /// Each class's least mana for its fourth, third and second weapons, `W_CheckNoAmmo` without
-/// the Tome of Power (BOT-10.3).
-const H2_LEAST: [(PlayerClass, [f32; 3]); 4] = [
-    (PlayerClass::PALADIN, [2.0, 2.0, 0.0]),
-    (PlayerClass::CRUSADER, [2.0, 8.0, 1.0]),
-    (PlayerClass::NECROMANCER, [8.0, 1.0, 2.0]),
-    (PlayerClass::ASSASSIN, [1.0, 3.0, 3.0]),
+/// the Tome of Power (BOT-10.3), and how far its second weapon strikes: the Paladin's vorpal
+/// sword is a blade, `vorpal_normal_fire` calling `vorpal_melee` (BOT-6.4).
+const H2_CLASSES: [(PlayerClass, [f32; 3], Reach); 4] = [
+    (PlayerClass::PALADIN, [2.0, 2.0, 0.0], Reach::Melee),
+    (PlayerClass::CRUSADER, [2.0, 8.0, 1.0], Reach::Ranged),
+    (PlayerClass::NECROMANCER, [8.0, 1.0, 2.0], Reach::Ranged),
+    (PlayerClass::ASSASSIN, [1.0, 3.0, 3.0], Reach::Ranged),
 ];
 
 /// One weapon of id's table: its bit, impulse, ammunition, the least it fires with
 /// (`W_ChangeWeapon`'s `am` checks), its pickup, its value as a goal, and what it does in
 /// water.
-type IdWeapon = (u32, u8, Ammo, f32, &'static str, f32, Water);
+type IdWeapon = (u32, u8, Ammo, f32, &'static str, f32, Water, Reach);
 
 /// `W_ChangeWeapon`'s impulses (`weapons.qc`).
 const IMPULSE_AXE: u8 = 1;
@@ -188,6 +202,7 @@ const ID_WEAPONS: [IdWeapon; 8] = [
         "weapon_rocketlauncher",
         100.0,
         Water::Fires,
+        Reach::Ranged,
     ),
     (
         IT_LIGHTNING,
@@ -197,6 +212,7 @@ const ID_WEAPONS: [IdWeapon; 8] = [
         "weapon_lightning",
         90.0,
         Water::Discharges,
+        Reach::Ranged,
     ),
     (
         IT_SUPER_NAILGUN,
@@ -206,6 +222,7 @@ const ID_WEAPONS: [IdWeapon; 8] = [
         "weapon_supernailgun",
         70.0,
         Water::Fires,
+        Reach::Ranged,
     ),
     (
         IT_GRENADE_LAUNCHER,
@@ -215,6 +232,7 @@ const ID_WEAPONS: [IdWeapon; 8] = [
         "weapon_grenadelauncher",
         60.0,
         Water::Fires,
+        Reach::Ranged,
     ),
     (
         IT_SUPER_SHOTGUN,
@@ -224,6 +242,7 @@ const ID_WEAPONS: [IdWeapon; 8] = [
         "weapon_supershotgun",
         50.0,
         Water::Fires,
+        Reach::Ranged,
     ),
     (
         IT_NAILGUN,
@@ -233,6 +252,7 @@ const ID_WEAPONS: [IdWeapon; 8] = [
         "weapon_nailgun",
         40.0,
         Water::Fires,
+        Reach::Ranged,
     ),
     (
         IT_SHOTGUN,
@@ -242,8 +262,18 @@ const ID_WEAPONS: [IdWeapon; 8] = [
         "",
         0.0,
         Water::Fires,
+        Reach::Ranged,
     ),
-    (IT_AXE, IMPULSE_AXE, Ammo::None, 0.0, "", 0.0, Water::Fires),
+    (
+        IT_AXE,
+        IMPULSE_AXE,
+        Ammo::None,
+        0.0,
+        "",
+        0.0,
+        Water::Fires,
+        Reach::Melee,
+    ),
 ];
 
 impl Weapon {
@@ -301,7 +331,7 @@ impl Weapons {
     /// id's weapons (BOT-6.1), with `W_ChangeWeapon`'s impulses and least ammunition.
     #[must_use]
     pub fn id() -> Self {
-        let weapon = |(bit, impulse, ammo, least, pickup, value, water): IdWeapon| Weapon {
+        let weapon = |(bit, impulse, ammo, least, pickup, value, water, reach): IdWeapon| Weapon {
             bit,
             impulse,
             ammo,
@@ -314,6 +344,7 @@ impl Weapons {
             class: None,
             value,
             water,
+            reach,
         };
         Self(ID_WEAPONS.into_iter().map(weapon).collect())
     }
@@ -323,8 +354,8 @@ impl Weapons {
     #[must_use]
     pub fn hexen2() -> Self {
         let mut weapons = Vec::new();
-        for (class, [fourth, third, second]) in H2_LEAST {
-            for (bit, impulse, ammo, least, pickups, value) in [
+        for (class, [fourth, third, second], second_reach) in H2_CLASSES {
+            for (bit, impulse, ammo, least, pickups, value, reach) in [
                 (
                     H2_WEAPON4,
                     IMPULSE_WEAPON4,
@@ -332,6 +363,7 @@ impl Weapons {
                     fourth,
                     H2_PICKUPS_4,
                     H2_VALUE_4,
+                    Reach::Ranged,
                 ),
                 (
                     H2_WEAPON3,
@@ -340,6 +372,7 @@ impl Weapons {
                     third,
                     H2_PICKUPS_3,
                     H2_VALUE_3,
+                    Reach::Ranged,
                 ),
                 (
                     H2_WEAPON2,
@@ -348,8 +381,18 @@ impl Weapons {
                     second,
                     H2_PICKUPS_2,
                     H2_VALUE_2,
+                    second_reach,
                 ),
-                (H2_WEAPON1, IMPULSE_WEAPON1, Ammo::None, 0.0, &[][..], 0.0),
+                // Every class's first weapon is a blade or a fist (BOT-6.4).
+                (
+                    H2_WEAPON1,
+                    IMPULSE_WEAPON1,
+                    Ammo::None,
+                    0.0,
+                    &[][..],
+                    0.0,
+                    Reach::Melee,
+                ),
             ] {
                 weapons.push(Weapon {
                     bit,
@@ -363,6 +406,7 @@ impl Weapons {
                     class: Some(class),
                     value,
                     water: Water::Fires,
+                    reach,
                 });
             }
         }
@@ -383,6 +427,12 @@ impl Weapons {
     #[must_use]
     pub fn best(&self, body: &Body) -> Option<&Weapon> {
         self.0.iter().find(|weapon| weapon.ready(body))
+    }
+
+    /// `body`'s weapon in hand, when it is one of the table.
+    #[must_use]
+    pub fn in_hand(&self, body: &Body) -> Option<&Weapon> {
+        self.0.iter().find(|weapon| weapon.in_hand(body))
     }
 
     /// The weapon of `body`'s player one of whose pickups has `classname`.

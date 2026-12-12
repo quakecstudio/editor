@@ -5,16 +5,20 @@
 #![expect(
     clippy::unwrap_used,
     clippy::as_conversions,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
     clippy::cast_precision_loss,
     reason = "test code: a failed unwrap is a failed test, and a class number is a small integer"
 )]
 
 use qc_progs::Game;
+use qs_bsp::BspFormat;
+use qs_sim::spawn::Deathmatch;
 use qs_sim::spawn::PlayerClass;
 use qs_sim::{Body, BotSkill, Hexen2Body};
 
 use super::{bot, item, view};
-use crate::{Mind, Weapons};
+use crate::{Bots, Mind, Reach, Weapons};
 
 /// `IT_WEAPON1` to `IT_WEAPON4` (`constant.hc`).
 const WEAPON1: f32 = 4096.0;
@@ -126,6 +130,38 @@ fn another_classes_weapon_is_not_held() {
     assert!(weapons.best(&quake).is_none());
 }
 
+// spec BOT-6.4: every class's first weapon, and the Paladin's vorpal sword, strike only within
+// reach; the rest strike from afar
+#[test]
+fn a_hexen2_classes_blades_strike_within_reach() {
+    let weapons = Weapons::hexen2();
+    for (class, second) in [
+        (PlayerClass::PALADIN, Reach::Melee),
+        (PlayerClass::CRUSADER, Reach::Ranged),
+        (PlayerClass::NECROMANCER, Reach::Ranged),
+        (PlayerClass::ASSASSIN, Reach::Ranged),
+    ] {
+        let reach = |weapon| {
+            let body = Body {
+                items: WEAPON1 + WEAPON2 + WEAPON3 + WEAPON4,
+                weapon,
+                ..player(class, 0.0, 0.0)
+            };
+            weapons.in_hand(&body).map(|held| held.reach)
+        };
+        assert_eq!(
+            [WEAPON1, WEAPON2, WEAPON3, WEAPON4].map(reach),
+            [
+                Some(Reach::Melee),
+                Some(second),
+                Some(Reach::Ranged),
+                Some(Reach::Ranged)
+            ],
+            "{class:?}"
+        );
+    }
+}
+
 // spec BOT-10.4: health to its max_health; a missing armour piece 30 and one worn nothing; a
 // mana box as an ammunition box; a weapon's pickups, both halves of the fourth, at its value
 // when not held and 5 when held; an artifact 60, and nothing to a Quake player
@@ -228,4 +264,54 @@ fn a_hexen2_bot_fights() {
         fired |= cmd.buttons & 1 != 0;
     }
     assert!(fired, "it fires within a second");
+}
+
+/// `LUMP_MODELS`, the models' place in the BSP's lump directory, after the version.
+const LUMP_MODELS: usize = 14;
+/// Quake's `dmodel_t`: its six bounds and origin floats come before the head nodes.
+const HEADNODES_AT: usize = 36;
+/// Quake's four head nodes, and Hexen II's four more (H2-10.1).
+const QUAKE_HULLS: usize = 4;
+const QUAKE_MODEL: usize = 64;
+
+/// The Quake BSP `quake` written in Hexen II's format: each model given four head nodes more,
+/// 0, its lump moved to the end of the file (H2-10.1).
+fn as_hexen2(quake: &[u8]) -> Vec<u8> {
+    let word = |at: usize| {
+        usize::try_from(u32::from_le_bytes(quake[at..at + 4].try_into().unwrap())).unwrap()
+    };
+    let entry = 4 + LUMP_MODELS * 8;
+    let (offset, length) = (word(entry), word(entry + 4));
+    let mut models = Vec::new();
+    for model in quake[offset..offset + length].chunks(QUAKE_MODEL) {
+        let headnodes_end = HEADNODES_AT + QUAKE_HULLS * 4;
+        models.extend_from_slice(&model[..headnodes_end]);
+        models.extend_from_slice(&[0; QUAKE_HULLS * 4]);
+        models.extend_from_slice(&model[headnodes_end..]);
+    }
+    let mut file = quake.to_vec();
+    let at = u32::try_from(file.len()).unwrap();
+    file[entry..entry + 4].copy_from_slice(&at.to_le_bytes());
+    file[entry + 4..entry + 8].copy_from_slice(&u32::try_from(models.len()).unwrap().to_le_bytes());
+    file.extend_from_slice(&models);
+    file
+}
+
+// spec BOT-10.6: a map's graph is read in its game's format, so a Hexen II map routes as the
+// same Quake map does, and read as the other game's it is an error
+#[test]
+fn a_hexen2_maps_graph_reads_in_its_format() {
+    let quake = super::compiled(&super::lift_and_door());
+    let hexen2 = as_hexen2(&quake);
+    let of = |bsp: &[u8], format| Bots::graph_of(bsp, format, Deathmatch::Off);
+    let graph = of(&hexen2, BspFormat::Hexen2).unwrap();
+    assert_eq!(graph.len(), of(&quake, BspFormat::Quake).unwrap().len());
+    let start = graph.nearest([-400.0, 0.0, 24.0]).unwrap();
+    let high = graph.nearest([448.0, 0.0, 152.0]).unwrap();
+    assert!(
+        graph.route(start, high).is_some(),
+        "through the door and up the lift"
+    );
+    assert!(of(&hexen2, BspFormat::Quake).is_err());
+    assert!(of(&quake, BspFormat::Hexen2).is_err());
 }

@@ -177,6 +177,15 @@ cell).
   discharges: `W_FireLightning` (`weapons.qc`) has "`// explode if under water`" and "`if
   (self.waterlevel > 1) { T_RadiusDamage (self, self, 35*self.ammo_cells, world);`", so a bot
   with a `waterlevel` above 1 does not hold one that discharges.
+- **BOT-6.4** A weapon of the table says how far it strikes: from afar, or only within reach of
+  its holder. id's axe strikes within reach: `W_FireAxe` traces
+  "`traceline (source, source + v_forward*64, FALSE, self);`", and so do Hexen II's first weapon
+  of each class and the Paladin's second (BOT-10.3): `gauntlet_fire`, `vorpal_melee`,
+  `sickle_fire` and `fire_punchdagger` each trace "`source + v_forward*64`", and the
+  Crusader's warhammer strikes with `warhammer_fire`'s "`v_forward*64*self.scale`". A bot whose
+  weapon in hand strikes only within reach runs straight at the foe it fights, from where it
+  looks, in place of walking its route, so that it comes within reach; with a weapon that
+  strikes from afar, or with no foe, it walks its route (BOT-4.4).
 
 ## BOT-7 How a bot moves
 
@@ -257,3 +266,6 @@ Hexen II's `FL_CLIENT` 8, `FL_MONSTER` 32, `SOLID_TRIGGER` 1 and `DEAD_NO` 0 are
   above 0, drinks it: it sends impulse 101, which `ImpulseCommands` passes to
   "`Inventory_Quick(self.impulse - 99)`", `INV_HP_BOOST` 2, at most once every half second, the
   impulse's time apart (BOT-6.2), and before a change of weapon.
+- **BOT-10.6** The graph is read from the map in its game's format (`World::bsp_format`):
+  Hexen II's models have eight hull head nodes (H2-10.1), so a Hexen II map read as Quake's, or
+  a Quake map read as Hexen II's, fails, and its bots would stand where they are (BOT-7.2).

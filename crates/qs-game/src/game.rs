@@ -394,10 +394,11 @@ impl Game {
     /// seconds on a large map; until it is made, the bots stand where they are (BOT-7.2).
     pub(crate) fn make_bot_graph(&mut self, bsp: Vec<u8>) {
         let deathmatch = Deathmatch::from_setting(self.world.setting("deathmatch").unwrap_or(0.0));
+        let format = self.world.bsp_format();
         let (send, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             // The game may have gone on to another level, which no longer waits for it.
-            drop(send.send(Bots::graph_of(&bsp, deathmatch)));
+            drop(send.send(Bots::graph_of(&bsp, format, deathmatch)));
         });
         self.bot_graph = Some(receive);
     }

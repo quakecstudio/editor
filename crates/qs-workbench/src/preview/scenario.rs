@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use qc_progs::Progs;
-use qs_bots::Bots;
+use qs_bots::{Bots, Weapons};
 use qs_bsp::{Bsp, BspLoader};
 use qs_engine::{
     Client, ClientError, LaunchError, LaunchSpec, RunRoot, RunRootError, StepKind, locate_host,
@@ -222,13 +222,16 @@ pub fn play_on_game(words: &[String], scenario: &Scenario) -> Result<Report, Sce
         .map_err(|e| game(e.to_string()))?;
     world.settle(&progs).map_err(|e| game(e.to_string()))?;
     // BOT-9.1: a game with room for bots plays them along its map's graph.
-    let mut bots = if host.maxplayers.is_multiplayer() {
+    // BOT-10.3: the bots hold the game's own weapons, along the graph of its map's format.
+    let bots = if host.maxplayers.is_multiplayer() {
         let deathmatch = Deathmatch::from_setting(world.setting("deathmatch").unwrap_or(0.0));
-        let graph = Bots::graph_of(&bsp_bytes, deathmatch).map_err(|e| game(e.to_string()))?;
+        let graph = Bots::graph_of(&bsp_bytes, world.bsp_format(), deathmatch)
+            .map_err(|e| game(e.to_string()))?;
         Bots::new(Some(graph))
     } else {
         Bots::new(None)
     };
+    let mut bots = bots.with_weapons(Weapons::of(world.game()));
     Ok(scenario.run(&mut world, &progs, &mut bots))
 }
 

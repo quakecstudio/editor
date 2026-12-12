@@ -11,7 +11,7 @@ use qs_sim::{Body, BotSkill, ClientId, UserCmd};
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
 use crate::goals::{choose, follow_need};
 use crate::rng::BotRng;
-use crate::weapons::Weapons;
+use crate::weapons::{Reach, Weapons};
 
 /// The buttons of a move (PHYS-9.6): attack, and jump.
 const ATTACK: u8 = 1;
@@ -221,8 +221,12 @@ impl Mind {
         });
         let [pitch, yaw] = turned(look, want, step);
         cmd.angles = [pitch, yaw, 0.0];
-        // The move asked for is where it goes, from where it now looks (BOT-7.1).
-        self.steer(me, yaw, &mut cmd);
+        // The move asked for is where it goes, from where it now looks (BOT-7.1): at the foe it
+        // fights when its weapon strikes only within reach (BOT-6.4), else along its route.
+        match self.closing_in(view, weapons) {
+            Some(foe) => run_toward(me, yaw, foe, &mut cmd),
+            None => self.steer(me, yaw, &mut cmd),
+        }
         // Fire (BOT-5.3).
         if let (Some(aim), Some((_, since))) = (aim, self.foe) {
             let seen_long = view.time - since >= f64::from(self.aim.reaction);
@@ -422,6 +426,19 @@ impl Mind {
         }
     }
 
+    /// Where the foe it fights is, when its weapon in hand strikes only within reach, so it runs
+    /// at it (BOT-6.4).
+    fn closing_in(&self, view: &View<'_>, weapons: &Weapons) -> Option<[f32; 3]> {
+        let (foe, _) = self.foe?;
+        weapons
+            .in_hand(view.me)
+            .filter(|weapon| weapon.reach == Reach::Melee)?;
+        view.bodies
+            .iter()
+            .find(|body| body.number == foe)
+            .map(|body| body.origin)
+    }
+
     /// The speeds, jump and swim of its move toward the next place of its route, from where it
     /// looks at `yaw` (BOT-4.4, BOT-7.1).
     fn steer(&self, me: &Body, yaw: f32, cmd: &mut UserCmd) {
@@ -433,11 +450,7 @@ impl Mind {
         if up > JUMP_HEIGHT && across <= REACHED_ACROSS {
             return;
         }
-        let [_, toward] = angles_to(me.origin, point);
-        let off = angle_between(yaw, toward).to_radians();
-        cmd.forward = RUN * off.cos();
-        // `side` is to the right, a negative angle from the view.
-        cmd.side = -RUN * off.sin();
+        run_toward(me, yaw, point, cmd);
         let ledge = up > STEP && up <= JUMP_HEIGHT && across <= JUMP_NEAR;
         // A move of the graph longer than a pace or two is a leap across a gap.
         let gap = self
@@ -452,6 +465,16 @@ impl Mind {
             cmd.up = SWIM_UP;
         }
     }
+}
+
+/// The forward and side speeds of a run from `me` toward `point`, from where it looks at `yaw`
+/// (BOT-7.1).
+fn run_toward(me: &Body, yaw: f32, point: [f32; 3], cmd: &mut UserCmd) {
+    let [_, toward] = angles_to(me.origin, point);
+    let off = angle_between(yaw, toward).to_radians();
+    cmd.forward = RUN * off.cos();
+    // `side` is to the right, a negative angle from the view.
+    cmd.side = -RUN * off.sin();
 }
 
 /// `FL_CLIENT` and `FL_MONSTER` (`defs.qc`).

@@ -128,7 +128,7 @@ cargo xtask compiler-diff --full <codebase>  # 128 rounds over one codebase (id-
 cargo xtask compiler-diff --functions <codebase>...  # each function of an FTEQCC codebase cut into a program of its own and called alone (DIFF-15)
 cargo xtask compiler-diff --functions <codebase> --shard k/n  # every n-th group from the k-th; --merge <executed.tsv>... holds the shards together to the bar (DIFF-15.10)
 cargo xtask bridge-client <game root>      # qs-engine's client against the real preview host, headless (LibreQuake in CI)
-cargo xtask hexen2-play <install> [--progs <progs.dat>]  # Hexen II in the preview host, headless: a new game with each class, then demo1's exit (L-91; game data, local)
+cargo xtask hexen2-play <install> [--progs <progs.dat>]  # Hexen II in the preview host, headless: a new game with each class, demo1's exit, then ravdm1 in deathmatch with two players and two bots and demo1 in coop with a bot (L-91, L-126; game data, local)
 cargo xtask scenario <file> [--repeat n] [-- <engine words>]  # a scenario in qs-sim, n times, each result the same (SCN-2.5)
 cargo xtask offline <id 1.01 codebase> [--game <dir>]  # the app makes no network request with no provider (Linux: unshare, strace; P4-16)
 cargo xtask hexen2 <data dir>             # each Hexen II progs*.dat loads, is refused as Quake's, and lays out its system definitions (L-91)

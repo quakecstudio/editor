@@ -6,17 +6,20 @@
 //! of the shipped `PROGS.DAT`, and launches the host there with `--definition hexen2` on `demo1`.
 //! Then a new game is begun with each of the four classes of `data1`, each class's player checked
 //! and its view written as `class-<n>.png`, and the player is put in `demo1`'s exit to `demo2`,
-//! which must load (`exit.png`).
+//! which must load (`exit.png`). Then the host is launched twice more for several players (L-126):
+//! `ravdm1` in deathmatch with two local players and two bots, and `demo1` in coop with a bot;
+//! each plays for a while, every player's class is checked against the classes in turn (H2-29.2),
+//! and each bot must have moved and fought (`deathmatch.png`, `coop.png`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use qs_engine::{Client, InspectWhat, LaunchSpec, RunRoot, StepKind};
 use qs_workbench::ids::Edict;
 use serde_json::Value;
 
 use crate::bridge_client::{WITHIN, expect, field, player_origin, socket_path};
+use crate::release_host;
 
 /// The folder under `target` the run plays in, and where its pictures are written.
 const RUN_DIR: &str = "target/hexen2-play";
@@ -45,6 +48,57 @@ const EXIT: [f32; 3] = [-2112.0, 2448.0, -500.0];
 const EXIT_YAW: f32 = 180.0;
 /// The size of each picture written.
 const SHOT: (u32, u32) = (640, 400);
+/// The deathmatch map the several-player run plays.
+const DEATHMATCH_MAP: &str = "ravdm1";
+/// The frames of a second, `Host_FilterTime`'s 72.
+const FRAMES_A_SECOND: u32 = 72;
+/// The most a several-player run plays before its bots must have moved and fought: the bots'
+/// graph is made beside the game, which takes minutes for `demo1` in an unoptimised build.
+const MOST_SECONDS: u32 = 300;
+/// The fields a failed fight check shows of each slot.
+const SHOWN: [&str; 7] = [
+    "frags",
+    "health",
+    "weapon",
+    "items",
+    "bluemana",
+    "greenmana",
+    "flags",
+];
+/// How far from where it came in a bot must be to have moved.
+const MOVED: f64 = 64.0;
+
+/// A run of several players: its map, its rules, its local players and bots, the classes its
+/// slots must play, from slot 0, with `_cl_playerclass` 1, and its picture.
+struct Party {
+    map: &'static str,
+    rules: &'static str,
+    players: u8,
+    bots: u8,
+    classes: &'static [u8],
+    shot: &'static str,
+}
+
+/// `ravdm1` with two local players and two bots, and `demo1` in coop with a bot: the Paladin
+/// first, then the classes in turn (H2-29.2).
+const PARTIES: [Party; 2] = [
+    Party {
+        map: DEATHMATCH_MAP,
+        rules: "deathmatch",
+        players: 2,
+        bots: 2,
+        classes: &[1, 2, 3, 4],
+        shot: "deathmatch.png",
+    },
+    Party {
+        map: START_MAP,
+        rules: "coop",
+        players: 1,
+        bots: 1,
+        classes: &[1, 2],
+        shot: "coop.png",
+    },
+];
 
 /// `cargo xtask hexen2-play <install> [--progs <progs.dat>]`.
 #[derive(clap::Parser, Debug)]
@@ -59,53 +113,36 @@ pub(crate) struct Args {
 
 /// Builds the host, plays every step and reports each.
 pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
-    let status = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-        .args(["build", "--locked", "-p", "quakec-engine"])
-        .current_dir(root)
-        .status()
-        .map_err(|e| format!("cargo build: {e}"))?;
-    if !status.success() {
-        return Err(format!("cargo build -p quakec-engine: {status}"));
-    }
-    let host = root
-        .join("target/debug")
-        .join(format!("quakec-engine{}", std::env::consts::EXE_SUFFIX));
+    let host = release_host::build(root)?;
     let run = root.join(RUN_DIR);
     copy_data(
         &args.install.join(DATA1),
         &run.join(DATA1),
         args.progs.as_deref(),
     )?;
-    let spec = LaunchSpec {
-        host,
-        run_root: RunRoot {
-            path: run.clone(),
-            game: None,
-            base: None,
-            kpf: None,
-        },
-        map: Some(START_MAP.to_owned()),
-        socket: socket_path(),
-        extra: vec![
-            LaunchSpec::HEADLESS.to_owned(),
-            "--definition".to_owned(),
-            "hexen2".to_owned(),
-        ],
-    };
-    let mut running = spec
-        .launch("cargo xtask hexen2-play")
-        .map_err(|e| e.to_string())?;
-    let outcome = play(&mut running.client, &run);
-    match &outcome {
-        Ok(_) => {
-            running.client.shutdown().ok();
-        }
-        // The host is of no use once a step failed.
-        Err(_) => {
-            running.child.kill().ok();
+    let mut outcome = launched(&host, &run, START_MAP, &[], |client| play(client, &run));
+    for party in &PARTIES {
+        let Ok(steps) = &mut outcome else {
+            break;
+        };
+        let slots = party.players.saturating_add(party.bots);
+        let extra = [
+            "--listen".to_owned(),
+            slots.to_string(),
+            "--rules".to_owned(),
+            party.rules.to_owned(),
+            "--players".to_owned(),
+            party.players.to_string(),
+            "--bots".to_owned(),
+            party.bots.to_string(),
+        ];
+        match launched(&host, &run, party.map, &extra, |client| {
+            play_party(client, &run, party)
+        }) {
+            Ok(more) => steps.extend(more),
+            Err(error) => outcome = Err(error),
         }
     }
-    running.child.wait().map_err(|e| e.to_string())?;
     match outcome {
         Ok(steps) => {
             for step in &steps {
@@ -119,6 +156,50 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
             Ok(false)
         }
     }
+}
+
+/// The host launched headless on `map` with Hexen II's definition and `extra`, `play` run on it,
+/// and the host shut down, or killed once a step failed.
+fn launched(
+    host: &Path,
+    run: &Path,
+    map: &str,
+    extra: &[String],
+    play: impl FnOnce(&mut Client) -> Result<Vec<String>, String>,
+) -> Result<Vec<String>, String> {
+    let mut args = vec![
+        LaunchSpec::HEADLESS.to_owned(),
+        "--definition".to_owned(),
+        "hexen2".to_owned(),
+    ];
+    args.extend_from_slice(extra);
+    let spec = LaunchSpec {
+        host: host.to_owned(),
+        run_root: RunRoot {
+            path: run.to_owned(),
+            game: None,
+            base: None,
+            kpf: None,
+        },
+        map: Some(map.to_owned()),
+        socket: socket_path(),
+        extra: args,
+    };
+    let mut running = spec
+        .launch("cargo xtask hexen2-play")
+        .map_err(|e| e.to_string())?;
+    let outcome = play(&mut running.client);
+    match &outcome {
+        Ok(_) => {
+            running.client.shutdown().ok();
+        }
+        // The host is of no use once a step failed.
+        Err(_) => {
+            running.child.kill().ok();
+        }
+    }
+    running.child.wait().map_err(|e| e.to_string())?;
+    outcome
 }
 
 /// Copies each file of the install's `data1` into `to`, a file already there at the same size
@@ -202,6 +283,148 @@ fn play(client: &mut Client, run: &Path) -> Result<Vec<String>, String> {
     shoot(client, &run.join("exit.png"))?;
     steps.push(format!("{START_MAP}'s exit loads {NEXT_MAP}"));
     Ok(steps)
+}
+
+/// A run of several players (L-126): after a second of `party`'s map each slot must play its
+/// class; then it plays a second at a time, up to [`MOST_SECONDS`], until each bot has moved
+/// from where it came in and the bots have fought: in deathmatch a bot's frag or a local player
+/// hurt, in coop a monster killed.
+fn play_party(client: &mut Client, run: &Path, party: &Party) -> Result<Vec<String>, String> {
+    let mut steps = Vec::new();
+    loaded(client, party.map)?;
+    client.pause().map_err(|e| format!("pause: {e}"))?;
+    // Each slot, from 0, with its edict, the slot's number and 1.
+    let slots: Vec<(usize, u32)> = (0..party.classes.len())
+        .filter_map(|slot| Some((slot, u32::try_from(slot.checked_add(1)?).ok()?)))
+        .collect();
+    let players = usize::from(party.players);
+    let locals = slots.get(..players).unwrap_or_default();
+    let bots = slots.get(players..).unwrap_or_default();
+    second(client)?;
+    let mut start = Vec::new();
+    for &(_, edict) in bots {
+        start.push(vector_field(client, edict, "origin")?);
+    }
+    for (&(slot, edict), &class) in slots.iter().zip(party.classes) {
+        let played = float_field(client, edict, "playerclass")?;
+        expect(
+            played.to_string() == class.to_string(),
+            &format!("slot {slot} plays class {class}, not {played}"),
+        )?;
+    }
+    steps.push(format!(
+        "{} {}: {} local players and {} bots join as classes {:?}",
+        party.rules, party.map, party.players, party.bots, party.classes
+    ));
+    let mut seconds: u32 = 0;
+    let (moved, fought) = loop {
+        second(client)?;
+        seconds = seconds.saturating_add(1);
+        let mut moved = Vec::new();
+        for (&(_, edict), from) in bots.iter().zip(&start) {
+            let to = vector_field(client, edict, "origin")?;
+            let apart = from.iter().zip(&to).map(|(a, b)| (a - b).powi(2));
+            moved.push(apart.sum::<f64>().sqrt());
+        }
+        let fought = if party.rules == "coop" {
+            let globals = client
+                .inspect(InspectWhat::Globals)
+                .map_err(|e| e.to_string())?;
+            global_float(&globals, "killed_monsters").is_some_and(|killed| killed > 0.0)
+        } else {
+            let mut fought = false;
+            for &(_, edict) in bots {
+                fought |= float_field(client, edict, "frags")? != 0.0;
+            }
+            for &(_, edict) in locals {
+                let health = float_field(client, edict, "health")?;
+                fought |= health < float_field(client, edict, "max_health")?;
+            }
+            fought
+        };
+        let all_moved = moved.iter().all(|&apart| apart > MOVED);
+        if (all_moved && fought) || seconds >= MOST_SECONDS {
+            break (moved, fought);
+        }
+    };
+    for (&(slot, _), apart) in bots.iter().zip(&moved) {
+        expect(
+            *apart > MOVED,
+            &format!("the bot in slot {slot} moved in {seconds} s, {apart:.0} units"),
+        )?;
+    }
+    if !fought {
+        let mut state = Vec::new();
+        for &(slot, edict) in &slots {
+            let mut values = Vec::new();
+            for name in SHOWN {
+                values.push(format!("{name} {}", float_field(client, edict, name)?));
+            }
+            state.push(format!("slot {slot}: {}", values.join(", ")));
+        }
+        expect(
+            false,
+            &format!(
+                "{} {}: the bots fought within {seconds} s: a frag, a kill or a player hurt; {}",
+                party.rules,
+                party.map,
+                state.join("; ")
+            ),
+        )?;
+    }
+    steps.push(format!(
+        "{} {}: each bot moved and the bots fought within {seconds} s",
+        party.rules, party.map
+    ));
+    shoot(client, &run.join(party.shot))?;
+    client.resume().map_err(|e| format!("resume: {e}"))?;
+    Ok(steps)
+}
+
+/// A second of frames, stepped one at a time while paused.
+fn second(client: &mut Client) -> Result<(), String> {
+    for _ in 0..FRAMES_A_SECOND {
+        client
+            .step(StepKind::Frame)
+            .map_err(|e| format!("step: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Edict `edict`'s float field `name`.
+fn float_field(client: &mut Client, edict: u32, name: &str) -> Result<f64, String> {
+    let answer = client
+        .inspect(InspectWhat::Edict(Edict::new(edict).into()))
+        .map_err(|e| e.to_string())?;
+    field(&answer, name)
+        .and_then(|v| v.get("value")?.as_f64())
+        .ok_or_else(|| format!("edict {edict} has a float {name}"))
+}
+
+/// Edict `edict`'s vector field `name`.
+fn vector_field(client: &mut Client, edict: u32, name: &str) -> Result<[f64; 3], String> {
+    let answer = client
+        .inspect(InspectWhat::Edict(Edict::new(edict).into()))
+        .map_err(|e| e.to_string())?;
+    let value = field(&answer, name).ok_or_else(|| format!("edict {edict} has {name}"))?;
+    let parts = value
+        .get("value")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("edict {edict}'s {name} is a vector: {value}"))?;
+    let at = |n: usize| parts.get(n).and_then(Value::as_f64).unwrap_or(f64::NAN);
+    Ok([at(0), at(1), at(2)])
+}
+
+/// The float global `name` among `globals`, the answer of [`InspectWhat::Globals`].
+fn global_float(globals: &Value, name: &str) -> Option<f64> {
+    globals
+        .get("globals")?
+        .as_array()?
+        .iter()
+        .find(|g| g.get("name").and_then(Value::as_str) == Some(name))?
+        .get("value")?
+        .get("value")?
+        .as_f64()
 }
 
 /// Waits for `map/loaded` and checks it names `map`.
