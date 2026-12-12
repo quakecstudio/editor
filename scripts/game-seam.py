@@ -4,16 +4,15 @@
 
     scripts/game-seam.py [--rows] [--dropped] [--candidates] [<root>]
 
-A game type is an enum outside test code that tells the games or their mission packs apart,
-listed in GAME_TYPES; `--candidates` lists every enum with a variant named after one, which
-GAME_TYPES and NOT_GAME_TYPES between them must cover; it fails on one neither lists. An accessor in ACCESSORS hands out one
-game's state as an `Option`. A branch is a `match` with an arm on a game type's variant, an
-`if let`, `while let` or `let ... else` on one, `==` or `!=` against one, a `matches!` naming
-one, a call of an accessor, or a read of a field in OPTION_FIELDS (through `self` in its
-struct's impl, or used as an `Option` anywhere). A `Self::` variant counts inside an `impl` of
-the game type. Test code is left out: `tests.rs`, `tests/` directories, and modules under
-`#[cfg(test)]`, inline or in files of their own.
-Needs ast-grep 0.51 or later on the path.
+A game type is an enum outside test code that tells the games or their mission packs apart, listed
+in GAME_TYPES; `--candidates` lists every enum with a variant named after one, which GAME_TYPES and
+NOT_GAME_TYPES between them must cover; it fails on one neither lists. An accessor in ACCESSORS
+hands out one game's state as an `Option`. A branch is a `match` with an arm on a game type's
+variant, an `if let`, `while let` or `let ... else` on one, `==` or `!=` against one, a `matches!`
+naming one, a call of an accessor, or a read of a field in OPTION_FIELDS (through `self` in its
+struct's impl, or used as an `Option` anywhere). A `Self::` variant counts inside an `impl` of the
+game type. Test code is left out: `tests.rs`, `tests/` directories, and modules under
+`#[cfg(test)]`, inline or in files of their own. Needs ast-grep 0.51 or later on the path.
 
 Prints the summary tables; with --rows every site as a Markdown table row too, and with
 --dropped the candidate sites that named no game type's variant.
