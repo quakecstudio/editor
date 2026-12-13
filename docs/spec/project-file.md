@@ -353,6 +353,9 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
   install's folder and, when it is a game directory the project can be built on, says to write
   `base` with its name (PRJ-2.14). A folder of the install that is the project's own folder, or
   holds it, is not refused: the mod kept in the install is the mod played.
+- **PRJ-3.18** `project.export` takes each module's program as Play plays it (PRJ-3.11): one
+  built in the mod's folder under its own name, one built anywhere else under the file name its
+  game's server loads first (QW-1.1), so whatever Play plays exports.
 
 ### Constants
 

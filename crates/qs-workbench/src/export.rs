@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::games::GameName;
 use crate::mod_files::{BINDLIST, DESCRIPT_ION, ModFileTexts};
-use crate::preview::{HasPreview, Installs};
+use crate::preview::{HasPreview, Installs, placed_program};
 use crate::{Workbench, WorkbenchError};
 
 /// The id of `project.export`.
@@ -127,8 +127,6 @@ pub enum ExportError {
     Workbench(WorkbenchError),
     /// These modules have errors, so they have no program to export.
     NotBuilt(Vec<String>),
-    /// A module's program is not in `build/<mod>/`.
-    OutsideBuild(PathBuf),
     /// A file of the export is id's game data.
     IdData {
         /// The project's file.
@@ -157,11 +155,6 @@ impl fmt::Display for ExportError {
                 f,
                 "the project does not build, so there is nothing to export: {} has errors",
                 modules.join(", ")
-            ),
-            Self::OutsideBuild(path) => write!(
-                f,
-                "{} is not in the project's build/<mod>/ folder, so it is not exported",
-                path.display()
             ),
             Self::IdData { file, is } => write!(
                 f,
@@ -229,20 +222,17 @@ impl<L: qc_project::Loader> Workbench<L> {
             .project_mod()
             .map(str::to_owned)
             .ok_or(ExportError::Workbench(WorkbenchError::NoProject))?;
+        // PRJ-3.18: each program under the name Play plays it by in the mod's folder.
         let mut programs = Vec::new();
         for module in &built {
-            module
-                .output
-                .parent()
-                .filter(|folder| folder.parent() == Some(build.as_path()))
-                .ok_or_else(|| ExportError::OutsideBuild(module.output.clone()))?;
-            let file = module
-                .output
+            let game = self.module_game(&module.name);
+            let placed = placed_program(&root, &mod_name, &module.output, game);
+            let name = placed
                 .file_name()
-                .and_then(|name| name.to_str())
-                .ok_or_else(|| ExportError::OutsideBuild(module.output.clone()))?;
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
             programs.push(Piece {
-                name: file.to_owned(),
+                name,
                 data: read(&module.output)?,
                 from: module.output.clone(),
             });

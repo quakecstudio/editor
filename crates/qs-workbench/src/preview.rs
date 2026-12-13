@@ -2127,15 +2127,10 @@ pub(crate) fn place_program(
     game: Game,
 ) -> Result<PathBuf, PreviewError> {
     let folder = project.join("build").join(mod_name);
-    let resolved = |path: &Path| std::fs::canonicalize(path).ok();
-    let built_in = progs.parent().and_then(resolved);
-    if progs.parent() == Some(folder.as_path())
-        || built_in.is_some_and(|built_in| resolved(&folder) == Some(built_in))
-    {
-        return Ok(progs.to_path_buf());
+    let placed = placed_program(project, mod_name, progs, game);
+    if placed == progs {
+        return Ok(placed);
     }
-    let name = game.progs_files().first().copied().unwrap_or("progs.dat");
-    let placed = folder.join(name);
     let copy = |from: &Path, to: &Path| {
         let failed = |error| PreviewError::PlaceProgram {
             from: from.to_path_buf(),
@@ -2164,6 +2159,22 @@ pub(crate) fn place_program(
         })?;
     }
     Ok(placed)
+}
+
+/// Where [`place_program`] puts the program at `progs`, with nothing copied: `progs` itself
+/// when it is built in the mod's folder `build/<mod_name>/` under any spelling, else that
+/// folder's file of the name `game`'s server loads first (PRJ-3.11, QW-1.1). Play plays it
+/// there and `project.export` exports it under that name (PRJ-3.18).
+pub(crate) fn placed_program(project: &Path, mod_name: &str, progs: &Path, game: Game) -> PathBuf {
+    let folder = project.join("build").join(mod_name);
+    let resolved = |path: &Path| std::fs::canonicalize(path).ok();
+    let built_in = progs.parent().and_then(resolved);
+    if progs.parent() == Some(folder.as_path())
+        || built_in.is_some_and(|built_in| resolved(&folder) == Some(built_in))
+    {
+        return progs.to_path_buf();
+    }
+    folder.join(game.progs_files().first().copied().unwrap_or("progs.dat"))
 }
 
 /// A socket or pipe name of this process's own.
