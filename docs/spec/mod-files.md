@@ -79,11 +79,8 @@ mod-defined actions to the key bindings menu (from Ironwail)"). Implemented by `
 
 ### Behaviour
 
-- **MODF-3.1** `project.build` writes `descript.ion` when the project has a `title`, and
-  `bindlist.lst` when it has one or more actions, into the folder its server program is written
-  to, `build/<mod>/` unless the module sets its own `output` (PRJ-3.7), which is the folder Play
-  runs and the export packs. A file the project gives nothing for is not written,
-  and one left there by an earlier build is removed, so the folder never holds a stale file.
+- **MODF-3.1** **Withdrawn** (L-173, #1358): it wrote the files beside a server program with its
+  own `output`, which is no longer the folder Play runs (PRJ-3.11). Replaced by MODF-3.4.
 - **MODF-3.2** `project.export` packs each of the two files the build output holds into the
   mod's folder of the zip, beside the programs, and neither when the project gives nothing
   for them.
@@ -106,6 +103,11 @@ mod-defined actions to the key bindings menu (from Ironwail)"). Implemented by `
   then nothing is warned of. The program is read whatever its header CRC, which a mod's own
   system definitions change (PROGS-15.8). A program with no `impulse` field tests none. This
   is the project's own reading of the program, not an engine's rule: no engine checks it.
+- **MODF-3.4** `project.build` writes `descript.ion` when the project has a `title`, and
+  `bindlist.lst` when it has one or more actions, into the mod's folder, `build/<mod>/`, which
+  is the folder Play runs (PRJ-3.11) and the export packs (MODF-3.2), whatever `output` its server
+  module sets (PRJ-3.7). A file the project gives nothing for is not written, and one left there
+  by an earlier build is removed, so the folder never holds a stale file.
 
 ### Constants
 

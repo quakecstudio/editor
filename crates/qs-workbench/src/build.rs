@@ -144,8 +144,9 @@ impl<L: Loader> Workbench<L> {
         Ok(built)
     }
 
-    /// Writes the mod's `descript.ion` and `bindlist.lst` beside its server program, the
-    /// module at `server` in `built`, removing those the project gives nothing for (MODF-3.1);
+    /// Writes the mod's `descript.ion` and `bindlist.lst` into its folder, `build/<mod>/`, when
+    /// `built` has a server module, the one at `server`, removing those the project gives nothing
+    /// for (MODF-3.4);
     /// and, when that program was written, adds to it the warning of each action whose impulse
     /// it never tests (MODF-3.3).
     fn write_mod_files(
@@ -158,8 +159,10 @@ impl<L: Loader> Workbench<L> {
         let Some(module) = server.and_then(|i| built.get_mut(i)) else {
             return Ok(());
         };
-        if let Some(folder) = module.output.parent() {
-            texts.write(folder)?;
+        // MODF-3.4: into the mod's folder, where Play runs and the export packs, whatever
+        // folder the server module writes its program to.
+        if let (Some(root), Some(mod_name)) = (&self.root, self.host.project_mod()) {
+            texts.write(&root.join("build").join(mod_name))?;
         }
         let Some(manifest) = &files.manifest else {
             return Ok(());

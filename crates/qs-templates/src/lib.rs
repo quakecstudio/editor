@@ -92,7 +92,7 @@ expect field player health == 100\n";
 
 /// The project file's keys for the files a mod ships beside its programs, as comments: the
 /// mod's name in the engines' Mods menu (PRJ-2.15) and its actions in their key setup menu
-/// (PRJ-2.16), written to `descript.ion` and `bindlist.lst` once uncommented (MODF-3.1).
+/// (PRJ-2.16), written to `descript.ion` and `bindlist.lst` once uncommented (MODF-3.4).
 const MOD_FILES_EXAMPLE: &str = "\n\
 # The mod's name in the engines' Mods menu, written to build/<mod>/descript.ion:\n\
 # title = \"My Mod\"   (in [project] above)\n\
