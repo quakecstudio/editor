@@ -23,6 +23,7 @@ use crate::editing::{Reverted, Saved, TextStep};
 use crate::entity_classes::register_entities;
 use crate::export::ExportProject;
 use crate::files_changed::FilesChangedCommand;
+use crate::games::register_games;
 use crate::map_balance::register_map_balance;
 use crate::map_budget::register_map_budget;
 use crate::map_check::register_map;
@@ -178,6 +179,7 @@ pub fn register<C: HasWorkbench + 'static>(
     register_staged(registry)?;
     register_next_edit(registry)?;
     register_tools(registry)?;
+    register_games(registry)?;
     register_entities(registry)?;
     register_reference(registry)?;
     register_models(registry)?;

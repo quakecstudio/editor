@@ -82,14 +82,28 @@ struct Output {
     game: GameSource,
 }
 
-/// Where a project module's game comes from (PRJ-3.9).
+/// Where a project module's game comes from (PRJ-3.9): written in `quakec.toml`, or guessed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum GameSource {
-    /// The project's files: the module's `game` or the project's, a module's output or its
-    /// sources; or its first server module's, for a client or menu module.
-    Stated,
-    /// Its built program's header, read again after each build.
+pub enum GameSource {
+    /// Its `game` key, or the project's (PRJ-2.20, PRJ-2.21).
+    Written,
+    /// Its files: an output named `qwprogs.dat`, or HexenC sources.
+    Files,
+    /// Its built program's header, read again after each build; Quake before it is built.
     Built,
+    /// The first server module's, for a client or menu module.
+    Server,
+}
+
+impl GameSource {
+    /// Whether the game is a guess, which `quakec.toml` may state instead (L-182).
+    #[must_use]
+    pub const fn is_guess(self) -> bool {
+        match self {
+            Self::Written => false,
+            Self::Files | Self::Built | Self::Server => true,
+        }
+    }
 }
 
 /// One project module as the build compiles it: its name, where its program goes, its
@@ -111,6 +125,8 @@ pub struct ModuleBuild<'a> {
     pub names: Vec<String>,
     /// The engine its target selects (ENGT-3.5), which its program must load (ENGT-3.12).
     pub engine: Engine,
+    /// Where its game, the engine's, comes from (PRJ-3.9).
+    pub game_source: GameSource,
     /// Its kind: server, client or menu QuakeC.
     pub kind: ModuleKind,
     /// The dialect it is read in.
@@ -221,6 +237,29 @@ enum Keep {
     /// The modules as they were: an edit to a QuakeC file leaves the analysis alone.
     OnError,
 }
+
+/// Why [`AnalysisHost::stating_games`] wrote nothing.
+#[derive(Debug)]
+pub enum StateGamesError {
+    /// No project is open.
+    NoProject,
+    /// The project no longer opens.
+    Project(ProjectError),
+    /// A module it does not have, or a project file that does not declare its modules.
+    Games(qc_project::StatingError),
+}
+
+impl std::fmt::Display for StateGamesError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoProject => f.write_str("no project is open"),
+            Self::Project(error) => error.fmt(f),
+            Self::Games(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for StateGamesError {}
 
 /// The analysis host. Open a project with [`AnalysisHost::open`], give it the text of the files
 /// an editor has open with [`AnalysisHost::set_overlay`], and ask it questions; each feature is
@@ -373,12 +412,17 @@ impl<L: Loader> AnalysisHost<L> {
         let own: Vec<(Option<Game>, GameSource)> = project
             .modules
             .iter()
-            .map(|module| match module.stated_game(project.game) {
-                Some(game) => (Some(game), GameSource::Stated),
-                None => match module.kind {
-                    ModuleKind::Ssqc => (self.built_game(&module.output), GameSource::Built),
-                    ModuleKind::Csqc | ModuleKind::Menuqc => (None, GameSource::Stated),
-                },
+            .map(|module| {
+                if let Some(game) = module.game.or(project.game) {
+                    return (Some(game), GameSource::Written);
+                }
+                match module.stated_game(None) {
+                    Some(game) => (Some(game), GameSource::Files),
+                    None => match module.kind {
+                        ModuleKind::Ssqc => (self.built_game(&module.output), GameSource::Built),
+                        ModuleKind::Csqc | ModuleKind::Menuqc => (None, GameSource::Server),
+                    },
+                }
             })
             .collect();
         let first = project
@@ -450,36 +494,68 @@ impl<L: Loader> AnalysisHost<L> {
         self.read_again(Keep::Nothing)
     }
 
+    /// The open project read from its files, the editor's text where it has some, with the
+    /// project file's text it was read from (empty for a bare project); `None` with no project.
+    fn read_project(&mut self) -> Result<Option<(Project, Vec<u8>)>, ProjectError> {
+        let Some(root) = self.root.clone() else {
+            return Ok(None);
+        };
+        let mut loader = OverlayLoader {
+            overlays: &self.overlays,
+            inner: &mut self.loader,
+        };
+        let opening = qc_project::Opening {
+            options: &self.config.options,
+            bare_dialect: self.config.dialect.unwrap_or(Dialect::Vanilla),
+        };
+        match opening.open_dir(&mut loader, &root) {
+            // The project file's text as the project was read from it, the editor's when it is
+            // open, which its actions' lines count in.
+            Ok(project) => {
+                let text = project
+                    .manifest
+                    .as_ref()
+                    .and_then(|manifest| loader.load(manifest).ok())
+                    .unwrap_or_default();
+                Ok(Some((project, text)))
+            }
+            Err(ProjectError::NoProject { .. }) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// The open project's file with each module named in `games` stating its game (PRJ-2.23):
+    /// where it is, and its new text, the editor's text with the `game` keys set; for a bare
+    /// project, a new `quakec.toml` beside its `progs.src`.
+    ///
+    /// # Errors
+    ///
+    /// [`StateGamesError::NoProject`] with no project, [`StateGamesError::Project`] when it no
+    /// longer opens, and [`StateGamesError::Games`] as [`Project::stating_games`].
+    pub fn stating_games(
+        &mut self,
+        games: &[(String, Game)],
+    ) -> Result<(PathBuf, String), StateGamesError> {
+        let (project, text) = self
+            .read_project()
+            .map_err(StateGamesError::Project)?
+            .ok_or(StateGamesError::NoProject)?;
+        let path = project
+            .manifest
+            .clone()
+            .unwrap_or_else(|| project.root.join(qc_project::PRJ_MANIFEST));
+        let text = String::from_utf8_lossy(&text);
+        let current = project.manifest.is_some().then_some(text.as_ref());
+        let written = project
+            .stating_games(current, games)
+            .map_err(StateGamesError::Games)?;
+        Ok((path, written))
+    }
+
     /// [`AnalysisHost::reload`]; with [`Keep::OnError`] a project that no longer opens leaves the
     /// modules as they were, so an edit to a QuakeC file never loses the analysis.
     fn read_again(&mut self, keep: Keep) -> Result<(), ProjectError> {
-        let opened = match self.root.clone() {
-            Some(root) => {
-                let mut loader = OverlayLoader {
-                    overlays: &self.overlays,
-                    inner: &mut self.loader,
-                };
-                let opening = qc_project::Opening {
-                    options: &self.config.options,
-                    bare_dialect: self.config.dialect.unwrap_or(Dialect::Vanilla),
-                };
-                match opening.open_dir(&mut loader, &root) {
-                    // The project file's text as the project was read from it, the editor's
-                    // when it is open, which its actions' lines count in.
-                    Ok(project) => {
-                        let text = project
-                            .manifest
-                            .as_ref()
-                            .and_then(|manifest| loader.load(manifest).ok())
-                            .unwrap_or_default();
-                        Ok(Some((project, text)))
-                    }
-                    Err(ProjectError::NoProject { .. }) => Ok(None),
-                    Err(err) => Err(err),
-                }
-            }
-            None => Ok(None),
-        };
+        let opened = self.read_project();
         if keep == Keep::OnError && opened.is_err() {
             return Ok(());
         }
@@ -832,6 +908,7 @@ impl<L: Loader> AnalysisHost<L> {
                 input: &module.input,
                 names,
                 engine: module.engine,
+                game_source: output.game,
                 kind: module.kind,
                 dialect: module.dialect,
                 named_dialect: output.named,

@@ -14,6 +14,7 @@
 mod graph;
 mod manifest;
 mod options;
+mod stating;
 
 #[cfg(test)]
 mod tests;
@@ -29,6 +30,7 @@ use options::{CompilerOptions, OptionError};
 pub use qc_lexer::Code;
 use qc_preproc::GmqccConfig;
 pub use qc_preproc::{FileRules, FsLoader, Loader, MemoryLoader, normalize};
+pub use stating::StatingError;
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -67,6 +69,17 @@ pub enum Dialect {
 }
 
 impl Dialect {
+    /// The dialect as `quakec.toml` writes it (PRJ-2.17).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Vanilla => "vanilla",
+            Self::Fteqcc => "fteqcc",
+            Self::Gmqcc => "gmqcc",
+            Self::Preqcc => "preqcc",
+        }
+    }
+
     /// How a module of the dialect opens and reads its files: as DOS did for PreQCC, as the
     /// host does for the others (PRJ-7.1, PRJ-7.4).
     #[must_use]

@@ -13,6 +13,7 @@ use qs_settings::{Scope as SettingsScope, Setting, SettingsStore, project_settin
 use qs_templates::{NEW_PROJECT, NewProjectParams, Template};
 use qs_workbench::export::{ExportParams, Exported, PROJECT_EXPORT};
 use qs_workbench::game_files::GameFiles;
+use qs_workbench::games::{STATE_GAMES, StateGamesParams};
 use qs_workbench::tools::{CHOOSE_MODULE, ChooseModuleParams};
 use qs_workbench::{
     CHOOSE_GAME, ChooseGameParams, GAME, OPEN_PROJECT, OpenProjectParams, RecentProjects,
@@ -20,6 +21,7 @@ use qs_workbench::{
 
 use crate::features::Commands;
 use crate::game_guide::{Guide, GuideAction};
+use crate::game_question::GameQuestion;
 use crate::new_project::{Installs, NewProject, NewProjectAction};
 use crate::project::ProblemFilter;
 use crate::shell::{ShellError, Workspace};
@@ -46,6 +48,8 @@ pub(crate) struct ProjectFeature {
     guide_files: Option<GameFiles>,
     /// The New Project dialog (L-28).
     new_project: NewProject,
+    /// The question asked when a project opens whose modules' games are guessed (L-182).
+    pub(crate) game_question: GameQuestion,
     /// What Play would read the game from, for the Welcome page, with the game folder chosen
     /// when it was looked for; `None` before the first look.
     found: Option<(Option<PathBuf>, GameFiles)>,
@@ -158,6 +162,34 @@ impl ProjectFeature {
                 }
             }
             Some(NewProjectAction::Close) | None => {}
+        }
+    }
+
+    /// Whether `root` is another project than the one noted last: one that opened since.
+    pub(crate) fn is_new(&self, root: &Path) -> bool {
+        self.seen_root.as_deref() != Some(root)
+    }
+
+    /// Draws the question about the games of the project just opened while it shows, and
+    /// writes the answer into its quakec.toml (`project.state_games`), saying why when it could
+    /// not.
+    pub(crate) fn game_question(
+        &mut self,
+        commands: &mut Commands<'_>,
+        (ctx, theme): (&egui::Context, &Theme),
+    ) {
+        let Some(games) = self.game_question.show(ctx, theme) else {
+            return;
+        };
+        let written = serde_json::to_value(StateGamesParams { games })
+            .map_err(|error| error.to_string())
+            .and_then(|params| {
+                commands
+                    .execute(STATE_GAMES, params)
+                    .map_err(|error| error.to_string())
+            });
+        if let Err(error) = written {
+            self.error = Some(error);
         }
     }
 

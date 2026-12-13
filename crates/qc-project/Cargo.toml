@@ -14,6 +14,7 @@ qc-preproc = { workspace = true }
 qc-progs = { workspace = true }
 serde = { workspace = true, features = ["derive", "std"] }
 toml = { workspace = true, features = ["parse", "serde", "std"] }
+toml_edit = { workspace = true, features = ["display", "parse"] }
 
 [dev-dependencies]
 proptest = { workspace = true, features = ["std"] }

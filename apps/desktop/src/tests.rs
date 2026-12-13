@@ -7984,3 +7984,53 @@ fn the_palette_offers_the_lines_values() {
         .next()
         .unwrap();
 }
+
+// spec PRJ-2.23: a project the user opens whose quakec.toml does not say its game asks, the
+// guess chosen, and Save writes the answer into a new quakec.toml; the question is not asked
+// again, nor for a project the agent or MCP opens
+#[test]
+fn opening_a_bare_project_asks_its_game_and_saves_it() {
+    let opened_by_command = keep_copy("game-asked-command");
+    let mut harness = accessible();
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell
+        .execute("project.open", json!({ "path": opened_by_command }))
+        .unwrap();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label(Text::GameQuestionHeading.get())
+            .is_none()
+    );
+
+    let dir = keep_copy("game-asked");
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell.open_paths([dir.clone()]);
+    harness.run();
+    harness.get_by_label(Text::GameQuestionHeading.get());
+    harness.get_by_label(Text::GameQuestionSave.get()).click();
+    harness.run();
+    let manifest = fs::read_to_string(dir.join("quakec.toml")).unwrap();
+    assert!(manifest.contains("game = \"quake\""), "{manifest}");
+    assert!(
+        harness
+            .query_by_label(Text::GameQuestionHeading.get())
+            .is_none()
+    );
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    let info = shell.execute("project.info", json!({})).unwrap();
+    assert_eq!(
+        info.pointer("/modules/0/game_from"),
+        Some(&json!("written")),
+        "{info}"
+    );
+    shell.open_paths([dir.join("world.qc")]);
+    harness.run();
+    assert!(
+        harness
+            .query_by_label(Text::GameQuestionHeading.get())
+            .is_none()
+    );
+    let _gone = fs::remove_dir_all(dir);
+    let _gone = fs::remove_dir_all(opened_by_command);
+}

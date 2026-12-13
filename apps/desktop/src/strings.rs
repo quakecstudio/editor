@@ -566,6 +566,12 @@ pub enum Text {
     NoInstallFound,
     /// The button that changes the install a game plays from.
     ChangeInstall,
+    /// The question asked when a project opens whose modules' games are guessed (L-182).
+    GameQuestionHeading,
+    /// Under it: why it is asked, and where the answer goes.
+    GameQuestionWhy,
+    /// The button that writes the games chosen into quakec.toml.
+    GameQuestionSave,
     /// The New Project dialog's second question, under the rerelease, when the game data has
     /// add-ons: which the mod is built on.
     NewProjectBuiltOn,
@@ -1375,7 +1381,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 667] = [
+    pub const ALL: [Self; 670] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1584,6 +1590,9 @@ impl Text {
         Self::PlaysFrom,
         Self::NoInstallFound,
         Self::ChangeInstall,
+        Self::GameQuestionHeading,
+        Self::GameQuestionWhy,
+        Self::GameQuestionSave,
         Self::NewProjectBuiltOn,
         Self::AddOnNone,
         Self::AddOnHipnotic,
@@ -2321,6 +2330,12 @@ impl Text {
             Self::PlaysFrom => "Plays from",
             Self::NoInstallFound => "No install found",
             Self::ChangeInstall => "Change\u{2026}",
+            Self::GameQuestionHeading => "Which game does this project play?",
+            Self::GameQuestionWhy => {
+                "The project does not say, so this is a guess from its files. Your answer is \
+                 saved in quakec.toml and not asked again."
+            }
+            Self::GameQuestionSave => "Save to quakec.toml",
             Self::NewProjectBuiltOn => "Built on",
             Self::AddOnNone => "The game alone",
             Self::AddOnHipnotic => "Scourge of Armagon",

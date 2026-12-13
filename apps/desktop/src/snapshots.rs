@@ -115,6 +115,12 @@ fn scripts() -> Vec<Script> {
                 Step::Click("Quake rerelease (2021)"),
             ],
         },
+        // L-182: a project opened from the Finder whose quakec.toml does not say its game asks
+        // which game it plays, the guess chosen.
+        Script {
+            name: "game-question",
+            steps: vec![Step::Run("paths.open", json!({ "paths": [fixture()] }))],
+        },
         // L-44: the command line lists the commands that match what is typed after a `/`.
         Script {
             name: "command-line",

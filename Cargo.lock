@@ -3620,6 +3620,7 @@ dependencies = [
  "qc-progs",
  "serde",
  "toml",
+ "toml_edit",
 ]
 
 [[package]]

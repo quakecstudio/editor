@@ -1310,3 +1310,113 @@ fn each_module_defaults_its_output_to_its_own_game() {
         ]
     );
 }
+
+// spec PRJ-2.23: stating a module's game sets `game` in its own [[module]] table, keeps every
+// other line as written, and the project read again has it
+#[test]
+fn a_modules_game_is_written_into_its_table() {
+    use qc_progs::Game;
+    let text = "# the lan build\n[[module]]\nname = \"lan\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\n\
+                [[module]]\nname = \"internet\" # online\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
+    let project = open_manifest(text, &[("proj/progs.src", "progs.dat\n")]).unwrap();
+    let written = project
+        .stating_games(Some(text), &[("internet".to_owned(), Game::QuakeWorld)])
+        .unwrap();
+    assert!(written.starts_with("# the lan build\n"), "{written}");
+    assert!(
+        written.contains("name = \"internet\" # online\n"),
+        "{written}"
+    );
+    let again = open_manifest(&written, &[("proj/progs.src", "progs.dat\n")]).unwrap();
+    let games: Vec<_> = again.modules.iter().map(|m| m.game).collect();
+    assert_eq!(games, [None, Some(Game::QuakeWorld)]);
+
+    let inline = "module = [{ kind = \"ssqc\", src = \"progs.src\" }]\n";
+    let project = open_manifest(inline, &[("proj/progs.src", "progs.dat\n")]).unwrap();
+    let written = project
+        .stating_games(Some(inline), &[("ssqc".to_owned(), Game::Hexen2)])
+        .unwrap();
+    let again = open_manifest(&written, &[("proj/progs.src", "progs.dat\n")]).unwrap();
+    assert_eq!(again.modules[0].game, Some(Game::Hexen2));
+}
+
+// spec PRJ-2.23: a game for a module the project lacks names its modules; a text that does not
+// parse, or declares other modules than the project's, is refused
+#[test]
+fn stating_a_game_refuses_what_is_not_the_project() {
+    use crate::StatingError;
+    use qc_progs::Game;
+    let project = open_manifest(ONE_MODULE, &[("proj/progs.src", "progs.dat\n")]).unwrap();
+    let error = project
+        .stating_games(Some(ONE_MODULE), &[("lan".to_owned(), Game::Quake)])
+        .unwrap_err();
+    assert_eq!(
+        error,
+        StatingError::UnknownModule {
+            name: "lan".to_owned(),
+            modules: vec!["ssqc".to_owned()],
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "\"lan\" is not a module of the project; its modules are ssqc"
+    );
+    let quake = [("ssqc".to_owned(), Game::Quake)];
+    for text in [
+        "[[module]\n",
+        "[project]\n",
+        "module = 1\n",
+        "module = [1]\n",
+        "[module]\nkind = \"ssqc\"\n",
+        "[[module]]\nkind = \"ssqc\"\n[[module]]\nkind = \"csqc\"\n",
+    ] {
+        let error = project.stating_games(Some(text), &quake).unwrap_err();
+        assert!(
+            matches!(error, StatingError::Manifest(_)),
+            "{text:?}: {error:?}"
+        );
+        assert!(error.to_string().starts_with("quakec.toml: "), "{error}");
+    }
+}
+
+// spec PRJ-2.23: a bare project's games are written into a new quakec.toml that declares its
+// modules by name, kind, source and dialect, so it opens again as the same project
+#[test]
+fn a_bare_projects_games_make_its_project_file() {
+    use qc_progs::Game;
+    let files = [
+        ("proj/progs.src", "progs.dat\nworld.qc\n"),
+        ("proj/world.qc", ""),
+        ("proj/csprogs.src", "csprogs.dat\n"),
+    ];
+    let opening = Opening {
+        options: &[],
+        bare_dialect: Dialect::Fteqcc,
+    };
+    let bare = opening
+        .open_dir(&mut loader(&files), Path::new("proj"))
+        .unwrap();
+    assert_eq!(bare.manifest, None);
+    let text = bare
+        .stating_games(None, &[("progs".to_owned(), Game::QuakeWorld)])
+        .unwrap();
+    let again = open_manifest(&text, &files).unwrap();
+    let shape = |project: &Project| -> Vec<_> {
+        project
+            .modules
+            .iter()
+            .map(|m| (m.name.clone(), m.kind, m.src.clone(), m.dialect, m.target))
+            .collect()
+    };
+    assert_eq!(shape(&again), shape(&bare));
+    let games: Vec<_> = again.modules.iter().map(|m| m.game).collect();
+    assert_eq!(games, [Some(Game::QuakeWorld), None]);
+
+    let vanilla = open_dir(&mut loader(&files), Path::new("proj")).unwrap();
+    let text = vanilla.stating_games(None, &[]).unwrap();
+    assert!(!text.contains("[project]"), "{text}");
+    assert_eq!(
+        shape(&open_manifest(&text, &files).unwrap()),
+        shape(&vanilla)
+    );
+}

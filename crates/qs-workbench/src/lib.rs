@@ -23,6 +23,7 @@ pub mod entity_classes;
 pub mod export;
 pub mod files_changed;
 pub mod full_build;
+pub mod games;
 pub mod git;
 pub mod ids;
 pub mod map_balance;
@@ -1046,6 +1047,9 @@ pub enum WorkbenchError {
         /// The name.
         name: String,
     },
+    /// The project file's text does not declare the project's modules, so no game could be
+    /// written into it (PRJ-2.23).
+    Stating(qc_project::StatingError),
     /// The open project has no module of this name (L-152).
     UnknownModule {
         /// The name.
@@ -1123,6 +1127,7 @@ impl fmt::Display for WorkbenchError {
                 write!(f, "{}: cannot be written: {error}", path.display())
             }
             Self::Project(error) => error.fmt(f),
+            Self::Stating(error) => error.fmt(f),
             Self::NoFile { path } => write!(f, "{}: cannot be read", path.display()),
             Self::NoProject => f.write_str("no project is open"),
             Self::NoFix { path, offset } => {
@@ -1257,6 +1262,7 @@ impl Error for WorkbenchError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Project(error) => Some(error),
+            Self::Stating(error) => Some(error),
             Self::MapEdit(error) => error.source(),
             Self::Rename(error) => Some(error),
             Self::Save { error, .. } => Some(error),

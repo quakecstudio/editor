@@ -49,7 +49,9 @@ use qs_workbench::search::{
 };
 use qs_workbench::sources::WorkspaceSources;
 use qs_workbench::terminal::TaskInfo;
-use qs_workbench::tools::{FunctionFound, PROJECT_FUNCTIONS, PROJECT_SEARCH};
+use qs_workbench::tools::{
+    FunctionFound, PROJECT_FUNCTIONS, PROJECT_INFO, PROJECT_SEARCH, ProjectInfo,
+};
 use qs_workbench::{ActionInfo, CODE_ACTIONS, CODE_FIX, Code, CodeActionParams, FORMAT_FILE};
 use qs_workbench::{
     AtParams, CHECK_FILES, CHOOSE_GAME, CLOSE_FILE, COMPLETE, Candidate, CheckAfterTyping,
@@ -834,14 +836,15 @@ impl Shell {
         self.features.project.ask_new_project(&commands);
     }
 
-    /// The New Project dialog while it is shown.
-    fn new_project_dialog(&mut self, ui: &Ui) {
+    /// The project's dialogs while they are shown: New Project, and the question about the
+    /// open project's games (L-182).
+    fn project_dialogs(&mut self, ui: &Ui) {
         let ctx = ui.ctx().clone();
         let mut commands = Commands::new(&mut self.session, &mut self.preview_error);
         let settings = self.settings_file.as_deref();
-        self.features
-            .project
-            .new_project_dialog(&mut commands, settings, (&ctx, &self.theme));
+        let project = &mut self.features.project;
+        project.new_project_dialog(&mut commands, settings, (&ctx, &self.theme));
+        project.game_question(&mut commands, (&ctx, &self.theme));
     }
 
     /// Exports the open project for players (`project.export`, P4-28); the status bar says
@@ -875,10 +878,24 @@ impl Shell {
         self.features.project.export_note.as_ref()
     }
 
-    /// Opens the project in `folder`, saying why when it does not open.
+    /// Opens the project in `folder`, saying why when it does not open, and asks which game
+    /// each module plays when its quakec.toml does not say.
     fn open_asked(&mut self, folder: &Path) {
         let mut commands = Commands::new(&mut self.session, &mut self.preview_error);
         self.features.project.open(&mut commands, folder);
+        if self.features.project.error.is_none() {
+            self.ask_games();
+        }
+    }
+
+    /// Asks which game each module of the project the user just opened plays, when its
+    /// quakec.toml does not say (L-182). Only a project the user opens is asked about: one the
+    /// agent or a client over MCP opens is not, so no question stops their run.
+    fn ask_games(&mut self) {
+        let info: Option<ProjectInfo> = self.run(PROJECT_INFO, &serde_json::json!({}));
+        if let Some(info) = info {
+            self.features.project.game_question.open(&info);
+        }
     }
 
     /// Tells the preview where the IDE's window is and whether it has the focus, through
@@ -1076,6 +1093,14 @@ impl Shell {
         }
         if opened.opened > 0 {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        // A file opened in the project already open does not ask again.
+        if opened
+            .project
+            .as_deref()
+            .is_some_and(|root| self.features.project.is_new(root))
+        {
+            self.ask_games();
         }
     }
 
@@ -1572,7 +1597,7 @@ impl Shell {
         self.toolbar(ui);
         self.reset_notice(ui);
         self.game_guide(ui);
-        self.new_project_dialog(ui);
+        self.project_dialogs(ui);
         self.about.show(ui.ctx(), &self.theme);
         self.update.poll();
         self.update.show(ui.ctx(), &self.theme);
