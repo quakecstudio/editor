@@ -347,6 +347,12 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
   for the rerelease's engine, else QuakeWorld when one is QuakeWorld's, else Quake. It answers
   the modules in the order declared. A `module` the project does not have is refused before
   anything builds, naming its modules. Replaces PRJ-3.12.
+- **PRJ-3.17** A `mod` named like another folder of the install played over, in any letter case
+  (a mission pack, `qw`, an add-on), is refused as the game's own folder is (PRJ-3.11), since the
+  mod's folder would take that folder's place on the search path; the message names the
+  install's folder and, when it is a game directory the project can be built on, says to write
+  `base` with its name (PRJ-2.14). A folder of the install that is the project's own folder, or
+  holds it, is not refused: the mod kept in the install is the mod played.
 
 ### Constants
 

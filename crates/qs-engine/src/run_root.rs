@@ -89,6 +89,16 @@ pub enum RunRootError {
     /// The mod's folder has the name of the add-on the project is built on, in some letter
     /// case, so one link in the run root would have to be both (PRJ-2.14).
     ModIsBase(String),
+    /// The mod's name is that of another folder of the install, in some letter case, whose
+    /// place the mod would take on the search path (PRJ-3.17).
+    ModIsInstallFolder {
+        /// The mod's name.
+        name: String,
+        /// The install's folder, as it is named on disk.
+        folder: String,
+        /// Whether the folder is a game directory a project can be built on (PRJ-2.14).
+        buildable: Buildable,
+    },
     /// The install has no directory of this name with a `pak0.pak`, so the add-on the project
     /// is built on (PRJ-2.14) is not there to play over.
     NoBase {
@@ -125,6 +135,24 @@ impl fmt::Display for RunRootError {
                 f,
                 "the mod's folder {name:?} has the name of the add-on the project is built on"
             ),
+            Self::ModIsInstallFolder {
+                name,
+                folder,
+                buildable,
+            } => {
+                write!(
+                    f,
+                    "the project's mod {name:?} is the install's own folder, {folder}: give the \
+                     mod a folder of its own with quakec.toml's [project] mod"
+                )?;
+                match buildable {
+                    Buildable::Yes => write!(
+                        f,
+                        ", and to build on {folder} write base = \"{folder}\" under [project]"
+                    ),
+                    Buildable::No => Ok(()),
+                }
+            }
             Self::NoBase { base, install } => write!(
                 f,
                 "the project is built on {base:?}, and {} has no {base}/pak0.pak",
@@ -144,6 +172,7 @@ impl std::error::Error for RunRootError {
             Self::BadModName(_)
             | Self::ModIsBaseGame { .. }
             | Self::ModIsBase(_)
+            | Self::ModIsInstallFolder { .. }
             | Self::NoBase { .. } => None,
         }
     }
@@ -197,6 +226,18 @@ pub fn prepare_run_root(
     if built_on.is_some_and(|built_on| mod_name.eq_ignore_ascii_case(built_on)) {
         return Err(RunRootError::ModIsBase(mod_name.to_owned()));
     }
+    if let Some(folder) = install_folder_named(base, mod_name, project) {
+        let buildable = if base.game_dirs.iter().any(|dir| dir.name == folder) {
+            Buildable::Yes
+        } else {
+            Buildable::No
+        };
+        return Err(RunRootError::ModIsInstallFolder {
+            name: mod_name.to_owned(),
+            folder,
+            buildable,
+        });
+    }
     let build = project.join("build");
     let output = build.join(mod_name);
     fs::create_dir_all(&output).map_err(|error| RunRootError::Io {
@@ -231,6 +272,38 @@ pub fn prepare_run_root(
         base: built_on,
         kpf,
     })
+}
+
+/// Whether an install's folder is a game directory a project can be built on (PRJ-2.14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Buildable {
+    /// It holds the game's first pak.
+    Yes,
+    /// It does not.
+    No,
+}
+
+/// The install's folder named `name` in some letter case, as it is named on disk (PRJ-3.17):
+/// `None` when there is none, or when it is the project's own folder or holds it, as a mod
+/// kept in the install is.
+fn install_folder_named(base: &GameBase, name: &str, project: &Path) -> Option<String> {
+    let project = fs::canonicalize(project).ok();
+    for entry in fs::read_dir(&base.path).ok()?.flatten() {
+        let Ok(folder) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !folder.eq_ignore_ascii_case(name) || !entry.path().is_dir() {
+            continue;
+        }
+        let holds_project = fs::canonicalize(entry.path())
+            .ok()
+            .zip(project.as_deref())
+            .is_some_and(|(folder, project)| project.starts_with(folder));
+        if !holds_project {
+            return Some(folder);
+        }
+    }
+    None
 }
 
 /// Links `kpf` into the run root `root` on macOS and Linux; on Windows it is passed with

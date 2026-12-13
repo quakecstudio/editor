@@ -22,7 +22,7 @@ use qs_install::{GameBase, GameDir};
 use serde_json::{Value, json};
 
 use crate::{
-    BreakpointId, Client, ClientError, Flavour, InspectWhat, LaunchError, LaunchSpec, RunRoot,
+    Buildable, BreakpointId, Client, ClientError, Flavour, InspectWhat, LaunchError, LaunchSpec, RunRoot,
     RunRootError, StepKind, WindowPlacement, locate_host, prepare_run_root,
 };
 
@@ -341,8 +341,12 @@ fn a_run_root_links_the_add_on_the_mod_is_built_on() {
         same.unwrap_err().to_string(),
         "the mod's folder \"Mg3\" has the name of the add-on the project is built on"
     );
-    // The same folder with no add-on named is a mod like any other.
-    assert!(prepare_run_root(&project, Flavour::Rerelease, &base, "Mg3", None).is_ok());
+    // spec PRJ-3.17: the same folder with no add-on named would hide the install's.
+    let hidden = prepare_run_root(&project, Flavour::Rerelease, &base, "Mg3", None);
+    assert!(
+        matches!(&hidden, Err(RunRootError::ModIsInstallFolder { folder, .. }) if folder == "MG3"),
+        "{hidden:?}"
+    );
 }
 
 // P3-06: the host comes from the path the user set, else from beside the app; a missing one
@@ -859,4 +863,48 @@ fn a_host_that_does_not_answer_is_not_waited_for_again() {
         std::thread::yield_now();
     }
     assert!(client.is_answering(), "the late answer was read");
+}
+
+// spec PRJ-3.17: a mod named like another folder of the install, in any letter case, is refused
+// with the folder's name, and `base` is suggested for a game directory; the install's folder
+// that holds the project is the mod played, not refused
+#[test]
+fn a_mod_named_like_an_install_folder_is_refused() {
+    let dir = TempDir::new("install-folder");
+    let mut base = install(&dir.0, "quake", false);
+    let hipnotic = base.path.join("hipnotic");
+    fs::create_dir_all(&hipnotic).unwrap();
+    fs::write(hipnotic.join("pak0.pak"), b"PACK").unwrap();
+    base.game_dirs.push(GameDir {
+        name: "hipnotic".to_owned(),
+        path: hipnotic.clone(),
+        pak0: hipnotic.join("pak0.pak"),
+    });
+    fs::create_dir_all(base.path.join("qw")).unwrap();
+    let project = dir.0.join("project");
+    let refused =
+        prepare_run_root(&project, Flavour::Original, &base, "HIPNOTIC", None).unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            RunRootError::ModIsInstallFolder { folder, buildable: Buildable::Yes, .. }
+                if folder == "hipnotic"
+        ),
+        "{refused:?}"
+    );
+    assert!(refused.to_string().contains("base = \"hipnotic\""), "{refused}");
+    let refused = prepare_run_root(&project, Flavour::Original, &base, "qw", None).unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            RunRootError::ModIsInstallFolder { buildable: Buildable::No, .. }
+        ),
+        "{refused:?}"
+    );
+    assert!(!refused.to_string().contains("base ="), "{refused}");
+    // A mod kept in the install's own folder of its name plays.
+    let kept = base.path.join("mymod");
+    fs::create_dir_all(&kept).unwrap();
+    assert!(prepare_run_root(&kept, Flavour::Original, &base, "mymod", None).is_ok());
+    assert!(prepare_run_root(&project, Flavour::Original, &base, "other", None).is_ok());
 }
