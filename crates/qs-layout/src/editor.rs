@@ -411,7 +411,7 @@ impl<C: HasLayout + 'static> Command<C> for PopOutGame {
         // The docked host's game is not this process's to pop out; it is left running. One the
         // layout docks there, but which plays in the Game tab, pops out (L-167).
         if layout.game_place_played() == GamePlace::Tab {
-            layout.game_place = GamePlace::Popped;
+            layout.pop_out_game();
         }
         Ok(Outcome::outside_history(layout.game_place))
     }
@@ -430,9 +430,7 @@ impl<C: HasLayout + 'static> Command<C> for PopInGame {
 
     fn run(&self, context: &mut C, _: NoParams) -> Result<Outcome<GamePlace, C>, !> {
         let layout = context.layout_mut();
-        if layout.game_place == GamePlace::Popped {
-            layout.game_place = GamePlace::Tab;
-        }
+        layout.pop_in_game();
         layout.game_screen = GameScreen::Windowed;
         Ok(Outcome::outside_history(layout.game_place))
     }
@@ -457,12 +455,10 @@ impl<C: HasLayout + 'static> Command<C> for ToggleGameFullScreen {
             (GamePlace::Window, _) => {}
             (GamePlace::Popped, GameScreen::Full) => layout.game_screen = GameScreen::Windowed,
             (GamePlace::Tab | GamePlace::Popped, GameScreen::Windowed) => {
-                layout.game_place = GamePlace::Popped;
+                layout.pop_out_game();
                 layout.game_screen = GameScreen::Full;
             }
-            (GamePlace::Tab, GameScreen::Full) => {
-                layout.game_place = GamePlace::Popped;
-            }
+            (GamePlace::Tab, GameScreen::Full) => layout.pop_out_game(),
         }
         Ok(Outcome::outside_history(layout.game_screen))
     }
@@ -739,7 +735,8 @@ mod tests {
     }
 
     // No spec statement: L-167, L-144: with Stage Manager on, a game the layout docks in the
-    // preview host's window plays in the Game tab, so Pop Out and full screen act on it there
+    // preview host's window plays in the Game tab, so Pop Out and full screen act on it there,
+    // and Pop In puts it back in the host's window the layout keeps
     #[test]
     fn with_stage_manager_the_game_in_the_tab_pops_out() {
         use crate::{GamePlace, GameScreen, Layout, StageManager};
@@ -753,8 +750,17 @@ mod tests {
         s.execute(super::POP_OUT_GAME, json!({})).unwrap();
         assert_eq!(s.context().game_place, GamePlace::Popped);
         s.execute(super::POP_IN_GAME, json!({})).unwrap();
+        // Back where the layout had it: the host's window, still played in the tab.
+        assert_eq!(
+            (s.context().game_place, s.context().game_place_played()),
+            (GamePlace::Window, GamePlace::Tab)
+        );
         s.execute(super::TOGGLE_GAME_FULL_SCREEN, json!({}))
             .unwrap();
+        assert_eq!(s.context().game_home, GamePlace::Window);
+        let written = toml::to_string(&s.context().as_written()).unwrap();
+        let back: Layout = toml::from_str(&written).unwrap();
+        assert_eq!(back.game_home, GamePlace::Window, "kept with the layout");
         assert_eq!(
             (s.context().game_place, s.context().game_screen),
             (GamePlace::Popped, GameScreen::Full)

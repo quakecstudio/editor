@@ -10,7 +10,8 @@ use qc_project::{Loader, normalize};
 
 use qs_commands::{BoxError, UndoStep};
 
-use crate::{HasWorkbench, Workbench, WorkbenchError, tree};
+use crate::staged::StagedFile;
+use crate::{HasWorkbench, Workbench, WorkbenchError};
 
 /// Where a new text of a file comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +106,15 @@ pub struct Renamed {
     pub caution: Option<Caution>,
 }
 
+/// What `file.revert` threw away (L-170): a file's unsaved text and the hunks staged in it.
+#[derive(Clone, Debug)]
+pub struct Reverted {
+    /// The text the file had, unsaved.
+    pub text: Vec<u8>,
+    /// The hunks that were staged in it, if any.
+    staged: Option<StagedFile>,
+}
+
 impl<L: Loader> Workbench<L> {
     /// Takes `text` as the text of `path`, as an editor has it, and works out the tree,
     /// problems and symbols again, and the open file's outline and highlighting.
@@ -145,9 +155,7 @@ impl<L: Loader> Workbench<L> {
             .set_overlay(&path, &text)
             .map_err(WorkbenchError::Project)?;
         self.unsaved.insert(path.clone());
-        if let Some(root) = &self.root {
-            self.tree = tree(&self.listed_files(), root);
-        }
+        self.refresh_tree();
         // P3-35: the editor's edit is checked on the background thread; the frame keeps the
         // last results until `take_checked` finds the new ones.
         if source == Source::Editor
@@ -238,21 +246,24 @@ impl<L: Loader> Workbench<L> {
     }
 
     /// Throws away the unsaved text of `path`, and any hunks staged in it: the file has its
-    /// saved text again (L-170). Returns the text thrown away, none when there was none.
+    /// saved text again (L-170). Returns what was thrown away, which [`Self::unrevert`] gives
+    /// back; none when there was nothing.
     ///
     /// # Errors
     ///
     /// [`WorkbenchError::NoFile`] when `path` has no saved text to go back to, and
     /// [`WorkbenchError::Project`] when it is a project file whose saved text does not open.
-    pub fn revert(&mut self, path: &Path) -> Result<Option<Vec<u8>>, WorkbenchError> {
+    pub fn revert(&mut self, path: &Path) -> Result<Option<Reverted>, WorkbenchError> {
         let path = normalize(path);
         let saved =
             std::fs::read(&path).map_err(|_| WorkbenchError::NoFile { path: path.clone() })?;
         if !self.unsaved.contains(&path) && self.reviewed_text(&path).is_none() {
             return Ok(None);
         }
-        let thrown = self.host.text(&path);
-        self.staged.forget(&path);
+        let thrown = self.host.text(&path).map(|text| Reverted {
+            text,
+            staged: self.staged.take(&path),
+        });
         // The editor's text becomes the disk's, so the editor shows it, then is dropped.
         self.set_text(&path, saved, Source::Elsewhere)?;
         self.host
@@ -260,6 +271,21 @@ impl<L: Loader> Workbench<L> {
             .map_err(WorkbenchError::Project)?;
         self.unsaved.remove(&path);
         Ok(thrown)
+    }
+
+    /// Gives `path` back what [`Self::revert`] threw away: its text, unsaved, and the hunks
+    /// that were staged in it, waiting for review again.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkbenchError::Project`] when it is a project file whose text does not open.
+    pub fn unrevert(&mut self, path: &Path, reverted: Reverted) -> Result<(), WorkbenchError> {
+        let path = normalize(path);
+        self.set_text(&path, reverted.text, Source::Elsewhere)?;
+        if let Some(staged) = reverted.staged {
+            self.staged.put_back(path, staged);
+        }
+        Ok(())
     }
 
     /// When a file was last saved, once: the save a reload that follows measures from (L-147).

@@ -2014,7 +2014,11 @@ pub(crate) fn refuse_another_game(progs: &Path, plays: Game) -> Result<(), Previ
 /// Where the game plays the program at `progs` of the project at `project` (PRJ-3.7, L-173):
 /// in the mod's folder, `build/<mod_name>/`, which the run root links as the game's folder
 /// (ADR-0008). A program a module builds elsewhere, as its own `output` puts it, is copied
-/// there with its line map (LNO-1), under the name `game`'s server loads first (QW-1.1).
+/// there with its line map (LNO-1), under the name `game`'s server loads first (QW-1.1). The
+/// folder is compared as the file system resolves it, so a program already there under another
+/// spelling (letter case, a link) is never copied onto itself. A copy has the oldest time a file
+/// can have: it may stand where another module writes its program, and that module's next
+/// `-ffiletimes` build (FTEF-21.43) must not take it for its own, up to date.
 pub(crate) fn place_program(
     project: &Path,
     mod_name: &str,
@@ -2022,7 +2026,11 @@ pub(crate) fn place_program(
     game: Game,
 ) -> Result<PathBuf, PreviewError> {
     let folder = project.join("build").join(mod_name);
-    if progs.parent() == Some(folder.as_path()) {
+    let resolved = |path: &Path| std::fs::canonicalize(path).ok();
+    let built_in = progs.parent().and_then(resolved);
+    if progs.parent() == Some(folder.as_path())
+        || built_in.is_some_and(|built_in| resolved(&folder) == Some(built_in))
+    {
         return Ok(progs.to_path_buf());
     }
     let name = game.progs_files().first().copied().unwrap_or("progs.dat");
@@ -2034,7 +2042,12 @@ pub(crate) fn place_program(
             error,
         };
         std::fs::create_dir_all(&folder).map_err(failed)?;
-        std::fs::copy(from, to).map(|_| ()).map_err(failed)
+        std::fs::copy(from, to).map_err(failed)?;
+        std::fs::File::options()
+            .write(true)
+            .open(to)
+            .and_then(|file| file.set_modified(std::time::SystemTime::UNIX_EPOCH))
+            .map_err(failed)
     };
     copy(progs, &placed)?;
     let lines = progs.with_extension("lno");

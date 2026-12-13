@@ -96,7 +96,7 @@ impl Hunk {
 
 /// A file with staged hunks.
 #[derive(Clone, Debug)]
-struct StagedFile {
+pub(crate) struct StagedFile {
     /// The file's text before, in lines that keep their `\n`, so joining them gives it back.
     before: Vec<Vec<u8>>,
     /// The text proposed, the same way.
@@ -198,6 +198,16 @@ impl Staged {
     /// Forgets `path`'s hunks, when an editor's text of it takes their place.
     pub(crate) fn forget(&mut self, path: &Path) {
         self.files.remove(path);
+    }
+
+    /// Takes the staged hunks of `path` away, to be put back by [`Self::put_back`].
+    pub(crate) fn take(&mut self, path: &Path) -> Option<StagedFile> {
+        self.files.remove(path)
+    }
+
+    /// Stages `file`'s hunks in `path` again, as [`Self::take`] took them.
+    pub(crate) fn put_back(&mut self, path: PathBuf, file: StagedFile) {
+        self.files.insert(path, file);
     }
 }
 

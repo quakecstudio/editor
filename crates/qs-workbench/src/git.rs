@@ -17,7 +17,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::editing::Source;
-use crate::{HasWorkbench, Workbench, WorkbenchError, tree};
+use crate::{HasWorkbench, Workbench, WorkbenchError};
 
 /// The id of the command that lists the repository's changed files.
 pub const GIT_STATUS: &str = "git.status";
@@ -318,7 +318,9 @@ impl<L: qc_project::Loader> Workbench<L> {
     /// Reads the open tabs that have no unsaved edits again from disk, and the project's files,
     /// after git or another program changed them.
     pub(crate) fn disk_changed(&mut self) -> Result<(), WorkbenchError> {
-        let root = self.root.clone().ok_or(WorkbenchError::NoProject)?;
+        if self.root.is_none() {
+            return Err(WorkbenchError::NoProject);
+        }
         for path in self.tabs.clone() {
             if self.unsaved.contains(&path) {
                 continue;
@@ -337,7 +339,7 @@ impl<L: qc_project::Loader> Workbench<L> {
         // The files are not the ones the suggestions were made from.
         self.next_edits.forget();
         self.find_project_files();
-        self.tree = tree(&self.listed_files(), &root);
+        self.refresh_tree();
         self.problems = self.all_problems();
         self.symbols = self.host.workspace_symbols();
         Ok(())

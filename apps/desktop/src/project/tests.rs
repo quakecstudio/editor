@@ -171,7 +171,7 @@ fn the_problems_are_counted() {
     assert_eq!(counts(&[]), (0, 0));
 }
 
-// No spec statement: L-175: the Problems tab groups its rows by file under a heading that
+// No spec statement: L-175: the Problems tab groups its rows by file under a heading that folds,
 // names it and counts them, hides a severity whose toggle is off, and keeps the rows whose code,
 // message or path holds the filter's text
 #[test]
@@ -190,6 +190,16 @@ fn problems_are_grouped_by_file_and_filtered() {
         .unwrap();
     harness.get_by_label(&problem_file("src/weapons.qc", 2));
     harness.get_by_label(&problem_file("src/world.qc", 1));
+    harness
+        .get_by_label(&problem_file("src/weapons.qc", 2))
+        .click();
+    harness.run();
+    assert!(harness.query_by_label(&row(error)).is_none(), "folded away");
+    harness
+        .get_by_label(&problem_file("src/weapons.qc", 2))
+        .click();
+    harness.run();
+    harness.get_by_label(&row(error));
     harness
         .get_by_label(&severity_toggle(Severity::Warning, 1))
         .click();

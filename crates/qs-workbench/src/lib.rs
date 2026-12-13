@@ -78,7 +78,7 @@ use qs_map_edit::{
 
 pub use crate::build::{Gravity, ModuleBuilt, PlaceForm, Reported};
 pub use crate::commands::*;
-pub use crate::editing::{Change, Renamed};
+pub use crate::editing::{Change, Renamed, Reverted};
 pub use crate::preview::game_options::{
     GameMode, GameOptions, GameOptionsError, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD, SET_GAME,
     SetGameParams,
@@ -466,6 +466,8 @@ pub struct Workbench<L> {
     line_program: Option<preview::LineProgram>,
     root: Option<PathBuf>,
     tree: Vec<TreeEntry>,
+    /// The files, in path order, that [`Self::tree`] was built from.
+    tree_files: Vec<PathBuf>,
     /// The project's files it does not compile that its tree lists (L-160), found when it
     /// opens or its files come back from a checkpoint or a branch.
     uncompiled: Vec<PathBuf>,
@@ -545,6 +547,7 @@ impl<L: Loader> Workbench<L> {
             line_program: None,
             root: None,
             tree: Vec::new(),
+            tree_files: Vec::new(),
             uncompiled: Vec::new(),
             saved_at: None,
             problems: Vec::new(),
@@ -689,9 +692,9 @@ impl<L: Loader> Workbench<L> {
         if let Some(checker) = &self.checker {
             checker.open(&root);
         }
-        self.root = Some(root.clone());
+        self.root = Some(root);
         self.find_project_files();
-        self.tree = tree(&self.listed_files(), &root);
+        self.refresh_tree();
         self.problems = self.all_problems();
         self.symbols = self.host.workspace_symbols();
         self.open = None;

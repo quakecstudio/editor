@@ -15,9 +15,9 @@ use serde_json::{Value, json};
 
 use super::apply;
 use crate::{
-    COMPLETE, Config, DEFINITION, HOVER, HighlightKind, OPEN_FILE, OPEN_PROJECT, REFERENCES,
-    RENAME, REVERT_FILE, SAVE_FILE, Span, SyntaxClass, UPDATE_FILE, Workbench, WorkbenchError,
-    register,
+    APPLY_EDIT, COMPLETE, Config, DEFINITION, HOVER, HighlightKind, OPEN_FILE, OPEN_PROJECT,
+    REFERENCES, RENAME, REVERT_FILE, SAVE_FILE, Span, SyntaxClass, UPDATE_FILE, Workbench,
+    WorkbenchError, register,
 };
 
 const ROOT: &str = "/p";
@@ -266,7 +266,7 @@ fn a_refused_rename_says_why_and_changes_nothing() {
 
 // No spec statement: L-170: file.revert throws away a file's unsaved text, so the project it
 // kept open gives way to another; undo brings the text back, and a file with no saved text or
-// no unsaved changes is said
+// no unsaved changes is said; hunks staged in it go with the text, and undo stages them again
 #[test]
 fn reverting_throws_the_unsaved_text_away() {
     let dir = std::env::temp_dir().join(format!("qs-workbench-revert-{}", std::process::id()));
@@ -314,6 +314,23 @@ fn reverting_throws_the_unsaved_text_away() {
         .execute(REVERT_FILE, json!({ "path": unsaved }))
         .unwrap_err();
     assert!(never.to_string().contains("new.qc"), "{never}");
+    // Staged hunks are thrown away with the text, and undo stages them again for review.
+    session
+        .execute(
+            APPLY_EDIT,
+            json!({ "files": [{ "path": file, "text": "float c;\n" }] }),
+        )
+        .unwrap();
+    let staged = session.context().staged_hunks();
+    assert_eq!(staged.len(), 1);
+    session
+        .execute(REVERT_FILE, json!({ "path": file }))
+        .unwrap();
+    assert!(session.context().staged_hunks().is_empty());
+    session.undo().unwrap();
+    assert_eq!(session.context().staged_hunks(), staged);
+    session.redo().unwrap();
+    assert!(session.context().staged_hunks().is_empty());
     session
         .execute(OPEN_PROJECT, json!({ "path": theirs }))
         .unwrap();

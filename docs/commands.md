@@ -1184,7 +1184,7 @@ Parameters:
   "properties": {
     "column": {
       "default": null,
-      "description": "The caret's column, from 1, in characters, with `line`.",
+      "description": "The caret's column, from 1, in characters, with `line`; the offset, or the start of the\nfile, places the caret when absent.",
       "format": "uint32",
       "minimum": 0,
       "type": [
@@ -1194,7 +1194,7 @@ Parameters:
     },
     "line": {
       "default": null,
-      "description": "The caret's line, from 1, with `column`.",
+      "description": "The caret's line, from 1, with `column`; the offset, or the start of the file, places\nthe caret when absent.",
       "format": "uint32",
       "minimum": 0,
       "type": [

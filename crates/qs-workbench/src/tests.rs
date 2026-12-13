@@ -116,6 +116,35 @@ fn the_tree_lists_directories_before_files_each_by_name() {
     assert!(at("Admin.qc") < at("AMTEST.QC") && at("AMTEST.QC") < at("defs.qc"));
 }
 
+// No spec statement: L-174: an edit that changes the project's files, as one to progs.src
+// does, lists them in the tree again; an edit that changes none leaves the tree as it is
+#[test]
+fn the_tree_follows_an_edit_that_changes_the_files() {
+    let mut loader = MemoryLoader::new();
+    loader.insert(path("progs.src"), b"progs.dat\nworld.qc\n".to_vec());
+    loader.insert(path("world.qc"), b"float x;\n".to_vec());
+    loader.insert(path("extra.qc"), b"float y;\n".to_vec());
+    let mut workbench = Workbench::new(loader, Config::default());
+    workbench.open_project(Path::new(ROOT)).unwrap();
+    let names = |workbench: &Workbench<MemoryLoader>| -> Vec<String> {
+        workbench.tree().iter().map(|e| e.name.clone()).collect()
+    };
+    let before = names(&workbench);
+    assert!(!before.contains(&"extra.qc".to_owned()), "{before:?}");
+    workbench
+        .update(&path("world.qc"), b"float z;\n".to_vec())
+        .unwrap();
+    assert_eq!(names(&workbench), before);
+    workbench
+        .update(
+            &path("progs.src"),
+            b"progs.dat\nworld.qc\nextra.qc\n".to_vec(),
+        )
+        .unwrap();
+    let after = names(&workbench);
+    assert!(after.contains(&"extra.qc".to_owned()), "{after:?}");
+}
+
 #[test]
 fn a_file_outside_the_project_directory_is_placed_by_its_whole_path() {
     let mut loader = MemoryLoader::new();

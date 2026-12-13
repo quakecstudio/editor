@@ -250,8 +250,8 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
   PRJ-3.9.
 - **PRJ-3.7** A module's output path is its `output` when `quakec.toml` gives one, and otherwise
   `build/<mod>/<file>` with the file name of its kind: for `ssqc` the first file the server of
-  the project's game loads (PRJ-3.9), `qwprogs.dat` for QuakeWorld (QW-1.1) and
-  `PRJ_SSQC_OUTPUT` for Quake and Hexen II; `PRJ_CSQC_OUTPUT` or `PRJ_MENUQC_OUTPUT` for the
+  the module's game loads (PRJ-3.9), as the project's `game` or the module's own files state it,
+  `qwprogs.dat` for QuakeWorld (QW-1.1) and `PRJ_SSQC_OUTPUT` for Quake and Hexen II; `PRJ_CSQC_OUTPUT` or `PRJ_MENUQC_OUTPUT` for the
   others. The output the `progs.src` itself declares (PRJ-4.12, PRJ-5.6) is kept as the module's
   declared output and does not change where the IDE writes (ADR-0008: nothing is written outside
   the project). Replaces PRJ-3.2.

@@ -317,42 +317,20 @@ pub struct Project {
 }
 
 impl Project {
-    /// The game its files say it is for (PRJ-3.9): the one `quakec.toml` names, else
-    /// QuakeWorld when a module declares `qwprogs.dat` as its output; `None` when neither says,
-    /// which leaves a built program's header to say.
-    #[must_use]
-    pub fn stated_game(&self) -> Option<Game> {
-        self.game.or_else(|| {
-            self.modules
-                .iter()
-                .any(|module| {
-                    module
-                        .graph
-                        .declared_output
-                        .as_deref()
-                        .and_then(Path::file_name)
-                        .is_some_and(|name| {
-                            Game::QuakeWorld
-                                .progs_files()
-                                .first()
-                                .is_some_and(|first| name.eq_ignore_ascii_case(first))
-                        })
-                })
-                .then_some(Game::QuakeWorld)
-        })
-    }
-
     /// Puts each module whose output `quakec.toml` does not give at its default path, the
-    /// file name of its kind in the project's stated game (PRJ-3.7): `defaulted` says, module
-    /// by module, which ones.
+    /// file name of its kind in its own game as the project and its files state it (PRJ-3.7,
+    /// PRJ-3.9): `defaulted` says, module by module, which ones.
     fn place_default_outputs(&mut self, defaulted: &[bool]) {
-        let game = self.stated_game().unwrap_or_default();
         for (module, _) in self
             .modules
             .iter_mut()
             .zip(defaulted)
             .filter(|(_, defaulted)| **defaulted)
         {
+            let game = self
+                .game
+                .or_else(|| module.stated_game())
+                .unwrap_or_default();
             module.output = default_output(&self.root, &self.mod_name, module.kind, game);
         }
     }

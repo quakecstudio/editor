@@ -467,6 +467,21 @@ fn a_switch_to_no_branch_names_the_branches() {
     assert!(said.contains("git.create_branch"), "{said}");
 }
 
+// No spec statement: L-177: a branch only a remote has is checked out as a branch tracking it,
+// as git switch does, not refused as unknown
+#[test]
+fn a_switch_to_a_remote_branch_tracks_it() {
+    let (dir, repo) = repo("remote-branch", &RepoSpec::default());
+    git(&dir, &["remote", "add", "origin", "."]);
+    git(&dir, &["update-ref", "refs/remotes/origin/far", "HEAD"]);
+    repo.switch("far").unwrap();
+    assert_eq!(git(&dir, &["branch", "--show-current"]).trim(), "far");
+    assert_eq!(
+        git(&dir, &["rev-parse", "--abbrev-ref", "far@{upstream}"]).trim(),
+        "origin/far"
+    );
+}
+
 // No spec statement: L-157, L-177: a merge resolved to our side changes nothing staged against
 // HEAD and still commits; refused there, the commit says its own reason, not "nothing is staged"
 #[test]

@@ -185,7 +185,7 @@ pub(crate) fn engine_words(run_root: &RunRoot, scenario: &Scenario) -> Vec<Strin
 
 /// The scenario played in `qs-sim` as `game` on the game the engine command line `words` names,
 /// its progs and map read from that game's search path as `game`'s server reads them (SCN-2.1,
-/// SCN-2.8): what `scenario.run` plays once the project is built, and what
+/// SCN-2.9): what `scenario.run` plays once the project is built, and what
 /// `cargo xtask scenario` plays on a test game.
 ///
 /// # Errors
@@ -205,7 +205,7 @@ pub fn play_on_game(
             .map(LoadedFile::into_bytes)
             .ok_or_else(|| game_error(format!("{name} is not on the game's search path")))
     };
-    // SCN-2.8, QW-1.1: QuakeWorld's server reads `qwprogs.dat`, and `progs.dat` without one;
+    // SCN-2.9, QW-1.1: QuakeWorld's server reads `qwprogs.dat`, and `progs.dat` without one;
     // H2-2.4: Hexen II's the one `maplist.txt` names for the map.
     let progs_name = match game {
         Game::QuakeWorld if vfs.find(b"qwprogs.dat").is_some() => "qwprogs.dat".to_owned(),

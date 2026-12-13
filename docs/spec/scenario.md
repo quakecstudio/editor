@@ -89,8 +89,12 @@ step.
   one; then the project's other files a game reads. A map the project did not compile is
   the game's own. So a scenario on a level made in the project plays that level, and plays
   the open map's newest compile.
-- **SCN-2.8** A scenario plays as the project's game (PRJ-3.9): its program is the file that
-  game's server loads, `qwprogs.dat` and else `progs.dat` for QuakeWorld (QW-1.1), the one
+- **SCN-2.8** **Withdrawn** (L-172, #1357): it played a scenario as the project's game, which
+  in a project whose modules are for different games is not the game of the module played.
+  Replaced by SCN-2.9.
+- **SCN-2.9** A scenario plays as the game of the module played (PRJ-3.9): `scenario.run`'s,
+  the module Play builds and plays; `project.test`'s, the module whose tests run. Its program is
+  the file that game's server loads, `qwprogs.dat` and else `progs.dat` for QuakeWorld (QW-1.1), the one
   `maplist.txt` names for the map for Hexen II (H2-2.4), `progs.dat` for Quake; the program must
   have that game's header CRC (PROGS-3.2, QW-1.2, H2-1.1); a Hexen II map is read as Hexen II's
   BSP29 (H2-10.1) and Hexen II's `strings.txt` is loaded, failing without one (H2-6.1). `cargo

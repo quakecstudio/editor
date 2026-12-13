@@ -139,6 +139,9 @@ pub struct Layout {
     pub outline: Outline,
     /// Where the running game is shown (ADR-0028).
     pub game_place: GamePlace,
+    /// Where a popped-out game goes back to: the place the layout had before it popped out,
+    /// the preview host's window when Stage Manager only played it in the Game tab (L-167).
+    pub game_home: GamePlace,
     /// Whether macOS Stage Manager is on, which keeps the game in this process (L-144). Read
     /// from the system as the app starts; not written to the file.
     #[serde(skip)]
@@ -203,6 +206,7 @@ impl Default for Layout {
             soft_wrap: SoftWrap::Off,
             outline: Outline::Hidden,
             game_place: GamePlace::Tab,
+            game_home: GamePlace::Tab,
             stage_manager: StageManager::Off,
             game_screen: GameScreen::Windowed,
             map_panes: MapPanes::Single,
@@ -250,6 +254,24 @@ impl Layout {
     #[must_use]
     pub const fn game_place_played(&self) -> GamePlace {
         self.stage_manager.place(self.game_place)
+    }
+
+    /// Pops the game out of the Game tab, remembering the place it goes back to.
+    pub(crate) fn pop_out_game(&mut self) {
+        if self.game_place != GamePlace::Popped {
+            self.game_home = self.game_place;
+            self.game_place = GamePlace::Popped;
+        }
+    }
+
+    /// Puts a popped-out game back where it was before it popped out.
+    pub(crate) fn pop_in_game(&mut self) {
+        if self.game_place == GamePlace::Popped {
+            self.game_place = match self.game_home {
+                GamePlace::Window => GamePlace::Window,
+                GamePlace::Tab | GamePlace::Popped => GamePlace::Tab,
+            };
+        }
     }
 
     /// The state of `panel`, to change.

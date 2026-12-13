@@ -53,7 +53,7 @@ pub enum GitError {
     NothingStaged,
     /// A commit was asked for with a message that is empty or only spaces (L-177).
     EmptyMessage,
-    /// A switch was asked for to a branch the repository has not (L-177).
+    /// A switch was asked for to a branch neither the repository nor a remote has (L-177).
     NoBranch {
         /// The branch asked for.
         name: String,
@@ -476,25 +476,37 @@ impl Repo {
     }
 
     /// Checks out branch `name`, as `git switch` does: it refuses when local changes would be
-    /// lost.
+    /// lost, and a name only a remote has becomes a branch that tracks it.
     ///
     /// # Errors
     ///
-    /// [`GitError::NoBranch`] for a branch the repository has not, before git runs; else git
-    /// failed.
+    /// [`GitError::NoBranch`] when git refuses a name that is neither a branch of the
+    /// repository nor of a remote; else git failed.
     pub fn switch(&self, name: &str) -> Result<(), GitError> {
-        let branches: Vec<String> = self
-            .branches()?
-            .into_iter()
-            .map(|branch| branch.name)
-            .collect();
-        if !branches.iter().any(|branch| branch == name) {
-            return Err(GitError::NoBranch {
-                name: name.to_owned(),
-                branches,
-            });
+        let refused = match self.git(&["switch", "-q", "--", name], None) {
+            Ok(_) => return Ok(()),
+            Err(refused) => refused,
+        };
+        let known = self.git(
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                &format!("refs/heads/{name}"),
+                &format!("refs/remotes/*/{name}"),
+            ],
+            None,
+        )?;
+        if !known.trim_ascii().is_empty() {
+            return Err(refused);
         }
-        self.git(&["switch", "-q", "--", name], None).map(drop)
+        Err(GitError::NoBranch {
+            name: name.to_owned(),
+            branches: self
+                .branches()?
+                .into_iter()
+                .map(|branch| branch.name)
+                .collect(),
+        })
     }
 
     /// Creates branch `name` at `HEAD` and checks it out, as `git switch -c` does.

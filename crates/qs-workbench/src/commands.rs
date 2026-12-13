@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::checkpoints::register_checkpoints;
 use crate::editing::Source;
-use crate::editing::{Saved, TextStep};
+use crate::editing::{Reverted, Saved, TextStep};
 use crate::entity_classes::register_entities;
 use crate::export::ExportProject;
 use crate::files_changed::FilesChangedCommand;
@@ -311,10 +311,12 @@ pub struct OpenFileParams {
     /// and with none of the three the caret goes at the start of the file.
     #[serde(default)]
     pub offset: Option<usize>,
-    /// The caret's line, from 1, with `column`.
+    /// The caret's line, from 1, with `column`; the offset, or the start of the file, places
+    /// the caret when absent.
     #[serde(default)]
     pub line: Option<u32>,
-    /// The caret's column, from 1, in characters, with `line`.
+    /// The caret's column, from 1, in characters, with `line`; the offset, or the start of the
+    /// file, places the caret when absent.
     #[serde(default)]
     pub column: Option<u32>,
 }
@@ -558,27 +560,35 @@ impl<C: HasWorkbench + 'static> Command<C> for RevertFile {
     ) -> Result<Outcome<(), C>, WorkbenchError> {
         let path = normalize(&params.path);
         Ok(match context.workbench().revert(&path)? {
-            Some(thrown) => Outcome::undoable((), RevertStep { path, thrown }),
+            Some(thrown) => Outcome::undoable(
+                (),
+                RevertStep {
+                    path,
+                    thrown: Some(thrown),
+                },
+            ),
             None => Outcome::outside_history(()),
         })
     }
 }
 
-/// The undo step of `file.revert`: the text thrown away, given back unsaved.
+/// The undo step of `file.revert`: the text thrown away, given back unsaved, with the hunks
+/// that were staged in it.
 struct RevertStep {
     path: PathBuf,
-    thrown: Vec<u8>,
+    thrown: Option<Reverted>,
 }
 
 impl<C: HasWorkbench + 'static> UndoStep<C> for RevertStep {
     fn undo(&mut self, context: &mut C) -> Result<(), BoxError> {
-        let workbench = context.workbench();
-        workbench.set_text(&self.path, self.thrown.clone(), Source::Elsewhere)?;
+        if let Some(thrown) = self.thrown.take() {
+            context.workbench().unrevert(&self.path, thrown)?;
+        }
         Ok(())
     }
 
     fn redo(&mut self, context: &mut C) -> Result<(), BoxError> {
-        context.workbench().revert(&self.path)?;
+        self.thrown = context.workbench().revert(&self.path)?;
         Ok(())
     }
 }

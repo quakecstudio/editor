@@ -410,10 +410,28 @@ fn the_program_is_placed_in_the_mods_folder() {
     let placed = super::place_program(&project, "fortress", &lan, qc_progs::Game::Quake).unwrap();
     assert_eq!(placed, project.join("build/fortress/progs.dat"));
     assert_eq!(std::fs::read(&placed).unwrap(), b"lan");
+    assert_eq!(
+        std::fs::metadata(&placed).unwrap().modified().unwrap(),
+        std::time::SystemTime::UNIX_EPOCH,
+        "a copy is never another module's up-to-date program"
+    );
     assert!(
         !placed.with_extension("lno").exists(),
         "not this program's lines"
     );
+    // The mod's folder under another spelling is the same folder: nothing is copied onto
+    // itself, which would empty the program.
+    #[cfg(unix)]
+    {
+        let linked = project.join("build/linked");
+        std::os::unix::fs::symlink(project.join("build/fortress"), &linked).unwrap();
+        let through = linked.join("progs.dat");
+        assert_eq!(
+            super::place_program(&project, "fortress", &through, qc_progs::Game::Quake).unwrap(),
+            through
+        );
+        assert_eq!(std::fs::read(&placed).unwrap(), b"lan");
+    }
     let missing = super::place_program(
         &project,
         "fortress",
