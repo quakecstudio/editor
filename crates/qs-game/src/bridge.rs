@@ -12,9 +12,34 @@ use std::sync::{Arc, Mutex};
 use interprocess::local_socket::traits::{Listener as _, ListenerExt as _};
 use interprocess::local_socket::{GenericFilePath, ListenerOptions, Stream, ToFsName as _};
 use qs_bridge::{Host, Id, Message, RpcError, Session, read_frame, write_frame};
+use qs_client::{CLIENT_SIGNONS, Client};
 use serde_json::Value;
 
-use crate::game::Game;
+use crate::game::{Game, Server};
+
+/// The most rounds a client's `initialize` waits for the player's client to sign on (L-171):
+/// ten seconds of the shortest frames, after which it is answered anyway.
+const SIGNON_ROUNDS: u32 = 720;
+
+/// Whether the player's client has signed on to the level the server runs (L-171).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Signon {
+    /// It has, or no level runs, or the game stands still so it cannot.
+    Done,
+    /// It is signing on: a QuakeWorld client takes several frames to.
+    Going,
+}
+
+impl Signon {
+    /// Where `client` is in signing on to the level `game` runs.
+    fn of(game: &Game, client: &Client) -> Self {
+        if game.server() == Server::Active && !game.stands() && client.signon() < CLIENT_SIGNONS {
+            Self::Going
+        } else {
+            Self::Done
+        }
+    }
+}
 
 /// What the reader thread hands the game loop.
 #[derive(Debug)]
@@ -33,6 +58,8 @@ pub(crate) struct Bridge {
     incoming: Receiver<Incoming>,
     outgoing: Arc<Mutex<Box<dyn Write + Send>>>,
     open: bool,
+    /// The rounds `initialize` has waited for the player's client to sign on (L-171).
+    held: u32,
 }
 
 impl Bridge {
@@ -48,6 +75,7 @@ impl Bridge {
             incoming,
             outgoing: Arc::new(Mutex::new(Box::new(write))),
             open: true,
+            held: 0,
         }
     }
 
@@ -122,6 +150,19 @@ impl Bridge {
         }
     }
 
+    /// Whether this round waits for the player's client to sign on before reading the client's
+    /// `initialize` (L-171), counting the round when it does.
+    fn holds(&mut self, signon: Signon) -> bool {
+        let holds = match signon {
+            Signon::Going => !self.is_initialized() && self.held < SIGNON_ROUNDS,
+            Signon::Done => false,
+        };
+        if holds {
+            self.held = self.held.saturating_add(1);
+        }
+        holds
+    }
+
     /// Whether the client has initialized the session, so events may be sent (BRIDGE-2.2).
     pub(crate) const fn is_initialized(&self) -> bool {
         self.session.is_initialized()
@@ -159,9 +200,14 @@ impl Bridge {
 
     /// One round of the bridge between two server frames (BRIDGE-4.3): answers the messages that
     /// came, sends the responses the game made later and, once the client has initialized, the
-    /// game's events (BRIDGE-2.2). Returns whether the host keeps running: not once the client
-    /// went away or asked it to stop (BRIDGE-1.1, BRIDGE-2.5).
-    pub(crate) fn serve(&mut self, game: &mut Game) -> bool {
+    /// game's events (BRIDGE-2.2). Before the client has initialized, nothing is read while the
+    /// player's client is signing on, for up to [`SIGNON_ROUNDS`] rounds: the IDE's Play
+    /// answers once the game can be seen (L-171). Returns whether the host keeps running: not
+    /// once the client went away or asked it to stop (BRIDGE-1.1, BRIDGE-2.5).
+    pub(crate) fn serve(&mut self, game: &mut Game, client: &Client) -> bool {
+        if self.holds(Signon::of(game, client)) {
+            return self.open && !game.stopped();
+        }
         let open = self.poll(game);
         for (id, outcome) in game.take_responses() {
             self.respond(id, outcome);

@@ -169,3 +169,44 @@ fn another_major_closes_the_bridge() {
     assert_eq!(receive(&client)["error"]["code"], -32001);
     assert!(!bridge.is_open());
 }
+
+// No spec statement: L-171: while the player's client signs on to a running level, the
+// client's initialize waits, up to SIGNON_ROUNDS rounds, so Play answers once the game can be
+// seen; a paused game, a game with no level, or a session already initialized waits for nothing
+#[test]
+fn initialize_waits_for_the_players_client_to_sign_on() {
+    use qs_client::{Client, MissionPacks};
+
+    use super::{SIGNON_ROUNDS, Signon};
+    use crate::game::tests::game_with;
+
+    let (mut game, _) = game_with("");
+    let signing = Client::new(MissionPacks::Standard);
+    assert_eq!(Signon::of(&game, &signing), Signon::Going);
+    let (mut bridge, _client) = pair();
+    for _ in 0..SIGNON_ROUNDS {
+        assert!(bridge.holds(Signon::of(&game, &signing)));
+    }
+    assert!(
+        !bridge.holds(Signon::Going),
+        "a client that never signs on is answered"
+    );
+    assert!(!bridge.holds(Signon::Done));
+    game.start_paused();
+    assert_eq!(
+        Signon::of(&game, &signing),
+        Signon::Done,
+        "a paused game cannot sign on"
+    );
+    let (mut stopped, _) = game_with("");
+    stopped.shut_down_server();
+    assert_eq!(Signon::of(&stopped, &signing), Signon::Done);
+    let (mut initialized, mut client) = pair();
+    send(
+        &mut client,
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                 "params": { "protocolVersion": "1.0", "client": { "name": "t" } } }),
+    );
+    settle(&mut initialized);
+    assert!(!initialized.holds(Signon::Going), "only initialize waits");
+}

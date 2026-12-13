@@ -917,7 +917,7 @@ impl Viewer {
             drop(self.game.take_events());
             return;
         };
-        let running = bridge.serve(&mut self.game);
+        let running = bridge.serve(&mut self.game, &self.client);
         if let Some(asked) = self.placed.take() {
             // The frame the windowing system gave, a frame after it was asked for.
             let outer = ui.input(|input| input.viewport().outer_rect);
@@ -1716,7 +1716,7 @@ impl Viewer {
         let Some(bridge) = &mut self.bridge else {
             return;
         };
-        if !bridge.serve(&mut self.game) {
+        if !bridge.serve(&mut self.game, &self.client) {
             self.closed = true;
         }
         if let Some(swap) = self.game.take_swap() {
@@ -1735,7 +1735,7 @@ impl Viewer {
             }
         }
         if let Some(bridge) = &mut self.bridge
-            && !bridge.serve(&mut self.game)
+            && !bridge.serve(&mut self.game, &self.client)
         {
             self.closed = true;
         }
