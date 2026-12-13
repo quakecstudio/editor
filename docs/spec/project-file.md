@@ -76,7 +76,8 @@ dialect = "fteqcc"         # optional; vanilla (default), fteqcc, gmqcc or preqc
 target = "quake"           # optional; quake (default), quakespasm, ironwail, vkquake,
                            # rerelease, fte or dp
 title = "Copper"           # optional; the mod's name in the engines' Mods menu (PRJ-2.15)
-game = "quake"             # optional; quake, quakeworld or hexen2; default: PRJ-3.9
+game = "quake"             # optional; quake, quakeworld or hexen2; default: PRJ-3.15
+default_module = "server"  # optional; the module played when none is chosen (PRJ-2.22)
 
 [[module]]
 kind = "ssqc"              # required; ssqc, csqc or menuqc
@@ -85,6 +86,7 @@ name = "server"            # optional; default: the kind
 dialect = "fteqcc"         # optional; default: the project's
 target = "fte"             # optional; default: the project's
 output = "build/copper/progs.dat"  # optional; default: PRJ-3.7
+game = "quakeworld"        # optional; default: the project's, else PRJ-3.15
 defines = ["CSQC", "VERSION=2"]    # optional; macros defined before the first file
 fixed = ["CSQC"]                   # optional; names no file's #define or #undef changes (PRJ-5.19)
 include_dirs = ["lib"]             # optional; searched after the including file's directory
@@ -210,9 +212,30 @@ command = "+hook"
   (GMQ-35.1). Each setting is the option that makes it, after the module's options, and GMQCC's
   message of the file is the warning `W0403` at the line it names, in the file it names
   (`QCD-7.122`); a module with no such file reads nothing more.
-- **PRJ-2.20** `game` is one of `quake`, `quakeworld` and `hexen2`: the game whose engine the
-  project's programs run in (PRJ-3.9). Any other value is an error that names the three. A
-  project without `game`, and a bare project, has the game PRJ-3.9 finds.
+- **PRJ-2.20** **Withdrawn** (L-182): it made the project's `game` the game of all its
+  programs, which a module now states for itself (PRJ-2.21). Replaced by PRJ-2.24.
+- **PRJ-2.21** A `[[module]]` table's `game` is one of `quake`, `quakeworld` and `hexen2`: that
+  module's game (PRJ-3.15), over the project's `game` and over every guess from its files or its
+  built program. Any other value is an error that names the three.
+- **PRJ-2.22** `[project] default_module` names a module of the project: the one played when
+  none is chosen (PRJ-3.13), as Cargo's `default-run` names the binary `cargo run` runs. Any
+  other name is an error that names the project's modules.
+- **PRJ-2.23** `project.state_games` writes the `game` of each module it is given into
+  `quakec.toml`: into that module's `[[module]]` table of the editor's text of the file, every
+  other line kept as written; for a bare project, into a new `quakec.toml` that declares each of
+  its modules by its name, kind and source, with the bare project's dialect when it is not
+  `vanilla`, so the project opens again as the same modules. It then reads the project again. It
+  refuses a module the project does not have, naming its modules; a text that does not parse or
+  does not declare one `[[module]]` table for each of the project's modules; and a
+  `quakec.toml` with unsaved changes, which writing would save unasked. When the user opens a
+  project in the app (Open Folder, a recent project, the Finder or the command line) and a module's
+  game is a guess (PRJ-3.15), the app asks the game of each such module, its guess chosen; Save
+  writes the answers with `project.state_games`, and Not Now writes nothing, so the project
+  asks again the next time it opens. A project the agent or a client over MCP opens is not
+  asked about.
+- **PRJ-2.24** `[project] game` is one of `quake`, `quakeworld` and `hexen2`: the game of each
+  module that does not state its own (PRJ-2.21, PRJ-3.15). Any other value is an error that
+  names the three. Replaces PRJ-2.20.
 
 ## PRJ-3 Modules and output paths
 
@@ -250,28 +273,18 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
   PRJ-3.9.
 - **PRJ-3.7** A module's output path is its `output` when `quakec.toml` gives one, and otherwise
   `build/<mod>/<file>` with the file name of its kind: for `ssqc` the first file the server of
-  the module's game loads (PRJ-3.9), as the project's `game` or the module's own files state it,
+  the module's game loads (PRJ-3.15), as the project's `game` or the module's own files state it,
   `qwprogs.dat` for QuakeWorld (QW-1.1) and `PRJ_SSQC_OUTPUT` for Quake and Hexen II; `PRJ_CSQC_OUTPUT` or `PRJ_MENUQC_OUTPUT` for the
   others. The output the `progs.src` itself declares (PRJ-4.12, PRJ-5.6) is kept as the module's
   declared output and does not change where the IDE writes (ADR-0008: nothing is written outside
   the project). Replaces PRJ-3.2.
 - **PRJ-3.8** **Withdrawn** (L-172, #1357): it refused a program for another game than the
   project's, which a module with a game of its own is not. Replaced by PRJ-3.10.
-- **PRJ-3.9** Each module has a game: the project's `game` (PRJ-2.20); else QuakeWorld when the
-  file name of its output (PRJ-3.7) or of the output its `progs.src` declares is `qwprogs.dat`,
-  compared without regard to ASCII case, the file QuakeWorld's server loads (QW-1.1); else
-  Hexen II when it compiles a file named `.hc`, HexenC (H2-1); else, for a server module, the
-  game whose system definitions the header CRC of its built program names (PROGS-3.2, QW-1.2,
-  H2-1.1), read when the project opens and after each build; else the first server module's
-  game; else Quake. The project's game is its first server module's. Each module is checked
-  against its game's engine (ENGT-3.15), which `project.info` names. Play, `project.test`,
-  `scenario.run` and `vm.run` read the program of the module they play as a program of its game,
-  and start the preview host with `--definition` and the game's name; the game is played over
-  an install of its title, Quake's `id1` for Quake and QuakeWorld and Hexen II's `data1` for
-  Hexen II (H2-9), which the game-folder check, `preview.game_files`, `project.export` and
-  `quakec-ide doctor` look for. Replaces PRJ-3.6.
+- **PRJ-3.9** **Withdrawn** (L-182): it took a module's game from the project's `game` before
+  anything else, so a project of Quake and QuakeWorld modules could not state each one's.
+  Replaced by PRJ-3.15.
 - **PRJ-3.10** A built program whose header CRC names another game's system definitions than its
-  module's game (PRJ-3.9) is not played: Play, `project.test`, `scenario.run` and `vm.run`
+  module's game (PRJ-3.15) is not played: Play, `project.test`, `scenario.run` and `vm.run`
   refuse it with a message naming the program, both games and the two ways to agree them (build
   with the game's system definitions, or name the program's game in `quakec.toml`), never
   playing the base game's own program in its place. A CRC no game's definitions have is the
@@ -283,14 +296,52 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
   line map left there by another program is removed. A `mod` that is the game's own folder,
   `id1` or `data1` in any letter case, is refused with a message saying to give the mod a
   folder of its own with `[project] mod`.
-- **PRJ-3.12** `project.export` puts one program under each file name: where several modules
+- **PRJ-3.12** **Withdrawn** (L-182): it took the module chosen for Play, else the first
+  declared, without the project's `default_module` (PRJ-2.22). Replaced by PRJ-3.16.
+- **PRJ-3.13** The module played is the one the command names, else the module chosen
+  (`project.choose_module`) while the project still has it, else the project's `default_module`
+  (PRJ-2.22); with none of them, every module is built and the first server module that builds
+  is played. Play, `project.test`, `scenario.run`, `vm.run` and `project.export` (PRJ-3.16) take
+  it the same way in the app, `quakec-ide` and over MCP, and build only the module played when
+  there is one. The module chosen is kept in the project's settings as `game.module` and chosen
+  again when the project opens, by whichever of them opens it; one the project no longer has is
+  not chosen. `quakec-ide test` names a module with `--module`, and `project.test` with
+  `module`.
+- **PRJ-3.14** Each title has its own install folder: Quake's, `game.folder`, which the original
+  game, the rerelease and QuakeWorld play over, and Hexen II's, `game.hexen2_folder`.
+  `preview.choose_game` keeps a folder as the install of the title it holds (FS-6). A module is
+  played, tested, run and exported over its title's folder; for Hexen II with none chosen, over
+  Quake's folder when it holds Hexen II; else over the first install of its title found (FS-6).
+  `quakec-ide` takes `--game` (or its environment variable) as the folder of both titles, and
+  otherwise the two saved settings.
+- **PRJ-3.15** Each module has a game: its own `game` (PRJ-2.21); else the project's `game`
+  (PRJ-2.24); else, guessed from its files, QuakeWorld when the file name of its output
+  (PRJ-3.7) or of the output its `progs.src` declares is `qwprogs.dat`, compared without regard
+  to ASCII case, the file QuakeWorld's server loads (QW-1.1), and Hexen II when it compiles a
+  file named `.hc`, HexenC (H2-1); else, for a server module, guessed from its built program,
+  the game whose system definitions the header CRC of the program names (PROGS-3.2, QW-1.2,
+  H2-1.1), read when the project opens and after each build, and Quake before it is built; else,
+  for a client or menu module, the first server module's game; else Quake. A game written in
+  `quakec.toml` is never changed by a build. The project's game is its first server module's.
+  Each module is checked against its game's engine (ENGT-3.15). `project.info` names each
+  module's game, `quake`, `quake_rerelease` (a Quake module whose target is the rerelease's
+  engine, ENGT-3.5), `quakeworld` or `hexen2`, and where it comes from, `written`, `files`,
+  `built` or `server`; the toolbar's module picker names each module with its game, and says
+  "(guessed)" when it is not written. Play, `project.test`, `scenario.run` and `vm.run` read
+  the program of the module they play as a program of its game, and start the preview host
+  with `--definition` and the game's name; the game is played over an install of its title
+  (PRJ-3.14), Quake's `id1` for Quake and QuakeWorld and Hexen II's `data1` for Hexen II (H2-9),
+  which the game-folder check, `preview.game_files`, `project.export` and `quakec-ide doctor`
+  look for. Replaces PRJ-3.9.
+- **PRJ-3.16** `project.export` puts one program under each file name: where several modules
   build a file of the same name, as alternative builds of one source do, it takes the module
-  its `module` parameter names, else the module chosen for Play (`project.choose_module`) while
-  the project still has it, else the first of them declared. It builds only the modules it
-  takes, so one left out neither writes over their programs nor stops the export with its
-  errors; the game the mod needs is theirs (ADR-0008); and it answers them in the order
-  declared. A `module` the project does not have is refused before anything builds, naming its
-  modules.
+  played (PRJ-3.13), else the first of them declared. It builds only the modules it takes, so
+  one left out neither writes over their programs nor stops the export with its errors; the game
+  it answers, and its README names, is theirs (ADR-0008): `quake`, `quake_rerelease`,
+  `quakeworld` or `hexen2`, Hexen II when one is Hexen II's, else the rerelease when one is built
+  for the rerelease's engine, else QuakeWorld when one is QuakeWorld's, else Quake. It answers
+  the modules in the order declared. A `module` the project does not have is refused before
+  anything builds, naming its modules. Replaces PRJ-3.12.
 
 ### Constants
 

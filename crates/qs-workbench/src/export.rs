@@ -195,7 +195,7 @@ impl<L: qc_project::Loader> Workbench<L> {
         if let Some(name) = &params.module {
             self.known_module(name).map_err(ExportError::Workbench)?;
         }
-        // PRJ-3.12: the modules exported, built alone, so an alternative left out neither
+        // PRJ-3.16: the modules exported, built alone, so an alternative left out neither
         // writes over their programs nor stops the export.
         let modules = self.exported_modules(params.module.as_deref());
         let built = self
@@ -256,7 +256,7 @@ impl<L: qc_project::Loader> Workbench<L> {
                 });
             }
         }
-        // PRJ-3.12: the game of the programs exported, not of an alternative left out.
+        // PRJ-3.16: the game of the programs exported, not of an alternative left out.
         let game = self.game_where(|module| modules.iter().any(|name| name == module.name));
         let assets = collect_assets(&root)?;
         let notices = collect_notices(&root)?;
@@ -322,7 +322,7 @@ impl<L: qc_project::Loader> Workbench<L> {
 
     /// The modules `project.export` takes, in the order declared: of modules whose programs
     /// have the same file name, the one called `named`, else the one chosen for Play while the
-    /// project has it, else the first (PRJ-3.12).
+    /// project has it, else the first (PRJ-3.16).
     fn exported_modules(&mut self, named: Option<&str>) -> Vec<String> {
         let preferred = named.map(str::to_owned).or_else(|| self.played_module());
         let mut taken: Vec<(usize, std::ffi::OsString, String)> = Vec::new();

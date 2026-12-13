@@ -82,10 +82,10 @@ struct Output {
     game: GameSource,
 }
 
-/// Where a project module's game comes from (PRJ-3.9): written in `quakec.toml`, or guessed.
+/// Where a project module's game comes from (PRJ-3.15): written in `quakec.toml`, or guessed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameSource {
-    /// Its `game` key, or the project's (PRJ-2.20, PRJ-2.21).
+    /// Its `game` key, or the project's (PRJ-2.24, PRJ-2.21).
     Written,
     /// Its files: an output named `qwprogs.dat`, or HexenC sources.
     Files,
@@ -125,7 +125,7 @@ pub struct ModuleBuild<'a> {
     pub names: Vec<String>,
     /// The engine its target selects (ENGT-3.5), which its program must load (ENGT-3.12).
     pub engine: Engine,
-    /// Where its game, the engine's, comes from (PRJ-3.9).
+    /// Where its game, the engine's, comes from (PRJ-3.15).
     pub game_source: GameSource,
     /// Its kind: server, client or menu QuakeC.
     pub kind: ModuleKind,
@@ -283,7 +283,7 @@ pub struct AnalysisHost<L> {
     mod_files: ModFiles,
     /// The GMQCC settings files the project's modules look for or read (PRJ-2.19).
     settings_files: Vec<PathBuf>,
-    /// The game the open project is for (PRJ-3.9): its first server module's, else Quake.
+    /// The game the open project is for (PRJ-3.15): its first server module's, else Quake.
     game: Game,
     /// The folder name of the open project's mod (PRJ-2.3), none with no project.
     mod_name: Option<String>,
@@ -346,7 +346,7 @@ impl<L: Loader> AnalysisHost<L> {
         }
     }
 
-    /// The game the open project is for (PRJ-3.9): its first server module's, which the game
+    /// The game the open project is for (PRJ-3.15): its first server module's, which the game
     /// folder it is played over is found for; Quake with no project.
     #[must_use]
     pub const fn game(&self) -> Game {
@@ -368,7 +368,7 @@ impl<L: Loader> AnalysisHost<L> {
     }
 
     /// Reads each server module's game again from its built program when its files name none
-    /// (PRJ-3.9), as after a build wrote it; a game that changed reads the project again, so
+    /// (PRJ-3.15), as after a build wrote it; a game that changed reads the project again, so
     /// each module is checked against its game's engine (ENGT-3.15).
     ///
     /// # Errors
@@ -395,7 +395,7 @@ impl<L: Loader> AnalysisHost<L> {
         }
     }
 
-    /// The game the server program at `output` was built for, from its header (PRJ-3.9); none
+    /// The game the server program at `output` was built for, from its header (PRJ-3.15); none
     /// before it is built.
     fn built_game(&mut self, output: &Path) -> Option<Game> {
         self.loader
@@ -404,7 +404,7 @@ impl<L: Loader> AnalysisHost<L> {
             .and_then(|bytes| Game::of_program(&bytes))
     }
 
-    /// The game of each of `project`'s modules, in order, and where each came from (PRJ-3.9):
+    /// The game of each of `project`'s modules, in order, and where each came from (PRJ-3.15):
     /// the module's own `game`, else the project's, else its files' (`Module::stated_game`); else, for a
     /// server module, its built program's header; else the first server module's game, and
     /// Quake when that is none either.
@@ -867,7 +867,7 @@ impl<L: Loader> AnalysisHost<L> {
     }
 
     /// The project's modules' names, in the order declared or found, each with the engine it
-    /// is checked against, whose game it plays, and where that game comes from (PRJ-3.9).
+    /// is checked against, whose game it plays, and where that game comes from (PRJ-3.15).
     pub fn module_games(&self) -> impl Iterator<Item = (&str, Engine, GameSource)> {
         self.modules.iter().filter_map(|module| {
             module

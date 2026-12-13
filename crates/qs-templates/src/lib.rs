@@ -132,10 +132,10 @@ pub enum Template {
     /// The rerelease's QuakeC of Capture the Flag, a mod built on `ctf`.
     Ctf,
     /// An empty QuakeWorld project: `quakec.toml` naming the game and a `progs.src` that
-    /// writes `qwprogs.dat`, with no code of anyone's (PRJ-2.20).
+    /// writes `qwprogs.dat`, with no code of anyone's (PRJ-2.24).
     QuakeWorld,
     /// An empty Hexen II project: `quakec.toml` naming the game and a `progs.src` that writes
-    /// `progs.dat`, with no code of anyone's (PRJ-2.20).
+    /// `progs.dat`, with no code of anyone's (PRJ-2.24).
     Hexen2,
 }
 
@@ -197,7 +197,7 @@ impl Template {
         }
     }
 
-    /// The game its `quakec.toml` names (PRJ-2.20).
+    /// The game its `quakec.toml` names (PRJ-2.24).
     #[must_use]
     pub const fn game(self) -> &'static str {
         match self {
@@ -253,7 +253,7 @@ impl Template {
     }
 
     /// The `quakec.toml` lines it begins with after its name: its base, dialect and target
-    /// when it has them, and its game (PRJ-2.20).
+    /// when it has them, and its game (PRJ-2.24).
     fn project_lines(self) -> String {
         let base = self
             .base()

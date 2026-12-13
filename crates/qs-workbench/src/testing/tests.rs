@@ -263,7 +263,7 @@ fn scenario_tests_play_over_the_game_given() {
     assert!(!run.passed);
 }
 
-// spec PRJ-3.9, SCN-2.9: the scenarios are played over the install of the module played's
+// spec PRJ-3.15, SCN-2.9: the scenarios are played over the install of the module played's
 // game: a Quake module's over Quake's, though another module of the project is Hexen II's
 #[test]
 fn scenarios_play_over_the_played_modules_game() {

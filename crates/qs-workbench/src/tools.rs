@@ -155,7 +155,7 @@ pub struct ModuleInfo {
     pub output: PathBuf,
     /// The game it plays (L-182).
     pub game: GameName,
-    /// Where that game comes from: written in `quakec.toml`, or guessed (PRJ-3.9).
+    /// Where that game comes from: written in `quakec.toml`, or guessed (PRJ-3.15).
     pub game_from: GameFrom,
 }
 

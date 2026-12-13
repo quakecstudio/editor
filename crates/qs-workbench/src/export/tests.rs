@@ -397,7 +397,7 @@ fn the_mods_own_files_are_packed_when_given() {
     );
 }
 
-// spec PRJ-3.9: the export of a Hexen II project says it needs Hexen II, and its README says to
+// spec PRJ-3.15: the export of a Hexen II project says it needs Hexen II, and its README says to
 // unzip it beside data1
 #[test]
 fn a_hexen2_project_needs_hexen2() {
@@ -488,7 +488,7 @@ fn the_zip_is_named_after_the_projects_mod() {
     }
 }
 
-// spec PRJ-3.12: of modules building a file of the same name, the export takes the module its
+// spec PRJ-3.16: of modules building a file of the same name, the export takes the module its
 // `module` names, else the one chosen for Play, else the first declared, and says which; a
 // module the project does not have is refused
 #[test]
@@ -580,7 +580,7 @@ fn built_alone(root: &Path, module: &str) -> Vec<u8> {
     std::fs::read(&built[0].output).unwrap()
 }
 
-// spec PRJ-3.12: modules writing the same output are built alone, so the program exported is
+// spec PRJ-3.16: modules writing the same output are built alone, so the program exported is
 // the module taken's, not the one built last
 #[test]
 fn alternatives_writing_one_output_export_the_module_taken() {
@@ -594,7 +594,7 @@ fn alternatives_writing_one_output_export_the_module_taken() {
     assert_eq!(member(&zip, "alt/progs.dat").unwrap(), lan);
 }
 
-// spec PRJ-3.12: an alternative left out does not stop the export with its errors; the module
+// spec PRJ-3.16: an alternative left out does not stop the export with its errors; the module
 // taken does, and a module the project does not have is refused before anything builds
 #[test]
 fn an_alternative_left_out_does_not_stop_the_export() {
@@ -626,7 +626,7 @@ fn an_alternative_left_out_does_not_stop_the_export() {
     );
 }
 
-// spec PRJ-3.12: a module chosen for Play that the project no longer has is passed over, as
+// spec PRJ-3.16: a module chosen for Play that the project no longer has is passed over, as
 // Play passes it over, and the export goes on with the first
 #[test]
 fn a_play_choice_the_project_lost_is_passed_over() {
@@ -646,7 +646,7 @@ fn a_play_choice_the_project_lost_is_passed_over() {
     assert_eq!(exported.modules, ["lan"]);
 }
 
-// spec PRJ-3.12: the game the mod needs is the exported modules', not an alternative's left
+// spec PRJ-3.16: the game the mod needs is the exported modules', not an alternative's left
 // out; and the modules are answered in the order declared
 #[test]
 fn the_game_needed_is_the_exported_modules() {

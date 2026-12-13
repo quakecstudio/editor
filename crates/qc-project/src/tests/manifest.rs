@@ -1130,8 +1130,8 @@ fn a_gmqcc_module_reads_its_settings_file() {
     assert!(project.modules[0].graph.diagnostics.is_empty());
 }
 
-// spec PRJ-2.20: game takes quake, quakeworld and hexen2; any other value is an error naming
-// the three; without it the game is found (PRJ-3.9)
+// spec PRJ-2.24: game takes quake, quakeworld and hexen2; any other value is an error naming
+// the three; without it the game is found (PRJ-3.15)
 #[test]
 fn the_game_key() {
     use qc_progs::Game;
@@ -1159,7 +1159,7 @@ fn the_game_key() {
     assert_eq!(project.game, None);
 }
 
-// spec PRJ-3.9, PRJ-3.7, QW-1.1: a project that names no game is QuakeWorld's when a module
+// spec PRJ-3.15, PRJ-3.7, QW-1.1: a project that names no game is QuakeWorld's when a module
 // declares qwprogs.dat, in any case, and its server program is then written as qwprogs.dat;
 // Hexen II's and Quake's as progs.dat; a stated game wins over the declared file
 #[test]
@@ -1253,7 +1253,7 @@ fn the_default_module_key() {
     assert_eq!(open_manifest(two, &[]).unwrap().default_module, None);
 }
 
-// spec PRJ-3.9: a module's own game wins over the project's and over what its files say, and
+// spec PRJ-3.15: a module's own game wins over the project's and over what its files say, and
 // its default output is that game's server program (PRJ-3.7)
 #[test]
 fn a_modules_own_game_wins() {
@@ -1279,7 +1279,7 @@ fn a_modules_own_game_wins() {
     );
 }
 
-// spec PRJ-3.7, PRJ-3.9: in a project that names no game, each module's default output is
+// spec PRJ-3.7, PRJ-3.15: in a project that names no game, each module's default output is
 // its own game's: a Quake module beside a QuakeWorld one writes progs.dat and stays Quake's
 #[test]
 fn each_module_defaults_its_output_to_its_own_game() {

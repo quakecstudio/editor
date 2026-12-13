@@ -26,7 +26,7 @@ pub(crate) struct ProjectTable {
     pub(crate) default_module: Option<String>,
 }
 
-/// A project's or a module's `game` (PRJ-2.20, PRJ-2.21): `quake`, `quakeworld` or `hexen2`, any other value
+/// A project's or a module's `game` (PRJ-2.24, PRJ-2.21): `quake`, `quakeworld` or `hexen2`, any other value
 /// refused as an unknown variant is.
 fn game<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Game>, D::Error> {
     let name = String::deserialize(deserializer)?;

@@ -92,7 +92,7 @@ step.
 - **SCN-2.8** **Withdrawn** (L-172, #1357): it played a scenario as the project's game, which
   in a project whose modules are for different games is not the game of the module played.
   Replaced by SCN-2.9.
-- **SCN-2.9** A scenario plays as the game of the module played (PRJ-3.9): `scenario.run`'s,
+- **SCN-2.9** A scenario plays as the game of the module played (PRJ-3.15): `scenario.run`'s,
   the module Play builds and plays; `project.test`'s, the module whose tests run. Its program is
   the file that game's server loads, `qwprogs.dat` and else `progs.dat` for QuakeWorld (QW-1.1), the one
   `maplist.txt` names for the map for Hexen II (H2-2.4), `progs.dat` for Quake; the program must

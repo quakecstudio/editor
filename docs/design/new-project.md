@@ -5,6 +5,9 @@ QA-12), which `project.new` and `quakec-ide new` already make (L-95). The app's
 `new-project-add-ons` snapshot is this screen as drawn:
 [`apps/desktop/snapshots/new-project-add-ons.png`](../../apps/desktop/snapshots/new-project-add-ons.png).
 
+Since L-182 the dialog lists four games, each with the install it plays from, and a project
+that opens without saying its game asks for it: both are drawn at the end of this page.
+
 ## Prior art
 
 An add-on is a second choice that only makes sense inside the first. TrenchBroom asks for the
@@ -59,3 +62,62 @@ is asked nothing new.
    them: the two mission packs, the two Machine games, then Capture the Flag.
 5. **Choose Folder makes the starter marked**, as before: `project.new` with the add-on's
    template, which names the add-on as the project's base.
+
+## Four games and their installs (L-182)
+
+The dialog lists every game a project can be for. Each says what it starts from and which
+install it plays from, as TrenchBroom's game list shows each game's path, with a button to
+change that install (or choose one when none is found). QuakeWorld and Hexen II have no
+starter: they make an empty project whose `quakec.toml` names the game. Every project made
+writes its `game` (PRJ-2.24). The app's `new-project` snapshot is this screen:
+[`apps/desktop/snapshots/new-project.png`](../../apps/desktop/snapshots/new-project.png).
+
+```
+New project
+
+Which game is the mod for?
+
+(o) Original Quake
+      Starts from id's QuakeC 1.01.
+      Plays from /Games/Quake [Change...]
+( ) Quake rerelease (2021)
+      Starts from the rerelease's QuakeC.
+      Plays from /Games/Quake [Change...]
+( ) QuakeWorld
+      Starts empty, with a progs.src that writes qwprogs.dat.
+      Plays from /Games/Quake [Change...]
+( ) Hexen II
+      Starts empty, with a progs.src that writes progs.dat.
+      No install found [Choose...]
+
+[Cancel] [Choose Folder...]
+```
+
+The original game, the rerelease and QuakeWorld share Quake's install (`game.folder`); Hexen II
+has its own (`game.hexen2_folder`, PRJ-3.14). A folder chosen with Change or Choose is kept as
+the install of the title it holds, whichever row's button chose it.
+
+## Asking the game of a project that does not say (L-182)
+
+When the user opens a project whose `quakec.toml` does not state a module's game, or a folder
+with no `quakec.toml`, the app asks once, as TrenchBroom asks for the game of a map it cannot
+tell. Each module whose game is guessed is listed with the guess chosen. Save writes the answers
+into `quakec.toml`, making one for a project without (PRJ-2.23); Not now writes nothing, and the
+project asks again the next time it is opened. A project the agent or an MCP client opens is
+not asked about. The app's `game-question` snapshot is this screen:
+[`apps/desktop/snapshots/game-question.png`](../../apps/desktop/snapshots/game-question.png).
+
+```
+Which game does this project play?
+
+The project does not say, so this is a guess from its files. Your answer is saved in
+quakec.toml and not asked again.
+
+progs
+(o) Quake  ( ) QuakeWorld  ( ) Hexen II
+
+[Not now] [Save to quakec.toml]
+```
+
+The toolbar's module picker names each module with its game, "lan - QuakeWorld", and adds
+"(guessed)" while `quakec.toml` does not state it.

@@ -120,7 +120,7 @@ impl Game {
     /// Every game, Quake first.
     pub const ALL: [Self; 3] = [Self::Quake, Self::QuakeWorld, Self::Hexen2];
 
-    /// The name a project file and the preview host's `--definition` give it (PRJ-2.20,
+    /// The name a project file and the preview host's `--definition` give it (PRJ-2.24,
     /// QW-1.2): `quake`, `quakeworld` or `hexen2`.
     #[must_use]
     pub const fn name(self) -> &'static str {

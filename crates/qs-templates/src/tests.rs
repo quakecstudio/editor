@@ -49,7 +49,7 @@ fn table() -> Vec<(&'static str, String)> {
         .collect()
 }
 
-// spec PRJ-2.20: a new project's quakec.toml states its game, Quake's
+// spec PRJ-2.24: a new project's quakec.toml states its game, Quake's
 // No spec statement: P4-17, a new project holds the template's files, progs.src with tests.qc
 // last, quakec.toml with the template's dialect and target, a .gitignore excluding build/, the
 // sample unit and scenario tests, the GPLv2 text and a notice naming the upstream and commit
@@ -282,7 +282,7 @@ fn the_tables_and_the_license_are_whole() {
     );
 }
 
-// spec PRJ-2.20: an empty QuakeWorld or Hexen II project names its game, writes the file its
+// spec PRJ-2.24: an empty QuakeWorld or Hexen II project names its game, writes the file its
 // game's server loads first, and holds no one else's code, so it has no notice and no sample
 #[test]
 fn an_empty_project_names_its_game() {

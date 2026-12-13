@@ -19,18 +19,22 @@ use crate::{HasWorkbench, WorkbenchError};
 /// The id of the command that writes modules' games into `quakec.toml`.
 pub const STATE_GAMES: &str = "project.state_games";
 
-/// The game a module plays, as the editor names it to the user (L-182).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// The game a module plays, as the editor names it to the user (L-182). The order is which
+/// game a set of modules plays when they differ (PRJ-3.16): the greatest of theirs, Hexen II
+/// over the rerelease over QuakeWorld over Quake.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 pub enum GameName {
     /// Quake, played on the original game's data.
     #[serde(rename = "quake")]
     Quake,
-    /// Quake built for the 2021 rerelease's engine (ENG-8).
-    #[serde(rename = "quake_rerelease")]
-    QuakeRerelease,
     /// QuakeWorld (QW-1).
     #[serde(rename = "quakeworld")]
     QuakeWorld,
+    /// Quake built for the 2021 rerelease's engine (ENG-8).
+    #[serde(rename = "quake_rerelease")]
+    QuakeRerelease,
     /// Hexen II (H2-1).
     #[serde(rename = "hexen2")]
     Hexen2,
@@ -75,7 +79,7 @@ impl GameName {
     }
 }
 
-/// Where a module's game comes from (PRJ-3.9), as `project.info` answers it.
+/// Where a module's game comes from (PRJ-3.15), as `project.info` answers it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum GameFrom {
@@ -335,7 +339,7 @@ mod tests {
             .collect()
     }
 
-    // spec PRJ-3.9: project.info names each module's game and whether quakec.toml states it or
+    // spec PRJ-3.15: project.info names each module's game and whether quakec.toml states it or
     // it is guessed
     #[test]
     fn each_module_names_its_game_and_whether_it_is_guessed() {
@@ -490,5 +494,22 @@ mod tests {
         .map(GameFrom::is_guess)
         .to_vec();
         assert_eq!(guesses, [false, true, true, true]);
+        // spec PRJ-3.16: Hexen II over the rerelease over QuakeWorld over Quake.
+        let mut ranked = [
+            GameName::Hexen2,
+            GameName::Quake,
+            GameName::QuakeRerelease,
+            GameName::QuakeWorld,
+        ];
+        ranked.sort_unstable();
+        assert_eq!(
+            ranked,
+            [
+                GameName::Quake,
+                GameName::QuakeWorld,
+                GameName::QuakeRerelease,
+                GameName::Hexen2
+            ]
+        );
     }
 }

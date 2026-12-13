@@ -261,7 +261,7 @@ impl<L: Loader> Workbench<L> {
         let progs = built.output.clone();
         let bytes = std::fs::read(&progs)
             .map_err(|e| TestRunError::Progs(format!("{}: {e}", progs.display())))?;
-        // PRJ-3.9, PRJ-3.10: the program read as its module's game, never as another's.
+        // PRJ-3.15, PRJ-3.10: the program read as its module's game, never as another's.
         let game = self.module_game(&built.name);
         refuse_another_game(&progs, game).map_err(|e| TestRunError::Progs(e.to_string()))?;
         let program = Progs::read_with(&bytes, ReadOptions::of(game))
@@ -302,7 +302,7 @@ struct PlayedOver<'a> {
     folder: Option<&'a Path>,
     /// The install the project is played over.
     flavour: Flavour,
-    /// The game the project is for (PRJ-3.9).
+    /// The game the project is for (PRJ-3.15).
     game: Game,
     /// The add-on of the game the project is built on (PRJ-2.13).
     built_on: Option<String>,

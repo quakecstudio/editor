@@ -396,7 +396,7 @@ fn editing_a_gmqcc_settings_file_reads_the_project_again() {
     assert_eq!(codes(&mut host, "a.qc"), []);
 }
 
-// spec ENGT-3.15, PRJ-3.9: a QuakeWorld project's module is checked against QuakeWorld's table,
+// spec ENGT-3.15, PRJ-3.15: a QuakeWorld project's module is checked against QuakeWorld's table,
 // so multicast (#82) is no W0311 there, whether the project file names the game or the module
 // declares qwprogs.dat; a Quake project's is checked against its target's, which lacks it
 #[test]
@@ -436,7 +436,7 @@ fn header(crc: i32) -> Vec<u8> {
     bytes
 }
 
-// spec PRJ-3.9: a server module whose files name no game takes its built program's, read when
+// spec PRJ-3.15: a server module whose files name no game takes its built program's, read when
 // the project opens and again after a build changes it; a client module takes the first server
 // module's, wherever it is listed; the project's mod is the one its file names
 #[test]
@@ -480,7 +480,7 @@ fn a_built_programs_header_gives_its_modules_game() {
     let _gone = std::fs::remove_dir_all(&root);
 }
 
-// spec PRJ-3.9, PRJ-2.21: a module's own game wins over the project's, and no built program's
+// spec PRJ-3.15, PRJ-2.21: a module's own game wins over the project's, and no built program's
 // header changes a game the project file states
 #[test]
 fn a_modules_own_game_wins_over_the_projects_and_its_build() {
@@ -519,7 +519,7 @@ fn a_modules_own_game_wins_over_the_projects_and_its_build() {
     let _gone = std::fs::remove_dir_all(&root);
 }
 
-// spec PRJ-3.9: each module says where its game comes from: written in quakec.toml, its files,
+// spec PRJ-3.15: each module says where its game comes from: written in quakec.toml, its files,
 // its built program's header, or the first server module's; only the first is no guess
 #[test]
 fn each_module_says_where_its_game_comes_from() {

@@ -153,6 +153,7 @@ project.info
 project.open
 project.reference
 project.search
+project.state_games
 project.symbols
 project.take_checked
 symbol.complete

@@ -1012,7 +1012,7 @@ fn definition(spec: &qs_engine::LaunchSpec) -> Option<&str> {
     spec.extra.get(at.checked_add(1)?).map(String::as_str)
 }
 
-// spec PRJ-3.9, PRJ-3.7, QW-1.1, QW-1.2: a bare project whose progs.src declares qwprogs.dat is
+// spec PRJ-3.15, PRJ-3.7, QW-1.1, QW-1.2: a bare project whose progs.src declares qwprogs.dat is
 // QuakeWorld's, writes build/<mod>/qwprogs.dat, and plays as QuakeWorld; one whose program has
 // QuakeWorld's header CRC is QuakeWorld's after its build, whatever file it declares
 #[test]
@@ -1047,7 +1047,7 @@ fn a_quakeworld_program_plays_as_quakeworld() {
     assert_eq!(definition(&spec.unwrap()), Some("quake"));
 }
 
-// spec PRJ-3.9, PRJ-3.7: each module has its own game, as Team Fortress builds Quake and
+// spec PRJ-3.15, PRJ-3.7: each module has its own game, as Team Fortress builds Quake and
 // QuakeWorld programs from one source (L-172); each module's Play runs its game from the folder
 // the project's mod names, whatever folder the module builds to (L-173); a HexenC project is
 // Hexen II's before its first build (L-176)
@@ -1114,7 +1114,7 @@ fn each_module_plays_its_own_game_from_the_mods_folder() {
     assert_eq!(info.modules[0].engine, "hexen2");
 }
 
-// spec PRJ-3.10, PRJ-2.20: a program built with Quake's definitions in a project that states
+// spec PRJ-3.10, PRJ-2.24: a program built with Quake's definitions in a project that states
 // QuakeWorld is refused, naming both games, and nothing is started
 #[test]
 fn a_program_built_for_another_game_is_not_played() {
@@ -1142,7 +1142,7 @@ fn a_program_built_for_another_game_is_not_played() {
     assert!(spec.is_none(), "no game was started");
 }
 
-// spec PRJ-3.9, H2-9.1: a Hexen II project plays as Hexen II over a folder with data1, linked as
+// spec PRJ-3.15, H2-9.1: a Hexen II project plays as Hexen II over a folder with data1, linked as
 // data1 in its run root
 // spec PRJ-3.14: a folder with only Quake's id1 is Quake's install, never Hexen II's: a Hexen II
 // project then plays over a Hexen II install found on the machine, or says none was found

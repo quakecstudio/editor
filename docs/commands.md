@@ -208,11 +208,12 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`project.export`](#projectexport) | Builds the open project and exports it as a zip players install: its programs, its own assets (optionally in pak0.pak), a README and its license notices, never id's game data. |
 | [`project.files`](#projectfiles) | Lists every file of the open project, by path: the sources it compiles, and its maps, tests, project files and other text files. |
 | [`project.functions`](#projectfunctions) | Lists the functions the open project's server QuakeC defines with a body, each with its file: those a function field of the running game may hold. |
-| [`project.info`](#projectinfo) | Describes the open project: its directory and each module's kind, dialect, target engine and output. |
+| [`project.info`](#projectinfo) | Describes the open project: its directory and each module's kind, dialect, target engine, output and game, and whether quakec.toml states that game or it is guessed. |
 | [`project.new`](#projectnew) | Makes a new project from a starter template, id's QuakeC 1.01, the rerelease's or that of one of the rerelease's add-ons, with quakec.toml, a sample test and the GPLv2 notices; it builds and plays at once. |
 | [`project.open`](#projectopen) | Opens the QuakeC project in a directory: its quakec.toml, or its progs.src and csprogs.src. |
 | [`project.reference`](#projectreference) | The reference to read before writing or debugging QuakeC or building a map, by topic: quakec (the language in short, how a mod runs, pitfalls); the dialect in full, with the mistakes a model makes in it: vanilla (id's QuakeC) when project.info says vanilla; when it says fteqcc, rerelease (what FTEQCC adds for id's VM), and fteqcc too (integers, pointers, classes) where the project's own code uses them; entities (what the engine calls, movetype and solid, the builtins by purpose, debugging); monsters, weapons, items and triggers (how each is written, from id's own, and every place a new one is added); models (what a model is, and how to recolour, scale and reframe one); maps; workflow (tests and scenarios). Written from id's QuakeC and the engine's specs; a mod's own code comes first where it differs. |
 | [`project.search`](#projectsearch) | Finds every match of a text in the open project's files, unsaved edits included, by file, line and byte range; matching case, whole words only or as a regular expression. |
+| [`project.state_games`](#projectstate_games) | Writes the game of each module named into the open project's quakec.toml (quake, quakeworld or hexen2), so it is stated, not guessed; a project with no quakec.toml gets one declaring its modules. Answers the file written. |
 | [`project.symbols`](#projectsymbols) | Lists the open project's global definitions, functions, globals and fields, each with where its name is first written; a query keeps those whose name contains it. |
 | [`project.take_checked`](#projecttake_checked) | Takes the problems, symbols and highlighting the background check worked out for the latest edit, if it has finished; says whether anything changed. |
 | [`project.test`](#projecttest) | Builds the open project and runs its tests: each test_ function called alone in the VM over a mock engine, and each scenario under tests/ played in the server simulation, answering each test's verdict. |
@@ -10151,7 +10152,7 @@ Parameters:
 
 ## `project.info`
 
-Describes the open project: its directory and each module's kind, dialect, target engine and output.
+Describes the open project: its directory and each module's kind, dialect, target engine, output and game, and whether quakec.toml states that game or it is guessed.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -10212,6 +10213,16 @@ Parameters:
         {
           "const": "ctf",
           "description": "The rerelease's QuakeC of Capture the Flag, a mod built on `ctf`.",
+          "type": "string"
+        },
+        {
+          "const": "quakeworld",
+          "description": "An empty QuakeWorld project: `quakec.toml` naming the game and a `progs.src` that\nwrites `qwprogs.dat`, with no code of anyone's (PRJ-2.24).",
+          "type": "string"
+        },
+        {
+          "const": "hexen2",
+          "description": "An empty Hexen II project: `quakec.toml` naming the game and a `progs.src` that writes\n`progs.dat`, with no code of anyone's (PRJ-2.24).",
           "type": "string"
         }
       ]
@@ -10398,6 +10409,77 @@ Parameters:
 }
 ```
 
+## `project.state_games`
+
+Writes the game of each module named into the open project's quakec.toml (quake, quakeworld or hexen2), so it is stated, not guessed; a project with no quakec.toml gets one declaring its modules. Answers the file written.
+
+Needs an open project: open a folder or create a new project (project.open, project.new).
+
+Parameters:
+
+```json
+{
+  "$defs": {
+    "ModuleGameChoice": {
+      "additionalProperties": false,
+      "description": "One module's game to write.",
+      "properties": {
+        "game": {
+          "$ref": "#/$defs/StatedGame",
+          "description": "Its game."
+        },
+        "module": {
+          "description": "The module, by name (PRJ-2.4).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "module",
+        "game"
+      ],
+      "type": "object"
+    },
+    "StatedGame": {
+      "description": "A game `quakec.toml` can state (PRJ-2.21): its `game` key's values.",
+      "oneOf": [
+        {
+          "const": "quake",
+          "description": "`quake`.",
+          "type": "string"
+        },
+        {
+          "const": "quakeworld",
+          "description": "`quakeworld`.",
+          "type": "string"
+        },
+        {
+          "const": "hexen2",
+          "description": "`hexen2`.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The parameters of `project.state_games`.",
+  "properties": {
+    "games": {
+      "description": "The modules whose games to write.",
+      "items": {
+        "$ref": "#/$defs/ModuleGameChoice"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "games"
+  ],
+  "title": "StateGamesParams",
+  "type": "object"
+}
+```
+
 ## `project.symbols`
 
 Lists the open project's global definitions, functions, globals and fields, each with where its name is first written; a query keeps those whose name contains it.
@@ -10472,6 +10554,14 @@ Parameters:
         "string",
         "null"
       ]
+    },
+    "module": {
+      "default": null,
+      "description": "The module whose program is tested (PRJ-3.13); when absent, the one Play plays.",
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "title": "RunTestsParams",
@@ -10529,6 +10619,11 @@ Parameters:
         {
           "const": "game.folder",
           "description": "`game.folder`.",
+          "type": "string"
+        },
+        {
+          "const": "game.hexen2_folder",
+          "description": "`game.hexen2_folder`.",
           "type": "string"
         },
         {
@@ -10661,6 +10756,11 @@ Parameters:
           "type": "string"
         },
         {
+          "const": "game.hexen2_folder",
+          "description": "`game.hexen2_folder`.",
+          "type": "string"
+        },
+        {
           "const": "game.module",
           "description": "`game.module`.",
           "type": "string"
@@ -10760,6 +10860,11 @@ Parameters:
         {
           "const": "game.folder",
           "description": "`game.folder`.",
+          "type": "string"
+        },
+        {
+          "const": "game.hexen2_folder",
+          "description": "`game.hexen2_folder`.",
           "type": "string"
         },
         {

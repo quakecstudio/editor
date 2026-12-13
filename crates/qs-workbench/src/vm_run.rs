@@ -103,7 +103,7 @@ const VECTOR_SLOTS: usize = 3;
 
 impl VmRunParams {
     /// Runs `params.function` in the program `bytes`, read from `progs` as a program of `game`
-    /// (PRJ-3.9).
+    /// (PRJ-3.15).
     ///
     /// # Errors
     ///

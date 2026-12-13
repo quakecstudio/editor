@@ -727,7 +727,7 @@ fn new_refuses_a_copy_without_the_pinned_files() {
     assert!(err.contains("quake2"), "{err}");
 }
 
-// spec PRJ-2.20: `new hexen2` and `new quakeworld` make an empty project naming its game,
+// spec PRJ-2.24: `new hexen2` and `new quakeworld` make an empty project naming its game,
 // fetching nothing
 #[test]
 fn new_makes_an_empty_project_of_another_game() {
@@ -747,10 +747,11 @@ fn new_makes_an_empty_project_of_another_game() {
 #[test]
 fn the_servers_own_game_is_headless() {
     let game = PathBuf::from("/games/quake");
-    let config = super::own_preview(super::GameFolders {
+    let config = super::GameFolders {
         game: Some(game.clone()),
         hexen2_game: None,
-    });
+    }
+    .own_preview();
     assert!(
         config.extra.iter().any(|flag| flag == "--headless"),
         "{:?}",
@@ -759,7 +760,8 @@ fn the_servers_own_game_is_headless() {
     assert_eq!(config.game, Some(game));
     assert_eq!(config.hexen2_game, None);
     assert!(
-        super::own_preview(super::GameFolders::default())
+        super::GameFolders::default()
+            .own_preview()
             .extra
             .iter()
             .any(|flag| flag == "--headless")

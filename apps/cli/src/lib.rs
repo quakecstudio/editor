@@ -465,7 +465,7 @@ impl Launch {
         let mut session = Session::new(
             Headless {
                 workbench: Workbench::new(loader, config),
-                preview: Preview::new(own_preview(self.game(game))),
+                preview: Preview::new(self.game(game).own_preview()),
             },
             registry,
         );
@@ -847,17 +847,19 @@ struct GameFolders {
     hexen2_game: Option<PathBuf>,
 }
 
-/// The preview of `mcp`'s own session, over `games`: the host runs with no window and no
-/// sound, as the server does, so an agent that plays a map to look at a frame of it opens
-/// nothing on the person's screen. A game to watch is the app's, with `--connect`.
-fn own_preview(games: GameFolders) -> PreviewConfig {
-    let mut config = PreviewConfig::from_env(std::env::current_exe().unwrap_or_default());
-    config.game = games.game;
-    config.hexen2_game = games.hexen2_game;
-    config
-        .extra
-        .push(qs_engine::LaunchSpec::HEADLESS.to_owned());
-    config
+impl GameFolders {
+    /// The preview of `mcp`'s own session, over these folders: the host runs with no window
+    /// and no sound, as the server does, so an agent that plays a map to look at a frame of it
+    /// opens nothing on the person's screen. A game to watch is the app's, with `--connect`.
+    fn own_preview(self) -> PreviewConfig {
+        let mut config = PreviewConfig::from_env(std::env::current_exe().unwrap_or_default());
+        config.game = self.game;
+        config.hexen2_game = self.hexen2_game;
+        config
+            .extra
+            .push(qs_engine::LaunchSpec::HEADLESS.to_owned());
+        config
+    }
 }
 
 /// What makes `mcp`'s own session: the workbench and the preview over `games`, the project at
@@ -869,7 +871,7 @@ fn own_session<L: Loader + Send + 'static>(
     project: PathBuf,
     path: String,
 ) -> impl FnOnce() -> Result<Session<Headless<L>>, String> + Send + 'static {
-    let preview_config = own_preview(games);
+    let preview_config = games.own_preview();
     let no_project = Stopped::NoProject(project).to_string();
     move || {
         let registry = registry(Arc::new(GitHub::new()))

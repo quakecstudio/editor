@@ -272,7 +272,7 @@ own builtin tables are fact sources, so its table is what its source implements.
   tables are positional C arrays. Neither has a client or menu QuakeC table or an extension
   name. Replaces ENGT-3.9.
 - **ENGT-3.15** A module is checked against the engine of its target (ENGT-3.5, ENGT-3.6) when
-  the project's game (PRJ-3.9) is Quake, and against its game's engine, QuakeWorld or Hexen II,
+  the project's game (PRJ-3.15) is Quake, and against its game's engine, QuakeWorld or Hexen II,
   otherwise, whatever its target. The hover of a builtin names the engines of the project's game
   whose table for the module's kind has it.
 

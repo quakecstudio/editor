@@ -696,7 +696,10 @@ impl Preview {
                 self.config
                     .game
                     .as_deref()
-                    .filter(|folder| Self::title_of_folder(folder) == Title::Hexen2)
+                    .filter(|folder| match Self::title_of_folder(folder) {
+                        Title::Hexen2 => true,
+                        Title::Quake => false,
+                    })
             }),
         }
     }
@@ -1690,7 +1693,7 @@ impl<L: Loader> Workbench<L> {
         let Some(built) = modules.iter().find(|m| m.built) else {
             return Err(PreviewError::NothingBuilt(modules));
         };
-        // ADR-0008, PRJ-3.9: the game of the module played, which another module may not be for.
+        // ADR-0008, PRJ-3.15: the game of the module played, which another module may not be for.
         let played = built.name.clone();
         let flavour = self.flavour_where(|module| module.name == played);
         let game = self.module_game(&played);
@@ -1712,7 +1715,7 @@ impl<L: Loader> Workbench<L> {
     }
 
     /// Which game the open project is for (ADR-0008): Hexen II's for a Hexen II project
-    /// (PRJ-3.9), else the rerelease when one of its modules is compiled for the rerelease's
+    /// (PRJ-3.15), else the rerelease when one of its modules is compiled for the rerelease's
     /// engine (ENGT-3.5), else the original.
     pub(crate) fn flavour(&mut self) -> Flavour {
         self.flavour_where(|_| true)
@@ -1723,21 +1726,17 @@ impl<L: Loader> Workbench<L> {
         self.game_where(wanted).flavour()
     }
 
-    /// The game the modules `wanted` is true of play (PRJ-3.9, L-182): Hexen II when one is
+    /// The game the modules `wanted` is true of play (PRJ-3.15, L-182): Hexen II when one is
     /// Hexen II's, else the rerelease when one is compiled for the rerelease's engine (ENGT-3.5),
     /// else QuakeWorld when one is QuakeWorld's, else Quake.
     pub(crate) fn game_where(&mut self, wanted: impl Fn(&ModuleBuild<'_>) -> bool) -> GameName {
-        let modules = self.host.project_modules();
-        let mut game = GameName::Quake;
-        for module in modules.iter().filter(|module| wanted(module)) {
-            match GameName::of(module.engine) {
-                GameName::Hexen2 => return GameName::Hexen2,
-                GameName::QuakeRerelease => game = GameName::QuakeRerelease,
-                GameName::QuakeWorld if game == GameName::Quake => game = GameName::QuakeWorld,
-                GameName::QuakeWorld | GameName::Quake => {}
-            }
-        }
-        game
+        self.host
+            .project_modules()
+            .iter()
+            .filter(|module| wanted(module))
+            .map(|module| GameName::of(module.engine))
+            .max()
+            .unwrap_or(GameName::Quake)
     }
 
     /// The folder of the open map when its name is `name`: a BSP beside it is the one a
