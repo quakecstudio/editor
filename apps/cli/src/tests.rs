@@ -727,6 +727,20 @@ fn new_refuses_a_copy_without_the_pinned_files() {
     assert!(err.contains("quake2"), "{err}");
 }
 
+// spec PRJ-2.20: `new hexen2` and `new quakeworld` make an empty project naming its game,
+// fetching nothing
+#[test]
+fn new_makes_an_empty_project_of_another_game() {
+    let dir = project("new-empty", &ProjectSpec::default());
+    for (word, game) in [("quakeworld", "quakeworld"), ("hexen2", "hexen2")] {
+        let target = dir.join(format!("{word}mod"));
+        let (exit, out, err) = cli(&["new", word, text(&target)]);
+        assert_eq!(exit, Exit::Success, "{out}{err}");
+        let toml = std::fs::read_to_string(target.join("quakec.toml")).unwrap();
+        assert!(toml.contains(&format!("game = \"{game}\"")), "{toml}");
+    }
+}
+
 // No spec statement: L-41: the game `mcp`'s own session plays has no window and no sound, so
 // an agent that plays a map to look at a frame of it opens nothing on the person's screen;
 // the game folder named is the one it plays over

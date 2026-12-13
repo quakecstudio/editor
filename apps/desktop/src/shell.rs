@@ -838,9 +838,10 @@ impl Shell {
     fn new_project_dialog(&mut self, ui: &Ui) {
         let ctx = ui.ctx().clone();
         let mut commands = Commands::new(&mut self.session, &mut self.preview_error);
+        let settings = self.settings_file.as_deref();
         self.features
             .project
-            .new_project_dialog(&mut commands, (&ctx, &self.theme));
+            .new_project_dialog(&mut commands, settings, (&ctx, &self.theme));
     }
 
     /// Exports the open project for players (`project.export`, P4-28); the status bar says

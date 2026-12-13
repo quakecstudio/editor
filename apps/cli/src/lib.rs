@@ -135,8 +135,8 @@ enum Verb {
     },
     /// Make a new project from a starter template, fetched from GitHub by its pinned commit.
     New {
-        /// The starter: id's QuakeC 1.01, the rerelease's, or one of the rerelease's add-ons to
-        /// build on.
+        /// The starter: id's QuakeC 1.01, the rerelease's, one of the rerelease's add-ons to
+        /// build on, or an empty QuakeWorld or Hexen II project.
         #[arg(value_enum)]
         template: TemplateArg,
         /// The new project's directory, new or empty; its name is the mod's.
@@ -216,6 +216,10 @@ enum TemplateArg {
     Mg3,
     /// A mod built on Capture the Flag, from the rerelease's QuakeC of it.
     Ctf,
+    /// An empty QuakeWorld project.
+    Quakeworld,
+    /// An empty Hexen II project.
+    Hexen2,
 }
 
 /// The dialects `--dialect` names.
@@ -321,8 +325,7 @@ impl Launch {
             .ok()
             .map(|dirs| qs_settings::user_settings_path(dirs.config()))
             .and_then(|file| qs_settings::SettingsFile::load(&file).ok())
-            .map(|settings| settings.game)
-            .unwrap_or_default();
+            .map_or_default(|settings| settings.game);
         Self {
             game_dir_var: std::env::var_os(GAME_DIR_VAR).map(PathBuf::from),
             saved_game: saved.folder,
@@ -1036,6 +1039,8 @@ fn parse(args: &[OsString]) -> Result<Request, Refused> {
                 TemplateArg::Mg1 => Template::Mg1,
                 TemplateArg::Mg3 => Template::Mg3,
                 TemplateArg::Ctf => Template::Ctf,
+                TemplateArg::Quakeworld => Template::QuakeWorld,
+                TemplateArg::Hexen2 => Template::Hexen2,
             },
             path,
             from,

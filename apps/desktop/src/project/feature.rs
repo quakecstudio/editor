@@ -6,6 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
+use qs_install::Title;
+
 use eframe::egui;
 use qs_settings::{Scope as SettingsScope, Setting, SettingsStore, project_settings_path};
 use qs_templates::{NEW_PROJECT, NewProjectParams, Template};
@@ -18,7 +20,7 @@ use qs_workbench::{
 
 use crate::features::Commands;
 use crate::game_guide::{Guide, GuideAction};
-use crate::new_project::NewProject;
+use crate::new_project::{Installs, NewProject, NewProjectAction};
 use crate::project::ProblemFilter;
 use crate::shell::{ShellError, Workspace};
 use crate::strings::Text;
@@ -107,17 +109,55 @@ impl ProjectFeature {
     /// holds deciding which is chosen to begin with.
     pub(crate) fn ask_new_project(&mut self, commands: &Commands<'_>) {
         let starters = commands.session().context().preview.starters();
-        self.new_project.open(starters);
+        self.new_project.open(starters, Self::installs(commands));
     }
 
-    /// The New Project dialog while it is shown: Choose Folder makes the project.
+    /// The install each title plays from (PRJ-3.14): the folder chosen for it, else the first
+    /// install of it found.
+    fn installs(commands: &Commands<'_>) -> Installs {
+        let preview = &commands.session().context().preview;
+        let of = |title: Title| {
+            preview
+                .game_folder(title)
+                .map(Path::to_path_buf)
+                .or_else(|| {
+                    title
+                        .find_installs()
+                        .into_iter()
+                        .next()
+                        .map(|install| install.root)
+                })
+        };
+        Installs {
+            quake: of(Title::Quake),
+            hexen2: of(Title::Hexen2),
+        }
+    }
+
+    /// The New Project dialog while it is shown: Choose Folder makes the project, and Change
+    /// or Choose under a game chooses its title's install (PRJ-3.14).
     pub(crate) fn new_project_dialog(
         &mut self,
         commands: &mut Commands<'_>,
+        settings_file: Option<&Path>,
         (ctx, theme): (&egui::Context, &Theme),
     ) {
-        if let Some(template) = self.new_project.show(ctx, theme) {
-            self.new_project(commands, template);
+        match self.new_project.show(ctx, theme) {
+            Some(NewProjectAction::Make(template)) => self.new_project(commands, template),
+            Some(NewProjectAction::ChooseInstall(title)) => {
+                let picked = rfd::FileDialog::new()
+                    .set_title(match title {
+                        Title::Quake => Text::ChooseGameTitle.get(),
+                        Title::Hexen2 => Text::ChooseHexen2Title.get(),
+                    })
+                    .pick_folder();
+                if let Some(path) = picked {
+                    let _: Option<GameFiles> =
+                        Self::choose_game_folder(commands, settings_file, &path);
+                    self.new_project.set_installs(Self::installs(commands));
+                }
+            }
+            Some(NewProjectAction::Close) | None => {}
         }
     }
 

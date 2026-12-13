@@ -692,6 +692,7 @@ impl<L: Loader> Workbench<L> {
         if let Some(checker) = &self.checker {
             checker.open(&root);
         }
+        let settings = qs_settings::project_settings_path(&root);
         self.root = Some(root);
         self.find_project_files();
         self.refresh_tree();
@@ -704,12 +705,10 @@ impl<L: Loader> Workbench<L> {
         self.next_edits.forget();
         if !same {
             // PRJ-3.13: the module the user chose last for this project, kept in its settings.
-            self.module = qs_settings::SettingsFile::load(&qs_settings::project_settings_path(
-                self.root.as_deref().unwrap_or(Path::new("")),
-            ))
-            .ok()
-            .and_then(|settings| settings.game.module)
-            .filter(|name| self.known_module(name).is_ok());
+            self.module = qs_settings::SettingsFile::load(&settings)
+                .ok()
+                .and_then(|settings| settings.game.module)
+                .filter(|name| self.known_module(name).is_ok());
         }
         Ok(())
     }
