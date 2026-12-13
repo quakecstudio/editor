@@ -105,3 +105,8 @@ is the one its spawn function sets.
   at a time, where the box shares no volume with a solid brush, else the first of START-3.2's
   eight places 64 units away where it shares none; there is none when no such place is free. The
   issue's fix moves the entity there, and `map.place_entity`'s answer gives it as `free`.
+- **START-4.3** A class whose spawn function stores into `self.origin` its own value plus, or
+  minus, a constant vector has its box tested where that moves it: at the map's origin plus the
+  vector. id's `info_teleport_destination` (`Quake-Tools@c0d1b91c`, `qcc/v101qc/triggers.qc`)
+  raises itself so, with `self.origin = self.origin + '0 0 27';`, so one placed on the floor is
+  clear. The way out of START-4.2 is given as the origin the map writes.

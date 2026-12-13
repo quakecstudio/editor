@@ -325,8 +325,7 @@ impl ClassBoxes {
             classes
                 .into_iter()
                 .filter_map(|class| {
-                    let [min, max] = class.size?;
-                    let size = BoxSize::new(min.map(f64::from), max.map(f64::from));
+                    let size = BoxSize::of_class(class.size?, class.shift);
                     Some((class.name.clone(), size))
                 })
                 .collect(),

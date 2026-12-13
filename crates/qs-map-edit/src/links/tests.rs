@@ -39,6 +39,7 @@ fn corner_project() -> TestProject {
             color: Some([0.5, 0.25, 0.0]),
             size: Some([[-8.0; 3], [8.0; 3]]),
             model: None,
+            shift: None,
             doc: Vec::new(),
             keys: vec![key("killtarget"), key("target")],
             spawnflags: vec![flag(1, "START_ON"), flag(2, "SILENT")],

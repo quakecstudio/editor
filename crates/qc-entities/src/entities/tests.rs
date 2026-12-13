@@ -208,6 +208,23 @@ fn setmodel_and_setsize_give_the_model_and_size() {
     assert_eq!(wall.size, None);
 }
 
+// No spec statement: L-163: the constant vector a class's spawn function adds to, or takes
+// from, self.origin is how far it moves itself, as id's info_teleport_destination is raised
+// 27 units; a class that does not move its origin, or moves it by no constant, has none
+#[test]
+fn a_spawn_function_that_moves_its_origin_gives_the_shift() {
+    let found = classes_of(
+        "void() info_raised = { self.origin = self.origin + '0 0 27'; };\n\
+         void() info_lowered = { self.origin = self.origin - '0 0 8'; self.wait = 1; };\n\
+         void() info_still = { self.wait = 1; };\n\
+         void() info_by_speed = { self.origin = self.origin + self.mins; };\n",
+    );
+    assert_eq!(class(&found, "info_raised").shift, Some([0.0, 0.0, 27.0]));
+    assert_eq!(class(&found, "info_lowered").shift, Some([0.0, 0.0, -8.0]));
+    assert_eq!(class(&found, "info_still").shift, None);
+    assert_eq!(class(&found, "info_by_speed").shift, None);
+}
+
 // spec FTEF-32.19: on a target whose calls pass their first two arguments as their own
 // operands, the model and the size are read from the call
 #[test]

@@ -41,6 +41,7 @@ fn project(name: &str, classes: &[&str], textures: &[&str]) -> (PathBuf, Session
         color: None,
         size: None,
         model: None,
+        shift: None,
         doc: Vec::new(),
         keys: Vec::new(),
         spawnflags: Vec::new(),

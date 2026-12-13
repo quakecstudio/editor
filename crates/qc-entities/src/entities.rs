@@ -21,7 +21,8 @@
 //! - a spawnflag is a constant `self.spawnflags` is masked with, named by the constant's
 //!   definition or else by the comment's flag at that bit;
 //! - the model is the string the class passes to `setmodel`, and the size the vectors it passes
-//!   to `setsize`; a class that passes `self.model` to `setmodel` is a brush entity.
+//!   to `setsize`; a class that passes `self.model` to `setmodel` is a brush entity;
+//! - the shift is the constant vector the class's own body adds to `self.origin`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -57,6 +58,8 @@ const CLASSNAME: &str = "classname";
 const MODEL: &str = "model";
 /// The builtin that sets a model.
 const SETMODEL: &str = "setmodel";
+/// The field an entity's place is in.
+const ORIGIN: &str = "origin";
 /// The builtin that sets a size.
 const SETSIZE: &str = "setsize";
 
@@ -77,6 +80,10 @@ pub struct EntityClass {
     pub size: Option<[[f32; 3]; 2]>,
     /// The model it passes to `setmodel`.
     pub model: Option<String>,
+    /// How far its spawn function moves its origin from where the map puts it, when it adds a
+    /// constant vector to `self.origin`, as id's `info_teleport_destination` raises itself
+    /// with `self.origin = self.origin + '0 0 27'`.
+    pub shift: Option<[f32; 3]>,
     /// Its comment's text after the first line, each line trimmed.
     pub doc: Vec<String>,
     /// The keys it reads, by name; `spawnflags` is [`Self::spawnflags`].
@@ -680,6 +687,7 @@ impl Classes<'_> {
             color: comment.color,
             size: if brush { None } else { size },
             model,
+            shift: self.shift(body),
             doc: comment.doc,
             keys,
             spawnflags: flags
@@ -841,6 +849,44 @@ impl Classes<'_> {
             }
         }
         found
+    }
+
+    /// How far `body` moves `self.origin` by storing into it its own value plus, or minus, a
+    /// constant vector; the sum of each such move.
+    fn shift(&self, body: &Body) -> Option<[f32; 3]> {
+        let code = body.statements();
+        let made = |name: Option<Name>| match name {
+            Some(Name::Made(at)) => code.get(usize::try_from(at).ok()?),
+            _ => None,
+        };
+        let is_origin = |name: Option<Name>| match name {
+            Some(Name::Made(at)) => self.field_at(code, at).is_some_and(|f| f == ORIGIN),
+            _ => false,
+        };
+        let mut moved: Option<[f32; 3]> = None;
+        for statement in code {
+            if statement.op != Op::StorepV || !is_origin(statement.b) {
+                continue;
+            }
+            let Some(sum) = made(statement.a) else {
+                continue;
+            };
+            let sign = match sum.op {
+                Op::AddV => 1.0,
+                Op::SubV => -1.0,
+                _ => continue,
+            };
+            let loads_origin = made(sum.a).is_some_and(|load| {
+                load.op == Op::LoadV && self.self_field(load).is_some_and(|f| f.name == ORIGIN)
+            });
+            let Some(Arg::Vector(by)) = self.value(sum.b, body).filter(|_| loads_origin) else {
+                continue;
+            };
+            let [x, y, z] = moved.unwrap_or_default();
+            let [dx, dy, dz] = by;
+            moved = Some([x + sign * dx, y + sign * dy, z + sign * dz]);
+        }
+        moved
     }
 
     /// The constant an operand of `body` names.

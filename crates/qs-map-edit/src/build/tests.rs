@@ -44,6 +44,7 @@ fn opened(name: &str, classes: &[&str], game: bool) -> (PathBuf, Session<MapCont
         color: None,
         size: None,
         model: None,
+        shift: None,
         doc: Vec::new(),
         keys: Vec::new(),
         spawnflags: Vec::new(),

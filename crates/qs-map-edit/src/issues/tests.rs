@@ -331,6 +331,7 @@ fn search_session(text: &str) -> Session<MapContext> {
                 color: None,
                 size: Some([[-32.0, -32.0, -24.0], [32.0, 32.0, 64.0]]),
                 model: None,
+                shift: None,
                 doc: Vec::new(),
                 keys: Vec::new(),
                 spawnflags: Vec::new(),

@@ -1245,8 +1245,7 @@ impl<C: HasMap + 'static> Command<C> for MapPlace {
         let size = context
             .map_project()
             .entity_class(&params.classname)
-            .and_then(|class| class.size)
-            .map(|[min, max]| solid::BoxSize::new(min.map(f64::from), max.map(f64::from)));
+            .and_then(|class| Some(solid::BoxSize::of_class(class.size?, class.shift)));
         let mut in_solid = None;
         let (entity, step) = edit_map(context, |document| {
             if let Some(size) = size {
