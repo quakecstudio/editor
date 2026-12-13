@@ -31,9 +31,9 @@ enum Signon {
 }
 
 impl Signon {
-    /// Where `client` is in signing on to the level `game` runs.
-    fn of(game: &Game, client: &Client) -> Self {
-        if game.server() == Server::Active && !game.stands() && client.signon() < CLIENT_SIGNONS {
+    /// Where a client at sign-on stage `signon` is in signing on to the level `game` runs.
+    fn of(game: &Game, signon: i32) -> Self {
+        if game.server() == Server::Active && !game.stands() && signon < CLIENT_SIGNONS {
             Self::Going
         } else {
             Self::Done
@@ -205,7 +205,7 @@ impl Bridge {
     /// answers once the game can be seen (L-171). Returns whether the host keeps running: not
     /// once the client went away or asked it to stop (BRIDGE-1.1, BRIDGE-2.5).
     pub(crate) fn serve(&mut self, game: &mut Game, client: &Client) -> bool {
-        if self.holds(Signon::of(game, client)) {
+        if self.holds(Signon::of(game, client.signon())) {
             return self.open && !game.stopped();
         }
         let open = self.poll(game);

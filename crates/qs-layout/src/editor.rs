@@ -758,6 +758,11 @@ mod tests {
         s.execute(super::TOGGLE_GAME_FULL_SCREEN, json!({}))
             .unwrap();
         assert_eq!(s.context().game_home, GamePlace::Window);
+        assert_eq!(
+            s.context().as_written().stage_manager,
+            StageManager::Off,
+            "read from the system, not the file"
+        );
         let written = toml::to_string(&s.context().as_written()).unwrap();
         let back: Layout = toml::from_str(&written).unwrap();
         assert_eq!(back.game_home, GamePlace::Window, "kept with the layout");

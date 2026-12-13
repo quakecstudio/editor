@@ -200,10 +200,25 @@ fn problems_are_grouped_by_file_and_filtered() {
         .click();
     harness.run();
     harness.get_by_label(&row(error));
+    let shown = |harness: &egui_kittest::Harness<'_, _>, severity, n| {
+        harness
+            .get_by_label(&severity_toggle(severity, n))
+            .accesskit_node()
+            .toggled()
+    };
+    assert_eq!(
+        shown(&harness, Severity::Warning, 1),
+        Some(egui::accesskit::Toggled::True)
+    );
     harness
         .get_by_label(&severity_toggle(Severity::Warning, 1))
         .click();
     harness.run();
+    assert_eq!(
+        shown(&harness, Severity::Warning, 1),
+        Some(egui::accesskit::Toggled::False),
+        "the toggle says it is off"
+    );
     assert!(
         harness.query_by_label(&row(warning)).is_none(),
         "warnings hidden"

@@ -160,6 +160,48 @@ fn a_legacy_client_initializes_and_calls() {
     );
 }
 
+// No spec statement: L-169: once the session opens another project, a relative path is that
+// project's, not the one the server started on
+#[test]
+fn a_relative_path_follows_the_project_the_session_opens() {
+    let root = project("follows-started", WORLD);
+    let other = project("follows-other", "void() other = {};\n");
+    let open = root.clone();
+    let settings = ServerSettings {
+        project: root.clone(),
+        read: vec![root.clone(), other.clone()],
+        write: vec![root, other.clone()],
+        name: "quakec-ide".to_owned(),
+        version: "0".to_owned(),
+    };
+    let server = Server::start(
+        move || {
+            let mut registry = Registry::new();
+            register(&mut registry).map_err(|e| e.to_string())?;
+            let mut session = Session::new(Workbench::new(FsLoader, Config::default()), registry);
+            session
+                .execute("project.open", json!({ "path": open }))
+                .map_err(|e| e.to_string())?;
+            Ok(session)
+        },
+        settings,
+    )
+    .unwrap();
+    let [init, initialized] = opening("2025-11-25");
+    let answers = exchange(
+        server,
+        &[
+            init,
+            initialized,
+            call(1, "project.open", &json!({ "path": other })),
+            call(2, "file.read", &json!({ "path": "world.qc" })),
+        ],
+    );
+    assert_eq!(answers["1"]["result"]["isError"], false, "{}", answers["1"]);
+    let read = &answers["2"]["result"]["structuredContent"];
+    assert_eq!(read["text"], "void() other = {};\n", "{}", answers["2"]);
+}
+
 // No spec statement: MCP 2026-07-28 Versioning and Discovery, a modern request carries its
 // version in _meta, with no initialize: server/discover names 2026-07-28 among the versions
 // served and the tools capability, and tools/call answers with resultType complete

@@ -1984,6 +1984,11 @@ fn a_failed_load_names_where_it_stopped() {
         format!("{error}, in broken"),
         "no .lno, no line"
     );
+    assert_eq!(
+        load_failure(&progs, &vec![0; lines.len()], &error),
+        format!("{error}, in broken"),
+        "a line map with no line for it, no line"
+    );
 }
 
 // spec PHYS-13.14: a level whose spawn function fails keeps the host: the console says

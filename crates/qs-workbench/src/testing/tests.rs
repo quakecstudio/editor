@@ -29,6 +29,8 @@ pub(crate) struct ProjectSpec {
     pub(crate) scenarios: Vec<(&'static str, &'static str)>,
     /// The project's `quakec.toml`, when it has one.
     pub(crate) manifest: Option<&'static str>,
+    /// Other files of the project, by path under it, with their text.
+    pub(crate) extra: Vec<(&'static str, &'static str)>,
 }
 
 impl Default for ProjectSpec {
@@ -46,6 +48,7 @@ void() test_sees_a_fresh_vm = { if (counter != 0) error(\"counter leaked\"); };\
                 .to_owned(),
             scenarios: Vec::new(),
             manifest: None,
+            extra: Vec::new(),
         }
     }
 }
@@ -70,6 +73,9 @@ pub(crate) fn project(name: &str, spec: &ProjectSpec) -> (PathBuf, Workbench<Mem
     loader.insert(root.join("progs.src"), b"progs.dat\ncode.qc\n".to_vec());
     if let Some(manifest) = spec.manifest {
         loader.insert(root.join("quakec.toml"), manifest.as_bytes().to_vec());
+    }
+    for (file, text) in &spec.extra {
+        loader.insert(root.join(file), text.as_bytes().to_vec());
     }
     loader.insert(
         root.join("code.qc"),
@@ -175,6 +181,7 @@ fn scenario_tests_are_found_and_skipped_without_a_game() {
             ("other.scenario", "map start\n"),
         ],
         manifest: None,
+        ..ProjectSpec::default()
     };
     let (root, mut workbench) = project("scenarios", &spec);
     let no_game = root.join("no-game-here");
@@ -217,6 +224,7 @@ fn scenario_tests_play_over_the_game_given() {
             ("tests/unreadable.scenario", "frobnicate\n"),
         ],
         manifest: None,
+        ..ProjectSpec::default()
     };
     let (root, mut workbench) = project("scenarios-game", &spec);
     std::fs::create_dir_all(root.join("maps")).unwrap();
@@ -255,6 +263,41 @@ fn scenario_tests_play_over_the_game_given() {
     assert!(!run.passed);
 }
 
+// spec PRJ-3.9, SCN-2.9: the scenarios are played over the install of the module played's
+// game: a Quake module's over Quake's, though another module of the project is Hexen II's
+#[test]
+fn scenarios_play_over_the_played_modules_game() {
+    let spec = ProjectSpec {
+        code: String::new(),
+        scenarios: vec![("tests/missing_map.scenario", "map nomap\nframes 1\n")],
+        manifest: Some(
+            "[[module]]\nname = \"quake\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\n\
+             [[module]]\nname = \"hexen\"\nkind = \"ssqc\"\nsrc = \"hexen.src\"\n\
+             output = \"build/hexen/progs.dat\"\n",
+        ),
+        extra: vec![("hexen.src", "progs.dat\nh.hc\n"), ("h.hc", "")],
+    };
+    let (root, mut workbench) = project("scenarios-module-game", &spec);
+    let game = root.join("game");
+    std::fs::create_dir_all(game.join("id1")).unwrap();
+    let pop: Vec<u8> = qs_vfs::FS_POP_TABLE
+        .iter()
+        .flat_map(|value| value.to_be_bytes())
+        .collect();
+    let pak0 = qs_pak::write_pak(&[(qs_vfs::FS_POP_PATH, pop)]).unwrap();
+    std::fs::write(game.join("id1/pak0.pak"), pak0).unwrap();
+    let params = RunTestsParams {
+        game: Some(game),
+        ..RunTestsParams::default()
+    };
+    let run = workbench.run_tests(&params).unwrap();
+    let message = run.tests[0].message.clone().unwrap_or_default();
+    assert!(
+        message.contains("maps/nomap.bsp"),
+        "played over Quake's install: {message}"
+    );
+}
+
 // spec PRJ-2.14: the scenarios of a project built on an add-on are played over the add-on's
 // files too: a map only the add-on has is found, where a project naming no base does not
 // find it; with a game that lacks the add-on each is skipped, saying which add-on
@@ -269,6 +312,7 @@ fn scenario_tests_play_over_the_add_on_the_project_is_built_on() {
             code: String::new(),
             scenarios: vec![("tests/packmap.scenario", "map packmap\nframes 1\n")],
             manifest: Some(manifest),
+            ..ProjectSpec::default()
         };
         let (root, mut workbench) = project(name, &spec);
         let game = root.join("game");
@@ -424,6 +468,7 @@ fn the_command_plays_over_the_game_play_reads() {
         code: String::new(),
         scenarios: vec![("tests/start.scenario", "map start\nframes 1\n")],
         manifest: None,
+        ..ProjectSpec::default()
     };
     let chosen = std::env::temp_dir().join(format!("qs-workbench-chosen-{}", std::process::id()));
     std::fs::create_dir_all(&chosen).unwrap();

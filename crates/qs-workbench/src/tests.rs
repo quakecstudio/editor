@@ -308,6 +308,13 @@ fn the_definition_at_a_caret_is_the_last_one_before_it() {
         None,
         "before the first"
     );
+    // Two definitions on one line: between them, the caret is in the first.
+    workbench
+        .update(&path("defs.qc"), b"float a; float b;\n".to_vec())
+        .unwrap();
+    let open = workbench.open().unwrap();
+    assert_eq!(open.symbol_at(9).map(|s| s.name.as_str()), Some("a"));
+    assert_eq!(open.symbol_at(15).map(|s| s.name.as_str()), Some("b"));
 }
 
 #[test]

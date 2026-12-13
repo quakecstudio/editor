@@ -49,6 +49,11 @@ fn a_box_is_tested_where_the_spawn_function_moves_it() {
             .in_solid("info_teleport_destination", raised, [0.0, 0.0, 0.0])
             .is_none()
     );
+    // A move along every axis moves both corners by it.
+    assert_eq!(
+        BoxSize::of_class(box_of, Some([2.0, -3.0, 0.0])).at([0.0, 0.0, 0.0]),
+        [[-6.0, -11.0, -8.0], [10.0, 5.0, 8.0]]
+    );
     let unmoved = BoxSize::of_class(box_of, None);
     let found = floor
         .in_solid("info_teleport_destination", unmoved, [0.0, 0.0, 0.0])
