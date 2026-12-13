@@ -188,8 +188,18 @@ impl EmbeddedHost for Embedded {
         match client.initialize(client_name) {
             Ok(_) => Ok(client),
             Err(error) => {
+                // CLIENT-12.4: the game that could not start says why, as a level that does not
+                // load does.
+                let failure = self
+                    .0
+                    .game
+                    .borrow_mut()
+                    .as_mut()
+                    .and_then(GameView::take_failure);
                 self.0.stop();
-                Err(LaunchError::Bridge(error))
+                Err(failure.map_or(LaunchError::Bridge(error), |failure| {
+                    LaunchError::Embedded(failure.to_string())
+                }))
             }
         }
     }

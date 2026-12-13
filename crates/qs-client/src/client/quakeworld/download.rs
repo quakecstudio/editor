@@ -379,6 +379,9 @@ impl Client {
                     .into_bytes(),
                 ));
                 self.disconnect_quake_world(events);
+                if let Some(qw) = self.qw_mut() {
+                    qw.missing_model = Some(name.clone());
+                }
                 return Ok(());
             };
             // `Mod_LoadAliasModel`, connected: `sprintf(st, "setinfo %s %d", ..., (int)crc);`.

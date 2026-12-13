@@ -8,6 +8,9 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use qc_builtins::info::{InfoString, MAX_INFO_STRING};
+use qs_sim::quakeworld_client::NetAdr;
+
 use qs_sim::protocol::quakeworld::{
     PROTOCOL_VERSION, SVC_DOWNLOAD, SVC_MODELLIST, SVC_SERVERDATA, SVC_SOUNDLIST, SVC_STUFFTEXT,
 };
@@ -247,6 +250,12 @@ fn a_model_that_cannot_be_loaded_disconnects() {
         ]
     );
     assert_eq!(qw(&client).stage, Stage::Disconnected);
+    // spec CLIENT-12.4: the model is kept for the host until the client next connects
+    assert_eq!(client.missing_model(), Some("*1"));
+    client
+        .begin_server_connect(NetAdr::SERVER, InfoString::new(MAX_INFO_STRING))
+        .unwrap();
+    assert_eq!(client.missing_model(), None);
 }
 
 // spec QW-24.1: `CL_Disconnect` closes the file being downloaded, and `changing` and

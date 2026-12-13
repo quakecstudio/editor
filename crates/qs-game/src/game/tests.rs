@@ -2715,3 +2715,40 @@ fn what_the_server_prints_for_the_player_reaches_the_bridge() {
         "the screen's console prints it already"
     );
 }
+
+/// Every model a brush's, for a QuakeWorld client signing on to the floor.
+pub(crate) struct Brushes;
+
+impl qs_client::Models for Brushes {
+    fn describe(&mut self, _name: &str) -> Option<qs_client::ModelInfo> {
+        Some(qs_client::ModelInfo::brush())
+    }
+
+    fn load(&mut self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// The progs of QuakeWorld's system definitions, a `worldspawn` that precaches the player's
+/// model and an empty function for every other entry point.
+pub(crate) fn quake_world_progs() -> Vec<u8> {
+    let defs = qc_edict::system::SystemDefs::of(qc_progs::Definitions::QuakeWorld);
+    let mut bodies = "string(string s) precache_model = #20;\n\
+                      void() worldspawn = { precache_model(\"progs/player.mdl\"); };\n"
+        .to_owned();
+    for var in defs.globals() {
+        if var.etype == Etype::Function && var.name != "worldspawn" {
+            writeln!(bodies, "void() {} = {{}};", var.name).unwrap();
+        }
+    }
+    let files = [("defs.qc", defs.defs_source()), ("bodies.qc", bodies)];
+    let names = files.each_ref().map(|(name, _)| (*name).to_owned());
+    let mut db = Db::new();
+    let mut input = ModuleInput::default();
+    for (i, (name, text)) in files.into_iter().enumerate() {
+        db.set_file(FileId::new(i), PathBuf::from(name), text.into_bytes());
+        input.compiled.push(FileId::new(i));
+    }
+    let compiled = compile_module(&mut db, &input, |id| names[id.index()].clone()).unwrap();
+    qc_progs::write(&compiled.progs).unwrap()
+}

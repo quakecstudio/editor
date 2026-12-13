@@ -675,7 +675,9 @@ console's (CON), and is not part of this section.
 ## CLIENT-12 A level that does not load
 
 **Source:** `WinQuake/sv_main.c` at `id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d`,
-`SV_SpawnServer`; `WinQuake/host_cmd.c`, `Host_Map_f`. Implemented by `qs-game` (`load.rs`).
+`SV_SpawnServer`; `WinQuake/host_cmd.c`, `Host_Map_f`; `WinQuake/cl_parse.c`,
+`CL_ParseServerInfo`. Implemented by `qs-game` (`load.rs`, `bridge.rs`) and `qs-engine`
+(`launch.rs`).
 
 ### Behaviour
 
@@ -693,3 +695,13 @@ console's (CON), and is not part of this section.
   folders and paks the game searched, head first, in the place of a hint at the host's
   `-basedir`, which a modder playing from the IDE never sets; a search path that does not open
   is refused in the game filesystem's own words (FS-1, H2-8), never as the name of its error.
+- **CLIENT-12.4** A Quake client that reads a level with a model not found stops the host as it
+  starts, with `client: Model <name> not found` (`CL_ParseServerInfo`'s "`Con_Printf("Model %s
+  not found\n", model_precache[i]);`" and "`return;`"), and Play fails with it. A QuakeWorld client reads its
+  level's models frames later, and one it cannot load prints "`The required model file '%s'
+  could not be found or downloaded.`" and disconnects (QW-24.3), leaving the host running with
+  no player. So while the IDE's `initialize` waits for the player's client to sign on (L-171),
+  such a model stops the host with the error a Quake client's would, and Play fails with it and
+  the place the program precaches the model, as for Quake. A client already past its first
+  sign-on, or a host with no bridge, stays disconnected, as id's QuakeWorld client does. The
+  host's own: id's QuakeWorld client has no IDE waiting on it.

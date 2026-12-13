@@ -1590,6 +1590,28 @@ impl Client {
         self.signon
     }
 
+    /// The model of its server's list a QuakeWorld client could not load, which disconnected
+    /// it (QW-14.2), until it next connects; `None` for a client of another game, which stops
+    /// on such a model as it reads the level ([`ParseError::ModelNotFound`]).
+    #[must_use]
+    pub fn missing_model(&self) -> Option<&str> {
+        match &self.state {
+            GameState::QuakeWorld(qw) => qw.missing_model(),
+            GameState::Quake | GameState::Hexen2(_) => None,
+        }
+    }
+
+    /// Whether it has signed on to its server's level: every signon stage read
+    /// (`cls.signon == SIGNONS`, CLIENT-1.5), or for a QuakeWorld client, which counts no
+    /// stages, `cls.state == ca_active` (QW-14.2).
+    #[must_use]
+    pub fn signed_on(&self) -> bool {
+        match &self.state {
+            GameState::QuakeWorld(qw) => qw.stage() == quakeworld::Stage::Active,
+            GameState::Quake | GameState::Hexen2(_) => self.signon == CLIENT_SIGNONS,
+        }
+    }
+
     /// `cl.stats`.
     #[must_use]
     pub const fn stats(&self) -> &[i32; CLIENT_MAX_STATS] {

@@ -248,14 +248,29 @@ fn connect(child: &mut Child, socket: &Path, client_name: &str) -> Result<Client
         }
         match Client::connect(socket, 1, Duration::ZERO) {
             Ok(mut client) => {
-                client
-                    .initialize(client_name)
-                    .map_err(LaunchError::Bridge)?;
-                return Ok(client);
+                return match client.initialize(client_name) {
+                    Ok(_) => Ok(client),
+                    // CLIENT-12.4: a host whose game could not start closes the bridge and
+                    // stops, saying why.
+                    Err(error) => Err(stopped(child).unwrap_or(LaunchError::Bridge(error))),
+                };
             }
             Err(error) => last = error,
         }
         std::thread::sleep(CONNECT_PAUSE);
     }
     Err(LaunchError::Bridge(last))
+}
+
+/// [`LaunchError::Exited`] once `child` has stopped, waiting as long as a connection may take;
+/// `None` while it still runs.
+pub(crate) fn stopped(child: &mut Child) -> Option<LaunchError> {
+    for _ in 0..CONNECT_ATTEMPTS {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(LaunchError::Exited { status, said: None }),
+            Ok(None) => std::thread::sleep(CONNECT_PAUSE),
+            Err(error) => return Some(LaunchError::Spawn(error)),
+        }
+    }
+    None
 }

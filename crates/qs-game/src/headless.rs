@@ -69,7 +69,7 @@ impl Args {
         let started = Instant::now();
         let mut next = started;
         loop {
-            if !bridge.serve(&mut world.game, &world.client) {
+            if !bridge.serve(&mut world.game, &world.client)? {
                 return Ok(());
             }
             if let Some(swap) = world.game.take_swap() {

@@ -405,6 +405,7 @@ fn stuffed_text_before_a_disconnect_runs() {
 // serverinfo replaces the client's, `changing` waits for the next serverdata and `reconnect`
 // then asks for it (QW-22.6); any other line is the host's
 // spec QW-25.4: `skins` asks to begin while the client is not yet active, and not after
+// spec QW-14.2: the client is signed on once it is active, `ca_active`
 #[test]
 fn stuffed_text_runs_the_clients_commands() {
     let mut client = signed_on();
@@ -424,6 +425,7 @@ fn stuffed_text_runs_the_clients_commands() {
     );
     let events = read(&mut client, 0.0, stuffed("fullserverinfo\n")).unwrap();
     assert!(matches!(&events[0], Event::Print(t) if t.starts_with(b"usage")));
+    assert!(!client.signed_on(), "on the server, not yet active");
     read(
         &mut client,
         0.0,
@@ -431,6 +433,10 @@ fn stuffed_text_runs_the_clients_commands() {
     )
     .unwrap();
     assert_eq!(qw(&client).stage(), Stage::Active);
+    assert!(
+        client.signed_on(),
+        "active is signed on, with no signon count"
+    );
     let events = read(&mut client, 0.0, stuffed("skins\n")).unwrap();
     assert!(commands(&events).is_empty(), "already active");
     read(&mut client, 0.0, stuffed("changing\n")).unwrap();

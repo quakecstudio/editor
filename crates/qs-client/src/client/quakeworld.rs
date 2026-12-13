@@ -579,6 +579,9 @@ pub struct QuakeWorld {
     uploads: u32,
     /// `cls`'s demo being recorded or played (QW-26).
     demos: demo::Demos,
+    /// The model of the server's list that could not be loaded, which disconnected the client
+    /// (QW-14.2), until it next connects.
+    missing_model: Option<String>,
 }
 
 impl QuakeWorld {
@@ -643,6 +646,7 @@ impl QuakeWorld {
             baseskin: skin::BASESKIN.to_vec(),
             uploads: 0,
             demos: demo::Demos::default(),
+            missing_model: None,
         }
     }
 
@@ -694,6 +698,12 @@ impl QuakeWorld {
     #[must_use]
     pub const fn qport(&self) -> u16 {
         self.qport
+    }
+
+    /// The model of the server's list that could not be loaded, which disconnected it
+    /// (QW-14.2), until it next connects.
+    pub(crate) fn missing_model(&self) -> Option<&str> {
+        self.missing_model.as_deref()
     }
 
     /// The client's state in the signon (QW-14.2).

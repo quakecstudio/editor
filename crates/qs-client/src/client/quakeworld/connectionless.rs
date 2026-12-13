@@ -294,6 +294,7 @@ impl Client {
     ) -> Result<Vec<Event>, GameStateError> {
         let qw = self.qw_mut().ok_or(GameStateError::NotQuakeWorld)?;
         qw.stage = Stage::Disconnected;
+        qw.missing_model = None;
         qw.link.server = server;
         qw.link.userinfo = userinfo;
         let mut events = Vec::new();

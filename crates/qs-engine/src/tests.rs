@@ -21,6 +21,7 @@ use qs_bridge::{
 use qs_install::{GameBase, GameDir};
 use serde_json::{Value, json};
 
+use crate::launch::stopped;
 use crate::{
     BreakpointId, Buildable, BuiltOn, Client, ClientError, Flavour, InspectWhat, LaunchError,
     LaunchSpec, RunRoot, RunRootError, StepKind, WindowPlacement, locate_host, prepare_run_root,
@@ -823,6 +824,22 @@ fn a_host_that_stops_as_it_starts_says_why() {
     assert!(
         silent.starts_with("the preview host stopped as it started: exit status: 1"),
         "{silent}"
+    );
+}
+
+// spec CLIENT-12.4: a host whose bridge closed on `initialize` is reported as one that stopped as
+// it started, whose error output then says why
+#[cfg(unix)]
+#[test]
+fn a_host_that_closed_its_bridge_has_stopped() {
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", "exit 3"])
+        .spawn()
+        .unwrap();
+    let stopped = stopped(&mut child);
+    assert!(
+        matches!(&stopped, Some(LaunchError::Exited { status, said: None }) if status.code() == Some(3)),
+        "{stopped:?}"
     );
 }
 
