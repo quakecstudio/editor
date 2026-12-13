@@ -198,7 +198,7 @@ fn assertions_read_their_target_op_and_value() {
     }
 }
 
-// spec SCN-2.1: the player enters in frame 4 and the start puts it there before frame 5;
+// spec SCN-2.11: the player enters in frame 4 and the start puts it there before frame 5;
 // frames counts every frame run
 // spec SCN-1.4: the start sets the origin and the yaw and stops the player
 #[test]
@@ -526,4 +526,28 @@ fn the_signon_schedule_gives_each_frames_commands() {
     for bad in ["0 1 connect", "1 0 connect", "1 1", "x 1 connect"] {
         assert_eq!(SignonSchedule::parse(bad).unwrap_err().line, 1, "{bad}");
     }
+}
+
+// spec SCN-2.11: a QuakeWorld scenario with no schedule signs its client on as QuakeWorld's
+// client does, `connect` in frame 1, `new` and the commands answering the server's lists,
+// `prespawn` with the map's `checksum2`, `spawn` and `begin` in frame 2, so the player is in
+// the game by frame 5 and the start puts it there
+#[test]
+fn a_quake_world_scenarios_player_enters_the_game() {
+    use crate::world::quakeworld::tests::{quake_world_progs_with, settled};
+
+    let bytes = quake_world_progs_with(
+        "",
+        "void() PutClientInServer = { self.classname = \"player\"; };",
+    );
+    let progs = Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    let mut world = settled(&progs, 1);
+    let scenario = Scenario::parse(
+        "map room\nstart 16 32 64 90\nframes 5\nexpect field player classname == \"player\"\n\
+         expect field player origin == '16 32 64'\n",
+    )
+    .unwrap();
+    let report = scenario.run(&mut world, &progs, &mut super::NoDriver);
+    assert!(report.passed, "{report:?}");
+    assert!(world.is_spawned(ClientId::FIRST));
 }

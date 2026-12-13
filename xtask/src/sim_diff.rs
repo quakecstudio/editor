@@ -217,7 +217,7 @@ impl Game {
     }
 
     /// Plays `route`, giving `visit` the state after the map loads and after each frame
-    /// (DIFF-16.1), as a scenario plays (SCN-2.1); stops when `visit` says to, and returns the
+    /// (DIFF-16.1), as a scenario plays (SCN-2.11); stops when `visit` says to, and returns the
     /// frames visited.
     fn play(
         &self,

@@ -54,7 +54,7 @@ failure is id's own way of stopping on a broken invariant, the `error` builtin.
 
 ### Behaviour
 
-- **QCT-3.1** A scenario test plays its file as `scenario.run` does (SCN-2.1 to SCN-2.5), on
+- **QCT-3.1** A scenario test plays its file as `scenario.run` does (SCN-2.2 to SCN-2.5, SCN-2.11), on
   the project's built program over the original game's files: the game folder given, else the
   first install found, as Play finds it. No screenshot is taken.
 - **QCT-3.2** A scenario test passes when the scenario passed (SCN-2.4). It fails when an

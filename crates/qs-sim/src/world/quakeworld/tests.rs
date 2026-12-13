@@ -46,7 +46,7 @@ pub(super) fn quake_world_progs() -> Vec<u8> {
 
 /// [`quake_world_progs`] with the source `rest` before `worldspawn` and `spawned` added to it;
 /// an entry point `rest` defines keeps its body.
-pub(super) fn quake_world_progs_with(spawned: &str, rest: &str) -> Vec<u8> {
+pub(crate) fn quake_world_progs_with(spawned: &str, rest: &str) -> Vec<u8> {
     let defs = SystemDefs::of(Definitions::QuakeWorld);
     let mut bodies = format!(
         "string(string s) precache_model = #20;\n{rest}\n\
@@ -72,7 +72,7 @@ pub(super) fn quake_world_progs_with(spawned: &str, rest: &str) -> Vec<u8> {
 
 /// The game's files a QuakeWorld server reads as it starts: the two models `SV_CheckModel`
 /// checks (QW-13.8), and nothing else.
-pub(super) fn checked_models() -> crate::ModelFiles {
+pub(crate) fn checked_models() -> crate::ModelFiles {
     Rc::new(|name: &str| {
         ["progs/player.mdl", "progs/eyes.mdl"]
             .contains(&name)
@@ -81,12 +81,12 @@ pub(super) fn checked_models() -> crate::ModelFiles {
 }
 
 /// A settled QuakeWorld world of the fixture map with `players` client slots.
-pub(super) fn settled(progs: &Progs<'_>, players: i32) -> World {
+pub(crate) fn settled(progs: &Progs<'_>, players: i32) -> World {
     settled_with(progs, players, checked_models(), LoadOptions::default())
 }
 
 /// [`settled`] reading the game's files from `files`, with `options` besides the slots.
-pub(super) fn settled_with(
+pub(crate) fn settled_with(
     progs: &Progs<'_>,
     players: i32,
     files: crate::ModelFiles,
