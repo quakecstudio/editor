@@ -5859,3 +5859,51 @@ groups:
     - The test passes after the fix
     verify:
     - The regression test runs in cargo xtask ci
+  - key: L-179
+    title: A Hexen II or QuakeWorld scenario plays over Quake's search path
+    labels:
+    - L5-commands
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - AGT-10
+    - QA-4
+    summary: |
+      `play_on_game` in `crates/qs-workbench/src/preview/scenario.rs` reads the game with `Vfs::new`, Quake's search path, whatever the module's game, where the preview's loader (`crates/qs-game/src/load.rs`) uses `Vfs::hexen2` and `Vfs::quake_world`. A Hexen II mod's `tests/start.scenario` (`map demo1`), tested with `quakec-ide test --game <Hexen II install>`, fails `ModifiedShareware`: Quake's registration check finds no `gfx/pop.lmp` in a full Hexen II install. Team Fortress 2.82's `quakeworld` module, chosen with `project.choose_module`, fails `scenario.run` with "QW TF must be run with a gamedir or sv_gamedir of \"fortress\"": QuakeWorld's `*gamedir` is not set. Both errors from the search path are printed with `{:?}`, so the first reads as a Rust variant's name, not the engine's sentence.
+
+      Found in play testing before the next release, round 5.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of fix/1346-playtest-round-4 at 089b0d24 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - a scenario reads the played game's search path as the preview's loader builds it for Quake, QuakeWorld and Hexen II, and its errors are the search path's own messages
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-180
+    title: Export fails for a project whose modules build the same file
+    labels:
+    - L5-commands
+    - area:release
+    - type:bug
+    size: S
+    reqs:
+    - QA-15
+    - LANG-3
+    summary: |
+      Team Fortress 2.82's modules `lan` and `internet` are alternative builds that both make `progs.dat`, and `quakeworld` and `lan-quakeworld` both make `qwprogs.dat`. `project.export` builds every module and fails "the zip cannot be written: two members are named \"fortress/progs.dat\"", also after `project.choose_module`. Export takes no module, so such a project cannot be exported at all.
+
+      Found in play testing before the next release, round 5.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of fix/1346-playtest-round-4 at 089b0d24 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - a project whose modules write the same file exports the module chosen, or the one a parameter names, and says which
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
