@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use qc_project::MemoryLoader;
+use qc_project::{FsLoader, MemoryLoader};
 use qs_commands::{Registry, Session};
 use qs_sim::scenario::{Check, Report};
 use serde_json::json;
@@ -18,7 +18,9 @@ use super::{
     scenario_verdict,
 };
 use crate::vm_run::tests::system_defs;
-use crate::{Config, Workbench, register};
+use crate::map_compile::tests::Context;
+use crate::preview::{Preview, PreviewConfig};
+use crate::{Config, OPEN_PROJECT, Workbench, register, register_preview};
 
 /// What a test project holds; the default has passing, failing and erroring tests, in the
 /// vanilla dialect with no project file.
@@ -353,10 +355,7 @@ fn a_scenario_report_is_a_verdict() {
 fn the_command_answers_the_same() {
     let (_, mut direct) = project("command-direct", &ProjectSpec::default());
     let expected = direct.run_tests(&RunTestsParams::default()).unwrap();
-    let (_, workbench) = project("command", &ProjectSpec::default());
-    let mut registry = Registry::new();
-    register(&mut registry).unwrap();
-    let mut session = Session::new(workbench, registry);
+    let (_, mut session) = on_disk("command", &ProjectSpec::default(), None);
     let answered: TestRun =
         serde_json::from_value(session.execute(RUN_TESTS, json!({})).unwrap()).unwrap();
     assert_eq!(answered.tests.len(), expected.tests.len());
@@ -383,4 +382,57 @@ fn the_command_answers_the_same() {
         }]
     );
     assert!(session.execute(RUN_TESTS, json!({ "x": 1 })).is_err());
+}
+
+/// A session over the project `spec` describes, written to a fresh directory for test `name`
+/// and open, with `game` the game folder Play reads from.
+fn on_disk(
+    name: &str,
+    spec: &ProjectSpec,
+    game: Option<PathBuf>,
+) -> (PathBuf, Session<Context>) {
+    let (root, _) = project(name, spec);
+    std::fs::write(root.join("progs.src"), "progs.dat\ncode.qc\n").unwrap();
+    std::fs::write(root.join("code.qc"), format!("{}{}", system_defs(), spec.code)).unwrap();
+    if let Some(manifest) = spec.manifest {
+        std::fs::write(root.join("quakec.toml"), manifest).unwrap();
+    }
+    let preview = Preview::new(PreviewConfig {
+        host: None,
+        app: PathBuf::from("/nowhere/app"),
+        game,
+        extra: Vec::new(),
+    });
+    let mut registry = Registry::new();
+    register(&mut registry).unwrap();
+    register_preview(&mut registry).unwrap();
+    let mut session = Session::new(
+        Context::new(Workbench::new(FsLoader, Config::default()), preview),
+        registry,
+    );
+    session
+        .execute(OPEN_PROJECT, json!({ "path": root }))
+        .unwrap();
+    (root, session)
+}
+
+// spec QCT-3.1: with no game named, project.test plays its scenarios over the game folder Play
+// reads from (L-161), not the first install found
+#[test]
+fn the_command_plays_over_the_game_play_reads() {
+    let spec = ProjectSpec {
+        code: String::new(),
+        scenarios: vec![("tests/start.scenario", "map start\nframes 1\n")],
+        manifest: None,
+    };
+    let chosen = std::env::temp_dir().join(format!("qs-workbench-chosen-{}", std::process::id()));
+    std::fs::create_dir_all(&chosen).unwrap();
+    let (_, mut session) = on_disk("chosen-game", &spec, Some(chosen.clone()));
+    let run: TestRun =
+        serde_json::from_value(session.execute(RUN_TESTS, json!({})).unwrap()).unwrap();
+    let message = run.tests[0].message.clone().unwrap_or_default();
+    assert!(
+        message.starts_with(&format!("{}: no Quake game here", chosen.display())),
+        "{message}"
+    );
 }

@@ -17,9 +17,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::preview::scenario::{engine_words, play_on_game};
-use crate::preview::{game_base, mod_folder, place_played, refuse_another_game};
+use crate::preview::{
+    HasPreview, game_base, mod_folder, place_played, refuse_another_game,
+};
 use crate::vm_run::VmRunParams;
-use crate::{HasWorkbench, ModuleBuilt, Workbench, WorkbenchError};
+use crate::{ModuleBuilt, Workbench, WorkbenchError};
 
 /// The id of the command that runs a project's tests.
 pub const RUN_TESTS: &str = "project.test";
@@ -37,7 +39,8 @@ pub struct RunTestsParams {
     /// Only the tests whose name contains this (QCT-1.3); every test when absent.
     #[serde(default)]
     pub filter: Option<String>,
-    /// The game folder scenario tests play over (QCT-3.1); the first install found when absent.
+    /// The game folder scenario tests play over (QCT-3.1); when absent, the one Play reads
+    /// from (`preview.choose_game`, the settings' `game.folder`), else the first install found.
     #[serde(default)]
     pub game: Option<PathBuf>,
 }
@@ -351,7 +354,7 @@ impl PlayedOver<'_> {
 /// `project.test`: builds the project and runs its tests.
 struct RunTests;
 
-impl<C: HasWorkbench + 'static> Command<C> for RunTests {
+impl<C: HasPreview + 'static> Command<C> for RunTests {
     const ID: &'static str = RUN_TESTS;
     const SUMMARY: &'static str = "Builds the open project and runs its tests: each test_ \
         function called alone in the VM over a mock engine, and each scenario under tests/ \
@@ -366,9 +369,15 @@ impl<C: HasWorkbench + 'static> Command<C> for RunTests {
         context: &mut C,
         params: RunTestsParams,
     ) -> Result<Outcome<TestRun, C>, TestRunError> {
-        Ok(Outcome::outside_history(
-            context.workbench().run_tests(&params)?,
-        ))
+        let (workbench, preview) = context.workbench_and_preview();
+        // L-161: the game Play reads from, so a test and Play agree on the game.
+        let params = RunTestsParams {
+            game: params
+                .game
+                .or_else(|| preview.game_folder().map(Path::to_path_buf)),
+            ..params
+        };
+        Ok(Outcome::outside_history(workbench.run_tests(&params)?))
     }
 }
 
@@ -377,7 +386,7 @@ impl<C: HasWorkbench + 'static> Command<C> for RunTests {
 /// # Errors
 ///
 /// [`RegisterError`] when its id is taken.
-pub(crate) fn register_tests<C: HasWorkbench + 'static>(
+pub(crate) fn register_tests<C: HasPreview + 'static>(
     registry: &mut Registry<C>,
 ) -> Result<(), RegisterError> {
     registry.register(RunTests)

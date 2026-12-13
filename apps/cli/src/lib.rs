@@ -449,20 +449,6 @@ impl Launch {
             },
             registry,
         );
-        let request = match request {
-            Request::Test { project, params } => {
-                let named = params
-                    .get("game")
-                    .and_then(Value::as_str)
-                    .map(PathBuf::from);
-                let mut params = params;
-                if let Some(fields) = params.as_object_mut() {
-                    fields.insert("game".to_owned(), json!(self.game(named)));
-                }
-                Request::Test { project, params }
-            }
-            other => other,
-        };
         match request.execute(&mut session, out) {
             Ok(exit) => exit,
             Err(error) => {

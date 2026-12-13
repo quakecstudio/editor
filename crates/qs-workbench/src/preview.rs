@@ -2989,6 +2989,7 @@ pub fn register_preview<C: HasPreview + 'static>(
     registry.register(ControlCommand::<PollControl>(core::marker::PhantomData))?;
     registry.register(ReloadCommand)?;
     registry.register(ScenarioRunCommand)?;
+    crate::testing::register_tests(registry)?;
     registry.register(GameCommand)?;
     registry.register(ChooseGameCommand)?;
     registry.register(CheckFilesCommand)?;

@@ -33,7 +33,6 @@ use crate::open_paths::register_open_paths;
 use crate::reference::register_reference;
 use crate::search::register_search;
 use crate::staged::register_staged;
-use crate::testing::register_tests;
 use crate::tools::register_tools;
 use crate::vm_run::register_vm;
 use crate::{
@@ -186,7 +185,6 @@ pub fn register<C: HasWorkbench + 'static>(
     register_map_logic(registry)?;
     register_open_paths(registry)?;
     register_search(registry)?;
-    register_tests(registry)?;
     register_checkpoints(registry)?;
     register_vm(registry)
 }
