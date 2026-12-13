@@ -3069,7 +3069,11 @@ impl<C: HasPreview + 'static> Command<C> for GameCommand {
     ) -> Result<Outcome<game_files::GameFiles, C>, PreviewError> {
         let (workbench, preview) = context.workbench_and_preview();
         let flavour = workbench.flavour();
-        let files = game_files::GameFiles::check(preview.game_folder(flavour.title()), flavour);
+        let files = game_files::GameFiles::check(
+            preview.game_folder(flavour.title()),
+            flavour,
+            workbench.host.project_base(),
+        );
         Ok(Outcome::outside_history(files))
     }
 }
@@ -3117,8 +3121,11 @@ impl<C: HasPreview + 'static> Command<C> for ChooseGameCommand {
             (Title::Quake, Flavour::Hexen2) => Flavour::Original,
             (Title::Quake, flavour) => flavour,
         };
-        let files = game_files::GameFiles::check(Some(&params.path), flavour);
-        if files.state.plays() {
+        let files =
+            game_files::GameFiles::check(Some(&params.path), flavour, workbench.host.project_base());
+        // A folder with the game is kept though it lacks the project's add-on (PRJ-2.14): the
+        // folder is every project's, and the answer names what this one needs.
+        if files.state.holds_game() {
             match flavour.title() {
                 Title::Quake => preview.config.game = Some(params.path),
                 Title::Hexen2 => preview.config.hexen2_game = Some(params.path),
