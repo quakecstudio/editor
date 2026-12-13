@@ -768,7 +768,8 @@ fn another_project_leaves_the_last_ones_files_behind() {
 
 // No spec statement: L-160: the project's files and its tree list its maps, tests, project
 // files and other text files beside the sources it compiles, but not its build folder's, a
-// hidden folder's or a file of another kind
+// hidden folder's or a file of another kind; nor, L-164, the map editor's backups, which are
+// no project map
 #[test]
 fn the_project_lists_its_maps_tests_and_project_files() {
     let root = std::env::temp_dir().join(format!("qs-wb-listed-{}", std::process::id()));
@@ -779,6 +780,7 @@ fn the_project_lists_its_maps_tests_and_project_files() {
         ("tests/start.scenario", "map room\n"),
         ("notes.txt", "to do\n"),
         ("build/mod/maps/room.map", "{\n}\n"),
+        ("maps/autosave/room.1.map", "{\n}\n"),
         (".git/HEAD.txt", "ref\n"),
         ("gfx/pop.lmp", "\0"),
     ] {
@@ -826,7 +828,8 @@ fn the_project_lists_its_maps_tests_and_project_files() {
         assert!(tree.contains(&name), "{name}: {tree:?}");
     }
     assert!(
-        !tree.contains(&"build") && !tree.contains(&"pop.lmp"),
+        !tree.contains(&"build") && !tree.contains(&"pop.lmp") && !tree.contains(&"autosave"),
         "{tree:?}"
     );
+    assert_eq!(session.context().project_maps(), [root.join("maps/room.map")]);
 }

@@ -23,8 +23,9 @@ pub const MAP_BACKUP: &str = "map.backup";
 pub const MAP_BACKUPS: &str = "map.backups";
 /// The id of `map.restore_backup`.
 pub const MAP_RESTORE_BACKUP: &str = "map.restore_backup";
-/// The folder beside a map its backups are written to.
-pub(crate) const BACKUP_FOLDER: &str = "autosave";
+/// The folder beside a map its backups are written to, which holds none of the project's own
+/// files.
+pub const BACKUP_FOLDER: &str = "autosave";
 /// How many backups of a map are kept, the oldest removed past it.
 pub(crate) const BACKUPS_KEPT: usize = 20;
 

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use qs_commands::params::{Offer, ValueSource};
 use qs_map_edit::MapProject;
+use qs_map_edit::backup::BACKUP_FOLDER;
 use qs_map_edit::textures::TextureSources;
 
 use crate::{HasWorkbench, Workbench};
@@ -43,7 +44,8 @@ impl<L: crate::Loader> Workbench<L> {
     }
 
     /// Every file under the open project's root that ends in one of `endings`, in path order,
-    /// but those of its build folder; none with no project.
+    /// but those of its build folder and of the map editor's backup folders (L-164); none with
+    /// no project.
     fn files_under_root(&self, endings: &[&str]) -> Vec<PathBuf> {
         let Some(root) = self.root() else {
             return Vec::new();
@@ -59,9 +61,11 @@ impl<L: crate::Loader> Workbench<L> {
             // and a folder named with a leading `.`, such as `.git`, is passed over.
             for entry in entries.flatten() {
                 let path = entry.path();
-                let hidden = entry.file_name().to_string_lossy().starts_with('.');
+                let name = entry.file_name();
+                let hidden = name.to_string_lossy().starts_with('.');
+                let skipped = hidden || path == build || name == BACKUP_FOLDER;
                 match entry.file_type() {
-                    Ok(kind) if kind.is_dir() && !hidden && path != build => dirs.push(path),
+                    Ok(kind) if kind.is_dir() && !skipped => dirs.push(path),
                     Ok(kind) if kind.is_file() && ends_in(&path, endings) => found.push(path),
                     Ok(_) | Err(_) => {}
                 }
