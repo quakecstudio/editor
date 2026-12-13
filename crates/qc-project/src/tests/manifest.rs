@@ -1131,7 +1131,7 @@ fn a_gmqcc_module_reads_its_settings_file() {
 }
 
 // spec PRJ-2.20: game takes quake, quakeworld and hexen2; any other value is an error naming
-// the three; without it the game is found (PRJ-3.6)
+// the three; without it the game is found (PRJ-3.9)
 #[test]
 fn the_game_key() {
     use qc_progs::Game;
@@ -1161,7 +1161,7 @@ fn the_game_key() {
     assert_eq!(project.stated_game(), None);
 }
 
-// spec PRJ-3.6, PRJ-3.7, QW-1.1: a project that names no game is QuakeWorld's when a module
+// spec PRJ-3.9, PRJ-3.7, QW-1.1: a project that names no game is QuakeWorld's when a module
 // declares qwprogs.dat, in any case, and its server program is then written as qwprogs.dat;
 // Hexen II's and Quake's as progs.dat; a stated game wins over the declared file
 #[test]

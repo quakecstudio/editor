@@ -670,14 +670,23 @@ fn the_module_chosen_is_the_one_played() {
     let dir = root("choose-module");
     let mut workbench = two_servers(&dir);
     let names = workbench.module_names();
-    let played =
-        |workbench: &mut Workbench<MemoryLoader>| workbench.built_program().unwrap().mod_name;
-    assert_eq!(played(&mut workbench), "lan");
+    let played = |workbench: &mut Workbench<MemoryLoader>| workbench.built_program().unwrap();
+    // PRJ-3.11: the game folder is the project's mod, whatever folder the module builds to.
+    let mod_name = dir.file_name().unwrap().to_str().unwrap().to_owned();
+    let first = played(&mut workbench);
+    assert_eq!(first.mod_name, mod_name);
+    assert_eq!(
+        first.progs,
+        dir.join("build").join(&mod_name).join("progs.dat")
+    );
     workbench.choose_module(Some(names[1].clone())).unwrap();
     assert_eq!(workbench.module(), Some(names[1].as_str()));
-    let lan = workbench.build().unwrap()[0].output.clone();
+    let built = workbench.build().unwrap();
+    let (lan, internet) = (built[0].output.clone(), built[1].output.clone());
     std::fs::remove_file(&lan).unwrap();
-    assert_eq!(played(&mut workbench), "internet");
+    std::fs::remove_file(&internet).unwrap();
+    assert_eq!(played(&mut workbench).mod_name, mod_name);
+    assert!(internet.exists(), "the module chosen was built");
     assert!(!lan.exists(), "the other module was not built");
     assert!(matches!(
         workbench.choose_module(Some("nope".to_owned())),

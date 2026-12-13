@@ -103,7 +103,7 @@ const VECTOR_SLOTS: usize = 3;
 
 impl VmRunParams {
     /// Runs `params.function` in the program `bytes`, read from `progs` as a program of `game`
-    /// (PRJ-3.6).
+    /// (PRJ-3.9).
     ///
     /// # Errors
     ///
@@ -202,7 +202,7 @@ impl<C: HasWorkbench + 'static> Command<C> for VmRunCommand {
             .ok_or(VmRunError::NothingBuilt)?;
         let bytes = std::fs::read(&built.output)
             .map_err(|e| VmRunError::Progs(format!("{}: {e}", built.output.display())))?;
-        let game = context.workbench().project_game();
+        let game = context.workbench().module_game(&built.name);
         refuse_another_game(&built.output, game).map_err(|e| VmRunError::Progs(e.to_string()))?;
         Ok(Outcome::outside_history(params.run(
             built.output,

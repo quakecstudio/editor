@@ -182,11 +182,7 @@ impl Location {
             .chain(breaks.map(|(at, _)| at.saturating_add(1)))
             .nth(usize::try_from(skip).unwrap_or(usize::MAX))
             .ok_or_else(|| Beyond::NoLine {
-                lines: text
-                    .iter()
-                    .filter(|&&b| b == b'\n')
-                    .count()
-                    .saturating_add(1),
+                lines: text.split(|&b| b == b'\n').count(),
             })?;
         let line = text.get(start..).unwrap_or_default();
         let line = line.split(|&b| b == b'\n').next().unwrap_or(line);

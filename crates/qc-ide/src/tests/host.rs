@@ -396,7 +396,7 @@ fn editing_a_gmqcc_settings_file_reads_the_project_again() {
     assert_eq!(codes(&mut host, "a.qc"), []);
 }
 
-// spec ENGT-3.15, PRJ-3.6: a QuakeWorld project's module is checked against QuakeWorld's table,
+// spec ENGT-3.15, PRJ-3.9: a QuakeWorld project's module is checked against QuakeWorld's table,
 // so multicast (#82) is no W0311 there, whether the project file names the game or the module
 // declares qwprogs.dat; a Quake project's is checked against its target's, which lacks it
 #[test]

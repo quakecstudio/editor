@@ -426,8 +426,13 @@ fn a_command_that_cannot_open_its_target_fails() {
         .execute(OPEN_PROJECT, json!({ "path": ROOT }))
         .unwrap_err();
     assert!(matches!(error, CommandError::Failed { .. }), "{error:?}");
+    // L-162: a line with no column is no place.
     let error = session
         .execute(OPEN_FILE, json!({ "path": "/p/defs.qc", "line": 3 }))
+        .unwrap_err();
+    assert!(error.to_string().contains("give the place"), "{error}");
+    let error = session
+        .execute(OPEN_FILE, json!({ "path": "/p/defs.qc", "row": 3 }))
         .unwrap_err();
     assert!(
         matches!(error, CommandError::InvalidParams { .. }),

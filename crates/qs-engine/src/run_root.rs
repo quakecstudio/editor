@@ -77,6 +77,14 @@ impl RunRoot {
 pub enum RunRootError {
     /// The mod's name is not a single folder name.
     BadModName(String),
+    /// The mod's name is the game's own folder's, `id1` or Hexen II's `data1`, in some letter
+    /// case, which the run root links to the install.
+    ModIsBaseGame {
+        /// The mod's name.
+        name: String,
+        /// The game's own folder.
+        base_game: &'static str,
+    },
     /// The mod's folder has the name of the add-on the project is built on, in some letter
     /// case, so one link in the run root would have to be both (PRJ-2.14).
     ModIsBase(String),
@@ -103,6 +111,11 @@ impl fmt::Display for RunRootError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::BadModName(name) => write!(f, "{name:?} is not a single folder name"),
+            Self::ModIsBaseGame { name, base_game } => write!(
+                f,
+                "the project's mod {name:?} is the game's own folder, {base_game}: give the mod \
+                 a folder of its own with quakec.toml's [project] mod"
+            ),
             Self::ModIsBase(name) => write!(
                 f,
                 "the mod's folder {name:?} has the name of the add-on the project is built on"
@@ -123,7 +136,10 @@ impl std::error::Error for RunRootError {
         match self {
             Self::Link(error) => Some(error),
             Self::Io { error, .. } => Some(error),
-            Self::BadModName(_) | Self::ModIsBase(_) | Self::NoBase { .. } => None,
+            Self::BadModName(_)
+            | Self::ModIsBaseGame { .. }
+            | Self::ModIsBase(_)
+            | Self::NoBase { .. } => None,
         }
     }
 }
@@ -161,10 +177,15 @@ pub fn prepare_run_root(
     let plain = !mod_name.is_empty()
         && mod_name != "."
         && mod_name != ".."
-        && !mod_name.eq_ignore_ascii_case(base_game)
         && !mod_name.contains(['/', '\\', ':']);
     if !plain {
         return Err(RunRootError::BadModName(mod_name.to_owned()));
+    }
+    if mod_name.eq_ignore_ascii_case(base_game) {
+        return Err(RunRootError::ModIsBaseGame {
+            name: mod_name.to_owned(),
+            base_game,
+        });
     }
     if built_on.is_some_and(|built_on| mod_name.eq_ignore_ascii_case(built_on)) {
         return Err(RunRootError::ModIsBase(mod_name.to_owned()));

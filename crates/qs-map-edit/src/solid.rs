@@ -149,13 +149,10 @@ impl BoxSize {
     /// origin (START-4.1), as id's `info_teleport_destination` is raised 27 units.
     #[must_use]
     pub fn of_class([min, max]: [[f32; 3]; 2], shift: Option<[f32; 3]>) -> Self {
-        let by = shift.unwrap_or_default();
+        let [dx, dy, dz] = shift.unwrap_or_default().map(f64::from);
         let moved = |corner: [f32; 3]| {
-            let mut at = [0.0; 3];
-            for ((out, c), d) in at.iter_mut().zip(corner).zip(by) {
-                *out = f64::from(c) + f64::from(d);
-            }
-            at
+            let [x, y, z] = corner.map(f64::from);
+            [x + dx, y + dy, z + dz]
         };
         Self([moved(min), moved(max)])
     }

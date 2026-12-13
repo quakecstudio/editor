@@ -396,7 +396,7 @@ fn the_mods_own_files_are_packed_when_given() {
     );
 }
 
-// spec PRJ-3.6: the export of a Hexen II project says it needs Hexen II, and its README says to
+// spec PRJ-3.9: the export of a Hexen II project says it needs Hexen II, and its README says to
 // unzip it beside data1
 #[test]
 fn a_hexen2_project_needs_hexen2() {

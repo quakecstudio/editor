@@ -15,7 +15,7 @@ use qs_engine::Flavour;
 
 use super::debug::StopReason;
 use super::{
-    PlayState, Preview, PreviewConfig, PreviewError, PreviewStatus, SelectedEntity, mod_folder,
+    PlayState, Preview, PreviewConfig, PreviewError, PreviewStatus, SelectedEntity,
     place_project_assets, place_project_map,
 };
 use crate::ids::{Edict, WatchIndex};
@@ -376,17 +376,53 @@ fn a_dry_runs_losses_are_what_would_reset() {
     assert_eq!(plain.on_loss, super::OnLoss::Reload);
 }
 
-// No spec statement: the program plays from `<project>/build/<mod>/`, which the run root links
+// spec PRJ-3.11: the program plays from the project's mod's folder, `<project>/build/<mod>/`,
+// which the run root links; one a module builds elsewhere is copied there with its line map under
+// the name its game's server loads, and a line map left there by another program is taken away
 #[test]
-fn the_mod_is_the_build_folder() {
-    let project = Path::new("/p");
+fn the_program_is_placed_in_the_mods_folder() {
+    let dir = std::env::temp_dir().join(format!("qs-wb-place-{}", std::process::id()));
+    let _ignored = std::fs::remove_dir_all(&dir);
+    let project = dir.join("p");
+    let in_place = project.join("build/fortress/progs.dat");
+    std::fs::create_dir_all(in_place.parent().unwrap()).unwrap();
+    std::fs::write(&in_place, b"quake").unwrap();
     assert_eq!(
-        mod_folder(project, Path::new("/p/build/ember/progs.dat")),
-        Some("ember".to_owned())
+        super::place_program(&project, "fortress", &in_place, qc_progs::Game::Quake).unwrap(),
+        in_place
     );
-    assert_eq!(mod_folder(project, Path::new("/p/out/progs.dat")), None);
-    assert_eq!(mod_folder(project, Path::new("/p/build/progs.dat")), None);
-    assert_eq!(mod_folder(project, Path::new("progs.dat")), None);
+    let qw = project.join("build/lan-quakeworld/qwprogs.dat");
+    std::fs::create_dir_all(qw.parent().unwrap()).unwrap();
+    std::fs::write(&qw, b"quakeworld").unwrap();
+    std::fs::write(qw.with_extension("lno"), b"lines").unwrap();
+    let placed =
+        super::place_program(&project, "fortress", &qw, qc_progs::Game::QuakeWorld).unwrap();
+    assert_eq!(placed, project.join("build/fortress/qwprogs.dat"));
+    assert_eq!(std::fs::read(&placed).unwrap(), b"quakeworld");
+    assert_eq!(
+        std::fs::read(placed.with_extension("lno")).unwrap(),
+        b"lines"
+    );
+    let lan = project.join("build/lan/progs.dat");
+    std::fs::create_dir_all(lan.parent().unwrap()).unwrap();
+    std::fs::write(&lan, b"lan").unwrap();
+    std::fs::write(project.join("build/fortress/progs.lno"), b"stale").unwrap();
+    let placed = super::place_program(&project, "fortress", &lan, qc_progs::Game::Quake).unwrap();
+    assert_eq!(placed, project.join("build/fortress/progs.dat"));
+    assert_eq!(std::fs::read(&placed).unwrap(), b"lan");
+    assert!(
+        !placed.with_extension("lno").exists(),
+        "not this program's lines"
+    );
+    let missing = super::place_program(
+        &project,
+        "fortress",
+        &dir.join("none.dat"),
+        qc_progs::Game::Quake,
+    )
+    .unwrap_err();
+    assert!(missing.to_string().contains("none.dat"), "{missing}");
+    let _ignored = std::fs::remove_dir_all(&dir);
 }
 
 // No spec statement: fields are edited only while paused, on a field the selected edict has,

@@ -79,6 +79,17 @@ struct Output {
     path: PathBuf,
     base: PathBuf,
     named: Dialect,
+    game: GameSource,
+}
+
+/// Where a project module's game comes from (PRJ-3.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GameSource {
+    /// The project's files: its `game`, a module's output or its sources; or its first server
+    /// module's, for a client or menu module.
+    Stated,
+    /// Its built program's header, read again after each build.
+    Built,
 }
 
 /// One project module as the build compiles it: its name, where its program goes, its
@@ -233,11 +244,10 @@ pub struct AnalysisHost<L> {
     mod_files: ModFiles,
     /// The GMQCC settings files the project's modules look for or read (PRJ-2.19).
     settings_files: Vec<PathBuf>,
-    /// The game the open project's files say it is for (PRJ-3.6), when they say.
-    stated_game: Option<Game>,
-    /// The game the open project is for (PRJ-3.6): its stated game, else its built server
-    /// program's, else Quake.
+    /// The game the open project is for (PRJ-3.9): its first server module's, else Quake.
     game: Game,
+    /// The folder name of the open project's mod (PRJ-2.3), none with no project.
+    mod_name: Option<String>,
 }
 
 /// What a project's `quakec.toml` gives for the files a mod ships beside its programs.
@@ -289,51 +299,90 @@ impl<L: Loader> AnalysisHost<L> {
             base: None,
             mod_files: ModFiles::default(),
             settings_files: Vec::new(),
-            stated_game: None,
             game: Game::default(),
+            mod_name: None,
         }
     }
 
-    /// The game the open project is for (PRJ-3.6): the one its files name, else the one its
-    /// built server program's header names, else Quake; Quake with no project.
+    /// The game the open project is for (PRJ-3.9): its first server module's, which the game
+    /// folder it is played over is found for; Quake with no project.
     #[must_use]
     pub const fn game(&self) -> Game {
         self.game
     }
 
-    /// Reads the game again from the project's built server program when its files name none
-    /// (PRJ-3.6), as after a build wrote it; a game that changed reads the project again, so
+    /// The single folder name of the open project's mod (PRJ-2.3, ADR-0008), which its game is
+    /// played from; none with no project.
+    #[must_use]
+    pub fn project_mod(&self) -> Option<&str> {
+        self.mod_name.as_deref()
+    }
+
+    /// Reads each server module's game again from its built program when its files name none
+    /// (PRJ-3.9), as after a build wrote it; a game that changed reads the project again, so
     /// each module is checked against its game's engine (ENGT-3.15).
     ///
     /// # Errors
     ///
     /// As [`AnalysisHost::open`], when the project is read again.
     pub fn refresh_game(&mut self) -> Result<(), ProjectError> {
-        if self.stated_game.is_some() {
-            return Ok(());
-        }
-        let outputs: Vec<PathBuf> = self
+        let built: Vec<(PathBuf, Game)> = self
             .modules
             .iter()
             .filter(|state| state.kind == ModuleKind::Ssqc)
-            .filter_map(|state| state.output.as_ref().map(|output| output.path.clone()))
+            .filter_map(|state| {
+                let output = state.output.as_ref()?;
+                (output.game == GameSource::Built)
+                    .then(|| (output.path.clone(), state.engine.game()))
+            })
             .collect();
-        let built = self.built_game(&outputs).unwrap_or_default();
-        if built == self.game {
-            return Ok(());
+        let changed = built
+            .iter()
+            .any(|(path, game)| self.built_game(path).is_some_and(|built| built != *game));
+        if changed {
+            self.read_again(Keep::OnError)
+        } else {
+            Ok(())
         }
-        self.read_again(Keep::OnError)
     }
 
-    /// The game the first of the server programs `outputs` that is built was built for, from
-    /// its header (PRJ-3.6).
-    fn built_game(&mut self, outputs: &[PathBuf]) -> Option<Game> {
-        outputs.iter().find_map(|path| {
-            self.loader
-                .load(path)
-                .ok()
-                .and_then(|bytes| Game::of_program(&bytes))
-        })
+    /// The game the server program at `output` was built for, from its header (PRJ-3.9); none
+    /// before it is built.
+    fn built_game(&mut self, output: &Path) -> Option<Game> {
+        self.loader
+            .load(output)
+            .ok()
+            .and_then(|bytes| Game::of_program(&bytes))
+    }
+
+    /// The game of each of `project`'s modules, in order, and where each came from (PRJ-3.9):
+    /// the project's `game`; else the module's own files' (`Module::stated_game`); else, for a
+    /// server module, its built program's header; else the first server module's game, and
+    /// Quake when that is none either.
+    fn module_games(&mut self, project: &Project) -> Vec<(Game, GameSource)> {
+        let own: Vec<(Option<Game>, GameSource)> = project
+            .modules
+            .iter()
+            .map(
+                |module| match project.game.or_else(|| module.stated_game()) {
+                    Some(game) => (Some(game), GameSource::Stated),
+                    None => match module.kind {
+                        ModuleKind::Ssqc => (self.built_game(&module.output), GameSource::Built),
+                        ModuleKind::Csqc | ModuleKind::Menuqc => (None, GameSource::Stated),
+                    },
+                },
+            )
+            .collect();
+        let first = project
+            .modules
+            .iter()
+            .zip(&own)
+            .find(|(module, _)| module.kind == ModuleKind::Ssqc)
+            .and_then(|(_, (game, _))| *game)
+            .unwrap_or_default();
+        own.into_iter()
+            .map(|(game, source)| (game.unwrap_or(first), source))
+            .collect()
     }
 
     /// What the open project's file gives for the mod's own files (PRJ-2.15, PRJ-2.16); empty
@@ -430,18 +479,15 @@ impl<L: Loader> AnalysisHost<L> {
         self.settings_files.clear();
         let result = match opened {
             Ok(Some((project, manifest_text))) => {
-                self.stated_game = project.stated_game();
-                let outputs: Vec<PathBuf> = project
+                let games = self.module_games(&project);
+                self.game = project
                     .modules
                     .iter()
-                    .filter(|module| module.kind == ModuleKind::Ssqc)
-                    .map(|module| module.output.clone())
-                    .collect();
-                self.game = match self.stated_game {
-                    Some(game) => game,
-                    None => self.built_game(&outputs).unwrap_or_default(),
-                };
-                self.add_project(&project, &mut old);
+                    .zip(&games)
+                    .find(|(module, _)| module.kind == ModuleKind::Ssqc)
+                    .map_or_else(Game::default, |(_, (game, _))| *game);
+                self.add_project(&project, &games, &mut old);
+                self.mod_name = Some(project.mod_name.clone());
                 self.settings_files = project
                     .modules
                     .iter()
@@ -459,15 +505,15 @@ impl<L: Loader> AnalysisHost<L> {
             Ok(None) => {
                 self.base = None;
                 self.mod_files = ModFiles::default();
-                self.stated_game = None;
                 self.game = Game::default();
+                self.mod_name = None;
                 Ok(())
             }
             Err(err) => {
                 self.base = None;
                 self.mod_files = ModFiles::default();
-                self.stated_game = None;
                 self.game = Game::default();
+                self.mod_name = None;
                 Err(err)
             }
         };
@@ -485,11 +531,16 @@ impl<L: Loader> AnalysisHost<L> {
 
     /// Adds a module for each of `project`'s modules, taking from `old` the state of a module
     /// that is the same.
-    fn add_project(&mut self, project: &Project, old: &mut Vec<ModuleState>) {
+    fn add_project(
+        &mut self,
+        project: &Project,
+        games: &[(Game, GameSource)],
+        old: &mut Vec<ModuleState>,
+    ) {
         // A project file says the dialect and the target, its defaults when it names neither;
         // the editor's say them only for a project with none.
         let bare = project.manifest.is_none();
-        for module in &project.modules {
+        for (module, &(game, source)) in project.modules.iter().zip(games) {
             let dialect = match self.config.dialect {
                 Some(dialect) if bare => dialect,
                 Some(_) | None => module.dialect,
@@ -505,7 +556,7 @@ impl<L: Loader> AnalysisHost<L> {
                 .map(|f| normalize(&f.path))
                 .collect();
             let input = ModuleInput::from_module(module);
-            let engine = Engine::of(target, self.game);
+            let engine = Engine::of(target, game);
             let same = old.iter().position(|m| {
                 m.origin == Origin::Project
                     && m.kind == module.kind
@@ -522,7 +573,7 @@ impl<L: Loader> AnalysisHost<L> {
                     state
                 }
                 None => {
-                    self.module_state(module.kind, dialect, target, files, input, Origin::Project)
+                    self.module_state(module.kind, dialect, engine, files, input, Origin::Project)
                 }
             };
             state
@@ -533,6 +584,7 @@ impl<L: Loader> AnalysisHost<L> {
                 path: module.output.clone(),
                 base: module.src.parent().map_or_else(PathBuf::new, normalize),
                 named: dialect,
+                game: source,
             });
             self.modules.push(state);
         }
@@ -550,10 +602,11 @@ impl<L: Loader> AnalysisHost<L> {
             compiled: vec![FileId::new(0)],
             ..ModuleInput::default()
         };
+        let engine = Engine::of(target, self.game);
         let state = self.module_state(
             ModuleKind::Ssqc,
             dialect,
-            target,
+            engine,
             vec![path],
             input,
             Origin::Unlisted,
@@ -584,7 +637,7 @@ impl<L: Loader> AnalysisHost<L> {
         &mut self,
         kind: ModuleKind,
         dialect: Dialect,
-        target: Target,
+        engine: Engine,
         files: Vec<PathBuf>,
         input: ModuleInput,
         origin: Origin,
@@ -603,7 +656,7 @@ impl<L: Loader> AnalysisHost<L> {
         }
         ModuleState {
             kind,
-            engine: Engine::of(target, self.game),
+            engine,
             dialect: dialect.into(),
             files,
             input,
