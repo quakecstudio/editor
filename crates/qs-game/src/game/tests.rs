@@ -2035,7 +2035,7 @@ fn a_failed_spawn_stops_the_server_not_the_host() {
 // spec PHYS-13.14: with no server the host runs only the console's buffer: a `wait` holds the
 // rest to the next frame, which runs it with no server frame; `save` is refused; and the next
 // level, which has a server, is not paused by the failure before it
-// spec H2-27.14: `disconnect` and a start at the menu leave the host the same way
+// spec H2-27.15: `disconnect` and a start at the menu leave the host the same way
 #[test]
 fn with_no_server_only_the_console_runs() {
     let (mut host, _) = game();
@@ -2128,7 +2128,7 @@ fn with_no_server_the_level_commands_are_refused() {
 
 // spec PHYS-13.15: `map` takes the keys from the console and the menu, a level change does
 // not, and Hexen II's `load` does where Quake's does not
-// spec H2-27.14: Hexen II's `Host_Loadgame_f` removes the console or the menu
+// spec H2-27.15: Hexen II's `Host_Loadgame_f` removes the console or the menu
 #[test]
 fn map_takes_the_keys_from_the_console() {
     let (mut host, _) = game();

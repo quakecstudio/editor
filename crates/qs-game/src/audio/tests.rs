@@ -479,7 +479,7 @@ fn extmusic_off_plays_no_file_but_one_named_whole() {
     assert!(cd.music.playing());
 }
 
-// spec H2-27.14: `CL_Disconnect` stops every sound, the song and the CD
+// spec H2-27.15: `CL_Disconnect` stops every sound, the song and the CD
 #[test]
 fn disconnecting_stops_the_music() {
     let mut cd = music_under(BgmType::Cd);

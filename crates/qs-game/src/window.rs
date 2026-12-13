@@ -438,7 +438,7 @@ impl Viewer {
         if !plaque_waits {
             self.client_commands();
         }
-        // PHYS-13.14, H2-27.14: with no server the console is forced up, `con_forcedup`, and
+        // PHYS-13.14, H2-27.15: with no server the console is forced up, `con_forcedup`, and
         // the game's keys type in it, as `Key_Event` sends a console key with
         // "`key_dest == key_game && (!con_forcedup || !consolekeys[key])`"; not under an
         // intermission that hides it.
@@ -496,7 +496,7 @@ impl Viewer {
             f64::from(seconds)
         };
         let read = if self.connection() == Connection::Disconnected {
-            // H2-27.14: with no server the client reads nothing.
+            // H2-27.15: with no server the client reads nothing.
             Ok(Vec::new())
         } else if match self.client.game_state() {
             GameState::QuakeWorld(_) => true,
@@ -1249,7 +1249,7 @@ impl Viewer {
         settings
     }
 
-    /// `cls.state`'s connection: none while the host runs no server (PHYS-13.14, H2-27.14).
+    /// `cls.state`'s connection: none while the host runs no server (PHYS-13.14, H2-27.15).
     fn connection(&self) -> Connection {
         match self.game.server() {
             Server::Active => Connection::Connected,
@@ -1258,7 +1258,7 @@ impl Viewer {
     }
 
     /// `con_forcedup`: the console forced up over the whole screen while the host runs no
-    /// server, "`!cl.worldmodel || cls.signon != SIGNONS`" (CON-3.1, H2-27.14).
+    /// server, "`!cl.worldmodel || cls.signon != SIGNONS`" (CON-3.1, H2-27.15).
     fn console_hold(&self) -> ConsoleHold {
         match self.connection() {
             Connection::Connected => ConsoleHold::Sliding,
@@ -1266,7 +1266,7 @@ impl Viewer {
         }
     }
 
-    /// `CL_Disconnect_f` (H2-27.14): every sound and the music stopped, the demos
+    /// `CL_Disconnect_f` (H2-27.15): every sound and the music stopped, the demos
     /// `CL_Disconnect` stops, and the server shut down.
     fn disconnect(&mut self) {
         self.demo_command(&ClientCommand::Disconnect);

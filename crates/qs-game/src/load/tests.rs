@@ -313,7 +313,7 @@ fn the_save_directory_is_the_games_base_directory() {
     assert_eq!(pack.hexen2_save_dir("s0"), Path::new("/g/portals/s0"));
 }
 
-// spec H2-27.14: with no map given, Hexen II opens at its menu over demo1, with no level
+// spec H2-27.15: with no map given, Hexen II opens at its menu over demo1, with no level
 // running; Quake starts `start`; a map given is entered under either
 #[test]
 fn the_first_level_follows_the_game_and_the_map_given() {
@@ -333,7 +333,7 @@ fn the_first_level_follows_the_game_and_the_map_given() {
     );
 }
 
-// spec H2-27.14: a headless Hexen II host, with no menu to pick a class from, starts demo1 as
+// spec H2-27.15: a headless Hexen II host, with no menu to pick a class from, starts demo1 as
 // a new game when no map is given
 #[test]
 fn a_headless_hexen2_host_with_no_map_starts_demo1() {

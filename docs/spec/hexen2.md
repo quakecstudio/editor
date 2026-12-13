@@ -2923,7 +2923,7 @@ what they do not mention is Quake's.
   "preview host" in white, each centred, where uHexen2 names its own version and port.
 - **H2-27.11** **Withdrawn** (L-189): it opened Hexen II at its menu with no level when no map
   was given, headless too, where no class can be picked and the game never starts. Replaced by
-  H2-27.14.
+  H2-27.15.
 - **H2-27.12** The menus are drawn from the screen's top: `M_DrawTransPic`, `M_DrawPic` and
   `M_DrawTransPicCropped` place a picture at "`x + ((vid.width - 320)>>1), y`", centring the
   320 columns across and leaving `y` as it is, and `M_DrawCharacter` and `M_DrawBigString`
@@ -2942,7 +2942,7 @@ what they do not mention is Quake's.
   draws the GL build's, Hexen II's look (Justin, 2026-12-11: uHexen2's GL build is the
   reference players expect). Source:
   `engine/h2shared/gl_draw.c` and `engine/h2shared/draw.c` (`Draw_FadeScreen`).
-- **H2-27.14** `disconnect` is `CL_Disconnect`: it stops the sounds, the music and the CD
+- **H2-27.15** `disconnect` is `CL_Disconnect`: it stops the sounds, the music and the CD
   ("`S_StopAllSounds (true); BGM_Stop(); CDAudio_Stop();`"), stops a playing demo, or else a
   recording, and shuts the level down, the host running on with no level. With no level the
   console is down over the whole screen (`con_forcedup = !cl.worldmodel || cls.signon !=

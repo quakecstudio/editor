@@ -1232,7 +1232,7 @@ fn a_hexen2_project_plays_over_data1() {
     assert!(spec.run_root.path.join("data1").exists());
     assert!(!spec.run_root.path.join("id1").exists());
 
-    // spec H2-27.14: with no map and a window, Play says Hexen II is at its menu, no level
+    // spec H2-27.15: with no map and a window, Play says Hexen II is at its menu, no level
     // running
     let (played, _, status) = play_on(&dir, None, None);
     played.unwrap();

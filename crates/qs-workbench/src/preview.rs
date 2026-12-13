@@ -1057,7 +1057,7 @@ impl Preview {
             );
         }
         self.dock.1 = None;
-        // H2-27.14: Hexen II with no map and a window opens at its menu, no level running.
+        // H2-27.15: Hexen II with no map and a window opens at its menu, no level running.
         let at_menu = plays == Game::Hexen2
             && map.is_none()
             && !extra.iter().any(|word| word == LaunchSpec::HEADLESS);
