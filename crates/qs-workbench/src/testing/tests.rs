@@ -448,6 +448,7 @@ fn on_disk(name: &str, spec: &ProjectSpec, game: Option<PathBuf>) -> (PathBuf, S
         host: None,
         app: PathBuf::from("/nowhere/app"),
         game,
+        hexen2_game: None,
         extra: Vec::new(),
     });
     let mut registry = Registry::new();

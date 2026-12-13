@@ -531,6 +531,7 @@ fn a_play_starts_the_game_in_the_apps_own_window_when_it_shows_it() {
         host: Some(dir.join("no-host")),
         app: PathBuf::from("/nowhere/app"),
         game: Some(game.clone()),
+        hexen2_game: None,
         extra: vec!["--nosound".to_owned()],
     };
     let mut workbench = Workbench::new(FsLoader, Config::default());
@@ -757,6 +758,7 @@ fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
         host: Some(dir.join("no-host")),
         app: PathBuf::from("/nowhere/app"),
         game: Some(game),
+        hexen2_game: None,
         extra: Vec::new(),
     };
     let preview = Preview::with_embedded(config, window);
@@ -882,6 +884,7 @@ fn a_precached_file_the_game_lacks_is_warned_and_named_when_play_fails() {
                 host: Some(dir.join("no-host")),
                 app: PathBuf::from("/nowhere/app"),
                 game: Some(game.clone()),
+                hexen2_game: None,
                 extra: Vec::new(),
             },
             Box::new(Stops(why.to_owned())),
@@ -984,6 +987,7 @@ fn play_module(
         host: None,
         app: PathBuf::from("/nowhere/app"),
         game: Some(dir.join("game")),
+        hexen2_game: None,
         extra: Vec::new(),
     };
     let window = Box::new(Window {
@@ -1139,7 +1143,9 @@ fn a_program_built_for_another_game_is_not_played() {
 }
 
 // spec PRJ-3.9, H2-9.1: a Hexen II project plays as Hexen II over a folder with data1, linked as
-// data1 in its run root, and a folder with only Quake's id1 is no game for it
+// data1 in its run root
+// spec PRJ-3.14: a folder with only Quake's id1 is Quake's install, never Hexen II's: a Hexen II
+// project then plays over a Hexen II install found on the machine, or says none was found
 #[test]
 fn a_hexen2_project_plays_over_data1() {
     let dir = game_project("h2", "", "progs.dat", Some("hexen2"), "data1");
@@ -1152,20 +1158,24 @@ fn a_hexen2_project_plays_over_data1() {
 
     let quake_only = game_project("h2-on-quake", "", "progs.dat", Some("hexen2"), "id1");
     let (played, spec) = play_project(&quake_only);
-    let error = played.unwrap_err();
-    assert!(
-        matches!(
-            &error,
-            PreviewError::NoGame {
-                title: qs_install::Title::Hexen2,
-                ..
-            }
-        ),
-        "{error}"
-    );
-    assert!(
-        error.to_string().ends_with("no Hexen II game here"),
-        "{error}"
-    );
-    assert!(spec.is_none());
+    match played {
+        Ok(()) => {
+            let spec = spec.unwrap();
+            assert!(spec.run_root.path.join("data1").exists());
+            assert!(!spec.run_root.path.join("id1").exists());
+        }
+        Err(error) => {
+            assert!(
+                matches!(
+                    &error,
+                    PreviewError::NoGame {
+                        folder: None,
+                        title: qs_install::Title::Hexen2,
+                    }
+                ),
+                "{error}"
+            );
+            assert!(spec.is_none());
+        }
+    }
 }

@@ -256,6 +256,7 @@ fn the_engine_commands_need_a_running_game() {
             host: None,
             app: Path::new("/nowhere/app").to_path_buf(),
             game: None,
+            hexen2_game: None,
             extra: Vec::new(),
         }),
     };
@@ -309,6 +310,7 @@ fn a_breakpoint_on_a_line_with_no_statement_is_refused() {
             host: None,
             app: Path::new("/nowhere/app").to_path_buf(),
             game: None,
+            hexen2_game: None,
             extra: Vec::new(),
         }),
     };

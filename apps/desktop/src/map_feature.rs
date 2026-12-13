@@ -171,7 +171,7 @@ impl MapFeature {
         if path == self.map_opened {
             // The world named other WADs, or another game was chosen (P6-10).
             let context = commands.session().context();
-            let chosen = context.preview.game_folder();
+            let chosen = context.preview.game_folder(context.preview.title());
             if context
                 .workbench
                 .map()
@@ -210,7 +210,7 @@ impl MapFeature {
             document,
             context.workbench.root(),
             game.as_deref(),
-            context.preview.game_folder(),
+            context.preview.game_folder(context.preview.title()),
         );
         self.map_editor.set_texture_sources(sources);
         let root = commands

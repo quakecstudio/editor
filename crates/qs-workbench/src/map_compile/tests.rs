@@ -38,6 +38,11 @@ impl Context {
     pub(crate) const fn new(workbench: Workbench<FsLoader>, preview: Preview) -> Self {
         Self { workbench, preview }
     }
+
+    /// Its preview.
+    pub(crate) const fn preview(&self) -> &Preview {
+        &self.preview
+    }
 }
 
 impl crate::HasMap for Context {
@@ -87,6 +92,7 @@ fn open_with_game(path: &Path, game: Option<PathBuf>) -> Commands<Context> {
             host: None,
             app: Path::new("/nowhere/app").to_path_buf(),
             game,
+            hexen2_game: None,
             extra: Vec::new(),
         }),
     };
@@ -293,6 +299,7 @@ fn only_an_open_map_source_compiles() {
             host: None,
             app: Path::new("/nowhere/app").to_path_buf(),
             game: None,
+            hexen2_game: None,
             extra: Vec::new(),
         }),
     };

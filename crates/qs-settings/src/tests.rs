@@ -596,6 +596,7 @@ fn settings_commands_change_the_files_and_undo() {
             "appearance.theme",
             "log.filter",
             "game.folder",
+            "game.hexen2_folder",
             "game.module",
             "agent.profile",
             "agent.tool_permissions",
@@ -884,15 +885,21 @@ proptest! {
         theme in theme(),
         filter in proptest::option::of(".*"),
         folder in proptest::option::of("[A-Za-z0-9 _./-]{1,40}"),
+        hexen2_folder in proptest::option::of("[A-Za-z0-9 _./-]{1,40}"),
         module in proptest::option::of(".*"),
     ) {
         let dir = TempDir::new("round-trip");
         let (path, _, mut store) = store(&dir, &StoreSpec::default());
         let folder = folder.map(std::path::PathBuf::from);
+        let hexen2_folder = hexen2_folder.map(std::path::PathBuf::from);
         let file = SettingsFile {
             appearance: crate::Appearance { theme },
             log: crate::Log { filter: filter.clone() },
-            game: crate::Game { folder: folder.clone(), module: module.clone() },
+            game: crate::Game {
+                folder: folder.clone(),
+                hexen2_folder: hexen2_folder.clone(),
+                module: module.clone(),
+            },
             editor: crate::Editor::default(),
             agent: crate::Agent::default(),
             updates: crate::Updates::default(),
@@ -906,6 +913,13 @@ proptest! {
                 Scope::User,
                 Setting::GameFolder,
                 folder.map(|f| serde_json::to_value(f).unwrap()),
+            )
+            .unwrap();
+        store
+            .put(
+                Scope::User,
+                Setting::Hexen2Folder,
+                hexen2_folder.map(|f| serde_json::to_value(f).unwrap()),
             )
             .unwrap();
         store.put(Scope::User, Setting::GameModule, module.map(Value::from)).unwrap();

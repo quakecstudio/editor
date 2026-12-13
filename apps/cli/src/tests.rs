@@ -191,7 +191,7 @@ fn each_command_line_is_read() {
         parse(&args(&["test"])).unwrap(),
         Request::Test {
             project: open(".", None),
-            params: serde_json::json!({ "filter": null, "game": null }),
+            params: serde_json::json!({ "filter": null, "game": null, "module": null }),
         }
     );
 }
@@ -733,15 +733,19 @@ fn new_refuses_a_copy_without_the_pinned_files() {
 #[test]
 fn the_servers_own_game_is_headless() {
     let game = PathBuf::from("/games/quake");
-    let config = super::own_preview(Some(game.clone()));
+    let config = super::own_preview(super::GameFolders {
+        game: Some(game.clone()),
+        hexen2_game: None,
+    });
     assert!(
         config.extra.iter().any(|flag| flag == "--headless"),
         "{:?}",
         config.extra
     );
     assert_eq!(config.game, Some(game));
+    assert_eq!(config.hexen2_game, None);
     assert!(
-        super::own_preview(None)
+        super::own_preview(super::GameFolders::default())
             .extra
             .iter()
             .any(|flag| flag == "--headless")
@@ -840,23 +844,33 @@ fn msvcstyle_problems_are_printed_in_msvcs_form() {
 
 // No spec statement: L-133: the game folder is the one --game names, else QS_GAME_DIR's, else
 // the one chosen in the app
+// spec PRJ-3.14: a folder named stands for every title; with none named, Quake's and Hexen II's
+// chosen in the app are each their own title's
 #[test]
 fn the_game_is_named_then_the_variable_then_the_saved_folder() {
     let launch = Launch {
         game_dir_var: Some(PathBuf::from("/var-game")),
         saved_game: Some(PathBuf::from("/saved-game")),
+        saved_hexen2_game: Some(PathBuf::from("/saved-hexen2")),
     };
-    assert_eq!(
-        launch.game(Some(PathBuf::from("/named"))),
-        Some(PathBuf::from("/named"))
-    );
-    assert_eq!(launch.game(None), Some(PathBuf::from("/var-game")));
+    let only = |folder: &str| super::GameFolders {
+        game: Some(PathBuf::from(folder)),
+        hexen2_game: None,
+    };
+    assert_eq!(launch.game(Some(PathBuf::from("/named"))), only("/named"));
+    assert_eq!(launch.game(None), only("/var-game"));
     let saved = Launch {
         game_dir_var: None,
         ..launch
     };
-    assert_eq!(saved.game(None), Some(PathBuf::from("/saved-game")));
-    assert_eq!(Launch::default().game(None), None);
+    assert_eq!(
+        saved.game(None),
+        super::GameFolders {
+            game: Some(PathBuf::from("/saved-game")),
+            hexen2_game: Some(PathBuf::from("/saved-hexen2")),
+        }
+    );
+    assert_eq!(Launch::default().game(None), super::GameFolders::default());
 }
 
 /// Runs `list` with the game folder `saved` chosen in the app, `input` as `mcp`'s messages:
@@ -865,6 +879,7 @@ fn with_saved(list: &[&str], saved: &Path, input: &str) -> (Exit, String, String
     let launch = Launch {
         game_dir_var: None,
         saved_game: Some(saved.to_path_buf()),
+        saved_hexen2_game: None,
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let exit = launch.run_with_input(&args(list), FsLoader, input.as_bytes(), &mut out, &mut err);

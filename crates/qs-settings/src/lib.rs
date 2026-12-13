@@ -119,6 +119,9 @@ pub enum Setting {
     /// `game.folder`.
     #[serde(rename = "game.folder")]
     GameFolder,
+    /// `game.hexen2_folder`.
+    #[serde(rename = "game.hexen2_folder")]
+    Hexen2Folder,
     /// `game.module`.
     #[serde(rename = "game.module")]
     GameModule,
@@ -144,10 +147,11 @@ pub enum Setting {
 
 impl Setting {
     /// Every setting, in the order the reference lists them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Theme,
         Self::LogFilter,
         Self::GameFolder,
+        Self::Hexen2Folder,
         Self::GameModule,
         Self::AgentProfile,
         Self::ToolPermissions,
@@ -164,6 +168,7 @@ impl Setting {
             Self::Theme => "appearance.theme",
             Self::LogFilter => "log.filter",
             Self::GameFolder => "game.folder",
+            Self::Hexen2Folder => "game.hexen2_folder",
             Self::GameModule => "game.module",
             Self::AgentProfile => "agent.profile",
             Self::ToolPermissions => "agent.tool_permissions",
@@ -180,6 +185,7 @@ impl Setting {
             Self::Theme => ("appearance", "theme"),
             Self::LogFilter => ("log", "filter"),
             Self::GameFolder => ("game", "folder"),
+            Self::Hexen2Folder => ("game", "hexen2_folder"),
             Self::GameModule => ("game", "module"),
             Self::AgentProfile => ("agent", "profile"),
             Self::ToolPermissions => ("agent", "tool_permissions"),
@@ -204,9 +210,13 @@ impl Setting {
                  `info,qc_sema=debug`); `RUST_LOG` wins when it is set."
             }
             Self::GameFolder => {
-                "The folder Play reads the game from, in place, as the Quake files guide \
-                 chose it; the first install found when unset. A folder that no longer holds a \
-                 game is not used (P3-44)."
+                "The folder Play reads Quake from, the original, the rerelease and QuakeWorld, \
+                 in place, as the Quake files guide chose it; the first Quake install found when \
+                 unset. A folder that no longer holds the game is not used (P3-44, PRJ-3.14)."
+            }
+            Self::Hexen2Folder => {
+                "The folder Play reads Hexen II from, in place, as choosing a Hexen II install \
+                 set it; the first Hexen II install found when unset (PRJ-3.14)."
             }
             Self::GameModule => {
                 "The module Play builds and runs, by its name, in a project of several (L-152): \
@@ -248,7 +258,7 @@ impl Setting {
         match self {
             Self::Theme => json(Theme::default()),
             Self::LogFilter => Value::from(DEFAULT_LOG_FILTER),
-            Self::GameFolder | Self::GameModule => Value::Null,
+            Self::GameFolder | Self::Hexen2Folder | Self::GameModule => Value::Null,
             Self::AgentProfile => json(AgentProfile::default()),
             Self::ToolPermissions => json(ToolPermissions::default()),
             Self::AgentExternal => json(Vec::<ExternalAgent>::new()),
@@ -295,9 +305,12 @@ pub struct Log {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Game {
-    /// The folder Play reads the game from.
+    /// The folder Play reads Quake from.
     #[serde(default)]
     pub folder: Option<PathBuf>,
+    /// The folder Play reads Hexen II from.
+    #[serde(default)]
+    pub hexen2_folder: Option<PathBuf>,
     /// The module Play builds and runs.
     #[serde(default)]
     pub module: Option<String>,
@@ -363,6 +376,7 @@ impl SettingsFile {
             Setting::Theme => self.appearance.theme.map(json),
             Setting::LogFilter => self.log.filter.clone().map(Value::from),
             Setting::GameFolder => self.game.folder.as_ref().map(json),
+            Setting::Hexen2Folder => self.game.hexen2_folder.as_ref().map(json),
             Setting::GameModule => self.game.module.clone().map(Value::from),
             Setting::AgentProfile => self.agent.profile.map(json),
             Setting::ToolPermissions => self.agent.tool_permissions.as_ref().map(json),
@@ -395,6 +409,12 @@ impl SettingsFile {
             }
             Setting::GameFolder => {
                 self.game.folder = value
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(invalid)?;
+            }
+            Setting::Hexen2Folder => {
+                self.game.hexen2_folder = value
                     .map(serde_json::from_value)
                     .transpose()
                     .map_err(invalid)?;

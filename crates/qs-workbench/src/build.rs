@@ -197,6 +197,16 @@ impl<L: Loader> Workbench<L> {
         self.host.game()
     }
 
+    /// The title whose install the open project plays over (PRJ-3.14): Hexen II's for a
+    /// Hexen II project, Quake's otherwise, QuakeWorld's included.
+    #[must_use]
+    pub const fn project_title(&self) -> qs_install::Title {
+        match self.host.game() {
+            Game::Hexen2 => qs_install::Title::Hexen2,
+            Game::Quake | Game::QuakeWorld => qs_install::Title::Quake,
+        }
+    }
+
     /// The game of the module called `name` (PRJ-3.9), which Play, `project.test`,
     /// `scenario.run` and `vm.run` play its program as; the project's for a name it has not.
     pub fn module_game(&mut self, name: &str) -> Game {

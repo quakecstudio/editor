@@ -605,10 +605,11 @@ impl Shell {
             .and_then(|s| s.editor.key_mode)
             .unwrap_or_default();
         self.update.read_settings(settings.as_ref(), &file);
-        let saved = settings.and_then(|settings| settings.game.folder);
+        let saved = settings.map(|settings| [settings.game.folder, settings.game.hexen2_folder]);
         self.features.agent.load_external(&file);
         self.settings_file = Some(file);
-        if let Some(path) = saved {
+        // PRJ-3.14: each title's install, Quake's and Hexen II's.
+        for path in saved.into_iter().flatten().flatten() {
             let chosen: Option<GameFiles> = self.run(CHOOSE_GAME, &ChooseGameParams { path });
             if chosen.is_some_and(|files| !files.state.plays()) {
                 tracing::info!("the saved game folder no longer holds a game");

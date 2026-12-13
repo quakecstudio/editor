@@ -387,11 +387,16 @@ impl<C: HasPreview + 'static> Command<C> for RunTests {
         params: RunTestsParams,
     ) -> Result<Outcome<TestRun, C>, TestRunError> {
         let (workbench, preview) = context.workbench_and_preview();
-        // L-161: the game Play reads from, so a test and Play agree on the game.
+        // L-161, PRJ-3.14: the folder Play reads the tested module's game from, so a test and
+        // Play agree on the game.
+        let tested = params.module.clone().or_else(|| workbench.played_module());
+        let title = workbench
+            .flavour_where(|module| tested.as_deref().is_none_or(|name| module.name == name))
+            .title();
         let params = RunTestsParams {
             game: params
                 .game
-                .or_else(|| preview.game_folder().map(Path::to_path_buf)),
+                .or_else(|| preview.game_folder(title).map(Path::to_path_buf)),
             ..params
         };
         Ok(Outcome::outside_history(workbench.run_tests(&params)?))

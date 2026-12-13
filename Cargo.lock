@@ -4353,6 +4353,7 @@ dependencies = [
  "qs-editor-view",
  "qs-engine",
  "qs-game",
+ "qs-install",
  "qs-layout",
  "qs-log",
  "qs-map",

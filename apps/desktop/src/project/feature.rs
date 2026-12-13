@@ -151,11 +151,10 @@ impl ProjectFeature {
     /// folder Play reads (the first install found when none was chosen); the status bar says
     /// where the zip is or why there is none.
     pub(crate) fn export(&mut self, commands: &mut Commands<'_>) {
-        let game = commands
-            .session()
-            .context()
+        let context = commands.session().context();
+        let game = context
             .preview
-            .game_folder()
+            .game_folder(context.workbench.project_title())
             .map(Path::to_path_buf);
         let params = ExportParams {
             game,
@@ -248,9 +247,13 @@ impl ProjectFeature {
             commands.set_notice(None);
             if let Some(file) = settings_file {
                 let value = serde_json::to_value(path).ok();
-                let saved = SettingsStore::open(file.to_path_buf(), None).and_then(|mut store| {
-                    store.put(SettingsScope::User, Setting::GameFolder, value)
-                });
+                // PRJ-3.14: kept as the install of the title the folder holds.
+                let setting = match qs_workbench::Preview::title_of_folder(path) {
+                    qs_install::Title::Quake => Setting::GameFolder,
+                    qs_install::Title::Hexen2 => Setting::Hexen2Folder,
+                };
+                let saved = SettingsStore::open(file.to_path_buf(), None)
+                    .and_then(|mut store| store.put(SettingsScope::User, setting, value));
                 if let Err(error) = saved {
                     tracing::warn!(%error, "the game folder was not saved");
                 }
@@ -287,8 +290,11 @@ impl ProjectFeature {
 
     /// The game folder chosen for Play, if one was.
     fn chosen_game(commands: &Commands<'_>) -> Option<PathBuf> {
-        let preview = &commands.session().context().preview;
-        preview.game_folder().map(Path::to_path_buf)
+        let context = commands.session().context();
+        context
+            .preview
+            .game_folder(context.workbench.project_title())
+            .map(Path::to_path_buf)
     }
 
     /// What Play would read the game from, for the Welcome page. Once the game was looked for

@@ -453,6 +453,7 @@ fn save_to_game(group: &mut BenchmarkGroup<'_, WallTime>) {
         host: Some(host),
         app: PathBuf::new(),
         game: Some(game),
+        hexen2_game: None,
         extra: vec!["--nosound".to_owned()],
     });
     preview

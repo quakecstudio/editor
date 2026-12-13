@@ -307,6 +307,9 @@ pub struct Launch {
     pub game_dir_var: Option<PathBuf>,
     /// The game folder the user chose in the app, their settings' `game.folder` (P3-44).
     pub saved_game: Option<PathBuf>,
+    /// The Hexen II folder the user chose in the app, their settings' `game.hexen2_folder`
+    /// (PRJ-3.14).
+    pub saved_hexen2_game: Option<PathBuf>,
 }
 
 impl Launch {
@@ -314,23 +317,33 @@ impl Launch {
     /// it cannot be read.
     #[must_use]
     pub fn of_user() -> Self {
-        let saved_game = qs_paths::current()
+        let saved = qs_paths::current()
             .ok()
             .map(|dirs| qs_settings::user_settings_path(dirs.config()))
             .and_then(|file| qs_settings::SettingsFile::load(&file).ok())
-            .and_then(|settings| settings.game.folder);
+            .map(|settings| settings.game)
+            .unwrap_or_default();
         Self {
             game_dir_var: std::env::var_os(GAME_DIR_VAR).map(PathBuf::from),
-            saved_game,
+            saved_game: saved.folder,
+            saved_hexen2_game: saved.hexen2_folder,
         }
     }
 
-    /// The game folder to play: `named` by `--game`, else `QS_GAME_DIR`, else the one chosen
-    /// in the app; `None` leaves the first install found in the stores' usual places.
-    fn game(&self, named: Option<PathBuf>) -> Option<PathBuf> {
-        named
-            .or_else(|| self.game_dir_var.clone())
-            .or_else(|| self.saved_game.clone())
+    /// The game folders to play, Quake's and Hexen II's (PRJ-3.14): the one `named` by
+    /// `--game`, else `QS_GAME_DIR`, either standing for both titles; else those chosen in the
+    /// app. `None` leaves the first install of the title found in the stores' usual places.
+    fn game(&self, named: Option<PathBuf>) -> GameFolders {
+        match named.or_else(|| self.game_dir_var.clone()) {
+            Some(given) => GameFolders {
+                game: Some(given),
+                hexen2_game: None,
+            },
+            None => GameFolders {
+                game: self.saved_game.clone(),
+                hexen2_game: self.saved_hexen2_game.clone(),
+            },
+        }
     }
 
     /// Runs the command line `args`, reading files through `loader`, writing what it prints to
@@ -399,7 +412,7 @@ impl Launch {
         };
         if let Request::Doctor(doctor) = &request {
             let doctor = doctor::Doctor {
-                game: self.game(doctor.game.clone()),
+                game: self.game(doctor.game.clone()).game,
                 ..doctor.clone()
             };
             return match doctor.run(out) {
@@ -824,28 +837,36 @@ impl McpRequest {
     }
 }
 
-/// The preview of `mcp`'s own session, over `game`: the host runs with no window and no
+/// The game folders a command line plays over, Quake's and Hexen II's (PRJ-3.14).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct GameFolders {
+    game: Option<PathBuf>,
+    hexen2_game: Option<PathBuf>,
+}
+
+/// The preview of `mcp`'s own session, over `games`: the host runs with no window and no
 /// sound, as the server does, so an agent that plays a map to look at a frame of it opens
 /// nothing on the person's screen. A game to watch is the app's, with `--connect`.
-fn own_preview(game: Option<PathBuf>) -> PreviewConfig {
+fn own_preview(games: GameFolders) -> PreviewConfig {
     let mut config = PreviewConfig::from_env(std::env::current_exe().unwrap_or_default());
-    config.game = game;
+    config.game = games.game;
+    config.hexen2_game = games.hexen2_game;
     config
         .extra
         .push(qs_engine::LaunchSpec::HEADLESS.to_owned());
     config
 }
 
-/// What makes `mcp`'s own session: the workbench and the preview over `game`, the project at
+/// What makes `mcp`'s own session: the workbench and the preview over `games`, the project at
 /// `path` open.
 fn own_session<L: Loader + Send + 'static>(
     loader: L,
     config: Config,
-    game: Option<PathBuf>,
+    games: GameFolders,
     project: PathBuf,
     path: String,
 ) -> impl FnOnce() -> Result<Session<Headless<L>>, String> + Send + 'static {
-    let preview_config = own_preview(game);
+    let preview_config = own_preview(games);
     let no_project = Stopped::NoProject(project).to_string();
     move || {
         let registry = registry(Arc::new(GitHub::new()))

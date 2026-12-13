@@ -51,6 +51,7 @@ fn preview(game: Option<PathBuf>, host: Option<PathBuf>) -> Preview {
         host,
         app: PathBuf::from("/nowhere/app"),
         game,
+        hexen2_game: None,
         extra: Vec::new(),
     })
 }
@@ -1056,4 +1057,58 @@ fn a_failed_play_says_why_in_the_window() {
         .unwrap_err();
     assert!(matches!(error, PreviewError::Launch(_)), "{error}");
     said(&no_host, &error);
+}
+
+// spec PRJ-3.14: a folder chosen is kept as the install of the title it holds, whatever the
+// project is for, so Quake's and Hexen II's are kept apart; a folder given without a title is
+// Quake's, and Hexen II's too while it holds Hexen II
+#[test]
+fn each_title_keeps_its_own_install() {
+    use qs_commands::{Registry, Session};
+    use qs_install::Title;
+
+    let dir = root("title-folders");
+    let install = |name: &str, base: &str| {
+        let folder = dir.join(name);
+        for pak in ["pak0.pak", "pak1.pak"] {
+            std::fs::create_dir_all(folder.join(base)).unwrap();
+            std::fs::write(folder.join(base).join(pak), b"PACK").unwrap();
+        }
+        folder
+    };
+    let quake = install("quake", "id1");
+    let hexen2 = install("hexen2", "data1");
+    let mut registry = Registry::new();
+    crate::register(&mut registry).unwrap();
+    crate::register_preview(&mut registry).unwrap();
+    let mut session = Session::new(
+        crate::map_compile::tests::Context::new(
+            Workbench::new(qc_project::FsLoader, Config::default()),
+            preview(None, None),
+        ),
+        registry,
+    );
+    let folders = |session: &Session<crate::map_compile::tests::Context>| {
+        let preview = session.context().preview();
+        (
+            preview.game_folder(Title::Quake).map(Path::to_path_buf),
+            preview.game_folder(Title::Hexen2).map(Path::to_path_buf),
+        )
+    };
+    session
+        .execute("preview.choose_game", json!({ "path": hexen2 }))
+        .unwrap();
+    assert_eq!(folders(&session), (None, Some(hexen2.clone())));
+    session
+        .execute("preview.choose_game", json!({ "path": quake }))
+        .unwrap();
+    assert_eq!(
+        folders(&session),
+        (Some(quake.clone()), Some(hexen2.clone()))
+    );
+    let given = preview(Some(hexen2.clone()), None);
+    assert_eq!(given.game_folder(Title::Hexen2), Some(hexen2.as_path()));
+    let given = preview(Some(quake.clone()), None);
+    assert_eq!(given.game_folder(Title::Quake), Some(quake.as_path()));
+    assert_eq!(given.game_folder(Title::Hexen2), None, "found instead");
 }

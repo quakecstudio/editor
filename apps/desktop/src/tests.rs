@@ -1553,7 +1553,11 @@ fn the_chosen_game_folder_is_kept_for_the_next_start() {
     let mut next = App::checked_on_the_frame(&ctx, None).unwrap();
     next.shell_mut().set_settings_file(settings.clone());
     assert_eq!(
-        next.shell().session().context().preview.game_folder(),
+        next.shell()
+            .session()
+            .context()
+            .preview
+            .game_folder(qs_install::Title::Quake),
         Some(game.as_path())
     );
 
@@ -1561,7 +1565,12 @@ fn the_chosen_game_folder_is_kept_for_the_next_start() {
     let mut after = App::checked_on_the_frame(&ctx, None).unwrap();
     after.shell_mut().set_settings_file(settings);
     assert_eq!(
-        after.shell().session().context().preview.game_folder(),
+        after
+            .shell()
+            .session()
+            .context()
+            .preview
+            .game_folder(qs_install::Title::Quake),
         None,
         "a vanished folder is not used"
     );
