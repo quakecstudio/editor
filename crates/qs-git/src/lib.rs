@@ -51,6 +51,15 @@ pub enum GitError {
     },
     /// A commit was asked for with nothing staged.
     NothingStaged,
+    /// A commit was asked for with a message that is empty or only spaces (L-177).
+    EmptyMessage,
+    /// A switch was asked for to a branch the repository has not (L-177).
+    NoBranch {
+        /// The branch asked for.
+        name: String,
+        /// The local branches there are.
+        branches: Vec<String>,
+    },
     /// Git's output was not what the command gives.
     Unexpected(String),
     /// The file has no hunk at this index.
@@ -67,6 +76,13 @@ impl fmt::Display for GitError {
             Self::NothingStaged => {
                 f.write_str("nothing is staged to commit: stage a file's changes first")
             }
+            Self::EmptyMessage => f.write_str("a commit needs a message: say what it changes"),
+            Self::NoBranch { name, branches } => write!(
+                f,
+                "there is no branch {name:?}: the branches are {}; git.create_branch makes a \
+                 new one",
+                branches.join(", ")
+            ),
         }
     }
 }
@@ -409,6 +425,9 @@ impl Repo {
     ///
     /// Git failed: nothing is staged, the message is empty, or no author is configured.
     pub fn commit(&self, message: &str) -> Result<String, GitError> {
+        if message.trim().is_empty() {
+            return Err(GitError::EmptyMessage);
+        }
         if let Err(refused) = self.git(&["commit", "-q", "-F", "-"], Some(message.as_bytes())) {
             // Asked only once git refuses, since a merge whose result matches HEAD still
             // commits: `git diff --cached --quiet` exits 0 when the index matches HEAD.
@@ -461,8 +480,20 @@ impl Repo {
     ///
     /// # Errors
     ///
-    /// Git failed.
+    /// [`GitError::NoBranch`] for a branch the repository has not, before git runs; else git
+    /// failed.
     pub fn switch(&self, name: &str) -> Result<(), GitError> {
+        let branches: Vec<String> = self
+            .branches()?
+            .into_iter()
+            .map(|branch| branch.name)
+            .collect();
+        if !branches.iter().any(|branch| branch == name) {
+            return Err(GitError::NoBranch {
+                name: name.to_owned(),
+                branches,
+            });
+        }
         self.git(&["switch", "-q", "--", name], None).map(drop)
     }
 
@@ -475,25 +506,24 @@ impl Repo {
         self.git(&["switch", "-q", "-c", name], None).map(drop)
     }
 
-    /// The last `limit` commits that changed `path`, the newest first, following renames.
+    /// The last `limit` commits that changed `path`, the newest first, following renames; the
+    /// last `limit` commits of the whole history with no path (L-177).
     ///
     /// # Errors
     ///
     /// Git failed.
-    pub fn log(&self, path: &Path, limit: usize) -> Result<Vec<Commit>, GitError> {
-        let relative = self.relative(path)?;
+    pub fn log(&self, path: Option<&Path>, limit: usize) -> Result<Vec<Commit>, GitError> {
         let count = format!("-n{limit}");
-        let out = self.git(
-            &[
-                "log",
-                "--follow",
-                count.as_str(),
-                "--format=%H%x00%an%x00%as%x00%s",
-                "--",
-                relative.as_str(),
-            ],
-            None,
-        )?;
+        let mut args = vec![
+            "log".to_owned(),
+            count,
+            "--format=%H%x00%an%x00%as%x00%s".to_owned(),
+        ];
+        if let Some(path) = path {
+            args.extend(["--follow".to_owned(), "--".to_owned(), self.relative(path)?]);
+        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = self.git(&args, None)?;
         let text = String::from_utf8_lossy(&out);
         text.lines()
             .map(|line| {

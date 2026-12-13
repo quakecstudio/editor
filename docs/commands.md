@@ -53,7 +53,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`git.create_branch`](#gitcreate_branch) | Creates a branch at the current commit and checks it out, as git switch -c does. |
 | [`git.diff`](#gitdiff) | Lists the hunks of a file's unstaged or staged changes. |
 | [`git.head_text`](#githead_text) | Gives a file's text at HEAD, which the editor marks its changes against; none for a file HEAD does not have. |
-| [`git.log`](#gitlog) | Lists the commits that changed a file, the newest first, following renames. |
+| [`git.log`](#gitlog) | Lists the commits that changed a file, the newest first, following renames; with no file, the project's whole history. |
 | [`git.resolve`](#gitresolve) | Resolves one of a file's merge conflicts by keeping our side, theirs or both, and saves the file. |
 | [`git.stage`](#gitstage) | Stages a file, or one hunk of its unstaged changes. |
 | [`git.status`](#gitstatus) | Lists the project repository's branch and changed files, staged and not, as git status does; none when the project is not in a git repository. |
@@ -1764,7 +1764,7 @@ Parameters:
 
 ## `git.log`
 
-Lists the commits that changed a file, the newest first, following renames.
+Lists the commits that changed a file, the newest first, following renames; with no file, the project's whole history.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -1787,14 +1787,15 @@ Parameters:
       ]
     },
     "path": {
-      "description": "The file.",
-      "type": "string",
+      "default": null,
+      "description": "The file; the whole project's history without it, or with an empty path (L-177).",
+      "type": [
+        "string",
+        "null"
+      ],
       "x-source": "project_files"
     }
   },
-  "required": [
-    "path"
-  ],
   "title": "GitLogParams",
   "type": "object"
 }

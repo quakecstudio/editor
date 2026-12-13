@@ -546,7 +546,7 @@ impl GitData {
             .unwrap_or_default();
         if let Some(path) = open {
             let params = GitLogParams {
-                path: path.to_path_buf(),
+                path: Some(path.to_path_buf()),
                 limit: Some(HISTORY),
             };
             data.history = read(GIT_LOG, to(serde_json::to_value(params)))

@@ -230,8 +230,9 @@ pub struct GitBranchParams {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GitLogParams {
-    /// The file.
-    pub path: PathBuf,
+    /// The file; the whole project's history without it, or with an empty path (L-177).
+    #[serde(default)]
+    pub path: Option<PathBuf>,
     /// The most commits to list; 100 without it.
     #[serde(default)]
     pub limit: Option<usize>,
@@ -547,12 +548,14 @@ git_command!(
     LogCommand,
     GIT_LOG,
     Access::Read,
-    "Lists the commits that changed a file, the newest first, following renames.",
+    "Lists the commits that changed a file, the newest first, following renames; with no \
+     file, the project's whole history.",
     GitLogParams,
     Vec<GitCommit>,
     |context, params| {
+        let path = params.path.filter(|path| !path.as_os_str().is_empty());
         repo(context)?
-            .log(&params.path, params.limit.unwrap_or(LOG_LIMIT))?
+            .log(path.as_deref(), params.limit.unwrap_or(LOG_LIMIT))?
             .into_iter()
             .map(|commit| GitCommit {
                 id: commit.id,

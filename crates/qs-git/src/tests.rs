@@ -228,12 +228,23 @@ fn history_blame_and_the_text_at_head() {
     .unwrap();
     repo.stage(&file).unwrap();
     repo.commit("Second").unwrap();
-    let log = repo.log(&file, 10).unwrap();
+    let log = repo.log(Some(&file), 10).unwrap();
     let summaries: Vec<&str> = log.iter().map(|c| c.summary.as_str()).collect();
     assert_eq!(summaries, ["Second", "first"]);
     assert_eq!(log[0].author, "Tester");
     assert_eq!(log[0].date.len(), 10);
-    assert_eq!(repo.log(&file, 1).unwrap().len(), 1);
+    assert_eq!(repo.log(Some(&file), 1).unwrap().len(), 1);
+    // L-177: with no path, the whole history.
+    std::fs::write(dir.join("b.qc"), "b\n").unwrap();
+    repo.stage(&dir.join("b.qc")).unwrap();
+    repo.commit("Third").unwrap();
+    let whole: Vec<String> = repo
+        .log(None, 10)
+        .unwrap()
+        .into_iter()
+        .map(|c| c.summary)
+        .collect();
+    assert_eq!(whole, ["Third", "Second", "first"]);
     let blame = repo.blame(&file).unwrap();
     assert_eq!(blame.len(), 10);
     assert_eq!((blame[0].line, blame[0].summary.as_str()), (1, "first"));
@@ -396,8 +407,8 @@ proptest! {
     }
 }
 
-// No spec statement: L-157: a commit with nothing staged says so in plain words, and a commit
-// git refuses carries what git said
+// No spec statement: L-157, L-177: a commit with nothing staged, or with no message, says so in
+// plain words before git runs; a commit git refuses carries what git said
 #[test]
 fn a_refused_commit_says_why() {
     let (dir, repo) = repo("refused", &RepoSpec::default());
@@ -409,15 +420,55 @@ fn a_refused_commit_says_why() {
     );
     std::fs::write(dir.join("a.qc"), "changed\n").unwrap();
     repo.stage(&dir.join("a.qc")).unwrap();
-    let error = repo.commit("").unwrap_err();
+    for empty in ["", "  \n"] {
+        let error = repo.commit(empty).unwrap_err();
+        assert!(matches!(error, crate::GitError::EmptyMessage), "{error:?}");
+        assert_eq!(
+            error.to_string(),
+            "a commit needs a message: say what it changes"
+        );
+    }
+    let hook = dir.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho 'not today' >&2\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let error = repo.commit("Raise health box").unwrap_err();
     assert!(
-        matches!(&error, crate::GitError::Failed { message, .. } if !message.is_empty()),
+        matches!(&error, crate::GitError::Failed { message, .. } if message.contains("not today")),
         "{error:?}"
     );
 }
 
-// No spec statement: L-157: a merge resolved to our side changes nothing staged against HEAD
-// and still commits; refused there, the commit carries git's reason, not "nothing is staged"
+// No spec statement: L-177: a switch to a branch the repository has not is refused before git
+// runs, naming the branches there are
+#[test]
+fn a_switch_to_no_branch_names_the_branches() {
+    let (_dir, repo) = repo("no-branch", &RepoSpec::default());
+    let here: Vec<String> = repo
+        .branches()
+        .unwrap()
+        .into_iter()
+        .map(|b| b.name)
+        .collect();
+    let error = repo.switch("nowhere").unwrap_err();
+    assert!(
+        matches!(&error, crate::GitError::NoBranch { name, branches } if name == "nowhere" && *branches == here),
+        "{error:?}"
+    );
+    let said = error.to_string();
+    assert!(
+        said.starts_with("there is no branch \"nowhere\": the branches are "),
+        "{said}"
+    );
+    assert!(said.contains("git.create_branch"), "{said}");
+}
+
+// No spec statement: L-157, L-177: a merge resolved to our side changes nothing staged against
+// HEAD and still commits; refused there, the commit says its own reason, not "nothing is staged"
 #[test]
 fn a_merge_that_keeps_our_side_commits() {
     let (dir, repo) = repo("merge-ours", &RepoSpec::default());
@@ -439,10 +490,7 @@ fn a_merge_that_keeps_our_side_commits() {
     std::fs::write(&file, "OURS\n").unwrap();
     repo.stage(&file).unwrap();
     let error = repo.commit("").unwrap_err();
-    assert!(
-        matches!(&error, crate::GitError::Failed { .. }),
-        "{error:?}"
-    );
+    assert!(matches!(&error, crate::GitError::EmptyMessage), "{error:?}");
     repo.commit("Merge theirs, keeping ours").unwrap();
     assert_eq!(
         git(&dir, &["rev-list", "--count", "--merges", "HEAD"]).trim(),
