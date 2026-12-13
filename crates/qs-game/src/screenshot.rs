@@ -103,7 +103,12 @@ impl Drawer {
                     .add(egui_wgpu::Callback::new_paint_callback(rect, callback));
             }
         });
-        self.offscreen.update_textures(&mut output.textures_delta);
+        // L-167: the frame is one paint callback, which reads no egui texture, so this
+        // context's textures are not given to the renderer. In a window it is the window's own,
+        // whose textures are its context's: this context's font atlas, texture 0 as the
+        // window's is, would take its place, the window's text then drawn from the wrong
+        // image and its next update to the atlas written past this one's edge.
+        output.textures_delta.clear();
         let primitives = self.ctx.tessellate(output.shapes, output.pixels_per_point);
         let screen = ScreenDescriptor {
             pixels_per_point: output.pixels_per_point,

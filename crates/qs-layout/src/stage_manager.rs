@@ -3,9 +3,10 @@
 //! macOS Stage Manager (L-144): with it on, a window of another process that comes forward
 //! takes a stage of its own and moves this window into the strip at the side, so the preview
 //! host's docked window would hide the IDE behind it. The game then plays in the Game tab, in
-//! this process, whatever place the layout gives it, and the IDE stays on screen beside it.
+//! this process, whatever place the layout gives it, and the IDE stays on screen beside it;
+//! Pop Out and full screen then act on the game where it plays (L-167).
 
-use qs_layout::GamePlace;
+use crate::GamePlace;
 
 /// The system tool that reads macOS's settings.
 #[cfg(target_os = "macos")]
@@ -73,9 +74,8 @@ impl StageManager {
 
 #[cfg(test)]
 mod tests {
-    use qs_layout::GamePlace;
-
     use super::StageManager;
+    use crate::GamePlace;
 
     // No spec statement: L-144: `defaults read com.apple.WindowManager GloballyEnabled` prints 1
     // when Stage Manager is on; anything else is off

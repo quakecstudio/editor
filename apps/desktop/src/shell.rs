@@ -96,7 +96,6 @@ use crate::pick::Answer;
 use crate::picker::{PickerKind, PickerRow};
 use crate::project::ProjectFeature;
 use crate::project::{self, Jump, SymbolScope};
-use crate::stage_manager::StageManager;
 use crate::strings::{Text, Truncation, explain_task, icon_hint, panel_button, review_waiting};
 use crate::theme::{Theme, Token, semibold};
 use crate::update::{Asked, UpdateNotice};
@@ -333,7 +332,6 @@ pub struct Shell {
     /// in the Game tab (L-73).
     game_place_shown: GamePlace,
     /// Whether macOS Stage Manager is on, which keeps the game in the Game tab (L-144).
-    stage_manager: StageManager,
     /// Whether the popped-out game's window said it was full screen last frame: a change the
     /// window makes itself, through its own controls, is followed (L-73).
     popped_full_seen: Option<bool>,
@@ -389,7 +387,7 @@ impl Shell {
         qs_workbench::register_preview(&mut registry)?;
         qs_templates::register(&mut registry, std::sync::Arc::new(GitHub::new()))?;
         let game = GameSlot::default();
-        game.set_place(layout.game_place);
+        game.set_place(layout.game_place_played());
         let workspace = Workspace {
             layout,
             // P3-35: the check after typing, off the frame in the app.
@@ -416,7 +414,6 @@ impl Shell {
             game,
             game_shown: false,
             game_place_shown: GamePlace::default(),
-            stage_manager: StageManager::Off,
             popped_full_seen: None,
             focus_applied: layout.focus_requests,
             review_seen: 0,
@@ -622,14 +619,6 @@ impl Shell {
     /// `updates.check` unset or `off` in the settings read before, it does nothing.
     pub fn start_update_check(&mut self, state_file: PathBuf, ctx: &egui::Context) {
         self.update.start(state_file, ctx);
-    }
-
-    /// Follows macOS Stage Manager, `stage_manager` as the system says it is (L-144): while it
-    /// is on, the game plays in the Game tab where the layout docks it in its own window.
-    pub fn set_stage_manager(&mut self, stage_manager: StageManager) {
-        self.stage_manager = stage_manager;
-        self.game
-            .set_place(stage_manager.place(self.layout().game_place));
     }
 
     /// Puts the app's menu in the window, on the toolbar, for the systems with no menu bar of
@@ -915,7 +904,7 @@ impl Shell {
     /// game that runs in the other place is stopped, and a game started in the Game tab is
     /// shown.
     fn follow_game_place(&mut self, ctx: &egui::Context) {
-        let place = self.stage_manager.place(self.layout().game_place);
+        let place = self.layout().game_place_played();
         self.game.set_place(place);
         if self.game_place_shown == GamePlace::Popped && place == GamePlace::Tab && self.game.runs()
         {
@@ -1801,7 +1790,8 @@ impl Shell {
         let mut module_picked = None;
         let preview = &self.session.context().preview;
         let state = preview.state();
-        let place = self.session.context().layout.game_place;
+        // L-167: where the game plays, in the Game tab while Stage Manager keeps it there.
+        let place = self.session.context().layout.game_place_played();
         // Where a game runs, or a Play would start one: in this window when the layout puts it
         // here and the window has a device to draw on, else in the preview host's window.
         let here =

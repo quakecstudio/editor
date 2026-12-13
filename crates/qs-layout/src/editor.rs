@@ -408,8 +408,9 @@ impl<C: HasLayout + 'static> Command<C> for PopOutGame {
 
     fn run(&self, context: &mut C, _: NoParams) -> Result<Outcome<GamePlace, C>, !> {
         let layout = context.layout_mut();
-        // The docked host's game is not this process's to pop out; it is left running.
-        if layout.game_place == GamePlace::Tab {
+        // The docked host's game is not this process's to pop out; it is left running. One the
+        // layout docks there, but which plays in the Game tab, pops out (L-167).
+        if layout.game_place_played() == GamePlace::Tab {
             layout.game_place = GamePlace::Popped;
         }
         Ok(Outcome::outside_history(layout.game_place))
@@ -451,7 +452,7 @@ impl<C: HasLayout + 'static> Command<C> for ToggleGameFullScreen {
 
     fn run(&self, context: &mut C, _: NoParams) -> Result<Outcome<GameScreen, C>, !> {
         let layout = context.layout_mut();
-        match (layout.game_place, layout.game_screen) {
+        match (layout.game_place_played(), layout.game_screen) {
             // The docked host's game is not this process's to show; it is left running.
             (GamePlace::Window, _) => {}
             (GamePlace::Popped, GameScreen::Full) => layout.game_screen = GameScreen::Windowed,
@@ -561,9 +562,13 @@ mod tests {
     use crate::{Layout, register};
 
     fn session() -> Session<Layout> {
+        Session::new(Layout::default(), registry())
+    }
+
+    fn registry() -> Registry<Layout> {
         let mut registry = Registry::new();
         register(&mut registry).unwrap();
-        Session::new(Layout::default(), registry)
+        registry
     }
 
     // No spec statement: P4-32: each one-off editor command asks the window once, the count
@@ -731,6 +736,36 @@ mod tests {
         );
         step(super::POP_IN_GAME, GamePlace::Window, GameScreen::Windowed);
         assert_eq!(s.undo_depth(), 0, "none is an edit");
+    }
+
+    // No spec statement: L-167, L-144: with Stage Manager on, a game the layout docks in the
+    // preview host's window plays in the Game tab, so Pop Out and full screen act on it there
+    #[test]
+    fn with_stage_manager_the_game_in_the_tab_pops_out() {
+        use crate::{GamePlace, GameScreen, Layout, StageManager};
+        let staged = Layout {
+            game_place: GamePlace::Window,
+            stage_manager: StageManager::On,
+            ..Layout::default()
+        };
+        let mut s = Session::new(staged, registry());
+        assert_eq!(s.context().game_place_played(), GamePlace::Tab);
+        s.execute(super::POP_OUT_GAME, json!({})).unwrap();
+        assert_eq!(s.context().game_place, GamePlace::Popped);
+        s.execute(super::POP_IN_GAME, json!({})).unwrap();
+        s.execute(super::TOGGLE_GAME_FULL_SCREEN, json!({})).unwrap();
+        assert_eq!(
+            (s.context().game_place, s.context().game_screen),
+            (GamePlace::Popped, GameScreen::Full)
+        );
+        let off = Layout {
+            stage_manager: StageManager::Off,
+            game_place: GamePlace::Window,
+            ..Layout::default()
+        };
+        let mut s = Session::new(off, registry());
+        s.execute(super::POP_OUT_GAME, json!({})).unwrap();
+        assert_eq!(s.context().game_place, GamePlace::Window, "the host's own window");
     }
 
     // No spec statement: ADR-0028, L-73: the game runs in this process in the tab and popped

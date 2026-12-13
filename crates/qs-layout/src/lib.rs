@@ -29,6 +29,7 @@ mod map_camera;
 mod map_grid;
 mod map_look;
 mod map_view;
+mod stage_manager;
 #[cfg(test)]
 mod tests;
 mod zoom;
@@ -55,6 +56,7 @@ pub use map_look::{
     Along, KeepViewParams, MAP_KEEP_VIEW, MapLook, MapLookError, MapLooks, MapPose, MapViews,
     ORBIT_STEP, PAN_STEP, StandardView, ViewSlot, Way, ZOOM_STEP,
 };
+pub use stage_manager::StageManager;
 pub use map_view::{
     MAP_PANES, MAP_SHADING, MapPanes, MapPanesParams, MapShading, MapShadingParams,
 };
@@ -137,6 +139,10 @@ pub struct Layout {
     pub outline: Outline,
     /// Where the running game is shown (ADR-0028).
     pub game_place: GamePlace,
+    /// Whether macOS Stage Manager is on, which keeps the game in this process (L-144). Read
+    /// from the system as the app starts; not written to the file.
+    #[serde(skip)]
+    pub stage_manager: StageManager,
     /// How a popped-out game's window is shown (L-73).
     pub game_screen: GameScreen,
     /// How the map view is split into panes (P6-09).
@@ -197,6 +203,7 @@ impl Default for Layout {
             soft_wrap: SoftWrap::Off,
             outline: Outline::Hidden,
             game_place: GamePlace::Tab,
+            stage_manager: StageManager::Off,
             game_screen: GameScreen::Windowed,
             map_panes: MapPanes::Single,
             map_shading: MapShading::Lines,
@@ -223,7 +230,8 @@ impl Layout {
         }
     }
 
-    /// This layout as the file holds it: without the focus and the count of focus commands.
+    /// This layout as the file holds it: without the focus, the count of focus commands and
+    /// what is read from the system.
     #[must_use]
     pub const fn as_written(self) -> Self {
         Self {
@@ -232,8 +240,16 @@ impl Layout {
             editor_request: None,
             editor_requests: 0,
             map_looks: MapLooks::NONE,
+            stage_manager: StageManager::Off,
             ..self
         }
+    }
+
+    /// Where the game plays: where the layout puts it, but in the Game tab in place of the
+    /// preview host's window while Stage Manager is on (L-144).
+    #[must_use]
+    pub const fn game_place_played(&self) -> GamePlace {
+        self.stage_manager.place(self.game_place)
     }
 
     /// The state of `panel`, to change.
