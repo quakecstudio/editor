@@ -843,17 +843,9 @@ differs from what it appears to say, most of them listed by id itself in the `qc
 - **QCD-7.115** `W0321` "Local NAME is never used": a local the program declares and no
   expression names, the editor's diagnostic (`qc-ide`, P4-34), which the compiler does not
   report. Its quick fix removes the declaration.
-- **QCD-7.116** `W0322` "NAME is never precached": the string literal a call of `setmodel`
-  (its second argument), `sound` (its third) or `ambientsound` (its second) passes, when no call
-  of `precache_model`, `precache_model2`, `precache_sound` or `precache_sound2` in the module
-  passes the same literal; the editor's diagnostic (`qc-ide`, P4-34), which the compiler does
-  not report. id's engine refuses such a name at run time
-  (id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d): `PF_setmodel` in
-  `WinQuake/pr_cmds.c` stops the program with `PR_RunError ("no precache: %s\n", m)`;
-  `PF_ambientsound` prints `Con_Printf ("no precache: %s\n", samp)` and plays nothing;
-  `SV_StartSound` in `WinQuake/sv_main.c` prints `Con_Printf ("SV_StartSound: %s not
-  precacheed\n", sample)` and plays nothing. A name built at run time is not checked. Its quick
-  fix adds the precache call at the start of `worldspawn`'s body.
+- **QCD-7.116** **Withdrawn** (L-192): it counted only a string literal passed to a precache
+  call, so a model precached through a constant string global, as QCD-7.124 reads it, was
+  reported as never precached. Replaced by QCD-7.125.
 - **QCD-7.117** `W0117` "TEXT": under an FTEQCC profile, a warning FTEQCC gives no name, which no
   `#pragma warning` sets, with FTEQCC's text: at the construct "Include path too long." and "Too
   many include dirs. Ignoring and hoping the stars align." for a `#pragma includedir` (FTEF-14.91),
@@ -889,6 +881,18 @@ differs from what it appears to say, most of them listed by id itself in the `qc
   says the precache call that asks for it, and each missing sound is said in the console once the
   game starts.
 
+- **QCD-7.125** `W0322` "NAME is never precached": the string literal a call of `setmodel`
+  (its second argument), `sound` (its third) or `ambientsound` (its second) passes, when no call
+  of `precache_model`, `precache_model2`, `precache_sound` or `precache_sound2` in the module
+  passes the same name, as a string literal or as a constant string global holding it
+  (QCD-7.124); the editor's diagnostic (`qc-ide`, P4-34), which the compiler does
+  not report. id's engine refuses such a name at run time
+  (id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d): `PF_setmodel` in
+  `WinQuake/pr_cmds.c` stops the program with `PR_RunError ("no precache: %s\n", m)`;
+  `PF_ambientsound` prints `Con_Printf ("no precache: %s\n", samp)` and plays nothing;
+  `SV_StartSound` in `WinQuake/sv_main.c` prints `Con_Printf ("SV_StartSound: %s not
+  precacheed\n", sample)` and plays nothing. A name built at run time is not checked. Its quick
+  fix adds the precache call at the start of `worldspawn`'s body.
 ## QCD-8 Preprocessor errors
 
 **Source:** this project, for the rules in QC-9, which has no id source.

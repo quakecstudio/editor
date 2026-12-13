@@ -82,7 +82,7 @@ impl Project {
     }
 
     /// `text` with `chosen[i]` set as the `game` of the `i`-th `[[module]]` table, and `dialect`
-    /// as the project's.
+    /// as the project's, with each module's own `dialect`, which would override it, removed.
     fn edited(
         &self,
         text: &str,
@@ -105,6 +105,9 @@ impl Project {
                     if let Some(game) = game {
                         table.insert("game", value(game.name()));
                     }
+                    if dialect.is_some() {
+                        table.remove("dialect");
+                    }
                 }
             }
             Item::Value(Value::Array(tables)) if tables.len() == chosen.len() => {
@@ -114,6 +117,9 @@ impl Project {
                     };
                     if let Some(game) = game {
                         table.insert("game", game.name().into());
+                    }
+                    if dialect.is_some() {
+                        table.remove("dialect");
                     }
                 }
             }

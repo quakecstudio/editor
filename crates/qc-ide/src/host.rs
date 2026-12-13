@@ -168,7 +168,7 @@ pub(crate) struct ModuleData {
     /// The `W0311` warnings for the module's target engine (ENGT-4).
     pub(crate) missing: Vec<qc_sema::FileDiagnostic>,
     /// The editor's own diagnostics: unused locals and missing precaches (QCD-7.115,
-    /// QCD-7.116).
+    /// QCD-7.125).
     pub(crate) editor: Vec<qc_sema::FileDiagnostic>,
 }
 
@@ -477,6 +477,8 @@ impl<L: Loader> AnalysisHost<L> {
     /// no project modules, and keeps the open files' text.
     pub fn open(&mut self, root: &Path) -> Result<(), ProjectError> {
         let root = normalize(root);
+        // A project opened is guessed again (PRJ-1.8): its `quakec.toml` may have come or gone.
+        self.guess = None;
         if self.root.as_ref() == Some(&root) {
             return self.reload();
         }
@@ -519,8 +521,8 @@ impl<L: Loader> AnalysisHost<L> {
             (None, Some((at, dialect))) if *at == root => *dialect,
             (None, Some(_) | None) => {
                 let guess = guess_bare(&mut loader, &root, &self.config.options);
-                self.guess = Some((root.clone(), guess));
-                guess
+                self.guess = guess.map(|guess| (root.clone(), guess));
+                guess.unwrap_or(Dialect::Vanilla)
             }
         };
         let opening = qc_project::Opening {

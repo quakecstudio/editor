@@ -23,6 +23,9 @@ const HOST_ERROR_PREFIX: &str = "quakec-engine: ";
 /// minute, since the host loads the whole map before it listens.
 const CONNECT_ATTEMPTS: u32 = 1200;
 const CONNECT_PAUSE: Duration = Duration::from_millis(50);
+/// How many pauses a host that closed its bridge on `initialize` is waited for to stop, five
+/// seconds (CLIENT-12.4): it closes the bridge only as it exits.
+const STOP_ATTEMPTS: u32 = 100;
 
 /// What to launch.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -251,8 +254,18 @@ fn connect(child: &mut Child, socket: &Path, client_name: &str) -> Result<Client
                 return match client.initialize(client_name) {
                     Ok(_) => Ok(client),
                     // CLIENT-12.4: a host whose game could not start closes the bridge and
-                    // stops, saying why.
-                    Err(error) => Err(stopped(child).unwrap_or(LaunchError::Bridge(error))),
+                    // stops, saying why; any other failure is the bridge's, at once.
+                    Err(error) => Err(match error {
+                        ClientError::Closed => {
+                            stopped(child).unwrap_or(LaunchError::Bridge(ClientError::Closed))
+                        }
+                        ClientError::Io(_)
+                        | ClientError::Rpc { .. }
+                        | ClientError::Unsupported(_)
+                        | ClientError::Timeout
+                        | ClientError::NotAnswering
+                        | ClientError::Unreadable(_) => LaunchError::Bridge(error),
+                    }),
                 };
             }
             Err(error) => last = error,
@@ -262,10 +275,10 @@ fn connect(child: &mut Child, socket: &Path, client_name: &str) -> Result<Client
     Err(LaunchError::Bridge(last))
 }
 
-/// [`LaunchError::Exited`] once `child` has stopped, waiting as long as a connection may take;
-/// `None` while it still runs.
+/// [`LaunchError::Exited`] once `child` has stopped, waiting up to [`STOP_ATTEMPTS`] pauses;
+/// `None` while it still runs, which the caller then stops.
 pub(crate) fn stopped(child: &mut Child) -> Option<LaunchError> {
-    for _ in 0..CONNECT_ATTEMPTS {
+    for _ in 0..STOP_ATTEMPTS {
         match child.try_wait() {
             Ok(Some(status)) => return Some(LaunchError::Exited { status, said: None }),
             Ok(None) => std::thread::sleep(CONNECT_PAUSE),

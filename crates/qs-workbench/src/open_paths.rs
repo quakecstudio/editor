@@ -225,18 +225,18 @@ impl<L: qc_project::Loader> Workbench<L> {
             };
         }
         let opens = Opens::of(path);
-        // A map needs no project, so it opens first: one that does not read leaves the open
-        // project as it was.
+        // The project opens first, so a map is read in the format of the game it plays
+        // (H2-31.4): a Hexen II level as Hexen II's.
+        if let Some(dir) = project {
+            self.open_project(&dir)
+                .map_err(|error| NotOpened::unreadable(path, &error))?;
+        }
         if opens == Opens::MapEditor {
             let maps = self.played_game().maps();
             self.maps_mut()
                 .open_map(path, maps)
                 .map_err(|error| NotOpened::unreadable(path, &error))?;
             opened.map = Some(path.to_path_buf());
-        }
-        if let Some(dir) = project {
-            self.open_project(&dir)
-                .map_err(|error| NotOpened::unreadable(path, &error))?;
         }
         if opens == Opens::Editor {
             self.open_file(path, 0)
@@ -270,6 +270,7 @@ mod tests {
     use std::fs;
 
     use qs_commands::Session;
+    use qs_map_edit::testing::hexen2_level_bsp;
     use serde_json::json;
 
     use super::*;
@@ -438,5 +439,27 @@ mod tests {
             session.context().is_unsaved(&one),
             "the same project is not opened again"
         );
+    }
+
+    // spec H2-31.4: a level opened with the project above it, none open yet, is read in the
+    // format of the game that project plays: a Hexen II level as Hexen II's
+    #[test]
+    fn a_level_opens_in_its_projects_game() {
+        let dir = TempDir::new("open-h2-level");
+        let project = dir.0.join("h2mod");
+        fs::create_dir_all(project.join("maps")).unwrap();
+        fs::write(
+            project.join("quakec.toml"),
+            "[project]\ngame = \"hexen2\"\n\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
+        )
+        .unwrap();
+        fs::write(project.join("progs.src"), "progs.dat\n").unwrap();
+        let level = project.join("maps/e1.bsp");
+        fs::write(&level, hexen2_level_bsp(&["rtex001"])).unwrap();
+        let mut session = session();
+        let opened = open(&mut session, std::slice::from_ref(&level));
+        assert_eq!(opened.map, Some(level), "{:?}", opened.not_opened);
+        let document = session.context().map().unwrap();
+        assert_eq!(document.maps(), qs_bsp::BspFormat::Hexen2);
     }
 }

@@ -1385,7 +1385,8 @@ fn stating_a_game_refuses_what_is_not_the_project() {
 }
 
 // spec PRJ-2.25: a dialect given is written as the project's: into the [project] table of the
-// text, made when there is none, and into a bare project's new file even when it is vanilla
+// text, made when there is none, with each module's own dialect removed, and into a bare
+// project's new file even when it is vanilla
 #[test]
 fn a_dialect_given_is_written_as_the_projects() {
     use qc_progs::Game;
@@ -1412,6 +1413,23 @@ fn a_dialect_given_is_written_as_the_projects() {
         Dialect::Vanilla,
         "{written}"
     );
+
+    let own = "[[module]]\nname = \"lan\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+               dialect = \"vanilla\"\n";
+    for text in [
+        own,
+        "module = [{ name = \"lan\", kind = \"ssqc\", src = \"progs.src\", dialect = \"vanilla\" }]\n",
+    ] {
+        let written = open_manifest(text, &files)
+            .unwrap()
+            .stating_games(Some(text), &[], Some(Dialect::Fteqcc))
+            .unwrap();
+        assert_eq!(
+            open_manifest(&written, &files).unwrap().modules[0].dialect,
+            Dialect::Fteqcc,
+            "{written}"
+        );
+    }
 
     let bare = open_dir(&mut loader(&files), Path::new("proj")).unwrap();
     let written = bare

@@ -684,6 +684,10 @@ neither `H2MP` nor `H2W`.
   naming the folders and saying to give the mission pack with `-portals` and the mod with
   `-game`, where uHexen2 reads the first only (H2-8.9) and would leave the others out of the
   search path without a word.
+- **H2-8.12** So a Hexen II project is built on no add-on or on the mission pack, `portals`
+  (PRJ-2.14), alone. Play refuses one built on another of the install's folders before it
+  makes the run root, naming the folder and saying Hexen II can be built only on the mission
+  pack, rather than starting a host that would refuse its two `-game` folders (H2-8.11).
 
 ### Constants
 

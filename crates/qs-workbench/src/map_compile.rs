@@ -130,7 +130,7 @@ impl<L: crate::Loader> Workbench<L> {
             let edits = document.edits();
             let map = document.file().to_bytes();
             self.maps.keep_report(report.clone(), edits)?;
-            self.last_compile = Some(LastCompile::new(map, compiled.bsp.clone()));
+            self.last_compile = Some(LastCompile::new((map, maps), compiled.bsp.clone()));
         }
         Ok((compiled, report, path))
     }

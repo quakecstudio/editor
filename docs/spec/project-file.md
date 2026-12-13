@@ -256,7 +256,8 @@ command = "+hook"
 - **PRJ-2.25** `project.state_games` given a dialect also writes it as the project's `dialect`
   (PRJ-2.17): into the `[project]` table of the editor's text of `quakec.toml`, made when there
   is none, or into a bare project's new `quakec.toml`, where it is written even when it is
-  `vanilla`. Without one, the file's dialect is as PRJ-2.23 says.
+  `vanilla`. It removes each `[[module]]` table's own `dialect`, which would otherwise override
+  the answer (PRJ-2.17). Without one, the file's dialect is as PRJ-2.23 says.
 
 ## PRJ-3 Modules and output paths
 
@@ -369,9 +370,11 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
   install's folder and, when it is a game directory the project can be built on, says to write
   `base` with its name (PRJ-2.14). A folder of the install that is the project's own folder, or
   holds it, is not refused: the mod kept in the install is the mod played.
-- **PRJ-3.18** `project.export` takes each module's program as Play plays it (PRJ-3.11): one
-  built in the mod's folder under its own name, one built anywhere else under the file name its
-  game's server loads first (QW-1.1), so whatever Play plays exports.
+- **PRJ-3.18** `project.export` takes the program of the module Play plays (the one exported
+  by name, else the one chosen, else the first) as Play plays it (PRJ-3.11): built in the mod's
+  folder, under its own name; built anywhere else, under the file name its game's server loads
+  first (QW-1.1), so whatever Play plays exports. Every other module's program keeps its own
+  file name, so a client program stays `csprogs.dat` and never takes the server's name.
 - **PRJ-3.19** A built program whose header CRC names another game's system definitions than its
   module's game (PRJ-3.15) is not played: Play, `project.test`, `scenario.run` and `vm.run`
   refuse it with a message naming the program, both games and the two ways to agree them (build

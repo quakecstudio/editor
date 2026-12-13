@@ -132,6 +132,9 @@ pub enum RunRootError {
         /// Whether the folder is a game directory a project can be built on (PRJ-2.14).
         buildable: Buildable,
     },
+    /// A Hexen II project is built on an add-on other than the mission pack: Hexen II plays one
+    /// `-game` folder, the mod's, and adds the mission pack only with `-portals` (H2-8.12).
+    Hexen2Base(String),
     /// The install has no directory of this name with a `pak0.pak`, so the add-on the project
     /// is built on (PRJ-2.14) is not there to play over.
     NoBase {
@@ -167,6 +170,11 @@ impl fmt::Display for RunRootError {
             Self::ModIsBase(name) => write!(
                 f,
                 "the mod's folder {name:?} has the name of the add-on the project is built on"
+            ),
+            Self::Hexen2Base(name) => write!(
+                f,
+                "a Hexen II project can be built only on the mission pack, {H2_MISSION_PACK:?}, \
+                 not {name:?}: Hexen II plays one game folder, the mod's"
             ),
             Self::ModIsInstallFolder {
                 name,
@@ -205,6 +213,7 @@ impl std::error::Error for RunRootError {
             Self::BadModName(_)
             | Self::ModIsBaseGame { .. }
             | Self::ModIsBase(_)
+            | Self::Hexen2Base(_)
             | Self::ModIsInstallFolder { .. }
             | Self::NoBase { .. } => None,
         }
@@ -259,6 +268,13 @@ pub fn prepare_run_root(
     if built_on.is_some_and(|built_on| mod_name.eq_ignore_ascii_case(built_on)) {
         return Err(RunRootError::ModIsBase(mod_name.to_owned()));
     }
+    // H2-8.12: Hexen II plays the mod's one `-game` folder, over the mission pack only.
+    match (flavour, built_on) {
+        (Flavour::Hexen2, Some(name)) if !name.eq_ignore_ascii_case(H2_MISSION_PACK) => {
+            return Err(RunRootError::Hexen2Base(name.to_owned()));
+        }
+        (Flavour::Hexen2 | Flavour::Original | Flavour::Rerelease, _) => {}
+    }
     if let Some(folder) = install_folder_named(base, mod_name, project) {
         let buildable = if base.game_dirs.iter().any(|dir| dir.name == folder) {
             Buildable::Yes
@@ -292,10 +308,8 @@ pub fn prepare_run_root(
             link_dir(&dir.path, &root.join(&dir.name))?;
             let name = dir.name.clone();
             Some(match flavour {
-                Flavour::Hexen2 if name.eq_ignore_ascii_case(H2_MISSION_PACK) => {
-                    BuiltOn::MissionPack(name)
-                }
-                Flavour::Hexen2 | Flavour::Original | Flavour::Rerelease => BuiltOn::Game(name),
+                Flavour::Hexen2 => BuiltOn::MissionPack(name),
+                Flavour::Original | Flavour::Rerelease => BuiltOn::Game(name),
             })
         }
         None => None,

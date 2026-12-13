@@ -110,9 +110,14 @@ pub(crate) fn guess_dialect<L: Loader>(loader: &mut L, module: &Module) -> Diale
 }
 
 /// The dialect the project with no `quakec.toml` at `root` is read in when none is given
-/// (PRJ-1.8): FTEQCC's when one of its modules, read in the vanilla dialect, is written in it;
-/// vanilla otherwise, and for a directory that holds a `quakec.toml` or opens no project.
-pub(crate) fn guess_bare<L: Loader>(loader: &mut L, root: &Path, options: &[String]) -> Dialect {
+/// (PRJ-1.8): FTEQCC's when one of its modules, read in the vanilla dialect, is written in it,
+/// vanilla otherwise; `None`, no guess, for a directory that holds a `quakec.toml`, which says
+/// its dialect, or opens no project.
+pub(crate) fn guess_bare<L: Loader>(
+    loader: &mut L,
+    root: &Path,
+    options: &[String],
+) -> Option<Dialect> {
     let opening = Opening {
         options,
         bare_dialect: Dialect::Vanilla,
@@ -123,12 +128,12 @@ pub(crate) fn guess_bare<L: Loader>(loader: &mut L, root: &Path, options: &[Stri
                 .modules
                 .iter()
                 .any(|module| guess_dialect(loader, module) == Dialect::Fteqcc);
-            if fteqcc {
+            Some(if fteqcc {
                 Dialect::Fteqcc
             } else {
                 Dialect::Vanilla
-            }
+            })
         }
-        Ok(_) | Err(_) => Dialect::Vanilla,
+        Ok(_) | Err(_) => None,
     }
 }

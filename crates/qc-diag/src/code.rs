@@ -660,7 +660,7 @@ pub enum Code {
     /// "Local NAME is never used": an editor diagnostic, not the compiler's (QCD-7.115).
     W0321,
     /// "NAME is never precached": a model or sound a call uses that no precache call of the
-    /// module names; an editor diagnostic, not the compiler's (QCD-7.116).
+    /// module names; an editor diagnostic, not the compiler's (QCD-7.125).
     W0322,
     /// GMQCC: "using implicitly defined builtin `__builtin_X' for `X'" (QCD-7.118).
     W0323,

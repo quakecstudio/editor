@@ -319,6 +319,34 @@ fn a_hexen2_mod_on_the_mission_pack_is_launched_with_portals() {
     assert!(resolves_to(&root.path.join("Portals"), &portals));
 }
 
+// spec H2-8.12: a Hexen II project built on a folder of the install other than the mission
+// pack is refused before its run root is made, naming the folder
+#[test]
+fn a_hexen2_mod_on_another_add_on_is_refused() {
+    let dir = TempDir::new("h2-siege");
+    let mut base = install(&dir.0, "hexen2", false);
+    let siege = base.path.join("siege");
+    fs::create_dir_all(&siege).unwrap();
+    fs::write(siege.join("pak0.pak"), b"PACK").unwrap();
+    base.game_dirs.push(GameDir {
+        name: "siege".to_owned(),
+        path: siege.clone(),
+        pak0: siege.join("pak0.pak"),
+    });
+    let project = dir.0.join("project");
+    let error =
+        prepare_run_root(&project, Flavour::Hexen2, &base, "mymod", Some("siege")).unwrap_err();
+    assert!(
+        matches!(&error, RunRootError::Hexen2Base(name) if name == "siege"),
+        "{error:?}"
+    );
+    assert!(
+        error.to_string().contains("only on the mission pack"),
+        "{error}"
+    );
+    assert!(!project.join("build/run").exists(), "no run root is made");
+}
+
 // spec PRJ-2.14: the run root of a project built on an add-on links the install's directory
 // of it, found whatever its case and linked under its name on disk, beside id1 and the mod;
 // an add-on the install lacks, or one of the mod's own name, is refused

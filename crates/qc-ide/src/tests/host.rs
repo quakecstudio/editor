@@ -665,6 +665,21 @@ fn a_dialect_given_is_not_guessed() {
     });
     assert_eq!(manifest.guessed_dialect(), None);
     assert_eq!(dialects(&mut manifest), [qc_syntax::Dialect::Vanilla]);
+
+    // A project opened again with a quakec.toml the editor holds, then closed: read as it says,
+    // then guessed, never with the vanilla dialect it was read in kept as a guess.
+    let mut held = one(FTEQCC_SOURCE);
+    held.set_overlay(
+        &path("quakec.toml"),
+        b"[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
+    )
+    .unwrap();
+    held.open(&path("")).unwrap();
+    assert_eq!(held.guessed_dialect(), None);
+    assert_eq!(dialects(&mut held), [qc_syntax::Dialect::Vanilla]);
+    held.remove_overlay(&path("quakec.toml")).unwrap();
+    assert_eq!(held.guessed_dialect(), Some(Dialect::Fteqcc));
+    assert_eq!(dialects(&mut held), [qc_syntax::Dialect::Fteqcc]);
 }
 
 // spec PRJ-1.9: a module read in the vanilla dialect whose files read better in FTEQCC's names

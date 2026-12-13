@@ -2,7 +2,7 @@
 
 //! The editor's own diagnostics and the quick fixes for the common ones (P4-34, UI-18).
 //!
-//! The diagnostics are the editor's, not the compiler's (QCD-7.115, QCD-7.116): a local no
+//! The diagnostics are the editor's, not the compiler's (QCD-7.115, QCD-7.125): a local no
 //! expression names (`W0321`), and a model or sound a call uses that no precache call names
 //! (`W0322`), which id's engine refuses at run time. The quick fixes are rust-analyzer's and VS
 //! Code's: each a titled edit for one diagnostic at the caret, as `textDocument/codeAction`
@@ -37,7 +37,7 @@ const PRECACHE_MODEL: [&str; 2] = ["precache_model", "precache_model2"];
 const PRECACHE_SOUND: [&str; 2] = ["precache_sound", "precache_sound2"];
 
 /// What a call uses a precached name for, and what a precache call names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Precached {
     /// A model, which `precache_model` names.
     Model,
@@ -46,7 +46,7 @@ pub enum Precached {
 }
 
 impl Precached {
-    /// The call that uses the name, and which argument, from 0, it is (QCD-7.116).
+    /// The call that uses the name, and which argument, from 0, it is (QCD-7.125).
     fn of_call(callee: &str) -> Option<(Self, usize)> {
         match callee {
             "setmodel" => Some((Self::Model, 1)),
@@ -218,7 +218,7 @@ impl ConstantStrings {
     }
 }
 
-/// The editor's diagnostics of a module (QCD-7.115, QCD-7.116): unused locals, and models and
+/// The editor's diagnostics of a module (QCD-7.115, QCD-7.125): unused locals, and models and
 /// sounds used and never precached.
 pub(crate) fn editor_diagnostics(index: &ModuleIndex, parses: &[Parse]) -> Vec<FileDiagnostic> {
     let mut out = Vec::new();
@@ -250,15 +250,13 @@ pub(crate) fn editor_diagnostics(index: &ModuleIndex, parses: &[Parse]) -> Vec<F
             });
         }
     }
-    let mut precached: BTreeSet<(bool, String)> = BTreeSet::new();
-    for parse in parses {
-        for (callee, args) in calls(parse) {
-            let model = PRECACHE_MODEL.contains(&callee.as_str());
-            if (model || PRECACHE_SOUND.contains(&callee.as_str()))
-                && let Some((text, _)) = args.first().and_then(string_literal)
-            {
-                precached.insert((model, text));
-            }
+    // QCD-7.124: a precache names its file by a literal or a constant string global, as
+    // W0327 reads it.
+    let constants = ConstantStrings::of(index, parses);
+    let mut precached: BTreeSet<(Precached, String)> = BTreeSet::new();
+    for (file, parse) in parses.iter().enumerate() {
+        for (kind, name, _) in constants.precaches(parse, FileId::new(file)) {
+            precached.insert((kind, name));
         }
     }
     for (index, parse) in parses.iter().enumerate() {
@@ -274,7 +272,7 @@ pub(crate) fn editor_diagnostics(index: &ModuleIndex, parses: &[Parse]) -> Vec<F
             if name.is_empty() || name.starts_with('*') {
                 continue;
             }
-            if !precached.contains(&(kind == Precached::Model, text.clone())) {
+            if !precached.contains(&(kind, name.to_owned())) {
                 out.push(FileDiagnostic {
                     file: FileId::new(index),
                     diagnostic: Diagnostic {

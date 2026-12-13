@@ -104,6 +104,7 @@ use crate::strings::{Text, Truncation, explain_task, icon_hint, panel_button, re
 use crate::theme::{Theme, Token, semibold};
 use crate::update::{Asked, UpdateNotice};
 use crate::welcome::{self, WelcomeAction};
+use qs_map_edit::MapGame as _;
 #[cfg(test)]
 use qs_map_edit::uv::FaceRef;
 
@@ -2212,6 +2213,8 @@ impl Shell {
     /// whether it did.
     fn map_tab(&mut self, ui: &mut Ui) -> bool {
         let settings = *self.layout();
+        // The format a map's compile is in, which the lit view reads it in (H2-31.4).
+        let played = self.session.context().workbench.played_game().maps();
         let Some(document) = self.session.context().workbench.map() else {
             return false;
         };
@@ -2235,7 +2238,7 @@ impl Shell {
             .show(ui, |ui| {
                 let size = egui::vec2(ui.available_width(), height);
                 ui.allocate_ui(size, |ui| {
-                    editor.ui(ui, theme, document, (&settings, state))
+                    editor.ui(ui, theme, document, (&settings, state, played))
                 })
                 .inner
             })
