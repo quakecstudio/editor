@@ -237,6 +237,8 @@ impl AgentFeature {
                 let _rejected: Option<serde_json::Value> =
                     commands.run(REJECT_HUNKS, &HunksParams { hunks });
             }
+            // The window opens the file itself (`Shell::agent_action`), as it does every jump.
+            AgentAction::Open { .. } => {}
             AgentAction::Permit(index, permit) => {
                 if let Some(kept) = self.panel.permit(commands.session_mut(), index, permit) {
                     settings(commands).keep(&kept);

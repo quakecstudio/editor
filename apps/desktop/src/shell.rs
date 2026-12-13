@@ -820,6 +820,15 @@ impl Shell {
 
     /// Does what the agent panel asked for.
     pub(crate) fn agent_action(&mut self, action: AgentAction, ctx: &egui::Context) {
+        if let AgentAction::Open { path, line } = action {
+            self.open_in_editor(OpenFileParams {
+                path,
+                offset: None,
+                line: Some(u32::try_from(line).unwrap_or(u32::MAX)),
+                column: Some(1),
+            });
+            return;
+        }
         let settings = self.settings_file.clone();
         let mut commands = Commands::new(&mut self.session, &mut self.preview_error);
         self.features
@@ -1059,11 +1068,16 @@ impl Shell {
     /// Opens the file a panel's row asks for, through its command, and shows the editor; a
     /// `.map` or `.bsp` opens in the map editor (P5-06).
     fn jump(&mut self, jump: Jump) {
-        if opens_in_map_editor(&jump.path) {
-            self.with_map(|map, commands| map.open_map(commands, jump.path));
+        self.open_in_editor(OpenFileParams::at(jump.path, jump.offset));
+    }
+
+    /// Opens the file `params` names at its place, through `file.open`, and shows the editor;
+    /// a `.map` or `.bsp` opens in the map editor (P5-06).
+    fn open_in_editor(&mut self, params: OpenFileParams) {
+        if opens_in_map_editor(&params.path) {
+            self.with_map(|map, commands| map.open_map(commands, params.path));
             return;
         }
-        let params = OpenFileParams::at(jump.path, jump.offset);
         let result = serde_json::to_value(params)
             .map_err(ShellError::from)
             .and_then(|params| Ok(self.session.execute(OPEN_FILE, params)?));
