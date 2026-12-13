@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-13
 - **Decided by:** Justin Plock, 2026-12-13, choosing option C, New Project listing all four games and a dialog on open
-- **Issue:** [#0](https://github.com/quakecstudio/editor/issues/0) (L-182)
+- **Issue:** [#1371](https://github.com/quakecstudio/editor/issues/1371) (L-182)
 - **Requirements:** LANG-3, PLAT-2, UI-3, AGT-7
 
 ## Question
