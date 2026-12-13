@@ -35,7 +35,10 @@ use crate::ids::{BreakpointId, Edict, WatchIndex};
 use crate::map_compile::{MapCompile, MapLeaks, MapPlayFromHere, MapPortalsCommand};
 use crate::map_playable::register_map_playable;
 use crate::map_profile::{MapChooseProfile, MapProfiles, MapRunProfile};
-use crate::{DefKind, GameFolders, HasWorkbench, LiveMap, ModuleBuilt, Workbench, WorkbenchError};
+use crate::{
+    DefKind, GameFolders, Gravity, HasWorkbench, LiveMap, ModuleBuilt, Reported, Workbench,
+    WorkbenchError,
+};
 use qs_map::Entity;
 use qs_map_edit::{LiveChange, register_map_game};
 use qs_map_light::Sidecars;
@@ -221,11 +224,35 @@ impl core::fmt::Display for PreviewError {
         match self {
             Self::Build(error) => write!(f, "{error}"),
             Self::NothingBuilt(modules) => {
+                // L-168: the first error, where it is, then how many more there are.
                 let failed = modules.iter().filter(|m| !m.built).count();
+                let errors: Vec<&Reported> = modules
+                    .iter()
+                    .flat_map(|m| &m.problems)
+                    .filter(|problem| problem.gravity == Gravity::Error)
+                    .collect();
+                let plural = |n: usize| if n == 1 { "" } else { "s" };
                 write!(
                     f,
-                    "the project built no program ({failed} modules with errors)"
-                )
+                    "the project built no program: {} error{} in {failed} module{}",
+                    errors.len(),
+                    plural(errors.len()),
+                    plural(failed)
+                )?;
+                let Some(first) = errors.first() else {
+                    return Ok(());
+                };
+                f.write_str(", the first ")?;
+                if let Some(place) = &first.place {
+                    let file = place.path.file_name().unwrap_or(place.path.as_os_str());
+                    write!(
+                        f,
+                        "at {}:{}: ",
+                        file.to_string_lossy(),
+                        place.location.line()
+                    )?;
+                }
+                write!(f, "{}: {}", first.code, first.message)
             }
             Self::Precached { failure, file, at } => write!(
                 f,
@@ -252,13 +279,13 @@ impl core::fmt::Display for PreviewError {
                 plays,
             } => write!(
                 f,
-                "{} is built for {}, and the project is for {}: build it with {}'s system \
-                 definitions, or name game = \"{}\" in quakec.toml",
-                program.display(),
+                "the program is built for {}, and the project is for {}: build it with {}'s \
+                 system definitions, or name game = \"{}\" in quakec.toml ({})",
                 built_for.title(),
                 plays.title(),
                 plays.title(),
-                built_for.name()
+                built_for.name(),
+                program.display()
             ),
             Self::RunRoot(error) => write!(f, "{error}"),
             Self::Launch(error) => write!(f, "{error}"),

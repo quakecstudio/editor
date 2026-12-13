@@ -37,4 +37,40 @@ impl fmt::Display for Error {
     }
 }
 
+impl Error {
+    /// The reason on one line, its lines joined by a space and blank ones dropped: as the host
+    /// says it last on its error output, of which the IDE takes the last line (L-168). A
+    /// QuakeC error's own message may end its line, as TF's `objerror` does, before the place
+    /// it failed in is added.
+    #[must_use]
+    pub fn said(&self) -> String {
+        self.to_string()
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
 impl std::error::Error for Error {}
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    // No spec statement: L-168: the reason the host stops with is said on one line, so the
+    // IDE, which takes its last line, has all of it
+    #[test]
+    fn the_reason_is_said_on_one_line() {
+        let error = Error::Load(
+            "a spawn function failed: run with a gamedir of \"fortress\".\n\n, in worldspawn"
+                .to_owned(),
+        );
+        assert_eq!(
+            error.said(),
+            "a spawn function failed: run with a gamedir of \"fortress\". , in worldspawn"
+        );
+        assert_eq!(Error::Usage("plain".to_owned()).said(), "plain");
+    }
+}

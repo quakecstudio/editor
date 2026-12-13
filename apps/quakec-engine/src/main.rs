@@ -31,7 +31,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(%error, "the preview host stopped");
-            eprintln!("quakec-engine: {error}");
+            eprintln!("quakec-engine: {}", error.said());
             ExitCode::FAILURE
         }
     }

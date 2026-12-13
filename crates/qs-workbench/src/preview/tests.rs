@@ -109,7 +109,13 @@ fn play_needs_a_project_that_builds() {
         .play(&mut broken, None, crate::GameOptions::default())
         .unwrap_err();
     assert!(matches!(error, PreviewError::NothingBuilt(_)), "{error}");
-    assert!(error.to_string().contains("1 modules with errors"));
+    // L-168: the first error is named, where it is, with plurals that agree.
+    let said = error.to_string();
+    assert!(
+        said.starts_with("the project built no program: 1 error in 1 module, the first at "),
+        "{said}"
+    );
+    assert!(said.contains("nosuch"), "{said}");
     assert_eq!(game.state(), PlayState::Stopped);
 }
 

@@ -1856,7 +1856,18 @@ impl Shell {
                             }
                         };
                         status_dot(ui, colour);
-                        ui.label(RichText::new(status.as_str()).color(colour));
+                        // L-168: cut short to leave room for the panel toggles, and whole on
+                        // hover.
+                        let toggles = (ui.spacing().interact_size.x + ui.spacing().item_spacing.x)
+                            * PANEL_TOGGLES;
+                        ui.scope(|ui| {
+                            ui.set_max_width((ui.available_width() - toggles).max(0.0));
+                            ui.add(
+                                egui::Label::new(RichText::new(status.as_str()).color(colour))
+                                    .truncate(),
+                            )
+                            .on_hover_text(status.as_str());
+                        });
                     }
                     ui.with_layout(EguiLayout::right_to_left(Align::Center), |ui| {
                         for (panel, icon, text) in [
@@ -2025,7 +2036,7 @@ impl Shell {
                 .map_err(ShellError::from)
         };
         let failed = result.is_err();
-        self.preview_error = result.err().map(|error| error.to_string());
+        self.preview_error = result.err().map(|error| error.reason());
         if failed && id == PLAY {
             self.open_guide_to_missing_files();
         }
@@ -3945,6 +3956,9 @@ fn status_dot(ui: &mut Ui, colour: egui::Color32) {
         .circle_filled(rect.center(), size / STATUS_DOT_PARTS, colour);
 }
 
+/// How many panel toggles the toolbar ends with: the left, bottom and right panels'.
+const PANEL_TOGGLES: f32 = 3.0;
+
 /// A status dot's radius as a part of the line's height: a quarter.
 const STATUS_DOT_PARTS: f32 = 4.0;
 /// How far down the map tab its words stand with no map open: this part of its height.
@@ -4002,6 +4016,17 @@ impl From<serde_json::Error> for ShellError {
 impl From<CommandError> for ShellError {
     fn from(error: CommandError) -> Self {
         Self::Command(error)
+    }
+}
+
+impl ShellError {
+    /// Why it failed, as the toolbar says it (L-168): a failed command's own reason, without
+    /// the command's id before it.
+    fn reason(&self) -> String {
+        match self {
+            Self::Command(CommandError::Failed { error, .. }) => error.to_string(),
+            Self::Params(_) | Self::Command(_) => self.to_string(),
+        }
     }
 }
 

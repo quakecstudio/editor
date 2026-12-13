@@ -1933,10 +1933,14 @@ pub(crate) fn load_failure(progs: &Progs<'_>, lines: &[i32], error: &WorldError)
         return error.to_string();
     };
     let place = locate(progs, lines, inner.function, inner.statement);
+    // L-168: a message that ends its own line, as `objerror ("...\n")` does, keeps the place
+    // on its line.
+    let said = error.to_string();
+    let said = said.trim_end();
     match place.source {
         Some((file, line)) if line > 0 && !file.is_empty() => {
-            format!("{error}, in {} at {file}:{line}", place.function)
+            format!("{said}, in {} at {file}:{line}", place.function)
         }
-        Some(_) | None => format!("{error}, in {}", place.function),
+        Some(_) | None => format!("{said}, in {}", place.function),
     }
 }

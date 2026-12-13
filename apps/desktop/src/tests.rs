@@ -4302,6 +4302,8 @@ fn play_of_a_map_whose_start_has_no_room_says_so() {
         said.contains("player start, (-264 0 128)") && !said.contains("camera"),
         "{said}"
     );
+    // L-168: the reason comes first, not the command's id.
+    assert!(!said.contains(" failed: "), "{said}");
 }
 
 // No spec statement: P6-20, MAP-28: Compile runs the chosen profile and says how it ended and
