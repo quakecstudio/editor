@@ -21,8 +21,9 @@ use super::{counts, problem_text};
 use crate::App;
 use crate::icons::Icon;
 use crate::shell::EDITOR_AREA;
-use crate::strings::{Text, panel_button};
+use crate::strings::{Text, panel_button, problem_file, severity_toggle};
 use crate::tests::APP_STEPS;
+use qs_workbench::Severity;
 
 /// The test project: two problems in `src/weapons.qc`, an error each, and a warning in
 /// `src/world.qc`.
@@ -168,6 +169,64 @@ fn the_problems_are_counted() {
     let problems = app(&harness).shell().workbench().problems();
     assert_eq!(counts(problems), (2, 1));
     assert_eq!(counts(&[]), (0, 0));
+}
+
+// No spec statement: L-175: the Problems tab groups its rows by file under a heading that
+// names it and counts them, hides a severity whose toggle is off, and keeps the rows whose code,
+// message or path holds the filter's text
+#[test]
+fn problems_are_grouped_by_file_and_filtered() {
+    let mut harness = harness();
+    let problems = app(&harness).shell().workbench().problems().to_vec();
+    let root = fixture();
+    let row = |problem: &qs_workbench::Problem| problem_text(problem, Some(&root));
+    let warning = problems
+        .iter()
+        .find(|p| p.diagnostic.code.as_str() == "W0201")
+        .unwrap();
+    let error = problems
+        .iter()
+        .find(|p| p.diagnostic.message.contains("speed"))
+        .unwrap();
+    harness.get_by_label(&problem_file("src/weapons.qc", 2));
+    harness.get_by_label(&problem_file("src/world.qc", 1));
+    harness
+        .get_by_label(&severity_toggle(Severity::Warning, 1))
+        .click();
+    harness.run();
+    assert!(
+        harness.query_by_label(&row(warning)).is_none(),
+        "warnings hidden"
+    );
+    harness.get_by_label(&row(error));
+    harness
+        .get_by_label(&severity_toggle(Severity::Warning, 1))
+        .click();
+    harness.run();
+    harness.get_by_label(&row(warning));
+    harness.get_by_label(Text::FilterProblems.get()).click();
+    harness.run();
+    harness
+        .get_by_label(Text::FilterProblems.get())
+        .type_text("e0301");
+    harness.run();
+    harness.get_by_label(&row(error));
+    assert!(
+        harness.query_by_label(&row(warning)).is_none(),
+        "filtered out"
+    );
+    assert!(
+        harness
+            .query_by_label(&problem_file("src/world.qc", 1))
+            .is_none()
+    );
+    harness.get_by_label(Text::FilterProblems.get()).click();
+    harness.run();
+    harness
+        .get_by_label(Text::FilterProblems.get())
+        .type_text("nothing like it");
+    harness.run();
+    harness.get_by_label(Text::NoProblemsMatch.get());
 }
 
 // P2-19: a problem's row is its icon, code and message, then its place under the project.

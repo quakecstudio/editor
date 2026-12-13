@@ -7818,8 +7818,11 @@ fn the_command_line_offers_the_workspaces_values() {
         .click();
     harness.run();
     harness.run();
-    assert_eq!(asked_field(&harness).name, "offset");
-    press(&mut harness, egui::Key::Enter);
+    // L-162: the place is an offset, or a line and a column, each asked for and each left out.
+    for field in ["column", "line", "offset"] {
+        assert_eq!(asked_field(&harness).name, field);
+        press(&mut harness, egui::Key::Enter);
+    }
     harness.get_by_label(&command_ran("file.open"));
     let open = harness
         .state()
@@ -7862,15 +7865,18 @@ fn the_command_line_takes_a_typed_value_it_does_not_offer() {
         listed_values(&harness, &["world.qc".to_owned()]),
         ["world.qc"]
     );
-    press(&mut harness, egui::Key::Enter);
-    press(&mut harness, egui::Key::Enter);
+    // The path, then no column, line or offset.
+    for _ in 0..4 {
+        press(&mut harness, egui::Key::Enter);
+    }
     harness.get_by_label_contains("world: cannot be read");
     // The path typed as the list shows it is the file it names.
     type_text(&mut harness, "file.open");
     press(&mut harness, egui::Key::Enter);
     type_text(&mut harness, "world.qc");
-    press(&mut harness, egui::Key::Enter);
-    press(&mut harness, egui::Key::Enter);
+    for _ in 0..4 {
+        press(&mut harness, egui::Key::Enter);
+    }
     harness.get_by_label(&command_ran("file.open"));
 }
 
