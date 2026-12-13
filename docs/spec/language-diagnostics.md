@@ -870,7 +870,11 @@ differs from what it appears to say, most of them listed by id itself in the `qc
   a value, the warning `missing-return-values` no error (GMQ-34.6).
 - **QCD-7.121** `W0326` "unreachable statement": under GMQCC, a statement no block reaches, the
   warning `unreachable-code` no error (GMQ-34.7).
-- **QCD-7.123** `W0327` "FILE is in neither the project nor the game": the string literal a call of
+- **QCD-7.123** **Withdrawn** (L-192): it checked only a string literal argument, so a precache of
+  a constant string global, whose value is as fixed, was not. Replaced by QCD-7.124.
+- **QCD-7.124** `W0327` "FILE is in neither the project nor the game": the string literal, or the
+  value of a constant string global the index holds constant (`string SEXP_SMALL =
+  "progs/s_exp_small.spr";`, as Arcane Dimensions names its models), that a call of
   `precache_model` or `precache_model2` passes, or of `precache_sound` or `precache_sound2` under
   `sound/`, as `S_LoadSound` in `WinQuake/snd_mem.c` reads it, in a server module, when neither the
   project's folder nor the search path of the game Play plays has the file; the editor's diagnostic

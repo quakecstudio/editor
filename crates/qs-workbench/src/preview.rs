@@ -194,7 +194,7 @@ pub enum PreviewError {
     /// The project built no program, so there is nothing to play.
     NothingBuilt(Vec<ModuleBuilt>),
     /// Play failed on a file the program precaches that is in neither the project nor the game
-    /// (QCD-7.123, L-151): the failure, the file and where it is precached, `defs.qc:12`.
+    /// (QCD-7.124, L-151): the failure, the file and where it is precached, `defs.qc:12`.
     Precached {
         /// The failure, which names the file.
         failure: Box<PreviewError>,
@@ -426,7 +426,7 @@ pub struct Preview {
     /// each value lost, as `kind name: reason`. Empty when no reload waits.
     would_reset: Vec<String>,
     /// The precached files the last build found in neither the project nor the game
-    /// (QCD-7.123): a failure that names one is said with the call that precaches it, and the
+    /// (QCD-7.124): a failure that names one is said with the call that precaches it, and the
     /// sounds, which the game plays on without, are said in the console once Play starts.
     missing: Vec<(Precached, MissingFileFound)>,
     /// The classname of the edict a click in the game's window picked, for the shell to open
@@ -918,7 +918,7 @@ impl Preview {
     }
 
     /// Builds the open project to play, its error said in the window (L-150), and keeps the
-    /// files it precaches that are in neither the project nor the game (QCD-7.123). id's engine
+    /// files it precaches that are in neither the project nor the game (QCD-7.124). id's engine
     /// stops only when a missing model's precache runs, so Play still starts.
     pub(crate) fn checked_build<L: Loader>(
         &mut self,
@@ -3167,7 +3167,7 @@ impl<C: HasPreview + 'static> Command<C> for CheckFilesCommand {
     const ID: &'static str = CHECK_FILES;
     const SUMMARY: &'static str = "Looks up each model and sound the open project precaches \
         in the project and on the game's search path, and lists those in neither, which the \
-        Problems panel then shows at their precache calls (QCD-7.123).";
+        Problems panel then shows at their precache calls (QCD-7.124).";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = qs_commands::NoParams;
     type Output = Vec<MissingFileFound>;

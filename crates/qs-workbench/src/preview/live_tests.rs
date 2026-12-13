@@ -827,9 +827,9 @@ fn a_reload_measures_from_the_save_once() {
     assert!(workbench.take_saved_at().is_none());
 }
 
-// spec QCD-7.123: a model or sound precached by a literal that is in neither the project nor
-// the game is a W0327 warning at the call once the game is known; Play still starts, and a Play
-// that fails naming such a file says the call that precaches it
+// spec QCD-7.124: a model or sound precached by a literal or a constant string global that is in
+// neither the project nor the game is a W0327 warning at the call once the game is known; Play
+// still starts, and a Play that fails naming such a file says the call that precaches it
 #[test]
 fn a_precached_file_the_game_lacks_is_warned_and_named_when_play_fails() {
     use crate::preview::{PreviewConfig, PreviewError};
@@ -916,6 +916,31 @@ fn a_precached_file_the_game_lacks_is_warned_and_named_when_play_fails() {
     assert!(
         said.iter().any(|line| line.contains("world.qc:6")),
         "{said:?}"
+    );
+
+    // L-192: a constant string global's value is as fixed as a literal, at the call.
+    let named = format!(
+        "string SEXP_SMALL = \"progs/s_exp_small.spr\";\n{}",
+        world(&format!("{kept}precache_model (SEXP_SMALL);\n"))
+    );
+    std::fs::write(project.join("world.qc"), named).unwrap();
+    workbench.open_project(&project).unwrap();
+    assert!(
+        warned(&workbench)
+            .contains(&"7: progs/s_exp_small.spr is in neither the project nor the game".to_owned()),
+        "{:?}",
+        warned(&workbench)
+    );
+    let mut preview = failing("client: Model progs/s_exp_small.spr not found");
+    let error = preview
+        .play(&mut workbench, None, crate::GameOptions::default())
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .ends_with("world.qc:7 precaches progs/s_exp_small.spr, which is in neither the project \
+                        nor the game"),
+        "{error}"
     );
 }
 

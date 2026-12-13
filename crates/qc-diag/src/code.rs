@@ -671,7 +671,7 @@ pub enum Code {
     /// GMQCC: "unreachable statement" (QCD-7.121).
     W0326,
     /// "FILE is in neither the project nor the game": a model or sound a precache call names
-    /// that no file has; an editor diagnostic, not the compiler's (QCD-7.123).
+    /// that no file has; an editor diagnostic, not the compiler's (QCD-7.124).
     W0327,
     /// "NAME differs in case from the file it opens, STORED" (QCD-7.16).
     W0402,

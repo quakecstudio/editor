@@ -201,7 +201,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`preview.watch_names`](#previewwatch_names) | Lists what a watch may read where the game stopped: the locals, parameters and globals visible on that line, and the fields of self, each with its type. |
 | [`project.build`](#projectbuild) | Compiles each module of the open project, with the editor's text of each open file, and writes its progs.dat and .lno. |
 | [`project.check`](#projectcheck) | Lists every error and warning in the open project, as the Problems panel does. |
-| [`project.check_files`](#projectcheck_files) | Looks up each model and sound the open project precaches in the project and on the game's search path, and lists those in neither, which the Problems panel then shows at their precache calls (QCD-7.123). |
+| [`project.check_files`](#projectcheck_files) | Looks up each model and sound the open project precaches in the project and on the game's search path, and lists those in neither, which the Problems panel then shows at their precache calls (QCD-7.124). |
 | [`project.choose_module`](#projectchoose_module) | Chooses the module of the open project that Play builds and runs, or the first that builds when none is named. |
 | [`project.compile`](#projectcompile) | Compiles the open project, or the module named, and says whether it is clean, with its error counts. |
 | [`project.entities`](#projectentities) | Lists the entity classes the open project's server QuakeC defines, read from its spawn functions: each class's keys, defaults, spawnflags, comment, model and size; with fgd, also writes them as an FGD file for other map editors. |
@@ -9996,7 +9996,7 @@ Parameters:
 
 ## `project.check_files`
 
-Looks up each model and sound the open project precaches in the project and on the game's search path, and lists those in neither, which the Problems panel then shows at their precache calls (QCD-7.123).
+Looks up each model and sound the open project precaches in the project and on the game's search path, and lists those in neither, which the Problems panel then shows at their precache calls (QCD-7.124).
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
