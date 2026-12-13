@@ -322,6 +322,7 @@ impl Demos {
             | ClientCommand::CenterView
             | ClientCommand::BonusFlash
             | ClientCommand::ColorShift(_)
+            | ClientCommand::Fog(_)
             | ClientCommand::ShowScores
             | ClientCommand::HideScores
             | ClientCommand::ShowTeamScores

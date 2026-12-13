@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use qc_codegen::compile_module;
-use qc_edict::system::{SYSTEM_FIELDS, SYSTEM_GLOBALS};
+use qc_edict::system::{SYSTEM_FIELDS, SYSTEM_GLOBALS, SystemDefs};
 use qc_progs::Progs;
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::Etype;
@@ -2732,7 +2732,7 @@ impl qs_client::Models for Brushes {
 /// The progs of QuakeWorld's system definitions, a `worldspawn` that precaches the player's
 /// model and an empty function for every other entry point.
 pub(crate) fn quake_world_progs() -> Vec<u8> {
-    let defs = qc_edict::system::SystemDefs::of(qc_progs::Definitions::QuakeWorld);
+    let defs = SystemDefs::of(qc_progs::Definitions::QuakeWorld);
     let mut bodies = "string(string s) precache_model = #20;\n\
                       void() worldspawn = { precache_model(\"progs/player.mdl\"); };\n"
         .to_owned();

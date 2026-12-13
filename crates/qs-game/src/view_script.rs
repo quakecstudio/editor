@@ -26,7 +26,7 @@ pub(crate) enum Step {
     ToggleConsole,
     /// `togglemenu`: the main menu opened or closed (MENU-1.1).
     ToggleMenu,
-    /// `fog <density>`: QuakeSpasm's `fog` command with one argument (REND-10.5).
+    /// `fog <density>`: QuakeSpasm's `fog` command with one argument (REND-10.6).
     Fog(f32),
     /// `key <name>`: a key pressed and let go in the menus (VIEWDIFF-1.5).
     Key(MenuKey),

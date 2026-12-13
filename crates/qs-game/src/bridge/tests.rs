@@ -16,7 +16,10 @@ use interprocess::local_socket::{GenericFilePath, Stream, ToFsName as _};
 use qs_bridge::{Answer, Capabilities, Host, HostInfo, Id, read_frame, write_frame};
 use serde_json::{Value, json};
 
+use qs_client::{Client, Models};
+
 use super::Bridge;
+use crate::game::Game;
 
 struct Fake;
 
@@ -222,15 +225,17 @@ fn initialize_waits_for_the_players_client_to_sign_on() {
 
 /// One host frame at 1/72 of a second.
 const FRAME: f64 = 1.0 / 72.0;
+/// The frames of one of the client's 5-second resends, `CL_CheckForResend`'s, at [`FRAME`].
+const RESEND_FRAMES: usize = 5 * 72;
 
 /// A QuakeWorld game on the floor and the player's client, through id's handshake and not yet
 /// signed on.
-fn quake_world_connected() -> (crate::game::Game, qs_client::Client) {
-    use qs_client::{Client, MissionPacks};
+fn quake_world_connected() -> (Game, Client) {
+    use qs_client::MissionPacks;
     use qs_sim::{LoadOptions, World};
 
+    use crate::game::Reporting;
     use crate::game::tests::{floor, quake_world_progs};
-    use crate::game::{Game, Reporting};
     use crate::seats::Loopback;
 
     let bytes = quake_world_progs();
@@ -259,11 +264,7 @@ fn quake_world_connected() -> (crate::game::Game, qs_client::Client) {
 
 /// A host frame of `game` and its QuakeWorld `client`, the client's models described by
 /// `models`.
-fn quake_world_frame(
-    game: &mut crate::game::Game,
-    client: &mut qs_client::Client,
-    models: &mut dyn qs_client::Models,
-) {
+fn quake_world_frame(game: &mut Game, client: &mut Client, models: &mut dyn Models) {
     use crate::load::Rand;
     use crate::seats::Loopback;
 
@@ -285,10 +286,9 @@ fn a_quake_world_client_signs_on_within_one_resend() {
     let (mut game, mut client) = quake_world_connected();
     assert!(!client.signed_on(), "not before its frames");
     assert_eq!(Signon::of(&game, &client), Signon::Going);
-    let resend = (5.0 / FRAME) as usize;
     let mut frames = 0;
     while !client.signed_on() {
-        assert!(frames < resend, "not signed on in {frames} frames");
+        assert!(frames < RESEND_FRAMES, "not signed on in {frames} frames");
         quake_world_frame(&mut game, &mut client, &mut Brushes);
         frames += 1;
     }
@@ -318,18 +318,17 @@ fn a_quake_world_model_not_found_stops_the_host_as_quakes() {
     let (mut game, mut client) = quake_world_connected();
     let mut frames = 0;
     while client.missing_model().is_none() {
-        assert!(frames < 360, "the model was never looked for");
+        assert!(frames < RESEND_FRAMES, "the model was never looked for");
         quake_world_frame(&mut game, &mut client, &mut NoPlayer);
         frames += 1;
     }
     assert!(!client.signed_on());
     let (mut bridge, _client) = pair();
-    match bridge.serve(&mut game, &client) {
-        Err(Error::Load(message)) => {
-            assert_eq!(message, "client: Model progs/player.mdl not found");
-        }
-        other => panic!("{other:?}"),
-    }
+    let served = bridge.serve(&mut game, &client);
+    assert!(
+        matches!(&served, Err(Error::Load(message)) if message == "client: Model progs/player.mdl not found"),
+        "{served:?}"
+    );
     let (mut initialized, mut ide) = pair();
     send(
         &mut ide,

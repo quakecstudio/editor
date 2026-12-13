@@ -520,6 +520,8 @@ pub enum ClientCommand {
     BonusFlash,
     /// `v_cshift <r> <g> <b> <percent>`, `V_cshift_f`, with the command's words (VIEW-4.9).
     ColorShift(Vec<Vec<u8>>),
+    /// `fog`, QuakeSpasm's `Fog_FogCommand_f`, with the command's words (REND-10.6).
+    Fog(Vec<Vec<u8>>),
     /// `+showscores`, `Sbar_ShowScores` (HUD-1.1).
     ShowScores,
     /// `-showscores`, `Sbar_DontShowScores`.

@@ -1426,6 +1426,16 @@ impl Viewer {
         }
     }
 
+    /// The console's `fog` with its words (REND-10.6), its usage printed when it shows it.
+    fn fog(&mut self, words: &[Vec<u8>]) {
+        let now = self.client.time();
+        if let Some(usage) = self.play.fog.command_words(words, now) {
+            for line in usage.lines() {
+                self.game.console_line(line);
+            }
+        }
+    }
+
     /// The client's commands the console met, run in order (CON-6.1).
     fn client_commands(&mut self) {
         for command in self.game.world_mut().take_client_commands() {
@@ -1490,6 +1500,11 @@ impl Viewer {
                 }
                 ClientCommand::ColorShift(words) => {
                     self.client.color_shift(&words);
+                    self.dest
+                }
+                // REND-10.6: QuakeSpasm's `fog`, which mods stuff to change the fog in play.
+                ClientCommand::Fog(words) => {
+                    self.fog(&words);
                     self.dest
                 }
                 // HUD-1.1, QW-16.8: `sbar.c`'s scoreboard keys.

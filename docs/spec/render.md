@@ -687,14 +687,24 @@ preview host draws it (ADR-0012).
 - **REND-10.4** The fog is `GL_EXP2` with `GL_FOG_DENSITY = density / 64`: a fragment's
   colour is mixed toward the fog colour by `1 - exp (-((density / 64) * z)^2)`, `z` its eye
   distance. The preview host computes the same in its shader.
-- **REND-10.5** The `fog` command with one argument, `fog <density>`, sets the density at once
-  and keeps the colour last set (`Fog_FogCommand_f`, `case 2:`): "`d = Q_atof(Cmd_Argv(1));`",
-  "`t = 0.0f;`", "`r = fog_red;`" and the same for green and blue. Then, on every path, the
-  density is raised to 0 and each channel kept within 0 to 1: "`if      (d < 0.0f) d = 0.0f;`",
-  "`if      (r < 0.0f) r = 0.0f;`", "`else if (r > 1.0f) r = 1.0f;`" and the same for green
-  and blue, before "`Fog_Update(d, r, g, b, t);`". `fog_red` and the others are the values a
-  fade ends at, so a fade in progress ends at once. The preview host's view script sends it
-  (VIEWDIFF-1.4); its other forms are not read.
+- **REND-10.5** **Withdrawn** (L-184, #1374): it read only `fog <density>`, so a mod's stuffed
+  `fog` with a colour or a fade was an unknown command. Replaced by REND-10.6.
+- **REND-10.6** `fog` is the client's console command, `Cmd_AddCommand ("fog",Fog_FogCommand_f);`,
+  so a mod that stuffs it changes the fog in play, in the window and headless. Its words after
+  `fog` are read with `Q_atof`, and by their count (`switch (Cmd_Argc())`): one is the density,
+  the colour last set kept (`case 2:`, "`d = Q_atof(Cmd_Argv(1));`", "`t = 0.0f;`", "`r =
+  fog_red;`"); two are the density and a fade's time (`case 3: //TEST`, "`t =
+  Q_atof(Cmd_Argv(2));`"); three are the colour, the density last set kept (`case 4:`, "`d =
+  fog_density;`"); four are the density and the colour (`case 5:`); five are those and the
+  time (`case 6: //TEST`). With no words, or more than five (`default: case 1:`), it prints
+  "`usage:`", "`   fog <density>`", "`   fog <red> <green> <blue>`", "`   fog <density> <red>
+  <green> <blue>`", "`current values:`" and "`   \"density\" is \"%f\"`" and the same for red,
+  green and blue, each on its line, and changes nothing. Otherwise, on every path, "`if      (d
+  < 0.0f) d = 0.0f;`", "`if      (r < 0.0f) r = 0.0f;`", "`else if (r > 1.0f) r = 1.0f;`"
+  and the same for green and blue, then "`Fog_Update(d, r, g, b, t);`" (REND-10.2), at the
+  client's `cl.time`. `fog_red` and the others are the values a fade ends at, so a fade in
+  progress ends at once when no time is given. The preview host's view script sends its one-word
+  form (VIEWDIFF-1.4). Replaces REND-10.5.
 
 ### Constants
 

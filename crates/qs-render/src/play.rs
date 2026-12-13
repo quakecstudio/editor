@@ -22,6 +22,7 @@
 
 use std::sync::Arc;
 
+use qc_builtins::math::q_atof;
 use qs_bsp::{Bsp, Submodel};
 use qs_client::{
     Anchor, BarLayout, ClassColors, CrossPixmap, Crosshair, DevStat, DevStats, EntAlpha,
@@ -2434,14 +2435,49 @@ impl FogState {
         self.fade_done = now + time;
     }
 
-    /// `Fog_FogCommand_f`'s `fog <density>` at `now`: the density at once, raised to 0 when
-    /// below it, and the colour last set, each channel kept within 0 to 1 (REND-10.5).
-    pub fn command_density(&mut self, density: f32, now: f32) {
-        let fog = Fog {
-            color: self.fog.color.map(|channel| channel.clamp(0.0, 1.0)),
-            density: density.max(0.0),
+    /// `Fog_FogCommand_f` at `now` with `args`, its words after `fog` read with `Q_atof`
+    /// (REND-10.6): by their count, the density; the density and a fade's time; the colour;
+    /// the density and the colour; or all four and the time, the fields not given those last
+    /// set. The density is raised to 0 when below it and each channel kept within 0 to 1
+    /// before `Fog_Update`. With no words, or more than five, nothing changes and the usage and
+    /// the values last set are returned for the console.
+    pub fn command(&mut self, args: &[f32], now: f32) -> Option<String> {
+        let (density, color, time) = match *args {
+            [density] => (density, self.fog.color, 0.0),
+            [density, time] => (density, self.fog.color, time),
+            [red, green, blue] => (self.fog.density, [red, green, blue], 0.0),
+            [density, red, green, blue] => (density, [red, green, blue], 0.0),
+            [density, red, green, blue, time] => (density, [red, green, blue], time),
+            _ => return Some(self.usage()),
         };
-        self.update(fog, 0.0, now);
+        // "`if      (d < 0.0f) d = 0.0f;`": a NaN is kept, as C's comparison is false.
+        let density = if density < 0.0 { 0.0 } else { density };
+        // `clamp` keeps a NaN as C's two comparisons do.
+        let color = color.map(|channel| channel.clamp(0.0, 1.0));
+        self.update(Fog { color, density }, time, now);
+        None
+    }
+
+    /// [`FogState::command`] of the console's `fog` with its words, `argv`, the name first, each
+    /// after it read with `Q_atof` (REND-10.6).
+    pub fn command_words(&mut self, argv: &[Vec<u8>], now: f32) -> Option<String> {
+        let args: Vec<f32> = argv
+            .iter()
+            .skip(1)
+            .map(|word| q_atof(&String::from_utf8_lossy(word)))
+            .collect();
+        self.command(&args, now)
+    }
+
+    /// `Fog_FogCommand_f`'s usage and "`current values:`", each with `%f` (REND-10.6).
+    fn usage(&self) -> String {
+        let [red, green, blue] = self.fog.color;
+        format!(
+            "usage:\n   fog <density>\n   fog <red> <green> <blue>\n   \
+             fog <density> <red> <green> <blue>\ncurrent values:\n   \"density\" is \"{:.6}\"\n   \
+             \"red\" is \"{red:.6}\"\n   \"green\" is \"{green:.6}\"\n   \"blue\" is \"{blue:.6}\"\n",
+            self.fog.density
+        )
     }
 
     /// The colour and density at `now`: while a fade is in progress, `f * old + (1 - f) *

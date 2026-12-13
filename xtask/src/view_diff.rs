@@ -459,7 +459,7 @@ fn new_game(class: Hexen2Class, (origin, yaw): ([f32; 3], f32), side: Side) -> S
 }
 
 /// The host's line that turns off the fog a map's worldspawn sets, which id's engine does not
-/// draw (VIEWDIFF-5.7, REND-10.5).
+/// draw (VIEWDIFF-5.7, REND-10.6).
 const NO_FOG: &str = "fog 0\n";
 
 /// The script of `map`'s route for `side` (VIEWDIFF-5.7): the host's fog off,

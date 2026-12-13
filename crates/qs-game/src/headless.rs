@@ -332,8 +332,9 @@ impl Loaded {
                 }
                 Step::ToggleMenu => overlay.toggle_menu(world.connection()),
                 Step::Fog(density) => {
-                    let now = world.client.scene().time;
-                    world.play.fog.command_density(*density, now);
+                    let now = world.client.time();
+                    // A density never prints the usage.
+                    drop(world.play.fog.command(&[*density], now));
                 }
                 Step::Shot(path) => {
                     world.play.screen = screen;
@@ -760,6 +761,15 @@ impl Headless {
                 ClientCommand::CenterView => self.client.start_pitch_drift(),
                 ClientCommand::BonusFlash => self.client.bonus_flash(),
                 ClientCommand::ColorShift(words) => self.client.color_shift(&words),
+                // REND-10.6: QuakeSpasm's `fog`, which mods stuff to change the fog in play.
+                ClientCommand::Fog(words) => {
+                    let now = self.client.time();
+                    if let Some(usage) = self.play.fog.command_words(&words, now) {
+                        for line in usage.lines() {
+                            self.game.console_line(line);
+                        }
+                    }
+                }
                 // HUD-1.1, QW-16.8: `sbar.c`'s scoreboard keys.
                 ClientCommand::ShowScores => self.client.set_showscores(Scores::Shown),
                 ClientCommand::HideScores => self.client.set_showscores(Scores::Hidden),

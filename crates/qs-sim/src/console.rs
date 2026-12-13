@@ -309,9 +309,9 @@ impl ConsoleName {
     }
 }
 
-/// The client's commands that take words: `keys.c`'s and `cl_input.c`'s (INPUT-1.2, INPUT-2.1), and
-/// `view.c`'s `v_cshift` (VIEW-4.9).
-const KEY_COMMANDS: [&str; 5] = ["bind", "unbind", "unbindall", "impulse", "v_cshift"];
+/// The client's commands that take words: `keys.c`'s and `cl_input.c`'s (INPUT-1.2, INPUT-2.1),
+/// `view.c`'s `v_cshift` (VIEW-4.9) and QuakeSpasm's `gl_fog.c`'s `fog` (REND-10.6).
+const KEY_COMMANDS: [&str; 6] = ["bind", "unbind", "unbindall", "impulse", "v_cshift", "fog"];
 
 /// The client's commands of `cl_demo.c`, and the demo loop's of `host_cmd.c` (CLIENT-10).
 const DEMO_COMMANDS: [&str; 7] = [
@@ -363,6 +363,7 @@ impl Words {
             "demos" => Some(ClientCommand::DemoLoop),
             "stopdemo" => Some(ClientCommand::StopPlayback),
             "v_cshift" => Some(ClientCommand::ColorShift(self.argv.clone())),
+            "fog" => Some(ClientCommand::Fog(self.argv.clone())),
             "impulse" => {
                 let n = self.argv.get(1).map_or(0, |word| atoi(word));
                 Some(ClientCommand::Impulse(n.to_le_bytes()[0]))
