@@ -476,7 +476,6 @@ impl Server {
             Ok(output)
         })
     }
-
 }
 
 impl ServerSettings {
@@ -497,12 +496,7 @@ impl ServerSettings {
 
     /// Whether every path `arguments` names lies under a root the tool may use, and, for a
     /// tool that writes, `project`, the session's, too.
-    fn check_roots(
-        &self,
-        project: &Path,
-        tool: &Tool,
-        arguments: &Value,
-    ) -> Result<(), ToolError> {
+    fn check_roots(&self, project: &Path, tool: &Tool, arguments: &Value) -> Result<(), ToolError> {
         let settings = self;
         if tool.access == Access::Write && settings.write.is_empty() {
             return Err(ToolError::ReadOnly { tool: tool.clone() });

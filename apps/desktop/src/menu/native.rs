@@ -214,6 +214,7 @@ impl MenuBar {
                         | MenuChoice::FileFinder
                         | MenuChoice::GameFiles
                         | MenuChoice::ExportMod
+                        | MenuChoice::RevertFile
                         | MenuChoice::Toggle(_)
                         | MenuChoice::Palette => Chosen::Key(key),
                     }

@@ -17,9 +17,9 @@ use super::{
     RUN_TESTS, RunTestsParams, TestKind, TestResult, TestRun, TestRunError, Verdict,
     scenario_verdict,
 };
-use crate::vm_run::tests::system_defs;
 use crate::map_compile::tests::Context;
 use crate::preview::{Preview, PreviewConfig};
+use crate::vm_run::tests::system_defs;
 use crate::{Config, OPEN_PROJECT, Workbench, register, register_preview};
 
 /// What a test project holds; the default has passing, failing and erroring tests, in the
@@ -386,14 +386,14 @@ fn the_command_answers_the_same() {
 
 /// A session over the project `spec` describes, written to a fresh directory for test `name`
 /// and open, with `game` the game folder Play reads from.
-fn on_disk(
-    name: &str,
-    spec: &ProjectSpec,
-    game: Option<PathBuf>,
-) -> (PathBuf, Session<Context>) {
+fn on_disk(name: &str, spec: &ProjectSpec, game: Option<PathBuf>) -> (PathBuf, Session<Context>) {
     let (root, _) = project(name, spec);
     std::fs::write(root.join("progs.src"), "progs.dat\ncode.qc\n").unwrap();
-    std::fs::write(root.join("code.qc"), format!("{}{}", system_defs(), spec.code)).unwrap();
+    std::fs::write(
+        root.join("code.qc"),
+        format!("{}{}", system_defs(), spec.code),
+    )
+    .unwrap();
     if let Some(manifest) = spec.manifest {
         std::fs::write(root.join("quakec.toml"), manifest).unwrap();
     }

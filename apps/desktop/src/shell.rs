@@ -56,8 +56,9 @@ use qs_workbench::{
     ChooseGameParams, CloseFileParams, Config, DEFINITION, DOCK, EntryKind, FsLoader, HOVER,
     HasPreview, HasWorkbench, HoverInfo, MissingFileFound, OPEN_FILE, OpenFile, OpenFileParams,
     PAUSE, PLAY, POLL, Place, PlayParams, PlayState, Preview, PreviewConfig, PreviewStatus,
-    REFERENCES, RELOAD, RENAME, RESTART, RESUME, ReloadParams, RenameParams, SAVE_FILE, STEP, STOP,
-    SaveFileParams, TAKE_CHECKED, UPDATE_FILE, UpdateFileParams, WATCH_NAMES, WatchName, Workbench,
+    REFERENCES, RELOAD, RENAME, RESTART, RESUME, REVERT_FILE, ReloadParams, RenameParams,
+    SAVE_FILE, STEP, STOP, SaveFileParams, TAKE_CHECKED, UPDATE_FILE, UpdateFileParams,
+    WATCH_NAMES, WatchName, Workbench,
 };
 use qs_workbench::{CandidateKind, FileText, READ_FILE};
 use qs_workbench::{FieldSet, SELECT, SET_FIELD, SelectParams, SelectedEntity, SetFieldParams};
@@ -846,6 +847,24 @@ impl Shell {
     pub fn export_mod(&mut self) {
         let mut commands = Commands::new(&mut self.session, &mut self.preview_error);
         self.features.project.export(&mut commands);
+    }
+
+    /// Throws away the open file's unsaved changes, its editor's unsent ones too (L-170).
+    pub fn revert_file(&mut self) {
+        let Some(editor) = self.features.editors.editor.as_mut() else {
+            return;
+        };
+        let path = editor.path.clone();
+        if let Some(text) = editor.unsent() {
+            let _: Option<()> = self.run(
+                UPDATE_FILE,
+                &UpdateFileParams {
+                    path: path.clone(),
+                    text,
+                },
+            );
+        }
+        let _: Option<()> = self.run(REVERT_FILE, &CloseFileParams { path });
     }
 
     /// What the last export did, for tests.

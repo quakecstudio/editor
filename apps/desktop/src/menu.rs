@@ -46,6 +46,8 @@ pub enum MenuChoice {
     GameFiles,
     /// File, Export Mod: the open project as a zip players install (P4-28).
     ExportMod,
+    /// File, Revert File: the open file's unsaved changes thrown away (L-170).
+    RevertFile,
     /// A View item: show or hide the panel.
     Toggle(Panel),
     /// View, Command Palette.
@@ -65,6 +67,7 @@ impl MenuChoice {
             Self::FileFinder => PROJECT_FILES,
             Self::GameFiles => qs_workbench::CHOOSE_GAME,
             Self::ExportMod => PROJECT_EXPORT,
+            Self::RevertFile => qs_workbench::REVERT_FILE,
             Self::Toggle(_) => qs_layout::TOGGLE_PANEL,
             Self::Palette => qs_commands::LIST_COMMANDS,
             Self::Zoom(_) => qs_layout::ZOOM,
@@ -81,6 +84,7 @@ impl MenuChoice {
             Self::FileFinder => Text::FileFinderMenu,
             Self::GameFiles => Text::GameFilesMenu,
             Self::ExportMod => Text::ExportModMenu,
+            Self::RevertFile => Text::RevertFileMenu,
             Self::Toggle(Panel::Left) => Text::ToggleLeftPanel,
             Self::Toggle(Panel::Right) => Text::ToggleRightPanel,
             Self::Toggle(Panel::Bottom) => Text::ToggleBottomPanel,
@@ -109,6 +113,7 @@ impl MenuChoice {
             }
             Self::NewProject
             | Self::RandomMap
+            | Self::RevertFile
             | Self::GameFiles
             | Self::ExportMod
             | Self::Toggle(_) => None,
@@ -228,6 +233,8 @@ pub const MENUS: &[MenuSpec] = &[
             Item::Choice(MenuChoice::OpenFolder),
             Item::Choice(MenuChoice::RandomMap),
             Item::Choice(MenuChoice::FileFinder),
+            Item::Separator,
+            Item::Choice(MenuChoice::RevertFile),
             Item::Separator,
             Item::Command(CREATE_CHECKPOINT),
             Item::Choice(MenuChoice::ExportMod),

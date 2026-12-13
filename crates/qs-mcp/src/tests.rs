@@ -1172,6 +1172,9 @@ fn a_relative_path_is_the_apps_open_project() {
     assert!(read.contains("theirs"), "{read}");
     let refused = &answers["2"]["result"];
     assert_eq!(refused["isError"], true, "{refused}");
-    assert!(refused.to_string().contains("outside the roots"), "{refused}");
+    assert!(
+        refused.to_string().contains("outside the roots"),
+        "{refused}"
+    );
     assert_eq!(app.join().unwrap(), json!([]));
 }

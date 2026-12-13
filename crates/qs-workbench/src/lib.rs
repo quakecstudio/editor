@@ -1161,8 +1161,8 @@ impl fmt::Display for WorkbenchError {
                 let names: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
                 write!(
                     f,
-                    "the open project has unsaved changes in {}: save or close them before \
-                     opening another project",
+                    "the open project has unsaved changes in {}: save them (file.save) or throw \
+                     them away (file.revert) before opening another project",
                     names.join(", ")
                 )
             }

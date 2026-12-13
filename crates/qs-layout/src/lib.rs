@@ -56,10 +56,10 @@ pub use map_look::{
     Along, KeepViewParams, MAP_KEEP_VIEW, MapLook, MapLookError, MapLooks, MapPose, MapViews,
     ORBIT_STEP, PAN_STEP, StandardView, ViewSlot, Way, ZOOM_STEP,
 };
-pub use stage_manager::StageManager;
 pub use map_view::{
     MAP_PANES, MAP_SHADING, MapPanes, MapPanesParams, MapShading, MapShadingParams,
 };
+pub use stage_manager::StageManager;
 pub use zoom::{ZOOM, Zoom, ZoomError, ZoomParams};
 
 /// The layout file's name in the app's data directory (`qs_paths::AppDirs::data`).

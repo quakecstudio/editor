@@ -40,8 +40,15 @@ fn a_box_is_tested_where_the_spawn_function_moves_it() {
     let floor = solids(&cuboid([-128, -128, -16], [128, 128, 0], "wall"), "");
     let box_of = [[-8.0, -8.0, -8.0], [8.0, 8.0, 8.0]];
     let raised = BoxSize::of_class(box_of, Some([0.0, 0.0, 27.0]));
-    assert_eq!(raised.at([0.0, 0.0, 0.0]), [[-8.0, -8.0, 19.0], [8.0, 8.0, 35.0]]);
-    assert!(floor.in_solid("info_teleport_destination", raised, [0.0, 0.0, 0.0]).is_none());
+    assert_eq!(
+        raised.at([0.0, 0.0, 0.0]),
+        [[-8.0, -8.0, 19.0], [8.0, 8.0, 35.0]]
+    );
+    assert!(
+        floor
+            .in_solid("info_teleport_destination", raised, [0.0, 0.0, 0.0])
+            .is_none()
+    );
     let unmoved = BoxSize::of_class(box_of, None);
     let found = floor
         .in_solid("info_teleport_destination", unmoved, [0.0, 0.0, 0.0])

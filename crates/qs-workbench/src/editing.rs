@@ -237,6 +237,31 @@ impl<L: Loader> Workbench<L> {
         Ok(())
     }
 
+    /// Throws away the unsaved text of `path`, and any hunks staged in it: the file has its
+    /// saved text again (L-170). Returns the text thrown away, none when there was none.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkbenchError::NoFile`] when `path` has no saved text to go back to, and
+    /// [`WorkbenchError::Project`] when it is a project file whose saved text does not open.
+    pub fn revert(&mut self, path: &Path) -> Result<Option<Vec<u8>>, WorkbenchError> {
+        let path = normalize(path);
+        let saved =
+            std::fs::read(&path).map_err(|_| WorkbenchError::NoFile { path: path.clone() })?;
+        if !self.unsaved.contains(&path) && self.reviewed_text(&path).is_none() {
+            return Ok(None);
+        }
+        let thrown = self.host.text(&path);
+        self.staged.forget(&path);
+        // The editor's text becomes the disk's, so the editor shows it, then is dropped.
+        self.set_text(&path, saved, Source::Elsewhere)?;
+        self.host
+            .remove_overlay(&path)
+            .map_err(WorkbenchError::Project)?;
+        self.unsaved.remove(&path);
+        Ok(thrown)
+    }
+
     /// When a file was last saved, once: the save a reload that follows measures from (L-147).
     pub(crate) const fn take_saved_at(&mut self) -> Option<std::time::Instant> {
         self.saved_at.take()

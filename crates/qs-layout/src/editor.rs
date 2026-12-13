@@ -753,7 +753,8 @@ mod tests {
         s.execute(super::POP_OUT_GAME, json!({})).unwrap();
         assert_eq!(s.context().game_place, GamePlace::Popped);
         s.execute(super::POP_IN_GAME, json!({})).unwrap();
-        s.execute(super::TOGGLE_GAME_FULL_SCREEN, json!({})).unwrap();
+        s.execute(super::TOGGLE_GAME_FULL_SCREEN, json!({}))
+            .unwrap();
         assert_eq!(
             (s.context().game_place, s.context().game_screen),
             (GamePlace::Popped, GameScreen::Full)
@@ -765,7 +766,11 @@ mod tests {
         };
         let mut s = Session::new(off, registry());
         s.execute(super::POP_OUT_GAME, json!({})).unwrap();
-        assert_eq!(s.context().game_place, GamePlace::Window, "the host's own window");
+        assert_eq!(
+            s.context().game_place,
+            GamePlace::Window,
+            "the host's own window"
+        );
     }
 
     // No spec statement: ADR-0028, L-73: the game runs in this process in the tab and popped

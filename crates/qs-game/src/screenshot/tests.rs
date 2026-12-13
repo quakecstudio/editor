@@ -6,8 +6,8 @@
     reason = "test code: a failed unwrap is a failed test"
 )]
 
-use eframe::egui::{self, Color32, ColorImage, TextureId, TextureOptions};
 use eframe::egui::PaintCallbackInfo;
+use eframe::egui::{self, Color32, ColorImage, TextureId, TextureOptions};
 use eframe::egui_wgpu::{self, CallbackResources, wgpu};
 use qs_render::Offscreen;
 

@@ -172,10 +172,11 @@ A command that answers a question is read by a panel, the agent or MCP. A comman
 | `file.close` | needs a value | Closes a file's tab, opening the tab beside it when it was the open file; its unsaved text is kept. |
 | `file.format` | needs a value | Formats a QuakeC file: each line indented with tabs to its depth, trailing white space removed. Only white space at the ends of lines changes, so it compiles to the same progs.dat; the file is not saved. |
 | `file.inlay_hints` | needs a value | Lists a file's inlay hints: the name of the parameter each argument of a call is passed as. |
-| `file.open` | needs a value | Opens a file in the editor, with the caret at a byte offset or at the start. |
+| `file.open` | needs a value | Opens a file in the editor, with the caret at a byte offset, a line and column, or the start. |
 | `file.read` | needs a value | Reads a file's current text: the editor's when it has unsaved changes, else what is on disk. |
 | `file.replace_all` | needs a value | Replaces every match of a search in a file and saves it, as one undoable change; matching case, whole words and regular expressions as project.search. |
 | `file.replace_range` | needs a value | Replaces a byte range of a file's text, in the editor's text; nothing is saved. An edit in an excerpt of the multibuffer. |
+| `file.revert` | run from a menu | Throws away a file's unsaved changes and any changes staged in it: the file has its saved text again. Undo brings the changes back. |
 | `file.save` | needs a value | Writes a file's current text, as the editor has it, to disk. |
 | `file.update` | needs a value | Takes the whole text of a file as an editor has it, unsaved, and checks the project again. |
 | `files.changed` | needs a value | Takes files another program changed: the open map is read again when it has no unsaved edits, else kept for map.resolve_disk_change; changed QuakeC is read again with the entity definitions derived from it. |

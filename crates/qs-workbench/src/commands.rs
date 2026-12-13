@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 
 use qc_project::{Loader, normalize};
 use qs_commands::{
-    Command, NoParams, Outcome, Precondition, Preconditions, RegisterError, Registry,
+    BoxError, Command, NoParams, Outcome, Precondition, Preconditions, RegisterError, Registry,
+    UndoStep,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -126,6 +127,9 @@ pub const READ_FILE: &str = "file.read";
 /// The id of `file.close`.
 pub const CLOSE_FILE: &str = "file.close";
 
+/// The id of `file.revert` (L-170).
+pub const REVERT_FILE: &str = "file.revert";
+
 /// The id of the command that finds where a name is defined.
 pub const DEFINITION: &str = "symbol.definition";
 
@@ -162,6 +166,7 @@ pub fn register<C: HasWorkbench + 'static>(
     registry.register(InlayHints)?;
     registry.register(ReadFile)?;
     registry.register(CloseFile)?;
+    registry.register(RevertFile)?;
     registry.register(Definition)?;
     registry.register(References)?;
     registry.register(HoverCommand)?;
@@ -531,6 +536,50 @@ impl<C: HasWorkbench + 'static> Command<C> for CloseFile {
     ) -> Result<Outcome<(), C>, WorkbenchError> {
         context.workbench().close_file(&params.path)?;
         Ok(Outcome::outside_history(()))
+    }
+}
+
+/// `file.revert`: throws away a file's unsaved text (L-170).
+struct RevertFile;
+
+impl<C: HasWorkbench + 'static> Command<C> for RevertFile {
+    const ID: &'static str = REVERT_FILE;
+    const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
+    const SUMMARY: &'static str = "Throws away a file's unsaved changes and any changes staged \
+        in it: the file has its saved text again. Undo brings the changes back.";
+    type Params = CloseFileParams;
+    type Output = ();
+    type Error = WorkbenchError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        params: CloseFileParams,
+    ) -> Result<Outcome<(), C>, WorkbenchError> {
+        let path = normalize(&params.path);
+        Ok(match context.workbench().revert(&path)? {
+            Some(thrown) => Outcome::undoable((), RevertStep { path, thrown }),
+            None => Outcome::outside_history(()),
+        })
+    }
+}
+
+/// The undo step of `file.revert`: the text thrown away, given back unsaved.
+struct RevertStep {
+    path: PathBuf,
+    thrown: Vec<u8>,
+}
+
+impl<C: HasWorkbench + 'static> UndoStep<C> for RevertStep {
+    fn undo(&mut self, context: &mut C) -> Result<(), BoxError> {
+        let workbench = context.workbench();
+        workbench.set_text(&self.path, self.thrown.clone(), Source::Elsewhere)?;
+        Ok(())
+    }
+
+    fn redo(&mut self, context: &mut C) -> Result<(), BoxError> {
+        context.workbench().revert(&self.path)?;
+        Ok(())
     }
 }
 

@@ -17,9 +17,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::preview::scenario::{engine_words, play_on_game};
-use crate::preview::{
-    HasPreview, game_base, mod_folder, place_played, refuse_another_game,
-};
+use crate::preview::{HasPreview, game_base, mod_folder, place_played, refuse_another_game};
 use crate::vm_run::VmRunParams;
 use crate::{ModuleBuilt, Workbench, WorkbenchError};
 

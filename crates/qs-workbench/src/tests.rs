@@ -13,8 +13,8 @@ use qs_commands::{CommandError, Registry, Session};
 use serde_json::json;
 
 use crate::{
-    Beyond, Config, EntryKind, Location, OPEN_FILE, OPEN_PROJECT, SymbolKind, Workbench, WorkbenchError,
-    register,
+    Beyond, Config, EntryKind, Location, OPEN_FILE, OPEN_PROJECT, SymbolKind, Workbench,
+    WorkbenchError, register,
 };
 
 const ROOT: &str = "/p";
@@ -261,7 +261,11 @@ fn the_definition_at_a_caret_is_the_last_one_before_it() {
         .update(&path("defs.qc"), b"// notes\n.float health;\n".to_vec())
         .unwrap();
     let open = workbench.open().unwrap();
-    assert_eq!(open.symbol_at(0).map(|s| s.name.as_str()), None, "before the first");
+    assert_eq!(
+        open.symbol_at(0).map(|s| s.name.as_str()),
+        None,
+        "before the first"
+    );
 }
 
 #[test]
@@ -702,7 +706,9 @@ fn a_place_is_an_offset_or_a_line_and_column() {
         json!({ "path": "/p/defs.qc", "line": 1, "column": 40 }),
     );
     assert!(
-        past.contains("line 1 has 14 characters, so column 40 is past its end; its last column is 15"),
+        past.contains(
+            "line 1 has 14 characters, so column 40 is past its end; its last column is 15"
+        ),
         "{past}"
     );
     assert!(
@@ -749,7 +755,9 @@ fn another_project_leaves_the_last_ones_files_behind() {
         "{refused:?}"
     );
     assert!(
-        refused.to_string().contains("save or close them"),
+        refused
+            .to_string()
+            .contains("throw them away (file.revert)"),
         "{refused}"
     );
     assert_eq!(workbench.root(), Some(mine.as_path()));
@@ -839,5 +847,8 @@ fn the_project_lists_its_maps_tests_and_project_files() {
         !tree.contains(&"build") && !tree.contains(&"pop.lmp") && !tree.contains(&"autosave"),
         "{tree:?}"
     );
-    assert_eq!(session.context().project_maps(), [root.join("maps/room.map")]);
+    assert_eq!(
+        session.context().project_maps(),
+        [root.join("maps/room.map")]
+    );
 }
