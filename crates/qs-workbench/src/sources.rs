@@ -13,7 +13,7 @@ use qs_map_edit::MapProject;
 use qs_map_edit::backup::BACKUP_FOLDER;
 use qs_map_edit::textures::TextureSources;
 
-use crate::{HasWorkbench, Workbench};
+use crate::{HasWorkbench, NameOrder, Workbench};
 
 /// The ending of a map's file.
 const MAP_ENDING: &str = "map";
@@ -89,6 +89,8 @@ impl<L: crate::Loader> Workbench<L> {
         files.extend(self.uncompiled.iter().cloned());
         files.sort();
         files.dedup();
+        // L-174: by name without regard to case, as the tree lists them.
+        files.sort_by_cached_key(|path| NameOrder::of_path(path));
         files
     }
 }

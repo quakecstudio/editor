@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use qc_project::MemoryLoader;
+use qc_project::{MemoryLoader, normalize};
 use qs_commands::{CommandError, Registry, Session};
 use serde_json::json;
 
@@ -79,9 +79,11 @@ fn the_tree_lists_directories_before_files_each_by_name() {
     let mut files = PROJECT.to_vec();
     files[0] = (
         "progs.src",
-        "progs.dat\nz.qc\ndefs.qc\ncode/world.qc\ncode/ai/fight.qc\n",
+        "progs.dat\nz.qc\nAMTEST.QC\ndefs.qc\nAdmin.qc\ncode/world.qc\ncode/ai/fight.qc\n",
     );
     files.push(("z.qc", ""));
+    files.push(("AMTEST.QC", ""));
+    files.push(("Admin.qc", ""));
     files.push(("code/ai/fight.qc", ""));
     let workbench = opened(&files);
     let rows: Vec<(usize, String, bool)> = workbench
@@ -94,6 +96,9 @@ fn the_tree_lists_directories_before_files_each_by_name() {
         (1, "ai", true),
         (2, "fight.qc", false),
         (1, "world.qc", false),
+        // L-174: names without regard to case, as Finder and Zed list them.
+        (0, "Admin.qc", false),
+        (0, "AMTEST.QC", false),
         (0, "defs.qc", false),
         (0, "z.qc", false),
     ]
@@ -101,6 +106,14 @@ fn the_tree_lists_directories_before_files_each_by_name() {
     assert_eq!(rows, expected);
     let tree = workbench.tree();
     assert_eq!(tree[2].kind, EntryKind::File(path("code/ai/fight.qc")));
+    let listed: Vec<PathBuf> = workbench.listed_files();
+    let at = |name: &str| {
+        listed
+            .iter()
+            .position(|p| *p == normalize(&path(name)))
+            .unwrap()
+    };
+    assert!(at("Admin.qc") < at("AMTEST.QC") && at("AMTEST.QC") < at("defs.qc"));
 }
 
 #[test]

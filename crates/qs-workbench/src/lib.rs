@@ -257,6 +257,25 @@ pub struct TreeEntry {
     pub kind: EntryKind,
 }
 
+/// Where a name sorts among others: without regard to case, then by its bytes, as Finder and
+/// Zed sort (L-174).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct NameOrder(String, String);
+
+impl NameOrder {
+    /// The order of `name`.
+    pub(crate) fn of(name: &str) -> Self {
+        Self(name.to_lowercase(), name.to_owned())
+    }
+
+    /// The order of `path`, name by name.
+    pub(crate) fn of_path(path: &Path) -> Vec<Self> {
+        path.components()
+            .map(|component| Self::of(&component.as_os_str().to_string_lossy()))
+            .collect()
+    }
+}
+
 /// A directory of the tree as it is built: its subdirectories and its files, by name.
 #[derive(Default)]
 struct Node {
@@ -281,9 +300,14 @@ impl Node {
     }
 
     /// Appends this directory's rows at `depth` to `out`: its directories, each followed by
-    /// its own rows, then its files, each group by name.
+    /// its own rows, then its files, each group by name without regard to case, as Finder and
+    /// Zed list them (L-174).
     fn flatten(self, depth: usize, out: &mut Vec<TreeEntry>) {
-        for (name, node) in self.directories {
+        let mut directories: Vec<(String, Self)> = self.directories.into_iter().collect();
+        directories.sort_by_cached_key(|(name, _)| NameOrder::of(name));
+        let mut files: Vec<(String, PathBuf)> = self.files.into_iter().collect();
+        files.sort_by_cached_key(|(name, _)| NameOrder::of(name));
+        for (name, node) in directories {
             out.push(TreeEntry {
                 depth,
                 name,
@@ -291,7 +315,7 @@ impl Node {
             });
             node.flatten(depth.saturating_add(1), out);
         }
-        for (name, path) in self.files {
+        for (name, path) in files {
             out.push(TreeEntry {
                 depth,
                 name,
