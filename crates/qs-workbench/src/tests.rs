@@ -13,7 +13,7 @@ use qs_commands::{CommandError, Registry, Session};
 use serde_json::json;
 
 use crate::{
-    Config, EntryKind, Location, OPEN_FILE, OPEN_PROJECT, SymbolKind, Workbench, WorkbenchError,
+    Beyond, Config, EntryKind, Location, OPEN_FILE, OPEN_PROJECT, SymbolKind, Workbench, WorkbenchError,
     register,
 };
 
@@ -383,6 +383,20 @@ fn the_commands_open_a_project_and_a_file_outside_the_history() {
         .unwrap();
     assert_eq!(start["location"], json!({ "line": 1, "column": 1 }));
     assert_eq!(session.context().open().unwrap().offset(), 0);
+    // L-162: file.open takes a line and column, as the symbol tools do.
+    let by_line = session
+        .execute(
+            OPEN_FILE,
+            json!({ "path": "/p/defs.qc", "line": 2, "column": 1 }),
+        )
+        .unwrap();
+    assert_eq!(by_line["location"], json!({ "line": 2, "column": 1 }));
+    assert_eq!(session.context().open().unwrap().offset(), 15);
+    assert!(
+        session
+            .execute(OPEN_FILE, json!({ "path": "/p/defs.qc", "line": 2 }))
+            .is_err()
+    );
     assert_eq!(session.undo_depth(), 0, "opening is not in the history");
 }
 
@@ -609,14 +623,22 @@ fn a_location_turns_back_into_its_offset() {
     let starts = (0..=text.len()).filter(|&at| at != 4);
     for offset in starts {
         let location = Location::of(&text, offset);
-        assert_eq!(location.offset_in(&text), Some(offset), "{offset}");
+        assert_eq!(location.offset_in(&text), Ok(offset), "{offset}");
     }
-    assert_eq!(Location::new(1, 3).offset_in(b"ab\ncd"), Some(2));
-    assert_eq!(Location::new(1, 4).offset_in(b"ab\ncd"), None);
-    assert_eq!(Location::new(3, 1).offset_in(b"ab\ncd"), None);
-    assert_eq!(Location::new(0, 1).offset_in(b"ab"), None);
-    assert_eq!(Location::new(1, 0).offset_in(b"ab"), None);
-    assert_eq!(Location::new(1, 1).offset_in(b""), Some(0));
+    assert_eq!(Location::new(1, 3).offset_in(b"ab\ncd"), Ok(2));
+    assert_eq!(Location::new(2, 3).offset_in(b"ab\ncd"), Ok(5));
+    // L-162: a column past a line's end is told apart from a line the text lacks.
+    assert_eq!(
+        Location::new(1, 4).offset_in(b"ab\ncd"),
+        Err(Beyond::PastEnd { length: 2 })
+    );
+    assert_eq!(
+        Location::new(3, 1).offset_in(b"ab\ncd"),
+        Err(Beyond::NoLine { lines: 2 })
+    );
+    assert_eq!(Location::new(0, 1).offset_in(b"ab"), Err(Beyond::Zero));
+    assert_eq!(Location::new(1, 0).offset_in(b"ab"), Err(Beyond::Zero));
+    assert_eq!(Location::new(1, 1).offset_in(b""), Ok(0));
 }
 
 // No spec statement: L-134: the commands asked at a place take the line and column answers
@@ -664,14 +686,16 @@ fn a_place_is_an_offset_or_a_line_and_column() {
             &mut session,
             json!({ "path": "/p/defs.qc", "line": 9, "column": 1 })
         )
-        .contains("no line 9, column 1"),
+        .contains("the file has no line 9: it has 3 lines"),
+    );
+    // L-162: the line is there; only the column is past its end, which is told with its length.
+    let past = refused(
+        &mut session,
+        json!({ "path": "/p/defs.qc", "line": 1, "column": 40 }),
     );
     assert!(
-        refused(
-            &mut session,
-            json!({ "path": "/p/defs.qc", "line": 1, "column": 40 })
-        )
-        .contains("no line 1, column 40"),
+        past.contains("line 1 has 14 characters, so column 40 is past its end; its last column is 15"),
+        "{past}"
     );
     assert!(
         refused(&mut session, json!({ "path": "/p/defs.qc", "offset": 999 }))

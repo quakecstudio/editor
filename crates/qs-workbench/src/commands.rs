@@ -302,9 +302,29 @@ impl<C: HasWorkbench + 'static> Command<C> for TakeChecked {
 pub struct OpenFileParams {
     /// The file.
     pub path: PathBuf,
-    /// The byte offset to put the caret at; the start of the file when absent.
+    /// The byte offset to put the caret at; `line` and `column` name the place when absent,
+    /// and with none of the three the caret goes at the start of the file.
     #[serde(default)]
     pub offset: Option<usize>,
+    /// The caret's line, from 1, with `column`.
+    #[serde(default)]
+    pub line: Option<u32>,
+    /// The caret's column, from 1, in characters, with `line`.
+    #[serde(default)]
+    pub column: Option<u32>,
+}
+
+impl OpenFileParams {
+    /// The caret at byte `offset` of `path`.
+    #[must_use]
+    pub const fn at(path: PathBuf, offset: usize) -> Self {
+        Self {
+            path,
+            offset: Some(offset),
+            line: None,
+            column: None,
+        }
+    }
 }
 
 /// What `file.open` returns.
@@ -323,7 +343,7 @@ impl<C: HasWorkbench + 'static> Command<C> for OpenFileCommand {
     const ID: &'static str = OPEN_FILE;
     const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::ProjectFiles)];
     const SUMMARY: &'static str = "Opens a file in the editor, with the caret at a byte \
-        offset or at the start.";
+        offset, a line and column, or the start.";
     type Params = OpenFileParams;
     type Output = FileOpened;
     type Error = WorkbenchError;
@@ -334,7 +354,20 @@ impl<C: HasWorkbench + 'static> Command<C> for OpenFileCommand {
         params: OpenFileParams,
     ) -> Result<Outcome<FileOpened, C>, WorkbenchError> {
         let workbench = context.workbench();
-        let location = workbench.open_file(&params.path, params.offset.unwrap_or(0))?;
+        let spot = Spot {
+            offset: params.offset,
+            line: params.line,
+            column: params.column,
+        };
+        let offset = match spot {
+            Spot {
+                offset: None,
+                line: None,
+                column: None,
+            } => 0,
+            Spot { .. } => spot.offset_in(workbench, &params.path)?,
+        };
+        let location = workbench.open_file(&params.path, offset)?;
         let path = normalize(&params.path);
         Ok(Outcome::outside_history(FileOpened { path, location }))
     }
@@ -448,9 +481,10 @@ impl Spot {
                 let location = Location::new(line, column);
                 location
                     .offset_in(&text)
-                    .ok_or_else(|| WorkbenchError::Outside {
+                    .map_err(|beyond| WorkbenchError::Outside {
                         path: path.to_path_buf(),
                         location,
+                        beyond,
                     })
             }
             Spot { .. } => Err(WorkbenchError::Place {

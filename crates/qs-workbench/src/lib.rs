@@ -109,6 +109,24 @@ pub use crate::vm_run::VmRunParams;
 use qc_project::{ProjectError, normalize};
 use serde::{Deserialize, Serialize};
 
+/// Why a [`Location`] names no place in a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Beyond {
+    /// Its line or its column is 0; both count from 1.
+    Zero,
+    /// The text has fewer lines than its line: it has `lines`.
+    NoLine {
+        /// How many lines the text has.
+        lines: usize,
+    },
+    /// Its line is shorter than its column: the line has `length` characters, so its last
+    /// column, its end, is one more.
+    PastEnd {
+        /// How many characters the line has.
+        length: usize,
+    },
+}
+
 /// A place in a file as a person reads it: a line and a column, both from 1, the column
 /// counting characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -149,42 +167,49 @@ impl Location {
     }
 
     /// The byte offset of this location in `text`, the inverse of [`Location::of`]: a column
-    /// one past a line's last character is its end. `None` when `text` has no such line or the
-    /// line no such column.
-    #[must_use]
-    pub fn offset_in(self, text: &[u8]) -> Option<usize> {
-        let skip = usize::try_from(self.line.checked_sub(1)?).ok()?;
-        let start = if skip == 0 {
-            0
-        } else {
-            text.iter()
-                .enumerate()
-                .filter(|&(_, &b)| b == b'\n')
-                .nth(skip.checked_sub(1)?)?
-                .0
-                .checked_add(1)?
+    /// one past a line's last character is its end.
+    ///
+    /// # Errors
+    ///
+    /// [`Beyond`] when `text` has no such line, or the line no such column.
+    pub fn offset_in(self, text: &[u8]) -> Result<usize, Beyond> {
+        let (Some(skip), Some(column)) = (self.line.checked_sub(1), self.column.checked_sub(1))
+        else {
+            return Err(Beyond::Zero);
         };
-        let line = text.get(start..)?;
+        let breaks = text.iter().enumerate().filter(|&(_, &b)| b == b'\n');
+        let start = core::iter::once(0)
+            .chain(breaks.map(|(at, _)| at.saturating_add(1)))
+            .nth(usize::try_from(skip).unwrap_or(usize::MAX))
+            .ok_or_else(|| Beyond::NoLine {
+                lines: text
+                    .iter()
+                    .filter(|&&b| b == b'\n')
+                    .count()
+                    .saturating_add(1),
+            })?;
+        let line = text.get(start..).unwrap_or_default();
         let line = line.split(|&b| b == b'\n').next().unwrap_or(line);
-        let mut left = usize::try_from(self.column.checked_sub(1)?).ok()?;
+        let mut left = usize::try_from(column).unwrap_or(usize::MAX);
         let mut at = start;
+        let mut length = 0_usize;
         for chunk in line.utf8_chunks() {
-            for c in chunk.valid().chars() {
+            let invalid = (!chunk.invalid().is_empty()).then_some(chunk.invalid().len());
+            let widths = chunk.valid().chars().map(char::len_utf8).chain(invalid);
+            for width in widths {
                 if left == 0 {
-                    return Some(at);
+                    return Ok(at);
                 }
                 left = left.saturating_sub(1);
-                at = at.saturating_add(c.len_utf8());
-            }
-            if !chunk.invalid().is_empty() {
-                if left == 0 {
-                    return Some(at);
-                }
-                left = left.saturating_sub(1);
-                at = at.saturating_add(chunk.invalid().len());
+                at = at.saturating_add(width);
+                length = length.saturating_add(1);
             }
         }
-        (left == 0).then_some(at)
+        if left == 0 {
+            Ok(at)
+        } else {
+            Err(Beyond::PastEnd { length })
+        }
     }
 
     /// The line, from 1.
@@ -887,6 +912,8 @@ pub enum WorkbenchError {
         path: PathBuf,
         /// The place asked for.
         location: Location,
+        /// Why the file has no such place.
+        beyond: Beyond,
     },
     /// A range that ends before it starts.
     Reversed {
@@ -1057,13 +1084,33 @@ impl fmt::Display for WorkbenchError {
                 "{}: give the place as an offset, or as a line and a column",
                 path.display()
             ),
-            Self::Outside { path, location } => write!(
-                f,
-                "{}: the file has no line {}, column {}",
-                path.display(),
-                location.line(),
-                location.column()
-            ),
+            Self::Outside {
+                path,
+                location,
+                beyond,
+            } => {
+                let (line, column) = (location.line(), location.column());
+                write!(f, "{}: ", path.display())?;
+                match beyond {
+                    Beyond::Zero => write!(
+                        f,
+                        "line {line}, column {column} is no place: both count from 1"
+                    ),
+                    Beyond::NoLine { lines: 1 } => {
+                        write!(f, "the file has no line {line}: it has 1 line")
+                    }
+                    Beyond::NoLine { lines } => {
+                        write!(f, "the file has no line {line}: it has {lines} lines")
+                    }
+                    Beyond::PastEnd { length } => write!(
+                        f,
+                        "line {line} has {length} character{}, so column {column} is past its \
+                         end; its last column is {}",
+                        if *length == 1 { "" } else { "s" },
+                        length.saturating_add(1)
+                    ),
+                }
+            }
             Self::Reversed { path, start, end } => write!(
                 f,
                 "{}: the range ends at {end}, before its start at {start}",

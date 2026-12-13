@@ -1063,10 +1063,7 @@ impl Shell {
             self.with_map(|map, commands| map.open_map(commands, jump.path));
             return;
         }
-        let params = OpenFileParams {
-            path: jump.path,
-            offset: Some(jump.offset),
-        };
+        let params = OpenFileParams::at(jump.path, jump.offset);
         let result = serde_json::to_value(params)
             .map_err(ShellError::from)
             .and_then(|params| Ok(self.session.execute(OPEN_FILE, params)?));
