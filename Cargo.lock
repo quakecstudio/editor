@@ -3695,6 +3695,7 @@ dependencies = [
  "qs-checkpoint",
  "qs-commands",
  "qs-map",
+ "qs-map-edit",
  "qs-pak",
  "qs-paths",
  "qs-settings",

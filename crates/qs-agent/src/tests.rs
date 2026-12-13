@@ -15,8 +15,11 @@ use std::path::{Path, PathBuf};
 use qc_edict::system::{SYSTEM_GLOBALS, SystemDefs};
 use qc_project::FsLoader;
 use qc_types::Etype;
-use qs_commands::{Registry, Session};
-use qs_workbench::{Config, Workbench, register};
+use qs_commands::{Precondition, Preconditions, Registry, Session};
+use qs_map_edit::{HasMap, MapStore};
+use qs_workbench::{
+    Config, HasPreview, HasWorkbench, Preview, PreviewConfig, Workbench, register, register_preview,
+};
 use serde_json::{Value, json};
 
 use super::{
@@ -96,8 +99,52 @@ const FIXED: &str = "void(string e) error = #10;\n\
     float() damage = { return 5; };\n\
     void() test_damage = { if (damage() != 5) error(\"damage is not 5\"); };\n";
 
+/// What the agent's session works on, as the app's does: the workbench and the preview, whose
+/// commands include `project.test`.
+struct Context {
+    workbench: Workbench<FsLoader>,
+    preview: Preview,
+}
+
+impl Preconditions for Context {
+    fn is_met(&self, precondition: Precondition) -> bool {
+        self.workbench.is_met(precondition) || self.preview.is_met(precondition)
+    }
+}
+
+impl HasMap for Context {
+    type Project = Workbench<FsLoader>;
+    type Live = Preview;
+
+    fn map_store(&mut self) -> &mut MapStore {
+        self.workbench.maps_mut()
+    }
+
+    fn map_project(&mut self) -> &mut Workbench<FsLoader> {
+        &mut self.workbench
+    }
+
+    fn live_map(&mut self) -> Option<&mut Preview> {
+        Some(&mut self.preview)
+    }
+}
+
+impl HasWorkbench for Context {
+    type Loader = FsLoader;
+
+    fn workbench(&mut self) -> &mut Workbench<FsLoader> {
+        &mut self.workbench
+    }
+}
+
+impl HasPreview for Context {
+    fn workbench_and_preview(&mut self) -> (&mut Workbench<FsLoader>, &mut Preview) {
+        (&mut self.workbench, &mut self.preview)
+    }
+}
+
 /// A project on disk for test `name` whose `weapons.qc` is `weapons`, and its open session.
-fn project(name: &str, weapons: &str) -> (PathBuf, Session<Workbench<FsLoader>>) {
+fn project(name: &str, weapons: &str) -> (PathBuf, Session<Context>) {
     let root = std::env::temp_dir().join(format!("qs-agent-{name}-{}", std::process::id()));
     if root.exists() {
         std::fs::remove_dir_all(&root).unwrap();
@@ -108,7 +155,17 @@ fn project(name: &str, weapons: &str) -> (PathBuf, Session<Workbench<FsLoader>>)
     std::fs::write(root.join("weapons.qc"), weapons).unwrap();
     let mut registry = Registry::new();
     register(&mut registry).unwrap();
-    let mut session = Session::new(Workbench::new(FsLoader, Config::default()), registry);
+    register_preview(&mut registry).unwrap();
+    let context = Context {
+        workbench: Workbench::new(FsLoader, Config::default()),
+        preview: Preview::new(PreviewConfig {
+            host: None,
+            app: PathBuf::from("/nowhere/app"),
+            game: None,
+            extra: Vec::new(),
+        }),
+    };
+    let mut session = Session::new(context, registry);
     session
         .execute("project.open", json!({ "path": root }))
         .unwrap();
@@ -605,7 +662,7 @@ fn denied_calls_never_run_and_asking_calls_wait() {
 fn profiles_switch_the_tools_offered() {
     let (root, mut session) = project("profiles", FIXED);
     let every: Vec<String> = tools(&session).into_iter().map(|t| t.name).collect();
-    let offered = |session: &mut Session<Workbench<FsLoader>>, profile| {
+    let offered = |session: &mut Session<Context>, profile| {
         let mut config = RunConfig::new(&root);
         config.permissions = Permissions::of(profile);
         let mut run = super::Run::start(session, "x", config).unwrap();
