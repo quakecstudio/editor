@@ -430,3 +430,30 @@ fn a_hexen2_project_needs_hexen2() {
     assert!(readme.contains("hexen2mod sits beside data1"), "{readme}");
     assert!(!readme.contains("id1"), "{readme}");
 }
+
+// No spec statement: L-178: a map compiled from the project's own .map, with its light, is the
+// author's work, so its license is known; a compiled map with no source in the project is not
+#[test]
+fn a_map_built_from_the_projects_source_has_a_known_license() {
+    let root = project(
+        "ownmap",
+        &ProjectSpec {
+            files: vec![
+                ("maps/random7.map", b"// a map source".to_vec()),
+                ("maps/random7.bsp", b"BSP2 random7".to_vec()),
+                ("maps/random7.lit", b"QLIT".to_vec()),
+                ("maps/found.bsp", b"BSP2 found".to_vec()),
+            ],
+            ..ProjectSpec::default()
+        },
+    );
+    let exported = export(&root, &ExportParams::default()).unwrap();
+    assert!(
+        exported
+            .files
+            .contains(&"ownmapmod/maps/random7.bsp".to_owned()),
+        "{:?}",
+        exported.files
+    );
+    assert_eq!(exported.unknown_license, ["maps/found.bsp"]);
+}

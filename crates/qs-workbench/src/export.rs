@@ -48,6 +48,9 @@ pub(crate) const ASSET_DIRS: [&str; 7] =
 /// The asset folder that holds maps.
 pub(crate) const MAPS_DIR: &str = "maps";
 
+/// The ending of a map's source, which the export leaves out.
+const MAP_SOURCE: &str = "map";
+
 /// The beginnings of the names of the project's license and notice files, matched without
 /// regard to case: `COPYING`, `LICENSE.txt`, `NOTICE.md`, `ATTRIBUTION.md` and the like.
 pub(crate) const NOTICE_PREFIXES: [&str; 5] =
@@ -398,7 +401,7 @@ fn walk(
         } else if kind.is_file()
             && !Path::new(&name)
                 .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("map"))
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(MAP_SOURCE))
         {
             found.insert(inside, path);
         }
@@ -430,7 +433,8 @@ fn collect_notices(root: &Path) -> Result<Vec<Piece>, ExportError> {
 }
 
 /// The assets the project's `ATTRIBUTION.md` does not name, by path in the mod folder or by
-/// file name; all of them when it has none.
+/// file name; all of them when it has none. A compiled map whose `.map` source is beside it in
+/// the project is the author's own work, so its license is known.
 fn unknown_licenses(root: &Path, assets: &[Piece]) -> Vec<String> {
     let attribution = fs::read_dir(root)
         .ok()
@@ -449,7 +453,9 @@ fn unknown_licenses(root: &Path, assets: &[Piece]) -> Vec<String> {
         .iter()
         .filter(|piece| {
             let file = piece.name.rsplit('/').next().unwrap_or(&piece.name);
-            !attribution.contains(&piece.name) && !attribution.contains(file)
+            let own_map = Path::new(&piece.name).starts_with(MAPS_DIR)
+                && piece.from.with_extension(MAP_SOURCE).is_file();
+            !own_map && !attribution.contains(&piece.name) && !attribution.contains(file)
         })
         .map(|piece| piece.name.clone())
         .collect()
