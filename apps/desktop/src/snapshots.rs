@@ -535,12 +535,14 @@ fn balance_fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/balance")
 }
 
-/// A game folder made afresh in the temporary directory, in the one place every run reuses:
-/// the rerelease with each of its five add-ons, and the original game's shareware episode in
-/// its `dos` folder, which the preview keeps as a game folder with no project open. Each pak is
-/// four bytes, none of the game's data, which is never bundled.
+/// A game folder made afresh in the workspace's `target` folder, in the one place every run
+/// reuses: the rerelease with each of its five add-ons, and the original game's shareware
+/// episode in its `dos` folder, which the preview keeps as a game folder with no project open.
+/// Each pak is four bytes, none of the game's data, which is never bundled. The path is the same
+/// text on every OS, relative to the package the test runs in, as the New Project dialog shows
+/// it.
 fn add_ons_game() -> PathBuf {
-    let dir = std::env::temp_dir().join("qs-snapshot-add-ons");
+    let dir = PathBuf::from("../../target/qs-snapshot-add-ons");
     if dir.exists() {
         std::fs::remove_dir_all(&dir).unwrap();
     }
