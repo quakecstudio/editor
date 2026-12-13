@@ -8,13 +8,13 @@
 
 use std::path::{Path, PathBuf};
 
-use qc_project::MemoryLoader;
+use qc_project::{MemoryLoader, normalize};
 use qs_commands::{CommandError, Registry, Session};
 use serde_json::json;
 
 use crate::{
-    Config, EntryKind, Location, OPEN_FILE, OPEN_PROJECT, SymbolKind, Workbench, WorkbenchError,
-    register,
+    Beyond, Config, EntryKind, Location, OPEN_FILE, OPEN_PROJECT, SymbolKind, Workbench,
+    WorkbenchError, register,
 };
 
 const ROOT: &str = "/p";
@@ -79,9 +79,11 @@ fn the_tree_lists_directories_before_files_each_by_name() {
     let mut files = PROJECT.to_vec();
     files[0] = (
         "progs.src",
-        "progs.dat\nz.qc\ndefs.qc\ncode/world.qc\ncode/ai/fight.qc\n",
+        "progs.dat\nz.qc\nAMTEST.QC\ndefs.qc\nAdmin.qc\ncode/world.qc\ncode/ai/fight.qc\n",
     );
     files.push(("z.qc", ""));
+    files.push(("AMTEST.QC", ""));
+    files.push(("Admin.qc", ""));
     files.push(("code/ai/fight.qc", ""));
     let workbench = opened(&files);
     let rows: Vec<(usize, String, bool)> = workbench
@@ -94,6 +96,9 @@ fn the_tree_lists_directories_before_files_each_by_name() {
         (1, "ai", true),
         (2, "fight.qc", false),
         (1, "world.qc", false),
+        // L-174: names without regard to case, as Finder and Zed list them.
+        (0, "Admin.qc", false),
+        (0, "AMTEST.QC", false),
         (0, "defs.qc", false),
         (0, "z.qc", false),
     ]
@@ -101,6 +106,43 @@ fn the_tree_lists_directories_before_files_each_by_name() {
     assert_eq!(rows, expected);
     let tree = workbench.tree();
     assert_eq!(tree[2].kind, EntryKind::File(path("code/ai/fight.qc")));
+    let listed: Vec<PathBuf> = workbench.listed_files();
+    let at = |name: &str| {
+        listed
+            .iter()
+            .position(|p| *p == normalize(&path(name)))
+            .unwrap()
+    };
+    assert!(at("Admin.qc") < at("AMTEST.QC") && at("AMTEST.QC") < at("defs.qc"));
+}
+
+// No spec statement: L-174: an edit that changes the project's files, as one to progs.src
+// does, lists them in the tree again; an edit that changes none leaves the tree as it is
+#[test]
+fn the_tree_follows_an_edit_that_changes_the_files() {
+    let mut loader = MemoryLoader::new();
+    loader.insert(path("progs.src"), b"progs.dat\nworld.qc\n".to_vec());
+    loader.insert(path("world.qc"), b"float x;\n".to_vec());
+    loader.insert(path("extra.qc"), b"float y;\n".to_vec());
+    let mut workbench = Workbench::new(loader, Config::default());
+    workbench.open_project(Path::new(ROOT)).unwrap();
+    let names = |workbench: &Workbench<MemoryLoader>| -> Vec<String> {
+        workbench.tree().iter().map(|e| e.name.clone()).collect()
+    };
+    let before = names(&workbench);
+    assert!(!before.contains(&"extra.qc".to_owned()), "{before:?}");
+    workbench
+        .update(&path("world.qc"), b"float z;\n".to_vec())
+        .unwrap();
+    assert_eq!(names(&workbench), before);
+    workbench
+        .update(
+            &path("progs.src"),
+            b"progs.dat\nworld.qc\nextra.qc\n".to_vec(),
+        )
+        .unwrap();
+    let after = names(&workbench);
+    assert!(after.contains(&"extra.qc".to_owned()), "{after:?}");
 }
 
 #[test]
@@ -240,7 +282,8 @@ fn edits_are_unsaved_until_saved_and_survive_a_closed_tab() {
 }
 
 // No spec statement: the breadcrumb names the last definition written at or before the caret,
-// none before the first
+// none before the first; L-166: on a definition's line before its name, as at its first column,
+// it names that definition, not the one before
 #[test]
 fn the_definition_at_a_caret_is_the_last_one_before_it() {
     let mut workbench = opened(PROJECT);
@@ -250,10 +293,28 @@ fn the_definition_at_a_caret_is_the_last_one_before_it() {
     assert_eq!(names, ["health", "speed"]);
     let at = |offset| open.symbol_at(offset).map(|s| s.name.as_str());
     let speed = open.outline()[1].range.span.start;
-    assert_eq!(at(0), None, "before the first name");
-    assert_eq!(at(speed - 1), Some("health"));
+    assert_eq!(at(0), Some("health"), "the first column of its line");
+    assert_eq!(at(speed - 1), Some("speed"), "before the name, on its line");
+    assert_eq!(at(speed - 6), Some("speed"), "the first column of its line");
+    assert_eq!(at(speed - 7), Some("health"), "the end of the line before");
     assert_eq!(at(speed), Some("speed"));
     assert_eq!(at(usize::MAX), Some("speed"));
+    workbench
+        .update(&path("defs.qc"), b"// notes\n.float health;\n".to_vec())
+        .unwrap();
+    let open = workbench.open().unwrap();
+    assert_eq!(
+        open.symbol_at(0).map(|s| s.name.as_str()),
+        None,
+        "before the first"
+    );
+    // Two definitions on one line: between them, the caret is in the first.
+    workbench
+        .update(&path("defs.qc"), b"float a; float b;\n".to_vec())
+        .unwrap();
+    let open = workbench.open().unwrap();
+    assert_eq!(open.symbol_at(9).map(|s| s.name.as_str()), Some("a"));
+    assert_eq!(open.symbol_at(15).map(|s| s.name.as_str()), Some("b"));
 }
 
 #[test]
@@ -383,6 +444,20 @@ fn the_commands_open_a_project_and_a_file_outside_the_history() {
         .unwrap();
     assert_eq!(start["location"], json!({ "line": 1, "column": 1 }));
     assert_eq!(session.context().open().unwrap().offset(), 0);
+    // L-162: file.open takes a line and column, as the symbol tools do.
+    let by_line = session
+        .execute(
+            OPEN_FILE,
+            json!({ "path": "/p/defs.qc", "line": 2, "column": 1 }),
+        )
+        .unwrap();
+    assert_eq!(by_line["location"], json!({ "line": 2, "column": 1 }));
+    assert_eq!(session.context().open().unwrap().offset(), 15);
+    assert!(
+        session
+            .execute(OPEN_FILE, json!({ "path": "/p/defs.qc", "line": 2 }))
+            .is_err()
+    );
     assert_eq!(session.undo_depth(), 0, "opening is not in the history");
 }
 
@@ -400,8 +475,13 @@ fn a_command_that_cannot_open_its_target_fails() {
         .execute(OPEN_PROJECT, json!({ "path": ROOT }))
         .unwrap_err();
     assert!(matches!(error, CommandError::Failed { .. }), "{error:?}");
+    // L-162: a line with no column is no place.
     let error = session
         .execute(OPEN_FILE, json!({ "path": "/p/defs.qc", "line": 3 }))
+        .unwrap_err();
+    assert!(error.to_string().contains("give the place"), "{error}");
+    let error = session
+        .execute(OPEN_FILE, json!({ "path": "/p/defs.qc", "row": 3 }))
         .unwrap_err();
     assert!(
         matches!(error, CommandError::InvalidParams { .. }),
@@ -609,14 +689,22 @@ fn a_location_turns_back_into_its_offset() {
     let starts = (0..=text.len()).filter(|&at| at != 4);
     for offset in starts {
         let location = Location::of(&text, offset);
-        assert_eq!(location.offset_in(&text), Some(offset), "{offset}");
+        assert_eq!(location.offset_in(&text), Ok(offset), "{offset}");
     }
-    assert_eq!(Location::new(1, 3).offset_in(b"ab\ncd"), Some(2));
-    assert_eq!(Location::new(1, 4).offset_in(b"ab\ncd"), None);
-    assert_eq!(Location::new(3, 1).offset_in(b"ab\ncd"), None);
-    assert_eq!(Location::new(0, 1).offset_in(b"ab"), None);
-    assert_eq!(Location::new(1, 0).offset_in(b"ab"), None);
-    assert_eq!(Location::new(1, 1).offset_in(b""), Some(0));
+    assert_eq!(Location::new(1, 3).offset_in(b"ab\ncd"), Ok(2));
+    assert_eq!(Location::new(2, 3).offset_in(b"ab\ncd"), Ok(5));
+    // L-162: a column past a line's end is told apart from a line the text lacks.
+    assert_eq!(
+        Location::new(1, 4).offset_in(b"ab\ncd"),
+        Err(Beyond::PastEnd { length: 2 })
+    );
+    assert_eq!(
+        Location::new(3, 1).offset_in(b"ab\ncd"),
+        Err(Beyond::NoLine { lines: 2 })
+    );
+    assert_eq!(Location::new(0, 1).offset_in(b"ab"), Err(Beyond::Zero));
+    assert_eq!(Location::new(1, 0).offset_in(b"ab"), Err(Beyond::Zero));
+    assert_eq!(Location::new(1, 1).offset_in(b""), Ok(0));
 }
 
 // No spec statement: L-134: the commands asked at a place take the line and column answers
@@ -664,14 +752,18 @@ fn a_place_is_an_offset_or_a_line_and_column() {
             &mut session,
             json!({ "path": "/p/defs.qc", "line": 9, "column": 1 })
         )
-        .contains("no line 9, column 1"),
+        .contains("the file has no line 9: it has 3 lines"),
+    );
+    // L-162: the line is there; only the column is past its end, which is told with its length.
+    let past = refused(
+        &mut session,
+        json!({ "path": "/p/defs.qc", "line": 1, "column": 40 }),
     );
     assert!(
-        refused(
-            &mut session,
-            json!({ "path": "/p/defs.qc", "line": 1, "column": 40 })
-        )
-        .contains("no line 1, column 40"),
+        past.contains(
+            "line 1 has 14 characters, so column 40 is past its end; its last column is 15"
+        ),
+        "{past}"
     );
     assert!(
         refused(&mut session, json!({ "path": "/p/defs.qc", "offset": 999 }))
@@ -717,7 +809,9 @@ fn another_project_leaves_the_last_ones_files_behind() {
         "{refused:?}"
     );
     assert!(
-        refused.to_string().contains("save or close them"),
+        refused
+            .to_string()
+            .contains("throw them away (file.revert)"),
         "{refused}"
     );
     assert_eq!(workbench.root(), Some(mine.as_path()));
@@ -744,7 +838,8 @@ fn another_project_leaves_the_last_ones_files_behind() {
 
 // No spec statement: L-160: the project's files and its tree list its maps, tests, project
 // files and other text files beside the sources it compiles, but not its build folder's, a
-// hidden folder's or a file of another kind
+// hidden folder's or a file of another kind; nor, L-164, the map editor's backups, which are
+// no project map
 #[test]
 fn the_project_lists_its_maps_tests_and_project_files() {
     let root = std::env::temp_dir().join(format!("qs-wb-listed-{}", std::process::id()));
@@ -755,6 +850,7 @@ fn the_project_lists_its_maps_tests_and_project_files() {
         ("tests/start.scenario", "map room\n"),
         ("notes.txt", "to do\n"),
         ("build/mod/maps/room.map", "{\n}\n"),
+        ("maps/autosave/room.1.map", "{\n}\n"),
         (".git/HEAD.txt", "ref\n"),
         ("gfx/pop.lmp", "\0"),
     ] {
@@ -802,7 +898,11 @@ fn the_project_lists_its_maps_tests_and_project_files() {
         assert!(tree.contains(&name), "{name}: {tree:?}");
     }
     assert!(
-        !tree.contains(&"build") && !tree.contains(&"pop.lmp"),
+        !tree.contains(&"build") && !tree.contains(&"pop.lmp") && !tree.contains(&"autosave"),
         "{tree:?}"
+    );
+    assert_eq!(
+        session.context().project_maps(),
+        [root.join("maps/room.map")]
     );
 }

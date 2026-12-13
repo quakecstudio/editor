@@ -29,7 +29,7 @@ use crate::icons::Icon;
 use crate::map_editor::{MapAction, MapEditor};
 use crate::map_feature::MapFeature;
 use crate::project::ProjectFeature;
-use crate::project::{self, Jump, SymbolScope};
+use crate::project::{self, Jump, ProblemFilter, SymbolScope};
 use crate::shell::{Area, FocusNow};
 use crate::shell::{CentreTab, ShellError, Workspace};
 use crate::strings::Text;
@@ -216,7 +216,11 @@ impl Features {
                     ui,
                     (shown, unmet),
                     (workbench, preview, &mut self.debugger.input),
-                    (&mut self.terminal.view, &mut self.git.view),
+                    (
+                        &mut self.terminal.view,
+                        &mut self.git.view,
+                        &mut self.project.problem_filter,
+                    ),
                     focus,
                 );
                 match asked {
@@ -547,7 +551,11 @@ impl Theme {
         ui: &mut Ui,
         (shown, unmet): (DockPanel, Option<Precondition>),
         (workbench, preview, input): (&Workbench<FsLoader>, &Preview, &mut DebugInput),
-        (terminal_view, git_view): (&mut TerminalView, &mut GitView),
+        (terminal_view, git_view, problem_filter): (
+            &mut TerminalView,
+            &mut GitView,
+            &mut ProblemFilter,
+        ),
         focus: FocusNow,
     ) -> Option<BottomAction> {
         let problems = workbench.problems();
@@ -562,7 +570,7 @@ impl Theme {
                 {
                     return Some(BottomAction::ProblemsAsExcerpts);
                 }
-                self.problems_ui(ui, problems, workbench.root())
+                self.problems_ui(ui, problems, workbench.root(), problem_filter)
                     .map(BottomAction::Jump)
             }
             DockPanel::Console if unmet == Some(Precondition::Game) => {

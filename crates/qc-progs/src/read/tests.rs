@@ -1331,7 +1331,7 @@ fn each_game_is_named() {
     );
 }
 
-// spec PRJ-3.6, PROGS-3.2, QW-1.2, H2-1.1: a program's game is the one whose definitions its
+// spec PRJ-3.9, PROGS-3.2, QW-1.2, H2-1.1: a program's game is the one whose definitions its
 // header CRC names, none for another CRC or bytes too short for a header
 #[test]
 fn a_programs_game_is_its_header_crcs() {

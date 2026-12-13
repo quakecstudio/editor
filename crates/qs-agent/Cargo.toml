@@ -24,6 +24,7 @@ serde_json = { workspace = true, features = ["std"] }
 [dev-dependencies]
 qc-types = { workspace = true }
 qc-project = { workspace = true }
+qs-map-edit = { workspace = true }
 qs-pak = { workspace = true }
 qs-vfs = { workspace = true }
 qs-workbench = { workspace = true }

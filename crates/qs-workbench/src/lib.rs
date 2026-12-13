@@ -78,7 +78,7 @@ use qs_map_edit::{
 
 pub use crate::build::{Gravity, ModuleBuilt, PlaceForm, Reported};
 pub use crate::commands::*;
-pub use crate::editing::{Change, Renamed};
+pub use crate::editing::{Change, Renamed, Reverted};
 pub use crate::preview::game_options::{
     GameMode, GameOptions, GameOptionsError, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD, SET_GAME,
     SetGameParams,
@@ -108,6 +108,24 @@ pub use crate::testing::{RUN_TESTS, RunTestsParams, TestKind, TestResult, TestRu
 pub use crate::vm_run::VmRunParams;
 use qc_project::{ProjectError, normalize};
 use serde::{Deserialize, Serialize};
+
+/// Why a [`Location`] names no place in a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Beyond {
+    /// Its line or its column is 0; both count from 1.
+    Zero,
+    /// The text has fewer lines than its line: it has `lines`.
+    NoLine {
+        /// How many lines the text has.
+        lines: usize,
+    },
+    /// Its line is shorter than its column: the line has `length` characters, so its last
+    /// column, its end, is one more.
+    PastEnd {
+        /// How many characters the line has.
+        length: usize,
+    },
+}
 
 /// A place in a file as a person reads it: a line and a column, both from 1, the column
 /// counting characters.
@@ -149,42 +167,45 @@ impl Location {
     }
 
     /// The byte offset of this location in `text`, the inverse of [`Location::of`]: a column
-    /// one past a line's last character is its end. `None` when `text` has no such line or the
-    /// line no such column.
-    #[must_use]
-    pub fn offset_in(self, text: &[u8]) -> Option<usize> {
-        let skip = usize::try_from(self.line.checked_sub(1)?).ok()?;
-        let start = if skip == 0 {
-            0
-        } else {
-            text.iter()
-                .enumerate()
-                .filter(|&(_, &b)| b == b'\n')
-                .nth(skip.checked_sub(1)?)?
-                .0
-                .checked_add(1)?
+    /// one past a line's last character is its end.
+    ///
+    /// # Errors
+    ///
+    /// [`Beyond`] when `text` has no such line, or the line no such column.
+    pub fn offset_in(self, text: &[u8]) -> Result<usize, Beyond> {
+        let (Some(skip), Some(column)) = (self.line.checked_sub(1), self.column.checked_sub(1))
+        else {
+            return Err(Beyond::Zero);
         };
-        let line = text.get(start..)?;
+        let breaks = text.iter().enumerate().filter(|&(_, &b)| b == b'\n');
+        let start = core::iter::once(0)
+            .chain(breaks.map(|(at, _)| at.saturating_add(1)))
+            .nth(usize::try_from(skip).unwrap_or(usize::MAX))
+            .ok_or_else(|| Beyond::NoLine {
+                lines: text.split(|&b| b == b'\n').count(),
+            })?;
+        let line = text.get(start..).unwrap_or_default();
         let line = line.split(|&b| b == b'\n').next().unwrap_or(line);
-        let mut left = usize::try_from(self.column.checked_sub(1)?).ok()?;
+        let mut left = usize::try_from(column).unwrap_or(usize::MAX);
         let mut at = start;
+        let mut length = 0_usize;
         for chunk in line.utf8_chunks() {
-            for c in chunk.valid().chars() {
+            let invalid = (!chunk.invalid().is_empty()).then_some(chunk.invalid().len());
+            let widths = chunk.valid().chars().map(char::len_utf8).chain(invalid);
+            for width in widths {
                 if left == 0 {
-                    return Some(at);
+                    return Ok(at);
                 }
                 left = left.saturating_sub(1);
-                at = at.saturating_add(c.len_utf8());
-            }
-            if !chunk.invalid().is_empty() {
-                if left == 0 {
-                    return Some(at);
-                }
-                left = left.saturating_sub(1);
-                at = at.saturating_add(chunk.invalid().len());
+                at = at.saturating_add(width);
+                length = length.saturating_add(1);
             }
         }
-        (left == 0).then_some(at)
+        if left == 0 {
+            Ok(at)
+        } else {
+            Err(Beyond::PastEnd { length })
+        }
     }
 
     /// The line, from 1.
@@ -236,6 +257,25 @@ pub struct TreeEntry {
     pub kind: EntryKind,
 }
 
+/// Where a name sorts among others: without regard to case, then by its bytes, as Finder and
+/// Zed sort (L-174).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct NameOrder(String, String);
+
+impl NameOrder {
+    /// The order of `name`.
+    pub(crate) fn of(name: &str) -> Self {
+        Self(name.to_lowercase(), name.to_owned())
+    }
+
+    /// The order of `path`, name by name.
+    pub(crate) fn of_path(path: &Path) -> Vec<Self> {
+        path.components()
+            .map(|component| Self::of(&component.as_os_str().to_string_lossy()))
+            .collect()
+    }
+}
+
 /// A directory of the tree as it is built: its subdirectories and its files, by name.
 #[derive(Default)]
 struct Node {
@@ -260,9 +300,14 @@ impl Node {
     }
 
     /// Appends this directory's rows at `depth` to `out`: its directories, each followed by
-    /// its own rows, then its files, each group by name.
+    /// its own rows, then its files, each group by name without regard to case, as Finder and
+    /// Zed list them (L-174).
     fn flatten(self, depth: usize, out: &mut Vec<TreeEntry>) {
-        for (name, node) in self.directories {
+        let mut directories: Vec<(String, Self)> = self.directories.into_iter().collect();
+        directories.sort_by_cached_key(|(name, _)| NameOrder::of(name));
+        let mut files: Vec<(String, PathBuf)> = self.files.into_iter().collect();
+        files.sort_by_cached_key(|(name, _)| NameOrder::of(name));
+        for (name, node) in directories {
             out.push(TreeEntry {
                 depth,
                 name,
@@ -270,7 +315,7 @@ impl Node {
             });
             node.flatten(depth.saturating_add(1), out);
         }
-        for (name, path) in self.files {
+        for (name, path) in files {
             out.push(TreeEntry {
                 depth,
                 name,
@@ -341,15 +386,38 @@ impl OpenFile {
         &self.outline
     }
 
-    /// The definition byte `offset` is in, as the breadcrumb names it: the last whose name is
-    /// written at or before it. A QuakeC file is a run of top-level definitions, so the text
-    /// after one name and before the next belongs to the first.
+    /// The definition byte `offset` is in, as the breadcrumb names it: the first whose name is
+    /// written on the offset's line when the offset is before it there, as at the first column
+    /// of `void() W_FireShotgun =` (L-166), else the last whose name is written at or before
+    /// it. A QuakeC file is a run of top-level definitions, so the text after one name and
+    /// before the next belongs to the first.
     #[must_use]
     pub fn symbol_at(&self, offset: usize) -> Option<&Symbol> {
-        self.outline
+        let text = self.text.as_slice();
+        let line_start = text
+            .get(..offset)
+            .unwrap_or(text)
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |newline| newline.saturating_add(1));
+        let line_end = text
+            .get(offset..)
+            .and_then(|rest| rest.iter().position(|&b| b == b'\n'))
+            .map_or(usize::MAX, |at| offset.saturating_add(at));
+        let before = self
+            .outline
             .iter()
             .take_while(|symbol| symbol.range.span.start <= offset)
-            .last()
+            .last();
+        let on_line = |symbol: &&Symbol| (line_start..line_end).contains(&symbol.range.span.start);
+        match before.filter(on_line) {
+            Some(symbol) => Some(symbol),
+            None => self
+                .outline
+                .iter()
+                .find(|symbol| symbol.range.span.start > offset && on_line(symbol))
+                .or(before),
+        }
     }
 
     /// The semantic highlighting of its names, in source order.
@@ -398,6 +466,8 @@ pub struct Workbench<L> {
     line_program: Option<preview::LineProgram>,
     root: Option<PathBuf>,
     tree: Vec<TreeEntry>,
+    /// The files, in path order, that [`Self::tree`] was built from.
+    tree_files: Vec<PathBuf>,
     /// The project's files it does not compile that its tree lists (L-160), found when it
     /// opens or its files come back from a checkpoint or a branch.
     uncompiled: Vec<PathBuf>,
@@ -477,6 +547,7 @@ impl<L: Loader> Workbench<L> {
             line_program: None,
             root: None,
             tree: Vec::new(),
+            tree_files: Vec::new(),
             uncompiled: Vec::new(),
             saved_at: None,
             problems: Vec::new(),
@@ -621,9 +692,9 @@ impl<L: Loader> Workbench<L> {
         if let Some(checker) = &self.checker {
             checker.open(&root);
         }
-        self.root = Some(root.clone());
+        self.root = Some(root);
         self.find_project_files();
-        self.tree = tree(&self.listed_files(), &root);
+        self.refresh_tree();
         self.problems = self.all_problems();
         self.symbols = self.host.workspace_symbols();
         self.open = None;
@@ -881,12 +952,21 @@ pub enum WorkbenchError {
         /// The file.
         path: PathBuf,
     },
+    /// A change proposed to a file outside the open project's directory (L-169).
+    OutsideProject {
+        /// The file.
+        path: PathBuf,
+        /// The project's directory.
+        root: PathBuf,
+    },
     /// A line and column the file does not have.
     Outside {
         /// The file.
         path: PathBuf,
         /// The place asked for.
         location: Location,
+        /// Why the file has no such place.
+        beyond: Beyond,
     },
     /// A range that ends before it starts.
     Reversed {
@@ -1057,13 +1137,39 @@ impl fmt::Display for WorkbenchError {
                 "{}: give the place as an offset, or as a line and a column",
                 path.display()
             ),
-            Self::Outside { path, location } => write!(
+            Self::OutsideProject { path, root } => write!(
                 f,
-                "{}: the file has no line {}, column {}",
+                "{} is outside the project, {}: only the project's files are changed",
                 path.display(),
-                location.line(),
-                location.column()
+                root.display()
             ),
+            Self::Outside {
+                path,
+                location,
+                beyond,
+            } => {
+                let (line, column) = (location.line(), location.column());
+                write!(f, "{}: ", path.display())?;
+                match beyond {
+                    Beyond::Zero => write!(
+                        f,
+                        "line {line}, column {column} is no place: both count from 1"
+                    ),
+                    Beyond::NoLine { lines: 1 } => {
+                        write!(f, "the file has no line {line}: it has 1 line")
+                    }
+                    Beyond::NoLine { lines } => {
+                        write!(f, "the file has no line {line}: it has {lines} lines")
+                    }
+                    Beyond::PastEnd { length } => write!(
+                        f,
+                        "line {line} has {length} character{}, so column {column} is past its \
+                         end; its last column is {}",
+                        if *length == 1 { "" } else { "s" },
+                        length.saturating_add(1)
+                    ),
+                }
+            }
             Self::Reversed { path, start, end } => write!(
                 f,
                 "{}: the range ends at {end}, before its start at {start}",
@@ -1078,8 +1184,8 @@ impl fmt::Display for WorkbenchError {
                 let names: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
                 write!(
                     f,
-                    "the open project has unsaved changes in {}: save or close them before \
-                     opening another project",
+                    "the open project has unsaved changes in {}: save them (file.save) or throw \
+                     them away (file.revert) before opening another project",
                     names.join(", ")
                 )
             }
@@ -1159,6 +1265,7 @@ impl Error for WorkbenchError {
             | Self::Offset { .. }
             | Self::Place { .. }
             | Self::Outside { .. }
+            | Self::OutsideProject { .. }
             | Self::Reversed { .. }
             | Self::NoMap
             | Self::NotBuilt => None,

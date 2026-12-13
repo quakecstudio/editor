@@ -36,10 +36,11 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`file.close`](#fileclose) | Closes a file's tab, opening the tab beside it when it was the open file; its unsaved text is kept. |
 | [`file.format`](#fileformat) | Formats a QuakeC file: each line indented with tabs to its depth, trailing white space removed. Only white space at the ends of lines changes, so it compiles to the same progs.dat; the file is not saved. |
 | [`file.inlay_hints`](#fileinlay_hints) | Lists a file's inlay hints: the name of the parameter each argument of a call is passed as. |
-| [`file.open`](#fileopen) | Opens a file in the editor, with the caret at a byte offset or at the start. |
+| [`file.open`](#fileopen) | Opens a file in the editor, with the caret at a byte offset, a line and column, or the start. |
 | [`file.read`](#fileread) | Reads a file's current text: the editor's when it has unsaved changes, else what is on disk. |
 | [`file.replace_all`](#filereplace_all) | Replaces every match of a search in a file and saves it, as one undoable change; matching case, whole words and regular expressions as project.search. |
 | [`file.replace_range`](#filereplace_range) | Replaces a byte range of a file's text, in the editor's text; nothing is saved. An edit in an excerpt of the multibuffer. |
+| [`file.revert`](#filerevert) | Throws away a file's unsaved changes and any changes staged in it: the file has its saved text again. Undo brings the changes back. |
 | [`file.save`](#filesave) | Writes a file's current text, as the editor has it, to disk. |
 | [`file.update`](#fileupdate) | Takes the whole text of a file as an editor has it, unsaved, and checks the project again. |
 | [`files.changed`](#fileschanged) | Takes files another program changed: the open map is read again when it has no unsaved edits, else kept for map.resolve_disk_change; changed QuakeC is read again with the entity definitions derived from it. |
@@ -52,7 +53,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`git.create_branch`](#gitcreate_branch) | Creates a branch at the current commit and checks it out, as git switch -c does. |
 | [`git.diff`](#gitdiff) | Lists the hunks of a file's unstaged or staged changes. |
 | [`git.head_text`](#githead_text) | Gives a file's text at HEAD, which the editor marks its changes against; none for a file HEAD does not have. |
-| [`git.log`](#gitlog) | Lists the commits that changed a file, the newest first, following renames. |
+| [`git.log`](#gitlog) | Lists the commits that changed a file, the newest first, following renames; with no file, the project's whole history. |
 | [`git.resolve`](#gitresolve) | Resolves one of a file's merge conflicts by keeping our side, theirs or both, and saves the file. |
 | [`git.stage`](#gitstage) | Stages a file, or one hunk of its unstaged changes. |
 | [`git.status`](#gitstatus) | Lists the project repository's branch and changed files, staged and not, as git status does; none when the project is not in a git repository. |
@@ -1171,7 +1172,7 @@ Parameters:
 
 ## `file.open`
 
-Opens a file in the editor, with the caret at a byte offset or at the start.
+Opens a file in the editor, with the caret at a byte offset, a line and column, or the start.
 
 Parameters:
 
@@ -1181,9 +1182,29 @@ Parameters:
   "additionalProperties": false,
   "description": "The parameters of `file.open`.",
   "properties": {
+    "column": {
+      "default": null,
+      "description": "The caret's column, from 1, in characters, with `line`; the offset, or the start of the\nfile, places the caret when absent.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "line": {
+      "default": null,
+      "description": "The caret's line, from 1, with `column`; the offset, or the start of the file, places\nthe caret when absent.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
     "offset": {
       "default": null,
-      "description": "The byte offset to put the caret at; the start of the file when absent.",
+      "description": "The byte offset to put the caret at; `line` and `column` name the place when absent,\nand with none of the three the caret goes at the start of the file.",
       "format": "uint",
       "minimum": 0,
       "type": [
@@ -1325,6 +1346,32 @@ Parameters:
     "text"
   ],
   "title": "ReplaceRangeParams",
+  "type": "object"
+}
+```
+
+## `file.revert`
+
+Throws away a file's unsaved changes and any changes staged in it: the file has its saved text again. Undo brings the changes back.
+
+Parameters:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The parameters of `file.close`.",
+  "properties": {
+    "path": {
+      "description": "The file.",
+      "type": "string",
+      "x-source": "project_files"
+    }
+  },
+  "required": [
+    "path"
+  ],
+  "title": "CloseFileParams",
   "type": "object"
 }
 ```
@@ -1717,7 +1764,7 @@ Parameters:
 
 ## `git.log`
 
-Lists the commits that changed a file, the newest first, following renames.
+Lists the commits that changed a file, the newest first, following renames; with no file, the project's whole history.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -1740,14 +1787,15 @@ Parameters:
       ]
     },
     "path": {
-      "description": "The file.",
-      "type": "string",
+      "default": null,
+      "description": "The file; the whole project's history without it, or with an empty path (L-177).",
+      "type": [
+        "string",
+        "null"
+      ],
       "x-source": "project_files"
     }
   },
-  "required": [
-    "path"
-  ],
   "title": "GitLogParams",
   "type": "object"
 }
@@ -10411,7 +10459,7 @@ Parameters:
     },
     "game": {
       "default": null,
-      "description": "The game folder scenario tests play over (QCT-3.1); the first install found when absent.",
+      "description": "The game folder scenario tests play over (QCT-3.1); when absent, the one Play reads\nfrom (`preview.choose_game`, the settings' `game.folder`), else the first install found.",
       "type": [
         "string",
         "null"

@@ -56,8 +56,9 @@ use qs_workbench::{
     ChooseGameParams, CloseFileParams, Config, DEFINITION, DOCK, EntryKind, FsLoader, HOVER,
     HasPreview, HasWorkbench, HoverInfo, MissingFileFound, OPEN_FILE, OpenFile, OpenFileParams,
     PAUSE, PLAY, POLL, Place, PlayParams, PlayState, Preview, PreviewConfig, PreviewStatus,
-    REFERENCES, RELOAD, RENAME, RESTART, RESUME, ReloadParams, RenameParams, SAVE_FILE, STEP, STOP,
-    SaveFileParams, TAKE_CHECKED, UPDATE_FILE, UpdateFileParams, WATCH_NAMES, WatchName, Workbench,
+    REFERENCES, RELOAD, RENAME, RESTART, RESUME, REVERT_FILE, ReloadParams, RenameParams,
+    SAVE_FILE, STEP, STOP, SaveFileParams, TAKE_CHECKED, UPDATE_FILE, UpdateFileParams,
+    WATCH_NAMES, WatchName, Workbench,
 };
 use qs_workbench::{CandidateKind, FileText, READ_FILE};
 use qs_workbench::{FieldSet, SELECT, SET_FIELD, SelectParams, SelectedEntity, SetFieldParams};
@@ -96,7 +97,6 @@ use crate::pick::Answer;
 use crate::picker::{PickerKind, PickerRow};
 use crate::project::ProjectFeature;
 use crate::project::{self, Jump, SymbolScope};
-use crate::stage_manager::StageManager;
 use crate::strings::{Text, Truncation, explain_task, icon_hint, panel_button, review_waiting};
 use crate::theme::{Theme, Token, semibold};
 use crate::update::{Asked, UpdateNotice};
@@ -333,7 +333,6 @@ pub struct Shell {
     /// in the Game tab (L-73).
     game_place_shown: GamePlace,
     /// Whether macOS Stage Manager is on, which keeps the game in the Game tab (L-144).
-    stage_manager: StageManager,
     /// Whether the popped-out game's window said it was full screen last frame: a change the
     /// window makes itself, through its own controls, is followed (L-73).
     popped_full_seen: Option<bool>,
@@ -389,7 +388,7 @@ impl Shell {
         qs_workbench::register_preview(&mut registry)?;
         qs_templates::register(&mut registry, std::sync::Arc::new(GitHub::new()))?;
         let game = GameSlot::default();
-        game.set_place(layout.game_place);
+        game.set_place(layout.game_place_played());
         let workspace = Workspace {
             layout,
             // P3-35: the check after typing, off the frame in the app.
@@ -416,7 +415,6 @@ impl Shell {
             game,
             game_shown: false,
             game_place_shown: GamePlace::default(),
-            stage_manager: StageManager::Off,
             popped_full_seen: None,
             focus_applied: layout.focus_requests,
             review_seen: 0,
@@ -624,14 +622,6 @@ impl Shell {
         self.update.start(state_file, ctx);
     }
 
-    /// Follows macOS Stage Manager, `stage_manager` as the system says it is (L-144): while it
-    /// is on, the game plays in the Game tab where the layout docks it in its own window.
-    pub fn set_stage_manager(&mut self, stage_manager: StageManager) {
-        self.stage_manager = stage_manager;
-        self.game
-            .set_place(stage_manager.place(self.layout().game_place));
-    }
-
     /// Puts the app's menu in the window, on the toolbar, for the systems with no menu bar of
     /// their own: Windows and Linux (P3-44).
     pub fn set_menu_in_window(&mut self) {
@@ -820,6 +810,15 @@ impl Shell {
 
     /// Does what the agent panel asked for.
     pub(crate) fn agent_action(&mut self, action: AgentAction, ctx: &egui::Context) {
+        if let AgentAction::Open { path, line } = action {
+            self.open_in_editor(OpenFileParams {
+                path,
+                offset: None,
+                line: Some(u32::try_from(line).unwrap_or(u32::MAX)),
+                column: Some(1),
+            });
+            return;
+        }
         let settings = self.settings_file.clone();
         let mut commands = Commands::new(&mut self.session, &mut self.preview_error);
         self.features
@@ -848,6 +847,24 @@ impl Shell {
     pub fn export_mod(&mut self) {
         let mut commands = Commands::new(&mut self.session, &mut self.preview_error);
         self.features.project.export(&mut commands);
+    }
+
+    /// Throws away the open file's unsaved changes, its editor's unsent ones too (L-170).
+    pub fn revert_file(&mut self) {
+        let Some(editor) = self.features.editors.editor.as_mut() else {
+            return;
+        };
+        let path = editor.path.clone();
+        if let Some(text) = editor.unsent() {
+            let _: Option<()> = self.run(
+                UPDATE_FILE,
+                &UpdateFileParams {
+                    path: path.clone(),
+                    text,
+                },
+            );
+        }
+        let _: Option<()> = self.run(REVERT_FILE, &CloseFileParams { path });
     }
 
     /// What the last export did, for tests.
@@ -906,7 +923,7 @@ impl Shell {
     /// game that runs in the other place is stopped, and a game started in the Game tab is
     /// shown.
     fn follow_game_place(&mut self, ctx: &egui::Context) {
-        let place = self.stage_manager.place(self.layout().game_place);
+        let place = self.layout().game_place_played();
         self.game.set_place(place);
         if self.game_place_shown == GamePlace::Popped && place == GamePlace::Tab && self.game.runs()
         {
@@ -1059,14 +1076,16 @@ impl Shell {
     /// Opens the file a panel's row asks for, through its command, and shows the editor; a
     /// `.map` or `.bsp` opens in the map editor (P5-06).
     fn jump(&mut self, jump: Jump) {
-        if opens_in_map_editor(&jump.path) {
-            self.with_map(|map, commands| map.open_map(commands, jump.path));
+        self.open_in_editor(OpenFileParams::at(jump.path, jump.offset));
+    }
+
+    /// Opens the file `params` names at its place, through `file.open`, and shows the editor;
+    /// a `.map` or `.bsp` opens in the map editor (P5-06).
+    fn open_in_editor(&mut self, params: OpenFileParams) {
+        if opens_in_map_editor(&params.path) {
+            self.with_map(|map, commands| map.open_map(commands, params.path));
             return;
         }
-        let params = OpenFileParams {
-            path: jump.path,
-            offset: Some(jump.offset),
-        };
         let result = serde_json::to_value(params)
             .map_err(ShellError::from)
             .and_then(|params| Ok(self.session.execute(OPEN_FILE, params)?));
@@ -1790,7 +1809,8 @@ impl Shell {
         let mut module_picked = None;
         let preview = &self.session.context().preview;
         let state = preview.state();
-        let place = self.session.context().layout.game_place;
+        // L-167: where the game plays, in the Game tab while Stage Manager keeps it there.
+        let place = self.session.context().layout.game_place_played();
         // Where a game runs, or a Play would start one: in this window when the layout puts it
         // here and the window has a device to draw on, else in the preview host's window.
         let here =
@@ -1855,7 +1875,18 @@ impl Shell {
                             }
                         };
                         status_dot(ui, colour);
-                        ui.label(RichText::new(status.as_str()).color(colour));
+                        // L-168: cut short to leave room for the panel toggles, and whole on
+                        // hover.
+                        let toggles = (ui.spacing().interact_size.x + ui.spacing().item_spacing.x)
+                            * PANEL_TOGGLES;
+                        ui.scope(|ui| {
+                            ui.set_max_width((ui.available_width() - toggles).max(0.0));
+                            ui.add(
+                                egui::Label::new(RichText::new(status.as_str()).color(colour))
+                                    .truncate(),
+                            )
+                            .on_hover_text(status.as_str());
+                        });
                     }
                     ui.with_layout(EguiLayout::right_to_left(Align::Center), |ui| {
                         for (panel, icon, text) in [
@@ -2024,7 +2055,7 @@ impl Shell {
                 .map_err(ShellError::from)
         };
         let failed = result.is_err();
-        self.preview_error = result.err().map(|error| error.to_string());
+        self.preview_error = result.err().map(|error| error.reason());
         if failed && id == PLAY {
             self.open_guide_to_missing_files();
         }
@@ -3944,6 +3975,9 @@ fn status_dot(ui: &mut Ui, colour: egui::Color32) {
         .circle_filled(rect.center(), size / STATUS_DOT_PARTS, colour);
 }
 
+/// How many panel toggles the toolbar ends with: the left, bottom and right panels'.
+const PANEL_TOGGLES: f32 = 3.0;
+
 /// A status dot's radius as a part of the line's height: a quarter.
 const STATUS_DOT_PARTS: f32 = 4.0;
 /// How far down the map tab its words stand with no map open: this part of its height.
@@ -4001,6 +4035,17 @@ impl From<serde_json::Error> for ShellError {
 impl From<CommandError> for ShellError {
     fn from(error: CommandError) -> Self {
         Self::Command(error)
+    }
+}
+
+impl ShellError {
+    /// Why it failed, as the toolbar says it (L-168): a failed command's own reason, without
+    /// the command's id before it.
+    fn reason(&self) -> String {
+        match self {
+            Self::Command(CommandError::Failed { error, .. }) => error.to_string(),
+            Self::Params(_) | Self::Command(_) => self.to_string(),
+        }
     }
 }
 

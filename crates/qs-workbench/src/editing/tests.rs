@@ -15,8 +15,9 @@ use serde_json::{Value, json};
 
 use super::apply;
 use crate::{
-    COMPLETE, Config, DEFINITION, HOVER, HighlightKind, REFERENCES, RENAME, SAVE_FILE, Span,
-    SyntaxClass, UPDATE_FILE, Workbench, WorkbenchError, register,
+    APPLY_EDIT, COMPLETE, Config, DEFINITION, HOVER, HighlightKind, OPEN_FILE, OPEN_PROJECT,
+    REFERENCES, RENAME, REVERT_FILE, SAVE_FILE, Span, SyntaxClass, UPDATE_FILE, Workbench,
+    WorkbenchError, register,
 };
 
 const ROOT: &str = "/p";
@@ -261,6 +262,79 @@ fn a_refused_rename_says_why_and_changes_nothing() {
         ),
         "{no_name:?}"
     );
+}
+
+// No spec statement: L-170: file.revert throws away a file's unsaved text, so the project it
+// kept open gives way to another; undo brings the text back, and a file with no saved text or
+// no unsaved changes is said; hunks staged in it go with the text, and undo stages them again
+#[test]
+fn reverting_throws_the_unsaved_text_away() {
+    let dir = std::env::temp_dir().join(format!("qs-workbench-revert-{}", std::process::id()));
+    let _ignored = std::fs::remove_dir_all(&dir);
+    let (mine, theirs) = (dir.join("mine"), dir.join("theirs"));
+    for root in [&mine, &theirs] {
+        std::fs::create_dir_all(root).unwrap();
+        std::fs::write(root.join("progs.src"), "progs.dat\na.qc\n").unwrap();
+        std::fs::write(root.join("a.qc"), "float a;\n").unwrap();
+    }
+    let mut workbench = Workbench::new(FsLoader, Config::default());
+    workbench.open_project(&mine).unwrap();
+    let mut registry = Registry::new();
+    register(&mut registry).unwrap();
+    let mut session = Session::new(workbench, registry);
+    let file = normalize(&mine.join("a.qc"));
+    session.execute(OPEN_FILE, json!({ "path": file })).unwrap();
+    session
+        .execute(UPDATE_FILE, json!({ "path": file, "text": "float b;\n" }))
+        .unwrap();
+    let refused = session
+        .execute(OPEN_PROJECT, json!({ "path": theirs }))
+        .unwrap_err();
+    assert!(refused.to_string().contains("file.revert"), "{refused}");
+    session
+        .execute(REVERT_FILE, json!({ "path": file }))
+        .unwrap();
+    let workbench = session.context();
+    assert!(!workbench.is_unsaved(&file));
+    assert_eq!(workbench.open().unwrap().text(), b"float a;\n");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "float a;\n");
+    session.undo().unwrap();
+    assert!(session.context().is_unsaved(&file));
+    assert_eq!(session.context().open().unwrap().text(), b"float b;\n");
+    session.redo().unwrap();
+    assert!(!session.context().is_unsaved(&file));
+    // Nothing unsaved: nothing to undo.
+    let depth = session.undo_depth();
+    session
+        .execute(REVERT_FILE, json!({ "path": file }))
+        .unwrap();
+    assert_eq!(session.undo_depth(), depth);
+    let unsaved = normalize(&mine.join("new.qc"));
+    let never = session
+        .execute(REVERT_FILE, json!({ "path": unsaved }))
+        .unwrap_err();
+    assert!(never.to_string().contains("new.qc"), "{never}");
+    // Staged hunks are thrown away with the text, and undo stages them again for review.
+    session
+        .execute(
+            APPLY_EDIT,
+            json!({ "files": [{ "path": file, "text": "float c;\n" }] }),
+        )
+        .unwrap();
+    let staged = session.context().staged_hunks();
+    assert_eq!(staged.len(), 1);
+    session
+        .execute(REVERT_FILE, json!({ "path": file }))
+        .unwrap();
+    assert!(session.context().staged_hunks().is_empty());
+    session.undo().unwrap();
+    assert_eq!(session.context().staged_hunks(), staged);
+    session.redo().unwrap();
+    assert!(session.context().staged_hunks().is_empty());
+    session
+        .execute(OPEN_PROJECT, json!({ "path": theirs }))
+        .unwrap();
+    let _ignored = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -48,6 +48,9 @@ pub(crate) const ASSET_DIRS: [&str; 7] =
 /// The asset folder that holds maps.
 pub(crate) const MAPS_DIR: &str = "maps";
 
+/// The ending of a map's source, which the export leaves out.
+const MAP_SOURCE: &str = "map";
+
 /// The beginnings of the names of the project's license and notice files, matched without
 /// regard to case: `COPYING`, `LICENSE.txt`, `NOTICE.md`, `ATTRIBUTION.md` and the like.
 pub(crate) const NOTICE_PREFIXES: [&str; 5] =
@@ -215,17 +218,20 @@ impl<L: qc_project::Loader> Workbench<L> {
             .ok_or(ExportError::Workbench(WorkbenchError::NoProject))?;
         let root = info.root;
         let build = root.join("build");
+        // PRJ-3.11: the zip's folder is the project's mod, the folder Play runs, whatever
+        // folder under `build` each module writes its program to.
+        let mod_name = self
+            .host
+            .project_mod()
+            .map(str::to_owned)
+            .ok_or(ExportError::Workbench(WorkbenchError::NoProject))?;
         let mut programs = Vec::new();
-        let mut mod_name = None;
         for module in &built {
-            let folder = module
+            module
                 .output
                 .parent()
                 .filter(|folder| folder.parent() == Some(build.as_path()))
-                .and_then(|folder| folder.file_name())
-                .and_then(|name| name.to_str())
                 .ok_or_else(|| ExportError::OutsideBuild(module.output.clone()))?;
-            mod_name.get_or_insert_with(|| folder.to_owned());
             let file = module
                 .output
                 .file_name()
@@ -237,9 +243,8 @@ impl<L: qc_project::Loader> Workbench<L> {
                 from: module.output.clone(),
             });
         }
-        let mod_name = mod_name.ok_or(ExportError::NotBuilt(Vec::new()))?;
-        // MODF-3.2: the mod's `descript.ion` and `bindlist.lst`, which the build wrote beside
-        // its programs, when the project gives them.
+        // MODF-3.2: the mod's `descript.ion` and `bindlist.lst`, which the build wrote into the
+        // mod's folder (MODF-3.4), when the project gives them.
         let texts = ModFileTexts(self.host.project_mod_files());
         let folder = build.join(&mod_name);
         for (name, given) in [
@@ -398,7 +403,7 @@ fn walk(
         } else if kind.is_file()
             && !Path::new(&name)
                 .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("map"))
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(MAP_SOURCE))
         {
             found.insert(inside, path);
         }
@@ -430,7 +435,8 @@ fn collect_notices(root: &Path) -> Result<Vec<Piece>, ExportError> {
 }
 
 /// The assets the project's `ATTRIBUTION.md` does not name, by path in the mod folder or by
-/// file name; all of them when it has none.
+/// file name; all of them when it has none. A compiled map whose `.map` source is beside it in
+/// the project is the author's own work, so its license is known.
 fn unknown_licenses(root: &Path, assets: &[Piece]) -> Vec<String> {
     let attribution = fs::read_dir(root)
         .ok()
@@ -449,7 +455,9 @@ fn unknown_licenses(root: &Path, assets: &[Piece]) -> Vec<String> {
         .iter()
         .filter(|piece| {
             let file = piece.name.rsplit('/').next().unwrap_or(&piece.name);
-            !attribution.contains(&piece.name) && !attribution.contains(file)
+            let own_map = Path::new(&piece.name).starts_with(MAPS_DIR)
+                && piece.from.with_extension(MAP_SOURCE).is_file();
+            !own_map && !attribution.contains(&piece.name) && !attribution.contains(file)
         })
         .map(|piece| piece.name.clone())
         .collect()

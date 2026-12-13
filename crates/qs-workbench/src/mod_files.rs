@@ -89,7 +89,7 @@ impl ModFileTexts<'_> {
     }
 
     /// Writes each file the project gives into `folder`, the mod's folder of the build output,
-    /// and removes each it gives nothing for (MODF-3.1).
+    /// and removes each it gives nothing for (MODF-3.4).
     ///
     /// # Errors
     ///

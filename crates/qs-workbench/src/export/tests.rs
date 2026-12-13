@@ -396,7 +396,7 @@ fn the_mods_own_files_are_packed_when_given() {
     );
 }
 
-// spec PRJ-3.6: the export of a Hexen II project says it needs Hexen II, and its README says to
+// spec PRJ-3.9: the export of a Hexen II project says it needs Hexen II, and its README says to
 // unzip it beside data1
 #[test]
 fn a_hexen2_project_needs_hexen2() {
@@ -429,4 +429,60 @@ fn a_hexen2_project_needs_hexen2() {
     );
     assert!(readme.contains("hexen2mod sits beside data1"), "{readme}");
     assert!(!readme.contains("id1"), "{readme}");
+}
+
+// No spec statement: L-178: a map compiled from the project's own .map, with its light, is the
+// author's work, so its license is known; a compiled map with no source in the project is not
+#[test]
+fn a_map_built_from_the_projects_source_has_a_known_license() {
+    let root = project(
+        "ownmap",
+        &ProjectSpec {
+            files: vec![
+                ("maps/random7.map", b"// a map source".to_vec()),
+                ("maps/random7.bsp", b"BSP2 random7".to_vec()),
+                ("maps/random7.lit", b"QLIT".to_vec()),
+                ("maps/found.bsp", b"BSP2 found".to_vec()),
+            ],
+            ..ProjectSpec::default()
+        },
+    );
+    let exported = export(&root, &ExportParams::default()).unwrap();
+    assert!(
+        exported
+            .files
+            .contains(&"ownmapmod/maps/random7.bsp".to_owned()),
+        "{:?}",
+        exported.files
+    );
+    assert_eq!(exported.unknown_license, ["maps/found.bsp"]);
+}
+
+// spec PRJ-3.11: the zip's folder is the project's mod, the folder Play runs, even when the
+// server module writes its program to a folder of its own under build
+#[test]
+fn the_zip_is_named_after_the_projects_mod() {
+    let root = project(
+        "ownfolder",
+        &ProjectSpec {
+            files: vec![(
+                "quakec.toml",
+                b"[project]\nname = \"m\"\nmod = \"named\"\ntitle = \"Named\"\n\n\
+                  [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+                  output = \"build/custom/progs.dat\"\n"
+                    .to_vec(),
+            )],
+            ..ProjectSpec::default()
+        },
+    );
+    let exported = export(&root, &ExportParams::default()).unwrap();
+    assert_eq!(exported.mod_name, "named");
+    assert_eq!(exported.path, root.join("build/named.zip"));
+    for member in ["named/progs.dat", "named/descript.ion"] {
+        assert!(
+            exported.files.contains(&member.to_owned()),
+            "{member} in {:?}",
+            exported.files
+        );
+    }
 }

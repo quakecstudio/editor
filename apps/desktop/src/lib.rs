@@ -68,7 +68,6 @@ mod picker;
 mod play_options;
 pub mod project;
 pub mod shell;
-pub mod stage_manager;
 pub mod strings;
 mod suggest;
 mod terminal;
@@ -138,11 +137,12 @@ impl App {
     ///
     /// [`AppError`] when the built-in theme or the window's commands are broken.
     pub fn new(ctx: &egui::Context, layout_file: Option<PathBuf>) -> Result<Self, AppError> {
-        let mut app = Self::with_analysis(
+        let mut app = Self::with_analysis_on(
             ctx,
             layout_file,
-            Config::default(),
-            CheckAfterTyping::OffTheFrame,
+            (Config::default(), CheckAfterTyping::OffTheFrame),
+            // L-144: with Stage Manager on, the game stays in the IDE's Game tab.
+            qs_layout::StageManager::read(),
         )?;
         app.follow = Follow::System {
             focused: Focused::NotYet,
@@ -180,13 +180,29 @@ impl App {
         config: Config,
         check: CheckAfterTyping,
     ) -> Result<Self, AppError> {
-        let layout = match &layout_file {
+        Self::with_analysis_on(
+            ctx,
+            layout_file,
+            (config, check),
+            qs_layout::StageManager::Off,
+        )
+    }
+
+    /// [`App::with_analysis`] on a system where Stage Manager is as `stage_manager` says.
+    fn with_analysis_on(
+        ctx: &egui::Context,
+        layout_file: Option<PathBuf>,
+        (config, check): (Config, CheckAfterTyping),
+        stage_manager: qs_layout::StageManager,
+    ) -> Result<Self, AppError> {
+        let mut layout = match &layout_file {
             Some(path) => Layout::read(path).unwrap_or_else(|error| {
                 tracing::warn!(%error, "layout not read; using the default");
                 Layout::default()
             }),
             None => Layout::default(),
         };
+        layout.stage_manager = stage_manager;
         let display = Display::default();
         let theme = Theme::load_with(display.mode, display.contrast).map_err(AppError::Theme)?;
         theme.apply(ctx);
@@ -310,6 +326,7 @@ impl App {
                 MenuChoice::RandomMap => self.shell.new_random_map(),
                 MenuChoice::GameFiles => self.shell.show_game_guide(),
                 MenuChoice::ExportMod => self.shell.export_mod(),
+                MenuChoice::RevertFile => self.shell.revert_file(),
                 MenuChoice::Zoom(step) => self.shell.zoom(step),
                 MenuChoice::Toggle(panel) => {
                     if let Err(error) = self.shell.toggle(panel) {

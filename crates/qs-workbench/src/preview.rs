@@ -35,7 +35,11 @@ use crate::ids::{BreakpointId, Edict, WatchIndex};
 use crate::map_compile::{MapCompile, MapLeaks, MapPlayFromHere, MapPortalsCommand};
 use crate::map_playable::register_map_playable;
 use crate::map_profile::{MapChooseProfile, MapProfiles, MapRunProfile};
-use crate::{DefKind, GameFolders, HasWorkbench, LiveMap, ModuleBuilt, Workbench, WorkbenchError};
+use crate::testing::register_tests;
+use crate::{
+    DefKind, GameFolders, Gravity, HasWorkbench, LiveMap, ModuleBuilt, Reported, Workbench,
+    WorkbenchError,
+};
 use qs_map::Entity;
 use qs_map_edit::{LiveChange, register_map_game};
 use qs_map_light::Sidecars;
@@ -161,8 +165,16 @@ pub enum PreviewError {
         /// Where the call that precaches it is.
         at: String,
     },
-    /// The module's program is not under `build/<mod>/`, where the run root links it.
-    OutsideBuild(PathBuf),
+    /// The module's program could not be copied into the mod's folder, `build/<mod>/`, where
+    /// the run root links it (L-173).
+    PlaceProgram {
+        /// The program, or its line map.
+        from: PathBuf,
+        /// Where it was to go.
+        to: PathBuf,
+        /// Why.
+        error: std::io::Error,
+    },
     /// No game was found, or the folder given holds none.
     NoGame {
         /// The folder given, if any.
@@ -170,7 +182,7 @@ pub enum PreviewError {
         /// The game looked for.
         title: qs_install::Title,
     },
-    /// The program built is for another game than the one the project is for (PRJ-3.8).
+    /// The program built is for another game than the one the project is for (PRJ-3.10).
     WrongGame {
         /// The program.
         program: PathBuf,
@@ -221,20 +233,45 @@ impl core::fmt::Display for PreviewError {
         match self {
             Self::Build(error) => write!(f, "{error}"),
             Self::NothingBuilt(modules) => {
+                // L-168: the first error, where it is, then how many more there are.
                 let failed = modules.iter().filter(|m| !m.built).count();
+                let errors: Vec<&Reported> = modules
+                    .iter()
+                    .flat_map(|m| &m.problems)
+                    .filter(|problem| problem.gravity == Gravity::Error)
+                    .collect();
+                let plural = |n: usize| if n == 1 { "" } else { "s" };
                 write!(
                     f,
-                    "the project built no program ({failed} modules with errors)"
-                )
+                    "the project built no program: {} error{} in {failed} module{}",
+                    errors.len(),
+                    plural(errors.len()),
+                    plural(failed)
+                )?;
+                let Some(first) = errors.first() else {
+                    return Ok(());
+                };
+                f.write_str(", the first ")?;
+                if let Some(place) = &first.place {
+                    let file = place.path.file_name().unwrap_or(place.path.as_os_str());
+                    write!(
+                        f,
+                        "at {}:{}: ",
+                        file.to_string_lossy(),
+                        place.location.line()
+                    )?;
+                }
+                write!(f, "{}: {}", first.code, first.message)
             }
             Self::Precached { failure, file, at } => write!(
                 f,
                 "{failure}: {at} precaches {file}, which is in neither the project nor the game"
             ),
-            Self::OutsideBuild(path) => write!(
+            Self::PlaceProgram { from, to, error } => write!(
                 f,
-                "{} is not under the project's build/<mod>/ folder, which the game plays",
-                path.display()
+                "{} could not be copied to {}, the mod's folder the game plays: {error}",
+                from.display(),
+                to.display()
             ),
             Self::NoGame {
                 folder: Some(path),
@@ -252,13 +289,13 @@ impl core::fmt::Display for PreviewError {
                 plays,
             } => write!(
                 f,
-                "{} is built for {}, and the project is for {}: build it with {}'s system \
-                 definitions, or name game = \"{}\" in quakec.toml",
-                program.display(),
+                "the program is built for {}, and the project is for {}: build it with {}'s \
+                 system definitions, or name game = \"{}\" in quakec.toml ({})",
                 built_for.title(),
                 plays.title(),
                 plays.title(),
-                built_for.name()
+                built_for.name(),
+                program.display()
             ),
             Self::RunRoot(error) => write!(f, "{error}"),
             Self::Launch(error) => write!(f, "{error}"),
@@ -1622,46 +1659,47 @@ impl<L: Loader> Workbench<L> {
         let Some(built) = modules.iter().find(|m| m.built) else {
             return Err(PreviewError::NothingBuilt(modules));
         };
-        let progs = built.output.clone();
-        let mod_name = mod_folder(&project, &progs)
-            .ok_or_else(|| PreviewError::OutsideBuild(progs.clone()))?;
-        // ADR-0008: the game of the module played, which another module may not be for.
+        // ADR-0008, PRJ-3.9: the game of the module played, which another module may not be for.
         let played = built.name.clone();
         let flavour = self.flavour_where(|module| module.name == played);
+        let game = self.module_game(&played);
+        // L-173: the game folder is the project's mod, whatever folder the module builds to.
+        let mod_name = self
+            .host
+            .project_mod()
+            .map(str::to_owned)
+            .ok_or(PreviewError::Build(WorkbenchError::NoProject))?;
+        let progs = place_program(&project, &mod_name, &built.output, game)?;
         Ok(BuiltProgram {
             project,
             progs,
             mod_name,
             base: self.host.project_base().map(str::to_owned),
             flavour,
-            game: self.host.game(),
+            game,
         })
     }
 
     /// Which game the open project is for (ADR-0008): Hexen II's for a Hexen II project
-    /// (PRJ-3.6), else the rerelease when one of its modules is compiled for the rerelease's
+    /// (PRJ-3.9), else the rerelease when one of its modules is compiled for the rerelease's
     /// engine (ENGT-3.5), else the original.
     pub(crate) fn flavour(&mut self) -> Flavour {
         self.flavour_where(|_| true)
     }
 
-    /// The rerelease when a module `wanted` is true of is compiled for the rerelease's
-    /// engine, else the original.
-    fn flavour_where(&mut self, wanted: impl Fn(&ModuleBuild<'_>) -> bool) -> Flavour {
-        match self.host.game() {
-            Game::Hexen2 => return Flavour::Hexen2,
-            Game::Quake | Game::QuakeWorld => {}
+    /// Hexen II's when a module `wanted` is true of is Hexen II's (PRJ-3.9), else the
+    /// rerelease when one is compiled for the rerelease's engine, else the original.
+    pub(crate) fn flavour_where(&mut self, wanted: impl Fn(&ModuleBuild<'_>) -> bool) -> Flavour {
+        let modules = self.host.project_modules();
+        let mut flavour = Flavour::Original;
+        for module in modules.iter().filter(|module| wanted(module)) {
+            match (module.engine.game(), module.engine) {
+                (Game::Hexen2, _) => return Flavour::Hexen2,
+                (Game::Quake, Engine::Kex) => flavour = Flavour::Rerelease,
+                (Game::Quake | Game::QuakeWorld, _) => {}
+            }
         }
-        let rerelease = self
-            .host
-            .project_modules()
-            .iter()
-            .any(|module| module.engine == Engine::Kex && wanted(module));
-        if rerelease {
-            Flavour::Rerelease
-        } else {
-            Flavour::Original
-        }
+        flavour
     }
 
     /// The folder of the open map when its name is `name`: a BSP beside it is the one a
@@ -1957,7 +1995,7 @@ fn base_with<'a>(
 }
 
 /// Refuses the program at `progs` when its header names another game's system definitions than
-/// `plays`, the game the project is for (PRJ-3.8), rather than letting the host load the base
+/// `plays`, the game the project is for (PRJ-3.10), rather than letting the host load the base
 /// game's program in its place; a program no game's definitions match is the host's to refuse.
 pub(crate) fn refuse_another_game(progs: &Path, plays: Game) -> Result<(), PreviewError> {
     let built_for = std::fs::read(progs)
@@ -1973,12 +2011,58 @@ pub(crate) fn refuse_another_game(progs: &Path, plays: Game) -> Result<(), Previ
     }
 }
 
-/// The folder name `<mod>` of a program at `<project>/build/<mod>/<file>`.
-pub(crate) fn mod_folder(project: &Path, progs: &Path) -> Option<String> {
-    let folder = progs.parent()?;
-    (folder.parent()? == project.join("build"))
-        .then(|| folder.file_name()?.to_str().map(str::to_owned))
-        .flatten()
+/// Where the game plays the program at `progs` of the project at `project` (PRJ-3.7, L-173):
+/// in the mod's folder, `build/<mod_name>/`, which the run root links as the game's folder
+/// (ADR-0008). A program a module builds elsewhere, as its own `output` puts it, is copied
+/// there with its line map (LNO-1), under the name `game`'s server loads first (QW-1.1). The
+/// folder is compared as the file system resolves it, so a program already there under another
+/// spelling (letter case, a link) is never copied onto itself. A copy has the oldest time a file
+/// can have: it may stand where another module writes its program, and that module's next
+/// `-ffiletimes` build (FTEF-21.43) must not take it for its own, up to date.
+pub(crate) fn place_program(
+    project: &Path,
+    mod_name: &str,
+    progs: &Path,
+    game: Game,
+) -> Result<PathBuf, PreviewError> {
+    let folder = project.join("build").join(mod_name);
+    let resolved = |path: &Path| std::fs::canonicalize(path).ok();
+    let built_in = progs.parent().and_then(resolved);
+    if progs.parent() == Some(folder.as_path())
+        || built_in.is_some_and(|built_in| resolved(&folder) == Some(built_in))
+    {
+        return Ok(progs.to_path_buf());
+    }
+    let name = game.progs_files().first().copied().unwrap_or("progs.dat");
+    let placed = folder.join(name);
+    let copy = |from: &Path, to: &Path| {
+        let failed = |error| PreviewError::PlaceProgram {
+            from: from.to_path_buf(),
+            to: to.to_path_buf(),
+            error,
+        };
+        std::fs::create_dir_all(&folder).map_err(failed)?;
+        std::fs::copy(from, to).map_err(failed)?;
+        std::fs::File::options()
+            .write(true)
+            .open(to)
+            .and_then(|file| file.set_modified(std::time::SystemTime::UNIX_EPOCH))
+            .map_err(failed)
+    };
+    copy(progs, &placed)?;
+    let lines = progs.with_extension("lno");
+    let placed_lines = placed.with_extension("lno");
+    if lines.is_file() {
+        copy(&lines, &placed_lines)?;
+    } else if placed_lines.is_file() {
+        // A line map another program left there is not this one's.
+        std::fs::remove_file(&placed_lines).map_err(|error| PreviewError::PlaceProgram {
+            from: lines,
+            to: placed_lines.clone(),
+            error,
+        })?;
+    }
+    Ok(placed)
 }
 
 /// A socket or pipe name of this process's own.
@@ -2989,6 +3073,7 @@ pub fn register_preview<C: HasPreview + 'static>(
     registry.register(ControlCommand::<PollControl>(core::marker::PhantomData))?;
     registry.register(ReloadCommand)?;
     registry.register(ScenarioRunCommand)?;
+    register_tests(registry)?;
     registry.register(GameCommand)?;
     registry.register(ChooseGameCommand)?;
     registry.register(CheckFilesCommand)?;

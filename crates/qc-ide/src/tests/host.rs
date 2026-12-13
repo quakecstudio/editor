@@ -396,7 +396,7 @@ fn editing_a_gmqcc_settings_file_reads_the_project_again() {
     assert_eq!(codes(&mut host, "a.qc"), []);
 }
 
-// spec ENGT-3.15, PRJ-3.6: a QuakeWorld project's module is checked against QuakeWorld's table,
+// spec ENGT-3.15, PRJ-3.9: a QuakeWorld project's module is checked against QuakeWorld's table,
 // so multicast (#82) is no W0311 there, whether the project file names the game or the module
 // declares qwprogs.dat; a Quake project's is checked against its target's, which lacks it
 #[test]
@@ -426,4 +426,56 @@ fn a_quakeworld_module_is_checked_against_quakeworlds_table() {
     assert_eq!(w0311(&[]), (1, qc_progs::Game::Quake));
     assert_eq!(w0311(NAMES_QW), (0, qc_progs::Game::QuakeWorld));
     assert_eq!(w0311(DECLARES_QW), (0, qc_progs::Game::QuakeWorld));
+}
+
+/// A program header naming the system definitions whose CRC is `crc`, as a built program's.
+fn header(crc: i32) -> Vec<u8> {
+    let mut bytes = vec![0; qc_progs::PROGS_HEADER_SIZE];
+    bytes[..4].copy_from_slice(&6_i32.to_le_bytes());
+    bytes[4..8].copy_from_slice(&crc.to_le_bytes());
+    bytes
+}
+
+// spec PRJ-3.9: a server module whose files name no game takes its built program's, read when
+// the project opens and again after a build changes it; a client module takes the first server
+// module's, wherever it is listed; the project's mod is the one its file names
+#[test]
+fn a_built_programs_header_gives_its_modules_game() {
+    let root = std::env::temp_dir().join(format!("qc-ide-built-game-{}", std::process::id()));
+    let _gone = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("build/fort")).unwrap();
+    for (name, text) in [
+        (
+            "quakec.toml",
+            "[project]\nmod = \"fort\"\n\n[[module]]\nkind = \"csqc\"\nsrc = \"cs.src\"\n\n\
+             [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
+        ),
+        ("cs.src", "csprogs.dat\ncs.qc\n"),
+        ("cs.qc", ""),
+        ("progs.src", "progs.dat\na.qc\n"),
+        ("a.qc", ""),
+    ] {
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    let program = root.join("build/fort/progs.dat");
+    std::fs::write(&program, header(qc_progs::QW_PROGS_HEADER_CRC)).unwrap();
+    let mut host = AnalysisHost::new(qc_project::FsLoader, Config::default());
+    host.open(&root).unwrap();
+    let games = |host: &mut AnalysisHost<qc_project::FsLoader>| {
+        host.project_modules()
+            .iter()
+            .map(|module| module.engine.game())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(host.project_mod(), Some("fort"));
+    assert_eq!(games(&mut host), [qc_progs::Game::QuakeWorld; 2]);
+    assert_eq!(host.game(), qc_progs::Game::QuakeWorld);
+    // Nothing changed: the game stays.
+    host.refresh_game().unwrap();
+    assert_eq!(host.game(), qc_progs::Game::QuakeWorld);
+    std::fs::write(&program, header(qc_progs::PROGS_HEADER_CRC)).unwrap();
+    host.refresh_game().unwrap();
+    assert_eq!(games(&mut host), [qc_progs::Game::Quake; 2]);
+    assert_eq!(host.game(), qc_progs::Game::Quake);
+    let _gone = std::fs::remove_dir_all(&root);
 }

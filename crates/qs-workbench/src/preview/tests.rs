@@ -15,7 +15,7 @@ use qs_engine::Flavour;
 
 use super::debug::StopReason;
 use super::{
-    PlayState, Preview, PreviewConfig, PreviewError, PreviewStatus, SelectedEntity, mod_folder,
+    PlayState, Preview, PreviewConfig, PreviewError, PreviewStatus, SelectedEntity,
     place_project_assets, place_project_map,
 };
 use crate::ids::{Edict, WatchIndex};
@@ -109,7 +109,13 @@ fn play_needs_a_project_that_builds() {
         .play(&mut broken, None, crate::GameOptions::default())
         .unwrap_err();
     assert!(matches!(error, PreviewError::NothingBuilt(_)), "{error}");
-    assert!(error.to_string().contains("1 modules with errors"));
+    // L-168: the first error is named, where it is, with plurals that agree.
+    let said = error.to_string();
+    assert!(
+        said.starts_with("the project built no program: 1 error in 1 module, the first at "),
+        "{said}"
+    );
+    assert!(said.contains("nosuch"), "{said}");
     assert_eq!(game.state(), PlayState::Stopped);
 }
 
@@ -370,17 +376,71 @@ fn a_dry_runs_losses_are_what_would_reset() {
     assert_eq!(plain.on_loss, super::OnLoss::Reload);
 }
 
-// No spec statement: the program plays from `<project>/build/<mod>/`, which the run root links
+// spec PRJ-3.11: the program plays from the project's mod's folder, `<project>/build/<mod>/`,
+// which the run root links; one a module builds elsewhere is copied there with its line map under
+// the name its game's server loads, and a line map left there by another program is taken away
 #[test]
-fn the_mod_is_the_build_folder() {
-    let project = Path::new("/p");
+fn the_program_is_placed_in_the_mods_folder() {
+    let dir = std::env::temp_dir().join(format!("qs-wb-place-{}", std::process::id()));
+    let _ignored = std::fs::remove_dir_all(&dir);
+    let project = dir.join("p");
+    let in_place = project.join("build/fortress/progs.dat");
+    std::fs::create_dir_all(in_place.parent().unwrap()).unwrap();
+    std::fs::write(&in_place, b"quake").unwrap();
     assert_eq!(
-        mod_folder(project, Path::new("/p/build/ember/progs.dat")),
-        Some("ember".to_owned())
+        super::place_program(&project, "fortress", &in_place, qc_progs::Game::Quake).unwrap(),
+        in_place
     );
-    assert_eq!(mod_folder(project, Path::new("/p/out/progs.dat")), None);
-    assert_eq!(mod_folder(project, Path::new("/p/build/progs.dat")), None);
-    assert_eq!(mod_folder(project, Path::new("progs.dat")), None);
+    let qw = project.join("build/lan-quakeworld/qwprogs.dat");
+    std::fs::create_dir_all(qw.parent().unwrap()).unwrap();
+    std::fs::write(&qw, b"quakeworld").unwrap();
+    std::fs::write(qw.with_extension("lno"), b"lines").unwrap();
+    let placed =
+        super::place_program(&project, "fortress", &qw, qc_progs::Game::QuakeWorld).unwrap();
+    assert_eq!(placed, project.join("build/fortress/qwprogs.dat"));
+    assert_eq!(std::fs::read(&placed).unwrap(), b"quakeworld");
+    assert_eq!(
+        std::fs::read(placed.with_extension("lno")).unwrap(),
+        b"lines"
+    );
+    let lan = project.join("build/lan/progs.dat");
+    std::fs::create_dir_all(lan.parent().unwrap()).unwrap();
+    std::fs::write(&lan, b"lan").unwrap();
+    std::fs::write(project.join("build/fortress/progs.lno"), b"stale").unwrap();
+    let placed = super::place_program(&project, "fortress", &lan, qc_progs::Game::Quake).unwrap();
+    assert_eq!(placed, project.join("build/fortress/progs.dat"));
+    assert_eq!(std::fs::read(&placed).unwrap(), b"lan");
+    assert_eq!(
+        std::fs::metadata(&placed).unwrap().modified().unwrap(),
+        std::time::SystemTime::UNIX_EPOCH,
+        "a copy is never another module's up-to-date program"
+    );
+    assert!(
+        !placed.with_extension("lno").exists(),
+        "not this program's lines"
+    );
+    // The mod's folder under another spelling is the same folder: nothing is copied onto
+    // itself, which would empty the program.
+    #[cfg(unix)]
+    {
+        let linked = project.join("build/linked");
+        std::os::unix::fs::symlink(project.join("build/fortress"), &linked).unwrap();
+        let through = linked.join("progs.dat");
+        assert_eq!(
+            super::place_program(&project, "fortress", &through, qc_progs::Game::Quake).unwrap(),
+            through
+        );
+        assert_eq!(std::fs::read(&placed).unwrap(), b"lan");
+    }
+    let missing = super::place_program(
+        &project,
+        "fortress",
+        &dir.join("none.dat"),
+        qc_progs::Game::Quake,
+    )
+    .unwrap_err();
+    assert!(missing.to_string().contains("none.dat"), "{missing}");
+    let _ignored = std::fs::remove_dir_all(&dir);
 }
 
 // No spec statement: fields are edited only while paused, on a field the selected edict has,

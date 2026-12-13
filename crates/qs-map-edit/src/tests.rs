@@ -37,6 +37,7 @@ fn thing_project() -> TestProject {
             color: Some([1.0, 0.0, 0.0]),
             size: Some([[-16.0, -16.0, -24.0], [16.0, 16.0, 40.0]]),
             model: None,
+            shift: None,
             doc: Vec::new(),
             keys: vec![
                 key("speed", "float", Some("100")),

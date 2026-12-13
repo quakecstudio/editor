@@ -137,6 +137,30 @@ fn staged_hunks_are_compiled_but_not_written() {
     assert_eq!(on_disk_world(), WORLD);
 }
 
+// No spec statement: L-169: a change to a file outside the open project is refused, and
+// nothing of it is staged, a file of the project beside it included
+#[test]
+fn a_change_outside_the_project_is_refused() {
+    let dir = on_disk("outside", &ProjectSpec::default());
+    let mut workbench = Workbench::new(FsLoader, Config::default());
+    workbench.open_project(&dir).unwrap();
+    let outside = dir.parent().unwrap().join("elsewhere/weapons.qc");
+    let error = workbench
+        .stage(vec![
+            (dir.join("world.qc"), WORLD.as_bytes().to_vec()),
+            (outside.clone(), b"void() w = {};\n".to_vec()),
+        ])
+        .unwrap_err();
+    assert!(
+        matches!(&error, WorkbenchError::OutsideProject { path, .. } if *path == outside),
+        "{error}"
+    );
+    assert!(error.to_string().contains("outside the project"), "{error}");
+    assert!(workbench.staged_hunks().is_empty());
+    let sneaking = dir.join("../elsewhere/weapons.qc");
+    assert!(workbench.stage(vec![(sneaking, Vec::new())]).is_err());
+}
+
 // No spec statement: P4-04. The problems are those of the staged text before any hunk is
 // accepted, and rejecting the hunk takes them away again
 #[test]

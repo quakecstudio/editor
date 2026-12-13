@@ -254,7 +254,7 @@ fn build(root: &Path) -> Vec<ModuleBuilt> {
 /// The program's start: the entity `self` and the `impulse` field.
 const DEFS: &str = "entity self;\n.float impulse;\n.float health;\n";
 
-// spec MODF-3.1: the build writes descript.ion and bindlist.lst beside the server program when
+// spec MODF-3.4: the build writes descript.ion and bindlist.lst into the mod's folder when
 // the project gives them, and removes one an earlier build left when it no longer does
 #[test]
 fn the_build_writes_the_files_and_removes_stale_ones() {
@@ -285,10 +285,10 @@ fn the_build_writes_the_files_and_removes_stale_ones() {
     assert!(folder.join("progs.dat").exists());
 }
 
-// spec MODF-3.1: a server module with its own output gets the files beside its program, the
-// folder Play runs
+// spec MODF-3.4: with a server module that sets its own output, the files still go into the
+// mod's folder, the folder Play runs, and not beside the program
 #[test]
-fn the_files_go_beside_a_program_with_its_own_output() {
+fn the_files_go_into_the_mods_folder_whatever_the_output() {
     let root = ProjectSpec {
         name: "output",
         output: "output = \"build/custom/progs.dat\"",
@@ -296,8 +296,8 @@ fn the_files_go_beside_a_program_with_its_own_output() {
     }
     .write();
     build(&root);
-    assert!(root.join("build/custom").join(DESCRIPT_ION).exists());
-    assert!(!root.join("build/modded").join(DESCRIPT_ION).exists());
+    assert!(root.join("build/modded").join(DESCRIPT_ION).exists());
+    assert!(!root.join("build/custom").join(DESCRIPT_ION).exists());
 }
 
 // spec MODF-3.3: an impulse compared equal or not equal to a read impulse, or inside a range one

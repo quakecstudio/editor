@@ -142,12 +142,16 @@ fn run_root_links_are_repaired() {
         .or_else(|_| fs::remove_dir(&real))
         .unwrap();
     fs::create_dir_all(real.join("kept")).unwrap();
-    assert!(matches!(
-        prepare_run_root(&project, Flavour::Original, &again, "mymod", None),
-        Err(RunRootError::Link(_))
-    ));
+    let refused = prepare_run_root(&project, Flavour::Original, &again, "mymod", None);
+    assert!(matches!(refused, Err(RunRootError::Link(_))));
+    // The link's own error is the cause, for a caller that walks the chain.
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|error| std::error::Error::source(error).is_some())
+    );
     assert!(real.join("kept").is_dir(), "a real folder is never removed");
-    for bad in ["", ".", "..", "a/b", "c:d", "id1", "ID1"] {
+    for bad in ["", ".", "..", "a/b", "c:d"] {
         assert!(
             matches!(
                 prepare_run_root(&project, Flavour::Original, &again, bad, None),
@@ -155,6 +159,22 @@ fn run_root_links_are_repaired() {
             ),
             "{bad:?}"
         );
+    }
+    // spec PRJ-3.11: a mod named as the game's own folder is refused with what to change.
+    for base in ["id1", "ID1"] {
+        let refused =
+            prepare_run_root(&project, Flavour::Original, &again, base, None).unwrap_err();
+        assert!(
+            matches!(
+                refused,
+                RunRootError::ModIsBaseGame {
+                    base_game: "id1",
+                    ..
+                }
+            ),
+            "{refused:?}"
+        );
+        assert!(refused.to_string().contains("[project] mod"), "{refused}");
     }
 }
 

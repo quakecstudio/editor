@@ -1862,6 +1862,59 @@ fn the_vim_setting_makes_the_editor_read_vims_keys() {
     assert_eq!(Some(after), rest, "dd deletes the first line, not types dd");
 }
 
+// No spec statement: L-170: File, Revert File throws away the open file's changes, the ones the
+// editor has not sent yet too, and the editor shows the saved text again
+#[test]
+fn revert_file_throws_away_the_editors_changes() {
+    let mut harness = accessible();
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/ember");
+    let file = project.join("src/weapons.qc");
+    let app = harness.state_mut().as_mut().unwrap();
+    app.shell_mut().open_project(&project).unwrap();
+    app.shell_mut()
+        .execute("file.open", json!({ "path": file }))
+        .unwrap();
+    harness.run();
+    run_command(&mut harness, qs_layout::FOCUS_EDITOR);
+    harness.run();
+    let text = |harness: &Harness<'static, Option<App>>| {
+        harness
+            .state()
+            .as_ref()
+            .unwrap()
+            .shell()
+            .editor_text()
+            .unwrap()
+    };
+    let saved = text(&harness);
+    harness.event(egui::Event::Text("typed".to_owned()));
+    harness.run();
+    assert_ne!(text(&harness), saved);
+    assert!(
+        menu::MENUS
+            .iter()
+            .any(|menu| menu.items.contains(&Item::Choice(MenuChoice::RevertFile))),
+        "the File menu has it"
+    );
+    harness
+        .state_mut()
+        .as_mut()
+        .unwrap()
+        .shell_mut()
+        .revert_file();
+    harness.run();
+    assert_eq!(text(&harness), saved);
+    let shell = harness.state().as_ref().unwrap().shell();
+    assert!(
+        !shell
+            .session()
+            .context()
+            .workbench
+            .is_unsaved(&qc_project::normalize(&file))
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), saved, "nothing written");
+}
+
 // No spec statement: P4-36, the acceptance criterion: a task of quakec.toml is listed in the
 // palette, runs from it in a new terminal tab, and its exit status is shown
 #[test]
@@ -4302,6 +4355,8 @@ fn play_of_a_map_whose_start_has_no_room_says_so() {
         said.contains("player start, (-264 0 128)") && !said.contains("camera"),
         "{said}"
     );
+    // L-168: the reason comes first, not the command's id.
+    assert!(!said.contains(" failed: "), "{said}");
 }
 
 // No spec statement: P6-20, MAP-28: Compile runs the chosen profile and says how it ended and
@@ -7763,8 +7818,11 @@ fn the_command_line_offers_the_workspaces_values() {
         .click();
     harness.run();
     harness.run();
-    assert_eq!(asked_field(&harness).name, "offset");
-    press(&mut harness, egui::Key::Enter);
+    // L-162: the place is an offset, or a line and a column, each asked for and each left out.
+    for field in ["column", "line", "offset"] {
+        assert_eq!(asked_field(&harness).name, field);
+        press(&mut harness, egui::Key::Enter);
+    }
     harness.get_by_label(&command_ran("file.open"));
     let open = harness
         .state()
@@ -7807,15 +7865,18 @@ fn the_command_line_takes_a_typed_value_it_does_not_offer() {
         listed_values(&harness, &["world.qc".to_owned()]),
         ["world.qc"]
     );
-    press(&mut harness, egui::Key::Enter);
-    press(&mut harness, egui::Key::Enter);
+    // The path, then no column, line or offset.
+    for _ in 0..4 {
+        press(&mut harness, egui::Key::Enter);
+    }
     harness.get_by_label_contains("world: cannot be read");
     // The path typed as the list shows it is the file it names.
     type_text(&mut harness, "file.open");
     press(&mut harness, egui::Key::Enter);
     type_text(&mut harness, "world.qc");
-    press(&mut harness, egui::Key::Enter);
-    press(&mut harness, egui::Key::Enter);
+    for _ in 0..4 {
+        press(&mut harness, egui::Key::Enter);
+    }
     harness.get_by_label(&command_ran("file.open"));
 }
 

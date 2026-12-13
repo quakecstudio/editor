@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use qc_project::MemoryLoader;
+use qc_project::{FsLoader, MemoryLoader};
 use qs_commands::{Registry, Session};
 use qs_sim::scenario::{Check, Report};
 use serde_json::json;
@@ -17,8 +17,10 @@ use super::{
     RUN_TESTS, RunTestsParams, TestKind, TestResult, TestRun, TestRunError, Verdict,
     scenario_verdict,
 };
+use crate::map_compile::tests::Context;
+use crate::preview::{Preview, PreviewConfig};
 use crate::vm_run::tests::system_defs;
-use crate::{Config, Workbench, register};
+use crate::{Config, OPEN_PROJECT, Workbench, register, register_preview};
 
 /// What a test project holds; the default has passing, failing and erroring tests, in the
 /// vanilla dialect with no project file.
@@ -27,6 +29,8 @@ pub(crate) struct ProjectSpec {
     pub(crate) scenarios: Vec<(&'static str, &'static str)>,
     /// The project's `quakec.toml`, when it has one.
     pub(crate) manifest: Option<&'static str>,
+    /// Other files of the project, by path under it, with their text.
+    pub(crate) extra: Vec<(&'static str, &'static str)>,
 }
 
 impl Default for ProjectSpec {
@@ -44,6 +48,7 @@ void() test_sees_a_fresh_vm = { if (counter != 0) error(\"counter leaked\"); };\
                 .to_owned(),
             scenarios: Vec::new(),
             manifest: None,
+            extra: Vec::new(),
         }
     }
 }
@@ -68,6 +73,9 @@ pub(crate) fn project(name: &str, spec: &ProjectSpec) -> (PathBuf, Workbench<Mem
     loader.insert(root.join("progs.src"), b"progs.dat\ncode.qc\n".to_vec());
     if let Some(manifest) = spec.manifest {
         loader.insert(root.join("quakec.toml"), manifest.as_bytes().to_vec());
+    }
+    for (file, text) in &spec.extra {
+        loader.insert(root.join(file), text.as_bytes().to_vec());
     }
     loader.insert(
         root.join("code.qc"),
@@ -173,6 +181,7 @@ fn scenario_tests_are_found_and_skipped_without_a_game() {
             ("other.scenario", "map start\n"),
         ],
         manifest: None,
+        ..ProjectSpec::default()
     };
     let (root, mut workbench) = project("scenarios", &spec);
     let no_game = root.join("no-game-here");
@@ -215,6 +224,7 @@ fn scenario_tests_play_over_the_game_given() {
             ("tests/unreadable.scenario", "frobnicate\n"),
         ],
         manifest: None,
+        ..ProjectSpec::default()
     };
     let (root, mut workbench) = project("scenarios-game", &spec);
     std::fs::create_dir_all(root.join("maps")).unwrap();
@@ -253,6 +263,41 @@ fn scenario_tests_play_over_the_game_given() {
     assert!(!run.passed);
 }
 
+// spec PRJ-3.9, SCN-2.9: the scenarios are played over the install of the module played's
+// game: a Quake module's over Quake's, though another module of the project is Hexen II's
+#[test]
+fn scenarios_play_over_the_played_modules_game() {
+    let spec = ProjectSpec {
+        code: String::new(),
+        scenarios: vec![("tests/missing_map.scenario", "map nomap\nframes 1\n")],
+        manifest: Some(
+            "[[module]]\nname = \"quake\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\n\
+             [[module]]\nname = \"hexen\"\nkind = \"ssqc\"\nsrc = \"hexen.src\"\n\
+             output = \"build/hexen/progs.dat\"\n",
+        ),
+        extra: vec![("hexen.src", "progs.dat\nh.hc\n"), ("h.hc", "")],
+    };
+    let (root, mut workbench) = project("scenarios-module-game", &spec);
+    let game = root.join("game");
+    std::fs::create_dir_all(game.join("id1")).unwrap();
+    let pop: Vec<u8> = qs_vfs::FS_POP_TABLE
+        .iter()
+        .flat_map(|value| value.to_be_bytes())
+        .collect();
+    let pak0 = qs_pak::write_pak(&[(qs_vfs::FS_POP_PATH, pop)]).unwrap();
+    std::fs::write(game.join("id1/pak0.pak"), pak0).unwrap();
+    let params = RunTestsParams {
+        game: Some(game),
+        ..RunTestsParams::default()
+    };
+    let run = workbench.run_tests(&params).unwrap();
+    let message = run.tests[0].message.clone().unwrap_or_default();
+    assert!(
+        message.contains("maps/nomap.bsp"),
+        "played over Quake's install: {message}"
+    );
+}
+
 // spec PRJ-2.14: the scenarios of a project built on an add-on are played over the add-on's
 // files too: a map only the add-on has is found, where a project naming no base does not
 // find it; with a game that lacks the add-on each is skipped, saying which add-on
@@ -267,6 +312,7 @@ fn scenario_tests_play_over_the_add_on_the_project_is_built_on() {
             code: String::new(),
             scenarios: vec![("tests/packmap.scenario", "map packmap\nframes 1\n")],
             manifest: Some(manifest),
+            ..ProjectSpec::default()
         };
         let (root, mut workbench) = project(name, &spec);
         let game = root.join("game");
@@ -353,10 +399,7 @@ fn a_scenario_report_is_a_verdict() {
 fn the_command_answers_the_same() {
     let (_, mut direct) = project("command-direct", &ProjectSpec::default());
     let expected = direct.run_tests(&RunTestsParams::default()).unwrap();
-    let (_, workbench) = project("command", &ProjectSpec::default());
-    let mut registry = Registry::new();
-    register(&mut registry).unwrap();
-    let mut session = Session::new(workbench, registry);
+    let (_, mut session) = on_disk("command", &ProjectSpec::default(), None);
     let answered: TestRun =
         serde_json::from_value(session.execute(RUN_TESTS, json!({})).unwrap()).unwrap();
     assert_eq!(answered.tests.len(), expected.tests.len());
@@ -383,4 +426,58 @@ fn the_command_answers_the_same() {
         }]
     );
     assert!(session.execute(RUN_TESTS, json!({ "x": 1 })).is_err());
+}
+
+/// A session over the project `spec` describes, written to a fresh directory for test `name`
+/// and open, with `game` the game folder Play reads from.
+fn on_disk(name: &str, spec: &ProjectSpec, game: Option<PathBuf>) -> (PathBuf, Session<Context>) {
+    let (root, _) = project(name, spec);
+    std::fs::write(root.join("progs.src"), "progs.dat\ncode.qc\n").unwrap();
+    std::fs::write(
+        root.join("code.qc"),
+        format!("{}{}", system_defs(), spec.code),
+    )
+    .unwrap();
+    if let Some(manifest) = spec.manifest {
+        std::fs::write(root.join("quakec.toml"), manifest).unwrap();
+    }
+    let preview = Preview::new(PreviewConfig {
+        host: None,
+        app: PathBuf::from("/nowhere/app"),
+        game,
+        extra: Vec::new(),
+    });
+    let mut registry = Registry::new();
+    register(&mut registry).unwrap();
+    register_preview(&mut registry).unwrap();
+    let mut session = Session::new(
+        Context::new(Workbench::new(FsLoader, Config::default()), preview),
+        registry,
+    );
+    session
+        .execute(OPEN_PROJECT, json!({ "path": root }))
+        .unwrap();
+    (root, session)
+}
+
+// spec QCT-3.1: with no game named, project.test plays its scenarios over the game folder Play
+// reads from (L-161), not the first install found
+#[test]
+fn the_command_plays_over_the_game_play_reads() {
+    let spec = ProjectSpec {
+        code: String::new(),
+        scenarios: vec![("tests/start.scenario", "map start\nframes 1\n")],
+        manifest: None,
+        ..ProjectSpec::default()
+    };
+    let chosen = std::env::temp_dir().join(format!("qs-workbench-chosen-{}", std::process::id()));
+    std::fs::create_dir_all(&chosen).unwrap();
+    let (_, mut session) = on_disk("chosen-game", &spec, Some(chosen.clone()));
+    let run: TestRun =
+        serde_json::from_value(session.execute(RUN_TESTS, json!({})).unwrap()).unwrap();
+    let message = run.tests[0].message.clone().unwrap_or_default();
+    assert!(
+        message.starts_with(&format!("{}: no Quake game here", chosen.display())),
+        "{message}"
+    );
 }

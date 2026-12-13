@@ -155,11 +155,11 @@ fn program_of(name: &str, defs: SystemDefs) -> Vec<u8> {
     std::fs::read(output).unwrap()
 }
 
-// spec SCN-2.8, QW-1.1, QW-1.2: a scenario plays as the project's game: QuakeWorld's reads
+// spec SCN-2.9, QW-1.1, QW-1.2: a scenario plays as its module's game: QuakeWorld's reads
 // qwprogs.dat with QuakeWorld's header CRC and starts QuakeWorld's server, and else progs.dat,
 // which must still have that CRC; Quake's reads progs.dat alone
 #[test]
-fn a_scenario_plays_as_the_projects_game() {
+fn a_scenario_plays_as_its_modules_game() {
     let game = dir("as-game");
     let id1 = game.join("id1");
     std::fs::create_dir_all(id1.join("maps")).unwrap();

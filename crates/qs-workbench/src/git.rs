@@ -17,7 +17,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::editing::Source;
-use crate::{HasWorkbench, Workbench, WorkbenchError, tree};
+use crate::{HasWorkbench, Workbench, WorkbenchError};
 
 /// The id of the command that lists the repository's changed files.
 pub const GIT_STATUS: &str = "git.status";
@@ -230,8 +230,9 @@ pub struct GitBranchParams {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GitLogParams {
-    /// The file.
-    pub path: PathBuf,
+    /// The file; the whole project's history without it, or with an empty path (L-177).
+    #[serde(default)]
+    pub path: Option<PathBuf>,
     /// The most commits to list; 100 without it.
     #[serde(default)]
     pub limit: Option<usize>,
@@ -317,7 +318,9 @@ impl<L: qc_project::Loader> Workbench<L> {
     /// Reads the open tabs that have no unsaved edits again from disk, and the project's files,
     /// after git or another program changed them.
     pub(crate) fn disk_changed(&mut self) -> Result<(), WorkbenchError> {
-        let root = self.root.clone().ok_or(WorkbenchError::NoProject)?;
+        if self.root.is_none() {
+            return Err(WorkbenchError::NoProject);
+        }
         for path in self.tabs.clone() {
             if self.unsaved.contains(&path) {
                 continue;
@@ -336,7 +339,7 @@ impl<L: qc_project::Loader> Workbench<L> {
         // The files are not the ones the suggestions were made from.
         self.next_edits.forget();
         self.find_project_files();
-        self.tree = tree(&self.listed_files(), &root);
+        self.refresh_tree();
         self.problems = self.all_problems();
         self.symbols = self.host.workspace_symbols();
         Ok(())
@@ -547,12 +550,14 @@ git_command!(
     LogCommand,
     GIT_LOG,
     Access::Read,
-    "Lists the commits that changed a file, the newest first, following renames.",
+    "Lists the commits that changed a file, the newest first, following renames; with no \
+     file, the project's whole history.",
     GitLogParams,
     Vec<GitCommit>,
     |context, params| {
+        let path = params.path.filter(|path| !path.as_os_str().is_empty());
         repo(context)?
-            .log(&params.path, params.limit.unwrap_or(LOG_LIMIT))?
+            .log(path.as_deref(), params.limit.unwrap_or(LOG_LIMIT))?
             .into_iter()
             .map(|commit| GitCommit {
                 id: commit.id,

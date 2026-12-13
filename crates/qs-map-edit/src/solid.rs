@@ -144,6 +144,19 @@ impl BoxSize {
         Self([min, max])
     }
 
+    /// The box of a class, `size` as its `/*QUAKED*/` comment gives it, around the origin a
+    /// map gives the entity: moved by `shift`, how far the class's spawn function moves its
+    /// origin (START-4.1), as id's `info_teleport_destination` is raised 27 units.
+    #[must_use]
+    pub fn of_class([min, max]: [[f32; 3]; 2], shift: Option<[f32; 3]>) -> Self {
+        let [dx, dy, dz] = shift.unwrap_or_default().map(f64::from);
+        let moved = |corner: [f32; 3]| {
+            let [x, y, z] = corner.map(f64::from);
+            [x + dx, y + dy, z + dz]
+        };
+        Self([moved(min), moved(max)])
+    }
+
     /// The box at `origin`.
     #[must_use]
     pub fn at(self, [x, y, z]: [f64; 3]) -> [[f64; 3]; 2] {

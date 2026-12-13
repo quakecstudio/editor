@@ -61,6 +61,7 @@ pub(crate) fn class_info(class: &EntityClass, files: &BTreeMap<String, GameFileK
         color: class.color,
         size: class.size,
         model: class.model.clone(),
+        shift: class.shift,
         doc: class.doc.clone(),
         keys: class
             .keys

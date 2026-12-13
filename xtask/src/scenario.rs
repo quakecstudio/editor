@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `cargo xtask scenario <file> [--game <game>] [--repeat <n>] [-- <engine word>...]`: a
-//! scenario played in `qs-sim` on a game, as `scenario.run` plays it (SCN-2.1, SCN-2.8), `n`
+//! scenario played in `qs-sim` on a game, as `scenario.run` plays it (SCN-2.1, SCN-2.9), `n`
 //! times, failing unless every run passed and gave the same result (SCN-2.5, P3-19).
 
 use std::fs;

@@ -169,3 +169,55 @@ fn another_major_closes_the_bridge() {
     assert_eq!(receive(&client)["error"]["code"], -32001);
     assert!(!bridge.is_open());
 }
+
+// No spec statement: L-171: while the player's client signs on to a running level, the
+// client's initialize waits, up to SIGNON_ROUNDS rounds, so Play answers once the game can be
+// seen; a paused game, a game with no level, or a session already initialized waits for nothing
+#[test]
+fn initialize_waits_for_the_players_client_to_sign_on() {
+    use qs_client::{CLIENT_SIGNONS, Client, MissionPacks};
+
+    use super::{SIGNON_ROUNDS, Signon};
+    use crate::game::tests::game_with;
+
+    let (mut game, _) = game_with("");
+    let signing = Client::new(MissionPacks::Standard);
+    assert_eq!(Signon::of(&game, signing.signon()), Signon::Going);
+    assert_eq!(Signon::of(&game, CLIENT_SIGNONS - 1), Signon::Going);
+    assert_eq!(Signon::of(&game, CLIENT_SIGNONS), Signon::Done, "signed on");
+    let (mut bridge, _client) = pair();
+    // While it holds, the host keeps running until the client asks it to stop.
+    assert!(bridge.serve(&mut game, &signing));
+    for _ in 1..SIGNON_ROUNDS {
+        assert!(bridge.holds(Signon::of(&game, signing.signon())));
+    }
+    assert!(
+        !bridge.holds(Signon::Going),
+        "a client that never signs on is answered"
+    );
+    assert!(!bridge.holds(Signon::Done));
+    let (mut held, _client) = pair();
+    let (mut stopping, _) = game_with("");
+    Host::shutdown(&mut stopping);
+    assert!(
+        !held.serve(&mut stopping, &signing),
+        "a stop asked for while it holds ends the host"
+    );
+    game.start_paused();
+    assert_eq!(
+        Signon::of(&game, signing.signon()),
+        Signon::Done,
+        "a paused game cannot sign on"
+    );
+    let (mut stopped, _) = game_with("");
+    stopped.shut_down_server();
+    assert_eq!(Signon::of(&stopped, signing.signon()), Signon::Done);
+    let (mut initialized, mut client) = pair();
+    send(
+        &mut client,
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                 "params": { "protocolVersion": "1.0", "client": { "name": "t" } } }),
+    );
+    settle(&mut initialized);
+    assert!(!initialized.holds(Signon::Going), "only initialize waits");
+}

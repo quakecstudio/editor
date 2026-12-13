@@ -21,6 +21,7 @@ use qs_workbench::{
 use crate::features::Commands;
 use crate::game_guide::{Guide, GuideAction};
 use crate::new_project::NewProject;
+use crate::project::ProblemFilter;
 use crate::shell::{ShellError, Workspace};
 use crate::strings::Text;
 use crate::theme::Theme;
@@ -48,6 +49,8 @@ pub(crate) struct ProjectFeature {
     /// What Play would read the game from, for the Welcome page, with the game folder chosen
     /// when it was looked for; `None` before the first look.
     found: Option<(Option<PathBuf>, GameFiles)>,
+    /// Which problems the Problems tab lists (L-175).
+    pub(crate) problem_filter: ProblemFilter,
 }
 
 impl ProjectFeature {

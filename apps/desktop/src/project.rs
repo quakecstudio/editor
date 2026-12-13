@@ -8,6 +8,7 @@
 //! What the panels list is `qs-workbench`'s, worked out when the project opened; a frame only
 //! reads it. Every string comes from [`crate::strings`].
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Button, CollapsingHeader, RichText, ScrollArea, Ui};
@@ -15,7 +16,7 @@ use qs_workbench::{EntryKind, OpenFile, Problem, Severity, Symbol, SymbolKind, T
 
 use crate::features::LeftAction;
 use crate::icons::{self, Icon, Toggled};
-use crate::strings::Text;
+use crate::strings::{Text, problem_file, severity_toggle};
 use crate::theme::{Theme, Token};
 
 /// A file to open at a byte offset: what choosing a row asks for.
@@ -206,39 +207,198 @@ const fn kind(kind: SymbolKind) -> Text {
     }
 }
 
+/// Which problems the Problems tab lists (L-175): the severities shown and a text each row
+/// holds, as VS Code's Problems filter and Zed's warnings toggle choose them; and the files whose
+/// problems are folded under their heading.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProblemFilter {
+    /// Whether errors are listed.
+    pub(crate) errors: Toggled,
+    /// Whether warnings are listed.
+    pub(crate) warnings: Toggled,
+    /// Text each listed problem's code, message or path holds, without regard to case.
+    pub(crate) text: String,
+    /// The files whose problems are folded away.
+    pub(crate) folded: BTreeSet<PathBuf>,
+}
+
+impl Default for ProblemFilter {
+    fn default() -> Self {
+        Self {
+            errors: Toggled::On,
+            warnings: Toggled::On,
+            text: String::new(),
+            folded: BTreeSet::new(),
+        }
+    }
+}
+
+/// One row of the Problems tab: a file's heading or one of its problems.
+enum ProblemRow<'a> {
+    /// A file's heading: its path and how many of its problems are listed.
+    File(&'a Path, usize),
+    /// A problem listed under its file's heading, which is open.
+    Problem(&'a Problem),
+}
+
+impl ProblemFilter {
+    /// The rows listed, grouped by file in the order `problems` has them, which is by path, as
+    /// Zed's diagnostics group them: each file's heading, then its problems unless it is folded.
+    fn rows<'a>(&self, problems: &'a [Problem], root: Option<&Path>) -> Vec<ProblemRow<'a>> {
+        let needle = self.text.trim().to_lowercase();
+        let mut groups: Vec<(&'a Path, Vec<&'a Problem>)> = Vec::new();
+        for problem in problems {
+            let shown = match problem.diagnostic.severity() {
+                Severity::Error => self.errors,
+                Severity::Warning => self.warnings,
+            };
+            let kept = shown == Toggled::On
+                && (needle.is_empty()
+                    || problem_text(problem, root).to_lowercase().contains(&needle));
+            if !kept {
+                continue;
+            }
+            match groups.last_mut() {
+                Some((path, rows)) if *path == problem.path.as_path() => rows.push(problem),
+                Some(_) | None => groups.push((problem.path.as_path(), vec![problem])),
+            }
+        }
+        let mut rows = Vec::new();
+        for (path, problems) in groups {
+            rows.push(ProblemRow::File(path, problems.len()));
+            if !self.folded.contains(path) {
+                rows.extend(problems.into_iter().map(ProblemRow::Problem));
+            }
+        }
+        rows
+    }
+}
+
 impl Theme {
-    /// The Problems tab: every problem, each a row that opens its file at its span. `root` is the
-    /// project directory, which the rows' paths are shown under.
+    /// The Problems tab: a filter by text and severity, then every problem it keeps, grouped
+    /// by file under a heading that folds, each a row that opens its file at its span. `root`
+    /// is the project directory, which the paths are shown under. Only the rows in view are
+    /// laid out.
     pub(crate) fn problems_ui(
         &self,
         ui: &mut Ui,
         problems: &[Problem],
         root: Option<&Path>,
+        filter: &mut ProblemFilter,
     ) -> Option<Jump> {
         if problems.is_empty() {
             ui.label(RichText::new(Text::NoProblems.get()).color(self.color(Token::TextMuted)));
             return None;
         }
+        let (errors, warnings) = counts(problems);
+        ui.horizontal(|ui| {
+            let field = egui::TextEdit::singleline(&mut filter.text)
+                .hint_text(Text::FilterProblems.get())
+                .desired_width(FILTER_WIDTH);
+            ui.add(field).accessible_name(Text::FilterProblems.get());
+            for (severity, count, shown) in [
+                (Severity::Error, errors, &mut filter.errors),
+                (Severity::Warning, warnings, &mut filter.warnings),
+            ] {
+                let label = severity_toggle(severity, count);
+                if ui.selectable_label(*shown == Toggled::On, label).clicked() {
+                    *shown = match *shown {
+                        Toggled::On => Toggled::Off,
+                        Toggled::Off => Toggled::On,
+                    };
+                }
+            }
+        });
+        let rows = filter.rows(problems, root);
+        if rows.is_empty() {
+            ui.label(
+                RichText::new(Text::NoProblemsMatch.get()).color(self.color(Token::TextMuted)),
+            );
+            return None;
+        }
         let mut jump = None;
+        let mut fold = None;
         let row_height = ui.spacing().interact_size.y;
         ScrollArea::vertical()
             .id_salt(Text::Problems)
             .auto_shrink([false, false])
-            .show_rows(ui, row_height, problems.len(), |ui, rows| {
-                for problem in problems.get(rows).unwrap_or_default() {
-                    if ui
-                        .add(Button::new(problem_label(self, problem, root)).frame(false))
-                        .clicked()
-                    {
-                        jump = Some(Jump {
-                            path: problem.path.clone(),
-                            offset: problem.diagnostic.span.start,
-                        });
+            .show_rows(ui, row_height, rows.len(), |ui, shown| {
+                for row in rows.get(shown).unwrap_or_default() {
+                    match row {
+                        ProblemRow::File(path, count) => {
+                            let heading = problem_file(&shown_path(path, root), *count);
+                            let openness = if filter.folded.contains(*path) {
+                                FOLDED
+                            } else {
+                                OPEN
+                            };
+                            let response = ui
+                                .horizontal(|ui| {
+                                    let (_, triangle) = ui.allocate_exact_size(
+                                        egui::Vec2::splat(ui.spacing().icon_width),
+                                        egui::Sense::click(),
+                                    );
+                                    egui::collapsing_header::paint_default_icon(
+                                        ui, openness, &triangle,
+                                    );
+                                    let name =
+                                        Button::new(RichText::new(&heading).strong()).frame(false);
+                                    triangle | ui.add(name)
+                                })
+                                .inner;
+                            if response.clicked() {
+                                fold = Some(path.to_path_buf());
+                            }
+                        }
+                        ProblemRow::Problem(problem) => {
+                            let button =
+                                Button::new(problem_label(self, problem, root)).frame(false);
+                            let clicked = ui
+                                .horizontal(|ui| {
+                                    ui.add_space(ui.spacing().indent);
+                                    ui.add(button).clicked()
+                                })
+                                .inner;
+                            if clicked {
+                                jump = Some(Jump {
+                                    path: problem.path.clone(),
+                                    offset: problem.diagnostic.span.start,
+                                });
+                            }
+                        }
                     }
                 }
             });
+        if let Some(path) = fold
+            && !filter.folded.remove(&path)
+        {
+            filter.folded.insert(path);
+        }
         jump
     }
+}
+
+/// How open a file's heading draws its triangle in the Problems tab: open, or folded.
+const OPEN: f32 = 1.0;
+const FOLDED: f32 = 0.0;
+
+/// The width of the Problems tab's filter field, in points.
+const FILTER_WIDTH: f32 = 220.0;
+
+/// `path` as the Problems tab shows it: under `root` with `/` on every OS, as `progs.src` lists
+/// it, or the whole path when it is not under `root`.
+fn shown_path(path: &Path, root: Option<&Path>) -> String {
+    root.and_then(|root| path.strip_prefix(root).ok())
+        .map_or_else(
+            || path.display().to_string(),
+            |below| {
+                below
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/")
+            },
+        )
 }
 
 /// A problem's row: its severity's icon, its code and message, then where it is, as
@@ -248,19 +408,7 @@ pub fn problem_text(problem: &Problem, root: Option<&Path>) -> String {
         Severity::Error => Icon::Error,
         Severity::Warning => Icon::Warning,
     };
-    // A path under the project is written with `/` on every OS, as `progs.src` lists it.
-    let shown = root
-        .and_then(|root| problem.path.strip_prefix(root).ok())
-        .map_or_else(
-            || problem.path.display().to_string(),
-            |below| {
-                below
-                    .components()
-                    .map(|c| c.as_os_str().to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join("/")
-            },
-        );
+    let shown = shown_path(&problem.path, root);
     format!(
         "{} {} {}  {}:{}:{}",
         icon.char(),

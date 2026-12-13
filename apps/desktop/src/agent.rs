@@ -1302,7 +1302,15 @@ impl Theme {
                 |n| n.to_string_lossy().into_owned(),
             );
             ui.horizontal(|ui| {
-                self.muted_wrapped(ui, &format!("{name}:{}", hunk.line));
+                // L-165: the hunk's place opens its file there, as Zed's review list does.
+                let place = RichText::new(format!("{name}:{}", hunk.line))
+                    .color(self.color(Token::TextMuted));
+                if ui.link(place).clicked() {
+                    action = Some(AgentAction::Open {
+                        path: hunk.path.clone(),
+                        line: hunk.line,
+                    });
+                }
                 if ui.small_button(Text::AgentAccept.get()).clicked() {
                     action = Some(AgentAction::Accept(vec![hunk.id]));
                 }
@@ -1357,6 +1365,13 @@ pub enum AgentAction {
     Accept(Vec<HunkId>),
     /// Reject these hunks.
     Reject(Vec<HunkId>),
+    /// Open this file at this line, from 1: a hunk's place.
+    Open {
+        /// The file.
+        path: PathBuf,
+        /// The line.
+        line: usize,
+    },
     /// Restore this checkpoint.
     Restore(qs_agent::CheckpointNumber),
     /// Answer the call this thread asks about.

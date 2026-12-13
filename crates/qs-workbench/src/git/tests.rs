@@ -231,3 +231,27 @@ fn history_blame_head_text_and_a_resolved_conflict() {
         "no conflict is left"
     );
 }
+
+// No spec statement: L-177: git.log with no path, or an empty one, lists the project's whole
+// history; an empty message and an unknown branch are refused with the reason
+#[test]
+fn the_whole_history_and_refusals_that_say_why() {
+    let (_dir, mut s) = project("whole");
+    for params in [json!({}), json!({ "path": "" })] {
+        let log = s.execute(GIT_LOG, params).unwrap();
+        assert_eq!(log[0]["summary"], "first", "{log}");
+    }
+    let empty = s
+        .execute(GIT_COMMIT, json!({ "message": "  \n" }))
+        .unwrap_err()
+        .to_string();
+    assert!(empty.contains("needs a message"), "{empty}");
+    let unknown = s
+        .execute(GIT_SWITCH, json!({ "branch": "nowhere" }))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        unknown.contains("no branch \"nowhere\"") && unknown.contains("main"),
+        "{unknown}"
+    );
+}

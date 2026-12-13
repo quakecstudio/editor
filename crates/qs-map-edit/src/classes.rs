@@ -24,6 +24,9 @@ pub struct ClassInfo {
     pub size: Option<[[f32; 3]; 2]>,
     /// Its model.
     pub model: Option<String>,
+    /// How far its spawn function moves its origin from the map's, when it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shift: Option<[f32; 3]>,
     /// Its comment's text, by line.
     pub doc: Vec<String>,
     /// The keys it reads.

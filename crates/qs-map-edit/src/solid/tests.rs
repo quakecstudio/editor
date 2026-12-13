@@ -32,6 +32,40 @@ fn solids(world: &str, rest: &str) -> Solids {
 /// The ogre's box in id1's `/*QUAKED*/` comment.
 const OGRE: BoxSize = BoxSize::new([-32.0, -32.0, -24.0], [32.0, 32.0, 64.0]);
 
+// spec START-4.3: a class whose spawn function raises its origin, as id's
+// info_teleport_destination does by 27 units, has its box tested where the game moves it: on
+// the floor it is clear, where unmoved it would be in the floor; the way out is a map origin
+#[test]
+fn a_box_is_tested_where_the_spawn_function_moves_it() {
+    let floor = solids(&cuboid([-128, -128, -16], [128, 128, 0], "wall"), "");
+    let box_of = [[-8.0, -8.0, -8.0], [8.0, 8.0, 8.0]];
+    let raised = BoxSize::of_class(box_of, Some([0.0, 0.0, 27.0]));
+    assert_eq!(
+        raised.at([0.0, 0.0, 0.0]),
+        [[-8.0, -8.0, 19.0], [8.0, 8.0, 35.0]]
+    );
+    assert!(
+        floor
+            .in_solid("info_teleport_destination", raised, [0.0, 0.0, 0.0])
+            .is_none()
+    );
+    // A move along every axis moves both corners by it.
+    assert_eq!(
+        BoxSize::of_class(box_of, Some([2.0, -3.0, 0.0])).at([0.0, 0.0, 0.0]),
+        [[-6.0, -11.0, -8.0], [10.0, 5.0, 8.0]]
+    );
+    let unmoved = BoxSize::of_class(box_of, None);
+    let found = floor
+        .in_solid("info_teleport_destination", unmoved, [0.0, 0.0, 0.0])
+        .unwrap();
+    assert_eq!(found.free, Some([0.0, 0.0, 8.0]));
+    let lowered = BoxSize::of_class(box_of, Some([0.0, 0.0, -27.0]));
+    assert_eq!(
+        floor.in_solid("x", lowered, [0.0, 0.0, 30.0]).unwrap().free,
+        Some([0.0, 0.0, 35.0])
+    );
+}
+
 // spec START-4.1: a box sharing a volume with a world brush is in solid, one only touching it
 // is not, and the box is the class's size placed at the origin
 #[test]

@@ -25,6 +25,7 @@ file.open
 file.read
 file.replace_all
 file.replace_range
+file.revert
 file.save
 file.update
 files.changed

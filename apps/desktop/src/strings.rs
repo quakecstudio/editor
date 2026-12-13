@@ -12,7 +12,7 @@ use qs_map_edit::{BrushIndex, EntityIndex, QuickFix};
 use qs_map_edit::{HunkSide, MapHunk};
 use qs_templates::Template;
 use qs_workbench::map_logic::{CallbackKind, FireEnd, Fired, FiredEvent, MapFired};
-use qs_workbench::{GameMode, GameOptions};
+use qs_workbench::{GameMode, GameOptions, Severity};
 
 /// One string the app shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -307,6 +307,10 @@ pub enum Text {
     AgentRejectAll,
     /// The Problems tab with nothing to report.
     NoProblems,
+    /// The Problems tab's filter field, its hint and name (L-175).
+    FilterProblems,
+    /// The Problems tab when its filter keeps none of the problems.
+    NoProblemsMatch,
     /// The editor with no file open.
     NoFileOpen,
     /// The game view while the preview host is not running.
@@ -359,6 +363,8 @@ pub enum Text {
     GameFilesMenu,
     /// File, Export Mod: the open project as a zip players install (P4-28).
     ExportModMenu,
+    /// File, Revert File: the open file's unsaved changes thrown away (L-170).
+    RevertFileMenu,
     /// Before the path of the zip an export wrote.
     ExportedTo,
     /// The notice before a reload that would reset values (P3-10), before their list.
@@ -1351,7 +1357,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 656] = [
+    pub const ALL: [Self; 659] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1431,6 +1437,8 @@ impl Text {
         Self::AgentAcceptAll,
         Self::AgentRejectAll,
         Self::NoProblems,
+        Self::FilterProblems,
+        Self::NoProblemsMatch,
         Self::NoFileOpen,
         Self::GameStopped,
         Self::PreviewStopped,
@@ -1457,6 +1465,7 @@ impl Text {
         Self::NotNow,
         Self::GameFilesMenu,
         Self::ExportModMenu,
+        Self::RevertFileMenu,
         Self::ExportedTo,
         Self::WouldReset,
         Self::ReloadAnyway,
@@ -2136,6 +2145,8 @@ impl Text {
             Self::AgentAcceptAll => "Accept all",
             Self::AgentRejectAll => "Reject all",
             Self::NoProblems => "No problems.",
+            Self::FilterProblems => "Filter problems",
+            Self::NoProblemsMatch => "No problems match the filter.",
             Self::NoFileOpen => "Open a file from the Project panel.",
             Self::GameStopped => "The preview host is not running.",
             Self::PreviewStopped => "Preview host stopped",
@@ -2168,6 +2179,7 @@ impl Text {
             Self::NotNow => "Not now",
             Self::GameFilesMenu => "Quake Files\u{2026}",
             Self::ExportModMenu => "Export Mod\u{2026}",
+            Self::RevertFileMenu => "Revert File",
             Self::ExportedTo => "Exported for players to",
             Self::WouldReset => "Reloading would reset",
             Self::ReloadAnyway => "Reload anyway",
@@ -3081,6 +3093,27 @@ pub fn review_waiting(edits: usize, files: usize) -> String {
 #[must_use]
 pub fn file_count(shown: usize, total: usize) -> String {
     format!("{shown} of {total} files")
+}
+
+/// The Problems tab's toggle of the problems of `severity`, with how many there are (L-175).
+#[must_use]
+pub fn severity_toggle(severity: Severity, count: usize) -> String {
+    let noun = match (severity, count) {
+        (Severity::Error, 1) => "error",
+        (Severity::Error, _) => "errors",
+        (Severity::Warning, 1) => "warning",
+        (Severity::Warning, _) => "warnings",
+    };
+    format!("Show {count} {noun}")
+}
+
+/// A file's heading in the Problems tab: its path and how many problems it has (L-175).
+#[must_use]
+pub fn problem_file(path: &str, count: usize) -> String {
+    match count {
+        1 => format!("{path}  1 problem"),
+        n => format!("{path}  {n} problems"),
+    }
 }
 
 /// The find bar's count of the matches.

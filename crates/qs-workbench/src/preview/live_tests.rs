@@ -967,8 +967,17 @@ fn game_project(name: &str, defs: &str, output: &str, game: Option<&str>, base: 
 /// A Play of the project at `<dir>/project` over the game at `<dir>/game` in the app's own
 /// window; what it answered, and the launch it asked for when it played.
 fn play_project(dir: &Path) -> (Result<(), PreviewError>, Option<qs_engine::LaunchSpec>) {
+    play_module(dir, None)
+}
+
+/// [`play_project`] of the module called `module` alone, when it names one (L-152).
+fn play_module(
+    dir: &Path,
+    module: Option<&str>,
+) -> (Result<(), PreviewError>, Option<qs_engine::LaunchSpec>) {
     let mut workbench = Workbench::new(FsLoader, Config::default());
     workbench.open_project(&dir.join("project")).unwrap();
+    workbench.choose_module(module.map(str::to_owned)).unwrap();
     let counts: std::rc::Rc<std::cell::RefCell<(Vec<qs_engine::LaunchSpec>, u32)>> =
         std::rc::Rc::default();
     let config = PreviewConfig {
@@ -999,7 +1008,7 @@ fn definition(spec: &qs_engine::LaunchSpec) -> Option<&str> {
     spec.extra.get(at.checked_add(1)?).map(String::as_str)
 }
 
-// spec PRJ-3.6, PRJ-3.7, QW-1.1, QW-1.2: a bare project whose progs.src declares qwprogs.dat is
+// spec PRJ-3.9, PRJ-3.7, QW-1.1, QW-1.2: a bare project whose progs.src declares qwprogs.dat is
 // QuakeWorld's, writes build/<mod>/qwprogs.dat, and plays as QuakeWorld; one whose program has
 // QuakeWorld's header CRC is QuakeWorld's after its build, whatever file it declares
 #[test]
@@ -1034,7 +1043,74 @@ fn a_quakeworld_program_plays_as_quakeworld() {
     assert_eq!(definition(&spec.unwrap()), Some("quake"));
 }
 
-// spec PRJ-3.8, PRJ-2.20: a program built with Quake's definitions in a project that states
+// spec PRJ-3.9, PRJ-3.7: each module has its own game, as Team Fortress builds Quake and
+// QuakeWorld programs from one source (L-172); each module's Play runs its game from the folder
+// the project's mod names, whatever folder the module builds to (L-173); a HexenC project is
+// Hexen II's before its first build (L-176)
+#[test]
+fn each_module_plays_its_own_game_from_the_mods_folder() {
+    let dir = game_project("modules", "", "progs.dat", None, "id1");
+    let project = dir.join("project");
+    std::fs::write(project.join("lan.src"), "progs.dat\nlan.qc\n").unwrap();
+    std::fs::write(
+        project.join("lan.qc"),
+        format!("{}void() worldspawn = {{}};\n", system_defs()),
+    )
+    .unwrap();
+    std::fs::write(project.join("qw.src"), "progs.dat\nqw.qc\n").unwrap();
+    std::fs::write(
+        project.join("qw.qc"),
+        format!(
+            "{}void() worldspawn = {{}};\n",
+            system_defs_of(SystemDefs::QUAKE_WORLD)
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("quakec.toml"),
+        "[project]\nmod = \"fortress\"\n\n\
+         [[module]]\nname = \"lan\"\nkind = \"ssqc\"\nsrc = \"lan.src\"\n\
+         output = \"build/lan/progs.dat\"\n\n\
+         [[module]]\nname = \"qw\"\nkind = \"ssqc\"\nsrc = \"qw.src\"\n\
+         output = \"build/qw/qwprogs.dat\"\n",
+    )
+    .unwrap();
+    let mut workbench = Workbench::new(FsLoader, Config::default());
+    workbench.open_project(&project).unwrap();
+    assert_eq!(workbench.module_game("lan"), qc_progs::Game::Quake);
+    assert_eq!(
+        workbench.module_game("qw"),
+        qc_progs::Game::QuakeWorld,
+        "by its output"
+    );
+    let (played, spec) = play_module(&dir, Some("lan"));
+    played.unwrap();
+    let spec = spec.unwrap();
+    assert_eq!(definition(&spec), Some("quake"));
+    assert_eq!(spec.run_root.game.as_deref(), Some("fortress"));
+    assert!(project.join("build/fortress/progs.dat").is_file());
+    let (played, spec) = play_module(&dir, Some("qw"));
+    played.unwrap();
+    assert_eq!(definition(&spec.unwrap()), Some("quakeworld"));
+    assert!(project.join("build/fortress/qwprogs.dat").is_file());
+
+    let hexen = game_project("hexenc", "", "progs.dat", None, "data1");
+    let project = hexen.join("project");
+    std::fs::remove_file(project.join("world.qc")).unwrap();
+    std::fs::write(project.join("progs.src"), "progs.dat\nworld.hc\n").unwrap();
+    std::fs::write(project.join("world.hc"), "void() worldspawn = {};\n").unwrap();
+    let mut workbench = Workbench::new(FsLoader, Config::default());
+    workbench.open_project(&project).unwrap();
+    assert_eq!(
+        workbench.project_game(),
+        qc_progs::Game::Hexen2,
+        "before a build"
+    );
+    let info = workbench.project_info().unwrap();
+    assert_eq!(info.modules[0].engine, "hexen2");
+}
+
+// spec PRJ-3.10, PRJ-2.20: a program built with Quake's definitions in a project that states
 // QuakeWorld is refused, naming both games, and nothing is started
 #[test]
 fn a_program_built_for_another_game_is_not_played() {
@@ -1062,7 +1138,7 @@ fn a_program_built_for_another_game_is_not_played() {
     assert!(spec.is_none(), "no game was started");
 }
 
-// spec PRJ-3.6, H2-9.1: a Hexen II project plays as Hexen II over a folder with data1, linked as
+// spec PRJ-3.9, H2-9.1: a Hexen II project plays as Hexen II over a folder with data1, linked as
 // data1 in its run root, and a folder with only Quake's id1 is no game for it
 #[test]
 fn a_hexen2_project_plays_over_data1() {

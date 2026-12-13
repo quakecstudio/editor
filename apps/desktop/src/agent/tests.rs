@@ -583,3 +583,45 @@ fn the_agent_panel_disables_what_cannot_act() {
     assert_eq!(disabled(&Met(&[Project])), [false, false, true]);
     assert_eq!(disabled(&Met(&[Project, Game])), [false, false, false]);
 }
+
+// No spec statement: L-165: a staged hunk's place in the review list opens its file at the
+// hunk's line, as Zed's review list does
+#[test]
+fn a_hunks_place_opens_the_file_there() {
+    use egui_kittest::kittest::Queryable as _;
+    let (root, mut harness, gate) = harness("hunk-place", "");
+    let ctx = harness.ctx.clone();
+    shell(&mut harness)
+        .start_agent("Add a function.", &ctx)
+        .unwrap();
+    let world = root.join("world.qc").to_string_lossy().into_owned();
+    gate.send(Reply::Calls {
+        text: String::new(),
+        calls: vec![ToolCall {
+            id: "c1".to_owned(),
+            name: "edit.stage_change".to_owned(),
+            arguments: json!({ "files": [{ "path": world,
+                "text": "void() worldspawn = {};\nvoid() other = {};\n" }] }),
+        }],
+    })
+    .unwrap();
+    gate.send(Reply::Finish {
+        summary: "done".to_owned(),
+    })
+    .unwrap();
+    while shell(&mut harness)
+        .agent_report(ThreadIndex::new(0))
+        .is_none()
+    {
+        assert!(
+            shell(&mut harness).wait_agent(ThreadIndex::new(0)),
+            "the model ended early"
+        );
+    }
+    harness.run_steps(4);
+    harness.get_by_label("world.qc:2").click_accesskit();
+    harness.run_steps(4);
+    let open = shell(&mut harness).workbench().open().unwrap();
+    assert!(open.path().ends_with("world.qc"), "{:?}", open.path());
+    assert_eq!(open.offset(), "void() worldspawn = {};\n".len());
+}

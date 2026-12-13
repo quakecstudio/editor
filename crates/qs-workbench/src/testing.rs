@@ -17,9 +17,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::preview::scenario::{engine_words, play_on_game};
-use crate::preview::{game_base, mod_folder, place_played, refuse_another_game};
+use crate::preview::{HasPreview, game_base, place_played, place_program, refuse_another_game};
 use crate::vm_run::VmRunParams;
-use crate::{HasWorkbench, ModuleBuilt, Workbench, WorkbenchError};
+use crate::{ModuleBuilt, Workbench, WorkbenchError};
 
 /// The id of the command that runs a project's tests.
 pub const RUN_TESTS: &str = "project.test";
@@ -37,7 +37,8 @@ pub struct RunTestsParams {
     /// Only the tests whose name contains this (QCT-1.3); every test when absent.
     #[serde(default)]
     pub filter: Option<String>,
-    /// The game folder scenario tests play over (QCT-3.1); the first install found when absent.
+    /// The game folder scenario tests play over (QCT-3.1); when absent, the one Play reads
+    /// from (`preview.choose_game`, the settings' `game.folder`), else the first install found.
     #[serde(default)]
     pub game: Option<PathBuf>,
 }
@@ -247,8 +248,8 @@ impl<L: Loader> Workbench<L> {
         let progs = built.output.clone();
         let bytes = std::fs::read(&progs)
             .map_err(|e| TestRunError::Progs(format!("{}: {e}", progs.display())))?;
-        // PRJ-3.6, PRJ-3.8: the program read as the project's game, never as another's.
-        let game = self.project_game();
+        // PRJ-3.9, PRJ-3.10: the program read as its module's game, never as another's.
+        let game = self.module_game(&built.name);
         refuse_another_game(&progs, game).map_err(|e| TestRunError::Progs(e.to_string()))?;
         let program = Progs::read_with(&bytes, ReadOptions::of(game))
             .map_err(|e| TestRunError::Progs(e.to_string()))?;
@@ -263,11 +264,17 @@ impl<L: Loader> Workbench<L> {
             .filter(|(name, _)| kept(name))
             .collect();
         if !scenarios.is_empty() {
+            let played = built.name.clone();
             let game = PlayedOver {
                 folder: params.game.as_deref(),
-                flavour: self.flavour(),
+                flavour: self.flavour_where(|module| module.name == played),
                 game,
                 built_on: self.host.project_base().map(str::to_owned),
+                mod_name: self
+                    .host
+                    .project_mod()
+                    .map(str::to_owned)
+                    .ok_or(TestRunError::Build(WorkbenchError::NoProject))?,
             };
             let beside = |map: &str| self.beside_open_map(map);
             tests.extend(game.play_scenarios(&root, &progs, &scenarios, &beside));
@@ -282,10 +289,12 @@ struct PlayedOver<'a> {
     folder: Option<&'a Path>,
     /// The install the project is played over.
     flavour: Flavour,
-    /// The game the project is for (PRJ-3.6).
+    /// The game the project is for (PRJ-3.9).
     game: Game,
     /// The add-on of the game the project is built on (PRJ-2.13).
     built_on: Option<String>,
+    /// The project's mod, whose folder the program is played from (L-173).
+    mod_name: String,
 }
 
 impl PlayedOver<'_> {
@@ -315,14 +324,12 @@ impl PlayedOver<'_> {
             Ok(found) => found,
             Err(error) => return skip_all(error.to_string()),
         };
-        let Some(mod_name) = mod_folder(root, progs) else {
-            return skip_all(format!(
-                "{} is not in the project's build/<mod>/ folder",
-                progs.display()
-            ));
-        };
+        let mod_name = &self.mod_name;
+        if let Err(error) = place_program(root, mod_name, progs, self.game) {
+            return skip_all(error.to_string());
+        }
         let run_root =
-            match prepare_run_root(root, flavour, &base, &mod_name, self.built_on.as_deref()) {
+            match prepare_run_root(root, flavour, &base, mod_name, self.built_on.as_deref()) {
                 Ok(run_root) => run_root,
                 Err(error) => return skip_all(error.to_string()),
             };
@@ -334,7 +341,7 @@ impl PlayedOver<'_> {
                 .and_then(|scenario| {
                     // SCN-2.7: the map and the project's files, where the game reads them.
                     let beside = beside(&scenario.map);
-                    place_played(root, &mod_name, &scenario.map, beside.as_deref())
+                    place_played(root, mod_name, &scenario.map, beside.as_deref())
                         .map_err(|e| e.to_string())?;
                     play_on_game(&engine_words(&run_root, &scenario), &scenario, self.game)
                         .map_err(|e| e.to_string())
@@ -351,7 +358,7 @@ impl PlayedOver<'_> {
 /// `project.test`: builds the project and runs its tests.
 struct RunTests;
 
-impl<C: HasWorkbench + 'static> Command<C> for RunTests {
+impl<C: HasPreview + 'static> Command<C> for RunTests {
     const ID: &'static str = RUN_TESTS;
     const SUMMARY: &'static str = "Builds the open project and runs its tests: each test_ \
         function called alone in the VM over a mock engine, and each scenario under tests/ \
@@ -366,9 +373,15 @@ impl<C: HasWorkbench + 'static> Command<C> for RunTests {
         context: &mut C,
         params: RunTestsParams,
     ) -> Result<Outcome<TestRun, C>, TestRunError> {
-        Ok(Outcome::outside_history(
-            context.workbench().run_tests(&params)?,
-        ))
+        let (workbench, preview) = context.workbench_and_preview();
+        // L-161: the game Play reads from, so a test and Play agree on the game.
+        let params = RunTestsParams {
+            game: params
+                .game
+                .or_else(|| preview.game_folder().map(Path::to_path_buf)),
+            ..params
+        };
+        Ok(Outcome::outside_history(workbench.run_tests(&params)?))
     }
 }
 
@@ -377,7 +390,7 @@ impl<C: HasWorkbench + 'static> Command<C> for RunTests {
 /// # Errors
 ///
 /// [`RegisterError`] when its id is taken.
-pub(crate) fn register_tests<C: HasWorkbench + 'static>(
+pub(crate) fn register_tests<C: HasPreview + 'static>(
     registry: &mut Registry<C>,
 ) -> Result<(), RegisterError> {
     registry.register(RunTests)

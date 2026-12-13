@@ -408,9 +408,10 @@ impl<C: HasLayout + 'static> Command<C> for PopOutGame {
 
     fn run(&self, context: &mut C, _: NoParams) -> Result<Outcome<GamePlace, C>, !> {
         let layout = context.layout_mut();
-        // The docked host's game is not this process's to pop out; it is left running.
-        if layout.game_place == GamePlace::Tab {
-            layout.game_place = GamePlace::Popped;
+        // The docked host's game is not this process's to pop out; it is left running. One the
+        // layout docks there, but which plays in the Game tab, pops out (L-167).
+        if layout.game_place_played() == GamePlace::Tab {
+            layout.pop_out_game();
         }
         Ok(Outcome::outside_history(layout.game_place))
     }
@@ -429,9 +430,7 @@ impl<C: HasLayout + 'static> Command<C> for PopInGame {
 
     fn run(&self, context: &mut C, _: NoParams) -> Result<Outcome<GamePlace, C>, !> {
         let layout = context.layout_mut();
-        if layout.game_place == GamePlace::Popped {
-            layout.game_place = GamePlace::Tab;
-        }
+        layout.pop_in_game();
         layout.game_screen = GameScreen::Windowed;
         Ok(Outcome::outside_history(layout.game_place))
     }
@@ -451,17 +450,15 @@ impl<C: HasLayout + 'static> Command<C> for ToggleGameFullScreen {
 
     fn run(&self, context: &mut C, _: NoParams) -> Result<Outcome<GameScreen, C>, !> {
         let layout = context.layout_mut();
-        match (layout.game_place, layout.game_screen) {
+        match (layout.game_place_played(), layout.game_screen) {
             // The docked host's game is not this process's to show; it is left running.
             (GamePlace::Window, _) => {}
             (GamePlace::Popped, GameScreen::Full) => layout.game_screen = GameScreen::Windowed,
             (GamePlace::Tab | GamePlace::Popped, GameScreen::Windowed) => {
-                layout.game_place = GamePlace::Popped;
+                layout.pop_out_game();
                 layout.game_screen = GameScreen::Full;
             }
-            (GamePlace::Tab, GameScreen::Full) => {
-                layout.game_place = GamePlace::Popped;
-            }
+            (GamePlace::Tab, GameScreen::Full) => layout.pop_out_game(),
         }
         Ok(Outcome::outside_history(layout.game_screen))
     }
@@ -561,9 +558,13 @@ mod tests {
     use crate::{Layout, register};
 
     fn session() -> Session<Layout> {
+        Session::new(Layout::default(), registry())
+    }
+
+    fn registry() -> Registry<Layout> {
         let mut registry = Registry::new();
         register(&mut registry).unwrap();
-        Session::new(Layout::default(), registry)
+        registry
     }
 
     // No spec statement: P4-32: each one-off editor command asks the window once, the count
@@ -731,6 +732,56 @@ mod tests {
         );
         step(super::POP_IN_GAME, GamePlace::Window, GameScreen::Windowed);
         assert_eq!(s.undo_depth(), 0, "none is an edit");
+    }
+
+    // No spec statement: L-167, L-144: with Stage Manager on, a game the layout docks in the
+    // preview host's window plays in the Game tab, so Pop Out and full screen act on it there,
+    // and Pop In puts it back in the host's window the layout keeps
+    #[test]
+    fn with_stage_manager_the_game_in_the_tab_pops_out() {
+        use crate::{GamePlace, GameScreen, Layout, StageManager};
+        let staged = Layout {
+            game_place: GamePlace::Window,
+            stage_manager: StageManager::On,
+            ..Layout::default()
+        };
+        let mut s = Session::new(staged, registry());
+        assert_eq!(s.context().game_place_played(), GamePlace::Tab);
+        s.execute(super::POP_OUT_GAME, json!({})).unwrap();
+        assert_eq!(s.context().game_place, GamePlace::Popped);
+        s.execute(super::POP_IN_GAME, json!({})).unwrap();
+        // Back where the layout had it: the host's window, still played in the tab.
+        assert_eq!(
+            (s.context().game_place, s.context().game_place_played()),
+            (GamePlace::Window, GamePlace::Tab)
+        );
+        s.execute(super::TOGGLE_GAME_FULL_SCREEN, json!({}))
+            .unwrap();
+        assert_eq!(s.context().game_home, GamePlace::Window);
+        assert_eq!(
+            s.context().as_written().stage_manager,
+            StageManager::Off,
+            "read from the system, not the file"
+        );
+        let written = toml::to_string(&s.context().as_written()).unwrap();
+        let back: Layout = toml::from_str(&written).unwrap();
+        assert_eq!(back.game_home, GamePlace::Window, "kept with the layout");
+        assert_eq!(
+            (s.context().game_place, s.context().game_screen),
+            (GamePlace::Popped, GameScreen::Full)
+        );
+        let off = Layout {
+            stage_manager: StageManager::Off,
+            game_place: GamePlace::Window,
+            ..Layout::default()
+        };
+        let mut s = Session::new(off, registry());
+        s.execute(super::POP_OUT_GAME, json!({})).unwrap();
+        assert_eq!(
+            s.context().game_place,
+            GamePlace::Window,
+            "the host's own window"
+        );
     }
 
     // No spec statement: ADR-0028, L-73: the game runs in this process in the tab and popped

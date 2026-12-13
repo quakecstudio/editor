@@ -40,6 +40,8 @@ use serde::Deserialize;
 
 /// The project file's name (PRJ-1.1).
 pub const PRJ_MANIFEST: &str = "quakec.toml";
+/// The extension of Hexen II's QuakeC, HexenC, whose files make a module Hexen II's (PRJ-3.9).
+const HEXEN_C: &str = "hc";
 /// The server QuakeC output file's name (PRJ-3.7).
 pub(crate) const PRJ_SSQC_OUTPUT: &str = "progs.dat";
 /// The client QuakeC output file's name (PRJ-3.7).
@@ -207,6 +209,35 @@ pub struct Module {
 }
 
 impl Module {
+    /// The game its own files say it is for (PRJ-3.9): QuakeWorld when its output, or the output
+    /// its `progs.src` declares, is the file QuakeWorld's server loads, `qwprogs.dat` (QW-1.1);
+    /// else Hexen II when it compiles HexenC, files named `.hc` (H2-1); `None` when neither says,
+    /// which leaves its built program's header to say.
+    #[must_use]
+    pub fn stated_game(&self) -> Option<Game> {
+        let quake_world = Game::QuakeWorld.progs_files().first();
+        let named_quake_world = |path: &Path| {
+            path.file_name()
+                .zip(quake_world)
+                .is_some_and(|(name, first)| name.eq_ignore_ascii_case(first))
+        };
+        if named_quake_world(&self.output)
+            || self
+                .graph
+                .declared_output
+                .as_deref()
+                .is_some_and(named_quake_world)
+        {
+            return Some(Game::QuakeWorld);
+        }
+        let hexen_c = self.graph.files.iter().any(|file| {
+            file.path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case(HEXEN_C))
+        });
+        hexen_c.then_some(Game::Hexen2)
+    }
+
     /// GMQ-35, PRJ-2.19: under GMQCC, the settings file GMQCC reads in its source's directory,
     /// where it runs, after its command line: each setting an option after the module's own, and
     /// GMQCC's message of the file a warning at its line.
@@ -286,42 +317,20 @@ pub struct Project {
 }
 
 impl Project {
-    /// The game its files say it is for (PRJ-3.6): the one `quakec.toml` names, else
-    /// QuakeWorld when a module declares `qwprogs.dat` as its output; `None` when neither says,
-    /// which leaves a built program's header to say.
-    #[must_use]
-    pub fn stated_game(&self) -> Option<Game> {
-        self.game.or_else(|| {
-            self.modules
-                .iter()
-                .any(|module| {
-                    module
-                        .graph
-                        .declared_output
-                        .as_deref()
-                        .and_then(Path::file_name)
-                        .is_some_and(|name| {
-                            Game::QuakeWorld
-                                .progs_files()
-                                .first()
-                                .is_some_and(|first| name.eq_ignore_ascii_case(first))
-                        })
-                })
-                .then_some(Game::QuakeWorld)
-        })
-    }
-
     /// Puts each module whose output `quakec.toml` does not give at its default path, the
-    /// file name of its kind in the project's stated game (PRJ-3.7): `defaulted` says, module
-    /// by module, which ones.
+    /// file name of its kind in its own game as the project and its files state it (PRJ-3.7,
+    /// PRJ-3.9): `defaulted` says, module by module, which ones.
     fn place_default_outputs(&mut self, defaulted: &[bool]) {
-        let game = self.stated_game().unwrap_or_default();
         for (module, _) in self
             .modules
             .iter_mut()
             .zip(defaulted)
             .filter(|(_, defaulted)| **defaulted)
         {
+            let game = self
+                .game
+                .or_else(|| module.stated_game())
+                .unwrap_or_default();
             module.output = default_output(&self.root, &self.mod_name, module.kind, game);
         }
     }
