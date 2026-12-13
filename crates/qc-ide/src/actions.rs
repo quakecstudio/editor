@@ -188,38 +188,34 @@ impl ConstantStrings {
         let text = self.0.get(&Location { file, span })?;
         Some((text.clone(), span))
     }
-}
 
-/// Each call of `parse`, file `file` of a module whose constant strings are `constants`, that
-/// precaches a model or a sound named by a string literal or a constant string global: what it
-/// precaches, the name without its quotes and the span of the argument. The empty name and a
-/// brush model's `*N` are the engine's own, and are left out.
-pub(crate) fn precaches(
-    parse: &Parse,
-    file: FileId,
-    constants: &ConstantStrings,
-) -> Vec<(Precached, String, Span)> {
-    let mut out = Vec::new();
-    for (callee, args) in calls(parse) {
-        let kind = if PRECACHE_MODEL.contains(&callee.as_str()) {
-            Precached::Model
-        } else if PRECACHE_SOUND.contains(&callee.as_str()) {
-            Precached::Sound
-        } else {
-            continue;
-        };
-        let Some((text, span)) = args
-            .first()
-            .and_then(|arg| string_literal(arg).or_else(|| constants.named(file, arg)))
-        else {
-            continue;
-        };
-        let name = text.trim_matches('"');
-        if !name.is_empty() && !name.starts_with('*') {
-            out.push((kind, name.to_owned(), span));
+    /// Each call of `parse`, file `file` of this module, that precaches a model or a sound
+    /// named by a string literal or one of these constant strings: what it precaches, the name
+    /// without its quotes and the span of the argument. The empty name and a brush model's
+    /// `*N` are the engine's own, and are left out.
+    pub(crate) fn precaches(&self, parse: &Parse, file: FileId) -> Vec<(Precached, String, Span)> {
+        let mut out = Vec::new();
+        for (callee, args) in calls(parse) {
+            let kind = if PRECACHE_MODEL.contains(&callee.as_str()) {
+                Precached::Model
+            } else if PRECACHE_SOUND.contains(&callee.as_str()) {
+                Precached::Sound
+            } else {
+                continue;
+            };
+            let Some((text, span)) = args
+                .first()
+                .and_then(|arg| string_literal(arg).or_else(|| self.named(file, arg)))
+            else {
+                continue;
+            };
+            let name = text.trim_matches('"');
+            if !name.is_empty() && !name.starts_with('*') {
+                out.push((kind, name.to_owned(), span));
+            }
         }
+        out
     }
-    out
 }
 
 /// The editor's diagnostics of a module (QCD-7.115, QCD-7.116): unused locals, and models and

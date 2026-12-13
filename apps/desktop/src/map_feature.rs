@@ -207,13 +207,12 @@ impl MapFeature {
         let Some(document) = context.workbench.map() else {
             return;
         };
-        let game = context
-            .preview
-            .game_base_path(context.workbench.played_game());
+        let played = context.workbench.played_game();
+        let game = context.preview.game_base_path(played);
         let sources = TextureSources::load(
             document,
             context.workbench.root(),
-            game.as_deref(),
+            (game.as_deref(), played.maps()),
             context
                 .preview
                 .game_folder(context.preview.title(context.workbench.played_game())),

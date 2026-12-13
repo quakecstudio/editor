@@ -6,7 +6,8 @@
 #![expect(
     clippy::unwrap_used,
     clippy::indexing_slicing,
-    reason = "test code: a failed unwrap or index is a failed test"
+    clippy::arithmetic_side_effects,
+    reason = "test code: a failed unwrap, index or offset is a failed test"
 )]
 
 use std::path::{Path, PathBuf};
@@ -263,6 +264,31 @@ pub fn level_bsp(textures: &[&str]) -> Vec<u8> {
         .compile(&file.to_bytes(), Some(&wad.to_bytes().unwrap()))
         .unwrap()
         .bsp
+}
+
+/// [`level_bsp`] as Hexen II's maps hold it: each model 80 bytes, its eight head nodes the
+/// four of Quake's and four more of 0 (H2-10.1). The widened model lump is put at the end of
+/// the file and the header points at it.
+pub fn hexen2_level_bsp(textures: &[&str]) -> Vec<u8> {
+    let mut bytes = level_bsp(textures);
+    // `LUMP_MODELS`, the 15th lump of the table after the version (BSP-1.1).
+    let entry = 4 + 14 * 8;
+    let word = |bytes: &[u8], at: usize| {
+        usize::try_from(i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())).unwrap()
+    };
+    let (offset, length) = (word(&bytes, entry), word(&bytes, entry + 4));
+    let mut widened = Vec::new();
+    for model in bytes[offset..offset + length].chunks(64) {
+        widened.extend_from_slice(&model[..52]);
+        widened.extend_from_slice(&[0; 16]);
+        widened.extend_from_slice(&model[52..]);
+    }
+    let at = i32::try_from(bytes.len()).unwrap();
+    let len = i32::try_from(widened.len()).unwrap();
+    bytes[entry..entry + 4].copy_from_slice(&at.to_le_bytes());
+    bytes[entry + 4..entry + 8].copy_from_slice(&len.to_le_bytes());
+    bytes.extend_from_slice(&widened);
+    bytes
 }
 
 /// Whether the room has its +y wall.

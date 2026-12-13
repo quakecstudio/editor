@@ -10,6 +10,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use qs_bsp::BspFormat;
 use qs_commands::{CommandError, Precondition, Session};
 use qs_wad::WAD_TYP_MIPTEX;
 use qs_wad::texture::Palette;
@@ -142,7 +143,12 @@ fn opened(test: &str, scene: &Scene) -> (PathBuf, PathBuf, Session<MapContext>) 
 
 fn sources(project: &Path, game: &Path, session: &Session<MapContext>) -> TextureSources {
     let workbench = session.context();
-    TextureSources::load(workbench.map().unwrap(), Some(project), Some(game), None)
+    TextureSources::load(
+        workbench.map().unwrap(),
+        Some(project),
+        (Some(game), BspFormat::Quake),
+        None,
+    )
 }
 
 fn listing(scene: &Scene, test: &str) -> (TextureSources, MapTextures) {
@@ -384,7 +390,7 @@ fn the_sources_are_stale_when_the_wad_key_or_the_game_changes() {
     let loaded = TextureSources::load(
         session.context().map().unwrap(),
         Some(&project),
-        Some(&game),
+        (Some(&game), BspFormat::Quake),
         None,
     );
     let document = session.context().map().unwrap();
@@ -422,25 +428,31 @@ fn the_lights_palette_is_the_projects_then_the_games() {
     let (project, game) = (dir.join("mod"), dir.join("game"));
     std::fs::create_dir_all(project.join("gfx")).unwrap();
     std::fs::create_dir_all(game.join("id1/gfx")).unwrap();
-    assert_eq!(super::light_palette(Some(&project), Some(&game)), None);
+    assert_eq!(
+        super::light_palette(Some(&project), (Some(&game), BspFormat::Quake)),
+        None
+    );
     std::fs::write(game.join("id1/gfx/palette.lmp"), vec![7_u8; 768]).unwrap();
     assert_eq!(
-        super::light_palette(Some(&project), Some(&game)),
+        super::light_palette(Some(&project), (Some(&game), BspFormat::Quake)),
         Some(vec![7_u8; 768])
     );
     assert_eq!(
-        super::light_palette(None, Some(&game)),
+        super::light_palette(None, (Some(&game), BspFormat::Quake)),
         Some(vec![7_u8; 768])
     );
     std::fs::write(project.join("gfx/palette.lmp"), vec![9_u8; 768]).unwrap();
     assert_eq!(
-        super::light_palette(Some(&project), Some(&game)),
+        super::light_palette(Some(&project), (Some(&game), BspFormat::Quake)),
         Some(vec![9_u8; 768])
     );
     // A file of another size is no palette.
     std::fs::write(project.join("gfx/palette.lmp"), vec![9_u8; 10]).unwrap();
-    assert_eq!(super::light_palette(Some(&project), Some(&game)), None);
-    assert_eq!(super::light_palette(None, None), None);
+    assert_eq!(
+        super::light_palette(Some(&project), (Some(&game), BspFormat::Quake)),
+        None
+    );
+    assert_eq!(super::light_palette(None, (None, BspFormat::Quake)), None);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -493,6 +505,7 @@ fn the_textures_of_the_games_levels_are_listed_each_once() {
             folders: GameFolders {
                 base: Some(game),
                 chosen: None,
+                ..GameFolders::default()
             },
             ..TestGame::default()
         }),
@@ -526,7 +539,7 @@ fn a_wad_of_the_levels_textures_holds_those_asked_for() {
     let _gone = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("id1/maps")).unwrap();
     std::fs::write(dir.join("id1/maps/e1.bsp"), level_bsp(&["rock", "brick"])).unwrap();
-    let levels = GameTextures::read(&Game::at(&dir));
+    let levels = GameTextures::read(&Game::at(&dir, BspFormat::Quake));
     assert_eq!(levels.len(), 2);
     assert!(!levels.is_empty());
     let names: [&[u8]; 4] = [b"ROCK", b"nowhere", b"rock", b"brick"];
@@ -552,11 +565,11 @@ fn a_wad_of_the_levels_textures_holds_those_asked_for() {
         level_bsp(&["+0slip", "+1slip", "+aslip", "+0other", "slip"]),
     )
     .unwrap();
-    let levels = GameTextures::read(&Game::at(&dir));
+    let levels = GameTextures::read(&Game::at(&dir, BspFormat::Quake));
     let bytes = levels.wad_of([b"+0slip".as_slice(), b"+1slip"]).unwrap();
     let wad = qs_wad::MapWad::read(&bytes).unwrap();
     let mut held: Vec<&[u8]> = wad.entries().iter().map(|e| e.name.as_bytes()).collect();
     held.sort_unstable();
     assert_eq!(held, [b"+0slip".as_slice(), b"+1slip", b"+aslip"]);
-    assert!(GameTextures::read(&Game::at(&dir.join("none"))).is_empty());
+    assert!(GameTextures::read(&Game::at(&dir.join("none"), BspFormat::Quake)).is_empty());
 }

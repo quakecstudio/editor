@@ -4,12 +4,10 @@
 //! files and `pop.lmp` files the tests put in it.
 
 #![expect(
-    clippy::unwrap_used,
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
-    clippy::panic,
     clippy::cast_possible_truncation,
-    reason = "test code: a failed unwrap, index, overflow or cast is a failed test"
+    reason = "test code: a failed index, overflow or cast is a failed test"
 )]
 
 use std::cell::Cell;
@@ -18,9 +16,9 @@ use std::io::{self, Cursor};
 use std::path::{Component, Path};
 
 use miniz_oxide::deflate::compress_to_vec;
-use qs_bytes::crc::{crc_block, crc_process_byte};
 use qs_pak::{PAK_PAK0_COUNT, PAK_PAK0_CRC};
 
+pub(crate) use crate::testing::{pak_matching, pak_with_extra};
 use crate::zip::crc32;
 use crate::{DirEntry, EntryKind, FS_POP_TABLE, HostFs};
 
@@ -125,29 +123,6 @@ impl HostFs for MemFs {
     }
 }
 
-/// A PAK archive of `entries` (name, data), data first and the directory last, followed by
-/// `extra` directory bytes.
-pub(crate) fn pak_with_extra(entries: &[(&[u8], &[u8])], extra: &[u8]) -> Vec<u8> {
-    let mut data = Vec::new();
-    let mut directory = Vec::new();
-    for &(name, bytes) in entries {
-        let filepos = i32::try_from(12 + data.len()).unwrap();
-        data.extend_from_slice(bytes);
-        let mut field = name.to_vec();
-        field.resize(56, 0);
-        directory.extend_from_slice(&field);
-        directory.extend_from_slice(&filepos.to_le_bytes());
-        directory.extend_from_slice(&i32::try_from(bytes.len()).unwrap().to_le_bytes());
-    }
-    directory.extend_from_slice(extra);
-    let mut out = b"PACK".to_vec();
-    out.extend_from_slice(&i32::try_from(12 + data.len()).unwrap().to_le_bytes());
-    out.extend_from_slice(&i32::try_from(directory.len()).unwrap().to_le_bytes());
-    out.extend_from_slice(&data);
-    out.extend_from_slice(&directory);
-    out
-}
-
 /// A PAK archive of `entries` given as text.
 pub(crate) fn pak(entries: &[(&str, &str)]) -> Vec<u8> {
     let entries: Vec<(&[u8], &[u8])> = entries
@@ -161,33 +136,6 @@ pub(crate) fn pak(entries: &[(&str, &str)]) -> Vec<u8> {
 /// entries to 339, and two extra directory bytes chosen so the directory CRC is 32981.
 pub(crate) fn unmodified_pak(entries: &[(&str, &str)]) -> Vec<u8> {
     pak_matching(entries, PAK_PAK0_COUNT, PAK_PAK0_CRC)
-}
-
-/// An archive of `entries` padded with empty entries to `count`, and two extra directory
-/// bytes chosen so the directory CRC is `crc`: one of a release's paks, as a check that reads
-/// only the count and the CRC sees it.
-pub(crate) fn pak_matching(entries: &[(&str, &str)], count: usize, crc: u16) -> Vec<u8> {
-    let mut all: Vec<(Vec<u8>, Vec<u8>)> = entries
-        .iter()
-        .map(|(name, data)| (name.as_bytes().to_vec(), data.as_bytes().to_vec()))
-        .collect();
-    while all.len() < count {
-        all.push((format!("pad/{}", all.len()).into_bytes(), Vec::new()));
-    }
-    let refs: Vec<(&[u8], &[u8])> = all
-        .iter()
-        .map(|(n, d)| (n.as_slice(), d.as_slice()))
-        .collect();
-    let plain = pak_with_extra(&refs, &[]);
-    let dir_start = plain.len() - count * 64;
-    let start = crc_block(&plain[dir_start..]);
-    for pair in 0..=u16::MAX {
-        let [a, b] = pair.to_be_bytes();
-        if crc_process_byte(crc_process_byte(start, a), b) == crc {
-            return pak_with_extra(&refs, &[a, b]);
-        }
-    }
-    panic!("no two bytes reach the CRC {crc}");
 }
 
 /// A `gfx/pop.lmp` holding id's `pop` table, then `trailing` bytes.

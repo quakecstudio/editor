@@ -199,28 +199,31 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
         let name = path
             .file_stem()
             .map_or_default(|stem| stem.to_string_lossy().into_owned());
-        let base = context.game_folders().base.ok_or(MapEditError::NoGame)?;
-        let textures = context.map_store().level_names(&base).to_vec();
+        let folders = context.game_folders();
+        let base = folders.base.ok_or(MapEditError::NoGame)?;
+        let textures = context
+            .map_store()
+            .level_names(&base, folders.maps)
+            .to_vec();
+        let roster = folders.roster;
         let project = context.map_project();
         // Every game's code defines the world: a project that does not is one whose classes
-        // cannot be read, such as the command line's, and id's are taken to be there. One
-        // that does gets only what it defines, which may be none of them.
-        let classes = if project.entity_class(WORLD_CLASSNAME).is_some() {
-            Classes::Named(
-                Classes::wanted()
-                    .filter(|classname| project.entity_class(classname).is_some())
-                    .map(str::to_owned)
-                    .collect::<BTreeSet<String>>(),
-            )
-        } else {
-            Classes::Any
-        };
+        // cannot be read, such as the command line's, and the played game's own are taken to
+        // be there. One that does gets only what it defines, which may be none of them.
+        let defines_world = project.entity_class(WORLD_CLASSNAME).is_some();
+        let classes = Classes::Named(
+            Classes::wanted(roster)
+                .filter(|classname| !defines_world || project.entity_class(classname).is_some())
+                .map(str::to_owned)
+                .collect::<BTreeSet<String>>(),
+        );
         let (seed, level) = checked_level(seed, |seed| {
             Request {
                 seed,
                 size: size.into(),
                 textures: &textures,
                 classes: &classes,
+                roster,
                 name: &name,
             }
             .generate()

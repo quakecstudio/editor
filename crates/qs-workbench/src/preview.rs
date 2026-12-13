@@ -1058,7 +1058,11 @@ impl Preview {
         }
         self.dock.1 = None;
         // H2-27.15: Hexen II with no map and a window opens at its menu, no level running.
-        let at_menu = plays == Game::Hexen2
+        let opens_at_menu = match plays {
+            Game::Hexen2 => true,
+            Game::Quake | Game::QuakeWorld => false,
+        };
+        let at_menu = opens_at_menu
             && map.is_none()
             && !extra.iter().any(|word| word == LaunchSpec::HEADLESS);
         let spec = LaunchSpec {
@@ -2305,6 +2309,8 @@ impl LiveMap for Preview {
         GameFolders {
             base: self.game_base_path(game),
             chosen: self.game_folder(self.title(game)).map(Path::to_path_buf),
+            maps: game.maps(),
+            roster: game.roster(),
         }
     }
 }

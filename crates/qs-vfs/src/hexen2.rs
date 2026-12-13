@@ -170,7 +170,7 @@ impl fmt::Display for Hexen2Error {
 
 /// A pak's flag, uHexen2's `GAME_` bits (H2-8.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Release {
+pub(crate) enum Release {
     Registered0,
     Registered1,
     Oem2,
@@ -186,12 +186,12 @@ enum Release {
 }
 
 /// One of Raven's paks: its number, directory, file count and directory CRC (H2-8.5).
-struct KnownPak {
+pub(crate) struct KnownPak {
     number: u8,
     dir: &'static str,
-    files: usize,
-    crc: u16,
-    release: Release,
+    pub(crate) files: usize,
+    pub(crate) crc: u16,
+    pub(crate) release: Release,
 }
 
 impl KnownPak {
@@ -208,7 +208,7 @@ impl KnownPak {
 
 /// `pakdata`, `demo_pakdata`, `oem0_pakdata` and `old_pakdata`, but HexenWorld's, which the
 /// `hexen2` build never checks in `hw` (H2-8.5, H2-8.10).
-const KNOWN_PAKS: [KnownPak; 11] = [
+pub(crate) const KNOWN_PAKS: [KnownPak; 11] = [
     KnownPak::new(0, H2_GAMENAME, 696, 34289, Release::Registered0),
     KnownPak::new(1, H2_GAMENAME, 523, 2995, Release::Registered1),
     KnownPak::new(2, H2_GAMENAME, 183, 4807, Release::Oem2),

@@ -88,7 +88,7 @@ impl<L: crate::Loader> Workbench<L> {
         // The world's `_wad` or `wad`, split at `;` as the texture browser and ericw-tools read
         // it (MAP-6.3). The compiler takes one WAD: one found is passed as it is; several are
         // merged, the first texture of a name kept.
-        let game = game.map(Game::at);
+        let game = game.map(|base| Game::at(base, self.played_game().maps()));
         let mut found: Vec<(PathBuf, Vec<u8>)> = Vec::new();
         let mut missing_wads = Vec::new();
         for raw in file.wad_paths(qs_map::Compiler::EricwTools) {
@@ -736,7 +736,10 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayFromHere {
         // tells light of each face and leaf (QBSP-15.54, QBSP-15.55).
         let sidecars = Sidecars::new(compiled.surfaces, compiled.leaves);
         // The game's palette colours what glass and a projected texture give (LIGHT-11.6).
-        let palette = light_palette(workbench.root(), game.as_deref());
+        let palette = light_palette(
+            workbench.root(),
+            (game.as_deref(), workbench.played_game().maps()),
+        );
         let extras = Extras {
             palette: palette.as_deref(),
             ..sidecars.extras()

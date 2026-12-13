@@ -2,17 +2,33 @@
 
 //! What a level is filled with: monsters that get harder the further a room is from the
 //! start, a weapon now and then, and ammunition, health and armour between. The classnames
-//! are id's (`qcc/v101qc`: each monster's file and `items.qc`); only those the game defines
-//! are placed.
+//! are the game's, its [`Roster`]: id's (`qcc/v101qc`: each monster's file and `items.qc`) or
+//! Raven's for Hexen II (uHexen2's `gamecode/hc/h2`, H2-30.2 to H2-30.6); only those the
+//! game defines are placed.
 
 use crate::mass::Point;
 use crate::rng::Rng;
+use crate::rooms::STAND;
 use crate::{Classes, DOOR, KEY, TORCH, mission};
 
 /// The monsters of the first third of a level, of its middle, and of its end.
 const EASY: &[&str] = &["monster_army", "monster_dog", "monster_knight"];
 const MIDDLE: &[&str] = &["monster_enforcer", "monster_ogre", "monster_wizard"];
 const HARD: &[&str] = &["monster_hell_knight", "monster_demon1", "monster_shambler"];
+/// Hexen II's, by the health each spawn function gives (H2-30.2): the small yellow spider (30),
+/// the fire imp (75) and the archer (80); the ice imp (100), the skull wizard (150) and the
+/// mummy (200); the black scorpion (200), the medusa (250) and the werepanther (400).
+const H2_EASY: &[&str] = &[
+    "monster_spider_yellow_small",
+    "monster_imp_fire",
+    "monster_archer",
+];
+const H2_MIDDLE: &[&str] = &["monster_imp_ice", "monster_skull_wizard", "monster_mummy"];
+const H2_HARD: &[&str] = &[
+    "monster_scorpion_black",
+    "monster_medusa",
+    "monster_werepanther",
+];
 /// The parts a level's depth is cut in for its monsters.
 const TIERS: usize = 3;
 
@@ -24,6 +40,9 @@ const WEAPONS: &[&str] = &[
     "weapon_supernailgun",
     "weapon_rocketlauncher",
 ];
+/// Hexen II's (H2-30.3): each class's second and third weapon, `wp_weapon2` and `wp_weapon3`
+/// (`wp_art.hc`); the fourth comes in two pieces and is not placed.
+const H2_WEAPONS: &[&str] = &["wp_weapon2", "wp_weapon3"];
 /// The weapons come this many rooms apart: the first is due one room from the start.
 const ROOMS_A_WEAPON: usize = 2;
 
@@ -51,6 +70,16 @@ const SUPPLIES: &[Supply] = &[
     Supply::cornered("item_spikes"),
     Supply::centred("item_armor1"),
     Supply::cornered("item_rockets"),
+];
+/// Hexen II's (H2-30.3): health, mana and armour, every one about its origin, `(-8 -8 -45) (8 8 20)`
+/// (`items.hc`), and dropped to the floor as a point (`PlaceItem`, `HULL_POINT`).
+const H2_SUPPLIES: &[Supply] = &[
+    Supply::centred("item_health"),
+    Supply::centred("item_mana_green"),
+    Supply::centred("item_health"),
+    Supply::centred("item_mana_blue"),
+    Supply::centred("item_armor_amulet"),
+    Supply::centred("item_mana_both"),
 ];
 /// Half the width of an item whose origin is its corner.
 pub(crate) const CORNERED_HALF: f64 = 16.0;
@@ -119,6 +148,92 @@ pub(crate) struct Filled {
     pub(crate) items: Vec<Placed>,
 }
 
+/// Whose classes a level is filled with (H2-30.2 to H2-30.6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Roster {
+    /// id's Quake's.
+    #[default]
+    Quake,
+    /// Raven's Hexen II's.
+    Hexen2,
+}
+
+/// A secret room's reward: its classname, its keys, and whether its origin is its corner.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reward {
+    /// Its classname.
+    pub(crate) classname: &'static str,
+    /// Its keys.
+    pub(crate) pairs: &'static [(&'static str, &'static str)],
+    /// Where its origin is on its box.
+    origin: Origin,
+}
+
+impl Reward {
+    /// Its origin in the room whose player stands at `stand`: a box from its corner on the
+    /// floor, or one about its origin at the player's height, which drops to the floor.
+    pub(crate) fn origin_at(self, [x, y, z]: Point) -> Point {
+        match self.origin {
+            Origin::Corner => [x - CORNERED_HALF, y - CORNERED_HALF, z - STAND],
+            Origin::Centre => [x, y, z],
+        }
+    }
+}
+
+impl Roster {
+    /// The monsters of the first third of a level, of its middle and of its end.
+    pub(crate) const fn tiers(self) -> [&'static [&'static str]; TIERS] {
+        match self {
+            Self::Quake => [EASY, MIDDLE, HARD],
+            Self::Hexen2 => [H2_EASY, H2_MIDDLE, H2_HARD],
+        }
+    }
+
+    /// The weapons, in the order they are found.
+    const fn weapons(self) -> &'static [&'static str] {
+        match self {
+            Self::Quake => WEAPONS,
+            Self::Hexen2 => H2_WEAPONS,
+        }
+    }
+
+    /// The keys a locked door may need (H2-30.5): Quake's silver and gold (`items.qc`); none in
+    /// Hexen II, whose doors are locked by puzzle pieces and whose code defines no `item_key1`
+    /// or `item_key2`.
+    const fn keys(self) -> &'static [&'static str] {
+        match self {
+            Self::Quake => &[KEY, mission::GOLD_KEY],
+            Self::Hexen2 => &[],
+        }
+    }
+
+    /// What lies about.
+    const fn supplies(self) -> &'static [Supply] {
+        match self {
+            Self::Quake => SUPPLIES,
+            Self::Hexen2 => H2_SUPPLIES,
+        }
+    }
+
+    /// A secret room's reward (H2-30.4): Quake's megahealth, `item_health` with `H_MEGA` 2 (`items.qc`),
+    /// a box from its origin; Hexen II's Tome of Power, `art_tomeofpower` (`artifact.hc`), about
+    /// its origin, its `item_megahealth` having no model (`//rj setmodel(...)`).
+    pub(crate) const fn reward(self) -> Reward {
+        match self {
+            Self::Quake => Reward {
+                classname: "item_health",
+                pairs: &[("spawnflags", "2")],
+                origin: Origin::Corner,
+            },
+            Self::Hexen2 => Reward {
+                classname: "art_tomeofpower",
+                pairs: &[],
+                origin: Origin::Centre,
+            },
+        }
+    }
+}
+
 /// Where a room is in its level.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Depth {
@@ -129,16 +244,19 @@ pub(crate) struct Depth {
 }
 
 impl Classes {
-    /// Every classname a level may place, for a caller to find which the game defines.
-    pub fn wanted() -> impl Iterator<Item = &'static str> {
-        [EASY, MIDDLE, HARD, WEAPONS]
+    /// Every classname a level of `roster`'s may place, for a caller to find which the game
+    /// defines.
+    pub fn wanted(roster: Roster) -> impl Iterator<Item = &'static str> {
+        let [easy, middle, hard] = roster.tiers();
+        [easy, middle, hard, roster.weapons()]
             .into_iter()
             .flatten()
             .copied()
-            .chain(SUPPLIES.iter().map(|supply| supply.classname))
-            .chain([KEY, TORCH, DOOR, crate::PLAT])
+            .chain(roster.supplies().iter().map(|supply| supply.classname))
+            .chain([roster.reward().classname])
+            .chain(roster.keys().iter().copied())
+            .chain([TORCH, DOOR, crate::PLAT])
             .chain([
-                mission::GOLD_KEY,
                 mission::BUTTON,
                 mission::COUNTER,
                 mission::SECRET_DOOR,
@@ -157,36 +275,43 @@ impl Classes {
             .collect()
     }
 
-    /// The monsters for a room at `depth`: the easy ones first, the hard ones last, and
+    /// `roster`'s monsters for a room at `depth`: the easy ones first, the hard ones last, and
     /// whatever the game defines when it has none of that part's.
-    fn monsters(&self, depth: Depth) -> Vec<&'static str> {
+    fn monsters(&self, roster: Roster, depth: Depth) -> Vec<&'static str> {
+        let [easy, middle, hard] = roster.tiers();
         let part = depth
             .rooms
             .saturating_mul(TIERS)
             .checked_div(depth.deepest.saturating_add(1))
             .unwrap_or(0);
         let mut wanted = match part {
-            0 => EASY.to_vec(),
-            1 => [EASY, MIDDLE].concat(),
-            _ => [MIDDLE, HARD].concat(),
+            0 => easy.to_vec(),
+            1 => [easy, middle].concat(),
+            _ => [middle, hard].concat(),
         };
         if self.of(&wanted).is_empty() {
-            wanted = [EASY, MIDDLE, HARD].concat();
+            wanted = [easy, middle, hard].concat();
         }
         self.of(&wanted)
     }
 
     /// A monster for a room at `depth`, when the game has any: an arena's guard when its
     /// places to stand ran out before a monster was put in one.
-    pub(crate) fn guard(&self, depth: Depth, rng: &mut Rng) -> Option<&'static str> {
-        rng.pick(&self.monsters(depth)).copied()
+    pub(crate) fn guard(
+        &self,
+        roster: Roster,
+        depth: Depth,
+        rng: &mut Rng,
+    ) -> Option<&'static str> {
+        rng.pick(&self.monsters(roster, depth)).copied()
     }
 
-    /// Fills a room at `depth` whose free places are `spots`: an item in each room, the next
-    /// weapon of `armoury` when it is due and the room hands out weapons, and monsters in every
-    /// room but the first.
+    /// Fills a room at `depth` whose free places are `spots` with `roster`'s classes: an item in
+    /// each room, the next weapon of `armoury` when it is due and the room hands out weapons, and
+    /// monsters in every room but the first.
     pub(crate) fn fill(
         &self,
+        roster: Roster,
         depth: Depth,
         spots: &[Point],
         armoury: Option<&mut Armoury>,
@@ -195,7 +320,8 @@ impl Classes {
         let mut spots = spots.to_vec();
         rng.shuffle(&mut spots);
         let mut filled = Filled::default();
-        let supplies: Vec<Supply> = SUPPLIES
+        let supplies: Vec<Supply> = roster
+            .supplies()
             .iter()
             .copied()
             .filter(|supply| self.has(supply.classname))
@@ -206,7 +332,7 @@ impl Classes {
                 origin: supply.origin_over(spot),
             });
         }
-        let weapons = self.of(WEAPONS);
+        let weapons = self.of(roster.weapons());
         if let Some(armoury) = armoury
             && armoury.due(depth)
             && let Some(&classname) = weapons.get(armoury.given)
@@ -218,7 +344,7 @@ impl Classes {
         if depth.rooms == 0 {
             return filled;
         }
-        let monsters = self.monsters(depth);
+        let monsters = self.monsters(roster, depth);
         let wanted = depth
             .rooms
             .checked_div(ROOMS_A_MONSTER)

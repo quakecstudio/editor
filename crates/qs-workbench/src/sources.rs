@@ -217,7 +217,7 @@ pub trait WorkspaceSources: HasWorkbench {
         TextureSources::load(
             document,
             root.as_deref(),
-            game.base.as_deref(),
+            (game.base.as_deref(), game.maps),
             game.chosen.as_deref(),
         )
         .listing(document)

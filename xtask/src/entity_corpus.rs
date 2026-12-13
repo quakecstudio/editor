@@ -809,6 +809,7 @@ fn generated_levels() -> Result<Vec<(String, Vec<u8>)>, String> {
             textures: &textures,
             classes: &qs_map_gen::Classes::Any,
             name: "random",
+            roster: qs_map_gen::Roster::Quake,
         }
         .generate()
         .map_err(|e| format!("generated level {seed}: {e}"))?;

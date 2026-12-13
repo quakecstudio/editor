@@ -16,7 +16,7 @@ use qc_project::{Loader, normalize};
 use qc_project::ModuleKind;
 use qc_sema::FileId;
 
-use crate::actions::{ConstantStrings, Precache, precaches};
+use crate::actions::{ConstantStrings, Precache};
 use crate::host::AnalysisHost;
 
 impl<L: Loader> AnalysisHost<L> {
@@ -38,7 +38,7 @@ impl<L: Loader> AnalysisHost<L> {
                 let Some(path) = module.path(file) else {
                     continue;
                 };
-                for (kind, name, span) in precaches(parse, file, &constants) {
+                for (kind, name, span) in constants.precaches(parse, file) {
                     out.push(Precache {
                         path: path.to_path_buf(),
                         span,

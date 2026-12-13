@@ -42,6 +42,7 @@ fn level(seed: u64, size: Size) -> Level {
         textures: &textures,
         classes: &Classes::Any,
         name: "random",
+        roster: Roster::Quake,
     }
     .generate()
     .unwrap()
@@ -141,6 +142,7 @@ fn only_the_classes_there_are_placed() {
             textures: &textures,
             classes,
             name: "random",
+            roster: Roster::Quake,
         }
         .generate()
         .unwrap()
@@ -191,6 +193,7 @@ fn no_textures_is_an_error() {
         textures: &names(&["*lava1", "sky1", "trigger"]),
         classes: &Classes::Any,
         name: "random",
+        roster: Roster::Quake,
     };
     assert!(matches!(request.generate(), Err(GenError::NoTextures)));
 }
@@ -205,6 +208,7 @@ fn a_game_with_no_theme_is_painted_plain() {
         textures: &textures,
         classes: &Classes::Any,
         name: "random",
+        roster: Roster::Quake,
     }
     .generate()
     .unwrap();
@@ -227,6 +231,7 @@ fn a_game_with_no_theme_is_painted_plain() {
             textures: &textures,
             classes: &Classes::Any,
             name: "random",
+            roster: Roster::Quake,
         }
         .generate()
         .unwrap();
@@ -330,6 +335,7 @@ fn the_best_plan_is_kept() {
             textures: &textures,
             classes: &Classes::Any,
             name: "random",
+            roster: Roster::Quake,
         };
         let has = layout::Has {
             liquid: layout::Liquid::Water,
@@ -370,6 +376,7 @@ fn what_the_game_lacks_is_not_reported_or_placed() {
             textures: &textures,
             classes: &classes,
             name: "random",
+            roster: Roster::Quake,
         }
         .generate()
         .unwrap();
@@ -477,6 +484,7 @@ fn lamps_are_of_the_themes_light_texture() {
                 textures: &textures,
                 classes: &Classes::Any,
                 name: "random",
+                roster: Roster::Quake,
             }
             .generate()
             .unwrap();
@@ -560,6 +568,7 @@ fn levels_differ_in_scale_and_shape() {
             textures: &textures,
             classes: &Classes::Any,
             name: "random",
+            roster: Roster::Quake,
         };
         let mut rng = Rng::new(seed);
         let paints = theme::Paints::choose(&textures, &mut rng).unwrap();
@@ -591,6 +600,7 @@ fn a_junction_is_only_a_way_through() {
             textures: &textures,
             classes: &Classes::Any,
             name: "random",
+            roster: Roster::Quake,
         };
         let mut rng = Rng::new(seed);
         let paints = theme::Paints::choose(&textures, &mut rng).unwrap();
@@ -647,6 +657,7 @@ fn levels_take_every_form() {
             textures: &textures,
             classes: &Classes::Any,
             name: "random",
+            roster: Roster::Quake,
         };
         let mut rng = Rng::new(seed);
         let paints = theme::Paints::choose(&textures, &mut rng).unwrap();
@@ -705,21 +716,21 @@ fn a_weapon_due_in_a_full_room_waits_for_the_next() {
             .collect()
     };
     let spots = [[0.0, 0.0, 0.0], [64.0, 0.0, 0.0], [128.0, 0.0, 0.0]];
-    let junction = Classes::Any.fill(at(1), &[], Some(&mut armoury), &mut rng);
+    let junction = Classes::Any.fill(Roster::Quake, at(1), &[], Some(&mut armoury), &mut rng);
     assert!(weapons(&junction).is_empty());
-    let next = Classes::Any.fill(at(2), &spots, Some(&mut armoury), &mut rng);
+    let next = Classes::Any.fill(Roster::Quake, at(2), &spots, Some(&mut armoury), &mut rng);
     assert_eq!(weapons(&next), ["weapon_supershotgun"]);
-    let again = Classes::Any.fill(at(2), &spots, Some(&mut armoury), &mut rng);
+    let again = Classes::Any.fill(Roster::Quake, at(2), &spots, Some(&mut armoury), &mut rng);
     assert!(
         weapons(&again).is_empty(),
         "the nailgun is not due until 3 rooms in"
     );
-    let secret = Classes::Any.fill(at(3), &spots, None, &mut rng);
+    let secret = Classes::Any.fill(Roster::Quake, at(3), &spots, None, &mut rng);
     assert!(
         weapons(&secret).is_empty(),
         "a secret room or the exit hands out none"
     );
-    let third = Classes::Any.fill(at(3), &spots, Some(&mut armoury), &mut rng);
+    let third = Classes::Any.fill(Roster::Quake, at(3), &spots, Some(&mut armoury), &mut rng);
     assert_eq!(weapons(&third), ["weapon_nailgun"]);
 }
 
@@ -795,6 +806,7 @@ fn every_passage_holds_its_stairs_once_fitted() {
                 textures: &textures,
                 classes: &Classes::Any,
                 name: "random",
+                roster: Roster::Quake,
             };
             let mut rng = Rng::new(seed);
             let paints = theme::Paints::choose(&textures, &mut rng).unwrap();
@@ -854,4 +866,125 @@ fn a_canyon_opening_has_no_pilasters() {
     };
     assert_eq!(torches(&[]), 8);
     assert_eq!(torches(&[Side::East]), 6);
+}
+
+/// Large Hexen II levels of the seeds `0..8`, the game's classes all there (H2-30.6).
+fn hexen2_levels() -> Vec<Level> {
+    let textures = id_names();
+    let classes = Classes::Named(Classes::wanted(Roster::Hexen2).map(str::to_owned).collect());
+    (0..8)
+        .map(|seed| {
+            Request {
+                seed,
+                size: Size::Large,
+                textures: &textures,
+                classes: &classes,
+                name: "random",
+                roster: Roster::Hexen2,
+            }
+            .generate()
+            .unwrap()
+        })
+        .collect()
+}
+
+// spec H2-30.2: Hexen II's monsters come in thirds of a level by the health their spawn
+// functions give: the yellow spider, the fire imp and the archer first, the werepanther last
+#[test]
+fn hexen2_monsters_get_harder_by_their_health() {
+    assert_eq!(
+        Roster::Hexen2.tiers(),
+        [
+            &[
+                "monster_spider_yellow_small",
+                "monster_imp_fire",
+                "monster_archer"
+            ][..],
+            &["monster_imp_ice", "monster_skull_wizard", "monster_mummy"][..],
+            &[
+                "monster_scorpion_black",
+                "monster_medusa",
+                "monster_werepanther"
+            ][..],
+        ]
+    );
+}
+
+// spec H2-30.3: a Hexen II level is filled with Hexen II's monsters, weapons and supplies, and
+// none of Quake's
+#[test]
+fn a_hexen2_level_holds_only_hexen2_classes() {
+    let wanted: Vec<&str> = Classes::wanted(Roster::Hexen2).collect();
+    let always = [
+        "worldspawn",
+        "info_player_start",
+        "trigger_changelevel",
+        "light",
+    ];
+    let mut placed = std::collections::BTreeSet::new();
+    for level in hexen2_levels() {
+        assert!(level.monsters > 0);
+        for entity in &level.map.entities {
+            let classname = String::from_utf8(entity.classname().unwrap().to_vec()).unwrap();
+            assert!(
+                always.contains(&classname.as_str()) || wanted.contains(&classname.as_str()),
+                "{classname}"
+            );
+            placed.insert(classname);
+        }
+    }
+    for needed in ["wp_weapon2", "item_mana_green", "monster_archer"] {
+        assert!(placed.contains(needed), "{needed}");
+    }
+    for quake in [
+        "weapon_supershotgun",
+        "item_shells",
+        "monster_army",
+        "item_armor1",
+    ] {
+        assert!(!placed.contains(quake), "{quake}");
+    }
+}
+
+// spec H2-30.4: a Hexen II level's secret room holds the Tome of Power, not Quake's megahealth
+#[test]
+fn a_hexen2_secret_holds_the_tome_of_power() {
+    let levels = hexen2_levels();
+    assert!(levels.iter().any(|level| level.report.secrets > 0));
+    for level in levels {
+        let tomes = level
+            .map
+            .entities
+            .iter()
+            .filter(|entity| entity.classname() == Some(b"art_tomeofpower"))
+            .count();
+        assert_eq!(tomes, level.report.secrets);
+        assert!(
+            level
+                .map
+                .entities
+                .iter()
+                .all(|entity| entity.value(b"spawnflags") != Some(b"2")
+                    || entity.classname() != Some(b"item_health"))
+        );
+    }
+}
+
+// spec H2-30.5: a Hexen II level locks no door with a key, which its code does not define, and
+// keeps the button and the arena
+#[test]
+fn a_hexen2_level_locks_no_door_with_a_key() {
+    let wanted: Vec<&str> = Classes::wanted(Roster::Hexen2).collect();
+    assert!(!wanted.contains(&"item_key1") && !wanted.contains(&"item_key2"));
+    let mut locks = Vec::new();
+    for level in hexen2_levels() {
+        locks.extend(level.report.locks);
+    }
+    assert!(!locks.is_empty());
+    assert!(
+        locks
+            .iter()
+            .all(|lock| matches!(lock, LockKind::Button | LockKind::Arena)),
+        "{locks:?}"
+    );
 }

@@ -18,7 +18,7 @@
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_map_gen::playable::{Ground, Moves, Skill, Trap};
-use qs_map_gen::{Classes, Level, LockKind, Request, Size};
+use qs_map_gen::{Classes, Level, LockKind, Request, Roster, Size};
 
 use crate::water_escape::{DEPTH, POOL, pool};
 
@@ -119,6 +119,7 @@ fn level_with(kind: LockKind) -> Level {
                 textures: &textures,
                 classes: &Classes::Any,
                 name: "random",
+                roster: Roster::Quake,
             }
             .generate()
             .unwrap()
@@ -189,6 +190,7 @@ fn a_level_without_its_lift_is_a_trap() {
             textures: &textures,
             classes: &Classes::Any,
             name: "random",
+            roster: Roster::Quake,
         }
         .generate()
         .unwrap();

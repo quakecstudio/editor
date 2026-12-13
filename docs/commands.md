@@ -10527,7 +10527,7 @@ Parameters:
           "type": "null"
         }
       ],
-      "description": "The project's dialect to write with them (PRJ-2.25); none keeps the file's."
+      "description": "The project's dialect to write with them (PRJ-2.25); the file keeps its own when not\ngiven."
     },
     "games": {
       "description": "The modules whose games to write.",

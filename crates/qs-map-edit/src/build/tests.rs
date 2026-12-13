@@ -33,6 +33,7 @@ fn opened(name: &str, classes: &[&str], game: bool) -> (PathBuf, Session<MapCont
         GameFolders {
             base: Some(base),
             chosen: None,
+            ..GameFolders::default()
         }
     } else {
         GameFolders::default()

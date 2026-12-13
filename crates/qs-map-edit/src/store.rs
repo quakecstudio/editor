@@ -10,7 +10,9 @@
 
 use std::path::{Path, PathBuf};
 
+use qs_bsp::BspFormat;
 use qs_map::{Entity, MapFile};
+use qs_map_gen::Roster;
 
 use crate::textures::{Game, GameTextures};
 use crate::{ClassInfo, EntityIndex, LiveChange, MapDocument, QuickFix};
@@ -19,25 +21,26 @@ use crate::{ClassInfo, EntityIndex, LiveChange, MapDocument, QuickFix};
 #[derive(Debug, Default)]
 pub struct MapStore {
     pub(crate) document: Option<MapDocument>,
-    /// The names of the textures of the game's levels, with the base directory they were
-    /// read for: every level's BSP is read to list them, so they are read once for a game.
-    level_names: Option<(PathBuf, Vec<String>)>,
+    /// The names of the textures of the game's levels, with the base directory and the map
+    /// format they were read for: every level's BSP is read to list them, so they are read
+    /// once for a game.
+    level_names: Option<((PathBuf, BspFormat), Vec<String>)>,
 }
 
 impl MapStore {
-    /// The names of the textures the levels of the game at `base` hold, read when first
-    /// asked for and when the game's folder has changed.
-    pub(crate) fn level_names(&mut self, base: &Path) -> &[String] {
+    /// The names of the textures the levels of the game at `base` hold, its maps read in the
+    /// format `maps`, read when first asked for and when the game's folder has changed.
+    pub(crate) fn level_names(&mut self, base: &Path, maps: BspFormat) -> &[String] {
         let kept = self
             .level_names
             .take()
-            .filter(|(read_for, _)| read_for == base);
+            .filter(|((read_for, format), _)| read_for == base && *format == maps);
         let (_, names) = self.level_names.insert(kept.unwrap_or_else(|| {
-            let names = GameTextures::read(&Game::at(base))
+            let names = GameTextures::read(&Game::at(base, maps))
                 .names()
                 .map(str::to_owned)
                 .collect();
-            (base.to_path_buf(), names)
+            ((base.to_path_buf(), maps), names)
         }));
         names
     }
@@ -138,4 +141,8 @@ pub struct GameFolders {
     pub base: Option<PathBuf>,
     /// The game folder the user chose, when one is.
     pub chosen: Option<PathBuf>,
+    /// The format of the game's maps: Hexen II's models have eight hulls (H2-10.1).
+    pub maps: BspFormat,
+    /// Whose entity classes a level made for the game is filled with (H2-30.2 to H2-30.6).
+    pub roster: Roster,
 }

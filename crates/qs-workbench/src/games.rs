@@ -9,8 +9,10 @@ use std::path::PathBuf;
 use qc_engines::Engine;
 pub use qc_ide::GameSource;
 use qc_progs::Game;
+use qs_bsp::BspFormat;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::Flavour;
+use qs_map_gen::Roster;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +67,24 @@ impl GameName {
             Self::Quake | Self::QuakeWorld => Flavour::Original,
             Self::QuakeRerelease => Flavour::Rerelease,
             Self::Hexen2 => Flavour::Hexen2,
+        }
+    }
+
+    /// The format of its maps: Hexen II's models have eight hulls (H2-10.1).
+    #[must_use]
+    pub const fn maps(self) -> BspFormat {
+        match self {
+            Self::Quake | Self::QuakeRerelease | Self::QuakeWorld => BspFormat::Quake,
+            Self::Hexen2 => BspFormat::Hexen2,
+        }
+    }
+
+    /// Whose entity classes a level made for it is filled with (H2-30.2 to H2-30.6).
+    #[must_use]
+    pub const fn roster(self) -> Roster {
+        match self {
+            Self::Quake | Self::QuakeRerelease | Self::QuakeWorld => Roster::Quake,
+            Self::Hexen2 => Roster::Hexen2,
         }
     }
 

@@ -40,6 +40,7 @@ use mass::{Coat, Mass, Point};
 pub use mission::{LockKind, Report};
 use mission::{Mission, Role, Signal};
 use passage::Passage;
+pub use populate::Roster;
 use populate::{Armoury, Depth, Placed};
 use rng::Rng;
 pub use rooms::RoomPart;
@@ -185,6 +186,8 @@ pub struct Request<'a> {
     pub textures: &'a [String],
     /// The entity classes the game defines.
     pub classes: &'a Classes,
+    /// Whose classes it is filled with: the game's (H2-30.2 to H2-30.6).
+    pub roster: Roster,
     /// The level's own name, as `map` takes it: its exit leads back to it.
     pub name: &'a str,
 }
@@ -270,9 +273,6 @@ const STAY_OPEN: &str = "-1";
 /// The `spawnflags` of a secret door that stays open once opened and moves down first
 /// (`doors.qc`: `SECRET_OPEN_ONCE` 1, `SECRET_1ST_DOWN` 4).
 const SECRET_FLAGS: &str = "5";
-/// A megahealth: `item_health` with `spawnflags` `H_MEGA` 2 (`items.qc`).
-const MEGAHEALTH_CLASS: &str = "item_health";
-const MEGAHEALTH: &str = "2";
 /// Whether a monster wakes when another sees the player, or only when it sees the player
 /// itself (`ai.qc`, `FindTarget`: "if the first spawnflag bit is set, the monster will only
 /// wake up on really seeing the player, not another monster getting angry").
@@ -492,8 +492,8 @@ impl Assembly<'_> {
         Ok(())
     }
 
-    /// A secret room's reward at `stand`, where the game has it, a megahealth (`item_health` with `H_MEGA` 2,
-    /// `items.qc`), in a `trigger_secret` that counts it found.
+    /// A secret room's reward at `stand`, where the game has it, the roster's
+    /// ([`Roster::reward`]), in a `trigger_secret` that counts it found.
     fn secret(&mut self, [x, y, z]: Point) -> Result<(), GenError> {
         let floor = z - rooms::STAND;
         let trigger = Coat::all(self.paints.trigger()).boxed(mass::Bounds {
@@ -501,15 +501,11 @@ impl Assembly<'_> {
             max: [x + SECRET_HALF, y + SECRET_HALF, floor + EXIT_HEIGHT],
         })?;
         self.place_brush(mission::SECRET, trigger, &[])?;
-        if !self.request.classes.has(MEGAHEALTH_CLASS) {
+        let reward = self.request.roster.reward();
+        if !self.request.classes.has(reward.classname) {
             return Ok(());
         }
-        let half = populate::CORNERED_HALF;
-        self.place(
-            MEGAHEALTH_CLASS,
-            [x - half, y - half, floor],
-            &[("spawnflags", MEGAHEALTH)],
-        )?;
+        self.place(reward.classname, reward.origin_at([x, y, z]), reward.pairs)?;
         Ok(())
     }
 
@@ -626,6 +622,7 @@ impl Assembly<'_> {
             // level, so one that waits for a room with a free place never goes to either.
             let hands_out = place != exit && room_plan.role != Role::Secret;
             let filled = self.request.classes.fill(
+                self.request.roster,
                 depth,
                 &built.spots,
                 hands_out.then_some(&mut armoury),
@@ -654,7 +651,8 @@ impl Assembly<'_> {
                 Role::Arena(signal) => {
                     let mut monsters = filled.monsters.clone();
                     if monsters.is_empty()
-                        && let Some(classname) = self.request.classes.guard(depth, rng)
+                        && let Some(classname) =
+                            self.request.classes.guard(self.request.roster, depth, rng)
                     {
                         monsters.push(Placed {
                             classname,

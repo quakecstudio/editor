@@ -3094,3 +3094,45 @@ what its slot was sent, and the frame, the moves and the messages are per slot a
   after `PutClientInServer` (NET-2.4): what `ClientConnect` and `PutClientInServer` write to the
   client, `setclass`'s "`playerclass %i\n`" (H2-29.3) and `sprint` among them, is sent ahead of
   the spawn message, for a loaded game or a restored player as for a new one.
+
+## H2-30 Levels made for Hexen II
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`: the game code's
+`gamecode/hc/h2/` (`spider.hc`, `imp.hc`, `archer.hc`, `skullwiz.hc`, `mummy.hc`,
+`scorpion.hc`, `medusa.hc`, `mezzoman.hc`, `items.hc`, `wp_art.hc`, `artifact.hc`).
+
+What the map editor reads of a Hexen II game, and what `map.generate` (L-48) places in a level
+made for it (L-198). The level's rooms, paths and locks are made as Quake's are; only the
+classes it is filled with, and where the editor finds the game's textures, are Hexen II's.
+
+- **H2-30.1** The map editor reads a Hexen II game's levels, for the textures they hold, as the
+  host loads them: on Hexen II's search path (H2-8), `data1` and its paks, and in Hexen II's
+  BSP format (H2-10.1). Quake's search path has no `data1`, and a Hexen II level read as
+  Quake's has 80-byte models where 64 are looked for, so neither finds a texture.
+- **H2-30.2** Its monsters are three for each third of a level, in the order of the health
+  their spawn functions give: `monster_spider_yellow_small`, "`30 // SPIDER_YELLOW_SMALL`" of
+  `SpiderHealth`; `monster_imp_fire`, "`init_imp(0);`" and so
+  "`self.health = 75+self.skin*25;`", 75; `monster_archer`, "`self.health = 80;`"; then
+  `monster_imp_ice`, "`init_imp(1);`", 100; `monster_skull_wizard`, "`self.health = 150;`";
+  `monster_mummy`, "`self.health = 200;`"; then `monster_scorpion_black`, 200 (`ScorpionInit`,
+  "`self.health = 200;`" for any scorpion not `SCORPION_YELLOW`); `monster_medusa`,
+  "`self.health = 250;`"; and `monster_werepanther`, "`self.health=400;`" for
+  "`if(self.classname=="monster_werepanther")`".
+- **H2-30.3** Its weapons are `wp_weapon2` and `wp_weapon3` (`wp_art.hc`), each class's second
+  and third; the fourth is two pieces, `wp_weapon4_head` and `wp_weapon4_staff`, and is not
+  placed. Its supplies are `item_health`, `item_mana_green`, `item_mana_blue`,
+  `item_mana_both` and `item_armor_amulet`, each a box about its origin,
+  "`(-8 -8 -45) (8 8 20)`" in its `QUAKED` line (`items.hc`), set down as a point
+  ("`self.hull=HULL_POINT;`").
+- **H2-30.4** A secret room's reward is `art_tomeofpower`, "`/*QUAKED art_tomeofpower (.0 .0 .5)
+  (-8 -8 -44) (8 8 20) FLOATING`" (`artifact.hc`), about its origin. Hexen II's
+  `item_megahealth`, Quake's reward, has no model: its `setmodel` is commented out,
+  "`//rj	setmodel(self, "maps/b_bh100.bsp");`".
+- **H2-30.5** A level made for Hexen II has no door locked by a key: `gamecode/hc/h2` defines no
+  `item_key1` or `item_key2`, its doors being locked by puzzle pieces. Its locks are the
+  others, a button and an arena (`func_button`, `trigger_counter`), whose classes it defines
+  as Quake's code does, with `func_door`, `func_plat`, `func_door_secret`, `trigger_secret`,
+  `trigger_teleport`, `info_teleport_destination` and `light_torch_small_walltorch`.
+- **H2-30.6** A project whose classes cannot be read, as the command line's, is filled with the
+  classes of the game it plays: Hexen II's (H2-30.2 to H2-30.5) for Hexen II, Quake's for the
+  rest.

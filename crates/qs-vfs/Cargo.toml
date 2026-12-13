@@ -17,6 +17,10 @@ qs-bytes = { workspace = true }
 qs-pak = { workspace = true }
 qs-wad = { workspace = true }
 
+[features]
+# The archive fixtures of `testing`, for other crates' tests of a game's folders.
+testing = []
+
 [dev-dependencies]
 proptest = { workspace = true, features = ["std"] }
 qs-map = { workspace = true }
