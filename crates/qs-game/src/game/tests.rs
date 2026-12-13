@@ -2646,3 +2646,45 @@ fn stuffed_text_runs_in_each_local_players_console() {
         Some(b"second".to_vec())
     );
 }
+
+// spec CLIENT-12.1: a level that does not load prints id's "Couldn't spawn server" line and the
+// reason to the console and the bridge
+// spec CLIENT-12.2: the host stays on the level it was on
+#[test]
+fn a_level_that_does_not_load_says_so_and_stays() {
+    let root = std::env::temp_dir().join(format!("qs-game-nomap-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("id1")).unwrap();
+    let line = ["quakec-engine", "-basedir", root.to_str().unwrap()].map(str::to_owned);
+    let args =
+        <crate::args::Args as clap::Parser>::try_parse_from(crate::args::engine_style(line))
+            .unwrap();
+    let (mut game, _session) = game();
+    game.take_events();
+    let level = NextLevel {
+        map: "nosuchmap".to_owned(),
+        carried: None,
+        host: game.world().host_state(),
+        connection: Connection::New,
+        spot: None,
+        arrival: None,
+    };
+    let mut demos = crate::demos::Demos::new();
+    let mut client = qs_client::Client::new(qs_client::MissionPacks::Standard);
+    let acted = args.act(&mut game, HostAction::Level(level), (&mut demos, &mut client));
+    let _gone = std::fs::remove_dir_all(&root);
+    assert!(matches!(acted, crate::load::Acted::Stay));
+    let lines: Vec<String> = game
+        .take_events()
+        .into_iter()
+        .filter(|(method, _)| *method == "console/line")
+        .map(|(_, params)| params["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        lines.first().map(String::as_str),
+        Some("Couldn't spawn server maps/nosuchmap.bsp")
+    );
+    assert!(
+        lines.get(1).is_some_and(|reason| reason.contains("is in none of the folders")),
+        "{lines:?}"
+    );
+}

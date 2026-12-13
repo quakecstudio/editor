@@ -671,3 +671,25 @@ console's (CON), and is not part of this section.
 | `FRAMETIME_BOUNDS` | 0.001 to 0.1 | `WinQuake/host.c`, `Host_FilterTime` |
 | `MAXFPS_BOUNDS` | 10 to 1000 | `Quake/host.c`, `Host_FilterTime`: "`CLAMP (10.f, host_maxfps.value, 1000.f)`" |
 | `MAXFPS_PHYSICS` | 72 | `Quake/host.c`, `Max_Fps_f`: "`if (var->value > 72)`" |
+
+## CLIENT-12 A level that does not load
+
+**Source:** `WinQuake/sv_main.c` at `id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d`,
+`SV_SpawnServer`; `WinQuake/host_cmd.c`, `Host_Map_f`. Implemented by `qs-game` (`load.rs`).
+
+### Behaviour
+
+- **CLIENT-12.1** A level that does not load prints id's line, "`sprintf
+  (sv.modelname,"maps/%s.bsp", server);`" then "`Con_Printf ("Couldn't spawn server %s\n",
+  sv.modelname);`", on the console, which the bridge carries as a `console/line` event; the
+  preview host prints the reason on the next line, since id's line says only which map. So it
+  is for `map`, `changelevel` and a level the progs change to alike.
+- **CLIENT-12.2** id's `Host_Map_f` has already run "`CL_Disconnect ();`" and
+  "`Host_ShutdownServer(false);`" when `SV_SpawnServer` fails, and returns "`if (!sv.active)
+  return;`", so the player is left at the console with no level. The preview host has no
+  state without a level (ADR-0004), so it stays on the level it was on, and the console keeps
+  the keys when the command was typed there.
+- **CLIENT-12.3** A file a level needs that the search path does not have is named with the
+  folders and paks the game searched, head first, in the place of a hint at the host's
+  `-basedir`, which a modder playing from the IDE never sets; a search path that does not open
+  is refused in the game filesystem's own words (FS-1, H2-8), never as the name of its error.

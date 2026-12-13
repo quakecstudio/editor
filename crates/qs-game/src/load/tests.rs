@@ -764,3 +764,47 @@ fn each_game_searches_for_its_own_ent_file() {
     assert_eq!(found.text, None, "QuakeWorld reads no .ent file");
     assert!(found.printed.is_empty(), "and tries none");
 }
+
+/// Loads `map` from the command line `words`, answering why it did not.
+fn load_error(words: &[&str], map: &str) -> String {
+    let args = args(words);
+    match args.load_map(
+        map,
+        None,
+        super::Start::New(super::Startup::Bare),
+        (None, None, super::Entry::default()),
+        None,
+    ) {
+        Ok(_) => String::from("loaded"),
+        Err(error) => error.to_string(),
+    }
+}
+
+// spec CLIENT-12.3: a search path that does not open says why in the game filesystem's own
+// words, never as the name of its error (L-187)
+#[test]
+fn a_search_path_that_does_not_open_says_why_in_words() {
+    let root = Root::new("h2-no-mission-pack");
+    root.write("data1/readme.txt", b"");
+    let base = text(&root.0);
+    let words = ["-basedir", &base, "--definition", "hexen2", "--", "-portals"];
+    let expected = Vfs::hexen2(StdFs, &args(&words).engine(), ".")
+        .unwrap_err()
+        .to_string();
+    let said = load_error(&words, "demo1");
+    assert!(said.contains(&expected), "{said}");
+    assert!(!said.contains("Hexen2("), "{said}");
+}
+
+// spec CLIENT-12.3: a file on none of the search path's folders names the folders searched, not
+// the host's -basedir option a modder in the IDE never set (L-188)
+#[test]
+fn a_file_the_search_path_lacks_names_the_folders_searched() {
+    let root = Root::new("no-palette");
+    root.write("id1/readme.txt", b"");
+    let base = text(&root.0);
+    let said = load_error(&["-basedir", &base], "start");
+    assert!(said.contains("gfx/palette.lmp is in none of the folders"), "{said}");
+    assert!(said.contains("id1"), "{said}");
+    assert!(!said.contains("--basedir"), "{said}");
+}

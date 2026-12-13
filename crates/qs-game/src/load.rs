@@ -797,14 +797,14 @@ impl Args {
                 });
                 // CLIENT-10.3: a new game ends a recording, and `record`'s map starts its own.
                 demos.before_level(next.connection, game, client);
-                let mut acted = self.next_level(next, watched, demos.recorder());
+                let mut acted = self.next_level(game, next, watched, demos.recorder());
                 if let Acted::Load(loaded) = &mut acted {
                     loaded.keep_client(client);
                 }
                 Self::loaded_or_stayed(acted, game, (demos, client))
             }
             HostAction::Spawned(next) => {
-                let mut acted = self.next_level(next, None, demos.recorder());
+                let mut acted = self.next_level(game, next, None, demos.recorder());
                 if let Acted::Load(loaded) = &mut acted {
                     loaded.keep_client(client);
                 }
@@ -975,9 +975,11 @@ impl Args {
     }
 
     /// Loads `next`, its spawning watched by `watched`'s breakpoints when given (WORLD-9.7);
-    /// stays on this level when it does not load.
+    /// stays on this level when it does not load, printing why on `game`'s console
+    /// (CLIENT-11.1).
     fn next_level(
         &self,
+        game: &mut Game,
         next: NextLevel,
         watched: Option<Watched>,
         recorder: &mut DemoRecorder,
@@ -996,7 +998,8 @@ impl Args {
         ) {
             Ok(loaded) => Acted::Load(Box::new(loaded)),
             Err(error) => {
-                tracing::warn!(%error, map = next.map, "the next level did not load");
+                game.console_line(&format!("Couldn't spawn server maps/{}.bsp\n", next.map));
+                game.console_line(&format!("{error}\n"));
                 Acted::Stay
             }
         }
@@ -1194,16 +1197,18 @@ impl Args {
                 }
                 qc_progs::Game::Hexen2 => Vfs::hexen2(StdFs, &engine, "."),
             }
-            .map_err(|e| Error::Load(format!("{e:?}")))
+            .map_err(|e| Error::Load(e.to_string()))
         };
         let vfs = open()?;
         let read = |name: &str| -> Result<Vec<u8>, Error> {
             vfs.load(name.as_bytes())
-                .map_err(|e| Error::Load(format!("{name}: {e:?}")))?
+                .map_err(|e| Error::Load(format!("{name}: {e}")))?
                 .map(LoadedFile::into_bytes)
                 .ok_or_else(|| {
+                    let searched: Vec<&str> = vfs.elements().iter().map(Element::name).collect();
                     Error::Load(format!(
-                        "{name} is not on the search path; is --basedir the game root?"
+                        "{name} is in none of the folders and paks the game searches: {}",
+                        searched.join(", ")
                     ))
                 })
         };

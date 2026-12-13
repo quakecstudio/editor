@@ -232,7 +232,7 @@ impl Pics {
     /// [`PlayError::Wad`] when the WAD cannot be read; a lump that is not a picture is
     /// skipped.
     pub fn add_wad(&mut self, wad: &[u8], palette: &Palette) -> Result<(), PlayError> {
-        let wad = Wad::read(wad).map_err(|e| PlayError::Wad(format!("gfx.wad: {e:?}")))?;
+        let wad = Wad::read(wad).map_err(|e| PlayError::Wad(format!("gfx.wad: {e}")))?;
         for lump in wad.lumps() {
             let name = String::from_utf8_lossy(lump.name.as_bytes()).into_owned();
             let Ok(data) = wad.data(lump) else {
@@ -285,7 +285,7 @@ impl Pics {
         bytes: &[u8],
         palette: &Palette,
     ) -> Result<(), PlayError> {
-        let pic = QPic::parse(bytes).map_err(|e| PlayError::Wad(format!("{path}: {e:?}")))?;
+        let pic = QPic::parse(bytes).map_err(|e| PlayError::Wad(format!("{path}: {e}")))?;
         self.add(path, palette.pic_image(&pic));
         Ok(())
     }
@@ -326,7 +326,7 @@ impl Pics {
         bytes: &[u8],
         palette: &Palette,
     ) -> Result<(), PlayError> {
-        let pic = QPic::parse(bytes).map_err(|e| PlayError::Wad(format!("{path}: {e:?}")))?;
+        let pic = QPic::parse(bytes).map_err(|e| PlayError::Wad(format!("{path}: {e}")))?;
         let pixels: Vec<u8> = pic
             .pixels
             .iter()
@@ -377,7 +377,7 @@ impl Pics {
     ///
     /// [`PlayError::Wad`] when the file is not a picture.
     pub fn add_hexen2_bigfont(&mut self, bytes: &[u8], palette: &Palette) -> Result<(), PlayError> {
-        let pic = QPic::parse(bytes).map_err(|e| PlayError::Wad(format!("{BIGFONT}: {e:?}")))?;
+        let pic = QPic::parse(bytes).map_err(|e| PlayError::Wad(format!("{BIGFONT}: {e}")))?;
         let image = palette
             .font_image(pic.pixels, [pic.width, pic.height])
             .ok_or_else(|| PlayError::Wad(format!("{BIGFONT}: bad size.")))?;
