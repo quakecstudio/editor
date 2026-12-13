@@ -1003,33 +1003,34 @@ impl Args {
     }
 
     /// QuakeWorld's game directory for a level's search path (QW-15.2, QW-15.8): a new host's
-    /// last `-game`, run as the server's `gamedir` before the startup text, so a `wait` there
-    /// cannot hold it past the first level's spawn and a configuration's own `gamedir` still
-    /// follows it; a kept host's, as its console last set it. `None` for Quake.
-    fn quake_world_gamedir(
-        &self,
-        host: Option<&HostState>,
-        startup: &mut Vec<u8>,
-    ) -> Option<String> {
+    /// last `-game`, which its startup text runs as the server's `gamedir`
+    /// ([`Self::startup_text`]); a kept host's, as its console last set it. `None` for Quake.
+    fn quake_world_gamedir(&self, host: Option<&HostState>) -> Option<String> {
         match self.definition {
             qc_progs::Game::QuakeWorld => {}
             qc_progs::Game::Quake | qc_progs::Game::Hexen2 => return None,
         }
-        if let Some(host) = host {
-            return host.quake_world_gamedir().map(str::to_owned);
+        match host {
+            Some(host) => host.quake_world_gamedir().map(str::to_owned),
+            None => self.game.last().cloned(),
         }
-        let game = self.game.last()?;
-        startup.splice(0..0, format!("gamedir \"{game}\"\n").into_bytes());
-        Some(game.clone())
     }
 
-    /// QuakeWorld's `Host_Init`'s "`Cbuf_AddText ("cl_warncmd 1\n");`" after a new host's
-    /// startup text, so its console warns of what it cannot run from then on (QW-15.11); a
-    /// kept host's setting stands, and Quake has none.
-    fn warn_after_startup(&self, host: Option<&HostState>, startup: &mut Vec<u8>) {
-        match self.definition {
-            qc_progs::Game::QuakeWorld if host.is_none() => startup.extend_from_slice(WARNCMD_ON),
-            qc_progs::Game::QuakeWorld | qc_progs::Game::Quake | qc_progs::Game::Hexen2 => {}
+    /// The text a host runs before its first level's settings are read: a new QuakeWorld
+    /// host's around its `startup` (QW-15.8, QW-15.11), with `gamedir` its game directory;
+    /// `startup` as it is for a kept host, whose settings stand, and for Quake.
+    fn startup_text(
+        &self,
+        host: Option<&HostState>,
+        gamedir: Option<&str>,
+        startup: Vec<u8>,
+    ) -> Vec<u8> {
+        match (self.definition, host) {
+            (qc_progs::Game::QuakeWorld, None) => {
+                qs_sim::LoadOptions::quake_world_startup(gamedir, &startup)
+            }
+            (qc_progs::Game::QuakeWorld, Some(_))
+            | (qc_progs::Game::Quake | qc_progs::Game::Hexen2, _) => startup,
         }
     }
 
@@ -1167,7 +1168,7 @@ impl Args {
         let look = self.drawn_look();
         let gamma = self.gamma.unwrap_or_else(|| look.gamma());
         let ends_on_stop = host.ends_on_stop();
-        let (mut host, mut startup) = host.host_and_startup(self.definition);
+        let (mut host, startup) = host.host_and_startup(self.definition);
         // H2-16.4: a level the hub kept is read before its map spawns, at the skill it was
         // left at.
         let kept_level = match (&entry.arrival, host.as_ref()) {
@@ -1181,8 +1182,8 @@ impl Args {
         if let (Some(level), Some(host)) = (&kept_level, host.as_mut()) {
             host.set_skill(level.skill);
         }
-        let gamedir = self.quake_world_gamedir(host.as_ref(), &mut startup);
-        self.warn_after_startup(host.as_ref(), &mut startup);
+        let gamedir = self.quake_world_gamedir(host.as_ref());
+        let startup = self.startup_text(host.as_ref(), gamedir.as_deref(), startup);
         // QW-15.1: QuakeWorld's search path, `id1`, `qw` and the gamedir; H2-8: Hexen II's,
         // `data1` and the mission pack; else Quake's.
         let open = || -> Result<Vfs<StdFs>, Error> {
@@ -1901,9 +1902,6 @@ pub(crate) enum Opening {
     /// No level: its map is read for the client and the renderer, never spawned.
     Menu,
 }
-
-/// What QuakeWorld's `Host_Init` adds after its startup text (QW-15.11).
-const WARNCMD_ON: &[u8] = b"\ncl_warncmd 1\n";
 
 /// Whether a new host runs its game's startup script before its first map's settings are read
 /// (INPUT-3.7, H2-26.1).

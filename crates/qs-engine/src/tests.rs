@@ -151,7 +151,7 @@ fn run_root_links_are_repaired() {
             .is_err_and(|error| std::error::Error::source(error).is_some())
     );
     assert!(real.join("kept").is_dir(), "a real folder is never removed");
-    for bad in ["", ".", "..", "a/b", "c:d"] {
+    for bad in ["", ".", "..", "a/b", "c:d", "e\"f"] {
         assert!(
             matches!(
                 prepare_run_root(&project, Flavour::Original, &again, bad, None),

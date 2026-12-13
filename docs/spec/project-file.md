@@ -283,6 +283,14 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
   line map left there by another program is removed. A `mod` that is the game's own folder,
   `id1` or `data1` in any letter case, is refused with a message saying to give the mod a
   folder of its own with `[project] mod`.
+- **PRJ-3.12** `project.export` puts one program under each file name: where several modules
+  build a file of the same name, as alternative builds of one source do, it takes the module
+  its `module` parameter names, else the module chosen for Play (`project.choose_module`) while
+  the project still has it, else the first of them declared. It builds only the modules it
+  takes, so one left out neither writes over their programs nor stops the export with its
+  errors; the game the mod needs is theirs (ADR-0008); and it answers them in the order
+  declared. A `module` the project does not have is refused before anything builds, naming its
+  modules.
 
 ### Constants
 

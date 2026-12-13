@@ -124,10 +124,21 @@ impl<L: Loader> Workbench<L> {
         if let Some(name) = only {
             self.known_module(name)?;
         }
+        self.build_where(|name| only.is_none_or(|only| only == name))
+    }
+
+    /// [`Self::build`], of the modules whose names `wanted` takes alone, in the order declared.
+    pub(crate) fn build_where(
+        &mut self,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Result<Vec<ModuleBuilt>, WorkbenchError> {
+        if self.root.is_none() {
+            return Err(WorkbenchError::NoProject);
+        }
         let mut built = Vec::new();
         let mut server = None;
         for module in self.host.project_modules() {
-            if only.is_some_and(|name| name != module.name) {
+            if !wanted(module.name) {
                 continue;
             }
             let kind = module.kind;

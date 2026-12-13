@@ -75,7 +75,8 @@ impl RunRoot {
 /// Why a run root could not be made.
 #[derive(Debug)]
 pub enum RunRootError {
-    /// The mod's name is not a single folder name.
+    /// The mod's name is not a single folder name, or has a `"`, which no console line can
+    /// name.
     BadModName(String),
     /// The mod's name is the game's own folder's, `id1` or Hexen II's `data1`, in some letter
     /// case, which the run root links to the install.
@@ -110,7 +111,11 @@ pub enum RunRootError {
 impl fmt::Display for RunRootError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::BadModName(name) => write!(f, "{name:?} is not a single folder name"),
+            Self::BadModName(name) => write!(
+                f,
+                "{name:?} is not a single folder name without a double quote, as the game names \
+                 its folders"
+            ),
             Self::ModIsBaseGame { name, base_game } => write!(
                 f,
                 "the project's mod {name:?} is the game's own folder, {base_game}: give the mod \
@@ -177,7 +182,9 @@ pub fn prepare_run_root(
     let plain = !mod_name.is_empty()
         && mod_name != "."
         && mod_name != ".."
-        && !mod_name.contains(['/', '\\', ':']);
+        // A `"` ends a quoted word of the console, so no `gamedir` line could name the folder
+        // (QW-15.3).
+        && !mod_name.contains(['/', '\\', ':', '"']);
     if !plain {
         return Err(RunRootError::BadModName(mod_name.to_owned()));
     }

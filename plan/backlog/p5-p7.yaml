@@ -5907,3 +5907,27 @@ groups:
     - The test passes after the fix
     verify:
     - The regression test runs in cargo xtask ci
+  - key: L-181
+    title: A QuakeWorld scenario's player never enters the game
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:bug
+    size: M
+    reqs:
+    - AGT-10
+    - QA-4
+    summary: |
+      A scenario with no sign-on schedule signs its client on with Quake's commands, `prespawn`, the name, `spawn` and `begin` in frames 2 to 4 (`Scenario::play` in `crates/qs-sim/src/scenario.rs`). A QuakeWorld server needs QuakeWorld's sign-on, `getchallenge`, `connect`, `new`, `soundlist`, `modellist`, `prespawn` and `spawn` with the counts and checksum the server sends back, then `begin` (QW-8.5), which only `cargo xtask sim-diff` gives a scenario, from qwsv's recorded schedule. So `scenario.run` and `project.test` on a QuakeWorld module (the QuakeWorld codebase, Team Fortress 2.82's `quakeworld`) never bring the player in: `expect field player classname == "player"` finds "" after 40 frames.
+
+      Found in play testing before the next release, round 5, while fixing L-179.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of fix/1366-scenario-game-and-export (quakec-ide 2026.12.1)
+    deliverable:
+    - a QuakeWorld scenario's clients sign on as QuakeWorld's client does, answering what the server sends, so the player is in the game as a Quake scenario's is
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci

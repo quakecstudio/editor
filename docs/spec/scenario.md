@@ -99,3 +99,10 @@ step.
   have that game's header CRC (PROGS-3.2, QW-1.2, H2-1.1); a Hexen II map is read as Hexen II's
   BSP29 (H2-10.1) and Hexen II's `strings.txt` is loaded, failing without one (H2-6.1). `cargo
   xtask scenario` takes the game as `--game`, Quake by default.
+- **SCN-2.10** A scenario reads its game's search path as the preview reads it: QuakeWorld's
+  (QW-15.1), with the last `-game` folder as the game directory; Hexen II's (H2-8); FS-1's for
+  Quake. A QuakeWorld scenario's host runs a new host's startup text as the preview's does,
+  `gamedir` with that folder before the map, so the serverinfo's `*gamedir` names it (QW-15.3,
+  QW-15.8), then `cl_warncmd 1` (QW-15.11), with the first `-basedir` its `com_basedir`, as the
+  search path reads it. A search path that does not open fails with its own message, such as
+  H2-8.7's `Unable to find a proper Hexen II installation`.
