@@ -189,7 +189,7 @@ A command that answers a question is read by a panel, the agent or MCP. A comman
 | `git.create_branch` | needs a value | Creates a branch at the current commit and checks it out, as git switch -c does. |
 | `git.diff` | needs a value | Lists the hunks of a file's unstaged or staged changes. |
 | `git.head_text` | needs a value | Gives a file's text at HEAD, which the editor marks its changes against; none for a file HEAD does not have. |
-| `git.log` | needs a value | Lists the commits that changed a file, the newest first, following renames. |
+| `git.log` | needs a value | Lists the commits that changed a file, the newest first, following renames; with no file, the project's whole history. |
 | `git.resolve` | needs a value | Resolves one of a file's merge conflicts by keeping our side, theirs or both, and saves the file. |
 | `git.stage` | needs a value | Stages a file, or one hunk of its unstaged changes. |
 | `git.status` | answers a question | Lists the project repository's branch and changed files, staged and not, as git status does; none when the project is not in a git repository. |
