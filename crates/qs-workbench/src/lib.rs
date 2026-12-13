@@ -929,6 +929,13 @@ pub enum WorkbenchError {
         /// The file.
         path: PathBuf,
     },
+    /// A change proposed to a file outside the open project's directory (L-169).
+    OutsideProject {
+        /// The file.
+        path: PathBuf,
+        /// The project's directory.
+        root: PathBuf,
+    },
     /// A line and column the file does not have.
     Outside {
         /// The file.
@@ -1107,6 +1114,12 @@ impl fmt::Display for WorkbenchError {
                 "{}: give the place as an offset, or as a line and a column",
                 path.display()
             ),
+            Self::OutsideProject { path, root } => write!(
+                f,
+                "{} is outside the project, {}: only the project's files are changed",
+                path.display(),
+                root.display()
+            ),
             Self::Outside {
                 path,
                 location,
@@ -1229,6 +1242,7 @@ impl Error for WorkbenchError {
             | Self::Offset { .. }
             | Self::Place { .. }
             | Self::Outside { .. }
+            | Self::OutsideProject { .. }
             | Self::Reversed { .. }
             | Self::NoMap
             | Self::NotBuilt => None,

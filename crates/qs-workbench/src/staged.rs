@@ -263,8 +263,9 @@ impl<L: Loader> Workbench<L> {
     ///
     /// # Errors
     ///
-    /// [`WorkbenchError::Project`] when a project file's proposed text does not open; the
-    /// files before it in path order stay staged.
+    /// [`WorkbenchError::OutsideProject`], staging nothing, when a file lies outside the open
+    /// project's directory; [`WorkbenchError::Project`] when a project file's proposed text does
+    /// not open, the files before it in path order staying staged.
     pub fn stage(
         &mut self,
         files: Vec<(PathBuf, Vec<u8>)>,
@@ -272,6 +273,15 @@ impl<L: Loader> Workbench<L> {
         let mut sorted: BTreeMap<PathBuf, Vec<u8>> = BTreeMap::new();
         for (path, text) in files {
             sorted.insert(normalize(&path), text);
+        }
+        // L-169: a change is the project's files' only, nothing staged when one is not.
+        if let Some(root) = self.root()
+            && let Some(outside) = sorted.keys().find(|path| !qs_paths::lies_under(path, root))
+        {
+            return Err(WorkbenchError::OutsideProject {
+                path: outside.clone(),
+                root: root.to_path_buf(),
+            });
         }
         for (path, text) in sorted {
             let (before, had_text) = match self.staged.files.remove(&path) {

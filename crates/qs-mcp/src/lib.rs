@@ -62,6 +62,8 @@ pub struct Tool {
 
 /// The prefix of the map's commands.
 const MAP_COMMANDS: &str = "map.";
+/// The workbench's command that names the open project's directory, as `root`.
+const PROJECT_INFO: &str = "project.info";
 /// The workbench's command that names the open map's file.
 const INSPECT_MAP: &str = "map.list_entities";
 /// The workbench's command that opens a map in place of the open one.
@@ -262,6 +264,16 @@ pub trait Commands {
     ///
     /// The command's failure, or the connection's ([`ToolError`]).
     fn run(&mut self, id: &str, arguments: Value) -> Result<Value, ToolError>;
+
+    /// The directory of the project the session has open now, which may not be the one the
+    /// server started on: the app's, over `--connect`, or one `project.open` opened (L-169).
+    /// `None` with no project open.
+    fn project(&mut self) -> Option<PathBuf> {
+        let info = self
+            .run(PROJECT_INFO, Value::Object(serde_json::Map::new()))
+            .ok()?;
+        info.get("root").and_then(Value::as_str).map(PathBuf::from)
+    }
 }
 
 impl<C: Preconditions + 'static> Commands for Session<C> {
@@ -372,7 +384,7 @@ impl Server {
                 return;
             }
             while let Ok(job) = inbox.recv() {
-                let result = match job.tool.run_tool(&mut session, job.arguments, &shared) {
+                let result = match shared.call(&mut session, &job.tool, job.arguments) {
                     Ok(output) => tool_result(output),
                     Err(why) => tool_error(&why.to_string()),
                 };
@@ -465,10 +477,33 @@ impl Server {
         })
     }
 
+}
+
+impl ServerSettings {
+    /// Runs `tool` on `session` with `arguments`, each relative path in them taken from the
+    /// project the session has open, else the one the server started on (L-169), and every
+    /// path held to the roots.
+    fn call<K: Commands>(
+        &self,
+        session: &mut K,
+        tool: &Tool,
+        mut arguments: Value,
+    ) -> Result<Value, ToolError> {
+        let project = session.project().unwrap_or_else(|| self.project.clone());
+        absolute_paths(&mut arguments, &project);
+        self.check_roots(&project, tool, &arguments)?;
+        tool.run_tool(session, arguments, self)
+    }
+
     /// Whether every path `arguments` names lies under a root the tool may use, and, for a
-    /// tool that writes, the project too.
-    fn check_roots(&self, tool: &Tool, arguments: &Value) -> Result<(), ToolError> {
-        let settings = &self.settings;
+    /// tool that writes, `project`, the session's, too.
+    fn check_roots(
+        &self,
+        project: &Path,
+        tool: &Tool,
+        arguments: &Value,
+    ) -> Result<(), ToolError> {
+        let settings = self;
         if tool.access == Access::Write && settings.write.is_empty() {
             return Err(ToolError::ReadOnly { tool: tool.clone() });
         }
@@ -480,7 +515,7 @@ impl Server {
         };
         let mut paths = Vec::new();
         collect_paths(arguments, &mut paths);
-        let project = lexical(&settings.project);
+        let project = lexical(project);
         if tool.access == Access::Write
             && !settings.write.iter().any(|root| lies_under(&project, root))
         {
@@ -531,11 +566,7 @@ impl ServerHandler for Server {
             .map(|(tool, _)| tool.clone())
             .find(|tool| *tool.id == name)
             .ok_or_else(|| ErrorData::invalid_params(format!("Unknown tool: {name}"), None))?;
-        let mut arguments = Value::Object(request.arguments.unwrap_or_default());
-        absolute_paths(&mut arguments, &self.settings.project);
-        if let Err(why) = self.check_roots(&tool, &arguments) {
-            return Ok(tool_error(&why.to_string()).into());
-        }
+        let arguments = Value::Object(request.arguments.unwrap_or_default());
         let (reply, answer) = oneshot::channel();
         let job = Job {
             tool,

@@ -407,7 +407,8 @@ fn a_connected_server_runs_in_the_apps_session() {
     };
     let host = Host::listen(&socket, || {}).unwrap();
     let open = root.clone();
-    // The app's thread: its session, answering the server's list and its three calls.
+    // The app's thread: its session, answering the server's list and its three calls, each
+    // after the question of which project it has open.
     let app = std::thread::spawn(move || {
         let mut registry = Registry::new();
         register(&mut registry).unwrap();
@@ -415,7 +416,7 @@ fn a_connected_server_runs_in_the_apps_session() {
         session
             .execute("project.open", json!({ "path": open }))
             .unwrap();
-        for _ in 0..4 {
+        for _ in 0..7 {
             assert!(host.answer_next(&mut session));
         }
         session.execute("edit.staged", json!({})).unwrap()
@@ -946,8 +947,9 @@ fn a_map_outside_the_write_roots_is_not_written() {
         session
             .execute("map.open", json!({ "path": opened }))
             .unwrap();
-        // The list, then the inspect before the edit and the one before the undo.
-        for _ in 0..3 {
+        // The list, then for each call the project it has open, and the inspect before the
+        // edit and the one before the undo.
+        for _ in 0..5 {
             assert!(host.answer_next(&mut session));
         }
         session.execute("map.staged_hunks", json!({})).unwrap()
@@ -1003,7 +1005,8 @@ fn a_connected_refusal_names_the_tool_called() {
     };
     let host = Host::listen(&socket, || {}).unwrap();
     let open = root.clone();
-    // The app: its project open, no map; it answers the list, the inspect and the tool.
+    // The app: its project open, no map; it answers the list, the project it has open, the
+    // inspect and the tool.
     let app = std::thread::spawn(move || {
         let mut registry = Registry::new();
         register(&mut registry).unwrap();
@@ -1011,7 +1014,7 @@ fn a_connected_refusal_names_the_tool_called() {
         session
             .execute("project.open", json!({ "path": open }))
             .unwrap();
-        for _ in 0..3 {
+        for _ in 0..4 {
             assert!(host.answer_next(&mut session));
         }
     });
@@ -1107,4 +1110,68 @@ fn the_instructions_name_every_kind_of_tool() {
             "the instructions do not name {kind}.*"
         );
     }
+}
+
+// No spec statement: L-169: connected to an app that has another project open than the one the
+// server started on, a relative path is the app's project's; a change outside the roots, there
+// the started project's alone, is refused
+#[test]
+fn a_relative_path_is_the_apps_open_project() {
+    let started = project("connected-started", "void() started = {};\n");
+    let theirs = project("connected-theirs", "void() theirs = {};\n");
+    let socket = if cfg!(windows) {
+        PathBuf::from(format!(
+            r"\\.\pipe\qs-mcp-connected-theirs-{}",
+            std::process::id()
+        ))
+    } else {
+        started.join("app.sock")
+    };
+    let host = Host::listen(&socket, || {}).unwrap();
+    let open = theirs.clone();
+    // The list, then for each of the two calls the project it has open, and the read.
+    let app = std::thread::spawn(move || {
+        let mut registry = Registry::new();
+        register(&mut registry).unwrap();
+        let mut session = Session::new(Workbench::new(FsLoader, Config::default()), registry);
+        session
+            .execute("project.open", json!({ "path": open }))
+            .unwrap();
+        for _ in 0..4 {
+            assert!(host.answer_next(&mut session));
+        }
+        session.execute("edit.staged", json!({})).unwrap()
+    });
+    let settings = ServerSettings {
+        project: started.clone(),
+        read: vec![started.clone(), theirs],
+        write: vec![started],
+        name: "quakec-ide".to_owned(),
+        version: "0".to_owned(),
+    };
+    let connected = Server::start(
+        move || Connected::connect(&socket).map_err(|e| e.to_string()),
+        settings,
+    )
+    .unwrap();
+    let [init, initialized] = opening("2025-11-25");
+    let answers = exchange(
+        connected,
+        &[
+            init,
+            initialized,
+            call(1, "file.read", &json!({ "path": "world.qc" })),
+            call(
+                2,
+                "edit.stage_change",
+                &json!({ "files": [{ "path": "world.qc", "text": "void() x = {};\n" }] }),
+            ),
+        ],
+    );
+    let read = answers["1"]["result"].to_string();
+    assert!(read.contains("theirs"), "{read}");
+    let refused = &answers["2"]["result"];
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(refused.to_string().contains("outside the roots"), "{refused}");
+    assert_eq!(app.join().unwrap(), json!([]));
 }
