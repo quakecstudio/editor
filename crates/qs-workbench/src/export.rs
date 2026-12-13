@@ -218,17 +218,20 @@ impl<L: qc_project::Loader> Workbench<L> {
             .ok_or(ExportError::Workbench(WorkbenchError::NoProject))?;
         let root = info.root;
         let build = root.join("build");
+        // PRJ-3.11: the zip's folder is the project's mod, the folder Play runs, whatever
+        // folder under `build` each module writes its program to.
+        let mod_name = self
+            .host
+            .project_mod()
+            .map(str::to_owned)
+            .ok_or(ExportError::Workbench(WorkbenchError::NoProject))?;
         let mut programs = Vec::new();
-        let mut mod_name = None;
         for module in &built {
-            let folder = module
+            module
                 .output
                 .parent()
                 .filter(|folder| folder.parent() == Some(build.as_path()))
-                .and_then(|folder| folder.file_name())
-                .and_then(|name| name.to_str())
                 .ok_or_else(|| ExportError::OutsideBuild(module.output.clone()))?;
-            mod_name.get_or_insert_with(|| folder.to_owned());
             let file = module
                 .output
                 .file_name()
@@ -240,9 +243,8 @@ impl<L: qc_project::Loader> Workbench<L> {
                 from: module.output.clone(),
             });
         }
-        let mod_name = mod_name.ok_or(ExportError::NotBuilt(Vec::new()))?;
-        // MODF-3.2: the mod's `descript.ion` and `bindlist.lst`, which the build wrote beside
-        // its programs, when the project gives them.
+        // MODF-3.2: the mod's `descript.ion` and `bindlist.lst`, which the build wrote into the
+        // mod's folder (MODF-3.4), when the project gives them.
         let texts = ModFileTexts(self.host.project_mod_files());
         let folder = build.join(&mod_name);
         for (name, given) in [

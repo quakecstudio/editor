@@ -457,3 +457,32 @@ fn a_map_built_from_the_projects_source_has_a_known_license() {
     );
     assert_eq!(exported.unknown_license, ["maps/found.bsp"]);
 }
+
+// spec PRJ-3.11: the zip's folder is the project's mod, the folder Play runs, even when the
+// server module writes its program to a folder of its own under build
+#[test]
+fn the_zip_is_named_after_the_projects_mod() {
+    let root = project(
+        "ownfolder",
+        &ProjectSpec {
+            files: vec![(
+                "quakec.toml",
+                b"[project]\nname = \"m\"\nmod = \"named\"\ntitle = \"Named\"\n\n\
+                  [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+                  output = \"build/custom/progs.dat\"\n"
+                    .to_vec(),
+            )],
+            ..ProjectSpec::default()
+        },
+    );
+    let exported = export(&root, &ExportParams::default()).unwrap();
+    assert_eq!(exported.mod_name, "named");
+    assert_eq!(exported.path, root.join("build/named.zip"));
+    for member in ["named/progs.dat", "named/descript.ion"] {
+        assert!(
+            exported.files.contains(&member.to_owned()),
+            "{member} in {:?}",
+            exported.files
+        );
+    }
+}
