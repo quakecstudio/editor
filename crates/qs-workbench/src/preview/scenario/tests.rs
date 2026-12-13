@@ -16,6 +16,7 @@ use super::{ScenarioRunError, image_path};
 use crate::full_build::tests::compiled_room;
 use crate::preview::{Preview, PreviewConfig, PreviewError};
 use crate::vm_run::tests::system_defs_of;
+use crate::vm_run::tests::system_defs;
 use crate::{Config, Workbench};
 
 /// A fresh directory for the test `name`.
@@ -92,7 +93,7 @@ fn a_scenario_plays_a_map_the_project_compiled() {
     let mut loader = MemoryLoader::new();
     for (name, text) in [
         ("progs.src", "progs.dat\nworld.qc\n"),
-        ("world.qc", "void() worldspawn = {};\n"),
+        ("world.qc", &world()),
     ] {
         loader.insert(root.join(name), text.as_bytes().to_vec());
     }
@@ -304,4 +305,10 @@ fn a_hosts_words_are_read_as_the_search_path_reads_them() {
     }
     let none = super::GameWords::of(&[], Game::QuakeWorld);
     assert_eq!((none.gamedir, none.basedir), (None, "."));
+}
+
+/// A `worldspawn` that does nothing after Quake's system definitions, which a program needs to
+/// be played (PRJ-3.19).
+fn world() -> String {
+    format!("{}void() worldspawn = {{}};\n", system_defs())
 }

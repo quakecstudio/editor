@@ -285,12 +285,9 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
 - **PRJ-3.9** **Withdrawn** (L-182): it took a module's game from the project's `game` before
   anything else, so a project of Quake and QuakeWorld modules could not state each one's.
   Replaced by PRJ-3.15.
-- **PRJ-3.10** A built program whose header CRC names another game's system definitions than its
-  module's game (PRJ-3.15) is not played: Play, `project.test`, `scenario.run` and `vm.run`
-  refuse it with a message naming the program, both games and the two ways to agree them (build
-  with the game's system definitions, or name the program's game in `quakec.toml`), never
-  playing the base game's own program in its place. A CRC no game's definitions have is the
-  engine's to refuse (PROGS-15.8). Replaces PRJ-3.8.
+- **PRJ-3.10** **Withdrawn** (L-186): it left a program whose header CRC no game's definitions
+  have to the engine, whose refusal speaks of `progdefs.h` to a modder who wrote no code yet.
+  Replaced by PRJ-3.19.
 - **PRJ-3.11** Play and `project.test`'s scenarios play the program from the folder the
   project's `mod` names (PRJ-2.3), `build/<mod>/`, which the run root links as the game's folder
   (ADR-0008): a module's program built elsewhere, as its own `output` puts it, is copied there
@@ -356,6 +353,15 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
 - **PRJ-3.18** `project.export` takes each module's program as Play plays it (PRJ-3.11): one
   built in the mod's folder under its own name, one built anywhere else under the file name its
   game's server loads first (QW-1.1), so whatever Play plays exports.
+- **PRJ-3.19** A built program whose header CRC names another game's system definitions than its
+  module's game (PRJ-3.15) is not played: Play, `project.test`, `scenario.run` and `vm.run`
+  refuse it with a message naming the program, both games and the two ways to agree them (build
+  with the game's system definitions, or name the program's game in `quakec.toml`), never
+  playing the base game's own program in its place. A program whose CRC no game's definitions
+  have, as the empty QuakeWorld and Hexen II projects build (PRJ-2.24), is refused by the four
+  before the host starts, naming the game and its definitions file to put first in `progs.src`:
+  `defs.qc` for Quake and QuakeWorld, `global.hc` and `entity.hc` for Hexen II. A file that does
+  not read as a program is the engine's to refuse (PROGS-15). Replaces PRJ-3.10.
 
 ### Constants
 

@@ -263,9 +263,28 @@ impl Template {
             Self::Rerelease | Self::Hipnotic | Self::Rogue | Self::Mg1 | Self::Mg3 | Self::Ctf => {
                 "dialect = \"fteqcc\"\ntarget = \"rerelease\"\n"
             }
-            Self::QuakeWorld | Self::Hexen2 => "",
+            Self::QuakeWorld => "",
+            // H2-1.1: Hexen II's engine loads a program built in its own format, whose header
+            // carries Hexen II's CRC (FTE-24.6), as FTEQCC's `-Thexen2` writes it.
+            Self::Hexen2 => "dialect = \"fteqcc\"\n",
         };
         format!("{base}{dialect_and_target}game = \"{}\"\n", self.game())
+    }
+
+    /// The `quakec.toml` lines of its module after its source: Hexen II's format for the empty
+    /// Hexen II project (FTE-24.4), nothing for the others.
+    const fn module_lines(self) -> &'static str {
+        match self {
+            Self::Hexen2 => "options = [\"-Thexen2\"]\n",
+            Self::Id1
+            | Self::Rerelease
+            | Self::Hipnotic
+            | Self::Rogue
+            | Self::Mg1
+            | Self::Mg3
+            | Self::Ctf
+            | Self::QuakeWorld => "",
+        }
     }
 
     /// The sample tests, `tests.qc` and `tests/start.scenario`: `anglemod`, which every
@@ -404,8 +423,9 @@ impl Template {
         }
         let toml = format!(
             "[project]\nname = \"{name}\"\n{lines}\n\
-             [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n{MOD_FILES_EXAMPLE}",
-            lines = self.project_lines()
+             [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n{module}{MOD_FILES_EXAMPLE}",
+            lines = self.project_lines(),
+            module = self.module_lines()
         );
         write(dir, "quakec.toml", toml.as_bytes(), &mut files)?;
         write(
@@ -731,7 +751,9 @@ impl<C: 'static> Command<C> for NewProject {
     const ID: &'static str = NEW_PROJECT;
     const SUMMARY: &'static str = "Makes a new project from a starter template, id's QuakeC \
         1.01, the rerelease's or that of one of the rerelease's add-ons, with quakec.toml, a \
-        sample test and the GPLv2 notices; it builds and plays at once.";
+        sample test and the GPLv2 notices, which builds and plays at once; or an empty \
+        QuakeWorld or Hexen II project, which plays once its progs.src lists the game's system \
+        definitions first: QuakeWorld's defs.qc, Hexen II's global.hc and entity.hc.";
     type Params = NewProjectParams;
     type Output = Created;
     type Error = TemplateError;

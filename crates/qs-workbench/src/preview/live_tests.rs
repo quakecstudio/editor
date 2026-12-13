@@ -522,7 +522,7 @@ fn a_play_starts_the_game_in_the_apps_own_window_when_it_shows_it() {
     let project = dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("progs.src"), "progs.dat\nworld.qc\n").unwrap();
-    std::fs::write(project.join("world.qc"), "void() worldspawn = {};\n").unwrap();
+    std::fs::write(project.join("world.qc"), &world()).unwrap();
     // A folder holding id1/pak0.pak is a game (FS-6.1).
     let game = dir.join("game");
     std::fs::create_dir_all(game.join("id1")).unwrap();
@@ -741,7 +741,7 @@ fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
     let project = dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("progs.src"), "progs.dat\nworld.qc\n").unwrap();
-    std::fs::write(project.join("world.qc"), "void() worldspawn = {};\n").unwrap();
+    std::fs::write(project.join("world.qc"), &world()).unwrap();
     let game = dir.join("game");
     std::fs::create_dir_all(game.join("id1")).unwrap();
     std::fs::write(game.join("id1/pak0.pak"), b"PACK").unwrap();
@@ -818,7 +818,7 @@ fn a_reload_measures_from_the_save_once() {
     let dir = std::env::temp_dir().join(format!("qs-wb-saved-at-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("progs.src"), "progs.dat\nmain.qc\n").unwrap();
-    std::fs::write(dir.join("main.qc"), "void() worldspawn = {};\n").unwrap();
+    std::fs::write(dir.join("main.qc"), &world()).unwrap();
     let mut workbench = Workbench::new(FsLoader, crate::Config::default());
     workbench.open_project(&dir).unwrap();
     assert!(workbench.take_saved_at().is_none());
@@ -837,7 +837,8 @@ fn a_precached_file_the_game_lacks_is_warned_and_named_when_play_fails() {
     let _gone = std::fs::remove_dir_all(&dir);
     let project = dir.join("project");
     std::fs::create_dir_all(project.join("progs")).unwrap();
-    std::fs::write(project.join("progs.src"), "progs.dat\nworld.qc\n").unwrap();
+    std::fs::write(project.join("progs.src"), "progs.dat\ndefs.qc\nworld.qc\n").unwrap();
+    std::fs::write(project.join("defs.qc"), system_defs()).unwrap();
     let world = |models: &str| {
         format!(
             "void(string s) precache_model = #20;\nvoid(string s) precache_sound = #19;\n\
@@ -1127,7 +1128,7 @@ fn each_module_plays_its_own_game_from_the_mods_folder() {
     let project = hexen.join("project");
     std::fs::remove_file(project.join("world.qc")).unwrap();
     std::fs::write(project.join("progs.src"), "progs.dat\nworld.hc\n").unwrap();
-    std::fs::write(project.join("world.hc"), "void() worldspawn = {};\n").unwrap();
+    std::fs::write(project.join("world.hc"), &world()).unwrap();
     let mut workbench = Workbench::new(FsLoader, Config::default());
     workbench.open_project(&project).unwrap();
     assert_eq!(
@@ -1139,8 +1140,9 @@ fn each_module_plays_its_own_game_from_the_mods_folder() {
     assert_eq!(info.modules[0].engine, "hexen2");
 }
 
-// spec PRJ-3.10, PRJ-2.24: a program built with Quake's definitions in a project that states
-// QuakeWorld is refused, naming both games, and nothing is started
+// spec PRJ-3.19, PRJ-2.24: a program built with Quake's definitions in a project that states
+// QuakeWorld is refused, naming both games, and nothing is started; one with no game's
+// definitions is refused naming the game's definitions file
 #[test]
 fn a_program_built_for_another_game_is_not_played() {
     let quake = system_defs();
@@ -1165,6 +1167,21 @@ fn a_program_built_for_another_game_is_not_played() {
     );
     assert!(text.contains("game = \"quake\""), "{text}");
     assert!(spec.is_none(), "no game was started");
+
+    for (game, file) in [("quakeworld", "defs.qc"), ("hexen2", "global.hc and entity.hc")] {
+        let base = if game == "hexen2" { "data1" } else { "id1" };
+        let dir = game_project(&format!("empty-{game}"), "", "progs.dat", Some(game), base);
+        let (played, spec) = play_project(&dir);
+        let error = played.unwrap_err();
+        assert!(
+            matches!(&error, PreviewError::NoSystemDefinitions { .. }),
+            "{error}"
+        );
+        let text = error.to_string();
+        assert!(text.contains(&format!("{file} first in progs.src")), "{text}");
+        assert!(!text.contains("progdefs.h"), "{text}");
+        assert!(spec.is_none(), "no game was started");
+    }
 }
 
 // spec PRJ-3.15, H2-9.1: a Hexen II project plays as Hexen II over a folder with data1, linked as
@@ -1173,7 +1190,19 @@ fn a_program_built_for_another_game_is_not_played() {
 // project then plays over a Hexen II install found on the machine, or says none was found
 #[test]
 fn a_hexen2_project_plays_over_data1() {
-    let dir = game_project("h2", "", "progs.dat", Some("hexen2"), "data1");
+    let h2 = system_defs_of(SystemDefs::HEXEN2_V112);
+    // PRJ-3.19: built in Hexen II's format, as the empty Hexen II starter is, so its CRC is
+    // Hexen II's.
+    let hexen2_format = |dir: &Path| {
+        std::fs::write(
+            dir.join("project/quakec.toml"),
+            "[project]\ndialect = \"fteqcc\"\ngame = \"hexen2\"\n\n[[module]]\nkind = \"ssqc\"\n\
+             src = \"progs.src\"\noptions = [\"-Thexen2\"]\n",
+        )
+        .unwrap();
+    };
+    let dir = game_project("h2", &h2, "progs.dat", Some("hexen2"), "data1");
+    hexen2_format(&dir);
     let (played, spec) = play_project(&dir);
     played.unwrap();
     let spec = spec.unwrap();
@@ -1181,7 +1210,8 @@ fn a_hexen2_project_plays_over_data1() {
     assert!(spec.run_root.path.join("data1").exists());
     assert!(!spec.run_root.path.join("id1").exists());
 
-    let quake_only = game_project("h2-on-quake", "", "progs.dat", Some("hexen2"), "id1");
+    let quake_only = game_project("h2-on-quake", &h2, "progs.dat", Some("hexen2"), "id1");
+    hexen2_format(&quake_only);
     let (played, spec) = play_project(&quake_only);
     match played {
         Ok(()) => {
@@ -1203,4 +1233,10 @@ fn a_hexen2_project_plays_over_data1() {
             assert!(spec.is_none());
         }
     }
+}
+
+/// A `worldspawn` that does nothing after Quake's system definitions, which a program needs to
+/// be played (PRJ-3.19).
+fn world() -> String {
+    format!("{}void() worldspawn = {{}};\n", system_defs())
 }

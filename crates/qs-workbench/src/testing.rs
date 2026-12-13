@@ -268,7 +268,7 @@ impl<L: Loader> Workbench<L> {
         let progs = built.output.clone();
         let bytes = std::fs::read(&progs)
             .map_err(|e| TestRunError::Progs(format!("{}: {e}", progs.display())))?;
-        // PRJ-3.15, PRJ-3.10: the program read as its module's game, never as another's.
+        // PRJ-3.15, PRJ-3.19: the program read as its module's game, never as another's.
         let game = self.module_game(&built.name);
         refuse_another_game(&progs, game).map_err(|e| TestRunError::Progs(e.to_string()))?;
         let program = Progs::read_with(&bytes, ReadOptions::of(game))

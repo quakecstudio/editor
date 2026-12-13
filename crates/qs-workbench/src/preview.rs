@@ -220,7 +220,15 @@ pub enum PreviewError {
         /// The game looked for.
         title: Title,
     },
-    /// The program built is for another game than the one the project is for (PRJ-3.10).
+    /// The program built declares no game's system definitions, so no engine loads it
+    /// (PRJ-3.19).
+    NoSystemDefinitions {
+        /// The program.
+        program: PathBuf,
+        /// The game the project is for.
+        plays: Game,
+    },
+    /// The program built is for another game than the one the project is for (PRJ-3.19).
     WrongGame {
         /// The program.
         program: PathBuf,
@@ -320,6 +328,22 @@ impl core::fmt::Display for PreviewError {
                 title,
             } => {
                 write!(f, "no {} install was found", title.name())
+            }
+            Self::NoSystemDefinitions { program, plays } => {
+                let file = match plays {
+                    Game::Quake | Game::QuakeWorld => "defs.qc",
+                    Game::Hexen2 => "global.hc and entity.hc",
+                };
+                write!(
+                    f,
+                    "the program does not start with {}'s system definitions, the globals and \
+                     fields its engine reads, so {} cannot load it: put {}'s {file} first in \
+                     progs.src ({})",
+                    plays.title(),
+                    plays.title(),
+                    plays.title(),
+                    program.display()
+                )
             }
             Self::WrongGame {
                 program,
@@ -2096,19 +2120,27 @@ fn base_with<'a>(
 }
 
 /// Refuses the program at `progs` when its header names another game's system definitions than
-/// `plays`, the game the project is for (PRJ-3.10), rather than letting the host load the base
-/// game's program in its place; a program no game's definitions match is the host's to refuse.
+/// `plays`, the game the project is for, rather than letting the host load the base game's
+/// program in its place, and when it names no game's, which no engine loads (PRJ-3.19); a file
+/// that does not read as a program is the host's to refuse.
 pub(crate) fn refuse_another_game(progs: &Path, plays: Game) -> Result<(), PreviewError> {
-    let built_for = std::fs::read(progs)
-        .ok()
-        .and_then(|bytes| Game::of_program(&bytes));
-    match built_for {
+    let Ok(bytes) = std::fs::read(progs) else {
+        return Ok(());
+    };
+    if qc_progs::Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).is_err() {
+        return Ok(());
+    }
+    match Game::of_program(&bytes) {
         Some(built_for) if built_for != plays => Err(PreviewError::WrongGame {
             program: progs.to_path_buf(),
             built_for,
             plays,
         }),
-        Some(_) | None => Ok(()),
+        Some(_) => Ok(()),
+        None => Err(PreviewError::NoSystemDefinitions {
+            program: progs.to_path_buf(),
+            plays,
+        }),
     }
 }
 
