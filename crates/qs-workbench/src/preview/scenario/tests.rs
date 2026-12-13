@@ -131,7 +131,10 @@ fn a_scenario_plays_a_map_the_project_compiled() {
     }
     let arena = elsewhere.join("arena.map");
     std::fs::write(&arena, "{\n\"classname\" \"worldspawn\"\n}\n").unwrap();
-    workbench.maps_mut().open_map(&arena).unwrap();
+    workbench
+        .maps_mut()
+        .open_map(&arena, qs_bsp::BspFormat::Quake)
+        .unwrap();
     for (name, there) in [("arena", true), ("other", false)] {
         let scenario = root.join(format!("{name}.scenario"));
         std::fs::write(&scenario, format!("map {name}\nframes 1\n")).unwrap();

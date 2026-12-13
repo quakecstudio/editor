@@ -9,11 +9,12 @@
 
 //! Contents and the game a map is compiled for, ericw-tools' `contentflags_t` and `gamedef_t`
 //! (QBSP-15.9 to QBSP-15.13). The contents are a superset for every game ericw-tools compiles;
-//! a [`Game`] maps them to its own. Quake is the only game here; another QuakeC game on
-//! Quake's engine, such as Hexen II, would be a second [`Game`] (`docs/design/extended-qbsp.md`).
+//! a [`Game`] maps them to its own. Quake and Hexen II are Quake-like games here,
+//! `gamedef_q1_like_t`: their contents are the same, and only their hulls differ (H2-31.2).
 
 use super::vec::{Bounds, Vec3};
 use super::winding::Side;
+use crate::Hexen2Hulls;
 
 /// One bit of a [`Contents`], `nth_bit`.
 const fn bit(n: u32) -> u64 {
@@ -431,21 +432,64 @@ pub(crate) enum Game {
     /// Quake, `gamedef_q1_like_t<GAME_QUAKE>`.
     #[default]
     Quake,
+    /// Hexen II, `gamedef_h2_t`, `gamedef_q1_like_t<GAME_HEXEN_II>` with its own hulls, its 4
+    /// and 5 from the table chosen (H2-31.2).
+    Hexen2(Hexen2Hulls),
 }
 
+/// A hull of the size `mins` to `maxs`.
+const fn hull(mins: Vec3, maxs: Vec3) -> Bounds {
+    Bounds { mins, maxs }
+}
+
+/// The point hull, hull 0, which grows no brush.
+const POINT_HULL: Bounds = hull([0.0; 3], [0.0; 3]);
+
 /// Quake's clipping hulls, `get_hull_sizes`: the point, the player and the shambler.
-const QUAKE_HULLS: [([f64; 3], [f64; 3]); 3] = [
-    ([0.0; 3], [0.0; 3]),
-    ([-16.0, -16.0, -32.0], [16.0, 16.0, 24.0]),
-    ([-32.0, -32.0, -64.0], [32.0, 32.0, 24.0]),
+const QUAKE_HULLS: [Bounds; 3] = [
+    POINT_HULL,
+    hull([-16.0, -16.0, -32.0], [16.0, 16.0, 24.0]),
+    hull([-32.0, -32.0, -64.0], [32.0, 32.0, 24.0]),
+];
+
+/// Hexen II's clipping hulls, `gamedef_h2_t::get_hull_sizes`: the point, the player, the
+/// scorpion, the crouching player, the hydra and the golem, the mission pack's sizes of the
+/// last two (H2-31.2).
+const HEXEN2_HULLS: [Bounds; 6] = [
+    POINT_HULL,
+    hull([-16.0, -16.0, -32.0], [16.0, 16.0, 24.0]),
+    hull([-24.0, -24.0, -20.0], [24.0, 24.0, 20.0]),
+    hull([-16.0, -16.0, -16.0], [16.0, 16.0, 12.0]),
+    hull([-8.0, -8.0, -8.0], [8.0, 8.0, 8.0]),
+    hull([-28.0, -28.0, -40.0], [28.0, 28.0, 40.0]),
+];
+
+/// Hexen II's clipping hulls with the original game's hydra and golem, uHexen2's
+/// `hull_size_h2`, which `-oldhullsize` chooses; ericw-tools keeps its hydra as a comment,
+/// "`{{-40, -40, -42}, {40, 40, 42}} = original game`" (H2-31.2).
+const HEXEN2_ORIGINAL_HULLS: [Bounds; 6] = [
+    POINT_HULL,
+    hull([-16.0, -16.0, -32.0], [16.0, 16.0, 24.0]),
+    hull([-24.0, -24.0, -20.0], [24.0, 24.0, 20.0]),
+    hull([-16.0, -16.0, -16.0], [16.0, 16.0, 12.0]),
+    hull([-40.0, -40.0, -42.0], [40.0, 40.0, 42.0]),
+    hull([-48.0, -48.0, -50.0], [48.0, 48.0, 50.0]),
 ];
 
 impl Game {
+    /// The game whose maps are of `format`, a Hexen II map's hulls 4 and 5 from `table`.
+    pub(crate) const fn of(format: qs_bsp::BspFormat, table: Hexen2Hulls) -> Self {
+        match format {
+            qs_bsp::BspFormat::Quake => Self::Quake,
+            qs_bsp::BspFormat::Hexen2 => Self::Hexen2(table),
+        }
+    }
+
     /// The native value of `contents`, `contents_to_native` (QBSP-15.12): solid, sky, lava,
     /// slime and water in that order; a detail wall, window, visblocker, aux or mist alone
     /// cannot be written; anything else is empty.
     pub(crate) fn to_native(self, contents: Contents) -> Result<NativeContents, Unrepresentable> {
-        let Self::Quake = self;
+        let (Self::Quake | Self::Hexen2(_)) = self;
         let order: [(u64, Option<NativeContents>); 10] = [
             (Contents::SOLID, Some(NativeContents::Solid)),
             (Contents::SKY, Some(NativeContents::Sky)),
@@ -468,7 +512,7 @@ impl Game {
     /// `contents` as they are written, `contents_remap_for_export` (QBSP-15.12): a window or
     /// detail wall becomes solid, mist and aux are cleared, and a visblocker is written empty.
     pub(crate) const fn remap_for_export(self, contents: Contents) -> Contents {
-        let Self::Quake = self;
+        let (Self::Quake | Self::Hexen2(_)) = self;
         let mut c = contents.0;
         if c & Contents::WINDOW != 0 {
             c = (c & !Contents::WINDOW) | Contents::SOLID;
@@ -481,30 +525,26 @@ impl Game {
     }
 
     /// The clipping hulls' sizes, hull 0 first, `get_hull_sizes`.
-    pub(crate) fn hull_sizes(self) -> Vec<Bounds> {
-        let Self::Quake = self;
-        QUAKE_HULLS
-            .iter()
-            .map(|&(mins, maxs): &(Vec3, Vec3)| Bounds { mins, maxs })
-            .collect()
+    pub(crate) const fn hull_sizes(self) -> &'static [Bounds] {
+        match self {
+            Self::Quake => &QUAKE_HULLS,
+            Self::Hexen2(Hexen2Hulls::MissionPack) => &HEXEN2_HULLS,
+            Self::Hexen2(Hexen2Hulls::Original) => &HEXEN2_ORIGINAL_HULLS,
+        }
     }
 
     /// The box hull `hull`'s brushes are grown by, `get_hull_sizes()[hullnum]`.
     pub(crate) fn hull_size(self, hull: crate::Hull) -> Bounds {
-        let index = match hull {
-            crate::Hull::Draw => 0,
-            crate::Hull::Player => 1,
-            crate::Hull::Large => 2,
-        };
-        let Self::Quake = self;
-        let (mins, maxs) = QUAKE_HULLS.get(index).copied().unwrap_or_default();
-        Bounds { mins, maxs }
+        self.hull_sizes()
+            .get(hull.number())
+            .copied()
+            .unwrap_or(POINT_HULL)
     }
 
     /// Whether a brush entity keeps its brushes' contents, `allow_contented_bmodels`: not in
     /// Quake, where they become solid.
     pub(crate) const fn bmodels_keep_contents(self) -> bool {
-        let Self::Quake = self;
+        let (Self::Quake | Self::Hexen2(_)) = self;
         false
     }
 
@@ -513,7 +553,7 @@ impl Game {
     /// translucent as `-transwater`, the default, makes them), a name starting `sky`, each in any case; anything else
     /// solid.
     pub(crate) fn face_contents(self, texture: &[u8]) -> Contents {
-        let Self::Quake = self;
+        let (Self::Quake | Self::Hexen2(_)) = self;
         let is = |name: &[u8]| texture.eq_ignore_ascii_case(name);
         let starts = |text: &[u8], prefix: &[u8]| {
             text.get(..prefix.len())

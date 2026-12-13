@@ -28,10 +28,8 @@ use super::prt::fmt_number;
 use super::tjunc::TJuncs;
 use super::tree::{BspInput, Tree, TreeSplit};
 use super::vec::{Bounds, Vec3};
-use crate::{CompileError, Compiled, Hull, Warning};
+use crate::{CompileError, Compiled, Hexen2Hulls, Hull, Warning};
 
-/// The hulls in the order they are made, `CreateHulls`.
-const HULLS: [Hull; 3] = [Hull::Draw, Hull::Player, Hull::Large];
 /// The keys left out of the entity lump, TrenchBroom's.
 const TRENCHBROOM_PREFIX: &[u8] = b"_tb_";
 /// The stack of each thread of the pool a compile runs in.
@@ -40,6 +38,7 @@ const POOL_STACK: usize = 64 << 20;
 /// What a compile keeps across entities and hulls.
 struct Compile<'a> {
     file: &'a MapFile,
+    game: Game,
     map: LoadedMap,
     visible: VisibleFaces,
     occupants: Vec<Occupant>,
@@ -147,7 +146,7 @@ impl Compile<'_> {
         let HullBrushes { brushes, bounds } = Loader {
             file: self.file,
             map: &mut self.map,
-            game: Game::Quake,
+            game: self.game,
             visible: &mut self.visible,
         }
         .load_entity(entity, hull)
@@ -444,6 +443,7 @@ pub(crate) fn compile(
     file: &MapFile,
     wad: Option<&[u8]>,
     subdivide: f32,
+    (format, table): (qs_bsp::BspFormat, Hexen2Hulls),
 ) -> Result<Compiled, CompileError> {
     // The trees are built on a pool of the machine's threads (`Workers`), each with room for
     // a deep tree: a build goes as deep as its tree, and a thread waiting for one part of it
@@ -454,7 +454,7 @@ pub(crate) fn compile(
         .stack_size(POOL_STACK)
         .build()
         .map_err(|_| CompileError::Threads)?
-        .install(|| compile_in_pool(file, wad, subdivide))
+        .install(|| compile_in_pool(file, wad, subdivide, (format, table)))
 }
 
 /// [`compile`], on the pool it is called in.
@@ -462,8 +462,10 @@ fn compile_in_pool(
     file: &MapFile,
     wad: Option<&[u8]>,
     subdivide: f32,
+    (format, table): (qs_bsp::BspFormat, Hexen2Hulls),
 ) -> Result<Compiled, CompileError> {
-    let map = load(file, Game::Quake);
+    let game = Game::of(format, table);
+    let map = load(file, game);
     if let Some(name) = map.texinfos.bad_animation() {
         return Err(CompileError::BadAnimation(name.to_vec()));
     }
@@ -480,17 +482,19 @@ fn compile_in_pool(
     }
     let mut run = Compile {
         file,
+        game,
         map,
         visible: VisibleFaces::default(),
         occupants,
-        writer: Writer::new(),
+        writer: Writer::new(game),
         models: vec![DiskModel::default(); count],
         leak: None,
         portal_file: None,
         warnings: Vec::new(),
         subdivide: f64::from(subdivide),
     };
-    for hull in HULLS {
+    // `CreateHulls`: hull 0, then each clipping hull of the game in turn.
+    for &hull in std::iter::once(&Hull::Draw).chain(Hull::clip_hulls(format, table)) {
         for (index, model) in model_of.iter().enumerate() {
             if let Some(model) = model {
                 run.process(EntityNum::new(index), *model, hull)?;
@@ -499,6 +503,7 @@ fn compile_in_pool(
     }
     run.writer.finish();
     run.writer.file.models = run.models.clone();
+    run.writer.file.game = format;
     run.writer.file.entities = run.entity_lump(&model_of);
     let skip_use = run.map.skip_use();
     run.writer.file.textures =

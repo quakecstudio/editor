@@ -13,17 +13,18 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use qc_codegen::compile_module;
-use qc_progs::Progs;
+use qc_progs::{Progs, ReadOptions};
 use qc_project::ModuleKind;
-use qs_bsp::{Bsp, BspLoader};
+use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_commands::{Command, Outcome, Precondition};
 use qs_map::qbsp::load_map_file;
 use qs_sim::{LoadOptions, MapPlace, Room, World};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::games::{GameName, StatedGame};
 use crate::{HasWorkbench, Workbench, WorkbenchError};
-use qs_map_edit::{BSP_EXTENSION, EntityIndex, MapSource};
+use qs_map_edit::{BSP_EXTENSION, EntityIndex, MapGame as _, MapSource};
 
 /// The id of `map.entities_removed_by_skill`.
 pub const MAP_FILTER: &str = "map.entities_removed_by_skill";
@@ -89,6 +90,9 @@ pub(crate) struct MapSpawn {
     root: Option<PathBuf>,
     /// Room past id's limits (EDICT-1.10, LIMIT-6.3): id's unless `map.budget` gives more.
     room: Room,
+    /// The played game: the format its maps are in (H2-31.4) and the header its programs
+    /// have (H2-1.1).
+    game: GameName,
 }
 
 impl MapSpawn {
@@ -111,14 +115,15 @@ impl MapSpawn {
         mode: GameMode,
         with: impl FnOnce(&Progs<'_>, World) -> Result<T, WorkbenchError>,
     ) -> Result<T, WorkbenchError> {
-        let progs = Progs::read(&self.program).map_err(|_| WorkbenchError::NotBuilt)?;
+        let header = ReadOptions::of(StatedGame::of(self.game).game());
+        let progs =
+            Progs::read_with(&self.program, header).map_err(|_| WorkbenchError::NotBuilt)?;
         let mut bsp = match &self.compiled {
-            Some(bytes) => Bsp::read(bytes, BspLoader::default()).map_err(|error| {
-                crate::MapEditError::Bsp {
+            Some(bytes) => Bsp::read_format(bytes, BspLoader::default(), self.game.maps(), &[])
+                .map_err(|error| crate::MapEditError::Bsp {
                     path: self.path.clone(),
                     error,
-                }
-            })?,
+                })?,
             None => Bsp::empty(&self.entities),
         };
         bsp.entity_lump = &self.entities;
@@ -132,6 +137,7 @@ impl MapSpawn {
         let options = LoadOptions {
             settings,
             room: self.room,
+            edition: self.game.spawned_edition(),
             ..LoadOptions::default()
         };
         let name = self
@@ -152,32 +158,49 @@ impl MapSpawn {
     }
 }
 
-/// The world a `.map` was last compiled to for spawning, kept for the map's text so that
-/// firing and filtering again do not compile it again (FIRE-5.4).
+/// The world a `.map` was last compiled to for spawning, kept for the map's text and the
+/// game's map format so that firing and filtering again do not compile it again (FIRE-5.4).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SpawnWorld {
-    /// The map's text, and its BSP, `None` when it did not compile to one a loader reads.
-    last: Option<(Vec<u8>, Option<Vec<u8>>)>,
+    last: Option<Compiled>,
+}
+
+/// A map compiled for spawning.
+#[derive(Clone, Debug)]
+struct Compiled {
+    /// The map's text.
+    text: Vec<u8>,
+    /// The format it was compiled to.
+    maps: BspFormat,
+    /// Its BSP, `None` when it did not compile to one a loader reads.
+    bsp: Option<Vec<u8>>,
 }
 
 impl SpawnWorld {
-    /// The BSP id's qbsp compiles `text` to, compiled once for each text.
-    fn of(&mut self, text: &[u8]) -> Option<Vec<u8>> {
-        if let Some((kept, bsp)) = &self.last
-            && kept == text
+    /// The BSP id's qbsp compiles `text` to for the game whose maps are of the format `maps`
+    /// (H2-31.4), compiled once for each text and format.
+    fn of(&mut self, text: &[u8], maps: BspFormat) -> Option<Vec<u8>> {
+        if let Some(kept) = &self.last
+            && kept.text == text
+            && kept.maps == maps
         {
-            return bsp.clone();
+            return kept.bsp.clone();
         }
         // id's dialect, whose lump the spawn reads (`load_map_file`): the extended one merges a
         // `func_group` into the world, and the models of the entities after it would move.
         let bsp = qs_map_bsp::Compiler::default()
             .with_dialect(qs_map_bsp::Dialect::Id)
+            .for_game(maps)
             .compile(text, None)
             .ok()
             .map(|compiled| compiled.bsp)
             // A map with no brush that has volume compiles to a BSP no loader reads.
-            .filter(|bsp| Bsp::read(bsp, BspLoader::default()).is_ok());
-        self.last = Some((text.to_vec(), bsp.clone()));
+            .filter(|bsp| Bsp::read_format(bsp, BspLoader::default(), maps, &[]).is_ok());
+        self.last = Some(Compiled {
+            text: text.to_vec(),
+            maps,
+            bsp: bsp.clone(),
+        });
         bsp
     }
 }
@@ -203,6 +226,8 @@ impl<L: crate::Loader> Workbench<L> {
             break;
         }
         let program = program.ok_or(WorkbenchError::NotBuilt)?;
+        let game = self.played_game();
+        let maps = game.maps();
         let root = self.root().map(Path::to_path_buf);
         let document = self.map().ok_or(WorkbenchError::NoMap)?;
         let path = document.path().to_path_buf();
@@ -236,7 +261,7 @@ impl<L: crate::Loader> Workbench<L> {
                 // The world the lump's `*n` models are in: the map compiled in memory as id's qbsp
                 // compiles it, which gives each brush entity the model the lump names (MAP-6.2);
                 // when it does not compile, the BSP beside it, else an empty world.
-                let compiled = self.spawn_world.of(&text);
+                let compiled = self.spawn_world.of(&text, maps);
                 let bsp =
                     compiled.or_else(|| std::fs::read(path.with_extension(BSP_EXTENSION)).ok());
                 (lump, places, bsp)
@@ -250,6 +275,7 @@ impl<L: crate::Loader> Workbench<L> {
             path,
             root,
             room: Room::default(),
+            game,
         })
     }
 

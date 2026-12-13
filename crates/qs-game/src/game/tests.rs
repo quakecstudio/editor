@@ -1676,11 +1676,12 @@ fn floor_file(height: f32) -> Vec<u8> {
             mins: [-1000.0; 3],
             maxs: [1000.0; 3],
             origin: [0.0; 3],
-            headnode: [0; 4],
+            headnode: [0; 8],
             visleafs: 0,
             firstface: 0,
             numfaces: 0,
         }],
+        game: qs_bsp::BspFormat::Quake,
     }
     .to_bytes(BspFormat::Bsp29)
     .unwrap()

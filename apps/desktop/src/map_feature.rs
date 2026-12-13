@@ -12,7 +12,6 @@ use qs_layout::{
     MapShadingParams,
 };
 use qs_map_edit::EntityIndex;
-use qs_map_edit::LAYER_KEY;
 use qs_map_edit::backup::{Backup, MAP_BACKUP, MAP_BACKUPS, MAP_RESTORE_BACKUP, RestoreParams};
 use qs_map_edit::texture_import::{AddWadParams, MAP_ADD_WAD};
 use qs_map_edit::texture_import::{TEXTURE_IMPORT, TextureImportParams};
@@ -53,6 +52,7 @@ use qs_map_edit::{
     TurnParams,
 };
 use qs_map_edit::{GameFile, GameFilesParams, MAP_GAME_FILES};
+use qs_map_edit::{LAYER_KEY, MapGame as _};
 use qs_map_edit::{LinkParams, MAP_LINK, MAP_PLACE, MAP_SET_FLAG, PlaceParams, SetFlagParams};
 use qs_map_edit::{MAP_ACCEPT, MAP_REJECT, MAP_STAGED, MapHunk, MapHunksParams};
 use qs_map_edit::{

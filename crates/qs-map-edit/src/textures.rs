@@ -430,9 +430,9 @@ fn wad_textures(bytes: &[u8], wad: &str) -> Option<Vec<Held>> {
     Some(out)
 }
 
-/// The textures a BSP holds in its own lump.
-fn bsp_textures(bytes: &[u8]) -> Vec<Held> {
-    let Ok(bsp) = Bsp::read(bytes, BspLoader::default()) else {
+/// The textures a BSP, its models laid out as `maps`'s, holds in its own lump.
+fn bsp_textures((bytes, maps): (&[u8], BspFormat)) -> Vec<Held> {
+    let Ok(bsp) = Bsp::read_format(bytes, BspLoader::default(), maps, &[]) else {
         return Vec::new();
     };
     bsp.textures
@@ -472,11 +472,11 @@ impl TextureSources {
             files.push((name, read));
         }
         let bsp = match document.source() {
-            MapSource::Bsp(bytes) => Some(bytes.clone()),
+            MapSource::Bsp(bytes) => Some((bytes.as_slice(), document.maps())),
             MapSource::Map => None,
         };
         let palette = game_palette(project, game_at.as_ref());
-        let mut sources = Self::from_read(files, bsp.as_deref(), palette);
+        let mut sources = Self::from_read(files, bsp, palette);
         // The game's own levels last: a WAD of the map's, or its BSP, has the say over a name.
         let levels = game_at.as_ref().map_or_default(GameTextures::read);
         for (texture, _) in levels.textures {
@@ -488,7 +488,11 @@ impl TextureSources {
 
     /// Sources of these WADs, each a name and its file when one was found, this BSP and this
     /// palette.
-    fn from_read(files: Vec<WadRead>, bsp: Option<&[u8]>, palette: Option<Palette>) -> Self {
+    fn from_read(
+        files: Vec<WadRead>,
+        bsp: Option<(&[u8], BspFormat)>,
+        palette: Option<Palette>,
+    ) -> Self {
         let mut sources = Self {
             palette,
             ..Self::default()
@@ -517,11 +521,12 @@ impl TextureSources {
         sources
     }
 
-    /// Sources with these files, for tests and callers that have the bytes already.
+    /// Sources with these files, for tests and callers that have the bytes already: the BSP's
+    /// with the format its models are laid out in.
     #[must_use]
     pub fn from_files(
         wads: Vec<(String, Vec<u8>)>,
-        bsp: Option<&[u8]>,
+        bsp: Option<(&[u8], BspFormat)>,
         palette: Option<Palette>,
     ) -> Self {
         let files = wads

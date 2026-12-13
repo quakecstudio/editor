@@ -17,9 +17,12 @@ use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_wad::write::WadBuilder;
 use serde_json::json;
 
+use qs_bsp::BspFormat;
+use qs_map_gen::Roster;
+
 use super::{
     ClassInfo, EntityCheck, EntityProblem, GameFolders, HasMap, LiveChange, LiveMap, MapDocument,
-    MapProject, MapStore, register_map_edit, register_map_game,
+    MapGame, MapProject, MapStore, register_map_edit, register_map_game,
 };
 
 /// A map store with a project and, when a test gives it one, a game.
@@ -99,10 +102,28 @@ impl HasMap for MapContext {
     }
 }
 
-/// A project that is what a test says: its folder, its classes, the keys its code fires
-/// entities by and its check of a map's entities.
+/// The game a test's project plays: its maps' format and its levels' classes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TestPlayed {
+    pub maps: BspFormat,
+    pub roster: Roster,
+}
+
+impl MapGame for TestPlayed {
+    fn maps(self) -> BspFormat {
+        self.maps
+    }
+
+    fn roster(self) -> Roster {
+        self.roster
+    }
+}
+
+/// A project that is what a test says: the game it plays, its folder, its classes, the keys
+/// its code fires entities by and its check of a map's entities.
 #[derive(Default)]
 pub struct TestProject {
+    pub game: TestPlayed,
     pub root: Option<PathBuf>,
     pub classes: Vec<ClassInfo>,
     pub targeting: Vec<String>,
@@ -110,9 +131,11 @@ pub struct TestProject {
 }
 
 impl MapProject for TestProject {
-    type Game = ();
+    type Game = TestPlayed;
 
-    fn played_game(&self) {}
+    fn played_game(&self) -> TestPlayed {
+        self.game
+    }
 
     fn project_root(&self) -> Option<PathBuf> {
         self.root.clone()
@@ -149,7 +172,7 @@ pub struct TestGame {
 }
 
 impl LiveMap for TestGame {
-    type Game = ();
+    type Game = TestPlayed;
 
     fn plays_in_step(&self, map: &Path) -> bool {
         self.playing.as_deref() == Some(map)
@@ -163,7 +186,7 @@ impl LiveMap for TestGame {
         self.reread.push(map.to_path_buf());
     }
 
-    fn game_folders(&self, (): ()) -> GameFolders {
+    fn game_folders(&self, _: TestPlayed) -> GameFolders {
         self.folders.clone()
     }
 }

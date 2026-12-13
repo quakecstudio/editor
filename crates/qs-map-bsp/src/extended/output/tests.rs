@@ -21,7 +21,7 @@ fn planes_texinfo_and_vertices_once() {
         &qs_map::MapFile::parse(map_text(&MapSpec::default()).as_bytes()).unwrap(),
         Game::Quake,
     );
-    let mut w = Writer::new();
+    let mut w = Writer::new(Game::Quake);
     assert_eq!(w.file.edges, [[0, 0]]);
     assert_eq!(w.file.leafs[0].contents, -2);
     let up = map.planes.add_or_find(Plane {
@@ -43,7 +43,7 @@ fn planes_texinfo_and_vertices_once() {
     assert_ne!(w.vertex([5.0, 2.0, 3.0]).unwrap(), a);
     w.finish();
     assert_eq!(w.file.vertexes.len(), 3);
-    let mut empty = Writer::new();
+    let mut empty = Writer::new(Game::Quake);
     empty.finish();
     assert_eq!(empty.file.vertexes, [[0.0; 3]]);
 }

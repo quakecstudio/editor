@@ -63,20 +63,36 @@ pub trait HasMap {
     /// `None` for one that cannot, such as the command line's.
     fn live_map(&mut self) -> Option<&mut Self::Live>;
 
-    /// Where the game's files are read from, for the game the project plays; nowhere for a
-    /// context with no game.
+    /// Where the game's files are read from, for the game the project plays, nowhere for a
+    /// context with no game; and the format and classes of that game's levels, with a game
+    /// running or none, as the command line's.
     fn game_folders(&mut self) -> GameFolders {
         let game = self.map_project().played_game();
-        self.live_map()
-            .map_or_default(|live| live.game_folders(game))
+        let folders = self
+            .live_map()
+            .map_or_default(|live| live.game_folders(game));
+        GameFolders {
+            maps: game.maps(),
+            roster: game.roster(),
+            ..folders
+        }
     }
+}
+
+/// What map editing reads of the game a project plays.
+pub trait MapGame: Copy {
+    /// The format of its maps: Hexen II's models have eight hulls (H2-10.1, H2-31.4).
+    fn maps(self) -> BspFormat;
+
+    /// Whose entity classes a level made for it is filled with (H2-30.6).
+    fn roster(self) -> Roster;
 }
 
 /// What map editing asks of the project a map belongs to. Everything is answered as owned
 /// data, so a command reads it and then takes the map.
 pub trait MapProject {
     /// The game a project plays, as the project and the game that runs its maps name it.
-    type Game: Copy;
+    type Game: MapGame;
 
     /// The game the project plays, whose files its maps read.
     fn played_game(&self) -> Self::Game;

@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 use qc_edict::ed_new_string;
 use qc_vm::convert::float_to_int;
-use qs_bsp::{Bsp, BspLoader};
+use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Entity, MapFile};
 use qs_map_edit::{BSP_EXTENSION, EntityIndex, EntityProblem, MapDocument, MapSource, QuickFix};
 use qs_sim::spawn::c_atof;
@@ -88,9 +88,10 @@ struct Shipped {
 }
 
 impl Shipped {
-    /// What `bytes`, a BSP, holds; none when they do not read as one.
-    fn read(bytes: &[u8]) -> Option<Self> {
-        let bsp = Bsp::read(bytes, BspLoader::default()).ok()?;
+    /// What `bytes`, a BSP whose models are laid out as `maps`'s, holds; none when they do
+    /// not read as one.
+    fn read(bytes: &[u8], maps: BspFormat) -> Option<Self> {
+        let bsp = Bsp::read_format(bytes, BspLoader::default(), maps, &[]).ok()?;
         let mut skies = Vec::new();
         let mut seen = Vec::new();
         // `Mod_FindUsedTextures`: each texture slot of the world model's surfaces, once.
@@ -237,10 +238,10 @@ impl ReleasedRead {
             return shipped.clone();
         }
         let shipped = match document.source() {
-            MapSource::Bsp(bytes) => Shipped::read(bytes),
+            MapSource::Bsp(bytes) => Shipped::read(bytes, document.maps()),
             MapSource::Map => std::fs::read(&path)
                 .ok()
-                .and_then(|bytes| Shipped::read(&bytes)),
+                .and_then(|bytes| Shipped::read(&bytes, document.maps())),
         };
         self.read = Some((stamp, shipped.clone()));
         shipped

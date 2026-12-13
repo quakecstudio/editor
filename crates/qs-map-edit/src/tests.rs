@@ -577,3 +577,37 @@ fn an_empty_classname_is_not_written() {
         assert_eq!(text(&session), MAP, "{id}: nothing changed");
     }
 }
+
+// spec H2-31.4: with no game running, as on the command line, map.open reads a BSP in the
+// format of the game the project plays: Hexen II's for Hexen II, refused as Quake's
+#[test]
+fn a_bsp_opens_in_the_played_games_format_with_no_game_running() {
+    let dir = std::env::temp_dir().join(format!("qs-me-open-h2-{}", std::process::id()));
+    let _gone = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("level.bsp");
+    std::fs::write(&path, super::testing::hexen2_level_bsp(&["rtex001"])).unwrap();
+    let hexen2 = super::testing::TestPlayed {
+        maps: qs_bsp::BspFormat::Hexen2,
+        roster: qs_map_gen::Roster::Hexen2,
+    };
+    let mut session = MapContext {
+        project: TestProject {
+            game: hexen2,
+            ..TestProject::default()
+        },
+        ..MapContext::default()
+    }
+    .into_session();
+    session.execute(MAP_OPEN, json!({ "path": path })).unwrap();
+    assert_eq!(
+        session.context().map().unwrap().maps(),
+        qs_bsp::BspFormat::Hexen2
+    );
+    assert!(
+        MapContext::session()
+            .execute(MAP_OPEN, json!({ "path": path }))
+            .is_err()
+    );
+    let _gone = std::fs::remove_dir_all(&dir);
+}

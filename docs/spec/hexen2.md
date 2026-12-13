@@ -3136,3 +3136,51 @@ classes it is filled with, and where the editor finds the game's textures, are H
 - **H2-30.6** A project whose classes cannot be read, as the command line's, is filled with the
   classes of the game it plays: Hexen II's (H2-30.2 to H2-30.5) for Hexen II, Quake's for the
   rest.
+
+## H2-31 Compiling maps for Hexen II
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`: the map tools'
+`utils/qbsp/brush.c` (`hull_size_h2`, `hull_size_mp`, `Brush_LoadEntity`) and
+`utils/common/bspfile.c` (`SwapBSPFile`); `ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266`:
+`common/bspfile.cc` (`gamedef_h2_t::get_hull_sizes`, `bspver_h2`, `bspver_h2bsp2`).
+
+How `qs-map-bsp`, `qs-map-vis` and `qs-map-light` make a map for Hexen II (L-198), and how the
+workbench chooses them. A Hexen II map is a Quake map with Hexen II's models (H2-10.1) and its
+own clipping hulls; the version number does not say which, so each tool is told the game.
+
+- **H2-31.1** A map compiled for Hexen II, in either dialect, has Hexen II's models: 80 bytes,
+  eight head nodes, as uHexen2's tools write them
+  (`for (j = 0 ; j < MAX_MAP_HULLS ; j++) d->headnode[j] = LittleLong (d->headnode[j]);`) and
+  as ericw-tools' do in BSP29 and BSP2 alike (`{"models", sizeof(dmodelh2_t)}` in `bspver_h2`
+  and `bspver_h2bsp2`). Hull 0 and hulls 1 to 5 have head nodes; hulls 6 and 7 are 0. A map
+  compiled for Quake keeps Quake's 64-byte models with four.
+- **H2-31.2** Hulls 1 to 5 are grown from each brush by the tools' default table, uHexen2's
+  `hull_size_mp` ("`// mission pack sizes for #5 and #6`"), which ericw-tools' `gamedef_h2_t`
+  repeats: hull 1 "`{ -16, -16, -32 }, { 16, 16, 24 }`", hull 2
+  "`{ -24, -24, -20 }, { 24, 24, 20 }`", hull 3 "`{ -16, -16, -16 }, { 16, 16, 12 }`", hull 4
+  "`{ -8, -8, -8 }, { 8, 8, 8 }`" and hull 5 "`{ -28, -28, -40 }, { 28, 28, 40 }`". Each is the
+  creature's box of H2-10.3 turned about, so a face moves out by the table's `maxs`. uHexen2's
+  `-oldhullsize` chooses `hull_size_h2` instead (`if (oldhullsize) hull_size = hull_size_h2;`,
+  "`// original H2 sizes for #5 and #6`": hull 4 "`{ -40, -40, -42 }, { 40, 40, 42 }`", hull 5
+  "`{ -48, -48, -50 }, { 48, 48, 50 }`"), which `Compiler::with_hexen2_hulls` chooses in either
+  dialect; ericw-tools has no such option and keeps the original hull 4 only as a comment
+  ("`// {{-40, -40, -42}, {40, 40, 42}} = original game`"). The engine's hull 5, `//golem`, is
+  (-48, -48, -50) to (48, 48, 50) (H2-10.3), larger than the default table's: a level compiled
+  with the default, by either tool or by this one, clips the golem by the smaller box.
+- **H2-31.3** Vis and light read a map compiled for Hexen II as Hexen II's and write it back
+  as Hexen II's, with its visibility and its lightmaps. Told it is Quake's, they refuse it, the
+  model lump's size being no multiple of Quake's models (H2-10.1).
+- **H2-31.4** The workbench compiles, vises and lights a map, and reads an opened BSP, as the
+  played game's (PRJ-3.13): `map.compile`, Play from here, the full build, the map profile's
+  steps, `map.generate`'s check, the spawn `map.logic_issues` reads, and what `map.open`,
+  `map.playability`, the budget, the release checklist and the editor's views read of a BSP.
+- **H2-31.5** The workbench spawns a map of a project that plays Hexen II (`map.logic_issues`,
+  `map.filter`, `map.balance` and the others that spawn the open map, DIFF-3.5) with the
+  program read as Hexen II's, its header CRC Hexen II's (H2-1.1), so a program with Quake's is
+  refused as the engine refuses it; and, with no install read, as the full game, `registered`
+  1 (H2-8.7). The demo's `registered` 0 skips `precache_model2` (H2-4.8), and the spawn
+  functions of the registered game's monsters (`monster_werejaguar`'s
+  "`precache_model2 ("models/mezzoman.mdl");`", `monster_mummy`'s, `monster_scorpion_black`'s)
+  then stop at `setmodel`'s "`no precache`" (H2-4.9); the classes a level made for Hexen II
+  holds (H2-30.2) are those monsters. A Quake project spawns as before, with the engine's
+  default edition.

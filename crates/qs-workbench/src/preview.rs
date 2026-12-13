@@ -43,7 +43,7 @@ use crate::{
 };
 use qs_install::Title;
 use qs_map::Entity;
-use qs_map_edit::{LiveChange, register_map_game};
+use qs_map_edit::{LiveChange, MapGame as _, register_map_game};
 use qs_map_light::Sidecars;
 
 pub mod debug;
@@ -1337,7 +1337,13 @@ impl Preview {
         &mut self,
         map: String,
         target: PathBuf,
-        (bsp, portals, sidecars, palette): (Vec<u8>, Vec<u8>, Sidecars, Option<Vec<u8>>),
+        (bsp, portals, sidecars, palette, maps): (
+            Vec<u8>,
+            Vec<u8>,
+            Sidecars,
+            Option<Vec<u8>>,
+            qs_bsp::BspFormat,
+        ),
     ) {
         let edits = self.live.as_ref().map_or(0, |live| live.edits);
         let start = Start {
@@ -1347,6 +1353,7 @@ impl Preview {
             portals,
             sidecars,
             palette,
+            maps,
             edits,
         };
         if self.full_build.is_some() {

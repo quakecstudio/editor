@@ -15,6 +15,8 @@ qc-codegen = { workspace = true }
 qc-progs = { workspace = true }
 qc-project = { workspace = true }
 qc-sema = { workspace = true }
+# open_lq_e1m1: the format a map is opened in (H2-31).
+qs-bsp = { workspace = true }
 # play_from_here_e1m1: Play from here's compile and light of lq-e1m1 (P6-37).
 qs-map = { workspace = true }
 qs-map-bsp = { workspace = true }

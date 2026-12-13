@@ -11,6 +11,7 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+use qs_bsp::BspFormat;
 use qs_commands::Session;
 use qs_map::MapFile;
 use qs_map_edit::testing::level_bsp;
@@ -202,10 +203,10 @@ fn the_sky_textures_are_checked() {
 // begin with sky in any case, each once, with the size the BSP gives them
 #[test]
 fn the_skies_are_read_from_the_world_models_surfaces() {
-    let read = Shipped::read(&level_bsp(&["sky1", "wall", "SKYB"])).unwrap();
+    let read = Shipped::read(&level_bsp(&["sky1", "wall", "SKYB"]), BspFormat::Quake).unwrap();
     assert_eq!(read.skies, vec![sky("sky1", 16, 16), sky("SKYB", 16, 16)]);
     assert_eq!((read.lighting, read.visibility), (Lump::Empty, Lump::Empty));
-    assert!(Shipped::read(b"not a BSP").is_none());
+    assert!(Shipped::read(b"not a BSP", BspFormat::Quake).is_none());
 }
 
 // spec RELEASE-2.1: a map with no info_intermission is an issue

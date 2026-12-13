@@ -12,7 +12,9 @@ use qc_progs::Game;
 use qs_bsp::BspFormat;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::Flavour;
+use qs_map_edit::MapGame;
 use qs_map_gen::Roster;
+use qs_vfs::{GameEdition, Hexen2Edition, MissionPack};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -70,21 +72,18 @@ impl GameName {
         }
     }
 
-    /// The format of its maps: Hexen II's models have eight hulls (H2-10.1).
+    /// The edition the editor spawns a map of it in, with no install read (H2-31.5): Hexen
+    /// II's full game, `registered` 1 (H2-8.7), so its registered precaches run (H2-4.8), as
+    /// they must for the classes a level made for it holds (H2-30.2); for the others the
+    /// engine's default.
     #[must_use]
-    pub const fn maps(self) -> BspFormat {
+    pub fn spawned_edition(self) -> GameEdition {
         match self {
-            Self::Quake | Self::QuakeRerelease | Self::QuakeWorld => BspFormat::Quake,
-            Self::Hexen2 => BspFormat::Hexen2,
-        }
-    }
-
-    /// Whose entity classes a level made for it is filled with (H2-30.2 to H2-30.6).
-    #[must_use]
-    pub const fn roster(self) -> Roster {
-        match self {
-            Self::Quake | Self::QuakeRerelease | Self::QuakeWorld => Roster::Quake,
-            Self::Hexen2 => Roster::Hexen2,
+            Self::Quake | Self::QuakeRerelease | Self::QuakeWorld => GameEdition::default(),
+            Self::Hexen2 => GameEdition::Hexen2 {
+                edition: Hexen2Edition::Registered,
+                mission_pack: MissionPack::Absent,
+            },
         }
     }
 
@@ -96,6 +95,22 @@ impl GameName {
             Self::QuakeRerelease => "Quake rerelease",
             Self::QuakeWorld => "QuakeWorld",
             Self::Hexen2 => "Hexen II",
+        }
+    }
+}
+
+impl MapGame for GameName {
+    fn maps(self) -> BspFormat {
+        match self {
+            Self::Quake | Self::QuakeRerelease | Self::QuakeWorld => BspFormat::Quake,
+            Self::Hexen2 => BspFormat::Hexen2,
+        }
+    }
+
+    fn roster(self) -> Roster {
+        match self {
+            Self::Quake | Self::QuakeRerelease | Self::QuakeWorld => Roster::Quake,
+            Self::Hexen2 => Roster::Hexen2,
         }
     }
 }
@@ -334,6 +349,26 @@ mod tests {
             .iter()
             .map(|module| (module["game"].clone(), module["game_from"].clone()))
             .collect()
+    }
+
+    // spec H2-31.5: with no install read, a Hexen II map spawns as the full game, `registered`
+    // 1 and `oem` 0, and a Quake map with the engine's default edition
+    #[test]
+    fn a_hexen2_map_spawns_as_the_full_game() {
+        let settings = |game: GameName| game.spawned_edition().settings();
+        assert!(
+            settings(GameName::Hexen2).contains(&("registered", "1")),
+            "{:?}",
+            settings(GameName::Hexen2)
+        );
+        assert!(settings(GameName::Hexen2).contains(&("oem", "0")));
+        for game in [
+            GameName::Quake,
+            GameName::QuakeRerelease,
+            GameName::QuakeWorld,
+        ] {
+            assert_eq!(game.spawned_edition(), qs_vfs::GameEdition::default());
+        }
     }
 
     // spec PRJ-3.15: project.info names each module's game and whether quakec.toml states it or

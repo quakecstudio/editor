@@ -307,7 +307,9 @@ impl Scene {
     ) -> Self {
         let mut scene = Self::default();
         let bsp = match document.source() {
-            MapSource::Bsp(bytes) => Bsp::read(bytes, BspLoader::default()).ok(),
+            MapSource::Bsp(bytes) => {
+                Bsp::read_format(bytes, BspLoader::default(), document.maps(), &[]).ok()
+            }
             MapSource::Map => None,
         };
         if let Some(bsp) = &bsp {

@@ -14,7 +14,7 @@ use std::time::SystemTime;
 
 use eframe::egui::{Rect, Ui};
 use eframe::egui_wgpu::{self, RenderState};
-use qs_bsp::{Bsp, BspLoader, Lit};
+use qs_bsp::{Bsp, BspFormat, BspLoader, Lit};
 use qs_layout::MapShading;
 use qs_map::MapFile;
 use qs_map_edit::textures::TextureSources;
@@ -217,7 +217,7 @@ impl ShadedView {
             let loaded = match sources
                 .and_then(TextureSources::palette)
                 .ok_or_else(|| "no palette".to_owned())
-                .and_then(|palette| lit(&bsp, palette))
+                .and_then(|palette| lit((&bsp, document.maps()), palette))
             {
                 Ok(mesh) => {
                     pose().install_editor(state, &mesh);
@@ -519,12 +519,13 @@ pub(crate) struct PosedModels {
     pub(crate) frame: ModelFrame,
 }
 
-/// The mesh of the BSP at `path`, every model at its compiled place, lit by its lightmaps and
-/// the `.lit` beside it, through `palette`.
-fn lit(path: &Path, palette: &Palette) -> Result<MapMesh, String> {
+/// The mesh of the BSP at `path`, its models laid out as `maps`'s, every model at its compiled
+/// place, lit by its lightmaps and the `.lit` beside it, through `palette`.
+fn lit((path, maps): (&Path, BspFormat), palette: &Palette) -> Result<MapMesh, String> {
     let palette = qs_render::Palette::from(palette);
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let bsp = Bsp::read(&bytes, BspLoader::FitzQuake).map_err(|e| e.to_string())?;
+    let bsp =
+        Bsp::read_format(&bytes, BspLoader::FitzQuake, maps, &[]).map_err(|e| e.to_string())?;
     let lit_bytes = std::fs::read(path.with_extension("lit")).ok();
     let lit = lit_bytes
         .as_deref()

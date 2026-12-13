@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::HasWorkbench;
 use crate::{Workbench, WorkbenchError};
-use qs_map_edit::opens_in_map_editor;
+use qs_map_edit::{MapGame as _, opens_in_map_editor};
 
 /// The id of the command that opens folders and files as the system's file manager does.
 pub const OPEN_PATHS: &str = "paths.open";
@@ -228,8 +228,9 @@ impl<L: qc_project::Loader> Workbench<L> {
         // A map needs no project, so it opens first: one that does not read leaves the open
         // project as it was.
         if opens == Opens::MapEditor {
+            let maps = self.played_game().maps();
             self.maps_mut()
-                .open_map(path)
+                .open_map(path, maps)
                 .map_err(|error| NotOpened::unreadable(path, &error))?;
             opened.map = Some(path.to_path_buf());
         }

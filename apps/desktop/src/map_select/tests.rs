@@ -24,7 +24,10 @@ fn scene_of(name: &str, file: &MapFile) -> Scene {
     let path = dir.join("select.map");
     std::fs::write(&path, file.to_bytes()).unwrap();
     let mut workbench = Workbench::new(FsLoader, Config::default());
-    workbench.maps_mut().open_map(&path).unwrap();
+    workbench
+        .maps_mut()
+        .open_map(&path, qs_bsp::BspFormat::Quake)
+        .unwrap();
     let document = workbench.map().unwrap();
     Scene::build(document, &HashMap::new(), &[], &mut |_| None)
 }
@@ -74,7 +77,10 @@ fn scene(name: &str) -> Scene {
     let path = dir.join("select.map");
     std::fs::write(&path, file.to_bytes()).unwrap();
     let mut workbench = Workbench::new(FsLoader, Config::default());
-    workbench.maps_mut().open_map(&path).unwrap();
+    workbench
+        .maps_mut()
+        .open_map(&path, qs_bsp::BspFormat::Quake)
+        .unwrap();
     let document = workbench.map().unwrap();
     Scene::build(document, &HashMap::new(), &[], &mut |_| None)
 }

@@ -77,7 +77,7 @@ impl MapStore {
             return Ok(MapOnDisk::Same);
         };
         let path = document.path.clone();
-        let read = MapRead::of(&path)?;
+        let read = MapRead::of(&path, document.maps)?;
         let Some(document) = self.document.as_mut() else {
             return Ok(MapOnDisk::Same);
         };
@@ -96,11 +96,14 @@ impl MapStore {
 
     /// Reads the open map at `path` again, keeping its selection where the map still has it.
     fn reopen_map(&mut self, path: &Path) -> Result<(), MapEditError> {
-        let selected = self
+        let Some((selected, maps)) = self
             .document
             .as_ref()
-            .and_then(|document| document.selected);
-        let count = self.open_map(path)?.file.entities.len();
+            .map(|document| (document.selected, document.maps))
+        else {
+            return Ok(());
+        };
+        let count = self.open_map(path, maps)?.file.entities.len();
         if let Some(document) = self.document.as_mut() {
             document.selected = selected.filter(|entity| entity.get() < count);
         }
@@ -114,7 +117,8 @@ impl MapStore {
         match keep {
             Keep::Disk => self.reopen_map(&path)?,
             Keep::Mine => {
-                let read = MapRead::of(&path)?;
+                let maps = self.map_mut()?.maps;
+                let read = MapRead::of(&path, maps)?;
                 let document = self.map_mut()?;
                 document.origin = read.origin;
                 document.disk = read.disk;

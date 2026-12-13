@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::preview::game_options::GameOptions;
 use crate::preview::{GameStart, HasPreview, PreviewError};
 use crate::{Workbench, WorkbenchError};
-use qs_map_edit::MapReport;
+use qs_map_edit::{MapGame as _, MapReport};
 
 /// The id of `map.profiles`.
 pub const MAP_PROFILES: &str = "map.profiles";
@@ -184,8 +184,10 @@ impl Task {
                     VisSpeed::Full => Mode::default(),
                     VisSpeed::Fast => Mode::Fast,
                 };
+                let played = context.workbench_and_preview().0.played_game();
                 let seen = Vis::new(mode)
                     .flowing_as(Tool::EricwTools)
+                    .for_game(played.maps())
                     .run(&read(&bsp)?, &prt)
                     .map_err(TaskError::Vis)?;
                 write(&bsp, &seen)?;
@@ -774,7 +776,9 @@ fn light<C: HasPreview>(context: &mut C, bsp: &Path, speed: LightSpeed) -> Resul
     // stands for the directory ericw-tools' light runs in, unless the map's own is that name,
     // then the map's own, then the file `-radlights` or the worldspawn names, from the map's
     // directory when its name is not absolute.
-    let light = Light::new(sampling).with_finish(finish);
+    let light = Light::new(sampling)
+        .with_finish(finish)
+        .for_game(played.maps());
     let bytes = read(bsp)?;
     let own = bsp.with_extension(RAD_EXTENSION);
     let directory = bsp.parent().unwrap_or_else(|| Path::new(""));

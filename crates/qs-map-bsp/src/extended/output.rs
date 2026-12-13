@@ -86,16 +86,18 @@ pub(crate) struct Writer {
     pub(crate) leaves: Vec<LeafKind>,
     vertex_cells: HashMap<[i64; 3], Vec<u32>>,
     vertex_points: Vec<Vec3>,
+    /// The game whose contents the leaves and clip nodes are written in.
+    game: Game,
 }
 
 impl Writer {
     /// The file begun, `BeginBSPFile` (QBSP-15.43): edge 0 unused and leaf 0 the shared solid
     /// leaf.
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(game: Game) -> Self {
         let mut file = BspFile::default();
         file.edges.push([0, 0]);
         file.leafs.push(DiskLeaf {
-            contents: Game::Quake
+            contents: game
                 .to_native(Contents::new(Contents::SOLID))
                 .map_or(0, |n| n.value()),
             // `emplace_back` value-initialises the leaf: `visofs` is 0, not the -1 of a leaf
@@ -116,6 +118,7 @@ impl Writer {
             leaves: vec![LeafKind::Closed],
             vertex_cells: HashMap::new(),
             vertex_points: Vec::new(),
+            game,
         }
     }
 
@@ -343,7 +346,8 @@ impl Writer {
     fn clip_node(&mut self, tree: &Tree, planes: &Planes, id: NodeId) -> Result<i32, CompileError> {
         let Some((planenum, [front, back], _)) = tree.split_of(id) else {
             let contents = tree.leaf_data(id).map_or(Contents::EMPTY, |l| l.contents);
-            return Ok(Game::Quake
+            return Ok(self
+                .game
                 .to_native(contents)
                 .map_or(SOLID_NATIVE, |n| n.value()));
         };
@@ -384,8 +388,8 @@ impl Writer {
             } else {
                 LeafKind::Open
             });
-        let remapped = Game::Quake.remap_for_export(leaf.contents);
-        let contents = Game::Quake.to_native(remapped).map_or(-1, |n| n.value());
+        let remapped = self.game.remap_for_export(leaf.contents);
+        let contents = self.game.to_native(remapped).map_or(-1, |n| n.value());
         let firstmarksurface = index(self.file.marksurfaces.len(), "MAX_MAP_MARKSURFACES")?;
         if !remapped.is_any_solid() {
             for &face in &leaf.markfaces {

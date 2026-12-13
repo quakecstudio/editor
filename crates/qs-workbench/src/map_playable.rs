@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use qs_bsp::{Bsp, BspLoader};
+use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_commands::{Command, NoParams, Outcome, Precondition, RegisterError, Registry};
 use qs_map::{Entity, MapFile};
 use qs_map_edit::{EntityIndex, EntityProblem, MapSource};
@@ -134,6 +134,7 @@ pub enum Answer {
 /// in the open map of each entity of its lump, the moves and the skill.
 struct PlaySearch {
     bsp: Vec<u8>,
+    maps: BspFormat,
     places: Vec<usize>,
     path: PathBuf,
     moves: Moves,
@@ -143,12 +144,13 @@ struct PlaySearch {
 impl PlaySearch {
     /// The search's answer, each entity named by its place in the open map.
     fn answer(&self) -> Result<Playability<EntityIndex>, WorkbenchError> {
-        let bsp = Bsp::read(&self.bsp, BspLoader::default()).map_err(|error| {
-            crate::MapEditError::Bsp {
-                path: self.path.clone(),
-                error,
-            }
-        })?;
+        let bsp =
+            Bsp::read_format(&self.bsp, BspLoader::default(), self.maps, &[]).map_err(|error| {
+                crate::MapEditError::Bsp {
+                    path: self.path.clone(),
+                    error,
+                }
+            })?;
         Ground::new(&bsp, self.moves, self.skill)
             .and_then(|ground| {
                 ground.playability(|n| self.places.get(n).copied().map(EntityIndex::new))
@@ -191,6 +193,7 @@ impl<L: crate::Loader> Workbench<L> {
         let document = self.map().ok_or(WorkbenchError::NoMap)?;
         let text = document.file().to_bytes();
         let path = document.path().to_path_buf();
+        let maps = document.maps();
         let (bsp, places) = match document.source() {
             MapSource::Bsp(bytes) => (bytes.clone(), (0..document.file().entities.len()).collect()),
             MapSource::Map => {
@@ -227,6 +230,7 @@ impl<L: crate::Loader> Workbench<L> {
         };
         let search = PlaySearch {
             bsp,
+            maps,
             places,
             path,
             moves: params.moves,
