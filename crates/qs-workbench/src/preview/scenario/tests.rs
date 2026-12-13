@@ -139,13 +139,16 @@ fn a_scenario_plays_a_map_the_project_compiled() {
     }
 }
 
-/// The program a project of `defs` and an empty `worldspawn` builds.
-fn program_of(name: &str, defs: SystemDefs) -> Vec<u8> {
+/// A `worldspawn` that does nothing.
+const EMPTY_WORLD: &str = "void() worldspawn = {};\n";
+
+/// The program a project of `defs` and `world`, QuakeC holding its `worldspawn`, builds.
+fn program_of(name: &str, defs: SystemDefs, world: &str) -> Vec<u8> {
     let root = dir(&format!("program-{name}"));
     std::fs::write(root.join("progs.src"), "progs.dat\nworld.qc\n").unwrap();
     std::fs::write(
         root.join("world.qc"),
-        format!("{}void() worldspawn = {{}};\n", system_defs_of(defs)),
+        format!("{}{world}", system_defs_of(defs)),
     )
     .unwrap();
     let mut workbench = Workbench::new(qc_project::FsLoader, Config::default());
@@ -173,7 +176,7 @@ fn a_scenario_plays_as_its_modules_game() {
     std::fs::write(id1.join("maps/room.bsp"), compiled_room().bsp).unwrap();
     std::fs::write(
         id1.join("qwprogs.dat"),
-        program_of("qw", SystemDefs::QUAKE_WORLD),
+        program_of("qw", SystemDefs::QUAKE_WORLD, EMPTY_WORLD),
     )
     .unwrap();
     let words = ["-basedir".to_owned(), game.to_string_lossy().into_owned()];
@@ -193,7 +196,7 @@ fn a_scenario_plays_as_its_modules_game() {
     std::fs::remove_file(id1.join("qwprogs.dat")).unwrap();
     std::fs::write(
         id1.join("progs.dat"),
-        program_of("quake", SystemDefs::QUAKE),
+        program_of("quake", SystemDefs::QUAKE, EMPTY_WORLD),
     )
     .unwrap();
     // Quake's server took progs.dat and ran a frame, which the empty program fails (no player
@@ -205,4 +208,99 @@ fn a_scenario_plays_as_its_modules_game() {
     );
     let error = super::play_on_game(&words, &scenario, Game::QuakeWorld).unwrap_err();
     assert!(error.to_string().starts_with("progs.dat: "), "{error}");
+}
+
+// spec SCN-2.10, QW-15.1, QW-15.3: a QuakeWorld scenario reads QuakeWorld's search path, with the
+// last -game folder as the gamedir the server's `gamedir` command sets, so the QuakeC sees its
+// folder in the serverinfo's `*gamedir`, as Team Fortress checks it
+#[test]
+fn a_quakeworld_scenario_plays_in_its_gamedir() {
+    let game = dir("qw-gamedir");
+    let id1 = game.join("id1");
+    std::fs::create_dir_all(id1.join("maps")).unwrap();
+    std::fs::create_dir_all(id1.join("progs")).unwrap();
+    std::fs::create_dir_all(id1.join("gfx")).unwrap();
+    let pop: Vec<u8> = qs_vfs::FS_POP_TABLE
+        .iter()
+        .flat_map(|value| value.to_be_bytes())
+        .collect();
+    std::fs::write(id1.join(qs_vfs::FS_POP_PATH), pop).unwrap();
+    std::fs::write(id1.join("maps/room.bsp"), compiled_room().bsp).unwrap();
+    // QW-13.8: the server takes a CRC of each checked model, whatever its bytes.
+    for model in ["progs/player.mdl", "progs/eyes.mdl"] {
+        std::fs::write(id1.join(model), b"model").unwrap();
+    }
+    let fortress = game.join("fortress");
+    std::fs::create_dir_all(&fortress).unwrap();
+    let world = "string(entity e, string key) infokey = #80;\n\
+                 void(string e) error = #10;\n\
+                 void() worldspawn = {\n\
+                 if (infokey(world, \"*gamedir\") != \"fortress\") error(\"no gamedir\");\n\
+                 };\n";
+    std::fs::write(
+        fortress.join("qwprogs.dat"),
+        program_of("qw-gamedir", SystemDefs::QUAKE_WORLD, world),
+    )
+    .unwrap();
+    let words = [
+        "-basedir".to_owned(),
+        game.to_string_lossy().into_owned(),
+        "-game".to_owned(),
+        "fortress".to_owned(),
+    ];
+    let scenario = Scenario::parse("map room\nframes 1\n").unwrap();
+    let error = super::play_on_game(&words, &scenario, Game::QuakeWorld).unwrap_err();
+    // Past worldspawn: the empty program has no player to run a frame for.
+    assert!(
+        error.to_string().starts_with("a server frame failed: "),
+        "{error}"
+    );
+}
+
+// spec SCN-2.10, H2-8.7: a Hexen II scenario reads Hexen II's search path, which checks Raven's
+// paks, not Quake's `gfx/pop.lmp`, and a search path that does not open says why in its words
+#[test]
+fn a_hexen2_scenario_reads_hexen2s_search_path() {
+    let game = dir("h2-path");
+    std::fs::create_dir_all(game.join("data1")).unwrap();
+    std::fs::create_dir_all(game.join("mymod")).unwrap();
+    let words = [
+        "-basedir".to_owned(),
+        game.to_string_lossy().into_owned(),
+        "-game".to_owned(),
+        "mymod".to_owned(),
+    ];
+    let scenario = Scenario::parse("map demo1\nframes 1\n").unwrap();
+    let error = super::play_on_game(&words, &scenario, Game::Hexen2).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Unable to find a proper Hexen II installation"
+    );
+}
+
+// spec SCN-2.10, QW-15.3: a QuakeWorld host's game directory is the last -game, its base
+// directory the first -basedir, as the search path reads it; the other games have no gamedir
+#[test]
+fn a_hosts_words_are_read_as_the_search_path_reads_them() {
+    let words: Vec<String> = [
+        "-listen", "4", "-basedir", "/first", "-game", "ctf", "-basedir", "/second", "-game",
+        "fortress", "+map", "start",
+    ]
+    .map(str::to_owned)
+    .into();
+    let world = super::GameWords::of(&words, Game::QuakeWorld);
+    assert_eq!(world.gamedir, Some("fortress"));
+    assert_eq!(world.basedir, "/first");
+    // The host runs `gamedir` with it first, then QuakeWorld's warning setting, under the
+    // first base directory.
+    let options = world.options(Game::QuakeWorld);
+    assert_eq!(options.startup, b"gamedir \"fortress\"\n\ncl_warncmd 1\n");
+    assert_eq!(options.basedir, "/first");
+    for game in [Game::Quake, Game::Hexen2] {
+        let words = super::GameWords::of(&words, game);
+        assert_eq!(words.gamedir, None);
+        assert!(words.options(game).startup.is_empty());
+    }
+    let none = super::GameWords::of(&[], Game::QuakeWorld);
+    assert_eq!((none.gamedir, none.basedir), (None, "."));
 }

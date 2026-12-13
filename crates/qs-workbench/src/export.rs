@@ -71,6 +71,11 @@ pub struct ExportParams {
     /// first install found (FS-6) is used, as Play uses it.
     #[serde(default)]
     pub game: Option<PathBuf>,
+    /// The module whose program goes in where several modules build a file of the same name,
+    /// as a project's alternative builds do; when absent, the module chosen for Play
+    /// (`project.choose_module`), else the first of them declared.
+    #[serde(default)]
+    pub module: Option<String>,
 }
 
 /// The game a mod needs.
@@ -123,6 +128,8 @@ pub struct Exported {
     pub mod_name: String,
     /// The game the mod needs.
     pub game: GameNeeded,
+    /// The modules whose programs are in it, in the order declared.
+    pub modules: Vec<String>,
     /// Every member of the zip, in its order.
     pub files: Vec<String>,
     /// The assets the project's attribution file does not name, so whose license is unknown;
@@ -204,7 +211,15 @@ impl<L: qc_project::Loader> Workbench<L> {
     /// [`ExportError`]: no project, a module that does not build, id's data among the files, or
     /// a file that cannot be read or written.
     pub fn export(&mut self, params: &ExportParams) -> Result<Exported, ExportError> {
-        let built = self.build().map_err(ExportError::Workbench)?;
+        if let Some(name) = &params.module {
+            self.known_module(name).map_err(ExportError::Workbench)?;
+        }
+        // PRJ-3.12: the modules exported, built alone, so an alternative left out neither
+        // writes over their programs nor stops the export.
+        let modules = self.exported_modules(params.module.as_deref());
+        let built = self
+            .build_where(|name| modules.iter().any(|module| module == name))
+            .map_err(ExportError::Workbench)?;
         let failed: Vec<String> = built
             .iter()
             .filter(|module| !module.built)
@@ -260,14 +275,16 @@ impl<L: qc_project::Loader> Workbench<L> {
                 });
             }
         }
-        let game = match self.flavour() {
+        // PRJ-3.12: the game of the programs exported, not of an alternative left out.
+        let flavour = self.flavour_where(|module| modules.iter().any(|name| name == module.name));
+        let game = match flavour {
             Flavour::Rerelease => GameNeeded::Rerelease,
             Flavour::Original => GameNeeded::Original,
             Flavour::Hexen2 => GameNeeded::Hexen2,
         };
         let assets = collect_assets(&root)?;
         let notices = collect_notices(&root)?;
-        let title = self.flavour().title();
+        let title = flavour.title();
         let install = match &params.game {
             Some(folder) => title.examine_folder(folder),
             None => title.find_installs().into_iter().next(),
@@ -321,9 +338,33 @@ impl<L: qc_project::Loader> Workbench<L> {
             path,
             mod_name,
             game,
+            modules,
             files: members.into_iter().map(|member| member.name).collect(),
             unknown_license,
         })
+    }
+
+    /// The modules `project.export` takes, in the order declared: of modules whose programs
+    /// have the same file name, the one called `named`, else the one chosen for Play while the
+    /// project has it, else the first (PRJ-3.12).
+    fn exported_modules(&mut self, named: Option<&str>) -> Vec<String> {
+        let preferred = named.map(str::to_owned).or_else(|| {
+            self.module
+                .clone()
+                .filter(|name| self.known_module(name).is_ok())
+        });
+        let mut taken: Vec<(usize, std::ffi::OsString, String)> = Vec::new();
+        for (index, module) in self.host.project_modules().iter().enumerate() {
+            let file = module.output.file_name().unwrap_or_default().to_owned();
+            let preferred = preferred.as_deref() == Some(module.name);
+            match taken.iter_mut().find(|(_, name, _)| *name == file) {
+                None => taken.push((index, file, module.name.to_owned())),
+                Some(slot) if preferred => *slot = (index, file, module.name.to_owned()),
+                Some(_) => {}
+            }
+        }
+        taken.sort_by_key(|(index, _, _)| *index);
+        taken.into_iter().map(|(_, _, name)| name).collect()
     }
 }
 

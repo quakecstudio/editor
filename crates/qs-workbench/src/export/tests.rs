@@ -486,3 +486,192 @@ fn the_zip_is_named_after_the_projects_mod() {
         );
     }
 }
+
+// spec PRJ-3.12: of modules building a file of the same name, the export takes the module its
+// `module` names, else the one chosen for Play, else the first declared, and says which; a
+// module the project does not have is refused
+#[test]
+fn alternative_builds_export_the_module_played() {
+    let manifest = b"[project]\nname = \"m\"\nmod = \"alt\"\n\n\
+                     [[module]]\nname = \"lan\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+                     output = \"build/lan/progs.dat\"\n\n\
+                     [[module]]\nname = \"internet\"\nkind = \"ssqc\"\nsrc = \"internet.src\"\n\
+                     output = \"build/internet/progs.dat\"\n";
+    let root = project(
+        "alternatives",
+        &ProjectSpec {
+            files: vec![
+                ("quakec.toml", manifest.to_vec()),
+                ("internet.src", b"progs.dat\nworld.qc\nnet.qc\n".to_vec()),
+                ("net.qc", b"float net_server;\n".to_vec()),
+            ],
+            ..ProjectSpec::default()
+        },
+    );
+    let program_in = |exported: &Exported| {
+        let zip = std::fs::read(&exported.path).unwrap();
+        member(&zip, "alt/progs.dat").unwrap()
+    };
+    let built = |module: &str| std::fs::read(root.join("build").join(module).join("progs.dat"));
+    let first = export(&root, &ExportParams::default()).unwrap();
+    assert_eq!(first.modules, ["lan"]);
+    assert_eq!(program_in(&first), built("lan").unwrap());
+    // Only the module taken was built.
+    assert!(built("internet").is_err());
+    let named = ExportParams {
+        module: Some("internet".to_owned()),
+        ..ExportParams::default()
+    };
+    let named = export(&root, &named).unwrap();
+    assert_eq!(named.modules, ["internet"]);
+    assert_eq!(program_in(&named), built("internet").unwrap());
+    assert_ne!(built("lan").unwrap(), built("internet").unwrap());
+    let mut workbench = Workbench::new(FsLoader, Config::default());
+    workbench.open_project(&root).unwrap();
+    workbench
+        .choose_module(Some("internet".to_owned()))
+        .unwrap();
+    let chosen = workbench.export(&ExportParams::default()).unwrap();
+    assert_eq!(chosen.modules, ["internet"]);
+    // The parameter wins over the module chosen for Play.
+    let over = ExportParams {
+        module: Some("lan".to_owned()),
+        ..ExportParams::default()
+    };
+    assert_eq!(workbench.export(&over).unwrap().modules, ["lan"]);
+    let unknown = ExportParams {
+        module: Some("nope".to_owned()),
+        ..ExportParams::default()
+    };
+    let error = export(&root, &unknown).unwrap_err();
+    assert!(
+        error.to_string().contains("nope") && error.to_string().contains("internet"),
+        "{error}"
+    );
+}
+
+/// A project of two modules, `lan` from `progs.src` and `other` from `other.src` (which adds
+/// `other_qc`), each declared by `lan` and `other`, the rest of their `[[module]]` lines.
+fn alternatives(name: &str, lan: &str, other: &str, other_qc: &str) -> PathBuf {
+    let manifest = format!(
+        "[project]\nname = \"m\"\nmod = \"alt\"\n\n\
+         [[module]]\nname = \"lan\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n{lan}\n\
+         [[module]]\nname = \"other\"\nkind = \"ssqc\"\nsrc = \"other.src\"\n{other}\n"
+    );
+    project(
+        name,
+        &ProjectSpec {
+            files: vec![
+                ("quakec.toml", manifest.into_bytes()),
+                ("other.src", b"progs.dat\nworld.qc\nother.qc\n".to_vec()),
+                ("other.qc", other_qc.as_bytes().to_vec()),
+            ],
+            ..ProjectSpec::default()
+        },
+    )
+}
+
+/// The program `module` of the project at `root` builds alone.
+fn built_alone(root: &Path, module: &str) -> Vec<u8> {
+    let mut workbench = Workbench::new(FsLoader, Config::default());
+    workbench.open_project(root).unwrap();
+    let built = workbench.build_only(Some(module)).unwrap();
+    std::fs::read(&built[0].output).unwrap()
+}
+
+// spec PRJ-3.12: modules writing the same output are built alone, so the program exported is
+// the module taken's, not the one built last
+#[test]
+fn alternatives_writing_one_output_export_the_module_taken() {
+    let root = alternatives("oneoutput", "", "", "float net_server;\n");
+    let lan = built_alone(&root, "lan");
+    let other = built_alone(&root, "other");
+    assert_ne!(lan, other);
+    let exported = export(&root, &ExportParams::default()).unwrap();
+    assert_eq!(exported.modules, ["lan"]);
+    let zip = std::fs::read(&exported.path).unwrap();
+    assert_eq!(member(&zip, "alt/progs.dat").unwrap(), lan);
+}
+
+// spec PRJ-3.12: an alternative left out does not stop the export with its errors; the module
+// taken does, and a module the project does not have is refused before anything builds
+#[test]
+fn an_alternative_left_out_does_not_stop_the_export() {
+    let root = alternatives("broken", "", "", "this does not compile\n");
+    assert_eq!(
+        export(&root, &ExportParams::default()).unwrap().modules,
+        ["lan"]
+    );
+    let other = ExportParams {
+        module: Some("other".to_owned()),
+        ..ExportParams::default()
+    };
+    let error = export(&root, &other).unwrap_err();
+    assert!(
+        matches!(&error, ExportError::NotBuilt(modules) if modules == &["other"]),
+        "{error}"
+    );
+    let unknown = ExportParams {
+        module: Some("nope".to_owned()),
+        ..ExportParams::default()
+    };
+    let error = export(&root, &unknown).unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            ExportError::Workbench(crate::WorkbenchError::UnknownModule { name, .. }) if name == "nope"
+        ),
+        "{error}"
+    );
+}
+
+// spec PRJ-3.12: a module chosen for Play that the project no longer has is passed over, as
+// Play passes it over, and the export goes on with the first
+#[test]
+fn a_play_choice_the_project_lost_is_passed_over() {
+    let root = alternatives("lost", "", "", "float net_server;\n");
+    let mut workbench = Workbench::new(FsLoader, Config::default());
+    workbench.open_project(&root).unwrap();
+    workbench.choose_module(Some("other".to_owned())).unwrap();
+    let manifest = std::fs::read_to_string(root.join("quakec.toml")).unwrap();
+    std::fs::write(
+        root.join("quakec.toml"),
+        manifest.replace("name = \"other\"", "name = \"renamed\""),
+    )
+    .unwrap();
+    workbench.open_project(&root).unwrap();
+    assert_eq!(workbench.module(), Some("other"));
+    let exported = workbench.export(&ExportParams::default()).unwrap();
+    assert_eq!(exported.modules, ["lan"]);
+}
+
+// spec PRJ-3.12: the game the mod needs is the exported modules', not an alternative's left
+// out; and the modules are answered in the order declared
+#[test]
+fn the_game_needed_is_the_exported_modules() {
+    let root = alternatives(
+        "game",
+        "",
+        "target = \"rerelease\"\n",
+        "float net_server;\n",
+    );
+    let first = export(&root, &ExportParams::default()).unwrap();
+    assert_eq!(first.game, GameNeeded::Original);
+    let other = ExportParams {
+        module: Some("other".to_owned()),
+        ..ExportParams::default()
+    };
+    assert_eq!(export(&root, &other).unwrap().game, GameNeeded::Rerelease);
+    // A, B and C, of which A and C build progs.dat: C taken comes after B.
+    let manifest = "[project]\nname = \"m\"\nmod = \"alt\"\n\n\
+                    [[module]]\nname = \"a\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\n\
+                    [[module]]\nname = \"b\"\nkind = \"csqc\"\nsrc = \"progs.src\"\n\
+                    output = \"build/alt/csprogs.dat\"\n\n\
+                    [[module]]\nname = \"c\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
+    std::fs::write(root.join("quakec.toml"), manifest).unwrap();
+    let c = ExportParams {
+        module: Some("c".to_owned()),
+        ..ExportParams::default()
+    };
+    assert_eq!(export(&root, &c).unwrap().modules, ["b", "c"]);
+}

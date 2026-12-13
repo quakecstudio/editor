@@ -306,6 +306,25 @@ pub struct LoadOptions {
     pub startspot: Option<String>,
 }
 
+/// What QuakeWorld's `Host_Init` adds after its startup text (QW-15.11).
+const WARNCMD_ON: &[u8] = b"\ncl_warncmd 1\n";
+
+impl LoadOptions {
+    /// The startup text a new QuakeWorld host runs around `startup`: `gamedir` with the game
+    /// directory its command line names first, so a `wait` in the startup text cannot hold it
+    /// past the first level's spawn and a configuration's own `gamedir` still follows it
+    /// (QW-15.8, QW-15.3); then `startup`; then `Host_Init`'s
+    /// "`Cbuf_AddText ("cl_warncmd 1\n");`", so the console warns of what it cannot run from
+    /// then on (QW-15.11).
+    #[must_use]
+    pub fn quake_world_startup(gamedir: Option<&str>, startup: &[u8]) -> Vec<u8> {
+        let mut text = gamedir.map_or_default(|dir| format!("gamedir \"{dir}\"\n").into_bytes());
+        text.extend_from_slice(startup);
+        text.extend_from_slice(WARNCMD_ON);
+        text
+    }
+}
+
 /// Room past id's limits in a world, for `map.budget` to count a map past them (EDICT-1.10,
 /// LIMIT-6.3). The default is id's: 600 edicts and the profile's precache lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

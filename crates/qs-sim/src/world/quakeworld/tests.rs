@@ -1066,3 +1066,17 @@ fn a_silent_client_times_out() {
     );
     assert!(connected(&world, second()), "b keeps sending");
 }
+
+// spec QW-15.8, QW-15.11: a new QuakeWorld host runs `gamedir` with its game directory before
+// its startup text, and `cl_warncmd 1` after it; with no game directory, only the warning
+#[test]
+fn a_new_hosts_startup_text_sets_its_gamedir_and_warns() {
+    assert_eq!(
+        LoadOptions::quake_world_startup(Some("fortress"), b"exec x.cfg"),
+        b"gamedir \"fortress\"\nexec x.cfg\ncl_warncmd 1\n"
+    );
+    assert_eq!(
+        LoadOptions::quake_world_startup(None, b""),
+        b"\ncl_warncmd 1\n"
+    );
+}

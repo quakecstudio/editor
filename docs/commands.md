@@ -10088,6 +10088,14 @@ Parameters:
         "null"
       ]
     },
+    "module": {
+      "default": null,
+      "description": "The module whose program goes in where several modules build a file of the same name,\nas a project's alternative builds do; when absent, the module chosen for Play\n(`project.choose_module`), else the first of them declared.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "out": {
       "default": null,
       "description": "Where to write the zip; `build/<mod>.zip` in the project when absent.",

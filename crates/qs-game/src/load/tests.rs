@@ -342,9 +342,10 @@ fn a_hexen2_host_runs_hexen2s_progs() {
     assert_eq!(hexen2.maxplayers(), qs_sim::MaxPlayers::SINGLE);
     let listen = args(&["--definition", "hexen2", "-listen", "4"]);
     assert_eq!(listen.maxplayers().get(), 4);
-    let mut startup = Vec::new();
-    hexen2.warn_after_startup(None, &mut startup);
-    assert!(startup.is_empty(), "no QuakeWorld warning");
+    assert!(
+        hexen2.startup_text(None, None, Vec::new()).is_empty(),
+        "no QuakeWorld warning"
+    );
     assert!(!hexen2.reads_first_level_again(None));
 }
 
@@ -353,7 +354,6 @@ fn a_hexen2_host_runs_hexen2s_progs() {
 // a Quake host, or one with no `-game`, runs nothing
 #[test]
 fn a_quake_world_host_runs_gamedir_for_its_game() {
-    let mut startup = b"exec x.cfg\nwait\n".to_vec();
     let world = args(&[
         "--definition",
         "quakeworld",
@@ -362,15 +362,22 @@ fn a_quake_world_host_runs_gamedir_for_its_game() {
         "-game",
         "fortress",
     ]);
+    let gamedir = world.quake_world_gamedir(None);
+    assert_eq!(gamedir.as_deref(), Some("fortress"));
     assert_eq!(
-        world.quake_world_gamedir(None, &mut startup).as_deref(),
-        Some("fortress")
+        world.startup_text(None, gamedir.as_deref(), b"exec x.cfg\nwait\n".to_vec()),
+        b"gamedir \"fortress\"\nexec x.cfg\nwait\n\ncl_warncmd 1\n"
     );
-    assert_eq!(startup, b"gamedir \"fortress\"\nexec x.cfg\nwait\n");
     for words in [&["-game", "fortress"][..], &["--definition", "quakeworld"]] {
-        let mut startup = Vec::new();
-        assert_eq!(args(words).quake_world_gamedir(None, &mut startup), None);
-        assert!(startup.is_empty(), "{words:?}");
+        let host = args(words);
+        let gamedir = host.quake_world_gamedir(None);
+        assert_eq!(gamedir, None);
+        assert!(
+            !host
+                .startup_text(None, gamedir.as_deref(), Vec::new())
+                .starts_with(b"gamedir"),
+            "{words:?}"
+        );
     }
 }
 
@@ -378,12 +385,12 @@ fn a_quake_world_host_runs_gamedir_for_its_game() {
 // adds nothing
 #[test]
 fn a_quake_world_host_warns_after_its_startup() {
-    let mut startup = b"exec quake.rc".to_vec();
-    args(&["--definition", "quakeworld"]).warn_after_startup(None, &mut startup);
-    assert_eq!(startup, b"exec quake.rc\ncl_warncmd 1\n");
-    let mut startup = Vec::new();
-    args(&[]).warn_after_startup(None, &mut startup);
-    assert!(startup.is_empty());
+    let world = args(&["--definition", "quakeworld"]);
+    assert_eq!(
+        world.startup_text(None, None, b"exec quake.rc".to_vec()),
+        b"exec quake.rc\ncl_warncmd 1\n"
+    );
+    assert!(args(&[]).startup_text(None, None, Vec::new()).is_empty());
 }
 
 // spec QW-15.8: a QuakeWorld host's first level is read again when the startup text leaves a

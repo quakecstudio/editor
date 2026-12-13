@@ -185,7 +185,7 @@ pub(crate) fn engine_words(run_root: &RunRoot, scenario: &Scenario) -> Vec<Strin
 
 /// The scenario played in `qs-sim` as `game` on the game the engine command line `words` names,
 /// its progs and map read from that game's search path as `game`'s server reads them (SCN-2.1,
-/// SCN-2.9): what `scenario.run` plays once the project is built, and what
+/// SCN-2.9, SCN-2.10): what `scenario.run` plays once the project is built, and what
 /// `cargo xtask scenario` plays on a test game.
 ///
 /// # Errors
@@ -198,10 +198,22 @@ pub fn play_on_game(
     game: Game,
 ) -> Result<Report, ScenarioRunError> {
     let game_error = |why: String| ScenarioRunError::Game(why);
-    let vfs = Vfs::new(StdFs, words, ".").map_err(|e| game_error(format!("{e:?}")))?;
+    let host_words = GameWords::of(words, game);
+    let gamedir = host_words.gamedir;
+    // SCN-2.10, QW-15.1: QuakeWorld's search path, `id1`, `qw` and the gamedir; H2-8: Hexen
+    // II's, `data1` and the mission pack; else Quake's, as the preview reads the game.
+    let open = || {
+        match game {
+            Game::Quake => Vfs::new(StdFs, words, "."),
+            Game::QuakeWorld => Vfs::quake_world(StdFs, words, ".", gamedir),
+            Game::Hexen2 => Vfs::hexen2(StdFs, words, "."),
+        }
+        .map_err(|e| game_error(e.to_string()))
+    };
+    let vfs = open()?;
     let read = |name: &str| -> Result<Vec<u8>, ScenarioRunError> {
         vfs.load(name.as_bytes())
-            .map_err(|e| game_error(format!("{name}: {e:?}")))?
+            .map_err(|e| game_error(format!("{name}: {e}")))?
             .map(LoadedFile::into_bytes)
             .ok_or_else(|| game_error(format!("{name} is not on the game's search path")))
     };
@@ -227,7 +239,7 @@ pub fn play_on_game(
             HostStrings::parse(&read(HostStrings::FILE)?).map_err(|e| game_error(e.to_string()))?
         }
     };
-    let files = Vfs::new(StdFs, words, ".").map_err(|e| game_error(format!("{e:?}")))?;
+    let files = open()?;
     let reader = Rc::new(move |name: &str| {
         files
             .load(name.as_bytes())
@@ -244,7 +256,7 @@ pub fn play_on_game(
         maxplayers: host.maxplayers,
         settings: host.settings,
         host_strings,
-        ..LoadOptions::default()
+        ..host_words.options(game)
     };
     let mut world = World::load(&progs, &scenario.map, &bsp, reader, options)
         .map_err(|e| game_error(e.to_string()))?;
@@ -262,6 +274,51 @@ pub fn play_on_game(
     };
     let mut bots = bots.with_weapons(Weapons::of(world.game()));
     Ok(scenario.run(&mut world, &progs, &mut bots))
+}
+
+/// What a scenario's host reads from its engine command line besides the search path's own
+/// words (SCN-2.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct GameWords<'w> {
+    /// QuakeWorld's game directory: its server reads no `-game` (QW-15.1), so the preview's
+    /// loader runs `gamedir` with the last one before the map, which adds its folder and sets
+    /// the serverinfo's `*gamedir` (QW-15.3, QW-15.8); `None` for the other games.
+    gamedir: Option<&'w str>,
+    /// `com_basedir`, under which `gamedir` names its folder: the first `-basedir`'s, as the
+    /// search path reads it (QW-15.3), else the current directory.
+    basedir: &'w str,
+}
+
+impl<'w> GameWords<'w> {
+    /// The words of `words` for a host of `game`.
+    fn of(words: &'w [String], game: Game) -> Self {
+        let values = |flag: &'w str| {
+            words.windows(2).filter_map(move |pair| match pair {
+                [word, value] if word == flag => Some(value.as_str()),
+                _ => None,
+            })
+        };
+        Self {
+            gamedir: match game {
+                Game::QuakeWorld => values("-game").next_back(),
+                Game::Quake | Game::Hexen2 => None,
+            },
+            basedir: values("-basedir").next().unwrap_or("."),
+        }
+    }
+
+    /// A new host's options for `game` from these words: QuakeWorld's startup text, as the
+    /// preview's (QW-15.8, QW-15.11), and its base directory (QW-15.3).
+    fn options(self, game: Game) -> LoadOptions {
+        LoadOptions {
+            startup: match game {
+                Game::QuakeWorld => LoadOptions::quake_world_startup(self.gamedir, &[]),
+                Game::Quake | Game::Hexen2 => Vec::new(),
+            },
+            basedir: self.basedir.to_owned(),
+            ..LoadOptions::default()
+        }
+    }
 }
 
 /// Each of `shots` taken by the headless host: the game paused, the player moved to the
