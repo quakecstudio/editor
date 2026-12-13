@@ -5962,3 +5962,389 @@ groups:
     verify:
     - cargo nextest run -p qc-project -p qc-ide -p qs-settings -p qs-workbench -p quakec-ide -p qs-tests
     - cargo xtask commands --check
+  - key: L-183
+    title: The game files check passes for a project whose base is missing
+    labels:
+    - L5-commands
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - PLAT-2
+    - UI-3
+    summary: |
+      `preview.game_files` answers `"state": "found"` and `"missing": []` for the `mg1` and `ctf` starters (`quakec-ide new mg1`, `new ctf`, `base = "mg1"` and `"ctf"`) over the original game's GOG install, which has no `mg1` or `ctf` folder. Play then fails with "the project is built on \"mg1\", and .../quake-gog/app has no mg1/pak0.pak". The check reads only the base game's files (`id1/pak0.pak`, `id1/pak1.pak`), not the project's `base`, so the Game Files panel and the agent are told everything is there until Play refuses.
+
+      Found in play testing before the next release, round 6.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at c2d47b17 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); GOG installs of Quake, the Quake rerelease and Hexen II
+    deliverable:
+    - '`preview.game_files` (crates/qs-workbench/src/preview/game_files.rs) checks the project''s `base` folder as Play does and lists its missing pak as missing'
+    - 'a test'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-184
+    title: The preview host has no fog console command
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-2
+    - ENG-15
+    summary: |
+      The preview host draws a map's worldspawn `fog` key (`fog_parse_worldspawn`, crates/qs-render/src/play.rs) but has no `fog` console command: `fog 0.1 0.5 0.2 0.2` prints `Unknown command "fog"`. Mods change fog in play by stuffing it: Dimension of the Machine's `SetFog` (mg1 `fog.qc`, `stuffcmd(client, "\nfog ")` then the density and colour) for `info_fog` and its fog triggers, so `map hub` in the mg1 starter prints `Unknown command "fog"` and the fog never changes. QuakeSpasm's `Quake/gl_fog.c` (sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5, GPL version 2 or any later version in its header) registers it, `Cmd_AddCommand ("fog",Fog_FogCommand_f);`, taking `fog <density>`, `fog <red> <green> <blue>`, `fog <density> <red> <green> <blue>` and a fade time, and printing its usage and the current values with no arguments.
+
+      Found in play testing before the next release, round 6.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at c2d47b17 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); GOG installs of Quake, the Quake rerelease and Hexen II
+    deliverable:
+    - 'the `fog` console command ported from QuakeSpasm''s `Fog_FogCommand_f` and the fog fade it drives, in the window and headless, with its spec statements in docs/spec/'
+    - 'tests citing them'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-185
+    title: A map or changelevel to a missing level says nothing
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-2
+    - UI-3
+    summary: |
+      `map nosuchmap` and `changelevel` to a BSP the search path does not have print nothing to the console, and the game stays on the level it was on: the failure reaches only `tracing::warn!(%error, map = next.map, "the next level did not load")` in `next_level` (crates/qs-game/src/load.rs). A mod whose `trigger_changelevel` names a misspelled map does nothing visible at all. id's `SV_SpawnServer` (WinQuake/sv_main.c at id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d) prints `Con_Printf ("Couldn't spawn server %s\n", sv.modelname);` and leaves the server inactive, and `Host_Map_f` (host_cmd.c) has already run `CL_Disconnect ();` and `Host_ShutdownServer(false);`, so the player sees the console and the reason.
+
+      Found in play testing before the next release, round 6.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at c2d47b17 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); GOG installs of Quake, the Quake rerelease and Hexen II
+    deliverable:
+    - 'a level that does not load prints id''s "Couldn''t spawn server maps/<name>.bsp" to the console and the bridge, and the host is left as id''s is, with the spec statement written from SV_SpawnServer and Host_Map_f'
+    - 'a test'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-186
+    title: Play on a new QuakeWorld or Hexen II project fails with the engine's checksum message
+    labels:
+    - L5-commands
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - QA-12
+    - UI-3
+    summary: |
+      `quakec-ide new quakeworld` and `new hexen2` make an empty project (PRJ-2.24) that builds an empty program. Play on it fails "the preview host stopped as it started: qwprogs.dat: progs.dat system vars have been modified, progdefs.h is out of date", and `quakec-ide test` fails "the built program does not read: progs.dat system vars have been modified, progdefs.h is out of date": id's `PR_LoadProgs` text about a CRC, which says nothing to a modder who has written no code yet. `project.new`'s summary says every starter "builds and plays at once".
+
+      Found in play testing before the next release, round 6.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at c2d47b17 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); GOG installs of Quake, the Quake rerelease and Hexen II
+    deliverable:
+    - 'Play, `project.test` and `scenario.run` on a program that declares none of the game''s system definitions say so in plain words, naming the game and the definitions file to add (QuakeWorld''s or Hexen II''s `defs.qc`), before the host is started'
+    - '`project.new`''s summary says what the empty QuakeWorld and Hexen II projects need before they play'
+    - 'a test'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-187
+    title: A search path error reaches the modder as a Rust variant's name
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - UI-3
+    - ENG-2
+    summary: |
+      Play of the Portal of Praevus codebase (corpus `hexen2-portals`) fails "the preview host stopped as it started: Hexen2(MissingMissionPack)". `load_map`'s `open` and `read` in crates/qs-game/src/load.rs format the `VfsError` with `{e:?}`, though `VfsError` has a `Display` ("Missing or invalid mission pack installation"). L-179 fixed the same thing in scenarios; these two remain.
+
+      Found in play testing before the next release, round 6.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at c2d47b17 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); GOG installs of Quake, the Quake rerelease and Hexen II
+    deliverable:
+    - 'every `VfsError` the host reports is its `Display` text; no `{:?}` of an error reaches the console, the bridge or Play''s status'
+    - 'a test'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-188
+    title: A mod named like one of the install's folders hides that folder
+    labels:
+    - L5-commands
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - PLAT-6
+    - LANG-3
+    summary: |
+      A project whose `[project] mod` is the name of a folder the install has, other than the base game's, takes that folder's place in the run root: the run root links `build/<mod>` under the name, so the install's own folder is gone from the search path. Quake: `mod = "hipnotic"` over the original GOG install fails Play on `hip1m1` with "maps/hip1m1.bsp is not on the search path; is --basedir the game root?". Hexen II: the corpus Portal of Praevus project, `mod = "portals"`, loses `portals/pak3.pak` and fails `MissingMissionPack` (L-187). Only the base game's folder (`id1`, `data1`) is refused, with "give the mod a folder of its own with quakec.toml's [project] mod". The search path message's hint names the host's `--basedir`, which a modder in the IDE never set.
+
+      Found in play testing before the next release, round 6.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at c2d47b17 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); GOG installs of Quake, the Quake rerelease and Hexen II
+    deliverable:
+    - 'Play refuses a mod named like any game folder of the install it plays over (a mission pack, `qw`, the rerelease''s add-ons), case as the filesystem matches it, with the same message as the base game''s, and suggests `base` where the folder is one a project builds on'
+    - 'the host''s "is not on the search path" message, as Play shows it, names the folders searched instead of `--basedir`'
+    - 'a test'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-189
+    title: Hexen II Play with no map says Playing while no level runs
+    labels:
+    - L5-commands
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-12
+    - AGT-7
+    summary: |
+      A Hexen II project played with no map (`preview.play` with `{}`) starts the host at Hexen II's menu with demo1's files behind it and no level (H2-27.11). Over MCP and in every headless run there is no menu to pick a class from: `preview.play` answers `"state": "playing"`, `"status": "Playing myh2"`, `status` prints `players: 0 active (1 max)`, `engine.inspect` lists two edicts with empty classnames at `time` 1.0 that never advances, and screenshots show an empty status bar at 0 health. `map demo2` typed after it spawns the player at once. The window's behaviour is as the spec says; the headless one leaves an agent with a game that is not running and a status that says it is.
+
+      Found in play testing before the next release, round 6.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at c2d47b17 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); GOG installs of Quake, the Quake rerelease and Hexen II
+    deliverable:
+    - 'a headless Play of Hexen II with no map starts the game''s first map (`demo1`) with the class the `playerclass` setting holds, as a new game from the menu would, and the window keeps the menu; Play''s status says when the host is at a menu with no level'
+    - 'a test'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-190
+    title: QuakeWorld Play takes ten seconds to start
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-13
+    - ENG-17
+    summary: |
+      `preview.play` answers in 10.2 to 10.3 seconds on every QuakeWorld project tried (id's QuakeWorld QuakeC, Team Fortress 2.82's `quakeworld` module, a generated map through `map.play_from_here`), against 0.2 to 0.5 seconds for Quake and Hexen II on the same machine. Unverified: ten seconds is two of the client's 5-second resend waits (`RESEND_SECONDS`, `CL_CheckForResend`, crates/qs-client/src/client/quakeworld/connectionless.rs), as if the first `getchallenge` were sent before the server answers. L-171 made Play wait for the client's signon, which is where the time goes.
+
+      Found in play testing before the next release, round 6.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at c2d47b17 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); GOG installs of Quake, the Quake rerelease and Hexen II
+    deliverable:
+    - 'the time QuakeWorld Play takes measured and its cause found; Play starts a QuakeWorld game as fast as a Quake one, without changing what id''s client does on a real network'
+    - 'a test that a QuakeWorld Play signs on within one resend interval, run on the fixed-timestep headless host'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-191
+    title: A mod folder with no project file is read as id's QuakeC
+    labels:
+    - L5-commands
+    - area:editor
+    - type:bug
+    size: S
+    reqs:
+    - LANG-5
+    - UI-3
+    summary: |
+      Opening a mod folder with no quakec.toml reads it in the vanilla dialect (PRJ-2.8). Every FTEQCC mod then fails to build with thousands of errors and no hint: LibreQuake 151 errors from `deathmatch_settings.qc:7: E0105: Unknown punctuation`, progs_dump 627, Arcane Dimensions 3155 from `dpextensions.qc:26`, Copper 8687 from `defs.qc:216: E0108: unknown directive #pragma`. Each builds with `--dialect fteqcc`. FTEQCC is what nearly every mod since 2004 is built with, and the opening dialog L-182 added asks only for the game.
+
+      Found in play testing before the next release, round 6.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at c2d47b17 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); GOG installs of Quake, the Quake rerelease and Hexen II
+    deliverable:
+    - 'opening a folder with no quakec.toml guesses the dialect from what its sources use (FTEQCC''s directives, keywords and syntax the vanilla dialect refuses) and asks in the same dialog as the game, the guess chosen, writing `dialect =` with the answer; the command line and MCP use the guess'
+    - 'a build in the vanilla dialect whose first errors are FTEQCC syntax says the project may need `dialect = "fteqcc"`'
+    - 'a test'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-192
+    title: Play's missing-file note misses a precache of a string constant
+    labels:
+    - L5-commands
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-16
+    - UI-3
+    summary: |
+      Arcane Dimensions declares `string SEXP_SMALL = "progs/s_exp_small.spr";` (defscustom.qc:1622) and precaches it with `precache_model (SEXP_SMALL);` (world.qc:439). Without the mod's assets Play fails "client: Model progs/s_exp_small.spr not found", with no call named, where a literal gives "weapons.qc:44 precaches progs/v_axe2.mdl, which is in neither the project nor the game" (Copper). QCD-7.123 checks only a string literal argument; a global string constant's value is as fixed as a literal and is how Arcane Dimensions names its models and sounds.
+
+      Found in play testing before the next release, round 6.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at c2d47b17 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); GOG installs of Quake, the Quake rerelease and Hexen II
+    deliverable:
+    - 'QCD-7.123 and W0327 cover a precache whose argument is a constant string global, at the call'
+    - 'a test'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-193
+    title: A QuakeWorld Play whose client cannot load the level says Playing
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-12
+    - UI-3
+    summary: |
+      Team Fortress 2.82's `quakeworld` module played without TF's own models (no `fortress/pak0.pak`) answers `"status": "Playing fortress"`, but `status` lists no player, and the frame is the Rankings board over white, unfilled screen. The same mod's `lan` module (Quake) fails Play with "client: Model progs/sight.spr not found: World.qc:349 precaches progs/sight.spr, which is in neither the project nor the game". The QuakeWorld client's failure to load a precached model drops it without Play hearing of it.
+
+      Found in play testing before the next release, round 6.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at c2d47b17 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); GOG installs of Quake, the Quake rerelease and Hexen II
+    deliverable:
+    - 'a QuakeWorld client that fails to load the level fails Play with the same message and precache location as Quake''s, and the frame never shows unfilled screen'
+    - 'a test'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-194
+    title: The console's answer misses what the game prints in Quake and Hexen II
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - AGT-7
+    - ENG-1
+    summary: |
+      `engine.console` "answers the lines it printed" and `game.add_bot` "Answers what the console printed". Under QuakeWorld they do: `game.add_bot` answers `["Dune entered the game"]` and `status` carries the kills printed since. Under Quake and Hexen II both answer `[]` after their two-second wait: `game.add_bot` in a deathmatch on dm3 (id1's `ClientConnect` prints " entered the game"), `kill` (`ClientKill`'s " suicides"), and `addbot`. `echo hello` answers `["hello "]`, so only what the progs print in a frame after the command is missed.
+
+      Found in play testing before the next release, round 6.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at c2d47b17 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); GOG installs of Quake, the Quake rerelease and Hexen II
+    deliverable:
+    - '`engine.console` and `game.add_bot` answer the lines the game printed while the command ran, in the frames it took, the same in Quake, QuakeWorld and Hexen II'
+    - 'a test'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-195
+    title: Export refuses a program that Play plays
+    labels:
+    - L5-commands
+    - area:release
+    - type:bug
+    size: S
+    reqs:
+    - QA-15
+    - LANG-3
+    summary: |
+      The corpus Hexen II project writes `output = "build/progs.dat"`. Play copies the program into `build/<mod>/` (L-173) and plays it; `project.export` fails "…/build/progs.dat is not in the project's build/<mod>/ folder, so it is not exported". The check in crates/qs-workbench/src/export.rs accepts any folder directly under `build/`, so Team Fortress's `build/lan/progs.dat` exports while its message says `build/<mod>/`.
+
+      Found in play testing before the next release, round 6.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at c2d47b17 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); GOG installs of Quake, the Quake rerelease and Hexen II
+    deliverable:
+    - 'export takes each module''s program from where Play places it, so whatever Play plays exports'
+    - 'a test'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-196
+    title: MCP says a tool may not write where it only reads
+    labels:
+    - L6-agent
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-7
+    summary: |
+      `preview.choose_game` with a path outside the server's roots is refused "…/hexen2-gog is outside the roots preview.choose_game may write under". The command only reads the path (`PATHS` is `PathUse::Read` in crates/qs-workbench/src/preview.rs) and `--read <folder>` lets it through, but the message, built in `ToolError`'s `Display` (crates/qs-mcp/src/lib.rs) from the tool's `access`, says write, so the agent is pointed at `--write`.
+
+      Found in play testing before the next release, round 6.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at c2d47b17 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); GOG installs of Quake, the Quake rerelease and Hexen II
+    deliverable:
+    - 'the refusal names the use the path is checked for, read or write, and the server option that allows it'
+    - 'a test'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-197
+    title: A Hexen II mod built on Portal of Praevus plays the mission pack's program
+    labels:
+    - L5-commands
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - PLAT-6
+    - ENG-2
+    summary: |
+      A Hexen II project with `base = "portals"` and `mod = "myportals"` starts the host with `-game portals -game myportals`. Hexen II's search path (`Vfs::hexen2`, crates/qs-vfs/src/hexen2.rs) reads the first `-game` only, so `path` in the console lists `portals`, `portals/pak3.pak` and `data1` and not `myportals`: the game runs the mission pack's own `progs.dat` and the modder's code is never played, with no error. uHexen2 takes the mission pack as an option (`-portals`, which `MISSION_PACK_OPTIONS` already reads) and the mod as the one `-game`.
+
+      Found in play testing before the next release, round 6.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at c2d47b17 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); GOG installs of Quake, the Quake rerelease and Hexen II
+    deliverable:
+    - 'Play of a Hexen II project built on the mission pack passes it as uHexen2 does (`-portals -game <mod>`), so the project''s folder is searched first; a Hexen II host given two `-game` folders says it takes one'
+    - 'a test that the project''s program is the one played'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-198
+    title: Generating a level in a Hexen II project says the game has no textures
+    labels:
+    - L5-commands
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-29
+    - UI-3
+    summary: |
+      `map.generate` in a Hexen II project over the Hexen II install fails "no level was made: the game has no texture to paint a wall with". Hexen II's levels carry their textures as Quake's do, and the generator places Quake's classnames (`monster_*`, `item_key*`, `info_player_start`), which Hexen II's program does not all define.
+
+      Found in play testing before the next release, round 6.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at c2d47b17 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1); GOG installs of Quake, the Quake rerelease and Hexen II
+    deliverable:
+    - '`map.generate` makes a playable Hexen II level from Hexen II''s textures and entities, checked with the Hexen II program as a Quake level is'
+    - 'a test'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
