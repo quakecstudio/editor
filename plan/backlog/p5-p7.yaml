@@ -5423,3 +5423,439 @@ groups:
     - The test passes after the fix
     verify:
     - The regression test runs in cargo xtask ci
+  - key: L-161
+    title: project.test over MCP finds no Quake install while Play does
+    labels:
+    - L5-commands
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-7
+    - PLAT-2
+    summary: |
+      In a new id1 project served by `quakec-ide mcp <dir>`, `project.test {}` skips `tests/start.scenario` with "no Quake install was found". In the same server `preview.play` finds the chosen game folder and plays, and the command line's `quakec-ide test` passes the same scenario. `project.test` still looks for the game the old way, not through the chosen game folder #1286 made the other paths use.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - '`project.test` finds the game folder the same way Play and the command line do'
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-162
+    title: Tools that name a place in a file take only a byte offset and misreport a column
+    labels:
+    - L5-commands
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-2
+    - AGT-7
+    summary: |
+      `symbol.definition` at line 48, column 10, where line 48 is `};`, answers "the file has no line 48, column 10": the line exists, only the column is past its end. `file.open` takes only a byte `offset` (`{"line": ...}` is refused as an unknown field), while #1287 gave the symbol tools line and column.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - a column past a line's end is reported as such, with the line's length
+    - every tool that takes a place in a file accepts line and column
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-163
+    title: map.issues reports a teleport destination on the floor as inside a brush
+    labels:
+    - L5-commands
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-4
+    - MAP-7
+    summary: |
+      `map.generate` places each `info_teleport_destination` with its origin on the floor, as id's maps do: id's `info_teleport_destination` in triggers.qc raises it with `self.origin = self.origin + '0 0 27'` at spawn. `map.issues` then reports it as an entity inside solid. The check added for L-140 (PR 1316) tests the map origin, not where the entity ends up.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - the inside-a-brush check does not report a teleport destination whose raised origin is clear, nor any entity the game moves at spawn in the same way
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-164
+    title: The map editor's backups count as project maps
+    labels:
+    - L5-commands
+    - area:editor
+    - type:bug
+    size: S
+    reqs:
+    - MAP-2
+    - UI-3
+    summary: |
+      The map editor's backups (`maps/autosave/<name>.<n>.map`) are listed as project maps: the Project tree and the file finder show them, map pickers offer them (`Workbench::project_maps` through `files_under_root`), and the rename caution of `symbol.rename` reads them as maps that may name the symbol. Export already leaves them out.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - '`maps/autosave/` is left out of the project''s maps, the finder and the map pickers, and of the rename caution'
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-165
+    title: The review panel's hunk place cannot be clicked
+    labels:
+    - L7-ui
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - UI-5
+    summary: |
+      In the agent panel's review list, each hunk's place (`weapons.qc:72`) is a muted label; clicking it does nothing. Zed's review list opens the file at the hunk.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - clicking a hunk's place opens the file at the hunk
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-166
+    title: The breadcrumb names the previous function on a definition's first column
+    labels:
+    - L7-ui
+    - area:editor
+    - type:bug
+    size: S
+    reqs:
+    - UI-16
+    summary: |
+      With the caret at column 1 of `void() W_FireShotgun =` in weapons.qc, the breadcrumb shows `weapons.qc / FireBullets`, the function before it; with the caret on the name it shows `W_FireShotgun`. Zed names the symbol whose range holds the line.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - the breadcrumb names the definition whose range holds the caret's line, from its first column
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-167
+    title: Pop Out with the game in the Game tab erases the IDE's text, and the app once crashed
+    labels:
+    - L7-ui
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - PRIN-7
+    - ENG-9
+    summary: |
+      With Stage Manager on and the game playing in the Game tab, clicking Pop Out leaves the game in the tab and turns every glyph of the IDE into specks; it stays so until restart. Earlier in the same session the app crashed while playing in the Game tab, a few seconds after reload, pause, step, resume, restart and an `edit.stage_change`, with: "wgpu error: Validation Error ... In Queue::write_texture Copy of X 7930..8001 would end up overrunning the bounds of the Destination texture of X size 2048" (wgpu 30.0.2, backend/wgpu_core.rs:2068). qs-render's own `Image::write` checks its bounds, so the write is likely the font atlas's texture update, and both are likely one fault. The crash did not recur in two more passes; the erased text does each time.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - Pop Out with the game in the Game tab moves the game to its window and leaves the IDE's text whole
+    - no texture write overruns its texture
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-168
+    title: A failed Play's reason is cut short or hidden
+    labels:
+    - L7-ui
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - UI-3
+    - UI-25
+    summary: |
+      Three ways a failed Play does not say why: (1) when the build fails it says "the project built no program (1 modules with errors)", naming none of the errors; (2) when the preview host stops with a message of two lines ("a spawn function failed: QW TF must be run with a gamedir or sv_gamedir of \"fortress\"." then ", in worldspawn") only the last line, ", in worldspawn", reaches the user; (3) the toolbar's text starts with the command id and the program's absolute path ("preview.play failed: /private/tmp/.../build/lan/progs.dat is built for Quake, ...") and runs past the window's edge, so the reason is never shown and nothing shows the whole text.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - a failed build names its first error and its place, with correct plurals
+    - the host's whole stop message reaches the user
+    - the toolbar shows the reason first and the whole text is readable
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-169
+    title: Over --connect, relative paths resolve against the MCP server's folder, not the app's project
+    labels:
+    - apps
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-7
+    - GOAL-4
+    summary: |
+      `quakec-ide mcp <dir> --connect` resolves a relative path against `<dir>`, not against the project the app has open. After `project.open` of another folder, `file.open "weapons.qc"` fails ("<dir>/weapons.qc cannot be read"), and `edit.stage_change` then `edit.accept` on it made an unsaved buffer for `<dir>/weapons.qc`, a file outside the project that does not exist.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - over --connect, relative paths resolve against the app's open project
+    - a change to a file outside the project is refused
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-170
+    title: A file's unsaved changes cannot be thrown away
+    labels:
+    - L5-commands
+    - area:editor
+    - type:bug
+    size: S
+    reqs:
+    - UI-3
+    - AGT-7
+    summary: |
+      Opening another project with unsaved changes is refused with "save or close them", but `file.close` keeps the unsaved text, so closing never helps, and there is no command to revert a file to its saved text (none in docs/commands.md, the palette or MCP). Saving is the only way out.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - a command reverts a file to its saved text, from the palette, the menu and MCP
+    - the refusal names it
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-171
+    title: A QuakeWorld Play answers before the client has signed on
+    labels:
+    - L5-commands
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - GOAL-3
+    - AGT-7
+    summary: |
+      For a QuakeWorld project `preview.play` answers "playing" while the client is still connecting: an `engine.screenshot` straight after shows a half-drawn view under the Rankings board. A Quake project's first screenshot is whole. An agent cannot know to wait.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - Play answers once the QuakeWorld client has signed on, as it does for Quake
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-172
+    title: The game a project plays is chosen per project, not per module
+    labels:
+    - L5-commands
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - LANG-3
+    - ENG-2
+    summary: |
+      Team Fortress 2.82's modules `lan` and `internet` build Quake programs, and `quakeworld` and `lan-quakeworld` QuakeWorld ones. `project.info` reports engine "quakeworld" for all four, and Play of `internet` fails "progs.dat is built for Quake, and the project is for QuakeWorld".
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - each module has its own game, read from what it builds, and Play of each runs that game
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-173
+    title: Play names the game folder after the build folder, not the project's mod
+    labels:
+    - L5-commands
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - LANG-3
+    - GOAL-3
+    summary: |
+      Play ignores `quakec.toml`'s `[project] mod`. Team Fortress with `mod = "fortress"` is run from a game folder named after its module's build folder (`lan-quakeworld`), so its QuakeC refuses to start. The Hexen II codebase, with `mod = "data1"` and its program built as `build/progs.dat`, fails "build/progs.dat is not under the project's build/<mod>/ folder", which does not say what to change.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - Play runs the program in a game folder named by the project's mod
+    - a program outside the expected folder is placed or refused with what to change
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-174
+    title: The Project tree sorts names by case
+    labels:
+    - L7-ui
+    - area:editor
+    - type:bug
+    size: S
+    reqs:
+    - UI-16
+    summary: |
+      The Project tree sorts names by byte value: in Team Fortress 2.82 `Admin.qc` comes after `AMTEST.QC`, `Client.qc` after `CTF.QC`, `Defs.qc` after `DOORS.QC`. Finder and Zed sort without regard to case.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - the Project tree and the file finder sort names without regard to case
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-175
+    title: The Problems panel cannot filter or group
+    labels:
+    - L7-ui
+    - area:editor
+    - type:bug
+    size: S
+    reqs:
+    - UI-18
+    - UI-3
+    summary: |
+      Team Fortress 2.82 has 285 warnings, listed flat in the Problems panel. There is no filter by code, severity or file and no grouping, so the W0327 warnings, which say the game will stop, are buried among unused locals.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - the Problems panel filters by severity and text and groups by file, as Zed's diagnostics panel does
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-176
+    title: A Hexen II project counts as Quake until it is first built
+    labels:
+    - L5-commands
+    - area:language
+    - type:bug
+    size: S
+    reqs:
+    - LANG-3
+    - PLAT-2
+    summary: |
+      The Hexen II codebase (`.hc` sources, `mod = "data1"`) with no `build/progs.dat` reports engine "Vanilla" in `project.info`, and `project.check_files` reports Hexen II's own models and sounds as missing against Quake. Once a progs.dat is built it reports "Hexen II". The game is read from the built program, not the project.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - a Hexen II project is Hexen II before its first build
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-177
+    title: git tools answer with git's own command line and errors
+    labels:
+    - L5-commands
+    - area:editor
+    - type:bug
+    size: S
+    reqs:
+    - UI-19
+    - AGT-7
+    summary: |
+      With a file staged, `git.commit {"message": ""}` runs git and answers "git commit -q -F -: Aborting commit due to empty commit message."; `git.switch` to a missing branch answers "git switch -q -- master: fatal: invalid reference: master"; `git.log` with `path` "" answers git's pathspec error. `git.log` needs a path, so there is no history of the whole project.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - an empty message and an unknown branch are refused in plain words before git runs
+    - '`git.log` without a path lists the project''s history'
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-178
+    title: Export asks for attribution of the project's own compiled maps
+    labels:
+    - L5-commands
+    - area:release
+    - type:bug
+    size: S
+    reqs:
+    - QA-15
+    summary: |
+      `project.export` of a new project lists `maps/random7.bsp`, compiled from the project's own `maps/random7.map`, under `unknown_license`. A map built from the project's source is the author's own work.
+
+      Found in play testing before the next release, round 4.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; release build of main at 5ea915b1 (quakec-ide, quakec-studio and quakec-engine, 2026.12.1)
+    deliverable:
+    - a BSP built from one of the project's own .map files is not reported as having an unknown license
+    - a test
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
