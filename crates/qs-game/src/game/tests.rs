@@ -2034,7 +2034,7 @@ fn a_failed_spawn_stops_the_server_not_the_host() {
 // spec PHYS-13.14: with no server the host runs only the console's buffer: a `wait` holds the
 // rest to the next frame, which runs it with no server frame; `save` is refused; and the next
 // level, which has a server, is not paused by the failure before it
-// spec H2-27.11: `disconnect` and a start at the menu leave the host the same way
+// spec H2-27.14: `disconnect` and a start at the menu leave the host the same way
 #[test]
 fn with_no_server_only_the_console_runs() {
     let (mut host, _) = game();
@@ -2127,7 +2127,7 @@ fn with_no_server_the_level_commands_are_refused() {
 
 // spec PHYS-13.15: `map` takes the keys from the console and the menu, a level change does
 // not, and Hexen II's `load` does where Quake's does not
-// spec H2-27.11: Hexen II's `Host_Loadgame_f` removes the console or the menu
+// spec H2-27.14: Hexen II's `Host_Loadgame_f` removes the console or the menu
 #[test]
 fn map_takes_the_keys_from_the_console() {
     let (mut host, _) = game();
@@ -2655,9 +2655,8 @@ fn a_level_that_does_not_load_says_so_and_stays() {
     let root = std::env::temp_dir().join(format!("qs-game-nomap-{}", std::process::id()));
     std::fs::create_dir_all(root.join("id1")).unwrap();
     let line = ["quakec-engine", "-basedir", root.to_str().unwrap()].map(str::to_owned);
-    let args =
-        <crate::args::Args as clap::Parser>::try_parse_from(crate::args::engine_style(line))
-            .unwrap();
+    let args = <crate::args::Args as clap::Parser>::try_parse_from(crate::args::engine_style(line))
+        .unwrap();
     let (mut game, _session) = game();
     game.take_events();
     let level = NextLevel {
@@ -2670,7 +2669,11 @@ fn a_level_that_does_not_load_says_so_and_stays() {
     };
     let mut demos = crate::demos::Demos::new();
     let mut client = qs_client::Client::new(qs_client::MissionPacks::Standard);
-    let acted = args.act(&mut game, HostAction::Level(level), (&mut demos, &mut client));
+    let acted = args.act(
+        &mut game,
+        HostAction::Level(level),
+        (&mut demos, &mut client),
+    );
     let _gone = std::fs::remove_dir_all(&root);
     assert!(matches!(acted, crate::load::Acted::Stay));
     let lines: Vec<String> = game
@@ -2684,7 +2687,9 @@ fn a_level_that_does_not_load_says_so_and_stays() {
         Some("Couldn't spawn server maps/nosuchmap.bsp")
     );
     assert!(
-        lines.get(1).is_some_and(|reason| reason.contains("is in none of the folders")),
+        lines
+            .get(1)
+            .is_some_and(|reason| reason.contains("is in none of the folders")),
         "{lines:?}"
     );
 }
@@ -2705,5 +2710,8 @@ fn what_the_server_prints_for_the_player_reaches_the_bridge() {
         .map(|(method, params)| json!([method, params["text"]]))
         .collect();
     assert_eq!(lines, [json!(["console/line", "Dune entered the game"])]);
-    assert!(game.take_printed().is_empty(), "the screen's console prints it already");
+    assert!(
+        game.take_printed().is_empty(),
+        "the screen's console prints it already"
+    );
 }

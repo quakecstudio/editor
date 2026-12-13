@@ -2921,19 +2921,9 @@ what they do not mention is Quake's.
   opened from, or the game. The four lines above the credits are the host's own: "Hexen II"
   and "by Raven Software" in the menu's colour, then the host's name and version and
   "preview host" in white, each centred, where uHexen2 names its own version and port.
-- **H2-27.11** `disconnect` is `CL_Disconnect`: it stops the sounds, the music and the CD
-  ("`S_StopAllSounds (true); BGM_Stop(); CDAudio_Stop();`"), stops a playing demo, or else a
-  recording, and shuts the level down, the host running on with no level. With no level the
-  console is down over the whole screen (`con_forcedup = !cl.worldmodel || cls.signon !=
-  SIGNONS;`), the console's commands still run (PHYS-13.14), the menus open over it, and
-  `save` prints "Not playing a local game.\n" (PHYS-13.15). Hexen II's `load`, as `map`,
-  takes the keys from the console and the menu: "`Key_SetDest (key_game); // remove console
-  or menu`" (`Host_Loadgame_f`). A level that fails to spawn leaves the host the
-  same way (H2-26.8). Hexen II started with no map opens here, at the menu `hexen.rc` opens
-  (H2-26.1), with demo1's files read for the view behind it and no level spawned; Quake and
-  QuakeWorld start `start`. Reading demo1 is the host's own: uHexen2 starts with no level at
-  all, its `hexen.rc` leaving "`//startdemos demo1 demo2 demo3`" commented out, so its menu
-  opens over the console alone.
+- **H2-27.11** **Withdrawn** (L-189): it opened Hexen II at its menu with no level when no map
+  was given, headless too, where no class can be picked and the game never starts. Replaced by
+  H2-27.14.
 - **H2-27.12** The menus are drawn from the screen's top: `M_DrawTransPic`, `M_DrawPic` and
   `M_DrawTransPicCropped` place a picture at "`x + ((vid.width - 320)>>1), y`", centring the
   320 columns across and leaving `y` as it is, and `M_DrawCharacter` and `M_DrawBigString`
@@ -2952,6 +2942,22 @@ what they do not mention is Quake's.
   draws the GL build's, Hexen II's look (Justin, 2026-12-11: uHexen2's GL build is the
   reference players expect). Source:
   `engine/h2shared/gl_draw.c` and `engine/h2shared/draw.c` (`Draw_FadeScreen`).
+- **H2-27.14** `disconnect` is `CL_Disconnect`: it stops the sounds, the music and the CD
+  ("`S_StopAllSounds (true); BGM_Stop(); CDAudio_Stop();`"), stops a playing demo, or else a
+  recording, and shuts the level down, the host running on with no level. With no level the
+  console is down over the whole screen (`con_forcedup = !cl.worldmodel || cls.signon !=
+  SIGNONS;`), the console's commands still run (PHYS-13.14), the menus open over it, and
+  `save` prints "Not playing a local game.\n" (PHYS-13.15). Hexen II's `load`, as `map`,
+  takes the keys from the console and the menu: "`Key_SetDest (key_game); // remove console
+  or menu`" (`Host_Loadgame_f`). A level that fails to spawn leaves the host the
+  same way (H2-26.8). Hexen II started with no map opens here, at the menu `hexen.rc` opens
+  (H2-26.1), with demo1's files read for the view behind it and no level spawned; Quake and
+  QuakeWorld start `start`. Reading demo1 is the host's own: uHexen2 starts with no level at
+  all, its `hexen.rc` leaving "`//startdemos demo1 demo2 demo3`" commented out, so its menu
+  opens over the console alone. A host with no window (`--headless`) has no menu to pick a class
+  from, so with no map it starts demo1 as a new game, as the menu's "`map demo1`" does, the
+  player of the class `_cl_playerclass` holds (H2-13.6). Play, starting Hexen II with no map in a
+  window, says the host is at its menu with no level. Replaces H2-27.11.
 
 ## H2-28 uHexen2's look
 

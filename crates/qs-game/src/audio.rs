@@ -703,7 +703,7 @@ impl Audio {
         self.extmusic = extmusic;
     }
 
-    /// `CL_Disconnect`'s "`S_StopAllSounds (true); BGM_Stop(); CDAudio_Stop();`" (H2-27.11):
+    /// `CL_Disconnect`'s "`S_StopAllSounds (true); BGM_Stop(); CDAudio_Stop();`" (H2-27.14):
     /// every sound and the music stopped.
     pub(crate) fn stop_everything(&mut self) {
         self.mixer.stop_all();

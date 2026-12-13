@@ -313,7 +313,7 @@ fn the_save_directory_is_the_games_base_directory() {
     assert_eq!(pack.hexen2_save_dir("s0"), Path::new("/g/portals/s0"));
 }
 
-// spec H2-27.11: with no map given, Hexen II opens at its menu over demo1, with no level
+// spec H2-27.14: with no map given, Hexen II opens at its menu over demo1, with no level
 // running; Quake starts `start`; a map given is entered under either
 #[test]
 fn the_first_level_follows_the_game_and_the_map_given() {
@@ -330,6 +330,17 @@ fn the_first_level_follows_the_game_and_the_map_given() {
     assert_eq!(
         args(&["--definition", "hexen2", "keep1"]).first_level(),
         ("keep1", Opening::Level)
+    );
+}
+
+// spec H2-27.14: a headless Hexen II host, with no menu to pick a class from, starts demo1 as
+// a new game when no map is given
+#[test]
+fn a_headless_hexen2_host_with_no_map_starts_demo1() {
+    use super::Opening;
+    assert_eq!(
+        args(&["--definition", "hexen2", "--headless", "-bridge", "b.sock"]).first_level(),
+        ("demo1", Opening::Level)
     );
 }
 
@@ -787,7 +798,14 @@ fn a_search_path_that_does_not_open_says_why_in_words() {
     let root = Root::new("h2-no-mission-pack");
     root.write("data1/readme.txt", b"");
     let base = text(&root.0);
-    let words = ["-basedir", &base, "--definition", "hexen2", "--", "-portals"];
+    let words = [
+        "-basedir",
+        &base,
+        "--definition",
+        "hexen2",
+        "--",
+        "-portals",
+    ];
     let expected = Vfs::hexen2(StdFs, &args(&words).engine(), ".")
         .unwrap_err()
         .to_string();
@@ -804,7 +822,10 @@ fn a_file_the_search_path_lacks_names_the_folders_searched() {
     root.write("id1/readme.txt", b"");
     let base = text(&root.0);
     let said = load_error(&["-basedir", &base], "start");
-    assert!(said.contains("gfx/palette.lmp is in none of the folders"), "{said}");
+    assert!(
+        said.contains("gfx/palette.lmp is in none of the folders"),
+        "{said}"
+    );
     assert!(said.contains("id1"), "{said}");
     assert!(!said.contains("--basedir"), "{said}");
 }
@@ -817,5 +838,8 @@ fn a_hexen2_host_refuses_a_second_game_folder() {
     let base = text(&root.0);
     let words = ["-basedir", &base, "-game", "portals", "-game", "mine"];
     let said = load_error(&[&words[..], &["--definition", "hexen2"]].concat(), "demo1");
-    assert!(said.contains("Hexen II takes one -game folder, not portals and mine"), "{said}");
+    assert!(
+        said.contains("Hexen II takes one -game folder, not portals and mine"),
+        "{said}"
+    );
 }

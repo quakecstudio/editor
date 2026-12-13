@@ -466,7 +466,7 @@ impl Overlay {
         random: &mut dyn Random,
     ) {
         self.settings = settings;
-        // CON-3.1, H2-27.11: `con_forcedup` while no level runs.
+        // CON-3.1, H2-27.14: `con_forcedup` while no level runs.
         self.hold = Hold(match connection {
             Connection::Connected => ConsoleHold::Sliding,
             Connection::Disconnected => ConsoleHold::Forced,
@@ -732,7 +732,7 @@ impl Headless {
                     self.demos.command(&command, &mut host);
                 }
                 ClientCommand::Impulse(n) => self.input.set_impulse(n),
-                // H2-27.11: `CL_Disconnect_f`, every sound and the music stopped and the
+                // H2-27.14: `CL_Disconnect_f`, every sound and the music stopped and the
                 // server shut down, as the window's.
                 ClientCommand::Disconnect => {
                     let describer = &self.describer;
@@ -954,7 +954,7 @@ impl Headless {
         self.audio.follow_settings(self.game.world());
     }
 
-    /// `cls.state`'s connection: none while the host runs no server (PHYS-13.14, H2-27.11).
+    /// `cls.state`'s connection: none while the host runs no server (PHYS-13.14, H2-27.14).
     fn connection(&self) -> Connection {
         match self.game.server() {
             Server::Active => Connection::Connected,

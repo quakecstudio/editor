@@ -758,7 +758,11 @@ fn a_program_built_outside_the_mod_folder_exports_as_play_plays_it() {
         },
     );
     let exported = export(&root, &ExportParams::default()).unwrap();
-    assert!(exported.files.contains(&"outsidemod/progs.dat".to_owned()), "{:?}", exported.files);
+    assert!(
+        exported.files.contains(&"outsidemod/progs.dat".to_owned()),
+        "{:?}",
+        exported.files
+    );
     let zip = std::fs::read(&exported.path).unwrap();
     assert_eq!(
         member(&zip, "outsidemod/progs.dat").unwrap(),

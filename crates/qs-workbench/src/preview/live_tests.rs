@@ -927,8 +927,9 @@ fn a_precached_file_the_game_lacks_is_warned_and_named_when_play_fails() {
     std::fs::write(project.join("world.qc"), named).unwrap();
     workbench.open_project(&project).unwrap();
     assert!(
-        warned(&workbench)
-            .contains(&"7: progs/s_exp_small.spr is in neither the project nor the game".to_owned()),
+        warned(&workbench).contains(
+            &"7: progs/s_exp_small.spr is in neither the project nor the game".to_owned()
+        ),
         "{:?}",
         warned(&workbench)
     );
@@ -937,10 +938,10 @@ fn a_precached_file_the_game_lacks_is_warned_and_named_when_play_fails() {
         .play(&mut workbench, None, crate::GameOptions::default())
         .unwrap_err();
     assert!(
-        error
-            .to_string()
-            .ends_with("world.qc:7 precaches progs/s_exp_small.spr, which is in neither the project \
-                        nor the game"),
+        error.to_string().ends_with(
+            "world.qc:7 precaches progs/s_exp_small.spr, which is in neither the project \
+                        nor the game"
+        ),
         "{error}"
     );
 }
@@ -1004,6 +1005,20 @@ fn play_module(
     dir: &Path,
     module: Option<&str>,
 ) -> (Result<(), PreviewError>, Option<qs_engine::LaunchSpec>) {
+    let (played, spec, _) = play_on(dir, module, Some("start"));
+    (played, spec)
+}
+
+/// [`play_module`] on `map`, or on none, with the status Play said.
+fn play_on(
+    dir: &Path,
+    module: Option<&str>,
+    map: Option<&str>,
+) -> (
+    Result<(), PreviewError>,
+    Option<qs_engine::LaunchSpec>,
+    Option<String>,
+) {
     let mut workbench = Workbench::new(FsLoader, Config::default());
     workbench.open_project(&dir.join("project")).unwrap();
     workbench.choose_module(module.map(str::to_owned)).unwrap();
@@ -1024,12 +1039,13 @@ fn play_module(
     let mut preview = Preview::with_embedded(config, window);
     let played = preview.play(
         &mut workbench,
-        Some("start".to_owned()),
+        map.map(str::to_owned),
         crate::GameOptions::default(),
     );
+    let status = preview.status().map(str::to_owned);
     preview.stop();
     let spec = counts.borrow().0.first().cloned();
-    (played, spec)
+    (played, spec, status)
 }
 
 /// The words after `--definition` in a launch's extra words.
@@ -1168,7 +1184,10 @@ fn a_program_built_for_another_game_is_not_played() {
     assert!(text.contains("game = \"quake\""), "{text}");
     assert!(spec.is_none(), "no game was started");
 
-    for (game, file) in [("quakeworld", "defs.qc"), ("hexen2", "global.hc and entity.hc")] {
+    for (game, file) in [
+        ("quakeworld", "defs.qc"),
+        ("hexen2", "global.hc and entity.hc"),
+    ] {
         let base = if game == "hexen2" { "data1" } else { "id1" };
         let dir = game_project(&format!("empty-{game}"), "", "progs.dat", Some(game), base);
         let (played, spec) = play_project(&dir);
@@ -1178,7 +1197,10 @@ fn a_program_built_for_another_game_is_not_played() {
             "{error}"
         );
         let text = error.to_string();
-        assert!(text.contains(&format!("{file} first in progs.src")), "{text}");
+        assert!(
+            text.contains(&format!("{file} first in progs.src")),
+            "{text}"
+        );
         assert!(!text.contains("progdefs.h"), "{text}");
         assert!(spec.is_none(), "no game was started");
     }
@@ -1209,6 +1231,13 @@ fn a_hexen2_project_plays_over_data1() {
     assert_eq!(definition(&spec), Some("hexen2"));
     assert!(spec.run_root.path.join("data1").exists());
     assert!(!spec.run_root.path.join("id1").exists());
+
+    // spec H2-27.14: with no map and a window, Play says Hexen II is at its menu, no level
+    // running
+    let (played, _, status) = play_on(&dir, None, None);
+    played.unwrap();
+    let status = status.unwrap();
+    assert!(status.contains("at its menu with no level"), "{status}");
 
     let quake_only = game_project("h2-on-quake", &h2, "progs.dat", Some("hexen2"), "id1");
     hexen2_format(&quake_only);

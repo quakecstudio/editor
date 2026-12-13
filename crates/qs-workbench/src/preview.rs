@@ -1057,6 +1057,10 @@ impl Preview {
             );
         }
         self.dock.1 = None;
+        // H2-27.14: Hexen II with no map and a window opens at its menu, no level running.
+        let at_menu = plays == Game::Hexen2
+            && map.is_none()
+            && !extra.iter().any(|word| word == LaunchSpec::HEADLESS);
         let spec = LaunchSpec {
             host,
             run_root,
@@ -1089,7 +1093,14 @@ impl Preview {
             GameStart::Running => PlayState::Playing,
             GameStart::Paused => PlayState::Paused,
         };
-        self.status = Some(format!("Playing {mod_name}"));
+        self.status = Some(if at_menu {
+            format!(
+                "Playing {mod_name}: Hexen II is at its menu with no level; \
+                 start a new game from it, or give Play a map"
+            )
+        } else {
+            format!("Playing {mod_name}")
+        });
         self.console.clear();
         let sounds: Vec<String> = self
             .missing
@@ -3164,8 +3175,11 @@ impl<C: HasPreview + 'static> Command<C> for ChooseGameCommand {
             (Title::Quake, Flavour::Hexen2) => Flavour::Original,
             (Title::Quake, flavour) => flavour,
         };
-        let files =
-            game_files::GameFiles::check(Some(&params.path), flavour, workbench.host.project_base());
+        let files = game_files::GameFiles::check(
+            Some(&params.path),
+            flavour,
+            workbench.host.project_base(),
+        );
         // A folder with the game is kept though it lacks the project's add-on (PRJ-2.14): the
         // folder is every project's, and the answer names what this one needs.
         if files.state.holds_game() {

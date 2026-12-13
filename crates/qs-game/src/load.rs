@@ -1076,12 +1076,14 @@ impl Args {
         self.paused && self.bridge.is_some()
     }
 
-    /// The level the host opens on (H2-27.11): the map named, else Hexen II's menu over
-    /// `demo1`'s files, as uHexen2 starts with no map and its `hexen.rc` opens the menu, else
-    /// Quake's `start`.
+    /// The level the host opens on (H2-27.14): the map named, else Hexen II's menu over
+    /// `demo1`'s files, as uHexen2 starts with no map and its `hexen.rc` opens the menu, or
+    /// `demo1` as a new game when headless, with no menu to start one from, else Quake's
+    /// `start`.
     pub(crate) fn first_level(&self) -> (&str, Opening) {
         match (&self.map, self.definition) {
             (Some(map), _) => (map, Opening::Level),
+            (None, qc_progs::Game::Hexen2) if self.headless => (HEXEN2_MENU_MAP, Opening::Level),
             (None, qc_progs::Game::Hexen2) => (HEXEN2_MENU_MAP, Opening::Menu),
             (None, qc_progs::Game::Quake | qc_progs::Game::QuakeWorld) => {
                 (START_MAP, Opening::Level)
@@ -1417,7 +1419,7 @@ impl Args {
         // breakpoints; a stop holds the load, and the rest of it waits for the spawning to end.
         // H2-26.8, PHYS-13.14: a spawn, settle or connection the QuakeC stops leaves the level
         // loaded with its server stopped, as `Host_Error` does, not the host.
-        // H2-27.11: a start at the menu spawns nothing.
+        // H2-27.14: a start at the menu spawns nothing.
         let mut stopped = None;
         let runs = entry.opening == Opening::Level;
         let held = match (entry.opening, watched) {
@@ -1890,7 +1892,7 @@ const HEXEN2_PUZZLES: &str = "puzzles.txt";
 /// `playerTranslation`, which `FindColor` reads (H2-23.6).
 const HEXEN2_PLAYER_COLORS: &str = "gfx/player.lmp";
 /// The map the host opens on with none named: Quake's `start`, and for Hexen II the first
-/// level's, whose files are read behind the menu (H2-27.11).
+/// level's, whose files are read behind the menu (H2-27.14).
 const START_MAP: &str = "start";
 const HEXEN2_MENU_MAP: &str = "demo1";
 /// `infolist.txt`, the mission pack's objectives (H2-24.4).
@@ -1905,7 +1907,7 @@ pub(crate) struct Entry {
     pub(crate) opening: Opening,
 }
 
-/// What the host opens on (H2-27.11): a level, or, for Hexen II started with no map, the
+/// What the host opens on (H2-27.14): a level, or, for Hexen II started with no map, the
 /// menu its `hexen.rc` opens, with the level's files read and no server.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Opening {
