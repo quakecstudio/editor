@@ -10,6 +10,7 @@ use qc_engines::Engine;
 use qc_ide::GameSource;
 use qc_progs::Game;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
+use qs_engine::Flavour;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +50,16 @@ impl GameName {
             | Engine::VkQuake
             | Engine::Fteqw
             | Engine::DarkPlaces => Self::Quake,
+        }
+    }
+
+    /// The game data it plays over: the original's for Quake and QuakeWorld.
+    #[must_use]
+    pub const fn flavour(self) -> Flavour {
+        match self {
+            Self::Quake | Self::QuakeWorld => Flavour::Original,
+            Self::QuakeRerelease => Flavour::Rerelease,
+            Self::Hexen2 => Flavour::Hexen2,
         }
     }
 
@@ -167,7 +178,44 @@ pub struct StateGamesParams {
     pub games: Vec<ModuleGameChoice>,
 }
 
+/// One module of the open project and the game it plays, as the toolbar's picker shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleGame {
+    /// The module's name (PRJ-2.4).
+    pub name: String,
+    /// The game it plays.
+    pub game: GameName,
+    /// Where that game comes from.
+    pub from: GameFrom,
+}
+
+impl ModuleGame {
+    /// What the picker calls it: its name and its game, and that the game is a guess when
+    /// quakec.toml does not state it.
+    #[must_use]
+    pub fn label(&self) -> String {
+        if self.from.is_guess() {
+            format!("{} - {} (guessed)", self.name, self.game.label())
+        } else {
+            format!("{} - {}", self.name, self.game.label())
+        }
+    }
+}
+
 impl<L: qc_project::Loader> crate::Workbench<L> {
+    /// The open project's modules, in the order declared, each with the game it plays.
+    #[must_use]
+    pub fn module_games(&self) -> Vec<ModuleGame> {
+        self.host
+            .module_games()
+            .map(|(name, engine, source)| ModuleGame {
+                name: name.to_owned(),
+                game: GameName::of(engine),
+                from: source.into(),
+            })
+            .collect()
+    }
+
     /// Writes `games` into the open project's `quakec.toml` (PRJ-2.23), making one for a bare
     /// project, and reads the project again; returns the file written.
     ///

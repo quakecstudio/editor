@@ -408,7 +408,7 @@ impl<L: Loader> AnalysisHost<L> {
     /// the module's own `game`, else the project's, else its files' (`Module::stated_game`); else, for a
     /// server module, its built program's header; else the first server module's game, and
     /// Quake when that is none either.
-    fn module_games(&mut self, project: &Project) -> Vec<(Game, GameSource)> {
+    fn games_of(&mut self, project: &Project) -> Vec<(Game, GameSource)> {
         let own: Vec<(Option<Game>, GameSource)> = project
             .modules
             .iter()
@@ -563,7 +563,7 @@ impl<L: Loader> AnalysisHost<L> {
         self.settings_files.clear();
         let result = match opened {
             Ok(Some((project, manifest_text))) => {
-                let games = self.module_games(&project);
+                let games = self.games_of(&project);
                 self.game = project
                     .modules
                     .iter()
@@ -864,6 +864,17 @@ impl<L: Loader> AnalysisHost<L> {
         self.modules
             .iter()
             .filter_map(|module| module.output.as_ref().map(|output| output.name.as_str()))
+    }
+
+    /// The project's modules' names, in the order declared or found, each with the engine it
+    /// is checked against, whose game it plays, and where that game comes from (PRJ-3.9).
+    pub fn module_games(&self) -> impl Iterator<Item = (&str, Engine, GameSource)> {
+        self.modules.iter().filter_map(|module| {
+            module
+                .output
+                .as_ref()
+                .map(|output| (output.name.as_str(), module.engine, output.game))
+        })
     }
 
     /// The project's modules, in the order declared or found, each as the build compiles it.

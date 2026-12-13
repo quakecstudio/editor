@@ -14,7 +14,8 @@ use qs_commands::{Registry, Session};
 use qs_vfs::zip::Zip;
 use serde_json::json;
 
-use super::{ExportError, ExportParams, Exported, GameNeeded, PROJECT_EXPORT};
+use super::{ExportError, ExportParams, Exported, PROJECT_EXPORT};
+use crate::games::GameName;
 use crate::{Config, Workbench, register};
 
 /// A project on disk to export: what it holds beyond its program.
@@ -79,7 +80,7 @@ fn a_rerelease_project_needs_the_rerelease() {
         },
     );
     let exported = export(&root, &ExportParams::default()).unwrap();
-    assert_eq!(exported.game, GameNeeded::Rerelease);
+    assert_eq!(exported.game, GameName::QuakeRerelease);
 }
 
 // spec PRJ-2.13: the export of a mod built on an add-on says it needs the add-on and how an
@@ -144,7 +145,7 @@ fn an_export_holds_the_mod_folder() {
     let exported = export(&root, &ExportParams::default()).unwrap();
     assert_eq!(exported.path, root.join("build/plainmod.zip"));
     assert_eq!(exported.mod_name, "plainmod");
-    assert_eq!(exported.game, GameNeeded::Original);
+    assert_eq!(exported.game, GameName::Quake);
     assert_eq!(
         exported.files,
         [
@@ -356,7 +357,7 @@ fn the_command_exports() {
         .unwrap();
     let answer = session.execute(PROJECT_EXPORT, json!({})).unwrap();
     assert_eq!(answer["mod_name"], "commandmod");
-    assert_eq!(answer["game"], "original");
+    assert_eq!(answer["game"], "quake");
     assert!(root.join("build/commandmod.zip").is_file());
 }
 
@@ -412,7 +413,7 @@ fn a_hexen2_project_needs_hexen2() {
         },
     );
     let exported = export(&root, &ExportParams::default()).unwrap();
-    assert_eq!(exported.game, GameNeeded::Hexen2);
+    assert_eq!(exported.game, GameName::Hexen2);
     let zip = std::fs::read(&exported.path).unwrap();
     let readme = String::from_utf8(member(&zip, "hexen2mod/README.txt").unwrap()).unwrap();
     assert!(
@@ -656,12 +657,30 @@ fn the_game_needed_is_the_exported_modules() {
         "float net_server;\n",
     );
     let first = export(&root, &ExportParams::default()).unwrap();
-    assert_eq!(first.game, GameNeeded::Original);
+    assert_eq!(first.game, GameName::Quake);
     let other = ExportParams {
         module: Some("other".to_owned()),
         ..ExportParams::default()
     };
-    assert_eq!(export(&root, &other).unwrap().game, GameNeeded::Rerelease);
+    assert_eq!(
+        export(&root, &other).unwrap().game,
+        GameName::QuakeRerelease
+    );
+    // L-182: a QuakeWorld build is named QuakeWorld's, not the original game's.
+    let root = alternatives("game-qw", "", "game = \"quakeworld\"\n", "");
+    let qw = ExportParams {
+        module: Some("other".to_owned()),
+        ..ExportParams::default()
+    };
+    let exported = export(&root, &qw).unwrap();
+    assert_eq!(exported.game, GameName::QuakeWorld);
+    let zip = std::fs::read(&exported.path).unwrap();
+    let readme = String::from_utf8(member(&zip, "alt/README.txt").unwrap()).unwrap();
+    assert!(readme.contains("A QuakeWorld mod"), "{readme}");
+    assert!(
+        readme.contains("QuakeWorld, over the original Quake's"),
+        "{readme}"
+    );
     // A, B and C, of which A and C build progs.dat: C taken comes after B.
     let manifest = "[project]\nname = \"m\"\nmod = \"alt\"\n\n\
                     [[module]]\nname = \"a\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\n\

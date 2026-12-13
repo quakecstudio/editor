@@ -8034,3 +8034,31 @@ fn opening_a_bare_project_asks_its_game_and_saves_it() {
     let _gone = fs::remove_dir_all(dir);
     let _gone = fs::remove_dir_all(opened_by_command);
 }
+
+// No spec statement: L-182, the toolbar's module picker names each module with the game it
+// plays and says when that game is a guess; picking one chooses it for Play
+#[test]
+fn the_module_picker_names_each_modules_game() {
+    let dir = keep_copy("module-games");
+    fs::write(
+        dir.join("quakec.toml"),
+        "[[module]]\nname = \"lan\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\n\
+         [[module]]\nname = \"net\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+         game = \"quakeworld\"\n",
+    )
+    .unwrap();
+    let mut harness = accessible();
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell
+        .execute("project.open", json!({ "path": dir }))
+        .unwrap();
+    harness.run();
+    harness.get_by_label(Text::PlayModule.get()).click();
+    harness.run();
+    harness.get_by_label("lan - Quake (guessed)");
+    harness.get_by_label("net - QuakeWorld").click();
+    harness.run();
+    let shell = &harness.state().as_ref().unwrap().shell;
+    assert_eq!(shell.session().context().workbench.module(), Some("net"));
+    let _gone = fs::remove_dir_all(dir);
+}

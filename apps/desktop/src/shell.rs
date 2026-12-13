@@ -1866,8 +1866,11 @@ impl Shell {
                 ui.horizontal_centered(|ui| {
                     control = theme.play_controls(ui, state, unmet);
                     play_changed = theme.play_options(ui, &mut play, unmet);
-                    module_picked =
-                        theme.module_choice(ui, &workbench.module_names(), workbench.module());
+                    module_picked = theme.module_choice(
+                        ui,
+                        &workbench.module_games(),
+                        workbench.played_module().as_deref(),
+                    );
                     Topic::Toolbar.button(ui, theme);
                     ui.separator();
                     ui.label(Text::PreviewHost.get());

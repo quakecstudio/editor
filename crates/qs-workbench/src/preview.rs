@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use qc_engines::Engine;
 use qc_ide::{ModuleBuild, Precached};
 use qc_progs::Game;
 use qc_project::Loader;
@@ -31,6 +30,7 @@ use schemars::JsonSchema;
 
 use crate::export::{MAP_FILES, MAPS_DIR, asset_files};
 use crate::full_build::{FullBuild, Start};
+use crate::games::GameName;
 use crate::ids::{BreakpointId, Edict, WatchIndex};
 use crate::map_compile::{MapCompile, MapLeaks, MapPlayFromHere, MapPortalsCommand};
 use crate::map_playable::register_map_playable;
@@ -1718,19 +1718,26 @@ impl<L: Loader> Workbench<L> {
         self.flavour_where(|_| true)
     }
 
-    /// Hexen II's when a module `wanted` is true of is Hexen II's (PRJ-3.9), else the
-    /// rerelease when one is compiled for the rerelease's engine, else the original.
+    /// The game data the modules `wanted` is true of play over: [`Self::game_where`]'s.
     pub(crate) fn flavour_where(&mut self, wanted: impl Fn(&ModuleBuild<'_>) -> bool) -> Flavour {
+        self.game_where(wanted).flavour()
+    }
+
+    /// The game the modules `wanted` is true of play (PRJ-3.9, L-182): Hexen II when one is
+    /// Hexen II's, else the rerelease when one is compiled for the rerelease's engine (ENGT-3.5),
+    /// else QuakeWorld when one is QuakeWorld's, else Quake.
+    pub(crate) fn game_where(&mut self, wanted: impl Fn(&ModuleBuild<'_>) -> bool) -> GameName {
         let modules = self.host.project_modules();
-        let mut flavour = Flavour::Original;
+        let mut game = GameName::Quake;
         for module in modules.iter().filter(|module| wanted(module)) {
-            match (module.engine.game(), module.engine) {
-                (Game::Hexen2, _) => return Flavour::Hexen2,
-                (Game::Quake, Engine::Kex) => flavour = Flavour::Rerelease,
-                (Game::Quake | Game::QuakeWorld, _) => {}
+            match GameName::of(module.engine) {
+                GameName::Hexen2 => return GameName::Hexen2,
+                GameName::QuakeRerelease => game = GameName::QuakeRerelease,
+                GameName::QuakeWorld if game == GameName::Quake => game = GameName::QuakeWorld,
+                GameName::QuakeWorld | GameName::Quake => {}
             }
         }
-        flavour
+        game
     }
 
     /// The folder of the open map when its name is `name`: a BSP beside it is the one a
