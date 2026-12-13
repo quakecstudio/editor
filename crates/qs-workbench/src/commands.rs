@@ -21,7 +21,6 @@ use crate::checkpoints::register_checkpoints;
 use crate::editing::Source;
 use crate::editing::{Reverted, Saved, TextStep};
 use crate::entity_classes::register_entities;
-use crate::export::ExportProject;
 use crate::files_changed::FilesChangedCommand;
 use crate::games::register_games;
 use crate::map_balance::register_map_balance;
@@ -173,7 +172,6 @@ pub fn register<C: HasWorkbench + 'static>(
     registry.register(HoverCommand)?;
     registry.register(Complete)?;
     registry.register(RenameCommand)?;
-    registry.register(ExportProject)?;
     register_terminal(registry)?;
     register_git(registry)?;
     register_staged(registry)?;

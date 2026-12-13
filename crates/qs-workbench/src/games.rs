@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use qc_engines::Engine;
-use qc_ide::GameSource;
+pub use qc_ide::GameSource;
 use qc_progs::Game;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::Flavour;
@@ -75,42 +75,6 @@ impl GameName {
             Self::QuakeRerelease => "Quake rerelease",
             Self::QuakeWorld => "QuakeWorld",
             Self::Hexen2 => "Hexen II",
-        }
-    }
-}
-
-/// Where a module's game comes from (PRJ-3.15), as `project.info` answers it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum GameFrom {
-    /// Its `game` key in `quakec.toml`, or the project's.
-    Written,
-    /// A guess from its files: an output named `qwprogs.dat`, or HexenC sources.
-    Files,
-    /// A guess from its built program's header; Quake before it is built.
-    Built,
-    /// A guess: the first server module's, for a client or menu module.
-    Server,
-}
-
-impl GameFrom {
-    /// Whether the game is a guess the project file does not state (L-182).
-    #[must_use]
-    pub const fn is_guess(self) -> bool {
-        match self {
-            Self::Written => false,
-            Self::Files | Self::Built | Self::Server => true,
-        }
-    }
-}
-
-impl From<GameSource> for GameFrom {
-    fn from(source: GameSource) -> Self {
-        match source {
-            GameSource::Written => Self::Written,
-            GameSource::Files => Self::Files,
-            GameSource::Built => Self::Built,
-            GameSource::Server => Self::Server,
         }
     }
 }
@@ -190,7 +154,7 @@ pub struct ModuleGame {
     /// The game it plays.
     pub game: GameName,
     /// Where that game comes from.
-    pub from: GameFrom,
+    pub from: GameSource,
 }
 
 impl ModuleGame {
@@ -215,7 +179,7 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
             .map(|(name, engine, source)| ModuleGame {
                 name: name.to_owned(),
                 game: GameName::of(engine),
-                from: source.into(),
+                from: source,
             })
             .collect()
     }
@@ -308,7 +272,7 @@ mod tests {
     use qs_commands::{Registry, Session};
     use serde_json::{Value, json};
 
-    use super::{GameFrom, GameName, STATE_GAMES, StatedGame};
+    use super::{GameName, GameSource, STATE_GAMES, StatedGame};
     use crate::tools::{CHOOSE_MODULE, PROJECT_INFO};
     use crate::{Config, OPEN_PROJECT, Workbench, WorkbenchError, register};
 
@@ -379,6 +343,13 @@ mod tests {
                 "h2 - Hexen II",
             ]
         );
+        // spec PRJ-3.13: the game played is the first module's while none is chosen, then the
+        // chosen module's.
+        assert_eq!(session.context().played_game(), GameName::QuakeRerelease);
+        session
+            .execute(CHOOSE_MODULE, json!({ "module": "h2" }))
+            .unwrap();
+        assert_eq!(session.context().played_game(), GameName::Hexen2);
         let _gone = std::fs::remove_dir_all(root);
     }
 
@@ -500,12 +471,12 @@ mod tests {
             ["Quake", "QuakeWorld", "Hexen II"]
         );
         let guesses: Vec<_> = [
-            GameFrom::Written,
-            GameFrom::Files,
-            GameFrom::Built,
-            GameFrom::Server,
+            GameSource::Written,
+            GameSource::Files,
+            GameSource::Built,
+            GameSource::Server,
         ]
-        .map(GameFrom::is_guess)
+        .map(GameSource::is_guess)
         .to_vec();
         assert_eq!(guesses, [false, true, true, true]);
         // spec PRJ-3.16: Hexen II over the rerelease over QuakeWorld over Quake.

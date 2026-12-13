@@ -313,7 +313,9 @@ void test_a_case_range() { float r = 0; switch (5) { case 1 .. 3: r = 1; break; 
             ..ProjectSpec::default()
         };
         let (root, mut workbench) = project(name, &spec);
-        let run = workbench.run_tests(&RunTestsParams::default()).unwrap();
+        let run = workbench
+            .run_tests(&RunTestsParams::default(), &crate::Installs::default())
+            .unwrap();
         let _gone = std::fs::remove_dir_all(&root);
         assert!(run.tests.len() > 8, "{name}: {} tests ran", run.tests.len());
         run.tests

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use qc_edict::system::{SYSTEM_GLOBALS, SystemDefs};
 use qc_types::Etype;
-use qs_workbench::FsLoader;
+use qs_workbench::{FsLoader, Installs};
 use serde_json::Value;
 
 use super::{Exit, Launch, Open, Refused, Request, parse, project_dir};
@@ -747,11 +747,10 @@ fn new_makes_an_empty_project_of_another_game() {
 #[test]
 fn the_servers_own_game_is_headless() {
     let game = PathBuf::from("/games/quake");
-    let config = super::GameFolders {
-        game: Some(game.clone()),
-        hexen2_game: None,
-    }
-    .own_preview();
+    let config = Launch::own_preview(Installs {
+        quake: Some(game.clone()),
+        hexen2: None,
+    });
     assert!(
         config.extra.iter().any(|flag| flag == "--headless"),
         "{:?}",
@@ -760,8 +759,7 @@ fn the_servers_own_game_is_headless() {
     assert_eq!(config.game, Some(game));
     assert_eq!(config.hexen2_game, None);
     assert!(
-        super::GameFolders::default()
-            .own_preview()
+        Launch::own_preview(Installs::default())
             .extra
             .iter()
             .any(|flag| flag == "--headless")
@@ -869,9 +867,9 @@ fn the_game_is_named_then_the_variable_then_the_saved_folder() {
         saved_game: Some(PathBuf::from("/saved-game")),
         saved_hexen2_game: Some(PathBuf::from("/saved-hexen2")),
     };
-    let only = |folder: &str| super::GameFolders {
-        game: Some(PathBuf::from(folder)),
-        hexen2_game: None,
+    let only = |folder: &str| Installs {
+        quake: Some(PathBuf::from(folder)),
+        hexen2: None,
     };
     assert_eq!(launch.game(Some(PathBuf::from("/named"))), only("/named"));
     assert_eq!(launch.game(None), only("/var-game"));
@@ -881,12 +879,12 @@ fn the_game_is_named_then_the_variable_then_the_saved_folder() {
     };
     assert_eq!(
         saved.game(None),
-        super::GameFolders {
-            game: Some(PathBuf::from("/saved-game")),
-            hexen2_game: Some(PathBuf::from("/saved-hexen2")),
+        Installs {
+            quake: Some(PathBuf::from("/saved-game")),
+            hexen2: Some(PathBuf::from("/saved-hexen2")),
         }
     );
-    assert_eq!(Launch::default().game(None), super::GameFolders::default());
+    assert_eq!(Launch::default().game(None), Installs::default());
 }
 
 /// Runs `list` with the game folder `saved` chosen in the app, `input` as `mcp`'s messages:

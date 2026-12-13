@@ -91,10 +91,10 @@ pub use crate::preview::{
 };
 pub use crate::preview::{
     CHECK_FILES, CHOOSE_GAME, ChooseGameParams, ConsoleLine, FieldSet, GAME, GameStart, HasPreview,
-    HeldEdit, MissingFileFound, OnLoss, PAUSE, PLAY, POLL, PickParams, PlayParams, PlayState,
-    Preview, PreviewConfig, PreviewError, PreviewStatus, RELOAD, RESTART, RESUME, ReloadParams,
-    SELECT, SET_FIELD, STEP, STOP, SelectParams, SelectedEntity, SendLive, SetFieldParams, Stopped,
-    entities, register_preview,
+    HeldEdit, Installs, MissingFileFound, OnLoss, PAUSE, PLAY, POLL, PickParams, PlayParams,
+    PlayState, Preview, PreviewConfig, PreviewError, PreviewStatus, RELOAD, RESTART, RESUME,
+    ReloadParams, SELECT, SET_FIELD, STEP, STOP, SelectParams, SelectedEntity, SendLive,
+    SetFieldParams, Stopped, entities, register_preview,
 };
 pub use crate::recent::{RecentProjects, recent_path};
 #[cfg(test)]

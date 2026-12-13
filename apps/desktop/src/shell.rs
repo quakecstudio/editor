@@ -24,6 +24,7 @@ use qs_commands::{CommandError, Precondition, Preconditions, RegisterError, Regi
 use qs_editor_view::{
     Fixable, KeyMode, LineNote, LineSuggestion, NoteSeverity, Position, Selection, ViewStyle, Wrap,
 };
+use qs_install::Title;
 use qs_layout::{
     DockPanel, Docks, EditorRequest, FOCUS_COMMANDS, Focus, GO_TO_LINE, GamePlace, GameScreen,
     HasLayout, Layout, MovePanelParams, Outline, Panel, RESIZE_PANEL, ResizePanelParams,
@@ -607,12 +608,22 @@ impl Shell {
             .and_then(|s| s.editor.key_mode)
             .unwrap_or_default();
         self.update.read_settings(settings.as_ref(), &file);
-        let saved = settings.map(|settings| [settings.game.folder, settings.game.hexen2_folder]);
+        let saved = settings.map(|settings| {
+            [
+                (settings.game.folder, Title::Quake),
+                (settings.game.hexen2_folder, Title::Hexen2),
+            ]
+        });
         self.features.agent.load_external(&file);
         self.settings_file = Some(file);
         // PRJ-3.14: each title's install, Quake's and Hexen II's.
-        for path in saved.into_iter().flatten().flatten() {
-            let chosen: Option<GameFiles> = self.run(CHOOSE_GAME, &ChooseGameParams { path });
+        for (folder, title) in saved.into_iter().flatten() {
+            let Some(path) = folder else { continue };
+            let params = ChooseGameParams {
+                path,
+                title: Some(title),
+            };
+            let chosen: Option<GameFiles> = self.run(CHOOSE_GAME, &params);
             if chosen.is_some_and(|files| !files.state.plays()) {
                 tracing::info!("the saved game folder no longer holds a game");
             }
@@ -654,7 +665,7 @@ impl Shell {
     /// in the settings file when it plays, so the next start finds it (P3-44).
     pub fn choose_game_folder(&mut self, path: &Path) -> Option<GameFiles> {
         let settings = self.settings_file.clone();
-        ProjectFeature::choose_game_folder(&mut self.commands(), settings.as_deref(), path)
+        ProjectFeature::choose_game_folder(&mut self.commands(), settings.as_deref(), path, None)
     }
 
     /// The projects opened most recently, the latest first.
@@ -1768,8 +1779,11 @@ impl Shell {
             .workbench
             .map()
             .is_some_and(qs_map_edit::MapDocument::is_unsaved);
-        let no_game =
-            context.workbench.root().is_some() && context.preview.game_base_path().is_none();
+        let no_game = context.workbench.root().is_some()
+            && context
+                .preview
+                .game_base_path(context.workbench.played_game())
+                .is_none();
         let result = if unsaved {
             Err(Text::RandomMapUnsaved.get().to_owned())
         } else {

@@ -28,6 +28,7 @@ use qs_commands::{
 };
 use schemars::JsonSchema;
 
+use crate::export::ExportProject;
 use crate::export::{MAP_FILES, MAPS_DIR, asset_files};
 use crate::full_build::{FullBuild, Start};
 use crate::games::GameName;
@@ -113,7 +114,38 @@ pub struct PreviewConfig {
     pub extra: Vec<String>,
 }
 
+/// The folder each title plays from (PRJ-3.14): the one chosen or configured for it, `None`
+/// for the first install of the title found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Installs {
+    /// Quake's: the original game's, the rerelease's and QuakeWorld's.
+    pub quake: Option<PathBuf>,
+    /// Hexen II's.
+    pub hexen2: Option<PathBuf>,
+}
+
+impl Installs {
+    /// The folder `title` plays from.
+    #[must_use]
+    pub fn of(&self, title: Title) -> Option<&Path> {
+        match title {
+            Title::Quake => self.quake.as_deref(),
+            Title::Hexen2 => self.hexen2.as_deref(),
+        }
+    }
+}
+
 impl PreviewConfig {
+    /// This configuration with `installs` the folders each title plays from (PRJ-3.14).
+    #[must_use]
+    pub fn with_installs(self, installs: Installs) -> Self {
+        Self {
+            game: installs.quake,
+            hexen2_game: installs.hexen2,
+            ..self
+        }
+    }
+
     /// The configuration for the app at `app`: the host at `QS_PREVIEW_HOST` when it is set,
     /// else beside the app; the game at `QS_GAME_DIR` when it is set, else the first install
     /// found. The settings screen and the first-run guide (P3-21) set them later.
@@ -426,9 +458,18 @@ impl core::fmt::Debug for Preview {
 }
 
 impl Preview {
-    /// A preview with no host running.
+    /// A preview with no host running. A game folder holding Hexen II, with none given for
+    /// Hexen II, is Hexen II's too (PRJ-3.14), examined once here.
     #[must_use]
-    pub const fn new(config: PreviewConfig) -> Self {
+    pub fn new(mut config: PreviewConfig) -> Self {
+        if config.hexen2_game.is_none()
+            && let Some(folder) = &config.game
+        {
+            match Self::title_of_folder(folder) {
+                Title::Hexen2 => config.hexen2_game = Some(folder.clone()),
+                Title::Quake => {}
+            }
+        }
         Self {
             config,
             live: None,
@@ -685,29 +726,40 @@ impl Preview {
     }
 
     /// The folder Play reads `title` from (PRJ-3.14), when one was chosen
-    /// (`preview.choose_game`) or configured: Quake's the folder chosen for it; Hexen II's the
-    /// one chosen for it, else the configured folder while it holds Hexen II. `None` for the
-    /// first install of the title found.
+    /// (`preview.choose_game`) or configured: each title's own, Hexen II's the configured game
+    /// folder too while it held Hexen II ([`Self::new`]). `None` for the first install of the
+    /// title found.
     #[must_use]
     pub fn game_folder(&self, title: Title) -> Option<&Path> {
         match title {
             Title::Quake => self.config.game.as_deref(),
-            Title::Hexen2 => self.config.hexen2_game.as_deref().or_else(|| {
-                self.config
-                    .game
-                    .as_deref()
-                    .filter(|folder| match Self::title_of_folder(folder) {
-                        Title::Hexen2 => true,
-                        Title::Quake => false,
-                    })
-            }),
+            Title::Hexen2 => self.config.hexen2_game.as_deref(),
         }
     }
 
-    /// The game the project last played is of, whose folder the map editor reads first.
+    /// The folder chosen or configured for each title ([`Self::game_folder`]).
     #[must_use]
-    pub const fn title(&self) -> Title {
-        self.flavour.title()
+    pub fn installs(&self) -> Installs {
+        Installs {
+            quake: self.config.game.clone(),
+            hexen2: self.config.hexen2_game.clone(),
+        }
+    }
+
+    /// The game data read for a project that plays `game` (PRJ-3.14): the running game's while
+    /// one runs, else `game`'s.
+    const fn flavour_for(&self, game: GameName) -> Flavour {
+        match self.live {
+            Some(_) => self.flavour,
+            None => game.flavour(),
+        }
+    }
+
+    /// The title whose folder the map editor reads first for a project that plays `game`
+    /// ([`Self::flavour_for`]).
+    #[must_use]
+    pub const fn title(&self, game: GameName) -> Title {
+        self.flavour_for(game).title()
     }
 
     /// The title an install chosen at `folder` is of (PRJ-3.14): Hexen II's when it holds
@@ -735,12 +787,11 @@ impl Preview {
         game_files::Starters::check(self.game_folder(Title::Quake))
     }
 
-    /// The base directory the game's files are read from: the game's the project last played
-    /// is for, else the other game's where the install has only that one; `None` when no
-    /// install is found.
+    /// The base directory the game's files are read from for a project that plays `game`
+    /// ([`Self::game_base`]); `None` when no install is found.
     #[must_use]
-    pub fn game_base_path(&self) -> Option<std::path::PathBuf> {
-        self.game_base().ok().map(|base| base.path)
+    pub fn game_base_path(&self, game: GameName) -> Option<std::path::PathBuf> {
+        self.game_base(game).ok().map(|base| base.path)
     }
 
     /// What the reload held back would reset (P3-10), each as `kind name: reason`; empty when
@@ -873,7 +924,7 @@ impl Preview {
         &mut self,
         workbench: &mut Workbench<L>,
     ) -> Result<BuiltProgram, PreviewError> {
-        workbench.set_game_base(self.game_base_path());
+        workbench.set_game_base(self.game_base_path(workbench.played_game()));
         self.missing.clear();
         let built = workbench.built_program();
         let built = self.noted(built)?;
@@ -1034,12 +1085,13 @@ impl Preview {
         self.refresh()
     }
 
-    /// The base directory the game's files are read from: the configured folder's, else an
-    /// install's; the game's the project last played is for, else the rerelease's where that
-    /// is the only game there, as before the first Play of a project for the rerelease.
-    pub(crate) fn game_base(&self) -> Result<qs_install::GameBase, PreviewError> {
-        let folder = self.game_folder(self.flavour.title());
-        game_base(folder, self.flavour, None)
+    /// The base directory the game's files are read from for a project that plays `game`
+    /// (PRJ-3.14): the configured folder's, else an install's; of the running game while one
+    /// runs, else of `game`, else the rerelease's where that is the only game there.
+    pub(crate) fn game_base(&self, game: GameName) -> Result<qs_install::GameBase, PreviewError> {
+        let flavour = self.flavour_for(game);
+        let folder = self.game_folder(flavour.title());
+        game_base(folder, flavour, None)
             .or_else(|_| game_base(folder, Flavour::Rerelease, None))
             .map(|(base, _)| base)
     }
@@ -1714,11 +1766,23 @@ impl<L: Loader> Workbench<L> {
         })
     }
 
-    /// Which game the open project is for (ADR-0008): Hexen II's for a Hexen II project
-    /// (PRJ-3.15), else the rerelease when one of its modules is compiled for the rerelease's
-    /// engine (ENGT-3.5), else the original.
-    pub(crate) fn flavour(&mut self) -> Flavour {
-        self.flavour_where(|_| true)
+    /// The game data the open project plays over (ADR-0008): [`Self::played_game`]'s.
+    pub(crate) fn flavour(&self) -> Flavour {
+        self.played_game().flavour()
+    }
+
+    /// The game the open project plays before it is built (PRJ-3.13, PRJ-3.15): the played
+    /// module's, else the first module's, which Play plays when it builds; Quake with no
+    /// project.
+    #[must_use]
+    pub fn played_game(&self) -> GameName {
+        let played = self.played_module();
+        let mut modules = self.host.module_games();
+        let module = match played {
+            Some(name) => modules.find(|(module, _, _)| *module == name),
+            None => modules.next(),
+        };
+        module.map_or(GameName::Quake, |(_, engine, _)| GameName::of(engine))
     }
 
     /// The game data the modules `wanted` is true of play over: [`Self::game_where`]'s.
@@ -2169,6 +2233,8 @@ impl Preconditions for Preview {
 
 /// What the map editor asks of the game (`HasMap`): the play loop's.
 impl LiveMap for Preview {
+    type Game = GameName;
+
     fn plays_in_step(&self, map: &Path) -> bool {
         Self::plays_in_step(self, map)
     }
@@ -2181,10 +2247,10 @@ impl LiveMap for Preview {
         self.map_read_again(map);
     }
 
-    fn game_folders(&self) -> GameFolders {
+    fn game_folders(&self, game: GameName) -> GameFolders {
         GameFolders {
-            base: self.game_base_path(),
-            chosen: self.game_folder(self.title()).map(Path::to_path_buf),
+            base: self.game_base_path(game),
+            chosen: self.game_folder(self.title(game)).map(Path::to_path_buf),
         }
     }
 }
@@ -3015,6 +3081,10 @@ pub struct ChooseGameParams {
     /// The folder: a store's install, a steamcmd download, an innoextract output, one
     /// holding `id1`, or a game directory of one of those, `id1` itself for one (FS-6.7).
     pub path: PathBuf,
+    /// The game it is the install of; the one it holds when not given, Hexen II's when it
+    /// holds both (PRJ-3.14).
+    #[serde(default)]
+    pub title: Option<Title>,
 }
 
 /// `preview.choose_game`: the folder Play reads the game from, read in place; kept only when
@@ -3039,7 +3109,10 @@ impl<C: HasPreview + 'static> Command<C> for ChooseGameCommand {
     ) -> Result<Outcome<game_files::GameFiles, C>, PreviewError> {
         let (workbench, preview) = context.workbench_and_preview();
         // PRJ-3.14: kept as the install of the title it holds, whatever the project is for.
-        let flavour = match (Preview::title_of_folder(&params.path), workbench.flavour()) {
+        let title = params
+            .title
+            .unwrap_or_else(|| Preview::title_of_folder(&params.path));
+        let flavour = match (title, workbench.flavour()) {
             (Title::Hexen2, _) => Flavour::Hexen2,
             (Title::Quake, Flavour::Hexen2) => Flavour::Original,
             (Title::Quake, flavour) => flavour,
@@ -3050,7 +3123,7 @@ impl<C: HasPreview + 'static> Command<C> for ChooseGameCommand {
                 Title::Quake => preview.config.game = Some(params.path),
                 Title::Hexen2 => preview.config.hexen2_game = Some(params.path),
             }
-            workbench.set_game_base(preview.game_base_path());
+            workbench.set_game_base(preview.game_base_path(workbench.played_game()));
         }
         Ok(Outcome::outside_history(files))
     }
@@ -3088,7 +3161,7 @@ impl<C: HasPreview + 'static> Command<C> for CheckFilesCommand {
         _params: qs_commands::NoParams,
     ) -> Result<Outcome<Vec<MissingFileFound>, C>, PreviewError> {
         let (workbench, preview) = context.workbench_and_preview();
-        workbench.set_game_base(preview.game_base_path());
+        workbench.set_game_base(preview.game_base_path(workbench.played_game()));
         let root = workbench.root().map_or_default(Path::to_path_buf);
         let found = workbench
             .missing_files()
@@ -3122,6 +3195,7 @@ pub fn register_preview<C: HasPreview + 'static>(
     register_tests(registry)?;
     registry.register(GameCommand)?;
     registry.register(ChooseGameCommand)?;
+    registry.register(ExportProject)?;
     registry.register(CheckFilesCommand)?;
     registry.register(game_options::SetGameCommand)?;
     registry.register(SelectCommand)?;

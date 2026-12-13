@@ -146,7 +146,6 @@ project.check
 project.choose_module
 project.compile
 project.entities
-project.export
 project.files
 project.functions
 project.info

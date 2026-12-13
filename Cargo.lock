@@ -3568,6 +3568,8 @@ dependencies = [
  "qc-project",
  "qc-sema",
  "qc-syntax",
+ "schemars",
+ "serde",
 ]
 
 [[package]]
@@ -3912,6 +3914,8 @@ dependencies = [
  "qs-pak",
  "qs-paths",
  "qs-vfs",
+ "schemars",
+ "serde",
  "serde_json",
 ]
 

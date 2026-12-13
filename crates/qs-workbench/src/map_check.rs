@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::editing::{Change, Source};
 use crate::editing::{Saved, TextStep};
 use crate::entity_classes::class_info;
+use crate::games::GameName;
 use crate::map_budget::BudgetKey;
 use crate::map_starts::ClassBoxes;
 use crate::{EntityCheck, EntityProblem, HasWorkbench, MapProject, Workbench, WorkbenchError};
@@ -83,6 +84,12 @@ pub struct RenamedIn {
 
 /// What the map editor asks of the project (`HasMap`), answered from its server QuakeC.
 impl<L: crate::Loader> MapProject for Workbench<L> {
+    type Game = GameName;
+
+    fn played_game(&self) -> GameName {
+        Self::played_game(self)
+    }
+
     fn project_root(&self) -> Option<PathBuf> {
         self.root().map(Path::to_path_buf)
     }

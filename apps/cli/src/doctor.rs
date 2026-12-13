@@ -16,6 +16,7 @@ use qc_progs::Game;
 use qs_engine::{Flavour, LaunchSpec, locate_host, prepare_run_root};
 use qs_install::{Install, Title};
 use qs_models::{KeyStore, Keychain, Secret};
+use qs_workbench::Installs;
 
 /// The keychain entry the check writes and deletes; the agent's keys are under other names.
 const KEYCHAIN_PROBE: &str = "quakec-ide-doctor";
@@ -56,8 +57,9 @@ impl Check {
 pub(crate) struct Doctor {
     /// The checks to run.
     pub(crate) checks: Vec<Check>,
-    /// The game folder the host plays; the first install found otherwise.
-    pub(crate) game: Option<PathBuf>,
+    /// The game folder chosen for each title (PRJ-3.14); the host plays Quake's, else Hexen
+    /// II's, else the first install found.
+    pub(crate) chosen: Installs,
     /// Whether finding no game fails the games check.
     pub(crate) require_game: bool,
 }
@@ -97,9 +99,16 @@ impl Doctor {
                     } else {
                         Requirement::Optional
                     };
-                    games(self.game.as_deref(), &installs, requirement)
+                    games(&self.chosen, &installs, requirement)
                 }
-                Check::Host => host(self.game.as_deref(), &installs).map(Found::Ok),
+                Check::Host => {
+                    let game = self
+                        .chosen
+                        .quake
+                        .as_deref()
+                        .or(self.chosen.hexen2.as_deref());
+                    host(game, &installs).map(Found::Ok)
+                }
                 Check::Keychain => keychain(&Keychain).map(Found::Ok),
             };
             match outcome {
@@ -124,11 +133,15 @@ enum Requirement {
     Optional,
 }
 
-/// The game folder `chosen` (by `--game`, `QS_GAME_DIR` or in the app), then the installs
-/// found, by game, store and folder; with neither, or a chosen folder that is not there, a warning
-/// saying how to choose one, or a failure when one is required.
-fn games(chosen: Option<&Path>, installs: &[Install], requirement: Requirement) -> Outcome {
-    if let Some(folder) = chosen.filter(|folder| !folder.is_dir()) {
+/// The game folders `chosen` (by `--game`, `QS_GAME_DIR` or in the app), Quake's then Hexen
+/// II's, then the installs found, by game, store and folder; with neither, or a chosen folder
+/// that is not there, a warning saying how to choose one, or a failure when one is required.
+fn games(chosen: &Installs, installs: &[Install], requirement: Requirement) -> Outcome {
+    let folders: Vec<(Title, &Path)> = Title::ALL
+        .into_iter()
+        .filter_map(|title| chosen.of(title).map(|folder| (title, folder)))
+        .collect();
+    if let Some((_, folder)) = folders.iter().find(|(_, folder)| !folder.is_dir()) {
         let gone = format!(
             "the chosen game folder {} is not there; name one with --game, or choose the game \
              folder in QuakeC Studio again",
@@ -139,9 +152,12 @@ fn games(chosen: Option<&Path>, installs: &[Install], requirement: Requirement) 
             Requirement::Optional => Ok(Found::Warn(gone)),
         };
     }
-    let mut found: Vec<String> = chosen
-        .map(|folder| format!("chosen: {}", folder.display()))
-        .into_iter()
+    let mut found: Vec<String> = folders
+        .iter()
+        .map(|(title, folder)| match title {
+            Title::Quake => format!("chosen: {}", folder.display()),
+            Title::Hexen2 => format!("chosen for {}: {}", title.name(), folder.display()),
+        })
         .collect();
     found.extend(installs.iter().map(|install| {
         format!(
@@ -278,7 +294,10 @@ mod tests {
 
     use qs_models::{KeyStore as _, MemoryKeys};
 
+    use std::path::Path;
+
     use qs_install::Title;
+    use qs_workbench::Installs;
 
     use super::{Check, Doctor, Found, NO_GAME, Requirement, examined, games, keychain};
 
@@ -298,7 +317,12 @@ mod tests {
         let h2 = game_folder("hexen2", "data1");
         let install = examined(&h2).unwrap();
         assert_eq!(install.title, Title::Hexen2);
-        let found = games(None, std::slice::from_ref(&install), Requirement::Required).unwrap();
+        let found = games(
+            &Installs::default(),
+            std::slice::from_ref(&install),
+            Requirement::Required,
+        )
+        .unwrap();
         let line = format!("Hexen II ({:?}) at {}", install.source, h2.display());
         assert_eq!(found, Found::Ok(line));
         let quake = examined(&game_folder("quake", "id1")).unwrap();
@@ -325,22 +349,44 @@ mod tests {
     // it is there
     #[test]
     fn no_game_warns_and_fails_only_when_one_is_required() {
+        let none = Installs::default();
+        let quake = |folder: &Path| Installs {
+            quake: Some(folder.to_path_buf()),
+            hexen2: None,
+        };
         assert_eq!(
-            games(None, &[], Requirement::Optional),
+            games(&none, &[], Requirement::Optional),
             Ok(Found::Warn(NO_GAME.to_owned()))
         );
         assert!(NO_GAME.contains("--game") && NO_GAME.contains("QuakeC Studio"));
         assert_eq!(
-            games(None, &[], Requirement::Required),
+            games(&none, &[], Requirement::Required),
             Err(NO_GAME.to_owned())
         );
         let chosen = std::env::temp_dir();
         assert_eq!(
-            games(Some(&chosen), &[], Requirement::Required),
+            games(&quake(&chosen), &[], Requirement::Required),
             Ok(Found::Ok(format!("chosen: {}", chosen.display())))
         );
+        // spec PRJ-3.14: Hexen II's folder saved in the app is a game found too.
+        let both = Installs {
+            quake: Some(chosen.clone()),
+            hexen2: Some(chosen.clone()),
+        };
+        assert_eq!(
+            games(&both, &[], Requirement::Required),
+            Ok(Found::Ok(format!(
+                "chosen: {0}; chosen for Hexen II: {0}",
+                chosen.display()
+            )))
+        );
         let gone = chosen.join(format!("qs-doctor-gone-{}", std::process::id()));
-        let refused = games(Some(&gone), &[], Requirement::Required);
+        let hexen2_gone = Installs {
+            quake: None,
+            hexen2: Some(gone.clone()),
+        };
+        assert!(games(&hexen2_gone, &[], Requirement::Required).is_err());
+        let refused = games(&quake(&gone), &[], Requirement::Required);
         assert!(
             refused
                 .as_ref()
@@ -348,7 +394,7 @@ mod tests {
             "{refused:?}"
         );
         assert!(matches!(
-            games(Some(&gone), &[], Requirement::Optional),
+            games(&quake(&gone), &[], Requirement::Optional),
             Ok(Found::Warn(_))
         ));
     }
@@ -359,7 +405,7 @@ mod tests {
         let mut out = Vec::new();
         let doctor = Doctor {
             checks: vec![Check::Games],
-            game: None,
+            chosen: Installs::default(),
             require_game: false,
         };
         assert!(doctor.run(&mut out).unwrap());

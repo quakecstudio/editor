@@ -224,7 +224,9 @@ command = "+hook"
   `quakec.toml`: into that module's `[[module]]` table of the editor's text of the file, every
   other line kept as written; for a bare project, into a new `quakec.toml` that declares each of
   its modules by its name, kind and source, with the bare project's dialect when it is not
-  `vanilla`, so the project opens again as the same modules. It then reads the project again. It
+  `vanilla`, so the project opens again as the same modules; a module whose PRJ-1.4 name
+  another module took is named by its source's path within the project, then `-2`, `-3` and
+  on while that is taken. It then reads the project again. It
   refuses a module the project does not have, naming its modules; a text that does not parse or
   does not declare one `[[module]]` table for each of the project's modules; and a
   `quakec.toml` with unsaved changes, which writing would save unasked. When the user opens a
@@ -309,11 +311,14 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
   `module`.
 - **PRJ-3.14** Each title has its own install folder: Quake's, `game.folder`, which the original
   game, the rerelease and QuakeWorld play over, and Hexen II's, `game.hexen2_folder`.
-  `preview.choose_game` keeps a folder as the install of the title it holds (FS-6). A module is
-  played, tested, run and exported over its title's folder; for Hexen II with none chosen, over
-  Quake's folder when it holds Hexen II; else over the first install of its title found (FS-6).
-  `quakec-ide` takes `--game` (or its environment variable) as the folder of both titles, and
-  otherwise the two saved settings.
+  `preview.choose_game` keeps a folder as the install of the title it is chosen for, else of
+  the title it holds (FS-6), Hexen II's when it holds both. A module is played, tested, run and
+  exported over its title's folder, the module tested or exported being the one built; for
+  Hexen II with none chosen, over Quake's folder when it holds Hexen II; else over the first
+  install of its title found (FS-6). Before a game runs, the map editor and the game checks read
+  the install of the game the project plays (PRJ-3.13): the played module's, else the first
+  module's. `quakec-ide` takes `--game` (or its environment variable) as the folder of both
+  titles, and otherwise the two saved settings, `doctor` included.
 - **PRJ-3.15** Each module has a game: its own `game` (PRJ-2.21); else the project's `game`
   (PRJ-2.24); else, guessed from its files, QuakeWorld when the file name of its output
   (PRJ-3.7) or of the output its `progs.src` declares is `qwprogs.dat`, compared without regard

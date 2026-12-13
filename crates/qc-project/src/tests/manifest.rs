@@ -1413,6 +1413,30 @@ fn a_bare_projects_games_make_its_project_file() {
     let games: Vec<_> = again.modules.iter().map(|m| m.game).collect();
     assert_eq!(games, [Some(Game::QuakeWorld), None]);
 
+    // Two sources of one relative name: the second is stated by its path in the project.
+    let twins = [
+        (
+            "proj/progs.src",
+            "#pragma sourcefile a.src\n#pragma sourcefile a\n",
+        ),
+        ("proj/a.src", "a.dat\nworld.qc\n"),
+        ("proj/a", "b.dat\nworld.qc\n"),
+        ("proj/world.qc", ""),
+    ];
+    let bare = opening
+        .open_dir(&mut loader(&twins), Path::new("proj"))
+        .unwrap();
+    let names: Vec<&str> = bare.modules.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names.first(), Some(&"a"), "{names:?}");
+    let text = bare.stating_games(None, &[]).unwrap();
+    let stated: Vec<String> = open_manifest(&text, &twins)
+        .unwrap()
+        .modules
+        .iter()
+        .map(|m| m.name.clone())
+        .collect();
+    assert_eq!(stated, ["a", "a-2"].map(str::to_owned), "{text}");
+
     let vanilla = open_dir(&mut loader(&files), Path::new("proj")).unwrap();
     let text = vanilla.stating_games(None, &[]).unwrap();
     assert!(!text.contains("[project]"), "{text}");

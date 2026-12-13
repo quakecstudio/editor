@@ -36,7 +36,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::games::GameName;
 use crate::mod_files::{BINDLIST, DESCRIPT_ION, ModFileTexts};
-use crate::{HasWorkbench, Workbench, WorkbenchError};
+use crate::preview::{HasPreview, Installs};
+use crate::{Workbench, WorkbenchError};
 
 /// The id of `project.export`.
 pub const PROJECT_EXPORT: &str = "project.export";
@@ -66,9 +67,10 @@ pub struct ExportParams {
     /// Where to write the zip; `build/<mod>.zip` in the project when absent.
     #[serde(default)]
     pub out: Option<PathBuf>,
-    /// The Quake folder whose `id1` (and `rerelease/id1`) the export is checked against, so
-    /// that nothing of id's is shipped; the IDE passes the one Play uses. When absent, the
-    /// first install found (FS-6) is used, as Play uses it.
+    /// The game folder whose base folders (`id1`, `rerelease/id1`, `data1`) the export is
+    /// checked against, so that nothing of id's or Raven's is shipped. When absent, the folder
+    /// Play uses for the exported modules' game (PRJ-3.14), else the first install of it found
+    /// (FS-6).
     #[serde(default)]
     pub game: Option<PathBuf>,
     /// The module whose program goes in where several modules build a file of the same name,
@@ -185,13 +187,19 @@ struct Piece {
 }
 
 impl<L: qc_project::Loader> Workbench<L> {
-    /// Builds the open project and exports it as [`ExportParams`] asks.
+    /// Builds the open project and exports it as [`ExportParams`] asks, checked against the
+    /// game folder `params` names, else the one of `installs` for the exported modules' game
+    /// (PRJ-3.14).
     ///
     /// # Errors
     ///
     /// [`ExportError`]: no project, a module that does not build, id's data among the files, or
     /// a file that cannot be read or written.
-    pub fn export(&mut self, params: &ExportParams) -> Result<Exported, ExportError> {
+    pub fn export(
+        &mut self,
+        params: &ExportParams,
+        installs: &Installs,
+    ) -> Result<Exported, ExportError> {
         if let Some(name) = &params.module {
             self.known_module(name).map_err(ExportError::Workbench)?;
         }
@@ -261,7 +269,7 @@ impl<L: qc_project::Loader> Workbench<L> {
         let assets = collect_assets(&root)?;
         let notices = collect_notices(&root)?;
         let title = game.flavour().title();
-        let install = match &params.game {
+        let install = match params.game.as_deref().or_else(|| installs.of(title)) {
             Some(folder) => title.examine_folder(folder),
             None => title.find_installs().into_iter().next(),
         };
@@ -650,7 +658,7 @@ impl IdFiles {
 /// `project.export`.
 pub(crate) struct ExportProject;
 
-impl<C: HasWorkbench + 'static> Command<C> for ExportProject {
+impl<C: HasPreview + 'static> Command<C> for ExportProject {
     const ID: &'static str = PROJECT_EXPORT;
     const SUMMARY: &'static str = "Builds the open project and exports it as a zip players \
         install: its programs, its own assets (optionally in pak0.pak), a README and its \
@@ -665,9 +673,10 @@ impl<C: HasWorkbench + 'static> Command<C> for ExportProject {
         context: &mut C,
         params: ExportParams,
     ) -> Result<Outcome<Exported, C>, ExportError> {
-        context
-            .workbench()
-            .export(&params)
+        let (workbench, preview) = context.workbench_and_preview();
+        let installs = preview.installs();
+        workbench
+            .export(&params, &installs)
             .map(Outcome::outside_history)
     }
 }

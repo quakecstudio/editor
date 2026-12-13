@@ -5,11 +5,11 @@
     reason = "test code: a failed unwrap is a failed test"
 )]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use qs_workbench::games::{GameFrom, GameName, ModuleGameChoice, StatedGame};
+use qs_workbench::games::{GameName, GameSource, ModuleGameChoice, StatedGame};
 use qs_workbench::tools::{DialectName, KindName, ModuleInfo, ProjectInfo};
 
 use super::GameQuestion;
@@ -17,7 +17,7 @@ use crate::strings::Text;
 use crate::theme::{Mode, Theme};
 
 /// A module of `name` that plays `game`, which comes `from` there.
-fn module(name: &str, game: GameName, from: GameFrom) -> ModuleInfo {
+fn module(name: &str, game: GameName, from: GameSource) -> ModuleInfo {
     ModuleInfo {
         name: name.to_owned(),
         kind: KindName::Ssqc,
@@ -68,14 +68,15 @@ fn shown(info: &ProjectInfo) -> Harness<'static, (GameQuestion, Option<Vec<Modul
 fn only_guessed_games_are_asked_with_the_guess_chosen() {
     let mut question = GameQuestion::Hidden;
     question.open(&project(vec![
-        module("nq", GameName::QuakeRerelease, GameFrom::Built),
-        module("qw", GameName::QuakeWorld, GameFrom::Files),
-        module("h2", GameName::Hexen2, GameFrom::Written),
-        module("cs", GameName::QuakeWorld, GameFrom::Server),
+        module("nq", GameName::QuakeRerelease, GameSource::Built),
+        module("qw", GameName::QuakeWorld, GameSource::Files),
+        module("h2", GameName::Hexen2, GameSource::Written),
+        module("cs", GameName::QuakeWorld, GameSource::Server),
     ]));
     assert_eq!(
         question,
         GameQuestion::Shown {
+            root: PathBuf::from("mod"),
             modules: vec![
                 choice("nq", StatedGame::Quake),
                 choice("qw", StatedGame::QuakeWorld),
@@ -86,7 +87,7 @@ fn only_guessed_games_are_asked_with_the_guess_chosen() {
     question.open(&project(vec![module(
         "h2",
         GameName::Hexen2,
-        GameFrom::Written,
+        GameSource::Written,
     )]));
     assert_eq!(question, GameQuestion::Hidden);
 }
@@ -96,8 +97,8 @@ fn only_guessed_games_are_asked_with_the_guess_chosen() {
 #[test]
 fn save_returns_the_games_chosen() {
     let mut harness = shown(&project(vec![
-        module("lan", GameName::Quake, GameFrom::Built),
-        module("net", GameName::QuakeWorld, GameFrom::Files),
+        module("lan", GameName::Quake, GameSource::Built),
+        module("net", GameName::QuakeWorld, GameSource::Files),
     ]));
     harness.get_by_label(Text::GameQuestionHeading.get());
     harness.get_by_label("lan");
@@ -123,7 +124,7 @@ fn not_now_writes_nothing() {
     let mut harness = shown(&project(vec![module(
         "lan",
         GameName::Quake,
-        GameFrom::Built,
+        GameSource::Built,
     )]));
     harness.get_by_label(Text::NotNow.get()).click();
     harness.run();
@@ -135,4 +136,27 @@ fn not_now_writes_nothing() {
             .query_by_label(Text::GameQuestionHeading.get())
             .is_none()
     );
+}
+
+// No spec statement: L-182, the question is about the project it was asked for: another project
+// opened while it shows hides it, so its answer is not written into that project
+#[test]
+fn another_project_opened_hides_the_question() {
+    let asked = || {
+        let mut question = GameQuestion::Hidden;
+        question.open(&project(vec![module(
+            "ssqc",
+            GameName::Quake,
+            GameSource::Built,
+        )]));
+        question
+    };
+    let mut question = asked();
+    question.follow(Some(Path::new("mod")));
+    assert_ne!(question, GameQuestion::Hidden, "the same project");
+    question.follow(Some(Path::new("other")));
+    assert_eq!(question, GameQuestion::Hidden);
+    let mut question = asked();
+    question.follow(None);
+    assert_eq!(question, GameQuestion::Hidden, "no project open");
 }

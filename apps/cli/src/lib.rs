@@ -50,9 +50,9 @@ use qs_commands::{CommandError, Registry, Session};
 use qs_mcp::{Connected, Server, ServerSettings};
 use qs_templates::{Created, Fetch, Folder, GitHub, NEW_PROJECT, Template};
 use qs_workbench::{
-    BUILD_PROJECT, CHECK_PROJECT, Config, Dialect, Gravity, HasPreview, HasWorkbench, Loader,
-    ModuleBuilt, OPEN_PROJECT, PlaceForm, Preview, PreviewConfig, RUN_TESTS, Reported, TestRun,
-    Verdict, Workbench, register_preview,
+    BUILD_PROJECT, CHECK_PROJECT, Config, Dialect, Gravity, HasPreview, HasWorkbench, Installs,
+    Loader, ModuleBuilt, OPEN_PROJECT, PlaceForm, Preview, PreviewConfig, RUN_TESTS, Reported,
+    TestRun, Verdict, Workbench, register_preview,
 };
 use serde_json::{Value, json};
 
@@ -336,17 +336,30 @@ impl Launch {
     /// The game folders to play, Quake's and Hexen II's (PRJ-3.14): the one `named` by
     /// `--game`, else `QS_GAME_DIR`, either standing for both titles; else those chosen in the
     /// app. `None` leaves the first install of the title found in the stores' usual places.
-    fn game(&self, named: Option<PathBuf>) -> GameFolders {
+    fn game(&self, named: Option<PathBuf>) -> Installs {
         match named.or_else(|| self.game_dir_var.clone()) {
-            Some(given) => GameFolders {
-                game: Some(given),
-                hexen2_game: None,
+            Some(given) => Installs {
+                quake: Some(given),
+                hexen2: None,
             },
-            None => GameFolders {
-                game: self.saved_game.clone(),
-                hexen2_game: self.saved_hexen2_game.clone(),
+            None => Installs {
+                quake: self.saved_game.clone(),
+                hexen2: self.saved_hexen2_game.clone(),
             },
         }
+    }
+
+    /// The preview of a command line's own session, over `installs`: the host runs with no
+    /// window and no sound, as the server does, so an agent that plays a map to look at a frame
+    /// of it opens nothing on the person's screen. A game to watch is the app's, with
+    /// `--connect`.
+    fn own_preview(installs: Installs) -> PreviewConfig {
+        let mut config = PreviewConfig::from_env(std::env::current_exe().unwrap_or_default())
+            .with_installs(installs);
+        config
+            .extra
+            .push(qs_engine::LaunchSpec::HEADLESS.to_owned());
+        config
     }
 
     /// Runs the command line `args`, reading files through `loader`, writing what it prints to
@@ -415,7 +428,7 @@ impl Launch {
         };
         if let Request::Doctor(doctor) = &request {
             let doctor = doctor::Doctor {
-                game: self.game(doctor.game.clone()).game,
+                chosen: self.game(doctor.chosen.quake.clone()),
                 ..doctor.clone()
             };
             return match doctor.run(out) {
@@ -465,7 +478,7 @@ impl Launch {
         let mut session = Session::new(
             Headless {
                 workbench: Workbench::new(loader, config),
-                preview: Preview::new(self.game(game).own_preview()),
+                preview: Preview::new(Self::own_preview(self.game(game))),
             },
             registry,
         );
@@ -840,38 +853,16 @@ impl McpRequest {
     }
 }
 
-/// The game folders a command line plays over, Quake's and Hexen II's (PRJ-3.14).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct GameFolders {
-    game: Option<PathBuf>,
-    hexen2_game: Option<PathBuf>,
-}
-
-impl GameFolders {
-    /// The preview of `mcp`'s own session, over these folders: the host runs with no window
-    /// and no sound, as the server does, so an agent that plays a map to look at a frame of it
-    /// opens nothing on the person's screen. A game to watch is the app's, with `--connect`.
-    fn own_preview(self) -> PreviewConfig {
-        let mut config = PreviewConfig::from_env(std::env::current_exe().unwrap_or_default());
-        config.game = self.game;
-        config.hexen2_game = self.hexen2_game;
-        config
-            .extra
-            .push(qs_engine::LaunchSpec::HEADLESS.to_owned());
-        config
-    }
-}
-
 /// What makes `mcp`'s own session: the workbench and the preview over `games`, the project at
 /// `path` open.
 fn own_session<L: Loader + Send + 'static>(
     loader: L,
     config: Config,
-    games: GameFolders,
+    games: Installs,
     project: PathBuf,
     path: String,
 ) -> impl FnOnce() -> Result<Session<Headless<L>>, String> + Send + 'static {
-    let preview_config = games.own_preview();
+    let preview_config = Launch::own_preview(games);
     let no_project = Stopped::NoProject(project).to_string();
     move || {
         let registry = registry(Arc::new(GitHub::new()))
@@ -1025,7 +1016,10 @@ fn parse(args: &[OsString]) -> Result<Request, Refused> {
             } else {
                 checks
             },
-            game,
+            chosen: Installs {
+                quake: game,
+                hexen2: None,
+            },
             require_game,
         }),
         Verb::New {

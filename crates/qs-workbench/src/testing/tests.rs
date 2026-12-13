@@ -99,7 +99,9 @@ fn verdicts(run: &TestRun) -> Vec<(&str, Verdict)> {
 #[test]
 fn unit_tests_are_found_and_judged() {
     let (_, mut workbench) = project("units", &ProjectSpec::default());
-    let run = workbench.run_tests(&RunTestsParams::default()).unwrap();
+    let run = workbench
+        .run_tests(&RunTestsParams::default(), &crate::Installs::default())
+        .unwrap();
     assert_eq!(
         verdicts(&run),
         [
@@ -137,7 +139,9 @@ fn a_filter_keeps_some_tests() {
         filter: Some("fresh".to_owned()),
         ..RunTestsParams::default()
     };
-    let run = workbench.run_tests(&params).unwrap();
+    let run = workbench
+        .run_tests(&params, &crate::Installs::default())
+        .unwrap();
     assert_eq!(verdicts(&run), [("test_sees_a_fresh_vm", Verdict::Passed)]);
     assert!(run.passed);
 }
@@ -151,19 +155,23 @@ fn no_tests_and_no_build() {
         ..ProjectSpec::default()
     };
     let (_, mut workbench) = project("empty", &empty);
-    let run = workbench.run_tests(&RunTestsParams::default()).unwrap();
+    let run = workbench
+        .run_tests(&RunTestsParams::default(), &crate::Installs::default())
+        .unwrap();
     assert!(run.passed && run.tests.is_empty());
     let broken = ProjectSpec {
         code: "void() test_x = { nowhere = 1; };\n".to_owned(),
         ..ProjectSpec::default()
     };
     let (_, mut workbench) = project("broken", &broken);
-    let error = workbench.run_tests(&RunTestsParams::default()).unwrap_err();
+    let error = workbench
+        .run_tests(&RunTestsParams::default(), &crate::Installs::default())
+        .unwrap_err();
     assert!(matches!(error, TestRunError::NothingBuilt(_)));
     assert!(error.to_string().contains("nowhere"), "{error}");
     let mut nothing_open = Workbench::new(MemoryLoader::new(), Config::default());
     assert!(matches!(
-        nothing_open.run_tests(&RunTestsParams::default()),
+        nothing_open.run_tests(&RunTestsParams::default(), &crate::Installs::default()),
         Err(TestRunError::Build(_))
     ));
 }
@@ -190,7 +198,9 @@ fn scenario_tests_are_found_and_skipped_without_a_game() {
         game: Some(no_game),
         ..RunTestsParams::default()
     };
-    let run = workbench.run_tests(&params).unwrap();
+    let run = workbench
+        .run_tests(&params, &crate::Installs::default())
+        .unwrap();
     assert_eq!(
         verdicts(&run),
         [
@@ -242,7 +252,9 @@ fn scenario_tests_play_over_the_game_given() {
         game: Some(game),
         ..RunTestsParams::default()
     };
-    let run = workbench.run_tests(&params).unwrap();
+    let run = workbench
+        .run_tests(&params, &crate::Installs::default())
+        .unwrap();
     assert_eq!(
         verdicts(&run),
         [
@@ -290,7 +302,9 @@ fn scenarios_play_over_the_played_modules_game() {
         game: Some(game),
         ..RunTestsParams::default()
     };
-    let run = workbench.run_tests(&params).unwrap();
+    let run = workbench
+        .run_tests(&params, &crate::Installs::default())
+        .unwrap();
     let message = run.tests[0].message.clone().unwrap_or_default();
     assert!(
         message.contains("maps/nomap.bsp"),
@@ -333,7 +347,9 @@ fn scenario_tests_play_over_the_add_on_the_project_is_built_on() {
             game: Some(game),
             ..RunTestsParams::default()
         };
-        let run = workbench.run_tests(&params).unwrap();
+        let run = workbench
+            .run_tests(&params, &crate::Installs::default())
+            .unwrap();
         let test = run.tests.into_iter().next().unwrap();
         (root, test.verdict, test.message.unwrap_or_default())
     };
@@ -398,7 +414,9 @@ fn a_scenario_report_is_a_verdict() {
 #[test]
 fn the_command_answers_the_same() {
     let (_, mut direct) = project("command-direct", &ProjectSpec::default());
-    let expected = direct.run_tests(&RunTestsParams::default()).unwrap();
+    let expected = direct
+        .run_tests(&RunTestsParams::default(), &crate::Installs::default())
+        .unwrap();
     let (_, mut session) = on_disk("command", &ProjectSpec::default(), None);
     let answered: TestRun =
         serde_json::from_value(session.execute(RUN_TESTS, json!({})).unwrap()).unwrap();
@@ -516,6 +534,25 @@ fn the_command_plays_over_the_tested_modules_game() {
         message.starts_with(&format!("{}: no Quake game here", chosen.display())),
         "{message}"
     );
+    // With no module named or chosen, the module tested is the first that builds, a Quake
+    // one, so the Quake folder is read though a later module plays Hexen II.
+    let spec = ProjectSpec {
+        manifest: Some(
+            "[[module]]\nname = \"nq\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+             output = \"build/nq/progs.dat\"\n\
+             [[module]]\nname = \"h2\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+             output = \"build/h2/progs.dat\"\ngame = \"hexen2\"\n",
+        ),
+        ..spec
+    };
+    let (_, mut session) = on_disk("first-built-game", &spec, Some(chosen.clone()));
+    let run: TestRun =
+        serde_json::from_value(session.execute(RUN_TESTS, json!({})).unwrap()).unwrap();
+    let message = run.tests[0].message.clone().unwrap_or_default();
+    assert!(
+        message.starts_with(&format!("{}: no Quake game here", chosen.display())),
+        "{message}"
+    );
 }
 
 // spec PRJ-3.13: `project.test` tests the module its `module` parameter names, else the one Play
@@ -538,25 +575,33 @@ fn the_module_tested_is_the_one_played() {
     };
     let (_root, mut workbench) = project("module-tested", &spec);
     let names = |run: &TestRun| run.tests.iter().any(|test| test.name == "test_only_in_b");
-    let run = workbench.run_tests(&RunTestsParams::default()).unwrap();
+    let run = workbench
+        .run_tests(&RunTestsParams::default(), &crate::Installs::default())
+        .unwrap();
     assert!(names(&run), "the default module is tested");
     let named = RunTestsParams {
         module: Some("a".to_owned()),
         ..RunTestsParams::default()
     };
     assert!(
-        !names(&workbench.run_tests(&named).unwrap()),
+        !names(
+            &workbench
+                .run_tests(&named, &crate::Installs::default())
+                .unwrap()
+        ),
         "the one named"
     );
     workbench.choose_module(Some("a".to_owned())).unwrap();
-    let run = workbench.run_tests(&RunTestsParams::default()).unwrap();
+    let run = workbench
+        .run_tests(&RunTestsParams::default(), &crate::Installs::default())
+        .unwrap();
     assert!(!names(&run), "the one chosen wins over the default");
     let unknown = RunTestsParams {
         module: Some("c".to_owned()),
         ..RunTestsParams::default()
     };
     assert!(matches!(
-        workbench.run_tests(&unknown),
+        workbench.run_tests(&unknown, &crate::Installs::default()),
         Err(TestRunError::Build(
             crate::WorkbenchError::UnknownModule { .. }
         ))

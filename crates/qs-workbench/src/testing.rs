@@ -17,7 +17,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::preview::scenario::{engine_words, play_on_game};
-use crate::preview::{HasPreview, game_base, place_played, place_program, refuse_another_game};
+use crate::preview::{
+    HasPreview, Installs, game_base, place_played, place_program, refuse_another_game,
+};
 use crate::vm_run::VmRunParams;
 use crate::{ModuleBuilt, Workbench, WorkbenchError};
 
@@ -233,13 +235,18 @@ pub(crate) fn scenario_verdict(report: &Report) -> (Verdict, Option<String>) {
 
 impl<L: Loader> Workbench<L> {
     /// Builds the open project once and runs its tests, unit tests then scenario tests, those
-    /// `params` keeps (QCT-1 to QCT-4).
+    /// `params` keeps (QCT-1 to QCT-4), the scenarios over the game folder `params` names, else
+    /// the one of `installs` for the tested module's game (PRJ-3.14).
     ///
     /// # Errors
     ///
     /// [`TestRunError`] when no project is open, no module builds, or the program does not
     /// read; a test that fails is answered in the run, not an error.
-    pub(crate) fn run_tests(&mut self, params: &RunTestsParams) -> Result<TestRun, TestRunError> {
+    pub(crate) fn run_tests(
+        &mut self,
+        params: &RunTestsParams,
+        installs: &Installs,
+    ) -> Result<TestRun, TestRunError> {
         let root = self
             .root()
             .map(Path::to_path_buf)
@@ -278,9 +285,13 @@ impl<L: Loader> Workbench<L> {
             .collect();
         if !scenarios.is_empty() {
             let played = built.name.clone();
+            let flavour = self.flavour_where(|module| module.name == played);
             let game = PlayedOver {
-                folder: params.game.as_deref(),
-                flavour: self.flavour_where(|module| module.name == played),
+                folder: params
+                    .game
+                    .as_deref()
+                    .or_else(|| installs.of(flavour.title())),
+                flavour,
                 game,
                 built_on: self.host.project_base().map(str::to_owned),
                 mod_name: self
@@ -389,17 +400,10 @@ impl<C: HasPreview + 'static> Command<C> for RunTests {
         let (workbench, preview) = context.workbench_and_preview();
         // L-161, PRJ-3.14: the folder Play reads the tested module's game from, so a test and
         // Play agree on the game.
-        let tested = params.module.clone().or_else(|| workbench.played_module());
-        let title = workbench
-            .flavour_where(|module| tested.as_deref().is_none_or(|name| module.name == name))
-            .title();
-        let params = RunTestsParams {
-            game: params
-                .game
-                .or_else(|| preview.game_folder(title).map(Path::to_path_buf)),
-            ..params
-        };
-        Ok(Outcome::outside_history(workbench.run_tests(&params)?))
+        let installs = preview.installs();
+        Ok(Outcome::outside_history(
+            workbench.run_tests(&params, &installs)?,
+        ))
     }
 }
 

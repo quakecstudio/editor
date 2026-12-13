@@ -16,7 +16,8 @@ use serde_json::json;
 
 use super::{ExportError, ExportParams, Exported, PROJECT_EXPORT};
 use crate::games::GameName;
-use crate::{Config, Workbench, register};
+use crate::map_compile::tests::Context;
+use crate::{Config, Preview, PreviewConfig, Workbench, register, register_preview};
 
 /// A project on disk to export: what it holds beyond its program.
 struct ProjectSpec {
@@ -126,7 +127,7 @@ fn export(root: &Path, params: &ExportParams) -> Result<Exported, ExportError> {
     workbench
         .open_project(root)
         .map_err(ExportError::Workbench)?;
-    workbench.export(params)
+    workbench.export(params, &crate::Installs::default())
 }
 
 fn member(zip: &[u8], name: &str) -> Option<Vec<u8>> {
@@ -344,21 +345,56 @@ fn a_project_that_does_not_build_is_not_exported() {
     );
 }
 
+/// A session over the project at `root`, open, whose preview plays Quake from `game`.
+fn session_over(root: &Path, game: Option<PathBuf>) -> Session<Context> {
+    let preview = Preview::new(PreviewConfig {
+        host: None,
+        app: PathBuf::from("/nowhere/app"),
+        game,
+        hexen2_game: None,
+        extra: Vec::new(),
+    });
+    let mut registry = Registry::new();
+    register(&mut registry).unwrap();
+    register_preview(&mut registry).unwrap();
+    let mut session = Session::new(
+        Context::new(Workbench::new(FsLoader, Config::default()), preview),
+        registry,
+    );
+    session
+        .execute("project.open", json!({ "path": root }))
+        .unwrap();
+    session
+}
+
 // No spec statement: P4-28: the command answers what the method does, so the palette, the CLI
 // and the agent export the same way
 #[test]
 fn the_command_exports() {
     let root = project("command", &ProjectSpec::default());
-    let mut registry = Registry::new();
-    register(&mut registry).unwrap();
-    let mut session = Session::new(Workbench::new(FsLoader, Config::default()), registry);
-    session
-        .execute("project.open", json!({ "path": root }))
-        .unwrap();
+    let mut session = session_over(&root, None);
     let answer = session.execute(PROJECT_EXPORT, json!({})).unwrap();
     assert_eq!(answer["mod_name"], "commandmod");
     assert_eq!(answer["game"], "quake");
     assert!(root.join("build/commandmod.zip").is_file());
+}
+
+// spec PRJ-3.14: with no folder named, the command checks the export against the folder Play
+// uses for the exported modules' game, so id's files there are refused
+#[test]
+fn the_command_checks_against_the_folder_play_uses() {
+    let game = std::env::temp_dir().join(format!("qs-export-played-{}", std::process::id()));
+    let _gone = std::fs::remove_dir_all(&game);
+    std::fs::create_dir_all(game.join("id1")).unwrap();
+    let pak = qs_pak::write_pak(&[("progs/player.mdl", b"IDPO id's player".as_slice())]).unwrap();
+    std::fs::write(game.join("id1/pak0.pak"), pak).unwrap();
+    let mut spec = ProjectSpec::default();
+    spec.files
+        .push(("progs/player.mdl", b"IDPO id's player".to_vec()));
+    let root = project("played-folder", &spec);
+    let mut session = session_over(&root, Some(game));
+    let error = session.execute(PROJECT_EXPORT, json!({})).unwrap_err();
+    assert!(error.to_string().contains("progs/player.mdl in"), "{error}");
 }
 
 // spec MODF-3.2: the export packs the mod's descript.ion and bindlist.lst beside its programs
@@ -532,14 +568,22 @@ fn alternative_builds_export_the_module_played() {
     workbench
         .choose_module(Some("internet".to_owned()))
         .unwrap();
-    let chosen = workbench.export(&ExportParams::default()).unwrap();
+    let chosen = workbench
+        .export(&ExportParams::default(), &crate::Installs::default())
+        .unwrap();
     assert_eq!(chosen.modules, ["internet"]);
     // The parameter wins over the module chosen for Play.
     let over = ExportParams {
         module: Some("lan".to_owned()),
         ..ExportParams::default()
     };
-    assert_eq!(workbench.export(&over).unwrap().modules, ["lan"]);
+    assert_eq!(
+        workbench
+            .export(&over, &crate::Installs::default())
+            .unwrap()
+            .modules,
+        ["lan"]
+    );
     let unknown = ExportParams {
         module: Some("nope".to_owned()),
         ..ExportParams::default()
@@ -642,7 +686,9 @@ fn a_play_choice_the_project_lost_is_passed_over() {
     .unwrap();
     workbench.open_project(&root).unwrap();
     assert_eq!(workbench.module(), Some("other"));
-    let exported = workbench.export(&ExportParams::default()).unwrap();
+    let exported = workbench
+        .export(&ExportParams::default(), &crate::Installs::default())
+        .unwrap();
     assert_eq!(exported.modules, ["lan"]);
 }
 

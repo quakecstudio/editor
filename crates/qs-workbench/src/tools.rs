@@ -13,7 +13,7 @@ use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::games::{GameFrom, GameName};
+use crate::games::{GameName, GameSource};
 use crate::search::{Query, SearchOptions};
 use crate::{Gravity, HasWorkbench, Location, ModuleBuilt, WorkbenchError};
 
@@ -156,7 +156,7 @@ pub struct ModuleInfo {
     /// The game it plays (L-182).
     pub game: GameName,
     /// Where that game comes from: written in `quakec.toml`, or guessed (PRJ-3.15).
-    pub game_from: GameFrom,
+    pub game_from: GameSource,
 }
 
 /// What `project.info` answers.
@@ -186,7 +186,7 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
                 engine_name: module.engine.name().to_owned(),
                 output: module.output.to_path_buf(),
                 game: GameName::of(module.engine),
-                game_from: module.game_source.into(),
+                game_from: module.game_source,
             })
             .collect();
         Some(ProjectInfo { root, modules })

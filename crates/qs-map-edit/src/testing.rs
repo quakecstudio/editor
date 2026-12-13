@@ -109,6 +109,10 @@ pub struct TestProject {
 }
 
 impl MapProject for TestProject {
+    type Game = ();
+
+    fn played_game(&self) {}
+
     fn project_root(&self) -> Option<PathBuf> {
         self.root.clone()
     }
@@ -144,6 +148,8 @@ pub struct TestGame {
 }
 
 impl LiveMap for TestGame {
+    type Game = ();
+
     fn plays_in_step(&self, map: &Path) -> bool {
         self.playing.as_deref() == Some(map)
     }
@@ -156,7 +162,7 @@ impl LiveMap for TestGame {
         self.reread.push(map.to_path_buf());
     }
 
-    fn game_folders(&self) -> GameFolders {
+    fn game_folders(&self, (): ()) -> GameFolders {
         self.folders.clone()
     }
 }

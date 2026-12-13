@@ -82,8 +82,12 @@ struct Output {
     game: GameSource,
 }
 
-/// Where a project module's game comes from (PRJ-3.15): written in `quakec.toml`, or guessed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where a project module's game comes from (PRJ-3.15): written in `quakec.toml`, or guessed;
+/// `project.info` answers it as `written`, `files`, `built` or `server`.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum GameSource {
     /// Its `game` key, or the project's (PRJ-2.24, PRJ-2.21).
     Written,

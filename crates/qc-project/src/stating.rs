@@ -4,7 +4,7 @@
 //! question the editor asks when a project opens whose modules' games are only guessed.
 
 use std::fmt;
-use std::path::Component;
+use std::path::{Component, Path};
 
 use qc_progs::Game;
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value, value};
@@ -138,8 +138,24 @@ impl Project {
                     | Component::ParentDir => None,
                 })
                 .collect();
+            // PRJ-2.23: a module whose PRJ-1.4 name another took is named by its full path;
+            // the file states its source's path within the project instead, numbered when that
+            // too is taken, so the file opens anywhere and its names stay apart.
+            let name = if Path::new(&module.name) == module.src {
+                let relative = src.join("/");
+                let taken = |name: &str| self.modules.iter().any(|other| other.name == name);
+                (1_usize..)
+                    .map(|n| match n {
+                        1 => relative.clone(),
+                        n => format!("{relative}-{n}"),
+                    })
+                    .find(|name| !taken(name))
+                    .unwrap_or(relative)
+            } else {
+                module.name.clone()
+            };
             let mut table = Table::new();
-            table.insert("name", value(module.name.as_str()));
+            table.insert("name", value(name));
             table.insert("kind", value(module.kind.as_str()));
             table.insert("src", value(src.join("/")));
             if let Some(game) = game {

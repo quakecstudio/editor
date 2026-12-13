@@ -6950,12 +6950,10 @@ fn a_random_map_is_made_from_the_menu_and_the_map_tab() {
     app.shell.open_project(&project).unwrap();
     // A machine with the game installed where the app looks has one: only without it is
     // this the case of no game.
-    if app
-        .shell
-        .session()
-        .context()
+    let context = app.shell.session().context();
+    if context
         .preview
-        .game_base_path()
+        .game_base_path(context.workbench.played_game())
         .is_none()
     {
         app.shell.new_random_map();
@@ -8054,6 +8052,48 @@ fn opening_a_bare_project_asks_its_game_and_saves_it() {
     );
     let _gone = fs::remove_dir_all(dir);
     let _gone = fs::remove_dir_all(opened_by_command);
+}
+
+// No spec statement: L-182, an answer that cannot be written is said on the toolbar, not as
+// a project that did not open, and the project stays open
+#[test]
+fn an_answer_not_written_is_said_on_the_toolbar() {
+    let dir = keep_copy("game-not-written");
+    let manifest = dir.join("quakec.toml");
+    fs::write(
+        &manifest,
+        "[[module]]\nname = \"ssqc\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
+    )
+    .unwrap();
+    let mut read_only = fs::metadata(&manifest).unwrap().permissions();
+    read_only.set_readonly(true);
+    fs::set_permissions(&manifest, read_only).unwrap();
+    let mut harness = accessible();
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell.open_paths([dir.clone()]);
+    harness.run();
+    harness.get_by_label(Text::GameQuestionSave.get()).click();
+    harness.run();
+    assert_eq!(
+        harness
+            .query_all_by_label_contains("cannot be written")
+            .count(),
+        1,
+        "the toolbar says why"
+    );
+    let shell = harness.state().as_ref().unwrap().shell();
+    assert_eq!(
+        shell.session().context().workbench.root(),
+        Some(dir.as_path())
+    );
+    let mut writable = fs::metadata(&manifest).unwrap().permissions();
+    #[expect(
+        clippy::permissions_set_readonly_false,
+        reason = "test code: the file is made writable again only to delete it"
+    )]
+    writable.set_readonly(false);
+    fs::set_permissions(&manifest, writable).unwrap();
+    let _gone = fs::remove_dir_all(dir);
 }
 
 // No spec statement: L-182, the toolbar's module picker names each module with the game it

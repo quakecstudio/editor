@@ -5,6 +5,8 @@
 //! written into `quakec.toml` (`project.state_games`, PRJ-2.23), as TrenchBroom asks for the
 //! game of a map it cannot tell and keeps the answer in the map.
 
+use std::path::{Path, PathBuf};
+
 use eframe::egui;
 use qs_workbench::games::{ModuleGameChoice, StatedGame};
 use qs_workbench::tools::ProjectInfo;
@@ -20,6 +22,8 @@ pub(crate) enum GameQuestion {
     Hidden,
     /// Shown, over the app.
     Shown {
+        /// The folder of the project asked about.
+        root: PathBuf,
         /// Each module whose game is guessed, by name, with the game chosen for it.
         modules: Vec<ModuleGameChoice>,
     },
@@ -41,8 +45,21 @@ impl GameQuestion {
         *self = if modules.is_empty() {
             Self::Hidden
         } else {
-            Self::Shown { modules }
+            Self::Shown {
+                root: info.root.clone(),
+                modules,
+            }
         };
+    }
+
+    /// Hides the question when the project open, at `open`, is not the one it asks about, so
+    /// an answer is never written into another project's quakec.toml.
+    pub(crate) fn follow(&mut self, open: Option<&Path>) {
+        if let Self::Shown { root, .. } = self
+            && open != Some(root.as_path())
+        {
+            *self = Self::Hidden;
+        }
     }
 
     /// Draws the question over the app while it shows, as a modal. Save returns the games
@@ -53,7 +70,7 @@ impl GameQuestion {
         ctx: &egui::Context,
         theme: &Theme,
     ) -> Option<Vec<ModuleGameChoice>> {
-        let Self::Shown { modules } = self else {
+        let Self::Shown { modules, .. } = self else {
             return None;
         };
         let modal = egui::Modal::new(egui::Id::unique(Text::GameQuestionHeading)).show(ctx, |ui| {

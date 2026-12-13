@@ -8,13 +8,12 @@
 //! says which install it plays from, and lets that install be changed, as TrenchBroom's game
 //! list shows each game's path (L-182).
 
-use std::path::{Path, PathBuf};
-
 use crate::strings::Text;
 use crate::theme::{Theme, Token};
 use eframe::egui::{self, RichText, Ui};
 use qs_install::Title;
 use qs_templates::Template;
+use qs_workbench::Installs;
 use qs_workbench::game_files::{Games, Starters};
 
 /// What a click in the dialog asks for.
@@ -26,26 +25,6 @@ pub(crate) enum NewProjectAction {
     ChooseInstall(Title),
     /// Close the dialog and make nothing.
     Close,
-}
-
-/// The install each title plays from (PRJ-3.14): the folder chosen for it, else the first
-/// install found; `None` when there is neither.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Installs {
-    /// Quake's: the original game's, the rerelease's and QuakeWorld's.
-    pub(crate) quake: Option<PathBuf>,
-    /// Hexen II's.
-    pub(crate) hexen2: Option<PathBuf>,
-}
-
-impl Installs {
-    /// The install `title` plays from.
-    pub(crate) fn of(&self, title: Title) -> Option<&Path> {
-        match title {
-            Title::Quake => self.quake.as_deref(),
-            Title::Hexen2 => self.hexen2.as_deref(),
-        }
-    }
 }
 
 /// The dialog: hidden, or shown with the game chosen so far.

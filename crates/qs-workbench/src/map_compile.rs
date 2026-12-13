@@ -289,7 +289,7 @@ impl<C: HasPreview + 'static> Command<C> for MapLeaks {
 
     fn run(&self, context: &mut C, _: NoParams) -> Result<Outcome<MapReport, C>, WorkbenchError> {
         let (workbench, preview) = context.workbench_and_preview();
-        let game = preview.game_base_path();
+        let game = preview.game_base_path(workbench.played_game());
         let (_, report, _) = workbench.compile_map(game.as_deref(), None)?;
         Ok(Outcome::outside_history(report))
     }
@@ -322,7 +322,7 @@ impl<C: HasPreview + 'static> Command<C> for MapCompile {
         params: MapCompileParams,
     ) -> Result<Outcome<MapReport, C>, WorkbenchError> {
         let (workbench, preview) = context.workbench_and_preview();
-        let game = preview.game_base_path();
+        let game = preview.game_base_path(workbench.played_game());
         let (compiled, mut report, path) =
             workbench.compile_map(game.as_deref(), params.region.as_ref())?;
         let path = if params.region.is_some() {
@@ -728,7 +728,7 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayFromHere {
                 }));
             }
         }
-        let game = preview.game_base_path();
+        let game = preview.game_base_path(workbench.played_game());
         let (compiled, report, path) = workbench
             .compile_map(game.as_deref(), params.region.as_ref())
             .map_err(PreviewError::Build)?;

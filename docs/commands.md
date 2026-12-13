@@ -9191,6 +9191,23 @@ Parameters:
 
 ```json
 {
+  "$defs": {
+    "Title": {
+      "description": "The game an install is of, as a command's parameter names it: `quake` or `hexen2`.",
+      "oneOf": [
+        {
+          "const": "quake",
+          "description": "id's Quake, its mission packs and the 2021 rerelease.",
+          "type": "string"
+        },
+        {
+          "const": "hexen2",
+          "description": "Raven's Hexen II and its mission pack (H2-9).",
+          "type": "string"
+        }
+      ]
+    }
+  },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "The parameters of `preview.choose_game`.",
@@ -9198,6 +9215,18 @@ Parameters:
     "path": {
       "description": "The folder: a store's install, a steamcmd download, an innoextract output, one\nholding `id1`, or a game directory of one of those, `id1` itself for one (FS-6.7).",
       "type": "string"
+    },
+    "title": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Title"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The game it is the install of; the one it holds when not given, Hexen II's when it\nholds both (PRJ-3.14)."
     }
   },
   "required": [
@@ -10083,7 +10112,7 @@ Parameters:
   "properties": {
     "game": {
       "default": null,
-      "description": "The Quake folder whose `id1` (and `rerelease/id1`) the export is checked against, so\nthat nothing of id's is shipped; the IDE passes the one Play uses. When absent, the\nfirst install found (FS-6) is used, as Play uses it.",
+      "description": "The game folder whose base folders (`id1`, `rerelease/id1`, `data1`) the export is\nchecked against, so that nothing of id's or Raven's is shipped. When absent, the folder\nPlay uses for the exported modules' game (PRJ-3.14), else the first install of it found\n(FS-6).",
       "type": [
         "string",
         "null"

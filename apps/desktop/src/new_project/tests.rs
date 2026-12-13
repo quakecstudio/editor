@@ -10,7 +10,9 @@ use egui_kittest::kittest::{NodeT as _, Queryable};
 use qs_templates::Template;
 use qs_workbench::game_files::{Games, Starters};
 
-use super::{Installs, NewProject, NewProjectAction};
+use qs_workbench::Installs;
+
+use super::{NewProject, NewProjectAction};
 use crate::strings::Text;
 use crate::theme::{Mode, Theme};
 
