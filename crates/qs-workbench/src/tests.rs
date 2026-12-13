@@ -240,7 +240,8 @@ fn edits_are_unsaved_until_saved_and_survive_a_closed_tab() {
 }
 
 // No spec statement: the breadcrumb names the last definition written at or before the caret,
-// none before the first
+// none before the first; L-166: on a definition's line before its name, as at its first column,
+// it names that definition, not the one before
 #[test]
 fn the_definition_at_a_caret_is_the_last_one_before_it() {
     let mut workbench = opened(PROJECT);
@@ -250,10 +251,17 @@ fn the_definition_at_a_caret_is_the_last_one_before_it() {
     assert_eq!(names, ["health", "speed"]);
     let at = |offset| open.symbol_at(offset).map(|s| s.name.as_str());
     let speed = open.outline()[1].range.span.start;
-    assert_eq!(at(0), None, "before the first name");
-    assert_eq!(at(speed - 1), Some("health"));
+    assert_eq!(at(0), Some("health"), "the first column of its line");
+    assert_eq!(at(speed - 1), Some("speed"), "before the name, on its line");
+    assert_eq!(at(speed - 6), Some("speed"), "the first column of its line");
+    assert_eq!(at(speed - 7), Some("health"), "the end of the line before");
     assert_eq!(at(speed), Some("speed"));
     assert_eq!(at(usize::MAX), Some("speed"));
+    workbench
+        .update(&path("defs.qc"), b"// notes\n.float health;\n".to_vec())
+        .unwrap();
+    let open = workbench.open().unwrap();
+    assert_eq!(open.symbol_at(0).map(|s| s.name.as_str()), None, "before the first");
 }
 
 #[test]

@@ -366,15 +366,38 @@ impl OpenFile {
         &self.outline
     }
 
-    /// The definition byte `offset` is in, as the breadcrumb names it: the last whose name is
-    /// written at or before it. A QuakeC file is a run of top-level definitions, so the text
-    /// after one name and before the next belongs to the first.
+    /// The definition byte `offset` is in, as the breadcrumb names it: the first whose name is
+    /// written on the offset's line when the offset is before it there, as at the first column
+    /// of `void() W_FireShotgun =` (L-166), else the last whose name is written at or before
+    /// it. A QuakeC file is a run of top-level definitions, so the text after one name and
+    /// before the next belongs to the first.
     #[must_use]
     pub fn symbol_at(&self, offset: usize) -> Option<&Symbol> {
-        self.outline
+        let text = self.text.as_slice();
+        let line_start = text
+            .get(..offset)
+            .unwrap_or(text)
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |newline| newline.saturating_add(1));
+        let line_end = text
+            .get(offset..)
+            .and_then(|rest| rest.iter().position(|&b| b == b'\n'))
+            .map_or(usize::MAX, |at| offset.saturating_add(at));
+        let before = self
+            .outline
             .iter()
             .take_while(|symbol| symbol.range.span.start <= offset)
-            .last()
+            .last();
+        let on_line = |symbol: &&Symbol| (line_start..line_end).contains(&symbol.range.span.start);
+        match before.filter(on_line) {
+            Some(symbol) => Some(symbol),
+            None => self
+                .outline
+                .iter()
+                .find(|symbol| symbol.range.span.start > offset && on_line(symbol))
+                .or(before),
+        }
     }
 
     /// The semantic highlighting of its names, in source order.
