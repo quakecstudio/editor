@@ -1119,6 +1119,7 @@ impl Headless {
         match read {
             Ok(events) => {
                 Loopback::FIRST.answer(self.game.world_mut(), &events);
+                self.game.bridge_prints(&events);
                 // QW-18.1: the server's `cmd snap`.
                 self.remote_shot.ask_for(&events);
                 // QW-14.2: a QuakeWorld client's models arrive after its level loaded.

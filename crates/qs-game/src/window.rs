@@ -536,6 +536,7 @@ impl Viewer {
                     self.write_configuration();
                 }
                 self.print_events(&events);
+                self.game.bridge_prints(&events);
                 // QW-18.1: the server's `cmd snap`.
                 self.remote_shot.ask_for(&events);
                 self.audio.handle(&events, &mut self.rand);

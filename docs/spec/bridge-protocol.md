@@ -144,6 +144,15 @@ An event is a notification from the host. Each carries `time`, the server's cloc
   seen the player. A map loaded later, by a level change or the `map` command, is paused when the
   game was and runs when it ran, with no `state/changed` for it. With no bridge `--paused` does
   nothing, since nothing could resume the game.
+- **BRIDGE-3.7** `console/line` carries what the player's console prints, in the frames it
+  is printed, whatever the game: under Quake and Hexen II that includes the text the server sends
+  the player, `svc_print`, as `bprint` and `sprint` send it, since the preview host's Quake and
+  Hexen II servers print none of it on a console of their own. QuakeWorld's server prints its
+  broadcasts on its own console (`QW/server/sv_send.c` at
+  `id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d`, `SV_BroadcastPrintf`: "`Sys_Printf
+  ("%s", string); // print to the console`"), whose lines are sent, so the client's copy is not
+  sent again. So `engine.console` and `game.add_bot` answer what the game printed in the three
+  games.
 
 ## BRIDGE-4 Commands
 

@@ -2688,3 +2688,22 @@ fn a_level_that_does_not_load_says_so_and_stays() {
         "{lines:?}"
     );
 }
+
+// spec BRIDGE-3.7: under Quake what the server sends the player's console goes over the bridge
+// as console/line, and nothing else the client reads does
+#[test]
+fn what_the_server_prints_for_the_player_reaches_the_bridge() {
+    let (mut game, _session) = game();
+    game.take_events();
+    game.bridge_prints(&[
+        qs_client::Event::Print(b"Dune entered the game\n".to_vec()),
+        qs_client::Event::WriteConfiguration,
+    ]);
+    let lines: Vec<Value> = game
+        .take_events()
+        .into_iter()
+        .map(|(method, params)| json!([method, params["text"]]))
+        .collect();
+    assert_eq!(lines, [json!(["console/line", "Dune entered the game"])]);
+    assert!(game.take_printed().is_empty(), "the screen's console prints it already");
+}

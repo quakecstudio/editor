@@ -754,11 +754,32 @@ impl Game {
         let mut line = text.trim_end_matches('\n').as_bytes().to_vec();
         line.push(b'\n');
         self.printed.push(line);
+        self.bridge_line(text);
+    }
+
+    /// `text` sent over the bridge as a `console/line` event, with nothing printed.
+    fn bridge_line(&mut self, text: &str) {
         let time = self.world.time();
         self.events.push((
             "console/line",
             json!({ "text": text.trim_end_matches('\n'), "level": "print", "time": time }),
         ));
+    }
+
+    /// What the server sent the player's console among `events`, `svc_print` (CON-1), carried
+    /// over the bridge as `console/line` under Quake and Hexen II (BRIDGE-3.7): their servers
+    /// print nothing of their own of what they send, where QuakeWorld's prints its broadcasts on
+    /// its own console, whose lines the bridge already carries.
+    pub(crate) fn bridge_prints(&mut self, events: &[qs_client::Event]) {
+        match self.world.game() {
+            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => {}
+            qc_progs::Game::QuakeWorld => return,
+        }
+        for event in events {
+            if let qs_client::Event::Print(text) = event {
+                self.bridge_line(&String::from_utf8_lossy(text));
+            }
+        }
     }
 
     /// A line QuakeSpasm prints with `Con_Printf`, `Con_DPrintf` or `Con_DPrintf2`, on the
