@@ -111,6 +111,10 @@ enum Verb {
         /// The game folder scenario tests play over; the first install found otherwise.
         #[arg(long)]
         game: Option<PathBuf>,
+        /// The module whose program is tested; the one Play plays otherwise: the one chosen in
+        /// the app, else the project's default_module.
+        #[arg(long)]
+        module: Option<String>,
     },
     /// Run any command by its id with JSON parameters, and print what it returns as JSON.
     Run {
@@ -952,9 +956,10 @@ fn parse(args: &[OsString]) -> Result<Request, Refused> {
             project,
             filter,
             game,
+            module,
         } => Request::Test {
             project: open(project),
-            params: json!({ "filter": filter, "game": game }),
+            params: json!({ "filter": filter, "game": game, "module": module }),
         },
         Verb::Run {
             command,

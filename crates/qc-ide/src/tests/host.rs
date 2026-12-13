@@ -479,3 +479,42 @@ fn a_built_programs_header_gives_its_modules_game() {
     assert_eq!(host.game(), qc_progs::Game::Quake);
     let _gone = std::fs::remove_dir_all(&root);
 }
+
+// spec PRJ-3.9, PRJ-2.21: a module's own game wins over the project's, and no built program's
+// header changes a game the project file states
+#[test]
+fn a_modules_own_game_wins_over_the_projects_and_its_build() {
+    let root = std::env::temp_dir().join(format!("qc-ide-module-game-{}", std::process::id()));
+    let _gone = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("build/fort")).unwrap();
+    for (name, text) in [
+        (
+            "quakec.toml",
+            "[project]\nmod = \"fort\"\ngame = \"quake\"\n\n\
+             [[module]]\nname = \"nq\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\n\
+             [[module]]\nname = \"qw\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\ngame = \"quakeworld\"\n",
+        ),
+        ("progs.src", "progs.dat\na.qc\n"),
+        ("a.qc", ""),
+    ] {
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    std::fs::write(
+        root.join("build/fort/qwprogs.dat"),
+        header(qc_progs::PROGS_HEADER_CRC),
+    )
+    .unwrap();
+    let mut host = AnalysisHost::new(qc_project::FsLoader, Config::default());
+    host.open(&root).unwrap();
+    let games = |host: &mut AnalysisHost<qc_project::FsLoader>| {
+        host.project_modules()
+            .iter()
+            .map(|module| module.engine.game())
+            .collect::<Vec<_>>()
+    };
+    let stated = [qc_progs::Game::Quake, qc_progs::Game::QuakeWorld];
+    assert_eq!(games(&mut host), stated);
+    host.refresh_game().unwrap();
+    assert_eq!(games(&mut host), stated);
+    let _gone = std::fs::remove_dir_all(&root);
+}

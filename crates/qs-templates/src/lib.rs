@@ -359,7 +359,8 @@ impl Template {
             .base()
             .map_or_else(String::new, |base| format!("base = \"{base}\"\n"));
         let toml = format!(
-            "[project]\nname = \"{name}\"\n{base}dialect = \"{dialect}\"\ntarget = \"{target}\"\n\n\
+            "[project]\nname = \"{name}\"\n{base}dialect = \"{dialect}\"\ntarget = \"{target}\"\n\
+             game = \"quake\"\n\n\
              [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n{MOD_FILES_EXAMPLE}"
         );
         write(dir, "quakec.toml", toml.as_bytes(), &mut files)?;

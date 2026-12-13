@@ -294,6 +294,7 @@ mod tests {
             dialect: qc_project::Dialect::Vanilla,
             target: qc_project::Target::Quake,
             output: PathBuf::from("/m/progs.dat"),
+            game: None,
             defines: Vec::new(),
             include_dirs: Vec::new(),
             fixed: Vec::new(),

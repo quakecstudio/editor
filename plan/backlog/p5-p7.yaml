@@ -5931,3 +5931,34 @@ groups:
     - The test passes after the fix
     verify:
     - The regression test runs in cargo xtask ci
+  - key: L-182
+    title: Say which game, install and module a project plays in one place
+    labels:
+    - L5-commands
+    - area:preview
+    - type:feature
+    size: L
+    reqs:
+    - LANG-3
+    - PLAT-2
+    - UI-3
+    - AGT-7
+    summary: |
+      Asked for by Justin on 2026-12-13 after play testing round 5, from a study of how TrenchBroom, Hammer, FTEQW's manifests, Cargo, VS Code, Zed, JetBrains, Visual Studio, Godot and Roblox Studio choose what runs (ADR-0034). Four controls decide what a project plays and they come from different places: a module's game is guessed (PRJ-3.9) with no key to state it; the install is one `game.folder` for every game, so a Hexen II project fails with "no Hexen II game here" while it points at Quake; the module played (`game.module`, L-152) is read only by the desktop app, so `quakec-ide test`, `project.test` and `scenario.run` over MCP can play another module than Play; and export names a QuakeWorld build's game "original".
+    deliverable:
+    - 'quakec.toml: a `game` key per module, over the project''s and the guess (docs/spec/project-file.md)'
+    - 'one install folder per title, Quake''s and Hexen II''s, chosen and kept apart (`preview.choose_game`, the settings), each game played over its own'
+    - 'one module played, resolved the same way by Play, `project.test`, `scenario.run`, `vm.run` and export, in the app, the CLI and MCP: the one named, else the one chosen for the project, else `[project] default_module`, else the first declared; `quakec-ide test` takes `--module`'
+    - 'export and `project.info` name the game as Quake, Quake rerelease, QuakeWorld or Hexen II'
+    - 'New Project lists Original Quake, Quake rerelease (2021), QuakeWorld and Hexen II, each with the install it plays from and a way to choose it; QuakeWorld and Hexen II make an empty project; every new project states its `game`'
+    - 'opening a project whose modules state no game asks for each one''s game in a dialog, the guess chosen to begin with, and writes the answer into quakec.toml; the module chosen last is restored for every surface'
+    - 'the toolbar''s module picker shows each module''s game, and says when it was guessed'
+    - docs/adr/0034-one-place-for-what-a-project-plays.md
+    acceptance:
+    - 'qc-project and qc-ide tests that a module''s own `game` wins over the project''s and over every guess'
+    - 'qs-workbench tests that a Quake and a Hexen II module each play over their own title''s chosen folder, and that choosing a folder keeps it for the title it holds'
+    - 'qs-workbench and CLI tests that the module played is resolved in the same order by Play, `project.test`, `scenario.run` and export, and that `default_module` is the default'
+    - 'Recorded result: the Hexen II scenario of round 5 passes on a Hexen II install with a Quake folder chosen and no `--game`'
+    verify:
+    - cargo nextest run -p qc-project -p qc-ide -p qs-settings -p qs-workbench -p quakec-ide -p qs-tests
+    - cargo xtask commands --check

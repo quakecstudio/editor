@@ -243,6 +243,17 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
         self.module.as_deref()
     }
 
+    /// The module Play, `project.test`, `scenario.run`, `vm.run` and `project.export` play
+    /// (PRJ-3.13): the one chosen, while the project has it, else the project's
+    /// `default_module`; `None` when neither names one.
+    #[must_use]
+    pub fn played_module(&self) -> Option<String> {
+        self.module
+            .clone()
+            .filter(|name| self.known_module(name).is_ok())
+            .or_else(|| self.host.project_default_module().map(str::to_owned))
+    }
+
     /// The names of the open project's modules, in the order declared.
     #[must_use]
     pub fn module_names(&self) -> Vec<String> {

@@ -703,7 +703,13 @@ impl<L: Loader> Workbench<L> {
         self.unsaved.clear();
         self.next_edits.forget();
         if !same {
-            self.module = None;
+            // PRJ-3.13: the module the user chose last for this project, kept in its settings.
+            self.module = qs_settings::SettingsFile::load(&qs_settings::project_settings_path(
+                self.root.as_deref().unwrap_or(Path::new("")),
+            ))
+            .ok()
+            .and_then(|settings| settings.game.module)
+            .filter(|name| self.known_module(name).is_ok());
         }
         Ok(())
     }

@@ -1648,13 +1648,10 @@ impl<L: Loader> Workbench<L> {
             .root()
             .map(Path::to_path_buf)
             .ok_or(PreviewError::Build(WorkbenchError::NoProject))?;
-        // L-152: the module chosen alone, while the project still has it.
-        let chosen = self
-            .module
-            .clone()
-            .filter(|name| self.known_module(name).is_ok());
+        // L-152, PRJ-3.13: the module played alone.
+        let played = self.played_module();
         let modules = self
-            .build_only(chosen.as_deref())
+            .build_only(played.as_deref())
             .map_err(PreviewError::Build)?;
         let Some(built) = modules.iter().find(|m| m.built) else {
             return Err(PreviewError::NothingBuilt(modules));

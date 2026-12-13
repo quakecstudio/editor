@@ -903,11 +903,15 @@ impl Shell {
         let _: Option<PreviewStatus> = self.run(DOCK, &frame);
     }
 
-    /// Puts the project just opened first in the recent projects, chooses again the module it
-    /// keeps for Play (L-152) and looks up the files it precaches (L-151).
+    /// Puts the project just opened first in the recent projects and looks up the files it
+    /// precaches (L-151); the workbench chose again the module it keeps for Play (PRJ-3.13).
     fn note_project(&mut self) {
-        if let Some(root) = self.features.project.note_project(self.session.context()) {
-            ProjectFeature::choose_kept_module(&mut self.commands(), &root);
+        if self
+            .features
+            .project
+            .note_project(self.session.context())
+            .is_some()
+        {
             // L-151: the Problems panel says which precached files the game will not find.
             let _: Option<Vec<MissingFileFound>> = self.run(CHECK_FILES, &serde_json::json!({}));
         }

@@ -1169,7 +1169,7 @@ fn a_qwprogs_project_is_quakeworlds() {
         let project =
             open_manifest(ONE_MODULE, &[("proj/progs.src", &format!("{declared}\n"))]).unwrap();
         assert_eq!(
-            project.modules[0].stated_game(),
+            project.modules[0].stated_game(None),
             Some(Game::QuakeWorld),
             "{declared}"
         );
@@ -1181,7 +1181,7 @@ fn a_qwprogs_project_is_quakeworlds() {
     for declared in ["progs.dat", "qwprogs.dat.bak", "qw/progs.dat"] {
         let project =
             open_manifest(ONE_MODULE, &[("proj/progs.src", &format!("{declared}\n"))]).unwrap();
-        assert_eq!(project.modules[0].stated_game(), None, "{declared}");
+        assert_eq!(project.modules[0].stated_game(None), None, "{declared}");
         assert_eq!(
             project.modules[0].output,
             Path::new("proj/build/proj").join(PRJ_SSQC_OUTPUT)
@@ -1204,6 +1204,81 @@ fn a_qwprogs_project_is_quakeworlds() {
     );
 }
 
+// spec PRJ-2.21: a module's game takes quake, quakeworld and hexen2, and any other value is an
+// error naming the three
+#[test]
+fn a_modules_game_key() {
+    use qc_progs::Game;
+    for (name, game) in [
+        ("quake", Game::Quake),
+        ("quakeworld", Game::QuakeWorld),
+        ("hexen2", Game::Hexen2),
+    ] {
+        let manifest = format!("{ONE_MODULE}game = \"{name}\"\n");
+        let project = open_manifest(&manifest, &[]).unwrap();
+        assert_eq!(project.modules[0].game, Some(game));
+    }
+    let error = manifest_error(&format!("{ONE_MODULE}game = \"qw\"\n"));
+    assert!(matches!(error, ManifestError::Toml { .. }), "{error:?}");
+    assert!(
+        error
+            .to_string()
+            .contains("`quake`, `quakeworld`, `hexen2`")
+    );
+    let project = open_manifest(ONE_MODULE, &[]).unwrap();
+    assert_eq!(project.modules[0].game, None);
+}
+
+// spec PRJ-2.22: default_module names a module of the project; any other name is an error that
+// names the project's modules
+#[test]
+fn the_default_module_key() {
+    let two = "[[module]]\nname = \"lan\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\n\
+               [[module]]\nname = \"internet\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
+    let project = open_manifest(
+        &format!("[project]\ndefault_module = \"internet\"\n{two}"),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(project.default_module.as_deref(), Some("internet"));
+    let error = manifest_error(&format!("[project]\ndefault_module = \"wan\"\n{two}"));
+    assert_eq!(
+        error,
+        ManifestError::UnknownDefaultModule {
+            name: "wan".to_owned(),
+            modules: vec!["lan".to_owned(), "internet".to_owned()],
+        }
+    );
+    assert!(error.to_string().contains("lan, internet"), "{error}");
+    assert_eq!(open_manifest(two, &[]).unwrap().default_module, None);
+}
+
+// spec PRJ-3.9: a module's own game wins over the project's and over what its files say, and
+// its default output is that game's server program (PRJ-3.7)
+#[test]
+fn a_modules_own_game_wins() {
+    use qc_progs::Game;
+    let manifest = format!("[project]\ngame = \"quake\"\n{ONE_MODULE}game = \"quakeworld\"\n");
+    let project = open_manifest(&manifest, &[("proj/progs.src", "progs.dat\n")]).unwrap();
+    let module = &project.modules[0];
+    assert_eq!(module.stated_game(project.game), Some(Game::QuakeWorld));
+    assert_eq!(module.output, Path::new("proj/build/proj/qwprogs.dat"));
+    let manifest = format!("{ONE_MODULE}game = \"quake\"\n");
+    let project = open_manifest(&manifest, &[("proj/progs.src", "qwprogs.dat\n")]).unwrap();
+    let module = &project.modules[0];
+    assert_eq!(module.stated_game(project.game), Some(Game::Quake));
+    assert_eq!(
+        module.output,
+        Path::new("proj/build/proj").join(PRJ_SSQC_OUTPUT)
+    );
+    let manifest = format!("[project]\ngame = \"hexen2\"\n{ONE_MODULE}");
+    let project = open_manifest(&manifest, &[("proj/progs.src", "qwprogs.dat\n")]).unwrap();
+    assert_eq!(
+        project.modules[0].stated_game(project.game),
+        Some(Game::Hexen2)
+    );
+}
+
 // spec PRJ-3.7, PRJ-3.9: in a project that names no game, each module's default output is
 // its own game's: a Quake module beside a QuakeWorld one writes progs.dat and stays Quake's
 #[test]
@@ -1222,7 +1297,7 @@ fn each_module_defaults_its_output_to_its_own_game() {
     let outputs: Vec<_> = project
         .modules
         .iter()
-        .map(|module| (module.output.clone(), module.stated_game()))
+        .map(|module| (module.output.clone(), module.stated_game(None)))
         .collect();
     assert_eq!(
         outputs,

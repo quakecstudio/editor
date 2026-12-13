@@ -191,6 +191,9 @@ pub struct Module {
     pub target: Target,
     /// Where the IDE writes it (PRJ-3.7).
     pub output: PathBuf,
+    /// The game `quakec.toml` names for it (PRJ-2.21); none when it names none, and in a bare
+    /// project.
+    pub game: Option<Game>,
     /// Macros defined before its first file.
     pub defines: Vec<Define>,
     /// Directories searched for included files, after the including file's own.
@@ -209,12 +212,18 @@ pub struct Module {
 }
 
 impl Module {
+    /// The game it is stated to be for (PRJ-3.9): its own `game` (PRJ-2.21); else `project`,
+    /// the project's `game` (PRJ-2.20); else what its own files say.
+    #[must_use]
+    pub fn stated_game(&self, project: Option<Game>) -> Option<Game> {
+        self.game.or(project).or_else(|| self.files_game())
+    }
+
     /// The game its own files say it is for (PRJ-3.9): QuakeWorld when its output, or the output
     /// its `progs.src` declares, is the file QuakeWorld's server loads, `qwprogs.dat` (QW-1.1);
     /// else Hexen II when it compiles HexenC, files named `.hc` (H2-1); `None` when neither says,
     /// which leaves its built program's header to say.
-    #[must_use]
-    pub fn stated_game(&self) -> Option<Game> {
+    fn files_game(&self) -> Option<Game> {
         let quake_world = Game::QuakeWorld.progs_files().first();
         let named_quake_world = |path: &Path| {
             path.file_name()
@@ -314,6 +323,9 @@ pub struct Project {
     /// The game `quakec.toml` names (PRJ-2.20); none when it names none, and for a bare
     /// project.
     pub game: Option<Game>,
+    /// The module played when none is chosen (PRJ-2.22); none when `quakec.toml` names none,
+    /// and for a bare project.
+    pub default_module: Option<String>,
 }
 
 impl Project {
@@ -327,10 +339,7 @@ impl Project {
             .zip(defaulted)
             .filter(|(_, defaulted)| **defaulted)
         {
-            let game = self
-                .game
-                .or_else(|| module.stated_game())
-                .unwrap_or_default();
+            let game = module.stated_game(self.game).unwrap_or_default();
             module.output = default_output(&self.root, &self.mod_name, module.kind, game);
         }
     }
@@ -626,6 +635,7 @@ fn from_manifest<L: Loader>(
             dialect: module_dialect,
             target: module.target.unwrap_or(target),
             output,
+            game: module.game,
             defines,
             include_dirs,
             fixed: module.fixed,
@@ -653,6 +663,7 @@ fn from_manifest<L: Loader>(
         title: project.title,
         actions,
         game: project.game,
+        default_module: project.default_module,
     };
     opened.place_default_outputs(&defaulted);
     Ok(opened)
@@ -735,6 +746,7 @@ fn bare<L: Loader>(
             name,
             kind,
             output: default_output(root, &mod_name, kind, Game::default()),
+            game: None,
             src,
             dialect,
             target: Target::Quake,
@@ -763,6 +775,7 @@ fn bare<L: Loader>(
         title: None,
         actions: Vec::new(),
         game: None,
+        default_module: None,
     };
     opened.place_default_outputs(&defaulted);
     opened

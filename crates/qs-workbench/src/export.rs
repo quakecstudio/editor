@@ -348,11 +348,7 @@ impl<L: qc_project::Loader> Workbench<L> {
     /// have the same file name, the one called `named`, else the one chosen for Play while the
     /// project has it, else the first (PRJ-3.12).
     fn exported_modules(&mut self, named: Option<&str>) -> Vec<String> {
-        let preferred = named.map(str::to_owned).or_else(|| {
-            self.module
-                .clone()
-                .filter(|name| self.known_module(name).is_ok())
-        });
+        let preferred = named.map(str::to_owned).or_else(|| self.played_module());
         let mut taken: Vec<(usize, std::ffi::OsString, String)> = Vec::new();
         for (index, module) in self.host.project_modules().iter().enumerate() {
             let file = module.output.file_name().unwrap_or_default().to_owned();

@@ -32,6 +32,7 @@ fn a_preqcc_module_reads_with_preqcc_rules() {
         dialect,
         target: qc_project::Target::Quake,
         output: PathBuf::from("progs.dat"),
+        game: None,
         defines: Vec::new(),
         include_dirs: Vec::new(),
         fixed: vec!["QUAKE_WORLD".to_owned()],

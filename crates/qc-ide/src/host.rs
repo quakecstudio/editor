@@ -85,8 +85,8 @@ struct Output {
 /// Where a project module's game comes from (PRJ-3.9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GameSource {
-    /// The project's files: its `game`, a module's output or its sources; or its first server
-    /// module's, for a client or menu module.
+    /// The project's files: the module's `game` or the project's, a module's output or its
+    /// sources; or its first server module's, for a client or menu module.
     Stated,
     /// Its built program's header, read again after each build.
     Built,
@@ -248,6 +248,8 @@ pub struct AnalysisHost<L> {
     game: Game,
     /// The folder name of the open project's mod (PRJ-2.3), none with no project.
     mod_name: Option<String>,
+    /// The module the open project plays when none is chosen (PRJ-2.22).
+    default_module: Option<String>,
 }
 
 /// What a project's `quakec.toml` gives for the files a mod ships beside its programs.
@@ -301,6 +303,7 @@ impl<L: Loader> AnalysisHost<L> {
             settings_files: Vec::new(),
             game: Game::default(),
             mod_name: None,
+            default_module: None,
         }
     }
 
@@ -316,6 +319,13 @@ impl<L: Loader> AnalysisHost<L> {
     #[must_use]
     pub fn project_mod(&self) -> Option<&str> {
         self.mod_name.as_deref()
+    }
+
+    /// The module the open project plays when none is chosen, its `default_module`
+    /// (PRJ-2.22); `None` when it names none, for a bare project and with no project.
+    #[must_use]
+    pub fn project_default_module(&self) -> Option<&str> {
+        self.default_module.as_deref()
     }
 
     /// Reads each server module's game again from its built program when its files name none
@@ -356,22 +366,20 @@ impl<L: Loader> AnalysisHost<L> {
     }
 
     /// The game of each of `project`'s modules, in order, and where each came from (PRJ-3.9):
-    /// the project's `game`; else the module's own files' (`Module::stated_game`); else, for a
+    /// the module's own `game`, else the project's, else its files' (`Module::stated_game`); else, for a
     /// server module, its built program's header; else the first server module's game, and
     /// Quake when that is none either.
     fn module_games(&mut self, project: &Project) -> Vec<(Game, GameSource)> {
         let own: Vec<(Option<Game>, GameSource)> = project
             .modules
             .iter()
-            .map(
-                |module| match project.game.or_else(|| module.stated_game()) {
-                    Some(game) => (Some(game), GameSource::Stated),
-                    None => match module.kind {
-                        ModuleKind::Ssqc => (self.built_game(&module.output), GameSource::Built),
-                        ModuleKind::Csqc | ModuleKind::Menuqc => (None, GameSource::Stated),
-                    },
+            .map(|module| match module.stated_game(project.game) {
+                Some(game) => (Some(game), GameSource::Stated),
+                None => match module.kind {
+                    ModuleKind::Ssqc => (self.built_game(&module.output), GameSource::Built),
+                    ModuleKind::Csqc | ModuleKind::Menuqc => (None, GameSource::Stated),
                 },
-            )
+            })
             .collect();
         let first = project
             .modules
@@ -488,6 +496,7 @@ impl<L: Loader> AnalysisHost<L> {
                     .map_or_else(Game::default, |(_, (game, _))| *game);
                 self.add_project(&project, &games, &mut old);
                 self.mod_name = Some(project.mod_name.clone());
+                self.default_module.clone_from(&project.default_module);
                 self.settings_files = project
                     .modules
                     .iter()
@@ -507,6 +516,7 @@ impl<L: Loader> AnalysisHost<L> {
                 self.mod_files = ModFiles::default();
                 self.game = Game::default();
                 self.mod_name = None;
+                self.default_module = None;
                 Ok(())
             }
             Err(err) => {
@@ -514,6 +524,7 @@ impl<L: Loader> AnalysisHost<L> {
                 self.mod_files = ModFiles::default();
                 self.game = Game::default();
                 self.mod_name = None;
+                self.default_module = None;
                 Err(err)
             }
         };

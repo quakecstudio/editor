@@ -7,9 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
-use qs_settings::{
-    Scope as SettingsScope, Setting, SettingsFile, SettingsStore, project_settings_path,
-};
+use qs_settings::{Scope as SettingsScope, Setting, SettingsStore, project_settings_path};
 use qs_templates::{NEW_PROJECT, NewProjectParams, Template};
 use qs_workbench::export::{ExportParams, Exported, PROJECT_EXPORT};
 use qs_workbench::game_files::GameFiles;
@@ -190,20 +188,6 @@ impl ProjectFeature {
         }
         self.seen_root.clone_from(&root);
         root
-    }
-
-    /// Chooses again the module Play builds and runs that the project at `root` keeps in its
-    /// settings (L-152); a module it no longer has is left unchosen.
-    pub(crate) fn choose_kept_module(commands: &mut Commands<'_>, root: &Path) {
-        let kept = SettingsFile::load(&project_settings_path(root))
-            .map_err(|error| tracing::warn!(%error, "the project's settings were not read"))
-            .ok()
-            .and_then(|settings| settings.game.module);
-        if let Some(module) = kept {
-            let module = Some(module);
-            let _: Option<Option<String>> =
-                commands.run(CHOOSE_MODULE, &ChooseModuleParams { module });
-        }
     }
 
     /// Chooses `module` as the one Play builds and runs, and keeps it in the settings of the

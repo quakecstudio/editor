@@ -140,7 +140,14 @@ fn each_command_line_is_read() {
         parse(&args(&["test", "p", "--filter", "fire", "--game", "/q"])).unwrap(),
         Request::Test {
             project: open("p", None),
-            params: serde_json::json!({ "filter": "fire", "game": "/q" }),
+            params: serde_json::json!({ "filter": "fire", "game": "/q", "module": null }),
+        }
+    );
+    assert_eq!(
+        parse(&args(&["test", "p", "--module", "lan"])).unwrap(),
+        Request::Test {
+            project: open("p", None),
+            params: serde_json::json!({ "filter": null, "game": null, "module": "lan" }),
         }
     );
     assert_eq!(

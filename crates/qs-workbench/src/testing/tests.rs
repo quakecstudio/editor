@@ -441,6 +441,9 @@ fn on_disk(name: &str, spec: &ProjectSpec, game: Option<PathBuf>) -> (PathBuf, S
     if let Some(manifest) = spec.manifest {
         std::fs::write(root.join("quakec.toml"), manifest).unwrap();
     }
+    for (file, text) in &spec.extra {
+        std::fs::write(root.join(file), text).unwrap();
+    }
     let preview = Preview::new(PreviewConfig {
         host: None,
         app: PathBuf::from("/nowhere/app"),
@@ -480,4 +483,79 @@ fn the_command_plays_over_the_game_play_reads() {
         message.starts_with(&format!("{}: no Quake game here", chosen.display())),
         "{message}"
     );
+}
+
+// spec PRJ-3.13: `project.test` tests the module its `module` parameter names, else the one Play
+// plays, the project's default_module when none is chosen; a name the project lacks is refused
+#[test]
+fn the_module_tested_is_the_one_played() {
+    let spec = ProjectSpec {
+        manifest: Some(
+            "[project]\ndefault_module = \"b\"\n\
+             [[module]]\nname = \"a\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+             output = \"build/a/progs.dat\"\n\
+             [[module]]\nname = \"b\"\nkind = \"ssqc\"\nsrc = \"b.src\"\n\
+             output = \"build/b/progs.dat\"\n",
+        ),
+        extra: vec![
+            ("b.src", "progs.dat\ncode.qc\nb.qc\n"),
+            ("b.qc", "void() test_only_in_b = {};\n"),
+        ],
+        ..ProjectSpec::default()
+    };
+    let (_root, mut workbench) = project("module-tested", &spec);
+    let names = |run: &TestRun| run.tests.iter().any(|test| test.name == "test_only_in_b");
+    let run = workbench.run_tests(&RunTestsParams::default()).unwrap();
+    assert!(names(&run), "the default module is tested");
+    let named = RunTestsParams {
+        module: Some("a".to_owned()),
+        ..RunTestsParams::default()
+    };
+    assert!(
+        !names(&workbench.run_tests(&named).unwrap()),
+        "the one named"
+    );
+    workbench.choose_module(Some("a".to_owned())).unwrap();
+    let run = workbench.run_tests(&RunTestsParams::default()).unwrap();
+    assert!(!names(&run), "the one chosen wins over the default");
+    let unknown = RunTestsParams {
+        module: Some("c".to_owned()),
+        ..RunTestsParams::default()
+    };
+    assert!(matches!(
+        workbench.run_tests(&unknown),
+        Err(TestRunError::Build(
+            crate::WorkbenchError::UnknownModule { .. }
+        ))
+    ));
+}
+
+// spec PRJ-3.13: vm.run calls the function in the program of the module Play plays: the
+// project's default_module, else the one chosen
+#[test]
+fn vm_run_calls_into_the_module_played() {
+    let spec = ProjectSpec {
+        manifest: Some(
+            "[project]\ndefault_module = \"b\"\n\
+             [[module]]\nname = \"a\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+             output = \"build/a/progs.dat\"\n\
+             [[module]]\nname = \"b\"\nkind = \"ssqc\"\nsrc = \"b.src\"\n\
+             output = \"build/b/progs.dat\"\n",
+        ),
+        extra: vec![
+            ("b.src", "progs.dat\ncode.qc\nb.qc\n"),
+            ("b.qc", "void() only_in_b = {};\n"),
+        ],
+        ..ProjectSpec::default()
+    };
+    let (_root, mut session) = on_disk("vm-run-module", &spec, None);
+    let call = json!({ "function": "only_in_b" });
+    assert!(
+        session.execute("vm.run", call.clone()).is_ok(),
+        "the default"
+    );
+    session
+        .execute("project.choose_module", json!({ "module": "a" }))
+        .unwrap();
+    assert!(session.execute("vm.run", call).is_err(), "the one chosen");
 }

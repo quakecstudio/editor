@@ -49,6 +49,7 @@ fn table() -> Vec<(&'static str, String)> {
         .collect()
 }
 
+// spec PRJ-2.20: a new project's quakec.toml states its game, Quake's
 // No spec statement: P4-17, a new project holds the template's files, progs.src with tests.qc
 // last, quakec.toml with the template's dialect and target, a .gitignore excluding build/, the
 // sample unit and scenario tests, the GPLv2 text and a notice naming the upstream and commit
@@ -65,6 +66,7 @@ fn a_new_project_holds_the_starter_and_ours() {
     let toml = read("quakec.toml");
     assert!(toml.contains("name = \"axes\"") && toml.contains("dialect = \"fteqcc\""));
     assert!(toml.contains("target = \"rerelease\"") && toml.contains("src = \"progs.src\""));
+    assert!(toml.lines().any(|line| line == "game = \"quake\""));
     assert!(read(".gitignore").lines().any(|line| line == "build/"));
     assert!(read("tests.qc").contains("void() test_anglemod_wraps ="));
     assert!(read("tests/start.scenario").contains("expect field player health == 100"));

@@ -41,6 +41,9 @@ pub struct RunTestsParams {
     /// from (`preview.choose_game`, the settings' `game.folder`), else the first install found.
     #[serde(default)]
     pub game: Option<PathBuf>,
+    /// The module whose program is tested (PRJ-3.13); when absent, the one Play plays.
+    #[serde(default)]
+    pub module: Option<String>,
 }
 
 /// What kind of test one is.
@@ -241,7 +244,17 @@ impl<L: Loader> Workbench<L> {
             .root()
             .map(Path::to_path_buf)
             .ok_or(TestRunError::Build(WorkbenchError::NoProject))?;
-        let modules = self.build().map_err(TestRunError::Build)?;
+        // PRJ-3.13: the module named, else the one Play plays, built alone.
+        let played = match &params.module {
+            Some(name) => {
+                self.known_module(name).map_err(TestRunError::Build)?;
+                Some(name.clone())
+            }
+            None => self.played_module(),
+        };
+        let modules = self
+            .build_only(played.as_deref())
+            .map_err(TestRunError::Build)?;
         let Some(built) = modules.iter().find(|module| module.built) else {
             return Err(TestRunError::NothingBuilt(modules));
         };

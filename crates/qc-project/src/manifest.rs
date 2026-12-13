@@ -23,9 +23,10 @@ pub(crate) struct ProjectTable {
     pub(crate) title: Option<String>,
     #[serde(default, deserialize_with = "game")]
     pub(crate) game: Option<Game>,
+    pub(crate) default_module: Option<String>,
 }
 
-/// A project file's `game` (PRJ-2.20): `quake`, `quakeworld` or `hexen2`, any other value
+/// A project's or a module's `game` (PRJ-2.20, PRJ-2.21): `quake`, `quakeworld` or `hexen2`, any other value
 /// refused as an unknown variant is.
 fn game<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Game>, D::Error> {
     let name = String::deserialize(deserializer)?;
@@ -43,6 +44,8 @@ pub(crate) struct ModuleTable {
     pub(crate) dialect: Option<Dialect>,
     pub(crate) target: Option<Target>,
     pub(crate) output: Option<String>,
+    #[serde(default, deserialize_with = "game")]
+    pub(crate) game: Option<Game>,
     #[serde(default)]
     pub(crate) defines: Vec<String>,
     #[serde(default)]
@@ -247,6 +250,7 @@ pub(crate) struct CheckedModule {
     pub(crate) dialect: Option<Dialect>,
     pub(crate) target: Option<Target>,
     pub(crate) output: Option<String>,
+    pub(crate) game: Option<Game>,
     pub(crate) defines: Vec<Define>,
     pub(crate) include_dirs: Vec<String>,
     pub(crate) fixed: Vec<String>,
@@ -272,6 +276,13 @@ pub enum ManifestError {
     BadBase(String),
     /// Two modules have this name (PRJ-2.4).
     DuplicateModule(String),
+    /// `default_module` names no module of the project (PRJ-2.22): the name, and the modules'.
+    UnknownDefaultModule {
+        /// The name given.
+        name: String,
+        /// The project's modules, in the order declared.
+        modules: Vec<String>,
+    },
     /// The module's `src` has a root (PRJ-2.5).
     RootedSrc(String),
     /// The module's `output` has a root or leaves the project (PRJ-2.5).
@@ -332,6 +343,11 @@ impl fmt::Display for ManifestError {
                 "base {name:?} is not a single directory name other than {GAME_NAME} and the mod's"
             ),
             Self::DuplicateModule(name) => write!(f, "module name {name:?} is used twice"),
+            Self::UnknownDefaultModule { name, modules } => write!(
+                f,
+                "default_module {name:?} is not a module of the project; its modules are {}",
+                modules.join(", ")
+            ),
             Self::RootedSrc(module) => write!(f, "module {module}: src must be a relative path"),
             Self::OutputOutside(module) => write!(
                 f,
@@ -456,10 +472,19 @@ pub(crate) fn parse(text: &str) -> Result<Parsed, ManifestError> {
             dialect: module.dialect,
             target: module.target,
             output: module.output,
+            game: module.game,
             defines,
             include_dirs: module.include_dirs,
             fixed: module.fixed,
             options: module.options,
+        });
+    }
+    if let Some(name) = &manifest.project.default_module
+        && !modules.iter().any(|module| module.name == *name)
+    {
+        return Err(ManifestError::UnknownDefaultModule {
+            name: name.clone(),
+            modules: modules.into_iter().map(|module| module.name).collect(),
         });
     }
     let mut tasks: Vec<Task> = Vec::new();

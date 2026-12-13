@@ -24,6 +24,7 @@ qc-preproc = { workspace = true }
 # The CRC id's -pak prints of a pak's directory (QC-26.6).
 qs-bytes = { workspace = true }
 qs-commands = { workspace = true }
+qs-settings = { workspace = true }
 # checkpoint.*: the project's files as git objects, restored after an agent run (P4-05).
 qs-checkpoint = { workspace = true }
 qs-git = { workspace = true }
