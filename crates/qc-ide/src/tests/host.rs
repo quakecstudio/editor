@@ -548,6 +548,34 @@ fn each_module_says_where_its_game_comes_from() {
             ("cs".to_owned(), GameSource::Server, true),
         ]
     );
+    let listed: Vec<(&str, GameSource)> = host
+        .module_games()
+        .map(|(name, _, source)| (name, source))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("nq", GameSource::Built),
+            ("qw", GameSource::Files),
+            ("h2", GameSource::Written),
+            ("cs", GameSource::Server),
+        ]
+    );
+    assert_eq!(host.project_default_module(), None);
+}
+
+// spec PRJ-2.22: the project's `default_module` is the module it plays when none is chosen
+#[test]
+fn the_host_reads_the_default_module() {
+    let manifest = "[project]\ndefault_module = \"qw\"\n\n\
+                    [[module]]\nname = \"nq\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\n\
+                    [[module]]\nname = \"qw\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
+    let host = host(&ProjectSpec {
+        extra: &[("quakec.toml", manifest)],
+        ..ProjectSpec::default()
+    });
+    assert_eq!(host.project_default_module(), Some("qw"));
+    assert_eq!(one("").project_default_module(), None);
 }
 
 // spec PRJ-2.23: the host writes a module's game into the editor's text of quakec.toml, and

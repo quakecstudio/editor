@@ -77,6 +77,7 @@ fn a_new_project_holds_the_starter_and_ours() {
         "{notice}"
     );
     assert!(notice.contains("634eefab09a77eb7b5f5ca7078ba3d8784a91142"));
+    assert!(notice.contains("id Software's QuakeC for the Quake rerelease (base campaign)"));
     assert!(notice.contains("General Public License version 2"));
     assert_eq!(created.files.len(), 9, "{:?}", created.files);
 }

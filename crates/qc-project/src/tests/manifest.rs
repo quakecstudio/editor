@@ -1369,6 +1369,7 @@ fn stating_a_game_refuses_what_is_not_the_project() {
         "module = [1]\n",
         "[module]\nkind = \"ssqc\"\n",
         "[[module]]\nkind = \"ssqc\"\n[[module]]\nkind = \"csqc\"\n",
+        "module = [{ kind = \"ssqc\" }, { kind = \"csqc\" }]\n",
     ] {
         let error = project.stating_games(Some(text), &quake).unwrap_err();
         assert!(

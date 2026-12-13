@@ -6859,6 +6859,27 @@ fn new_project_is_asked_for_in_one_dialog() {
     );
 }
 
+// spec PRJ-3.14: New Project names the install each game plays from: the folder chosen for its
+// title
+#[test]
+fn new_project_names_the_install_chosen() {
+    let dir = TempDir::new("new-project-install");
+    let folder = game_folder(&dir);
+    let mut harness = accessible();
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    assert!(shell.choose_game_folder(&folder).unwrap().state.plays());
+    harness.run();
+    harness
+        .get_all_by_label(Text::NewProjectMenu.get())
+        .next()
+        .unwrap()
+        .click();
+    harness.run();
+    harness.run();
+    let plays_from = format!("{} {}", Text::PlaysFrom.get(), folder.display());
+    assert_eq!(harness.get_all_by_label(&plays_from).count(), 3);
+}
+
 // No spec statement: L-28, the File menu has one New Project item, which names no template,
 // and choosing it shows the dialog
 #[test]
@@ -8060,5 +8081,16 @@ fn the_module_picker_names_each_modules_game() {
     harness.run();
     let shell = &harness.state().as_ref().unwrap().shell;
     assert_eq!(shell.session().context().workbench.module(), Some("net"));
+    harness.get_by_label(Text::PlayModule.get()).click();
+    harness.run();
+    let selected = |label: &str| {
+        harness
+            .get_all_by_label(label)
+            .filter(|node| node.accesskit_node().role() != Role::ComboBox)
+            .map(|node| node.accesskit_node().toggled())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected("net - QuakeWorld"), [Some(Toggled::True)]);
+    assert_eq!(selected("lan - Quake (guessed)"), [Some(Toggled::False)]);
     let _gone = fs::remove_dir_all(dir);
 }

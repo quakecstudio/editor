@@ -486,6 +486,38 @@ fn the_command_plays_over_the_game_play_reads() {
     );
 }
 
+// spec PRJ-3.14: project.test plays over the install of the tested module's own game: a Quake
+// module named while the default module plays Hexen II reads the Quake folder
+#[test]
+fn the_command_plays_over_the_tested_modules_game() {
+    let spec = ProjectSpec {
+        code: String::new(),
+        scenarios: vec![("tests/start.scenario", "map start\nframes 1\n")],
+        manifest: Some(
+            "[project]\ndefault_module = \"h2\"\n\
+             [[module]]\nname = \"nq\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+             output = \"build/nq/progs.dat\"\n\
+             [[module]]\nname = \"h2\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+             output = \"build/h2/progs.dat\"\ngame = \"hexen2\"\n",
+        ),
+        ..ProjectSpec::default()
+    };
+    let chosen = std::env::temp_dir().join(format!("qs-workbench-tested-{}", std::process::id()));
+    std::fs::create_dir_all(&chosen).unwrap();
+    let (_, mut session) = on_disk("tested-game", &spec, Some(chosen.clone()));
+    let run: TestRun = serde_json::from_value(
+        session
+            .execute(RUN_TESTS, json!({ "module": "nq" }))
+            .unwrap(),
+    )
+    .unwrap();
+    let message = run.tests[0].message.clone().unwrap_or_default();
+    assert!(
+        message.starts_with(&format!("{}: no Quake game here", chosen.display())),
+        "{message}"
+    );
+}
+
 // spec PRJ-3.13: `project.test` tests the module its `module` parameter names, else the one Play
 // plays, the project's default_module when none is chosen; a name the project lacks is refused
 #[test]

@@ -365,6 +365,20 @@ mod tests {
                 (json!("hexen2"), json!("written")),
             ]
         );
+        let labels: Vec<String> = session
+            .context()
+            .module_games()
+            .iter()
+            .map(super::ModuleGame::label)
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "nq - Quake rerelease (guessed)",
+                "qw - QuakeWorld (guessed)",
+                "h2 - Hexen II",
+            ]
+        );
         let _gone = std::fs::remove_dir_all(root);
     }
 

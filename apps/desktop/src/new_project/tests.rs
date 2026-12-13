@@ -6,7 +6,7 @@
 )]
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use qs_templates::Template;
 use qs_workbench::game_files::{Games, Starters};
 
@@ -366,5 +366,38 @@ fn each_game_says_where_it_plays_from() {
     assert_eq!(
         harness.state().1,
         Some(NewProjectAction::ChooseInstall(qs_install::Title::Hexen2))
+    );
+}
+
+// No spec statement: L-182, only the game chosen is marked among the four
+#[test]
+fn only_the_game_chosen_is_marked() {
+    use eframe::egui::accesskit::Toggled;
+    let harness = drawn(Template::Rerelease);
+    let marked = |text: Text| harness.get_by_label(text.get()).accesskit_node().toggled();
+    assert_eq!(marked(Text::GameRerelease), Some(Toggled::True));
+    assert_eq!(marked(Text::GameOriginal), Some(Toggled::False));
+}
+
+// spec PRJ-3.14: an install chosen while the dialog shows is the one it names from then on;
+// a hidden dialog stays hidden
+#[test]
+fn a_chosen_install_is_shown() {
+    let chosen = Installs {
+        quake: None,
+        hexen2: Some(std::path::PathBuf::from("/games/hexen2")),
+    };
+    let mut dialog = NewProject::Hidden;
+    dialog.set_installs(chosen.clone());
+    assert_eq!(dialog, NewProject::Hidden);
+    let starters = Starters {
+        games: Games::Original,
+        add_ons: Vec::new(),
+    };
+    dialog.open(starters, Installs::default());
+    dialog.set_installs(chosen.clone());
+    assert!(
+        matches!(&dialog, NewProject::Shown { installs, .. } if *installs == chosen),
+        "{dialog:?}"
     );
 }
