@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The question asked when a project opens whose `quakec.toml` does not say which game a
-//! module plays (L-182): each such module with the editor's guess chosen, answered once and
-//! written into `quakec.toml` (`project.state_games`, PRJ-2.23), as TrenchBroom asks for the
+//! module plays (L-182): each such module with the editor's guess chosen, and for a project with
+//! no `quakec.toml` its dialect, guessed from its sources (PRJ-1.8), answered once and written
+//! into `quakec.toml` (`project.state_games`, PRJ-2.23, PRJ-2.25), as TrenchBroom asks for the
 //! game of a map it cannot tell and keeps the answer in the map.
 
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
-use qs_workbench::games::{ModuleGameChoice, StatedGame};
-use qs_workbench::tools::ProjectInfo;
+use qs_workbench::games::{ModuleGameChoice, StateGamesParams, StatedGame};
+use qs_workbench::tools::{DialectName, ProjectInfo};
 
 use crate::strings::Text;
 use crate::theme::Theme;
@@ -26,12 +27,15 @@ pub(crate) enum GameQuestion {
         root: PathBuf,
         /// Each module whose game is guessed, by name, with the game chosen for it.
         modules: Vec<ModuleGameChoice>,
+        /// The dialect chosen, when the project's is guessed (PRJ-1.8).
+        dialect: Option<DialectName>,
     },
 }
 
 impl GameQuestion {
     /// Shows the question for the modules of `info` whose game is guessed, each with its guess
-    /// chosen; stays hidden when quakec.toml states every module's game.
+    /// chosen, and its dialect with the guess chosen when that is guessed; stays hidden when
+    /// quakec.toml states every module's game.
     pub(crate) fn open(&mut self, info: &ProjectInfo) {
         let modules: Vec<ModuleGameChoice> = info
             .modules
@@ -48,6 +52,7 @@ impl GameQuestion {
             Self::Shown {
                 root: info.root.clone(),
                 modules,
+                dialect: info.guessed_dialect,
             }
         };
     }
@@ -63,14 +68,13 @@ impl GameQuestion {
     }
 
     /// Draws the question over the app while it shows, as a modal. Save returns the games
-    /// chosen and hides it; Not Now, Escape and a click outside it hide it and write nothing,
+    /// chosen, with the dialect when it is asked, and hides it; Not Now, Escape and a click outside it hide it and write nothing,
     /// so it is asked again when the project next opens.
-    pub(crate) fn show(
-        &mut self,
-        ctx: &egui::Context,
-        theme: &Theme,
-    ) -> Option<Vec<ModuleGameChoice>> {
-        let Self::Shown { modules, .. } = self else {
+    pub(crate) fn show(&mut self, ctx: &egui::Context, theme: &Theme) -> Option<StateGamesParams> {
+        let Self::Shown {
+            modules, dialect, ..
+        } = self
+        else {
             return None;
         };
         let modal = egui::Modal::new(egui::Id::unique(Text::GameQuestionHeading)).show(ctx, |ui| {
@@ -86,6 +90,15 @@ impl GameQuestion {
                     }
                 });
             }
+            if let Some(dialect) = dialect {
+                ui.add_space(theme.space(1));
+                ui.strong(Text::DialectQuestion.get());
+                ui.horizontal(|ui| {
+                    for choice in DialectName::ALL {
+                        ui.radio_value(dialect, choice, choice.label());
+                    }
+                });
+            }
             ui.add_space(theme.space(2));
             ui.horizontal(|ui| {
                 let later = ui.button(Text::NotNow.get()).clicked();
@@ -96,7 +109,10 @@ impl GameQuestion {
         });
         let (later, save) = modal.inner;
         if save {
-            let chosen = modules.clone();
+            let chosen = StateGamesParams {
+                games: modules.clone(),
+                dialect: *dialect,
+            };
             *self = Self::Hidden;
             return Some(chosen);
         }

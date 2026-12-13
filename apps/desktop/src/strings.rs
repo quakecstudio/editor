@@ -574,6 +574,8 @@ pub enum Text {
     GameQuestionWhy,
     /// The button that writes the games chosen into quakec.toml.
     GameQuestionSave,
+    /// In the same question, for a project with no quakec.toml, above its dialects (PRJ-1.8).
+    DialectQuestion,
     /// The New Project dialog's second question, under the rerelease, when the game data has
     /// add-ons: which the mod is built on.
     NewProjectBuiltOn,
@@ -1383,7 +1385,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 671] = [
+    pub const ALL: [Self; 672] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1596,6 +1598,7 @@ impl Text {
         Self::GameQuestionHeading,
         Self::GameQuestionWhy,
         Self::GameQuestionSave,
+        Self::DialectQuestion,
         Self::NewProjectBuiltOn,
         Self::AddOnNone,
         Self::AddOnHipnotic,
@@ -2342,6 +2345,7 @@ impl Text {
                  saved in quakec.toml and not asked again."
             }
             Self::GameQuestionSave => "Save to quakec.toml",
+            Self::DialectQuestion => "Dialect, guessed from what the sources use",
             Self::NewProjectBuiltOn => "Built on",
             Self::AddOnNone => "The game alone",
             Self::AddOnHipnotic => "Scourge of Armagon",

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use qs_workbench::games::{GameName, GameSource, ModuleGameChoice, StatedGame};
+use qs_workbench::games::{GameName, GameSource, ModuleGameChoice, StateGamesParams, StatedGame};
 use qs_workbench::tools::{DialectName, KindName, ModuleInfo, ProjectInfo};
 
 use super::GameQuestion;
@@ -35,6 +35,7 @@ fn project(modules: Vec<ModuleInfo>) -> ProjectInfo {
     ProjectInfo {
         root: PathBuf::from("mod"),
         modules,
+        guessed_dialect: None,
     }
 }
 
@@ -46,12 +47,12 @@ fn choice(module: &str, game: StatedGame) -> ModuleGameChoice {
 }
 
 /// The question shown for `info`, with what Save returned last.
-fn shown(info: &ProjectInfo) -> Harness<'static, (GameQuestion, Option<Vec<ModuleGameChoice>>)> {
+fn shown(info: &ProjectInfo) -> Harness<'static, (GameQuestion, Option<StateGamesParams>)> {
     let theme = Theme::load(Mode::Dark).unwrap();
     let mut question = GameQuestion::Hidden;
     question.open(info);
     let mut harness = theme.harness().build_ui_state(
-        move |ui, (question, saved): &mut (GameQuestion, Option<Vec<ModuleGameChoice>>)| {
+        move |ui, (question, saved): &mut (GameQuestion, Option<StateGamesParams>)| {
             if let Some(chosen) = question.show(ui.ctx(), &theme) {
                 *saved = Some(chosen);
             }
@@ -81,7 +82,8 @@ fn only_guessed_games_are_asked_with_the_guess_chosen() {
                 choice("nq", StatedGame::Quake),
                 choice("qw", StatedGame::QuakeWorld),
                 choice("cs", StatedGame::QuakeWorld),
-            ]
+            ],
+            dialect: None,
         }
     );
     question.open(&project(vec![module(
@@ -111,11 +113,41 @@ fn save_returns_the_games_chosen() {
     assert_eq!(*question, GameQuestion::Hidden);
     assert_eq!(
         saved.clone().unwrap(),
-        [
-            choice("lan", StatedGame::Hexen2),
-            choice("net", StatedGame::QuakeWorld)
-        ]
+        StateGamesParams {
+            games: vec![
+                choice("lan", StatedGame::Hexen2),
+                choice("net", StatedGame::QuakeWorld)
+            ],
+            dialect: None,
+        }
     );
+    assert!(
+        harness
+            .query_by_label(Text::DialectQuestion.get())
+            .is_none()
+    );
+}
+
+// spec PRJ-1.8: a project whose dialect is guessed is asked it with its games, the guess chosen,
+// and Save returns the dialect clicked
+#[test]
+fn a_guessed_dialect_is_asked_with_the_games() {
+    let mut info = project(vec![module("progs", GameName::Quake, GameSource::Built)]);
+    info.guessed_dialect = Some(DialectName::Fteqcc);
+    let mut harness = shown(&info);
+    harness.get_by_label(Text::DialectQuestion.get());
+    harness.get_by_label(Text::GameQuestionSave.get()).click();
+    harness.run();
+    let (_, saved) = harness.state();
+    assert_eq!(saved.clone().unwrap().dialect, Some(DialectName::Fteqcc));
+
+    let mut harness = shown(&info);
+    harness.get_by_label(DialectName::Vanilla.label()).click();
+    harness.run();
+    harness.get_by_label(Text::GameQuestionSave.get()).click();
+    harness.run();
+    let (_, saved) = harness.state();
+    assert_eq!(saved.clone().unwrap().dialect, Some(DialectName::Vanilla));
 }
 
 // No spec statement: L-182, Not Now hides the question and writes nothing

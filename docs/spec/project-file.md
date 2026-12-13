@@ -62,6 +62,21 @@ compiles `progs.src` in its source directory when given no file (`QCC_main`).
   command runs in, with its name, so `quakec-ide build` run in `mymod` builds to `build/mymod/`.
   The project's reading itself never consults the working directory: a path with no name it is
   given is PRJ-1.4's `project` and `mod`.
+- **PRJ-1.8** The app, the command line and the MCP server read a bare project in the dialect they
+  are given (`--dialect`), and with none in the dialect its sources are guessed to be written in,
+  in place of PRJ-1.4's `vanilla`: `fteqcc` when a module of the project read in the vanilla
+  dialect has an error that is a sign of FTEQCC's QuakeC, an unknown escape (`E0103`), punctuation
+  (`E0105`) or directive (`E0108`) or an FTEQCC construct (`E0510`), or the FTEQCC dialect reports
+  fewer errors and warnings than the vanilla dialect's errors, and has fewer errors read in the
+  FTEQCC dialect, counting the errors of its file graph (PRJ-6) and the syntax errors of each of
+  its files in each dialect; `vanilla` otherwise, so a vanilla mod with an ordinary mistake that
+  FTEQCC forgives, such as a missing last `;`, stays vanilla. The guess is made once when the
+  project opens and kept as its files change. When the app asks for the games of a bare project
+  (PRJ-2.23) it asks its dialect with them, the guess chosen, and Save writes the answer into the
+  new `quakec.toml` as the project's `dialect` (PRJ-2.25).
+- **PRJ-1.9** A module read in the vanilla dialect that does not build, and that PRJ-1.8 would
+  guess is FTEQCC's, reports after its errors a warning with the code `dialect` that the project
+  may need `dialect = "fteqcc"` in its `quakec.toml`.
 
 ## PRJ-2 quakec.toml
 
@@ -238,6 +253,10 @@ command = "+hook"
 - **PRJ-2.24** `[project] game` is one of `quake`, `quakeworld` and `hexen2`: the game of each
   module that does not state its own (PRJ-2.21, PRJ-3.15). Any other value is an error that
   names the three. Replaces PRJ-2.20.
+- **PRJ-2.25** `project.state_games` given a dialect also writes it as the project's `dialect`
+  (PRJ-2.17): into the `[project]` table of the editor's text of `quakec.toml`, made when there
+  is none, or into a bare project's new `quakec.toml`, where it is written even when it is
+  `vanilla`. Without one, the file's dialect is as PRJ-2.23 says.
 
 ## PRJ-3 Modules and output paths
 

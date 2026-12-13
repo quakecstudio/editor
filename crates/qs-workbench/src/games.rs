@@ -14,6 +14,7 @@ use qs_engine::Flavour;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::tools::DialectName;
 use crate::{HasWorkbench, WorkbenchError};
 
 /// The id of the command that writes modules' games into `quakec.toml`.
@@ -144,6 +145,10 @@ pub struct ModuleGameChoice {
 pub struct StateGamesParams {
     /// The modules whose games to write.
     pub games: Vec<ModuleGameChoice>,
+    /// The project's dialect to write with them (PRJ-2.25); the file keeps its own when not
+    /// given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialect: Option<DialectName>,
 }
 
 /// One module of the open project and the game it plays, as the toolbar's picker shows it.
@@ -184,8 +189,9 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
             .collect()
     }
 
-    /// Writes `games` into the open project's `quakec.toml` (PRJ-2.23), making one for a bare
-    /// project, and reads the project again; returns the file written.
+    /// Writes `games` into the open project's `quakec.toml` (PRJ-2.23), with `dialect` as the
+    /// project's (PRJ-2.25), making one for a bare project, and reads the project again; returns
+    /// the file written.
     ///
     /// # Errors
     ///
@@ -195,14 +201,18 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
     /// [`WorkbenchError::Stating`] when its text does not declare the project's modules;
     /// [`WorkbenchError::Save`] when it cannot be written; and [`WorkbenchError::Project`]
     /// when the project does not open.
-    pub fn state_games(&mut self, games: &[ModuleGameChoice]) -> Result<PathBuf, WorkbenchError> {
+    pub fn state_games(
+        &mut self,
+        games: &[ModuleGameChoice],
+        dialect: Option<DialectName>,
+    ) -> Result<PathBuf, WorkbenchError> {
         let games: Vec<(String, Game)> = games
             .iter()
             .map(|choice| (choice.module.clone(), choice.game.game()))
             .collect();
         let (path, text) = self
             .host
-            .stating_games(&games)
+            .stating_games(&games, dialect.map(DialectName::dialect))
             .map_err(|error| match error {
                 qc_ide::StateGamesError::NoProject => WorkbenchError::NoProject,
                 qc_ide::StateGamesError::Project(error) => WorkbenchError::Project(error),
@@ -230,8 +240,9 @@ struct StateGamesCommand;
 impl<C: HasWorkbench + 'static> Command<C> for StateGamesCommand {
     const ID: &'static str = STATE_GAMES;
     const SUMMARY: &'static str = "Writes the game of each module named into the open \
-        project's quakec.toml (quake, quakeworld or hexen2), so it is stated, not guessed; a \
-        project with no quakec.toml gets one declaring its modules. Answers the file written.";
+        project's quakec.toml (quake, quakeworld or hexen2), so it is stated, not guessed, and \
+        the project's dialect when one is given; a project with no quakec.toml gets one \
+        declaring its modules. Answers the file written.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = StateGamesParams;
     type Output = PathBuf;
@@ -242,7 +253,9 @@ impl<C: HasWorkbench + 'static> Command<C> for StateGamesCommand {
         context: &mut C,
         params: StateGamesParams,
     ) -> Result<Outcome<PathBuf, C>, WorkbenchError> {
-        let written = context.workbench().state_games(&params.games)?;
+        let written = context
+            .workbench()
+            .state_games(&params.games, params.dialect)?;
         Ok(Outcome::outside_history(written))
     }
 }
@@ -407,7 +420,7 @@ mod tests {
             module: module.to_owned(),
             game: StatedGame::Quake,
         };
-        let error = workbench.state_games(&[quake("lan")]).unwrap_err();
+        let error = workbench.state_games(&[quake("lan")], None).unwrap_err();
         assert!(
             matches!(error, WorkbenchError::UnknownModule { ref name, .. } if name == "lan"),
             "{error:?}"
@@ -416,7 +429,7 @@ mod tests {
         workbench
             .update(&file, format!("# mine\n{manifest}").into_bytes())
             .unwrap();
-        let error = workbench.state_games(&[quake("ssqc")]).unwrap_err();
+        let error = workbench.state_games(&[quake("ssqc")], None).unwrap_err();
         assert!(
             matches!(error, WorkbenchError::UnsavedChanges { ref paths } if paths == std::slice::from_ref(&file)),
             "{error:?}"

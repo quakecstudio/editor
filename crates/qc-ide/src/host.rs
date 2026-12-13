@@ -24,6 +24,8 @@ use qc_project::{Dialect, Loader, ModuleKind, Project, ProjectError, Target, nor
 use qc_sema::{Db, FileId, ModuleAnalysis, ModuleInput};
 use qc_syntax::Parse;
 
+use crate::guess::{guess_bare, guess_dialect};
+
 /// What the editor or the user says about the project where its files say nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Config {
@@ -293,6 +295,9 @@ pub struct AnalysisHost<L> {
     mod_name: Option<String>,
     /// The module the open project plays when none is chosen (PRJ-2.22).
     default_module: Option<String>,
+    /// The dialect guessed for the project directory with no `quakec.toml` last opened, and
+    /// that directory (PRJ-1.8): guessed once when it opens, not again as it is edited.
+    guess: Option<(PathBuf, Dialect)>,
 }
 
 /// What a project's `quakec.toml` gives for the files a mod ships beside its programs.
@@ -347,6 +352,7 @@ impl<L: Loader> AnalysisHost<L> {
             game: Game::default(),
             mod_name: None,
             default_module: None,
+            guess: None,
         }
     }
 
@@ -508,9 +514,18 @@ impl<L: Loader> AnalysisHost<L> {
             overlays: &self.overlays,
             inner: &mut self.loader,
         };
+        let bare_dialect = match (self.config.dialect, &self.guess) {
+            (Some(dialect), _) => dialect,
+            (None, Some((at, dialect))) if *at == root => *dialect,
+            (None, Some(_) | None) => {
+                let guess = guess_bare(&mut loader, &root, &self.config.options);
+                self.guess = Some((root.clone(), guess));
+                guess
+            }
+        };
         let opening = qc_project::Opening {
             options: &self.config.options,
-            bare_dialect: self.config.dialect.unwrap_or(Dialect::Vanilla),
+            bare_dialect,
         };
         match opening.open_dir(&mut loader, &root) {
             // The project file's text as the project was read from it, the editor's when it is
@@ -529,8 +544,9 @@ impl<L: Loader> AnalysisHost<L> {
     }
 
     /// The open project's file with each module named in `games` stating its game (PRJ-2.23):
-    /// where it is, and its new text, the editor's text with the `game` keys set; for a bare
-    /// project, a new `quakec.toml` beside its `progs.src`.
+    /// where it is, and its new text, the editor's text with the `game` keys set, and with
+    /// `dialect` the project's dialect (PRJ-1.8); for a bare project, a new `quakec.toml` beside
+    /// its `progs.src`.
     ///
     /// # Errors
     ///
@@ -539,6 +555,7 @@ impl<L: Loader> AnalysisHost<L> {
     pub fn stating_games(
         &mut self,
         games: &[(String, Game)],
+        dialect: Option<Dialect>,
     ) -> Result<(PathBuf, String), StateGamesError> {
         let (project, text) = self
             .read_project()
@@ -551,9 +568,40 @@ impl<L: Loader> AnalysisHost<L> {
         let text = String::from_utf8_lossy(&text);
         let current = project.manifest.is_some().then_some(text.as_ref());
         let written = project
-            .stating_games(current, games)
+            .stating_games(current, games, dialect)
             .map_err(StateGamesError::Games)?;
         Ok((path, written))
+    }
+
+    /// The dialect guessed for the open project (PRJ-1.8), which it is read in: `None` when it
+    /// has a `quakec.toml`, which says its dialect, or the editor gives one.
+    #[must_use]
+    pub fn guessed_dialect(&self) -> Option<Dialect> {
+        let (Some(root), Some((at, dialect)), None, None) = (
+            &self.root,
+            &self.guess,
+            self.config.dialect,
+            &self.mod_files.manifest,
+        ) else {
+            return None;
+        };
+        (root == at).then_some(*dialect)
+    }
+
+    /// The dialect the open project's module called `name` seems written in when it is not the
+    /// vanilla dialect it is read in (PRJ-1.9): FTEQCC's when its files have fewer errors read
+    /// in it; `None` otherwise, for a module read in another dialect and with no such module.
+    pub fn needed_dialect(&mut self, name: &str) -> Option<Dialect> {
+        let (project, _) = self.read_project().ok()??;
+        let module = project.modules.iter().find(|module| module.name == name)?;
+        if module.dialect != Dialect::Vanilla {
+            return None;
+        }
+        let mut loader = OverlayLoader {
+            overlays: &self.overlays,
+            inner: &mut self.loader,
+        };
+        Some(guess_dialect(&mut loader, module)).filter(|dialect| *dialect != Dialect::Vanilla)
     }
 
     /// [`AnalysisHost::reload`]; with [`Keep::OnError`] a project that no longer opens leaves the

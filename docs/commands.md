@@ -213,7 +213,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`project.open`](#projectopen) | Opens the QuakeC project in a directory: its quakec.toml, or its progs.src and csprogs.src. |
 | [`project.reference`](#projectreference) | The reference to read before writing or debugging QuakeC or building a map, by topic: quakec (the language in short, how a mod runs, pitfalls); the dialect in full, with the mistakes a model makes in it: vanilla (id's QuakeC) when project.info says vanilla; when it says fteqcc, rerelease (what FTEQCC adds for id's VM), and fteqcc too (integers, pointers, classes) where the project's own code uses them; entities (what the engine calls, movetype and solid, the builtins by purpose, debugging); monsters, weapons, items and triggers (how each is written, from id's own, and every place a new one is added); models (what a model is, and how to recolour, scale and reframe one); maps; workflow (tests and scenarios). Written from id's QuakeC and the engine's specs; a mod's own code comes first where it differs. |
 | [`project.search`](#projectsearch) | Finds every match of a text in the open project's files, unsaved edits included, by file, line and byte range; matching case, whole words only or as a regular expression. |
-| [`project.state_games`](#projectstate_games) | Writes the game of each module named into the open project's quakec.toml (quake, quakeworld or hexen2), so it is stated, not guessed; a project with no quakec.toml gets one declaring its modules. Answers the file written. |
+| [`project.state_games`](#projectstate_games) | Writes the game of each module named into the open project's quakec.toml (quake, quakeworld or hexen2), so it is stated, not guessed, and the project's dialect when one is given; a project with no quakec.toml gets one declaring its modules. Answers the file written. |
 | [`project.symbols`](#projectsymbols) | Lists the open project's global definitions, functions, globals and fields, each with where its name is first written; a query keeps those whose name contains it. |
 | [`project.take_checked`](#projecttake_checked) | Takes the problems, symbols and highlighting the background check worked out for the latest edit, if it has finished; says whether anything changed. |
 | [`project.test`](#projecttest) | Builds the open project and runs its tests: each test_ function called alone in the VM over a mock engine, and each scenario under tests/ played in the server simulation, answering each test's verdict. |
@@ -10440,7 +10440,7 @@ Parameters:
 
 ## `project.state_games`
 
-Writes the game of each module named into the open project's quakec.toml (quake, quakeworld or hexen2), so it is stated, not guessed; a project with no quakec.toml gets one declaring its modules. Answers the file written.
+Writes the game of each module named into the open project's quakec.toml (quake, quakeworld or hexen2), so it is stated, not guessed, and the project's dialect when one is given; a project with no quakec.toml gets one declaring its modules. Answers the file written.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -10449,6 +10449,31 @@ Parameters:
 ```json
 {
   "$defs": {
+    "DialectName": {
+      "description": "A module's dialect, as `project.info` names it.",
+      "oneOf": [
+        {
+          "const": "vanilla",
+          "description": "id's QuakeC, as id's `qcc` accepts it.",
+          "type": "string"
+        },
+        {
+          "const": "fteqcc",
+          "description": "FTEQCC's QuakeC.",
+          "type": "string"
+        },
+        {
+          "const": "gmqcc",
+          "description": "GMQCC's QuakeC.",
+          "type": "string"
+        },
+        {
+          "const": "preqcc",
+          "description": "PreQCC's QuakeC, which Team Fortress 2.5 and 2.82 are built with.",
+          "type": "string"
+        }
+      ]
+    },
     "ModuleGameChoice": {
       "additionalProperties": false,
       "description": "One module's game to write.",
@@ -10493,6 +10518,17 @@ Parameters:
   "additionalProperties": false,
   "description": "The parameters of `project.state_games`.",
   "properties": {
+    "dialect": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DialectName"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The project's dialect to write with them (PRJ-2.25); none keeps the file's."
+    },
     "games": {
       "description": "The modules whose games to write.",
       "items": {

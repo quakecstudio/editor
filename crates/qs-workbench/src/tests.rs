@@ -499,6 +499,11 @@ fn the_config_applies_from_the_next_open() {
         ),
     ];
     let mut workbench = opened(&files);
+    workbench.set_config(Config {
+        dialect: Some(qc_project::Dialect::Vanilla),
+        ..Config::default()
+    });
+    workbench.open_project(Path::new(ROOT)).unwrap();
     let vanilla = workbench.problems().len();
     workbench.set_config(Config {
         dialect: Some(qc_project::Dialect::Fteqcc),

@@ -114,6 +114,33 @@ pub enum DialectName {
     Preqcc,
 }
 
+impl DialectName {
+    /// Every dialect, in the order the editor offers them.
+    pub const ALL: [Self; 4] = [Self::Vanilla, Self::Fteqcc, Self::Gmqcc, Self::Preqcc];
+
+    /// What the editor calls it.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Vanilla => "id's QuakeC",
+            Self::Fteqcc => "FTEQCC",
+            Self::Gmqcc => "GMQCC",
+            Self::Preqcc => "PreQCC",
+        }
+    }
+
+    /// The project dialect it names.
+    #[must_use]
+    pub const fn dialect(self) -> qc_project::Dialect {
+        match self {
+            Self::Vanilla => qc_project::Dialect::Vanilla,
+            Self::Fteqcc => qc_project::Dialect::Fteqcc,
+            Self::Gmqcc => qc_project::Dialect::Gmqcc,
+            Self::Preqcc => qc_project::Dialect::Preqcc,
+        }
+    }
+}
+
 impl From<qc_project::Dialect> for DialectName {
     fn from(dialect: qc_project::Dialect) -> Self {
         match dialect {
@@ -166,6 +193,10 @@ pub struct ProjectInfo {
     pub root: PathBuf,
     /// Its modules, in the project file's order.
     pub modules: Vec<ModuleInfo>,
+    /// The dialect it is read in when that is guessed, as for a project with no quakec.toml
+    /// and no dialect given (PRJ-1.8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guessed_dialect: Option<DialectName>,
 }
 
 impl<L: qc_project::Loader> crate::Workbench<L> {
@@ -189,7 +220,11 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
                 game_from: module.game_source,
             })
             .collect();
-        Some(ProjectInfo { root, modules })
+        Some(ProjectInfo {
+            root,
+            modules,
+            guessed_dialect: self.host.guessed_dialect().map(DialectName::from),
+        })
     }
 
     /// Every source file the open project compiles, in path order.

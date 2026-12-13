@@ -170,7 +170,8 @@ fn build_and_check_are_commands() {
     assert!(session.execute(BUILD_PROJECT, json!({ "x": 1 })).is_err());
 }
 
-// No spec statement: a dialect the editor gives is the build's too (PRJ-2.17).
+// spec PRJ-1.9: a dialect the editor gives is the build's too (PRJ-2.17), and a vanilla build of
+// FTEQCC's QuakeC fails with a warning naming the dialect the project may need
 #[test]
 fn the_build_reads_the_project_in_the_editors_dialect() {
     let dir = root("dialect");
@@ -178,8 +179,27 @@ fn the_build_reads_the_project_in_the_editors_dialect() {
         world: "void() worldspawn = { float x = 1; x += 2; };\n".to_owned(),
         ..ProjectSpec::default()
     };
-    let mut vanilla = opened(&dir, &spec);
-    assert!(!vanilla.build().unwrap()[0].built);
+    let mut vanilla = workbench(&dir, &spec);
+    vanilla.set_config(Config {
+        dialect: Some(Dialect::Vanilla),
+        ..Config::default()
+    });
+    vanilla.open_project(&dir).unwrap();
+    let built = vanilla.build().unwrap();
+    assert!(!built[0].built);
+    let last = built[0].problems.last().unwrap();
+    assert_eq!(
+        (last.code.as_str(), last.gravity),
+        ("dialect", Gravity::Warning)
+    );
+    assert!(
+        last.message
+            .starts_with("the project may need `dialect = \"fteqcc\"`"),
+        "{}",
+        last.message
+    );
+    // With no dialect given the bare project is read as FTEQCC's (PRJ-1.8).
+    assert!(opened(&dir, &spec).build().unwrap()[0].built);
     let mut fte = workbench(&dir, &spec);
     fte.set_config(Config {
         dialect: Some(Dialect::Fteqcc),

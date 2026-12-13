@@ -322,6 +322,8 @@ fn check_passes_a_project_with_no_error() {
     assert_eq!(out, "0 errors, 0 warnings\n");
 }
 
+// spec PRJ-1.9: a module read in the vanilla dialect whose files are FTEQCC's fails saying the
+// project may need `dialect = "fteqcc"`; --dialect fteqcc builds it
 #[test]
 fn the_dialect_option_reads_a_bare_project_as_fteqcc() {
     let dir = project(
@@ -330,11 +332,29 @@ fn the_dialect_option_reads_a_bare_project_as_fteqcc() {
             world: "void() worldspawn = { float x = 1; x += 2; };\n",
         },
     );
-    assert_eq!(cli(&["build", text(&dir)]).0, Exit::Problems);
+    let (exit, out, err) = cli(&["build", text(&dir), "--dialect", "vanilla"]);
+    assert_eq!(exit, Exit::Problems);
+    assert!(
+        format!("{out}{err}").contains("may need `dialect = \"fteqcc\"`"),
+        "{out}{err}"
+    );
     assert_eq!(
         cli(&["build", text(&dir), "--dialect", "fteqcc"]).0,
         Exit::Success
     );
+}
+
+// spec PRJ-1.8: with no --dialect a bare project written in FTEQCC's QuakeC is read as FTEQCC's
+#[test]
+fn a_bare_project_is_read_in_the_dialect_its_sources_use() {
+    let dir = project(
+        "guess",
+        &ProjectSpec {
+            world: "void() worldspawn = { float x = 1; x += 2; };\n",
+        },
+    );
+    let (exit, out, err) = cli(&["build", text(&dir)]);
+    assert_eq!(exit, Exit::Success, "{out}{err}");
 }
 
 #[test]
