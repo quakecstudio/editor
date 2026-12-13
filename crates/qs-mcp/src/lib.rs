@@ -136,6 +136,7 @@ impl Tool {
             return Err(ToolError::OutsideRoots {
                 path: full,
                 tool: self.clone(),
+                checked: RootUse::Write,
             });
         }
         session.run(&self.id, arguments)
@@ -181,6 +182,15 @@ impl std::fmt::Display for McpError {
 
 impl std::error::Error for McpError {}
 
+/// What a path a tool names is checked for: the roots it must lie under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootUse {
+    /// Read: a `--read` or `--write` root.
+    Read,
+    /// Written: a `--write` root.
+    Write,
+}
+
 /// Why a tool call was answered with an error instead of the command's output.
 #[derive(Debug)]
 pub enum ToolError {
@@ -196,6 +206,8 @@ pub enum ToolError {
         path: PathBuf,
         /// The tool.
         tool: Tool,
+        /// What the path was checked for.
+        checked: RootUse,
     },
     /// A tool that writes, on a server with no root to write under (`--read-only`).
     ReadOnly {
@@ -230,14 +242,19 @@ impl std::fmt::Display for ToolError {
             Self::Command(error) => write!(f, "{error}"),
             Self::Remote(why) => f.write_str(why),
             Self::Connection(error) => write!(f, "{error}"),
-            Self::OutsideRoots { path, tool } => {
-                let kind = match tool.access {
-                    Access::Read => "read",
-                    Access::Write => "write",
+            Self::OutsideRoots {
+                path,
+                tool,
+                checked,
+            } => {
+                let (kind, option) = match checked {
+                    RootUse::Read => ("read", "--read"),
+                    RootUse::Write => ("write", "--write"),
                 };
                 write!(
                     f,
-                    "{} is outside the roots {} may {kind} under",
+                    "{} is outside the roots {} may {kind} under: start the server with \
+                     {option} <folder> to allow it",
                     path.display(),
                     tool.id
                 )
@@ -501,11 +518,12 @@ impl ServerSettings {
         if tool.access == Access::Write && settings.write.is_empty() {
             return Err(ToolError::ReadOnly { tool: tool.clone() });
         }
-        let roots: Vec<&PathBuf> = match (tool.access, tool.paths) {
-            (Access::Read, _) | (Access::Write, PathUse::Read) => {
-                settings.read.iter().chain(&settings.write).collect()
-            }
-            (Access::Write, PathUse::Written) => settings.write.iter().collect(),
+        let (roots, checked): (Vec<&PathBuf>, RootUse) = match (tool.access, tool.paths) {
+            (Access::Read, _) | (Access::Write, PathUse::Read) => (
+                settings.read.iter().chain(&settings.write).collect(),
+                RootUse::Read,
+            ),
+            (Access::Write, PathUse::Written) => (settings.write.iter().collect(), RootUse::Write),
         };
         let mut paths = Vec::new();
         collect_paths(arguments, &mut paths);
@@ -516,6 +534,7 @@ impl ServerSettings {
             return Err(ToolError::OutsideRoots {
                 path: project,
                 tool: tool.clone(),
+                checked: RootUse::Write,
             });
         }
         for path in paths {
@@ -524,6 +543,7 @@ impl ServerSettings {
                 return Err(ToolError::OutsideRoots {
                     path: full,
                     tool: tool.clone(),
+                    checked,
                 });
             }
         }

@@ -351,8 +351,16 @@ fn choosing_a_game_needs_only_a_read_root() {
     assert!(!read.contains("outside the roots"), "{read}");
     let outside = answers["2"]["result"].to_string();
     assert!(outside.contains("outside the roots"), "{outside}");
+    // L-196: a path a tool only reads is refused as read, naming --read.
+    assert!(
+        outside.contains("may read under: start the server with --read <folder>"),
+        "{outside}"
+    );
     let written = answers["3"]["result"].to_string();
-    assert!(written.contains("outside the roots"), "{written}");
+    assert!(
+        written.contains("may write under: start the server with --write <folder>"),
+        "{written}"
+    );
 }
 
 // No spec statement: L-136: a map tool called with no map open is refused under its own name,
