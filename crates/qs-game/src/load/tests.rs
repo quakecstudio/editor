@@ -808,3 +808,14 @@ fn a_file_the_search_path_lacks_names_the_folders_searched() {
     assert!(said.contains("id1"), "{said}");
     assert!(!said.contains("--basedir"), "{said}");
 }
+
+// spec H2-8.11: a Hexen II host given two -game folders says it takes one
+#[test]
+fn a_hexen2_host_refuses_a_second_game_folder() {
+    let root = Root::new("h2-two-games");
+    root.write("data1/readme.txt", b"");
+    let base = text(&root.0);
+    let words = ["-basedir", &base, "-game", "portals", "-game", "mine"];
+    let said = load_error(&[&words[..], &["--definition", "hexen2"]].concat(), "demo1");
+    assert!(said.contains("Hexen II takes one -game folder, not portals and mine"), "{said}");
+}

@@ -176,9 +176,7 @@ pub(crate) fn engine_words(run_root: &RunRoot, scenario: &Scenario) -> Vec<Strin
         "-basedir".to_owned(),
         run_root.path.to_string_lossy().into_owned(),
     ];
-    for game in run_root.games() {
-        words.extend(["-game".to_owned(), game.to_owned()]);
-    }
+    words.extend(run_root.game_words());
     words.extend(scenario.engine.iter().cloned());
     words
 }

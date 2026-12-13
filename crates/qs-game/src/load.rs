@@ -1195,6 +1195,14 @@ impl Args {
                 qc_progs::Game::QuakeWorld => {
                     Vfs::quake_world(StdFs, &engine, ".", gamedir.as_deref())
                 }
+                // H2-8.11: Hexen II reads one `-game`, so a second would go unsearched.
+                qc_progs::Game::Hexen2 if self.game.len() > 1 => {
+                    return Err(Error::Usage(format!(
+                        "Hexen II takes one -game folder, not {}: give the mission pack with \
+                         -portals and the mod with -game",
+                        self.game.join(" and ")
+                    )));
+                }
                 qc_progs::Game::Hexen2 => Vfs::hexen2(StdFs, &engine, "."),
             }
             .map_err(|e| Error::Load(e.to_string()))

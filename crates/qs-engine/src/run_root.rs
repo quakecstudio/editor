@@ -11,6 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use qs_install::{GameBase, LinkError, Title, link_dir};
+use qs_vfs::H2_MISSION_PACK;
 
 /// Which game a run root runs (ADR-0008).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -53,24 +54,56 @@ pub struct RunRoot {
     /// `id1` alone, as a game root whose `id1` is not the registered game must be played: id's
     /// engine refuses a mod there (`COM_CheckRegistered`, FS-4.5).
     pub game: Option<String>,
-    /// The add-on the mod is built on, its folder name in the run root (PRJ-2.14): given to
-    /// the host with a `-game` of its own before the mod's, so the mod is searched first and
-    /// the add-on next (FS-1.11). It is played only with a mod over it.
-    pub base: Option<String>,
+    /// The add-on the mod is built on (PRJ-2.14). It is played only with a mod over it.
+    pub base: Option<BuiltOn>,
     /// The rerelease's `QuakeEX.kpf` to give the host with `-kpf`, on Windows, where a
     /// junction cannot link a file (ADR-0008).
     pub kpf: Option<PathBuf>,
 }
 
-impl RunRoot {
-    /// The folders the host is given with `-game`, in the order it adds them (FS-1.11): the
-    /// add-on the mod is built on, then the mod; none when no mod is played.
-    pub fn games(&self) -> impl Iterator<Item = &str> {
-        let mod_name = self.game.as_deref();
-        let base = self.base.as_deref().filter(|_| mod_name.is_some());
-        base.into_iter().chain(mod_name)
+/// The add-on a mod is built on (PRJ-2.14), by its folder's name in the run root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BuiltOn {
+    /// An add-on given to the host with a `-game` of its own before the mod's, so the mod is
+    /// searched first and the add-on next (FS-1.11).
+    Game(String),
+    /// Hexen II's mission pack, given as uHexen2 takes it, `-portals`, since Hexen II reads
+    /// one `-game` only (H2-8.8, H2-8.9).
+    MissionPack(String),
+}
+
+impl BuiltOn {
+    /// The add-on's folder name in the run root, as it is named on disk.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Game(name) | Self::MissionPack(name) => name,
+        }
     }
 }
+
+impl RunRoot {
+    /// The words that name the game's folders to the host, in the order it adds them: the
+    /// add-on the mod is built on (`-game <add-on>`, or Hexen II's `-portals`), then
+    /// `-game <mod>`; none when no mod is played.
+    #[must_use]
+    pub fn game_words(&self) -> Vec<String> {
+        let mut words = Vec::new();
+        let Some(mod_name) = &self.game else {
+            return words;
+        };
+        match &self.base {
+            Some(BuiltOn::Game(name)) => words.extend(["-game".to_owned(), name.clone()]),
+            Some(BuiltOn::MissionPack(_)) => words.push(MISSION_PACK_OPTION.to_owned()),
+            None => {}
+        }
+        words.extend(["-game".to_owned(), mod_name.clone()]);
+        words
+    }
+}
+
+/// uHexen2's option that adds the mission pack (H2-8.8).
+const MISSION_PACK_OPTION: &str = "-portals";
 
 /// Why a run root could not be made.
 #[derive(Debug)]
@@ -257,7 +290,13 @@ pub fn prepare_run_root(
                     install: base.path.clone(),
                 })?;
             link_dir(&dir.path, &root.join(&dir.name))?;
-            Some(dir.name.clone())
+            let name = dir.name.clone();
+            Some(match flavour {
+                Flavour::Hexen2 if name.eq_ignore_ascii_case(H2_MISSION_PACK) => {
+                    BuiltOn::MissionPack(name)
+                }
+                Flavour::Hexen2 | Flavour::Original | Flavour::Rerelease => BuiltOn::Game(name),
+            })
         }
         None => None,
     };

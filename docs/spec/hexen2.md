@@ -680,6 +680,10 @@ neither `H2MP` nor `H2W`.
 - **H2-8.10** `hw`'s pak4, of 102 files and CRC 41062, or the old ones of 98 and 25864, is
   `GAME_HEXENWORLD` only when it is in `hw`, which the `hexen2` build never adds as a base
   directory; anywhere else a pak4 sets `GAME_MODIFIED` (H2-8.5).
+- **H2-8.11** The preview host given more than one `-game` under Hexen II refuses to start,
+  naming the folders and saying to give the mission pack with `-portals` and the mod with
+  `-game`, where uHexen2 reads the first only (H2-8.9) and would leave the others out of the
+  search path without a word.
 
 ### Constants
 

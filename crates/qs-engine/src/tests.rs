@@ -22,7 +22,7 @@ use qs_install::{GameBase, GameDir};
 use serde_json::{Value, json};
 
 use crate::{
-    Buildable, BreakpointId, Client, ClientError, Flavour, InspectWhat, LaunchError, LaunchSpec, RunRoot,
+    Buildable, BreakpointId, BuiltOn, Client, ClientError, Flavour, InspectWhat, LaunchError, LaunchSpec, RunRoot,
     RunRootError, StepKind, WindowPlacement, locate_host, prepare_run_root,
 };
 
@@ -261,10 +261,10 @@ fn the_host_command_line_names_the_add_on_before_the_mod() {
     let run_root = RunRoot {
         path: PathBuf::from("/p/build/run/rerelease"),
         game: Some("mymod".to_owned()),
-        base: Some("mg3".to_owned()),
+        base: Some(BuiltOn::Game("mg3".to_owned())),
         kpf: None,
     };
-    assert_eq!(run_root.games().collect::<Vec<_>>(), ["mg3", "mymod"]);
+    assert_eq!(run_root.game_words(), ["-game", "mg3", "-game", "mymod"]);
     let spec = LaunchSpec {
         host: PathBuf::from("/app/quakec-engine"),
         run_root: run_root.clone(),
@@ -287,7 +287,29 @@ fn the_host_command_line_names_the_add_on_before_the_mod() {
         game: None,
         ..run_root
     };
-    assert_eq!(no_mod.games().count(), 0);
+    assert!(no_mod.game_words().is_empty());
+}
+
+// spec H2-8.8, H2-8.9: Hexen II reads one -game, so a mod built on the mission pack is launched
+// with -portals and the mod's -game, the mod searched first
+#[test]
+fn a_hexen2_mod_on_the_mission_pack_is_launched_with_portals() {
+    let dir = TempDir::new("portals");
+    let mut base = install(&dir.0, "hexen2", false);
+    let portals = base.path.join("Portals");
+    fs::create_dir_all(&portals).unwrap();
+    fs::write(portals.join("pak3.pak"), b"PACK").unwrap();
+    base.game_dirs.push(GameDir {
+        name: "Portals".to_owned(),
+        path: portals.clone(),
+        pak0: portals.join("pak3.pak"),
+    });
+    let project = dir.0.join("project");
+    let root =
+        prepare_run_root(&project, Flavour::Hexen2, &base, "myportals", Some("portals")).unwrap();
+    assert_eq!(root.base, Some(BuiltOn::MissionPack("Portals".to_owned())));
+    assert_eq!(root.game_words(), ["-portals", "-game", "myportals"]);
+    assert!(resolves_to(&root.path.join("Portals"), &portals));
 }
 
 // spec PRJ-2.14: the run root of a project built on an add-on links the install's directory
@@ -307,7 +329,7 @@ fn a_run_root_links_the_add_on_the_mod_is_built_on() {
     });
     let project = dir.0.join("project");
     let root = prepare_run_root(&project, Flavour::Rerelease, &base, "mymod", Some("mg3")).unwrap();
-    assert_eq!(root.base.as_deref(), Some("MG3"));
+    assert_eq!(root.base.as_ref().map(BuiltOn::name), Some("MG3"));
     assert_eq!(root.game.as_deref(), Some("mymod"));
     assert!(resolves_to(&root.path.join("MG3"), &addon));
     assert!(resolves_to(&root.path.join("id1"), &base.id1));

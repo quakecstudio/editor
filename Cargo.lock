@@ -3853,6 +3853,7 @@ dependencies = [
  "qc-edict",
  "qs-bridge",
  "qs-install",
+ "qs-vfs",
  "schemars",
  "serde",
  "serde_json",
