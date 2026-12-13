@@ -248,7 +248,7 @@ impl<L: qc_project::Loader> Workbench<L> {
     /// Whether `dir` is the open project's directory, the same folder however it is written:
     /// through a symbolic link such as macOS's `/tmp`, with `..`, or in another case where the
     /// file system ignores case.
-    fn is_open_project(&self, dir: &Path) -> bool {
+    pub(crate) fn is_open_project(&self, dir: &Path) -> bool {
         let Some(root) = self.root() else {
             return false;
         };

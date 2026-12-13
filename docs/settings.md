@@ -13,6 +13,7 @@ and change them.
 | `appearance.theme` | `"dark"` | The colour theme: `dark` or `light`. |
 | `log.filter` | `"info"` | Which events the log records, as `RUST_LOG` directives (`info`, `info,qc_sema=debug`); `RUST_LOG` wins when it is set. |
 | `game.folder` | `null` | The folder Play reads the game from, in place, as the Quake files guide chose it; the first install found when unset. A folder that no longer holds a game is not used (P3-44). |
+| `game.module` | `null` | The module Play builds and runs, by its name, in a project of several (L-152): the toolbar's module choice keeps it in the project's settings. The first module that builds when unset, or when no module has the name. |
 | `agent.profile` | `"write"` | The tools the agent is offered (P4-30): `ask` (reading only), `write` (reads and edits run, anything else asks first) or `full` (every tool, unasked). |
 | `agent.tool_permissions` | `{}` | Rules for the agent's tool calls over the profile's (P4-30): a `default` of `allow`, `ask` or `deny`, and `tools.<command id>` with its own `default` and `allow`, `ask` and `deny` patterns (`*` and `?`, matched against the call's paths in the project). A `deny` pattern wins, then `ask`, then `allow`. |
 | `agent.external` | `[]` | The external agents the agent panel can run over the Agent Client Protocol (P4-14): each a `name`, the `command` that starts it, its `args` and `env`. The panel's Use Claude Code adds Claude Code's. |

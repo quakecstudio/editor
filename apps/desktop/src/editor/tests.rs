@@ -922,10 +922,10 @@ fn the_file_finder_opens_a_file_by_name() {
     press(&mut harness, Modifiers::COMMAND, Key::P);
     harness.run();
     assert!(app(&harness).shell().finder.is_open());
-    assert!(harness.query_by_label(&file_count(3, 3)).is_some());
+    assert!(harness.query_by_label(&file_count(4, 4)).is_some());
     harness.event(Event::Text("wrld".to_owned()));
     harness.run();
-    assert!(harness.query_by_label(&file_count(1, 3)).is_some());
+    assert!(harness.query_by_label(&file_count(1, 4)).is_some());
     press(&mut harness, Modifiers::NONE, Key::Enter);
     harness.run();
     assert!(!app(&harness).shell().finder.is_open());
@@ -1125,4 +1125,38 @@ fn an_inline_edit_is_rejected_or_refused() {
         "{:?}",
         popup(&unset)
     );
+}
+
+// No spec statement: P4-33, L-160: Replace All in the multibuffer replaces in the files the
+// project search reads, never in a map the project lists beside them
+#[test]
+fn replace_all_leaves_the_project_maps_alone() {
+    let dir =
+        std::env::temp_dir().join(format!("quakec-studio-replace-all-{}", std::process::id()));
+    let _gone = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    for file in ["progs.src", "defs.qc", "src/weapons.qc", "src/world.qc"] {
+        std::fs::copy(fixture().join(file), dir.join(file)).unwrap();
+    }
+    let map = dir.join("maps/start.map");
+    let map_text = "{\n\"classname\" \"worldspawn\"\n\"message\" \"bounces\"\n}\n";
+    std::fs::write(&map, map_text).unwrap();
+    let mut harness = harness_in(&dir, "src/weapons.qc");
+    press(&mut harness, Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    harness.run();
+    harness.event(Event::Text("bounces".to_owned()));
+    harness.get_by_label(Text::Replace.get()).click();
+    harness.run();
+    harness.event(Event::Text("hops".to_owned()));
+    harness.run();
+    harness.get_by_label(Text::ReplaceAll.get()).click();
+    harness.run();
+    let weapons = std::fs::read_to_string(dir.join("src/weapons.qc")).unwrap();
+    assert!(
+        weapons.contains("hops") && !weapons.contains("bounces"),
+        "{weapons}"
+    );
+    assert_eq!(std::fs::read_to_string(&map).unwrap(), map_text);
+    let _gone = std::fs::remove_dir_all(&dir);
 }

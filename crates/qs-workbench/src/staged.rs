@@ -6,7 +6,8 @@
 //! nothing is written to disk. A rejected hunk puts back the lines it replaced, byte for byte,
 //! and a file whose hunks are all rejected is again exactly the text it had before. Once each
 //! hunk of a file is decided, its accepted hunks are the editor's text of it, unsaved, as a
-//! rename's are: `file.save` writes it.
+//! rename's are: `file.save` writes it. A save while hunks wait writes the file without them,
+//! and they still wait.
 //!
 //! The hunks are the runs of changed lines of [`qs_diff::script`], Myers' diff, the same the
 //! editor shows inline.
@@ -83,6 +84,16 @@ struct Hunk {
     state: State,
 }
 
+impl Hunk {
+    /// What the hunk is taken as: its decision, or `waiting` while it waits.
+    const fn decision(&self, waiting: Decision) -> Decision {
+        match self.state {
+            State::Waiting => waiting,
+            State::Decided(decision) => decision,
+        }
+    }
+}
+
 /// A file with staged hunks.
 #[derive(Clone, Debug)]
 struct StagedFile {
@@ -97,15 +108,25 @@ struct StagedFile {
 }
 
 impl StagedFile {
-    /// The file's text with each hunk that is not rejected: what the semantic model reads.
+    /// The file's text with each hunk that is not rejected: what the semantic model reads and
+    /// the editor shows.
     fn text(&self) -> Vec<u8> {
+        self.text_with(Decision::Accept)
+    }
+
+    /// The file's text with only the accepted hunks: what is saved while hunks wait (L-154).
+    fn saved_text(&self) -> Vec<u8> {
+        self.text_with(Decision::Reject)
+    }
+
+    /// The file's text with each decided hunk as decided and each waiting one as `waiting`.
+    fn text_with(&self, waiting: Decision) -> Vec<u8> {
         let mut out = Vec::new();
         let mut at = 0;
         for hunk in &self.hunks {
-            let (lines, range) = if hunk.state == State::Decided(Decision::Reject) {
-                (&self.before, hunk.old.clone())
-            } else {
-                (&self.proposed, hunk.new.clone())
+            let (lines, range) = match hunk.decision(waiting) {
+                Decision::Reject => (&self.before, hunk.old.clone()),
+                Decision::Accept => (&self.proposed, hunk.new.clone()),
             };
             for line in self.before.get(at..hunk.old.start).unwrap_or_default() {
                 out.extend_from_slice(line);
@@ -119,6 +140,25 @@ impl StagedFile {
             out.extend_from_slice(line);
         }
         out
+    }
+
+    /// The line, from 0, where hunk `index` starts in [`Self::text`], the text the editor
+    /// shows: its line in the text before, moved by each earlier hunk not rejected (L-146).
+    fn shown_line(&self, index: usize) -> usize {
+        let mut line = self.hunks.get(index).map_or(0, |hunk| hunk.old.start);
+        for earlier in self.hunks.get(..index).unwrap_or_default() {
+            if earlier.decision(Decision::Accept) == Decision::Accept {
+                line = line
+                    .saturating_add(earlier.new.len())
+                    .saturating_sub(earlier.old.len());
+            }
+        }
+        line
+    }
+
+    /// Whether a hunk waits for a decision.
+    fn awaits(&self) -> bool {
+        self.hunks.iter().any(|hunk| hunk.state == State::Waiting)
     }
 
     /// Whether every hunk is decided.
@@ -180,8 +220,8 @@ pub struct StagedHunk {
     pub id: HunkId,
     /// The file.
     pub path: PathBuf,
-    /// The first line it replaces in the file's text before, counting from 1; for a hunk that
-    /// only adds lines, the line they go before.
+    /// The first line it replaces, counting from 1, in the text the editor shows: the file
+    /// with every hunk not rejected; for a hunk that only adds lines, the line they go before.
     pub line: usize,
     /// The lines it removes, each with its line feed.
     pub removed: String,
@@ -281,13 +321,14 @@ impl<L: Loader> Workbench<L> {
             let mut hunks = file
                 .hunks
                 .iter()
-                .filter(|hunk| hunk.state == State::Waiting)
+                .enumerate()
+                .filter(|(_, hunk)| hunk.state == State::Waiting)
                 .peekable();
-            let Some(first) = hunks.peek() else {
+            let Some(&(first, _)) = hunks.peek() else {
                 continue;
             };
             if waiting.first.is_none() {
-                waiting.first = Some((path.clone(), first.old.start.saturating_add(1)));
+                waiting.first = Some((path.clone(), file.shown_line(first).saturating_add(1)));
             }
             waiting.files = waiting.files.saturating_add(1);
             waiting.hunks = waiting.hunks.saturating_add(hunks.count());
@@ -298,10 +339,15 @@ impl<L: Loader> Workbench<L> {
     /// Whether a hunk of `path` waits for a decision.
     #[must_use]
     pub fn awaits_review(&self, path: &Path) -> bool {
-        self.staged
-            .files
-            .get(path)
-            .is_some_and(|file| file.hunks.iter().any(|hunk| hunk.state == State::Waiting))
+        self.staged.files.get(path).is_some_and(StagedFile::awaits)
+    }
+
+    /// The text of `path` with only its accepted hunks, while a hunk of it waits: what a save
+    /// writes (L-154), and what the editor marks the waiting hunks' lines against (L-146).
+    #[must_use]
+    pub fn reviewed_text(&self, path: &Path) -> Option<Vec<u8>> {
+        let file = self.staged.files.get(path)?;
+        file.awaits().then(|| file.saved_text())
     }
 
     /// Every hunk waiting for a decision, in path order and, in a file, in line order.
@@ -309,15 +355,14 @@ impl<L: Loader> Workbench<L> {
     pub fn staged_hunks(&self) -> Vec<StagedHunk> {
         let mut out = Vec::new();
         for (path, file) in &self.staged.files {
-            for hunk in file
-                .hunks
-                .iter()
-                .filter(|hunk| hunk.state == State::Waiting)
-            {
+            for (index, hunk) in file.hunks.iter().enumerate() {
+                if hunk.state != State::Waiting {
+                    continue;
+                }
                 out.push(StagedHunk {
                     id: hunk.id,
                     path: path.clone(),
-                    line: hunk.old.start.saturating_add(1),
+                    line: file.shown_line(index).saturating_add(1),
                     removed: joined(file.before.get(hunk.old.clone()).unwrap_or_default()),
                     added: joined(file.proposed.get(hunk.new.clone()).unwrap_or_default()),
                 });

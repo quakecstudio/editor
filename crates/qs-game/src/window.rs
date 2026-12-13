@@ -30,7 +30,7 @@ use qs_sim::keys::{Bindings, K_ESCAPE, key_name};
 use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
 
 use crate::Error;
-use crate::args::{Args, HostGame};
+use crate::args::{Args, FrameFigures, HostGame, Stats};
 use crate::audio::Audio;
 use crate::bridge::Bridge;
 use crate::clock::{ClockSettings, FramePace, HostClock};
@@ -86,6 +86,9 @@ const DEPTH_BITS: u8 = 32;
 const TRIANGLE_CORNERS: usize = 3;
 /// The longest frame the view steps by, in seconds, as `Host_FilterTime`'s longest (CLIENT-11.1).
 const LONGEST_VIEW_FRAME: f32 = 0.1;
+/// The shortest frame, in seconds, the title's frame rate is figured from (L-145): a frame
+/// measured as taking no time is not counted as infinitely fast.
+const SHORTEST_FRAME: f32 = 1e-3;
 /// The benchmark's turn, in degrees a second.
 const BENCHMARK_TURN: f32 = 30.0;
 
@@ -192,6 +195,7 @@ impl Viewer {
         shell: Shell,
     ) -> Self {
         let benchmark = args.benchmark;
+        let stats = args.stats;
         let fly = args.fly || benchmark.is_some();
         let Loaded {
             map,
@@ -280,6 +284,7 @@ impl Viewer {
             started: Instant::now(),
             last: Instant::now(),
             benchmark,
+            stats,
             frames: 0,
             slowest: 0.0,
             worked: 0.0,
@@ -727,18 +732,19 @@ impl Viewer {
             ui.painter().add(self.shell.paint(rect, callback));
         }
         self.show_seats(ui.ctx(), seconds);
-        // egui's fonts are not bundled (their licenses are outside deny.toml's), so the stats
-        // go in the title bar.
-        // The eye: the client's in play, the free camera's with `--fly`.
-        let [x, y, z] = self.eye;
+        // egui's fonts are not bundled (their licenses are outside deny.toml's), so the stats,
+        // when asked for, go in the title bar.
         if self.shell == Shell::Window {
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::Title(format!(
-                    "QuakeC Studio preview: {}  {} triangles  {entities} entities  ({x:.0} {y:.0} {z:.0})  {:.0} fps",
-                    self.map,
-                    self.triangles,
-                    1.0 / seconds.max(1e-3)
-                )));
+            let figures = FrameFigures {
+                triangles: self.triangles,
+                entities,
+                // The eye: the client's in play, the free camera's with `--fly`.
+                eye: self.eye,
+                fps: 1.0 / seconds.max(SHORTEST_FRAME),
+            };
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(
+                self.stats.title(&self.map, &figures),
+            ));
         }
         ui.ctx().request_repaint();
         if let Some(limit) = self.benchmark {
@@ -1787,6 +1793,8 @@ struct Viewer {
     last: Instant,
     /// The seconds a benchmark runs, when it is one.
     benchmark: Option<f32>,
+    /// Where the frame's statistics go (L-145).
+    stats: Stats,
     /// The frames drawn so far.
     frames: u32,
     /// The longest frame so far, in seconds.

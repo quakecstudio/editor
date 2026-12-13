@@ -119,6 +119,9 @@ pub enum Setting {
     /// `game.folder`.
     #[serde(rename = "game.folder")]
     GameFolder,
+    /// `game.module`.
+    #[serde(rename = "game.module")]
+    GameModule,
     /// `agent.profile`.
     #[serde(rename = "agent.profile")]
     AgentProfile,
@@ -141,10 +144,11 @@ pub enum Setting {
 
 impl Setting {
     /// Every setting, in the order the reference lists them.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Theme,
         Self::LogFilter,
         Self::GameFolder,
+        Self::GameModule,
         Self::AgentProfile,
         Self::ToolPermissions,
         Self::AgentExternal,
@@ -160,6 +164,7 @@ impl Setting {
             Self::Theme => "appearance.theme",
             Self::LogFilter => "log.filter",
             Self::GameFolder => "game.folder",
+            Self::GameModule => "game.module",
             Self::AgentProfile => "agent.profile",
             Self::ToolPermissions => "agent.tool_permissions",
             Self::AgentExternal => "agent.external",
@@ -175,6 +180,7 @@ impl Setting {
             Self::Theme => ("appearance", "theme"),
             Self::LogFilter => ("log", "filter"),
             Self::GameFolder => ("game", "folder"),
+            Self::GameModule => ("game", "module"),
             Self::AgentProfile => ("agent", "profile"),
             Self::ToolPermissions => ("agent", "tool_permissions"),
             Self::AgentExternal => ("agent", "external"),
@@ -201,6 +207,11 @@ impl Setting {
                 "The folder Play reads the game from, in place, as the Quake files guide \
                  chose it; the first install found when unset. A folder that no longer holds a \
                  game is not used (P3-44)."
+            }
+            Self::GameModule => {
+                "The module Play builds and runs, by its name, in a project of several (L-152): \
+                 the toolbar's module choice keeps it in the project's settings. The first \
+                 module that builds when unset, or when no module has the name."
             }
             Self::AgentProfile => {
                 "The tools the agent is offered (P4-30): `ask` (reading only), `write` (reads and \
@@ -237,7 +248,7 @@ impl Setting {
         match self {
             Self::Theme => json(Theme::default()),
             Self::LogFilter => Value::from(DEFAULT_LOG_FILTER),
-            Self::GameFolder => Value::Null,
+            Self::GameFolder | Self::GameModule => Value::Null,
             Self::AgentProfile => json(AgentProfile::default()),
             Self::ToolPermissions => json(ToolPermissions::default()),
             Self::AgentExternal => json(Vec::<ExternalAgent>::new()),
@@ -287,6 +298,9 @@ pub struct Game {
     /// The folder Play reads the game from.
     #[serde(default)]
     pub folder: Option<PathBuf>,
+    /// The module Play builds and runs.
+    #[serde(default)]
+    pub module: Option<String>,
 }
 
 /// `[updates]` of a settings file.
@@ -349,6 +363,7 @@ impl SettingsFile {
             Setting::Theme => self.appearance.theme.map(json),
             Setting::LogFilter => self.log.filter.clone().map(Value::from),
             Setting::GameFolder => self.game.folder.as_ref().map(json),
+            Setting::GameModule => self.game.module.clone().map(Value::from),
             Setting::AgentProfile => self.agent.profile.map(json),
             Setting::ToolPermissions => self.agent.tool_permissions.as_ref().map(json),
             Setting::AgentExternal => self.agent.external.as_ref().map(json),
@@ -380,6 +395,12 @@ impl SettingsFile {
             }
             Setting::GameFolder => {
                 self.game.folder = value
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(invalid)?;
+            }
+            Setting::GameModule => {
+                self.game.module = value
                     .map(serde_json::from_value)
                     .transpose()
                     .map_err(invalid)?;

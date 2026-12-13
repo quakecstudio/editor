@@ -3,7 +3,8 @@
 //! The toolbar's play options beside Play (L-86, `docs/design/mockups/07-play-options.png`):
 //! single player, coop or deathmatch, the players on this computer and the bots, which
 //! `preview.play` and `map.play_from_here` are given. Each choice is picked from a list
-//! (`docs/design/usability.md`), and the button names the game it plays.
+//! (`docs/design/usability.md`), and the button names the game it plays. With several modules,
+//! the module Play builds and runs is picked beside them (L-152).
 
 use eframe::egui::{self, RichText, Ui};
 use qs_workbench::engine::BotSkillParam;
@@ -26,6 +27,40 @@ const SKILLS: [(BotSkillParam, Text); 4] = [
 ];
 
 impl Theme {
+    /// The module Play builds and runs, picked from the project's `modules` when it has more
+    /// than one (L-152): `chosen`, else the first, which Play builds first. The module picked,
+    /// when another was.
+    pub(crate) fn module_choice(
+        &self,
+        ui: &mut Ui,
+        modules: &[String],
+        chosen: Option<&str>,
+    ) -> Option<String> {
+        if modules.len() < 2 {
+            return None;
+        }
+        let shown = chosen
+            .or_else(|| modules.first().map(String::as_str))
+            .unwrap_or_default();
+        let mut picked = None;
+        let choice = egui::ComboBox::from_id_salt(Text::PlayModule.get())
+            .selected_text(RichText::new(shown).small())
+            .show_ui(ui, |ui| {
+                for module in modules {
+                    if ui
+                        .selectable_label(module == shown, module.as_str())
+                        .clicked()
+                        && module != shown
+                    {
+                        picked = Some(module.clone());
+                    }
+                }
+            });
+        let response = choice.response.on_hover_text(Text::PlayModuleHint.get());
+        response.accessible_name(Text::PlayModule.get());
+        picked
+    }
+
     /// The play options' button and, when it is open, the options; whether one was changed.
     /// While Play cannot run the button is disabled, its tooltip `unmet`, why (UI-25).
     pub(crate) fn play_options(

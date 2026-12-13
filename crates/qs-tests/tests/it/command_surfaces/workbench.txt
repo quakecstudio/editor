@@ -142,6 +142,7 @@ paths.open
 paths.take_opened
 project.build
 project.check
+project.choose_module
 project.compile
 project.entities
 project.export

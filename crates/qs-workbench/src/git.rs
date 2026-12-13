@@ -17,7 +17,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::editing::Source;
-use crate::{HasWorkbench, Workbench, WorkbenchError, problems, tree};
+use crate::{HasWorkbench, Workbench, WorkbenchError, tree};
 
 /// The id of the command that lists the repository's changed files.
 pub const GIT_STATUS: &str = "git.status";
@@ -335,8 +335,9 @@ impl<L: qc_project::Loader> Workbench<L> {
         self.host.reload().map_err(WorkbenchError::Project)?;
         // The files are not the ones the suggestions were made from.
         self.next_edits.forget();
-        self.tree = tree(&self.host.files(), &root);
-        self.problems = problems(&mut self.host);
+        self.find_project_files();
+        self.tree = tree(&self.listed_files(), &root);
+        self.problems = self.all_problems();
         self.symbols = self.host.workspace_symbols();
         Ok(())
     }

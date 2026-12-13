@@ -41,6 +41,7 @@ pub mod model_budget;
 pub mod models;
 pub mod next_edit;
 pub mod open_paths;
+pub mod precaches;
 mod preview;
 mod recent;
 pub mod reference;
@@ -88,11 +89,11 @@ pub use crate::preview::{
     engine, game_files, scenario,
 };
 pub use crate::preview::{
-    CHOOSE_GAME, ChooseGameParams, ConsoleLine, FieldSet, GAME, GameStart, HasPreview, HeldEdit,
-    OnLoss, PAUSE, PLAY, POLL, PickParams, PlayParams, PlayState, Preview, PreviewConfig,
-    PreviewError, PreviewStatus, RELOAD, RESTART, RESUME, ReloadParams, SELECT, SET_FIELD, STEP,
-    STOP, SelectParams, SelectedEntity, SendLive, SetFieldParams, Stopped, entities,
-    register_preview,
+    CHECK_FILES, CHOOSE_GAME, ChooseGameParams, ConsoleLine, FieldSet, GAME, GameStart, HasPreview,
+    HeldEdit, MissingFileFound, OnLoss, PAUSE, PLAY, POLL, PickParams, PlayParams, PlayState,
+    Preview, PreviewConfig, PreviewError, PreviewStatus, RELOAD, RESTART, RESUME, ReloadParams,
+    SELECT, SET_FIELD, STEP, STOP, SelectParams, SelectedEntity, SendLive, SetFieldParams, Stopped,
+    entities, register_preview,
 };
 pub use crate::recent::{RecentProjects, recent_path};
 #[cfg(test)]
@@ -397,6 +398,11 @@ pub struct Workbench<L> {
     line_program: Option<preview::LineProgram>,
     root: Option<PathBuf>,
     tree: Vec<TreeEntry>,
+    /// The project's files it does not compile that its tree lists (L-160), found when it
+    /// opens or its files come back from a checkpoint or a branch.
+    uncompiled: Vec<PathBuf>,
+    /// When a file was last saved, until a reload measures from it (L-147).
+    saved_at: Option<std::time::Instant>,
     problems: Vec<Problem>,
     symbols: Vec<Symbol>,
     open: Option<OpenFile>,
@@ -422,6 +428,12 @@ pub struct Workbench<L> {
     maps: MapStore,
     /// The compile profile chosen, which `map.run_profile` runs when given none (P6-20).
     profile: Option<String>,
+    /// The module Play builds and runs, when one was chosen (L-152).
+    module: Option<String>,
+    /// The base folder of the game Play plays, whose files precaches are looked up in (L-151).
+    game_base: Option<PathBuf>,
+    /// That game's search path, kept while the game and the project's add-on stay the same.
+    search_path: Option<precaches::GameSearchPath>,
     /// What the last `paths.open` opened, until the window takes it.
     opened_paths: Option<open_paths::PathsOpened>,
     /// The issues `map.logic_issues` last found, which `map.issues` lists (FIRE-5.3).
@@ -465,6 +477,8 @@ impl<L: Loader> Workbench<L> {
             line_program: None,
             root: None,
             tree: Vec::new(),
+            uncompiled: Vec::new(),
+            saved_at: None,
             problems: Vec::new(),
             symbols: Vec::new(),
             open: None,
@@ -479,6 +493,9 @@ impl<L: Loader> Workbench<L> {
             terminals: terminal::Terminals::default(),
             maps: MapStore::default(),
             profile: None,
+            module: None,
+            game_base: None,
+            search_path: None,
             opened_paths: None,
             logic: map_logic::LogicFound::default(),
             playable: map_playable::PlayFound::default(),
@@ -548,7 +565,9 @@ impl<L: Loader> Workbench<L> {
         if checked.generation != self.sent {
             return false;
         }
-        self.problems = checked.problems;
+        let mut problems = checked.problems;
+        self.add_missing_files(&mut problems);
+        self.problems = problems;
         self.symbols = checked.symbols;
         // The edit has been checked: the typing has paused long enough to ask the rename.
         self.settle_next_edit();
@@ -579,9 +598,17 @@ impl<L: Loader> Workbench<L> {
     ///
     /// # Errors
     ///
-    /// [`WorkbenchError::Project`] when the project file cannot be read or is invalid. The
-    /// project open before, if any, is then read again, so the workbench stays as it was.
+    /// [`WorkbenchError::UnsavedChanges`] for another project while the open one has unsaved
+    /// changes, before anything is read; [`WorkbenchError::Project`] when the project file
+    /// cannot be read or is invalid. The project open before, if any, is then read again, so
+    /// the workbench stays as it was.
     pub fn open_project(&mut self, root: &Path) -> Result<(), WorkbenchError> {
+        // L-149: another project never takes the place of unsaved changes.
+        let same = self.is_open_project(root);
+        if !same && !self.unsaved.is_empty() {
+            let paths = self.unsaved.iter().cloned().collect();
+            return Err(WorkbenchError::UnsavedChanges { paths });
+        }
         if let Err(error) = self.host.open(root) {
             if let Some(previous) = &self.root
                 && let Err(again) = self.host.open(previous)
@@ -594,15 +621,19 @@ impl<L: Loader> Workbench<L> {
         if let Some(checker) = &self.checker {
             checker.open(&root);
         }
-        self.tree = tree(&self.host.files(), &root);
-        self.root = Some(root);
-        self.problems = problems(&mut self.host);
+        self.root = Some(root.clone());
+        self.find_project_files();
+        self.tree = tree(&self.listed_files(), &root);
+        self.problems = self.all_problems();
         self.symbols = self.host.workspace_symbols();
         self.open = None;
         self.tabs.clear();
         self.history.clear();
         self.unsaved.clear();
         self.next_edits.forget();
+        if !same {
+            self.module = None;
+        }
         Ok(())
     }
 
@@ -891,6 +922,12 @@ pub enum WorkbenchError {
         /// Why.
         error: WadWriteError,
     },
+    /// Another project was asked to open while the open one has unsaved changes, which
+    /// opening it would drop (L-149).
+    UnsavedChanges {
+        /// The files with unsaved changes, in path order.
+        paths: Vec<PathBuf>,
+    },
     /// The open map's world has no brushes, so there is no level to compile (L-137).
     NoWorldBrushes,
     /// The open map is a BSP with no `.map` source, so there is nothing to compile (P6-13).
@@ -923,6 +960,13 @@ pub enum WorkbenchError {
     UnknownProfile {
         /// The name.
         name: String,
+    },
+    /// The open project has no module of this name (L-152).
+    UnknownModule {
+        /// The name.
+        name: String,
+        /// The modules it has.
+        modules: Vec<String>,
     },
     /// The map compiler stopped (P6-13, QBSP-1).
     MapCompile {
@@ -1030,6 +1074,15 @@ impl fmt::Display for WorkbenchError {
             Self::NotBuilt => f.write_str("the project's server QuakeC does not compile"),
             Self::Wad { path, error } => write!(f, "{}: {error}", path.display()),
             Self::WadWrite { path, error } => write!(f, "{}: {error}", path.display()),
+            Self::UnsavedChanges { paths } => {
+                let names: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+                write!(
+                    f,
+                    "the open project has unsaved changes in {}: save or close them before \
+                     opening another project",
+                    names.join(", ")
+                )
+            }
             Self::NoWorldBrushes => f.write_str(qs_map_edit::NO_WORLD_BRUSHES),
             Self::NoMapSource { path } => {
                 write!(
@@ -1050,6 +1103,11 @@ impl fmt::Display for WorkbenchError {
             }
             Self::PortalFile { path, error } => write!(f, "{}: {error}", path.display()),
             Self::UnknownProfile { name } => write!(f, "no compile profile is called {name:?}"),
+            Self::UnknownModule { name, modules } => write!(
+                f,
+                "the project has no module called {name:?}; its modules are {}",
+                modules.join(", ")
+            ),
             Self::MapCompile { error } => write!(f, "the map does not compile: {error}"),
             Self::MapLight { error } => write!(f, "the map does not light: {error}"),
             Self::MapLump { path, error } => write!(f, "{}: {error}", path.display()),
@@ -1106,11 +1164,11 @@ impl Error for WorkbenchError {
             | Self::NotBuilt => None,
             Self::Wad { error, .. } => Some(error),
             Self::WadWrite { error, .. } => Some(error),
-            Self::NoMapSource { .. } | Self::NoWorldBrushes => None,
+            Self::NoMapSource { .. } | Self::UnsavedChanges { .. } | Self::NoWorldBrushes => None,
             Self::ProfilesRead { error, .. } => Some(error),
             Self::ProfilesParse { error, .. } => Some(error),
             Self::PortalFile { error, .. } => Some(error),
-            Self::UnknownProfile { .. } => None,
+            Self::UnknownProfile { .. } | Self::UnknownModule { .. } => None,
             Self::MapCompile { error } => Some(error),
             Self::MapLight { error } => Some(error),
             Self::MapLump { error, .. } => Some(error),

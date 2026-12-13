@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use eframe::egui::{self, Button, RichText, Ui};
+use eframe::egui::{self, RichText, Ui};
 use qs_workbench::game_files::GameFiles;
 
 use crate::features::LeftAction;
@@ -135,11 +135,8 @@ impl Page<'_> {
                         .color(muted),
                 );
                 for folder in recent {
-                    let row = ui
-                        .add(Button::new(project::root_name(folder)).frame_when_inactive(false))
-                        .on_hover_text(folder.to_string_lossy());
-                    if row.clicked() {
-                        action = Some(LeftAction::Open(folder.clone()));
+                    if let Some(chosen) = project::recent_row(ui, folder) {
+                        action = Some(chosen);
                     }
                 }
             });

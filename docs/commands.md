@@ -200,10 +200,12 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`preview.watch_names`](#previewwatch_names) | Lists what a watch may read where the game stopped: the locals, parameters and globals visible on that line, and the fields of self, each with its type. |
 | [`project.build`](#projectbuild) | Compiles each module of the open project, with the editor's text of each open file, and writes its progs.dat and .lno. |
 | [`project.check`](#projectcheck) | Lists every error and warning in the open project, as the Problems panel does. |
-| [`project.compile`](#projectcompile) | Compiles the open project and says whether it is clean, with its error counts. |
+| [`project.check_files`](#projectcheck_files) | Looks up each model and sound the open project precaches in the project and on the game's search path, and lists those in neither, which the Problems panel then shows at their precache calls (QCD-7.123). |
+| [`project.choose_module`](#projectchoose_module) | Chooses the module of the open project that Play builds and runs, or the first that builds when none is named. |
+| [`project.compile`](#projectcompile) | Compiles the open project, or the module named, and says whether it is clean, with its error counts. |
 | [`project.entities`](#projectentities) | Lists the entity classes the open project's server QuakeC defines, read from its spawn functions: each class's keys, defaults, spawnflags, comment, model and size; with fgd, also writes them as an FGD file for other map editors. |
 | [`project.export`](#projectexport) | Builds the open project and exports it as a zip players install: its programs, its own assets (optionally in pak0.pak), a README and its license notices, never id's game data. |
-| [`project.files`](#projectfiles) | Lists every source file the open project compiles, by path. |
+| [`project.files`](#projectfiles) | Lists every file of the open project, by path: the sources it compiles, and its maps, tests, project files and other text files. |
 | [`project.functions`](#projectfunctions) | Lists the functions the open project's server QuakeC defines with a body, each with its file: those a function field of the running game may hold. |
 | [`project.info`](#projectinfo) | Describes the open project: its directory and each module's kind, dialect, target engine and output. |
 | [`project.new`](#projectnew) | Makes a new project from a starter template, id's QuakeC 1.01, the rerelease's or that of one of the rerelease's add-ons, with quakec.toml, a sample test and the GPLv2 notices; it builds and plays at once. |
@@ -9430,6 +9432,14 @@ Parameters:
         "string",
         "null"
       ]
+    },
+    "module": {
+      "default": null,
+      "description": "The module to build and run, chosen for the next Plays too (L-152); the one\n`project.choose_module` chose when absent, else the first that builds.",
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "title": "PlayParams",
@@ -9906,9 +9916,9 @@ Parameters:
 }
 ```
 
-## `project.compile`
+## `project.check_files`
 
-Compiles the open project and says whether it is clean, with its error counts.
+Looks up each model and sound the open project precaches in the project and on the game's search path, and lists those in neither, which the Problems panel then shows at their precache calls (QCD-7.123).
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -9920,6 +9930,62 @@ Parameters:
   "additionalProperties": false,
   "description": "The command takes no parameters: pass the empty object {}.",
   "title": "No parameters",
+  "type": "object"
+}
+```
+
+## `project.choose_module`
+
+Chooses the module of the open project that Play builds and runs, or the first that builds when none is named.
+
+Needs an open project: open a folder or create a new project (project.open, project.new).
+
+Parameters:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The parameters of `project.choose_module`.",
+  "properties": {
+    "module": {
+      "default": null,
+      "description": "The module Play builds and runs; the first that builds when absent.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "title": "ChooseModuleParams",
+  "type": "object"
+}
+```
+
+## `project.compile`
+
+Compiles the open project, or the module named, and says whether it is clean, with its error counts.
+
+Needs an open project: open a folder or create a new project (project.open, project.new).
+
+Parameters:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The parameters of `project.compile`.",
+  "properties": {
+    "module": {
+      "default": null,
+      "description": "The module to compile alone (L-152); every module when absent.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "title": "CompileParams",
   "type": "object"
 }
 ```
@@ -9995,7 +10061,7 @@ Parameters:
 
 ## `project.files`
 
-Lists every source file the open project compiles, by path.
+Lists every file of the open project, by path: the sources it compiles, and its maps, tests, project files and other text files.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -10410,6 +10476,11 @@ Parameters:
           "type": "string"
         },
         {
+          "const": "game.module",
+          "description": "`game.module`.",
+          "type": "string"
+        },
+        {
           "const": "agent.profile",
           "description": "`agent.profile`.",
           "type": "string"
@@ -10534,6 +10605,11 @@ Parameters:
           "type": "string"
         },
         {
+          "const": "game.module",
+          "description": "`game.module`.",
+          "type": "string"
+        },
+        {
           "const": "agent.profile",
           "description": "`agent.profile`.",
           "type": "string"
@@ -10628,6 +10704,11 @@ Parameters:
         {
           "const": "game.folder",
           "description": "`game.folder`.",
+          "type": "string"
+        },
+        {
+          "const": "game.module",
+          "description": "`game.module`.",
           "type": "string"
         },
         {

@@ -19,6 +19,7 @@ use super::{AgentAction, AgentPanel, ThreadIndex};
 use crate::App;
 use crate::shell::Shell;
 use crate::strings::Text;
+use crate::theme::{Mode, Theme};
 
 /// A model that waits for its first reply from the test, then answers with the replies the
 /// test has sent, and once they run out with the last one again (the run asks again while
@@ -540,4 +541,45 @@ fn following_queueing_and_the_finished_count() {
         text: "Also say hello.".to_owned()
     }));
     assert_eq!(app.shell_mut().agent_mut().take_finished(), 1);
+}
+
+/// A context in which only `met` holds.
+struct Met(&'static [qs_commands::Precondition]);
+
+impl qs_commands::Preconditions for Met {
+    fn is_met(&self, precondition: qs_commands::Precondition) -> bool {
+        self.0.contains(&precondition)
+    }
+}
+
+/// Whether each of Start, History and Attach screenshot is disabled in the panel drawn in `now`.
+fn disabled(now: &'static Met) -> [bool; 3] {
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+    let mut panel = AgentPanel::new(Box::new(|_config| Err("no model".to_owned())));
+    panel.set_config(ProviderConfig::new(ProviderKind::Ollama, "local"));
+    let theme = Theme::load(Mode::Dark).unwrap();
+    let mut harness = theme.harness().build_ui_state(
+        move |ui, panel: &mut AgentPanel| {
+            let _asked = panel.ui(ui, &theme, (&[], now));
+        },
+        panel,
+    );
+    harness.run();
+    [Text::AgentRun, Text::AgentHistory, Text::AgentScreenshot].map(|text| {
+        harness
+            .get_by_label(text.get())
+            .accesskit_node()
+            .is_disabled()
+    })
+}
+
+// No spec statement: L-142, UI-25: with no project the agent panel's Start, History and Attach
+// screenshot are disabled; with a project and the game stopped only Attach screenshot is; with
+// the game running none is
+#[test]
+fn the_agent_panel_disables_what_cannot_act() {
+    use qs_commands::Precondition::{Game, Project};
+    assert_eq!(disabled(&Met(&[])), [true, true, true]);
+    assert_eq!(disabled(&Met(&[Project])), [false, false, true]);
+    assert_eq!(disabled(&Met(&[Project, Game])), [false, false, false]);
 }

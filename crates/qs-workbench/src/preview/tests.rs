@@ -965,3 +965,35 @@ fn a_lines_start_is_found_by_its_number() {
     assert_eq!(super::line_start(text, 5), None);
     assert_eq!(super::line_start(text, 0), None);
 }
+
+// No spec statement: L-150: a Play that fails says why on the toolbar and in the console,
+// whoever asked for it: a build that fails, and a host that does not start
+#[test]
+fn a_failed_play_says_why_in_the_window() {
+    let dir = root("failed-play");
+    let said = |game: &Preview, error: &PreviewError| {
+        let expected = format!("Play failed: {error}");
+        assert_eq!(game.status(), Some(expected.as_str()));
+        let last = game.console().last().unwrap();
+        assert_eq!(
+            (last.text.as_str(), last.level.as_str()),
+            (expected.as_str(), "error")
+        );
+    };
+    let mut broken = opened(&dir, "void() worldspawn = { nosuch(); };\n");
+    let mut game = preview(None, None);
+    let error = game
+        .play(&mut broken, None, crate::GameOptions::default())
+        .unwrap_err();
+    said(&game, &error);
+    let ready = root("failed-play-game");
+    std::fs::create_dir_all(ready.join("id1")).unwrap();
+    std::fs::write(ready.join("id1/pak0.pak"), b"PACK").unwrap();
+    let mut workbench = opened(&root("failed-play-ok"), "void() worldspawn = {};\n");
+    let mut no_host = preview(Some(ready), Some(dir.join("no-host")));
+    let error = no_host
+        .play(&mut workbench, None, crate::GameOptions::default())
+        .unwrap_err();
+    assert!(matches!(error, PreviewError::Launch(_)), "{error}");
+    said(&no_host, &error);
+}

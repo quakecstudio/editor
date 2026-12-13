@@ -13,6 +13,7 @@ use qc_project::MemoryLoader;
 use qs_commands::{Registry, Session};
 use serde_json::json;
 
+use crate::tools::COMPILE;
 use crate::{
     BUILD_PROJECT, CHECK_PROJECT, Config, Dialect, Gravity, ModuleBuilt, OPEN_PROJECT, PlaceForm,
     Reported, Workbench, WorkbenchError, register,
@@ -600,4 +601,100 @@ fn a_gmqcc_project_builds_its_three_modules() {
             module.problems
         );
     }
+}
+
+/// A project of two server modules of one source, as Team Fortress builds `lan` and
+/// `internet`, each written to a program of its own.
+fn two_servers(dir: &Path) -> Workbench<MemoryLoader> {
+    gmqcc_project(
+        dir,
+        &[
+            (
+                "quakec.toml",
+                "[project]\ndialect = \"gmqcc\"\n\
+                 [[module]]\nname = \"lan\"\nkind = \"ssqc\"\nsrc = \"lan/progs.src\"\n\
+                 output = \"build/lan/progs.dat\"\n\
+                 [[module]]\nname = \"internet\"\nkind = \"ssqc\"\nsrc = \"internet/progs.src\"\n\
+                 output = \"build/internet/progs.dat\"\n",
+            ),
+            ("lan/progs.src", "../progs.dat\n../main.qc\n"),
+            ("internet/progs.src", "../progs.dat\n../main.qc\n"),
+            (
+                "main.qc",
+                "entity self;\nvoid main() {}\nvoid worldspawn() {}\n",
+            ),
+        ],
+    )
+}
+
+// No spec statement: L-152: `project.compile` builds the module named alone, every module
+// with none, and refuses a name the project has none of, naming those it has
+#[test]
+fn compile_builds_the_module_named() {
+    let dir = root("compile-one");
+    let mut registry = Registry::new();
+    register(&mut registry).unwrap();
+    let mut session = Session::new(two_servers(&dir), registry);
+    let names = session.context().module_names();
+    assert_eq!(names.len(), 2, "{names:?}");
+    let built = |answer: serde_json::Value| -> Vec<String> {
+        answer["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|module| module["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let every = session.execute(COMPILE, json!({})).unwrap();
+    assert_eq!(built(every), names);
+    let second = &names[1];
+    let one = session
+        .execute(COMPILE, json!({ "module": second }))
+        .unwrap();
+    assert_eq!(built(one), std::slice::from_ref(second));
+    let refused = session
+        .execute(COMPILE, json!({ "module": "nope" }))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("\"nope\"") && refused.contains(second.as_str()),
+        "{refused}"
+    );
+}
+
+// No spec statement: L-152: the module chosen is the one Play builds and runs; a name the
+// project has none of is refused; another project opening forgets the choice, the same one
+// opening again keeps it
+#[test]
+fn the_module_chosen_is_the_one_played() {
+    let dir = root("choose-module");
+    let mut workbench = two_servers(&dir);
+    let names = workbench.module_names();
+    let played =
+        |workbench: &mut Workbench<MemoryLoader>| workbench.built_program().unwrap().mod_name;
+    assert_eq!(played(&mut workbench), "lan");
+    workbench.choose_module(Some(names[1].clone())).unwrap();
+    assert_eq!(workbench.module(), Some(names[1].as_str()));
+    let lan = workbench.build().unwrap()[0].output.clone();
+    std::fs::remove_file(&lan).unwrap();
+    assert_eq!(played(&mut workbench), "internet");
+    assert!(!lan.exists(), "the other module was not built");
+    assert!(matches!(
+        workbench.choose_module(Some("nope".to_owned())),
+        Err(WorkbenchError::UnknownModule { .. })
+    ));
+    assert_eq!(
+        workbench.module(),
+        Some(names[1].as_str()),
+        "a refusal changes nothing"
+    );
+    workbench.open_project(&dir).unwrap();
+    assert_eq!(
+        workbench.module(),
+        Some(names[1].as_str()),
+        "the same project"
+    );
+    let other = root("choose-module-other");
+    workbench.open_project(&other).unwrap();
+    assert_eq!(workbench.module(), None, "another project");
 }

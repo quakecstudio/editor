@@ -13,9 +13,44 @@ use std::path::{Path, PathBuf};
 use qc_diag::{Diagnostic, Span};
 use qc_project::{Loader, normalize};
 
+use qc_project::ModuleKind;
+use qc_sema::FileId;
+
+use crate::actions::{Precache, precaches};
 use crate::host::AnalysisHost;
 
 impl<L: Loader> AnalysisHost<L> {
+    /// Every model and sound the project's server modules precache by a string literal, each
+    /// call once, by path then source order (QCD-7.123).
+    pub fn precaches(&mut self) -> Vec<Precache> {
+        self.ensure_all();
+        let mut out = Vec::new();
+        for index in 0..self.modules.len() {
+            let Some((module, data)) = self.module(index) else {
+                continue;
+            };
+            if module.kind != ModuleKind::Ssqc {
+                continue;
+            }
+            for (file, parse) in data.parses.iter().enumerate() {
+                let Some(path) = module.path(FileId::new(file)) else {
+                    continue;
+                };
+                for (kind, name, span) in precaches(parse) {
+                    out.push(Precache {
+                        path: path.to_path_buf(),
+                        span,
+                        kind,
+                        name,
+                    });
+                }
+            }
+        }
+        out.sort_by(|a, b| (&a.path, a.span).cmp(&(&b.path, b.span)));
+        out.dedup_by(|a, b| a.path == b.path && a.span == b.span);
+        out
+    }
+
     /// The diagnostics of `path`, from every module that compiles it, in source order, each
     /// once.
     pub fn diagnostics(&mut self, path: &Path) -> Vec<Diagnostic> {

@@ -685,3 +685,124 @@ fn a_place_is_an_offset_or_a_line_and_column() {
         assert!(refused(&mut session, params).contains("give the place"));
     }
 }
+
+// No spec statement: L-149: another project is refused while the open one has unsaved changes,
+// naming them; once they are saved it opens, and the last project's open file is neither in its
+// tree nor checked with it
+#[test]
+fn another_project_leaves_the_last_ones_files_behind() {
+    let dir = std::env::temp_dir().join(format!("qs-wb-switch-{}", std::process::id()));
+    let (mine, theirs) = (dir.join("mine"), dir.join("theirs"));
+    for (root, code) in [
+        (&mine, "void() worldspawn = {};\n"),
+        (&theirs, "void() main = {};\n"),
+    ] {
+        std::fs::create_dir_all(root).unwrap();
+        std::fs::write(root.join("progs.src"), "progs.dat\nmain.qc\n").unwrap();
+        std::fs::write(root.join("main.qc"), code).unwrap();
+    }
+    let mut workbench = Workbench::new(qc_project::FsLoader, Config::default());
+    workbench.open_project(&mine).unwrap();
+    let mine_main = mine.join("main.qc");
+    workbench.open_file(&mine_main, 0).unwrap();
+    workbench
+        .update(
+            &mine_main,
+            b"void() worldspawn = { nowhere(); };\n".to_vec(),
+        )
+        .unwrap();
+    let refused = workbench.open_project(&theirs).unwrap_err();
+    assert!(
+        matches!(&refused, WorkbenchError::UnsavedChanges { paths } if *paths == [mine_main.clone()]),
+        "{refused:?}"
+    );
+    assert!(
+        refused.to_string().contains("save or close them"),
+        "{refused}"
+    );
+    assert_eq!(workbench.root(), Some(mine.as_path()));
+    workbench.save(&mine_main).unwrap();
+    workbench.open_project(&theirs).unwrap();
+    let named: Vec<&str> = workbench
+        .tree()
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert!(!named.contains(&"mine"), "{named:?}");
+    assert!(
+        workbench
+            .problems()
+            .iter()
+            .all(|problem| !problem.path.starts_with(&mine)),
+        "{:?}",
+        workbench.problems()
+    );
+    // Opening the same project again keeps its own open file's text.
+    workbench.open_file(&theirs.join("main.qc"), 0).unwrap();
+    workbench.open_project(&theirs).unwrap();
+}
+
+// No spec statement: L-160: the project's files and its tree list its maps, tests, project
+// files and other text files beside the sources it compiles, but not its build folder's, a
+// hidden folder's or a file of another kind
+#[test]
+fn the_project_lists_its_maps_tests_and_project_files() {
+    let root = std::env::temp_dir().join(format!("qs-wb-listed-{}", std::process::id()));
+    for (name, text) in [
+        ("progs.src", "progs.dat\nmain.qc\n"),
+        ("main.qc", "void() worldspawn = {};\n"),
+        ("maps/room.map", "{\n\"classname\" \"worldspawn\"\n}\n"),
+        ("tests/start.scenario", "map room\n"),
+        ("notes.txt", "to do\n"),
+        ("build/mod/maps/room.map", "{\n}\n"),
+        (".git/HEAD.txt", "ref\n"),
+        ("gfx/pop.lmp", "\0"),
+    ] {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let mut registry = Registry::new();
+    register(&mut registry).unwrap();
+    let mut session = Session::new(
+        Workbench::new(qc_project::FsLoader, Config::default()),
+        registry,
+    );
+    session
+        .execute(OPEN_PROJECT, json!({ "path": root }))
+        .unwrap();
+    let files: Vec<PathBuf> =
+        serde_json::from_value(session.execute("project.files", json!({})).unwrap()).unwrap();
+    let names: Vec<String> = files
+        .iter()
+        .map(|file| {
+            file.strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "main.qc",
+            "maps/room.map",
+            "notes.txt",
+            "progs.src",
+            "tests/start.scenario"
+        ]
+    );
+    let tree: Vec<&str> = session
+        .context()
+        .tree()
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    for name in ["room.map", "start.scenario", "progs.src", "notes.txt"] {
+        assert!(tree.contains(&name), "{name}: {tree:?}");
+    }
+    assert!(
+        !tree.contains(&"build") && !tree.contains(&"pop.lmp"),
+        "{tree:?}"
+    );
+}

@@ -670,6 +670,9 @@ pub enum Code {
     W0325,
     /// GMQCC: "unreachable statement" (QCD-7.121).
     W0326,
+    /// "FILE is in neither the project nor the game": a model or sound a precache call names
+    /// that no file has; an editor diagnostic, not the compiler's (QCD-7.123).
+    W0327,
     /// "NAME differs in case from the file it opens, STORED" (QCD-7.16).
     W0402,
     /// What GMQCC says of its settings file, which it calls an error and builds on (QCD-7.122).
@@ -678,7 +681,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, in order.
-    pub const ALL: [Self; 298] = [
+    pub const ALL: [Self; 299] = [
         Self::E0101,
         Self::E0102,
         Self::E0103,
@@ -975,6 +978,7 @@ impl Code {
         Self::W0324,
         Self::W0325,
         Self::W0326,
+        Self::W0327,
         Self::W0402,
         Self::W0403,
     ];
@@ -1168,6 +1172,7 @@ impl Code {
             Self::W0324 => "W0324",
             Self::W0325 => "W0325",
             Self::W0326 => "W0326",
+            Self::W0327 => "W0327",
             Self::W0218 => "W0218",
             Self::W0217 => "W0217",
             Self::W0216 => "W0216",
@@ -1358,6 +1363,7 @@ impl Code {
             | Self::W0324
             | Self::W0325
             | Self::W0326
+            | Self::W0327
             | Self::W0231
             | Self::W0232
             | Self::W0233

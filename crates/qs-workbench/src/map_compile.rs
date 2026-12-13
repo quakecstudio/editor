@@ -751,7 +751,7 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayFromHere {
                 error,
             }))
         })?;
-        let built = workbench.built_program()?;
+        let built = preview.checked_build(workbench)?;
         let (project, mod_name) = (&built.project, &built.mod_name);
         let name = path
             .file_stem()

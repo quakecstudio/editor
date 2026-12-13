@@ -567,6 +567,12 @@ pub enum Text {
     NewProjectTitle,
     /// The heading over the recent projects.
     RecentProjects,
+    /// The tooltip of the button that takes a project off the recent projects (L-143).
+    ForgetRecentHelp,
+    /// The toolbar's choice of the module Play builds and runs (L-152).
+    PlayModule,
+    /// Its tooltip.
+    PlayModuleHint,
     /// The Welcome page's heading.
     WelcomeTitle,
     /// Under the Welcome page's heading.
@@ -1345,7 +1351,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 653] = [
+    pub const ALL: [Self; 656] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1554,6 +1560,9 @@ impl Text {
         Self::NewProjectChoose,
         Self::NewProjectTitle,
         Self::RecentProjects,
+        Self::ForgetRecentHelp,
+        Self::PlayModule,
+        Self::PlayModuleHint,
         Self::WelcomeTitle,
         Self::WelcomeTagline,
         Self::WelcomeGame,
@@ -2277,6 +2286,9 @@ impl Text {
             Self::NewProjectChoose => "Choose Folder\u{2026}",
             Self::NewProjectTitle => "Name the new project's folder",
             Self::RecentProjects => "Recent projects",
+            Self::ForgetRecentHelp => "Remove from recent projects",
+            Self::PlayModule => "Module",
+            Self::PlayModuleHint => "The module Play builds and runs",
             Self::WelcomeTitle => "Welcome to QuakeC Studio",
             Self::WelcomeTagline => "Write QuakeC, press Play, and see it run in Quake.",
             Self::WelcomeGame => "Find Quake's files",

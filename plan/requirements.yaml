@@ -10,7 +10,7 @@
 # design_doc_sha256 is the SHA-256 of docs/design/design-doc.md (LF line endings) that these
 # requirements were last reviewed against. plan/check.py fails when the design doc changes until
 # the requirements are reviewed and the new hash, which the failure prints, is recorded here.
-design_doc_sha256: abb04b07f03300932f8acfc37ac355655cc0cee9d3545a3db46cf80cf217c009
+design_doc_sha256: f032ebba82cbd4936f8f5724259615c2cc2440d850aec97e6c798d26f06813fb
 
 sections:
   - id: GOAL

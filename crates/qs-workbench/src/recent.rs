@@ -55,6 +55,14 @@ impl RecentProjects {
         std::fs::write(file, text)
     }
 
+    /// The list without the folders that are no longer there (L-143), as a recent project
+    /// whose folder was moved or deleted is.
+    #[must_use]
+    pub fn without_missing(mut self) -> Self {
+        self.projects.retain(|project| project.is_dir());
+        self
+    }
+
     /// The projects, the latest first.
     #[must_use]
     pub fn projects(&self) -> &[PathBuf] {
@@ -135,5 +143,26 @@ mod tests {
         std::fs::write(&file, b"{ not json").unwrap();
         assert_eq!(RecentProjects::load(&file), RecentProjects::default());
         assert!(file.ends_with("recent-projects.json"));
+    }
+
+    // No spec statement: L-143: a recent project whose folder is gone drops off the list, the
+    // others keeping their order
+    #[test]
+    fn a_missing_folder_drops_off_the_list() {
+        let root = dir("missing");
+        let (first, second) = (root.join("first"), root.join("second"));
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        let mut recent = RecentProjects::default();
+        recent.opened(&second);
+        recent.opened(&root.join("gone"));
+        recent.opened(&first);
+        assert_eq!(recent.without_missing().projects(), [first, second]);
+        assert!(
+            RecentProjects::default()
+                .without_missing()
+                .projects()
+                .is_empty()
+        );
     }
 }

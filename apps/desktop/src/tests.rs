@@ -1450,16 +1450,18 @@ fn a_frame_reads_as_its_place() {
 }
 
 // No spec statement: with no project open the Project section lists the recent projects; a
-// click opens one, which then comes first in the list and its file; one that no longer opens
-// says why and comes off the list
+// click opens one, which then comes first in the list and its file. L-143: a folder no longer
+// there is not listed, and a row's remove button takes its project off the list and its file
 #[test]
 fn recent_projects_open_from_the_project_section() {
     let dir = TempDir::new("recent");
     let file = qs_workbench::recent_path(&dir.0);
     let ember = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/ember");
+    let keep = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/keep");
     let gone = dir.0.join("gone");
     let mut recent = qs_workbench::RecentProjects::default();
     recent.opened(&ember);
+    recent.opened(&keep);
     recent.opened(&gone);
     recent.save(&file).unwrap();
     let mut harness = accessible();
@@ -1477,22 +1479,26 @@ fn recent_projects_open_from_the_project_section() {
             .count(),
         2
     );
-    harness.get_all_by_label("gone").next().unwrap().click();
-    harness.run();
+    assert_eq!(
+        harness.query_all_by_label("gone").count(),
+        0,
+        "gone is not listed"
+    );
+    harness
+        .get_all_by_label(Text::Remove.get())
+        .next()
+        .unwrap()
+        .click();
     harness.run();
     let shell = &harness.state().as_ref().unwrap().shell;
-    assert!(shell.workbench().root().is_none());
     assert_eq!(
         shell.recent_projects(),
         std::slice::from_ref(&ember),
-        "gone came off"
+        "keep came off"
     );
-    // The Project section and the Welcome page both say why.
     assert_eq!(
-        harness
-            .query_all_by_label_contains(Text::FolderGone.get())
-            .count(),
-        2
+        qs_workbench::RecentProjects::load(&file).projects(),
+        std::slice::from_ref(&ember)
     );
     harness.get_all_by_label("ember").next().unwrap().click();
     harness.run();

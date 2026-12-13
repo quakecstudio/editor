@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Button, CollapsingHeader, RichText, ScrollArea, Ui};
 use qs_workbench::{EntryKind, OpenFile, Problem, Severity, Symbol, SymbolKind, TreeEntry};
 
+use crate::features::LeftAction;
 use crate::icons::{self, Icon, Toggled};
 use crate::strings::Text;
 use crate::theme::{Theme, Token};
@@ -295,6 +296,28 @@ pub(crate) fn root_name(root: &Path) -> String {
         || root.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
+}
+
+/// A recent project's row: its name, which opens it, and a button that takes it off the list
+/// (L-143); what was clicked, if either.
+pub(crate) fn recent_row(ui: &mut egui::Ui, folder: &Path) -> Option<LeftAction> {
+    use crate::strings::Text;
+    ui.horizontal(|ui| {
+        let open = ui
+            .add(egui::Button::new(root_name(folder)).frame_when_inactive(false))
+            .on_hover_text(folder.to_string_lossy());
+        let forget = ui
+            .add(egui::Button::new(Text::Remove.get()).frame_when_inactive(false))
+            .on_hover_text(Text::ForgetRecentHelp.get());
+        if open.clicked() {
+            Some(LeftAction::Open(folder.to_path_buf()))
+        } else if forget.clicked() {
+            Some(LeftAction::Forget(folder.to_path_buf()))
+        } else {
+            None
+        }
+    })
+    .inner
 }
 
 mod feature;

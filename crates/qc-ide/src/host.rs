@@ -363,10 +363,21 @@ impl<L: Loader> AnalysisHost<L> {
     /// # Errors
     ///
     /// [`ProjectError`] when the project file cannot be read or is invalid. The host then has
-    /// no project modules.
+    /// no project modules, and keeps the open files' text.
     pub fn open(&mut self, root: &Path) -> Result<(), ProjectError> {
-        self.root = Some(normalize(root));
-        self.reload()
+        let root = normalize(root);
+        if self.root.as_ref() == Some(&root) {
+            return self.reload();
+        }
+        // Another project's open files are not this one's: their text is dropped once it opens
+        // (L-149), and kept when it does not.
+        self.root = Some(root);
+        let overlays = std::mem::take(&mut self.overlays);
+        let opened = self.reload();
+        if opened.is_err() {
+            self.overlays = overlays;
+        }
+        opened
     }
 
     /// Reads the project again, as after a project file, a `progs.src` or an `#include` line
@@ -705,6 +716,14 @@ impl<L: Loader> AnalysisHost<L> {
             }
         }
         self.loader.load(&path).ok()
+    }
+
+    /// The names of the project's modules that build a program, in the order declared or
+    /// found, as [`Self::project_modules`] gives them.
+    pub fn module_names(&self) -> impl Iterator<Item = &str> {
+        self.modules
+            .iter()
+            .filter_map(|module| module.output.as_ref().map(|output| output.name.as_str()))
     }
 
     /// The project's modules, in the order declared or found, each as the build compiles it.

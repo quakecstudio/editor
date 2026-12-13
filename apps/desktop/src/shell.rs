@@ -49,15 +49,15 @@ use qs_workbench::search::{
 };
 use qs_workbench::sources::WorkspaceSources;
 use qs_workbench::terminal::TaskInfo;
-use qs_workbench::tools::{FunctionFound, PROJECT_FILES, PROJECT_FUNCTIONS, PROJECT_SEARCH};
+use qs_workbench::tools::{FunctionFound, PROJECT_FUNCTIONS, PROJECT_SEARCH};
 use qs_workbench::{ActionInfo, CODE_ACTIONS, CODE_FIX, Code, CodeActionParams, FORMAT_FILE};
 use qs_workbench::{
-    AtParams, CHOOSE_GAME, CLOSE_FILE, COMPLETE, Candidate, CheckAfterTyping, ChooseGameParams,
-    CloseFileParams, Config, DEFINITION, DOCK, EntryKind, FsLoader, HOVER, HasPreview,
-    HasWorkbench, HoverInfo, OPEN_FILE, OpenFile, OpenFileParams, PAUSE, PLAY, POLL, Place,
-    PlayParams, PlayState, Preview, PreviewConfig, PreviewStatus, REFERENCES, RELOAD, RENAME,
-    RESTART, RESUME, ReloadParams, RenameParams, SAVE_FILE, STEP, STOP, SaveFileParams,
-    TAKE_CHECKED, UPDATE_FILE, UpdateFileParams, WATCH_NAMES, WatchName, Workbench,
+    AtParams, CHECK_FILES, CHOOSE_GAME, CLOSE_FILE, COMPLETE, Candidate, CheckAfterTyping,
+    ChooseGameParams, CloseFileParams, Config, DEFINITION, DOCK, EntryKind, FsLoader, HOVER,
+    HasPreview, HasWorkbench, HoverInfo, MissingFileFound, OPEN_FILE, OpenFile, OpenFileParams,
+    PAUSE, PLAY, POLL, Place, PlayParams, PlayState, Preview, PreviewConfig, PreviewStatus,
+    REFERENCES, RELOAD, RENAME, RESTART, RESUME, ReloadParams, RenameParams, SAVE_FILE, STEP, STOP,
+    SaveFileParams, TAKE_CHECKED, UPDATE_FILE, UpdateFileParams, WATCH_NAMES, WatchName, Workbench,
 };
 use qs_workbench::{CandidateKind, FileText, READ_FILE};
 use qs_workbench::{FieldSet, SELECT, SET_FIELD, SelectParams, SelectedEntity, SetFieldParams};
@@ -96,6 +96,7 @@ use crate::pick::Answer;
 use crate::picker::{PickerKind, PickerRow};
 use crate::project::ProjectFeature;
 use crate::project::{self, Jump, SymbolScope};
+use crate::stage_manager::StageManager;
 use crate::strings::{Text, Truncation, explain_task, icon_hint, panel_button, review_waiting};
 use crate::theme::{Theme, Token, semibold};
 use crate::update::{Asked, UpdateNotice};
@@ -331,6 +332,8 @@ pub struct Shell {
     /// Where the game was shown last frame, so a game put back from its own window is shown
     /// in the Game tab (L-73).
     game_place_shown: GamePlace,
+    /// Whether macOS Stage Manager is on, which keeps the game in the Game tab (L-144).
+    stage_manager: StageManager,
     /// Whether the popped-out game's window said it was full screen last frame: a change the
     /// window makes itself, through its own controls, is followed (L-73).
     popped_full_seen: Option<bool>,
@@ -413,6 +416,7 @@ impl Shell {
             game,
             game_shown: false,
             game_place_shown: GamePlace::default(),
+            stage_manager: StageManager::Off,
             popped_full_seen: None,
             focus_applied: layout.focus_requests,
             review_seen: 0,
@@ -618,6 +622,14 @@ impl Shell {
     /// `updates.check` unset or `off` in the settings read before, it does nothing.
     pub fn start_update_check(&mut self, state_file: PathBuf, ctx: &egui::Context) {
         self.update.start(state_file, ctx);
+    }
+
+    /// Follows macOS Stage Manager, `stage_manager` as the system says it is (L-144): while it
+    /// is on, the game plays in the Game tab where the layout docks it in its own window.
+    pub fn set_stage_manager(&mut self, stage_manager: StageManager) {
+        self.stage_manager = stage_manager;
+        self.game
+            .set_place(stage_manager.place(self.layout().game_place));
     }
 
     /// Puts the app's menu in the window, on the toolbar, for the systems with no menu bar of
@@ -874,9 +886,14 @@ impl Shell {
         let _: Option<PreviewStatus> = self.run(DOCK, &frame);
     }
 
-    /// Puts the project just opened first in the recent projects.
+    /// Puts the project just opened first in the recent projects, chooses again the module it
+    /// keeps for Play (L-152) and looks up the files it precaches (L-151).
     fn note_project(&mut self) {
-        self.features.project.note_project(self.session.context());
+        if let Some(root) = self.features.project.note_project(self.session.context()) {
+            ProjectFeature::choose_kept_module(&mut self.commands(), &root);
+            // L-151: the Problems panel says which precached files the game will not find.
+            let _: Option<Vec<MissingFileFound>> = self.run(CHECK_FILES, &serde_json::json!({}));
+        }
     }
 
     /// Gives the shell the window's wgpu device and formats, which the map view draws with.
@@ -889,7 +906,7 @@ impl Shell {
     /// game that runs in the other place is stopped, and a game started in the Game tab is
     /// shown.
     fn follow_game_place(&mut self, ctx: &egui::Context) {
-        let place = self.layout().game_place;
+        let place = self.stage_manager.place(self.layout().game_place);
         self.game.set_place(place);
         if self.game_place_shown == GamePlace::Popped && place == GamePlace::Tab && self.game.runs()
         {
@@ -1753,6 +1770,10 @@ impl Shell {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the toolbar drawn left to right in one place: Play, its options and module, the host, the layout and search"
+    )]
     fn toolbar(&mut self, ui: &mut Ui) {
         let unmet = self.toolbar_reasons();
         let theme = &self.theme;
@@ -1765,6 +1786,8 @@ impl Shell {
         let mut layout_command = None;
         let mut play = self.session.context().workbench.game();
         let mut play_changed = false;
+        let workbench = &self.session.context().workbench;
+        let mut module_picked = None;
         let preview = &self.session.context().preview;
         let state = preview.state();
         let place = self.session.context().layout.game_place;
@@ -1792,6 +1815,8 @@ impl Shell {
                 ui.horizontal_centered(|ui| {
                     control = theme.play_controls(ui, state, unmet);
                     play_changed = theme.play_options(ui, &mut play, unmet);
+                    module_picked =
+                        theme.module_choice(ui, &workbench.module_names(), workbench.module());
                     Topic::Toolbar.button(ui, theme);
                     ui.separator();
                     ui.label(Text::PreviewHost.get());
@@ -1891,6 +1916,7 @@ impl Shell {
         if play_changed {
             self.choose_game(play);
         }
+        self.choose_module(module_picked);
         if let Some(panel) = toggled
             && let Err(error) = self.toggle(panel)
         {
@@ -1927,6 +1953,25 @@ impl Shell {
             }
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, "the play options were not kept"),
+        }
+    }
+
+    /// Makes `picked`, the module the toolbar's choice picked, the one Play builds and runs,
+    /// and keeps it in the project's settings (L-152); nothing for none.
+    fn choose_module(&mut self, picked: Option<String>) {
+        let root = self
+            .session
+            .context()
+            .workbench
+            .root()
+            .map(Path::to_path_buf);
+        if let (Some(picked), Some(root)) = (picked, root) {
+            let settings = self.settings_file.clone();
+            ProjectFeature::choose_module(
+                &mut self.commands(),
+                (settings.as_deref(), &root),
+                picked,
+            );
         }
     }
 
@@ -1968,6 +2013,7 @@ impl Shell {
             let params = PlayParams {
                 map: None,
                 game: None,
+                module: None,
             };
             serde_json::to_value(params)
                 .map_err(ShellError::from)
@@ -2767,6 +2813,9 @@ impl Shell {
             FeatureAction::Bottom(BottomAction::Jump(_)) => {}
             FeatureAction::Agent(action) => self.agent_action(action, ctx),
             FeatureAction::Left(LeftAction::Open(folder)) => self.open_asked(&folder),
+            FeatureAction::Left(LeftAction::Forget(folder)) => {
+                self.features.project.forget_recent(&folder);
+            }
             FeatureAction::Left(LeftAction::OpenFolder) => self.open_folder(),
             FeatureAction::Left(LeftAction::New) => self.ask_new_project(),
             FeatureAction::Left(LeftAction::Jump(_)) => {}
@@ -2856,10 +2905,10 @@ impl Shell {
             MultiAction::Search => self.search_project(),
             MultiAction::ReplaceAll => {
                 let form = self.features.editors.multibuffer.form.clone();
-                let files: Vec<PathBuf> = self
-                    .run(PROJECT_FILES, &serde_json::json!({}))
-                    .unwrap_or_default();
-                // One file at a time, each its own undoable step, saved.
+                // The files the search reads, not every file listed: a map is never rewritten
+                // by a replacement it was not searched for. One file at a time, each its own
+                // undoable step, saved.
+                let files = Shell::workbench(self).project_files();
                 for path in files {
                     let params = ReplaceInFileParams {
                         path,

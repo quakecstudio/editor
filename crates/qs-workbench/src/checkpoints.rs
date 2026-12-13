@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::editing::Source;
 use crate::ids::CheckpointNumber;
-use crate::{HasWorkbench, Workbench, WorkbenchError, problems, tree};
+use crate::{HasWorkbench, Workbench, WorkbenchError, tree};
 
 /// The id of the command that records a checkpoint of the open project.
 pub const CREATE_CHECKPOINT: &str = "checkpoint.create";
@@ -158,8 +158,9 @@ impl<L: Loader> Workbench<L> {
         }
         // The files are not the ones the suggestions were made from.
         self.next_edits.forget();
-        self.tree = tree(&self.host.files(), &root);
-        self.problems = problems(&mut self.host);
+        self.find_project_files();
+        self.tree = tree(&self.listed_files(), &root);
+        self.problems = self.all_problems();
         self.symbols = self.host.workspace_symbols();
         Ok(CheckpointRestored {
             written,

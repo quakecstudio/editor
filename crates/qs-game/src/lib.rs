@@ -27,7 +27,7 @@ mod window;
 
 use load::{Start, Startup};
 
-pub use args::{Args, BotSkillArg, LookArg, Rules, Show};
+pub use args::{Args, BotSkillArg, LookArg, Rules, Show, Stats};
 pub use error::Error;
 pub use window::{GameView, Running};
 

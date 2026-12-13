@@ -45,7 +45,7 @@ mod tests;
 
 use std::path::PathBuf;
 
-pub use actions::CodeAction;
+pub use actions::{CodeAction, Precache, Precached};
 pub use completion::Completion;
 pub use diagnostics::GraphDiagnostic;
 pub use format::format;
