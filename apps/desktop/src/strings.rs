@@ -566,8 +566,6 @@ pub enum Text {
     NoInstallFound,
     /// The button that changes the install a game plays from.
     ChangeInstall,
-    /// The button that chooses the install a game plays from, when there is none.
-    ChooseInstall,
     /// The New Project dialog's second question, under the rerelease, when the game data has
     /// add-ons: which the mod is built on.
     NewProjectBuiltOn,
@@ -1377,7 +1375,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 668] = [
+    pub const ALL: [Self; 667] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1586,7 +1584,6 @@ impl Text {
         Self::PlaysFrom,
         Self::NoInstallFound,
         Self::ChangeInstall,
-        Self::ChooseInstall,
         Self::NewProjectBuiltOn,
         Self::AddOnNone,
         Self::AddOnHipnotic,
@@ -2324,7 +2321,6 @@ impl Text {
             Self::PlaysFrom => "Plays from",
             Self::NoInstallFound => "No install found",
             Self::ChangeInstall => "Change\u{2026}",
-            Self::ChooseInstall => "Choose\u{2026}",
             Self::NewProjectBuiltOn => "Built on",
             Self::AddOnNone => "The game alone",
             Self::AddOnHipnotic => "Scourge of Armagon",

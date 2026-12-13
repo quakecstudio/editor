@@ -201,7 +201,7 @@ impl Theme {
                             format!("{} {}", Text::PlaysFrom.get(), folder.display()),
                             Text::ChangeInstall,
                         ),
-                        None => (Text::NoInstallFound.get().to_owned(), Text::ChooseInstall),
+                        None => (Text::NoInstallFound.get().to_owned(), Text::PaletteChoose),
                     };
                     ui.label(RichText::new(place).small().color(muted));
                     if ui

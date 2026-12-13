@@ -361,7 +361,7 @@ fn each_game_says_where_it_plays_from() {
         harness.get_all_by_label(Text::NoInstallFound.get()).count(),
         1
     );
-    harness.get_by_label(Text::ChooseInstall.get()).click();
+    harness.get_by_label(Text::PaletteChoose.get()).click();
     harness.run();
     assert_eq!(
         harness.state().1,
