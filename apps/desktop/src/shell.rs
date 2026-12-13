@@ -24,6 +24,7 @@ use qs_commands::{CommandError, Precondition, Preconditions, RegisterError, Regi
 use qs_editor_view::{
     Fixable, KeyMode, LineNote, LineSuggestion, NoteSeverity, Position, Selection, ViewStyle, Wrap,
 };
+use qs_install::Title;
 use qs_layout::{
     DockPanel, Docks, EditorRequest, FOCUS_COMMANDS, Focus, GO_TO_LINE, GamePlace, GameScreen,
     HasLayout, Layout, MovePanelParams, Outline, Panel, RESIZE_PANEL, ResizePanelParams,
@@ -49,7 +50,9 @@ use qs_workbench::search::{
 };
 use qs_workbench::sources::WorkspaceSources;
 use qs_workbench::terminal::TaskInfo;
-use qs_workbench::tools::{FunctionFound, PROJECT_FUNCTIONS, PROJECT_SEARCH};
+use qs_workbench::tools::{
+    FunctionFound, PROJECT_FUNCTIONS, PROJECT_INFO, PROJECT_SEARCH, ProjectInfo,
+};
 use qs_workbench::{ActionInfo, CODE_ACTIONS, CODE_FIX, Code, CodeActionParams, FORMAT_FILE};
 use qs_workbench::{
     AtParams, CHECK_FILES, CHOOSE_GAME, CLOSE_FILE, COMPLETE, Candidate, CheckAfterTyping,
@@ -605,11 +608,22 @@ impl Shell {
             .and_then(|s| s.editor.key_mode)
             .unwrap_or_default();
         self.update.read_settings(settings.as_ref(), &file);
-        let saved = settings.and_then(|settings| settings.game.folder);
+        let saved = settings.map(|settings| {
+            [
+                (settings.game.folder, Title::Quake),
+                (settings.game.hexen2_folder, Title::Hexen2),
+            ]
+        });
         self.features.agent.load_external(&file);
         self.settings_file = Some(file);
-        if let Some(path) = saved {
-            let chosen: Option<GameFiles> = self.run(CHOOSE_GAME, &ChooseGameParams { path });
+        // PRJ-3.14: each title's install, Quake's and Hexen II's.
+        for (folder, title) in saved.into_iter().flatten() {
+            let Some(path) = folder else { continue };
+            let params = ChooseGameParams {
+                path,
+                title: Some(title),
+            };
+            let chosen: Option<GameFiles> = self.run(CHOOSE_GAME, &params);
             if chosen.is_some_and(|files| !files.state.plays()) {
                 tracing::info!("the saved game folder no longer holds a game");
             }
@@ -651,7 +665,7 @@ impl Shell {
     /// in the settings file when it plays, so the next start finds it (P3-44).
     pub fn choose_game_folder(&mut self, path: &Path) -> Option<GameFiles> {
         let settings = self.settings_file.clone();
-        ProjectFeature::choose_game_folder(&mut self.commands(), settings.as_deref(), path)
+        ProjectFeature::choose_game_folder(&mut self.commands(), settings.as_deref(), path, None)
     }
 
     /// The projects opened most recently, the latest first.
@@ -833,13 +847,15 @@ impl Shell {
         self.features.project.ask_new_project(&commands);
     }
 
-    /// The New Project dialog while it is shown.
-    fn new_project_dialog(&mut self, ui: &Ui) {
+    /// The project's dialogs while they are shown: New Project, and the question about the
+    /// open project's games (L-182).
+    fn project_dialogs(&mut self, ui: &Ui) {
         let ctx = ui.ctx().clone();
         let mut commands = Commands::new(&mut self.session, &mut self.preview_error);
-        self.features
-            .project
-            .new_project_dialog(&mut commands, (&ctx, &self.theme));
+        let settings = self.settings_file.as_deref();
+        let project = &mut self.features.project;
+        project.new_project_dialog(&mut commands, settings, (&ctx, &self.theme));
+        project.game_question(&mut commands, (&ctx, &self.theme));
     }
 
     /// Exports the open project for players (`project.export`, P4-28); the status bar says
@@ -873,10 +889,24 @@ impl Shell {
         self.features.project.export_note.as_ref()
     }
 
-    /// Opens the project in `folder`, saying why when it does not open.
+    /// Opens the project in `folder`, saying why when it does not open, and asks which game
+    /// each module plays when its quakec.toml does not say.
     fn open_asked(&mut self, folder: &Path) {
         let mut commands = Commands::new(&mut self.session, &mut self.preview_error);
         self.features.project.open(&mut commands, folder);
+        if self.features.project.error.is_none() {
+            self.ask_games();
+        }
+    }
+
+    /// Asks which game each module of the project the user just opened plays, when its
+    /// quakec.toml does not say (L-182). Only a project the user opens is asked about: one the
+    /// agent or a client over MCP opens is not, so no question stops their run.
+    fn ask_games(&mut self) {
+        let info: Option<ProjectInfo> = self.run(PROJECT_INFO, &serde_json::json!({}));
+        if let Some(info) = info {
+            self.features.project.game_question.open(&info);
+        }
     }
 
     /// Tells the preview where the IDE's window is and whether it has the focus, through
@@ -903,11 +933,15 @@ impl Shell {
         let _: Option<PreviewStatus> = self.run(DOCK, &frame);
     }
 
-    /// Puts the project just opened first in the recent projects, chooses again the module it
-    /// keeps for Play (L-152) and looks up the files it precaches (L-151).
+    /// Puts the project just opened first in the recent projects and looks up the files it
+    /// precaches (L-151); the workbench chose again the module it keeps for Play (PRJ-3.13).
     fn note_project(&mut self) {
-        if let Some(root) = self.features.project.note_project(self.session.context()) {
-            ProjectFeature::choose_kept_module(&mut self.commands(), &root);
+        if self
+            .features
+            .project
+            .note_project(self.session.context())
+            .is_some()
+        {
             // L-151: the Problems panel says which precached files the game will not find.
             let _: Option<Vec<MissingFileFound>> = self.run(CHECK_FILES, &serde_json::json!({}));
         }
@@ -1070,6 +1104,14 @@ impl Shell {
         }
         if opened.opened > 0 {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        // A file opened in the project already open does not ask again.
+        if opened
+            .project
+            .as_deref()
+            .is_some_and(|root| self.features.project.is_new(root))
+        {
+            self.ask_games();
         }
     }
 
@@ -1566,7 +1608,7 @@ impl Shell {
         self.toolbar(ui);
         self.reset_notice(ui);
         self.game_guide(ui);
-        self.new_project_dialog(ui);
+        self.project_dialogs(ui);
         self.about.show(ui.ctx(), &self.theme);
         self.update.poll();
         self.update.show(ui.ctx(), &self.theme);
@@ -1737,8 +1779,11 @@ impl Shell {
             .workbench
             .map()
             .is_some_and(qs_map_edit::MapDocument::is_unsaved);
-        let no_game =
-            context.workbench.root().is_some() && context.preview.game_base_path().is_none();
+        let no_game = context.workbench.root().is_some()
+            && context
+                .preview
+                .game_base_path(context.workbench.played_game())
+                .is_none();
         let result = if unsaved {
             Err(Text::RandomMapUnsaved.get().to_owned())
         } else {
@@ -1835,8 +1880,11 @@ impl Shell {
                 ui.horizontal_centered(|ui| {
                     control = theme.play_controls(ui, state, unmet);
                     play_changed = theme.play_options(ui, &mut play, unmet);
-                    module_picked =
-                        theme.module_choice(ui, &workbench.module_names(), workbench.module());
+                    module_picked = theme.module_choice(
+                        ui,
+                        &workbench.module_games(),
+                        workbench.played_module().as_deref(),
+                    );
                     Topic::Toolbar.button(ui, theme);
                     ui.separator();
                     ui.label(Text::PreviewHost.get());

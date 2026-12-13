@@ -357,6 +357,8 @@ pub enum Text {
     ChooseGameFolder,
     /// The guide's folder picker's title.
     ChooseGameTitle,
+    /// The folder picker's title when choosing the Hexen II install.
+    ChooseHexen2Title,
     /// The guide's button that closes it.
     NotNow,
     /// File, Quake Files: the menu item that opens the guide.
@@ -550,6 +552,26 @@ pub enum Text {
     GameRerelease,
     /// What a project for the rerelease starts from.
     GameRereleaseFrom,
+    /// QuakeWorld, in the New Project dialog.
+    GameQuakeWorld,
+    /// What a QuakeWorld project starts from.
+    GameQuakeWorldFrom,
+    /// Hexen II, in the New Project dialog.
+    GameHexen2,
+    /// What a Hexen II project starts from.
+    GameHexen2From,
+    /// Before the install a game plays from, in the New Project dialog.
+    PlaysFrom,
+    /// In place of the install a game plays from, when none is chosen or found.
+    NoInstallFound,
+    /// The button that changes the install a game plays from.
+    ChangeInstall,
+    /// The question asked when a project opens whose modules' games are guessed (L-182).
+    GameQuestionHeading,
+    /// Under it: why it is asked, and where the answer goes.
+    GameQuestionWhy,
+    /// The button that writes the games chosen into quakec.toml.
+    GameQuestionSave,
     /// The New Project dialog's second question, under the rerelease, when the game data has
     /// add-ons: which the mod is built on.
     NewProjectBuiltOn,
@@ -1347,7 +1369,9 @@ impl Text {
     /// add-on it is built on, or for the game's own starters the game alone.
     pub(crate) const fn built_on(starter: Template) -> Self {
         match starter {
-            Template::Id1 | Template::Rerelease => Self::AddOnNone,
+            Template::Id1 | Template::Rerelease | Template::QuakeWorld | Template::Hexen2 => {
+                Self::AddOnNone
+            }
             Template::Hipnotic => Self::AddOnHipnotic,
             Template::Rogue => Self::AddOnRogue,
             Template::Mg1 => Self::AddOnMg1,
@@ -1357,7 +1381,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 659] = [
+    pub const ALL: [Self; 670] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1462,6 +1486,7 @@ impl Text {
         Self::GameInPlace,
         Self::ChooseGameFolder,
         Self::ChooseGameTitle,
+        Self::ChooseHexen2Title,
         Self::NotNow,
         Self::GameFilesMenu,
         Self::ExportModMenu,
@@ -1558,6 +1583,16 @@ impl Text {
         Self::GameOriginalFrom,
         Self::GameRerelease,
         Self::GameRereleaseFrom,
+        Self::GameQuakeWorld,
+        Self::GameQuakeWorldFrom,
+        Self::GameHexen2,
+        Self::GameHexen2From,
+        Self::PlaysFrom,
+        Self::NoInstallFound,
+        Self::ChangeInstall,
+        Self::GameQuestionHeading,
+        Self::GameQuestionWhy,
+        Self::GameQuestionSave,
         Self::NewProjectBuiltOn,
         Self::AddOnNone,
         Self::AddOnHipnotic,
@@ -2176,6 +2211,7 @@ impl Text {
             Self::GameInPlace => "The files are read where they are, never copied.",
             Self::ChooseGameFolder => "Choose folder",
             Self::ChooseGameTitle => "Choose your Quake folder",
+            Self::ChooseHexen2Title => "Choose your Hexen II folder",
             Self::NotNow => "Not now",
             Self::GameFilesMenu => "Quake Files\u{2026}",
             Self::ExportModMenu => "Export Mod\u{2026}",
@@ -2287,6 +2323,19 @@ impl Text {
             Self::GameOriginalFrom => "Starts from id's QuakeC 1.01.",
             Self::GameRerelease => "Quake rerelease (2021)",
             Self::GameRereleaseFrom => "Starts from the rerelease's QuakeC.",
+            Self::GameQuakeWorld => "QuakeWorld",
+            Self::GameQuakeWorldFrom => "Starts empty, with a progs.src that writes qwprogs.dat.",
+            Self::GameHexen2 => "Hexen II",
+            Self::GameHexen2From => "Starts empty, with a progs.src that writes progs.dat.",
+            Self::PlaysFrom => "Plays from",
+            Self::NoInstallFound => "No install found",
+            Self::ChangeInstall => "Change\u{2026}",
+            Self::GameQuestionHeading => "Which game does this project play?",
+            Self::GameQuestionWhy => {
+                "The project does not say, so this is a guess from its files. Your answer is \
+                 saved in quakec.toml and not asked again."
+            }
+            Self::GameQuestionSave => "Save to quakec.toml",
             Self::NewProjectBuiltOn => "Built on",
             Self::AddOnNone => "The game alone",
             Self::AddOnHipnotic => "Scourge of Armagon",

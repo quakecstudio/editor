@@ -124,6 +124,7 @@ fn open_session(spec: &ProjectSpec<'_>) -> (Session<Context>, PathBuf) {
             host: None,
             app: Path::new("/nowhere/app").to_path_buf(),
             game: None,
+            hexen2_game: None,
             extra: Vec::new(),
         }),
     );

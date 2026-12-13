@@ -13,6 +13,7 @@ use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::games::{GameName, GameSource};
 use crate::search::{Query, SearchOptions};
 use crate::{Gravity, HasWorkbench, Location, ModuleBuilt, WorkbenchError};
 
@@ -29,7 +30,7 @@ pub const PROJECT_FILES: &str = "project.files";
 /// The id of the command that searches the open project's text.
 pub const PROJECT_SEARCH: &str = "project.search";
 /// The id of the command that describes the open project's modules.
-pub(crate) const PROJECT_INFO: &str = "project.info";
+pub const PROJECT_INFO: &str = "project.info";
 /// The id of the command that lists the functions the project's server QuakeC defines.
 pub const PROJECT_FUNCTIONS: &str = "project.functions";
 
@@ -78,7 +79,7 @@ pub struct SearchFound {
 }
 
 /// A module's kind, as `project.info` names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum KindName {
     /// Server QuakeC, `progs.dat`.
@@ -100,7 +101,7 @@ impl From<ModuleKind> for KindName {
 }
 
 /// A module's dialect, as `project.info` names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DialectName {
     /// id's QuakeC, as id's `qcc` accepts it.
@@ -135,7 +136,7 @@ impl From<qc_syntax::Dialect> for DialectName {
 }
 
 /// One module of the open project, as `project.info` describes it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 pub struct ModuleInfo {
     /// Its name (PRJ-2.4).
     pub name: String,
@@ -152,10 +153,14 @@ pub struct ModuleInfo {
     pub engine_name: String,
     /// Where its program is written.
     pub output: PathBuf,
+    /// The game it plays (L-182).
+    pub game: GameName,
+    /// Where that game comes from: written in `quakec.toml`, or guessed (PRJ-3.15).
+    pub game_from: GameSource,
 }
 
 /// What `project.info` answers.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 pub struct ProjectInfo {
     /// The project's directory.
     pub root: PathBuf,
@@ -180,6 +185,8 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
                 engine: module.engine.id().to_owned(),
                 engine_name: module.engine.name().to_owned(),
                 output: module.output.to_path_buf(),
+                game: GameName::of(module.engine),
+                game_from: module.game_source,
             })
             .collect();
         Some(ProjectInfo { root, modules })
@@ -241,6 +248,17 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
     #[must_use]
     pub fn module(&self) -> Option<&str> {
         self.module.as_deref()
+    }
+
+    /// The module Play, `project.test`, `scenario.run`, `vm.run` and `project.export` play
+    /// (PRJ-3.13): the one chosen, while the project has it, else the project's
+    /// `default_module`; `None` when neither names one.
+    #[must_use]
+    pub fn played_module(&self) -> Option<String> {
+        self.module
+            .clone()
+            .filter(|name| self.known_module(name).is_ok())
+            .or_else(|| self.host.project_default_module().map(str::to_owned))
     }
 
     /// The names of the open project's modules, in the order declared.
@@ -310,7 +328,8 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectInfoCommand {
     const ID: &'static str = PROJECT_INFO;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Describes the open project: its directory and each module's \
-        kind, dialect, target engine and output.";
+        kind, dialect, target engine, output and game, and whether quakec.toml states that game \
+        or it is guessed.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = qs_commands::NoParams;
     type Output = ProjectInfo;

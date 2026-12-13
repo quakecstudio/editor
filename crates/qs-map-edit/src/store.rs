@@ -47,8 +47,8 @@ impl MapStore {
 pub trait HasMap {
     /// The project its maps belong to.
     type Project: MapProject;
-    /// The game that may be playing the open map.
-    type Live: LiveMap;
+    /// The game that may be playing the open map, which reads the game the project plays.
+    type Live: LiveMap<Game = <Self::Project as MapProject>::Game>;
 
     /// The open map.
     fn map_store(&mut self) -> &mut MapStore;
@@ -60,15 +60,24 @@ pub trait HasMap {
     /// `None` for one that cannot, such as the command line's.
     fn live_map(&mut self) -> Option<&mut Self::Live>;
 
-    /// Where the game's files are read from; nowhere for a context with no game.
+    /// Where the game's files are read from, for the game the project plays; nowhere for a
+    /// context with no game.
     fn game_folders(&mut self) -> GameFolders {
-        self.live_map().map_or_default(|live| live.game_folders())
+        let game = self.map_project().played_game();
+        self.live_map()
+            .map_or_default(|live| live.game_folders(game))
     }
 }
 
 /// What map editing asks of the project a map belongs to. Everything is answered as owned
 /// data, so a command reads it and then takes the map.
 pub trait MapProject {
+    /// The game a project plays, as the project and the game that runs its maps name it.
+    type Game: Copy;
+
+    /// The game the project plays, whose files its maps read.
+    fn played_game(&self) -> Self::Game;
+
     /// The project's folder; `None` with no project open.
     fn project_root(&self) -> Option<PathBuf>;
 
@@ -105,6 +114,9 @@ pub struct EntityProblem {
 
 /// What map editing asks of a game that may be playing the open map.
 pub trait LiveMap {
+    /// The game a project plays ([`MapProject::Game`]).
+    type Game;
+
     /// Whether the game runs on the map at `map` and holds its entities as the editor does.
     fn plays_in_step(&self, map: &Path) -> bool;
 
@@ -115,8 +127,8 @@ pub trait LiveMap {
     /// edits wait for the next compile (P5-17).
     fn read_again(&mut self, map: &Path);
 
-    /// Where the game's files are read from.
-    fn game_folders(&self) -> GameFolders;
+    /// Where the game's files are read from for a project that plays `game`.
+    fn game_folders(&self, game: Self::Game) -> GameFolders;
 }
 
 /// The folders a game's files are read from.

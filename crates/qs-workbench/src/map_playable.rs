@@ -322,7 +322,7 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayability {
         params: PlayabilityParams,
     ) -> Result<Outcome<Option<Playability<EntityIndex>>, C>, WorkbenchError> {
         let (workbench, preview) = context.workbench_and_preview();
-        let game = preview.game_base_path();
+        let game = preview.game_base_path(workbench.played_game());
         let found = workbench.map_playability(game.as_deref(), &params)?;
         Ok(Outcome::outside_history(found))
     }

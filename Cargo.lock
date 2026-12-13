@@ -3568,6 +3568,8 @@ dependencies = [
  "qc-project",
  "qc-sema",
  "qc-syntax",
+ "schemars",
+ "serde",
 ]
 
 [[package]]
@@ -3620,6 +3622,7 @@ dependencies = [
  "qc-progs",
  "serde",
  "toml",
+ "toml_edit",
 ]
 
 [[package]]
@@ -3911,6 +3914,8 @@ dependencies = [
  "qs-pak",
  "qs-paths",
  "qs-vfs",
+ "schemars",
+ "serde",
  "serde_json",
 ]
 
@@ -4267,6 +4272,7 @@ dependencies = [
  "qs-mdl",
  "qs-pak",
  "qs-paths",
+ "qs-settings",
  "qs-sim",
  "qs-templates",
  "qs-units",
@@ -4352,6 +4358,7 @@ dependencies = [
  "qs-editor-view",
  "qs-engine",
  "qs-game",
+ "qs-install",
  "qs-layout",
  "qs-log",
  "qs-map",

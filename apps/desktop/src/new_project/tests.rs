@@ -6,9 +6,11 @@
 )]
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use qs_templates::Template;
 use qs_workbench::game_files::{Games, Starters};
+
+use qs_workbench::Installs;
 
 use super::{NewProject, NewProjectAction};
 use crate::strings::Text;
@@ -29,10 +31,20 @@ fn drawn_with(
     chosen: Template,
     add_ons: Vec<Template>,
 ) -> Harness<'static, (Template, Option<NewProjectAction>)> {
+    drawn_over(chosen, add_ons, Installs::default())
+}
+
+/// The dialog's body drawn with `chosen` marked, `add_ons` offered and `installs` each title's
+/// install, with the last click's action kept.
+fn drawn_over(
+    chosen: Template,
+    add_ons: Vec<Template>,
+    installs: Installs,
+) -> Harness<'static, (Template, Option<NewProjectAction>)> {
     let theme = Theme::load(Mode::Dark).unwrap();
     let mut harness = theme.harness().build_ui_state(
         move |ui, (chosen, action): &mut (Template, Option<NewProjectAction>)| {
-            if let Some(clicked) = theme.body(ui, chosen, &add_ons) {
+            if let Some(clicked) = theme.body(ui, chosen, &add_ons, &installs) {
                 *action = Some(clicked);
             }
         },
@@ -127,15 +139,19 @@ fn the_games_found_decide_the_one_marked() {
     ] {
         assert_eq!(NewProject::preselected(games), template, "{games:?}");
         let mut dialog = NewProject::default();
-        dialog.open(Starters {
-            games,
-            add_ons: Vec::new(),
-        });
+        dialog.open(
+            Starters {
+                games,
+                add_ons: Vec::new(),
+            },
+            Installs::default(),
+        );
         assert_eq!(
             dialog,
             NewProject::Shown {
                 chosen: template,
-                add_ons: Vec::new()
+                add_ons: Vec::new(),
+                installs: Installs::default(),
             }
         );
     }
@@ -149,25 +165,31 @@ fn the_window_hides_when_answered() {
     let theme = Theme::load(Mode::Dark).unwrap();
     // Room for the window: a harness sized to its panel's contents, which are none, has none.
     let mut harness = theme.harness().with_size(ROOM).build_ui_state(
-        move |ui, (dialog, made): &mut (NewProject, Option<Template>)| {
-            if let Some(template) = dialog.show(ui.ctx(), &theme) {
-                *made = Some(template);
+        move |ui, (dialog, made): &mut (NewProject, Option<NewProjectAction>)| {
+            if let Some(action) = dialog.show(ui.ctx(), &theme) {
+                *made = Some(action);
             }
         },
         (NewProject::Hidden, None),
     );
     harness.run();
-    harness.state_mut().0.open(Starters {
-        games: Games::Rerelease,
-        add_ons: Vec::new(),
-    });
+    harness.state_mut().0.open(
+        Starters {
+            games: Games::Rerelease,
+            add_ons: Vec::new(),
+        },
+        Installs::default(),
+    );
     // Twice: the dialog takes its place a frame after it is first drawn.
     harness.run();
     harness.run();
     click(&mut harness, &[Text::NewProjectChoose]);
     assert_eq!(
         *harness.state(),
-        (NewProject::Hidden, Some(Template::Rerelease))
+        (
+            NewProject::Hidden,
+            Some(NewProjectAction::Make(Template::Rerelease))
+        )
     );
     assert!(
         harness
@@ -175,10 +197,13 @@ fn the_window_hides_when_answered() {
             .is_none()
     );
 
-    harness.state_mut().0.open(Starters {
-        games: Games::None,
-        add_ons: Vec::new(),
-    });
+    harness.state_mut().0.open(
+        Starters {
+            games: Games::None,
+            add_ons: Vec::new(),
+        },
+        Installs::default(),
+    );
     harness.state_mut().1 = None;
     harness.run();
     harness.key_press(eframe::egui::Key::Escape);
@@ -245,15 +270,19 @@ fn the_original_hides_the_add_ons() {
 #[test]
 fn an_add_on_the_install_lacks_is_not_offered() {
     let mut dialog = NewProject::default();
-    dialog.open(Starters {
-        games: Games::Rerelease,
-        add_ons: vec![Template::Hipnotic],
-    });
+    dialog.open(
+        Starters {
+            games: Games::Rerelease,
+            add_ons: vec![Template::Hipnotic],
+        },
+        Installs::default(),
+    );
     assert_eq!(
         dialog,
         NewProject::Shown {
             chosen: Template::Rerelease,
-            add_ons: vec![Template::Hipnotic]
+            add_ons: vec![Template::Hipnotic],
+            installs: Installs::default(),
         }
     );
     let harness = drawn_with(Template::Rerelease, vec![Template::Hipnotic]);
@@ -295,4 +324,82 @@ fn each_starter_is_named_once() {
     assert_eq!(names.len(), count, "{names:?}");
     assert_eq!(Text::built_on(Template::Rerelease), Text::AddOnNone);
     assert_eq!(Text::built_on(Template::Id1), Text::AddOnNone);
+}
+
+// No spec statement: L-182, the dialog offers QuakeWorld and Hexen II beside Quake's two games,
+// and Choose Folder makes the one marked
+#[test]
+fn every_game_can_be_made() {
+    for (name, template) in [
+        (Text::GameOriginal, Template::Id1),
+        (Text::GameRerelease, Template::Rerelease),
+        (Text::GameQuakeWorld, Template::QuakeWorld),
+        (Text::GameHexen2, Template::Hexen2),
+    ] {
+        let mut harness = drawn(Template::Id1);
+        click(&mut harness, &[name, Text::NewProjectChoose]);
+        assert_eq!(
+            harness.state().1,
+            Some(NewProjectAction::Make(template)),
+            "{}",
+            name.get()
+        );
+    }
+}
+
+// spec PRJ-3.14: each game says the install it plays from, Quake's for Quake's three and
+// Hexen II's for Hexen II, and with none a button that chooses that title's install
+#[test]
+fn each_game_says_where_it_plays_from() {
+    let quake = std::path::PathBuf::from("/games/quake");
+    let installs = Installs {
+        quake: Some(quake.clone()),
+        hexen2: None,
+    };
+    let mut harness = drawn_over(Template::Id1, Vec::new(), installs);
+    let plays_from = format!("{} {}", Text::PlaysFrom.get(), quake.display());
+    assert_eq!(harness.get_all_by_label(&plays_from).count(), 3);
+    assert_eq!(
+        harness.get_all_by_label(Text::NoInstallFound.get()).count(),
+        1
+    );
+    harness.get_by_label(Text::PaletteChoose.get()).click();
+    harness.run();
+    assert_eq!(
+        harness.state().1,
+        Some(NewProjectAction::ChooseInstall(qs_install::Title::Hexen2))
+    );
+}
+
+// No spec statement: L-182, only the game chosen is marked among the four
+#[test]
+fn only_the_game_chosen_is_marked() {
+    use eframe::egui::accesskit::Toggled;
+    let harness = drawn(Template::Rerelease);
+    let marked = |text: Text| harness.get_by_label(text.get()).accesskit_node().toggled();
+    assert_eq!(marked(Text::GameRerelease), Some(Toggled::True));
+    assert_eq!(marked(Text::GameOriginal), Some(Toggled::False));
+}
+
+// spec PRJ-3.14: an install chosen while the dialog shows is the one it names from then on;
+// a hidden dialog stays hidden
+#[test]
+fn a_chosen_install_is_shown() {
+    let chosen = Installs {
+        quake: None,
+        hexen2: Some(std::path::PathBuf::from("/games/hexen2")),
+    };
+    let mut dialog = NewProject::Hidden;
+    dialog.set_installs(chosen.clone());
+    assert_eq!(dialog, NewProject::Hidden);
+    let starters = Starters {
+        games: Games::Original,
+        add_ons: Vec::new(),
+    };
+    dialog.open(starters, Installs::default());
+    dialog.set_installs(chosen.clone());
+    assert!(
+        matches!(&dialog, NewProject::Shown { installs, .. } if *installs == chosen),
+        "{dialog:?}"
+    );
 }

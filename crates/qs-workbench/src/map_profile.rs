@@ -148,7 +148,7 @@ impl Task {
         match self {
             Task::Bsp => {
                 let (workbench, preview) = context.workbench_and_preview();
-                let game = preview.game_base_path();
+                let game = preview.game_base_path(workbench.played_game());
                 let (compiled, report, _) = workbench
                     .compile_map(game.as_deref(), None)
                     .map_err(TaskError::Workbench)?;
@@ -765,7 +765,10 @@ fn light<C: HasPreview>(context: &mut C, bsp: &Path, speed: LightSpeed) -> Resul
         .map_err(|file| TaskError::Light(LightError::Sidecar(file)))?;
     // The game's palette colours what glass and a projected texture give (LIGHT-11.6).
     let (workbench, preview) = context.workbench_and_preview();
-    let palette = light_palette(workbench.root(), preview.game_base_path().as_deref());
+    let palette = light_palette(
+        workbench.root(),
+        preview.game_base_path(workbench.played_game()).as_deref(),
+    );
     // The surface lights files (LIGHT-16.6): `lights.rad` from the map's directory, which
     // stands for the directory ericw-tools' light runs in, unless the map's own is that name,
     // then the map's own, then the file `-radlights` or the worldspawn names, from the map's
@@ -916,7 +919,7 @@ impl<C: HasPreview + 'static> Command<C> for MapRunProfile {
         let expansions = Expansions::new(
             map,
             workbench.root().map(Path::to_path_buf),
-            preview.game_base_path(),
+            preview.game_base_path(workbench.played_game()),
         );
         let started = Instant::now();
         let mut run = ProfileRun {

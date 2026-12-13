@@ -50,9 +50,9 @@ use qs_commands::{CommandError, Registry, Session};
 use qs_mcp::{Connected, Server, ServerSettings};
 use qs_templates::{Created, Fetch, Folder, GitHub, NEW_PROJECT, Template};
 use qs_workbench::{
-    BUILD_PROJECT, CHECK_PROJECT, Config, Dialect, Gravity, HasPreview, HasWorkbench, Loader,
-    ModuleBuilt, OPEN_PROJECT, PlaceForm, Preview, PreviewConfig, RUN_TESTS, Reported, TestRun,
-    Verdict, Workbench, register_preview,
+    BUILD_PROJECT, CHECK_PROJECT, Config, Dialect, Gravity, HasPreview, HasWorkbench, Installs,
+    Loader, ModuleBuilt, OPEN_PROJECT, PlaceForm, Preview, PreviewConfig, RUN_TESTS, Reported,
+    TestRun, Verdict, Workbench, register_preview,
 };
 use serde_json::{Value, json};
 
@@ -111,6 +111,10 @@ enum Verb {
         /// The game folder scenario tests play over; the first install found otherwise.
         #[arg(long)]
         game: Option<PathBuf>,
+        /// The module whose program is tested; the one Play plays otherwise: the one chosen in
+        /// the app, else the project's default_module.
+        #[arg(long)]
+        module: Option<String>,
     },
     /// Run any command by its id with JSON parameters, and print what it returns as JSON.
     Run {
@@ -131,8 +135,8 @@ enum Verb {
     },
     /// Make a new project from a starter template, fetched from GitHub by its pinned commit.
     New {
-        /// The starter: id's QuakeC 1.01, the rerelease's, or one of the rerelease's add-ons to
-        /// build on.
+        /// The starter: id's QuakeC 1.01, the rerelease's, one of the rerelease's add-ons to
+        /// build on, or an empty QuakeWorld or Hexen II project.
         #[arg(value_enum)]
         template: TemplateArg,
         /// The new project's directory, new or empty; its name is the mod's.
@@ -212,6 +216,10 @@ enum TemplateArg {
     Mg3,
     /// A mod built on Capture the Flag, from the rerelease's QuakeC of it.
     Ctf,
+    /// An empty QuakeWorld project.
+    Quakeworld,
+    /// An empty Hexen II project.
+    Hexen2,
 }
 
 /// The dialects `--dialect` names.
@@ -303,6 +311,9 @@ pub struct Launch {
     pub game_dir_var: Option<PathBuf>,
     /// The game folder the user chose in the app, their settings' `game.folder` (P3-44).
     pub saved_game: Option<PathBuf>,
+    /// The Hexen II folder the user chose in the app, their settings' `game.hexen2_folder`
+    /// (PRJ-3.14).
+    pub saved_hexen2_game: Option<PathBuf>,
 }
 
 impl Launch {
@@ -310,23 +321,45 @@ impl Launch {
     /// it cannot be read.
     #[must_use]
     pub fn of_user() -> Self {
-        let saved_game = qs_paths::current()
+        let saved = qs_paths::current()
             .ok()
             .map(|dirs| qs_settings::user_settings_path(dirs.config()))
             .and_then(|file| qs_settings::SettingsFile::load(&file).ok())
-            .and_then(|settings| settings.game.folder);
+            .map_or_default(|settings| settings.game);
         Self {
             game_dir_var: std::env::var_os(GAME_DIR_VAR).map(PathBuf::from),
-            saved_game,
+            saved_game: saved.folder,
+            saved_hexen2_game: saved.hexen2_folder,
         }
     }
 
-    /// The game folder to play: `named` by `--game`, else `QS_GAME_DIR`, else the one chosen
-    /// in the app; `None` leaves the first install found in the stores' usual places.
-    fn game(&self, named: Option<PathBuf>) -> Option<PathBuf> {
-        named
-            .or_else(|| self.game_dir_var.clone())
-            .or_else(|| self.saved_game.clone())
+    /// The game folders to play, Quake's and Hexen II's (PRJ-3.14): the one `named` by
+    /// `--game`, else `QS_GAME_DIR`, either standing for both titles; else those chosen in the
+    /// app. `None` leaves the first install of the title found in the stores' usual places.
+    fn game(&self, named: Option<PathBuf>) -> Installs {
+        match named.or_else(|| self.game_dir_var.clone()) {
+            Some(given) => Installs {
+                quake: Some(given),
+                hexen2: None,
+            },
+            None => Installs {
+                quake: self.saved_game.clone(),
+                hexen2: self.saved_hexen2_game.clone(),
+            },
+        }
+    }
+
+    /// The preview of a command line's own session, over `installs`: the host runs with no
+    /// window and no sound, as the server does, so an agent that plays a map to look at a frame
+    /// of it opens nothing on the person's screen. A game to watch is the app's, with
+    /// `--connect`.
+    fn own_preview(installs: Installs) -> PreviewConfig {
+        let mut config = PreviewConfig::from_env(std::env::current_exe().unwrap_or_default())
+            .with_installs(installs);
+        config
+            .extra
+            .push(qs_engine::LaunchSpec::HEADLESS.to_owned());
+        config
     }
 
     /// Runs the command line `args`, reading files through `loader`, writing what it prints to
@@ -395,7 +428,7 @@ impl Launch {
         };
         if let Request::Doctor(doctor) = &request {
             let doctor = doctor::Doctor {
-                game: self.game(doctor.game.clone()),
+                chosen: self.game(doctor.chosen.quake.clone()),
                 ..doctor.clone()
             };
             return match doctor.run(out) {
@@ -445,7 +478,7 @@ impl Launch {
         let mut session = Session::new(
             Headless {
                 workbench: Workbench::new(loader, config),
-                preview: Preview::new(own_preview(self.game(game))),
+                preview: Preview::new(Self::own_preview(self.game(game))),
             },
             registry,
         );
@@ -820,28 +853,16 @@ impl McpRequest {
     }
 }
 
-/// The preview of `mcp`'s own session, over `game`: the host runs with no window and no
-/// sound, as the server does, so an agent that plays a map to look at a frame of it opens
-/// nothing on the person's screen. A game to watch is the app's, with `--connect`.
-fn own_preview(game: Option<PathBuf>) -> PreviewConfig {
-    let mut config = PreviewConfig::from_env(std::env::current_exe().unwrap_or_default());
-    config.game = game;
-    config
-        .extra
-        .push(qs_engine::LaunchSpec::HEADLESS.to_owned());
-    config
-}
-
-/// What makes `mcp`'s own session: the workbench and the preview over `game`, the project at
+/// What makes `mcp`'s own session: the workbench and the preview over `games`, the project at
 /// `path` open.
 fn own_session<L: Loader + Send + 'static>(
     loader: L,
     config: Config,
-    game: Option<PathBuf>,
+    games: Installs,
     project: PathBuf,
     path: String,
 ) -> impl FnOnce() -> Result<Session<Headless<L>>, String> + Send + 'static {
-    let preview_config = own_preview(game);
+    let preview_config = Launch::own_preview(games);
     let no_project = Stopped::NoProject(project).to_string();
     move || {
         let registry = registry(Arc::new(GitHub::new()))
@@ -952,9 +973,10 @@ fn parse(args: &[OsString]) -> Result<Request, Refused> {
             project,
             filter,
             game,
+            module,
         } => Request::Test {
             project: open(project),
-            params: json!({ "filter": filter, "game": game }),
+            params: json!({ "filter": filter, "game": game, "module": module }),
         },
         Verb::Run {
             command,
@@ -994,7 +1016,10 @@ fn parse(args: &[OsString]) -> Result<Request, Refused> {
             } else {
                 checks
             },
-            game,
+            chosen: Installs {
+                quake: game,
+                hexen2: None,
+            },
             require_game,
         }),
         Verb::New {
@@ -1010,6 +1035,8 @@ fn parse(args: &[OsString]) -> Result<Request, Refused> {
                 TemplateArg::Mg1 => Template::Mg1,
                 TemplateArg::Mg3 => Template::Mg3,
                 TemplateArg::Ctf => Template::Ctf,
+                TemplateArg::Quakeworld => Template::QuakeWorld,
+                TemplateArg::Hexen2 => Template::Hexen2,
             },
             path,
             from,

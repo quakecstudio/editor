@@ -54,8 +54,20 @@ pub const GOG_QUAKE_ENHANCED_ID: &str = "1739637082";
 /// Both of GOG's Quake product ids.
 const GOG_QUAKE_IDS: [&str; 2] = [GOG_QUAKE_ID, GOG_QUAKE_ENHANCED_ID];
 
-/// The game an install is of.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+/// The game an install is of, as a command's parameter names it: `quake` or `hexen2`.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Title {
     /// id's Quake, its mission packs and the 2021 rerelease.
     #[default]

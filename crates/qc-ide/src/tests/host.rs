@@ -396,7 +396,7 @@ fn editing_a_gmqcc_settings_file_reads_the_project_again() {
     assert_eq!(codes(&mut host, "a.qc"), []);
 }
 
-// spec ENGT-3.15, PRJ-3.9: a QuakeWorld project's module is checked against QuakeWorld's table,
+// spec ENGT-3.15, PRJ-3.15: a QuakeWorld project's module is checked against QuakeWorld's table,
 // so multicast (#82) is no W0311 there, whether the project file names the game or the module
 // declares qwprogs.dat; a Quake project's is checked against its target's, which lacks it
 #[test]
@@ -436,7 +436,7 @@ fn header(crc: i32) -> Vec<u8> {
     bytes
 }
 
-// spec PRJ-3.9: a server module whose files name no game takes its built program's, read when
+// spec PRJ-3.15: a server module whose files name no game takes its built program's, read when
 // the project opens and again after a build changes it; a client module takes the first server
 // module's, wherever it is listed; the project's mod is the one its file names
 #[test]
@@ -478,4 +478,137 @@ fn a_built_programs_header_gives_its_modules_game() {
     assert_eq!(games(&mut host), [qc_progs::Game::Quake; 2]);
     assert_eq!(host.game(), qc_progs::Game::Quake);
     let _gone = std::fs::remove_dir_all(&root);
+}
+
+// spec PRJ-3.15, PRJ-2.21: a module's own game wins over the project's, and no built program's
+// header changes a game the project file states
+#[test]
+fn a_modules_own_game_wins_over_the_projects_and_its_build() {
+    let root = std::env::temp_dir().join(format!("qc-ide-module-game-{}", std::process::id()));
+    let _gone = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("build/fort")).unwrap();
+    for (name, text) in [
+        (
+            "quakec.toml",
+            "[project]\nmod = \"fort\"\ngame = \"quake\"\n\n\
+             [[module]]\nname = \"nq\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\n\
+             [[module]]\nname = \"qw\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\ngame = \"quakeworld\"\n",
+        ),
+        ("progs.src", "progs.dat\na.qc\n"),
+        ("a.qc", ""),
+    ] {
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    std::fs::write(
+        root.join("build/fort/qwprogs.dat"),
+        header(qc_progs::PROGS_HEADER_CRC),
+    )
+    .unwrap();
+    let mut host = AnalysisHost::new(qc_project::FsLoader, Config::default());
+    host.open(&root).unwrap();
+    let games = |host: &mut AnalysisHost<qc_project::FsLoader>| {
+        host.project_modules()
+            .iter()
+            .map(|module| module.engine.game())
+            .collect::<Vec<_>>()
+    };
+    let stated = [qc_progs::Game::Quake, qc_progs::Game::QuakeWorld];
+    assert_eq!(games(&mut host), stated);
+    host.refresh_game().unwrap();
+    assert_eq!(games(&mut host), stated);
+    let _gone = std::fs::remove_dir_all(&root);
+}
+
+// spec PRJ-3.15: each module says where its game comes from: written in quakec.toml, its files,
+// its built program's header, or the first server module's; only the first is no guess
+#[test]
+fn each_module_says_where_its_game_comes_from() {
+    use crate::GameSource;
+    let manifest = "[[module]]\nname = \"nq\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\n\
+                    [[module]]\nname = \"qw\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+                    output = \"qwprogs.dat\"\n\n\
+                    [[module]]\nname = \"h2\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+                    game = \"hexen2\"\n\n\
+                    [[module]]\nname = \"cs\"\nkind = \"csqc\"\nsrc = \"progs.src\"\n";
+    let mut host = host(&ProjectSpec {
+        extra: &[("quakec.toml", manifest)],
+        ..ProjectSpec::default()
+    });
+    let sources: Vec<(String, GameSource, bool)> = host
+        .project_modules()
+        .iter()
+        .map(|m| (m.name.to_owned(), m.game_source, m.game_source.is_guess()))
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            ("nq".to_owned(), GameSource::Built, true),
+            ("qw".to_owned(), GameSource::Files, true),
+            ("h2".to_owned(), GameSource::Written, false),
+            ("cs".to_owned(), GameSource::Server, true),
+        ]
+    );
+    let listed: Vec<(&str, GameSource)> = host
+        .module_games()
+        .map(|(name, _, source)| (name, source))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("nq", GameSource::Built),
+            ("qw", GameSource::Files),
+            ("h2", GameSource::Written),
+            ("cs", GameSource::Server),
+        ]
+    );
+    assert_eq!(host.project_default_module(), None);
+}
+
+// spec PRJ-2.22: the project's `default_module` is the module it plays when none is chosen
+#[test]
+fn the_host_reads_the_default_module() {
+    let manifest = "[project]\ndefault_module = \"qw\"\n\n\
+                    [[module]]\nname = \"nq\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\n\
+                    [[module]]\nname = \"qw\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
+    let host = host(&ProjectSpec {
+        extra: &[("quakec.toml", manifest)],
+        ..ProjectSpec::default()
+    });
+    assert_eq!(host.project_default_module(), Some("qw"));
+    assert_eq!(one("").project_default_module(), None);
+}
+
+// spec PRJ-2.23: the host writes a module's game into the editor's text of quakec.toml, and
+// makes one for a bare project; with no project, or a module it lacks, it writes nothing
+#[test]
+fn the_host_states_a_modules_game() {
+    use crate::StateGamesError;
+    use qc_progs::Game;
+    let quakeworld = [("progs".to_owned(), Game::QuakeWorld)];
+    let mut bare = one("");
+    let (file, text) = bare.stating_games(&quakeworld).unwrap();
+    assert_eq!(file, path("quakec.toml"));
+    assert!(text.contains("name = \"progs\""), "{text}");
+    assert!(text.contains("game = \"quakeworld\""), "{text}");
+
+    let manifest = "[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
+    let mut host = host(&ProjectSpec {
+        extra: &[("quakec.toml", manifest)],
+        ..ProjectSpec::default()
+    });
+    let edited = format!("# edited\n{manifest}");
+    host.set_overlay(&path("quakec.toml"), edited.as_bytes())
+        .unwrap();
+    let (file, text) = host
+        .stating_games(&[("ssqc".to_owned(), Game::Hexen2)])
+        .unwrap();
+    assert_eq!(file, path("quakec.toml"));
+    assert_eq!(text, format!("{edited}game = \"hexen2\"\n"));
+    let error = host.stating_games(&quakeworld).unwrap_err();
+    assert!(matches!(error, StateGamesError::Games(_)), "{error:?}");
+
+    let mut none = AnalysisHost::new(MemoryLoader::new(), Config::default());
+    let error = none.stating_games(&quakeworld).unwrap_err();
+    assert!(matches!(error, StateGamesError::NoProject), "{error:?}");
+    assert_eq!(error.to_string(), "no project is open");
 }

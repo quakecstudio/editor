@@ -124,6 +124,7 @@ fn project(name: &str, game: &[(&str, Vec<u8>)]) -> (PathBuf, Session<Context>) 
             host: None,
             app: Path::new("/nowhere/app").to_path_buf(),
             game: base,
+            hexen2_game: None,
             extra: Vec::new(),
         }),
     );

@@ -149,7 +149,7 @@ impl<L: Loader> Workbench<L> {
             built.push(one);
         }
         self.write_mod_files(&mut built, server)?;
-        // PRJ-3.9: a project that does not state its game takes the one this build wrote its
+        // PRJ-3.15: a project that does not state its game takes the one this build wrote its
         // server program for.
         self.host.refresh_game().map_err(WorkbenchError::Project)?;
         Ok(built)
@@ -190,14 +190,14 @@ impl<L: Loader> Workbench<L> {
         Ok(())
     }
 
-    /// The game the open project is for (PRJ-3.9), its first server module's; Quake with no
+    /// The game the open project is for (PRJ-3.15), its first server module's; Quake with no
     /// project open.
     #[must_use]
     pub const fn project_game(&self) -> Game {
         self.host.game()
     }
 
-    /// The game of the module called `name` (PRJ-3.9), which Play, `project.test`,
+    /// The game of the module called `name` (PRJ-3.15), which Play, `project.test`,
     /// `scenario.run` and `vm.run` play its program as; the project's for a name it has not.
     pub fn module_game(&mut self, name: &str) -> Game {
         let game = self.host.game();

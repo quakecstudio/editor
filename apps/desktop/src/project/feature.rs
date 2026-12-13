@@ -6,13 +6,15 @@
 
 use std::path::{Path, PathBuf};
 
+use qs_install::Title;
+
 use eframe::egui;
-use qs_settings::{
-    Scope as SettingsScope, Setting, SettingsFile, SettingsStore, project_settings_path,
-};
+use qs_settings::{Scope as SettingsScope, Setting, SettingsStore, project_settings_path};
 use qs_templates::{NEW_PROJECT, NewProjectParams, Template};
+use qs_workbench::Installs;
 use qs_workbench::export::{ExportParams, Exported, PROJECT_EXPORT};
 use qs_workbench::game_files::GameFiles;
+use qs_workbench::games::{STATE_GAMES, StateGamesParams};
 use qs_workbench::tools::{CHOOSE_MODULE, ChooseModuleParams};
 use qs_workbench::{
     CHOOSE_GAME, ChooseGameParams, GAME, OPEN_PROJECT, OpenProjectParams, RecentProjects,
@@ -20,7 +22,8 @@ use qs_workbench::{
 
 use crate::features::Commands;
 use crate::game_guide::{Guide, GuideAction};
-use crate::new_project::NewProject;
+use crate::game_question::GameQuestion;
+use crate::new_project::{NewProject, NewProjectAction};
 use crate::project::ProblemFilter;
 use crate::shell::{ShellError, Workspace};
 use crate::strings::Text;
@@ -46,6 +49,8 @@ pub(crate) struct ProjectFeature {
     guide_files: Option<GameFiles>,
     /// The New Project dialog (L-28).
     new_project: NewProject,
+    /// The question asked when a project opens whose modules' games are guessed (L-182).
+    pub(crate) game_question: GameQuestion,
     /// What Play would read the game from, for the Welcome page, with the game folder chosen
     /// when it was looked for; `None` before the first look.
     found: Option<(Option<PathBuf>, GameFiles)>,
@@ -109,17 +114,85 @@ impl ProjectFeature {
     /// holds deciding which is chosen to begin with.
     pub(crate) fn ask_new_project(&mut self, commands: &Commands<'_>) {
         let starters = commands.session().context().preview.starters();
-        self.new_project.open(starters);
+        self.new_project.open(starters, Self::installs(commands));
     }
 
-    /// The New Project dialog while it is shown: Choose Folder makes the project.
+    /// The install each title plays from (PRJ-3.14): the folder chosen for it, else the first
+    /// install of it found.
+    fn installs(commands: &Commands<'_>) -> Installs {
+        let preview = &commands.session().context().preview;
+        let of = |title: Title| {
+            preview
+                .game_folder(title)
+                .map(Path::to_path_buf)
+                .or_else(|| {
+                    title
+                        .find_installs()
+                        .into_iter()
+                        .next()
+                        .map(|install| install.root)
+                })
+        };
+        Installs {
+            quake: of(Title::Quake),
+            hexen2: of(Title::Hexen2),
+        }
+    }
+
+    /// The New Project dialog while it is shown: Choose Folder makes the project, and Change
+    /// or Choose under a game chooses its title's install (PRJ-3.14).
     pub(crate) fn new_project_dialog(
+        &mut self,
+        commands: &mut Commands<'_>,
+        settings_file: Option<&Path>,
+        (ctx, theme): (&egui::Context, &Theme),
+    ) {
+        match self.new_project.show(ctx, theme) {
+            Some(NewProjectAction::Make(template)) => self.new_project(commands, template),
+            Some(NewProjectAction::ChooseInstall(title)) => {
+                let picked = rfd::FileDialog::new()
+                    .set_title(match title {
+                        Title::Quake => Text::ChooseGameTitle.get(),
+                        Title::Hexen2 => Text::ChooseHexen2Title.get(),
+                    })
+                    .pick_folder();
+                if let Some(path) = picked {
+                    let _: Option<GameFiles> =
+                        Self::choose_game_folder(commands, settings_file, &path, Some(title));
+                    self.new_project.set_installs(Self::installs(commands));
+                }
+            }
+            Some(NewProjectAction::Close) | None => {}
+        }
+    }
+
+    /// Whether `root` is another project than the one noted last: one that opened since.
+    pub(crate) fn is_new(&self, root: &Path) -> bool {
+        self.seen_root.as_deref() != Some(root)
+    }
+
+    /// Draws the question about the games of the project just opened while it is still the one
+    /// open, and writes the answer into its quakec.toml (`project.state_games`), saying on the
+    /// toolbar why when it could not.
+    pub(crate) fn game_question(
         &mut self,
         commands: &mut Commands<'_>,
         (ctx, theme): (&egui::Context, &Theme),
     ) {
-        if let Some(template) = self.new_project.show(ctx, theme) {
-            self.new_project(commands, template);
+        self.game_question
+            .follow(commands.session().context().workbench.root());
+        let Some(games) = self.game_question.show(ctx, theme) else {
+            return;
+        };
+        let written = serde_json::to_value(StateGamesParams { games })
+            .map_err(|error| error.to_string())
+            .and_then(|params| {
+                commands
+                    .execute(STATE_GAMES, params)
+                    .map_err(|error| error.to_string())
+            });
+        if let Err(error) = written {
+            commands.set_notice(Some(error));
         }
     }
 
@@ -150,20 +223,10 @@ impl ProjectFeature {
     }
 
     /// Exports the open project for players (`project.export`, P4-28), checked against the game
-    /// folder Play reads (the first install found when none was chosen); the status bar says
-    /// where the zip is or why there is none.
+    /// folder Play reads for the exported modules' game (the first install found when none was
+    /// chosen); the status bar says where the zip is or why there is none.
     pub(crate) fn export(&mut self, commands: &mut Commands<'_>) {
-        let game = commands
-            .session()
-            .context()
-            .preview
-            .game_folder()
-            .map(Path::to_path_buf);
-        let params = ExportParams {
-            game,
-            ..ExportParams::default()
-        };
-        let exported = serde_json::to_value(params)
+        let exported = serde_json::to_value(ExportParams::default())
             .map_err(|error| error.to_string())
             .and_then(|params| {
                 commands
@@ -190,20 +253,6 @@ impl ProjectFeature {
         }
         self.seen_root.clone_from(&root);
         root
-    }
-
-    /// Chooses again the module Play builds and runs that the project at `root` keeps in its
-    /// settings (L-152); a module it no longer has is left unchosen.
-    pub(crate) fn choose_kept_module(commands: &mut Commands<'_>, root: &Path) {
-        let kept = SettingsFile::load(&project_settings_path(root))
-            .map_err(|error| tracing::warn!(%error, "the project's settings were not read"))
-            .ok()
-            .and_then(|settings| settings.game.module);
-        if let Some(module) = kept {
-            let module = Some(module);
-            let _: Option<Option<String>> =
-                commands.run(CHOOSE_MODULE, &ChooseModuleParams { module });
-        }
     }
 
     /// Chooses `module` as the one Play builds and runs, and keeps it in the settings of the
@@ -247,26 +296,34 @@ impl ProjectFeature {
         }
     }
 
-    /// Chooses `path` as the game folder, read in place (`preview.choose_game`), and keeps it
-    /// in the settings file when it plays, so the next start finds it (P3-44).
+    /// Chooses `path` as the install of `title`, else of the title it holds (PRJ-3.14), read in
+    /// place (`preview.choose_game`), and keeps it in the settings file when it plays, so the
+    /// next start finds it (P3-44).
     pub(crate) fn choose_game_folder(
         commands: &mut Commands<'_>,
         settings_file: Option<&Path>,
         path: &Path,
+        title: Option<Title>,
     ) -> Option<GameFiles> {
+        let title = title.unwrap_or_else(|| qs_workbench::Preview::title_of_folder(path));
         let chosen: Option<GameFiles> = commands.run(
             CHOOSE_GAME,
             &ChooseGameParams {
                 path: path.to_path_buf(),
+                title: Some(title),
             },
         );
         if chosen.as_ref().is_some_and(|files| files.state.plays()) {
             commands.set_notice(None);
             if let Some(file) = settings_file {
                 let value = serde_json::to_value(path).ok();
-                let saved = SettingsStore::open(file.to_path_buf(), None).and_then(|mut store| {
-                    store.put(SettingsScope::User, Setting::GameFolder, value)
-                });
+                // PRJ-3.14: kept as the install of the title it was chosen for.
+                let setting = match title {
+                    Title::Quake => Setting::GameFolder,
+                    Title::Hexen2 => Setting::Hexen2Folder,
+                };
+                let saved = SettingsStore::open(file.to_path_buf(), None)
+                    .and_then(|mut store| store.put(SettingsScope::User, setting, value));
                 if let Err(error) = saved {
                     tracing::warn!(%error, "the game folder was not saved");
                 }
@@ -303,8 +360,11 @@ impl ProjectFeature {
 
     /// The game folder chosen for Play, if one was.
     fn chosen_game(commands: &Commands<'_>) -> Option<PathBuf> {
-        let preview = &commands.session().context().preview;
-        preview.game_folder().map(Path::to_path_buf)
+        let context = commands.session().context();
+        context
+            .preview
+            .game_folder(context.workbench.played_game().flavour().title())
+            .map(Path::to_path_buf)
     }
 
     /// What Play would read the game from, for the Welcome page. Once the game was looked for
@@ -343,7 +403,7 @@ impl ProjectFeature {
                     .set_title(Text::ChooseGameTitle.get())
                     .pick_folder();
                 if let Some(path) = picked {
-                    let chosen = Self::choose_game_folder(commands, settings_file, &path);
+                    let chosen = Self::choose_game_folder(commands, settings_file, &path, None);
                     if chosen.is_some() {
                         self.guide_files = chosen;
                     }

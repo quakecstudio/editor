@@ -97,6 +97,7 @@ fn the_full_profile_makes_a_map_that_plays() {
             host: None,
             app: Path::new("/nowhere/app").to_path_buf(),
             game: Some(nowhere),
+            hexen2_game: None,
             extra: Vec::new(),
         }),
     };

@@ -1315,7 +1315,7 @@ fn only_version_7_layouts_have_the_fte_header() {
     }
 }
 
-// spec PRJ-2.20: each game's name in quakec.toml reads back as that game, and no other text does
+// spec PRJ-2.24: each game's name in quakec.toml reads back as that game, and no other text does
 #[test]
 fn each_game_is_named() {
     assert_eq!(Game::NAMES, ["quake", "quakeworld", "hexen2"]);
@@ -1331,7 +1331,7 @@ fn each_game_is_named() {
     );
 }
 
-// spec PRJ-3.9, PROGS-3.2, QW-1.2, H2-1.1: a program's game is the one whose definitions its
+// spec PRJ-3.15, PROGS-3.2, QW-1.2, H2-1.1: a program's game is the one whose definitions its
 // header CRC names, none for another CRC or bytes too short for a header
 #[test]
 fn a_programs_game_is_its_header_crcs() {

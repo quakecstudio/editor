@@ -103,7 +103,7 @@ const VECTOR_SLOTS: usize = 3;
 
 impl VmRunParams {
     /// Runs `params.function` in the program `bytes`, read from `progs` as a program of `game`
-    /// (PRJ-3.9).
+    /// (PRJ-3.15).
     ///
     /// # Errors
     ///
@@ -195,7 +195,12 @@ impl<C: HasWorkbench + 'static> Command<C> for VmRunCommand {
     type Error = VmRunError;
 
     fn run(&self, context: &mut C, params: VmRunParams) -> Result<Outcome<VmRun, C>, VmRunError> {
-        let modules = context.workbench().build().map_err(VmRunError::Build)?;
+        // PRJ-3.13: the module Play plays, built alone.
+        let workbench = context.workbench();
+        let played = workbench.played_module();
+        let modules = workbench
+            .build_only(played.as_deref())
+            .map_err(VmRunError::Build)?;
         let built = modules
             .into_iter()
             .find(|module| module.built)

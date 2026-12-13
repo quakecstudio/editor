@@ -131,6 +131,12 @@ pub enum Template {
     Mg3,
     /// The rerelease's QuakeC of Capture the Flag, a mod built on `ctf`.
     Ctf,
+    /// An empty QuakeWorld project: `quakec.toml` naming the game and a `progs.src` that
+    /// writes `qwprogs.dat`, with no code of anyone's (PRJ-2.24).
+    QuakeWorld,
+    /// An empty Hexen II project: `quakec.toml` naming the game and a `progs.src` that writes
+    /// `progs.dat`, with no code of anyone's (PRJ-2.24).
+    Hexen2,
 }
 
 /// The repository of the rerelease's QuakeC.
@@ -160,7 +166,7 @@ pub struct Upstream {
 
 impl Template {
     /// Every template.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Id1,
         Self::Rerelease,
         Self::Hipnotic,
@@ -168,23 +174,42 @@ impl Template {
         Self::Mg1,
         Self::Mg3,
         Self::Ctf,
+        Self::QuakeWorld,
+        Self::Hexen2,
     ];
 
-    /// Where its files come from.
+    /// Where its files come from; none for an empty project.
     #[must_use]
-    pub const fn upstream(self) -> Upstream {
+    pub const fn upstream(self) -> Option<Upstream> {
         match self {
-            Self::Id1 => Upstream {
+            Self::Id1 => Some(Upstream {
                 repository: "id-Software/Quake-Tools",
                 commit: "c0d1b91c74eb654365ac7755bc837e497caaca73",
                 directory: "qcc/v101qc",
-            },
-            Self::Rerelease => Self::rerelease_directory("quakec"),
-            Self::Hipnotic => Self::rerelease_directory("quakec_hipnotic"),
-            Self::Rogue => Self::rerelease_directory("quakec_rogue"),
-            Self::Mg1 => Self::rerelease_directory("quakec_mg1"),
-            Self::Mg3 => Self::rerelease_directory("quakec_mg3"),
-            Self::Ctf => Self::rerelease_directory("quakec_ctf"),
+            }),
+            Self::Rerelease => Some(Self::rerelease_directory("quakec")),
+            Self::Hipnotic => Some(Self::rerelease_directory("quakec_hipnotic")),
+            Self::Rogue => Some(Self::rerelease_directory("quakec_rogue")),
+            Self::Mg1 => Some(Self::rerelease_directory("quakec_mg1")),
+            Self::Mg3 => Some(Self::rerelease_directory("quakec_mg3")),
+            Self::Ctf => Some(Self::rerelease_directory("quakec_ctf")),
+            Self::QuakeWorld | Self::Hexen2 => None,
+        }
+    }
+
+    /// The game its `quakec.toml` names (PRJ-2.24).
+    #[must_use]
+    pub const fn game(self) -> &'static str {
+        match self {
+            Self::Id1
+            | Self::Rerelease
+            | Self::Hipnotic
+            | Self::Rogue
+            | Self::Mg1
+            | Self::Mg3
+            | Self::Ctf => "quake",
+            Self::QuakeWorld => "quakeworld",
+            Self::Hexen2 => "hexen2",
         }
     }
 
@@ -203,7 +228,7 @@ impl Template {
     #[must_use]
     pub const fn base(self) -> Option<&'static str> {
         match self {
-            Self::Id1 | Self::Rerelease => None,
+            Self::Id1 | Self::Rerelease | Self::QuakeWorld | Self::Hexen2 => None,
             Self::Hipnotic => Some("hipnotic"),
             Self::Rogue => Some("rogue"),
             Self::Mg1 => Some("mg1"),
@@ -223,36 +248,41 @@ impl Template {
             Self::Mg1 => files::MG1,
             Self::Mg3 => files::MG3,
             Self::Ctf => files::CTF,
+            Self::QuakeWorld | Self::Hexen2 => &[],
         }
     }
 
-    /// The `quakec.toml` dialect and target.
-    const fn dialect_and_target(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Id1 => ("vanilla", "quake"),
+    /// The `quakec.toml` lines it begins with after its name: its base, dialect and target
+    /// when it has them, and its game (PRJ-2.24).
+    fn project_lines(self) -> String {
+        let base = self
+            .base()
+            .map_or_else(String::new, |base| format!("base = \"{base}\"\n"));
+        let dialect_and_target = match self {
+            Self::Id1 => "dialect = \"vanilla\"\ntarget = \"quake\"\n",
             Self::Rerelease | Self::Hipnotic | Self::Rogue | Self::Mg1 | Self::Mg3 | Self::Ctf => {
-                ("fteqcc", "rerelease")
+                "dialect = \"fteqcc\"\ntarget = \"rerelease\"\n"
             }
-        }
+            Self::QuakeWorld | Self::Hexen2 => "",
+        };
+        format!("{base}{dialect_and_target}game = \"{}\"\n", self.game())
     }
 
-    /// The sample scenario test: full health on the game's own start map, and alive on an
-    /// add-on's, which starts the player as it likes.
-    const fn start_scenario(self) -> &'static str {
-        match self.base() {
+    /// The sample tests, `tests.qc` and `tests/start.scenario`: `anglemod`, which every
+    /// starter's `ai.qc` has but Capture the Flag, which has no monsters, `rint` there; and full
+    /// health on the game's own start map, alive on an add-on's, which starts the player as it
+    /// likes. None for an empty project, which has no code to test.
+    const fn sample_tests(self) -> Option<(&'static str, &'static str)> {
+        let scenario = match self.base() {
             None => START_SCENARIO,
             Some(_) => ADD_ON_START_SCENARIO,
-        }
-    }
-
-    /// The sample unit test: `anglemod`, which every starter's `ai.qc` has but Capture the
-    /// Flag, which has no monsters; `rint` there.
-    const fn tests_qc(self) -> &'static str {
+        };
         match self {
             Self::Id1 | Self::Rerelease | Self::Hipnotic | Self::Rogue | Self::Mg1 | Self::Mg3 => {
-                TESTS_QC
+                Some((TESTS_QC, scenario))
             }
-            Self::Ctf => TESTS_QC_RINT,
+            Self::Ctf => Some((TESTS_QC_RINT, scenario)),
+            Self::QuakeWorld | Self::Hexen2 => None,
         }
     }
 
@@ -260,9 +290,14 @@ impl Template {
     /// compiles it only with `-Fautoproto` (FTE-1.2): Dawn of the Machine's does.
     const fn forward_references(self) -> ForwardReferences {
         match self {
-            Self::Id1 | Self::Rerelease | Self::Hipnotic | Self::Rogue | Self::Mg1 | Self::Ctf => {
-                ForwardReferences::None
-            }
+            Self::Id1
+            | Self::Rerelease
+            | Self::Hipnotic
+            | Self::Rogue
+            | Self::Mg1
+            | Self::Ctf
+            | Self::QuakeWorld
+            | Self::Hexen2 => ForwardReferences::None,
             Self::Mg3 => ForwardReferences::Autoprototyped,
         }
     }
@@ -294,6 +329,8 @@ impl Template {
             Self::Mg1 => "id Software's QuakeC for the Quake rerelease (Dimension of the Machine)",
             Self::Mg3 => "id Software's QuakeC for the Quake rerelease (Dawn of the Machine)",
             Self::Ctf => "id Software's QuakeC for the Quake rerelease (Capture the Flag)",
+            Self::QuakeWorld => "an empty QuakeWorld project",
+            Self::Hexen2 => "an empty Hexen II project",
         }
     }
 
@@ -350,17 +387,25 @@ impl Template {
         let mut files = Vec::new();
         for (path, mut bytes) in fetched {
             if path == "progs.src" {
-                bytes = with_tests(&self.with_pragmas(&bytes));
+                bytes = self.with_pragmas(&bytes);
+                if self.sample_tests().is_some() {
+                    bytes = with_tests(&bytes);
+                }
             }
             write(dir, &path, &bytes, &mut files)?;
         }
-        let (dialect, target) = self.dialect_and_target();
-        let base = self
-            .base()
-            .map_or_else(String::new, |base| format!("base = \"{base}\"\n"));
+        if let Some(output) = self.empty_output() {
+            write(
+                dir,
+                "progs.src",
+                format!("{output}\n").as_bytes(),
+                &mut files,
+            )?;
+        }
         let toml = format!(
-            "[project]\nname = \"{name}\"\n{base}dialect = \"{dialect}\"\ntarget = \"{target}\"\n\n\
-             [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n{MOD_FILES_EXAMPLE}"
+            "[project]\nname = \"{name}\"\n{lines}\n\
+             [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n{MOD_FILES_EXAMPLE}",
+            lines = self.project_lines()
         );
         write(dir, "quakec.toml", toml.as_bytes(), &mut files)?;
         write(
@@ -369,15 +414,14 @@ impl Template {
             b"# The build output and the run roots (ADR-0008).\nbuild/\n",
             &mut files,
         )?;
-        write(dir, "tests.qc", self.tests_qc().as_bytes(), &mut files)?;
-        write(
-            dir,
-            "tests/start.scenario",
-            self.start_scenario().as_bytes(),
-            &mut files,
-        )?;
-        write(dir, "COPYING", COPYING.as_bytes(), &mut files)?;
-        write(dir, "NOTICE.md", self.notice().as_bytes(), &mut files)?;
+        if let Some((tests_qc, scenario)) = self.sample_tests() {
+            write(dir, "tests.qc", tests_qc.as_bytes(), &mut files)?;
+            write(dir, "tests/start.scenario", scenario.as_bytes(), &mut files)?;
+        }
+        if let Some(notice) = self.notice() {
+            write(dir, "COPYING", COPYING.as_bytes(), &mut files)?;
+            write(dir, "NOTICE.md", notice.as_bytes(), &mut files)?;
+        }
         Ok(Created {
             path: dir.to_path_buf(),
             name,
@@ -385,10 +429,27 @@ impl Template {
         })
     }
 
-    /// The notice: where the code came from, its terms, and what the template added.
-    fn notice(self) -> String {
-        let upstream = self.upstream();
-        format!(
+    /// An empty project's `progs.src`'s one line, the program it writes: the file its game's
+    /// server loads first (QW-1.1, H2-1); none for a starter, whose upstream has its own.
+    const fn empty_output(self) -> Option<&'static str> {
+        match self {
+            Self::QuakeWorld => Some("qwprogs.dat"),
+            Self::Hexen2 => Some("progs.dat"),
+            Self::Id1
+            | Self::Rerelease
+            | Self::Hipnotic
+            | Self::Rogue
+            | Self::Mg1
+            | Self::Mg3
+            | Self::Ctf => None,
+        }
+    }
+
+    /// The notice: where the code came from, its terms, and what the template added; none for
+    /// an empty project, which holds no one else's code.
+    fn notice(self) -> Option<String> {
+        let upstream = self.upstream()?;
+        Some(format!(
             "# Notice\n\n\
              This mod starts from {title}, copyright (C) 1996-1997 Id Software, Inc., from\n\
              `{directory}` of https://github.com/{repository} at commit `{commit}`.\n\n\
@@ -407,7 +468,7 @@ impl Template {
             directory = upstream.directory,
             repository = upstream.repository,
             commit = upstream.commit,
-        )
+        ))
     }
 }
 
@@ -490,7 +551,7 @@ impl Default for GitHub {
 
 impl Fetch for GitHub {
     fn get(&self, template: Template, path: &str) -> Result<Vec<u8>, FetchError> {
-        let upstream = template.upstream();
+        let upstream = template.upstream().ok_or(FetchError::NoCopy(template))?;
         let url = format!(
             "https://raw.githubusercontent.com/{}/{}/{}/{path}",
             upstream.repository, upstream.commit, upstream.directory

@@ -28,15 +28,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use qs_commands::{Command, Outcome, Precondition};
-use qs_engine::Flavour;
 use qs_pak::{Pak, PakWriteError, write_pak};
 use qs_vfs::StdFs;
 use qs_vfs::zip::{NewMember, ZipWriteError, write_zip};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::games::GameName;
 use crate::mod_files::{BINDLIST, DESCRIPT_ION, ModFileTexts};
-use crate::{HasWorkbench, Workbench, WorkbenchError};
+use crate::preview::{HasPreview, Installs};
+use crate::{Workbench, WorkbenchError};
 
 /// The id of `project.export`.
 pub const PROJECT_EXPORT: &str = "project.export";
@@ -66,9 +67,10 @@ pub struct ExportParams {
     /// Where to write the zip; `build/<mod>.zip` in the project when absent.
     #[serde(default)]
     pub out: Option<PathBuf>,
-    /// The Quake folder whose `id1` (and `rerelease/id1`) the export is checked against, so
-    /// that nothing of id's is shipped; the IDE passes the one Play uses. When absent, the
-    /// first install found (FS-6) is used, as Play uses it.
+    /// The game folder whose base folders (`id1`, `rerelease/id1`, `data1`) the export is
+    /// checked against, so that nothing of id's or Raven's is shipped. When absent, the folder
+    /// Play uses for the exported modules' game (PRJ-3.14), else the first install of it found
+    /// (FS-6).
     #[serde(default)]
     pub game: Option<PathBuf>,
     /// The module whose program goes in where several modules build a file of the same name,
@@ -78,42 +80,23 @@ pub struct ExportParams {
     pub module: Option<String>,
 }
 
-/// The game a mod needs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum GameNeeded {
-    /// The original game (1996): `id1/pak0.pak` and `id1/pak1.pak`.
-    Original,
-    /// The 2021 rerelease.
-    Rerelease,
-    /// Hexen II: `data1/pak0.pak` and `data1/pak1.pak` (H2-8.1).
-    Hexen2,
-}
-
-impl GameNeeded {
-    /// What the README calls the game.
+impl GameName {
+    /// What the README says the mod needs.
     const fn described(self) -> &'static str {
         match self {
-            Self::Original => {
-                "the original Quake (1996), registered: id1/pak0.pak and id1/pak1.pak"
+            Self::Quake => "the original Quake (1996), registered: id1/pak0.pak and id1/pak1.pak",
+            Self::QuakeRerelease => "Quake's 2021 rerelease (Quake Enhanced)",
+            Self::QuakeWorld => {
+                "QuakeWorld, over the original Quake's id1/pak0.pak and id1/pak1.pak"
             }
-            Self::Rerelease => "Quake's 2021 rerelease (Quake Enhanced)",
             Self::Hexen2 => "Hexen II: data1/pak0.pak and data1/pak1.pak",
-        }
-    }
-
-    /// The game's name in the README's opening line.
-    const fn title(self) -> &'static str {
-        match self {
-            Self::Original | Self::Rerelease => "Quake",
-            Self::Hexen2 => "Hexen II",
         }
     }
 
     /// Whose game data the mod leaves out: the game's developer's.
     const fn data_owner(self) -> &'static str {
         match self {
-            Self::Original | Self::Rerelease => "id Software",
+            Self::Quake | Self::QuakeRerelease | Self::QuakeWorld => "id Software",
             Self::Hexen2 => "Raven Software",
         }
     }
@@ -126,8 +109,8 @@ pub struct Exported {
     pub path: PathBuf,
     /// The mod folder's name, the zip's top folder.
     pub mod_name: String,
-    /// The game the mod needs.
-    pub game: GameNeeded,
+    /// The game the mod plays (L-182).
+    pub game: GameName,
     /// The modules whose programs are in it, in the order declared.
     pub modules: Vec<String>,
     /// Every member of the zip, in its order.
@@ -204,17 +187,23 @@ struct Piece {
 }
 
 impl<L: qc_project::Loader> Workbench<L> {
-    /// Builds the open project and exports it as [`ExportParams`] asks.
+    /// Builds the open project and exports it as [`ExportParams`] asks, checked against the
+    /// game folder `params` names, else the one of `installs` for the exported modules' game
+    /// (PRJ-3.14).
     ///
     /// # Errors
     ///
     /// [`ExportError`]: no project, a module that does not build, id's data among the files, or
     /// a file that cannot be read or written.
-    pub fn export(&mut self, params: &ExportParams) -> Result<Exported, ExportError> {
+    pub fn export(
+        &mut self,
+        params: &ExportParams,
+        installs: &Installs,
+    ) -> Result<Exported, ExportError> {
         if let Some(name) = &params.module {
             self.known_module(name).map_err(ExportError::Workbench)?;
         }
-        // PRJ-3.12: the modules exported, built alone, so an alternative left out neither
+        // PRJ-3.16: the modules exported, built alone, so an alternative left out neither
         // writes over their programs nor stops the export.
         let modules = self.exported_modules(params.module.as_deref());
         let built = self
@@ -275,17 +264,12 @@ impl<L: qc_project::Loader> Workbench<L> {
                 });
             }
         }
-        // PRJ-3.12: the game of the programs exported, not of an alternative left out.
-        let flavour = self.flavour_where(|module| modules.iter().any(|name| name == module.name));
-        let game = match flavour {
-            Flavour::Rerelease => GameNeeded::Rerelease,
-            Flavour::Original => GameNeeded::Original,
-            Flavour::Hexen2 => GameNeeded::Hexen2,
-        };
+        // PRJ-3.16: the game of the programs exported, not of an alternative left out.
+        let game = self.game_where(|module| modules.iter().any(|name| name == module.name));
         let assets = collect_assets(&root)?;
         let notices = collect_notices(&root)?;
-        let title = flavour.title();
-        let install = match &params.game {
+        let title = game.flavour().title();
+        let install = match params.game.as_deref().or_else(|| installs.of(title)) {
             Some(folder) => title.examine_folder(folder),
             None => title.find_installs().into_iter().next(),
         };
@@ -346,13 +330,9 @@ impl<L: qc_project::Loader> Workbench<L> {
 
     /// The modules `project.export` takes, in the order declared: of modules whose programs
     /// have the same file name, the one called `named`, else the one chosen for Play while the
-    /// project has it, else the first (PRJ-3.12).
+    /// project has it, else the first (PRJ-3.16).
     fn exported_modules(&mut self, named: Option<&str>) -> Vec<String> {
-        let preferred = named.map(str::to_owned).or_else(|| {
-            self.module
-                .clone()
-                .filter(|name| self.known_module(name).is_ok())
-        });
+        let preferred = named.map(str::to_owned).or_else(|| self.played_module());
         let mut taken: Vec<(usize, std::ffi::OsString, String)> = Vec::new();
         for (index, module) in self.host.project_modules().iter().enumerate() {
             let file = module.output.file_name().unwrap_or_default().to_owned();
@@ -533,34 +513,40 @@ const MISSION_PACK_OPTIONS: [&str; 2] = ["hipnotic", "rogue"];
 
 /// The README of the mod `mod_name`, which needs `game` and the add-on `base` when it is
 /// built on one, holding `pieces`.
-fn readme(mod_name: &str, game: GameNeeded, base: Option<&str>, pieces: &[Piece]) -> String {
+fn readme(mod_name: &str, game: GameName, base: Option<&str>, pieces: &[Piece]) -> String {
     let install = match (base, game) {
-        (Some(base), GameNeeded::Hexen2) => format!(
+        (Some(base), GameName::Hexen2) => format!(
             "1. Unzip this archive into your Hexen II folder, the one that holds data1 and\n   \
              {base}, so that {mod_name} sits beside them.\n\
              2. Start a Hexen II engine with {base} and then -game {mod_name}.\n"
         ),
-        (Some(base), GameNeeded::Original | GameNeeded::Rerelease) => format!(
+        (Some(base), GameName::Quake | GameName::QuakeRerelease | GameName::QuakeWorld) => format!(
             "1. Unzip this archive into the folder of your Quake install that holds {base},\n   \
              so that {mod_name} sits beside it and id1.\n\
              2. Start an engine with both.{}",
             built_on(mod_name, base)
         ),
         (None, game) => match game {
-            GameNeeded::Original => format!(
+            GameName::Quake => format!(
                 "1. Unzip this archive into your Quake folder, the one that holds id1, so that\n   \
              {mod_name} sits beside id1.\n\
              2. Start a Quake engine with -game {mod_name}, for example:\n   \
              quakespasm -game {mod_name}\n   ironwail -game {mod_name}\n   \
              vkquake -game {mod_name}\n"
             ),
-            GameNeeded::Rerelease => format!(
+            GameName::QuakeRerelease => format!(
                 "1. Unzip this archive into the rerelease folder of your Quake install, the\n   \
              one that holds the rerelease's id1, so that {mod_name} sits beside it.\n\
              2. Start an engine that plays the rerelease with -game {mod_name}, for example:\n   \
              ironwail -game {mod_name}\n   vkquake -game {mod_name}\n"
             ),
-            GameNeeded::Hexen2 => format!(
+            GameName::QuakeWorld => format!(
+                "1. Unzip this archive into your Quake folder, the one that holds id1, so that\n   \
+             {mod_name} sits beside id1.\n\
+             2. Start a QuakeWorld server and client with -game {mod_name}, for example:\n   \
+             mvdsv -game {mod_name}\n   fteqw -game {mod_name}\n"
+            ),
+            GameName::Hexen2 => format!(
                 "1. Unzip this archive into your Hexen II folder, the one that holds data1, so\n   \
              that {mod_name} sits beside data1.\n\
              2. Start a Hexen II engine with -game {mod_name}, for example:\n   \
@@ -574,7 +560,7 @@ fn readme(mod_name: &str, game: GameNeeded, base: Option<&str>, pieces: &[Piece]
          It needs {}{needs}. It does not include any of {}'s game data: you need your\n\
          own copy of the game.\n\nInstalling\n----------\n\n{install}\nContents\n--------\n\n",
         "=".repeat(mod_name.chars().count()),
-        game.title(),
+        game.label(),
         game.described(),
         game.data_owner()
     );
@@ -672,7 +658,7 @@ impl IdFiles {
 /// `project.export`.
 pub(crate) struct ExportProject;
 
-impl<C: HasWorkbench + 'static> Command<C> for ExportProject {
+impl<C: HasPreview + 'static> Command<C> for ExportProject {
     const ID: &'static str = PROJECT_EXPORT;
     const SUMMARY: &'static str = "Builds the open project and exports it as a zip players \
         install: its programs, its own assets (optionally in pak0.pak), a README and its \
@@ -687,9 +673,10 @@ impl<C: HasWorkbench + 'static> Command<C> for ExportProject {
         context: &mut C,
         params: ExportParams,
     ) -> Result<Outcome<Exported, C>, ExportError> {
-        context
-            .workbench()
-            .export(&params)
+        let (workbench, preview) = context.workbench_and_preview();
+        let installs = preview.installs();
+        workbench
+            .export(&params, &installs)
             .map(Outcome::outside_history)
     }
 }

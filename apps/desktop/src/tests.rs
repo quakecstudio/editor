@@ -1553,7 +1553,11 @@ fn the_chosen_game_folder_is_kept_for_the_next_start() {
     let mut next = App::checked_on_the_frame(&ctx, None).unwrap();
     next.shell_mut().set_settings_file(settings.clone());
     assert_eq!(
-        next.shell().session().context().preview.game_folder(),
+        next.shell()
+            .session()
+            .context()
+            .preview
+            .game_folder(qs_install::Title::Quake),
         Some(game.as_path())
     );
 
@@ -1561,7 +1565,12 @@ fn the_chosen_game_folder_is_kept_for_the_next_start() {
     let mut after = App::checked_on_the_frame(&ctx, None).unwrap();
     after.shell_mut().set_settings_file(settings);
     assert_eq!(
-        after.shell().session().context().preview.game_folder(),
+        after
+            .shell()
+            .session()
+            .context()
+            .preview
+            .game_folder(qs_install::Title::Quake),
         None,
         "a vanished folder is not used"
     );
@@ -6850,6 +6859,27 @@ fn new_project_is_asked_for_in_one_dialog() {
     );
 }
 
+// spec PRJ-3.14: New Project names the install each game plays from: the folder chosen for its
+// title
+#[test]
+fn new_project_names_the_install_chosen() {
+    let dir = TempDir::new("new-project-install");
+    let folder = game_folder(&dir);
+    let mut harness = accessible();
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    assert!(shell.choose_game_folder(&folder).unwrap().state.plays());
+    harness.run();
+    harness
+        .get_all_by_label(Text::NewProjectMenu.get())
+        .next()
+        .unwrap()
+        .click();
+    harness.run();
+    harness.run();
+    let plays_from = format!("{} {}", Text::PlaysFrom.get(), folder.display());
+    assert_eq!(harness.get_all_by_label(&plays_from).count(), 3);
+}
+
 // No spec statement: L-28, the File menu has one New Project item, which names no template,
 // and choosing it shows the dialog
 #[test]
@@ -6920,12 +6950,10 @@ fn a_random_map_is_made_from_the_menu_and_the_map_tab() {
     app.shell.open_project(&project).unwrap();
     // A machine with the game installed where the app looks has one: only without it is
     // this the case of no game.
-    if app
-        .shell
-        .session()
-        .context()
+    let context = app.shell.session().context();
+    if context
         .preview
-        .game_base_path()
+        .game_base_path(context.workbench.played_game())
         .is_none()
     {
         app.shell.new_random_map();
@@ -7974,4 +8002,135 @@ fn the_palette_offers_the_lines_values() {
         .query_all_by_label("floor")
         .next()
         .unwrap();
+}
+
+// spec PRJ-2.23: a project the user opens whose quakec.toml does not say its game asks, the
+// guess chosen, and Save writes the answer into a new quakec.toml; the question is not asked
+// again, nor for a project the agent or MCP opens
+#[test]
+fn opening_a_bare_project_asks_its_game_and_saves_it() {
+    let opened_by_command = keep_copy("game-asked-command");
+    let mut harness = accessible();
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell
+        .execute("project.open", json!({ "path": opened_by_command }))
+        .unwrap();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label(Text::GameQuestionHeading.get())
+            .is_none()
+    );
+
+    let dir = keep_copy("game-asked");
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell.open_paths([dir.clone()]);
+    harness.run();
+    harness.get_by_label(Text::GameQuestionHeading.get());
+    harness.get_by_label(Text::GameQuestionSave.get()).click();
+    harness.run();
+    let manifest = fs::read_to_string(dir.join("quakec.toml")).unwrap();
+    assert!(manifest.contains("game = \"quake\""), "{manifest}");
+    assert!(
+        harness
+            .query_by_label(Text::GameQuestionHeading.get())
+            .is_none()
+    );
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    let info = shell.execute("project.info", json!({})).unwrap();
+    assert_eq!(
+        info.pointer("/modules/0/game_from"),
+        Some(&json!("written")),
+        "{info}"
+    );
+    shell.open_paths([dir.join("world.qc")]);
+    harness.run();
+    assert!(
+        harness
+            .query_by_label(Text::GameQuestionHeading.get())
+            .is_none()
+    );
+    let _gone = fs::remove_dir_all(dir);
+    let _gone = fs::remove_dir_all(opened_by_command);
+}
+
+// No spec statement: L-182, an answer that cannot be written is said on the toolbar, not as
+// a project that did not open, and the project stays open
+#[test]
+fn an_answer_not_written_is_said_on_the_toolbar() {
+    let dir = keep_copy("game-not-written");
+    let manifest = dir.join("quakec.toml");
+    fs::write(
+        &manifest,
+        "[[module]]\nname = \"ssqc\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
+    )
+    .unwrap();
+    let mut read_only = fs::metadata(&manifest).unwrap().permissions();
+    read_only.set_readonly(true);
+    fs::set_permissions(&manifest, read_only).unwrap();
+    let mut harness = accessible();
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell.open_paths([dir.clone()]);
+    harness.run();
+    harness.get_by_label(Text::GameQuestionSave.get()).click();
+    harness.run();
+    assert_eq!(
+        harness
+            .query_all_by_label_contains("cannot be written")
+            .count(),
+        1,
+        "the toolbar says why"
+    );
+    let shell = harness.state().as_ref().unwrap().shell();
+    assert_eq!(
+        shell.session().context().workbench.root(),
+        Some(dir.as_path())
+    );
+    let mut writable = fs::metadata(&manifest).unwrap().permissions();
+    #[expect(
+        clippy::permissions_set_readonly_false,
+        reason = "test code: the file is made writable again only to delete it"
+    )]
+    writable.set_readonly(false);
+    fs::set_permissions(&manifest, writable).unwrap();
+    let _gone = fs::remove_dir_all(dir);
+}
+
+// No spec statement: L-182, the toolbar's module picker names each module with the game it
+// plays and says when that game is a guess; picking one chooses it for Play
+#[test]
+fn the_module_picker_names_each_modules_game() {
+    let dir = keep_copy("module-games");
+    fs::write(
+        dir.join("quakec.toml"),
+        "[[module]]\nname = \"lan\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\n\
+         [[module]]\nname = \"net\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+         game = \"quakeworld\"\n",
+    )
+    .unwrap();
+    let mut harness = accessible();
+    let shell = &mut harness.state_mut().as_mut().unwrap().shell;
+    shell
+        .execute("project.open", json!({ "path": dir }))
+        .unwrap();
+    harness.run();
+    harness.get_by_label(Text::PlayModule.get()).click();
+    harness.run();
+    harness.get_by_label("lan - Quake (guessed)");
+    harness.get_by_label("net - QuakeWorld").click();
+    harness.run();
+    let shell = &harness.state().as_ref().unwrap().shell;
+    assert_eq!(shell.session().context().workbench.module(), Some("net"));
+    harness.get_by_label(Text::PlayModule.get()).click();
+    harness.run();
+    let selected = |label: &str| {
+        harness
+            .get_all_by_label(label)
+            .filter(|node| node.accesskit_node().role() != Role::ComboBox)
+            .map(|node| node.accesskit_node().toggled())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected("net - QuakeWorld"), [Some(Toggled::True)]);
+    assert_eq!(selected("lan - Quake (guessed)"), [Some(Toggled::False)]);
+    let _gone = fs::remove_dir_all(dir);
 }

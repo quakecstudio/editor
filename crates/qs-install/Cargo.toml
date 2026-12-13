@@ -12,6 +12,8 @@ publish.workspace = true
 qs-pak = { workspace = true }
 qs-paths = { workspace = true }
 qs-vfs = { workspace = true }
+schemars = { workspace = true, features = ["derive", "std"] }
+serde = { workspace = true, features = ["derive", "std"] }
 serde_json = { workspace = true, features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]

@@ -4,10 +4,12 @@
 //! single player, coop or deathmatch, the players on this computer and the bots, which
 //! `preview.play` and `map.play_from_here` are given. Each choice is picked from a list
 //! (`docs/design/usability.md`), and the button names the game it plays. With several modules,
-//! the module Play builds and runs is picked beside them (L-152).
+//! the module Play builds and runs is picked beside them (L-152), each named with its game
+//! (L-182).
 
 use eframe::egui::{self, RichText, Ui};
 use qs_workbench::engine::BotSkillParam;
+use qs_workbench::games::ModuleGame;
 use qs_workbench::{GameMode, GameOptions, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD};
 
 use crate::strings::{Text, game_mode, play_plan, play_summary};
@@ -28,31 +30,31 @@ const SKILLS: [(BotSkillParam, Text); 4] = [
 
 impl Theme {
     /// The module Play builds and runs, picked from the project's `modules` when it has more
-    /// than one (L-152): `chosen`, else the first, which Play builds first. The module picked,
-    /// when another was.
+    /// than one (L-152), each named with the game it plays and whether that is a guess (L-182):
+    /// `played`, else the first, which Play builds first. The module picked, when another was.
     pub(crate) fn module_choice(
         &self,
         ui: &mut Ui,
-        modules: &[String],
-        chosen: Option<&str>,
+        modules: &[ModuleGame],
+        played: Option<&str>,
     ) -> Option<String> {
         if modules.len() < 2 {
             return None;
         }
-        let shown = chosen
-            .or_else(|| modules.first().map(String::as_str))
-            .unwrap_or_default();
+        let shown = played
+            .and_then(|name| modules.iter().find(|module| module.name == name))
+            .or_else(|| modules.first())?;
         let mut picked = None;
         let choice = egui::ComboBox::from_id_salt(Text::PlayModule.get())
-            .selected_text(RichText::new(shown).small())
+            .selected_text(RichText::new(shown.label()).small())
             .show_ui(ui, |ui| {
                 for module in modules {
                     if ui
-                        .selectable_label(module == shown, module.as_str())
+                        .selectable_label(module == shown, module.label())
                         .clicked()
                         && module != shown
                     {
-                        picked = Some(module.clone());
+                        picked = Some(module.name.clone());
                     }
                 }
             });

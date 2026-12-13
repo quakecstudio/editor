@@ -171,7 +171,9 @@ impl MapFeature {
         if path == self.map_opened {
             // The world named other WADs, or another game was chosen (P6-10).
             let context = commands.session().context();
-            let chosen = context.preview.game_folder();
+            let chosen = context
+                .preview
+                .game_folder(context.preview.title(context.workbench.played_game()));
             if context
                 .workbench
                 .map()
@@ -205,12 +207,16 @@ impl MapFeature {
         let Some(document) = context.workbench.map() else {
             return;
         };
-        let game = context.preview.game_base_path();
+        let game = context
+            .preview
+            .game_base_path(context.workbench.played_game());
         let sources = TextureSources::load(
             document,
             context.workbench.root(),
             game.as_deref(),
-            context.preview.game_folder(),
+            context
+                .preview
+                .game_folder(context.preview.title(context.workbench.played_game())),
         );
         self.map_editor.set_texture_sources(sources);
         let root = commands
@@ -228,7 +234,9 @@ impl MapFeature {
             commands.attempt(PROJECT_ENTITIES, &EntitiesParams::default());
         let context = commands.session().context();
         let project = context.workbench.root().map(Path::to_path_buf);
-        let game = context.preview.game_base_path();
+        let game = context
+            .preview
+            .game_base_path(context.workbench.played_game());
         match classes {
             Ok(found) => {
                 self.map_editor.set_classes(
@@ -246,11 +254,10 @@ impl MapFeature {
     /// Reads the project's and the game's files a key naming one offers (MAP-8.11), every kind
     /// in one listing, and whether the game's were searched too.
     pub(crate) fn refresh_game_files(&mut self, commands: &mut Commands<'_>) {
-        let searched = if commands
-            .session()
-            .context()
+        let context = commands.session().context();
+        let searched = if context
             .preview
-            .game_base_path()
+            .game_base_path(context.workbench.played_game())
             .is_some()
         {
             Searched::ProjectAndGame

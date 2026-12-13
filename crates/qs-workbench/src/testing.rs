@@ -17,7 +17,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::preview::scenario::{engine_words, play_on_game};
-use crate::preview::{HasPreview, game_base, place_played, place_program, refuse_another_game};
+use crate::preview::{
+    HasPreview, Installs, game_base, place_played, place_program, refuse_another_game,
+};
 use crate::vm_run::VmRunParams;
 use crate::{ModuleBuilt, Workbench, WorkbenchError};
 
@@ -41,6 +43,9 @@ pub struct RunTestsParams {
     /// from (`preview.choose_game`, the settings' `game.folder`), else the first install found.
     #[serde(default)]
     pub game: Option<PathBuf>,
+    /// The module whose program is tested (PRJ-3.13); when absent, the one Play plays.
+    #[serde(default)]
+    pub module: Option<String>,
 }
 
 /// What kind of test one is.
@@ -230,25 +235,40 @@ pub(crate) fn scenario_verdict(report: &Report) -> (Verdict, Option<String>) {
 
 impl<L: Loader> Workbench<L> {
     /// Builds the open project once and runs its tests, unit tests then scenario tests, those
-    /// `params` keeps (QCT-1 to QCT-4).
+    /// `params` keeps (QCT-1 to QCT-4), the scenarios over the game folder `params` names, else
+    /// the one of `installs` for the tested module's game (PRJ-3.14).
     ///
     /// # Errors
     ///
     /// [`TestRunError`] when no project is open, no module builds, or the program does not
     /// read; a test that fails is answered in the run, not an error.
-    pub(crate) fn run_tests(&mut self, params: &RunTestsParams) -> Result<TestRun, TestRunError> {
+    pub(crate) fn run_tests(
+        &mut self,
+        params: &RunTestsParams,
+        installs: &Installs,
+    ) -> Result<TestRun, TestRunError> {
         let root = self
             .root()
             .map(Path::to_path_buf)
             .ok_or(TestRunError::Build(WorkbenchError::NoProject))?;
-        let modules = self.build().map_err(TestRunError::Build)?;
+        // PRJ-3.13: the module named, else the one Play plays, built alone.
+        let played = match &params.module {
+            Some(name) => {
+                self.known_module(name).map_err(TestRunError::Build)?;
+                Some(name.clone())
+            }
+            None => self.played_module(),
+        };
+        let modules = self
+            .build_only(played.as_deref())
+            .map_err(TestRunError::Build)?;
         let Some(built) = modules.iter().find(|module| module.built) else {
             return Err(TestRunError::NothingBuilt(modules));
         };
         let progs = built.output.clone();
         let bytes = std::fs::read(&progs)
             .map_err(|e| TestRunError::Progs(format!("{}: {e}", progs.display())))?;
-        // PRJ-3.9, PRJ-3.10: the program read as its module's game, never as another's.
+        // PRJ-3.15, PRJ-3.10: the program read as its module's game, never as another's.
         let game = self.module_game(&built.name);
         refuse_another_game(&progs, game).map_err(|e| TestRunError::Progs(e.to_string()))?;
         let program = Progs::read_with(&bytes, ReadOptions::of(game))
@@ -265,9 +285,13 @@ impl<L: Loader> Workbench<L> {
             .collect();
         if !scenarios.is_empty() {
             let played = built.name.clone();
+            let flavour = self.flavour_where(|module| module.name == played);
             let game = PlayedOver {
-                folder: params.game.as_deref(),
-                flavour: self.flavour_where(|module| module.name == played),
+                folder: params
+                    .game
+                    .as_deref()
+                    .or_else(|| installs.of(flavour.title())),
+                flavour,
                 game,
                 built_on: self.host.project_base().map(str::to_owned),
                 mod_name: self
@@ -289,7 +313,7 @@ struct PlayedOver<'a> {
     folder: Option<&'a Path>,
     /// The install the project is played over.
     flavour: Flavour,
-    /// The game the project is for (PRJ-3.9).
+    /// The game the project is for (PRJ-3.15).
     game: Game,
     /// The add-on of the game the project is built on (PRJ-2.13).
     built_on: Option<String>,
@@ -374,14 +398,12 @@ impl<C: HasPreview + 'static> Command<C> for RunTests {
         params: RunTestsParams,
     ) -> Result<Outcome<TestRun, C>, TestRunError> {
         let (workbench, preview) = context.workbench_and_preview();
-        // L-161: the game Play reads from, so a test and Play agree on the game.
-        let params = RunTestsParams {
-            game: params
-                .game
-                .or_else(|| preview.game_folder().map(Path::to_path_buf)),
-            ..params
-        };
-        Ok(Outcome::outside_history(workbench.run_tests(&params)?))
+        // L-161, PRJ-3.14: the folder Play reads the tested module's game from, so a test and
+        // Play agree on the game.
+        let installs = preview.installs();
+        Ok(Outcome::outside_history(
+            workbench.run_tests(&params, &installs)?,
+        ))
     }
 }
 

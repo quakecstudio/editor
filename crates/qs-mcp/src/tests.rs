@@ -318,6 +318,7 @@ fn choosing_a_game_needs_only_a_read_root() {
                         host: None,
                         app: PathBuf::from("/nowhere/app"),
                         game: None,
+                        hexen2_game: None,
                         extra: Vec::new(),
                     }),
                 },
@@ -574,6 +575,7 @@ fn map_server(name: &str, read_only: bool) -> (Server, PathBuf) {
                     host: None,
                     app: PathBuf::from("/nowhere/app"),
                     game: None,
+                    hexen2_game: None,
                     extra: Vec::new(),
                 }),
             };

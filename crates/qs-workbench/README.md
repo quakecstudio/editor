@@ -12,7 +12,9 @@ Problems panels list, the commands that open a project or a file, `project.open`
   refuses when KEX cannot load it; otherwise it implements a plan requirement, not engine
   behaviour. A diagnostic's line counts LF bytes only, as the lexer does (QC-1.2). QCT-1 to
   QCT-4 ([`qc-tests.md`](../../docs/spec/qc-tests.md)), a project's tests and `project.test`.
-  PRJ-2.11, how a task runs. FIRE-4 and FIRE-5 ([`fire.md`](../../docs/spec/fire.md)),
+  PRJ-2.11, how a task runs. PRJ-2.23, `project.state_games`, which writes each module's game
+  into `quakec.toml`; PRJ-3.13, the module Play, `project.test`, `scenario.run`, `vm.run` and
+  export play; PRJ-3.14, the install each title plays over. FIRE-4 and FIRE-5 ([`fire.md`](../../docs/spec/fire.md)),
   `map.fire` and `map.logic_issues`: an entity of the open map fired in `qs-sim` and the
   issues only running shows. BALANCE-2 to BALANCE-4 ([`balance.md`](../../docs/spec/balance.md)),
   `map.balance`: the open map's balance sheets on each skill, read from its spawn in `qs-sim`.

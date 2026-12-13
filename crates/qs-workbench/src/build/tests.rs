@@ -707,3 +707,50 @@ fn the_module_chosen_is_the_one_played() {
     workbench.open_project(&other).unwrap();
     assert_eq!(workbench.module(), None, "another project");
 }
+
+// spec PRJ-3.13: opening a project chooses the module its settings keep, which the CLI and MCP
+// open as the app does; a kept name the project lacks is not chosen; with none chosen Play
+// plays the project's default_module, and a module chosen wins over it
+#[test]
+fn the_module_kept_and_the_default_are_played() {
+    let dir = root("kept-module");
+    let settings = qs_settings::project_settings_path(&dir);
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    std::fs::write(&settings, "[game]\nmodule = \"internet\"\n").unwrap();
+    let workbench = two_servers(&dir);
+    assert_eq!(workbench.module(), Some("internet"));
+    assert_eq!(workbench.played_module().as_deref(), Some("internet"));
+    std::fs::write(&settings, "[game]\nmodule = \"wan\"\n").unwrap();
+    let workbench = two_servers(&dir);
+    assert_eq!(workbench.module(), None);
+    assert_eq!(workbench.played_module(), None);
+    std::fs::remove_file(&settings).unwrap();
+    let mut workbench = gmqcc_project(
+        &dir,
+        &[
+            (
+                "quakec.toml",
+                "[project]\ndialect = \"gmqcc\"\ndefault_module = \"internet\"\n\
+                 [[module]]\nname = \"lan\"\nkind = \"ssqc\"\nsrc = \"lan/progs.src\"\n\
+                 output = \"build/lan/progs.dat\"\n\
+                 [[module]]\nname = \"internet\"\nkind = \"ssqc\"\nsrc = \"internet/progs.src\"\n\
+                 output = \"build/internet/progs.dat\"\n",
+            ),
+            ("lan/progs.src", "../progs.dat\n../main.qc\n"),
+            ("internet/progs.src", "../progs.dat\n../main.qc\n"),
+            (
+                "main.qc",
+                "entity self;\nvoid main() {}\nvoid worldspawn() {}\n",
+            ),
+        ],
+    );
+    assert_eq!(workbench.played_module().as_deref(), Some("internet"));
+    workbench.built_program().unwrap();
+    assert!(dir.join("build/internet/progs.dat").exists());
+    assert!(
+        !dir.join("build/lan/progs.dat").exists(),
+        "only the default was built"
+    );
+    workbench.choose_module(Some("lan".to_owned())).unwrap();
+    assert_eq!(workbench.played_module().as_deref(), Some("lan"));
+}

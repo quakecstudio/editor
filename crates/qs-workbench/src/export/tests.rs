@@ -14,8 +14,10 @@ use qs_commands::{Registry, Session};
 use qs_vfs::zip::Zip;
 use serde_json::json;
 
-use super::{ExportError, ExportParams, Exported, GameNeeded, PROJECT_EXPORT};
-use crate::{Config, Workbench, register};
+use super::{ExportError, ExportParams, Exported, PROJECT_EXPORT};
+use crate::games::GameName;
+use crate::map_compile::tests::Context;
+use crate::{Config, Preview, PreviewConfig, Workbench, register, register_preview};
 
 /// A project on disk to export: what it holds beyond its program.
 struct ProjectSpec {
@@ -79,7 +81,7 @@ fn a_rerelease_project_needs_the_rerelease() {
         },
     );
     let exported = export(&root, &ExportParams::default()).unwrap();
-    assert_eq!(exported.game, GameNeeded::Rerelease);
+    assert_eq!(exported.game, GameName::QuakeRerelease);
 }
 
 // spec PRJ-2.13: the export of a mod built on an add-on says it needs the add-on and how an
@@ -125,7 +127,7 @@ fn export(root: &Path, params: &ExportParams) -> Result<Exported, ExportError> {
     workbench
         .open_project(root)
         .map_err(ExportError::Workbench)?;
-    workbench.export(params)
+    workbench.export(params, &crate::Installs::default())
 }
 
 fn member(zip: &[u8], name: &str) -> Option<Vec<u8>> {
@@ -144,7 +146,7 @@ fn an_export_holds_the_mod_folder() {
     let exported = export(&root, &ExportParams::default()).unwrap();
     assert_eq!(exported.path, root.join("build/plainmod.zip"));
     assert_eq!(exported.mod_name, "plainmod");
-    assert_eq!(exported.game, GameNeeded::Original);
+    assert_eq!(exported.game, GameName::Quake);
     assert_eq!(
         exported.files,
         [
@@ -343,21 +345,56 @@ fn a_project_that_does_not_build_is_not_exported() {
     );
 }
 
+/// A session over the project at `root`, open, whose preview plays Quake from `game`.
+fn session_over(root: &Path, game: Option<PathBuf>) -> Session<Context> {
+    let preview = Preview::new(PreviewConfig {
+        host: None,
+        app: PathBuf::from("/nowhere/app"),
+        game,
+        hexen2_game: None,
+        extra: Vec::new(),
+    });
+    let mut registry = Registry::new();
+    register(&mut registry).unwrap();
+    register_preview(&mut registry).unwrap();
+    let mut session = Session::new(
+        Context::new(Workbench::new(FsLoader, Config::default()), preview),
+        registry,
+    );
+    session
+        .execute("project.open", json!({ "path": root }))
+        .unwrap();
+    session
+}
+
 // No spec statement: P4-28: the command answers what the method does, so the palette, the CLI
 // and the agent export the same way
 #[test]
 fn the_command_exports() {
     let root = project("command", &ProjectSpec::default());
-    let mut registry = Registry::new();
-    register(&mut registry).unwrap();
-    let mut session = Session::new(Workbench::new(FsLoader, Config::default()), registry);
-    session
-        .execute("project.open", json!({ "path": root }))
-        .unwrap();
+    let mut session = session_over(&root, None);
     let answer = session.execute(PROJECT_EXPORT, json!({})).unwrap();
     assert_eq!(answer["mod_name"], "commandmod");
-    assert_eq!(answer["game"], "original");
+    assert_eq!(answer["game"], "quake");
     assert!(root.join("build/commandmod.zip").is_file());
+}
+
+// spec PRJ-3.14: with no folder named, the command checks the export against the folder Play
+// uses for the exported modules' game, so id's files there are refused
+#[test]
+fn the_command_checks_against_the_folder_play_uses() {
+    let game = std::env::temp_dir().join(format!("qs-export-played-{}", std::process::id()));
+    let _gone = std::fs::remove_dir_all(&game);
+    std::fs::create_dir_all(game.join("id1")).unwrap();
+    let pak = qs_pak::write_pak(&[("progs/player.mdl", b"IDPO id's player".as_slice())]).unwrap();
+    std::fs::write(game.join("id1/pak0.pak"), pak).unwrap();
+    let mut spec = ProjectSpec::default();
+    spec.files
+        .push(("progs/player.mdl", b"IDPO id's player".to_vec()));
+    let root = project("played-folder", &spec);
+    let mut session = session_over(&root, Some(game));
+    let error = session.execute(PROJECT_EXPORT, json!({})).unwrap_err();
+    assert!(error.to_string().contains("progs/player.mdl in"), "{error}");
 }
 
 // spec MODF-3.2: the export packs the mod's descript.ion and bindlist.lst beside its programs
@@ -396,7 +433,7 @@ fn the_mods_own_files_are_packed_when_given() {
     );
 }
 
-// spec PRJ-3.9: the export of a Hexen II project says it needs Hexen II, and its README says to
+// spec PRJ-3.15: the export of a Hexen II project says it needs Hexen II, and its README says to
 // unzip it beside data1
 #[test]
 fn a_hexen2_project_needs_hexen2() {
@@ -412,7 +449,7 @@ fn a_hexen2_project_needs_hexen2() {
         },
     );
     let exported = export(&root, &ExportParams::default()).unwrap();
-    assert_eq!(exported.game, GameNeeded::Hexen2);
+    assert_eq!(exported.game, GameName::Hexen2);
     let zip = std::fs::read(&exported.path).unwrap();
     let readme = String::from_utf8(member(&zip, "hexen2mod/README.txt").unwrap()).unwrap();
     assert!(
@@ -487,7 +524,7 @@ fn the_zip_is_named_after_the_projects_mod() {
     }
 }
 
-// spec PRJ-3.12: of modules building a file of the same name, the export takes the module its
+// spec PRJ-3.16: of modules building a file of the same name, the export takes the module its
 // `module` names, else the one chosen for Play, else the first declared, and says which; a
 // module the project does not have is refused
 #[test]
@@ -531,14 +568,22 @@ fn alternative_builds_export_the_module_played() {
     workbench
         .choose_module(Some("internet".to_owned()))
         .unwrap();
-    let chosen = workbench.export(&ExportParams::default()).unwrap();
+    let chosen = workbench
+        .export(&ExportParams::default(), &crate::Installs::default())
+        .unwrap();
     assert_eq!(chosen.modules, ["internet"]);
     // The parameter wins over the module chosen for Play.
     let over = ExportParams {
         module: Some("lan".to_owned()),
         ..ExportParams::default()
     };
-    assert_eq!(workbench.export(&over).unwrap().modules, ["lan"]);
+    assert_eq!(
+        workbench
+            .export(&over, &crate::Installs::default())
+            .unwrap()
+            .modules,
+        ["lan"]
+    );
     let unknown = ExportParams {
         module: Some("nope".to_owned()),
         ..ExportParams::default()
@@ -579,7 +624,7 @@ fn built_alone(root: &Path, module: &str) -> Vec<u8> {
     std::fs::read(&built[0].output).unwrap()
 }
 
-// spec PRJ-3.12: modules writing the same output are built alone, so the program exported is
+// spec PRJ-3.16: modules writing the same output are built alone, so the program exported is
 // the module taken's, not the one built last
 #[test]
 fn alternatives_writing_one_output_export_the_module_taken() {
@@ -593,7 +638,7 @@ fn alternatives_writing_one_output_export_the_module_taken() {
     assert_eq!(member(&zip, "alt/progs.dat").unwrap(), lan);
 }
 
-// spec PRJ-3.12: an alternative left out does not stop the export with its errors; the module
+// spec PRJ-3.16: an alternative left out does not stop the export with its errors; the module
 // taken does, and a module the project does not have is refused before anything builds
 #[test]
 fn an_alternative_left_out_does_not_stop_the_export() {
@@ -625,7 +670,7 @@ fn an_alternative_left_out_does_not_stop_the_export() {
     );
 }
 
-// spec PRJ-3.12: a module chosen for Play that the project no longer has is passed over, as
+// spec PRJ-3.16: a module chosen for Play that the project no longer has is passed over, as
 // Play passes it over, and the export goes on with the first
 #[test]
 fn a_play_choice_the_project_lost_is_passed_over() {
@@ -641,11 +686,13 @@ fn a_play_choice_the_project_lost_is_passed_over() {
     .unwrap();
     workbench.open_project(&root).unwrap();
     assert_eq!(workbench.module(), Some("other"));
-    let exported = workbench.export(&ExportParams::default()).unwrap();
+    let exported = workbench
+        .export(&ExportParams::default(), &crate::Installs::default())
+        .unwrap();
     assert_eq!(exported.modules, ["lan"]);
 }
 
-// spec PRJ-3.12: the game the mod needs is the exported modules', not an alternative's left
+// spec PRJ-3.16: the game the mod needs is the exported modules', not an alternative's left
 // out; and the modules are answered in the order declared
 #[test]
 fn the_game_needed_is_the_exported_modules() {
@@ -656,12 +703,30 @@ fn the_game_needed_is_the_exported_modules() {
         "float net_server;\n",
     );
     let first = export(&root, &ExportParams::default()).unwrap();
-    assert_eq!(first.game, GameNeeded::Original);
+    assert_eq!(first.game, GameName::Quake);
     let other = ExportParams {
         module: Some("other".to_owned()),
         ..ExportParams::default()
     };
-    assert_eq!(export(&root, &other).unwrap().game, GameNeeded::Rerelease);
+    assert_eq!(
+        export(&root, &other).unwrap().game,
+        GameName::QuakeRerelease
+    );
+    // L-182: a QuakeWorld build is named QuakeWorld's, not the original game's.
+    let root = alternatives("game-qw", "", "game = \"quakeworld\"\n", "");
+    let qw = ExportParams {
+        module: Some("other".to_owned()),
+        ..ExportParams::default()
+    };
+    let exported = export(&root, &qw).unwrap();
+    assert_eq!(exported.game, GameName::QuakeWorld);
+    let zip = std::fs::read(&exported.path).unwrap();
+    let readme = String::from_utf8(member(&zip, "alt/README.txt").unwrap()).unwrap();
+    assert!(readme.contains("A QuakeWorld mod"), "{readme}");
+    assert!(
+        readme.contains("QuakeWorld, over the original Quake's"),
+        "{readme}"
+    );
     // A, B and C, of which A and C build progs.dat: C taken comes after B.
     let manifest = "[project]\nname = \"m\"\nmod = \"alt\"\n\n\
                     [[module]]\nname = \"a\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\n\

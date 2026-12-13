@@ -49,6 +49,7 @@ fn table() -> Vec<(&'static str, String)> {
         .collect()
 }
 
+// spec PRJ-2.24: a new project's quakec.toml states its game, Quake's
 // No spec statement: P4-17, a new project holds the template's files, progs.src with tests.qc
 // last, quakec.toml with the template's dialect and target, a .gitignore excluding build/, the
 // sample unit and scenario tests, the GPLv2 text and a notice naming the upstream and commit
@@ -65,6 +66,7 @@ fn a_new_project_holds_the_starter_and_ours() {
     let toml = read("quakec.toml");
     assert!(toml.contains("name = \"axes\"") && toml.contains("dialect = \"fteqcc\""));
     assert!(toml.contains("target = \"rerelease\"") && toml.contains("src = \"progs.src\""));
+    assert!(toml.lines().any(|line| line == "game = \"quake\""));
     assert!(read(".gitignore").lines().any(|line| line == "build/"));
     assert!(read("tests.qc").contains("void() test_anglemod_wraps ="));
     assert!(read("tests/start.scenario").contains("expect field player health == 100"));
@@ -75,6 +77,7 @@ fn a_new_project_holds_the_starter_and_ours() {
         "{notice}"
     );
     assert!(notice.contains("634eefab09a77eb7b5f5ca7078ba3d8784a91142"));
+    assert!(notice.contains("id Software's QuakeC for the Quake rerelease (base campaign)"));
     assert!(notice.contains("General Public License version 2"));
     assert_eq!(created.files.len(), 9, "{:?}", created.files);
 }
@@ -110,17 +113,20 @@ fn a_starter_built_on_an_add_on_says_so() {
         (Template::Mg3, Some("mg3"), "quakec_mg3"),
         (Template::Ctf, Some("ctf"), "quakec_ctf"),
     ];
-    assert_eq!(expected.map(|(template, ..)| template), Template::ALL);
+    assert_eq!(
+        expected.map(|(template, ..)| template),
+        Template::ALL.get(..expected.len()).unwrap()
+    );
     for (template, base, directory) in expected {
         assert_eq!(template.base(), base, "{template:?}");
-        assert_eq!(template.upstream().directory, directory);
+        assert_eq!(template.upstream().unwrap().directory, directory);
         if base.is_some() {
             assert_eq!(
-                template.upstream().repository,
+                template.upstream().unwrap().repository,
                 "id-Software/quake-rerelease-qc"
             );
             assert_eq!(
-                template.upstream().commit,
+                template.upstream().unwrap().commit,
                 "634eefab09a77eb7b5f5ca7078ba3d8784a91142"
             );
         }
@@ -257,7 +263,10 @@ fn a_project_is_made_only_from_the_pinned_files() {
 // SHA-256, and the GPLv2 text is the bytes both upstreams carry
 #[test]
 fn the_tables_and_the_license_are_whole() {
-    for template in Template::ALL {
+    for template in Template::ALL
+        .into_iter()
+        .filter(|template| template.upstream().is_some())
+    {
         let files = template.files();
         assert_eq!(files.first().map(|(path, _)| *path), Some("progs.src"));
         let paths: BTreeSet<&str> = files.iter().map(|(path, _)| *path).collect();
@@ -267,9 +276,41 @@ fn the_tables_and_the_license_are_whole() {
         // Capture the Flag has no monsters, so no ai.qc.
         assert_eq!(paths.contains("ai.qc"), template != Template::Ctf);
     }
-    assert_eq!(Template::ALL.len(), 7);
+    assert_eq!(Template::ALL.len(), 9);
     assert_eq!(
         hex(&Sha256::digest(COPYING.as_bytes())),
         "32b1062f7da84967e7019d01ab805935caa7ab7321a7ced0e30ebe75e5df1670"
+    );
+}
+
+// spec PRJ-2.24: an empty QuakeWorld or Hexen II project names its game, writes the file its
+// game's server loads first, and holds no one else's code, so it has no notice and no sample
+#[test]
+fn an_empty_project_names_its_game() {
+    for (template, game, output) in [
+        (Template::QuakeWorld, "quakeworld", "qwprogs.dat"),
+        (Template::Hexen2, "hexen2", "progs.dat"),
+    ] {
+        assert!(template.upstream().is_none());
+        assert!(template.files().is_empty());
+        let root = dir(&format!("empty-{game}")).join("m");
+        let created = template.create(&root, &Fake).unwrap();
+        assert_eq!(created.files, ["progs.src", "quakec.toml", ".gitignore"]);
+        let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+        assert_eq!(read("progs.src"), format!("{output}\n"));
+        let toml = read("quakec.toml");
+        assert!(
+            toml.lines()
+                .any(|line| line == format!("game = \"{game}\"")),
+            "{toml}"
+        );
+        assert!(
+            !toml.contains("dialect") && !toml.contains("target"),
+            "{toml}"
+        );
+    }
+    assert_eq!(
+        Template::ALL.get(7..).unwrap(),
+        [Template::QuakeWorld, Template::Hexen2]
     );
 }

@@ -36,6 +36,7 @@ project.export
 project.files
 project.info
 project.search
+project.state_games
 project.symbols
 project.test
 task.list

@@ -31,6 +31,7 @@ image = { workspace = true, features = ["png"] }
 # What an agent says is Markdown: the agent panel draws it (L-43).
 pulldown-cmark = { workspace = true }
 qc-progs = { workspace = true }
+qs-install = { workspace = true }
 qc-project = { workspace = true }
 qs-acp = { workspace = true }
 qs-agent = { workspace = true }

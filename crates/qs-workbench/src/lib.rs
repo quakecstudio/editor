@@ -23,6 +23,7 @@ pub mod entity_classes;
 pub mod export;
 pub mod files_changed;
 pub mod full_build;
+pub mod games;
 pub mod git;
 pub mod ids;
 pub mod map_balance;
@@ -90,10 +91,10 @@ pub use crate::preview::{
 };
 pub use crate::preview::{
     CHECK_FILES, CHOOSE_GAME, ChooseGameParams, ConsoleLine, FieldSet, GAME, GameStart, HasPreview,
-    HeldEdit, MissingFileFound, OnLoss, PAUSE, PLAY, POLL, PickParams, PlayParams, PlayState,
-    Preview, PreviewConfig, PreviewError, PreviewStatus, RELOAD, RESTART, RESUME, ReloadParams,
-    SELECT, SET_FIELD, STEP, STOP, SelectParams, SelectedEntity, SendLive, SetFieldParams, Stopped,
-    entities, register_preview,
+    HeldEdit, Installs, MissingFileFound, OnLoss, PAUSE, PLAY, POLL, PickParams, PlayParams,
+    PlayState, Preview, PreviewConfig, PreviewError, PreviewStatus, RELOAD, RESTART, RESUME,
+    ReloadParams, SELECT, SET_FIELD, STEP, STOP, SelectParams, SelectedEntity, SendLive,
+    SetFieldParams, Stopped, entities, register_preview,
 };
 pub use crate::recent::{RecentProjects, recent_path};
 #[cfg(test)]
@@ -692,6 +693,7 @@ impl<L: Loader> Workbench<L> {
         if let Some(checker) = &self.checker {
             checker.open(&root);
         }
+        let settings = qs_settings::project_settings_path(&root);
         self.root = Some(root);
         self.find_project_files();
         self.refresh_tree();
@@ -703,7 +705,11 @@ impl<L: Loader> Workbench<L> {
         self.unsaved.clear();
         self.next_edits.forget();
         if !same {
-            self.module = None;
+            // PRJ-3.13: the module the user chose last for this project, kept in its settings.
+            self.module = qs_settings::SettingsFile::load(&settings)
+                .ok()
+                .and_then(|settings| settings.game.module)
+                .filter(|name| self.known_module(name).is_ok());
         }
         Ok(())
     }
@@ -1041,6 +1047,9 @@ pub enum WorkbenchError {
         /// The name.
         name: String,
     },
+    /// The project file's text does not declare the project's modules, so no game could be
+    /// written into it (PRJ-2.23).
+    Stating(qc_project::StatingError),
     /// The open project has no module of this name (L-152).
     UnknownModule {
         /// The name.
@@ -1118,6 +1127,7 @@ impl fmt::Display for WorkbenchError {
                 write!(f, "{}: cannot be written: {error}", path.display())
             }
             Self::Project(error) => error.fmt(f),
+            Self::Stating(error) => error.fmt(f),
             Self::NoFile { path } => write!(f, "{}: cannot be read", path.display()),
             Self::NoProject => f.write_str("no project is open"),
             Self::NoFix { path, offset } => {
@@ -1252,6 +1262,7 @@ impl Error for WorkbenchError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Project(error) => Some(error),
+            Self::Stating(error) => Some(error),
             Self::MapEdit(error) => error.source(),
             Self::Rename(error) => Some(error),
             Self::Save { error, .. } => Some(error),

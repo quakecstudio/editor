@@ -6,6 +6,10 @@ declared in `quakec.toml`, or opened bare from a directory or a `progs.src`. Eac
 file graph is the ordered list of files it compiles, with how each came in and which file
 brought it in; the semantic model builds one symbol table per module on top of it.
 
+A module states its game with `game`, over the project's `game`; else its game is guessed
+from its files (PRJ-2.21, PRJ-3.15). `Project::stating_games` writes the games the user
+confirms into `quakec.toml`, or makes one for a bare project (PRJ-2.23).
+
 The graph reads id's list form of `progs.src` and FTEQCC's source form (a `progs.src` that is
 itself QuakeC with `#includelist`), and follows only the directives that decide which files
 are read: `#include`, `#includelist`, the conditionals, `#define` and `#undef` for them, and

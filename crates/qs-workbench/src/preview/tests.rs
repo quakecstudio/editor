@@ -18,6 +18,7 @@ use super::{
     PlayState, Preview, PreviewConfig, PreviewError, PreviewStatus, SelectedEntity,
     place_project_assets, place_project_map,
 };
+use crate::games::GameName;
 use crate::ids::{Edict, WatchIndex};
 use crate::{Config, Workbench, WorkbenchError};
 
@@ -51,6 +52,7 @@ fn preview(game: Option<PathBuf>, host: Option<PathBuf>) -> Preview {
         host,
         app: PathBuf::from("/nowhere/app"),
         game,
+        hexen2_game: None,
         extra: Vec::new(),
     })
 }
@@ -194,9 +196,12 @@ fn play_uses_the_game_the_project_is_for() {
         !cfg!(windows)
     );
     assert!(!dir.join("build/run/original").exists());
-    // The game's files are the rerelease's from then on.
+    // spec PRJ-3.14: the game's files are those of the game the project plays, the rerelease's
+    // for a rerelease project, before and after Play.
     assert_eq!(
-        preview_of.game_base_path().map(linked),
+        preview_of
+            .game_base_path(workbench.played_game())
+            .map(linked),
         Some(linked(game.join("rerelease")))
     );
     // A project for the original game, on the same install.
@@ -237,7 +242,10 @@ fn play_uses_the_game_the_project_is_for() {
     std::fs::write(alone.join("id1/pak0.pak"), b"PACK").unwrap();
     std::fs::write(alone.join("QuakeEX.kpf"), b"kpf").unwrap();
     let mut preview_of = preview(Some(alone.clone()), Some(dir.join("no-host")));
-    assert_eq!(preview_of.game_base_path().map(linked), Some(linked(alone)));
+    assert_eq!(
+        preview_of.game_base_path(GameName::Quake).map(linked),
+        Some(linked(alone))
+    );
     let dir = root("original-on-rerelease");
     let mut workbench = opened(&dir, "void() worldspawn = {};\n");
     let error = preview_of
@@ -1056,4 +1064,86 @@ fn a_failed_play_says_why_in_the_window() {
         .unwrap_err();
     assert!(matches!(error, PreviewError::Launch(_)), "{error}");
     said(&no_host, &error);
+}
+
+// spec PRJ-3.14: a folder chosen is kept as the install of the title it holds, whatever the
+// project is for, so Quake's and Hexen II's are kept apart; a folder given without a title is
+// Quake's, and Hexen II's too while it holds Hexen II
+#[test]
+fn each_title_keeps_its_own_install() {
+    use qs_commands::{Registry, Session};
+    use qs_install::Title;
+
+    use crate::map_compile::tests::Context;
+
+    let dir = root("title-folders");
+    let install = |name: &str, base: &str| {
+        let folder = dir.join(name);
+        for pak in ["pak0.pak", "pak1.pak"] {
+            std::fs::create_dir_all(folder.join(base)).unwrap();
+            std::fs::write(folder.join(base).join(pak), b"PACK").unwrap();
+        }
+        folder
+    };
+    let quake = install("quake", "id1");
+    let hexen2 = install("hexen2", "data1");
+    let mut registry = Registry::new();
+    crate::register(&mut registry).unwrap();
+    crate::register_preview(&mut registry).unwrap();
+    let mut session = Session::new(
+        Context::new(
+            Workbench::new(qc_project::FsLoader, Config::default()),
+            preview(None, None),
+        ),
+        registry,
+    );
+    let folders = |session: &Session<Context>| {
+        let preview = session.context().preview();
+        (
+            preview.game_folder(Title::Quake).map(Path::to_path_buf),
+            preview.game_folder(Title::Hexen2).map(Path::to_path_buf),
+        )
+    };
+    session
+        .execute("preview.choose_game", json!({ "path": hexen2 }))
+        .unwrap();
+    assert_eq!(folders(&session), (None, Some(hexen2.clone())));
+    session
+        .execute("preview.choose_game", json!({ "path": quake }))
+        .unwrap();
+    assert_eq!(
+        folders(&session),
+        (Some(quake.clone()), Some(hexen2.clone()))
+    );
+    // The map editor reads the install of the game the project plays, before any Play.
+    let chosen = |session: &Session<Context>, game: GameName| {
+        qs_map_edit::LiveMap::game_folders(session.context().preview(), game).chosen
+    };
+    assert_eq!(chosen(&session, GameName::Hexen2), Some(hexen2.clone()));
+    assert_eq!(chosen(&session, GameName::Quake), Some(quake.clone()));
+    // A folder holding both games is kept for the title it is chosen for.
+    let both = install("both", "id1");
+    install("both", "data1");
+    session
+        .execute(
+            "preview.choose_game",
+            json!({ "path": both, "title": "quake" }),
+        )
+        .unwrap();
+    assert_eq!(
+        folders(&session),
+        (Some(both.clone()), Some(hexen2.clone()))
+    );
+    session
+        .execute(
+            "preview.choose_game",
+            json!({ "path": both, "title": "hexen2" }),
+        )
+        .unwrap();
+    assert_eq!(folders(&session), (Some(both.clone()), Some(both)));
+    let given = preview(Some(hexen2.clone()), None);
+    assert_eq!(given.game_folder(Title::Hexen2), Some(hexen2.as_path()));
+    let given = preview(Some(quake.clone()), None);
+    assert_eq!(given.game_folder(Title::Quake), Some(quake.as_path()));
+    assert_eq!(given.game_folder(Title::Hexen2), None, "found instead");
 }

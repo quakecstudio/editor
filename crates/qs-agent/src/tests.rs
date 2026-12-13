@@ -162,6 +162,7 @@ fn project(name: &str, weapons: &str) -> (PathBuf, Session<Context>) {
             host: None,
             app: PathBuf::from("/nowhere/app"),
             game: None,
+            hexen2_game: None,
             extra: Vec::new(),
         }),
     };
