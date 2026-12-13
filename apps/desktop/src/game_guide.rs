@@ -35,7 +35,10 @@ impl Guide {
     pub(crate) const fn for_files(files: &GameFiles) -> Self {
         match files.state {
             GameState::Found => Self::Hidden,
-            GameState::SharewareOnly | GameState::RereleaseOnly | GameState::Missing => Self::Shown,
+            GameState::SharewareOnly
+            | GameState::RereleaseOnly
+            | GameState::Missing
+            | GameState::BaseMissing => Self::Shown,
         }
     }
 }
@@ -47,6 +50,7 @@ pub(crate) const fn summary(state: GameState) -> Text {
         GameState::SharewareOnly => Text::GameSharewareOnly,
         GameState::RereleaseOnly => Text::GameRereleaseOnly,
         GameState::Missing => Text::GameMissing,
+        GameState::BaseMissing => Text::GameBaseMissing,
     }
 }
 

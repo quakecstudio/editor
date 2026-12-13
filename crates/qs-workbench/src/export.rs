@@ -229,8 +229,7 @@ impl<L: qc_project::Loader> Workbench<L> {
             let placed = placed_program(&root, &mod_name, &module.output, game);
             let name = placed
                 .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
             programs.push(Piece {
                 name,
                 data: read(&module.output)?,

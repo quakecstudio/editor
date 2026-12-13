@@ -10,8 +10,9 @@
     reason = "test code: a failed unwrap, index or panic is a failed test"
 )]
 
-use crate::demos::Connection;
-use crate::load::load_failure;
+use crate::args::{Args, engine_style};
+use crate::demos::{Connection, Demos};
+use crate::load::{Acted, load_failure};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -2655,8 +2656,7 @@ fn a_level_that_does_not_load_says_so_and_stays() {
     let root = std::env::temp_dir().join(format!("qs-game-nomap-{}", std::process::id()));
     std::fs::create_dir_all(root.join("id1")).unwrap();
     let line = ["quakec-engine", "-basedir", root.to_str().unwrap()].map(str::to_owned);
-    let args = <crate::args::Args as clap::Parser>::try_parse_from(crate::args::engine_style(line))
-        .unwrap();
+    let args = <Args as clap::Parser>::try_parse_from(engine_style(line)).unwrap();
     let (mut game, _session) = game();
     game.take_events();
     let level = NextLevel {
@@ -2667,7 +2667,7 @@ fn a_level_that_does_not_load_says_so_and_stays() {
         spot: None,
         arrival: None,
     };
-    let mut demos = crate::demos::Demos::new();
+    let mut demos = Demos::new();
     let mut client = qs_client::Client::new(qs_client::MissionPacks::Standard);
     let acted = args.act(
         &mut game,
@@ -2675,7 +2675,7 @@ fn a_level_that_does_not_load_says_so_and_stays() {
         (&mut demos, &mut client),
     );
     let _gone = std::fs::remove_dir_all(&root);
-    assert!(matches!(acted, crate::load::Acted::Stay));
+    assert!(matches!(acted, Acted::Stay));
     let lines: Vec<String> = game
         .take_events()
         .into_iter()

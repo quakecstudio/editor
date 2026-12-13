@@ -343,6 +343,8 @@ pub enum Text {
     GameRereleaseOnly,
     /// The guide when no game data is found.
     GameMissing,
+    /// The guide when the game is found but not the add-on the project is built on.
+    GameBaseMissing,
     /// Before the files the chosen folder lacks.
     GameLacks,
     /// How to get the files on a Mac.
@@ -1381,7 +1383,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 670] = [
+    pub const ALL: [Self; 671] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1479,6 +1481,7 @@ impl Text {
         Self::GameSharewareOnly,
         Self::GameRereleaseOnly,
         Self::GameMissing,
+        Self::GameBaseMissing,
         Self::GameLacks,
         Self::GameHowMac,
         Self::GameHowDesktop,
@@ -2202,6 +2205,9 @@ impl Text {
                 "Only the 2021 rerelease is here. A project for the original game needs the original's id1 folder."
             }
             Self::GameMissing => "No Quake files were found.",
+            Self::GameBaseMissing => {
+                "The game is here, but not the add-on the project is built on. Play needs its folder in the install."
+            }
             Self::GameLacks => "Missing:",
             Self::GameHowMac => {
                 "On a Mac: download GOG's Windows installer and extract it with innoextract, or download the game with steamcmd. Then choose the folder."

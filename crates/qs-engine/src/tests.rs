@@ -22,8 +22,8 @@ use qs_install::{GameBase, GameDir};
 use serde_json::{Value, json};
 
 use crate::{
-    Buildable, BreakpointId, BuiltOn, Client, ClientError, Flavour, InspectWhat, LaunchError, LaunchSpec, RunRoot,
-    RunRootError, StepKind, WindowPlacement, locate_host, prepare_run_root,
+    BreakpointId, Buildable, BuiltOn, Client, ClientError, Flavour, InspectWhat, LaunchError,
+    LaunchSpec, RunRoot, RunRootError, StepKind, WindowPlacement, locate_host, prepare_run_root,
 };
 
 /// A folder removed when the test ends.
@@ -305,8 +305,14 @@ fn a_hexen2_mod_on_the_mission_pack_is_launched_with_portals() {
         pak0: portals.join("pak3.pak"),
     });
     let project = dir.0.join("project");
-    let root =
-        prepare_run_root(&project, Flavour::Hexen2, &base, "myportals", Some("portals")).unwrap();
+    let root = prepare_run_root(
+        &project,
+        Flavour::Hexen2,
+        &base,
+        "myportals",
+        Some("portals"),
+    )
+    .unwrap();
     assert_eq!(root.base, Some(BuiltOn::MissionPack("Portals".to_owned())));
     assert_eq!(root.game_words(), ["-portals", "-game", "myportals"]);
     assert!(resolves_to(&root.path.join("Portals"), &portals));
@@ -914,12 +920,18 @@ fn a_mod_named_like_an_install_folder_is_refused() {
         ),
         "{refused:?}"
     );
-    assert!(refused.to_string().contains("base = \"hipnotic\""), "{refused}");
+    assert!(
+        refused.to_string().contains("base = \"hipnotic\""),
+        "{refused}"
+    );
     let refused = prepare_run_root(&project, Flavour::Original, &base, "qw", None).unwrap_err();
     assert!(
         matches!(
             &refused,
-            RunRootError::ModIsInstallFolder { buildable: Buildable::No, .. }
+            RunRootError::ModIsInstallFolder {
+                buildable: Buildable::No,
+                ..
+            }
         ),
         "{refused:?}"
     );

@@ -156,8 +156,7 @@ impl ConstantStrings {
                     let Some(ast::Initializer::Value(value)) = declarator.initializer() else {
                         continue;
                     };
-                    let (Some(name), Some((text, _))) =
-                        (declarator.name(), string_literal(&value))
+                    let (Some(name), Some((text, _))) = (declarator.name(), string_literal(&value))
                     else {
                         continue;
                     };

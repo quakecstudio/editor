@@ -522,7 +522,7 @@ fn a_play_starts_the_game_in_the_apps_own_window_when_it_shows_it() {
     let project = dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("progs.src"), "progs.dat\nworld.qc\n").unwrap();
-    std::fs::write(project.join("world.qc"), &world()).unwrap();
+    std::fs::write(project.join("world.qc"), world()).unwrap();
     // A folder holding id1/pak0.pak is a game (FS-6.1).
     let game = dir.join("game");
     std::fs::create_dir_all(game.join("id1")).unwrap();
@@ -741,7 +741,7 @@ fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
     let project = dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("progs.src"), "progs.dat\nworld.qc\n").unwrap();
-    std::fs::write(project.join("world.qc"), &world()).unwrap();
+    std::fs::write(project.join("world.qc"), world()).unwrap();
     let game = dir.join("game");
     std::fs::create_dir_all(game.join("id1")).unwrap();
     std::fs::write(game.join("id1/pak0.pak"), b"PACK").unwrap();
@@ -818,7 +818,7 @@ fn a_reload_measures_from_the_save_once() {
     let dir = std::env::temp_dir().join(format!("qs-wb-saved-at-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("progs.src"), "progs.dat\nmain.qc\n").unwrap();
-    std::fs::write(dir.join("main.qc"), &world()).unwrap();
+    std::fs::write(dir.join("main.qc"), world()).unwrap();
     let mut workbench = Workbench::new(FsLoader, crate::Config::default());
     workbench.open_project(&dir).unwrap();
     assert!(workbench.take_saved_at().is_none());
@@ -1144,7 +1144,7 @@ fn each_module_plays_its_own_game_from_the_mods_folder() {
     let project = hexen.join("project");
     std::fs::remove_file(project.join("world.qc")).unwrap();
     std::fs::write(project.join("progs.src"), "progs.dat\nworld.hc\n").unwrap();
-    std::fs::write(project.join("world.hc"), &world()).unwrap();
+    std::fs::write(project.join("world.hc"), world()).unwrap();
     let mut workbench = Workbench::new(FsLoader, Config::default());
     workbench.open_project(&project).unwrap();
     assert_eq!(

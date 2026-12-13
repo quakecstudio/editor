@@ -740,5 +740,8 @@ fn a_mod_over_the_mission_pack_is_searched_first() {
     )
     .unwrap();
     assert_eq!(lookup(&vfs, "progs.dat").as_deref(), Some("mine"));
-    assert_eq!(names(&vfs)[..3], ["./mine", "./portals", "./portals/pak3.pak"]);
+    assert_eq!(
+        names(&vfs)[..3],
+        ["./mine", "./portals", "./portals/pak3.pak"]
+    );
 }
