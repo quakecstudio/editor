@@ -6472,14 +6472,18 @@ groups:
 
       The CI part drives the tools with a script, not a model (no live evals); the agent runs are recorded results of a play test round.
     deliverable:
-    - 'a cross-crate test (crates/qs-tests/tests/it/) that drives `game.go_to`, `game.act` and `until` with a script through the first level of LibreQuake and of a generated level in Quake, QuakeWorld and Hexen II, to the level''s end with the player alive'
-    - 'docs/agents/play-testing.md: how a play test round drives the game over MCP, what each answer means, and what is recorded'
+    - 'what the player sees in `game.state`, so an agent plays by discovery (Justin, 2026-12-14): a `view` in the state digest listing the places on the bots'' route the player can see from its eye, each marked visited or not, and the teleport and liquid surfaces in sight; spec AGPLAY-5 in docs/spec/agent-play.md, qs-game, the bridge''s schema'
+    - 'a cross-crate test (crates/qs-tests/tests/it/) that drives `game.state`, `game.go_to` and `game.act` with `until` through the workbench''s commands, with a script that only explores what the view and the entities sent show, through a generated level in Quake, QuakeWorld and Hexen II, played on QuakeC the test compiles, to the level''s end with the player alive (no Quake or Hexen II code or LibreQuake reaches `cargo xtask ci`)'
+    - 'cargo xtask agent-play: the same script through the first level of LibreQuake (lq_e0m1) in Quake, run in the Test Assets job'
+    - 'docs/agents/play-testing.md: how a play test round drives the game over MCP by discovery, what each answer means, and what is recorded'
     - 'recorded results of an agent''s runs in a play test round, in docs/play-tests/'
     acceptance:
-    - 'The cross-crate test passes in cargo xtask ci for Quake, QuakeWorld and Hexen II'
-    - 'Recorded result: an agent finishes the first level of the original game (e1m1), the rerelease, each mission pack (hip1m1, r1m1), LibreQuake, Arcane Dimensions, Copper and progs_dump, each on its own engine settings, and Hexen II''s first level and Portal of Praevus'' (keep1), each to its exit'
+    - 'The cross-crate test passes in cargo xtask ci for Quake, QuakeWorld and Hexen II, the script never reading the map'
+    - 'cargo xtask agent-play finishes lq_e0m1 with the player alive in the Test Assets job'
+    - 'Recorded result: an agent finishes the first level of the original game (e1m1), the rerelease, each mission pack (hip1m1, r1m1), LibreQuake, Arcane Dimensions, Copper and progs_dump, each on its own engine settings, and Hexen II''s first level and Portal of Praevus'' (keep1), each to its exit, by discovery'
     - 'Recorded result: in QuakeWorld and in Team Fortress, which have no single player level, the agent plays a deathmatch with bots and reaches the frag limit'
-    - 'Recorded result: in a new Quake, QuakeWorld and Hexen II project, the agent builds a level from an empty map with the map tools (rooms, a door and its key, monsters, an exit), `map.playability` finds it can be finished, and the agent plays it from start to exit without the player dying'
+    - 'Recorded result: in a new Quake, QuakeWorld and Hexen II project, the agent builds a level from an empty map with the map tools (rooms, a door and its key, monsters, an exit), `map.playability` finds it can be finished, and the agent plays it from start to exit by discovery without the player dying'
     verify:
-    - cargo nextest run -p qs-tests
+    - cargo nextest run -p qs-game -p qs-tests
+    - cargo xtask agent-play in the Test Assets job
     - the recorded results in docs/play-tests/
