@@ -6449,7 +6449,7 @@ groups:
     - 'the steering shared with the bots, not copied (qs-bots)'
     - 'docs/spec/agent-play.md, section AGPLAY-4, with tests citing it'
     acceptance:
-    - 'qs-game tests that the player walks to a far item of a corpus map across a lift, a jump and water, in Quake, QuakeWorld and Hexen II'
+    - 'qs-game tests that the player walks to a far item of a map compiled in the test across a lift, a jump and water, in Quake, QuakeWorld and Hexen II (no corpus map reaches the qs-game tests in CI, and none of Hexen II''s at all; L-203 plays the corpus maps)'
     - 'qs-game tests for each way a walk stops'
     verify:
     - cargo nextest run -p qs-bots -p qs-game -p qs-workbench
