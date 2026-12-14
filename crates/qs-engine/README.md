@@ -8,7 +8,8 @@ protocol, [`bridge-protocol.md`](../../docs/spec/bridge-protocol.md), spoken to 
   installs and their links, and `interprocess` for the socket or named pipe.
 - **Spec sections:** BRIDGE-1.1 (the socket), BRIDGE-1.2 to BRIDGE-1.4 through `qs-bridge`,
   BRIDGE-2 (`initialize`, the capabilities, `shutdown`), BRIDGE-3 (the events) and BRIDGE-4
-  (the commands); the run roots are ADR-0008's.
+  (the commands), with AGPLAY-1's `input` and `advance`
+  ([`agent-play.md`](../../docs/spec/agent-play.md)); the run roots are ADR-0008's.
 - **Shipped:** yes.
 
 ## Public shape

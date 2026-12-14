@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
-use qs_engine::{BridgeEvent, Client, ClientError, InspectWhat, base64_decode};
+use qs_engine::{
+    BridgeEvent, Client, ClientError, InspectWhat, InventoryKey, MOST_ADVANCE_FRAMES, PlayerButton,
+    PlayerInput, ViewTurn, base64_decode,
+};
 use qs_sim::{ADDBOT_NO_ROOM, BotSkill};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -34,6 +37,9 @@ pub(crate) const GAME_ADD_BOT: &str = "game.add_bot";
 
 /// The id of the command that drops a bot from the running game.
 pub(crate) const GAME_REMOVE_BOT: &str = "game.remove_bot";
+
+/// The id of the command that plays the running game as its player, frame by frame.
+pub(crate) const GAME_ACT: &str = "game.act";
 
 /// How long `engine.console` waits for the first line a command prints.
 pub(crate) const CONSOLE_WAIT: Duration = Duration::from_secs(2);
@@ -111,6 +117,60 @@ pub(crate) struct GameAddBotParams {
     /// Its name; the first free name of the list when absent.
     #[serde(default)]
     pub name: Option<String>,
+}
+
+/// The parameters of `game.act` (AGPLAY-1.9).
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GameActParams {
+    /// The buttons held from now on, every other let go; the buttons stay as they are when
+    /// absent.
+    #[serde(default)]
+    pub buttons: Option<Vec<PlayerButton>>,
+    /// How the view turns before the first frame's move: `{"by": [pitch, yaw]}` from where it
+    /// looks or `{"to": [pitch, yaw]}`, in degrees; the view stays as it is when absent.
+    #[serde(default)]
+    pub turn: Option<ViewTurn>,
+    /// An impulse to send, from 1 to 255, such as a weapon's number; none is sent when absent.
+    #[serde(default)]
+    pub impulse: Option<u8>,
+    /// Hexen II's inventory key, `left`, `right` or `use`; none is pressed when absent.
+    #[serde(default)]
+    pub inventory: Option<InventoryKey>,
+    /// The host frames to run, 1/72 of a second each, from 1 to 720; 1 when absent.
+    #[serde(default)]
+    #[schemars(range(min = 1, max = MOST_ADVANCE_FRAMES))]
+    pub frames: Option<u32>,
+}
+
+impl GameActParams {
+    /// The frames to run: `frames`, 1 when absent (AGPLAY-1.9).
+    ///
+    /// # Errors
+    ///
+    /// [`PreviewError::BadValue`] for a number outside 1 to [`MOST_ADVANCE_FRAMES`], before
+    /// anything is sent, so a refused call changes nothing.
+    fn frames(&self) -> Result<u32, PreviewError> {
+        let frames = self.frames.unwrap_or(1);
+        if (1..=MOST_ADVANCE_FRAMES).contains(&frames) {
+            Ok(frames)
+        } else {
+            Err(PreviewError::BadValue {
+                field: "frames".to_owned(),
+                kind: format!("whole number from 1 to {MOST_ADVANCE_FRAMES}"),
+            })
+        }
+    }
+
+    /// What the player's `input` asks.
+    fn input(&self) -> PlayerInput {
+        PlayerInput {
+            buttons: self.buttons.clone(),
+            turn: self.turn,
+            impulse: self.impulse,
+            inventory: self.inventory,
+        }
+    }
 }
 
 /// A bot's name as a console line takes it (BOT-9.3): quoted, its own quotes and control
@@ -456,6 +516,35 @@ impl<C: HasPreview + 'static> Command<C> for GameAddBot {
     }
 }
 
+/// `game.act`: plays the running game as its player, frame by frame (AGPLAY-1.9).
+struct GameAct;
+
+impl<C: HasPreview + 'static> Command<C> for GameAct {
+    const ID: &'static str = GAME_ACT;
+    const SUMMARY: &'static str = "Plays the running game as its player: holds the buttons \
+        given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, \
+        and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen \
+        II's inventory key, then runs that many frames of 1/72 s on the stopped clock and \
+        answers once they have run: the frames run, how they ended (done, error, breakpoint or \
+        no_level) and the server's time. The game stays paused between calls until \
+        preview.resume.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
+    type Params = GameActParams;
+    type Output = Value;
+    type Error = PreviewError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        params: GameActParams,
+    ) -> Result<Outcome<Value, C>, PreviewError> {
+        let (_, preview) = context.workbench_and_preview();
+        let frames = params.frames()?;
+        let answer = preview.act(&params.input(), frames)?;
+        Ok(Outcome::outside_history(answer))
+    }
+}
+
 /// How to start a game with room for a bot, after the console's refusal.
 pub(crate) const NO_ROOM_REMEDY: &str = "To play with bots, start a coop or deathmatch game, \
     which has room for at least 8 players: preview.play with game {\"mode\": \"deathmatch\", \
@@ -484,8 +573,8 @@ impl<C: HasPreview + 'static> Command<C> for GameRemoveBot {
     }
 }
 
-/// Registers `engine.inspect`, `engine.console`, `engine.screenshot`, `game.add_bot` and
-/// `game.remove_bot`.
+/// Registers `engine.inspect`, `engine.console`, `engine.screenshot`, `game.add_bot`,
+/// `game.remove_bot` and `game.act`.
 ///
 /// # Errors
 ///
@@ -497,7 +586,8 @@ pub(crate) fn register_engine<C: HasPreview + 'static>(
     registry.register(EngineConsole)?;
     registry.register(EngineScreenshot)?;
     registry.register(GameAddBot)?;
-    registry.register(GameRemoveBot)
+    registry.register(GameRemoveBot)?;
+    registry.register(GameAct)
 }
 
 #[cfg(test)]

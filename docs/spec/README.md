@@ -111,6 +111,7 @@ Each section holds, in this order:
 
 | Prefix | File | What it covers | Issue |
 | --- | --- | --- | --- |
+| `AGPLAY` | [`agent-play.md`](agent-play.md) | An agent playing the running game as a player does: `input` holding the player's buttons as their keys do and turning the view, `advance` running whole host frames on a stopped clock, and `game.act` | [#1391](https://github.com/quakecstudio/editor/issues/1391) |
 | `BALANCE` | [`balance.md`](balance.md) | A map's balance sheet on each skill and in each kind of game: what the load records of each spawn function, the sheets and their tallies, what a pickup gives a player, and the damage of id's ammunition, for `map.balance` | [#1137](https://github.com/quakecstudio/editor/issues/1137) |
 | `BUDGET` | [`budget.md`](budget.md) | How much of the target engine's limits a map uses: what is measured in a compile and in a spawn, the share and standing of each limit, and the issues it gives, for `map.budget` | [#1138](https://github.com/quakecstudio/editor/issues/1138) |
 | `BOT` | [`bots.md`](bots.md) | The bots the preview host plays coop and deathmatch with: their client slots and the console's `addbot` and `removebot`, the ground as a graph, what a bot sees, where it goes, its aim, weapons and moves, its random numbers, and the host that drives it | [#1157](https://github.com/quakecstudio/editor/issues/1157) |

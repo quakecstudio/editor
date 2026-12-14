@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::unwrap_in_result,
+    clippy::panic_in_result_fn,
+    reason = "test code: a failed unwrap, index or panic is a failed test"
+)]
+
+use qs_bridge::{
+    Answer, ErrorCode, Host as _, Id, MOST_ADVANCE_FRAMES, Message, RpcError, Session, ViewTurn,
+    check_schema,
+};
+use qs_sim::ClientCommand;
+use qs_sim::input::Button;
+use serde_json::{Value, json};
+
+use crate::game::Game;
+use crate::game::tests::{CRATE, float_field, game_with};
+
+/// `method` with `params` through the session, answered now; a result is checked against its
+/// schema.
+fn call(
+    game: &mut Game,
+    session: &mut Session,
+    method: &str,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let content = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    let request = Message::parse(content.to_string().as_bytes()).unwrap();
+    let Some(Message::Response { outcome, .. }) = session.handle(game, request).response else {
+        panic!("{method} was not answered now");
+    };
+    if let Ok(result) = &outcome {
+        check_schema(&format!("{method}.result"), result).unwrap();
+    }
+    outcome
+}
+
+/// An `advance` of `frames` asked of `game` directly, as the session passes it on.
+fn advance(game: &mut Game, id: i64, frames: u32) -> Answer {
+    game.call(&Id::Number(id), "advance", &json!({ "frames": frames }))
+}
+
+/// The answer to request `id` among the responses `game` made later.
+fn answered(game: &mut Game, id: i64) -> Option<Value> {
+    game.take_responses()
+        .into_iter()
+        .find(|(answered, _)| *answered == Id::Number(id))
+        .map(|(_, outcome)| outcome.unwrap())
+}
+
+// spec AGPLAY-1.2: each button newly held runs its `+` command and each let go its `-` command,
+// the client's commands a bound key's line meets; one held still runs nothing
+#[test]
+fn held_buttons_are_the_keys_plus_and_minus_commands() {
+    let (mut game, mut session) = game_with("");
+    let held = json!({ "buttons": ["forward", "jump"] });
+    let result = call(&mut game, &mut session, "input", &held).unwrap();
+    assert!(result["time"].is_number());
+    assert_eq!(
+        game.world_mut().take_client_commands(),
+        [
+            ClientCommand::Press(Button::Forward, None),
+            ClientCommand::Press(Button::Jump, None)
+        ]
+    );
+    call(
+        &mut game,
+        &mut session,
+        "input",
+        &json!({ "buttons": ["jump"] }),
+    )
+    .unwrap();
+    assert_eq!(
+        game.world_mut().take_client_commands(),
+        [ClientCommand::Release(Button::Forward, None)]
+    );
+    call(
+        &mut game,
+        &mut session,
+        "input",
+        &json!({ "turn": { "by": [0, 5] } }),
+    )
+    .unwrap();
+    assert!(
+        game.world_mut().take_client_commands().is_empty(),
+        "no buttons given leaves them as they are"
+    );
+    call(&mut game, &mut session, "input", &json!({ "buttons": [] })).unwrap();
+    assert_eq!(
+        game.world_mut().take_client_commands(),
+        [ClientCommand::Release(Button::Jump, None)]
+    );
+}
+
+// spec AGPLAY-1.2, AGPLAY-1.4: crouch and the inventory are Hexen II's; in Quake they are
+// refused with -32602 and nothing runs
+#[test]
+fn quake_has_no_crouch_and_no_inventory() {
+    let (mut game, mut session) = game_with("");
+    for params in [
+        json!({ "buttons": ["forward", "crouch"] }),
+        json!({ "inventory": "use" }),
+    ] {
+        let refused = call(&mut game, &mut session, "input", &params).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidParams, "{params}");
+    }
+    assert!(game.world_mut().take_client_commands().is_empty());
+    let unknown = call(
+        &mut game,
+        &mut session,
+        "input",
+        &json!({ "buttons": ["fly"] }),
+    );
+    assert_eq!(unknown.unwrap_err().code, ErrorCode::InvalidParams);
+}
+
+// spec AGPLAY-1.4: an impulse runs `impulse <n>`, as a bound key's line does
+#[test]
+fn an_impulse_is_the_impulse_command() {
+    let (mut game, mut session) = game_with("");
+    call(&mut game, &mut session, "input", &json!({ "impulse": 7 })).unwrap();
+    assert_eq!(
+        game.world_mut().take_client_commands(),
+        [ClientCommand::Impulse(7)]
+    );
+}
+
+// spec AGPLAY-1.3: a turn waits for the next move, taken once
+#[test]
+fn a_turn_waits_for_the_next_move() {
+    let (mut game, mut session) = game_with("");
+    call(
+        &mut game,
+        &mut session,
+        "input",
+        &json!({ "turn": { "to": [10, 90] } }),
+    )
+    .unwrap();
+    assert_eq!(game.take_turn(), Some(ViewTurn::To([10.0, 90.0])));
+    assert_eq!(game.take_turn(), None);
+}
+
+// spec AGPLAY-1.5: an advance pauses a running game first, runs the frames asked for while the
+// game is paused and answers once they have run; the clock then stays stopped
+// spec AGPLAY-1.6: the answer is the frames run, how it ended and the time
+#[test]
+fn an_advance_runs_its_frames_on_the_stopped_clock() {
+    let (mut game, _session) = game_with("");
+    assert!(matches!(advance(&mut game, 7, 3), Answer::Later));
+    assert!(game.paused(), "paused first");
+    let paused: Vec<Value> = game
+        .take_events()
+        .into_iter()
+        .filter(|(method, _)| *method == "state/changed")
+        .map(|(_, params)| params)
+        .collect();
+    assert_eq!(paused.len(), 1);
+    assert_eq!(paused[0]["state"], "paused");
+    assert_eq!(paused[0]["reason"], "pause");
+    let start = game.world().time();
+    assert!(!game.stands(), "an advance runs frames");
+    for frame in 1..=3 {
+        assert!(game.frame(1.0 / 72.0));
+        let answer = answered(&mut game, 7);
+        assert_eq!(answer.is_some(), frame == 3, "frame {frame}");
+        if let Some(answer) = answer {
+            check_schema("advance.result", &answer).unwrap();
+            assert_eq!(answer["frames"], 3);
+            assert_eq!(answer["end"], "done");
+            assert!(answer["time"].as_f64().unwrap() > start);
+        }
+    }
+    assert!(game.stands() && game.paused());
+    assert!(!game.frame(1.0 / 72.0), "the clock stays stopped");
+}
+
+// spec AGPLAY-1.5: an advance while one runs, with frames out of range, or with no level is
+// refused with -32602 and nothing runs
+#[test]
+fn an_advance_that_cannot_run_is_refused() {
+    let (mut game, mut session) = game_with("");
+    assert!(matches!(advance(&mut game, 1, 2), Answer::Later));
+    let Answer::Now(Err(second)) = advance(&mut game, 2, 2) else {
+        panic!("a second advance is refused");
+    };
+    assert_eq!(second.code, ErrorCode::InvalidParams);
+    for frames in [0, MOST_ADVANCE_FRAMES + 1] {
+        let refused = call(
+            &mut game,
+            &mut session,
+            "advance",
+            &json!({ "frames": frames }),
+        );
+        assert_eq!(
+            refused.unwrap_err().code,
+            ErrorCode::InvalidParams,
+            "{frames}"
+        );
+    }
+    let (mut idle, _) = game_with("");
+    idle.shut_down_server();
+    let Answer::Now(Err(no_level)) = advance(&mut idle, 3, 1) else {
+        panic!("no level runs");
+    };
+    assert_eq!(no_level.code, ErrorCode::InvalidParams);
+}
+
+// spec AGPLAY-1.6: a frame that fails ends the advance with `error`, after the frames run
+#[test]
+fn a_failed_frame_ends_the_advance() {
+    let (mut game, _session) = game_with("{\n\"classname\" \"info_fail\"\n}\n");
+    assert!(matches!(advance(&mut game, 4, 100), Answer::Later));
+    let mut answer = None;
+    for _ in 0..100 {
+        game.frame(1.0 / 72.0);
+        answer = answered(&mut game, 4);
+        if answer.is_some() {
+            break;
+        }
+    }
+    let answer = answer.unwrap();
+    assert_eq!(answer["end"], "error");
+    assert!(answer["frames"].as_u64().unwrap() < 100);
+    assert!(game.paused());
+}
+
+// spec AGPLAY-1.6: a server that stops under an advance ends it with `no_level`
+#[test]
+fn an_advance_with_no_level_left_ends() {
+    let (mut game, _session) = game_with("");
+    assert!(matches!(advance(&mut game, 5, 10), Answer::Later));
+    game.frame(1.0 / 72.0);
+    game.shut_down_server();
+    game.frame(1.0 / 72.0);
+    let answer = answered(&mut game, 5).unwrap();
+    assert_eq!(answer["end"], "no_level");
+    assert_eq!(answer["frames"], 2);
+}
+
+// spec AGPLAY-1.2, AGPLAY-1.5: the next level keeps the buttons held and the advance counting
+#[test]
+fn the_next_level_keeps_the_buttons_and_the_advance() {
+    let (mut old, mut session) = game_with("");
+    call(
+        &mut old,
+        &mut session,
+        "input",
+        &json!({ "buttons": ["forward"] }),
+    )
+    .unwrap();
+    assert!(matches!(advance(&mut old, 6, 2), Answer::Later));
+    old.frame(1.0 / 72.0);
+    let (mut next, mut next_session) = game_with("");
+    next.carry_from(old);
+    assert!(next.advancing());
+    next.frame(1.0 / 72.0);
+    assert_eq!(answered(&mut next, 6).unwrap()["frames"], 2);
+    next.world_mut().take_client_commands();
+    call(
+        &mut next,
+        &mut next_session,
+        "input",
+        &json!({ "buttons": [] }),
+    )
+    .unwrap();
+    assert_eq!(
+        next.world_mut().take_client_commands(),
+        [ClientCommand::Release(Button::Forward, None)],
+        "forward was still held"
+    );
+}
+
+// spec AGPLAY-1.1: input and advance are offered as capabilities, and refused with -32008 while
+// a frame is stopped at a statement
+#[test]
+fn input_and_advance_wait_for_a_stopped_frame_to_end() {
+    let (mut game, mut session) = game_with("");
+    assert!(game.capabilities().accepts("input") && game.capabilities().accepts("advance"));
+    call(&mut game, &mut session, "pause", &json!({})).unwrap();
+    call(
+        &mut game,
+        &mut session,
+        "step",
+        &json!({ "kind": "statement" }),
+    )
+    .unwrap();
+    let held = call(
+        &mut game,
+        &mut session,
+        "input",
+        &json!({ "buttons": ["forward"] }),
+    );
+    assert_eq!(held.unwrap_err().code, ErrorCode::StoppedInFrame);
+    let Answer::Now(Err(stopped)) = advance(&mut game, 2, 1) else {
+        panic!("advance is refused at once");
+    };
+    assert_eq!(stopped.code, ErrorCode::StoppedInFrame);
+    assert!(game.world_mut().take_client_commands().is_empty());
+}
+
+// spec AGPLAY-1.10: a field set while paused applies when an advance starts, before its first
+// frame, as resume applies it; the game stays paused
+#[test]
+fn an_edit_held_while_paused_applies_when_an_advance_starts() {
+    let (mut game, mut session) = game_with(CRATE);
+    call(&mut game, &mut session, "pause", &json!({})).unwrap();
+    let count = json!({ "edict": 2, "field": "count", "value": { "type": "float", "value": 7 } });
+    let Answer::Now(Ok(held)) = game.call(&Id::Number(2), "field/set", &count) else {
+        panic!("field/set is answered now");
+    };
+    assert_eq!(held["applied"], "on_resume");
+    assert_eq!(
+        float_field(&mut game, &mut session, 2, "count"),
+        3.0,
+        "the crate's own count, the edit held"
+    );
+    assert!(matches!(advance(&mut game, 3, 1), Answer::Later));
+    assert_eq!(
+        float_field(&mut game, &mut session, 2, "count"),
+        7.0,
+        "applied before the first frame"
+    );
+    assert!(game.paused(), "still paused");
+}

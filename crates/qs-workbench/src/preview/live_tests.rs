@@ -26,9 +26,10 @@ use qs_map_light::Sidecars;
 use serde_json::{Value, json};
 
 use crate::full_build::tests::{Scratch, compiled_room};
-use crate::preview::{PreviewConfig, PreviewError};
+use crate::preview::engine::{GAME_ACT, register_engine};
+use crate::preview::{HasPreview, PreviewConfig, PreviewError};
 use crate::vm_run::tests::{system_defs, system_defs_of};
-use crate::{Config, HasWorkbench, Preview, Workbench};
+use crate::{Config, HasWorkbench, PlayState, Preview, Workbench};
 use qc_edict::system::SystemDefs;
 use qs_map_edit::{MAP_DUPLICATE, MAP_MOVE, MAP_OPEN, MAP_PLACE, register_map_edit};
 
@@ -65,6 +66,8 @@ impl Host for Recording {
             "resume",
             "step",
             "console",
+            "input",
+            "advance",
         ])
     }
 
@@ -85,6 +88,8 @@ impl Host for Recording {
         }
         Answer::Now(Ok(match method {
             "entity/spawn" => json!({ "edict": 9 }),
+            "advance" => json!({ "frames": params["frames"], "end": "done", "time": 1.5 }),
+            "input" => json!({ "time": 1.5 }),
             _ => json!({}),
         }))
     }
@@ -169,6 +174,12 @@ impl HasWorkbench for Context {
 
     fn workbench(&mut self) -> &mut Workbench<FsLoader> {
         &mut self.workbench
+    }
+}
+
+impl HasPreview for Context {
+    fn workbench_and_preview(&mut self) -> (&mut Workbench<FsLoader>, &mut Preview) {
+        (&mut self.workbench, &mut self.preview)
     }
 }
 
@@ -1275,4 +1286,55 @@ fn a_hexen2_project_plays_over_data1() {
 /// be played (PRJ-3.19).
 fn world() -> String {
     format!("{}void() worldspawn = {{}};\n", system_defs())
+}
+
+// spec AGPLAY-1.9: game.act sends input then advance, frames 1 when absent, and answers
+// advance's answer; a paused game stays paused between calls, as nothing it sends resumes it;
+// a call it refuses, frames outside 1 to 720 among them, sends nothing
+#[test]
+fn game_act_plays_frames_and_keeps_a_paused_game_paused() {
+    let (mut preview, seen) = playing_test();
+    preview.pause().unwrap();
+    let mut registry = Registry::new();
+    register_engine(&mut registry).unwrap();
+    let context = Context {
+        workbench: Workbench::new(FsLoader, Config::default()),
+        preview,
+    };
+    let mut session = Session::new(context, registry);
+    let first = session
+        .execute(
+            GAME_ACT,
+            json!({ "buttons": ["forward", "jump"], "turn": { "by": [0.0, 45.0] }, "frames": 36 }),
+        )
+        .unwrap();
+    assert_eq!(first, json!({ "frames": 36, "end": "done", "time": 1.5 }));
+    assert_eq!(session.context().preview.state(), PlayState::Paused);
+    let second = session.execute(GAME_ACT, json!({ "impulse": 2 })).unwrap();
+    assert_eq!(second["frames"], 1, "one frame when none is asked");
+    assert_eq!(session.context().preview.state(), PlayState::Paused);
+    let sent = seen.lock().unwrap();
+    let methods: Vec<&str> = sent.iter().map(|(method, _)| method.as_str()).collect();
+    assert_eq!(methods, ["pause", "input", "advance", "input", "advance"]);
+    assert_eq!(
+        sent[1].1,
+        json!({ "buttons": ["forward", "jump"], "turn": { "by": [0.0, 45.0] } })
+    );
+    assert_eq!(sent[3].1, json!({ "impulse": 2 }));
+    drop(sent);
+    for refused in [
+        json!({ "buttons": ["fly"] }),
+        json!({ "buttons": ["attack"], "frames": 0 }),
+        json!({ "buttons": ["attack"], "impulse": 7, "frames": 721 }),
+    ] {
+        assert!(
+            session.execute(GAME_ACT, refused.clone()).is_err(),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        5,
+        "a refused call sends nothing, so the buttons stay as they were"
+    );
 }

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quakecstudio.com/spec/bridge-schema/input.result.json",
+  "title": "input response result (AGPLAY-1)",
+  "type": "object",
+  "properties": {
+    "time": {
+      "type": "number"
+    }
+  },
+  "required": [
+    "time"
+  ]
+}

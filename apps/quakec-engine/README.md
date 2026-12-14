@@ -67,8 +67,10 @@ host has no window to place.
 The bridge offers `inspect`, `reload` (the progs loaded again over the running map, its globals
 and fields migrated by name and type, WORLD-10), `pause`, `resume`, `step` (a frame, or a QuakeC statement, `in`,
 `over` or `out`), `breakpoint/set`, `breakpoint/clear`, `evaluate`, `field/set`,
-`entity/spawn`, `entity/edit`, `entity/remove`, `player/spawn_at`, `pick`, `screenshot` and
-`console`, and sends `progs/loaded`, `map/loaded`, `edict/spawned`, `edict/changed`,
+`entity/spawn`, `entity/edit`, `entity/remove`, `player/spawn_at`, `pick`, `screenshot`,
+`console`, `input` (buttons held, a turn, an impulse, as the player's keys give them) and
+`advance` (whole host frames run on the stopped clock, as fast as they go headless; AGPLAY-1),
+and sends `progs/loaded`, `map/loaded`, `edict/spawned`, `edict/changed`,
 `edict/removed`, `qc/error`, `breakpoint/hit`, `state/changed` and `console/line`. The QuakeC
 debugger stops a frame before a statement and goes on by replaying the frame from a copy of
 the world taken before it (WORLD-9); `progs.lno` beside the progs gives it files and lines.

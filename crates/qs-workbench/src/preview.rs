@@ -17,7 +17,7 @@ use qc_progs::Game;
 use qc_project::Loader;
 use qs_engine::{
     Applied, Client, ClientError, EmbeddedHost, EntityTarget, ErrorCode, Flavour, InspectWhat,
-    LaunchError, LaunchSpec, RunRootError, StepKind, WindowPlacement, locate_host,
+    LaunchError, LaunchSpec, PlayerInput, RunRootError, StepKind, WindowPlacement, locate_host,
     prepare_run_root,
 };
 use serde::{Deserialize, Serialize};
@@ -1185,6 +1185,23 @@ impl Preview {
         self.status = None;
         self.state = PlayState::Paused;
         Ok(())
+    }
+
+    /// Plays the game as its player (AGPLAY-1.9): sends `input`, then `advance` of `frames`,
+    /// and answers `advance`'s answer. `advance` pauses a running game, which stays paused
+    /// until [`Self::resume`]; the play state follows the host's `state/changed` events, read
+    /// by [`Self::poll`], as a stop at a breakpoint under the frames is one of them.
+    ///
+    /// # Errors
+    ///
+    /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
+    pub fn act(&mut self, input: &PlayerInput, frames: u32) -> Result<Value, PreviewError> {
+        let client = self.live_client()?;
+        client.input(input)?;
+        let answer = client.advance(frames)?;
+        // L-147: what the toolbar said of the last action is not this one's.
+        self.status = None;
+        Ok(answer)
     }
 
     /// Starts the map again, as id's console command `restart` does.

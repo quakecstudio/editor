@@ -180,6 +180,7 @@ A command that answers a question is read by a panel, the agent or MCP. A comman
 | `file.save` | needs a value | Writes a file's current text, as the editor has it, to disk. |
 | `file.update` | needs a value | Takes the whole text of a file as an editor has it, unsaved, and checks the project again. |
 | `files.changed` | needs a value | Takes files another program changed: the open map is read again when it has no unsaved edits, else kept for map.resolve_disk_change; changed QuakeC is read again with the entity definitions derived from it. |
+| `game.act` | needs a value | Plays the running game as its player: holds the buttons given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen II's inventory key, then runs that many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, how they ended (done, error, breakpoint or no_level) and the server's time. The game stays paused between calls until preview.resume. |
 | `game.add_bot` | run from a menu | Brings a bot into the running game, which needs room for another player: a coop or deathmatch game, as preview.play's game or preview.set_game starts one. Answers what the console printed. |
 | `game.remove_bot` | run from a menu | Drops a bot from the running game, the one named or the last brought in, and answers what the console printed. |
 | `git.blame` | needs a value | Says who last changed each line of a file, and in which commit. |
