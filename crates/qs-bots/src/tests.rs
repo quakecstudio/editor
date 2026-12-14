@@ -17,7 +17,8 @@ use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd};
 
 use crate::aim::{FIRE_CONE, angle_between};
 use crate::{
-    Aim, Ammo, BotRng, Bots, Graph, Mind, Mode, Reach, View, Weapons, choose, follow_need,
+    Aim, Ammo, BotRng, Bots, Graph, Mind, Mode, Progress, Reach, View, Walk, Weapons, choose,
+    follow_need,
 };
 
 mod hexen2;
@@ -1153,7 +1154,7 @@ fn a_bot_chooses_again_every_four_seconds() {
 fn the_bots_take_a_table_a_graph_and_a_seed() {
     let bots = Bots::default();
     assert_eq!(bots.weapons(), &Weapons::id());
-    assert!(!bots.has_graph());
+    assert!(bots.graph().is_none());
     assert!(bots.is_empty());
     assert_eq!(bots.len(), 0);
     let mut own = Bots::new(None)
@@ -1168,7 +1169,7 @@ fn the_bots_take_a_table_a_graph_and_a_seed() {
         )
         .unwrap(),
     );
-    assert!(own.has_graph());
+    assert!(own.graph().is_some());
     let error = Bots::graph_of(b"no", BspFormat::Quake, quake(Deathmatch::Off)).unwrap_err();
     assert!(
         error.to_string().starts_with("the map did not read"),
@@ -1234,4 +1235,16 @@ fn a_bot_with_nowhere_to_go_chooses_twice_a_second() {
         "not yet half a second"
     );
     assert_eq!(goal(&mut mind, &with_rocket, 0.5), Some(9));
+}
+
+// spec BOT-4.1: the first check of a walk only notes where the walker stands, even beside the
+// map's origin; it is stuck at the next, two seconds on, having not moved
+#[test]
+fn a_walks_first_check_measures_nothing() {
+    let mut walk = Walk::new(vec![[512.0, 0.0, 24.0]]);
+    let me = body(2, [0.0, 0.0, 24.0]);
+    assert_eq!(walk.progress(1.0, &me), Progress::Moving);
+    assert_eq!(walk.progress(2.0, &me), Progress::Moving, "its first check");
+    assert_eq!(walk.progress(3.9, &me), Progress::Moving);
+    assert_eq!(walk.progress(4.0, &me), Progress::Stuck);
 }

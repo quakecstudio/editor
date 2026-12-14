@@ -18,8 +18,9 @@ use qs_sim::ClientCommand;
 use qs_sim::input::Button;
 use serde_json::{Value, json};
 
+use super::{Advance, LetGo};
 use crate::game::tests::{CRATE, events_named, float_field, game_with, source_line};
-use crate::game::{Game, PlayerCopy, PlayerSide, Server};
+use crate::game::{Game, PlayerCopy, PlayerSide, Server, State};
 
 /// `method` with `params` through the session, answered now; a result is checked against its
 /// schema.
@@ -678,4 +679,110 @@ fn a_restore_keeps_the_breakpoints() {
         game.frame(0.1);
     }
     assert_eq!(events_named(&mut game, "breakpoint/hit").len(), 1);
+}
+
+// spec AGPLAY-4.1: go_to with both a point and an edict, neither, an edict not in use, a point
+// that is not three finite numbers or frames out of range is refused with -32602, with no
+// level too, and while a frame is stopped at a statement with -32008; nothing runs
+#[test]
+fn a_walk_that_cannot_start_is_refused() {
+    let (mut game, _session) = game_with("");
+    for params in [
+        json!({}),
+        json!({ "point": [0, 0, 0], "edict": 1 }),
+        json!({ "edict": 900 }),
+        json!({ "edict": -1 }),
+        json!({ "point": [0, 0] }),
+        json!({ "point": [0, 0, "up"] }),
+        json!({ "point": [1e39, 0, 0] }),
+        json!({ "point": [0, 0, 0], "frames": 0 }),
+        json!({ "point": [0, 0, 0], "frames": MOST_ADVANCE_FRAMES + 1 }),
+        json!({ "point": [0, 0, 0], "frames": 1.5 }),
+    ] {
+        let answer = game.call(&Id::Number(1), "go_to", &params);
+        assert_eq!(refusal(answer), ErrorCode::InvalidParams, "{params}");
+    }
+    assert!(!game.paused(), "a refused walk does not pause the game");
+    assert!(game.world_mut().take_client_commands().is_empty());
+
+    let (mut stopped, _) = game_with("");
+    stopped.call(&Id::Number(2), "pause", &json!({}));
+    stopped.call(&Id::Number(3), "step", &json!({ "kind": "statement" }));
+    let walk = stopped.call(&Id::Number(4), "go_to", &json!({ "point": [0, 0, 0] }));
+    assert_eq!(refusal(walk), ErrorCode::StoppedInFrame);
+
+    let (mut idle, _) = game_with("");
+    idle.shut_down_server();
+    let walk = idle.call(&Id::Number(5), "go_to", &json!({ "point": [0, 0, 0] }));
+    assert_eq!(refusal(walk), ErrorCode::InvalidParams);
+}
+
+// spec AGPLAY-4.2: a game with no map to make the bots' graph of answers go_to with -32603
+#[test]
+fn a_walk_with_no_graph_to_make_is_an_internal_error() {
+    let (mut game, _session) = game_with("");
+    let walk = game.call(&Id::Number(1), "go_to", &json!({ "point": [0, 0, 0] }));
+    assert_eq!(refusal(walk), ErrorCode::InternalError);
+}
+
+// spec AGPLAY-4.4: a walk that stops at a breakpoint runs nothing at the console in the stopped
+// frame; its buttons are let go once the frame has ended
+#[test]
+fn a_walk_stopped_at_a_breakpoint_lets_go_once_the_frame_ends() {
+    let dog = "{\n\"classname\" \"monster_dog\"\n\"origin\" \"0 0 40\"\n}\n";
+    let (mut game, mut session) = game_with(dog);
+    call(
+        &mut game,
+        &mut session,
+        "input",
+        &json!({ "buttons": ["forward"] }),
+    )
+    .unwrap();
+    game.world_mut().take_client_commands();
+    let line = source_line("    self.health = 50;");
+    let Answer::Now(Ok(set)) = game.call(
+        &Id::Number(2),
+        "breakpoint/set",
+        &json!({ "file": "t.qc", "line": line }),
+    ) else {
+        panic!("the breakpoint was not set");
+    };
+    game.state = State::Paused;
+    game.agent.advance = Some(Advance {
+        id: Id::Number(9),
+        asked: 100,
+        ran: 0,
+        checked: 0,
+        until: Vec::new(),
+        walk: Some(qs_bots::Walk::new(vec![[512.0, 0.0, 24.0]])),
+    });
+    for _ in 0..10 {
+        game.frame(1.0 / 72.0);
+        if !game.advancing() {
+            break;
+        }
+    }
+    assert!(!game.advancing(), "the walk stopped at the breakpoint");
+    assert_eq!(game.agent.let_go, LetGo::Owed);
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    assert_eq!(
+        game.take_responses()[0].1.as_ref().unwrap()["end"],
+        "breakpoint"
+    );
+    assert!(
+        game.world_mut().take_client_commands().is_empty(),
+        "nothing ran at the console in the stopped frame"
+    );
+    game.call(
+        &Id::Number(3),
+        "breakpoint/clear",
+        &json!({ "id": set["id"] }),
+    );
+    game.call(&Id::Number(4), "step", &json!({ "kind": "out" }));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    assert_eq!(game.agent.let_go, LetGo::Settled);
+    assert_eq!(
+        game.world_mut().take_client_commands(),
+        [ClientCommand::Release(Button::Forward, None)]
+    );
 }

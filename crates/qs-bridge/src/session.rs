@@ -13,11 +13,11 @@ use serde_json::{Value, json};
 use crate::message::{ErrorCode, Id, Message, RpcError};
 use crate::schemas::SCHEMAS;
 
-/// The protocol version this crate speaks, `major.minor` (BRIDGE-2.17).
-pub const BRIDGE_PROTOCOL_VERSION: (u32, u32) = (1, 7);
+/// The protocol version this crate speaks, `major.minor` (BRIDGE-2.19).
+pub const BRIDGE_PROTOCOL_VERSION: (u32, u32) = (1, 8);
 
-/// Every command, and whether a capability flags it (BRIDGE-2.16, BRIDGE-4.9).
-pub(crate) const BRIDGE_COMMANDS: [(&str, bool); 25] = [
+/// Every command, and whether a capability flags it (BRIDGE-2.18, BRIDGE-4.9).
+pub(crate) const BRIDGE_COMMANDS: [(&str, bool); 26] = [
     ("initialize", false),
     ("shutdown", false),
     ("inspect", false),
@@ -43,9 +43,10 @@ pub(crate) const BRIDGE_COMMANDS: [(&str, bool); 25] = [
     ("state", true),
     ("checkpoint", true),
     ("restore", true),
+    ("go_to", true),
 ];
 
-/// Whether `method` is a command a capability flags (BRIDGE-2.16); `false` for one that is
+/// Whether `method` is a command a capability flags (BRIDGE-2.18); `false` for one that is
 /// not a command.
 #[must_use]
 pub fn is_flagged(method: &str) -> bool {
@@ -54,7 +55,7 @@ pub fn is_flagged(method: &str) -> bool {
         .any(|&(name, flagged)| flagged && name == method)
 }
 
-/// The capability-flagged commands a host accepts (BRIDGE-2.16).
+/// The capability-flagged commands a host accepts (BRIDGE-2.18).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities(BTreeSet<String>);
 
@@ -132,7 +133,7 @@ pub trait Host {
 pub struct Reply {
     /// The response to send, if any.
     pub response: Option<Message>,
-    /// Whether the connection closes after it (BRIDGE-2.17).
+    /// Whether the connection closes after it (BRIDGE-2.19).
     pub close: bool,
 }
 
@@ -209,7 +210,7 @@ impl Session {
         }
     }
 
-    /// `initialize` (BRIDGE-2.1, BRIDGE-2.2, BRIDGE-2.17).
+    /// `initialize` (BRIDGE-2.1, BRIDGE-2.2, BRIDGE-2.19).
     fn initialize(&mut self, host: &dyn Host, id: Id, params: &Value) -> Reply {
         if let Err(error) = check("initialize.params", params) {
             return Reply::to(id, Err(error));
@@ -254,7 +255,7 @@ pub fn event(method: &str, params: Value) -> Message {
     }
 }
 
-/// `major.minor` in decimal (BRIDGE-2.17).
+/// `major.minor` in decimal (BRIDGE-2.19).
 fn version(text: &str) -> Option<(u32, u32)> {
     let (major, minor) = text.split_once('.')?;
     Some((major.parse().ok()?, minor.parse().ok()?))

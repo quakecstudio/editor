@@ -13,7 +13,7 @@ use std::time::Duration;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::{
     BridgeEvent, Client, ClientError, InspectWhat, InventoryKey, MOST_ADVANCE_FRAMES,
-    MOST_CONDITIONS, PlayerButton, PlayerInput, Until, ViewTurn, base64_decode,
+    MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, ViewTurn, base64_decode,
 };
 use qs_sim::{ADDBOT_NO_ROOM, BotSkill};
 use schemars::JsonSchema;
@@ -49,6 +49,9 @@ pub(crate) const GAME_CHECKPOINT: &str = "game.checkpoint";
 
 /// The id of the command that puts a kept copy of the game back.
 pub(crate) const GAME_RESTORE: &str = "game.restore";
+
+/// The id of the command that walks the player to a place.
+pub(crate) const GAME_GO_TO: &str = "game.go_to";
 
 /// How long `engine.console` waits for the first line a command prints.
 pub(crate) const CONSOLE_WAIT: Duration = Duration::from_secs(2);
@@ -166,6 +169,66 @@ pub(crate) struct GameActParams {
 pub(crate) struct GameCheckpointParams {
     /// The copy's name, from 1 to 64 bytes; a copy kept under it before is replaced.
     pub name: String,
+}
+
+/// The parameters of `game.go_to` (AGPLAY-4.6).
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GameGoToParams {
+    /// The point to walk to, `[x, y, z]` in map units; give this or `edict`, which is walked
+    /// to when absent.
+    #[serde(default)]
+    pub point: Option<[f32; 3]>,
+    /// The edict to walk to, where a player stands on it; give this or `point`, which is walked
+    /// to when absent.
+    #[serde(default)]
+    pub edict: Option<Edict>,
+    /// The most whole host frames the walk runs, from 1 to 720; 720 when absent.
+    #[serde(default)]
+    #[schemars(range(min = 1, max = MOST_ADVANCE_FRAMES))]
+    pub frames: Option<u32>,
+}
+
+impl GameGoToParams {
+    /// The place to walk to (AGPLAY-4.1).
+    ///
+    /// # Errors
+    ///
+    /// [`PreviewError::BadValue`] for both a point and an edict, neither, or a point that is
+    /// not three finite numbers, before anything is sent.
+    fn place(&self) -> Result<Place, PreviewError> {
+        let bad = || PreviewError::BadValue {
+            field: "point".to_owned(),
+            kind: "three finite numbers, or an edict in its place".to_owned(),
+        };
+        match (self.point, self.edict) {
+            (Some(point), None) if point.iter().all(|axis| axis.is_finite()) => {
+                Ok(Place::Point { point })
+            }
+            (None, Some(edict)) => Ok(Place::Edict {
+                edict: qc_edict::EdictNumber::from(edict).index(),
+            }),
+            (Some(_), _) | (None, None) => Err(bad()),
+        }
+    }
+
+    /// The most frames the walk runs, the host's own when absent (AGPLAY-4.1).
+    ///
+    /// # Errors
+    ///
+    /// [`PreviewError::BadValue`] for a number outside 1 to [`MOST_ADVANCE_FRAMES`], before
+    /// anything is sent.
+    fn frames(&self) -> Result<Option<u32>, PreviewError> {
+        match self.frames {
+            Some(frames) if !(1..=MOST_ADVANCE_FRAMES).contains(&frames) => {
+                Err(PreviewError::BadValue {
+                    field: "frames".to_owned(),
+                    kind: format!("whole number from 1 to {MOST_ADVANCE_FRAMES}"),
+                })
+            }
+            frames => Ok(frames),
+        }
+    }
 }
 
 /// The parameters of `game.state` (AGPLAY-2.7).
@@ -709,6 +772,35 @@ impl<C: HasPreview + 'static> Command<C> for GameRestore {
     }
 }
 
+/// `game.go_to`: walks the player to a place (AGPLAY-4.6).
+struct GameGoTo;
+
+impl<C: HasPreview + 'static> Command<C> for GameGoTo {
+    const ID: &'static str = GAME_GO_TO;
+    const SUMMARY: &'static str = "Walks the player to a point or an edict along the route \
+        the bots take, holding the player's own buttons: it runs, jumps gaps and ledges, swims \
+        and waits on lifts, for at most the frames given, and pauses the game first. The walk \
+        stops at the first of: a level loaded (level_change), damage taken (damage), a foe in \
+        sight (foe), the place reached (arrived), no progress in two seconds (stuck), or every \
+        frame run (done); with no route it runs no frame (no_route). Answers as game.act does: \
+        the frames run, the end, the server's time and the state digest.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
+    type Params = GameGoToParams;
+    type Output = Value;
+    type Error = PreviewError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        params: GameGoToParams,
+    ) -> Result<Outcome<Value, C>, PreviewError> {
+        let to = params.place()?;
+        let frames = params.frames()?;
+        let (_, preview) = context.workbench_and_preview();
+        Ok(Outcome::outside_history(preview.go_to(to, frames)?))
+    }
+}
+
 /// How to start a game with room for a bot, after the console's refusal.
 pub(crate) const NO_ROOM_REMEDY: &str = "To play with bots, start a coop or deathmatch game, \
     which has room for at least 8 players: preview.play with game {\"mode\": \"deathmatch\", \
@@ -754,7 +846,8 @@ pub(crate) fn register_engine<C: HasPreview + 'static>(
     registry.register(GameAct)?;
     registry.register(GameStateCommand)?;
     registry.register(GameCheckpoint)?;
-    registry.register(GameRestore)
+    registry.register(GameRestore)?;
+    registry.register(GameGoTo)
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ use qs_sim::input::Input;
 use serde_json::{Value, json};
 
 use super::super::{Game, Reason, Server, State};
-use super::{Waiting, digest};
+use super::{Waiting, digest, refused};
 use crate::load::Rand;
 use crate::seats::{LocalPlayer, Seat};
 
@@ -123,11 +123,6 @@ fn full() -> RpcError {
     ))
 }
 
-/// `-32602` (invalid params) saying `why`.
-fn refused(why: &str) -> RpcError {
-    RpcError::new(ErrorCode::InvalidParams, why)
-}
-
 impl Game {
     /// Why the game cannot be copied or put back now (AGPLAY-3.8): a frame stopped at a
     /// statement, or no level running or one loading. Checked when a copy is asked for and
@@ -144,8 +139,8 @@ impl Game {
     /// advance running.
     fn require_copyable(&self) -> Result<(), RpcError> {
         self.require_level()?;
-        if self.agent.advance.is_some() {
-            return Err(refused("an advance is running"));
+        if self.agent.advance.is_some() || self.agent.routing.is_some() {
+            return Err(refused("an advance or a walk is running"));
         }
         Ok(())
     }

@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 
 use crate::full_build::tests::{Scratch, compiled_room};
 use crate::preview::engine::{
-    GAME_ACT, GAME_CHECKPOINT, GAME_RESTORE, GAME_STATE, register_engine,
+    GAME_ACT, GAME_CHECKPOINT, GAME_GO_TO, GAME_RESTORE, GAME_STATE, register_engine,
 };
 use crate::preview::{HasPreview, PreviewConfig, PreviewError};
 use crate::vm_run::tests::{system_defs, system_defs_of};
@@ -73,6 +73,7 @@ impl Host for Recording {
             "state",
             "checkpoint",
             "restore",
+            "go_to",
         ])
     }
 
@@ -93,7 +94,7 @@ impl Host for Recording {
         }
         Answer::Now(Ok(match method {
             "entity/spawn" => json!({ "edict": 9 }),
-            "advance" => json!({
+            "advance" | "go_to" => json!({
                 "frames": params["frames"],
                 "end": "done",
                 "time": 1.5,
@@ -1437,6 +1438,53 @@ fn game_checkpoint_and_restore_send_the_name() {
                 json!({ "name": "before the door" })
             ),
             ("restore".to_owned(), json!({ "name": "before the door" })),
+        ]
+    );
+}
+
+// spec AGPLAY-4.6: game.go_to sends go_to with the point or the edict and the frames, none when
+// absent, and answers its answer; both places, neither, a point that is not finite and frames
+// out of range are refused before anything is sent
+#[test]
+fn game_go_to_sends_the_place() {
+    let (preview, seen) = playing_test();
+    let mut registry = Registry::new();
+    register_engine(&mut registry).unwrap();
+    let context = Context {
+        workbench: Workbench::new(FsLoader, Config::default()),
+        preview,
+    };
+    let mut session = Session::new(context, registry);
+    let walked = session
+        .execute(
+            GAME_GO_TO,
+            json!({ "point": [64, -32, 24.5], "frames": 300 }),
+        )
+        .unwrap();
+    assert_eq!(walked["frames"], 300);
+    assert_eq!(walked["state"]["player"], "no_level");
+    session.execute(GAME_GO_TO, json!({ "edict": 12 })).unwrap();
+    for params in [
+        json!({ "point": [0, 0, 0], "edict": 12 }),
+        json!({}),
+        json!({ "point": [0, 0, 1e39] }),
+        json!({ "edict": 12, "frames": 0 }),
+        json!({ "edict": 12, "frames": 721 }),
+    ] {
+        assert!(
+            session.execute(GAME_GO_TO, params.clone()).is_err(),
+            "{params}"
+        );
+    }
+    let sent = seen.lock().unwrap();
+    assert_eq!(
+        *sent,
+        [
+            (
+                "go_to".to_owned(),
+                json!({ "point": [64.0, -32.0, 24.5], "frames": 300 })
+            ),
+            ("go_to".to_owned(), json!({ "edict": 12 })),
         ]
     );
 }

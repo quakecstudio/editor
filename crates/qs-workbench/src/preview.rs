@@ -17,7 +17,7 @@ use qc_progs::Game;
 use qc_project::Loader;
 use qs_engine::{
     Applied, Client, ClientError, EmbeddedHost, EntityTarget, ErrorCode, Flavour, InspectWhat,
-    LaunchError, LaunchSpec, PlayerInput, RunRootError, StepKind, Until, WindowPlacement,
+    LaunchError, LaunchSpec, Place, PlayerInput, RunRootError, StepKind, Until, WindowPlacement,
     locate_host, prepare_run_root,
 };
 use serde::{Deserialize, Serialize};
@@ -1218,6 +1218,19 @@ impl Preview {
     /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
     pub fn game_state(&mut self, radius: Option<f64>) -> Result<Value, PreviewError> {
         Ok(self.live_client()?.state(radius)?)
+    }
+
+    /// Walks the player to `to` (AGPLAY-4.6) for at most `frames`, the host's own most when
+    /// `None`: `go_to`'s answer, the state digest in it. The game stays paused.
+    ///
+    /// # Errors
+    ///
+    /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
+    pub fn go_to(&mut self, to: Place, frames: Option<u32>) -> Result<Value, PreviewError> {
+        let answer = self.live_client()?.go_to(to, frames)?;
+        // L-147: what the toolbar said of the last action is not this one's.
+        self.status = None;
+        Ok(answer)
     }
 
     /// Keeps a copy of the running game as `name` (AGPLAY-3.9): its name, map and time.

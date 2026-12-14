@@ -11,8 +11,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use qs_engine::{
-    Applied, Client, ClientError, EntityTarget, ErrorCode, Flavour, InspectWhat, LaunchSpec,
-    NearTo, PlayerButton, PlayerInput, StepKind, Until, prepare_run_root,
+    Applied, Client, ClientError, EntityTarget, ErrorCode, Flavour, InspectWhat, LaunchSpec, Place,
+    PlayerButton, PlayerInput, StepKind, Until, prepare_run_root,
 };
 use qs_map_edit::{EntityIndex, LiveChange};
 use qs_vfs::{LoadedFile, StdFs, Vfs};
@@ -140,7 +140,7 @@ pub(crate) fn socket_path() -> PathBuf {
     }
 }
 
-/// BRIDGE-2.16: the commands a headless host offers, and those it leaves out.
+/// BRIDGE-2.18: the commands a headless host offers, and those it leaves out.
 fn capabilities(client: &Client) -> Result<(), String> {
     for command in [
         "pause",
@@ -160,6 +160,7 @@ fn capabilities(client: &Client) -> Result<(), String> {
         "state",
         "checkpoint",
         "restore",
+        "go_to",
     ] {
         expect(
             client.offers(command),
@@ -781,7 +782,7 @@ fn until_and_checkpoints(client: &mut Client) -> Result<(), String> {
     )]
     let point = [origin[0], origin[1], origin[2]].map(|axis| axis as f32);
     let near = Until::Near {
-        to: NearTo::Point { point },
+        to: Place::Point { point },
         distance: NEAR_ENOUGH,
     };
     let ran = client

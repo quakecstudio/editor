@@ -17,6 +17,7 @@ mod mind;
 mod rng;
 #[cfg(test)]
 mod tests;
+mod walk;
 mod weapons;
 
 use std::collections::BTreeMap;
@@ -32,9 +33,10 @@ pub use aim::Aim;
 #[cfg(test)]
 pub(crate) use goals::follow_need;
 pub use goals::{choose, weigh};
-pub use mind::{Mind, Mode, View};
+pub use mind::{Mind, Mode, View, standing};
 pub use qs_map_gen::playable::Graph;
 pub use rng::BotRng;
+pub use walk::{Leap, Progress, Stride, Swim, Walk};
 pub use weapons::{Ammo, Pickup, Reach, Water, Weapon, Weapons};
 
 /// The seed a host gives its bots when it has none of its own (BOT-8.1).
@@ -121,11 +123,10 @@ impl Bots {
         self.graph = Some(graph);
     }
 
-    /// Whether they have a graph.
+    /// The graph they route along, `None` until one is set (BOT-2).
     #[must_use]
-    #[cfg(test)]
-    pub(crate) const fn has_graph(&self) -> bool {
-        self.graph.is_some()
+    pub const fn graph(&self) -> Option<&Graph> {
+        self.graph.as_ref()
     }
 
     /// The graph of the compiled map `bsp` of `format` (BOT-2.1, BOT-10.6), with the entities a
@@ -206,26 +207,13 @@ impl Bots {
             return Ok(());
         }
         let bodies = world.bodies(progs);
-        let mode = match world.setting("deathmatch") {
-            Some(value) if value != 0.0 => Mode::Deathmatch,
-            Some(_) | None => Mode::Coop,
-        };
+        let mode = Mode::of(world);
         let time = world.time();
         for (id, mind) in &mut self.minds {
             let Some(me) = bodies.iter().find(|b| b.number == id.edict()) else {
                 continue;
             };
-            let mut seen = Vec::new();
-            for body in bodies.iter().filter(|b| mind::is_foe(me, b, mode)) {
-                let Some((from, to)) = mind::in_sight(me, body) else {
-                    continue;
-                };
-                let hit = world.trace_line_past(progs, from, to, me.number)?;
-                let met = hit.edict.map(|e| e.index());
-                if hit.point.is_none() || met == Some(body.number) {
-                    seen.push(body.number);
-                }
-            }
+            let seen = mode.foes_seen(world, progs, me, &bodies)?;
             let view = View {
                 me,
                 bodies: &bodies,

@@ -3,7 +3,7 @@
 //! The bridge client (BRIDGE-1 to BRIDGE-7): requests framed and numbered, each answered by
 //! the response with its id; the host's events kept, in order, as they come between them; and
 //! one method per command, refused before it is sent when the host's capabilities leave it
-//! out (BRIDGE-2.16).
+//! out (BRIDGE-2.18).
 
 use qc_edict::EdictNumber;
 use std::collections::{BTreeMap, VecDeque};
@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use interprocess::local_socket::traits::Stream as _;
 use interprocess::local_socket::{GenericFilePath, Stream, ToFsName as _};
 use qs_bridge::{
-    Applied, BRIDGE_PROTOCOL_VERSION, BreakpointId, ErrorCode, Id, Message, PlayerInput, Until,
-    is_flagged, read_frame, write_frame,
+    Applied, BRIDGE_PROTOCOL_VERSION, BreakpointId, ErrorCode, Id, Message, Place, PlayerInput,
+    Until, is_flagged, read_frame, write_frame,
 };
 use serde_json::{Value, json};
 
@@ -45,7 +45,7 @@ pub enum ClientError {
         /// Its message, for the person.
         message: String,
     },
-    /// The host's capabilities leave the command out (BRIDGE-2.16).
+    /// The host's capabilities leave the command out (BRIDGE-2.18).
     Unsupported(String),
     /// No answer came within the time given.
     Timeout,
@@ -272,7 +272,7 @@ impl Client {
         Ok(result)
     }
 
-    /// Whether the host offers `method` (BRIDGE-2.16): every command a capability does not
+    /// Whether the host offers `method` (BRIDGE-2.18): every command a capability does not
     /// flag, and each flagged one the host said it has.
     #[must_use]
     pub fn offers(&self, method: &str) -> bool {
@@ -775,6 +775,21 @@ impl Client {
     /// The request's [`ClientError`].
     pub fn restore(&mut self, name: &str) -> Result<Value, ClientError> {
         self.request("restore", json!({ "name": name }))
+    }
+
+    /// `go_to` (AGPLAY-4.1 to AGPLAY-4.5): the player walked along the bots' route to `to`,
+    /// for at most `frames` host frames, the host's own most when `None`; the frames run, how
+    /// the walk ended, the server's time and the state digest.
+    ///
+    /// # Errors
+    ///
+    /// The request's [`ClientError`].
+    pub fn go_to(&mut self, to: Place, frames: Option<u32>) -> Result<Value, ClientError> {
+        let mut params = serde_json::to_value(to).map_err(|_| ClientError::Unreadable("to"))?;
+        if let (Some(frames), Some(object)) = (frames, params.as_object_mut()) {
+            object.insert("frames".to_owned(), json!(frames));
+        }
+        self.request("go_to", params)
     }
 
     /// `state` (AGPLAY-2.1): the state digest, the entities within `radius` of the player, the

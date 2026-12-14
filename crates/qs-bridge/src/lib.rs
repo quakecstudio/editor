@@ -16,7 +16,7 @@ mod session;
 pub use base64::{base64, base64_decode};
 pub use framing::{FrameError, read_frame, write_frame};
 pub use input::{
-    FieldValue, InventoryKey, MOST_ADVANCE_FRAMES, MOST_CONDITIONS, NearTo, PlayerButton,
+    FieldValue, InventoryKey, MOST_ADVANCE_FRAMES, MOST_CONDITIONS, Place, PlayerButton,
     PlayerInput, Until, UntilError, ViewTurn,
 };
 pub use message::{Applied, BreakpointId, ErrorCode, Id, Message, RpcError};

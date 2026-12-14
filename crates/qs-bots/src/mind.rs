@@ -4,13 +4,15 @@
 //! sends: where it goes along the graph, what it fights and aims at, which weapon it holds, and
 //! fire pressed to respawn.
 
+use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
 use qs_map_gen::playable::{Graph, Place};
-use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd};
+use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd, World, WorldError};
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
 use crate::goals::{choose, follow_need};
 use crate::rng::BotRng;
+use crate::walk::{Leap, Progress, REACHED_ACROSS, REACHED_HEIGHT, STEP, Stride, Swim, Walk};
 use crate::weapons::{Reach, Weapons};
 
 /// The buttons of a move (PHYS-9.6): attack, and jump.
@@ -24,26 +26,11 @@ const RECHOOSE: f64 = 4.0;
 /// How long a bot whose route is done, or that found none, waits before it chooses again
 /// (BOT-4.1), so that one with nowhere to go searches the graph twice a second, not each frame.
 const RETRY: f64 = 0.5;
-/// The `waterlevel` from which a bot swims (BOT-4.4): waist deep.
-const WAIST_DEEP: f32 = 2.0;
-/// How long a bot may move less than [`STUCK_DISTANCE`] before it chooses again (BOT-4.1).
-const STUCK_TIME: f64 = 2.0;
-const STUCK_DISTANCE: f32 = 32.0;
 /// How long an item a bot reached is passed over (BOT-4.5), in seconds.
 const VISITED: f64 = 10.0;
-/// How close across, and how far below, a bot comes to a place of its route to take the next;
-/// one above it is reached within a step, [`STEP`] (BOT-4.4).
-const REACHED_ACROSS: f32 = 24.0;
-const REACHED_HEIGHT: f32 = 48.0;
-/// The heights and widths of BOT-4.4: a step a bot walks up, the most it jumps up, how near
-/// across a ledge it jumps onto, and how far a gap is that it jumps.
-const STEP: f32 = 18.0;
 /// How near a foe is, across, that a bot with a blade in hand runs straight at it, twice the
 /// blade's reach of 64 (BOT-6.4).
 const CLOSE_IN: f32 = 128.0;
-const JUMP_HEIGHT: f32 = 48.0;
-const JUMP_NEAR: f32 = 64.0;
-const GAP: f32 = 40.0;
 /// How long apart a bot draws a fresh aim error, and sends a weapon's impulse, in seconds
 /// (BOT-5.1, BOT-6.2).
 const ERROR_TIME: f64 = 0.5;
@@ -55,8 +42,7 @@ const STANDING: f32 = 24.0;
 const LINK_MARGIN: f32 = 1.0;
 /// How many places a bot with nothing to go to tries at random (BOT-4.1).
 const WANDER_TRIES: usize = 4;
-/// The origin, where a new mind takes the bot to be until it looks, and no aim error.
-const NOWHERE: [f32; 3] = [0.0, 0.0, 0.0];
+/// No aim error.
 const NO_ERROR: [f32; 2] = [0.0, 0.0];
 
 /// Which kind of game a bot plays, from the `deathmatch` setting (BOT-3.1).
@@ -66,6 +52,44 @@ pub enum Mode {
     Deathmatch,
     /// Coop or single player: monsters are foes and players friends.
     Coop,
+}
+
+impl Mode {
+    /// The kind of game `world` plays, from its `deathmatch` setting (BOT-3.1).
+    #[must_use]
+    pub fn of(world: &World) -> Self {
+        match world.setting("deathmatch") {
+            Some(value) if value != 0.0 => Self::Deathmatch,
+            Some(_) | None => Self::Coop,
+        }
+    }
+
+    /// The foes among `bodies` that `me` sees in this kind of game (BOT-3.2): within its sight,
+    /// and the line from its eye to the middle of the foe's box meets nothing before the foe.
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::Frame`] when a line of sight stops the engine.
+    pub fn foes_seen(
+        self,
+        world: &mut World,
+        progs: &Progs<'_>,
+        me: &Body,
+        bodies: &[Body],
+    ) -> Result<Vec<usize>, WorldError> {
+        let mut seen = Vec::new();
+        for body in bodies.iter().filter(|b| is_foe(me, b, self)) {
+            let Some((from, to)) = in_sight(me, body) else {
+                continue;
+            };
+            let hit = world.trace_line_past(progs, from, to, me.number)?;
+            let met = hit.edict.map(|e| e.index());
+            if hit.point.is_none() || met == Some(body.number) {
+                seen.push(body.number);
+            }
+        }
+        Ok(seen)
+    }
 }
 
 /// What a bot sees in a frame (BOT-1.6, BOT-3.2).
@@ -121,13 +145,11 @@ pub struct Mind {
     skill: BotSkill,
     aim: Aim,
     rng: BotRng,
-    /// The route it walks, and the place of it it goes to next.
-    route: Vec<[f32; 3]>,
-    next: usize,
+    /// The route it walks, and the place of it it goes to next (BOT-4.4).
+    walk: Walk,
     goal: Option<Goal>,
-    /// When it chose, and where it was when it last checked it was moving.
+    /// When it chose.
     chosen_at: f64,
-    moved: (f64, [f32; 3]),
     /// The foe it fights, and since when it has seen it.
     foe: Option<(usize, f64)>,
     /// Its aim's error, and when it was drawn.
@@ -157,7 +179,8 @@ pub(crate) fn middle(body: &Body) -> [f32; 3] {
 
 /// Where `body` stands in its graph's heights (BOT-10.7): its feet, `absmin` and the margin
 /// `SV_LinkEdict` took off it, and [`STANDING`] above them, a Quake player's origin.
-pub(crate) fn standing(body: &Body) -> [f32; 3] {
+#[must_use]
+pub fn standing(body: &Body) -> [f32; 3] {
     let [x, y, _] = body.origin;
     [x, y, body.absmin[2] + LINK_MARGIN + STANDING]
 }
@@ -169,7 +192,7 @@ pub(crate) fn eye(body: &Body) -> [f32; 3] {
 }
 
 /// How far apart two points are.
-fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(crate) fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     let (across, up) = apart(a, b);
     across.hypot(up)
 }
@@ -184,11 +207,9 @@ impl Mind {
             skill,
             aim: Aim::of(skill),
             rng: BotRng::new(seed, id),
-            route: Vec::new(),
-            next: 0,
+            walk: Walk::default(),
             goal: None,
             chosen_at: f64::NEG_INFINITY,
-            moved: (0.0, NOWHERE),
             foe: None,
             error: (NO_ERROR, f64::NEG_INFINITY),
             impulse_at: f64::NEG_INFINITY,
@@ -229,9 +250,9 @@ impl Mind {
         if let Some(graph) = graph {
             self.walk(view, graph, weapons, chase, &mut cmd);
         }
-        self.advance(me);
+        self.walk.advance(me);
         let want = aim.unwrap_or_else(|| {
-            let toward = self.route.get(self.next).copied();
+            let toward = self.walk.next_place();
             toward.map_or(look, |point| {
                 let [_, yaw] = angles_to(me.origin, point);
                 [0.0, yaw]
@@ -288,7 +309,7 @@ impl Mind {
     /// A dead bot's move (BOT-3.3): fire released, then pressed, in turn.
     fn respawn(&mut self, me: &Body) -> UserCmd {
         self.pressed = !self.pressed;
-        self.route.clear();
+        self.walk.follow(Vec::new());
         self.stale = true;
         self.foe = None;
         UserCmd {
@@ -336,20 +357,16 @@ impl Mind {
                 self.stale = true;
             }
         }
-        // Stuck: it moved less than STUCK_DISTANCE in STUCK_TIME.
-        if view.time - self.moved.0 >= STUCK_TIME {
-            if distance(self.moved.1, me.origin) < STUCK_DISTANCE && !self.route.is_empty() {
-                self.stale = true;
-                cmd.buttons |= JUMP;
-                // An item it is stuck short of is passed over as one reached is (BOT-4.6).
-                if let Some(Goal::Item(item)) = self.goal {
-                    self.visited.push((item, view.time));
-                }
+        if self.walk.progress(view.time, me) == Progress::Stuck {
+            self.stale = true;
+            cmd.buttons |= JUMP;
+            // An item it is stuck short of is passed over as one reached is (BOT-4.6).
+            if let Some(Goal::Item(item)) = self.goal {
+                self.visited.push((item, view.time));
             }
-            self.moved = (view.time, me.origin);
         }
         let since = view.time - self.chosen_at;
-        let done = self.next >= self.route.len() && since >= RETRY;
+        let done = self.walk.is_done() && since >= RETRY;
         // A foe it chases moves: its route to it is chosen afresh every half second, and when
         // it starts or stops chasing, or chases another; a foe with no route to it leaves the
         // goal it chose instead as BOT-4.1 says (BOT-6.4).
@@ -361,23 +378,10 @@ impl Mind {
         }
     }
 
-    /// Takes the places of its route it has come to (BOT-4.4).
-    fn advance(&mut self, me: &Body) {
-        while let Some(&point) = self.route.get(self.next) {
-            let (across, up) = apart(standing(me), point);
-            if across <= REACHED_ACROSS && (-REACHED_HEIGHT..=STEP).contains(&up) {
-                self.next = self.next.saturating_add(1);
-            } else {
-                break;
-            }
-        }
-    }
-
     /// Walks `route` from its start, as though it had chosen it.
     #[cfg(test)]
     pub(crate) fn follow(&mut self, route: Vec<[f32; 3]>, time: f64) {
-        self.route = route;
-        self.next = 0;
+        self.walk.follow(route);
         self.stale = false;
         self.chosen_at = time;
     }
@@ -394,7 +398,7 @@ impl Mind {
     /// The route it walks.
     #[cfg(test)]
     pub(crate) fn route(&self) -> &[[f32; 3]] {
-        &self.route
+        self.walk.route()
     }
 
     /// The foe it chases, if any.
@@ -421,8 +425,7 @@ impl Mind {
         let me = view.me;
         self.chosen_at = view.time;
         self.stale = false;
-        self.route.clear();
-        self.next = 0;
+        self.walk.follow(Vec::new());
         self.goal = None;
         self.chased = chase.map(|foe| foe.number);
         let Some(from) = graph.nearest(standing(me)) else {
@@ -434,7 +437,7 @@ impl Mind {
                 .and_then(|place| graph.route(from, place))
         {
             self.goal = Some(Goal::Foe(foe.number));
-            self.route = route.points().to_vec();
+            self.walk.follow(route.points().to_vec());
             return;
         }
         let mut goals: Vec<(Goal, f32, Place)> = Vec::new();
@@ -471,7 +474,7 @@ impl Mind {
             && let (Some(&(goal, _, _)), Some(Some(route))) = (goals.get(best), routes.get(best))
         {
             self.goal = Some(goal);
-            self.route = route.points().to_vec();
+            self.walk.follow(route.points().to_vec());
             return;
         }
         // Nothing to go to: a place at random.
@@ -481,7 +484,7 @@ impl Mind {
             };
             if let Some(route) = graph.route(from, place) {
                 self.goal = Some(Goal::Wander);
-                self.route = route.points().to_vec();
+                self.walk.follow(route.points().to_vec());
                 return;
             }
         }
@@ -500,27 +503,23 @@ impl Mind {
     /// The speeds, jump and swim of its move toward the next place of its route, from where it
     /// looks at `yaw` (BOT-4.4, BOT-7.1).
     fn steer(&self, me: &Body, yaw: f32, cmd: &mut UserCmd) {
-        let Some(&point) = self.route.get(self.next) else {
+        let Some(Stride::Run {
+            toward,
+            yaw: _,
+            leap,
+            swim,
+        }) = self.walk.stride(me)
+        else {
             return;
         };
-        let (across, up) = apart(standing(me), point);
-        // On a lift going up, it waits.
-        if up > JUMP_HEIGHT && across <= REACHED_ACROSS {
-            return;
+        run_toward(me, yaw, toward, cmd);
+        match leap {
+            Leap::Jump => cmd.buttons |= JUMP,
+            Leap::Run => {}
         }
-        run_toward(me, yaw, point, cmd);
-        let ledge = up > STEP && up <= JUMP_HEIGHT && across <= JUMP_NEAR;
-        // A move of the graph longer than a pace or two is a leap across a gap.
-        let gap = self
-            .next
-            .checked_sub(1)
-            .and_then(|before| self.route.get(before))
-            .is_some_and(|&from| apart(from, point).0 > GAP);
-        if ledge || gap {
-            cmd.buttons |= JUMP;
-        }
-        if me.waterlevel >= WAIST_DEEP && up > 0.0 {
-            cmd.up = SWIM_UP;
+        match swim {
+            Swim::Up => cmd.up = SWIM_UP,
+            Swim::Level => {}
         }
     }
 }
