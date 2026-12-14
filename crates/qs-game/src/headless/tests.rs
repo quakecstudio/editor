@@ -1126,4 +1126,5 @@ void() monster_thing = {
 
     mod go_to;
     mod until;
+    mod view;
 }

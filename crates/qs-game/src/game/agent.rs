@@ -16,7 +16,7 @@ use qs_bridge::{
 };
 use serde_json::{Value, json};
 
-use super::{Game, Reason, Server, State};
+use super::{Game, GraphMaking, Reason, Server, State};
 use checkpoint::{Checkpoint, LevelAsked};
 pub(crate) use checkpoint::{PlayerCopy, PlayerSide};
 use go_to::WalkEnd;
@@ -95,6 +95,10 @@ pub(crate) struct AgentPlay {
     /// The levels loaded since the game started (AGPLAY-3.3).
     levels: u32,
     seen: Seen,
+    /// The places and surfaces of the level's graph, made once the graph is (AGPLAY-5.2).
+    sights: Option<view::Sights>,
+    /// The cubes the player has been in on the level (AGPLAY-5.3).
+    visited: view::Visited,
 }
 
 /// Whether the buttons a walk held are let go yet (AGPLAY-4.4): a walk that ends in a frame
@@ -109,11 +113,28 @@ enum LetGo {
     Owed,
 }
 
+impl Waiting {
+    /// Whether its answer is a digest that waits for its view (AGPLAY-5.1).
+    const fn shows_view(&self) -> bool {
+        match self {
+            Self::State { .. } => true,
+            Self::Advance { .. } | Self::Checkpoint { .. } | Self::Restore { .. } => false,
+        }
+    }
+}
+
 impl AgentPlay {
     /// A level was loaded, and the copies and what was asked go on to it (AGPLAY-1.5,
     /// AGPLAY-3.3, AGPLAY-3.8).
-    pub(crate) const fn level_loaded(&mut self) {
+    pub(crate) fn level_loaded(&mut self) {
         self.levels = self.levels.wrapping_add(1);
+        self.visited.forget();
+    }
+
+    /// The bots' graph was made, of the map the level runs now: the sights are made of it
+    /// again (AGPLAY-5.2).
+    pub(crate) fn graph_made(&mut self) {
+        self.sights = None;
     }
 
     /// The copies are dropped: the progs they ran were replaced (AGPLAY-3.8).
@@ -409,10 +430,28 @@ impl Game {
         self.settle_let_go();
         self.check_advance(side);
         self.start_walk(side.client());
+        let mut making = self.take_bot_graph();
+        // AGPLAY-5.1: a view waited for needs the bots' graph, made as a walk has it made.
+        if making != GraphMaking::Busy
+            && self.bots.graph().is_none()
+            && !self.map_bsp.is_empty()
+            && self.agent.waiting.iter().any(Waiting::shows_view)
+        {
+            self.make_bot_graph();
+            making = GraphMaking::Busy;
+        }
+        self.mark_visited();
         let waiting = core::mem::take(&mut self.agent.waiting);
         let mut left = waiting.into_iter();
         while let Some(waiting) = left.next() {
             let answered = match waiting {
+                // AGPLAY-5.1: `state` waits for the graph its view is made of, and what was
+                // asked after it waits behind it.
+                Waiting::State { id, radius } if making == GraphMaking::Busy => {
+                    self.agent.waiting.push(Waiting::State { id, radius });
+                    self.agent.waiting.extend(left);
+                    break;
+                }
                 Waiting::State { id, radius } => {
                     let digest =
                         self.with_progs(|game, progs| game.digest(progs, side.client(), radius));
@@ -434,6 +473,19 @@ impl Game {
                 }
                 Waiting::Restore { id, name, asked } => {
                     match self.restore_checkpoint(&name, asked, side) {
+                        // AGPLAY-5.1: a copy put back answers its digest once the graph of its
+                        // level is made, as `state` does; the rest waits behind it.
+                        checkpoint::Restored::Done(Ok(_))
+                            if self.bot_graph.is_some()
+                                || (self.bots.graph().is_none() && !self.map_bsp.is_empty()) =>
+                        {
+                            self.agent.waiting.push(Waiting::State {
+                                id,
+                                radius: digest::DEFAULT_RADIUS,
+                            });
+                            self.agent.waiting.extend(left);
+                            break;
+                        }
                         checkpoint::Restored::Done(outcome) => (id, outcome),
                         // AGPLAY-3.6: the copy's level loads first; the rest waits behind it.
                         checkpoint::Restored::Loading => {
@@ -506,3 +558,4 @@ mod go_to;
 #[cfg(test)]
 mod tests;
 mod until;
+mod view;

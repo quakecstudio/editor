@@ -11,7 +11,7 @@ number of frames of a frozen game, ViZDoom's `make_action(buttons, tics)` in its
 `PLAYER` mode runs the tics asked for and stops, and godot-mcp rides input inside a stepped
 slice of a frozen clock; godot-mcp's `step_until` steps until a condition holds, and Exo's
 `save_checkpoint` and `load_checkpoint` rewind. Implemented by `qs-game` (the host's `input`,
-`advance`, `state`, `checkpoint` and `restore`), `qs-client` (what the status bar shows, the
+`advance`, `state`, `checkpoint`, `restore`, `go_to` and the view), `qs-client` (what the status bar shows, the
 entities the client was sent and the damage it read), `qs-sim` (the world's fields), `qs-bridge`
 (the commands, BRIDGE-2.18, and the conditions), `qs-engine` (the bridge client) and
 `qs-workbench` (`game.act`, `game.state`, `game.checkpoint` and `game.restore`).
@@ -302,9 +302,66 @@ through each game's own client and networking; it never moves the player itself.
 - **AGPLAY-4.6** `game.go_to` is a command of the registry, for the CLI and MCP, taking the
   `point` or the `edict` and `frames`; it sends `go_to` and answers its answer. With no game
   running it is refused as every game command is (its precondition).
+- **AGPLAY-4.7** The walk presses `jump` as a bot does (BOT-4.7), but once it has let it go it
+  presses it again only when the player's `button2` is 0, the server having read a move without
+  it: the client sends a move on its own frames, which in QuakeWorld are fewer than the host's
+  (QW-14.9), so a button let go for one host frame alone may reach no move, and the next press
+  would be read as held.
 
 ### Constants
 
 | Name | Value | Source |
 | --- | --- | --- |
 | `AGPLAY_PLACE_REACH` | 64 | this design: four of the graph's 16-unit steps, so a point given on the floor, below where a player's origin is, or beside a wall still has a place; a place farther off is somewhere else |
+
+## AGPLAY-5 What the player sees
+
+**Source:** this design, over BOT-2 (the bots' graph), AGPLAY-2 (the state digest) and
+AGPLAY-4.2 (the graph a walk is made on). Decided by Justin on 2026-12-14: an agent plays a
+level by discovery, from what the player sees, never from the map's entities. The prior art is
+the frontier exploration of robot mapping (Yamauchi, 1997): go to the nearest edge between what
+has been seen and what has not.
+
+The entities the client was sent (AGPLAY-2.6) show monsters, items, keys and doors, but not
+where the level goes on, and an exit's trigger is never sent. The view lists the places the
+player can see and whether it has been there, so an agent explores the nearest it has not, and
+the turbulent surfaces it can see, whose look marks slipgates and liquids.
+
+### Behaviour
+
+- **AGPLAY-5.1** The digest of a level that plays, whose player is alive, dead, at an
+  intermission or at the finale (AGPLAY-2.3), has a `view`: `null` while the bots' graph of
+  the level's map is being made, or when the map gives none (AGPLAY-4.2); otherwise an object
+  of `places`, `surfaces` and `foes`. `state`, and a `restore` that put its copy back (AGPLAY-3.6), have
+  the graph made as a walk does when the game has none, and are answered once it is made or
+  could not be, what was asked after them waiting behind them; a `restore` refused is answered
+  as before.
+- **AGPLAY-5.2** The level is cut into cubes of `AGPLAY_VIEW_CELL` units on a side, from the
+  map's origin. A cube holding a place of the graph is seen by the place of the graph in it
+  nearest its middle. `places` lists the cubes whose place is within the digest's radius of the
+  player's origin and in sight: the line from the player's eye, its origin raised by its
+  `view_ofs`, to the place raised by the same, meets nothing in the world or its brush models
+  (`MOVE_NOMONSTERS`, WORLD-8.4), so a closed door hides what is behind it. Each has its
+  `point`, its `distance` from the player's origin and whether it is `visited`; nearest first,
+  then by point.
+- **AGPLAY-5.3** A cube is visited once the player's origin was in it after a frame's read
+  while the graph was made, from the frame the graph came on. What was visited is kept with a
+  checkpoint and put back by its restore (AGPLAY-3.6), and forgotten when a level loads.
+- **AGPLAY-5.4** `surfaces` lists the world's faces whose texture name begins with `*`, by
+  `kind`: `teleport` when it begins with `*tele`, `lava` with `*lava`, `slime` with `*slime`
+  and `water` otherwise. For each kind, a cube holding the middle of such faces is seen by the
+  face whose middle is nearest the cube's middle; it is listed when that middle is within the
+  radius and in sight: the line from the player's eye to it meets nothing, or stops within
+  `AGPLAY_SURFACE_REACH` units of it. Each has its `kind`, `point` and `distance`; nearest
+  first, then by point.
+- **AGPLAY-5.5** `foes` lists, by edict number in edict order, the foes the player sees as a walk
+  sees one (AGPLAY-4.4, BOT-3.2): a monster in coop or single player, another player in
+  deathmatch, alive, within 2048 units and 90 degrees of where the player looks, and the line
+  from its eye to the middle of the foe's box clear; so the `foe` that ended a walk is named.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `AGPLAY_VIEW_CELL` | 128 | this design: a little over a doorway's width and a room's height apart, so a room is a few places to go to and a corridor's turn is one |
+| `AGPLAY_SURFACE_REACH` | 8 | this design: a line that stops on the face itself, which a solid face's texture does, still sees it |

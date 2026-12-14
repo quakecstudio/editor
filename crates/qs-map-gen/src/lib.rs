@@ -259,6 +259,9 @@ const EXIT_HEIGHT: f64 = 64.0;
 const POST_AT: f64 = 48.0;
 const POST_HALF: f64 = 8.0;
 const POST_HEIGHT: f64 = 72.0;
+/// Half the width of the slipgate the exit stands on, inside its trigger, and how deep it is.
+const GATE_HALF: f64 = 24.0;
+const GATE_DEPTH: f64 = 4.0;
 /// How far above the floor the exit's light is, and how bright.
 const EXIT_LIGHT_LIFT: f64 = 96.0;
 const EXIT_LIGHT: f64 = 300.0;
@@ -742,9 +745,15 @@ impl Assembly<'_> {
     }
 
     /// The exit at `stand`: a trigger back to the level's own start, between four posts
-    /// under a light.
+    /// under a light, on a slipgate when the game has one.
     fn exit(&mut self, [x, y, z]: Point) -> Result<(), GenError> {
         let floor = z - rooms::STAND;
+        if let Some(gate) = &self.paints.gate {
+            self.solids.push(Coat::all(gate).boxed(mass::Bounds {
+                min: [x - GATE_HALF, y - GATE_HALF, floor],
+                max: [x + GATE_HALF, y + GATE_HALF, floor + GATE_DEPTH],
+            })?);
+        }
         let trim = Coat::all(&self.paints.trim);
         for (px, py) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
             let (cx, cy) = (x + px * POST_AT, y + py * POST_AT);

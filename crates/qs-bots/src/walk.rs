@@ -9,7 +9,7 @@
 use qs_sim::Body;
 
 use crate::aim::angles_to;
-use crate::mind::{apart, distance, standing};
+use crate::mind::{FL_ONGROUND, apart, distance, has_flag, standing};
 
 /// How long a walker has to move [`STUCK_DISTANCE`] before it is stuck (BOT-4.1).
 const STUCK_TIME: f64 = 2.0;
@@ -74,8 +74,21 @@ pub enum Progress {
     Stuck,
 }
 
+/// What the walker's last stride held of the jump (BOT-4.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+    /// The jump is let go.
+    Nothing,
+    /// The jump is held for this place of the route, from the ground.
+    JumpFor(usize),
+    /// The jump is held for this place of the route, and the walker has left the ground.
+    FlownFor(usize),
+    /// The jump is held for a place of a route walked before.
+    JumpBefore,
+}
+
 /// A route and the place of it walked to next, with where and when the walker was last checked
-/// for moving (BOT-4.4, BOT-4.6).
+/// for moving (BOT-4.4, BOT-4.6), and what it holds of the jump (BOT-4.7).
 #[derive(Clone, Debug)]
 pub struct Walk {
     route: Vec<[f32; 3]>,
@@ -83,6 +96,7 @@ pub struct Walk {
     /// When and where it was last checked; `None` before its first check, which only notes
     /// them.
     moved: Option<(f64, [f32; 3])>,
+    held: Held,
 }
 
 impl Default for Walk {
@@ -99,6 +113,7 @@ impl Walk {
             route,
             next: 0,
             moved: None,
+            held: Held::Nothing,
         }
     }
 
@@ -106,6 +121,10 @@ impl Walk {
     pub fn follow(&mut self, route: Vec<[f32; 3]>) {
         self.route = route;
         self.next = 0;
+        self.held = match self.held {
+            Held::Nothing => Held::Nothing,
+            Held::JumpFor(_) | Held::FlownFor(_) | Held::JumpBefore => Held::JumpBefore,
+        };
     }
 
     /// The route, every place of it.
@@ -163,10 +182,10 @@ impl Walk {
 
     /// The stride `me` makes toward the next place (BOT-4.4), `None` once every place
     /// was come to: it waits under the place on a lift going up; it jumps for a ledge above a
-    /// step within a jump's height and reach, or across a gap the graph leapt; waist deep it
-    /// swims up to a place above.
+    /// step within a jump's height and reach, or across a gap the graph leapt, letting the
+    /// jump held for another place go first (BOT-4.7); waist deep it swims up to a place above.
     #[must_use]
-    pub fn stride(&self, me: &Body) -> Option<Stride> {
+    pub fn stride(&mut self, me: &Body) -> Option<Stride> {
         let point = self.next_place()?;
         let (across, up) = apart(standing(me), point);
         if up > JUMP_HEIGHT && across <= REACHED_ACROSS {
@@ -178,7 +197,12 @@ impl Walk {
             .checked_sub(1)
             .and_then(|before| self.route.get(before))
             .is_some_and(|&from| apart(from, point).0 > GAP);
-        let leap = if ledge || gap { Leap::Jump } else { Leap::Run };
+        let leap = if ledge || gap {
+            self.press_jump(me)
+        } else {
+            self.held = Held::Nothing;
+            Leap::Run
+        };
         let swim = if me.waterlevel >= WAIST_DEEP && up > 0.0 {
             Swim::Up
         } else {
@@ -191,5 +215,30 @@ impl Walk {
             leap,
             swim,
         })
+    }
+
+    /// The jump toward the next place (BOT-4.7): pressed on the ground when nothing is held,
+    /// and held for that place in the air; let go when it is held for another place, or when
+    /// the walker lands again short of the place, so a later stride presses it anew.
+    fn press_jump(&mut self, me: &Body) -> Leap {
+        let grounded = has_flag(me, FL_ONGROUND);
+        match self.held {
+            Held::JumpFor(place) if place == self.next => {
+                if !grounded {
+                    self.held = Held::FlownFor(place);
+                }
+                Leap::Jump
+            }
+            Held::FlownFor(place) if place == self.next && !grounded => Leap::Jump,
+            Held::Nothing if grounded => {
+                self.held = Held::JumpFor(self.next);
+                Leap::Jump
+            }
+            Held::Nothing => Leap::Run,
+            Held::JumpFor(_) | Held::FlownFor(_) | Held::JumpBefore => {
+                self.held = Held::Nothing;
+                Leap::Run
+            }
+        }
     }
 }

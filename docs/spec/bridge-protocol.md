@@ -240,7 +240,7 @@ A command is a request from the client, answered with a result on success or an 
   | swap map | `map/swap` | yes | puts a new build of the running map's BSP in place of the old, keeping every edict and global, each brush entity of the map given its model in the new build (BRIDGE-4.14, BRIDGE-4.15, BRIDGE-4.17, BRIDGE-4.18, MAP-14) |
 | hold buttons, turn | `input` | yes | holds the player's buttons as their keys' `+` and `-` commands do, turns the view, and sends an impulse or Hexen II's inventory key (AGPLAY-1.1 to AGPLAY-1.4) |
 | advance | `advance` | yes | runs a number of whole host frames on the stopped clock, the game paused first if it ran, until one of its `until` conditions holds, and answers once they have run, with the state digest (AGPLAY-1.5, AGPLAY-1.6, AGPLAY-2.2, AGPLAY-3.1) |
-| read the state | `state` | yes | answers with the state digest: the level, whether the player plays, the status bar's numbers, where the player is and the entities near it (AGPLAY-2) |
+| read the state | `state` | yes | answers with the state digest: the level, whether the player plays, the status bar's numbers, where the player is, the entities near it (AGPLAY-2) and what the player sees (AGPLAY-5) |
 | keep a checkpoint | `checkpoint` | yes | keeps a named copy of the running game, its world, its clients and their links, until the game stops (AGPLAY-3.5) |
 | restore a checkpoint | `restore` | yes | puts a named copy back in place of the running game, paused, and answers with the state digest (AGPLAY-3.6) |
 | walk to a place | `go_to` | yes | walks the player along the bots' route to a point or an edict, holding its buttons, the game paused first if it ran, and answers once the walk ends, with the state digest (AGPLAY-4.1 to AGPLAY-4.5) |

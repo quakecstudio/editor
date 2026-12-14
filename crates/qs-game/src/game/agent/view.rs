@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What the player sees (`docs/spec/agent-play.md`, AGPLAY-5): the places of the bots' graph in
+//! sight, each visited or not, and the turbulent surfaces in sight, so an agent plays a level
+//! by discovery.
+//!
+//! Implements AGPLAY-5.
+
+use std::collections::BTreeSet;
+
+use qc_progs::Progs;
+use qs_bots::{Graph, Mode};
+use qs_bsp::{Bsp, BspFormat, BspLoader};
+use qs_sim::{CLIENT_EDICT, World};
+use serde_json::{Value, json};
+
+use super::super::Game;
+use super::until::vector;
+
+/// The side of a cube the level is cut into (AGPLAY-5.2, `AGPLAY_VIEW_CELL`).
+pub(crate) const VIEW_CELL: f32 = 128.0;
+
+/// How short of a surface's middle a line may stop and still see it (AGPLAY-5.4,
+/// `AGPLAY_SURFACE_REACH`).
+pub(crate) const SURFACE_REACH: f32 = 8.0;
+
+/// The first byte of a turbulent texture's name (AGPLAY-5.4).
+const TURBULENT: u8 = b'*';
+
+/// A cube of the level, by its place along each axis from the map's origin (AGPLAY-5.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Cell([i32; 3]);
+
+impl Cell {
+    /// The cube `point` is in.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "AGPLAY-5.2: a floored float saturates into i32, and a level's cubes fit"
+    )]
+    fn of(point: [f32; 3]) -> Self {
+        Self(point.map(|axis| (axis / VIEW_CELL).floor() as i32))
+    }
+
+    /// Its middle.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "AGPLAY-5.2: a level's cubes are numbered far inside f32's whole numbers"
+    )]
+    fn middle(self) -> [f32; 3] {
+        self.0.map(|n| (n as f32 + 0.5) * VIEW_CELL)
+    }
+}
+
+/// The kind of a turbulent surface, by its texture's name (AGPLAY-5.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum SurfaceKind {
+    Teleport,
+    Lava,
+    Slime,
+    Water,
+}
+
+impl SurfaceKind {
+    /// The kind of a texture named `name`, `None` when it is not turbulent.
+    fn of(name: &[u8]) -> Option<Self> {
+        let rest = name.strip_prefix(&[TURBULENT])?;
+        let starts = |prefix: &[u8]| {
+            rest.get(..prefix.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+        };
+        Some(if starts(b"tele") {
+            Self::Teleport
+        } else if starts(b"lava") {
+            Self::Lava
+        } else if starts(b"slime") {
+            Self::Slime
+        } else {
+            Self::Water
+        })
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Teleport => "teleport",
+            Self::Lava => "lava",
+            Self::Slime => "slime",
+            Self::Water => "water",
+        }
+    }
+}
+
+/// A cube's point that stands for it: a place of the graph, or a surface's middle.
+#[derive(Clone, Copy, Debug)]
+struct Seen<K> {
+    what: K,
+    point: [f32; 3],
+}
+
+/// The cubes of a level's graph and of its turbulent surfaces, each with the point that stands
+/// for it (AGPLAY-5.2, AGPLAY-5.4), made once the graph is.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Sights {
+    places: Vec<Seen<()>>,
+    surfaces: Vec<Seen<SurfaceKind>>,
+}
+
+impl Sights {
+    /// The sights of `graph`, and of the world's faces in `bsp`, a map of `format`.
+    pub(crate) fn of(graph: &Graph, bsp: &[u8], format: BspFormat) -> Self {
+        let mut places: Vec<(Cell, f32, [f32; 3])> = Vec::new();
+        for n in 0..graph.len() {
+            if let Some(point) = graph.place(n).and_then(|place| graph.point(place)) {
+                let cell = Cell::of(point);
+                places.push((cell, distance(point, cell.middle()), point));
+            }
+        }
+        let mut surfaces: Vec<((SurfaceKind, Cell), f32, [f32; 3])> = Vec::new();
+        if let Ok(map) = Bsp::read_format(bsp, BspLoader::default(), format, &[]) {
+            let world = map.models.first();
+            let faces = world.map_or(0..0, |model| {
+                model.firstface..model.firstface.saturating_add(model.numfaces)
+            });
+            for face in map.faces.get(faces).unwrap_or_default() {
+                let kind = map
+                    .texinfo
+                    .get(face.texinfo)
+                    .and_then(|info| info.texture)
+                    .and_then(|n| map.textures.get(n))
+                    .and_then(Option::as_ref)
+                    .and_then(|texture| SurfaceKind::of(&texture.name));
+                let corners = map.face_vertices(face);
+                if let (Some(kind), Some(middle)) = (kind, mean(&corners)) {
+                    let cell = Cell::of(middle);
+                    surfaces.push(((kind, cell), distance(middle, cell.middle()), middle));
+                }
+            }
+        }
+        Self {
+            places: nearest_middles(places)
+                .into_iter()
+                .map(|(_, point)| Seen { what: (), point })
+                .collect(),
+            surfaces: nearest_middles(surfaces)
+                .into_iter()
+                .map(|((what, _), point)| Seen { what, point })
+                .collect(),
+        }
+    }
+
+    /// The view from the player's eye in `world` within `radius` of its origin, with `visited`
+    /// the cubes it has been in (AGPLAY-5.2, AGPLAY-5.4).
+    pub(crate) fn view(
+        &self,
+        world: &mut World,
+        progs: &Progs<'_>,
+        visited: &Visited,
+        radius: f64,
+    ) -> Value {
+        let player = |world: &World, name: &str| {
+            vector(world.edict_field(progs, CLIENT_EDICT, name).as_ref())
+        };
+        let (Some(origin), Some(view_ofs)) = (player(world, "origin"), player(world, "view_ofs"))
+        else {
+            return json!({ "places": [], "surfaces": [] });
+        };
+        let raised = |point: [f32; 3]| {
+            [
+                point[0] + view_ofs[0],
+                point[1] + view_ofs[1],
+                point[2] + view_ofs[2],
+            ]
+        };
+        let eye = raised(origin);
+        let within = |point: [f32; 3]| f64::from(distance(origin, point)) <= radius;
+        let mut places = Vec::new();
+        for seen in &self.places {
+            if within(seen.point)
+                && world
+                    .sight_line(progs, eye, raised(seen.point))
+                    .is_ok_and(|hit| hit.point.is_none())
+            {
+                let visited = visited.cells.contains(&Cell::of(seen.point));
+                places.push((
+                    distance(origin, seen.point),
+                    seen.point,
+                    json!({ "visited": visited }),
+                ));
+            }
+        }
+        let mut surfaces = Vec::new();
+        for seen in &self.surfaces {
+            if within(seen.point)
+                && world.sight_line(progs, eye, seen.point).is_ok_and(|hit| {
+                    hit.point
+                        .is_none_or(|stop| distance(stop, seen.point) <= SURFACE_REACH)
+                })
+            {
+                surfaces.push((
+                    distance(origin, seen.point),
+                    seen.point,
+                    json!({ "kind": seen.what.name() }),
+                ));
+            }
+        }
+        json!({ "places": listed(places), "surfaces": listed(surfaces) })
+    }
+}
+
+/// The cubes the player has been in on the level (AGPLAY-5.3).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Visited {
+    cells: BTreeSet<Cell>,
+}
+
+impl Visited {
+    /// The player's origin was at `origin` after a frame's read.
+    pub(crate) fn stood(&mut self, origin: [f32; 3]) {
+        self.cells.insert(Cell::of(origin));
+    }
+
+    /// A level loaded: nothing of it is visited yet.
+    pub(crate) fn forget(&mut self) {
+        self.cells.clear();
+    }
+}
+
+/// For each cube, the point in it nearest its middle, ties to the first; in cube order.
+fn nearest_middles<K: Ord + Copy>(mut points: Vec<(K, f32, [f32; 3])>) -> Vec<(K, [f32; 3])> {
+    points.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let mut kept: Vec<(K, [f32; 3])> = Vec::new();
+    for (key, _, point) in points {
+        if kept.last().is_none_or(|(last, _)| *last != key) {
+            kept.push((key, point));
+        }
+    }
+    kept
+}
+
+/// `found`, each with its distance and point, nearest first then by point, as the digest
+/// lists them: its own fields with `point` and `distance`.
+fn listed(mut found: Vec<(f32, [f32; 3], Value)>) -> Vec<Value> {
+    found.sort_by(|a, b| {
+        a.0.total_cmp(&b.0).then_with(|| {
+            a.1.iter()
+                .zip(&b.1)
+                .map(|(x, y)| x.total_cmp(y))
+                .find(|order| order.is_ne())
+                .unwrap_or(core::cmp::Ordering::Equal)
+        })
+    });
+    found
+        .into_iter()
+        .map(|(away, point, mut fields)| {
+            if let Some(object) = fields.as_object_mut() {
+                object.insert("point".to_owned(), json!(point));
+                object.insert("distance".to_owned(), json!(away));
+            }
+            fields
+        })
+        .collect()
+}
+
+/// The straight distance from `a` to `b`.
+fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let [x, y, z] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    (x * x + y * y + z * z).sqrt()
+}
+
+/// The mean of `points`, `None` when there are none.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "AGPLAY-5.4: a face has a handful of corners"
+)]
+fn mean(points: &[[f32; 3]]) -> Option<[f32; 3]> {
+    if points.is_empty() {
+        return None;
+    }
+    let count = points.len() as f32;
+    let sum = points.iter().fold([0.0_f32; 3], |sum, point| {
+        [sum[0] + point[0], sum[1] + point[1], sum[2] + point[2]]
+    });
+    Some(sum.map(|axis| axis / count))
+}
+
+impl Game {
+    /// The view of the digest within `radius` (AGPLAY-5.1): `null` while the graph is made or
+    /// when the map gives none, the sights made of the graph the first time they are asked for,
+    /// and the foes in sight (AGPLAY-5.5).
+    pub(super) fn view(&mut self, progs: &Progs<'_>, radius: f64) -> Value {
+        if self.bot_graph.is_some() {
+            return Value::Null;
+        }
+        let Some(graph) = self.bots.graph() else {
+            return Value::Null;
+        };
+        let format = self.world.bsp_format();
+        let sights = self
+            .agent
+            .sights
+            .get_or_insert_with(|| Sights::of(graph, &self.map_bsp, format));
+        let mut view = sights.view(&mut self.world, progs, &self.agent.visited, radius);
+        let bodies = self.world.bodies(progs);
+        let foes = match bodies.iter().find(|body| body.number == CLIENT_EDICT) {
+            Some(me) => Mode::of(&self.world)
+                .foes_seen(&mut self.world, progs, me, &bodies)
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "the player's sight was not traced");
+                    Vec::new()
+                }),
+            None => Vec::new(),
+        };
+        if let Some(object) = view.as_object_mut() {
+            object.insert("foes".to_owned(), json!(foes));
+        }
+        view
+    }
+
+    /// The cube the player stands in after a frame's read, visited once the graph is made
+    /// (AGPLAY-5.3).
+    pub(super) fn mark_visited(&mut self) {
+        if self.bot_graph.is_some() || self.bots.graph().is_none() {
+            return;
+        }
+        if let Ok(Some(origin)) = self.with_progs(|game, progs| game.player_origin(progs)) {
+            self.agent.visited.stood(origin);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cell, distance, mean};
+
+    // spec AGPLAY-5.2: a cube's middle is half a cube past its corner on each axis, on either
+    // side of the origin
+    #[test]
+    fn a_cube_has_its_middle_half_a_cube_in() {
+        assert_eq!(Cell::of([130.0, 0.0, -1.0]).middle(), [192.0, 64.0, -64.0]);
+        assert_eq!(
+            Cell::of([-256.0, 255.0, 128.0]).middle(),
+            [-192.0, 192.0, 192.0]
+        );
+    }
+
+    // spec AGPLAY-5.2: places are ordered by their straight distance from the player
+    #[test]
+    fn distance_is_straight_along_every_axis() {
+        assert_eq!(distance([1.0, 2.0, 3.0], [4.0, 6.0, 3.0]), 5.0);
+        assert_eq!(distance([0.0, 3.0, 4.0], [0.0, 0.0, 0.0]), 5.0);
+        assert_eq!(distance([2.0, 0.0, 1.0], [-1.0, 0.0, 5.0]), 5.0);
+    }
+
+    // spec AGPLAY-5.4: a surface's point is the middle of its face's corners, and a face with
+    // none has no point
+    #[test]
+    fn a_face_has_the_mean_of_its_corners() {
+        assert_eq!(
+            mean(&[[0.0, 0.0, 0.0], [2.0, 4.0, 6.0]]),
+            Some([1.0, 2.0, 3.0])
+        );
+        assert_eq!(mean(&[]), None);
+    }
+}

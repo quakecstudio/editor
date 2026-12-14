@@ -37,8 +37,7 @@ const FRAMES: usize = 720;
 const RIMS: std::ops::RangeInclusive<u32> = 0..=24;
 const RIM_STEP: f64 = 2.0;
 
-/// A player who swims and climbs out of water as id's `client.qc` has it, put at the player
-/// start. `PlayerJump`'s swimming sound is left out: it changes nothing the test measures.
+/// A player put at the player start, who swims and climbs out of water by [`JUMPS`].
 const SWIMMER: &str = "\
 void(vector ang) makevectors = #1;
 void(entity e, vector o) setorigin = #2;
@@ -47,12 +46,6 @@ vector(vector v) normalize = #9;
 void(vector v1, vector v2, float nomonsters, entity forent) traceline = #16;
 entity(entity start, .string fld, string match) find = #18;
 string(string s) precache_model = #20;
-float TRUE = 1;
-float FL_ONGROUND = 512;
-float FL_WATERJUMP = 2048;
-float FL_JUMPRELEASED = 4096;
-float CONTENT_WATER = -3;
-float CONTENT_SLIME = -4;
 void() main = {};
 void() StartFrame = {};
 void() PlayerPostThink = {};
@@ -73,6 +66,32 @@ void() PutClientInServer = {
     setorigin(self, spot.origin);
     setsize(self, '-16 -16 -24', '16 16 32');
 };
+";
+
+/// id's `PlayerPreThink`, of which only the jumps are kept: after [`JUMPS`].
+const THINK: &str = "\
+void() PlayerPreThink =
+{
+	if (self.waterlevel == 2)
+		CheckWaterJump ();
+	if (self.button2)
+		PlayerJump ();
+	else
+		self.flags = self.flags | FL_JUMPRELEASED;
+};
+";
+
+/// How a player jumps and climbs out of water as id's `client.qc` has it, after the builtins
+/// `makevectors`, `normalize` and `traceline`: `PlayerJump` and `CheckWaterJump`, which
+/// `PlayerPreThink` calls. `PlayerJump`'s swimming sound is left out: it changes nothing the
+/// tests measure.
+pub(crate) const JUMPS: &str = "\
+float TRUE = 1;
+float FL_ONGROUND = 512;
+float FL_WATERJUMP = 2048;
+float FL_JUMPRELEASED = 4096;
+float CONTENT_WATER = -3;
+float CONTENT_SLIME = -4;
 void() PlayerJump =
 {
 	if (self.flags & FL_WATERJUMP)
@@ -122,22 +141,15 @@ void() CheckWaterJump =
 		}
 	}
 };
-void() PlayerPreThink =
-{
-	if (self.waterlevel == 2)
-		CheckWaterJump ();
-	if (self.button2)
-		PlayerJump ();
-	else
-		self.flags = self.flags | FL_JUMPRELEASED;
-};
 ";
 
-/// The progs of [`SWIMMER`] after id's system definitions.
+/// The progs of [`SWIMMER`], [`JUMPS`] and [`THINK`] after id's system definitions.
 pub(crate) fn progs() -> Vec<u8> {
     let files = [
         ("defs.qc", system_defs()),
         ("player.qc", SWIMMER.to_owned()),
+        ("jumps.qc", JUMPS.to_owned()),
+        ("think.qc", THINK.to_owned()),
     ];
     let mut db = Db::new();
     let mut input = ModuleInput::default();

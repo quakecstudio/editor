@@ -16,8 +16,13 @@ use qs_sim::{Body, CLIENT_EDICT};
 use serde_json::{Value, json};
 
 use super::super::{Game, GraphMaking, Reason, Server, State, f64_to_f32};
+use super::digest::float;
 use super::until::box_distance;
 use super::{Advance, AdvanceEnd, Waiting, refused};
+
+/// The player's field the server keeps the jump of its last move read in, `button2`
+/// (AGPLAY-4.7).
+const JUMP_FIELD: &str = "button2";
 
 /// How far from the place gone to the graph's place nearest it may be, `AGPLAY_PLACE_REACH`
 /// (AGPLAY-4.2).
@@ -315,7 +320,7 @@ impl Game {
         let Some(me) = bodies.iter().find(|body| body.number == CLIENT_EDICT) else {
             return held;
         };
-        let Some(walk) = self.agent.advance.as_ref().and_then(|a| a.walk.as_ref()) else {
+        let Some(walk) = self.agent.advance.as_mut().and_then(|a| a.walk.as_mut()) else {
             return held;
         };
         match walk.stride(me) {
@@ -331,7 +336,17 @@ impl Game {
                 held.insert(PlayerButton::Speed);
                 match leap {
                     Leap::Jump => {
-                        held.insert(PlayerButton::Jump);
+                        // AGPLAY-4.7: a jump let go is pressed again once the server has read a
+                        // move without it.
+                        let read_up = float(
+                            self.world
+                                .edict_field(progs, CLIENT_EDICT, JUMP_FIELD)
+                                .as_ref(),
+                        )
+                        .is_none_or(|button| button <= 0.0);
+                        if read_up || self.agent.held.contains(&PlayerButton::Jump) {
+                            held.insert(PlayerButton::Jump);
+                        }
                     }
                     Leap::Run => {}
                 }

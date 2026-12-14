@@ -34,15 +34,18 @@ qs-layout = { workspace = true }
 qs-map = { workspace = true }
 qs-map-bsp = { workspace = true }
 qs-map-gen = { workspace = true }
+qs-mdl = { workspace = true }
 qs-map-light = { workspace = true }
 qs-map-vis = { workspace = true }
 qs-pak = { workspace = true }
+# agent_play: the discovery script, on a game run in the test (L-203).
+qs-play-test = { workspace = true }
 qs-paths = { workspace = true }
 qs-render = { workspace = true }
 qs-wad = { workspace = true }
 qs-sim = { workspace = true }
 qs-templates = { workspace = true }
-qs-vfs = { workspace = true }
+qs-vfs = { workspace = true, features = ["testing"] }
 qs-workbench = { workspace = true }
 qs-map-edit = { workspace = true }
 serde_json = { workspace = true }

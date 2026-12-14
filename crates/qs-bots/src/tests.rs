@@ -17,8 +17,8 @@ use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd};
 
 use crate::aim::{FIRE_CONE, angle_between};
 use crate::{
-    Aim, Ammo, BotRng, Bots, Graph, Mind, Mode, Progress, Reach, View, Walk, Weapons, choose,
-    follow_need,
+    Aim, Ammo, BotRng, Bots, Graph, Leap, Mind, Mode, Progress, Reach, Stride, View, Walk, Weapons,
+    choose, follow_need,
 };
 
 mod hexen2;
@@ -30,6 +30,8 @@ const SLOT: usize = 1;
 /// `FL_CLIENT` and `FL_MONSTER`.
 const CLIENT: f32 = 8.0;
 const MONSTER: f32 = 32.0;
+/// `FL_ONGROUND`.
+const ON_GROUND: f32 = 512.0;
 /// `IT_SHOTGUN`, `IT_SUPER_SHOTGUN`, `IT_ROCKET_LAUNCHER` and `IT_AXE`.
 const SHOTGUN: f32 = 1.0;
 const SUPER_SHOTGUN: f32 = 2.0;
@@ -204,7 +206,8 @@ const fn quake(deathmatch: Deathmatch) -> Inhibit {
     }
 }
 
-/// A living client's edict `n` at `origin`, looking east, with the shotgun and the axe.
+/// A living client's edict `n` on the ground at `origin`, looking east, with the shotgun and
+/// the axe.
 fn body(n: usize, origin: [f32; 3]) -> Body {
     let [x, y, z] = origin;
     Body {
@@ -222,7 +225,7 @@ fn body(n: usize, origin: [f32; 3]) -> Body {
         weapon: SHOTGUN,
         ammo: [25.0, 0.0, 0.0, 0.0],
         deadflag: 0.0,
-        flags: CLIENT,
+        flags: CLIENT + ON_GROUND,
         solid: 3.0,
         takedamage: 2.0,
         frags: 0.0,
@@ -754,6 +757,74 @@ fn a_bot_walks_jumps_waits_and_swims_along_its_route() {
     assert!(
         south.forward.abs() < 40.0 && south.side > 395.0,
         "to the right: {south:?}"
+    );
+}
+
+// spec BOT-4.7: the jump is pressed on the ground for one place and held in the air; it is let
+// go when the place changes, by coming to it or by a new route, and when the bot lands short
+#[test]
+fn a_bot_lets_go_of_its_jump_between_leaps() {
+    let jumps = |stride: Option<Stride>| match stride {
+        Some(Stride::Run { leap, .. }) => leap,
+        Some(Stride::Wait) | None => Leap::Run,
+    };
+    let me = body(2, [0.0, 0.0, 24.0]);
+    let aloft = |body: &Body| Body {
+        flags: CLIENT,
+        ..body.clone()
+    };
+    let route = vec![[0.0, 0.0, 24.0], [90.0, 0.0, 24.0], [180.0, 0.0, 24.0]];
+    let mut walk = Walk::new(route);
+    walk.advance(&me);
+    assert_eq!(
+        jumps(walk.stride(&aloft(&me))),
+        Leap::Run,
+        "not pressed in the air"
+    );
+    assert_eq!(jumps(walk.stride(&me)), Leap::Jump, "pressed on the ground");
+    assert_eq!(jumps(walk.stride(&me)), Leap::Jump, "held on the ground");
+    assert_eq!(
+        jumps(walk.stride(&aloft(&me))),
+        Leap::Jump,
+        "held in the air"
+    );
+    assert_eq!(jumps(walk.stride(&me)), Leap::Run, "let go landing short");
+    assert_eq!(jumps(walk.stride(&me)), Leap::Jump, "and jumped again");
+    let landed = body(2, [90.0, 0.0, 24.0]);
+    walk.advance(&landed);
+    assert_eq!(
+        jumps(walk.stride(&landed)),
+        Leap::Run,
+        "let go for the next place"
+    );
+    assert_eq!(
+        jumps(walk.stride(&landed)),
+        Leap::Jump,
+        "pressed for it anew"
+    );
+    walk.follow(vec![[90.0, 0.0, 24.0], [180.0, 0.0, 24.0]]);
+    walk.advance(&landed);
+    assert_eq!(
+        jumps(walk.stride(&landed)),
+        Leap::Run,
+        "a new route lets it go"
+    );
+    assert_eq!(jumps(walk.stride(&landed)), Leap::Jump);
+    let mut level = Walk::new(vec![
+        [0.0, 0.0, 24.0],
+        [90.0, 0.0, 24.0],
+        [130.0, 0.0, 24.0],
+    ]);
+    level.advance(&me);
+    assert_eq!(jumps(level.stride(&me)), Leap::Jump);
+    level.advance(&landed);
+    assert_eq!(jumps(level.stride(&landed)), Leap::Run, "a run lets it go");
+    level.follow(vec![[0.0, 0.0, 24.0], [90.0, 0.0, 24.0]]);
+    level.advance(&me);
+    assert_eq!(
+        jumps(level.stride(&me)),
+        Leap::Jump,
+        "nothing held, so pressed at once"
     );
 }
 

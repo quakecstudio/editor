@@ -988,3 +988,63 @@ fn a_hexen2_level_locks_no_door_with_a_key() {
         "{locks:?}"
     );
 }
+
+// No spec statement: L-203, the exit stands on the game's slipgate when it has one, inside its
+// trigger and on its floor, so a player sees where the level ends; the rest of the level is the
+// same without it
+#[test]
+fn the_exit_stands_on_a_slipgate_when_the_game_has_one() {
+    let make = |extra: &[&str]| {
+        let mut textures = id_names();
+        textures.extend(names(extra));
+        Request {
+            seed: 3,
+            size: Size::Small,
+            textures: &textures,
+            classes: &Classes::Any,
+            name: "random",
+            roster: Roster::Quake,
+        }
+        .generate()
+        .unwrap()
+    };
+    let bounds = |brush: &qs_map::Brush| {
+        let corners = brush.vertices();
+        let min = [0, 1, 2].map(|axis| corners.iter().map(|c| c[axis]).fold(f64::MAX, f64::min));
+        let max = [0, 1, 2].map(|axis| corners.iter().map(|c| c[axis]).fold(f64::MIN, f64::max));
+        (min, max)
+    };
+    let gates = |level: &Level| -> Vec<([f64; 3], [f64; 3])> {
+        level
+            .map
+            .world()
+            .unwrap()
+            .brushes()
+            .filter(|brush| {
+                brush
+                    .faces
+                    .iter()
+                    .any(|face| face.texture() == b"*teleport")
+            })
+            .map(bounds)
+            .collect()
+    };
+    let plain = make(&[]);
+    let gated = make(&["*teleport"]);
+    assert!(gates(&plain).is_empty());
+    let [(min, max)] = gates(&gated)[..] else {
+        panic!("one slipgate: {:?}", gates(&gated));
+    };
+    let exit = gated
+        .map
+        .entities
+        .iter()
+        .find(|entity| entity.classname() == Some(b"trigger_changelevel"))
+        .and_then(|entity| entity.brushes().next())
+        .map(bounds)
+        .unwrap();
+    assert!((0..2).all(|axis| exit.0[axis] < min[axis] && max[axis] < exit.1[axis]));
+    assert_eq!(min[2], exit.0[2], "on the exit's floor");
+    assert_eq!(plain.map.entities.len(), gated.map.entities.len());
+    assert_eq!(plain.brushes + 1, gated.brushes);
+}

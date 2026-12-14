@@ -23,6 +23,7 @@ use qc_vm::{ErrorKind, RunError};
 use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::collision::{CONTENTS_WATER, MoveKind, Solid, Trace, test_entity_position};
 use crate::physics::MoveType;
+use crate::protocol::Protocol;
 use crate::settings::Setting;
 
 /// The air speed an airborne player may add toward, `wishspd > 30` (PHYS-9.4).
@@ -186,10 +187,15 @@ impl SimCall<'_, '_, '_> {
 
     /// `SV_ReadClientMove`: the command as it arrives, its angles through `MSG_WriteAngle`
     /// and its moves through `MSG_WriteShort`, then `v_angle`, the buttons and the impulse
-    /// (PHYS-9.6).
+    /// (PHYS-9.6); a Hexen II client's angles through Hexen II's `MSG_WriteAngle` (H2-17.9).
     pub(crate) fn read_move(&mut self, ent: usize, cmd: &UserCmd) -> UserCmd {
+        let game = self.game();
+        let angle = |f: f32| match game {
+            Game::Hexen2 => Protocol::HEXEN2.wire_angle(f),
+            Game::Quake | Game::QuakeWorld => wire_angle(f),
+        };
         let cmd = UserCmd {
-            angles: cmd.angles.map(wire_angle),
+            angles: cmd.angles.map(angle),
             forward: wire_short(cmd.forward),
             side: wire_short(cmd.side),
             up: wire_short(cmd.up),

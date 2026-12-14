@@ -502,7 +502,7 @@ impl Mind {
 
     /// The speeds, jump and swim of its move toward the next place of its route, from where it
     /// looks at `yaw` (BOT-4.4, BOT-7.1).
-    fn steer(&self, me: &Body, yaw: f32, cmd: &mut UserCmd) {
+    fn steer(&mut self, me: &Body, yaw: f32, cmd: &mut UserCmd) {
         let Some(Stride::Run {
             toward,
             yaw: _,
@@ -541,12 +541,13 @@ fn run_toward(me: &Body, yaw: f32, point: [f32; 3], cmd: &mut UserCmd) {
     cmd.side = -RUN * off.sin();
 }
 
-/// `FL_CLIENT` and `FL_MONSTER` (`defs.qc`).
+/// `FL_CLIENT`, `FL_MONSTER` and `FL_ONGROUND` (`defs.qc`).
 const FL_CLIENT: u32 = 8;
 const FL_MONSTER: u32 = 32;
+pub(crate) const FL_ONGROUND: u32 = 512;
 
 /// Whether `body`'s `flags` hold `flag`.
-fn has_flag(body: &Body, flag: u32) -> bool {
+pub(crate) fn has_flag(body: &Body, flag: u32) -> bool {
     u32::try_from(float_to_int(body.flags)).is_ok_and(|flags| flags & flag != 0)
 }
 

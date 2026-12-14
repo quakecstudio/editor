@@ -16,6 +16,7 @@ use qs_sim::input::Input;
 use serde_json::{Value, json};
 
 use super::super::{Game, Reason, Server, State};
+use super::view::Visited;
 use super::{Waiting, digest, refused};
 use crate::load::Rand;
 use crate::seats::{LocalPlayer, Seat};
@@ -78,6 +79,8 @@ impl PlayerSide for Client {
 pub(super) struct Checkpoint {
     world: World,
     held: BTreeSet<PlayerButton>,
+    /// The cubes visited on the level (AGPLAY-5.3).
+    visited: Visited,
     bots: BotMinds,
     local_players: Vec<LocalPlayer>,
     player: PlayerCopy,
@@ -221,6 +224,7 @@ impl Game {
         let checkpoint = Checkpoint {
             world: self.world.clone(),
             held: self.agent.held.clone(),
+            visited: self.agent.visited.clone(),
             bots: self.bots.minds(),
             local_players: self.local_players.clone(),
             player: side.copy(),
@@ -281,6 +285,7 @@ impl Game {
         self.world = checkpoint.world.clone();
         self.world.set_debugger(debugger);
         self.agent.held = checkpoint.held.clone();
+        self.agent.visited = checkpoint.visited.clone();
         self.agent.turn = None;
         self.bots.set_minds(checkpoint.bots.clone());
         self.local_players = checkpoint.local_players.clone();

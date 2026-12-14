@@ -4072,6 +4072,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "qs-play-test"
+version = "2026.12.1"
+dependencies = [
+ "qs-commands",
+ "qs-engine",
+ "qs-game",
+ "qs-map-edit",
+ "qs-workbench",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "qs-render"
 version = "2026.12.1"
 dependencies = [
@@ -4176,8 +4189,10 @@ dependencies = [
  "qs-map-gen",
  "qs-map-light",
  "qs-map-vis",
+ "qs-mdl",
  "qs-pak",
  "qs-paths",
+ "qs-play-test",
  "qs-render",
  "qs-sim",
  "qs-templates",

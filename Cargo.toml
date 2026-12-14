@@ -241,6 +241,7 @@ qs-map-edit = { path = "crates/qs-map-edit" }
 qs-mdl = { path = "crates/qs-mdl" }
 qs-pak = { path = "crates/qs-pak" }
 qs-paths = { path = "crates/qs-paths" }
+qs-play-test = { path = "crates/qs-play-test" }
 qs-render = { path = "crates/qs-render" }
 qs-settings = { path = "crates/qs-settings" }
 qs-templates = { path = "crates/qs-templates" }

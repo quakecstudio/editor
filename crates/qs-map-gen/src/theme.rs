@@ -191,6 +191,8 @@ const LIQUIDS: &[&str] = &["*lava", "*slime", "*water"];
 const SPECIAL_STARTS: &[char] = &['*', '+', '{'];
 /// Names that are tools' own, not surfaces.
 const TOOL_NAMES: &[&str] = &["clip", "trigger", "skip", "hint", "hintskip", "origin"];
+/// What a slipgate's texture name starts with (`*teleport` in id's levels), which marks the exit.
+const GATE: &str = "*tele";
 /// The texture a trigger's brush is given when the game has it
 /// (`docs/agent-reference/maps.md`, Textures).
 const TRIGGER: &str = "trigger";
@@ -302,6 +304,9 @@ pub(crate) struct Paints {
     pub(crate) sky: Option<Surface>,
     /// The game's `trigger` texture, when it has one.
     trigger: Option<Surface>,
+    /// The game's slipgate, the first of its textures whose name starts with `*tele`, when it
+    /// has one: the exit stands on it, so a player sees where the level ends.
+    pub(crate) gate: Option<Surface>,
 }
 
 /// The surface of the texture `name`, aligned to the world.
@@ -385,6 +390,7 @@ impl Paints {
             liquid,
             sky,
             trigger: None,
+            gate: None,
         }
     }
 
@@ -399,6 +405,12 @@ impl Paints {
         let liquid = names.starting(LIQUIDS, rng).map(|name| surface(&name));
         let sky = names.starting(&[SKY_MARK], rng).map(|name| surface(&name));
         let trigger = names.0.contains(TRIGGER).then(|| surface(TRIGGER));
+        // Chosen in name order, not drawn, so a game's levels are the same with it as without.
+        let gate = names
+            .0
+            .iter()
+            .find(|name| name.starts_with(GATE))
+            .map(|name| surface(name));
         let mut themes: Vec<&Theme> = THEMES.iter().collect();
         rng.shuffle(&mut themes);
         for theme in themes {
@@ -437,6 +449,7 @@ impl Paints {
                 liquid,
                 sky,
                 trigger,
+                gate,
             });
         }
         let plain = names.plain();
@@ -458,6 +471,7 @@ impl Paints {
             liquid,
             sky,
             trigger,
+            gate,
         })
     }
 }

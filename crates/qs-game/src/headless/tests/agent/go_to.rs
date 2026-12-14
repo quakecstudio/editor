@@ -154,7 +154,7 @@ const PIT: [f32; 3] = [48.0, 0.0, -168.0];
 /// The top of the pool's water.
 const WATER_TOP: f32 = -8.0;
 
-fn surface(texture: &str) -> Surface {
+pub(super) fn surface(texture: &str) -> Surface {
     Surface {
         texture: texture.as_bytes().to_vec(),
         texdef: TexDef::Standard {
@@ -165,11 +165,11 @@ fn surface(texture: &str) -> Surface {
     }
 }
 
-fn cuboid(min: [f64; 3], max: [f64; 3]) -> Brush {
+pub(super) fn cuboid(min: [f64; 3], max: [f64; 3]) -> Brush {
     Brush::cuboid(min, max, &surface("rock")).unwrap()
 }
 
-fn entity(classname: &str, pairs: &[(&str, &str)], brushes: Vec<Brush>) -> Entity {
+pub(super) fn entity(classname: &str, pairs: &[(&str, &str)], brushes: Vec<Brush>) -> Entity {
     let mut entity = Entity::new();
     entity.set(b"classname", classname.as_bytes()).unwrap();
     for (key, value) in pairs {
@@ -244,7 +244,7 @@ fn course() -> MapFile {
 }
 
 /// `map` compiled for `game`.
-fn compiled(game: GameKind, map: &MapFile) -> Vec<u8> {
+pub(super) fn compiled(game: GameKind, map: &MapFile) -> Vec<u8> {
     qs_map_bsp::Compiler::default()
         .for_game(BspFormat::from(game))
         .compile(&map.to_bytes(), None)
@@ -294,7 +294,7 @@ fn walked(host: &mut Host, params: &Value) -> (Value, Vec<[f32; 3]>) {
 }
 
 /// An entity of `classname` spawned at `origin` in `host`, and its edict.
-fn spawned(host: &mut Host, classname: &str, origin: [f32; 3]) -> u64 {
+pub(super) fn spawned(host: &mut Host, classname: &str, origin: [f32; 3]) -> u64 {
     let [x, y, z] = origin;
     let keyvalues = json!([{ "key": "origin", "value": format!("{x} {y} {z}") }]);
     let params = json!({ "classname": classname, "keyvalues": keyvalues });

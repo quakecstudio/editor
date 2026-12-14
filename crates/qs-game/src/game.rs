@@ -454,6 +454,7 @@ impl Game {
             Ok(Ok(graph)) => {
                 self.bots.set_graph(graph);
                 self.bot_graph = None;
+                self.agent.graph_made();
                 GraphMaking::Idle
             }
             Ok(Err(error)) => {
@@ -475,7 +476,10 @@ impl Game {
     pub(crate) fn wait_for_bot_graph(&mut self) {
         if let Some(receive) = self.bot_graph.take() {
             match receive.recv() {
-                Ok(Ok(graph)) => self.bots.set_graph(graph),
+                Ok(Ok(graph)) => {
+                    self.bots.set_graph(graph);
+                    self.agent.graph_made();
+                }
                 Ok(Err(error)) => tracing::warn!(%error, "the bots have no graph"),
                 Err(_) => {}
             }

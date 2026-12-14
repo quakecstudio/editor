@@ -142,6 +142,20 @@ opens them.
 - **BOT-4.6** An item a bot goes for and is stuck short of, when it has moved less than 32
   units in two seconds (BOT-4.1), is passed over as a goal for ten seconds, as one it reached
   is (BOT-4.5), so that one it cannot reach, as behind a window, does not hold it there.
+- **BOT-4.7** A bot's jump (BOT-4.4) is pressed for one place of its route at a time, and only
+  while `flags` has `FL_ONGROUND`, 512; it is held for that place in the air. It is let go when
+  the place it jumps for changes, to the next place or to a new route, and when the bot lands
+  short of the place, so a later stride presses it anew and a jump that fell short is jumped
+  again. id's `PlayerJump` (`client.qc`) jumps only when the button was let go since the last
+  jump, "`if ( !(self.flags & FL_JUMPRELEASED) ) return; // don't pogo stick`", and
+  QuakeWorld's `JumpButton` not while it was held the command before (QW-10.7), so a jump held
+  from one leap into the next is no jump.
+- **BOT-4.7** A bot holds its jump (BOT-4.4) only while `flags` has `FL_ONGROUND`, 512, and lets
+  it go in the air, so that the jump for one leap is not still held when it lands short of the
+  next: id's `PlayerJump` (`client.qc`) jumps only when the button was let go since the last jump,
+  "`if ( !(self.flags & FL_JUMPRELEASED) ) return; // don't pogo stick`", and QuakeWorld's
+  `JumpButton` not while it was held the command before (QW-10.7), so a jump held from one leap
+  into the next is no jump. The player an agent walks (AGPLAY-4.3) presses it so too.
 
 ## BOT-5 Aim
 

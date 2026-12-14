@@ -385,9 +385,36 @@ impl World {
         end: [f32; 3],
         pass: usize,
     ) -> Result<LineHit, super::WorldError> {
+        self.line(progs, (start, end), MoveKind::Normal, pass)
+    }
+
+    /// `traceline (start, end, TRUE, player)`: the line from `start` to `end` through the
+    /// world and its brush models alone (`MOVE_NOMONSTERS`, WORLD-8.4), the player passed
+    /// through: what an eye at `start` sees, past monsters and items (AGPLAY-5.2).
+    ///
+    /// # Errors
+    ///
+    /// `WorldError::Frame` when the trace stops the engine (`Sys_Error`).
+    pub fn sight_line(
+        &mut self,
+        progs: &Progs<'_>,
+        start: [f32; 3],
+        end: [f32; 3],
+    ) -> Result<LineHit, super::WorldError> {
+        self.line(progs, (start, end), MoveKind::NoMonsters, CLIENT)
+    }
+
+    /// The line from `start` to `end` as a `kind` move traces it, edict `pass` passed through.
+    fn line(
+        &mut self,
+        progs: &Progs<'_>,
+        (start, end): ([f32; 3], [f32; 3]),
+        kind: MoveKind,
+        pass: usize,
+    ) -> Result<LineHit, super::WorldError> {
         let call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         let trace = call
-            .trace((start, POINT, POINT, end), MoveKind::Normal, pass)
+            .trace((start, POINT, POINT, end), kind, pass)
             .map_err(super::WorldError::Frame)?;
         Ok(LineHit {
             edict: trace.ent.filter(|&n| n != 0).map(EdictNumber::new),

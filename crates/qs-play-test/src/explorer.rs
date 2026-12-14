@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The script: plays the running level by discovery (L-203). Each move it reads `game.state`,
+//! then fights a monster it was sent, or takes an item, tries a door or a button, steps onto a
+//! teleport, or walks to the nearest place in sight it has not been to, in that order, until a
+//! level loads or ends. The frontier of places seen and not visited is how a person explores a
+//! level they do not know (Yamauchi 1997, frontier-based exploration).
+
+use serde_json::{Value, json};
+
+use qs_workbench::CONSOLE;
+
+use crate::{Play, PlayError};
+
+const STATE: &str = "game.state";
+const GO_TO: &str = "game.go_to";
+const ACT: &str = "game.act";
+
+/// How far `game.state` looks: farther than a level reaches.
+const RADIUS: f64 = 16384.0;
+/// The player's eye above its origin, id's `view_ofs` (`client.qc`, `PutClientInServer`).
+const EYE: f64 = 22.0;
+/// The frames one shot runs: a little over a third of a second, the time between a shotgun's
+/// shots (`weapons.qc`, `W_Attack`).
+const SHOT_FRAMES: u32 = 24;
+/// The most shots at one monster before it is left alone.
+const MOST_SHOTS: usize = 40;
+/// The frames waited while a level loads.
+const LOAD_FRAMES: u32 = 36;
+/// Mouse look, which a player who aims with the mouse holds down: without it the client
+/// drifts the pitch the explorer turns to back toward level while it stands (VIEW-2.2).
+const MOUSE_LOOK: &str = "+mlook";
+/// How many times the doors and buttons tried are tried again once nothing else is left: a
+/// key taken since may open them.
+const MOST_RETRIES: usize = 3;
+/// The prefixes of the classes taken and tried.
+const ITEMS: [&str; 2] = ["item_", "weapon_"];
+const OPENERS: [&str; 2] = ["func_door", "func_button"];
+/// How the player turns to look for what hurt it, and how many times.
+const TURN: [f64; 2] = [0.0, 90.0];
+const TURNS: usize = 3;
+
+/// What a move went to: an edict sent, or a point.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Target {
+    Edict(u64),
+    Point(Value),
+}
+
+impl Target {
+    const fn is_edict(&self) -> bool {
+        match self {
+            Self::Edict(_) => true,
+            Self::Point(_) => false,
+        }
+    }
+
+    /// `game.go_to`'s parameters for it.
+    fn params(&self) -> Value {
+        match self {
+            Self::Edict(edict) => json!({ "edict": edict }),
+            Self::Point(point) => json!({ "point": point }),
+        }
+    }
+}
+
+/// How a `game.go_to` or a `game.act` ended (AGPLAY-3.1, AGPLAY-4.4), as far as the script
+/// cares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    /// A level loaded, or the level ended in its intermission.
+    Level,
+    /// A foe came into sight, or the player was hurt.
+    Threat,
+    /// The player died.
+    Death,
+    /// The edict waited on was taken away.
+    Removed,
+    /// Anything else: arrived, stuck, no route, every frame run.
+    Other,
+}
+
+impl End {
+    /// The end `answer` names.
+    fn of(answer: &Value) -> Self {
+        match answer.get("end").and_then(Value::as_str) {
+            Some("level_change" | "level_end") => Self::Level,
+            Some("foe" | "damage") => Self::Threat,
+            Some("death") => Self::Death,
+            Some("removed") => Self::Removed,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// How the player stands, from a state digest's `player` (AGPLAY-2.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standing {
+    Alive,
+    Dead,
+    /// The level ended: its intermission or the game's finale.
+    Ended,
+    /// No level runs yet, or one is loading.
+    Loading,
+}
+
+impl Standing {
+    fn of(state: &Value) -> Self {
+        match state.get("player").and_then(Value::as_str) {
+            Some("alive") => Self::Alive,
+            Some("dead") => Self::Dead,
+            Some("intermission" | "finale") => Self::Ended,
+            _ => Self::Loading,
+        }
+    }
+}
+
+/// A level played to its end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Finished {
+    /// The moves it took.
+    pub moves: usize,
+}
+
+/// The script, and what it has found of the level.
+#[derive(Debug)]
+pub struct Explorer {
+    /// The places seen and not visited yet.
+    frontier: Vec<Value>,
+    /// What it went to, which it does not go to again.
+    tried: Vec<Target>,
+    retries: usize,
+    moves: usize,
+    most_moves: usize,
+}
+
+impl Explorer {
+    /// A script that gives up after `most_moves` commands.
+    #[must_use]
+    pub const fn new(most_moves: usize) -> Self {
+        Self {
+            frontier: Vec::new(),
+            tried: Vec::new(),
+            retries: 0,
+            moves: 0,
+            most_moves,
+        }
+    }
+
+    /// Plays the running level until a level loads or the level ends, the player alive, with
+    /// mouse look held down.
+    ///
+    /// # Errors
+    ///
+    /// [`PlayError::Died`] when the player dies, [`PlayError::Lost`] when nothing seen is left
+    /// to go to, [`PlayError::OutOfMoves`] when it takes more moves than it may, and the
+    /// errors of the commands.
+    pub fn play(&mut self, play: &mut Play) -> Result<Finished, PlayError> {
+        self.call(play, CONSOLE, json!({ "command": MOUSE_LOOK }))?;
+        while self.moves < self.most_moves {
+            let state = self.call(play, STATE, json!({ "radius": RADIUS }))?;
+            let end = match Standing::of(&state) {
+                Standing::Ended => End::Level,
+                Standing::Dead => return Err(PlayError::Died(state)),
+                Standing::Loading => {
+                    End::of(&self.call(play, ACT, json!({ "frames": LOAD_FRAMES }))?)
+                }
+                Standing::Alive => self.step(play, &state)?,
+            };
+            if end == End::Level {
+                return Ok(Finished { moves: self.moves });
+            }
+        }
+        Err(PlayError::OutOfMoves(self.moves))
+    }
+
+    /// One move from `state`.
+    fn step(&mut self, play: &mut Play, state: &Value) -> Result<End, PlayError> {
+        self.look(state);
+        if let Some(foe) = Self::foe(state) {
+            return self.fight(play, foe, state);
+        }
+        let target = self
+            .seen(state, &ITEMS)
+            .or_else(|| self.seen(state, &OPENERS));
+        let target = target
+            .or_else(|| self.teleport(state))
+            .or_else(|| self.nearest(state));
+        let Some(target) = target else {
+            if self.retries < MOST_RETRIES && self.tried.iter().any(Target::is_edict) {
+                self.retries = self.retries.saturating_add(1);
+                self.tried.retain(|target| !target.is_edict());
+                return Ok(End::Other);
+            }
+            return Err(PlayError::Lost(state.clone()));
+        };
+        self.go(play, target)
+    }
+
+    /// Walks to `target`, which is not gone to again unless a threat broke the walk off; hurt
+    /// by what it does not see, turns to look for it.
+    fn go(&mut self, play: &mut Play, target: Target) -> Result<End, PlayError> {
+        let walked = self.call(play, GO_TO, target.params())?;
+        let end = End::of(&walked);
+        if end != End::Threat {
+            self.tried.push(target);
+        }
+        tracing::info!(moves = self.moves, end = ?end, answer = %at(&walked, "end"), "walked");
+        match end {
+            End::Threat => {
+                let mut state = at(&walked, "state").clone();
+                for _ in 0..TURNS {
+                    if Self::foe(&state).is_some() {
+                        break;
+                    }
+                    let turned = self.call(play, ACT, json!({ "turn": { "by": TURN } }))?;
+                    state = at(&turned, "state").clone();
+                }
+                Ok(End::Other)
+            }
+            End::Level | End::Death | End::Removed | End::Other => Ok(end),
+        }
+    }
+
+    /// Shoots `foe`, in sight in `state`, until it dies, goes or is out of sight, turning to
+    /// face it before each shot.
+    fn fight(&mut self, play: &mut Play, monster: u64, state: &Value) -> Result<End, PlayError> {
+        let mut state = state.clone();
+        for _ in 0..MOST_SHOTS {
+            let (Some(me), Some(it)) = (
+                vector(at(&state, "origin")),
+                Self::entity(&state, monster).and_then(|entity| vector(at(entity, "origin"))),
+            ) else {
+                return Ok(End::Other);
+            };
+            let [dx, dy, dz] = [it[0] - me[0], it[1] - me[1], it[2] - me[2] - EYE];
+            let yaw = dy.atan2(dx).to_degrees();
+            let pitch = -dz.atan2(dx.hypot(dy)).to_degrees();
+            let shot = self.call(
+                play,
+                ACT,
+                json!({
+                    "buttons": ["attack"],
+                    "turn": { "to": [pitch, yaw] },
+                    "frames": SHOT_FRAMES,
+                    "until": [
+                        { "on": "removed", "edict": monster },
+                        { "on": "death" },
+                        { "on": "level_change" },
+                        { "on": "level_end" },
+                    ],
+                }),
+            )?;
+            let end = End::of(&shot);
+            tracing::info!(moves = self.moves, monster, end = ?end, "shot");
+            match end {
+                End::Level => return Ok(end),
+                End::Death => return Err(PlayError::Died(at(&shot, "state").clone())),
+                End::Removed => return Ok(End::Other),
+                End::Threat | End::Other => {}
+            }
+            state = at(&shot, "state").clone();
+            if !Self::foes(&state).contains(&monster) {
+                return Ok(End::Other);
+            }
+        }
+        Ok(End::Other)
+    }
+
+    /// What the view shows: the places not visited join the frontier, those visited leave it.
+    fn look(&mut self, state: &Value) {
+        let places = at(at(state, "view"), "places")
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        for place in places {
+            let point = at(place, "point");
+            let known = self.frontier.contains(point);
+            match (at(place, "visited").as_bool(), known) {
+                (Some(false), false) => self.frontier.push(point.clone()),
+                (Some(true), true) => self.frontier.retain(|p| p != point),
+                (Some(false), true) | (Some(true), false) | (None, _) => {}
+            }
+        }
+    }
+
+    /// The entities of `state`.
+    fn entities(state: &Value) -> &[Value] {
+        at(state, "entities")
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+    }
+
+    /// The entity `edict` of `state`.
+    fn entity(state: &Value, edict: u64) -> Option<&Value> {
+        Self::entities(state)
+            .iter()
+            .find(|entity| at(entity, "edict").as_u64() == Some(edict))
+    }
+
+    /// Whether `target` was gone to.
+    fn was_tried(&self, target: &Target) -> bool {
+        self.tried.contains(target)
+    }
+
+    /// The foes in sight in `state` (AGPLAY-5.5).
+    fn foes(state: &Value) -> Vec<u64> {
+        at(at(state, "view"), "foes")
+            .as_array()
+            .map_or_else(Vec::new, |foes| {
+                foes.iter().filter_map(Value::as_u64).collect()
+            })
+    }
+
+    /// The first foe in sight in `state`.
+    fn foe(state: &Value) -> Option<u64> {
+        Self::foes(state).first().copied()
+    }
+
+    /// The nearest entity sent whose class begins with one of `prefixes`, not gone to yet.
+    fn seen(&self, state: &Value, prefixes: &[&str]) -> Option<Target> {
+        Self::entities(state).iter().find_map(|entity| {
+            let target = Target::Edict(at(entity, "edict").as_u64()?);
+            let class = at(entity, "classname").as_str()?;
+            (prefixes.iter().any(|prefix| class.starts_with(prefix)) && !self.was_tried(&target))
+                .then_some(target)
+        })
+    }
+
+    /// The nearest teleport surface in sight, not gone to yet.
+    fn teleport(&self, state: &Value) -> Option<Target> {
+        let surfaces = at(at(state, "view"), "surfaces").as_array()?;
+        surfaces
+            .iter()
+            .filter(|surface| at(surface, "kind") == "teleport")
+            .map(|surface| Target::Point(at(surface, "point").clone()))
+            .find(|target| !self.was_tried(target))
+    }
+
+    /// The frontier's place nearest the player, not gone to yet.
+    fn nearest(&self, state: &Value) -> Option<Target> {
+        let origin = vector(at(state, "origin"))?;
+        self.frontier
+            .iter()
+            .filter_map(|point| Some((distance(origin, vector(point)?), point)))
+            .filter(|(_, point)| !self.was_tried(&Target::Point((*point).clone())))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, point)| Target::Point(point.clone()))
+    }
+
+    /// Runs `id`, counted as a move.
+    fn call(
+        &mut self,
+        play: &mut Play,
+        id: &'static str,
+        params: Value,
+    ) -> Result<Value, PlayError> {
+        self.moves = self.moves.saturating_add(1);
+        play.call(id, params)
+    }
+}
+
+/// The three numbers of `value`.
+fn vector(value: &Value) -> Option<[f64; 3]> {
+    let axes = value.as_array()?;
+    let axis = |n: usize| axes.get(n).and_then(Value::as_f64);
+    Some([axis(0)?, axis(1)?, axis(2)?])
+}
+
+/// The straight distance from `a` to `b`.
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let [x, y, z] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    (x * x + y * y + z * z).sqrt()
+}
+
+/// The member `key` of `value`, `null` when it has none.
+fn at<'a>(value: &'a Value, key: &str) -> &'a Value {
+    value.get(key).unwrap_or(&Value::Null)
+}

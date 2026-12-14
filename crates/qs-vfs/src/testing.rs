@@ -77,3 +77,17 @@ pub fn hexen2_demo_pak<D: AsRef<[u8]>>(entries: &[(&str, D)]) -> Vec<u8> {
         .unwrap();
     pak_matching(entries, demo.files, demo.crc)
 }
+
+/// Hexen II's registered 1.11 `pak0.pak` and `pak1.pak` as its search path identifies them
+/// (H2-8.5), holding nothing: with them in `data1` and Quake's `gfx/pop.lmp` there, Hexen II's
+/// search path opens as the registered game's, which plays modified games (H2-8.7).
+#[must_use]
+pub fn hexen2_registered_paks() -> [Vec<u8>; 2] {
+    [Release::Registered0, Release::Registered1].map(|release| {
+        let known = KNOWN_PAKS
+            .iter()
+            .find(|known| known.release == release)
+            .unwrap();
+        pak_matching::<&[u8]>(&[], known.files, known.crc)
+    })
+}

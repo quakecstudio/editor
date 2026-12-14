@@ -101,7 +101,7 @@ impl BarJson for PlayerReading {
 }
 
 /// The float `value` holds, `None` for another type.
-const fn float(value: Option<&QcValue>) -> Option<f32> {
+pub(super) const fn float(value: Option<&QcValue>) -> Option<f32> {
     match value {
         Some(QcValue::Float(f)) => Some(*f),
         _ => None,
@@ -138,9 +138,9 @@ impl Game {
         )
     }
 
-    /// The state digest (AGPLAY-2.1 to AGPLAY-2.6), reading `client` as it read the last
+    /// The state digest (AGPLAY-2.1 to AGPLAY-2.6, AGPLAY-5.1), reading `client` as it read the last
     /// frame's messages, listing the entities it was sent within `radius` of the player.
-    pub(super) fn digest(&self, progs: &Progs<'_>, client: &Client, radius: f64) -> Value {
+    pub(super) fn digest(&mut self, progs: &Progs<'_>, client: &Client, radius: f64) -> Value {
         let status = self.player_status(client);
         let level = json!({
             "map": self.world.map(),
@@ -157,6 +157,7 @@ impl Game {
             | PlayerStatus::Intermission
             | PlayerStatus::Finale => {}
         }
+        let view = self.view(progs, radius);
         let reading = client.reading();
         let player = |name: &str| self.world.edict_field(progs, CLIENT_EDICT, name);
         let origin = vector(player("origin").as_ref());
@@ -172,6 +173,7 @@ impl Game {
             "on_ground": self.world.on_ground(CLIENT_EDICT),
             "water_level": float(player("waterlevel").as_ref()),
             "entities": entities,
+            "view": view,
         })
     }
 
