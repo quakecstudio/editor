@@ -6348,3 +6348,138 @@ groups:
     - The test passes after the fix
     verify:
     - The regression test runs in cargo xtask ci
+  - key: L-199
+    title: Step the running game frame by frame with the player's input, in every game
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:feature
+    size: M
+    reqs:
+    - AGT-11
+    - AGT-7
+    - PRIN-2
+    summary: |
+      Asked for by Justin on 2026-12-13 after play testing round 6, so an agent can play a level, not only start it. Over MCP an agent can start, stop and inspect the game, type console commands, add bots and take screenshots, but no command moves, turns, jumps or fires, and the headless host runs on the wall clock, so nothing an agent does lands on a frame it chose. The harnesses that let models play games share one loop (Claude Plays Pokemon and Exo's Game Boy agent: buttons held for a number of frames on a frozen game; ViZDoom: `make_action(buttons, tics)` in its synchronous `PLAYER` mode; godot-mcp: input riding inside a stepped slice of a frozen clock).
+
+      The input goes where a player's keys go, never around them: it holds and releases the client's INPUT-2 buttons and turns its view, and the frame's `steer` (crates/qs-game/src/headless.rs and window.rs, `self.input.frame`, `client.set_move`) makes the move, which reaches the server as each game sends it, `Loopback::send` for Quake and Hexen II with Hexen II's inventory selection (H2-17.6), and the QuakeWorld client's own packets over its netchan (`Loopback::exchange`, QW-14.9). So every mod sees a player's move, and QuakeWorld's prediction, rate and packet loss apply as they do to a player.
+
+      Checked: the bridge's commands are the twenty in crates/qs-bridge/src/session.rs (`BRIDGE_COMMANDS`), none of them input; `step frame` runs only to the end of a server frame while a QuakeC breakpoint holds the game (BRIDGE-4.3); headless frames run "when that much time has passed" (crates/qs-game/src/headless.rs module doc); both `steer`s read the held buttons and send through `Loopback` (read 2026-12-13).
+    deliverable:
+    - 'a bridge command, `input` (docs/spec/bridge-protocol.md, the protocol''s next minor version): hold and release the INPUT-2 buttons (forward, back, move left and right, up, down, jump, attack, use, and Hexen II''s crouch and inventory), turn the view by an angle or to one, and send an impulse, applied by the frame''s `steer` in the window and headless'
+    - 'a bridge command, `advance`: on a stopped clock, run a number of whole host frames, client and server, the client''s exchange with its server included, then stop again; the clock stays stopped until `resume`'
+    - 'an MCP and CLI command, `game.act` (crates/qs-workbench), taking the buttons held, the turn and the frames to run, and answering when those frames have run'
+    - 'docs/spec/agent-play.md, section AGPLAY-1, with tests citing it'
+    acceptance:
+    - 'qs-game tests that a held forward button moves the player the distance id''s `CL_BaseMove` and `SV_ClientThink` give for the frames run, in Quake, QuakeWorld and Hexen II, the QuakeWorld move read off the server from the client''s packets'
+    - 'A qs-game test that the same `game.act` calls from the same start give the same origins frame for frame in each game (SCN-2.5''s determinism)'
+    - 'A qs-workbench test that `game.act` refuses with no game running and that a paused game stays paused between calls'
+    verify:
+    - cargo nextest run -p qs-bridge -p qs-game -p qs-workbench
+    - cargo xtask commands --check
+  - key: L-200
+    title: Answer the player's and the level's state with each step
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:feature
+    size: M
+    reqs:
+    - AGT-11
+    - PRIN-2
+    summary: |
+      Asked for by Justin on 2026-12-13 with L-199. An agent that only gets screenshots spends its context on pixels and still cannot read its health or know a level ended; the harnesses that play well send labelled state with every step (Claude Plays Pokemon reads location, HP and the dialog from the game's memory; ViZDoom's `get_state()` carries `HEALTH`, `AMMO2` and the objects; godot-mcp answers entity state as JSON "without spending vision tokens on a screenshot").
+
+      The state is what the player's client knows, read from what each game's networking sent it, so it is the same for every mod: the stats (`Client::stats`, `svc_updatestat` and QuakeWorld's), the intermission and finale (`Client::intermission`, Hexen II's `IntermissionScreen`), the level, the view and the entities it was sent; with the server's own player edict beside it for what the client is not told (origin to the unit, velocity, on ground, water level, `deadflag`).
+
+      Checked: `Client::stats`, `Client::intermission` (crates/qs-client/src/client.rs) and Hexen II's `intermission` (client/hexen2.rs) exist (rg, 2026-12-13).
+    deliverable:
+    - 'a state digest answered by `game.act` and by a new `game.state`: the level and its time; whether the player is alive, dead, at the intermission or the finale; health, armour, weapon, ammunition, keys and items from the client''s stats, with Hexen II''s class, level, mana and inventory; origin, view, velocity, on ground and water level; and the entities the client was last sent within a distance, each with its classname where the server has one, origin, model and health'
+    - 'docs/spec/agent-play.md, section AGPLAY-2, with tests citing it'
+    acceptance:
+    - 'qs-game tests that the digest reads the same health, armour, weapon and ammunition as the status bar in Quake, the rerelease, each mission pack, QuakeWorld and Hexen II'
+    - 'qs-game tests that the digest says dead after the player is killed, intermission after a `changelevel` from a `trigger_changelevel`, and finale after `svc_finale`, in each game'
+    verify:
+    - cargo nextest run -p qs-client -p qs-game -p qs-workbench
+  - key: L-201
+    title: Wait for what the agent asks and keep checkpoints of a running game
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:feature
+    size: M
+    reqs:
+    - AGT-11
+    - AGT-10
+    depends:
+    - L-199
+    - L-200
+    summary: |
+      Asked for by Justin on 2026-12-13 with L-199. Stepping a fixed number of frames wastes calls while a lift rises or a door opens, and an agent that dies on a level has to start it again; harnesses step until a condition holds (godot-mcp's `step_until`, leftos/godot-mcp's waits "instead of sleeping") and keep checkpoints to rewind (Exo's `save_checkpoint` and `load_checkpoint`).
+
+      A checkpoint is a copy of the running world and the player's client, which works the same in every game, QuakeWorld included, rather than each game's save command. Checked: `World` is `Clone`, "a snapshot the debugger replays a frame from (WORLD-9)" (crates/qs-sim/src/world.rs:168); whether `qs_client::Client` and the QuakeWorld link state clone as cheaply is not checked.
+    deliverable:
+    - '`game.act` takes `until`: run frames, input held, until the player dies, takes damage, the level changes or ends, the player is within a distance of a point or an entity, an entity is removed or a field of it holds a value, or a frame limit is reached; the answer says which'
+    - '`game.checkpoint` and `game.restore`: keep a named copy of the running game, its world, its clients and their links, and put it back; kept until the game stops'
+    - 'docs/spec/agent-play.md, section AGPLAY-3, with tests citing it'
+    acceptance:
+    - 'qs-game tests for each condition, in Quake, QuakeWorld and Hexen II, each stopping on the frame it first holds'
+    - 'qs-game tests that a restored checkpoint runs the next frames exactly as the game did from it, in each game'
+    verify:
+    - cargo nextest run -p qs-sim -p qs-game -p qs-workbench
+  - key: L-202
+    title: Walk the player to a place or an entity along the level's routes
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:feature
+    size: M
+    reqs:
+    - AGT-11
+    - MAP-36
+    depends:
+    - L-199
+    - L-200
+    summary: |
+      Asked for by Justin on 2026-12-13 with L-199. Steering a 3D level one button at a time costs an agent hundreds of calls per room; Claude Plays Pokemon's `navigate_to` lets code walk the path and the model choose where. The bots already do the walking: their graph of every place a player reaches (BOT-2.1), routes along it (BOT-2.3) and the steering that runs, jumps and swims along a route (`Mind::steer`, crates/qs-bots/src/mind.rs, BOT-4.4).
+
+      The walk holds the player's own buttons, as L-199's input does, so it reaches the server through each game's client and networking; it never moves the player itself.
+    deliverable:
+    - '`game.go_to`: a point or an entity; the player walks the bots'' route to it by holding its buttons, and stops when it arrives, when no route leads there, when it is stuck, when it takes damage or a foe comes into sight, or after a frame limit; the answer says which, with the state digest'
+    - 'the steering shared with the bots, not copied (qs-bots)'
+    - 'docs/spec/agent-play.md, section AGPLAY-4, with tests citing it'
+    acceptance:
+    - 'qs-game tests that the player walks to a far item of a corpus map across a lift, a jump and water, in Quake, QuakeWorld and Hexen II'
+    - 'qs-game tests for each way a walk stops'
+    verify:
+    - cargo nextest run -p qs-bots -p qs-game -p qs-workbench
+  - key: L-203
+    title: An agent finishes a level in every game, then one it built, without dying
+    labels:
+    - L6-agent
+    - area:agent
+    - type:test
+    size: L
+    reqs:
+    - AGT-11
+    - MAP-29
+    - MAP-36
+    depends:
+    - L-201
+    - L-202
+    summary: |
+      Asked for by Justin on 2026-12-13: play testing rounds should get as far as a player does. Round 6 started the game in every game but could not move in it, so movement, fighting, doors, triggers and level exits were never played.
+
+      The CI part drives the tools with a script, not a model (no live evals); the agent runs are recorded results of a play test round.
+    deliverable:
+    - 'a cross-crate test (crates/qs-tests/tests/it/) that drives `game.go_to`, `game.act` and `until` with a script through the first level of LibreQuake and of a generated level in Quake, QuakeWorld and Hexen II, to the level''s end with the player alive'
+    - 'docs/agents/play-testing.md: how a play test round drives the game over MCP, what each answer means, and what is recorded'
+    - 'recorded results of an agent''s runs in a play test round, in docs/play-tests/'
+    acceptance:
+    - 'The cross-crate test passes in cargo xtask ci for Quake, QuakeWorld and Hexen II'
+    - 'Recorded result: an agent finishes the first level of the original game (e1m1), the rerelease, each mission pack (hip1m1, r1m1), LibreQuake, Arcane Dimensions, Copper and progs_dump, each on its own engine settings, and Hexen II''s first level and Portal of Praevus'' (keep1), each to its exit'
+    - 'Recorded result: in QuakeWorld and in Team Fortress, which have no single player level, the agent plays a deathmatch with bots and reaches the frag limit'
+    - 'Recorded result: in a new Quake, QuakeWorld and Hexen II project, the agent builds a level from an empty map with the map tools (rooms, a door and its key, monsters, an exit), `map.playability` finds it can be finished, and the agent plays it from start to exit without the player dying'
+    verify:
+    - cargo nextest run -p qs-tests
+    - the recorded results in docs/play-tests/
