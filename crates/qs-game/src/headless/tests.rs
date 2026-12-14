@@ -250,14 +250,9 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
             // not separate, and the host joins the game directory and a demo's name with `/`
             // as id's `sprintf ("%s/%s", com_gamedir, name)` does: the prefix is taken off.
             let canonical = std::env::temp_dir().canonicalize().unwrap();
-            let root = PathBuf::from(
-                canonical
-                    .to_str()
-                    .unwrap()
-                    .strip_prefix(r"\\?\")
-                    .unwrap_or(canonical.to_str().unwrap()),
-            )
-            .join(format!("qs-game-agent-{}-{n}", std::process::id()));
+            let plain = canonical.to_str().unwrap();
+            let root = PathBuf::from(plain.strip_prefix(r"\\?\").unwrap_or(plain))
+                .join(format!("qs-game-agent-{}-{n}", std::process::id()));
             let _gone = std::fs::remove_dir_all(&root);
             let (folder, progs_name, definitions) = match game {
                 GameKind::Quake => ("id1", "progs.dat", Definitions::Quake),
