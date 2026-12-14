@@ -18,7 +18,7 @@ use qs_sim::ClientCommand;
 use qs_sim::input::Button;
 use serde_json::{Value, json};
 
-use crate::game::tests::{CRATE, float_field, game_with};
+use crate::game::tests::{CRATE, events_named, float_field, game_with, source_line};
 use crate::game::{Game, PlayerCopy, PlayerSide, Server};
 
 /// `method` with `params` through the session, answered now; a result is checked against its
@@ -467,6 +467,15 @@ fn a_checkpoint_that_cannot_be_made_is_refused() {
             Answer::Later
         ));
     }
+    assert_eq!(
+        refusal(ask(&mut game, 3, "checkpoint", "queued too many")),
+        ErrorCode::InvalidParams,
+        "the copies asked for and not yet made count"
+    );
+    assert!(
+        matches!(ask(&mut game, 3, "checkpoint", "0"), Answer::Later),
+        "a name asked for already is kept again in its place"
+    );
     game.answer_play(&mut Client::new(MissionPacks::Standard));
     for (_, outcome) in game.take_responses() {
         check_schema("checkpoint.result", &outcome.unwrap()).unwrap();
@@ -479,6 +488,8 @@ fn a_checkpoint_that_cannot_be_made_is_refused() {
         ask(&mut game, 5, "checkpoint", "0"),
         Answer::Later
     ));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    game.take_responses();
 
     assert!(matches!(advance(&mut game, 6, 2), Answer::Later));
     for method in ["checkpoint", "restore"] {
@@ -585,4 +596,86 @@ fn a_restore_puts_the_world_back() {
     game.take_responses();
     assert!(!game.world().in_use(edict), "the spawned edict is gone");
     assert!(game.held.is_empty(), "the held edit is dropped");
+}
+
+// spec AGPLAY-3.7, AGPLAY-3.8: what refuses a copy is checked again when it is made or put back:
+// a frame stopped at a statement since it was asked refuses each with -32008
+#[test]
+fn a_copy_is_refused_when_a_frame_stopped_since_it_was_asked() {
+    let (mut game, _session) = game_with("");
+    assert!(matches!(
+        ask(&mut game, 1, "checkpoint", "kept"),
+        Answer::Later
+    ));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    game.take_responses();
+    assert!(matches!(
+        ask(&mut game, 2, "checkpoint", "late"),
+        Answer::Later
+    ));
+    assert!(matches!(
+        ask(&mut game, 3, "restore", "kept"),
+        Answer::Later
+    ));
+    game.call(&Id::Number(4), "pause", &json!({}));
+    game.call(&Id::Number(5), "step", &json!({ "kind": "statement" }));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    for (id, outcome) in game.take_responses() {
+        assert_eq!(
+            outcome.unwrap_err().code,
+            ErrorCode::StoppedInFrame,
+            "{id:?}"
+        );
+    }
+}
+
+// spec AGPLAY-3.8: an advance asked for while a checkpoint or a restore waits is refused with
+// -32602, so frames never run under a copy being made or put back
+#[test]
+fn an_advance_waits_for_no_copy() {
+    let (mut game, _session) = game_with("");
+    assert!(matches!(
+        ask(&mut game, 1, "checkpoint", "a"),
+        Answer::Later
+    ));
+    assert_eq!(refusal(advance(&mut game, 2, 1)), ErrorCode::InvalidParams);
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    game.take_responses();
+    assert!(matches!(ask(&mut game, 3, "restore", "a"), Answer::Later));
+    assert_eq!(refusal(advance(&mut game, 4, 1)), ErrorCode::InvalidParams);
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    game.take_responses();
+    assert!(matches!(advance(&mut game, 5, 1), Answer::Later));
+}
+
+// spec AGPLAY-3.6: the breakpoints stay as they were last set: one set after the copy was made
+// still stops the frame once the copy is put back
+#[test]
+fn a_restore_keeps_the_breakpoints() {
+    let dog = "{\n\"classname\" \"monster_dog\"\n\"origin\" \"0 0 40\"\n}\n";
+    let (mut game, _session) = game_with(dog);
+    assert!(matches!(
+        ask(&mut game, 1, "checkpoint", "before"),
+        Answer::Later
+    ));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    game.take_responses();
+    let line = source_line("    self.health = 50;");
+    let set = json!({ "file": "t.qc", "line": line });
+    assert!(matches!(
+        game.call(&Id::Number(2), "breakpoint/set", &set),
+        Answer::Now(Ok(_))
+    ));
+    assert!(matches!(
+        ask(&mut game, 3, "restore", "before"),
+        Answer::Later
+    ));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    game.take_responses();
+    game.take_events();
+    game.call(&Id::Number(4), "resume", &json!({}));
+    for _ in 0..5 {
+        game.frame(0.1);
+    }
+    assert_eq!(events_named(&mut game, "breakpoint/hit").len(), 1);
 }

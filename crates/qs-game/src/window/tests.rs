@@ -5,8 +5,13 @@
     reason = "test code: a failed unwrap is a failed test"
 )]
 
-use super::{ActionFrom, Loading};
-use crate::game::HostAction;
+use qs_client::{Client, ConsoleFont, MissionPacks};
+use qs_sim::input::Input;
+
+use super::{ActionFrom, Loading, SeatView, Side};
+use crate::game::{HostAction, PlayerCopy, PlayerSide};
+use crate::load::Rand;
+use crate::seats::{LocalPlayer, Loopback, Seat};
 
 /// A plaque drawn for `action`.
 fn drawn(action: HostAction) -> Loading {
@@ -47,4 +52,41 @@ fn only_the_plaques_own_level_takes_it_down() {
     assert!(matches!(loading, Loading::Held { .. }));
     loading.stayed(ActionFrom::Plaque);
     assert!(matches!(loading, Loading::Idle));
+}
+
+// spec AGPLAY-3.6: a restore gives the window the copy's local players: a player's window kept,
+// one opened for a player who had none, and one closed for a player the copy has not
+#[test]
+fn a_restore_gives_the_window_the_copys_local_players() {
+    let first = Client::new(MissionPacks::Standard);
+    let view = |number| {
+        let player = LocalPlayer {
+            number,
+            loopback: Loopback::FIRST,
+        };
+        SeatView::new(Seat::new(player, &first), 8, ConsoleFont::default())
+    };
+    let copy = PlayerCopy {
+        client: first.clone(),
+        input: Input::default(),
+        rand: Rand::new(),
+        seats: vec![view(2).copy(), view(4).copy()],
+    };
+    let mut seats = vec![view(3), view(2)];
+    let (mut client, mut input, mut rand) = (first.clone(), Input::default(), Rand::new());
+    let mut side = Side {
+        client: &mut client,
+        input: &mut input,
+        rand: &mut rand,
+        seats: &mut seats,
+        demo: false,
+        text_size: 8,
+        font: ConsoleFont::default(),
+    };
+    side.put_back(copy);
+    let numbers: Vec<u8> = seats
+        .iter()
+        .map(|view| view.seat().player().number)
+        .collect();
+    assert_eq!(numbers, [2, 4]);
 }

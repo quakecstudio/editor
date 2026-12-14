@@ -1176,13 +1176,13 @@ fn level(action: Option<HostAction>) -> Option<NextLevel> {
 }
 
 /// The line `text` starts on in [`SOURCE`], counted from 1: the test progs' `t.qc`.
-fn source_line(text: &str) -> i64 {
+pub(crate) fn source_line(text: &str) -> i64 {
     let at = SOURCE.find(text).unwrap();
     i64::try_from(SOURCE.get(..at).unwrap().matches('\n').count() + 1).unwrap()
 }
 
 /// The events since the last call with method `method`.
-fn events_named(game: &mut Game, method: &str) -> Vec<Value> {
+pub(crate) fn events_named(game: &mut Game, method: &str) -> Vec<Value> {
     game.take_events()
         .into_iter()
         .filter(|(m, _)| *m == method)

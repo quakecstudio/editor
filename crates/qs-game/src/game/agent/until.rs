@@ -13,8 +13,9 @@ use qs_sim::QcValue;
 use super::super::{Game, f64_to_f32};
 use super::digest::PlayerStatus;
 
-/// The distance from `point` to the box `min` to `max`: 0 inside it.
-fn box_distance(point: [f32; 3], min: [f32; 3], max: [f32; 3]) -> f32 {
+/// The distance from `point` to the box `min` to `max`: 0 inside it, and to a point the
+/// box of that point alone.
+pub(super) fn box_distance(point: [f32; 3], min: [f32; 3], max: [f32; 3]) -> f32 {
     let mut squared = 0.0;
     for ((p, lo), hi) in point.into_iter().zip(min).zip(max) {
         let away = (lo - p).max(p - hi).max(0.0);
@@ -54,7 +55,7 @@ fn holds(field: &QcValue, value: &FieldValue) -> bool {
 }
 
 /// The vector `value` holds, `None` for another type.
-const fn vector(value: Option<&QcValue>) -> Option<[f32; 3]> {
+pub(super) const fn vector(value: Option<&QcValue>) -> Option<[f32; 3]> {
     match value {
         Some(QcValue::Vector(v)) => Some(*v),
         _ => None,

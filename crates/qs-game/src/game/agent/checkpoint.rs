@@ -87,8 +87,17 @@ pub(super) struct Checkpoint {
 pub(super) enum Restored {
     /// Answered: the digest, or why it was refused.
     Done(Result<Value, RpcError>),
-    /// The copy's level loads first, asked for when this many levels had loaded.
-    Loading(Option<u32>),
+    /// The copy's level was asked for, and loads in the next host frame.
+    Loading,
+}
+
+/// Whether a `restore` asked for its copy's level (AGPLAY-3.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LevelAsked {
+    /// Not yet: the copy is of the running level, or its level is asked for now.
+    No,
+    /// It was, in the host frame before.
+    Yes,
 }
 
 /// The `name` of a `checkpoint` or `restore` (AGPLAY-3.5): a string of 1 to [`NAME_BYTES`]
@@ -107,22 +116,50 @@ fn name_param(params: &Value) -> Result<String, RpcError> {
         })
 }
 
+/// `-32602` (invalid params): every copy there is room for is kept (AGPLAY-3.8).
+fn full() -> RpcError {
+    refused(&format!(
+        "{MOST_CHECKPOINTS} checkpoints are kept; reuse a name"
+    ))
+}
+
 /// `-32602` (invalid params) saying `why`.
 fn refused(why: &str) -> RpcError {
     RpcError::new(ErrorCode::InvalidParams, why)
 }
 
 impl Game {
-    /// Why a copy cannot be made or put back now (AGPLAY-3.8).
-    fn require_copyable(&self) -> Result<(), RpcError> {
+    /// Why the game cannot be copied or put back now (AGPLAY-3.8): a frame stopped at a
+    /// statement, or no level running or one loading. Checked when a copy is asked for and
+    /// again when it is made or put back, as a frame runs between the two.
+    fn require_level(&self) -> Result<(), RpcError> {
         self.require_between_frames()?;
         if self.server == Server::Inactive || self.loading.holds() {
             return Err(refused("no level runs"));
         }
+        Ok(())
+    }
+
+    /// Why a copy cannot be asked for now (AGPLAY-3.8): as [`Self::require_level`], or an
+    /// advance running.
+    fn require_copyable(&self) -> Result<(), RpcError> {
+        self.require_level()?;
         if self.agent.advance.is_some() {
             return Err(refused("an advance is running"));
         }
         Ok(())
+    }
+
+    /// Whether a copy named `name` would be one more than [`MOST_CHECKPOINTS`] (AGPLAY-3.8):
+    /// a name kept or asked for already is kept again in its place.
+    fn checkpoints_full(&self, name: &str) -> bool {
+        let mut names: BTreeSet<&str> = self.agent.checkpoints.keys().map(String::as_str).collect();
+        for waiting in &self.agent.waiting {
+            if let Waiting::Checkpoint { name: asked, .. } = waiting {
+                names.insert(asked);
+            }
+        }
+        !names.contains(name) && names.len() >= MOST_CHECKPOINTS
     }
 
     /// `checkpoint` (AGPLAY-3.5): the copy is made once the client has read the frame.
@@ -133,12 +170,8 @@ impl Game {
     ) -> Result<(), RpcError> {
         self.require_copyable()?;
         let name = name_param(params)?;
-        if !self.agent.checkpoints.contains_key(&name)
-            && self.agent.checkpoints.len() >= MOST_CHECKPOINTS
-        {
-            return Err(refused(&format!(
-                "{MOST_CHECKPOINTS} checkpoints are kept; reuse a name"
-            )));
+        if self.checkpoints_full(&name) {
+            return Err(full());
         }
         self.agent.waiting.push(Waiting::Checkpoint {
             id: id.clone(),
@@ -164,7 +197,7 @@ impl Game {
         self.agent.waiting.push(Waiting::Restore {
             id: id.clone(),
             name,
-            asked_at: None,
+            asked: LevelAsked::No,
         });
         Ok(())
     }
@@ -178,6 +211,12 @@ impl Game {
     ) -> Result<Value, RpcError> {
         if side.plays_demo() {
             return Err(refused("a demo plays"));
+        }
+        self.require_level()?;
+        if !self.agent.checkpoints.contains_key(&name)
+            && self.agent.checkpoints.len() >= MOST_CHECKPOINTS
+        {
+            return Err(full());
         }
         let answer = json!({
             "name": name,
@@ -197,11 +236,11 @@ impl Game {
 
     /// The copy named `name` put back in place of the game and `side` (AGPLAY-3.6), the game
     /// paused, answered with the digest; a copy of another level has that level loaded first,
-    /// `asked_at` the levels loaded when it was asked for.
+    /// `asked` saying whether it was.
     pub(super) fn restore_checkpoint(
         &mut self,
         name: &str,
-        asked_at: Option<u32>,
+        asked: LevelAsked,
         side: &mut impl PlayerSide,
     ) -> Restored {
         if side.plays_demo() {
@@ -210,18 +249,21 @@ impl Game {
         let Some(checkpoint) = self.agent.checkpoints.get(name) else {
             return Restored::Done(Err(refused(&format!("no checkpoint is named {name}"))));
         };
+        if asked == LevelAsked::No
+            && let Err(error) = self.require_level()
+        {
+            return Restored::Done(Err(error));
+        }
         let map = checkpoint.world.map().to_owned();
         if map != self.world.map() {
-            return match asked_at {
-                // The level asked for loaded and is not the copy's: it did not load.
-                Some(at) if at != self.agent.levels || self.server == Server::Inactive => {
-                    Restored::Done(Err(RpcError::new(
-                        ErrorCode::InternalError,
-                        format!("level {map} did not load"),
-                    )))
-                }
-                Some(at) => Restored::Loading(Some(at)),
-                None => {
+            return match asked {
+                // The `map` asked for runs in the host frame after it was asked: a level that
+                // did not load then, or loaded and is not the copy's, did not load.
+                LevelAsked::Yes => Restored::Done(Err(RpcError::new(
+                    ErrorCode::InternalError,
+                    format!("level {map} did not load"),
+                ))),
+                LevelAsked::No => {
                     // AGPLAY-3.6: the copy's level is loaded as `map` loads it, paused.
                     if self.state == State::Running {
                         self.state = State::Paused;
@@ -234,11 +276,15 @@ impl Game {
                         return Restored::Done(Err(error));
                     }
                     self.report_console();
-                    Restored::Loading(Some(self.agent.levels))
+                    Restored::Loading
                 }
             };
         }
+        // AGPLAY-3.6: the breakpoints stay as the IDE last set them, with the debugger the
+        // world that ran had.
+        let debugger = self.world.debugger().cloned();
         self.world = checkpoint.world.clone();
+        self.world.set_debugger(debugger);
         self.agent.held = checkpoint.held.clone();
         self.agent.turn = None;
         self.bots.set_minds(checkpoint.bots.clone());

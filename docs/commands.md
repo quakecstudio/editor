@@ -46,10 +46,10 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`files.changed`](#fileschanged) | Takes files another program changed: the open map is read again when it has no unsaved edits, else kept for map.resolve_disk_change; changed QuakeC is read again with the entity definitions derived from it. |
 | [`game.act`](#gameact) | Plays the running game as its player: holds the buttons given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen II's inventory key, then runs that many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, how they ended (done, error, breakpoint, no_level, or the until condition that held first, its place in met), the server's time and the state digest after the last frame, as game.state answers it. With until the frames stop on the first frame one of its conditions holds: death, damage, level_change, level_end, near a point or an edict, an edict removed, or an edict's field holding a value. The game stays paused between calls until preview.resume. |
 | [`game.add_bot`](#gameadd_bot) | Brings a bot into the running game, which needs room for another player: a coop or deathmatch game, as preview.play's game or preview.set_game starts one. Answers what the console printed. |
-| [`game.checkpoint`](#gamecheckpoint) | Keeps a copy of the running game under a name: the world, the player's client and input, the bots and the held edits, as they are between frames, to put back with game.restore. A copy is kept until the game stops or its progs are reloaded; up to 32 at once. Answers the name, the map and the server's time. |
+| [`game.checkpoint`](#gamecheckpoint) | Keeps a copy of the running game under a name: the world, the player's client and input, the bots and the buttons game.act holds, as they are between frames, to put back with game.restore; edits made while paused are not kept, and a restore drops them. A copy is kept until the game stops or its progs are reloaded; up to 32 at once. Answers the name, the map and the server's time. |
 | [`game.remove_bot`](#gameremove_bot) | Drops a bot from the running game, the one named or the last brought in, and answers what the console printed. |
 | [`game.restore`](#gamerestore) | Puts back the copy of the game game.checkpoint kept under the name, its level loaded first when another is running, and leaves the game paused; the same game.act calls from it then run as they did from the checkpoint. The copy stays kept. Answers the state digest, as game.state answers it. |
-| [`game.state`](#gamestate) | Reads the running game's state as its player sees it: the level (map, title, time); the player alive, dead, intermission, finale or no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory); the player's origin, velocity, view angles, footing and water level; and the entities the player's client was sent within the radius, nearest first, each with its edict, classname, health, origin, model and distance. |
+| [`game.state`](#gamestate) | Reads the running game's state as its player sees it: the level (map, title, time); the player alive, dead, intermission, finale, loading or no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory); the player's origin, velocity, view angles, footing and water level; and the entities the player's client was sent within the radius, nearest first, each with its edict, classname, health, origin, model and distance. |
 | [`git.blame`](#gitblame) | Says who last changed each line of a file, and in which commit. |
 | [`git.branches`](#gitbranches) | Lists the repository's local branches, the checked-out one marked. |
 | [`git.commit`](#gitcommit) | Commits what is staged with a message; the new commit's id. |
@@ -1936,7 +1936,7 @@ Parameters:
 
 ## `game.checkpoint`
 
-Keeps a copy of the running game under a name: the world, the player's client and input, the bots and the held edits, as they are between frames, to put back with game.restore. A copy is kept until the game stops or its progs are reloaded; up to 32 at once. Answers the name, the map and the server's time.
+Keeps a copy of the running game under a name: the world, the player's client and input, the bots and the buttons game.act holds, as they are between frames, to put back with game.restore; edits made while paused are not kept, and a restore drops them. A copy is kept until the game stops or its progs are reloaded; up to 32 at once. Answers the name, the map and the server's time.
 
 Needs the game running: press Play (preview.play).
 
@@ -2018,7 +2018,7 @@ Parameters:
 
 ## `game.state`
 
-Reads the running game's state as its player sees it: the level (map, title, time); the player alive, dead, intermission, finale or no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory); the player's origin, velocity, view angles, footing and water level; and the entities the player's client was sent within the radius, nearest first, each with its edict, classname, health, origin, model and distance.
+Reads the running game's state as its player sees it: the level (map, title, time); the player alive, dead, intermission, finale, loading or no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory); the player's origin, velocity, view angles, footing and water level; and the entities the player's client was sent within the radius, nearest first, each with its edict, classname, health, origin, model and distance.
 
 Needs the game running: press Play (preview.play).
 

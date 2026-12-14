@@ -13,6 +13,7 @@ use qs_sim::{ClientId, QcValue};
 use serde_json::{Map, Value, json};
 
 use super::super::{Game, Server};
+use super::until::{box_distance, vector};
 
 /// The edict of the player an agent plays: the first client's (AGPLAY-2.5).
 const PLAYER_EDICT: usize = 1;
@@ -102,26 +103,12 @@ impl BarJson for PlayerReading {
     }
 }
 
-/// The vector `value` holds, `None` for another type.
-const fn vector(value: Option<&QcValue>) -> Option<[f32; 3]> {
-    match value {
-        Some(QcValue::Vector(v)) => Some(*v),
-        _ => None,
-    }
-}
-
 /// The float `value` holds, `None` for another type.
 const fn float(value: Option<&QcValue>) -> Option<f32> {
     match value {
         Some(QcValue::Float(f)) => Some(*f),
         _ => None,
     }
-}
-
-/// The distance between `a` and `b`.
-fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let [x, y, z] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    (x * x + y * y + z * z).sqrt()
 }
 
 impl Game {
@@ -204,7 +191,7 @@ impl Game {
             .sent_entities()
             .into_iter()
             .filter(|sent| sent.number != PLAYER_EDICT)
-            .map(|sent| (distance(origin, sent.origin), sent))
+            .map(|sent| (box_distance(origin, sent.origin, sent.origin), sent))
             .filter(|(away, _)| f64::from(*away) <= radius)
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.number.cmp(&b.1.number)));

@@ -438,3 +438,36 @@ fn a_reload_drops_the_checkpoints() {
     };
     assert_eq!(error.code, qs_bridge::ErrorCode::InvalidParams);
 }
+
+// spec AGPLAY-3.6: a copy whose level does not load is answered with -32603 in the host frame
+// after its level was asked for, and what was asked after it is answered
+#[test]
+fn a_restore_whose_level_does_not_load_is_refused() {
+    let (_, spec) = GAMES[0];
+    let mut host = settled_as(spec);
+    host.call("checkpoint", &json!({ "name": "floor" }));
+    host.call("console", &json!({ "command": "map floor2" }));
+    let loaded = advanced_state(&mut host, 72);
+    assert_eq!(loaded["level"]["map"], "floor2", "{loaded}");
+    std::fs::remove_file(host._install.0.join("id1/maps/floor.bsp")).unwrap();
+    let id = qs_bridge::Id::Number(9001);
+    let asked = qs_bridge::Host::call(
+        &mut host.world.game,
+        &id,
+        "restore",
+        &json!({ "name": "floor" }),
+    );
+    assert!(matches!(asked, qs_bridge::Answer::Later));
+    let mut refused = None;
+    for _ in 0..3 {
+        host.frame();
+        let responses = host.world.game.take_responses();
+        if let Some((_, outcome)) = responses.into_iter().find(|(answered, _)| *answered == id) {
+            refused = Some(outcome);
+            break;
+        }
+    }
+    let error = refused.unwrap().unwrap_err();
+    assert_eq!(error.code, qs_bridge::ErrorCode::InternalError);
+    assert_eq!(state(&mut host)["level"]["map"], "floor2");
+}

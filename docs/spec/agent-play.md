@@ -211,10 +211,16 @@ checkpoint keeps the whole game to go back to.
 - **AGPLAY-3.6** `restore` puts the copy named back in place of the running game, pauses the
   game as `advance` does (AGPLAY-1.5) and answers with the digest (AGPLAY-2), read from the
   client put back. A copy of another level than the one running has that level loaded first, as
-  `map` loads it, and is put back in its place once it has. The edits held while paused
-  (BRIDGE-4.4) and the debugger's copy of the frame are dropped; the breakpoints stay.
+  `map` loads it, and is put back in its place once it has; a level that has not loaded in the
+  host frame after it was asked for, or loaded another map, did not load, and the `restore` is
+  answered with `-32603` (internal error). The edits held while paused (BRIDGE-4.4) and the
+  debugger's copy of the frame are dropped; the breakpoints stay as they were last set. In the
+  window, the local players' windows are the copy's players': one opened for a player who has
+  none, and one closed for a player the copy has not.
 - **AGPLAY-3.7** Both are carried out between two frames, after the player's client has read
-  the frame that ran when they were asked, as `state` is answered (AGPLAY-2.1). A copy put back
+  the frame that ran when they were asked, as `state` is answered (AGPLAY-2.1), and what
+  AGPLAY-3.8 refuses is checked again then, as that frame can stop at a statement or stop the
+  level. A copy put back
   runs the next frames as the game ran from it: the same `input` and `advance` calls after
   `restore` give the same origins and digests, frame for frame, as they gave after `checkpoint`,
   in each game (SCN-2.5).
@@ -222,7 +228,8 @@ checkpoint keeps the whole game to go back to.
   the progs, which drops them all, since a copy's world runs the progs it was made with.
   `checkpoint` or `restore` with no level running, while an `advance` runs, while a stop in a
   spawn function holds the level's load (WORLD-9.7) or while a demo plays, `restore` of a name
-  not kept, and `checkpoint` of a new name with `AGPLAY_MOST_CHECKPOINTS` copies kept are
+  not kept, `checkpoint` of a new name with `AGPLAY_MOST_CHECKPOINTS` copies kept or asked for,
+  and an `advance` asked for while a `checkpoint` or `restore` waits to be carried out are
   answered with `-32602` (invalid params) and nothing changes; while a frame is stopped at a
   statement each is answered with `-32008` (stopped in frame), as `input` is (AGPLAY-1.1).
 - **AGPLAY-3.9** `game.act` takes `until` too and passes it on; with `until` and no `frames` it

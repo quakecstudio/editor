@@ -638,8 +638,8 @@ struct GameStateCommand;
 impl<C: HasPreview + 'static> Command<C> for GameStateCommand {
     const ID: &'static str = GAME_STATE;
     const SUMMARY: &'static str = "Reads the running game's state as its player sees it: the \
-        level (map, title, time); the player alive, dead, intermission, finale or no_level; \
-        what the status bar shows (health, armour, ammunition, weapon, ammunition counts and \
+        level (map, title, time); the player alive, dead, intermission, finale, loading or \
+        no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and \
         items, or Hexen II's class, health, armour class, mana, level and inventory); the \
         player's origin, velocity, view angles, footing and water level; and the entities the \
         player's client was sent within the radius, nearest first, each with its edict, \
@@ -666,9 +666,10 @@ struct GameCheckpoint;
 impl<C: HasPreview + 'static> Command<C> for GameCheckpoint {
     const ID: &'static str = GAME_CHECKPOINT;
     const SUMMARY: &'static str = "Keeps a copy of the running game under a name: the world, \
-        the player's client and input, the bots and the held edits, as they are between \
-        frames, to put back with game.restore. A copy is kept until the game stops or its \
-        progs are reloaded; up to 32 at once. Answers the name, the map and the server's time.";
+        the player's client and input, the bots and the buttons game.act holds, as they are \
+        between frames, to put back with game.restore; edits made while paused are not kept, \
+        and a restore drops them. A copy is kept until the game stops or its progs are \
+        reloaded; up to 32 at once. Answers the name, the map and the server's time.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameCheckpointParams;
     type Output = Value;

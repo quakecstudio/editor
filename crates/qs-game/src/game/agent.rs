@@ -17,7 +17,7 @@ use qs_bridge::{
 use serde_json::{Value, json};
 
 use super::{Game, Reason, Server, State};
-use checkpoint::Checkpoint;
+use checkpoint::{Checkpoint, LevelAsked};
 pub(crate) use checkpoint::{PlayerCopy, PlayerSide};
 
 /// How an `advance` ended (AGPLAY-1.6, AGPLAY-3.2).
@@ -64,12 +64,11 @@ enum Waiting {
     Advance { id: Id, ended: Value },
     /// `checkpoint` of `name`.
     Checkpoint { id: Id, name: String },
-    /// `restore` of `name`; `asked_at` is the levels loaded when the copy's level was asked
-    /// for, while it loads.
+    /// `restore` of `name`, and whether its copy's level was asked for.
     Restore {
         id: Id,
         name: String,
-        asked_at: Option<u32>,
+        asked: LevelAsked,
     },
 }
 
@@ -206,6 +205,17 @@ impl Game {
                 "an advance is running",
             ));
         }
+        // AGPLAY-3.8: a copy asked for is made, or put back, before frames run.
+        let copying = self.agent.waiting.iter().any(|waiting| match waiting {
+            Waiting::Checkpoint { .. } | Waiting::Restore { .. } => true,
+            Waiting::State { .. } | Waiting::Advance { .. } => false,
+        });
+        if copying {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "a checkpoint or restore is waiting",
+            ));
+        }
         let asked = params
             .get("frames")
             .and_then(Value::as_u64)
@@ -340,14 +350,16 @@ impl Game {
                     let kept = self.keep_checkpoint(name, side);
                     (id, kept)
                 }
-                Waiting::Restore { id, name, asked_at } => {
-                    match self.restore_checkpoint(&name, asked_at, side) {
+                Waiting::Restore { id, name, asked } => {
+                    match self.restore_checkpoint(&name, asked, side) {
                         checkpoint::Restored::Done(outcome) => (id, outcome),
                         // AGPLAY-3.6: the copy's level loads first; the rest waits behind it.
-                        checkpoint::Restored::Loading(asked_at) => {
-                            self.agent
-                                .waiting
-                                .push(Waiting::Restore { id, name, asked_at });
+                        checkpoint::Restored::Loading => {
+                            self.agent.waiting.push(Waiting::Restore {
+                                id,
+                                name,
+                                asked: LevelAsked::Yes,
+                            });
                             self.agent.waiting.extend(left);
                             break;
                         }

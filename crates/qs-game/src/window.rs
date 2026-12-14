@@ -199,12 +199,15 @@ impl Viewer {
     /// What an agent's play does once the player's client has read the frame (AGPLAY-2.1,
     /// AGPLAY-3.2, AGPLAY-3.7).
     fn answer_play(&mut self) {
+        let font = self.client.console_font();
         let mut side = Side {
             client: &mut self.client,
             input: &mut self.input,
             rand: &mut self.rand,
             seats: &mut self.seats,
             demo: self.demos.playing(),
+            text_size: text_size(self.mesh.look),
+            font,
         };
         self.game.answer_play(&mut side);
     }
@@ -1838,6 +1841,9 @@ struct Side<'a> {
     rand: &'a mut Rand,
     seats: &'a mut Vec<SeatView>,
     demo: bool,
+    /// The console's text size and font a seat's window opened for a copy lays out with.
+    text_size: usize,
+    font: qs_client::ConsoleFont,
 }
 
 impl PlayerSide for Side<'_> {
@@ -1862,15 +1868,17 @@ impl PlayerSide for Side<'_> {
         *self.client = copy.client;
         *self.input = copy.input;
         *self.rand = copy.rand;
+        // AGPLAY-3.6: the windows are the copy's local players': a player's window kept by
+        // its number, one opened for a player who has none, and the others closed.
+        let mut views = core::mem::take(self.seats);
         for (seat, input) in copy.seats {
             let player = seat.player();
-            if let Some(view) = self
-                .seats
-                .iter_mut()
-                .find(|view| view.seat().player() == player)
-            {
-                view.put_back((seat, input));
-            }
+            let mut view = match views.iter().position(|view| view.seat().player() == player) {
+                Some(at) => views.swap_remove(at),
+                None => SeatView::new(seat.clone(), self.text_size, self.font),
+            };
+            view.put_back((seat, input));
+            self.seats.push(view);
         }
     }
 }
