@@ -336,5 +336,11 @@ fn a_quake_world_model_not_found_stops_the_host_as_quakes() {
                  "params": { "protocolVersion": "1.0", "client": { "name": "t" } } }),
     );
     settle(&mut initialized);
+    // The IDE reads everything the host sends, as Play does: a Windows named pipe holds little,
+    // so a frame no one reads stops the host's next write.
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(&ide);
+        while let Ok(Some(_)) = read_frame(&mut reader) {}
+    });
     assert!(initialized.serve(&mut game, &client).unwrap());
 }
