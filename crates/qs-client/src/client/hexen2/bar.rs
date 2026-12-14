@@ -16,8 +16,9 @@ use crate::class_colors::ClassColors;
 use crate::client::{ParseError, Score};
 use crate::console::KeyDest;
 use crate::hud::{
-    Anchor, Armor, BarOutcome, BarState, BarValues, HUD_GAME_DEATHMATCH, Hexen2Bar, Hexen2Screen,
-    HudItem, INVENTORY_SLOTS, InfoStrings, Lasted, Placed, PuzzleNames, Showing, Story,
+    Anchor, Armor, BarOutcome, BarState, BarValues, HUD_GAME_DEATHMATCH, Hexen2Bar, Hexen2Reading,
+    Hexen2Screen, HudItem, INVENTORY_SLOTS, InfoStrings, Lasted, Placed, PuzzleNames, Showing,
+    Story,
 };
 
 /// The artifacts' counts in `entvars_t`'s order from `cnt_torch`, which `Inv_GetCount`
@@ -108,6 +109,13 @@ impl Hexen2 {
     #[must_use]
     pub const fn bar(&self) -> &BarState {
         &self.bar
+    }
+
+    /// What the top bar shows of the player (AGPLAY-2.4), for the class the settings name.
+    #[must_use]
+    pub fn bar_reading(&self) -> Hexen2Reading {
+        self.bar_values()
+            .reading(self.bar_settings.class, self.mission_pack)
     }
 
     /// `cl.v`'s fields the bar reads.

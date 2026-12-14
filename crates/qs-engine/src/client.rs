@@ -3,7 +3,7 @@
 //! The bridge client (BRIDGE-1 to BRIDGE-7): requests framed and numbered, each answered by
 //! the response with its id; the host's events kept, in order, as they come between them; and
 //! one method per command, refused before it is sent when the host's capabilities leave it
-//! out (BRIDGE-2.12).
+//! out (BRIDGE-2.14).
 
 use qc_edict::EdictNumber;
 use std::collections::{BTreeMap, VecDeque};
@@ -45,7 +45,7 @@ pub enum ClientError {
         /// Its message, for the person.
         message: String,
     },
-    /// The host's capabilities leave the command out (BRIDGE-2.12).
+    /// The host's capabilities leave the command out (BRIDGE-2.14).
     Unsupported(String),
     /// No answer came within the time given.
     Timeout,
@@ -272,7 +272,7 @@ impl Client {
         Ok(result)
     }
 
-    /// Whether the host offers `method` (BRIDGE-2.12): every command a capability does not
+    /// Whether the host offers `method` (BRIDGE-2.14): every command a capability does not
     /// flag, and each flagged one the host said it has.
     #[must_use]
     pub fn offers(&self, method: &str) -> bool {
@@ -740,14 +740,25 @@ impl Client {
         self.request("input", params)
     }
 
-    /// `advance` (AGPLAY-1.5, AGPLAY-1.6): `frames` whole host frames run on the stopped clock;
-    /// the frames run, how it ended and the server's time.
+    /// `advance` (AGPLAY-1.5, AGPLAY-1.6, AGPLAY-2.2): `frames` whole host frames run on the
+    /// stopped clock; the frames run, how it ended, the server's time and the state digest.
     ///
     /// # Errors
     ///
     /// The request's [`ClientError`].
     pub fn advance(&mut self, frames: u32) -> Result<Value, ClientError> {
         self.request("advance", json!({ "frames": frames }))
+    }
+
+    /// `state` (AGPLAY-2.1): the state digest, the entities within `radius` of the player, the
+    /// host's own radius when `None`.
+    ///
+    /// # Errors
+    ///
+    /// The request's [`ClientError`].
+    pub fn state(&mut self, radius: Option<f64>) -> Result<Value, ClientError> {
+        let params = radius.map_or_else(|| json!({}), |radius| json!({ "radius": radius }));
+        self.request("state", params)
     }
 
     /// `shutdown` (BRIDGE-2.5): the host stops its game and answers.

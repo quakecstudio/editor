@@ -41,6 +41,9 @@ pub(crate) const GAME_REMOVE_BOT: &str = "game.remove_bot";
 /// The id of the command that plays the running game as its player, frame by frame.
 pub(crate) const GAME_ACT: &str = "game.act";
 
+/// The id of the command that reads the running game's state digest.
+pub(crate) const GAME_STATE: &str = "game.state";
+
 /// How long `engine.console` waits for the first line a command prints.
 pub(crate) const CONSOLE_WAIT: Duration = Duration::from_secs(2);
 
@@ -141,6 +144,34 @@ pub(crate) struct GameActParams {
     #[serde(default)]
     #[schemars(range(min = 1, max = MOST_ADVANCE_FRAMES))]
     pub frames: Option<u32>,
+}
+
+/// The parameters of `game.state` (AGPLAY-2.7).
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GameStateParams {
+    /// How far from the player, in map units, the entities are listed: a number above 0; the
+    /// host's own 1024 when absent.
+    #[serde(default)]
+    pub radius: Option<f64>,
+}
+
+impl GameStateParams {
+    /// The radius asked for (AGPLAY-2.1).
+    ///
+    /// # Errors
+    ///
+    /// [`PreviewError::BadValue`] for a radius that is not a number above 0, before anything
+    /// is sent.
+    fn radius(&self) -> Result<Option<f64>, PreviewError> {
+        match self.radius {
+            Some(radius) if !(radius.is_finite() && radius > 0.0) => Err(PreviewError::BadValue {
+                field: "radius".to_owned(),
+                kind: "number above 0".to_owned(),
+            }),
+            radius => Ok(radius),
+        }
+    }
 }
 
 impl GameActParams {
@@ -526,8 +557,8 @@ impl<C: HasPreview + 'static> Command<C> for GameAct {
         and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen \
         II's inventory key, then runs that many frames of 1/72 s on the stopped clock and \
         answers once they have run: the frames run, how they ended (done, error, breakpoint or \
-        no_level) and the server's time. The game stays paused between calls until \
-        preview.resume.";
+        no_level), the server's time and the state digest after the last frame, as game.state \
+        answers it. The game stays paused between calls until preview.resume.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameActParams;
     type Output = Value;
@@ -542,6 +573,34 @@ impl<C: HasPreview + 'static> Command<C> for GameAct {
         let frames = params.frames()?;
         let answer = preview.act(&params.input(), frames)?;
         Ok(Outcome::outside_history(answer))
+    }
+}
+
+/// `game.state`: the running game's state digest (AGPLAY-2.7).
+struct GameStateCommand;
+
+impl<C: HasPreview + 'static> Command<C> for GameStateCommand {
+    const ID: &'static str = GAME_STATE;
+    const SUMMARY: &'static str = "Reads the running game's state as its player sees it: the \
+        level (map, title, time); the player alive, dead, intermission, finale or no_level; \
+        what the status bar shows (health, armour, ammunition, weapon, ammunition counts and \
+        items, or Hexen II's class, health, armour class, mana, level and inventory); the \
+        player's origin, velocity, view angles, footing and water level; and the entities the \
+        player's client was sent within the radius, nearest first, each with its edict, \
+        classname, health, origin, model and distance.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
+    type Params = GameStateParams;
+    type Output = Value;
+    type Error = PreviewError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        params: GameStateParams,
+    ) -> Result<Outcome<Value, C>, PreviewError> {
+        let (_, preview) = context.workbench_and_preview();
+        let radius = params.radius()?;
+        Ok(Outcome::outside_history(preview.game_state(radius)?))
     }
 }
 
@@ -574,7 +633,7 @@ impl<C: HasPreview + 'static> Command<C> for GameRemoveBot {
 }
 
 /// Registers `engine.inspect`, `engine.console`, `engine.screenshot`, `game.add_bot`,
-/// `game.remove_bot` and `game.act`.
+/// `game.remove_bot`, `game.act` and `game.state`.
 ///
 /// # Errors
 ///
@@ -587,7 +646,8 @@ pub(crate) fn register_engine<C: HasPreview + 'static>(
     registry.register(EngineScreenshot)?;
     registry.register(GameAddBot)?;
     registry.register(GameRemoveBot)?;
-    registry.register(GameAct)
+    registry.register(GameAct)?;
+    registry.register(GameStateCommand)
 }
 
 #[cfg(test)]

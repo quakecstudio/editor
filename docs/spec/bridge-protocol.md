@@ -83,21 +83,27 @@ is required."
   `advance` (AGPLAY-1); replaced by BRIDGE-2.12.
 - **BRIDGE-2.11** **Withdrawn** 2026-12-13: the version this document describes is `1.5`; replaced
   by BRIDGE-2.13.
-- **BRIDGE-2.12** The capabilities are one boolean per capability-flagged command (BRIDGE-4.9):
+- **BRIDGE-2.12** **Withdrawn** 2026-12-13: the capability-flagged commands gained `state`
+  (AGPLAY-2); replaced by BRIDGE-2.14.
+- **BRIDGE-2.13** **Withdrawn** 2026-12-13: the version this document describes is `1.6`; replaced
+  by BRIDGE-2.15.
+- **BRIDGE-2.14** The capabilities are one boolean per capability-flagged command (BRIDGE-4.9):
   every command but `initialize`, `shutdown` and `inspect`, so a host built without reload
-  (P3-03), debugging (P3-04), an ENG-14 command or an agent's play (AGPLAY-1) says so: `reload`,
-  `breakpoint/set`, `breakpoint/clear`, `step`, `console`, `pause`, `resume`, `field/set`,
-  `pick`, `entity/spawn`, `entity/remove`, `entity/edit`, `player/spawn_at`, `screenshot`,
-  `evaluate`, `window/place`, `map/swap`, `input` and `advance`. A command whose flag is absent or
-  `false` is answered with `-32005` (unsupported); the client shows it disabled.
-- **BRIDGE-2.13** A protocol version is `major.minor` in decimal. The host accepts a client whose
+  (P3-03), debugging (P3-04), an ENG-14 command or an agent's play (AGPLAY-1, AGPLAY-2) says so:
+  `reload`, `breakpoint/set`, `breakpoint/clear`, `step`, `console`, `pause`, `resume`,
+  `field/set`, `pick`, `entity/spawn`, `entity/remove`, `entity/edit`, `player/spawn_at`,
+  `screenshot`, `evaluate`, `window/place`, `map/swap`, `input`, `advance` and `state`. A command
+  whose flag is absent or `false` is answered with `-32005` (unsupported); the client shows it
+  disabled.
+- **BRIDGE-2.15** A protocol version is `major.minor` in decimal. The host accepts a client whose
   `major` is its own and answers with its own version; a different `major` is answered with
   `-32001` (incompatible version) and the host closes the connection. A client reading a higher
   `minor` than it knows proceeds; it ignores what it does not know (BRIDGE-6). This document
-  describes version `1.5`: `1.1` added `window/place` (BRIDGE-6.3), `1.2` spawns an entity in play
+  describes version `1.6`: `1.1` added `window/place` (BRIDGE-6.3), `1.2` spawns an entity in play
   as at the map's load (BRIDGE-4.12), `1.3` added `map/swap` (BRIDGE-4.14), `1.4` gave
-  `player/spawn_at` its `room` member and its result's `origin` (BRIDGE-4.19) and `1.5` added
-  `input` and `advance` (AGPLAY-1).
+  `player/spawn_at` its `room` member and its result's `origin` (BRIDGE-4.19), `1.5` added
+  `input` and `advance` (AGPLAY-1) and `1.6` added `state` and the state digest in `advance`'s
+  result (AGPLAY-2).
 
 ## BRIDGE-3 Events
 
@@ -224,7 +230,8 @@ A command is a request from the client, answered with a result on success or an 
   | dock | `window/place` | yes | places the host's window at a rectangle of the desktop and keeps it above other windows or not (BRIDGE-4.10), so it stays beside the IDE (ENG-9) |
   | swap map | `map/swap` | yes | puts a new build of the running map's BSP in place of the old, keeping every edict and global, each brush entity of the map given its model in the new build (BRIDGE-4.14, BRIDGE-4.15, BRIDGE-4.17, BRIDGE-4.18, MAP-14) |
 | hold buttons, turn | `input` | yes | holds the player's buttons as their keys' `+` and `-` commands do, turns the view, and sends an impulse or Hexen II's inventory key (AGPLAY-1.1 to AGPLAY-1.4) |
-| advance | `advance` | yes | runs a number of whole host frames on the stopped clock, the game paused first if it ran, and answers once they have run (AGPLAY-1.5, AGPLAY-1.6) |
+| advance | `advance` | yes | runs a number of whole host frames on the stopped clock, the game paused first if it ran, and answers once they have run, with the state digest (AGPLAY-1.5, AGPLAY-1.6, AGPLAY-2.2) |
+| read the state | `state` | yes | answers with the state digest: the level, whether the player plays, the status bar's numbers, where the player is and the entities near it (AGPLAY-2) |
 
 - **BRIDGE-4.10** `window/place` takes the window's outer frame as `x`, `y`, `width` and
   `height` in the desktop's logical points, from the top left of the main display, and

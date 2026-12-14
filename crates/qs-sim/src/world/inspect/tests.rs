@@ -79,3 +79,33 @@ fn the_named_globals_are_typed_values() {
         Some(QcValue::Vector(_))
     ));
 }
+
+// spec AGPLAY-2.6: one field of an edict is read by its name, a progs' own or a system one;
+// none for a field the progs have not, a free edict or one past the edicts
+#[test]
+fn an_edicts_field_is_read_by_name() {
+    let more = "float counter;\n.float charge;\n";
+    let put = "self.health = 42; self.charge = 3;";
+    let run = player_from(
+        &ledge(),
+        player_progs(put, "", more),
+        LoadOptions::default(),
+    );
+    let progs = Progs::read(&run.progs).unwrap();
+    let world = &run.world;
+    assert_eq!(
+        world.edict_field(&progs, 1, "health"),
+        Some(QcValue::Float(42.0))
+    );
+    assert_eq!(
+        world.edict_field(&progs, 1, "charge"),
+        Some(QcValue::Float(3.0))
+    );
+    assert_eq!(
+        world.edict_field(&progs, 1, "view_ofs"),
+        Some(QcValue::Vector([0.0, 0.0, 22.0]))
+    );
+    assert_eq!(world.edict_field(&progs, 1, "nothing"), None);
+    assert_eq!(world.edict_field(&progs, 590, "health"), None);
+    assert_eq!(world.edict_field(&progs, 100_000, "health"), None);
+}

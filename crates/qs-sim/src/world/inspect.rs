@@ -6,10 +6,12 @@
 use qc_edict::EdictNumber;
 use qc_progs::{Def, Progs};
 use qc_types::{DefType, EntityRef, Etype, Slot};
+use qc_vm::convert::float_to_int;
 
 use super::World;
 use super::save::known;
 use super::state::{RawState, State, read_globals, read_state, typed_value};
+use crate::builtins::FL_ONGROUND;
 use crate::messages::ServerCounts;
 use crate::offsets::{FieldOffset, GlobalOffset};
 
@@ -49,6 +51,13 @@ impl World {
         n < edicts.num_edicts() && edicts.is_free(EdictNumber::new(n)) == Some(false)
     }
 
+    /// Whether edict `n` stands on the ground: `FL_ONGROUND` in its `flags`, which the
+    /// movement sets and clears (AGPLAY-2.5).
+    #[must_use]
+    pub fn on_ground(&self, n: usize) -> bool {
+        float_to_int(self.field(n, "flags").as_f32()) & FL_ONGROUND != 0
+    }
+
     /// What the last server frame gave QuakeSpasm's developer statistics (VIEW-7.11).
     #[must_use]
     pub const fn server_counts(&self) -> &ServerCounts {
@@ -77,6 +86,21 @@ impl World {
                 .filter_map(|def| self.field_value(progs, n, def))
                 .collect(),
         )
+    }
+
+    /// Edict `n`'s field `name`, a progs' field or a system one, `None` when the edict is not
+    /// in use or the progs have no such field (AGPLAY-2.6).
+    #[must_use]
+    pub fn edict_field(&self, progs: &Progs<'_>, n: usize, name: &str) -> Option<QcValue> {
+        if !self.in_use(n) {
+            return None;
+        }
+        let def = progs
+            .field_defs()
+            .iter()
+            .skip(1)
+            .find(|def| progs.string(def.s_name) == Some(name.as_bytes()))?;
+        self.field_value(progs, n, def).map(|field| field.value)
     }
 
     /// Field `def` of edict `n` with its value, `None` for a definition [`named`] skips.

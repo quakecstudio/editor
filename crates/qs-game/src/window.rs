@@ -572,6 +572,9 @@ impl Viewer {
             }
             Err(error) => tracing::warn!(%error, "client"),
         }
+        // AGPLAY-2.1, AGPLAY-2.2: the digests are answered once the client has read the
+        // frame, which the next frame's bridge sends.
+        self.game.answer_play(&self.client);
         // L-86: each other local player's client reads what its own slot was sent.
         let realtime = self.started.elapsed().as_secs_f64();
         for view in &mut self.seats {

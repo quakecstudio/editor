@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quakecstudio.com/spec/bridge-schema/state.result.json",
+  "title": "state response result: the state digest (AGPLAY-2)",
+  "type": "object",
+  "properties": {
+    "level": {
+      "description": "The level that runs, null when none does (AGPLAY-2.3)",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "map": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "time": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "map",
+            "title",
+            "time"
+          ]
+        }
+      ]
+    },
+    "player": {
+      "description": "Whether the player plays (AGPLAY-2.3)",
+      "enum": [
+        "alive",
+        "dead",
+        "intermission",
+        "finale",
+        "loading",
+        "no_level"
+      ]
+    },
+    "bar": {
+      "description": "What the player's status bar shows (AGPLAY-2.4)",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "health": {
+              "type": "integer"
+            },
+            "armor": {
+              "type": "integer"
+            },
+            "ammo": {
+              "type": "integer"
+            },
+            "weapon": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "shells": {
+              "type": "integer"
+            },
+            "nails": {
+              "type": "integer"
+            },
+            "rockets": {
+              "type": "integer"
+            },
+            "cells": {
+              "type": "integer"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "health",
+            "armor",
+            "ammo",
+            "weapon",
+            "shells",
+            "nails",
+            "rockets",
+            "cells",
+            "items"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "class": {
+              "type": "integer"
+            },
+            "class_name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "health": {
+              "type": "integer"
+            },
+            "armor_class": {
+              "type": "integer"
+            },
+            "blue_mana": {
+              "type": "integer"
+            },
+            "green_mana": {
+              "type": "integer"
+            },
+            "level": {
+              "type": "integer"
+            },
+            "inventory": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer"
+              }
+            }
+          },
+          "required": [
+            "class",
+            "class_name",
+            "health",
+            "armor_class",
+            "blue_mana",
+            "green_mana",
+            "level",
+            "inventory"
+          ]
+        }
+      ]
+    },
+    "origin": {
+      "$ref": "#/$defs/vectorOrNull"
+    },
+    "velocity": {
+      "$ref": "#/$defs/vectorOrNull"
+    },
+    "angles": {
+      "$ref": "#/$defs/vector"
+    },
+    "on_ground": {
+      "type": "boolean"
+    },
+    "water_level": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "entities": {
+      "description": "The entities the client was last sent near the player, nearest first (AGPLAY-2.6)",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "edict": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "classname": {
+            "type": "string"
+          },
+          "health": {
+            "type": "number"
+          },
+          "origin": {
+            "$ref": "#/$defs/vector"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "distance": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "edict",
+          "origin",
+          "model",
+          "distance"
+        ]
+      }
+    }
+  },
+  "required": [
+    "level",
+    "player"
+  ],
+  "$defs": {
+    "vector": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "vectorOrNull": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/vector"
+        }
+      ]
+    }
+  }
+}

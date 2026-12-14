@@ -32,6 +32,7 @@ files.changed
 game.act
 game.add_bot
 game.remove_bot
+game.state
 git.blame
 git.branches
 git.commit

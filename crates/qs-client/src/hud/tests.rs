@@ -43,6 +43,15 @@ impl Default for Bar {
 impl Bar {
     /// The bar with the inventory, at a time 10 seconds in.
     fn draw(&self) -> Vec<Placed> {
+        self.input().status_bar(200)
+    }
+
+    /// What the bar reads, at a time 10 seconds in (AGPLAY-2.4).
+    fn reading(&self) -> super::BarReading {
+        self.input().reading()
+    }
+
+    fn input(&self) -> HudInput<'_> {
         HudInput {
             time: 10.0,
             items: self.items,
@@ -61,7 +70,6 @@ impl Bar {
             game: self.game,
             teamplay: self.teamplay,
         }
-        .status_bar(200)
     }
 
     fn pics(&self) -> Vec<(String, i32, i32)> {
@@ -574,4 +582,23 @@ fn quakespasms_centre_print_is_on_the_menu_canvas() {
         (Anchor::Centered, ch(152, 62))
     );
     assert_eq!(at(Layout::QuakeSpasm, 1.0).len(), 2);
+}
+
+// spec AGPLAY-2.4: the reading names the axe, which the bar draws no picture for, `axe`: id's
+// and Hipnotic's `IT_AXE`, and Rogue's `RIT_AXE`, whose `IT_AXE` bit is its lava nailgun's
+#[test]
+fn the_reading_names_each_games_axe() {
+    let weapon = |game: MissionPacks, active: i32| {
+        let mut bar = Bar {
+            game,
+            ..Bar::default()
+        };
+        bar.stats[stat::ACTIVEWEAPON] = active;
+        bar.reading().weapon
+    };
+    assert_eq!(weapon(MissionPacks::Standard, 4096), Some("axe"));
+    assert_eq!(weapon(MissionPacks::Hipnotic, 4096), Some("axe"));
+    assert_eq!(weapon(MissionPacks::Rogue, 2048), Some("axe"));
+    assert_eq!(weapon(MissionPacks::Rogue, 4096), Some("r_lava"));
+    assert_eq!(weapon(MissionPacks::Standard, 2048), None);
 }

@@ -7,7 +7,7 @@
 //! and level changes load the next map as the window does. The server's and the client's
 //! random sources start at the engine's fixed state (MOVE-6.1), so a run is the same each
 //! time. With a GPU device, `screenshot` draws the client's view offscreen at the window's
-//! first size; with none, the host does not offer it (BRIDGE-2.12).
+//! first size; with none, the host does not offer it (BRIDGE-2.14).
 
 use std::time::{Duration, Instant};
 
@@ -140,6 +140,8 @@ impl Args {
         }
         // The client's clock stands while the server's does, as the window's.
         world.read_messages(if ran { FRAME } else { 0.0 }, realtime, offscreen.as_ref());
+        // AGPLAY-2.1, AGPLAY-2.2: the digests are answered once the client has read the frame.
+        world.game.answer_play(&world.client);
         // QW-18.4: a `snap` reads the frame drawn offscreen, as `screenshot` does.
         if world.remote_shot.is_asked() {
             world.remote_screenshot(offscreen.as_mut());

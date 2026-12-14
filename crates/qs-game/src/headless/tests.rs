@@ -110,10 +110,11 @@ mod agent {
     use std::path::PathBuf;
 
     use qc_edict::system::SystemDefs;
-    use qc_progs::{Definitions, Game as GameKind};
+    use qc_progs::{Definitions, Game as GameKind, ReadOptions};
     use qc_sema::{Db, FileId, ModuleInput};
     use qc_types::Etype;
     use qs_bridge::{Answer, Host as _, Id};
+    use qs_client::{HudItem, KeyDest};
     use qs_sim::input::Button;
     use qs_vfs::testing::hexen2_demo_pak;
     use serde_json::{Value, json};
@@ -131,10 +132,12 @@ mod agent {
     const FLOOR: f32 = -30.0;
 
     /// The test progs' entry points: the player walks, as id's `PutClientInServer` sets
-    /// `MOVETYPE_WALK` and `SOLID_SLIDEBOX` with the player's hull.
+    /// `MOVETYPE_WALK` and `SOLID_SLIDEBOX` with the player's hull, then runs the host's
+    /// `setup` ([`HostSpec::setup`]).
     const PLAYER: &str = "\
 void(entity e, vector o) setorigin = #2;
 void(entity e, vector min, vector max) setsize = #4;
+void() setup;
 void() PutClientInServer = {
     self.classname = \"player\";
     self.health = 100;
@@ -144,11 +147,36 @@ void() PutClientInServer = {
     self.view_ofs = '0 0 22';
     setsize(self, '-16 -16 -24', '16 16 32');
     setorigin(self, '0 0 0');
+    setup();
 };
 ";
 
-    /// `worldspawn`: Quake's and QuakeWorld's precache the player's model, which their
-    /// baselines name (NET-2.1); Hexen II's baselines name none.
+    /// A `setup` that gives the player nothing more.
+    const NO_SETUP: &str = "void() setup = {};\n";
+
+    /// A test host: its game, its mission pack, and the QuakeC that sets the player up.
+    #[derive(Clone, Copy, Debug)]
+    pub(super) struct HostSpec {
+        pub(super) game: GameKind,
+        /// `-hipnotic` or `-rogue`, if either.
+        pub(super) pack: Option<&'static str>,
+        /// The definition of `setup`, which `PutClientInServer` runs last, and any other
+        /// definitions it needs; the names it defines get no empty entry point.
+        pub(super) setup: &'static str,
+    }
+
+    impl Default for HostSpec {
+        fn default() -> Self {
+            Self {
+                game: GameKind::Quake,
+                pack: None,
+                setup: NO_SETUP,
+            }
+        }
+    }
+
+    /// `worldspawn`: the player's model precached, which Quake's and QuakeWorld's baselines
+    /// name (NET-2.1) and the digest's `monster_thing` takes in every game.
     const WORLDSPAWN: &str = "\
 string(string s) precache_model = #20;
 void() worldspawn = { precache_model(\"progs/player.mdl\"); };
@@ -156,23 +184,34 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
 
     /// The progs of `definitions` with [`PLAYER`]'s functions and an empty one for every other
     /// entry point.
-    fn progs(definitions: Definitions) -> Vec<u8> {
+    fn progs(definitions: Definitions, setup: &str) -> Vec<u8> {
         let defs = SystemDefs::of(definitions);
         let mut bodies = PLAYER.to_owned();
-        match definitions.game() {
-            GameKind::Hexen2 => bodies.push_str("void() worldspawn = {};\n"),
-            GameKind::Quake | GameKind::QuakeWorld => bodies.push_str(WORLDSPAWN),
-        }
+        bodies.push_str(setup);
+        bodies.push_str(WORLDSPAWN);
         for var in defs.globals() {
             if var.etype == Etype::Function
                 && !["worldspawn", "PutClientInServer"].contains(&var.name)
+                && !setup.contains(&format!(" {} =", var.name))
             {
                 writeln!(bodies, "void() {} = {{}};", var.name).unwrap();
             }
         }
-        let files = [("defs.qc", defs.defs_source()), ("bodies.qc", bodies)];
+        // H2-3.3: Hexen II's calls pass their first two arguments in the CALL's operands.
+        let target = match definitions.game() {
+            GameKind::Hexen2 => "#pragma target hexen2\n",
+            GameKind::Quake | GameKind::QuakeWorld => "",
+        };
+        let files = [
+            ("defs.qc", format!("{target}{}", defs.defs_source())),
+            ("bodies.qc", bodies),
+        ];
         let names = files.each_ref().map(|(name, _)| (*name).to_owned());
         let mut db = Db::new();
+        if definitions.game() == GameKind::Hexen2 {
+            // The pragma is FTEQCC's.
+            db.set_dialect(qc_sema::Dialect::Fteqcc);
+        }
         let mut input = ModuleInput::default();
         for (i, (name, text)) in files.into_iter().enumerate() {
             db.set_file(FileId::new(i), PathBuf::from(name), text.into_bytes());
@@ -184,6 +223,20 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
         // PROGS-15.8, H2-1.1: the header's CRC names the definitions, which the compiler reckons
         // from progdefs.h's text and Raven's tools from their own.
         bytes[4..8].copy_from_slice(&definitions.header_crc().to_le_bytes());
+        // RRE-4.1: the rerelease's compiler writes its own builtins as #0, which our compiler
+        // refuses, so their first statements are set to 0 here.
+        let read = qc_progs::Progs::read_with(&bytes, ReadOptions::of(definitions.game())).unwrap();
+        let first = usize::try_from(read.header().ofs_functions).unwrap();
+        let named: Vec<usize> = read
+            .functions()
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| read.string(f.s_name).is_some_and(|n| n.starts_with(b"ex_")))
+            .map(|(i, _)| first + 36 * i)
+            .collect();
+        for at in named {
+            bytes[at..at + 4].copy_from_slice(&0_i32.to_le_bytes());
+        }
         bytes
     }
 
@@ -242,7 +295,8 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
     struct Install(PathBuf);
 
     impl Install {
-        fn new(game: GameKind) -> Self {
+        fn new(spec: HostSpec) -> Self {
+            let game = spec.game;
             static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             // The search path finds its folders by name from the root, so not through macOS's
@@ -279,7 +333,13 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
                 &format!("{base}/maps/floor.bsp"),
                 &floor_file(FLOOR, qs_bsp::BspFormat::from(game)),
             );
-            write(&format!("{folder}/{progs_name}"), &progs(definitions));
+            write(
+                &format!("{folder}/{progs_name}"),
+                &progs(definitions, spec.setup),
+            );
+            if let Some(pack) = spec.pack {
+                write(&format!("{pack}/gfx/palette.lmp"), &[0; 768]);
+            }
             // NET-2.1, QW-14.2, CLIENT-6.2: the models the server and the clients look for.
             let models = ["progs/player.mdl", "progs/eyes.mdl"];
             for name in models.iter().chain(&qs_client::CLIENT_BEAM_MODELS) {
@@ -311,13 +371,15 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
             Self(root)
         }
 
-        fn args(&self, game: GameKind) -> Args {
+        fn args(&self, spec: HostSpec) -> Args {
+            let game = spec.game;
             let definition = match game {
                 GameKind::Quake => "quake",
                 GameKind::QuakeWorld => "quakeworld",
                 GameKind::Hexen2 => "hexen2",
             };
             let base = self.0.to_str().unwrap().to_owned();
+            let pack = spec.pack.map(|pack| format!("-{pack}"));
             let line = [
                 "quakec-engine",
                 "-basedir",
@@ -327,8 +389,10 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
                 "--headless",
                 "-bridge",
                 "unused.sock",
-                "floor",
             ]
+            .into_iter()
+            .chain(pack.as_deref())
+            .chain(["floor"])
             .map(str::to_owned);
             <Args as clap::Parser>::try_parse_from(engine_style(line)).unwrap()
         }
@@ -353,8 +417,15 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
 
     impl Host {
         pub(super) fn new(game: GameKind) -> Self {
-            let install = Install::new(game);
-            let args = install.args(game);
+            Self::of(HostSpec {
+                game,
+                ..HostSpec::default()
+            })
+        }
+
+        pub(super) fn of(spec: HostSpec) -> Self {
+            let install = Install::new(spec);
+            let args = install.args(spec);
             let loaded = args.first_map(Startup::Bare).unwrap();
             let mut world = Headless::new(loaded, None);
             world.seat_players(Vec::new(), ClientLink::Connected);
@@ -648,5 +719,405 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
         let (ran, _) = host.call("advance", &json!({ "frames": 3 }));
         assert_eq!(ran["frames"], 3);
         assert_eq!(ran["end"], "done");
+    }
+
+    /// A `setup` for the digest's tests: `$player` sets the player up; `ClientKill` takes its
+    /// health; touching a `trigger_changelevel` sends `$intermission`, the game's intermission
+    /// as its `execute_changelevel` writes it, and spawning a `trigger_finale` sends `$finale`;
+    /// a `monster_thing` stands where it is put with 30 health and the player's model.
+    macro_rules! digest_setup {
+        ($player:expr, $intermission:literal, $finale:literal) => {
+            concat!(
+                "void(entity e, string m) setmodel = #3;
+void(float to, float f) WriteByte = #52;
+void(float to, float f) WriteCoord = #56;
+void(float to, float f) WriteAngle = #57;
+void(float to, string s) WriteString = #58;
+void() setup = {",
+                $player,
+                "};
+void() ClientKill = { self.health = 0; };
+void() SUB_Null = {};
+void() changelevel_touch = {
+    if (other.classname != \"player\") return;
+    ",
+                $intermission,
+                "
+    self.touch = SUB_Null;
+};
+void() trigger_changelevel = {
+    self.solid = 1;
+    self.touch = changelevel_touch;
+    setsize(self, '-64 -64 -64', '64 64 64');
+    setorigin(self, self.origin);
+};
+void() trigger_finale = { ",
+                $finale,
+                " };
+void() monster_thing = {
+    self.solid = 2;
+    self.health = 30;
+    setmodel(self, \"progs/player.mdl\");
+    setorigin(self, self.origin);
+};
+"
+            )
+        };
+    }
+
+    /// Quake's player: 80 health, 50 armour, the super shotgun active with 25 shells.
+    macro_rules! quake_player {
+        ($items:literal, $weapon:literal, $ammo:literal) => {
+            concat!(
+                "
+    self.health = 80;
+    self.armorvalue = 50;
+    self.items = ",
+                $items,
+                ";
+    self.weapon = ",
+                $weapon,
+                ";
+    self.currentammo = ",
+                $ammo,
+                ";
+    self.ammo_shells = 25;
+    self.ammo_nails = 30;
+    self.ammo_rockets = 5;
+    self.ammo_cells = 15;
+"
+            )
+        };
+    }
+
+    /// id's `svc_intermission` (30) and `svc_finale` (31) with its text.
+    const QUAKE_SETUP: &str = digest_setup!(
+        quake_player!("1 | 2 | 256 | 8192 | 131072", "2", "25"),
+        "WriteByte(2, 30);",
+        "WriteByte(2, 31); WriteString(2, \"the end\");"
+    );
+
+    /// The rerelease's progs: Quake's with a function `PR_PatchRereleaseBuiltins` gives a
+    /// builtin (RRE-4.1), which [`progs`] makes the rerelease's builtin #0.
+    const RERELEASE_SETUP: &str = concat!(
+        digest_setup!(
+            quake_player!("1 | 2 | 256 | 8192 | 131072", "2", "25"),
+            "WriteByte(2, 30);",
+            "WriteByte(2, 31); WriteString(2, \"the end\");"
+        ),
+        "float() ex_finaleFinished = #79;\n"
+    );
+
+    /// Hipnotic's laser cannon (`IT_LASER_CANNON`, bit 23) active with 15 cells.
+    const HIPNOTIC_SETUP: &str = digest_setup!(
+        quake_player!("1 | 2048 | 8388608", "8388608", "15"),
+        "WriteByte(2, 30);",
+        "WriteByte(2, 31); WriteString(2, \"the end\");"
+    );
+
+    /// Rogue's lava super nailgun (`RIT_LAVA_SUPER_NAILGUN`) active with 30 nails.
+    const ROGUE_SETUP: &str = digest_setup!(
+        quake_player!("1 | 8 | 8192", "8192", "30"),
+        "WriteByte(2, 30);",
+        "WriteByte(2, 31); WriteString(2, \"the end\");"
+    );
+
+    /// QuakeWorld's `svc_intermission` carries the view's place and angles.
+    const QUAKEWORLD_SETUP: &str = digest_setup!(
+        quake_player!("1 | 2 | 256 | 8192 | 131072", "2", "25"),
+        "WriteByte(2, 30); WriteCoord(2, 0); WriteCoord(2, 0); WriteCoord(2, 0);
+    WriteAngle(2, 0); WriteAngle(2, 0); WriteAngle(2, 0);",
+        "WriteByte(2, 31); WriteString(2, \"the end\");"
+    );
+
+    /// Hexen II's player: 80 health, 30 blue and 40 green mana of 100, level 3 and an amulet; its
+    /// `svc_intermission` names a screen, 1 a level's end and 6 the game's (H2-18.9).
+    const HEXEN2_SETUP: &str = digest_setup!(
+        "
+    self.health = 80;
+    self.max_mana = 100;
+    self.bluemana = 30;
+    self.greenmana = 40;
+    self.level = 3;
+    self.armor_amulet = 10;
+",
+        "WriteByte(2, 30); WriteByte(2, 1);",
+        "WriteByte(2, 30); WriteByte(2, 6);"
+    );
+
+    /// Every game the digest is tested in, with its name.
+    const DIGEST_GAMES: [(&str, HostSpec); 6] = [
+        (
+            "quake",
+            HostSpec {
+                game: GameKind::Quake,
+                pack: None,
+                setup: QUAKE_SETUP,
+            },
+        ),
+        (
+            "rerelease",
+            HostSpec {
+                game: GameKind::Quake,
+                pack: None,
+                setup: RERELEASE_SETUP,
+            },
+        ),
+        (
+            "hipnotic",
+            HostSpec {
+                game: GameKind::Quake,
+                pack: Some("hipnotic"),
+                setup: HIPNOTIC_SETUP,
+            },
+        ),
+        (
+            "rogue",
+            HostSpec {
+                game: GameKind::Quake,
+                pack: Some("rogue"),
+                setup: ROGUE_SETUP,
+            },
+        ),
+        (
+            "quakeworld",
+            HostSpec {
+                game: GameKind::QuakeWorld,
+                pack: None,
+                setup: QUAKEWORLD_SETUP,
+            },
+        ),
+        (
+            "hexen2",
+            HostSpec {
+                game: GameKind::Hexen2,
+                pack: None,
+                setup: HEXEN2_SETUP,
+            },
+        ),
+    ];
+
+    /// The numbers the status bar draws in its big digits, `num_` and `anum_` pictures, left to
+    /// right and top to bottom: each run of digits on one row, one number.
+    fn drawn_numbers(host: &mut Host) -> Vec<i32> {
+        let hud = host.world.client.hud([320, 200], KeyDest::Game);
+        let mut digits: Vec<(i32, i32, char)> = hud
+            .bar
+            .iter()
+            .filter_map(|placed| match &placed.item {
+                HudItem::Pic { name, x, y } => {
+                    let digit = name
+                        .strip_prefix("num_")
+                        .or_else(|| name.strip_prefix("anum_"))?;
+                    let c = match digit {
+                        "minus" => '-',
+                        _ => digit.chars().next().filter(char::is_ascii_digit)?,
+                    };
+                    Some((*y, *x, c))
+                }
+                _ => None,
+            })
+            .collect();
+        digits.sort_unstable();
+        let mut numbers = Vec::new();
+        let mut run = String::new();
+        let mut last: Option<(i32, i32)> = None;
+        for (y, x, c) in digits {
+            if let Some((ly, lx)) = last
+                && (ly != y || x - lx > 24)
+            {
+                numbers.push(run.parse().unwrap());
+                run.clear();
+            }
+            run.push(c);
+            last = Some((y, x));
+        }
+        if !run.is_empty() {
+            numbers.push(run.parse().unwrap());
+        }
+        numbers
+    }
+
+    /// The digest `state` answers with.
+    fn state(host: &mut Host) -> Value {
+        host.call("state", &json!({})).0
+    }
+
+    // spec AGPLAY-2.4: the digest's health, armour, weapon and ammunition are the numbers and
+    // the weapon the player's status bar draws, in Quake, the rerelease, each mission pack,
+    // QuakeWorld and Hexen II
+    #[test]
+    fn the_digest_reads_what_the_status_bar_draws() {
+        for (name, spec) in DIGEST_GAMES {
+            let mut host = settled_as(spec);
+            if name == "rerelease" {
+                // RRE-4.1: the host took the progs for the rerelease's.
+                let game = &host.world.game;
+                let progs = qc_progs::Progs::read_with(game.progs(), game.read_options()).unwrap();
+                let patched = progs
+                    .functions()
+                    .iter()
+                    .find(|f| progs.string(f.s_name) == Some(b"ex_finaleFinished".as_slice()))
+                    .unwrap();
+                assert_eq!(patched.first_statement, -79);
+            }
+            let digest = state(&mut host);
+            let bar = &digest["bar"];
+            let drawn = drawn_numbers(&mut host);
+            match spec.game {
+                GameKind::Hexen2 => {
+                    assert_eq!(bar["health"], 80, "{name}: {digest}");
+                    assert_eq!(
+                        drawn,
+                        [
+                            bar["health"].as_i64().unwrap() as i32,
+                            bar["armor_class"].as_i64().unwrap() as i32
+                        ],
+                        "{name}: {digest}"
+                    );
+                    assert_eq!(bar["blue_mana"], 30, "{name}");
+                    assert_eq!(bar["green_mana"], 40, "{name}");
+                    assert_eq!(bar["level"], 3, "{name}");
+                }
+                GameKind::Quake | GameKind::QuakeWorld => {
+                    let number = |key: &str| bar[key].as_i64().unwrap() as i32;
+                    assert_eq!(
+                        drawn,
+                        [number("armor"), number("health"), number("ammo")],
+                        "{name}: {digest}"
+                    );
+                    assert_eq!(number("health"), 80, "{name}");
+                    assert_eq!(number("armor"), 50, "{name}");
+                    let weapon = bar["weapon"].as_str().unwrap();
+                    let hud = host.world.client.hud([320, 200], KeyDest::Game);
+                    let marked = hud.bar.iter().any(|placed| {
+                        matches!(&placed.item,
+                            HudItem::Pic { name, .. } | HudItem::SubPic { name, .. }
+                            if *name == format!("inv2_{weapon}") || name == weapon)
+                    });
+                    assert!(marked, "{name}: the bar marks {weapon}: {:?}", hud.bar);
+                }
+            }
+            assert_eq!(digest["player"], "alive", "{name}");
+            assert_eq!(digest["level"]["map"], "floor", "{name}");
+        }
+    }
+
+    /// `spec`'s host settled on the floor and paused.
+    fn settled_as(spec: HostSpec) -> Host {
+        let mut host = Host::of(spec);
+        let (result, _) = host.call("advance", &json!({ "frames": 72 }));
+        assert_eq!(result["end"], "done");
+        host
+    }
+
+    /// The digest an advance of `frames` frames ends with.
+    fn advanced_state(host: &mut Host, frames: u32) -> Value {
+        let (ended, _) = host.call("advance", &json!({ "frames": frames }));
+        assert_eq!(ended["end"], "done");
+        ended["state"].clone()
+    }
+
+    // spec AGPLAY-2.2, AGPLAY-2.3: the digest an advance ends with says dead once the player
+    // is killed, intermission once a trigger_changelevel sends the level's end, and finale once
+    // the game's end is sent, in Quake, the rerelease, each mission pack, QuakeWorld and
+    // Hexen II
+    #[test]
+    fn the_digest_says_dead_intermission_and_finale() {
+        for (name, spec) in DIGEST_GAMES {
+            let mut host = settled_as(spec);
+            host.call("console", &json!({ "command": "kill" }));
+            let dead = advanced_state(&mut host, 10);
+            assert_eq!(dead["player"], "dead", "{name}: {dead}");
+
+            let mut host = settled_as(spec);
+            host.call(
+                "entity/spawn",
+                &json!({ "classname": "trigger_changelevel" }),
+            );
+            let ended = advanced_state(&mut host, 10);
+            assert_eq!(ended["player"], "intermission", "{name}: {ended}");
+
+            let mut host = settled_as(spec);
+            host.call("entity/spawn", &json!({ "classname": "trigger_finale" }));
+            let finale = advanced_state(&mut host, 10);
+            assert_eq!(finale["player"], "finale", "{name}: {finale}");
+        }
+    }
+
+    // spec AGPLAY-2.5: the digest's origin and velocity are the player's on the server,
+    // on_ground its FL_ONGROUND, water_level its waterlevel, and angles the client's view, in
+    // each game
+    #[test]
+    fn the_digest_places_the_player() {
+        for game in [GameKind::Quake, GameKind::QuakeWorld, GameKind::Hexen2] {
+            let mut host = settled(game);
+            let still = state(&mut host);
+            assert_eq!(still["origin"], json!(host.origin()), "{game:?}");
+            assert_eq!(still["velocity"], json!([0.0, 0.0, 0.0]), "{game:?}");
+            assert_eq!(still["on_ground"], true, "{game:?}");
+            assert_eq!(still["water_level"], 0.0, "{game:?}");
+            let input = json!({ "buttons": ["forward"], "turn": { "to": [0, 90] } });
+            host.call("input", &input);
+            let moving = advanced_state(&mut host, 10);
+            assert_eq!(moving["origin"], json!(host.origin()), "{game:?}");
+            assert_eq!(
+                moving["velocity"],
+                json!(host.vector("velocity")),
+                "{game:?}"
+            );
+            assert!(
+                moving["velocity"][1].as_f64().unwrap() > 0.0,
+                "{game:?}: {moving}"
+            );
+            assert_eq!(moving["angles"][1], 90.0, "{game:?}");
+        }
+    }
+
+    // spec AGPLAY-2.3: an advance whose last frame loads a level is answered with the player
+    // loading until the client has signed on to it, then alive, in each game
+    #[test]
+    fn the_digest_says_loading_until_the_client_signs_on() {
+        for (name, spec) in DIGEST_GAMES {
+            let mut host = settled_as(spec);
+            // QW-22.1: QuakeWorld's level change is `map`, which its `changelevel` queues.
+            host.call("console", &json!({ "command": "map floor" }));
+            let loading = advanced_state(&mut host, 1);
+            assert_eq!(loading["player"], "loading", "{name}: {loading}");
+            assert_eq!(loading["level"]["map"], "floor", "{name}");
+            assert!(loading.get("bar").is_none(), "{name}: nothing more");
+            let signed_on = advanced_state(&mut host, 72);
+            assert_eq!(signed_on["player"], "alive", "{name}: {signed_on}");
+        }
+    }
+
+    // spec AGPLAY-2.6: the digest lists the entities the client was last sent within the
+    // radius of the player, the player left out, each with its edict, the server's classname
+    // and health, and the client's origin and model, nearest first
+    #[test]
+    fn the_digest_lists_the_entities_near_the_player() {
+        for (name, spec) in DIGEST_GAMES {
+            let mut host = settled_as(spec);
+            for x in ["300", "100"] {
+                let origin = json!([{ "key": "origin", "value": format!("{x} 0 -6") }]);
+                let params = json!({ "classname": "monster_thing", "keyvalues": origin });
+                host.call("entity/spawn", &params);
+            }
+            let near = advanced_state(&mut host, 5);
+            let entities = near["entities"].as_array().unwrap();
+            assert_eq!(entities.len(), 2, "{name}: {near}");
+            let player = host.origin();
+            for (entity, x) in entities.iter().zip([100.0, 300.0]) {
+                assert_eq!(entity["classname"], "monster_thing", "{name}");
+                assert_eq!(entity["health"], 30.0, "{name}");
+                assert_eq!(entity["model"], "progs/player.mdl", "{name}");
+                assert_eq!(entity["origin"], json!([x, 0.0, -6.0]), "{name}");
+                let away = ((x - player[0]).powi(2) + (-6.0 - player[2]).powi(2)).sqrt();
+                assert!((entity["distance"].as_f64().unwrap() - f64::from(away)).abs() < 1e-3);
+                assert_ne!(entity["edict"], 1, "{name}: the player is left out");
+            }
+            let close = host.call("state", &json!({ "radius": 200 })).0;
+            assert_eq!(close["entities"].as_array().unwrap().len(), 1, "{name}");
+        }
     }
 }

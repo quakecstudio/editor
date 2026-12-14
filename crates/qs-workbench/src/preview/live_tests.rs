@@ -26,7 +26,7 @@ use qs_map_light::Sidecars;
 use serde_json::{Value, json};
 
 use crate::full_build::tests::{Scratch, compiled_room};
-use crate::preview::engine::{GAME_ACT, register_engine};
+use crate::preview::engine::{GAME_ACT, GAME_STATE, register_engine};
 use crate::preview::{HasPreview, PreviewConfig, PreviewError};
 use crate::vm_run::tests::{system_defs, system_defs_of};
 use crate::{Config, HasWorkbench, PlayState, Preview, Workbench};
@@ -68,6 +68,7 @@ impl Host for Recording {
             "console",
             "input",
             "advance",
+            "state",
         ])
     }
 
@@ -88,7 +89,13 @@ impl Host for Recording {
         }
         Answer::Now(Ok(match method {
             "entity/spawn" => json!({ "edict": 9 }),
-            "advance" => json!({ "frames": params["frames"], "end": "done", "time": 1.5 }),
+            "advance" => json!({
+                "frames": params["frames"],
+                "end": "done",
+                "time": 1.5,
+                "state": { "level": null, "player": "no_level" },
+            }),
+            "state" => json!({ "level": null, "player": "no_level" }),
             "input" => json!({ "time": 1.5 }),
             _ => json!({}),
         }))
@@ -1308,7 +1315,12 @@ fn game_act_plays_frames_and_keeps_a_paused_game_paused() {
             json!({ "buttons": ["forward", "jump"], "turn": { "by": [0.0, 45.0] }, "frames": 36 }),
         )
         .unwrap();
-    assert_eq!(first, json!({ "frames": 36, "end": "done", "time": 1.5 }));
+    assert_eq!(first["frames"], 36);
+    assert_eq!(first["end"], "done");
+    assert_eq!(
+        first["state"]["player"], "no_level",
+        "with the digest (AGPLAY-2.7)"
+    );
     assert_eq!(session.context().preview.state(), PlayState::Paused);
     let second = session.execute(GAME_ACT, json!({ "impulse": 2 })).unwrap();
     assert_eq!(second["frames"], 1, "one frame when none is asked");
@@ -1337,4 +1349,36 @@ fn game_act_plays_frames_and_keeps_a_paused_game_paused() {
         5,
         "a refused call sends nothing, so the buttons stay as they were"
     );
+}
+
+// spec AGPLAY-2.7: game.state sends state with the radius asked, none when absent, and answers
+// the digest; a radius not above 0 is refused before anything is sent
+#[test]
+fn game_state_reads_the_digest() {
+    let (preview, seen) = playing_test();
+    let mut registry = Registry::new();
+    register_engine(&mut registry).unwrap();
+    let context = Context {
+        workbench: Workbench::new(FsLoader, Config::default()),
+        preview,
+    };
+    let mut session = Session::new(context, registry);
+    let digest = session.execute(GAME_STATE, json!({})).unwrap();
+    assert_eq!(digest["player"], "no_level");
+    session
+        .execute(GAME_STATE, json!({ "radius": 256.5 }))
+        .unwrap();
+    for refused in [json!({ "radius": 0 }), json!({ "radius": -3 })] {
+        assert!(
+            session.execute(GAME_STATE, refused.clone()).is_err(),
+            "{refused}"
+        );
+    }
+    let sent = seen.lock().unwrap();
+    let states: Vec<&Value> = sent
+        .iter()
+        .filter(|(method, _)| method == "state")
+        .map(|(_, params)| params)
+        .collect();
+    assert_eq!(states, [&json!({}), &json!({ "radius": 256.5 })]);
 }

@@ -11,9 +11,10 @@ view.
   (L0).
 - **Spec sections:** the host's side of BRIDGE-1 to BRIDGE-7 of
   [`bridge-protocol.md`](../../docs/spec/bridge-protocol.md); WORLD-9 and WORLD-10's debugger
-  and reload as the host drives them; AGPLAY-1 of
+  and reload as the host drives them; AGPLAY-1 and AGPLAY-2 of
   [`agent-play.md`](../../docs/spec/agent-play.md), the `input` and `advance` commands an agent
-  plays the game with, frame by frame on a stopped clock; INPUT-4's host files; VIEWDIFF-1 and VIEWDIFF-2's view
+  plays the game with, frame by frame on a stopped clock, and the state digest `state` and
+  `advance` answer with; INPUT-4's host files; VIEWDIFF-1 and VIEWDIFF-2's view
   scripts; the console's demo commands of CLIENT-10 (`record`, `stop`, `playdemo`,
   `timedemo`, `startdemos`, `demos`, `stopdemo`), ported from QuakeSpasm's `cl_demo.c` and
   `host_cmd.c`; and CLIENT-3.4, the game its server and clients play, chosen from the game
