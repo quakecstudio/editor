@@ -273,7 +273,7 @@ impl Output {
             mins: mins.map(|c| c + SIDESPACE + 1.0),
             maxs: maxs.map(|c| c - SIDESPACE - 1.0),
             origin: ORIGIN,
-            headnode: [headnode, 0, 0, 0],
+            headnode: [headnode, 0, 0, 0, 0, 0, 0, 0],
             visleafs: index(self.file.leafs.len().saturating_sub(start), "MAX_MAP_LEAFS")?,
             firstface: index(firstface, "MAX_MAP_FACES")?,
             numfaces: index(

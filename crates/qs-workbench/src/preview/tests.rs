@@ -20,6 +20,7 @@ use super::{
 };
 use crate::games::GameName;
 use crate::ids::{Edict, WatchIndex};
+use crate::vm_run::tests::system_defs;
 use crate::{Config, Workbench, WorkbenchError};
 
 /// A fresh directory for the test `name`.
@@ -125,7 +126,7 @@ fn play_needs_a_project_that_builds() {
 #[test]
 fn play_needs_a_game_and_a_host() {
     let dir = root("game");
-    let mut workbench = opened(&dir, "void() worldspawn = {};\n");
+    let mut workbench = opened(&dir, &world());
     let empty = root("empty-game");
     let mut no_game = preview(Some(empty.clone()), None);
     let error = no_game
@@ -169,7 +170,7 @@ fn play_uses_the_game_the_project_is_for() {
                  [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
             ),
             ("progs.src", "progs.dat\nworld.qc\n"),
-            ("world.qc", "void() worldspawn = {};\n"),
+            ("world.qc", &world()),
         ] {
             loader.insert(dir.join(name), text.as_bytes().to_vec());
         }
@@ -206,7 +207,7 @@ fn play_uses_the_game_the_project_is_for() {
     );
     // A project for the original game, on the same install.
     let dir = root("for-the-original");
-    let mut workbench = opened(&dir, "void() worldspawn = {};\n");
+    let mut workbench = opened(&dir, &world());
     assert_eq!(workbench.flavour(), Flavour::Original);
     let mut preview_of = preview(Some(game.clone()), Some(dir.join("no-host")));
     assert!(
@@ -247,7 +248,7 @@ fn play_uses_the_game_the_project_is_for() {
         Some(linked(alone))
     );
     let dir = root("original-on-rerelease");
-    let mut workbench = opened(&dir, "void() worldspawn = {};\n");
+    let mut workbench = opened(&dir, &world());
     let error = preview_of
         .play(&mut workbench, None, crate::GameOptions::default())
         .unwrap_err();
@@ -1057,7 +1058,7 @@ fn a_failed_play_says_why_in_the_window() {
     let ready = root("failed-play-game");
     std::fs::create_dir_all(ready.join("id1")).unwrap();
     std::fs::write(ready.join("id1/pak0.pak"), b"PACK").unwrap();
-    let mut workbench = opened(&root("failed-play-ok"), "void() worldspawn = {};\n");
+    let mut workbench = opened(&root("failed-play-ok"), &world());
     let mut no_host = preview(Some(ready), Some(dir.join("no-host")));
     let error = no_host
         .play(&mut workbench, None, crate::GameOptions::default())
@@ -1146,4 +1147,10 @@ fn each_title_keeps_its_own_install() {
     let given = preview(Some(quake.clone()), None);
     assert_eq!(given.game_folder(Title::Quake), Some(quake.as_path()));
     assert_eq!(given.game_folder(Title::Hexen2), None, "found instead");
+}
+
+/// A `worldspawn` that does nothing after Quake's system definitions, which a program needs to
+/// be played (PRJ-3.19).
+fn world() -> String {
+    format!("{}void() worldspawn = {{}};\n", system_defs())
 }

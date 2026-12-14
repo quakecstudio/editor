@@ -19,7 +19,9 @@ use crate::outside::Fill;
 use crate::planes::Planes;
 
 use crate::tree::{Builder, Choice, SIDESPACE, Tree};
-use crate::{CompileError, Dialect, Hull, Limits, ModelKind, QBSP_LIMITS, Surface, Warning};
+use crate::{
+    CompileError, Dialect, Hexen2Hulls, Hull, Limits, ModelKind, QBSP_LIMITS, Surface, Warning,
+};
 
 /// The default largest texture extent of a face before it is cut (QBSP-1).
 const SUBDIVIDE_SIZE: f32 = 240.0;
@@ -66,6 +68,8 @@ pub type Load<'a> = &'a mut dyn FnMut(&str) -> Option<Vec<u8>>;
 pub struct Compiler {
     subdivide: f32,
     dialect: Dialect,
+    game: qs_bsp::BspFormat,
+    hexen2_hulls: Hexen2Hulls,
 }
 
 impl Default for Compiler {
@@ -73,6 +77,8 @@ impl Default for Compiler {
         Self {
             subdivide: SUBDIVIDE_SIZE,
             dialect: Dialect::default(),
+            game: qs_bsp::BspFormat::Quake,
+            hexen2_hulls: Hexen2Hulls::default(),
         }
     }
 }
@@ -260,6 +266,23 @@ impl Compiler {
         Self { dialect, ..self }
     }
 
+    /// A compiler for the game whose maps are of the format `game`: Quake's, or Hexen II's
+    /// clipping hulls and models (H2-31.1, H2-31.2).
+    #[must_use]
+    pub fn for_game(self, game: qs_bsp::BspFormat) -> Self {
+        Self { game, ..self }
+    }
+
+    /// A compiler sizing a Hexen II map's hulls 4 and 5 by `hexen2_hulls`: uHexen2's
+    /// `-oldhullsize` is [`Hexen2Hulls::Original`] (H2-31.2). A Quake map has no such hulls.
+    #[must_use]
+    pub fn with_hexen2_hulls(self, hexen2_hulls: Hexen2Hulls) -> Self {
+        Self {
+            hexen2_hulls,
+            ..self
+        }
+    }
+
     /// The places in `file` of the entities a compile of it writes to the BSP's entity lump,
     /// in the lump's order: each with pairs (MAP-2.6), and in the extended dialect but the
     /// world brush entities, whose brushes the world takes (QBSP-15.24, QBSP-15.50).
@@ -305,7 +328,12 @@ impl Compiler {
     pub fn compile(self, map: &[u8], wad: Option<&[u8]>) -> Result<Compiled, CompileError> {
         match self.dialect {
             Dialect::Id => self.compile_read(load_map_file(map)?, wad),
-            Dialect::Extended => extended::compile(&extended_file(map, None)?, wad, self.subdivide),
+            Dialect::Extended => extended::compile(
+                &extended_file(map, None)?,
+                wad,
+                self.subdivide,
+                (self.game, self.hexen2_hulls),
+            ),
         }
     }
 
@@ -325,9 +353,12 @@ impl Compiler {
     ) -> Result<Compiled, CompileError> {
         match self.dialect {
             Dialect::Id => self.compile_read(load_map_file(map)?, wad),
-            Dialect::Extended => {
-                extended::compile(&extended_file(map, Some(load))?, wad, self.subdivide)
-            }
+            Dialect::Extended => extended::compile(
+                &extended_file(map, Some(load))?,
+                wad,
+                self.subdivide,
+                (self.game, self.hexen2_hulls),
+            ),
         }
     }
 
@@ -345,16 +376,20 @@ impl Compiler {
             subdivide: self.subdivide,
             limits,
         };
-        let player = run.clip_hull(Hull::Player)?;
-        let large = run.clip_hull(Hull::Large)?;
+        let mut clips = Vec::new();
+        for &hull in Hull::clip_hulls(self.game, self.hexen2_hulls) {
+            clips.push((hull, run.clip_hull(hull)?));
+        }
         let mut out = Output::new(limits);
+        out.file.game = self.game;
         let FillFiles {
             portal_file,
             leak_file,
             leak_trail,
         } = run.draw_hull(&mut out)?;
-        out.read_clip_hull(Hull::Player, &player)?;
-        out.read_clip_hull(Hull::Large, &large)?;
+        for (hull, clip) in &clips {
+            out.read_clip_hull(*hull, clip)?;
+        }
         out.file.texinfo = qmap
             .texinfo
             .iter()

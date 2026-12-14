@@ -392,8 +392,9 @@ fn name_of(frame: &ModelFrame) -> String {
 /// The game's palette for the project of `context`: the project's own, else the game's.
 fn palette<C: HasWorkbench + HasMap>(context: &mut C) -> Result<Palette, ModelError> {
     let root = context.workbench().root().map(Path::to_path_buf);
-    let game = context.game_folders().base;
-    let bytes = light_palette(root.as_deref(), game.as_deref()).ok_or(ModelError::NoPalette)?;
+    let folders = context.game_folders();
+    let bytes = light_palette(root.as_deref(), (folders.base.as_deref(), folders.maps))
+        .ok_or(ModelError::NoPalette)?;
     Palette::from_lmp(&bytes).map_err(|_| ModelError::NoPalette)
 }
 

@@ -356,3 +356,27 @@ fn a_read_bsp_counts_as_written() {
     let read = Bsp::read(&bytes, BspLoader::FitzQuake).unwrap().counts();
     assert_eq!(read, written);
 }
+
+// spec H2-31.1: a Hexen II file's models are written with all eight head nodes, 80 bytes each,
+// and read back in Hexen II's format; Quake's keep four, 64 bytes
+#[test]
+fn hexen2_models_have_eight_head_nodes() {
+    let mut file = minimal();
+    file.clipnodes = vec![file.clipnodes[0]; 8];
+    file.models[0].headnode = [0, 1, 2, 3, 4, 5, 6, 7];
+    for format in [BspFormat::Bsp29, BspFormat::Bsp2] {
+        let quake = file.to_bytes(format).unwrap();
+        assert_eq!(lump(&quake, 14).1, 64);
+        let read = Bsp::read_format(&quake, BspLoader::default(), crate::BspFormat::Quake, &[]);
+        assert_eq!(read.unwrap().models[0].headnode, [0, 1, 2, 3, 0, 0, 0, 0]);
+
+        file.game = crate::BspFormat::Hexen2;
+        let hexen2 = file.to_bytes(format).unwrap();
+        file.game = crate::BspFormat::Quake;
+        assert_eq!(lump(&hexen2, 14).1, 80);
+        let read = Bsp::read_format(&hexen2, BspLoader::default(), crate::BspFormat::Hexen2, &[]);
+        let model = &read.unwrap().models[0];
+        assert_eq!(model.headnode, [0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(model.visleafs, 1);
+    }
+}

@@ -680,6 +680,14 @@ neither `H2MP` nor `H2W`.
 - **H2-8.10** `hw`'s pak4, of 102 files and CRC 41062, or the old ones of 98 and 25864, is
   `GAME_HEXENWORLD` only when it is in `hw`, which the `hexen2` build never adds as a base
   directory; anywhere else a pak4 sets `GAME_MODIFIED` (H2-8.5).
+- **H2-8.11** The preview host given more than one `-game` under Hexen II refuses to start,
+  naming the folders and saying to give the mission pack with `-portals` and the mod with
+  `-game`, where uHexen2 reads the first only (H2-8.9) and would leave the others out of the
+  search path without a word.
+- **H2-8.12** So a Hexen II project is built on no add-on or on the mission pack, `portals`
+  (PRJ-2.14), alone. Play refuses one built on another of the install's folders before it
+  makes the run root, naming the folder and saying Hexen II can be built only on the mission
+  pack, rather than starting a host that would refuse its two `-game` folders (H2-8.11).
 
 ### Constants
 
@@ -2917,19 +2925,9 @@ what they do not mention is Quake's.
   opened from, or the game. The four lines above the credits are the host's own: "Hexen II"
   and "by Raven Software" in the menu's colour, then the host's name and version and
   "preview host" in white, each centred, where uHexen2 names its own version and port.
-- **H2-27.11** `disconnect` is `CL_Disconnect`: it stops the sounds, the music and the CD
-  ("`S_StopAllSounds (true); BGM_Stop(); CDAudio_Stop();`"), stops a playing demo, or else a
-  recording, and shuts the level down, the host running on with no level. With no level the
-  console is down over the whole screen (`con_forcedup = !cl.worldmodel || cls.signon !=
-  SIGNONS;`), the console's commands still run (PHYS-13.14), the menus open over it, and
-  `save` prints "Not playing a local game.\n" (PHYS-13.15). Hexen II's `load`, as `map`,
-  takes the keys from the console and the menu: "`Key_SetDest (key_game); // remove console
-  or menu`" (`Host_Loadgame_f`). A level that fails to spawn leaves the host the
-  same way (H2-26.8). Hexen II started with no map opens here, at the menu `hexen.rc` opens
-  (H2-26.1), with demo1's files read for the view behind it and no level spawned; Quake and
-  QuakeWorld start `start`. Reading demo1 is the host's own: uHexen2 starts with no level at
-  all, its `hexen.rc` leaving "`//startdemos demo1 demo2 demo3`" commented out, so its menu
-  opens over the console alone.
+- **H2-27.11** **Withdrawn** (L-189): it opened Hexen II at its menu with no level when no map
+  was given, headless too, where no class can be picked and the game never starts. Replaced by
+  H2-27.15.
 - **H2-27.12** The menus are drawn from the screen's top: `M_DrawTransPic`, `M_DrawPic` and
   `M_DrawTransPicCropped` place a picture at "`x + ((vid.width - 320)>>1), y`", centring the
   320 columns across and leaving `y` as it is, and `M_DrawCharacter` and `M_DrawBigString`
@@ -2948,6 +2946,22 @@ what they do not mention is Quake's.
   draws the GL build's, Hexen II's look (Justin, 2026-12-11: uHexen2's GL build is the
   reference players expect). Source:
   `engine/h2shared/gl_draw.c` and `engine/h2shared/draw.c` (`Draw_FadeScreen`).
+- **H2-27.15** `disconnect` is `CL_Disconnect`: it stops the sounds, the music and the CD
+  ("`S_StopAllSounds (true); BGM_Stop(); CDAudio_Stop();`"), stops a playing demo, or else a
+  recording, and shuts the level down, the host running on with no level. With no level the
+  console is down over the whole screen (`con_forcedup = !cl.worldmodel || cls.signon !=
+  SIGNONS;`), the console's commands still run (PHYS-13.14), the menus open over it, and
+  `save` prints "Not playing a local game.\n" (PHYS-13.15). Hexen II's `load`, as `map`,
+  takes the keys from the console and the menu: "`Key_SetDest (key_game); // remove console
+  or menu`" (`Host_Loadgame_f`). A level that fails to spawn leaves the host the
+  same way (H2-26.8). Hexen II started with no map opens here, at the menu `hexen.rc` opens
+  (H2-26.1), with demo1's files read for the view behind it and no level spawned; Quake and
+  QuakeWorld start `start`. Reading demo1 is the host's own: uHexen2 starts with no level at
+  all, its `hexen.rc` leaving "`//startdemos demo1 demo2 demo3`" commented out, so its menu
+  opens over the console alone. A host with no window (`--headless`) has no menu to pick a class
+  from, so with no map it starts demo1 as a new game, as the menu's "`map demo1`" does, the
+  player of the class `_cl_playerclass` holds (H2-13.6). Play, starting Hexen II with no map in a
+  window, says the host is at its menu with no level. Replaces H2-27.11.
 
 ## H2-28 uHexen2's look
 
@@ -3084,3 +3098,93 @@ what its slot was sent, and the frame, the moves and the messages are per slot a
   after `PutClientInServer` (NET-2.4): what `ClientConnect` and `PutClientInServer` write to the
   client, `setclass`'s "`playerclass %i\n`" (H2-29.3) and `sprint` among them, is sent ahead of
   the spawn message, for a loaded game or a restored player as for a new one.
+
+## H2-30 Levels made for Hexen II
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`: the game code's
+`gamecode/hc/h2/` (`spider.hc`, `imp.hc`, `archer.hc`, `skullwiz.hc`, `mummy.hc`,
+`scorpion.hc`, `medusa.hc`, `mezzoman.hc`, `items.hc`, `wp_art.hc`, `artifact.hc`).
+
+What the map editor reads of a Hexen II game, and what `map.generate` (L-48) places in a level
+made for it (L-198). The level's rooms, paths and locks are made as Quake's are; only the
+classes it is filled with, and where the editor finds the game's textures, are Hexen II's.
+
+- **H2-30.1** The map editor reads a Hexen II game's levels, for the textures they hold, as the
+  host loads them: on Hexen II's search path (H2-8), `data1` and its paks, and in Hexen II's
+  BSP format (H2-10.1). Quake's search path has no `data1`, and a Hexen II level read as
+  Quake's has 80-byte models where 64 are looked for, so neither finds a texture.
+- **H2-30.2** Its monsters are three for each third of a level, in the order of the health
+  their spawn functions give: `monster_spider_yellow_small`, "`30 // SPIDER_YELLOW_SMALL`" of
+  `SpiderHealth`; `monster_imp_fire`, "`init_imp(0);`" and so
+  "`self.health = 75+self.skin*25;`", 75; `monster_archer`, "`self.health = 80;`"; then
+  `monster_imp_ice`, "`init_imp(1);`", 100; `monster_skull_wizard`, "`self.health = 150;`";
+  `monster_mummy`, "`self.health = 200;`"; then `monster_scorpion_black`, 200 (`ScorpionInit`,
+  "`self.health = 200;`" for any scorpion not `SCORPION_YELLOW`); `monster_medusa`,
+  "`self.health = 250;`"; and `monster_werepanther`, "`self.health=400;`" for
+  "`if(self.classname=="monster_werepanther")`".
+- **H2-30.3** Its weapons are `wp_weapon2` and `wp_weapon3` (`wp_art.hc`), each class's second
+  and third; the fourth is two pieces, `wp_weapon4_head` and `wp_weapon4_staff`, and is not
+  placed. Its supplies are `item_health`, `item_mana_green`, `item_mana_blue`,
+  `item_mana_both` and `item_armor_amulet`, each a box about its origin,
+  "`(-8 -8 -45) (8 8 20)`" in its `QUAKED` line (`items.hc`), set down as a point
+  ("`self.hull=HULL_POINT;`").
+- **H2-30.4** A secret room's reward is `art_tomeofpower`, "`/*QUAKED art_tomeofpower (.0 .0 .5)
+  (-8 -8 -44) (8 8 20) FLOATING`" (`artifact.hc`), about its origin. Hexen II's
+  `item_megahealth`, Quake's reward, has no model: its `setmodel` is commented out,
+  "`//rj	setmodel(self, "maps/b_bh100.bsp");`".
+- **H2-30.5** A level made for Hexen II has no door locked by a key: `gamecode/hc/h2` defines no
+  `item_key1` or `item_key2`, its doors being locked by puzzle pieces. Its locks are the
+  others, a button and an arena (`func_button`, `trigger_counter`), whose classes it defines
+  as Quake's code does, with `func_door`, `func_plat`, `func_door_secret`, `trigger_secret`,
+  `trigger_teleport`, `info_teleport_destination` and `light_torch_small_walltorch`.
+- **H2-30.6** A project whose classes cannot be read, as the command line's, is filled with the
+  classes of the game it plays: Hexen II's (H2-30.2 to H2-30.5) for Hexen II, Quake's for the
+  rest.
+
+## H2-31 Compiling maps for Hexen II
+
+**Source:** `sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03`: the map tools'
+`utils/qbsp/brush.c` (`hull_size_h2`, `hull_size_mp`, `Brush_LoadEntity`) and
+`utils/common/bspfile.c` (`SwapBSPFile`); `ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266`:
+`common/bspfile.cc` (`gamedef_h2_t::get_hull_sizes`, `bspver_h2`, `bspver_h2bsp2`).
+
+How `qs-map-bsp`, `qs-map-vis` and `qs-map-light` make a map for Hexen II (L-198), and how the
+workbench chooses them. A Hexen II map is a Quake map with Hexen II's models (H2-10.1) and its
+own clipping hulls; the version number does not say which, so each tool is told the game.
+
+- **H2-31.1** A map compiled for Hexen II, in either dialect, has Hexen II's models: 80 bytes,
+  eight head nodes, as uHexen2's tools write them
+  (`for (j = 0 ; j < MAX_MAP_HULLS ; j++) d->headnode[j] = LittleLong (d->headnode[j]);`) and
+  as ericw-tools' do in BSP29 and BSP2 alike (`{"models", sizeof(dmodelh2_t)}` in `bspver_h2`
+  and `bspver_h2bsp2`). Hull 0 and hulls 1 to 5 have head nodes; hulls 6 and 7 are 0. A map
+  compiled for Quake keeps Quake's 64-byte models with four.
+- **H2-31.2** Hulls 1 to 5 are grown from each brush by the tools' default table, uHexen2's
+  `hull_size_mp` ("`// mission pack sizes for #5 and #6`"), which ericw-tools' `gamedef_h2_t`
+  repeats: hull 1 "`{ -16, -16, -32 }, { 16, 16, 24 }`", hull 2
+  "`{ -24, -24, -20 }, { 24, 24, 20 }`", hull 3 "`{ -16, -16, -16 }, { 16, 16, 12 }`", hull 4
+  "`{ -8, -8, -8 }, { 8, 8, 8 }`" and hull 5 "`{ -28, -28, -40 }, { 28, 28, 40 }`". Each is the
+  creature's box of H2-10.3 turned about, so a face moves out by the table's `maxs`. uHexen2's
+  `-oldhullsize` chooses `hull_size_h2` instead (`if (oldhullsize) hull_size = hull_size_h2;`,
+  "`// original H2 sizes for #5 and #6`": hull 4 "`{ -40, -40, -42 }, { 40, 40, 42 }`", hull 5
+  "`{ -48, -48, -50 }, { 48, 48, 50 }`"), which `Compiler::with_hexen2_hulls` chooses in either
+  dialect; ericw-tools has no such option and keeps the original hull 4 only as a comment
+  ("`// {{-40, -40, -42}, {40, 40, 42}} = original game`"). The engine's hull 5, `//golem`, is
+  (-48, -48, -50) to (48, 48, 50) (H2-10.3), larger than the default table's: a level compiled
+  with the default, by either tool or by this one, clips the golem by the smaller box.
+- **H2-31.3** Vis and light read a map compiled for Hexen II as Hexen II's and write it back
+  as Hexen II's, with its visibility and its lightmaps. Told it is Quake's, they refuse it, the
+  model lump's size being no multiple of Quake's models (H2-10.1).
+- **H2-31.4** The workbench compiles, vises and lights a map, and reads an opened BSP, as the
+  played game's (PRJ-3.13): `map.compile`, Play from here, the full build, the map profile's
+  steps, `map.generate`'s check, the spawn `map.logic_issues` reads, and what `map.open`,
+  `map.playability`, the budget, the release checklist and the editor's views read of a BSP.
+- **H2-31.5** The workbench spawns a map of a project that plays Hexen II (`map.logic_issues`,
+  `map.filter`, `map.balance` and the others that spawn the open map, DIFF-3.5) with the
+  program read as Hexen II's, its header CRC Hexen II's (H2-1.1), so a program with Quake's is
+  refused as the engine refuses it; and, with no install read, as the full game, `registered`
+  1 (H2-8.7). The demo's `registered` 0 skips `precache_model2` (H2-4.8), and the spawn
+  functions of the registered game's monsters (`monster_werejaguar`'s
+  "`precache_model2 ("models/mezzoman.mdl");`", `monster_mummy`'s, `monster_scorpion_black`'s)
+  then stop at `setmodel`'s "`no precache`" (H2-4.9); the classes a level made for Hexen II
+  holds (H2-30.2) are those monsters. A Quake project spawns as before, with the engine's
+  default edition.

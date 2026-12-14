@@ -266,7 +266,8 @@ impl<C: HasMap + 'static> Command<C> for MapSummarise {
         params: SummaryParams,
     ) -> Result<Outcome<MapSummary, C>, MapEditError> {
         let mut summary = if let Some(path) = params.path {
-            MapSummary::of(&path, &MapRead::of(&path)?.file)
+            let maps = context.game_folders().maps;
+            MapSummary::of(&path, &MapRead::of(&path, maps)?.file)
         } else {
             let document = context.map_store().map().ok_or(MapEditError::NoMap)?;
             MapSummary::of(document.path(), document.file())

@@ -56,7 +56,7 @@ use crate::codegen_corpus::server_progs;
 use crate::evals::Context;
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::MapFile;
-use qs_map_edit::{EntityIndex, MAP_ISSUES, MAP_OPEN, MapIssues};
+use qs_map_edit::{EntityIndex, MAP_ISSUES, MAP_OPEN, MapGame as _, MapIssues};
 use qs_map_gen::playable::{ExitReach, Ground, Moves, Skill};
 use qs_pak::Pak;
 use qs_workbench::entity_classes::PROJECT_ENTITIES;
@@ -131,9 +131,6 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
         ok &= check_release(&compiled)?;
     }
     let corpus = compiled.clone();
-    if args.logic {
-        compiled.extend(generated_levels()?);
-    }
     for codebase in &args.codebases {
         ok &= check(root, codebase, args.write, &used)?;
         if !maps.is_empty() {
@@ -344,7 +341,11 @@ fn check_logic(dir: &Path, maps: &[(String, Vec<u8>)]) -> Result<bool, String> {
         .map_err(|e| format!("{}: {e}", dir.display()))?;
     let scratch = std::env::temp_dir().join(format!("xtask-logic-corpus-{}", std::process::id()));
     fs::create_dir_all(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
-    let fired = fire_maps(&mut session, &scratch, dir, maps);
+    // Levels `qs-map-gen` makes for the game the codebase plays, its classes and its format.
+    let game = session.context().played_game();
+    let mut maps = maps.to_vec();
+    maps.extend(generated_levels(game.maps(), game.roster())?);
+    let fired = fire_maps(&mut session, &scratch, dir, &maps);
     // The scratch directory holds nothing else, and goes whether the firing finished or not.
     fs::remove_dir_all(&scratch).ok();
     fired
@@ -794,9 +795,13 @@ const LEVEL_TEXTURES: &[&str] = &[
     "trigger",
 ];
 
-/// [`GENERATED_LEVELS`] medium levels, seeds 1 and up, each compiled by id's qbsp as
-/// `qs-map-bsp` ports it, labelled with its seed.
-fn generated_levels() -> Result<Vec<(String, Vec<u8>)>, String> {
+/// [`GENERATED_LEVELS`] medium levels, seeds 1 and up, filled with `roster`'s classes and each
+/// compiled by id's qbsp as `qs-map-bsp` ports it for maps of the format `format`, labelled
+/// with its seed.
+fn generated_levels(
+    format: qs_bsp::BspFormat,
+    roster: qs_map_gen::Roster,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
     let textures: Vec<String> = LEVEL_TEXTURES
         .iter()
         .map(|name| (*name).to_owned())
@@ -809,10 +814,12 @@ fn generated_levels() -> Result<Vec<(String, Vec<u8>)>, String> {
             textures: &textures,
             classes: &qs_map_gen::Classes::Any,
             name: "random",
+            roster,
         }
         .generate()
         .map_err(|e| format!("generated level {seed}: {e}"))?;
         let bsp = qs_map_bsp::Compiler::default()
+            .for_game(format)
             .compile(&level.map.to_bytes(), None)
             .map_err(|e| format!("generated level {seed}: {e}"))?
             .bsp;

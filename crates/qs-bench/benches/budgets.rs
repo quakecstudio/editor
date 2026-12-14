@@ -247,7 +247,10 @@ fn textured_view_e1m1(group: &mut BenchmarkGroup<'_, WallTime>) {
     fs::write(&path, e1m1_map()).expect("the map is written");
     let mut workbench =
         qs_workbench::Workbench::new(qs_workbench::FsLoader, qs_workbench::Config::default());
-    workbench.maps_mut().open_map(&path).expect("lq-e1m1 opens");
+    workbench
+        .maps_mut()
+        .open_map(&path, qs_bsp::BspFormat::Quake)
+        .expect("lq-e1m1 opens");
     let document = workbench.map().expect("the map is open");
     group.bench_function("textured_view_e1m1", |bencher| {
         bencher.iter(|| black_box(bench::textured_mesh(document)));

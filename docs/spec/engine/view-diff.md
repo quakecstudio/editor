@@ -39,7 +39,7 @@ within tolerances recorded per map; it is not an exact match.
   `shot <file>`, the view written to the file as a binary PPM (`P6`, 8 bits a channel); and
   `toggleconsole` and `togglemenu`, the console and the main menu opened or closed as those
   commands do (CON-4.8, MENU-1.1). The host also reads `fog <density>`, one finite number, as
-  QuakeSpasm's `fog` command with one argument (REND-10.5); the oracle refuses it, since id's
+  QuakeSpasm's `fog` command with one argument (REND-10.6); the oracle refuses it, since id's
   engine has no fog. Any other line refuses the script.
 - **VIEWDIFF-1.5** The host and Hexen II's oracle also read `key <name>` and `hud`; id's view
   oracle refuses both. `key` presses and lets go a key: `enter`, `escape`, `uparrow`,

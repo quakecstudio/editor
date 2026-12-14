@@ -23,6 +23,9 @@ const HOST_ERROR_PREFIX: &str = "quakec-engine: ";
 /// minute, since the host loads the whole map before it listens.
 const CONNECT_ATTEMPTS: u32 = 1200;
 const CONNECT_PAUSE: Duration = Duration::from_millis(50);
+/// How many pauses a host that closed its bridge on `initialize` is waited for to stop, five
+/// seconds (CLIENT-12.4): it closes the bridge only as it exits.
+const STOP_ATTEMPTS: u32 = 100;
 
 /// What to launch.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -165,18 +168,13 @@ impl LaunchSpec {
         command
     }
 
-    /// The words that name the game to play (ADR-0008): `-basedir`, `-game` when there is a
-    /// mod, before it a `-game` for the add-on the mod is built on (PRJ-2.14, FS-1.11), and
-    /// `-kpf` when the run root passes the file.
+    /// The words that name the game to play (ADR-0008): `-basedir`, the run root's game words
+    /// ([`RunRoot::game_words`]), and `-kpf` when the run root passes the file.
     #[must_use]
     pub fn game_words(&self) -> Vec<std::ffi::OsString> {
         let mut words: Vec<std::ffi::OsString> =
             vec!["-basedir".into(), self.run_root.path.clone().into()];
-        words.extend(
-            self.run_root
-                .games()
-                .flat_map(|game| ["-game".into(), game.into()]),
-        );
+        words.extend(self.run_root.game_words().into_iter().map(Into::into));
         if let Some(kpf) = &self.run_root.kpf {
             words.extend(["-kpf".into(), kpf.clone().into()]);
         }
@@ -253,14 +251,39 @@ fn connect(child: &mut Child, socket: &Path, client_name: &str) -> Result<Client
         }
         match Client::connect(socket, 1, Duration::ZERO) {
             Ok(mut client) => {
-                client
-                    .initialize(client_name)
-                    .map_err(LaunchError::Bridge)?;
-                return Ok(client);
+                return match client.initialize(client_name) {
+                    Ok(_) => Ok(client),
+                    // CLIENT-12.4: a host whose game could not start closes the bridge and
+                    // stops, saying why; any other failure is the bridge's, at once.
+                    Err(error) => Err(match error {
+                        ClientError::Closed => {
+                            stopped(child).unwrap_or(LaunchError::Bridge(ClientError::Closed))
+                        }
+                        ClientError::Io(_)
+                        | ClientError::Rpc { .. }
+                        | ClientError::Unsupported(_)
+                        | ClientError::Timeout
+                        | ClientError::NotAnswering
+                        | ClientError::Unreadable(_) => LaunchError::Bridge(error),
+                    }),
+                };
             }
             Err(error) => last = error,
         }
         std::thread::sleep(CONNECT_PAUSE);
     }
     Err(LaunchError::Bridge(last))
+}
+
+/// [`LaunchError::Exited`] once `child` has stopped, waiting up to [`STOP_ATTEMPTS`] pauses;
+/// `None` while it still runs, which the caller then stops.
+pub(crate) fn stopped(child: &mut Child) -> Option<LaunchError> {
+    for _ in 0..STOP_ATTEMPTS {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(LaunchError::Exited { status, said: None }),
+            Ok(None) => std::thread::sleep(CONNECT_PAUSE),
+            Err(error) => return Some(LaunchError::Spawn(error)),
+        }
+    }
+    None
 }

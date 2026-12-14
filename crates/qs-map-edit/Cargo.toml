@@ -33,5 +33,9 @@ tracing = { workspace = true, features = ["std"] }
 # The map context and fixtures of `testing`, for the workbench's map compile tests.
 testing = []
 
+[dev-dependencies]
+# Hexen II's demo pak, which its search path opens over (H2-30.1).
+qs-vfs = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true

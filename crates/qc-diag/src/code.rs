@@ -660,7 +660,7 @@ pub enum Code {
     /// "Local NAME is never used": an editor diagnostic, not the compiler's (QCD-7.115).
     W0321,
     /// "NAME is never precached": a model or sound a call uses that no precache call of the
-    /// module names; an editor diagnostic, not the compiler's (QCD-7.116).
+    /// module names; an editor diagnostic, not the compiler's (QCD-7.125).
     W0322,
     /// GMQCC: "using implicitly defined builtin `__builtin_X' for `X'" (QCD-7.118).
     W0323,
@@ -671,7 +671,7 @@ pub enum Code {
     /// GMQCC: "unreachable statement" (QCD-7.121).
     W0326,
     /// "FILE is in neither the project nor the game": a model or sound a precache call names
-    /// that no file has; an editor diagnostic, not the compiler's (QCD-7.123).
+    /// that no file has; an editor diagnostic, not the compiler's (QCD-7.124).
     W0327,
     /// "NAME differs in case from the file it opens, STORED" (QCD-7.16).
     W0402,

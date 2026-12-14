@@ -484,7 +484,7 @@ pub enum ClientCommand {
     /// Hexen II's `menu_class`, `M_Menu_Class2_f` (H2-27.5).
     MenuClass,
     /// `disconnect`, `CL_Disconnect_f`: the client disconnected and the server shut down
-    /// (H2-27.11).
+    /// (H2-27.15).
     Disconnect,
     /// `bind`, `Key_Bind_f`, with the command's words (INPUT-1.2).
     Bind(Vec<Vec<u8>>),
@@ -520,6 +520,8 @@ pub enum ClientCommand {
     BonusFlash,
     /// `v_cshift <r> <g> <b> <percent>`, `V_cshift_f`, with the command's words (VIEW-4.9).
     ColorShift(Vec<Vec<u8>>),
+    /// `fog`, QuakeSpasm's `Fog_FogCommand_f`, with the command's words (REND-10.6).
+    Fog(Vec<Vec<u8>>),
     /// `+showscores`, `Sbar_ShowScores` (HUD-1.1).
     ShowScores,
     /// `-showscores`, `Sbar_DontShowScores`.
@@ -1118,7 +1120,7 @@ impl World {
         Ok(())
     }
 
-    /// `Host_ShutdownServer`'s "`sv.active = false;`" (PHYS-13.14, H2-27.11): the commands
+    /// `Host_ShutdownServer`'s "`sv.active = false;`" (PHYS-13.14, H2-27.15): the commands
     /// and builtins that read `sv.active` act as with no server from now on.
     pub fn shut_down_server(&mut self) {
         self.builtins.mock.engine_mut().server_active = false;

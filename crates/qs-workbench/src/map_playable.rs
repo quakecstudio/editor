@@ -9,10 +9,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use qs_bsp::{Bsp, BspLoader};
+use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_commands::{Command, NoParams, Outcome, Precondition, RegisterError, Registry};
 use qs_map::{Entity, MapFile};
-use qs_map_edit::{EntityIndex, EntityProblem, MapSource};
+use qs_map_edit::{EntityIndex, EntityProblem, MapGame as _, MapSource};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -134,6 +134,7 @@ pub enum Answer {
 /// in the open map of each entity of its lump, the moves and the skill.
 struct PlaySearch {
     bsp: Vec<u8>,
+    maps: BspFormat,
     places: Vec<usize>,
     path: PathBuf,
     moves: Moves,
@@ -143,12 +144,13 @@ struct PlaySearch {
 impl PlaySearch {
     /// The search's answer, each entity named by its place in the open map.
     fn answer(&self) -> Result<Playability<EntityIndex>, WorkbenchError> {
-        let bsp = Bsp::read(&self.bsp, BspLoader::default()).map_err(|error| {
-            crate::MapEditError::Bsp {
-                path: self.path.clone(),
-                error,
-            }
-        })?;
+        let bsp =
+            Bsp::read_format(&self.bsp, BspLoader::default(), self.maps, &[]).map_err(|error| {
+                crate::MapEditError::Bsp {
+                    path: self.path.clone(),
+                    error,
+                }
+            })?;
         Ground::new(&bsp, self.moves, self.skill)
             .and_then(|ground| {
                 ground.playability(|n| self.places.get(n).copied().map(EntityIndex::new))
@@ -169,13 +171,15 @@ pub(crate) struct PlayRun {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LastCompile {
     map: Vec<u8>,
+    /// The format it was compiled in, the played game's then (H2-31.4).
+    maps: BspFormat,
     bsp: Vec<u8>,
 }
 
 impl LastCompile {
-    /// What `compile_map` compiled of the map whose text is `map`.
-    pub(crate) const fn new(map: Vec<u8>, bsp: Vec<u8>) -> Self {
-        Self { map, bsp }
+    /// What `compile_map` compiled of the map whose text is `map`, in the format `maps`.
+    pub(crate) fn new((map, maps): (Vec<u8>, BspFormat), bsp: Vec<u8>) -> Self {
+        Self { map, maps, bsp }
     }
 }
 
@@ -188,9 +192,16 @@ impl<L: crate::Loader> Workbench<L> {
         game: Option<&Path>,
         params: &PlayabilityParams,
     ) -> Result<(PlaySearch, Vec<u8>), WorkbenchError> {
+        // A BSP opened is read as it was opened; a map's compile is in the played game's
+        // format (H2-31.4).
+        let played = self.played_game().maps();
         let document = self.map().ok_or(WorkbenchError::NoMap)?;
         let text = document.file().to_bytes();
         let path = document.path().to_path_buf();
+        let maps = match document.source() {
+            MapSource::Bsp(_) => document.maps(),
+            MapSource::Map => played,
+        };
         let (bsp, places) = match document.source() {
             MapSource::Bsp(bytes) => (bytes.clone(), (0..document.file().entities.len()).collect()),
             MapSource::Map => {
@@ -219,7 +230,7 @@ impl<L: crate::Loader> Workbench<L> {
                     .filter_map(|&n| exported.get(n).copied())
                     .collect();
                 let bsp = match &self.last_compile {
-                    Some(last) if last.map == text => last.bsp.clone(),
+                    Some(last) if last.map == text && last.maps == played => last.bsp.clone(),
                     Some(_) | None => self.compile_map(game, None)?.0.bsp,
                 };
                 (bsp, places)
@@ -227,6 +238,7 @@ impl<L: crate::Loader> Workbench<L> {
         };
         let search = PlaySearch {
             bsp,
+            maps,
             places,
             path,
             moves: params.moves,

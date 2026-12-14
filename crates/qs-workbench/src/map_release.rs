@@ -12,8 +12,9 @@ use std::time::SystemTime;
 
 use qc_edict::ed_new_string;
 use qc_vm::convert::float_to_int;
-use qs_bsp::{Bsp, BspLoader};
+use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Entity, MapFile};
+use qs_map_edit::MapGame as _;
 use qs_map_edit::{BSP_EXTENSION, EntityIndex, EntityProblem, MapDocument, MapSource, QuickFix};
 use qs_sim::spawn::c_atof;
 
@@ -88,9 +89,10 @@ struct Shipped {
 }
 
 impl Shipped {
-    /// What `bytes`, a BSP, holds; none when they do not read as one.
-    fn read(bytes: &[u8]) -> Option<Self> {
-        let bsp = Bsp::read(bytes, BspLoader::default()).ok()?;
+    /// What `bytes`, a BSP whose models are laid out as `maps`'s, holds; none when they do
+    /// not read as one.
+    fn read(bytes: &[u8], maps: BspFormat) -> Option<Self> {
+        let bsp = Bsp::read_format(bytes, BspLoader::default(), maps, &[]).ok()?;
         let mut skies = Vec::new();
         let mut seen = Vec::new();
         // `Mod_FindUsedTextures`: each texture slot of the world model's surfaces, once.
@@ -218,29 +220,30 @@ impl Stamp {
 /// that `map.issues` reads each BSP once (RELEASE-1.1).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ReleasedRead {
-    read: Option<(Stamp, Option<Shipped>)>,
+    read: Option<((Stamp, BspFormat), Option<Shipped>)>,
 }
 
 impl ReleasedRead {
-    /// What the BSP released with `document` holds (RELEASE-1.1): its own bytes when it was
-    /// opened from one, else the BSP of its name beside it, read again only when its file has
-    /// changed; none when there is none or it does not read.
-    fn of(&mut self, document: &MapDocument) -> Option<Shipped> {
-        let path = match document.source() {
-            MapSource::Bsp(_) => document.path().to_path_buf(),
-            MapSource::Map => document.path().with_extension(BSP_EXTENSION),
+    /// What the BSP released with `document` holds (RELEASE-1.1): its own bytes, in the
+    /// format it was opened in, when it was opened from one, else the BSP of its name beside it,
+    /// in `played`, the played game's format it is compiled in (H2-31.4), read again only when
+    /// its file or that format has changed; none when there is none or it does not read.
+    fn of(&mut self, document: &MapDocument, played: BspFormat) -> Option<Shipped> {
+        let (path, maps) = match document.source() {
+            MapSource::Bsp(_) => (document.path().to_path_buf(), document.maps()),
+            MapSource::Map => (document.path().with_extension(BSP_EXTENSION), played),
         };
-        let stamp = Stamp::of(&path)?;
+        let stamp = (Stamp::of(&path)?, maps);
         if let Some((kept, shipped)) = &self.read
             && *kept == stamp
         {
             return shipped.clone();
         }
         let shipped = match document.source() {
-            MapSource::Bsp(bytes) => Shipped::read(bytes),
+            MapSource::Bsp(bytes) => Shipped::read(bytes, maps),
             MapSource::Map => std::fs::read(&path)
                 .ok()
-                .and_then(|bytes| Shipped::read(&bytes)),
+                .and_then(|bytes| Shipped::read(&bytes, maps)),
         };
         self.read = Some((stamp, shipped.clone()));
         shipped
@@ -341,8 +344,8 @@ impl Release {
     }
 
     /// What the checklist reads of `document` besides its entities, its released BSP through
-    /// `released`.
-    fn of(document: &MapDocument, released: &mut ReleasedRead) -> Self {
+    /// `released`, compiled in the played game's format `played`.
+    fn of(document: &MapDocument, (released, played): (&mut ReleasedRead, BspFormat)) -> Self {
         let path = document.path();
         let pointfile = if path.with_extension(POINTFILE_EXTENSION).is_file() {
             Pointfile::Beside
@@ -350,7 +353,7 @@ impl Release {
             Pointfile::Absent
         };
         Self {
-            shipped: released.of(document),
+            shipped: released.of(document, played),
             pointfile,
             name: path
                 .file_stem()
@@ -463,8 +466,9 @@ impl<L: crate::Loader> Workbench<L> {
     /// What the release checklist reads of the open map besides its entities and textures
     /// (L-99); none with no map open.
     pub(crate) fn release(&mut self) -> Option<Release> {
+        let played = self.played_game().maps();
         let document = self.maps.map()?;
-        Some(Release::of(document, &mut self.released))
+        Some(Release::of(document, (&mut self.released, played)))
     }
 }
 

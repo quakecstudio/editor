@@ -7,9 +7,13 @@
 use std::fmt;
 
 use crate::{
-    BSP_BSP2_VERSION, BSP_HEADER_LUMPS, BSP_HEADER_SIZE, BSP_MAXLIGHTMAPS, BSP_NUM_AMBIENTS,
-    BSP_VERSION, LumpId,
+    BSP_BSP2_VERSION, BSP_HEADER_LUMPS, BSP_HEADER_SIZE, BSP_HEADNODE_SLOTS, BSP_MAXLIGHTMAPS,
+    BSP_NUM_AMBIENTS, BSP_VERSION, LumpId,
 };
+
+/// The head nodes a Quake model is written with, `MAX_MAP_HULLS` in id's `bspfile.h`
+/// (BSP-15.1).
+const QUAKE_HEADNODES: usize = 4;
 
 /// The lumps' numbers in the header (BSP-1.1).
 const LUMP_ENTITIES: usize = 0;
@@ -137,8 +141,9 @@ pub struct DiskModel {
     pub maxs: [f32; 3],
     /// Its origin.
     pub origin: [f32; 3],
-    /// The head node of each hull.
-    pub headnode: [i32; 4],
+    /// The head node of each hull: Quake's maps write the first four, Hexen II's all eight
+    /// (BSP-15.1, H2-31.1).
+    pub headnode: [i32; BSP_HEADNODE_SLOTS],
     /// Its leaves, the shared solid leaf not counted.
     pub visleafs: i32,
     /// Its first face.
@@ -205,6 +210,9 @@ pub struct BspFile {
     pub surfedges: Vec<i32>,
     /// The models.
     pub models: Vec<DiskModel>,
+    /// The game whose models the file holds: Quake's of four head nodes, or Hexen II's of
+    /// eight (H2-31.1).
+    pub game: crate::BspFormat,
 }
 
 /// What a BSP file holds, counted (ENGT-5.4): each lump's records, or bytes for the lumps of
@@ -333,6 +341,27 @@ impl BspFile {
         largest
     }
 
+    /// The models lump: each model's bounds, origin, head nodes and counts, the same in BSP29
+    /// and `BSP2`, with Quake's four head nodes or Hexen II's eight (BSP-15.1, H2-31.1).
+    fn model_lump(&self) -> Vec<u8> {
+        let headnodes = match self.game {
+            crate::BspFormat::Quake => QUAKE_HEADNODES,
+            crate::BspFormat::Hexen2 => BSP_HEADNODE_SLOTS,
+        };
+        let mut out = Vec::new();
+        for model in &self.models {
+            let floats = model.mins.iter().chain(&model.maxs).chain(&model.origin);
+            for value in floats {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+            let counts = [model.visleafs, model.firstface, model.numfaces];
+            for value in model.headnode.iter().take(headnodes).chain(&counts) {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        out
+    }
+
     /// The file's bytes in `format`.
     ///
     /// Implements BSP-23: the version, then planes, leafs, vertexes, nodes, texinfo, faces,
@@ -357,7 +386,7 @@ impl BspFile {
             (LUMP_MARKSURFACES, records(&marksurfaces, format)?),
             (LUMP_SURFEDGES, records(&self.surfedges, format)?),
             (LUMP_EDGES, records(&self.edges, format)?),
-            (LUMP_MODELS, records(&self.models, format)?),
+            (LUMP_MODELS, self.model_lump()),
             (LUMP_LIGHTING, self.lighting.clone()),
             (LUMP_VISIBILITY, self.visibility.clone()),
             (LUMP_ENTITIES, self.entities.clone()),
@@ -675,22 +704,6 @@ impl Record for i32 {
             lump: LumpId::Surfedges,
         }
         .ints(&[*self]);
-        Ok(())
-    }
-}
-
-impl Record for DiskModel {
-    fn put(&self, format: BspFormat, out: &mut Vec<u8>) -> Result<(), BspWriteError> {
-        let mut put = Put {
-            out,
-            format,
-            lump: LumpId::Models,
-        };
-        put.floats(&self.mins);
-        put.floats(&self.maxs);
-        put.floats(&self.origin);
-        put.ints(&self.headnode);
-        put.ints(&[self.visleafs, self.firstface, self.numfaces]);
         Ok(())
     }
 }

@@ -81,6 +81,7 @@ pub(crate) fn start(map: &str, target: std::path::PathBuf) -> Start {
         bsp: compiled.bsp,
         sidecars: Sidecars::new(compiled.surfaces, compiled.leaves),
         palette: None,
+        maps: qs_bsp::BspFormat::Quake,
         edits: 0,
     }
 }
@@ -146,9 +147,12 @@ fn a_full_build_of_broken_portals_says_why() {
 #[test]
 fn brush_models_are_read_from_the_entity_lump() {
     let compiled = compiled_room();
-    assert_eq!(brush_models(&compiled.bsp).unwrap(), [(3, "*1".to_owned())]);
+    assert_eq!(
+        brush_models(&compiled.bsp, qs_bsp::BspFormat::Quake).unwrap(),
+        [(3, "*1".to_owned())]
+    );
     assert!(matches!(
-        brush_models(b"not a bsp"),
+        brush_models(b"not a bsp", qs_bsp::BspFormat::Quake),
         Err(FullBuildError::Bsp(_))
     ));
 }

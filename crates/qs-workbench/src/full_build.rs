@@ -13,7 +13,7 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use qs_bsp::{Bsp, BspError, BspLoader, Submodel};
+use qs_bsp::{Bsp, BspError, BspFormat, BspLoader, Submodel};
 use qs_map::{MapError, MapFile};
 use qs_map_light::{Extras, Light, LightError, Sampling, Sidecars};
 use qs_map_vis::{Mode, Tool, Vis, VisError};
@@ -84,6 +84,8 @@ pub(crate) struct Start {
     pub(crate) sidecars: Sidecars,
     /// The game's palette, for the colour of glass and projected textures (LIGHT-11.6).
     pub(crate) palette: Option<Vec<u8>>,
+    /// The format of the game's maps (H2-31.3).
+    pub(crate) maps: BspFormat,
     /// How many live edits the game had been sent when it started.
     pub(crate) edits: u64,
 }
@@ -116,6 +118,7 @@ impl FullBuild {
             portals,
             sidecars,
             palette,
+            maps,
             edits,
         } = start;
         let played = contents(&target);
@@ -126,7 +129,7 @@ impl FullBuild {
                 palette: palette.as_deref(),
                 ..sidecars.extras()
             };
-            let built = full(&bsp, &portals, extras, &side);
+            let built = full(&bsp, &portals, (extras, maps), &side);
             // The preview may have dropped the build: nothing waits for it then.
             drop(send.send(built));
         });
@@ -178,17 +181,20 @@ fn contents(path: &Path) -> Option<u64> {
     Some(hasher.finish())
 }
 
-/// `bsp` with full vis, then full light, written to `side`, with its brush models.
-fn full(bsp: &[u8], portals: &[u8], extras: Extras<'_>, side: &Path) -> Built {
+/// `bsp`, a map of the format `maps`, with full vis, then full light, written to `side`, with
+/// its brush models.
+fn full(bsp: &[u8], portals: &[u8], (extras, maps): (Extras<'_>, BspFormat), side: &Path) -> Built {
     let portals = String::from_utf8_lossy(portals);
     let seen = Vis::new(Mode::default())
         .flowing_as(Tool::EricwTools)
+        .for_game(maps)
         .run(bsp, &portals)
         .map_err(FullBuildError::Vis)?;
     let lit = Light::new(Sampling::Extra)
+        .for_game(maps)
         .run_with(&seen, extras)
         .map_err(FullBuildError::Light)?;
-    let models = brush_models(&lit.bsp)?;
+    let models = brush_models(&lit.bsp, maps)?;
     std::fs::write(side, &lit.bsp).map_err(|error| FullBuildError::Write {
         path: side.to_path_buf(),
         error,
@@ -200,15 +206,16 @@ fn full(bsp: &[u8], portals: &[u8], extras: Extras<'_>, side: &Path) -> Built {
     })
 }
 
-/// Each of `bsp`'s entities that shows a brush model, by its place in the entity lump, the
+/// Each of `bsp`'s entities, a map of the format `maps`, that shows a brush model, by its place in the entity lump, the
 /// game's place for it (BRIDGE-4.13), and that model, for `map/swap` (BRIDGE-4.18).
 ///
 /// # Errors
 ///
 /// [`FullBuildError::Bsp`] or [`FullBuildError::Entities`] for a BSP or an entity lump that
 /// does not read.
-pub fn brush_models(bsp: &[u8]) -> Result<Vec<(usize, String)>, FullBuildError> {
-    let read = Bsp::read(bsp, BspLoader::default()).map_err(FullBuildError::Bsp)?;
+pub fn brush_models(bsp: &[u8], maps: BspFormat) -> Result<Vec<(usize, String)>, FullBuildError> {
+    let read =
+        Bsp::read_format(bsp, BspLoader::default(), maps, &[]).map_err(FullBuildError::Bsp)?;
     let entities = MapFile::parse(read.entities()).map_err(FullBuildError::Entities)?;
     Ok(entities
         .entities

@@ -797,14 +797,14 @@ impl Args {
                 });
                 // CLIENT-10.3: a new game ends a recording, and `record`'s map starts its own.
                 demos.before_level(next.connection, game, client);
-                let mut acted = self.next_level(next, watched, demos.recorder());
+                let mut acted = self.next_level(game, next, watched, demos.recorder());
                 if let Acted::Load(loaded) = &mut acted {
                     loaded.keep_client(client);
                 }
                 Self::loaded_or_stayed(acted, game, (demos, client))
             }
             HostAction::Spawned(next) => {
-                let mut acted = self.next_level(next, None, demos.recorder());
+                let mut acted = self.next_level(game, next, None, demos.recorder());
                 if let Acted::Load(loaded) = &mut acted {
                     loaded.keep_client(client);
                 }
@@ -975,9 +975,11 @@ impl Args {
     }
 
     /// Loads `next`, its spawning watched by `watched`'s breakpoints when given (WORLD-9.7);
-    /// stays on this level when it does not load.
+    /// stays on this level when it does not load, printing why on `game`'s console
+    /// (CLIENT-11.1).
     fn next_level(
         &self,
+        game: &mut Game,
         next: NextLevel,
         watched: Option<Watched>,
         recorder: &mut DemoRecorder,
@@ -996,7 +998,8 @@ impl Args {
         ) {
             Ok(loaded) => Acted::Load(Box::new(loaded)),
             Err(error) => {
-                tracing::warn!(%error, map = next.map, "the next level did not load");
+                game.console_line(&format!("Couldn't spawn server maps/{}.bsp\n", next.map));
+                game.console_line(&format!("{error}\n"));
                 Acted::Stay
             }
         }
@@ -1073,12 +1076,14 @@ impl Args {
         self.paused && self.bridge.is_some()
     }
 
-    /// The level the host opens on (H2-27.11): the map named, else Hexen II's menu over
-    /// `demo1`'s files, as uHexen2 starts with no map and its `hexen.rc` opens the menu, else
-    /// Quake's `start`.
+    /// The level the host opens on (H2-27.15): the map named, else Hexen II's menu over
+    /// `demo1`'s files, as uHexen2 starts with no map and its `hexen.rc` opens the menu, or
+    /// `demo1` as a new game when headless, with no menu to start one from, else Quake's
+    /// `start`.
     pub(crate) fn first_level(&self) -> (&str, Opening) {
         match (&self.map, self.definition) {
             (Some(map), _) => (map, Opening::Level),
+            (None, qc_progs::Game::Hexen2) if self.headless => (HEXEN2_MENU_MAP, Opening::Level),
             (None, qc_progs::Game::Hexen2) => (HEXEN2_MENU_MAP, Opening::Menu),
             (None, qc_progs::Game::Quake | qc_progs::Game::QuakeWorld) => {
                 (START_MAP, Opening::Level)
@@ -1192,18 +1197,28 @@ impl Args {
                 qc_progs::Game::QuakeWorld => {
                     Vfs::quake_world(StdFs, &engine, ".", gamedir.as_deref())
                 }
+                // H2-8.11: Hexen II reads one `-game`, so a second would go unsearched.
+                qc_progs::Game::Hexen2 if self.game.len() > 1 => {
+                    return Err(Error::Usage(format!(
+                        "Hexen II takes one -game folder, not {}: give the mission pack with \
+                         -portals and the mod with -game",
+                        self.game.join(" and ")
+                    )));
+                }
                 qc_progs::Game::Hexen2 => Vfs::hexen2(StdFs, &engine, "."),
             }
-            .map_err(|e| Error::Load(format!("{e:?}")))
+            .map_err(|e| Error::Load(e.to_string()))
         };
         let vfs = open()?;
         let read = |name: &str| -> Result<Vec<u8>, Error> {
             vfs.load(name.as_bytes())
-                .map_err(|e| Error::Load(format!("{name}: {e:?}")))?
+                .map_err(|e| Error::Load(format!("{name}: {e}")))?
                 .map(LoadedFile::into_bytes)
                 .ok_or_else(|| {
+                    let searched: Vec<&str> = vfs.elements().iter().map(Element::name).collect();
                     Error::Load(format!(
-                        "{name} is not on the search path; is --basedir the game root?"
+                        "{name} is in none of the folders and paks the game searches: {}",
+                        searched.join(", ")
                     ))
                 })
         };
@@ -1404,7 +1419,7 @@ impl Args {
         // breakpoints; a stop holds the load, and the rest of it waits for the spawning to end.
         // H2-26.8, PHYS-13.14: a spawn, settle or connection the QuakeC stops leaves the level
         // loaded with its server stopped, as `Host_Error` does, not the host.
-        // H2-27.11: a start at the menu spawns nothing.
+        // H2-27.15: a start at the menu spawns nothing.
         let mut stopped = None;
         let runs = entry.opening == Opening::Level;
         let held = match (entry.opening, watched) {
@@ -1877,7 +1892,7 @@ const HEXEN2_PUZZLES: &str = "puzzles.txt";
 /// `playerTranslation`, which `FindColor` reads (H2-23.6).
 const HEXEN2_PLAYER_COLORS: &str = "gfx/player.lmp";
 /// The map the host opens on with none named: Quake's `start`, and for Hexen II the first
-/// level's, whose files are read behind the menu (H2-27.11).
+/// level's, whose files are read behind the menu (H2-27.15).
 const START_MAP: &str = "start";
 const HEXEN2_MENU_MAP: &str = "demo1";
 /// `infolist.txt`, the mission pack's objectives (H2-24.4).
@@ -1892,7 +1907,7 @@ pub(crate) struct Entry {
     pub(crate) opening: Opening,
 }
 
-/// What the host opens on (H2-27.11): a level, or, for Hexen II started with no map, the
+/// What the host opens on (H2-27.15): a level, or, for Hexen II started with no map, the
 /// menu its `hexen.rc` opens, with the level's files read and no server.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Opening {

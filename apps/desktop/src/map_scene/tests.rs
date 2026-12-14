@@ -18,7 +18,10 @@ use super::{ClassLook, LinkView, Scene};
 fn keep() -> Workbench<FsLoader> {
     let mut workbench = Workbench::new(FsLoader, Config::default());
     let map = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/keep/maps/keep.map");
-    workbench.maps_mut().open_map(&map).unwrap();
+    workbench
+        .maps_mut()
+        .open_map(&map, qs_bsp::BspFormat::Quake)
+        .unwrap();
     workbench
 }
 
@@ -223,7 +226,10 @@ fn a_bsp_brush_entity_is_boxed_by_its_submodel() {
     )
     .unwrap();
     let mut workbench = Workbench::new(FsLoader, Config::default());
-    workbench.maps_mut().open_map(&bsp).unwrap();
+    workbench
+        .maps_mut()
+        .open_map(&bsp, qs_bsp::BspFormat::Quake)
+        .unwrap();
     let scene = Scene::build(workbench.map().unwrap(), &HashMap::new(), &[], &mut |_| {
         None
     });
@@ -272,7 +278,10 @@ fn an_instance_draws_its_map_in_place() {
         ( 0 0 0 ) ( 1 0 0 ) ( 0 1 0 ) rock 0 0 0 1 1\n\
         ( 0 0 64 ) ( 0 1 64 ) ( 1 0 64 ) rock 0 0 0 1 1\n}\n}\n";
     let mut workbench = Workbench::new(FsLoader, Config::default());
-    workbench.maps_mut().open_map(&map).unwrap();
+    workbench
+        .maps_mut()
+        .open_map(&map, qs_bsp::BspFormat::Quake)
+        .unwrap();
     let document = workbench.map().unwrap();
     let mut asked = Vec::new();
     let scene = Scene::build(document, &HashMap::new(), &[], &mut |name| {
@@ -346,7 +355,10 @@ fn a_light_is_drawn_at_its_reach() {
     let edited = dir.join("keep.map");
     std::fs::write(&edited, text).unwrap();
     let mut workbench = Workbench::new(FsLoader, Config::default());
-    workbench.maps_mut().open_map(&edited).unwrap();
+    workbench
+        .maps_mut()
+        .open_map(&edited, qs_bsp::BspFormat::Quake)
+        .unwrap();
     drop(std::fs::remove_dir_all(&dir));
     let scene = Scene::build(workbench.map().unwrap(), &HashMap::new(), &[], &mut |_| {
         None

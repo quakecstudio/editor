@@ -22,8 +22,8 @@ use qs_install::{GameBase, GameDir};
 use serde_json::{Value, json};
 
 use crate::{
-    BreakpointId, Client, ClientError, Flavour, InspectWhat, LaunchError, LaunchSpec, RunRoot,
-    RunRootError, StepKind, WindowPlacement, locate_host, prepare_run_root,
+    BreakpointId, Buildable, BuiltOn, Client, ClientError, Flavour, InspectWhat, LaunchError,
+    LaunchSpec, RunRoot, RunRootError, StepKind, WindowPlacement, locate_host, prepare_run_root,
 };
 
 /// A folder removed when the test ends.
@@ -261,10 +261,10 @@ fn the_host_command_line_names_the_add_on_before_the_mod() {
     let run_root = RunRoot {
         path: PathBuf::from("/p/build/run/rerelease"),
         game: Some("mymod".to_owned()),
-        base: Some("mg3".to_owned()),
+        base: Some(BuiltOn::Game("mg3".to_owned())),
         kpf: None,
     };
-    assert_eq!(run_root.games().collect::<Vec<_>>(), ["mg3", "mymod"]);
+    assert_eq!(run_root.game_words(), ["-game", "mg3", "-game", "mymod"]);
     let spec = LaunchSpec {
         host: PathBuf::from("/app/quakec-engine"),
         run_root: run_root.clone(),
@@ -287,7 +287,63 @@ fn the_host_command_line_names_the_add_on_before_the_mod() {
         game: None,
         ..run_root
     };
-    assert_eq!(no_mod.games().count(), 0);
+    assert!(no_mod.game_words().is_empty());
+}
+
+// spec H2-8.8, H2-8.9: Hexen II reads one -game, so a mod built on the mission pack is launched
+// with -portals and the mod's -game, the mod searched first
+#[test]
+fn a_hexen2_mod_on_the_mission_pack_is_launched_with_portals() {
+    let dir = TempDir::new("portals");
+    let mut base = install(&dir.0, "hexen2", false);
+    let portals = base.path.join("Portals");
+    fs::create_dir_all(&portals).unwrap();
+    fs::write(portals.join("pak3.pak"), b"PACK").unwrap();
+    base.game_dirs.push(GameDir {
+        name: "Portals".to_owned(),
+        path: portals.clone(),
+        pak0: portals.join("pak3.pak"),
+    });
+    let project = dir.0.join("project");
+    let root = prepare_run_root(
+        &project,
+        Flavour::Hexen2,
+        &base,
+        "myportals",
+        Some("portals"),
+    )
+    .unwrap();
+    assert_eq!(root.base, Some(BuiltOn::MissionPack("Portals".to_owned())));
+    assert_eq!(root.game_words(), ["-portals", "-game", "myportals"]);
+    assert!(resolves_to(&root.path.join("Portals"), &portals));
+}
+
+// spec H2-8.12: a Hexen II project built on a folder of the install other than the mission
+// pack is refused before its run root is made, naming the folder
+#[test]
+fn a_hexen2_mod_on_another_add_on_is_refused() {
+    let dir = TempDir::new("h2-siege");
+    let mut base = install(&dir.0, "hexen2", false);
+    let siege = base.path.join("siege");
+    fs::create_dir_all(&siege).unwrap();
+    fs::write(siege.join("pak0.pak"), b"PACK").unwrap();
+    base.game_dirs.push(GameDir {
+        name: "siege".to_owned(),
+        path: siege.clone(),
+        pak0: siege.join("pak0.pak"),
+    });
+    let project = dir.0.join("project");
+    let error =
+        prepare_run_root(&project, Flavour::Hexen2, &base, "mymod", Some("siege")).unwrap_err();
+    assert!(
+        matches!(&error, RunRootError::Hexen2Base(name) if name == "siege"),
+        "{error:?}"
+    );
+    assert!(
+        error.to_string().contains("only on the mission pack"),
+        "{error}"
+    );
+    assert!(!project.join("build/run").exists(), "no run root is made");
 }
 
 // spec PRJ-2.14: the run root of a project built on an add-on links the install's directory
@@ -307,7 +363,7 @@ fn a_run_root_links_the_add_on_the_mod_is_built_on() {
     });
     let project = dir.0.join("project");
     let root = prepare_run_root(&project, Flavour::Rerelease, &base, "mymod", Some("mg3")).unwrap();
-    assert_eq!(root.base.as_deref(), Some("MG3"));
+    assert_eq!(root.base.as_ref().map(BuiltOn::name), Some("MG3"));
     assert_eq!(root.game.as_deref(), Some("mymod"));
     assert!(resolves_to(&root.path.join("MG3"), &addon));
     assert!(resolves_to(&root.path.join("id1"), &base.id1));
@@ -341,8 +397,12 @@ fn a_run_root_links_the_add_on_the_mod_is_built_on() {
         same.unwrap_err().to_string(),
         "the mod's folder \"Mg3\" has the name of the add-on the project is built on"
     );
-    // The same folder with no add-on named is a mod like any other.
-    assert!(prepare_run_root(&project, Flavour::Rerelease, &base, "Mg3", None).is_ok());
+    // spec PRJ-3.17: the same folder with no add-on named would hide the install's.
+    let hidden = prepare_run_root(&project, Flavour::Rerelease, &base, "Mg3", None);
+    assert!(
+        matches!(&hidden, Err(RunRootError::ModIsInstallFolder { folder, .. }) if folder == "MG3"),
+        "{hidden:?}"
+    );
 }
 
 // P3-06: the host comes from the path the user set, else from beside the app; a missing one
@@ -794,6 +854,24 @@ fn a_host_that_stops_as_it_starts_says_why() {
     );
 }
 
+// spec CLIENT-12.4: a host whose bridge closed on `initialize` is reported as one that stopped as
+// it started, whose error output then says why
+#[cfg(unix)]
+#[test]
+fn a_host_that_closed_its_bridge_has_stopped() {
+    use crate::launch::stopped;
+
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", "exit 3"])
+        .spawn()
+        .unwrap();
+    let stopped = stopped(&mut child);
+    assert!(
+        matches!(&stopped, Some(LaunchError::Exited { status, said: None }) if status.code() == Some(3)),
+        "{stopped:?}"
+    );
+}
+
 /// A connection's read side fed by the test, frame by frame; it ends when the sender drops.
 struct Fed(std::sync::mpsc::Receiver<Vec<u8>>, Vec<u8>);
 
@@ -859,4 +937,54 @@ fn a_host_that_does_not_answer_is_not_waited_for_again() {
         std::thread::yield_now();
     }
     assert!(client.is_answering(), "the late answer was read");
+}
+
+// spec PRJ-3.17: a mod named like another folder of the install, in any letter case, is refused
+// with the folder's name, and `base` is suggested for a game directory; the install's folder
+// that holds the project is the mod played, not refused
+#[test]
+fn a_mod_named_like_an_install_folder_is_refused() {
+    let dir = TempDir::new("install-folder");
+    let mut base = install(&dir.0, "quake", false);
+    let hipnotic = base.path.join("hipnotic");
+    fs::create_dir_all(&hipnotic).unwrap();
+    fs::write(hipnotic.join("pak0.pak"), b"PACK").unwrap();
+    base.game_dirs.push(GameDir {
+        name: "hipnotic".to_owned(),
+        path: hipnotic.clone(),
+        pak0: hipnotic.join("pak0.pak"),
+    });
+    fs::create_dir_all(base.path.join("qw")).unwrap();
+    let project = dir.0.join("project");
+    let refused =
+        prepare_run_root(&project, Flavour::Original, &base, "HIPNOTIC", None).unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            RunRootError::ModIsInstallFolder { folder, buildable: Buildable::Yes, .. }
+                if folder == "hipnotic"
+        ),
+        "{refused:?}"
+    );
+    assert!(
+        refused.to_string().contains("base = \"hipnotic\""),
+        "{refused}"
+    );
+    let refused = prepare_run_root(&project, Flavour::Original, &base, "qw", None).unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            RunRootError::ModIsInstallFolder {
+                buildable: Buildable::No,
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+    assert!(!refused.to_string().contains("base ="), "{refused}");
+    // A mod kept in the install's own folder of its name plays.
+    let kept = base.path.join("mymod");
+    fs::create_dir_all(&kept).unwrap();
+    assert!(prepare_run_root(&kept, Flavour::Original, &base, "mymod", None).is_ok());
+    assert!(prepare_run_root(&project, Flavour::Original, &base, "other", None).is_ok());
 }

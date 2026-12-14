@@ -28,6 +28,9 @@ pub mod zip;
 
 #[cfg(test)]
 mod fixtures;
+/// Fixtures for other crates' tests, built with the `testing` feature.
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 #[cfg(test)]
 mod tests;
 

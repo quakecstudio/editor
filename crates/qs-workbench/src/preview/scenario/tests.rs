@@ -15,6 +15,7 @@ use qs_sim::scenario::Scenario;
 use super::{ScenarioRunError, image_path};
 use crate::full_build::tests::compiled_room;
 use crate::preview::{Preview, PreviewConfig, PreviewError};
+use crate::vm_run::tests::system_defs;
 use crate::vm_run::tests::system_defs_of;
 use crate::{Config, Workbench};
 
@@ -92,7 +93,7 @@ fn a_scenario_plays_a_map_the_project_compiled() {
     let mut loader = MemoryLoader::new();
     for (name, text) in [
         ("progs.src", "progs.dat\nworld.qc\n"),
-        ("world.qc", "void() worldspawn = {};\n"),
+        ("world.qc", &world()),
     ] {
         loader.insert(root.join(name), text.as_bytes().to_vec());
     }
@@ -130,7 +131,10 @@ fn a_scenario_plays_a_map_the_project_compiled() {
     }
     let arena = elsewhere.join("arena.map");
     std::fs::write(&arena, "{\n\"classname\" \"worldspawn\"\n}\n").unwrap();
-    workbench.maps_mut().open_map(&arena).unwrap();
+    workbench
+        .maps_mut()
+        .open_map(&arena, qs_bsp::BspFormat::Quake)
+        .unwrap();
     for (name, there) in [("arena", true), ("other", false)] {
         let scenario = root.join(format!("{name}.scenario"));
         std::fs::write(&scenario, format!("map {name}\nframes 1\n")).unwrap();
@@ -304,4 +308,10 @@ fn a_hosts_words_are_read_as_the_search_path_reads_them() {
     }
     let none = super::GameWords::of(&[], Game::QuakeWorld);
     assert_eq!((none.gamedir, none.basedir), (None, "."));
+}
+
+/// A `worldspawn` that does nothing after Quake's system definitions, which a program needs to
+/// be played (PRJ-3.19).
+fn world() -> String {
+    format!("{}void() worldspawn = {{}};\n", system_defs())
 }

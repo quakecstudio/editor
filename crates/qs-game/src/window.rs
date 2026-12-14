@@ -9,7 +9,9 @@
 //! has captured it; Escape frees it. `--fly` gives a free camera instead, Space and C rising
 //! and sinking.
 
+use std::cell::RefCell;
 use std::io::Write as _;
+use std::rc::Rc;
 use std::time::Instant;
 
 use eframe::egui;
@@ -162,6 +164,8 @@ impl Args {
             wgpu_options,
             ..eframe::NativeOptions::default()
         };
+        let failure: Rc<RefCell<Option<Error>>> = Rc::default();
+        let failed = Rc::clone(&failure);
         eframe::run_native(
             "quakec-engine",
             options,
@@ -171,6 +175,7 @@ impl Args {
                     .as_ref()
                     .ok_or("eframe started without wgpu")?;
                 let mut viewer = Viewer::new(args, loaded, bridge, state, Shell::Window);
+                viewer.failure = failed;
                 // BRIDGE-4.10: Wayland lets a client neither move nor raise its window.
                 let wayland = cc
                     .display_handle()
@@ -181,7 +186,9 @@ impl Args {
                 Ok(Box::new(viewer))
             }),
         )
-        .map_err(|e| Error::Window(e.to_string()))
+        .map_err(|e| Error::Window(e.to_string()))?;
+        // CLIENT-12.4: a game that could not start stops the host with why.
+        failure.take().map_or(Ok(()), Err)
     }
 }
 
@@ -257,6 +264,7 @@ impl Viewer {
             shell,
             panel: None,
             closed: false,
+            failure: Rc::default(),
             shown: None,
             drawer,
             remote_shot: RemoteShot::Idle,
@@ -430,7 +438,7 @@ impl Viewer {
         if !plaque_waits {
             self.client_commands();
         }
-        // PHYS-13.14, H2-27.11: with no server the console is forced up, `con_forcedup`, and
+        // PHYS-13.14, H2-27.15: with no server the console is forced up, `con_forcedup`, and
         // the game's keys type in it, as `Key_Event` sends a console key with
         // "`key_dest == key_game && (!con_forcedup || !consolekeys[key])`"; not under an
         // intermission that hides it.
@@ -488,7 +496,7 @@ impl Viewer {
             f64::from(seconds)
         };
         let read = if self.connection() == Connection::Disconnected {
-            // H2-27.11: with no server the client reads nothing.
+            // H2-27.15: with no server the client reads nothing.
             Ok(Vec::new())
         } else if match self.client.game_state() {
             GameState::QuakeWorld(_) => true,
@@ -536,6 +544,7 @@ impl Viewer {
                     self.write_configuration();
                 }
                 self.print_events(&events);
+                self.game.bridge_prints(&events);
                 // QW-18.1: the server's `cmd snap`.
                 self.remote_shot.ask_for(&events);
                 self.audio.handle(&events, &mut self.rand);
@@ -912,12 +921,12 @@ impl Viewer {
     /// Answers the bridge's messages and sends the game's events; closes the window when the
     /// client asked the host to stop or went away (BRIDGE-1.1, BRIDGE-2.5).
     fn serve_bridge(&mut self, ui: &egui::Ui) {
-        let Some(bridge) = &mut self.bridge else {
+        if self.bridge.is_none() {
             // No one hears the events of a game played on its own.
             drop(self.game.take_events());
             return;
-        };
-        let running = bridge.serve(&mut self.game, &self.client);
+        }
+        let running = self.serve_or_fail();
         if let Some(asked) = self.placed.take() {
             // The frame the windowing system gave, a frame after it was asked for.
             let outer = ui.input(|input| input.viewport().outer_rect);
@@ -1240,7 +1249,7 @@ impl Viewer {
         settings
     }
 
-    /// `cls.state`'s connection: none while the host runs no server (PHYS-13.14, H2-27.11).
+    /// `cls.state`'s connection: none while the host runs no server (PHYS-13.14, H2-27.15).
     fn connection(&self) -> Connection {
         match self.game.server() {
             Server::Active => Connection::Connected,
@@ -1249,7 +1258,7 @@ impl Viewer {
     }
 
     /// `con_forcedup`: the console forced up over the whole screen while the host runs no
-    /// server, "`!cl.worldmodel || cls.signon != SIGNONS`" (CON-3.1, H2-27.11).
+    /// server, "`!cl.worldmodel || cls.signon != SIGNONS`" (CON-3.1, H2-27.15).
     fn console_hold(&self) -> ConsoleHold {
         match self.connection() {
             Connection::Connected => ConsoleHold::Sliding,
@@ -1257,7 +1266,7 @@ impl Viewer {
         }
     }
 
-    /// `CL_Disconnect_f` (H2-27.11): every sound and the music stopped, the demos
+    /// `CL_Disconnect_f` (H2-27.15): every sound and the music stopped, the demos
     /// `CL_Disconnect` stops, and the server shut down.
     fn disconnect(&mut self) {
         self.demo_command(&ClientCommand::Disconnect);
@@ -1417,6 +1426,16 @@ impl Viewer {
         }
     }
 
+    /// The console's `fog` with its words (REND-10.6), its usage printed when it shows it.
+    fn fog(&mut self, words: &[Vec<u8>]) {
+        let now = self.client.time();
+        if let Some(usage) = self.play.fog.command_words(words, now) {
+            for line in usage.lines() {
+                self.game.console_line(line);
+            }
+        }
+    }
+
     /// The client's commands the console met, run in order (CON-6.1).
     fn client_commands(&mut self) {
         for command in self.game.world_mut().take_client_commands() {
@@ -1481,6 +1500,11 @@ impl Viewer {
                 }
                 ClientCommand::ColorShift(words) => {
                     self.client.color_shift(&words);
+                    self.dest
+                }
+                // REND-10.6: QuakeSpasm's `fog`, which mods stuff to change the fog in play.
+                ClientCommand::Fog(words) => {
+                    self.fog(&words);
                     self.dest
                 }
                 // HUD-1.1, QW-16.8: `sbar.c`'s scoreboard keys.
@@ -1713,10 +1737,10 @@ impl Viewer {
 
     /// [`GameView::serve`].
     fn serve_between_frames(&mut self) {
-        let Some(bridge) = &mut self.bridge else {
+        if self.bridge.is_none() {
             return;
-        };
-        if !bridge.serve(&mut self.game, &self.client) {
+        }
+        if !self.serve_or_fail() {
             self.closed = true;
         }
         if let Some(swap) = self.game.take_swap() {
@@ -1734,10 +1758,25 @@ impl Viewer {
                 None => self.game.screenshot_failed("no frame drawn yet"),
             }
         }
-        if let Some(bridge) = &mut self.bridge
-            && !bridge.serve(&mut self.game, &self.client)
-        {
+        if !self.serve_or_fail() {
             self.closed = true;
+        }
+    }
+
+    /// [`Bridge::serve`]: whether the game keeps running, with a failure kept for the host to
+    /// stop with (CLIENT-12.4). With no bridge it keeps running.
+    fn serve_or_fail(&mut self) -> bool {
+        let Some(bridge) = &mut self.bridge else {
+            return true;
+        };
+        match bridge.serve(&mut self.game, &self.client) {
+            Ok(running) => running,
+            Err(error) => {
+                *self.failure.borrow_mut() = Some(error);
+                // The bridge closed, so a client waiting on `initialize` reads its end.
+                self.bridge = None;
+                false
+            }
         }
     }
 }
@@ -1752,6 +1791,9 @@ struct Viewer {
     panel: Option<egui::Id>,
     /// Whether the game stopped: it quit, or the bridge's client stopped it or went away.
     closed: bool,
+    /// Why the game stopped as it started, which the host stops with (CLIENT-12.4); shared
+    /// with [`Args::run_window`], which reads it once the window has closed.
+    failure: Rc<RefCell<Option<Error>>>,
     /// In a panel, the frame drawn last and its size in pixels, which a `screenshot` asked for
     /// between two frames is drawn from (BRIDGE-4.9).
     shown: Option<(MapCallback, [u32; 2])>,
@@ -2121,6 +2163,12 @@ impl GameView {
                 .callback_resources
                 .remove::<GameRenderer>(),
         );
+    }
+
+    /// Why the game stopped as it started, once: a player's QuakeWorld client that could not
+    /// load one of its server's models while the bridge's client waited for it (CLIENT-12.4).
+    pub fn take_failure(&mut self) -> Option<Error> {
+        self.viewer.failure.take()
     }
 
     fn running(&self) -> Running {

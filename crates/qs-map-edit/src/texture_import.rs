@@ -233,9 +233,12 @@ impl<C: HasMap + 'static> Command<C> for TextureImport {
             .map_project()
             .project_root()
             .ok_or(MapEditError::NoProject)?;
-        let game = context.game_folders().base;
-        let palette = game_palette(Some(&root), game.as_deref().map(Game::at).as_ref())
-            .ok_or(MapEditError::NoPalette)?;
+        let folders = context.game_folders();
+        let game = folders
+            .base
+            .as_deref()
+            .map(|base| Game::at(base, folders.maps));
+        let palette = game_palette(Some(&root), game.as_ref()).ok_or(MapEditError::NoPalette)?;
         let png = std::fs::read(&params.path).map_err(|_| MapEditError::NoFile {
             path: params.path.clone(),
         })?;

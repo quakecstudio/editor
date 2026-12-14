@@ -10,7 +10,9 @@
 
 use std::path::{Path, PathBuf};
 
+use qs_bsp::BspFormat;
 use qs_map::{Entity, MapFile};
+use qs_map_gen::Roster;
 
 use crate::textures::{Game, GameTextures};
 use crate::{ClassInfo, EntityIndex, LiveChange, MapDocument, QuickFix};
@@ -19,25 +21,26 @@ use crate::{ClassInfo, EntityIndex, LiveChange, MapDocument, QuickFix};
 #[derive(Debug, Default)]
 pub struct MapStore {
     pub(crate) document: Option<MapDocument>,
-    /// The names of the textures of the game's levels, with the base directory they were
-    /// read for: every level's BSP is read to list them, so they are read once for a game.
-    level_names: Option<(PathBuf, Vec<String>)>,
+    /// The names of the textures of the game's levels, with the base directory and the map
+    /// format they were read for: every level's BSP is read to list them, so they are read
+    /// once for a game.
+    level_names: Option<((PathBuf, BspFormat), Vec<String>)>,
 }
 
 impl MapStore {
-    /// The names of the textures the levels of the game at `base` hold, read when first
-    /// asked for and when the game's folder has changed.
-    pub(crate) fn level_names(&mut self, base: &Path) -> &[String] {
+    /// The names of the textures the levels of the game at `base` hold, its maps read in the
+    /// format `maps`, read when first asked for and when the game's folder has changed.
+    pub(crate) fn level_names(&mut self, base: &Path, maps: BspFormat) -> &[String] {
         let kept = self
             .level_names
             .take()
-            .filter(|(read_for, _)| read_for == base);
+            .filter(|((read_for, format), _)| read_for == base && *format == maps);
         let (_, names) = self.level_names.insert(kept.unwrap_or_else(|| {
-            let names = GameTextures::read(&Game::at(base))
+            let names = GameTextures::read(&Game::at(base, maps))
                 .names()
                 .map(str::to_owned)
                 .collect();
-            (base.to_path_buf(), names)
+            ((base.to_path_buf(), maps), names)
         }));
         names
     }
@@ -60,20 +63,36 @@ pub trait HasMap {
     /// `None` for one that cannot, such as the command line's.
     fn live_map(&mut self) -> Option<&mut Self::Live>;
 
-    /// Where the game's files are read from, for the game the project plays; nowhere for a
-    /// context with no game.
+    /// Where the game's files are read from, for the game the project plays, nowhere for a
+    /// context with no game; and the format and classes of that game's levels, with a game
+    /// running or none, as the command line's.
     fn game_folders(&mut self) -> GameFolders {
         let game = self.map_project().played_game();
-        self.live_map()
-            .map_or_default(|live| live.game_folders(game))
+        let folders = self
+            .live_map()
+            .map_or_default(|live| live.game_folders(game));
+        GameFolders {
+            maps: game.maps(),
+            roster: game.roster(),
+            ..folders
+        }
     }
+}
+
+/// What map editing reads of the game a project plays.
+pub trait MapGame: Copy {
+    /// The format of its maps: Hexen II's models have eight hulls (H2-10.1, H2-31.4).
+    fn maps(self) -> BspFormat;
+
+    /// Whose entity classes a level made for it is filled with (H2-30.6).
+    fn roster(self) -> Roster;
 }
 
 /// What map editing asks of the project a map belongs to. Everything is answered as owned
 /// data, so a command reads it and then takes the map.
 pub trait MapProject {
     /// The game a project plays, as the project and the game that runs its maps name it.
-    type Game: Copy;
+    type Game: MapGame;
 
     /// The game the project plays, whose files its maps read.
     fn played_game(&self) -> Self::Game;
@@ -138,4 +157,8 @@ pub struct GameFolders {
     pub base: Option<PathBuf>,
     /// The game folder the user chose, when one is.
     pub chosen: Option<PathBuf>,
+    /// The format of the game's maps: Hexen II's models have eight hulls (H2-10.1).
+    pub maps: BspFormat,
+    /// Whose entity classes a level made for the game is filled with (H2-30.2 to H2-30.6).
+    pub roster: Roster,
 }

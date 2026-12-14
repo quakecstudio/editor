@@ -62,6 +62,21 @@ compiles `progs.src` in its source directory when given no file (`QCC_main`).
   command runs in, with its name, so `quakec-ide build` run in `mymod` builds to `build/mymod/`.
   The project's reading itself never consults the working directory: a path with no name it is
   given is PRJ-1.4's `project` and `mod`.
+- **PRJ-1.8** The app, the command line and the MCP server read a bare project in the dialect they
+  are given (`--dialect`), and with none in the dialect its sources are guessed to be written in,
+  in place of PRJ-1.4's `vanilla`: `fteqcc` when a module of the project read in the vanilla
+  dialect has an error that is a sign of FTEQCC's QuakeC, an unknown escape (`E0103`), punctuation
+  (`E0105`) or directive (`E0108`) or an FTEQCC construct (`E0510`), or the FTEQCC dialect reports
+  fewer errors and warnings than the vanilla dialect's errors, and has fewer errors read in the
+  FTEQCC dialect, counting the errors of its file graph (PRJ-6) and the syntax errors of each of
+  its files in each dialect; `vanilla` otherwise, so a vanilla mod with an ordinary mistake that
+  FTEQCC forgives, such as a missing last `;`, stays vanilla. The guess is made once when the
+  project opens and kept as its files change. When the app asks for the games of a bare project
+  (PRJ-2.23) it asks its dialect with them, the guess chosen, and Save writes the answer into the
+  new `quakec.toml` as the project's `dialect` (PRJ-2.25).
+- **PRJ-1.9** A module read in the vanilla dialect that does not build, and that PRJ-1.8 would
+  guess is FTEQCC's, reports after its errors a warning with the code `dialect` that the project
+  may need `dialect = "fteqcc"` in its `quakec.toml`.
 
 ## PRJ-2 quakec.toml
 
@@ -238,6 +253,11 @@ command = "+hook"
 - **PRJ-2.24** `[project] game` is one of `quake`, `quakeworld` and `hexen2`: the game of each
   module that does not state its own (PRJ-2.21, PRJ-3.15). Any other value is an error that
   names the three. Replaces PRJ-2.20.
+- **PRJ-2.25** `project.state_games` given a dialect also writes it as the project's `dialect`
+  (PRJ-2.17): into the `[project]` table of the editor's text of `quakec.toml`, made when there
+  is none, or into a bare project's new `quakec.toml`, where it is written even when it is
+  `vanilla`. It removes each `[[module]]` table's own `dialect`, which would otherwise override
+  the answer (PRJ-2.17). Without one, the file's dialect is as PRJ-2.23 says.
 
 ## PRJ-3 Modules and output paths
 
@@ -285,12 +305,9 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
 - **PRJ-3.9** **Withdrawn** (L-182): it took a module's game from the project's `game` before
   anything else, so a project of Quake and QuakeWorld modules could not state each one's.
   Replaced by PRJ-3.15.
-- **PRJ-3.10** A built program whose header CRC names another game's system definitions than its
-  module's game (PRJ-3.15) is not played: Play, `project.test`, `scenario.run` and `vm.run`
-  refuse it with a message naming the program, both games and the two ways to agree them (build
-  with the game's system definitions, or name the program's game in `quakec.toml`), never
-  playing the base game's own program in its place. A CRC no game's definitions have is the
-  engine's to refuse (PROGS-15.8). Replaces PRJ-3.8.
+- **PRJ-3.10** **Withdrawn** (L-186): it left a program whose header CRC no game's definitions
+  have to the engine, whose refusal speaks of `progdefs.h` to a modder who wrote no code yet.
+  Replaced by PRJ-3.19.
 - **PRJ-3.11** Play and `project.test`'s scenarios play the program from the folder the
   project's `mod` names (PRJ-2.3), `build/<mod>/`, which the run root links as the game's folder
   (ADR-0008): a module's program built elsewhere, as its own `output` puts it, is copied there
@@ -347,6 +364,26 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
   for the rerelease's engine, else QuakeWorld when one is QuakeWorld's, else Quake. It answers
   the modules in the order declared. A `module` the project does not have is refused before
   anything builds, naming its modules. Replaces PRJ-3.12.
+- **PRJ-3.17** A `mod` named like another folder of the install played over, in any letter case
+  (a mission pack, `qw`, an add-on), is refused as the game's own folder is (PRJ-3.11), since the
+  mod's folder would take that folder's place on the search path; the message names the
+  install's folder and, when it is a game directory the project can be built on, says to write
+  `base` with its name (PRJ-2.14). A folder of the install that is the project's own folder, or
+  holds it, is not refused: the mod kept in the install is the mod played.
+- **PRJ-3.18** `project.export` takes the program of the module Play plays (the one exported
+  by name, else the one chosen, else the first) as Play plays it (PRJ-3.11): built in the mod's
+  folder, under its own name; built anywhere else, under the file name its game's server loads
+  first (QW-1.1), so whatever Play plays exports. Every other module's program keeps its own
+  file name, so a client program stays `csprogs.dat` and never takes the server's name.
+- **PRJ-3.19** A built program whose header CRC names another game's system definitions than its
+  module's game (PRJ-3.15) is not played: Play, `project.test`, `scenario.run` and `vm.run`
+  refuse it with a message naming the program, both games and the two ways to agree them (build
+  with the game's system definitions, or name the program's game in `quakec.toml`), never
+  playing the base game's own program in its place. A program whose CRC no game's definitions
+  have, as the empty QuakeWorld and Hexen II projects build (PRJ-2.24), is refused by the four
+  before the host starts, naming the game and its definitions file to put first in `progs.src`:
+  `defs.qc` for Quake and QuakeWorld, `global.hc` and `entity.hc` for Hexen II. A file that does
+  not read as a program is the engine's to refuse (PROGS-15). Replaces PRJ-3.10.
 
 ### Constants
 

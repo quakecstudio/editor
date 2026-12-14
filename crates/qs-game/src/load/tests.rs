@@ -313,7 +313,7 @@ fn the_save_directory_is_the_games_base_directory() {
     assert_eq!(pack.hexen2_save_dir("s0"), Path::new("/g/portals/s0"));
 }
 
-// spec H2-27.11: with no map given, Hexen II opens at its menu over demo1, with no level
+// spec H2-27.15: with no map given, Hexen II opens at its menu over demo1, with no level
 // running; Quake starts `start`; a map given is entered under either
 #[test]
 fn the_first_level_follows_the_game_and_the_map_given() {
@@ -330,6 +330,17 @@ fn the_first_level_follows_the_game_and_the_map_given() {
     assert_eq!(
         args(&["--definition", "hexen2", "keep1"]).first_level(),
         ("keep1", Opening::Level)
+    );
+}
+
+// spec H2-27.15: a headless Hexen II host, with no menu to pick a class from, starts demo1 as
+// a new game when no map is given
+#[test]
+fn a_headless_hexen2_host_with_no_map_starts_demo1() {
+    use super::Opening;
+    assert_eq!(
+        args(&["--definition", "hexen2", "--headless", "-bridge", "b.sock"]).first_level(),
+        ("demo1", Opening::Level)
     );
 }
 
@@ -763,4 +774,72 @@ fn each_game_searches_for_its_own_ent_file() {
     let found = files.external_entities(search, "maps/demo1.bsp", lump);
     assert_eq!(found.text, None, "QuakeWorld reads no .ent file");
     assert!(found.printed.is_empty(), "and tries none");
+}
+
+/// Loads `map` from the command line `words`, answering why it did not.
+fn load_error(words: &[&str], map: &str) -> String {
+    let args = args(words);
+    match args.load_map(
+        map,
+        None,
+        super::Start::New(super::Startup::Bare),
+        (None, None, super::Entry::default()),
+        None,
+    ) {
+        Ok(_) => String::from("loaded"),
+        Err(error) => error.to_string(),
+    }
+}
+
+// spec CLIENT-12.3: a search path that does not open says why in the game filesystem's own
+// words, never as the name of its error (L-187)
+#[test]
+fn a_search_path_that_does_not_open_says_why_in_words() {
+    let root = Root::new("h2-no-mission-pack");
+    root.write("data1/readme.txt", b"");
+    let base = text(&root.0);
+    let words = [
+        "-basedir",
+        &base,
+        "--definition",
+        "hexen2",
+        "--",
+        "-portals",
+    ];
+    let expected = Vfs::hexen2(StdFs, &args(&words).engine(), ".")
+        .unwrap_err()
+        .to_string();
+    let said = load_error(&words, "demo1");
+    assert!(said.contains(&expected), "{said}");
+    assert!(!said.contains("Hexen2("), "{said}");
+}
+
+// spec CLIENT-12.3: a file on none of the search path's folders names the folders searched, not
+// the host's -basedir option a modder in the IDE never set (L-188)
+#[test]
+fn a_file_the_search_path_lacks_names_the_folders_searched() {
+    let root = Root::new("no-palette");
+    root.write("id1/readme.txt", b"");
+    let base = text(&root.0);
+    let said = load_error(&["-basedir", &base], "start");
+    assert!(
+        said.contains("gfx/palette.lmp is in none of the folders"),
+        "{said}"
+    );
+    assert!(said.contains("id1"), "{said}");
+    assert!(!said.contains("--basedir"), "{said}");
+}
+
+// spec H2-8.11: a Hexen II host given two -game folders says it takes one
+#[test]
+fn a_hexen2_host_refuses_a_second_game_folder() {
+    let root = Root::new("h2-two-games");
+    root.write("data1/readme.txt", b"");
+    let base = text(&root.0);
+    let words = ["-basedir", &base, "-game", "portals", "-game", "mine"];
+    let said = load_error(&[&words[..], &["--definition", "hexen2"]].concat(), "demo1");
+    assert!(
+        said.contains("Hexen II takes one -game folder, not portals and mine"),
+        "{said}"
+    );
 }

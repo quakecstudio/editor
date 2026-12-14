@@ -30,7 +30,7 @@ use crate::preview::{GameStart, HasPreview, PreviewError};
 use crate::{Workbench, WorkbenchError};
 use qs_map::{Region, Surface, TexDef};
 use qs_map_edit::textures::{Game, GameTextures, find_wad, light_palette};
-use qs_map_edit::{EntityIndex, MapEditError, MapReport, MapSource};
+use qs_map_edit::{EntityIndex, MapEditError, MapGame as _, MapReport, MapSource};
 
 /// The id of `map.find_leaks`.
 pub const MAP_LEAKS: &str = "map.find_leaks";
@@ -83,12 +83,15 @@ impl<L: crate::Loader> Workbench<L> {
                 .map_err(WorkbenchError::RegionSeal)?;
         }
         let text = file.to_bytes();
-        let compiler = Compiler::default().with_dialect(COMPILE_DIALECT);
+        let maps = self.played_game().maps();
+        let compiler = Compiler::default()
+            .with_dialect(COMPILE_DIALECT)
+            .for_game(maps);
         let failed = |error| WorkbenchError::MapCompile { error };
         // The world's `_wad` or `wad`, split at `;` as the texture browser and ericw-tools read
         // it (MAP-6.3). The compiler takes one WAD: one found is passed as it is; several are
         // merged, the first texture of a name kept.
-        let game = game.map(Game::at);
+        let game = game.map(|base| Game::at(base, maps));
         let mut found: Vec<(PathBuf, Vec<u8>)> = Vec::new();
         let mut missing_wads = Vec::new();
         for raw in file.wad_paths(qs_map::Compiler::EricwTools) {
@@ -127,7 +130,7 @@ impl<L: crate::Loader> Workbench<L> {
             let edits = document.edits();
             let map = document.file().to_bytes();
             self.maps.keep_report(report.clone(), edits)?;
-            self.last_compile = Some(LastCompile::new(map, compiled.bsp.clone()));
+            self.last_compile = Some(LastCompile::new((map, maps), compiled.bsp.clone()));
         }
         Ok((compiled, report, path))
     }
@@ -729,6 +732,7 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayFromHere {
             }
         }
         let game = preview.game_base_path(workbench.played_game());
+        let format = workbench.played_game().maps();
         let (compiled, report, path) = workbench
             .compile_map(game.as_deref(), params.region.as_ref())
             .map_err(PreviewError::Build)?;
@@ -736,21 +740,23 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayFromHere {
         // tells light of each face and leaf (QBSP-15.54, QBSP-15.55).
         let sidecars = Sidecars::new(compiled.surfaces, compiled.leaves);
         // The game's palette colours what glass and a projected texture give (LIGHT-11.6).
-        let palette = light_palette(workbench.root(), game.as_deref());
+        let palette = light_palette(workbench.root(), (game.as_deref(), format));
         let extras = Extras {
             palette: palette.as_deref(),
             ..sidecars.extras()
         };
         let lit = Light::new(Sampling::Fast)
             .with_finish(Finish::Quick)
+            .for_game(format)
             .run_with(&compiled.bsp, extras)
             .map_err(|error| PreviewError::Build(WorkbenchError::MapLight { error }))?;
-        let bsp = Bsp::read(&lit.bsp, BspLoader::default()).map_err(|error| {
-            PreviewError::Build(WorkbenchError::MapEdit(MapEditError::Bsp {
-                path: path.clone(),
-                error,
-            }))
-        })?;
+        let bsp =
+            Bsp::read_format(&lit.bsp, BspLoader::default(), format, &[]).map_err(|error| {
+                PreviewError::Build(WorkbenchError::MapEdit(MapEditError::Bsp {
+                    path: path.clone(),
+                    error,
+                }))
+            })?;
         let built = preview.checked_build(workbench)?;
         let (project, mod_name) = (&built.project, &built.mod_name);
         let name = path
@@ -833,7 +839,7 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayFromHere {
             Some(portals) => preview.start_full_build(
                 name.clone(),
                 maps.join(format!("{name}.bsp")),
-                (compiled.bsp, portals, sidecars, palette),
+                (compiled.bsp, portals, sidecars, palette, format),
             ),
             None => preview.note(
                 "The map leaks: it plays with the fast compile, and its full compile waits for \

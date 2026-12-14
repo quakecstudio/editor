@@ -14,7 +14,7 @@ use qs_templates::{NEW_PROJECT, NewProjectParams, Template};
 use qs_workbench::Installs;
 use qs_workbench::export::{ExportParams, Exported, PROJECT_EXPORT};
 use qs_workbench::game_files::GameFiles;
-use qs_workbench::games::{STATE_GAMES, StateGamesParams};
+use qs_workbench::games::STATE_GAMES;
 use qs_workbench::tools::{CHOOSE_MODULE, ChooseModuleParams};
 use qs_workbench::{
     CHOOSE_GAME, ChooseGameParams, GAME, OPEN_PROJECT, OpenProjectParams, RecentProjects,
@@ -181,10 +181,10 @@ impl ProjectFeature {
     ) {
         self.game_question
             .follow(commands.session().context().workbench.root());
-        let Some(games) = self.game_question.show(ctx, theme) else {
+        let Some(answer) = self.game_question.show(ctx, theme) else {
             return;
         };
-        let written = serde_json::to_value(StateGamesParams { games })
+        let written = serde_json::to_value(answer)
             .map_err(|error| error.to_string())
             .and_then(|params| {
                 commands

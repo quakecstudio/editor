@@ -10,14 +10,15 @@
     reason = "test code: a failed unwrap, index or panic is a failed test"
 )]
 
-use crate::demos::Connection;
-use crate::load::load_failure;
+use crate::args::{Args, engine_style};
+use crate::demos::{Connection, Demos};
+use crate::load::{Acted, load_failure};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use qc_codegen::compile_module;
-use qc_edict::system::{SYSTEM_FIELDS, SYSTEM_GLOBALS};
+use qc_edict::system::{SYSTEM_FIELDS, SYSTEM_GLOBALS, SystemDefs};
 use qc_progs::Progs;
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::Etype;
@@ -1675,11 +1676,12 @@ fn floor_file(height: f32) -> Vec<u8> {
             mins: [-1000.0; 3],
             maxs: [1000.0; 3],
             origin: [0.0; 3],
-            headnode: [0; 4],
+            headnode: [0; 8],
             visleafs: 0,
             firstface: 0,
             numfaces: 0,
         }],
+        game: qs_bsp::BspFormat::Quake,
     }
     .to_bytes(BspFormat::Bsp29)
     .unwrap()
@@ -2034,7 +2036,7 @@ fn a_failed_spawn_stops_the_server_not_the_host() {
 // spec PHYS-13.14: with no server the host runs only the console's buffer: a `wait` holds the
 // rest to the next frame, which runs it with no server frame; `save` is refused; and the next
 // level, which has a server, is not paused by the failure before it
-// spec H2-27.11: `disconnect` and a start at the menu leave the host the same way
+// spec H2-27.15: `disconnect` and a start at the menu leave the host the same way
 #[test]
 fn with_no_server_only_the_console_runs() {
     let (mut host, _) = game();
@@ -2127,7 +2129,7 @@ fn with_no_server_the_level_commands_are_refused() {
 
 // spec PHYS-13.15: `map` takes the keys from the console and the menu, a level change does
 // not, and Hexen II's `load` does where Quake's does not
-// spec H2-27.11: Hexen II's `Host_Loadgame_f` removes the console or the menu
+// spec H2-27.15: Hexen II's `Host_Loadgame_f` removes the console or the menu
 #[test]
 fn map_takes_the_keys_from_the_console() {
     let (mut host, _) = game();
@@ -2645,4 +2647,109 @@ fn stuffed_text_runs_in_each_local_players_console() {
         game.world().client_name(player.loopback.id()),
         Some(b"second".to_vec())
     );
+}
+
+// spec CLIENT-12.1: a level that does not load prints id's "Couldn't spawn server" line and the
+// reason to the console and the bridge
+// spec CLIENT-12.2: the host stays on the level it was on
+#[test]
+fn a_level_that_does_not_load_says_so_and_stays() {
+    let root = std::env::temp_dir().join(format!("qs-game-nomap-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("id1")).unwrap();
+    let line = ["quakec-engine", "-basedir", root.to_str().unwrap()].map(str::to_owned);
+    let args = <Args as clap::Parser>::try_parse_from(engine_style(line)).unwrap();
+    let (mut game, _session) = game();
+    game.take_events();
+    let level = NextLevel {
+        map: "nosuchmap".to_owned(),
+        carried: None,
+        host: game.world().host_state(),
+        connection: Connection::New,
+        spot: None,
+        arrival: None,
+    };
+    let mut demos = Demos::new();
+    let mut client = qs_client::Client::new(qs_client::MissionPacks::Standard);
+    let acted = args.act(
+        &mut game,
+        HostAction::Level(level),
+        (&mut demos, &mut client),
+    );
+    let _gone = std::fs::remove_dir_all(&root);
+    assert!(matches!(acted, Acted::Stay));
+    let lines: Vec<String> = game
+        .take_events()
+        .into_iter()
+        .filter(|(method, _)| *method == "console/line")
+        .map(|(_, params)| params["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        lines.first().map(String::as_str),
+        Some("Couldn't spawn server maps/nosuchmap.bsp")
+    );
+    assert!(
+        lines
+            .get(1)
+            .is_some_and(|reason| reason.contains("is in none of the folders")),
+        "{lines:?}"
+    );
+}
+
+// spec BRIDGE-3.7: under Quake what the server sends the player's console goes over the bridge
+// as console/line, and nothing else the client reads does
+#[test]
+fn what_the_server_prints_for_the_player_reaches_the_bridge() {
+    let (mut game, _session) = game();
+    game.take_events();
+    game.bridge_prints(&[
+        qs_client::Event::Print(b"Dune entered the game\n".to_vec()),
+        qs_client::Event::WriteConfiguration,
+    ]);
+    let lines: Vec<Value> = game
+        .take_events()
+        .into_iter()
+        .map(|(method, params)| json!([method, params["text"]]))
+        .collect();
+    assert_eq!(lines, [json!(["console/line", "Dune entered the game"])]);
+    assert!(
+        game.take_printed().is_empty(),
+        "the screen's console prints it already"
+    );
+}
+
+/// Every model a brush's, for a QuakeWorld client signing on to the floor.
+pub(crate) struct Brushes;
+
+impl qs_client::Models for Brushes {
+    fn describe(&mut self, _name: &str) -> Option<qs_client::ModelInfo> {
+        Some(qs_client::ModelInfo::brush())
+    }
+
+    fn load(&mut self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// The progs of QuakeWorld's system definitions, a `worldspawn` that precaches the player's
+/// model and an empty function for every other entry point.
+pub(crate) fn quake_world_progs() -> Vec<u8> {
+    let defs = SystemDefs::of(qc_progs::Definitions::QuakeWorld);
+    let mut bodies = "string(string s) precache_model = #20;\n\
+                      void() worldspawn = { precache_model(\"progs/player.mdl\"); };\n"
+        .to_owned();
+    for var in defs.globals() {
+        if var.etype == Etype::Function && var.name != "worldspawn" {
+            writeln!(bodies, "void() {} = {{}};", var.name).unwrap();
+        }
+    }
+    let files = [("defs.qc", defs.defs_source()), ("bodies.qc", bodies)];
+    let names = files.each_ref().map(|(name, _)| (*name).to_owned());
+    let mut db = Db::new();
+    let mut input = ModuleInput::default();
+    for (i, (name, text)) in files.into_iter().enumerate() {
+        db.set_file(FileId::new(i), PathBuf::from(name), text.into_bytes());
+        input.compiled.push(FileId::new(i));
+    }
+    let compiled = compile_module(&mut db, &input, |id| names[id.index()].clone()).unwrap();
+    qc_progs::write(&compiled.progs).unwrap()
 }

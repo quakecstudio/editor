@@ -586,7 +586,7 @@ fn the_host_states_a_modules_game() {
     use qc_progs::Game;
     let quakeworld = [("progs".to_owned(), Game::QuakeWorld)];
     let mut bare = one("");
-    let (file, text) = bare.stating_games(&quakeworld).unwrap();
+    let (file, text) = bare.stating_games(&quakeworld, None).unwrap();
     assert_eq!(file, path("quakec.toml"));
     assert!(text.contains("name = \"progs\""), "{text}");
     assert!(text.contains("game = \"quakeworld\""), "{text}");
@@ -600,15 +600,120 @@ fn the_host_states_a_modules_game() {
     host.set_overlay(&path("quakec.toml"), edited.as_bytes())
         .unwrap();
     let (file, text) = host
-        .stating_games(&[("ssqc".to_owned(), Game::Hexen2)])
+        .stating_games(&[("ssqc".to_owned(), Game::Hexen2)], None)
         .unwrap();
     assert_eq!(file, path("quakec.toml"));
     assert_eq!(text, format!("{edited}game = \"hexen2\"\n"));
-    let error = host.stating_games(&quakeworld).unwrap_err();
+    let error = host.stating_games(&quakeworld, None).unwrap_err();
     assert!(matches!(error, StateGamesError::Games(_)), "{error:?}");
 
     let mut none = AnalysisHost::new(MemoryLoader::new(), Config::default());
-    let error = none.stating_games(&quakeworld).unwrap_err();
+    let error = none.stating_games(&quakeworld, None).unwrap_err();
     assert!(matches!(error, StateGamesError::NoProject), "{error:?}");
     assert_eq!(error.to_string(), "no project is open");
+}
+
+/// The dialects the open project's modules are read in.
+fn dialects(host: &mut AnalysisHost<MemoryLoader>) -> Vec<qc_syntax::Dialect> {
+    host.project_modules()
+        .into_iter()
+        .map(|module| module.dialect)
+        .collect()
+}
+
+/// FTEQCC's QuakeC: a directive, punctuation and a keyword the vanilla dialect refuses.
+const FTEQCC_SOURCE: &str = "#pragma noref 1\nfloat a, b;\n\
+                             void() f = { local float i; for (i = 0; i < 3; i++) a = b ? a : b; };\n";
+
+// spec PRJ-1.8: a project with no quakec.toml and no dialect given is read in FTEQCC's dialect
+// when its sources have fewer errors in it, and in the vanilla dialect otherwise
+#[test]
+fn a_bare_project_is_read_in_the_dialect_its_sources_use() {
+    use qc_project::Dialect;
+    let mut fteqcc = one(FTEQCC_SOURCE);
+    assert_eq!(fteqcc.guessed_dialect(), Some(Dialect::Fteqcc));
+    assert_eq!(dialects(&mut fteqcc), [qc_syntax::Dialect::Fteqcc]);
+
+    let mut vanilla = one("float a;\nvoid() f = { a = 1; };\n");
+    assert_eq!(vanilla.guessed_dialect(), Some(Dialect::Vanilla));
+    assert_eq!(dialects(&mut vanilla), [qc_syntax::Dialect::Vanilla]);
+
+    // An error both dialects have is no reason to read it as FTEQCC's.
+    let broken = one("float a\n");
+    assert_eq!(broken.guessed_dialect(), Some(Dialect::Vanilla));
+}
+
+// spec PRJ-1.8: a dialect given, or a quakec.toml, is read as it says, with no guess
+#[test]
+fn a_dialect_given_is_not_guessed() {
+    use qc_project::Dialect;
+    let mut given = host(&ProjectSpec {
+        files: &[("a.qc", FTEQCC_SOURCE)],
+        dialect: Some(Dialect::Vanilla),
+        ..ProjectSpec::default()
+    });
+    assert_eq!(given.guessed_dialect(), None);
+    assert_eq!(dialects(&mut given), [qc_syntax::Dialect::Vanilla]);
+
+    let mut manifest = host(&ProjectSpec {
+        files: &[("a.qc", FTEQCC_SOURCE)],
+        extra: &[(
+            "quakec.toml",
+            "[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
+        )],
+        ..ProjectSpec::default()
+    });
+    assert_eq!(manifest.guessed_dialect(), None);
+    assert_eq!(dialects(&mut manifest), [qc_syntax::Dialect::Vanilla]);
+
+    // A project opened again with a quakec.toml the editor holds, then closed: read as it says,
+    // then guessed, never with the vanilla dialect it was read in kept as a guess.
+    let mut held = one(FTEQCC_SOURCE);
+    held.set_overlay(
+        &path("quakec.toml"),
+        b"[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
+    )
+    .unwrap();
+    held.open(&path("")).unwrap();
+    assert_eq!(held.guessed_dialect(), None);
+    assert_eq!(dialects(&mut held), [qc_syntax::Dialect::Vanilla]);
+    held.remove_overlay(&path("quakec.toml")).unwrap();
+    assert_eq!(held.guessed_dialect(), Some(Dialect::Fteqcc));
+    assert_eq!(dialects(&mut held), [qc_syntax::Dialect::Fteqcc]);
+}
+
+// spec PRJ-1.9: a module read in the vanilla dialect whose files read better in FTEQCC's names
+// FTEQCC's as the dialect it needs; one that reads as well in the vanilla dialect, or is read in
+// another, names none
+#[test]
+fn a_vanilla_module_written_in_fteqcc_names_the_dialect_it_needs() {
+    use qc_project::Dialect;
+    let toml = [(
+        "quakec.toml",
+        "[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
+    )];
+    let mut fteqcc = host(&ProjectSpec {
+        files: &[("a.qc", FTEQCC_SOURCE)],
+        extra: &toml,
+        ..ProjectSpec::default()
+    });
+    assert_eq!(fteqcc.needed_dialect("ssqc"), Some(Dialect::Fteqcc));
+    assert_eq!(fteqcc.needed_dialect("other"), None);
+
+    let mut vanilla = host(&ProjectSpec {
+        files: &[("a.qc", "float a\n")],
+        extra: &toml,
+        ..ProjectSpec::default()
+    });
+    assert_eq!(vanilla.needed_dialect("ssqc"), None);
+
+    let mut stated = host(&ProjectSpec {
+        files: &[("a.qc", FTEQCC_SOURCE)],
+        extra: &[(
+            "quakec.toml",
+            "[project]\ndialect = \"fteqcc\"\n\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
+        )],
+        ..ProjectSpec::default()
+    });
+    assert_eq!(stated.needed_dialect("ssqc"), None);
 }

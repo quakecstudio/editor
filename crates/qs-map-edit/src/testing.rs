@@ -6,7 +6,8 @@
 #![expect(
     clippy::unwrap_used,
     clippy::indexing_slicing,
-    reason = "test code: a failed unwrap or index is a failed test"
+    clippy::arithmetic_side_effects,
+    reason = "test code: a failed unwrap, index or offset is a failed test"
 )]
 
 use std::path::{Path, PathBuf};
@@ -16,9 +17,12 @@ use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_wad::write::WadBuilder;
 use serde_json::json;
 
+use qs_bsp::BspFormat;
+use qs_map_gen::Roster;
+
 use super::{
     ClassInfo, EntityCheck, EntityProblem, GameFolders, HasMap, LiveChange, LiveMap, MapDocument,
-    MapProject, MapStore, register_map_edit, register_map_game,
+    MapGame, MapProject, MapStore, register_map_edit, register_map_game,
 };
 
 /// A map store with a project and, when a test gives it one, a game.
@@ -98,10 +102,28 @@ impl HasMap for MapContext {
     }
 }
 
-/// A project that is what a test says: its folder, its classes, the keys its code fires
-/// entities by and its check of a map's entities.
+/// The game a test's project plays: its maps' format and its levels' classes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TestPlayed {
+    pub maps: BspFormat,
+    pub roster: Roster,
+}
+
+impl MapGame for TestPlayed {
+    fn maps(self) -> BspFormat {
+        self.maps
+    }
+
+    fn roster(self) -> Roster {
+        self.roster
+    }
+}
+
+/// A project that is what a test says: the game it plays, its folder, its classes, the keys
+/// its code fires entities by and its check of a map's entities.
 #[derive(Default)]
 pub struct TestProject {
+    pub game: TestPlayed,
     pub root: Option<PathBuf>,
     pub classes: Vec<ClassInfo>,
     pub targeting: Vec<String>,
@@ -109,9 +131,11 @@ pub struct TestProject {
 }
 
 impl MapProject for TestProject {
-    type Game = ();
+    type Game = TestPlayed;
 
-    fn played_game(&self) {}
+    fn played_game(&self) -> TestPlayed {
+        self.game
+    }
 
     fn project_root(&self) -> Option<PathBuf> {
         self.root.clone()
@@ -148,7 +172,7 @@ pub struct TestGame {
 }
 
 impl LiveMap for TestGame {
-    type Game = ();
+    type Game = TestPlayed;
 
     fn plays_in_step(&self, map: &Path) -> bool {
         self.playing.as_deref() == Some(map)
@@ -162,7 +186,7 @@ impl LiveMap for TestGame {
         self.reread.push(map.to_path_buf());
     }
 
-    fn game_folders(&self, (): ()) -> GameFolders {
+    fn game_folders(&self, _: TestPlayed) -> GameFolders {
         self.folders.clone()
     }
 }
@@ -263,6 +287,31 @@ pub fn level_bsp(textures: &[&str]) -> Vec<u8> {
         .compile(&file.to_bytes(), Some(&wad.to_bytes().unwrap()))
         .unwrap()
         .bsp
+}
+
+/// [`level_bsp`] as Hexen II's maps hold it: each model 80 bytes, its eight head nodes the
+/// four of Quake's and four more of 0 (H2-10.1). The widened model lump is put at the end of
+/// the file and the header points at it.
+pub fn hexen2_level_bsp(textures: &[&str]) -> Vec<u8> {
+    let mut bytes = level_bsp(textures);
+    // `LUMP_MODELS`, the 15th lump of the table after the version (BSP-1.1).
+    let entry = 4 + 14 * 8;
+    let word = |bytes: &[u8], at: usize| {
+        usize::try_from(i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())).unwrap()
+    };
+    let (offset, length) = (word(&bytes, entry), word(&bytes, entry + 4));
+    let mut widened = Vec::new();
+    for model in bytes[offset..offset + length].chunks(64) {
+        widened.extend_from_slice(&model[..52]);
+        widened.extend_from_slice(&[0; 16]);
+        widened.extend_from_slice(&model[52..]);
+    }
+    let at = i32::try_from(bytes.len()).unwrap();
+    let len = i32::try_from(widened.len()).unwrap();
+    bytes[entry..entry + 4].copy_from_slice(&at.to_le_bytes());
+    bytes[entry + 4..entry + 8].copy_from_slice(&len.to_le_bytes());
+    bytes.extend_from_slice(&widened);
+    bytes
 }
 
 /// Whether the room has its +y wall.

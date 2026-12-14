@@ -795,16 +795,18 @@ impl<L: crate::Loader> Workbench<L> {
     fn budget_job(&mut self) -> Result<BudgetJob, WorkbenchError> {
         let document = self.map().ok_or(WorkbenchError::NoMap)?;
         let (lumps, format) = match document.source() {
-            MapSource::Bsp(bytes) => match Bsp::read(bytes, BspLoader::default()) {
-                Ok(bsp) => {
-                    let (mut counts, format) = MapBudget::bsp_lumps(&bsp);
-                    // The entities as the editor holds them, which the spawn reads too.
-                    counts.entities = document.file().entities.len();
-                    counts.entity_text = document.file().to_bytes().len().saturating_add(1);
-                    (Ok((counts, LumpSource::Bsp)), Some(format))
+            MapSource::Bsp(bytes) => {
+                match Bsp::read_format(bytes, BspLoader::default(), document.maps(), &[]) {
+                    Ok(bsp) => {
+                        let (mut counts, format) = MapBudget::bsp_lumps(&bsp);
+                        // The entities as the editor holds them, which the spawn reads too.
+                        counts.entities = document.file().entities.len();
+                        counts.entity_text = document.file().to_bytes().len().saturating_add(1);
+                        (Ok((counts, LumpSource::Bsp)), Some(format))
+                    }
+                    Err(error) => (Err(Unmeasured::Unreadable(error)), None),
                 }
-                Err(error) => (Err(Unmeasured::Unreadable(error)), None),
-            },
+            }
             MapSource::Map => match document.report() {
                 Some(report) => (Ok((report.lumps, LumpSource::Compile)), Some(report.format)),
                 None => (Err(Unmeasured::NotCompiled), None),

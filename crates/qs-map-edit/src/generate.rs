@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use qs_bsp::{Bsp, BspLoader};
+use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_commands::{Command, Outcome, Precondition};
 use qs_map_gen::playable::{Ground, Moves, Skill, Trap};
 use qs_map_gen::{Classes, Level, LevelForm, LockKind, Request, Size};
@@ -199,28 +199,31 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
         let name = path
             .file_stem()
             .map_or_default(|stem| stem.to_string_lossy().into_owned());
-        let base = context.game_folders().base.ok_or(MapEditError::NoGame)?;
-        let textures = context.map_store().level_names(&base).to_vec();
+        let folders = context.game_folders();
+        let base = folders.base.ok_or(MapEditError::NoGame)?;
+        let textures = context
+            .map_store()
+            .level_names(&base, folders.maps)
+            .to_vec();
+        let roster = folders.roster;
         let project = context.map_project();
         // Every game's code defines the world: a project that does not is one whose classes
-        // cannot be read, such as the command line's, and id's are taken to be there. One
-        // that does gets only what it defines, which may be none of them.
-        let classes = if project.entity_class(WORLD_CLASSNAME).is_some() {
-            Classes::Named(
-                Classes::wanted()
-                    .filter(|classname| project.entity_class(classname).is_some())
-                    .map(str::to_owned)
-                    .collect::<BTreeSet<String>>(),
-            )
-        } else {
-            Classes::Any
-        };
-        let (seed, level) = checked_level(seed, |seed| {
+        // cannot be read, such as the command line's, and the played game's own are taken to
+        // be there. One that does gets only what it defines, which may be none of them.
+        let defines_world = project.entity_class(WORLD_CLASSNAME).is_some();
+        let classes = Classes::Named(
+            Classes::wanted(roster)
+                .filter(|classname| !defines_world || project.entity_class(classname).is_some())
+                .map(str::to_owned)
+                .collect::<BTreeSet<String>>(),
+        );
+        let (seed, level) = checked_level((seed, folders.maps), |seed| {
             Request {
                 seed,
                 size: size.into(),
                 textures: &textures,
                 classes: &classes,
+                roster,
                 name: &name,
             }
             .generate()
@@ -266,9 +269,10 @@ const SEEDS_TRIED: u64 = 8;
 
 /// The first level `make` makes from `seed` or a seed after it, at most [`SEEDS_TRIED`], in which
 /// the playability check (L-77) with the generator's moves finds no trap between its first room
-/// and its exit, compiled as `qs-map-bsp` compiles it; and its seed.
+/// and its exit, compiled as `qs-map-bsp` compiles it for the game whose maps are of the format
+/// `maps` (H2-31.4); and its seed.
 fn checked_level(
-    seed: u64,
+    (seed, maps): (u64, BspFormat),
     mut make: impl FnMut(u64) -> Result<Level, MapEditError>,
 ) -> Result<(u64, Level), MapEditError> {
     let mut last = Trap::NoExit;
@@ -276,9 +280,10 @@ fn checked_level(
         let at = seed.wrapping_add(tried);
         let level = make(at)?;
         let compiled = qs_map_bsp::Compiler::default()
+            .for_game(maps)
             .compile(&level.map.to_bytes(), None)
             .map_err(|error| MapEditError::LevelCompile { error })?;
-        let bsp = Bsp::read(&compiled.bsp, BspLoader::default())
+        let bsp = Bsp::read_format(&compiled.bsp, BspLoader::default(), maps, &[])
             .map_err(|error| MapEditError::LevelBsp { error })?;
         let ground = Ground::new(&bsp, Moves::Generator, Skill::Normal)
             .map_err(|error| MapEditError::LevelUnchecked { error })?;

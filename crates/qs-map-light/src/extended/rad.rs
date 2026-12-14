@@ -147,7 +147,8 @@ impl Light {
         if self.dialect == Dialect::Id {
             return Ok(None);
         }
-        let read = Bsp::read(bsp, BspLoader::FitzQuake).map_err(|_| LightError::Format)?;
+        let read = Bsp::read_format(bsp, BspLoader::FitzQuake, self.game, &[])
+            .map_err(|_| LightError::Format)?;
         let dicts =
             Parser::new(read.entity_lump, EntityText::EntityLump).entities(&mut Vec::new())?;
         let world = dicts.first().ok_or(LightError::NoWorldspawn)?;

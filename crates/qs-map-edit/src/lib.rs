@@ -19,7 +19,7 @@ use qs_commands::params::ValueSource;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use qs_bsp::{Bsp, BspLoader, ent_file_names};
+use qs_bsp::{Bsp, BspFormat, BspLoader, ent_file_names};
 use qs_commands::{BoxError, Command, Outcome, Precondition, RegisterError, Registry, UndoStep};
 use qs_map::{Entity, Item, MapFile};
 
@@ -83,7 +83,9 @@ pub use review::{
     MapHunkNumber, MapHunksParams,
 };
 pub use shapes::{ArchWall, BrushShapeParams, Circle, Climb, MAP_BRUSH_SHAPE, ShapeSpec};
-pub use store::{EntityCheck, EntityProblem, GameFolders, HasMap, LiveMap, MapProject, MapStore};
+pub use store::{
+    EntityCheck, EntityProblem, GameFolders, HasMap, LiveMap, MapGame, MapProject, MapStore,
+};
 pub use survey::{
     Bounds, BrushInfo, BrushesListed, BrushesParams, Counted, MapSummary, SummaryParams,
 };
@@ -262,6 +264,8 @@ pub struct MapDocument {
     /// The map as its review began, while the edits since wait to be accepted or rejected
     /// (P6-21).
     staged: Option<MapFile>,
+    /// The format a BSP it was opened from is read in: the played game's (H2-31.4).
+    maps: BspFormat,
 }
 
 /// What a file held, as a hash of its bytes, to tell when another program changed it.
@@ -289,9 +293,9 @@ struct MapRead {
 }
 
 impl MapRead {
-    /// The map at `path`: a `.map`, or a BSP's entities, from the `.ent` beside it the engine
-    /// reads in place of the lump (BSP-19.1), else the lump.
-    fn of(path: &Path) -> Result<Self, MapEditError> {
+    /// The map at `path`: a `.map`, or the entities of a BSP of the format `maps`, from the
+    /// `.ent` beside it the engine reads in place of the lump (BSP-19.1), else the lump.
+    fn of(path: &Path, maps: BspFormat) -> Result<Self, MapEditError> {
         let bytes = std::fs::read(path).map_err(|_| MapEditError::NoFile {
             path: path.to_path_buf(),
         })?;
@@ -300,9 +304,11 @@ impl MapRead {
             .is_some_and(|e| e.eq_ignore_ascii_case(BSP_EXTENSION));
         let (source, text, origin, disk) = if is_bsp {
             let bsp =
-                Bsp::read(&bytes, BspLoader::default()).map_err(|error| MapEditError::Bsp {
-                    path: path.to_path_buf(),
-                    error,
+                Bsp::read_format(&bytes, BspLoader::default(), maps, &[]).map_err(|error| {
+                    MapEditError::Bsp {
+                        path: path.to_path_buf(),
+                        error,
+                    }
                 })?;
             let ent = ent_files(path, bsp.entity_lump)
                 .into_iter()
@@ -442,13 +448,20 @@ impl MapDocument {
         self.unsaved
     }
 
+    /// The format the BSP it was opened from is read in, the played game's when it was opened
+    /// (H2-31.4).
+    #[must_use]
+    pub const fn maps(&self) -> BspFormat {
+        self.maps
+    }
+
     /// The `.ent` the engine reads in place of a BSP's entity lump, the first of its names
     /// beside the BSP (BSP-19.1); `None` for a `.map`.
     fn ent_override(&self) -> Option<PathBuf> {
         let MapSource::Bsp(bytes) = &self.source else {
             return None;
         };
-        let bsp = Bsp::read(bytes, BspLoader::default()).ok()?;
+        let bsp = Bsp::read_format(bytes, BspLoader::default(), self.maps, &[]).ok()?;
         ent_files(&self.path, bsp.entity_lump)
             .into_iter()
             .find(|path| path.is_file())
@@ -724,19 +737,20 @@ impl MapStore {
         self.document.as_ref()
     }
 
-    /// Opens the `.map` at `path`, or a `.bsp`'s entity lump, in the map view.
+    /// Opens the `.map` at `path`, or the entity lump of a `.bsp` of the format `maps`, the
+    /// played game's (H2-31.4), in the map view.
     ///
     /// # Errors
     ///
     /// [`MapEditError::NoFile`] when it cannot be read, [`MapEditError::Bsp`] for a BSP
     /// that does not load and [`MapEditError::Map`] for entities that do not parse.
-    pub fn open_map(&mut self, path: &Path) -> Result<&MapDocument, MapEditError> {
+    pub fn open_map(&mut self, path: &Path, maps: BspFormat) -> Result<&MapDocument, MapEditError> {
         let MapRead {
             source,
             file,
             origin,
             disk,
-        } = MapRead::of(path)?;
+        } = MapRead::of(path, maps)?;
         let stamped = self
             .document
             .as_ref()
@@ -759,6 +773,7 @@ impl MapStore {
             conflict: None,
             report: None,
             staged: None,
+            maps,
         }))
     }
 
@@ -1072,7 +1087,8 @@ impl<C: HasMap + 'static> Command<C> for MapOpen {
         context: &mut C,
         params: MapOpenParams,
     ) -> Result<Outcome<MapOpened, C>, MapEditError> {
-        let document = context.map_store().open_map(&params.path)?;
+        let maps = context.game_folders().maps;
+        let document = context.map_store().open_map(&params.path, maps)?;
         Ok(Outcome::outside_history(MapOpened {
             path: document.path.clone(),
             entities: document.file.entities.len(),
@@ -1175,7 +1191,8 @@ pub(crate) fn write_new_map<C: HasMap>(
     };
     std::io::Write::write_all(&mut made, &file.to_bytes()).map_err(saved)?;
     drop(made);
-    let document = context.map_store().open_map(&path)?;
+    let maps = context.game_folders().maps;
+    let document = context.map_store().open_map(&path, maps)?;
     Ok(MapOpened {
         path: document.path.clone(),
         entities: document.file.entities.len(),

@@ -83,7 +83,8 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
         .map_err(|e| format!("{name}: {e:?}"))?
         .map(LoadedFile::into_bytes)
         .ok_or_else(|| format!("{name} is not on the game's search path"))?;
-    let models = brush_models(&map_bsp).map_err(|e| format!("{name}: {e}"))?;
+    let models =
+        brush_models(&map_bsp, qs_bsp::BspFormat::Quake).map_err(|e| format!("{name}: {e}"))?;
     let spec = LaunchSpec {
         host,
         run_root,

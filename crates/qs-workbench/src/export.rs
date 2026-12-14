@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::games::GameName;
 use crate::mod_files::{BINDLIST, DESCRIPT_ION, ModFileTexts};
-use crate::preview::{HasPreview, Installs};
+use crate::preview::{HasPreview, Installs, placed_program};
 use crate::{Workbench, WorkbenchError};
 
 /// The id of `project.export`.
@@ -127,8 +127,6 @@ pub enum ExportError {
     Workbench(WorkbenchError),
     /// These modules have errors, so they have no program to export.
     NotBuilt(Vec<String>),
-    /// A module's program is not in `build/<mod>/`.
-    OutsideBuild(PathBuf),
     /// A file of the export is id's game data.
     IdData {
         /// The project's file.
@@ -157,11 +155,6 @@ impl fmt::Display for ExportError {
                 f,
                 "the project does not build, so there is nothing to export: {} has errors",
                 modules.join(", ")
-            ),
-            Self::OutsideBuild(path) => write!(
-                f,
-                "{} is not in the project's build/<mod>/ folder, so it is not exported",
-                path.display()
             ),
             Self::IdData { file, is } => write!(
                 f,
@@ -205,7 +198,8 @@ impl<L: qc_project::Loader> Workbench<L> {
         }
         // PRJ-3.16: the modules exported, built alone, so an alternative left out neither
         // writes over their programs nor stops the export.
-        let modules = self.exported_modules(params.module.as_deref());
+        let exported = self.exported_modules(params.module.as_deref());
+        let modules: Vec<String> = exported.iter().map(|(module, _)| module.clone()).collect();
         let built = self
             .build_where(|name| modules.iter().any(|module| module == name))
             .map_err(ExportError::Workbench)?;
@@ -229,20 +223,16 @@ impl<L: qc_project::Loader> Workbench<L> {
             .project_mod()
             .map(str::to_owned)
             .ok_or(ExportError::Workbench(WorkbenchError::NoProject))?;
+        // PRJ-3.18: the program Play plays under the name it plays it by in the mod's folder,
+        // each other under its own.
         let mut programs = Vec::new();
         for module in &built {
-            module
-                .output
-                .parent()
-                .filter(|folder| folder.parent() == Some(build.as_path()))
-                .ok_or_else(|| ExportError::OutsideBuild(module.output.clone()))?;
-            let file = module
-                .output
-                .file_name()
-                .and_then(|name| name.to_str())
-                .ok_or_else(|| ExportError::OutsideBuild(module.output.clone()))?;
+            let name = exported
+                .iter()
+                .find(|(exported, _)| *exported == module.name)
+                .map_or_else(String::new, |(_, name)| name.to_string_lossy().into_owned());
             programs.push(Piece {
-                name: file.to_owned(),
+                name,
                 data: read(&module.output)?,
                 from: module.output.clone(),
             });
@@ -328,23 +318,47 @@ impl<L: qc_project::Loader> Workbench<L> {
         })
     }
 
-    /// The modules `project.export` takes, in the order declared: of modules whose programs
-    /// have the same file name, the one called `named`, else the one chosen for Play while the
-    /// project has it, else the first (PRJ-3.16).
-    fn exported_modules(&mut self, named: Option<&str>) -> Vec<String> {
-        let preferred = named.map(str::to_owned).or_else(|| self.played_module());
+    /// The modules `project.export` takes, in the order declared, each with the file name its
+    /// program is exported under: the module Play plays, the one called `named`, else the one
+    /// chosen for Play while the project has it, else the first, under the name Play plays it
+    /// by (PRJ-3.18), each other under its own. Of modules whose programs have the same file
+    /// name, the one Play plays is taken, else the first (PRJ-3.16).
+    fn exported_modules(&mut self, named: Option<&str>) -> Vec<(String, std::ffi::OsString)> {
+        let root = self.root().map_or_default(Path::to_path_buf);
+        let mod_name = self.host.project_mod().unwrap_or_default().to_owned();
+        let preferred = named
+            .map(str::to_owned)
+            .or_else(|| self.played_module())
+            .or_else(|| self.module_names().into_iter().next());
+        let outputs: Vec<(String, PathBuf)> = self
+            .host
+            .project_modules()
+            .iter()
+            .map(|module| (module.name.to_owned(), module.output.to_path_buf()))
+            .collect();
         let mut taken: Vec<(usize, std::ffi::OsString, String)> = Vec::new();
-        for (index, module) in self.host.project_modules().iter().enumerate() {
-            let file = module.output.file_name().unwrap_or_default().to_owned();
-            let preferred = preferred.as_deref() == Some(module.name);
-            match taken.iter_mut().find(|(_, name, _)| *name == file) {
-                None => taken.push((index, file, module.name.to_owned())),
-                Some(slot) if preferred => *slot = (index, file, module.name.to_owned()),
+        for (index, (name, output)) in outputs.iter().enumerate() {
+            let preferred = preferred.as_deref() == Some(name.as_str());
+            let file = if preferred {
+                let game = self.module_game(name);
+                placed_program(&root, &mod_name, output, game)
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_owned()
+            } else {
+                output.file_name().unwrap_or_default().to_owned()
+            };
+            match taken.iter_mut().find(|(_, taken, _)| *taken == file) {
+                None => taken.push((index, file, name.clone())),
+                Some(slot) if preferred => *slot = (index, file, name.clone()),
                 Some(_) => {}
             }
         }
         taken.sort_by_key(|(index, _, _)| *index);
-        taken.into_iter().map(|(_, _, name)| name).collect()
+        taken
+            .into_iter()
+            .map(|(_, file, name)| (name, file))
+            .collect()
     }
 }
 

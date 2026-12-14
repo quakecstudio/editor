@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Role, Sense, Stroke, Ui, WidgetInfo};
 use eframe::egui_wgpu::RenderState;
+use qs_bsp::BspFormat;
 use qs_layout::{
     Along, CameraSpeed, Direction, KeepViewParams, Layout, MapCamera, MapCameraParams, MapFov,
     MapGrid, MapLook, MapLooks, MapPanes, MapShading, MapViews, ORBIT_STEP, PAN_STEP, ViewKey, Way,
@@ -869,7 +870,7 @@ impl MapEditor {
         ui: &mut Ui,
         theme: &Theme,
         document: &MapDocument,
-        (settings, state): (&Layout, Option<&RenderState>),
+        (settings, state, played): (&Layout, Option<&RenderState>, BspFormat),
     ) -> Vec<MapAction> {
         let (layout, shading) = (settings.map_panes, settings.map_shading);
         self.tools.grid = settings.map_grid;
@@ -894,7 +895,12 @@ impl MapEditor {
             .min(full.height() - MIN_VIEW_HEIGHT);
         let (view, below) = full.split_top_bottom_at_y(full.bottom() - height);
         let mut view_ui = ui.new_child(egui::UiBuilder::new().max_rect(view));
-        actions.extend(self.view(&mut view_ui, theme, document, (layout, shading, state)));
+        actions.extend(self.view(
+            &mut view_ui,
+            theme,
+            document,
+            (layout, shading, state, played),
+        ));
         let mut browser_ui = ui.new_child(egui::UiBuilder::new().max_rect(below));
         self.issues.follow(document.edits());
         self.logic.follow(document.edits());
@@ -1115,7 +1121,7 @@ impl MapEditor {
         ui: &mut Ui,
         theme: &Theme,
         document: &MapDocument,
-        (layout, shading, state): (MapPanes, MapShading, Option<&RenderState>),
+        (layout, shading, state, played): (MapPanes, MapShading, Option<&RenderState>, BspFormat),
     ) -> Vec<MapAction> {
         let built = (
             document.path().to_path_buf(),
@@ -1165,7 +1171,7 @@ impl MapEditor {
             sources: self.textures.loads(),
         };
         self.shaded.refresh(
-            (shading, state),
+            (shading, state, played),
             document,
             (&self.scene, from, &unseen),
             (self.textures.sources(), &self.model_files),

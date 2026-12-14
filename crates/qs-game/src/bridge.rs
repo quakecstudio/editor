@@ -12,9 +12,10 @@ use std::sync::{Arc, Mutex};
 use interprocess::local_socket::traits::{Listener as _, ListenerExt as _};
 use interprocess::local_socket::{GenericFilePath, ListenerOptions, Stream, ToFsName as _};
 use qs_bridge::{Host, Id, Message, RpcError, Session, read_frame, write_frame};
-use qs_client::{CLIENT_SIGNONS, Client};
+use qs_client::{Client, ParseError};
 use serde_json::Value;
 
+use crate::Error;
 use crate::game::{Game, Server};
 
 /// The most rounds a client's `initialize` waits for the player's client to sign on (L-171):
@@ -31,9 +32,9 @@ enum Signon {
 }
 
 impl Signon {
-    /// Where a client at sign-on stage `signon` is in signing on to the level `game` runs.
-    fn of(game: &Game, signon: i32) -> Self {
-        if game.server() == Server::Active && !game.stands() && signon < CLIENT_SIGNONS {
+    /// Where `client` is in signing on to the level `game` runs.
+    fn of(game: &Game, client: &Client) -> Self {
+        if game.server() == Server::Active && !game.stands() && !client.signed_on() {
             Self::Going
         } else {
             Self::Done
@@ -204,9 +205,21 @@ impl Bridge {
     /// player's client is signing on, for up to [`SIGNON_ROUNDS`] rounds: the IDE's Play
     /// answers once the game can be seen (L-171). Returns whether the host keeps running: not
     /// once the client went away or asked it to stop (BRIDGE-1.1, BRIDGE-2.5).
-    pub(crate) fn serve(&mut self, game: &mut Game, client: &Client) -> bool {
-        if self.holds(Signon::of(game, client.signon())) {
-            return self.open && !game.stopped();
+    ///
+    /// # Errors
+    ///
+    /// The error a Quake client stops the host with as it reads a level with a model not
+    /// found, when the player's QuakeWorld client could not load one of its server's models
+    /// while Play waits for it to sign on (CLIENT-12.4): the host stops with it as its start.
+    pub(crate) fn serve(&mut self, game: &mut Game, client: &Client) -> Result<bool, Error> {
+        if !self.is_initialized()
+            && let Some(name) = client.missing_model()
+        {
+            let missing = ParseError::ModelNotFound(name.to_owned());
+            return Err(Error::Load(format!("client: {missing}")));
+        }
+        if self.holds(Signon::of(game, client)) {
+            return Ok(self.open && !game.stopped());
         }
         let open = self.poll(game);
         for (id, outcome) in game.take_responses() {
@@ -217,7 +230,7 @@ impl Bridge {
                 self.event(method, params);
             }
         }
-        open && !game.stopped()
+        Ok(open && !game.stopped())
     }
 }
 

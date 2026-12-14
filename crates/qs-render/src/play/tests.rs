@@ -665,7 +665,7 @@ fn fog_fades_over_its_time() {
     assert_eq!(state.at(40.0).color, [128.0 / 255.0; 3]);
 }
 
-// spec REND-10.5: `fog <density>` sets the density at once, a negative one as 0, and keeps the
+// spec REND-10.6: `fog <density>` sets the density at once, a negative one as 0, and keeps the
 // colour last set, each channel within 0 to 1, ending a fade in progress
 #[test]
 fn the_fog_command_sets_the_density_and_keeps_the_colour() {
@@ -674,17 +674,17 @@ fn the_fog_command_sets_the_density_and_keeps_the_colour() {
         density: 0.03,
     };
     let mut state = FogState::new(blue);
-    state.command_density(0.0, 1.0);
+    assert_eq!(state.command(&[0.0], 1.0), None);
     assert_eq!(state.at(1.0).density, 0.0);
     assert_eq!(state.at(1.0).color, FogState::new(blue).at(1.0).color);
-    state.command_density(-2.0, 1.0);
+    assert_eq!(state.command(&[-2.0], 1.0), None);
     assert_eq!(state.at(1.0).density, 0.0);
     // A worldspawn's colour out of range is clamped, so a fade after starts from the clamped one.
     let mut wild = FogState::new(Fog {
         color: [2.0, -1.0, 0.5],
         density: 0.03,
     });
-    wild.command_density(0.0, 1.0);
+    assert_eq!(wild.command(&[0.0], 1.0), None);
     wild.update(
         Fog {
             color: [0.0; 3],
@@ -699,7 +699,7 @@ fn the_fog_command_sets_the_density_and_keeps_the_colour() {
         [0.5, 0.0, 0.25].map(|c: f32| (c * 255.0).round() / 255.0)
     );
     state.update(Fog::default(), 4.0, 2.0);
-    state.command_density(0.5, 3.0);
+    assert_eq!(state.command(&[0.5], 3.0), None);
     let grey = FogState::new(Fog::default()).at(3.0).color;
     assert_eq!(
         state.at(3.0),
@@ -2291,4 +2291,57 @@ fn hexen2_s_conback_takes_quake_s_place() {
         pics.add_hexen2_conback(b"", &palette()),
         Err(PlayError::Wad(_))
     ));
+}
+
+// spec REND-10.6: `fog` takes the colour alone, the density and the colour, and either with a
+// fade's time; each channel is kept within 0 to 1
+#[test]
+fn the_fog_command_takes_each_of_its_forms() {
+    let mut state = FogState::new(Fog::default());
+    assert_eq!(state.command(&[0.2, 1.5, -0.5], 0.0), None);
+    assert_eq!(
+        state.at(0.0).color,
+        [0.2, 1.0, 0.0].map(|c: f32| (c * 255.0).round() / 255.0)
+    );
+    assert_eq!(
+        state.at(0.0).density,
+        0.0,
+        "the colour alone keeps the density"
+    );
+    assert_eq!(state.command(&[0.1, 0.0, 0.0, 1.0], 0.0), None);
+    assert_eq!(
+        state.at(0.0),
+        Fog {
+            color: [0.0, 0.0, 1.0],
+            density: 0.1
+        }
+    );
+    // The density and a time fade from where the fog is to the new density over the time.
+    assert_eq!(state.command(&[0.3, 2.0], 10.0), None);
+    assert!((state.at(11.0).density - 0.2).abs() < 1e-6);
+    assert_eq!(state.at(12.0).density, 0.3);
+    assert_eq!(state.command(&[0.0, 1.0, 1.0, 1.0, 4.0], 20.0), None);
+    let halfway = state.at(22.0);
+    assert!((halfway.density - 0.15).abs() < 1e-6);
+    assert_eq!(
+        halfway.color,
+        [0.5, 0.5, 1.0].map(|c: f32| (c * 255.0).round() / 255.0)
+    );
+}
+
+// spec REND-10.6: `fog` with no words, or more than five, prints its usage and the values last
+// set, and changes nothing
+#[test]
+fn the_fog_command_with_no_words_prints_its_usage() {
+    let mut state = FogState::new(Fog {
+        color: [0.5, 0.25, 1.0],
+        density: 0.05,
+    });
+    let usage = "usage:\n   fog <density>\n   fog <red> <green> <blue>\n   \
+                 fog <density> <red> <green> <blue>\ncurrent values:\n   \
+                 \"density\" is \"0.050000\"\n   \"red\" is \"0.500000\"\n   \
+                 \"green\" is \"0.250000\"\n   \"blue\" is \"1.000000\"\n";
+    assert_eq!(state.command(&[], 0.0).as_deref(), Some(usage));
+    assert_eq!(state.command(&[0.0; 6], 0.0).as_deref(), Some(usage));
+    assert_eq!(state.at(0.0).density, 0.05);
 }

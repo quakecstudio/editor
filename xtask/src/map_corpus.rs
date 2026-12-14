@@ -85,7 +85,7 @@ fn outline_once(path: &Path, count: usize) -> Result<(), String> {
     let mut workbench = Workbench::new(FsLoader, Config::default());
     let document = workbench
         .maps_mut()
-        .open_map(path)
+        .open_map(path, qs_bsp::BspFormat::Quake)
         .map_err(|e| e.to_string())?;
     let mut seen = Vec::new();
     walk(&document.outline(None), &mut seen);

@@ -9,11 +9,16 @@ use std::path::PathBuf;
 use qc_engines::Engine;
 pub use qc_ide::GameSource;
 use qc_progs::Game;
+use qs_bsp::BspFormat;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::Flavour;
+use qs_map_edit::MapGame;
+use qs_map_gen::Roster;
+use qs_vfs::{GameEdition, Hexen2Edition, MissionPack};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::tools::DialectName;
 use crate::{HasWorkbench, WorkbenchError};
 
 /// The id of the command that writes modules' games into `quakec.toml`.
@@ -67,6 +72,21 @@ impl GameName {
         }
     }
 
+    /// The edition the editor spawns a map of it in, with no install read (H2-31.5): Hexen
+    /// II's full game, `registered` 1 (H2-8.7), so its registered precaches run (H2-4.8), as
+    /// they must for the classes a level made for it holds (H2-30.2); for the others the
+    /// engine's default.
+    #[must_use]
+    pub fn spawned_edition(self) -> GameEdition {
+        match self {
+            Self::Quake | Self::QuakeRerelease | Self::QuakeWorld => GameEdition::default(),
+            Self::Hexen2 => GameEdition::Hexen2 {
+                edition: Hexen2Edition::Registered,
+                mission_pack: MissionPack::Absent,
+            },
+        }
+    }
+
     /// What the editor calls it.
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -75,6 +95,22 @@ impl GameName {
             Self::QuakeRerelease => "Quake rerelease",
             Self::QuakeWorld => "QuakeWorld",
             Self::Hexen2 => "Hexen II",
+        }
+    }
+}
+
+impl MapGame for GameName {
+    fn maps(self) -> BspFormat {
+        match self {
+            Self::Quake | Self::QuakeRerelease | Self::QuakeWorld => BspFormat::Quake,
+            Self::Hexen2 => BspFormat::Hexen2,
+        }
+    }
+
+    fn roster(self) -> Roster {
+        match self {
+            Self::Quake | Self::QuakeRerelease | Self::QuakeWorld => Roster::Quake,
+            Self::Hexen2 => Roster::Hexen2,
         }
     }
 }
@@ -144,6 +180,10 @@ pub struct ModuleGameChoice {
 pub struct StateGamesParams {
     /// The modules whose games to write.
     pub games: Vec<ModuleGameChoice>,
+    /// The project's dialect to write with them (PRJ-2.25); the file keeps its own when not
+    /// given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialect: Option<DialectName>,
 }
 
 /// One module of the open project and the game it plays, as the toolbar's picker shows it.
@@ -184,8 +224,9 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
             .collect()
     }
 
-    /// Writes `games` into the open project's `quakec.toml` (PRJ-2.23), making one for a bare
-    /// project, and reads the project again; returns the file written.
+    /// Writes `games` into the open project's `quakec.toml` (PRJ-2.23), with `dialect` as the
+    /// project's (PRJ-2.25), making one for a bare project, and reads the project again; returns
+    /// the file written.
     ///
     /// # Errors
     ///
@@ -195,14 +236,18 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
     /// [`WorkbenchError::Stating`] when its text does not declare the project's modules;
     /// [`WorkbenchError::Save`] when it cannot be written; and [`WorkbenchError::Project`]
     /// when the project does not open.
-    pub fn state_games(&mut self, games: &[ModuleGameChoice]) -> Result<PathBuf, WorkbenchError> {
+    pub fn state_games(
+        &mut self,
+        games: &[ModuleGameChoice],
+        dialect: Option<DialectName>,
+    ) -> Result<PathBuf, WorkbenchError> {
         let games: Vec<(String, Game)> = games
             .iter()
             .map(|choice| (choice.module.clone(), choice.game.game()))
             .collect();
         let (path, text) = self
             .host
-            .stating_games(&games)
+            .stating_games(&games, dialect.map(DialectName::dialect))
             .map_err(|error| match error {
                 qc_ide::StateGamesError::NoProject => WorkbenchError::NoProject,
                 qc_ide::StateGamesError::Project(error) => WorkbenchError::Project(error),
@@ -230,8 +275,9 @@ struct StateGamesCommand;
 impl<C: HasWorkbench + 'static> Command<C> for StateGamesCommand {
     const ID: &'static str = STATE_GAMES;
     const SUMMARY: &'static str = "Writes the game of each module named into the open \
-        project's quakec.toml (quake, quakeworld or hexen2), so it is stated, not guessed; a \
-        project with no quakec.toml gets one declaring its modules. Answers the file written.";
+        project's quakec.toml (quake, quakeworld or hexen2), so it is stated, not guessed, and \
+        the project's dialect when one is given; a project with no quakec.toml gets one \
+        declaring its modules. Answers the file written.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = StateGamesParams;
     type Output = PathBuf;
@@ -242,7 +288,9 @@ impl<C: HasWorkbench + 'static> Command<C> for StateGamesCommand {
         context: &mut C,
         params: StateGamesParams,
     ) -> Result<Outcome<PathBuf, C>, WorkbenchError> {
-        let written = context.workbench().state_games(&params.games)?;
+        let written = context
+            .workbench()
+            .state_games(&params.games, params.dialect)?;
         Ok(Outcome::outside_history(written))
     }
 }
@@ -301,6 +349,26 @@ mod tests {
             .iter()
             .map(|module| (module["game"].clone(), module["game_from"].clone()))
             .collect()
+    }
+
+    // spec H2-31.5: with no install read, a Hexen II map spawns as the full game, `registered`
+    // 1 and `oem` 0, and a Quake map with the engine's default edition
+    #[test]
+    fn a_hexen2_map_spawns_as_the_full_game() {
+        let settings = |game: GameName| game.spawned_edition().settings();
+        assert!(
+            settings(GameName::Hexen2).contains(&("registered", "1")),
+            "{:?}",
+            settings(GameName::Hexen2)
+        );
+        assert!(settings(GameName::Hexen2).contains(&("oem", "0")));
+        for game in [
+            GameName::Quake,
+            GameName::QuakeRerelease,
+            GameName::QuakeWorld,
+        ] {
+            assert_eq!(game.spawned_edition(), qs_vfs::GameEdition::default());
+        }
     }
 
     // spec PRJ-3.15: project.info names each module's game and whether quakec.toml states it or
@@ -407,7 +475,7 @@ mod tests {
             module: module.to_owned(),
             game: StatedGame::Quake,
         };
-        let error = workbench.state_games(&[quake("lan")]).unwrap_err();
+        let error = workbench.state_games(&[quake("lan")], None).unwrap_err();
         assert!(
             matches!(error, WorkbenchError::UnknownModule { ref name, .. } if name == "lan"),
             "{error:?}"
@@ -416,7 +484,7 @@ mod tests {
         workbench
             .update(&file, format!("# mine\n{manifest}").into_bytes())
             .unwrap();
-        let error = workbench.state_games(&[quake("ssqc")]).unwrap_err();
+        let error = workbench.state_games(&[quake("ssqc")], None).unwrap_err();
         assert!(
             matches!(error, WorkbenchError::UnsavedChanges { ref paths } if paths == std::slice::from_ref(&file)),
             "{error:?}"

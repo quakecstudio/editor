@@ -146,7 +146,7 @@ impl Placement {
     }
 }
 
-/// Whether the host runs a server, `sv.active` (PHYS-13.14, H2-27.11): none after a level
+/// Whether the host runs a server, `sv.active` (PHYS-13.14, H2-27.15): none after a level
 /// whose spawn failed, a `disconnect`, or a start at the menu with no map; only the console
 /// runs then, until a level command loads one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -262,7 +262,7 @@ impl HostAction {
     /// Whether the level it loads takes the keys from the console and the menu (PHYS-13.15):
     /// `Host_Map_f`'s "`key_dest = key_game; // remove console or menu`", and under
     /// `definition` Hexen II `Host_Loadgame_f`'s "`Key_SetDest (key_game); // remove console
-    /// or menu`" (H2-27.11).
+    /// or menu`" (H2-27.15).
     pub(crate) fn removes_console(&self, definition: qc_progs::Game) -> bool {
         match self {
             Self::Level(next) => next.connection == Connection::New,
@@ -653,7 +653,7 @@ impl Game {
                 self.change_level(map, host, spot, Some(Arrival::Unit))?
             }
             // `Host_Savegame_f`: "`if (!sv.active) { Con_Printf ("Not playing a local
-            // game.\n"); return; }`" (H2-27.11).
+            // game.\n"); return; }`" (H2-27.15).
             HostCommand::Save(_) if self.server == Server::Inactive => {
                 self.console_line("Not playing a local game.\n");
                 return None;
@@ -754,11 +754,32 @@ impl Game {
         let mut line = text.trim_end_matches('\n').as_bytes().to_vec();
         line.push(b'\n');
         self.printed.push(line);
+        self.bridge_line(text);
+    }
+
+    /// `text` sent over the bridge as a `console/line` event, with nothing printed.
+    fn bridge_line(&mut self, text: &str) {
         let time = self.world.time();
         self.events.push((
             "console/line",
             json!({ "text": text.trim_end_matches('\n'), "level": "print", "time": time }),
         ));
+    }
+
+    /// What the server sent the player's console among `events`, `svc_print` (CON-1), carried
+    /// over the bridge as `console/line` under Quake and Hexen II (BRIDGE-3.7): their servers
+    /// print nothing of their own of what they send, where QuakeWorld's prints its broadcasts on
+    /// its own console, whose lines the bridge already carries.
+    pub(crate) fn bridge_prints(&mut self, events: &[qs_client::Event]) {
+        match self.world.game() {
+            qc_progs::Game::Quake | qc_progs::Game::Hexen2 => {}
+            qc_progs::Game::QuakeWorld => return,
+        }
+        for event in events {
+            if let qs_client::Event::Print(text) = event {
+                self.bridge_line(&String::from_utf8_lossy(text));
+            }
+        }
     }
 
     /// A line QuakeSpasm prints with `Con_Printf`, `Con_DPrintf` or `Con_DPrintf2`, on the
@@ -820,7 +841,7 @@ impl Game {
     /// events (BRIDGE-3.2); a frame that fails pauses the game with a `qc/error`
     /// (BRIDGE-3.3). Returns whether a frame ran.
     pub(crate) fn frame(&mut self, frametime: f64) -> bool {
-        // PHYS-13.14, H2-27.11: with no server, `Host_Frame` runs only `Cbuf_Execute`.
+        // PHYS-13.14, H2-27.15: with no server, `Host_Frame` runs only `Cbuf_Execute`.
         if self.server == Server::Inactive {
             if self
                 .with_progs(|game, progs| game.world.execute_console(progs))
@@ -942,13 +963,13 @@ impl Game {
     }
 
     /// `Host_ShutdownServer`, as `CL_Disconnect` calls it for `disconnect` and a start at the
-    /// menu (H2-27.11): no level runs until a level command loads one.
+    /// menu (H2-27.15): no level runs until a level command loads one.
     pub(crate) fn shut_down_server(&mut self) {
         self.server = Server::Inactive;
         self.world.shut_down_server();
     }
 
-    /// Whether a level runs, `sv.active` (PHYS-13.14, H2-27.11).
+    /// Whether a level runs, `sv.active` (PHYS-13.14, H2-27.15).
     pub(crate) const fn server(&self) -> Server {
         self.server
     }

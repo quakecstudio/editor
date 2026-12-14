@@ -546,7 +546,7 @@ impl<C: HasMap + 'static> Command<C> for MapIssuesCommand {
         let sources = TextureSources::load(
             document,
             root.as_deref(),
-            game.base.as_deref(),
+            (game.base.as_deref(), game.maps),
             game.chosen.as_deref(),
         );
         let missing = document.texture_issues(&sources);

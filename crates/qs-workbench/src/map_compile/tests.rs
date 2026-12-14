@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use qc_project::FsLoader;
+use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_commands::{Registry, Session as Commands};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_wad::texture::Palette;
@@ -16,7 +17,7 @@ use serde_json::json;
 
 use super::{MAP_COMPILE, MAP_LEAKS, MAP_PORTALS, MapPortals};
 use crate::preview::{HasPreview, Preview, PreviewConfig};
-use crate::{Config, HasWorkbench, Workbench, register, register_preview};
+use crate::{Config, HasWorkbench, OPEN_PROJECT, Workbench, register, register_preview};
 use qs_map_edit::testing::{Opening, level_bsp, room};
 use qs_map_edit::texture_import::{DitherChoice, TEXTURE_IMPORT, quantized};
 use qs_map_edit::{MAP_OPEN, MapReport, Seal};
@@ -285,6 +286,37 @@ fn map_compile_writes_the_bsp_beside_the_map() {
     let bsp = std::fs::read(&names[0]).unwrap();
     assert_eq!(bsp.get(..4), Some(&29_u32.to_le_bytes()[..]));
     assert!(!path.with_extension("pts").exists());
+}
+
+// spec H2-31.4: in a project that plays Hexen II, map.compile writes Hexen II's BSP, and
+// map.open reads a BSP as Hexen II's
+#[test]
+fn a_hexen2_project_compiles_and_opens_hexen2_maps() {
+    let path = room("hexen2", "wall", Opening::Sealed);
+    let dir = path.parent().unwrap();
+    std::fs::write(
+        dir.join("quakec.toml"),
+        "[project]\ngame = \"hexen2\"\n\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
+    )
+    .unwrap();
+    let mut session = open(&path);
+    session
+        .execute(OPEN_PROJECT, json!({ "path": dir }))
+        .unwrap();
+    session.execute(MAP_OPEN, json!({ "path": path })).unwrap();
+    let made = report(&mut session, MAP_COMPILE);
+    let bsp = std::fs::read(&made.written[0]).unwrap();
+    let read = |format| Bsp::read_format(&bsp, BspLoader::default(), format, &[]).is_ok();
+    assert_eq!(
+        (read(BspFormat::Hexen2), read(BspFormat::Quake)),
+        (true, false)
+    );
+    session
+        .execute(MAP_OPEN, json!({ "path": made.written[0] }))
+        .unwrap();
+    let document = session.context().workbench.map().unwrap();
+    assert_eq!(document.maps(), BspFormat::Hexen2);
+    assert_eq!(document.file().entities.len(), 2);
 }
 
 // No spec statement: P6-13: with no map open, or a BSP open with no source, nothing compiles

@@ -17,7 +17,7 @@ use std::collections::{BTreeSet, HashSet, VecDeque};
 
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Diagnostic, DiagnosticKind};
-use qs_map_gen::{Classes, Level, Request, Size};
+use qs_map_gen::{Classes, Level, Request, Roster, Size};
 use qs_sim::collision::{Hull, HullSet};
 
 use qs_map_gen::playable::{Ground, Moves, Skill};
@@ -98,6 +98,7 @@ fn level(seed: u64, size: Size, textures: &[&str]) -> Level {
         textures: &textures,
         classes: &Classes::Any,
         name: "random",
+        roster: Roster::Quake,
     }
     .generate()
     .unwrap()

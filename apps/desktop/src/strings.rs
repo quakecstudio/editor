@@ -343,6 +343,8 @@ pub enum Text {
     GameRereleaseOnly,
     /// The guide when no game data is found.
     GameMissing,
+    /// The guide when the game is found but not the add-on the project is built on.
+    GameBaseMissing,
     /// Before the files the chosen folder lacks.
     GameLacks,
     /// How to get the files on a Mac.
@@ -572,6 +574,8 @@ pub enum Text {
     GameQuestionWhy,
     /// The button that writes the games chosen into quakec.toml.
     GameQuestionSave,
+    /// In the same question, for a project with no quakec.toml, above its dialects (PRJ-1.8).
+    DialectQuestion,
     /// The New Project dialog's second question, under the rerelease, when the game data has
     /// add-ons: which the mod is built on.
     NewProjectBuiltOn,
@@ -1381,7 +1385,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 670] = [
+    pub const ALL: [Self; 672] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1479,6 +1483,7 @@ impl Text {
         Self::GameSharewareOnly,
         Self::GameRereleaseOnly,
         Self::GameMissing,
+        Self::GameBaseMissing,
         Self::GameLacks,
         Self::GameHowMac,
         Self::GameHowDesktop,
@@ -1593,6 +1598,7 @@ impl Text {
         Self::GameQuestionHeading,
         Self::GameQuestionWhy,
         Self::GameQuestionSave,
+        Self::DialectQuestion,
         Self::NewProjectBuiltOn,
         Self::AddOnNone,
         Self::AddOnHipnotic,
@@ -2202,6 +2208,9 @@ impl Text {
                 "Only the 2021 rerelease is here. A project for the original game needs the original's id1 folder."
             }
             Self::GameMissing => "No Quake files were found.",
+            Self::GameBaseMissing => {
+                "The game is here, but not the add-on the project is built on. Play needs its folder in the install."
+            }
             Self::GameLacks => "Missing:",
             Self::GameHowMac => {
                 "On a Mac: download GOG's Windows installer and extract it with innoextract, or download the game with steamcmd. Then choose the folder."
@@ -2336,6 +2345,7 @@ impl Text {
                  saved in quakec.toml and not asked again."
             }
             Self::GameQuestionSave => "Save to quakec.toml",
+            Self::DialectQuestion => "Dialect, guessed from what the sources use",
             Self::NewProjectBuiltOn => "Built on",
             Self::AddOnNone => "The game alone",
             Self::AddOnHipnotic => "Scourge of Armagon",

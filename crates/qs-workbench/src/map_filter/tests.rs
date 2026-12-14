@@ -79,6 +79,48 @@ fn the_filter_is_what_the_game_removes() {
     );
 }
 
+// spec H2-31.5: a project that plays Hexen II spawns with its program read as Hexen II's, so
+// one with Quake's system definitions is refused, which a Quake project spawns
+#[test]
+fn a_hexen2_project_spawns_with_a_hexen2_program() {
+    let spawned = |game: Option<&str>| {
+        let dir = std::env::temp_dir().join(format!(
+            "qs-wb-filter-h2-{}-{}",
+            game.unwrap_or("quake"),
+            std::process::id()
+        ));
+        let _gone = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("maps")).unwrap();
+        std::fs::write(dir.join("defs.qc"), system_defs()).unwrap();
+        std::fs::write(dir.join("world.qc"), CODE).unwrap();
+        std::fs::write(dir.join("progs.src"), "progs.dat\ndefs.qc\nworld.qc\n").unwrap();
+        std::fs::write(dir.join("maps/test.map"), MAP).unwrap();
+        if let Some(game) = game {
+            let toml = format!(
+                "[project]\ngame = \"{game}\"\n\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n"
+            );
+            std::fs::write(dir.join("quakec.toml"), toml).unwrap();
+        }
+        let mut registry = Registry::new();
+        register(&mut registry).unwrap();
+        let mut session = Session::new(Workbench::new(FsLoader, Config::default()), registry);
+        session
+            .execute(OPEN_PROJECT, json!({ "path": dir }))
+            .unwrap();
+        session
+            .execute(MAP_OPEN, json!({ "path": dir.join("maps/test.map") }))
+            .unwrap();
+        let result = session
+            .execute(MAP_FILTER, json!({}))
+            .map_err(|e| e.to_string());
+        let _gone = std::fs::remove_dir_all(&dir);
+        result
+    };
+    assert!(spawned(Some("quake")).is_ok());
+    let refused = spawned(Some("hexen2")).unwrap_err();
+    assert!(refused.contains("does not compile"), "{refused}");
+}
+
 /// A thing whose code reads the size of its own brush model, and removes itself when it is
 /// wider than 100.
 const SIZED: &str = "void(entity e) remove = #15;\n\

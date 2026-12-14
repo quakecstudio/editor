@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use qs_bsp::{Bsp, BspLoader};
+use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_commands::{Command, NoParams, Outcome, Precondition};
 use qs_map::Compiler;
 use qs_vfs::{FS_GAMENAME, Location, StdFs, Vfs};
@@ -139,12 +139,12 @@ pub struct GameTextures {
 }
 
 impl GameTextures {
-    /// The textures of the levels of `game`.
+    /// The textures of the levels of `game`, read in the format of its maps (H2-10.1).
     #[must_use]
     pub fn read(game: &Game<'_>) -> Self {
         let mut textures = Self::default();
         for (map, bytes) in game.levels() {
-            textures.take(&map, &bytes);
+            textures.take(&map, &bytes, game.maps);
         }
         textures
     }
@@ -152,8 +152,8 @@ impl GameTextures {
     /// Takes the textures of the level `map`, whose BSP is `bytes`, that no level before it
     /// held. id's own loader reads them, which keeps all four levels of each; a BSP it does
     /// not read, and a texture kept in a WAD outside its BSP, give none.
-    fn take(&mut self, map: &str, bytes: &[u8]) {
-        let Ok(bsp) = Bsp::read(bytes, BspLoader::GlQuake) else {
+    fn take(&mut self, map: &str, bytes: &[u8], maps: BspFormat) {
+        let Ok(bsp) = Bsp::read_format(bytes, BspLoader::GlQuake, maps, &[]) else {
             return;
         };
         for texture in bsp.textures.iter().flatten() {
@@ -279,11 +279,14 @@ fn palette_read(project: Option<&Path>, game: Option<&Game<'_>>) -> Option<(Pale
 }
 
 /// The bytes of the palette a map's light colours texels by (LIGHT-11.6): the project's own
-/// `gfx/palette.lmp`, else that of the game at the base directory `game`; none when neither
-/// reads as a palette.
+/// `gfx/palette.lmp`, else that of the game at the base directory `game`, whose levels are maps
+/// of the format `maps`; none when neither reads as a palette.
 #[must_use]
-pub fn light_palette(project: Option<&Path>, game: Option<&Path>) -> Option<Vec<u8>> {
-    let game = game.map(Game::at);
+pub fn light_palette(
+    project: Option<&Path>,
+    (game, maps): (Option<&Path>, BspFormat),
+) -> Option<Vec<u8>> {
+    let game = game.map(|base| Game::at(base, maps));
     palette_read(project, game.as_ref()).map(|(_, bytes)| bytes)
 }
 
@@ -291,16 +294,24 @@ pub fn light_palette(project: Option<&Path>, game: Option<&Path>) -> Option<Vec<
 /// loose file is looked for in.
 pub struct Game<'a> {
     base: &'a Path,
+    maps: BspFormat,
     vfs: Option<Vfs<StdFs>>,
 }
 
 impl<'a> Game<'a> {
-    /// The game whose base folder is `base`, its search path read as the engine reads it.
+    /// The game whose base folder is `base` and whose levels are maps of the format `maps`, its
+    /// search path read as that game's engine reads it: Hexen II's (H2-8, H2-30.1) for Hexen II's
+    /// maps, Quake's for the rest.
     #[must_use]
-    pub fn at(base: &'a Path) -> Self {
+    pub fn at(base: &'a Path, maps: BspFormat) -> Self {
         let args = base.to_string_lossy().into_owned();
-        let vfs = Vfs::new(StdFs, &["-basedir", args.as_str()], ".").ok();
-        Self { base, vfs }
+        let args = ["-basedir", args.as_str()];
+        let vfs = match maps {
+            BspFormat::Hexen2 => Vfs::hexen2(StdFs, &args, "."),
+            BspFormat::Quake => Vfs::new(StdFs, &args, "."),
+        }
+        .ok();
+        Self { base, maps, vfs }
     }
 
     /// The game directory a loose file is read from: the search path's, else `id1` when the
@@ -419,9 +430,9 @@ fn wad_textures(bytes: &[u8], wad: &str) -> Option<Vec<Held>> {
     Some(out)
 }
 
-/// The textures a BSP holds in its own lump.
-fn bsp_textures(bytes: &[u8]) -> Vec<Held> {
-    let Ok(bsp) = Bsp::read(bytes, BspLoader::default()) else {
+/// The textures a BSP, its models laid out as `maps`'s, holds in its own lump.
+fn bsp_textures((bytes, maps): (&[u8], BspFormat)) -> Vec<Held> {
+    let Ok(bsp) = Bsp::read_format(bytes, BspLoader::default(), maps, &[]) else {
         return Vec::new();
     };
     bsp.textures
@@ -442,17 +453,17 @@ impl TextureSources {
     /// The sources of `document`'s textures: the WADs its world names (MAP-6.3, split at `;` as
     /// ericw-tools splits them), its BSP when it was opened from one, and the palette: the
     /// project's `gfx/palette.lmp`, else that of the game at `game`, the base directory holding
-    /// `id1`. `chosen` is the game folder chosen for Play, if any, which the sources are made
-    /// again for when it changes.
+    /// `id1`, whose levels are maps of the format `maps`. `chosen` is the game folder chosen for
+    /// Play, if any, which the sources are made again for when it changes.
     #[must_use]
     pub fn load(
         document: &MapDocument,
         project: Option<&Path>,
-        game: Option<&Path>,
+        (game, maps): (Option<&Path>, BspFormat),
         chosen: Option<&Path>,
     ) -> Self {
         let paths = document.file().wad_paths(Compiler::EricwTools);
-        let game_at = game.map(Game::at);
+        let game_at = game.map(|base| Game::at(base, maps));
         let map_dir = document.path().parent();
         let mut files = Vec::new();
         for raw in &paths {
@@ -461,11 +472,11 @@ impl TextureSources {
             files.push((name, read));
         }
         let bsp = match document.source() {
-            MapSource::Bsp(bytes) => Some(bytes.clone()),
+            MapSource::Bsp(bytes) => Some((bytes.as_slice(), document.maps())),
             MapSource::Map => None,
         };
         let palette = game_palette(project, game_at.as_ref());
-        let mut sources = Self::from_read(files, bsp.as_deref(), palette);
+        let mut sources = Self::from_read(files, bsp, palette);
         // The game's own levels last: a WAD of the map's, or its BSP, has the say over a name.
         let levels = game_at.as_ref().map_or_default(GameTextures::read);
         for (texture, _) in levels.textures {
@@ -477,7 +488,11 @@ impl TextureSources {
 
     /// Sources of these WADs, each a name and its file when one was found, this BSP and this
     /// palette.
-    fn from_read(files: Vec<WadRead>, bsp: Option<&[u8]>, palette: Option<Palette>) -> Self {
+    fn from_read(
+        files: Vec<WadRead>,
+        bsp: Option<(&[u8], BspFormat)>,
+        palette: Option<Palette>,
+    ) -> Self {
         let mut sources = Self {
             palette,
             ..Self::default()
@@ -506,11 +521,12 @@ impl TextureSources {
         sources
     }
 
-    /// Sources with these files, for tests and callers that have the bytes already.
+    /// Sources with these files, for tests and callers that have the bytes already: the BSP's
+    /// with the format its models are laid out in.
     #[must_use]
     pub fn from_files(
         wads: Vec<(String, Vec<u8>)>,
-        bsp: Option<&[u8]>,
+        bsp: Option<(&[u8], BspFormat)>,
         palette: Option<Palette>,
     ) -> Self {
         let files = wads
@@ -668,7 +684,7 @@ impl<C: HasMap + 'static> Command<C> for MapTexturesCommand {
         let sources = TextureSources::load(
             document,
             root.as_deref(),
-            game.base.as_deref(),
+            (game.base.as_deref(), game.maps),
             game.chosen.as_deref(),
         );
         Ok(Outcome::unchanged(sources.listing(document)))

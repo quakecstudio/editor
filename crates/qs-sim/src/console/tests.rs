@@ -1006,3 +1006,26 @@ fn quake_has_no_crouch() {
     assert!(run.world.take_client_commands().is_empty());
     assert_eq!(run.world.complete("+crou"), None);
 }
+
+// spec REND-10.6: `fog` is the client's, QuakeSpasm's `Fog_FogCommand_f`, taking its words to
+// the renderer: a mod's stuffed `fog` is never an unknown command
+#[test]
+fn fog_is_the_clients_command() {
+    use crate::world::ClientCommand;
+
+    let mut run = connected();
+    assert!(console(&mut run, "fog 0.1 0.5 0.2 0.2\n").is_empty());
+    assert_eq!(
+        run.world.take_client_commands(),
+        [ClientCommand::Fog(
+            ["fog", "0.1", "0.5", "0.2", "0.2"]
+                .map(|word| word.as_bytes().to_vec())
+                .to_vec()
+        )]
+    );
+    assert!(console(&mut run, "fog\n").is_empty());
+    assert_eq!(
+        run.world.take_client_commands(),
+        [ClientCommand::Fog(vec![b"fog".to_vec()])]
+    );
+}

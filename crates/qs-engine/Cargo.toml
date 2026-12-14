@@ -15,6 +15,8 @@ interprocess = { workspace = true }
 qc-edict = { workspace = true }
 qs-bridge = { workspace = true }
 qs-install = { workspace = true }
+# Hexen II's mission pack folder, which uHexen2 takes as `-portals` (H2-8.8).
+qs-vfs = { workspace = true }
 # A breakpoint's id is a command's parameter and answer in JSON.
 schemars = { workspace = true, features = ["derive", "std"] }
 serde = { workspace = true, features = ["derive", "std"] }

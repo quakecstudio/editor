@@ -304,10 +304,12 @@ fn an_empty_project_names_its_game() {
                 .any(|line| line == format!("game = \"{game}\"")),
             "{toml}"
         );
-        assert!(
-            !toml.contains("dialect") && !toml.contains("target"),
-            "{toml}"
-        );
+        assert!(!toml.contains("target"), "{toml}");
+        // spec PRJ-3.19: the Hexen II project is built in Hexen II's format, whose CRC its
+        // engine loads; QuakeWorld's is id's own.
+        let hexen2 = game == "hexen2";
+        assert_eq!(toml.contains("dialect = \"fteqcc\""), hexen2, "{toml}");
+        assert_eq!(toml.contains("options = [\"-Thexen2\"]"), hexen2, "{toml}");
     }
     assert_eq!(
         Template::ALL.get(7..).unwrap(),

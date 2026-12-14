@@ -31,6 +31,7 @@ mod actions;
 mod completion;
 mod diagnostics;
 mod format;
+mod guess;
 mod highlight;
 mod hints;
 mod host;

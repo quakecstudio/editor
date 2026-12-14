@@ -307,6 +307,15 @@ impl SeatView {
             ClientCommand::CenterView => self.seat.client_mut().start_pitch_drift(),
             ClientCommand::BonusFlash => self.seat.client_mut().bonus_flash(),
             ClientCommand::ColorShift(words) => self.seat.client_mut().color_shift(words),
+            // REND-10.6: the fog is the map's, which every player's window draws.
+            ClientCommand::Fog(words) => {
+                let now = self.seat.client_mut().time();
+                if let Some(usage) = shared.play.fog.command_words(words, now) {
+                    for line in usage.lines() {
+                        shared.game.console_line(line);
+                    }
+                }
+            }
             // HUD-1.1, QW-16.8: `sbar.c`'s scoreboard keys, this player's.
             ClientCommand::ShowScores => self.seat.client_mut().set_showscores(Scores::Shown),
             ClientCommand::HideScores => self.seat.client_mut().set_showscores(Scores::Hidden),

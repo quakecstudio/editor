@@ -160,7 +160,7 @@ pub struct Args {
     /// The window's size when it opens, in points; 1280 by 800 without it.
     #[arg(long, num_args = 2, value_names = ["width", "height"])]
     pub size: Option<Vec<f32>>,
-    /// The map to start on: without one, Quake's `start`, and Hexen II's menu (H2-27.11).
+    /// The map to start on: without one, Quake's `start`, and Hexen II's menu (H2-27.15).
     pub map: Option<String>,
     /// Any other engine options for the game filesystem, after `--`: `-path`, `-proghack`
     /// and the like, as the engine reads them.

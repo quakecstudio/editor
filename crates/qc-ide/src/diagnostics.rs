@@ -16,12 +16,12 @@ use qc_project::{Loader, normalize};
 use qc_project::ModuleKind;
 use qc_sema::FileId;
 
-use crate::actions::{Precache, precaches};
+use crate::actions::{ConstantStrings, Precache};
 use crate::host::AnalysisHost;
 
 impl<L: Loader> AnalysisHost<L> {
     /// Every model and sound the project's server modules precache by a string literal, each
-    /// call once, by path then source order (QCD-7.123).
+    /// call once, by path then source order (QCD-7.124).
     pub fn precaches(&mut self) -> Vec<Precache> {
         self.ensure_all();
         let mut out = Vec::new();
@@ -32,11 +32,13 @@ impl<L: Loader> AnalysisHost<L> {
             if module.kind != ModuleKind::Ssqc {
                 continue;
             }
+            let constants = ConstantStrings::of(&data.analysis.index, &data.parses);
             for (file, parse) in data.parses.iter().enumerate() {
-                let Some(path) = module.path(FileId::new(file)) else {
+                let file = FileId::new(file);
+                let Some(path) = module.path(file) else {
                     continue;
                 };
-                for (kind, name, span) in precaches(parse) {
+                for (kind, name, span) in constants.precaches(parse, file) {
                     out.push(Precache {
                         path: path.to_path_buf(),
                         span,

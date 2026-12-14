@@ -11,6 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use qs_install::{GameBase, LinkError, Title, link_dir};
+use qs_vfs::H2_MISSION_PACK;
 
 /// Which game a run root runs (ADR-0008).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -53,24 +54,56 @@ pub struct RunRoot {
     /// `id1` alone, as a game root whose `id1` is not the registered game must be played: id's
     /// engine refuses a mod there (`COM_CheckRegistered`, FS-4.5).
     pub game: Option<String>,
-    /// The add-on the mod is built on, its folder name in the run root (PRJ-2.14): given to
-    /// the host with a `-game` of its own before the mod's, so the mod is searched first and
-    /// the add-on next (FS-1.11). It is played only with a mod over it.
-    pub base: Option<String>,
+    /// The add-on the mod is built on (PRJ-2.14). It is played only with a mod over it.
+    pub base: Option<BuiltOn>,
     /// The rerelease's `QuakeEX.kpf` to give the host with `-kpf`, on Windows, where a
     /// junction cannot link a file (ADR-0008).
     pub kpf: Option<PathBuf>,
 }
 
-impl RunRoot {
-    /// The folders the host is given with `-game`, in the order it adds them (FS-1.11): the
-    /// add-on the mod is built on, then the mod; none when no mod is played.
-    pub fn games(&self) -> impl Iterator<Item = &str> {
-        let mod_name = self.game.as_deref();
-        let base = self.base.as_deref().filter(|_| mod_name.is_some());
-        base.into_iter().chain(mod_name)
+/// The add-on a mod is built on (PRJ-2.14), by its folder's name in the run root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BuiltOn {
+    /// An add-on given to the host with a `-game` of its own before the mod's, so the mod is
+    /// searched first and the add-on next (FS-1.11).
+    Game(String),
+    /// Hexen II's mission pack, given as uHexen2 takes it, `-portals`, since Hexen II reads
+    /// one `-game` only (H2-8.8, H2-8.9).
+    MissionPack(String),
+}
+
+impl BuiltOn {
+    /// The add-on's folder name in the run root, as it is named on disk.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Game(name) | Self::MissionPack(name) => name,
+        }
     }
 }
+
+impl RunRoot {
+    /// The words that name the game's folders to the host, in the order it adds them: the
+    /// add-on the mod is built on (`-game <add-on>`, or Hexen II's `-portals`), then
+    /// `-game <mod>`; none when no mod is played.
+    #[must_use]
+    pub fn game_words(&self) -> Vec<String> {
+        let mut words = Vec::new();
+        let Some(mod_name) = &self.game else {
+            return words;
+        };
+        match &self.base {
+            Some(BuiltOn::Game(name)) => words.extend(["-game".to_owned(), name.clone()]),
+            Some(BuiltOn::MissionPack(_)) => words.push(MISSION_PACK_OPTION.to_owned()),
+            None => {}
+        }
+        words.extend(["-game".to_owned(), mod_name.clone()]);
+        words
+    }
+}
+
+/// uHexen2's option that adds the mission pack (H2-8.8).
+const MISSION_PACK_OPTION: &str = "-portals";
 
 /// Why a run root could not be made.
 #[derive(Debug)]
@@ -89,6 +122,19 @@ pub enum RunRootError {
     /// The mod's folder has the name of the add-on the project is built on, in some letter
     /// case, so one link in the run root would have to be both (PRJ-2.14).
     ModIsBase(String),
+    /// The mod's name is that of another folder of the install, in some letter case, whose
+    /// place the mod would take on the search path (PRJ-3.17).
+    ModIsInstallFolder {
+        /// The mod's name.
+        name: String,
+        /// The install's folder, as it is named on disk.
+        folder: String,
+        /// Whether the folder is a game directory a project can be built on (PRJ-2.14).
+        buildable: Buildable,
+    },
+    /// A Hexen II project is built on an add-on other than the mission pack: Hexen II plays one
+    /// `-game` folder, the mod's, and adds the mission pack only with `-portals` (H2-8.12).
+    Hexen2Base(String),
     /// The install has no directory of this name with a `pak0.pak`, so the add-on the project
     /// is built on (PRJ-2.14) is not there to play over.
     NoBase {
@@ -125,6 +171,29 @@ impl fmt::Display for RunRootError {
                 f,
                 "the mod's folder {name:?} has the name of the add-on the project is built on"
             ),
+            Self::Hexen2Base(name) => write!(
+                f,
+                "a Hexen II project can be built only on the mission pack, {H2_MISSION_PACK:?}, \
+                 not {name:?}: Hexen II plays one game folder, the mod's"
+            ),
+            Self::ModIsInstallFolder {
+                name,
+                folder,
+                buildable,
+            } => {
+                write!(
+                    f,
+                    "the project's mod {name:?} is the install's own folder, {folder}: give the \
+                     mod a folder of its own with quakec.toml's [project] mod"
+                )?;
+                match buildable {
+                    Buildable::Yes => write!(
+                        f,
+                        ", and to build on {folder} write base = \"{folder}\" under [project]"
+                    ),
+                    Buildable::No => Ok(()),
+                }
+            }
             Self::NoBase { base, install } => write!(
                 f,
                 "the project is built on {base:?}, and {} has no {base}/pak0.pak",
@@ -144,6 +213,8 @@ impl std::error::Error for RunRootError {
             Self::BadModName(_)
             | Self::ModIsBaseGame { .. }
             | Self::ModIsBase(_)
+            | Self::Hexen2Base(_)
+            | Self::ModIsInstallFolder { .. }
             | Self::NoBase { .. } => None,
         }
     }
@@ -197,6 +268,25 @@ pub fn prepare_run_root(
     if built_on.is_some_and(|built_on| mod_name.eq_ignore_ascii_case(built_on)) {
         return Err(RunRootError::ModIsBase(mod_name.to_owned()));
     }
+    // H2-8.12: Hexen II plays the mod's one `-game` folder, over the mission pack only.
+    match (flavour, built_on) {
+        (Flavour::Hexen2, Some(name)) if !name.eq_ignore_ascii_case(H2_MISSION_PACK) => {
+            return Err(RunRootError::Hexen2Base(name.to_owned()));
+        }
+        (Flavour::Hexen2 | Flavour::Original | Flavour::Rerelease, _) => {}
+    }
+    if let Some(folder) = install_folder_named(base, mod_name, project) {
+        let buildable = if base.game_dirs.iter().any(|dir| dir.name == folder) {
+            Buildable::Yes
+        } else {
+            Buildable::No
+        };
+        return Err(RunRootError::ModIsInstallFolder {
+            name: mod_name.to_owned(),
+            folder,
+            buildable,
+        });
+    }
     let build = project.join("build");
     let output = build.join(mod_name);
     fs::create_dir_all(&output).map_err(|error| RunRootError::Io {
@@ -216,7 +306,11 @@ pub fn prepare_run_root(
                     install: base.path.clone(),
                 })?;
             link_dir(&dir.path, &root.join(&dir.name))?;
-            Some(dir.name.clone())
+            let name = dir.name.clone();
+            Some(match flavour {
+                Flavour::Hexen2 => BuiltOn::MissionPack(name),
+                Flavour::Original | Flavour::Rerelease => BuiltOn::Game(name),
+            })
         }
         None => None,
     };
@@ -231,6 +325,38 @@ pub fn prepare_run_root(
         base: built_on,
         kpf,
     })
+}
+
+/// Whether an install's folder is a game directory a project can be built on (PRJ-2.14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Buildable {
+    /// It holds the game's first pak.
+    Yes,
+    /// It does not.
+    No,
+}
+
+/// The install's folder named `name` in some letter case, as it is named on disk (PRJ-3.17):
+/// `None` when there is none, or when it is the project's own folder or holds it, as a mod
+/// kept in the install is.
+fn install_folder_named(base: &GameBase, name: &str, project: &Path) -> Option<String> {
+    let project = fs::canonicalize(project).ok();
+    for entry in fs::read_dir(&base.path).ok()?.flatten() {
+        let Ok(folder) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !folder.eq_ignore_ascii_case(name) || !entry.path().is_dir() {
+            continue;
+        }
+        let holds_project = fs::canonicalize(entry.path())
+            .ok()
+            .zip(project.as_deref())
+            .is_some_and(|(folder, project)| project.starts_with(folder));
+        if !holds_project {
+            return Some(folder);
+        }
+    }
+    None
 }
 
 /// Links `kpf` into the run root `root` on macOS and Linux; on Windows it is passed with

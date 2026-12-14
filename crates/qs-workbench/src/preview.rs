@@ -43,7 +43,7 @@ use crate::{
 };
 use qs_install::Title;
 use qs_map::Entity;
-use qs_map_edit::{LiveChange, register_map_game};
+use qs_map_edit::{LiveChange, MapGame as _, register_map_game};
 use qs_map_light::Sidecars;
 
 pub mod debug;
@@ -194,7 +194,7 @@ pub enum PreviewError {
     /// The project built no program, so there is nothing to play.
     NothingBuilt(Vec<ModuleBuilt>),
     /// Play failed on a file the program precaches that is in neither the project nor the game
-    /// (QCD-7.123, L-151): the failure, the file and where it is precached, `defs.qc:12`.
+    /// (QCD-7.124, L-151): the failure, the file and where it is precached, `defs.qc:12`.
     Precached {
         /// The failure, which names the file.
         failure: Box<PreviewError>,
@@ -220,7 +220,15 @@ pub enum PreviewError {
         /// The game looked for.
         title: Title,
     },
-    /// The program built is for another game than the one the project is for (PRJ-3.10).
+    /// The program built declares no game's system definitions, so no engine loads it
+    /// (PRJ-3.19).
+    NoSystemDefinitions {
+        /// The program.
+        program: PathBuf,
+        /// The game the project is for.
+        plays: Game,
+    },
+    /// The program built is for another game than the one the project is for (PRJ-3.19).
     WrongGame {
         /// The program.
         program: PathBuf,
@@ -320,6 +328,22 @@ impl core::fmt::Display for PreviewError {
                 title,
             } => {
                 write!(f, "no {} install was found", title.name())
+            }
+            Self::NoSystemDefinitions { program, plays } => {
+                let file = match plays {
+                    Game::Quake | Game::QuakeWorld => "defs.qc",
+                    Game::Hexen2 => "global.hc and entity.hc",
+                };
+                write!(
+                    f,
+                    "the program does not start with {}'s system definitions, the globals and \
+                     fields its engine reads, so {} cannot load it: put {}'s {file} first in \
+                     progs.src ({})",
+                    plays.title(),
+                    plays.title(),
+                    plays.title(),
+                    program.display()
+                )
             }
             Self::WrongGame {
                 program,
@@ -426,7 +450,7 @@ pub struct Preview {
     /// each value lost, as `kind name: reason`. Empty when no reload waits.
     would_reset: Vec<String>,
     /// The precached files the last build found in neither the project nor the game
-    /// (QCD-7.123): a failure that names one is said with the call that precaches it, and the
+    /// (QCD-7.124): a failure that names one is said with the call that precaches it, and the
     /// sounds, which the game plays on without, are said in the console once Play starts.
     missing: Vec<(Precached, MissingFileFound)>,
     /// The classname of the edict a click in the game's window picked, for the shell to open
@@ -918,7 +942,7 @@ impl Preview {
     }
 
     /// Builds the open project to play, its error said in the window (L-150), and keeps the
-    /// files it precaches that are in neither the project nor the game (QCD-7.123). id's engine
+    /// files it precaches that are in neither the project nor the game (QCD-7.124). id's engine
     /// stops only when a missing model's precache runs, so Play still starts.
     pub(crate) fn checked_build<L: Loader>(
         &mut self,
@@ -1033,6 +1057,14 @@ impl Preview {
             );
         }
         self.dock.1 = None;
+        // H2-27.15: Hexen II with no map and a window opens at its menu, no level running.
+        let opens_at_menu = match plays {
+            Game::Hexen2 => true,
+            Game::Quake | Game::QuakeWorld => false,
+        };
+        let at_menu = opens_at_menu
+            && map.is_none()
+            && !extra.iter().any(|word| word == LaunchSpec::HEADLESS);
         let spec = LaunchSpec {
             host,
             run_root,
@@ -1065,7 +1097,14 @@ impl Preview {
             GameStart::Running => PlayState::Playing,
             GameStart::Paused => PlayState::Paused,
         };
-        self.status = Some(format!("Playing {mod_name}"));
+        self.status = Some(if at_menu {
+            format!(
+                "Playing {mod_name}: Hexen II is at its menu with no level; \
+                 start a new game from it, or give Play a map"
+            )
+        } else {
+            format!("Playing {mod_name}")
+        });
         self.console.clear();
         let sounds: Vec<String> = self
             .missing
@@ -1298,7 +1337,13 @@ impl Preview {
         &mut self,
         map: String,
         target: PathBuf,
-        (bsp, portals, sidecars, palette): (Vec<u8>, Vec<u8>, Sidecars, Option<Vec<u8>>),
+        (bsp, portals, sidecars, palette, maps): (
+            Vec<u8>,
+            Vec<u8>,
+            Sidecars,
+            Option<Vec<u8>>,
+            qs_bsp::BspFormat,
+        ),
     ) {
         let edits = self.live.as_ref().map_or(0, |live| live.edits);
         let start = Start {
@@ -1308,6 +1353,7 @@ impl Preview {
             portals,
             sidecars,
             palette,
+            maps,
             edits,
         };
         if self.full_build.is_some() {
@@ -2096,19 +2142,27 @@ fn base_with<'a>(
 }
 
 /// Refuses the program at `progs` when its header names another game's system definitions than
-/// `plays`, the game the project is for (PRJ-3.10), rather than letting the host load the base
-/// game's program in its place; a program no game's definitions match is the host's to refuse.
+/// `plays`, the game the project is for, rather than letting the host load the base game's
+/// program in its place, and when it names no game's, which no engine loads (PRJ-3.19); a file
+/// that does not read as a program is the host's to refuse.
 pub(crate) fn refuse_another_game(progs: &Path, plays: Game) -> Result<(), PreviewError> {
-    let built_for = std::fs::read(progs)
-        .ok()
-        .and_then(|bytes| Game::of_program(&bytes));
-    match built_for {
+    let Ok(bytes) = std::fs::read(progs) else {
+        return Ok(());
+    };
+    if qc_progs::Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).is_err() {
+        return Ok(());
+    }
+    match Game::of_program(&bytes) {
         Some(built_for) if built_for != plays => Err(PreviewError::WrongGame {
             program: progs.to_path_buf(),
             built_for,
             plays,
         }),
-        Some(_) | None => Ok(()),
+        Some(_) => Ok(()),
+        None => Err(PreviewError::NoSystemDefinitions {
+            program: progs.to_path_buf(),
+            plays,
+        }),
     }
 }
 
@@ -2127,15 +2181,10 @@ pub(crate) fn place_program(
     game: Game,
 ) -> Result<PathBuf, PreviewError> {
     let folder = project.join("build").join(mod_name);
-    let resolved = |path: &Path| std::fs::canonicalize(path).ok();
-    let built_in = progs.parent().and_then(resolved);
-    if progs.parent() == Some(folder.as_path())
-        || built_in.is_some_and(|built_in| resolved(&folder) == Some(built_in))
-    {
-        return Ok(progs.to_path_buf());
+    let placed = placed_program(project, mod_name, progs, game);
+    if placed == progs {
+        return Ok(placed);
     }
-    let name = game.progs_files().first().copied().unwrap_or("progs.dat");
-    let placed = folder.join(name);
     let copy = |from: &Path, to: &Path| {
         let failed = |error| PreviewError::PlaceProgram {
             from: from.to_path_buf(),
@@ -2164,6 +2213,22 @@ pub(crate) fn place_program(
         })?;
     }
     Ok(placed)
+}
+
+/// Where [`place_program`] puts the program at `progs`, with nothing copied: `progs` itself
+/// when it is built in the mod's folder `build/<mod_name>/` under any spelling, else that
+/// folder's file of the name `game`'s server loads first (PRJ-3.11, QW-1.1). Play plays it
+/// there and `project.export` exports it under that name (PRJ-3.18).
+pub(crate) fn placed_program(project: &Path, mod_name: &str, progs: &Path, game: Game) -> PathBuf {
+    let folder = project.join("build").join(mod_name);
+    let resolved = |path: &Path| std::fs::canonicalize(path).ok();
+    let built_in = progs.parent().and_then(resolved);
+    if progs.parent() == Some(folder.as_path())
+        || built_in.is_some_and(|built_in| resolved(&folder) == Some(built_in))
+    {
+        return progs.to_path_buf();
+    }
+    folder.join(game.progs_files().first().copied().unwrap_or("progs.dat"))
 }
 
 /// A socket or pipe name of this process's own.
@@ -2251,6 +2316,8 @@ impl LiveMap for Preview {
         GameFolders {
             base: self.game_base_path(game),
             chosen: self.game_folder(self.title(game)).map(Path::to_path_buf),
+            maps: game.maps(),
+            roster: game.roster(),
         }
     }
 }
@@ -3069,7 +3136,11 @@ impl<C: HasPreview + 'static> Command<C> for GameCommand {
     ) -> Result<Outcome<game_files::GameFiles, C>, PreviewError> {
         let (workbench, preview) = context.workbench_and_preview();
         let flavour = workbench.flavour();
-        let files = game_files::GameFiles::check(preview.game_folder(flavour.title()), flavour);
+        let files = game_files::GameFiles::check(
+            preview.game_folder(flavour.title()),
+            flavour,
+            workbench.host.project_base(),
+        );
         Ok(Outcome::outside_history(files))
     }
 }
@@ -3117,8 +3188,14 @@ impl<C: HasPreview + 'static> Command<C> for ChooseGameCommand {
             (Title::Quake, Flavour::Hexen2) => Flavour::Original,
             (Title::Quake, flavour) => flavour,
         };
-        let files = game_files::GameFiles::check(Some(&params.path), flavour);
-        if files.state.plays() {
+        let files = game_files::GameFiles::check(
+            Some(&params.path),
+            flavour,
+            workbench.host.project_base(),
+        );
+        // A folder with the game is kept though it lacks the project's add-on (PRJ-2.14): the
+        // folder is every project's, and the answer names what this one needs.
+        if files.state.holds_game() {
             match flavour.title() {
                 Title::Quake => preview.config.game = Some(params.path),
                 Title::Hexen2 => preview.config.hexen2_game = Some(params.path),
@@ -3149,7 +3226,7 @@ impl<C: HasPreview + 'static> Command<C> for CheckFilesCommand {
     const ID: &'static str = CHECK_FILES;
     const SUMMARY: &'static str = "Looks up each model and sound the open project precaches \
         in the project and on the game's search path, and lists those in neither, which the \
-        Problems panel then shows at their precache calls (QCD-7.123).";
+        Problems panel then shows at their precache calls (QCD-7.124).";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = qs_commands::NoParams;
     type Output = Vec<MissingFileFound>;

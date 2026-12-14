@@ -30,7 +30,7 @@ mod trace;
 use core::fmt;
 use std::path::{Path, PathBuf};
 
-use qs_bsp::{Bsp, BspLoader, BspVersion};
+use qs_bsp::{Bsp, BspFormat, BspLoader, BspVersion};
 pub use qs_map_bsp::{Dialect, LeafKind, SurfaceFlags};
 
 use crate::entities::Entities;
@@ -728,6 +728,7 @@ pub struct Light {
     jitter: Jitter,
     finish: Finish,
     options: LightOptions,
+    game: BspFormat,
 }
 
 impl Light {
@@ -741,7 +742,15 @@ impl Light {
             jitter: Jitter::default(),
             finish: Finish::default(),
             options: LightOptions::default(),
+            game: BspFormat::Quake,
         }
+    }
+
+    /// The compiler for the game whose maps are of the format `game`: a Hexen II map's models
+    /// are read as Hexen II's (H2-31.3).
+    #[must_use]
+    pub fn for_game(self, game: BspFormat) -> Self {
+        Self { game, ..self }
     }
 
     /// The compiler with `light`'s command line, `options`, read into each lighting's
@@ -795,7 +804,8 @@ impl Light {
     pub fn run_with(&self, bsp: &[u8], extras: Extras<'_>) -> Result<Lighted, LightError> {
         // The faces' old lighting is not read: `light` overwrites it (LIGHT-1.1).
         let unlit = lump::without_lighting(bsp)?;
-        let read = Bsp::read(&unlit, BspLoader::FitzQuake).map_err(|_| LightError::Format)?;
+        let read = Bsp::read_format(&unlit, BspLoader::FitzQuake, self.game, &[])
+            .map_err(|_| LightError::Format)?;
         if read.version == BspVersion::Valve {
             return Err(LightError::Format);
         }

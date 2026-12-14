@@ -9,28 +9,57 @@
 
 use std::path::PathBuf;
 
+use qs_bsp::BspFormat;
 use qs_commands::Session;
+use qs_vfs::testing::hexen2_demo_pak;
 use serde_json::json;
 
 use std::time::Duration;
 
 use qs_map_gen::playable::Trap;
-use qs_map_gen::{Classes, Level, LockKind, Request, Size};
+use qs_map_gen::{Classes, Level, LockKind, Request, Roster, Size};
 
 use super::{MAP_GENERATE, SEEDS_TRIED, checked_level, seed_at};
 use crate::MapEditError;
-use crate::testing::{MapContext, TestGame, TestProject, level_bsp};
+use crate::testing::{MapContext, TestGame, TestPlayed, TestProject, hexen2_level_bsp, level_bsp};
 use crate::{ClassInfo, GameFolders, MAP_ENTITY, MAP_ISSUES};
 
-/// A project in a folder of its own, whose code defines `classes`, and a game one of whose
-/// levels holds `textures`.
+/// A project in a folder of its own, whose code defines `classes`, and a Quake game one of
+/// whose levels holds `textures`.
 fn project(name: &str, classes: &[&str], textures: &[&str]) -> (PathBuf, Session<MapContext>) {
+    project_of((Roster::Quake, BspFormat::Quake), name, classes, textures)
+}
+
+/// [`project`] for the game of `roster`, whose levels are read in the format `maps`: Quake's
+/// levels in `id1`, Hexen II's in the demo's pak in `data1` and in its BSP format.
+fn project_of(
+    (roster, maps): (Roster, BspFormat),
+    name: &str,
+    classes: &[&str],
+    textures: &[&str],
+) -> (PathBuf, Session<MapContext>) {
     let dir = std::env::temp_dir().join(format!("qs-wb-generate-{name}-{}", std::process::id()));
     let _gone = std::fs::remove_dir_all(&dir);
     let game = dir.join("game");
-    std::fs::create_dir_all(game.join("id1/maps")).unwrap();
-    if !textures.is_empty() {
-        std::fs::write(game.join("id1/maps/e1.bsp"), level_bsp(textures)).unwrap();
+    match roster {
+        Roster::Quake => {
+            std::fs::create_dir_all(game.join("id1/maps")).unwrap();
+            if !textures.is_empty() {
+                std::fs::write(game.join("id1/maps/e1.bsp"), level_bsp(textures)).unwrap();
+            }
+        }
+        // Hexen II's search path opens only over one of Raven's paks (H2-8.5): the demo's,
+        // its level inside.
+        Roster::Hexen2 => {
+            std::fs::create_dir_all(game.join("data1")).unwrap();
+            let level = [("maps/e1.bsp", hexen2_level_bsp(textures))];
+            let held = if textures.is_empty() {
+                &[][..]
+            } else {
+                &level[..]
+            };
+            std::fs::write(game.join("data1/pak0.pak"), hexen2_demo_pak(held)).unwrap();
+        }
     }
     let root = dir.join("mod");
     std::fs::create_dir_all(&root).unwrap();
@@ -48,6 +77,7 @@ fn project(name: &str, classes: &[&str], textures: &[&str]) -> (PathBuf, Session
     };
     let context = MapContext {
         project: TestProject {
+            game: TestPlayed { maps, roster },
             root: Some(root.clone()),
             classes: classes.iter().map(class).collect(),
             ..TestProject::default()
@@ -56,6 +86,7 @@ fn project(name: &str, classes: &[&str], textures: &[&str]) -> (PathBuf, Session
             folders: GameFolders {
                 base: Some(game),
                 chosen: None,
+                ..GameFolders::default()
             },
             ..TestGame::default()
         }),
@@ -190,6 +221,40 @@ fn only_the_projects_classes_are_placed() {
     assert!(names.iter().all(|name| name != "monster_mine"));
 }
 
+// spec H2-30.1: a Hexen II game's levels are read on its own search path, `data1`, and in its
+// BSP format, so a level is made of the textures they hold
+// spec H2-30.6: a project whose classes cannot be read is filled with Hexen II's for Hexen II
+#[test]
+fn a_hexen2_level_is_made_of_hexen2_textures_and_classes() {
+    let hexen2 = (Roster::Hexen2, BspFormat::Hexen2);
+    let (_, mut session) = project_of(hexen2, "hexen2", &[], &["rtex001", "rtex002"]);
+    let made = session
+        .execute(MAP_GENERATE, json!({ "seed": 3, "size": "large" }))
+        .unwrap();
+    assert!(made["monsters"].as_u64().unwrap() > 0);
+    let wanted: Vec<&str> = Classes::wanted(Roster::Hexen2).collect();
+    let always = [
+        "worldspawn",
+        "info_player_start",
+        "trigger_changelevel",
+        "light",
+    ];
+    for name in classnames(&session) {
+        assert!(
+            always.contains(&name.as_str()) || wanted.contains(&name.as_str()),
+            "{name}"
+        );
+    }
+    let map = session.context().map().unwrap();
+    let text = String::from_utf8(map.file().to_bytes()).unwrap();
+    assert!(text.contains("rtex001"), "the level's textures");
+
+    // The same folder read as Quake's has no `id1` and finds no texture.
+    let as_quake = (Roster::Hexen2, BspFormat::Quake);
+    let (_, mut session) = project_of(as_quake, "hexen2-quake", &[], &["brick"]);
+    assert!(session.execute(MAP_GENERATE, json!({ "seed": 3 })).is_err());
+}
+
 // No spec statement: L-48, a level of each size has no issue `map.issues` finds
 #[test]
 fn a_generated_level_has_no_issue() {
@@ -271,6 +336,7 @@ fn level_of(seed: u64) -> Level {
         size: Size::Small,
         textures: &textures,
         classes: &Classes::Any,
+        roster: Roster::Quake,
         name: "random",
     }
     .generate()
@@ -298,7 +364,7 @@ fn without_key(mut level: Level) -> Level {
 #[test]
 fn a_level_with_no_trap_keeps_its_seed() {
     let seed = seed_with(LockKind::SilverKey);
-    let (made, _) = checked_level(seed, |at| Ok(level_of(at))).unwrap();
+    let (made, _) = checked_level((seed, BspFormat::Quake), |at| Ok(level_of(at))).unwrap();
     assert_eq!(made, seed);
 }
 
@@ -307,7 +373,7 @@ fn a_level_with_no_trap_keeps_its_seed() {
 #[test]
 fn a_level_with_a_trap_gives_way_to_the_next_seed() {
     let seed = seed_with(LockKind::SilverKey);
-    let (made, _) = checked_level(seed, |at| {
+    let (made, _) = checked_level((seed, BspFormat::Quake), |at| {
         Ok(if at == seed {
             without_key(level_of(at))
         } else {
@@ -324,7 +390,7 @@ fn a_level_with_a_trap_gives_way_to_the_next_seed() {
 fn no_level_is_made_when_every_seed_holds_a_trap() {
     let seed = seed_with(LockKind::SilverKey);
     let mut tried = 0;
-    let made = checked_level(seed, |_| {
+    let made = checked_level((seed, BspFormat::Quake), |_| {
         tried += 1;
         Ok(without_key(level_of(seed)))
     });

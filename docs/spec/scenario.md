@@ -56,11 +56,9 @@ step.
 
 ### Behaviour
 
-- **SCN-2.1** A scenario runs in `qs-sim` in the process, with no window and no sound: the map
-  is loaded from the game's search path with id's builtin table, the world settles, and each
-  step runs in order, the client connecting in frame 1 and answering each signon stage in the
-  next frame as DIFF-16.1 says, so the player enters the game in frame 4. `start` takes effect
-  before the first frame after that.
+- **SCN-2.1** **Withdrawn** (L-181, #1369): its client signed on with Quake's commands, which a
+  QuakeWorld server does not take, so a QuakeWorld scenario's player never entered the game.
+  Replaced by SCN-2.11.
 - **SCN-2.2** An assertion passes when its target has a value and the comparison holds. It
   fails, with the value read, when the comparison does not hold; and when the target has no
   value (no such global or field, an edict not in use, no edict with the classname) or the value
@@ -106,3 +104,13 @@ step.
   QW-15.8), then `cl_warncmd 1` (QW-15.11), with the first `-basedir` its `com_basedir`, as the
   search path reads it. A search path that does not open fails with its own message, such as
   H2-8.7's `Unable to find a proper Hexen II installation`.
+- **SCN-2.11** A scenario runs in `qs-sim` in the process, with no window and no sound: the map
+  is loaded from the game's search path with id's builtin table, the world settles, and each
+  step runs in order. Under Quake and Hexen II the client connects in frame 1 and answers each
+  signon stage in the next frame as DIFF-16.1 says, so the player enters the game in frame 4.
+  Under QuakeWorld, with no schedule (QW-8.5), the client connects out of band in frame 1 with
+  QW-8.5's userinfo, and in frame 2 sends `new` and what id's client sends as the server
+  answers it: `soundlist` and `modellist` from their first entry, `prespawn` with the map's
+  `checksum2` and `spawn`, each with the level's `spawncount`, and `begin` (QW-14.2), as the
+  world's own bots do (BOT-1.2); its link carries them, and the player enters the game in frame
+  5. `start` takes effect before the first frame after the player entered. Replaces SCN-2.1.

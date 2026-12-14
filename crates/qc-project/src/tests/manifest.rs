@@ -1320,7 +1320,11 @@ fn a_modules_game_is_written_into_its_table() {
                 [[module]]\nname = \"internet\" # online\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
     let project = open_manifest(text, &[("proj/progs.src", "progs.dat\n")]).unwrap();
     let written = project
-        .stating_games(Some(text), &[("internet".to_owned(), Game::QuakeWorld)])
+        .stating_games(
+            Some(text),
+            &[("internet".to_owned(), Game::QuakeWorld)],
+            None,
+        )
         .unwrap();
     assert!(written.starts_with("# the lan build\n"), "{written}");
     assert!(
@@ -1334,7 +1338,7 @@ fn a_modules_game_is_written_into_its_table() {
     let inline = "module = [{ kind = \"ssqc\", src = \"progs.src\" }]\n";
     let project = open_manifest(inline, &[("proj/progs.src", "progs.dat\n")]).unwrap();
     let written = project
-        .stating_games(Some(inline), &[("ssqc".to_owned(), Game::Hexen2)])
+        .stating_games(Some(inline), &[("ssqc".to_owned(), Game::Hexen2)], None)
         .unwrap();
     let again = open_manifest(&written, &[("proj/progs.src", "progs.dat\n")]).unwrap();
     assert_eq!(again.modules[0].game, Some(Game::Hexen2));
@@ -1348,7 +1352,7 @@ fn stating_a_game_refuses_what_is_not_the_project() {
     use qc_progs::Game;
     let project = open_manifest(ONE_MODULE, &[("proj/progs.src", "progs.dat\n")]).unwrap();
     let error = project
-        .stating_games(Some(ONE_MODULE), &[("lan".to_owned(), Game::Quake)])
+        .stating_games(Some(ONE_MODULE), &[("lan".to_owned(), Game::Quake)], None)
         .unwrap_err();
     assert_eq!(
         error,
@@ -1371,13 +1375,67 @@ fn stating_a_game_refuses_what_is_not_the_project() {
         "[[module]]\nkind = \"ssqc\"\n[[module]]\nkind = \"csqc\"\n",
         "module = [{ kind = \"ssqc\" }, { kind = \"csqc\" }]\n",
     ] {
-        let error = project.stating_games(Some(text), &quake).unwrap_err();
+        let error = project.stating_games(Some(text), &quake, None).unwrap_err();
         assert!(
             matches!(error, StatingError::Manifest(_)),
             "{text:?}: {error:?}"
         );
         assert!(error.to_string().starts_with("quakec.toml: "), "{error}");
     }
+}
+
+// spec PRJ-2.25: a dialect given is written as the project's: into the [project] table of the
+// text, made when there is none, with each module's own dialect removed, and into a bare
+// project's new file even when it is vanilla
+#[test]
+fn a_dialect_given_is_written_as_the_projects() {
+    use qc_progs::Game;
+    let files = [("proj/progs.src", "progs.dat\n")];
+    let project = open_manifest(ONE_MODULE, &files).unwrap();
+    let written = project
+        .stating_games(Some(ONE_MODULE), &[], Some(Dialect::Fteqcc))
+        .unwrap();
+    let again = open_manifest(&written, &files).unwrap();
+    assert_eq!(again.modules[0].dialect, Dialect::Fteqcc, "{written}");
+
+    let text = "[project]\ndialect = \"fteqcc\" # set by hand\n\n[[module]]\nname = \"lan\"\n\
+                kind = \"ssqc\"\nsrc = \"progs.src\"\n";
+    let written = open_manifest(text, &files)
+        .unwrap()
+        .stating_games(
+            Some(text),
+            &[("lan".to_owned(), Game::Quake)],
+            Some(Dialect::Vanilla),
+        )
+        .unwrap();
+    assert_eq!(
+        open_manifest(&written, &files).unwrap().modules[0].dialect,
+        Dialect::Vanilla,
+        "{written}"
+    );
+
+    let own = "[[module]]\nname = \"lan\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+               dialect = \"vanilla\"\n";
+    for text in [
+        own,
+        "module = [{ name = \"lan\", kind = \"ssqc\", src = \"progs.src\", dialect = \"vanilla\" }]\n",
+    ] {
+        let written = open_manifest(text, &files)
+            .unwrap()
+            .stating_games(Some(text), &[], Some(Dialect::Fteqcc))
+            .unwrap();
+        assert_eq!(
+            open_manifest(&written, &files).unwrap().modules[0].dialect,
+            Dialect::Fteqcc,
+            "{written}"
+        );
+    }
+
+    let bare = open_dir(&mut loader(&files), Path::new("proj")).unwrap();
+    let written = bare
+        .stating_games(None, &[], Some(Dialect::Vanilla))
+        .unwrap();
+    assert!(written.contains("dialect = \"vanilla\""), "{written}");
 }
 
 // spec PRJ-2.23: a bare project's games are written into a new quakec.toml that declares its
@@ -1399,7 +1457,7 @@ fn a_bare_projects_games_make_its_project_file() {
         .unwrap();
     assert_eq!(bare.manifest, None);
     let text = bare
-        .stating_games(None, &[("progs".to_owned(), Game::QuakeWorld)])
+        .stating_games(None, &[("progs".to_owned(), Game::QuakeWorld)], None)
         .unwrap();
     let again = open_manifest(&text, &files).unwrap();
     let shape = |project: &Project| -> Vec<_> {
@@ -1428,7 +1486,7 @@ fn a_bare_projects_games_make_its_project_file() {
         .unwrap();
     let names: Vec<&str> = bare.modules.iter().map(|m| m.name.as_str()).collect();
     assert_eq!(names.first(), Some(&"a"), "{names:?}");
-    let text = bare.stating_games(None, &[]).unwrap();
+    let text = bare.stating_games(None, &[], None).unwrap();
     let stated: Vec<String> = open_manifest(&text, &twins)
         .unwrap()
         .modules
@@ -1438,7 +1496,7 @@ fn a_bare_projects_games_make_its_project_file() {
     assert_eq!(stated, ["a", "a-2"].map(str::to_owned), "{text}");
 
     let vanilla = open_dir(&mut loader(&files), Path::new("proj")).unwrap();
-    let text = vanilla.stating_games(None, &[]).unwrap();
+    let text = vanilla.stating_games(None, &[], None).unwrap();
     assert!(!text.contains("[project]"), "{text}");
     assert_eq!(
         shape(&open_manifest(&text, &files).unwrap()),

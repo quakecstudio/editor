@@ -22,8 +22,8 @@ use crate::{
 /// One server frame's length when a scenario does not say: `Host_FilterTime`'s shortest.
 pub const SCN_FRAMETIME: Seconds = Seconds::new(1.0 / 72.0);
 
-/// The frame in which the player enters the game (SCN-2.1, DIFF-16.1): the client connects in
-/// frame 1 and sends `begin` in frame 4.
+/// The frame in which a Quake or Hexen II client sends `begin` (SCN-2.11, DIFF-16.1): it
+/// connects in frame 1 and answers each signon stage in the next frame.
 const ENTERED: usize = 4;
 
 /// A scenario as SCN-1 reads it.
@@ -377,9 +377,9 @@ impl Scenario {
         Ok(scenario)
     }
 
-    /// Plays the scenario in `world`, settled on its map (SCN-2.1): the client connects in frame 1
-    /// and answers each signon stage in the next frame, `start` puts the player after frame 4, and
-    /// each step runs in order, `driver` before each frame. `visit` sees the world after the map
+    /// Plays the scenario in `world`, settled on its map (SCN-2.11): the client connects in frame 1
+    /// and signs on as its game's client does, `start` puts the player once it has entered the
+    /// game, and each step runs in order, `driver` before each frame. `visit` sees the world after the map
     /// settled and after each frame
     /// (with the frame's number), and at each assertion and screenshot; it stops the play by
     /// answering `false`. Returns the frames run.
@@ -408,6 +408,8 @@ impl Scenario {
         }
         let clients: Vec<ClientId> = (0..self.players).filter_map(ClientId::new).collect();
         let mut cmds = vec![UserCmd::default(); clients.len()];
+        // A schedule's route places its player itself.
+        let mut start = self.start.filter(|_| self.schedule.is_none());
         for step in &self.steps {
             match step {
                 Step::Move(client, next) => {
@@ -443,13 +445,28 @@ impl Scenario {
                         // DIFF-16.1, DIFF-16.7, PHYS-10.7: each client connects in frame 1 and
                         // answers each signon stage in the next frame, as the oracle's do.
                         for (&client, cmd) in clients.iter().zip(&cmds) {
-                            match &self.schedule {
-                                Some(schedule) => {
+                            match (&self.schedule, world.game()) {
+                                (Some(schedule), _) => {
                                     for text in schedule.at(frame, client) {
                                         world.client_command(client, &text);
                                     }
                                 }
-                                None => match frame {
+                                // SCN-2.4: QuakeWorld's client connects out of band, asks
+                                // for the level with `new`, answers the server's lists and
+                                // signon buffer with the level's count and the map's
+                                // checksum, and begins once its `spawn` is answered.
+                                (None, Game::QuakeWorld) => match frame {
+                                    1 => world.client_command(client, client.connect_line()),
+                                    2 => {
+                                        world.client_command(client, "new");
+                                        let (signon, begin) = world.signon_commands_quakeworld();
+                                        for text in signon.into_iter().chain([begin]) {
+                                            world.client_command(client, text);
+                                        }
+                                    }
+                                    _ => {}
+                                },
+                                (None, Game::Quake | Game::Hexen2) => match frame {
                                     1 => world.connect_next_frame(client),
                                     2 => world.client_command(client, "prespawn"),
                                     3 => {
@@ -488,14 +505,12 @@ impl Scenario {
                             // An impulse is sent once.
                             cmd.impulse = 0;
                         }
-                        // SCN-2.1: the start once the player is in the game.
-                        if frame == ENTERED
-                            && self.schedule.is_none()
-                            && let Some(start) = self.start
-                        {
+                        // SCN-2.11: the start once the player is in the game.
+                        if let Some(at) = start.filter(|_| world.is_spawned(ClientId::FIRST)) {
+                            start = None;
                             world
-                                .move_player(progs, start.origin, [0.0, start.yaw.get(), 0.0])
-                                .map_err(PlayError::Start)?;
+                                .move_player(progs, at.origin, [0.0, at.yaw.get(), 0.0])
+                                .map_err(|error| PlayError::Start { frame, error })?;
                         }
                         if !visit(Moment::Frame, frame, world).map_err(PlayError::Visit)? {
                             return Ok(frame);
@@ -528,7 +543,9 @@ impl Scenario {
             Err(PlayError::Frame { frame, error }) => {
                 (frame, Some(format!("frame {frame}: {error}")))
             }
-            Err(PlayError::Start(error)) => (ENTERED, Some(format!("the player's start: {error}"))),
+            Err(PlayError::Start { frame, error }) => {
+                (frame, Some(format!("the player's start: {error}")))
+            }
             Err(error @ PlayError::Players { .. }) => (0, Some(error.to_string())),
             Err(PlayError::Visit(never)) => match never {},
         };
@@ -828,7 +845,12 @@ pub enum PlayError<E> {
         error: WorldError,
     },
     /// The player could not be put at the scenario's start.
-    Start(EditError),
+    Start {
+        /// The frame the player entered the game in, from 1.
+        frame: usize,
+        /// Why.
+        error: EditError,
+    },
     /// The visitor stopped the play.
     Visit(E),
     /// The scenario has more players than the world has slots, where id's server stops with
@@ -845,7 +867,7 @@ impl<E: fmt::Display> fmt::Display for PlayError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Frame { frame, error } => write!(f, "frame {frame}: {error}"),
-            Self::Start(error) => write!(f, "the player's start: {error}"),
+            Self::Start { error, .. } => write!(f, "the player's start: {error}"),
             Self::Visit(error) => error.fmt(f),
             Self::Players { players, slots } => write!(
                 f,

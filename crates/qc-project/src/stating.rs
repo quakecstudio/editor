@@ -46,7 +46,9 @@ impl Project {
     /// (PRJ-2.21): `text`, the project file's current text, with a `game` key set in each of
     /// those `[[module]]` tables and the rest kept as written; for a bare project (`text`
     /// `None`), a new project file declaring its modules as the bare project found them
-    /// (PRJ-1.2), by the same names and in its dialect, so it opens as the same project.
+    /// (PRJ-1.2), by the same names and in its dialect, so it opens as the same project. With
+    /// `dialect`, the file states it as the project's dialect too (PRJ-2.17), the answer to the
+    /// question that asks for it (PRJ-1.8).
     ///
     /// # Errors
     ///
@@ -57,6 +59,7 @@ impl Project {
         &self,
         text: Option<&str>,
         games: &[(String, Game)],
+        dialect: Option<Dialect>,
     ) -> Result<String, StatingError> {
         let mut chosen: Vec<Option<Game>> = vec![None; self.modules.len()];
         for (name, game) in games {
@@ -73,13 +76,19 @@ impl Project {
             }
         }
         match text {
-            Some(text) => self.edited(text, &chosen),
-            None => Ok(self.bare_manifest(&chosen)),
+            Some(text) => self.edited(text, &chosen, dialect),
+            None => Ok(self.bare_manifest(&chosen, dialect)),
         }
     }
 
-    /// `text` with `chosen[i]` set as the `game` of the `i`-th `[[module]]` table.
-    fn edited(&self, text: &str, chosen: &[Option<Game>]) -> Result<String, StatingError> {
+    /// `text` with `chosen[i]` set as the `game` of the `i`-th `[[module]]` table, and `dialect`
+    /// as the project's, with each module's own `dialect`, which would override it, removed.
+    fn edited(
+        &self,
+        text: &str,
+        chosen: &[Option<Game>],
+        dialect: Option<Dialect>,
+    ) -> Result<String, StatingError> {
         let mut doc: DocumentMut = text
             .parse()
             .map_err(|error: toml_edit::TomlError| StatingError::Manifest(error.to_string()))?;
@@ -96,6 +105,9 @@ impl Project {
                     if let Some(game) = game {
                         table.insert("game", value(game.name()));
                     }
+                    if dialect.is_some() {
+                        table.remove("dialect");
+                    }
                 }
             }
             Item::Value(Value::Array(tables)) if tables.len() == chosen.len() => {
@@ -106,23 +118,49 @@ impl Project {
                     if let Some(game) = game {
                         table.insert("game", game.name().into());
                     }
+                    if dialect.is_some() {
+                        table.remove("dialect");
+                    }
                 }
             }
             Item::None | Item::Value(_) | Item::Table(_) | Item::ArrayOfTables(_) => {
                 return Err(wrong());
             }
         }
+        if let Some(dialect) = dialect {
+            match doc
+                .entry("project")
+                .or_insert_with(|| Item::Table(Table::new()))
+            {
+                Item::Table(project) => {
+                    project.insert("dialect", value(dialect.as_str()));
+                }
+                Item::Value(Value::InlineTable(project)) => {
+                    project.insert("dialect", dialect.as_str().into());
+                }
+                Item::None | Item::Value(_) | Item::ArrayOfTables(_) => {
+                    return Err(StatingError::Manifest(
+                        "[project] is not a table".to_owned(),
+                    ));
+                }
+            }
+        }
         Ok(doc.to_string())
     }
 
-    /// A project file declaring this bare project's modules, each with its game in `chosen`.
-    fn bare_manifest(&self, chosen: &[Option<Game>]) -> String {
+    /// A project file declaring this bare project's modules, each with its game in `chosen`, in
+    /// `dialect`, else the dialect it was read in, stated when it is given or not vanilla.
+    fn bare_manifest(&self, chosen: &[Option<Game>], dialect: Option<Dialect>) -> String {
         let mut doc = DocumentMut::new();
-        if let Some(module) = self.modules.first()
-            && module.dialect != Dialect::Vanilla
-        {
+        let stated = dialect.or_else(|| {
+            self.modules
+                .first()
+                .map(|module| module.dialect)
+                .filter(|dialect| *dialect != Dialect::Vanilla)
+        });
+        if let Some(dialect) = stated {
             let mut project = Table::new();
-            project.insert("dialect", value(module.dialect.as_str()));
+            project.insert("dialect", value(dialect.as_str()));
             doc.insert("project", Item::Table(project));
         }
         let mut tables = ArrayOfTables::new();

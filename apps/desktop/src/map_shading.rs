@@ -14,11 +14,11 @@ use std::time::SystemTime;
 
 use eframe::egui::{Rect, Ui};
 use eframe::egui_wgpu::{self, RenderState};
-use qs_bsp::{Bsp, BspLoader, Lit};
+use qs_bsp::{Bsp, BspFormat, BspLoader, Lit};
 use qs_layout::MapShading;
 use qs_map::MapFile;
 use qs_map_edit::textures::TextureSources;
-use qs_map_edit::{EntityIndex, MapDocument, MapRevision};
+use qs_map_edit::{EntityIndex, MapDocument, MapRevision, MapSource};
 use qs_render::{
     AliasDraw, AliasEntity, AliasModel, Camera, EditorCallback, EntityPass, Extras, FlatFace,
     Image, Look, MapMesh, MeshBuilder, ModelFrame, Placement, Shade, SkinBlend, SkinUpload,
@@ -152,7 +152,7 @@ impl ShadedView {
     /// or the BSP beside the map.
     pub(crate) fn refresh(
         &mut self,
-        (shading, state): (MapShading, Option<&RenderState>),
+        (shading, state, played): (MapShading, Option<&RenderState>, BspFormat),
         document: &MapDocument,
         (scene, from, hidden): (&Scene, TexturedFrom, &BTreeSet<EntityIndex>),
         (sources, models): (Option<&TextureSources>, &HashMap<String, Arc<[u8]>>),
@@ -186,7 +186,7 @@ impl ShadedView {
             MapShading::Lit => {
                 let palette = sources.and_then(TextureSources::palette);
                 let pose = || scene.posed_models(models, palette, hidden);
-                self.refresh_lit(state, document, sources, &pose);
+                self.refresh_lit((state, played), document, sources, &pose);
             }
         }
     }
@@ -195,13 +195,19 @@ impl ShadedView {
     /// is gone, and the map's revision it was compiled from noted when it is first seen.
     fn refresh_lit(
         &mut self,
-        state: &RenderState,
+        (state, played): (&RenderState, BspFormat),
         document: &MapDocument,
         sources: Option<&TextureSources>,
         pose: &dyn Fn() -> PosedModels,
     ) {
         let path = document.path();
         let bsp = path.with_extension("bsp");
+        // A BSP opened is read as it was opened; a map's compile is in the played game's
+        // format (H2-31.4).
+        let maps = match document.source() {
+            MapSource::Bsp(_) => document.maps(),
+            MapSource::Map => played,
+        };
         let Some(written) = modified(&bsp) else {
             self.lit = Some(LitState::NoCompile);
             if matches!(self.made, Some(Made::Lit(..))) {
@@ -217,7 +223,7 @@ impl ShadedView {
             let loaded = match sources
                 .and_then(TextureSources::palette)
                 .ok_or_else(|| "no palette".to_owned())
-                .and_then(|palette| lit(&bsp, palette))
+                .and_then(|palette| lit((&bsp, maps), palette))
             {
                 Ok(mesh) => {
                     pose().install_editor(state, &mesh);
@@ -519,12 +525,13 @@ pub(crate) struct PosedModels {
     pub(crate) frame: ModelFrame,
 }
 
-/// The mesh of the BSP at `path`, every model at its compiled place, lit by its lightmaps and
-/// the `.lit` beside it, through `palette`.
-fn lit(path: &Path, palette: &Palette) -> Result<MapMesh, String> {
+/// The mesh of the BSP at `path`, its models laid out as `maps`'s, every model at its compiled
+/// place, lit by its lightmaps and the `.lit` beside it, through `palette`.
+fn lit((path, maps): (&Path, BspFormat), palette: &Palette) -> Result<MapMesh, String> {
     let palette = qs_render::Palette::from(palette);
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let bsp = Bsp::read(&bytes, BspLoader::FitzQuake).map_err(|e| e.to_string())?;
+    let bsp =
+        Bsp::read_format(&bytes, BspLoader::FitzQuake, maps, &[]).map_err(|e| e.to_string())?;
     let lit_bytes = std::fs::read(path.with_extension("lit")).ok();
     let lit = lit_bytes
         .as_deref()

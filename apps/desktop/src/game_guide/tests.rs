@@ -134,3 +134,11 @@ fn the_window_has_its_help() {
     let name = help_for(Text::GameGuide.get());
     assert!(harness.query_by_label(&name).is_some());
 }
+
+// spec PRJ-2.14: a game without the project's add-on names the add-on's pak
+#[test]
+fn a_missing_add_on_names_its_pak() {
+    let harness = drawn(files(GameState::BaseMissing, &["hipnotic/pak0.pak"]));
+    assert!(shows(&harness, Text::GameBaseMissing));
+    assert!(harness.query_by_label("hipnotic/pak0.pak").is_some());
+}

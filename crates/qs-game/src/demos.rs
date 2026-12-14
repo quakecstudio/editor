@@ -322,6 +322,7 @@ impl Demos {
             | ClientCommand::CenterView
             | ClientCommand::BonusFlash
             | ClientCommand::ColorShift(_)
+            | ClientCommand::Fog(_)
             | ClientCommand::ShowScores
             | ClientCommand::HideScores
             | ClientCommand::ShowTeamScores
@@ -993,7 +994,7 @@ impl Demos {
         self.leave(&playing.back, host.client, host.game);
     }
 
-    /// `CL_Disconnect`'s demos (H2-27.11): "`if (cls.demoplayback) CL_StopPlayback ();`",
+    /// `CL_Disconnect`'s demos (H2-27.15): "`if (cls.demoplayback) CL_StopPlayback ();`",
     /// with no map started again, "`else if (cls.state == ca_connected) { if
     /// (cls.demorecording) CL_Stop_f ();`".
     fn disconnect(&mut self, host: &mut DemoHost<'_>) {

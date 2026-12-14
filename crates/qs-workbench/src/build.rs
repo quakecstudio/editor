@@ -137,16 +137,39 @@ impl<L: Loader> Workbench<L> {
         }
         let mut built = Vec::new();
         let mut server = None;
+        let mut vanilla = Vec::new();
         for module in self.host.project_modules() {
             if !wanted(module.name) {
                 continue;
             }
             let kind = module.kind;
+            if module.dialect == qc_syntax::Dialect::Vanilla {
+                vanilla.push(built.len());
+            }
             let one = build_module(module)?;
             if kind == ModuleKind::Ssqc && server.is_none() {
                 server = Some(built.len());
             }
             built.push(one);
+        }
+        // PRJ-1.9: a vanilla module that fails and reads better as FTEQCC's says so.
+        for at in vanilla {
+            let Some(one) = built.get_mut(at).filter(|one| !one.built) else {
+                continue;
+            };
+            if let Some(dialect) = self.host.needed_dialect(&one.name) {
+                one.problems.push(Reported {
+                    form: PlaceForm::Gnu,
+                    place: None,
+                    gravity: Gravity::Warning,
+                    code: "dialect".to_owned(),
+                    message: format!(
+                        "the project may need `dialect = \"{}\"` in quakec.toml: its files \
+                         have fewer errors read in that dialect",
+                        dialect.as_str()
+                    ),
+                });
+            }
         }
         self.write_mod_files(&mut built, server)?;
         // PRJ-3.15: a project that does not state its game takes the one this build wrote its

@@ -97,7 +97,7 @@ pub(crate) fn image_path(scenario: &Path, name: &str) -> PathBuf {
 
 impl Preview {
     /// Builds the open project and plays the scenario at `path` on its program, over the game
-    /// the preview plays, in `qs-sim` (SCN-2.1); its screenshots are taken by the preview host
+    /// the preview plays, in `qs-sim` (SCN-2.11); its screenshots are taken by the preview host
     /// started headless when there is one (SCN-2.6).
     ///
     /// # Errors
@@ -176,15 +176,13 @@ pub(crate) fn engine_words(run_root: &RunRoot, scenario: &Scenario) -> Vec<Strin
         "-basedir".to_owned(),
         run_root.path.to_string_lossy().into_owned(),
     ];
-    for game in run_root.games() {
-        words.extend(["-game".to_owned(), game.to_owned()]);
-    }
+    words.extend(run_root.game_words());
     words.extend(scenario.engine.iter().cloned());
     words
 }
 
 /// The scenario played in `qs-sim` as `game` on the game the engine command line `words` names,
-/// its progs and map read from that game's search path as `game`'s server reads them (SCN-2.1,
+/// its progs and map read from that game's search path as `game`'s server reads them (SCN-2.11,
 /// SCN-2.9, SCN-2.10): what `scenario.run` plays once the project is built, and what
 /// `cargo xtask scenario` plays on a test game.
 ///
@@ -247,7 +245,7 @@ pub fn play_on_game(
             .flatten()
             .map(LoadedFile::into_bytes)
     });
-    // SCN-2.1: id's builtin table, as DIFF-16.1 plays a route; the scenario's seed (SCN-1.3);
+    // SCN-2.11: id's builtin table, as DIFF-16.1 plays a route; the scenario's seed (SCN-1.3);
     // the slots and settings its engine words choose (BOT-9.2).
     let host = HostWords::of(words);
     let options = LoadOptions {
@@ -264,7 +262,7 @@ pub fn play_on_game(
         .settle(&progs)
         .map_err(|e| game_error(e.to_string()))?;
     // BOT-9.1: a game with room for bots plays them along its map's graph, with the entities its
-    // spawn kept (BOT-2.1). A scenario is Quake's (SCN-2.1), and its bots hold its weapons.
+    // spawn kept (BOT-2.1). A scenario is Quake's (SCN-2.11), and its bots hold its weapons.
     let bots = if host.maxplayers.is_multiplayer() {
         let graph = Bots::graph_of(&bsp_bytes, world.bsp_format(), world.inhibit())
             .map_err(|e| game_error(e.to_string()))?;

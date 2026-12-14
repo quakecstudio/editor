@@ -740,3 +740,76 @@ fn the_game_needed_is_the_exported_modules() {
     };
     assert_eq!(export(&root, &c).unwrap().modules, ["b", "c"]);
 }
+
+// spec PRJ-3.18: a program built outside the mod's folder, as `output = "build/progs.dat"` puts
+// it, is exported under the name Play plays it by in the mod's folder
+#[test]
+fn a_program_built_outside_the_mod_folder_exports_as_play_plays_it() {
+    let root = project(
+        "outside",
+        &ProjectSpec {
+            files: vec![(
+                "quakec.toml",
+                b"[project]\nname = \"m\"\n\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+                  output = \"build/progs.dat\"\n"
+                    .to_vec(),
+            )],
+            ..ProjectSpec::default()
+        },
+    );
+    let exported = export(&root, &ExportParams::default()).unwrap();
+    assert!(
+        exported.files.contains(&"outsidemod/progs.dat".to_owned()),
+        "{:?}",
+        exported.files
+    );
+    let zip = std::fs::read(&exported.path).unwrap();
+    assert_eq!(
+        member(&zip, "outsidemod/progs.dat").unwrap(),
+        std::fs::read(root.join("build/progs.dat")).unwrap()
+    );
+}
+
+// spec PRJ-3.18: only the program Play plays takes the name it is played by; another module's
+// program built outside the mod's folder keeps its own name, so neither replaces the other
+#[test]
+fn only_the_played_program_is_renamed_on_export() {
+    let root = project(
+        "outside-two",
+        &ProjectSpec {
+            files: vec![(
+                "quakec.toml",
+                b"[project]\nname = \"m\"\n\n[[module]]\nname = \"server\"\nkind = \"ssqc\"\n\
+                  src = \"progs.src\"\noutput = \"build/server.dat\"\n\n\
+                  [[module]]\nname = \"client\"\nkind = \"csqc\"\nsrc = \"progs.src\"\n\
+                  output = \"build/csprogs.dat\"\n"
+                    .to_vec(),
+            )],
+            ..ProjectSpec::default()
+        },
+    );
+    let exported = export(&root, &ExportParams::default()).unwrap();
+    let programs: Vec<&str> = exported
+        .files
+        .iter()
+        .map(String::as_str)
+        .filter(|name| {
+            std::path::Path::new(name)
+                .extension()
+                .is_some_and(|extension| extension == "dat")
+        })
+        .collect();
+    assert_eq!(
+        programs,
+        ["outside-twomod/csprogs.dat", "outside-twomod/progs.dat"]
+    );
+    let zip = std::fs::read(&exported.path).unwrap();
+    assert_eq!(
+        member(&zip, "outside-twomod/progs.dat").unwrap(),
+        std::fs::read(root.join("build/server.dat")).unwrap()
+    );
+    assert_eq!(
+        member(&zip, "outside-twomod/csprogs.dat").unwrap(),
+        std::fs::read(root.join("build/csprogs.dat")).unwrap()
+    );
+}

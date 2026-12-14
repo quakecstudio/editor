@@ -16,7 +16,10 @@ use interprocess::local_socket::{GenericFilePath, Stream, ToFsName as _};
 use qs_bridge::{Answer, Capabilities, Host, HostInfo, Id, read_frame, write_frame};
 use serde_json::{Value, json};
 
+use qs_client::{Client, Models};
+
 use super::Bridge;
+use crate::game::Game;
 
 struct Fake;
 
@@ -175,21 +178,19 @@ fn another_major_closes_the_bridge() {
 // seen; a paused game, a game with no level, or a session already initialized waits for nothing
 #[test]
 fn initialize_waits_for_the_players_client_to_sign_on() {
-    use qs_client::{CLIENT_SIGNONS, Client, MissionPacks};
+    use qs_client::{Client, MissionPacks};
 
     use super::{SIGNON_ROUNDS, Signon};
     use crate::game::tests::game_with;
 
     let (mut game, _) = game_with("");
     let signing = Client::new(MissionPacks::Standard);
-    assert_eq!(Signon::of(&game, signing.signon()), Signon::Going);
-    assert_eq!(Signon::of(&game, CLIENT_SIGNONS - 1), Signon::Going);
-    assert_eq!(Signon::of(&game, CLIENT_SIGNONS), Signon::Done, "signed on");
+    assert_eq!(Signon::of(&game, &signing), Signon::Going);
     let (mut bridge, _client) = pair();
     // While it holds, the host keeps running until the client asks it to stop.
-    assert!(bridge.serve(&mut game, &signing));
+    assert!(bridge.serve(&mut game, &signing).unwrap());
     for _ in 1..SIGNON_ROUNDS {
-        assert!(bridge.holds(Signon::of(&game, signing.signon())));
+        assert!(bridge.holds(Signon::of(&game, &signing)));
     }
     assert!(
         !bridge.holds(Signon::Going),
@@ -200,18 +201,18 @@ fn initialize_waits_for_the_players_client_to_sign_on() {
     let (mut stopping, _) = game_with("");
     Host::shutdown(&mut stopping);
     assert!(
-        !held.serve(&mut stopping, &signing),
+        !held.serve(&mut stopping, &signing).unwrap(),
         "a stop asked for while it holds ends the host"
     );
     game.start_paused();
     assert_eq!(
-        Signon::of(&game, signing.signon()),
+        Signon::of(&game, &signing),
         Signon::Done,
         "a paused game cannot sign on"
     );
     let (mut stopped, _) = game_with("");
     stopped.shut_down_server();
-    assert_eq!(Signon::of(&stopped, signing.signon()), Signon::Done);
+    assert_eq!(Signon::of(&stopped, &signing), Signon::Done);
     let (mut initialized, mut client) = pair();
     send(
         &mut client,
@@ -220,4 +221,126 @@ fn initialize_waits_for_the_players_client_to_sign_on() {
     );
     settle(&mut initialized);
     assert!(!initialized.holds(Signon::Going), "only initialize waits");
+}
+
+/// One host frame at 1/72 of a second.
+const FRAME: f64 = 1.0 / 72.0;
+/// The frames of one of the client's 5-second resends, `CL_CheckForResend`'s, at [`FRAME`].
+const RESEND_FRAMES: usize = 5 * 72;
+
+/// A QuakeWorld game on the floor and the player's client, through id's handshake and not yet
+/// signed on.
+fn quake_world_connected() -> (Game, Client) {
+    use qs_client::MissionPacks;
+    use qs_sim::{LoadOptions, World};
+
+    use crate::game::Reporting;
+    use crate::game::tests::{floor, quake_world_progs};
+    use crate::seats::Loopback;
+
+    let bytes = quake_world_progs();
+    let progs = qc_progs::Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
+    let map = floor(b"{\n\"classname\" \"worldspawn\"\n}\n");
+    let checksum2 = map.map_checksums().checksum2;
+    let files: qs_sim::ModelFiles = std::rc::Rc::new(|name: &str| {
+        ["progs/player.mdl", "progs/eyes.mdl"]
+            .contains(&name)
+            .then(|| name.as_bytes().to_vec())
+    });
+    let mut world = World::load(&progs, "test", &map, files, LoadOptions::default()).unwrap();
+    world.settle(&progs).unwrap();
+    let mut client = Client::quake_world(
+        MissionPacks::Standard,
+        checksum2,
+        qs_sim::NetAdr::local_client(0).1,
+    );
+    let handshake = Loopback::FIRST
+        .handshake(&mut world, &progs, &mut client)
+        .unwrap();
+    let mut game = Game::new(world, bytes.clone(), Reporting::Bridge);
+    Loopback::FIRST.answer(game.world_mut(), &handshake);
+    (game, client)
+}
+
+/// A host frame of `game` and its QuakeWorld `client`, the client's models described by
+/// `models`.
+fn quake_world_frame(game: &mut Game, client: &mut Client, models: &mut dyn Models) {
+    use crate::load::Rand;
+    use crate::seats::Loopback;
+
+    game.frame(FRAME);
+    let events = Loopback::FIRST
+        .exchange(game.world_mut(), client, FRAME, (models, &mut Rand::new()))
+        .unwrap();
+    Loopback::FIRST.answer(game.world_mut(), &events);
+}
+
+// spec QW-14.2: the host's QuakeWorld client is signed on, `ca_active`, once it read the first
+// frame after its signon; it signs on over the loopback within one of its 5-second resends, and
+// the bridge's initialize then waits no longer (L-190)
+#[test]
+fn a_quake_world_client_signs_on_within_one_resend() {
+    use super::Signon;
+    use crate::game::tests::Brushes;
+
+    let (mut game, mut client) = quake_world_connected();
+    assert!(!client.signed_on(), "not before its frames");
+    assert_eq!(Signon::of(&game, &client), Signon::Going);
+    let mut frames = 0;
+    while !client.signed_on() {
+        assert!(frames < RESEND_FRAMES, "not signed on in {frames} frames");
+        quake_world_frame(&mut game, &mut client, &mut Brushes);
+        frames += 1;
+    }
+    assert_eq!(Signon::of(&game, &client), Signon::Done);
+}
+
+/// Every model a brush's but the player's, which is not found.
+struct NoPlayer;
+
+impl qs_client::Models for NoPlayer {
+    fn describe(&mut self, name: &str) -> Option<qs_client::ModelInfo> {
+        (name != "progs/player.mdl").then(qs_client::ModelInfo::brush)
+    }
+
+    fn load(&mut self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+// spec CLIENT-12.4: a QuakeWorld client that could not load a model of its server's list while
+// the bridge's initialize waits for it stops the host with Quake's `client: Model <name> not
+// found`; once the client has initialized, the host runs on
+#[test]
+fn a_quake_world_model_not_found_stops_the_host_as_quakes() {
+    use crate::Error;
+
+    let (mut game, mut client) = quake_world_connected();
+    let mut frames = 0;
+    while client.missing_model().is_none() {
+        assert!(frames < RESEND_FRAMES, "the model was never looked for");
+        quake_world_frame(&mut game, &mut client, &mut NoPlayer);
+        frames += 1;
+    }
+    assert!(!client.signed_on());
+    let (mut bridge, _client) = pair();
+    let served = bridge.serve(&mut game, &client);
+    assert!(
+        matches!(&served, Err(Error::Load(message)) if message == "client: Model progs/player.mdl not found"),
+        "{served:?}"
+    );
+    let (mut initialized, mut ide) = pair();
+    send(
+        &mut ide,
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                 "params": { "protocolVersion": "1.0", "client": { "name": "t" } } }),
+    );
+    settle(&mut initialized);
+    // The IDE reads everything the host sends, as Play does: a Windows named pipe holds little,
+    // so a frame no one reads stops the host's next write.
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(&ide);
+        while let Ok(Some(_)) = read_frame(&mut reader) {}
+    });
+    assert!(initialized.serve(&mut game, &client).unwrap());
 }

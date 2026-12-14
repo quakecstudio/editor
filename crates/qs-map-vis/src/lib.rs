@@ -28,7 +28,7 @@ mod winding;
 
 use core::fmt;
 
-use qs_bsp::{Bsp, BspLoader};
+use qs_bsp::{Bsp, BspFormat, BspLoader};
 
 use crate::flow::{BYTE_BITS, Flow, Leaves};
 use crate::portals::{Format, PortalFile};
@@ -169,6 +169,7 @@ pub fn portal_windings(prt: &str) -> Result<Vec<Vec<[f32; 3]>>, VisError> {
 pub struct Vis {
     mode: Mode,
     tool: Tool,
+    game: BspFormat,
 }
 
 /// A visibility row, each vis leaf's set of leaves it may see, before compression.
@@ -211,7 +212,16 @@ impl Vis {
         Self {
             mode,
             tool: Tool::OfFile,
+            game: BspFormat::Quake,
         }
+    }
+
+    /// The compiler for the game whose maps are of the format `game`: a Hexen II map's models
+    /// are read as Hexen II's (H2-31.3).
+    #[must_use]
+    pub const fn for_game(mut self, game: BspFormat) -> Self {
+        self.game = game;
+        self
     }
 
     /// The compiler flowing as `tool` does: with [`Tool::EricwTools`] a `PRT1` file is flowed
@@ -276,7 +286,8 @@ impl Vis {
     /// The [`VisError`] vis stops with, or [`VisError::Format`] for a BSP that cannot be read
     /// or has fewer leaves than the portal file.
     pub fn run(self, bsp: &[u8], prt: &str) -> Result<Vec<u8>, VisError> {
-        let read = Bsp::read(bsp, BspLoader::FitzQuake).map_err(|_| VisError::Format)?;
+        let read = Bsp::read_format(bsp, BspLoader::FitzQuake, self.game, &[])
+            .map_err(|_| VisError::Format)?;
         let file = PortalFile::read(prt)?;
         if read.leafs.len() <= file.clusters.len() {
             return Err(VisError::Format);

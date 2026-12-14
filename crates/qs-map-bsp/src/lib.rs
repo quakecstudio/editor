@@ -28,7 +28,7 @@ use std::fmt;
 use qs_bsp::write::BspWriteError;
 use qs_bsp::{
     BSP_CONTENTS_EMPTY, BSP_CONTENTS_LAVA, BSP_CONTENTS_SKY, BSP_CONTENTS_SLIME,
-    BSP_CONTENTS_SOLID, BSP_CONTENTS_WATER, LumpId,
+    BSP_CONTENTS_SOLID, BSP_CONTENTS_WATER, BspFormat, LumpId,
 };
 use qs_map::qbsp::{QbspError, QbspWarning};
 
@@ -55,6 +55,34 @@ const MAX_MAP_PLANES: usize = 8192;
 const PLAYER_HULL: [Vec3; 2] = [[-16.0, -16.0, -32.0], [16.0, 16.0, 24.0]];
 /// Hull 2's box (QBSP-5.1).
 const LARGE_HULL: [Vec3; 2] = [[-32.0, -32.0, -64.0], [32.0, 32.0, 24.0]];
+/// Hexen II's hulls 2 to 5, `hull_size_mp` of uHexen2's qbsp (H2-31.2): the scorpion's, the
+/// crouching player's, the hydra's and the golem's.
+const H2_SCORPION_HULL: [Vec3; 2] = [[-24.0, -24.0, -20.0], [24.0, 24.0, 20.0]];
+const H2_CROUCH_HULL: [Vec3; 2] = [[-16.0, -16.0, -16.0], [16.0, 16.0, 12.0]];
+const H2_HYDRA_HULL: [Vec3; 2] = [[-8.0, -8.0, -8.0], [8.0, 8.0, 8.0]];
+const H2_GOLEM_HULL: [Vec3; 2] = [[-28.0, -28.0, -40.0], [28.0, 28.0, 40.0]];
+/// Hexen II's hulls 4 and 5 as `-oldhullsize` sizes them, `hull_size_h2` (H2-31.2).
+const H2_ORIGINAL_HYDRA_HULL: [Vec3; 2] = [[-40.0, -40.0, -42.0], [40.0, 40.0, 42.0]];
+const H2_ORIGINAL_GOLEM_HULL: [Vec3; 2] = [[-48.0, -48.0, -50.0], [48.0, 48.0, 50.0]];
+
+/// The head node slots of Hexen II's hulls 3 to 5, `Mod_MakeHulls`'s `//crouch`, `//hydra` and
+/// `//golem` (H2-10.3).
+const CROUCH_HULL_NUMBER: usize = 3;
+const HYDRA_HULL_NUMBER: usize = 4;
+const GOLEM_HULL_NUMBER: usize = 5;
+
+/// Which of uHexen2's tables sizes a Hexen II map's hulls 4 and 5 (H2-31.2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hexen2Hulls {
+    /// `hull_size_mp`, the mission pack's, which uHexen2's qbsp and ericw-tools use unless
+    /// told otherwise: the hydra's (-8, -8, -8) to (8, 8, 8), the golem's (-28, -28, -40) to
+    /// (28, 28, 40).
+    #[default]
+    MissionPack,
+    /// `hull_size_h2`, the original game's, uHexen2's qbsp's `-oldhullsize`: the hydra's
+    /// (-40, -40, -42) to (40, 40, 42), the golem's (-48, -48, -50) to (48, 48, 50).
+    Original,
+}
 
 /// What a leaf, or a side of a face, is (QBSP-4.1, BSP-12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -86,24 +114,62 @@ impl Contents {
     }
 }
 
-/// The hull being built (QBSP-1.4, QBSP-5.1).
+/// The hull being built (QBSP-1.4, QBSP-5.1, H2-31.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Hull {
     /// Hull 0, the drawing hull.
     Draw,
-    /// Hull 1, the player's.
+    /// Hull 1, the player's, in both games.
     Player,
-    /// Hull 2, the large monsters'.
+    /// Quake's hull 2, the large monsters'.
     Large,
+    /// Hexen II's hull 2, the scorpion's.
+    Scorpion,
+    /// Hexen II's hull 3, the crouching player's.
+    Crouch,
+    /// Hexen II's hull 4, the hydra's, from the table chosen.
+    Hydra(Hexen2Hulls),
+    /// Hexen II's hull 5, the golem's, from the table chosen.
+    Golem(Hexen2Hulls),
 }
 
 impl Hull {
-    /// The box a brush is grown by; none for the drawing hull (QBSP-5.1).
+    /// The clipping hulls of a map in `format`, in the order they are built: Quake's 1 and 2
+    /// (QBSP-1.4), Hexen II's 1 to 5, its 4 and 5 from `table` (H2-31.2).
+    pub(crate) const fn clip_hulls(format: BspFormat, table: Hexen2Hulls) -> &'static [Self] {
+        match (format, table) {
+            (BspFormat::Quake, Hexen2Hulls::MissionPack | Hexen2Hulls::Original) => {
+                &[Self::Player, Self::Large]
+            }
+            (BspFormat::Hexen2, Hexen2Hulls::MissionPack) => &[
+                Self::Player,
+                Self::Scorpion,
+                Self::Crouch,
+                Self::Hydra(Hexen2Hulls::MissionPack),
+                Self::Golem(Hexen2Hulls::MissionPack),
+            ],
+            (BspFormat::Hexen2, Hexen2Hulls::Original) => &[
+                Self::Player,
+                Self::Scorpion,
+                Self::Crouch,
+                Self::Hydra(Hexen2Hulls::Original),
+                Self::Golem(Hexen2Hulls::Original),
+            ],
+        }
+    }
+
+    /// The box a brush is grown by; none for the drawing hull (QBSP-5.1, H2-31.2).
     pub(crate) const fn size(self) -> Option<[Vec3; 2]> {
         match self {
             Self::Draw => None,
             Self::Player => Some(PLAYER_HULL),
             Self::Large => Some(LARGE_HULL),
+            Self::Scorpion => Some(H2_SCORPION_HULL),
+            Self::Crouch => Some(H2_CROUCH_HULL),
+            Self::Hydra(Hexen2Hulls::MissionPack) => Some(H2_HYDRA_HULL),
+            Self::Golem(Hexen2Hulls::MissionPack) => Some(H2_GOLEM_HULL),
+            Self::Hydra(Hexen2Hulls::Original) => Some(H2_ORIGINAL_HYDRA_HULL),
+            Self::Golem(Hexen2Hulls::Original) => Some(H2_ORIGINAL_GOLEM_HULL),
         }
     }
 
@@ -112,7 +178,10 @@ impl Hull {
         match self {
             Self::Draw => 0,
             Self::Player => 1,
-            Self::Large => 2,
+            Self::Large | Self::Scorpion => 2,
+            Self::Crouch => CROUCH_HULL_NUMBER,
+            Self::Hydra(_) => HYDRA_HULL_NUMBER,
+            Self::Golem(_) => GOLEM_HULL_NUMBER,
         }
     }
 }

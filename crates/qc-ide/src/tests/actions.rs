@@ -87,16 +87,19 @@ fn an_unused_local_is_reported_and_removed() {
     assert!(!codes(&mut host, "a.qc").contains(&Code::W0321));
 }
 
-// spec QCD-7.116: a model or sound a call uses that no precache names is W0322, a precached one,
-// the empty name and a brush model are not; its quick fix adds the precache to worldspawn
+// spec QCD-7.125: a model or sound a call uses that no precache names is W0322, a precached one,
+// by a literal or a constant string global, the empty name and a brush model are not; its quick
+// fix adds the precache to worldspawn
 #[test]
 fn a_missing_precache_is_reported_and_added_to_worldspawn() {
     let defs = "void(entity e, string m) setmodel = #3;\n\
                 void(entity e, float chan, string samp, float vol, float atten) sound = #8;\n\
                 void(string s) precache_model = #20;\nvoid(string s) precache_sound = #19;\n\
                 entity self;\n";
-    let world = "void() worldspawn =\n{\n\tprecache_model (\"progs/a.mdl\");\n};\n";
+    let world = "string C_MODEL = \"progs/c.mdl\";\n\
+                 void() worldspawn =\n{\n\tprecache_model (\"progs/a.mdl\");\n\tprecache_model (C_MODEL);\n};\n";
     let monster = "void() m =\n{\n\tsetmodel (self, \"progs/a.mdl\");\n\tsetmodel (self, \"progs/b.mdl\");\n\
+                   \tsetmodel (self, \"progs/c.mdl\");\n\
                    \tsetmodel (self, \"\");\n\tsetmodel (self, \"*1\");\n\
                    \tsound (self, 0, \"ogre/ogwake.wav\", 1, 1);\n};\n";
     let mut host = host(&ProjectSpec {
@@ -124,7 +127,8 @@ fn a_missing_precache_is_reported_and_added_to_worldspawn() {
     assert_eq!(title, "Add precache_model (\"progs/b.mdl\") to worldspawn");
     assert_eq!(
         after,
-        "void() worldspawn =\n{\n\tprecache_model (\"progs/b.mdl\");\n\tprecache_model (\"progs/a.mdl\");\n};\n"
+        "string C_MODEL = \"progs/c.mdl\";\nvoid() worldspawn =\n{\n\tprecache_model (\"progs/b.mdl\");\n\
+         \tprecache_model (\"progs/a.mdl\");\n\tprecache_model (C_MODEL);\n};\n"
     );
     let (title, _) = fix(&mut host, "monster.qc", Code::W0322);
     assert!(title.starts_with("Add precache_sound"), "{title}");

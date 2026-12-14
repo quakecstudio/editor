@@ -26,7 +26,7 @@ fn folder(name: &str, files: &[&str]) -> PathBuf {
 }
 
 fn check(dir: &Path) -> GameFiles {
-    GameFiles::check(Some(dir), Flavour::Original)
+    GameFiles::check(Some(dir), Flavour::Original, None)
 }
 
 // spec FS-6.5: an original base with both paks lacks nothing, and plays
@@ -60,7 +60,7 @@ fn the_rerelease_alone_is_partial() {
     assert_eq!(files.missing, ["id1/pak0.pak", "id1/pak1.pak"]);
     assert!(!files.state.plays());
     // No spec statement: ADR-0008, a project for the rerelease plays on it
-    let files = GameFiles::check(Some(&dir), Flavour::Rerelease);
+    let files = GameFiles::check(Some(&dir), Flavour::Rerelease, None);
     assert_eq!(files.state, GameState::Found);
     assert!(files.missing.is_empty());
     assert!(files.state.plays());
@@ -164,15 +164,33 @@ fn the_rereleases_add_ons_are_offered() {
 #[test]
 fn a_hexen2_project_looks_for_data1() {
     let h2 = folder("hexen2", &["data1/pak0.pak", "data1/pak1.pak"]);
-    let files = GameFiles::check(Some(&h2), Flavour::Hexen2);
+    let files = GameFiles::check(Some(&h2), Flavour::Hexen2, None);
     assert_eq!(files.state, GameState::Found);
     assert!(files.missing.is_empty());
     assert_eq!(files.folder.as_deref(), Some(h2.as_path()));
     let quake = folder("hexen2-on-quake", &["id1/pak0.pak", "id1/pak1.pak"]);
-    let files = GameFiles::check(Some(&quake), Flavour::Hexen2);
+    let files = GameFiles::check(Some(&quake), Flavour::Hexen2, None);
     assert_eq!(files.state, GameState::Missing);
     assert_eq!(files.missing, ["data1/pak0.pak", "data1/pak1.pak"]);
     let files = check(&h2);
     assert_eq!(files.state, GameState::Missing);
     assert_eq!(files.missing, ["id1/pak0.pak", "id1/pak1.pak"]);
+}
+
+// spec PRJ-2.14: a project built on an add-on the install lacks is told its pak is missing,
+// and does not play; with the add-on it is found
+#[test]
+fn a_project_s_add_on_is_checked() {
+    let dir = folder("add-on", &["id1/pak0.pak", "id1/pak1.pak", "MG1/pak0.pak"]);
+    let files = GameFiles::check(Some(&dir), Flavour::Original, Some("ctf"));
+    assert_eq!(files.state, GameState::BaseMissing);
+    assert_eq!(files.missing, ["ctf/pak0.pak"]);
+    assert!(!files.state.plays());
+    assert!(files.state.holds_game());
+    let files = GameFiles::check(Some(&dir), Flavour::Original, Some("mg1"));
+    assert_eq!(files.state, GameState::Found);
+    assert!(files.missing.is_empty());
+    let h2 = folder("h2-add-on", &["data1/pak0.pak", "data1/pak1.pak"]);
+    let files = GameFiles::check(Some(&h2), Flavour::Hexen2, Some("portals"));
+    assert_eq!(files.missing, ["portals/pak3.pak"]);
 }

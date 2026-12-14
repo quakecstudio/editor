@@ -21,6 +21,7 @@ fn compiled(spec: &MapSpec) -> Compiled {
         &MapFile::parse(map_text(spec).as_bytes()).unwrap(),
         None,
         240.0,
+        (qs_bsp::BspFormat::Quake, crate::Hexen2Hulls::MissionPack),
     )
     .unwrap()
 }
@@ -190,7 +191,13 @@ fn hulls_by_key() {
     assert!(generates_clip_nodes(entity, Hull::Player));
     assert!(!generates_clip_nodes(entity, Hull::Large));
     assert!(generates_clip_nodes(&file.entities[1], Hull::Large));
-    let c = compile(&file, None, 240.0).unwrap();
+    let c = compile(
+        &file,
+        None,
+        240.0,
+        (qs_bsp::BspFormat::Quake, crate::Hexen2Hulls::MissionPack),
+    )
+    .unwrap();
     let bsp = read(&c);
     let head = bsp.models[1].headnode[2];
     assert!(head >= 0, "an empty tree's node for hull 2");

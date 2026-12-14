@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Precached files the game will not find (QCD-7.123, L-151): a model or sound a precache call
-//! names by a string literal that is neither one of the project's files nor on the search path
+//! Precached files the game will not find (QCD-7.124, L-151): a model or sound a precache call
+//! names by a string literal or a constant string global that is neither one of the project's files nor on the search path
 //! of the game Play plays. id's engine stops at a missing model and plays on without a missing
 //! sound, so Play refuses the first and the Problems panel warns of both, at the call.
 
@@ -46,7 +46,7 @@ impl<L: Loader> Workbench<L> {
     }
 
     /// Every precache whose file is neither under the project's folder nor on the game's
-    /// search path (QCD-7.123), by path then source order; none with no project or no game.
+    /// search path (QCD-7.124), by path then source order; none with no project or no game.
     pub fn missing_files(&mut self) -> Vec<MissingFile> {
         let (Some(root), Some(base)) = (self.root.clone(), self.game_base.clone()) else {
             return Vec::new();

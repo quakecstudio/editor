@@ -723,3 +723,25 @@ fn maplist_below_the_progs_is_ignored() {
     let vfs = game(&[("mod/maplist.txt", list)]);
     assert_eq!(vfs.hexen2_progs("rick3"), "p.dat");
 }
+
+// spec H2-8.8, H2-8.9: with -portals and a mod's -game, as Play launches a mod built on the
+// mission pack, the mod's progs.dat is the one found, the mission pack's next
+#[test]
+fn a_mod_over_the_mission_pack_is_searched_first() {
+    let vfs = open(
+        registered(&[
+            (
+                "portals/pak3.pak",
+                Raven::Portals.pak(&[("progs.dat", "mission pack")]),
+            ),
+            ("mine/progs.dat", b"mine".to_vec()),
+        ]),
+        &["-portals", "-game", "mine"],
+    )
+    .unwrap();
+    assert_eq!(lookup(&vfs, "progs.dat").as_deref(), Some("mine"));
+    assert_eq!(
+        names(&vfs)[..3],
+        ["./mine", "./portals", "./portals/pak3.pak"]
+    );
+}

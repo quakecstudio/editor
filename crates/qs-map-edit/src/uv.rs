@@ -302,7 +302,7 @@ fn texture_sources<C: HasMap>(context: &mut C) -> Result<TextureSources, MapEdit
     Ok(TextureSources::load(
         document,
         root.as_deref(),
-        game.base.as_deref(),
+        (game.base.as_deref(), game.maps),
         game.chosen.as_deref(),
     ))
 }

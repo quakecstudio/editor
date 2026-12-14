@@ -52,7 +52,7 @@ pub(crate) mod run_cmd;
 mod snap;
 mod stats;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod ucmds;
 
 pub use self::admin::Cheats;
@@ -355,6 +355,16 @@ impl World {
     /// The signon commands a bot's client would send as the server answers (BOT-1.2): the
     /// lists, `prespawn` with the map's `checksum2`, `spawn` and `begin`, at once.
     fn bot_signon_quakeworld(&mut self, id: ClientId) {
+        let (signon, begin) = self.signon_commands_quakeworld();
+        for text in signon.iter().chain([&begin]) {
+            self.client_command(id, text);
+        }
+    }
+
+    /// The commands id's client sends as the server answers its `new` (QW-14.2): the lists from
+    /// their first entry, `prespawn` with the map's `checksum2` and `spawn`, each with the
+    /// level's `spawncount` the server sent; then `begin`, once its `spawn` is answered.
+    pub(crate) fn signon_commands_quakeworld(&self) -> ([String; 4], String) {
         let spawncount = self.builtins.quakeworld.spawncount;
         let check = self
             .builtins
@@ -362,15 +372,15 @@ impl World {
             .map_checksums
             .checksum2
             .cast_signed();
-        for text in [
-            format!("soundlist {spawncount} 0"),
-            format!("modellist {spawncount} 0"),
-            format!("prespawn {spawncount} 0 {check}"),
-            format!("spawn {spawncount} 0"),
+        (
+            [
+                format!("soundlist {spawncount} 0"),
+                format!("modellist {spawncount} 0"),
+                format!("prespawn {spawncount} 0 {check}"),
+                format!("spawn {spawncount} 0"),
+            ],
             format!("begin {spawncount}"),
-        ] {
-            self.client_command(id, &text);
-        }
+        )
     }
 
     /// Slot `id` connected with `userinfo` as id's client connects (QW-14.9, QW-21.17): the

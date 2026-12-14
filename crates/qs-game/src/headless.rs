@@ -69,7 +69,7 @@ impl Args {
         let started = Instant::now();
         let mut next = started;
         loop {
-            if !bridge.serve(&mut world.game, &world.client) {
+            if !bridge.serve(&mut world.game, &world.client)? {
                 return Ok(());
             }
             if let Some(swap) = world.game.take_swap() {
@@ -332,8 +332,9 @@ impl Loaded {
                 }
                 Step::ToggleMenu => overlay.toggle_menu(world.connection()),
                 Step::Fog(density) => {
-                    let now = world.client.scene().time;
-                    world.play.fog.command_density(*density, now);
+                    let now = world.client.time();
+                    // A density never prints the usage.
+                    drop(world.play.fog.command(&[*density], now));
                 }
                 Step::Shot(path) => {
                     world.play.screen = screen;
@@ -466,7 +467,7 @@ impl Overlay {
         random: &mut dyn Random,
     ) {
         self.settings = settings;
-        // CON-3.1, H2-27.11: `con_forcedup` while no level runs.
+        // CON-3.1, H2-27.15: `con_forcedup` while no level runs.
         self.hold = Hold(match connection {
             Connection::Connected => ConsoleHold::Sliding,
             Connection::Disconnected => ConsoleHold::Forced,
@@ -732,7 +733,7 @@ impl Headless {
                     self.demos.command(&command, &mut host);
                 }
                 ClientCommand::Impulse(n) => self.input.set_impulse(n),
-                // H2-27.11: `CL_Disconnect_f`, every sound and the music stopped and the
+                // H2-27.15: `CL_Disconnect_f`, every sound and the music stopped and the
                 // server shut down, as the window's.
                 ClientCommand::Disconnect => {
                     let describer = &self.describer;
@@ -760,6 +761,15 @@ impl Headless {
                 ClientCommand::CenterView => self.client.start_pitch_drift(),
                 ClientCommand::BonusFlash => self.client.bonus_flash(),
                 ClientCommand::ColorShift(words) => self.client.color_shift(&words),
+                // REND-10.6: QuakeSpasm's `fog`, which mods stuff to change the fog in play.
+                ClientCommand::Fog(words) => {
+                    let now = self.client.time();
+                    if let Some(usage) = self.play.fog.command_words(&words, now) {
+                        for line in usage.lines() {
+                            self.game.console_line(line);
+                        }
+                    }
+                }
                 // HUD-1.1, QW-16.8: `sbar.c`'s scoreboard keys.
                 ClientCommand::ShowScores => self.client.set_showscores(Scores::Shown),
                 ClientCommand::HideScores => self.client.set_showscores(Scores::Hidden),
@@ -954,7 +964,7 @@ impl Headless {
         self.audio.follow_settings(self.game.world());
     }
 
-    /// `cls.state`'s connection: none while the host runs no server (PHYS-13.14, H2-27.11).
+    /// `cls.state`'s connection: none while the host runs no server (PHYS-13.14, H2-27.15).
     fn connection(&self) -> Connection {
         match self.game.server() {
             Server::Active => Connection::Connected,
@@ -1119,6 +1129,7 @@ impl Headless {
         match read {
             Ok(events) => {
                 Loopback::FIRST.answer(self.game.world_mut(), &events);
+                self.game.bridge_prints(&events);
                 // QW-18.1: the server's `cmd snap`.
                 self.remote_shot.ask_for(&events);
                 // QW-14.2: a QuakeWorld client's models arrive after its level loaded.

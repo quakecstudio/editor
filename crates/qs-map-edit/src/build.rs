@@ -287,8 +287,9 @@ impl BuildTextures {
                 wall_lights: WallLights::Torches,
             });
         }
-        let base = context.game_folders().base.ok_or(MapEditError::NoGame)?;
-        let themed = Textures::themed(context.map_store().level_names(&base), theme)
+        let folders = context.game_folders();
+        let base = folders.base.ok_or(MapEditError::NoGame)?;
+        let themed = Textures::themed(context.map_store().level_names(&base, folders.maps), theme)
             .map_err(|error| MapEditError::Generate { error })?;
         Ok(Textures {
             wall: wall.unwrap_or(themed.wall),
