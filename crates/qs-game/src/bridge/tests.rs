@@ -8,7 +8,9 @@
 
 use std::io::BufReader;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 
 use interprocess::local_socket::traits::Stream as _;
 use interprocess::local_socket::{GenericFilePath, Stream, ToFsName as _};
@@ -62,7 +64,7 @@ fn socket_path() -> PathBuf {
 }
 
 /// A bridge listening at a path of its own, and a client connected to it.
-fn pair() -> (Bridge, Stream) {
+fn connected() -> (Bridge, Stream) {
     let path = socket_path();
     let at = path.clone();
     let host = std::thread::spawn(move || Bridge::listen(&at).unwrap());
@@ -74,6 +76,53 @@ fn pair() -> (Bridge, Stream) {
         std::thread::yield_now();
     };
     (host.join().unwrap(), client)
+}
+
+/// The IDE's end of a connection, reading every frame the host sends on a thread of its own as
+/// the bridge client does: a Windows named pipe holds 512 bytes, so a host's write that no one
+/// reads waits for ever, and a test that wrote and then read on one thread would hang once an
+/// answer outgrew the pipe.
+struct Ide {
+    stream: Arc<Stream>,
+    frames: Receiver<Value>,
+}
+
+impl Ide {
+    fn reading(stream: Stream) -> Self {
+        let stream = Arc::new(stream);
+        let (sender, frames) = channel();
+        let read = Arc::clone(&stream);
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(&*read);
+            while let Ok(Some(content)) = read_frame(&mut reader) {
+                if sender
+                    .send(serde_json::from_slice(&content).unwrap())
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        Self { stream, frames }
+    }
+
+    fn write(&self, content: &[u8]) {
+        write_frame(&mut &*self.stream, content).unwrap();
+    }
+
+    fn send(&self, value: &Value) {
+        self.write(value.to_string().as_bytes());
+    }
+
+    fn receive(&self) -> Value {
+        self.frames.recv().unwrap()
+    }
+}
+
+/// A bridge listening at a path of its own, and the IDE connected to it.
+fn pair() -> (Bridge, Ide) {
+    let (bridge, stream) = connected();
+    (bridge, Ide::reading(stream))
 }
 
 // spec BRIDGE-1.1: the host serves one client; a second connection is closed at once
@@ -99,15 +148,6 @@ fn a_second_client_is_turned_away() {
     drop(first);
 }
 
-fn send(client: &mut Stream, value: &Value) {
-    write_frame(client, value.to_string().as_bytes()).unwrap();
-}
-
-fn receive(client: &Stream) -> Value {
-    let content = read_frame(&mut BufReader::new(client)).unwrap().unwrap();
-    serde_json::from_slice(&content).unwrap()
-}
-
 /// Answers the next thing the client sent.
 fn settle(bridge: &mut Bridge) {
     bridge.handle_next(&mut Fake);
@@ -117,19 +157,16 @@ fn settle(bridge: &mut Bridge) {
 // only after it
 #[test]
 fn a_client_initializes_and_then_hears_events() {
-    let (mut bridge, mut client) = pair();
+    let (mut bridge, client) = pair();
     bridge.event("console/line", json!({ "text": "before", "level": "info" }));
-    send(
-        &mut client,
-        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                 "params": { "protocolVersion": "1.0", "client": { "name": "t" } } }),
-    );
+    client.send(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                 "params": { "protocolVersion": "1.0", "client": { "name": "t" } } }));
     settle(&mut bridge);
-    let answer = receive(&client);
+    let answer = client.receive();
     assert_eq!(answer["id"], 1);
     assert_eq!(answer["result"]["capabilities"]["pause"], true);
     bridge.event("console/line", json!({ "text": "after", "level": "info" }));
-    let line = receive(&client);
+    let line = client.receive();
     assert_eq!(line["method"], "console/line");
     assert_eq!(
         line["params"]["text"], "after",
@@ -141,10 +178,10 @@ fn a_client_initializes_and_then_hears_events() {
 // session goes on
 #[test]
 fn an_unreadable_message_is_answered_and_the_session_goes_on() {
-    let (mut bridge, mut client) = pair();
-    write_frame(&mut client, b"{not json").unwrap();
+    let (mut bridge, client) = pair();
+    client.write(b"{not json");
     settle(&mut bridge);
-    let answer = receive(&client);
+    let answer = client.receive();
     assert_eq!(answer["error"]["code"], -32700);
     assert_eq!(answer["id"], Value::Null);
     assert!(bridge.is_open());
@@ -153,7 +190,7 @@ fn an_unreadable_message_is_answered_and_the_session_goes_on() {
 // spec BRIDGE-1.1: the host's bridge closes when the client's connection closes
 #[test]
 fn the_bridge_closes_with_the_client() {
-    let (mut bridge, client) = pair();
+    let (mut bridge, client) = connected();
     drop(client);
     settle(&mut bridge);
     assert!(!bridge.is_open());
@@ -163,14 +200,11 @@ fn the_bridge_closes_with_the_client() {
 // spec BRIDGE-2.17: initialize with another major closes the connection
 #[test]
 fn another_major_closes_the_bridge() {
-    let (mut bridge, mut client) = pair();
-    send(
-        &mut client,
-        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                 "params": { "protocolVersion": "9.0", "client": { "name": "t" } } }),
-    );
+    let (mut bridge, client) = pair();
+    client.send(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                 "params": { "protocolVersion": "9.0", "client": { "name": "t" } } }));
     settle(&mut bridge);
-    assert_eq!(receive(&client)["error"]["code"], -32001);
+    assert_eq!(client.receive()["error"]["code"], -32001);
     assert!(!bridge.is_open());
 }
 
@@ -214,12 +248,9 @@ fn initialize_waits_for_the_players_client_to_sign_on() {
     let (mut stopped, _) = game_with("");
     stopped.shut_down_server();
     assert_eq!(Signon::of(&stopped, &signing), Signon::Done);
-    let (mut initialized, mut client) = pair();
-    send(
-        &mut client,
-        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                 "params": { "protocolVersion": "1.0", "client": { "name": "t" } } }),
-    );
+    let (mut initialized, client) = pair();
+    client.send(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                 "params": { "protocolVersion": "1.0", "client": { "name": "t" } } }));
     settle(&mut initialized);
     assert!(!initialized.holds(Signon::Going), "only initialize waits");
 }
@@ -330,19 +361,10 @@ fn a_quake_world_model_not_found_stops_the_host_as_quakes() {
         matches!(&served, Err(Error::Load(message)) if message == "client: Model progs/player.mdl not found"),
         "{served:?}"
     );
-    let (mut initialized, mut ide) = pair();
-    send(
-        &mut ide,
-        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                 "params": { "protocolVersion": "1.0", "client": { "name": "t" } } }),
-    );
+    let (mut initialized, ide) = pair();
+    ide.send(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                 "params": { "protocolVersion": "1.0", "client": { "name": "t" } } }));
     settle(&mut initialized);
-    // The IDE reads everything the host sends, as Play does: a Windows named pipe holds little,
-    // so a frame no one reads stops the host's next write.
-    std::thread::spawn(move || {
-        let mut reader = BufReader::new(&ide);
-        while let Ok(Some(_)) = read_frame(&mut reader) {}
-    });
     assert!(initialized.serve(&mut game, &client).unwrap());
 }
 
@@ -352,18 +374,12 @@ fn a_quake_world_model_not_found_stops_the_host_as_quakes() {
 fn state_is_sent_once_the_client_has_read() {
     let (mut game, _session) = game_with("");
     let mut client = Client::new(qs_client::MissionPacks::Standard);
-    let (mut bridge, mut ide) = pair();
-    send(
-        &mut ide,
-        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                 "params": { "protocolVersion": "1.7", "client": { "name": "t" } } }),
-    );
+    let (mut bridge, ide) = pair();
+    ide.send(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                 "params": { "protocolVersion": "1.7", "client": { "name": "t" } } }));
     bridge.handle_next(&mut game);
-    assert_eq!(receive(&ide)["id"], 1);
-    send(
-        &mut ide,
-        &json!({ "jsonrpc": "2.0", "id": 2, "method": "state", "params": { "radius": 64 } }),
-    );
+    assert_eq!(ide.receive()["id"], 1);
+    ide.send(&json!({ "jsonrpc": "2.0", "id": 2, "method": "state", "params": { "radius": 64 } }));
     bridge.handle_next(&mut game);
     assert!(
         game.take_responses().is_empty(),
@@ -371,7 +387,7 @@ fn state_is_sent_once_the_client_has_read() {
     );
     game.answer_play(&mut client);
     assert!(bridge.serve(&mut game, &client).unwrap());
-    let answer = receive(&ide);
+    let answer = ide.receive();
     assert_eq!(answer["id"], 2);
     assert_eq!(answer["result"]["level"]["map"], game.world().map());
 }
