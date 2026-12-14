@@ -21,7 +21,6 @@ use qs_bridge::{
 use qs_install::{GameBase, GameDir};
 use serde_json::{Value, json};
 
-use crate::launch::stopped;
 use crate::{
     BreakpointId, Buildable, BuiltOn, Client, ClientError, Flavour, InspectWhat, LaunchError,
     LaunchSpec, RunRoot, RunRootError, StepKind, WindowPlacement, locate_host, prepare_run_root,
@@ -860,6 +859,8 @@ fn a_host_that_stops_as_it_starts_says_why() {
 #[cfg(unix)]
 #[test]
 fn a_host_that_closed_its_bridge_has_stopped() {
+    use crate::launch::stopped;
+
     let mut child = std::process::Command::new("/bin/sh")
         .args(["-c", "exit 3"])
         .spawn()
