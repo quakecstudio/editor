@@ -141,6 +141,7 @@ sections:
       - {id: AGT-8, kind: stated, text: "Per-project AGENTS.md loaded into every run"}
       - {id: AGT-9, kind: stated, text: "Engine-target database, project dialect and a curated QuakeC reference ship with the app as agent context"}
       - {id: AGT-10, kind: implied, text: "Deterministic scenario format (map, seed, scripted inputs, assertions) for scenario.run"}
+      - {id: AGT-11, kind: implied, text: "An agent plays the running game as a player does, in every game and mod the preview host plays: its input goes through the player's own client and that game's own networking, frame by frame on a stopped clock, and it reads what the player's client knows, waits for what it asks, keeps checkpoints and walks to a place, so it can finish a level and one it built without dying"}
 
   - id: UI
     title: Editor and UI
