@@ -175,8 +175,8 @@ void() PutClientInServer = {
         }
     }
 
-    /// `worldspawn`: Quake's and QuakeWorld's precache the player's model, which their
-    /// baselines name (NET-2.1); Hexen II's baselines name none.
+    /// `worldspawn`: the player's model precached, which Quake's and QuakeWorld's baselines
+    /// name (NET-2.1) and the digest's `monster_thing` takes in every game.
     const WORLDSPAWN: &str = "\
 string(string s) precache_model = #20;
 void() worldspawn = { precache_model(\"progs/player.mdl\"); };
@@ -188,10 +188,7 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
         let defs = SystemDefs::of(definitions);
         let mut bodies = PLAYER.to_owned();
         bodies.push_str(setup);
-        match definitions.game() {
-            GameKind::Hexen2 => bodies.push_str("void() worldspawn = {};\n"),
-            GameKind::Quake | GameKind::QuakeWorld => bodies.push_str(WORLDSPAWN),
-        }
+        bodies.push_str(WORLDSPAWN);
         for var in defs.globals() {
             if var.etype == Etype::Function
                 && !["worldspawn", "PutClientInServer"].contains(&var.name)
@@ -483,7 +480,6 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
                     loop {
                         self.frame();
                         origins.push(self.origin());
-                        self.world.game.answer_play(&self.world.client);
                         let responses = self.world.game.take_responses();
                         if let Some((_, outcome)) = responses.into_iter().find(|(r, _)| *r == id) {
                             return (outcome.unwrap(), origins);
@@ -1078,16 +1074,29 @@ void() monster_thing = {
         }
     }
 
+    // spec AGPLAY-2.3: an advance whose last frame loads a level is answered with the player
+    // loading until the client has signed on to it, then alive, in each game
+    #[test]
+    fn the_digest_says_loading_until_the_client_signs_on() {
+        for (name, spec) in DIGEST_GAMES {
+            let mut host = settled_as(spec);
+            // QW-22.1: QuakeWorld's level change is `map`, which its `changelevel` queues.
+            host.call("console", &json!({ "command": "map floor" }));
+            let loading = advanced_state(&mut host, 1);
+            assert_eq!(loading["player"], "loading", "{name}: {loading}");
+            assert_eq!(loading["level"]["map"], "floor", "{name}");
+            assert!(loading.get("bar").is_none(), "{name}: nothing more");
+            let signed_on = advanced_state(&mut host, 72);
+            assert_eq!(signed_on["player"], "alive", "{name}: {signed_on}");
+        }
+    }
+
     // spec AGPLAY-2.6: the digest lists the entities the client was last sent within the
     // radius of the player, the player left out, each with its edict, the server's classname
     // and health, and the client's origin and model, nearest first
     #[test]
     fn the_digest_lists_the_entities_near_the_player() {
         for (name, spec) in DIGEST_GAMES {
-            if spec.game == GameKind::Hexen2 {
-                // Hexen II's test world precaches no model for the entity to show.
-                continue;
-            }
             let mut host = settled_as(spec);
             for x in ["300", "100"] {
                 let origin = json!([{ "key": "origin", "value": format!("{x} 0 -6") }]);

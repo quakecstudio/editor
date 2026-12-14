@@ -1359,18 +1359,23 @@ impl Client {
         })
     }
 
-    /// The entities the latest message sent the client, with a model (AGPLAY-2.6): Quake's and
-    /// Hexen II's updated by it, the world left out, and QuakeWorld's players and packet
-    /// entities of the packet last read.
+    /// The entities the latest message sent the client, with a model (AGPLAY-2.6): Quake's
+    /// updated by it, Hexen II's updated by it or kept by its frames (`BE_ON`, H2-20.1), the
+    /// world left out, and QuakeWorld's players and packet entities of the packet last read.
     #[must_use]
     pub fn sent_entities(&self) -> Vec<SentEntity> {
+        let kept = |i: usize| match &self.state {
+            GameState::Hexen2(hexen2) => hexen2.kept(i),
+            GameState::Quake | GameState::QuakeWorld(_) => false,
+        };
         match &self.state {
             GameState::QuakeWorld(quake_world) => quake_world.sent_entities(),
             GameState::Quake | GameState::Hexen2(_) => (0..)
                 .zip(&self.entities)
                 .skip(1)
-                .filter(|(_, entity)| {
-                    entity.model != 0 && entity.msgtime.to_bits() == self.mtime[0].to_bits()
+                .filter(|(number, entity)| {
+                    entity.model != 0
+                        && (entity.msgtime.to_bits() == self.mtime[0].to_bits() || kept(*number))
                 })
                 .map(|(number, entity)| SentEntity {
                     number,

@@ -287,12 +287,19 @@ impl Game {
                 })
                 .collect::<Vec<_>>()
         });
-        let ids = waiting.iter().map(|waiting| waiting.id().clone());
         match answered {
-            Ok(answered) => self.responses.extend(ids.zip(answered.into_iter().map(Ok))),
-            Err(error) => self
-                .responses
-                .extend(ids.map(|id| (id, Err(error.clone())))),
+            Ok(answered) => {
+                let ids = waiting.iter().map(|waiting| waiting.id().clone());
+                self.responses.extend(ids.zip(answered.into_iter().map(Ok)));
+            }
+            // An advance keeps its frames and end without the digest; a `state` has nothing.
+            Err(error) => {
+                self.responses
+                    .extend(waiting.into_iter().map(|waiting| match waiting {
+                        Waiting::State { id, .. } => (id, Err(error.clone())),
+                        Waiting::Advance { id, ended } => (id, Ok(ended)),
+                    }));
+            }
         }
     }
 }

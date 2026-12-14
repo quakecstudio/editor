@@ -9,7 +9,7 @@
 
 use qc_progs::Progs;
 use qs_client::{BarReading, Client, Hexen2Reading, IntermissionKind, PlayerReading, SentEntity};
-use qs_sim::{NamedValue, QcValue};
+use qs_sim::{ClientId, QcValue};
 use serde_json::{Map, Value, json};
 
 use super::super::{Game, Server};
@@ -31,6 +31,9 @@ enum PlayerStatus {
     Intermission,
     /// The game's end shows.
     Finale,
+    /// The player's client has not yet signed on to the level the server runs, or the server
+    /// has not yet spawned it there.
+    Loading,
     /// No level runs.
     NoLevel,
 }
@@ -42,6 +45,7 @@ impl PlayerStatus {
             Self::Dead => "dead",
             Self::Intermission => "intermission",
             Self::Finale => "finale",
+            Self::Loading => "loading",
             Self::NoLevel => "no_level",
         }
     }
@@ -98,14 +102,6 @@ impl BarJson for PlayerReading {
     }
 }
 
-/// The value of field `name` among `fields`, if it has it.
-fn field<'a>(fields: &'a [NamedValue], name: &str) -> Option<&'a QcValue> {
-    fields
-        .iter()
-        .find(|field| field.name == name)
-        .map(|field| &field.value)
-}
-
 /// The vector `value` holds, `None` for another type.
 const fn vector(value: Option<&QcValue>) -> Option<[f32; 3]> {
     match value {
@@ -138,6 +134,17 @@ impl Game {
                 "player": PlayerStatus::NoLevel.name(),
             });
         }
+        let level = json!({
+            "map": self.world.map(),
+            "title": String::from_utf8_lossy(client.levelname()),
+            "time": self.world.time(),
+        });
+        if !client.signed_on() || !self.world.is_spawned(ClientId::FIRST) {
+            return json!({
+                "level": level,
+                "player": PlayerStatus::Loading.name(),
+            });
+        }
         let reading = client.reading();
         let health = match &reading {
             PlayerReading::Quake(bar) => bar.health,
@@ -149,26 +156,19 @@ impl Game {
             None if health <= 0 => PlayerStatus::Dead,
             None => PlayerStatus::Alive,
         };
-        let player = self
-            .world
-            .edict_fields(progs, PLAYER_EDICT)
-            .unwrap_or_default();
-        let origin = vector(field(&player, "origin"));
+        let player = |name: &str| self.world.edict_field(progs, PLAYER_EDICT, name);
+        let origin = vector(player("origin").as_ref());
         let entities =
             origin.map_or_else(Vec::new, |origin| self.near(progs, client, origin, radius));
         json!({
-            "level": {
-                "map": self.world.map(),
-                "title": String::from_utf8_lossy(client.levelname()),
-                "time": self.world.time(),
-            },
+            "level": level,
             "player": status.name(),
             "bar": reading.to_json(),
             "origin": origin,
-            "velocity": vector(field(&player, "velocity")),
+            "velocity": vector(player("velocity").as_ref()),
             "angles": client.viewangles(),
             "on_ground": self.world.on_ground(PLAYER_EDICT),
-            "water_level": float(field(&player, "waterlevel")),
+            "water_level": float(player("waterlevel").as_ref()),
             "entities": entities,
         })
     }
@@ -194,12 +194,13 @@ impl Game {
             .map(|(away, sent)| {
                 let mut entity = Map::new();
                 entity.insert("edict".to_owned(), json!(sent.number));
-                if let Some(fields) = self.world.edict_fields(progs, sent.number) {
+                if self.world.in_use(sent.number) {
                     let classname = self.world.classname(progs, sent.number);
                     if !classname.is_empty() {
                         entity.insert("classname".to_owned(), json!(classname));
                     }
-                    if let Some(health) = float(field(&fields, "health")) {
+                    let health = self.world.edict_field(progs, sent.number, "health");
+                    if let Some(health) = float(health.as_ref()) {
                         entity.insert("health".to_owned(), json!(health));
                     }
                 }

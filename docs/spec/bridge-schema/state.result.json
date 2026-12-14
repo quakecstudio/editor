@@ -38,6 +38,7 @@
         "dead",
         "intermission",
         "finale",
+        "loading",
         "no_level"
       ]
     },

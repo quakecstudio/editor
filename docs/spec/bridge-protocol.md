@@ -83,9 +83,9 @@ is required."
   `advance` (AGPLAY-1); replaced by BRIDGE-2.12.
 - **BRIDGE-2.11** **Withdrawn** 2026-12-13: the version this document describes is `1.5`; replaced
   by BRIDGE-2.13.
-- **BRIDGE-2.12** **Withdrawn** 2026-12-14: the capability-flagged commands gained `state`
+- **BRIDGE-2.12** **Withdrawn** 2026-12-13: the capability-flagged commands gained `state`
   (AGPLAY-2); replaced by BRIDGE-2.14.
-- **BRIDGE-2.13** **Withdrawn** 2026-12-14: the version this document describes is `1.6`; replaced
+- **BRIDGE-2.13** **Withdrawn** 2026-12-13: the version this document describes is `1.6`; replaced
   by BRIDGE-2.15.
 - **BRIDGE-2.14** The capabilities are one boolean per capability-flagged command (BRIDGE-4.9):
   every command but `initialize`, `shutdown` and `inspect`, so a host built without reload

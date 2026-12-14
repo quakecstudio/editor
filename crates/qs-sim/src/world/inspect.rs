@@ -88,6 +88,21 @@ impl World {
         )
     }
 
+    /// Edict `n`'s field `name`, a progs' field or a system one, `None` when the edict is not
+    /// in use or the progs have no such field (AGPLAY-2.6).
+    #[must_use]
+    pub fn edict_field(&self, progs: &Progs<'_>, n: usize, name: &str) -> Option<QcValue> {
+        if !self.in_use(n) {
+            return None;
+        }
+        let def = progs
+            .field_defs()
+            .iter()
+            .skip(1)
+            .find(|def| progs.string(def.s_name) == Some(name.as_bytes()))?;
+        self.field_value(progs, n, def).map(|field| field.value)
+    }
+
     /// Field `def` of edict `n` with its value, `None` for a definition [`named`] skips.
     pub(super) fn field_value(&self, progs: &Progs<'_>, n: usize, def: Def) -> Option<NamedValue> {
         let (name, etype, first) = named(progs, def)?;

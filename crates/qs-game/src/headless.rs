@@ -140,6 +140,8 @@ impl Args {
         }
         // The client's clock stands while the server's does, as the window's.
         world.read_messages(if ran { FRAME } else { 0.0 }, realtime, offscreen.as_ref());
+        // AGPLAY-2.1, AGPLAY-2.2: the digests are answered once the client has read the frame.
+        world.game.answer_play(&world.client);
         // QW-18.4: a `snap` reads the frame drawn offscreen, as `screenshot` does.
         if world.remote_shot.is_asked() {
             world.remote_screenshot(offscreen.as_mut());

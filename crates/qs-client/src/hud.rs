@@ -272,6 +272,8 @@ pub const HUD_ITEMS: [&str; 6] = [
 
 /// `IT_AXE`, the weapon the bar draws no picture for.
 const IT_AXE: i32 = 4096;
+/// Rogue's axe, `RIT_AXE` (WinQuake/quakedef.h), whose `IT_AXE` bit is its lava nailgun's.
+const RIT_AXE: i32 = 2048;
 /// The name a reading gives the axe.
 const AXE: &str = "axe";
 
@@ -735,7 +737,8 @@ impl HudInput<'_> {
         } else {
             None
         };
-        let weapon = pack.or(plain).or_else(|| (active == IT_AXE).then_some(AXE));
+        let axe = if rogue { RIT_AXE } else { IT_AXE };
+        let weapon = pack.or(plain).or_else(|| (active == axe).then_some(AXE));
         let mut items = Vec::new();
         for (bit, name) in (ITEM_FIRST_BIT..).zip(HUD_ITEMS) {
             if self.items & bit_of(bit) != 0 {
@@ -767,11 +770,7 @@ impl HudInput<'_> {
         }
         BarReading {
             health: stats[stat::HEALTH],
-            armor: if self.items & IT_INVULNERABILITY != 0 {
-                INVULNERABLE_ARMOR
-            } else {
-                stats[stat::ARMOR]
-            },
+            armor: self.armor_number(),
             ammo: stats[stat::AMMO],
             weapon,
             ammo_counts: [
@@ -784,13 +783,21 @@ impl HudInput<'_> {
         }
     }
 
+    /// The armour number the bar draws: `STAT_ARMOR`, or 666 under the pentagram (HUD-1.4).
+    const fn armor_number(&self) -> i32 {
+        if self.items & IT_INVULNERABILITY != 0 {
+            INVULNERABLE_ARMOR
+        } else {
+            self.stats[stat::ARMOR]
+        }
+    }
+
     /// `Sbar_Draw` (HUD-1.1 to HUD-1.6) and the scoreboards it draws (HUD-2.1, HUD-2.2): the
     /// status bar's items, in drawing order; `screen_height` places the frag list's blocks.
     #[must_use]
     pub fn status_bar(&self, screen_height: i32) -> Vec<Placed> {
         let mut out = Vec::new();
         let stats = self.stats;
-        let reading = self.reading();
         if self.lines > HUD_SBAR_HEIGHT {
             self.inventory(&mut out);
             if self.maxclients != 1 {
@@ -817,13 +824,13 @@ impl HudInput<'_> {
                     &mut out,
                     ARMOR_X,
                     0,
-                    reading.armor,
+                    self.armor_number(),
                     NUMBER_DIGITS,
                     NumberColor::Red,
                 );
                 Anchor::Bar.pic(&mut out, "disc", 0, 0);
             } else {
-                let armor = reading.armor;
+                let armor = self.armor_number();
                 Anchor::Bar.number(
                     &mut out,
                     ARMOR_X,
@@ -847,7 +854,7 @@ impl HudInput<'_> {
                 }
             }
             self.face(&mut out);
-            let health = reading.health;
+            let health = stats[stat::HEALTH];
             Anchor::Bar.number(
                 &mut out,
                 HEALTH_X,
@@ -880,7 +887,7 @@ impl HudInput<'_> {
             if let Some((_, name)) = ammo_pic {
                 Anchor::Bar.pic(&mut out, name, AMMO_PIC_X, 0);
             }
-            let ammo = reading.ammo;
+            let ammo = stats[stat::AMMO];
             Anchor::Bar.number(
                 &mut out,
                 AMMO_X,

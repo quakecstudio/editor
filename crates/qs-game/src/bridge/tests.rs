@@ -346,10 +346,10 @@ fn a_quake_world_model_not_found_stops_the_host_as_quakes() {
     assert!(initialized.serve(&mut game, &client).unwrap());
 }
 
-// spec AGPLAY-2.1: `state` is answered as the bridge is served, once the player's client has
-// read the frame's messages, with the digest read from it
+// spec AGPLAY-2.1: `state` is answered once the player's client has read the frame's
+// messages, with the digest read from it, and the bridge sends it as it is next served
 #[test]
-fn state_is_answered_when_the_bridge_is_served() {
+fn state_is_sent_once_the_client_has_read() {
     let (mut game, _session) = game_with("");
     let client = Client::new(qs_client::MissionPacks::Standard);
     let (mut bridge, mut ide) = pair();
@@ -365,6 +365,11 @@ fn state_is_answered_when_the_bridge_is_served() {
         &json!({ "jsonrpc": "2.0", "id": 2, "method": "state", "params": { "radius": 64 } }),
     );
     bridge.handle_next(&mut game);
+    assert!(
+        game.take_responses().is_empty(),
+        "nothing is answered before the read"
+    );
+    game.answer_play(&client);
     assert!(bridge.serve(&mut game, &client).unwrap());
     let answer = receive(&ide);
     assert_eq!(answer["id"], 2);

@@ -22,14 +22,13 @@
       "type": "number"
     },
     "state": {
-      "description": "The state digest after the last frame (AGPLAY-2.2)",
+      "description": "The state digest after the last frame, absent when the progs do not read (AGPLAY-2.2)",
       "$ref": "https://quakecstudio.com/spec/bridge-schema/state.result.json"
     }
   },
   "required": [
     "frames",
     "end",
-    "time",
-    "state"
+    "time"
   ]
 }

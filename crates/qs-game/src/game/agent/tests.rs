@@ -379,3 +379,32 @@ fn an_advance_answers_with_the_digest() {
     check_schema("advance.result", &ended).unwrap();
     assert_eq!(ended["state"]["level"]["time"], ended["time"]);
 }
+
+// spec AGPLAY-2.2: with progs that do not read an advance is answered with its frames and end
+// and no digest, and a `state` with -32603
+#[test]
+fn with_progs_that_do_not_read_an_advance_keeps_its_end() {
+    let (mut game, _session) = game_with("");
+    assert!(matches!(advance(&mut game, 5, 1), Answer::Later));
+    game.frame(1.0 / 72.0);
+    assert!(matches!(
+        game.call(&Id::Number(6), "state", &json!({})),
+        Answer::Later
+    ));
+    game.progs.clear();
+    game.answer_play(&Client::new(MissionPacks::Standard));
+    let responses = game.take_responses();
+    let outcome = |id: i64| {
+        responses
+            .iter()
+            .find(|(answered, _)| *answered == Id::Number(id))
+            .map(|(_, outcome)| outcome.clone())
+            .unwrap()
+    };
+    let ended = outcome(5).unwrap();
+    check_schema("advance.result", &ended).unwrap();
+    assert_eq!(ended["frames"], 1);
+    assert_eq!(ended["end"], "done");
+    assert!(ended.get("state").is_none());
+    assert_eq!(outcome(6).unwrap_err().code, ErrorCode::InternalError);
+}

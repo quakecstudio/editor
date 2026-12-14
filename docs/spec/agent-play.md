@@ -110,10 +110,13 @@ from the server what the client does not hold, so an agent's reading agrees with
 - **AGPLAY-2.1** `state` is a bridge command, flagged by a capability (BRIDGE-2.14), that takes
   an optional `radius`, a number above 0, `AGPLAY_RADIUS` when absent, and answers with the
   digest; any other `radius` is answered with `-32602` (invalid params). It is answered once the
-  player's client has read the last frame's messages, when the host next serves the bridge, so
-  the digest is the frame the screen shows.
+  player's client has read the frame's messages, in the window and headless alike, and the answer
+  is sent when the host next serves the bridge, so the digest is the frame the screen shows.
 - **AGPLAY-2.2** The answer of `advance` (AGPLAY-1.6) also holds the digest after its last
-  frame, as `state`, read the same way, with `AGPLAY_RADIUS`.
+  frame, as `state`, read the same way, with `AGPLAY_RADIUS`. When the progs do not read, as
+  after a `reload` left ones that do not, the digest cannot be read: the `advance` is answered
+  without it, so the frames it ran and its end are not lost, and a `state` is answered with
+  `-32603` (internal error).
 - **AGPLAY-2.3** The digest's `level` is the map the server runs, the level's title as the
   client read it (`cl.levelname`) and the server's time, and its `player` is: `intermission`
   while the client shows a level's end, `cl.intermission` 1 (`svc_intermission`), and under
@@ -121,13 +124,17 @@ from the server what the client does not hold, so an agent's reading agrees with
   `cl.intermission` 2 (`svc_finale`) or 3 (`svc_cutscene`), and under Hexen II, which has no
   `svc_finale` (H2-18.1), the screens 6 to 8 (`CL_SetupIntermission`'s "`6 + 386 to 8 + 386 for
   the finale`"), 9 (the bundle's finale) and 10 (the mission pack's end); else `dead` when the
-  health the status bar shows is 0 or less and `alive` when it is above. With no level running
-  the digest is `level` null and `player` `no_level`, and nothing more.
+  health the status bar shows is 0 or less and `alive` when it is above. While the player's
+  client has not signed on to the level the server runs, or the server has not spawned the
+  player there (`host_client->spawned`; a QuakeWorld client hears of a new level only from its
+  next packet), as on a new level until its signon ends, the digest is its `level` and `player` `loading`, and nothing more. With no level
+  running the digest is `level` null and `player` `no_level`, and nothing more.
 - **AGPLAY-2.4** The digest's `bar` is what the player's status bar shows, read as it reads
   them: in Quake, the rerelease, each mission pack and QuakeWorld the health, the armour (666
   under the pentagram, as it draws), the ammunition number, the active weapon by the name of
-  the picture the bar marks it with (`axe` for the axe, which has none; Hipnotic's and Rogue's
-  own by theirs), the shells, nails, rockets and cells, and the items it draws by their
+  the picture the bar marks it with (`axe` for the axe, which has none: `IT_AXE`, and under
+  Rogue `RIT_AXE`, 2048, since Rogue's lava nailgun, `RIT_LAVA_NAILGUN`, has `IT_AXE`'s bit,
+  4096, in WinQuake/quakedef.h; Hipnotic's and Rogue's own weapons by theirs), the shells, nails, rockets and cells, and the items it draws by their
   pictures' names; in Hexen II the class, the health (-99 at the least, as it draws), the armour
   class `CalcAC` reckons for the class, the blue and green mana (at most the maximum, as it
   draws), the level and each artifact carried with its count.
