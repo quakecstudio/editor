@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quakecstudio.com/spec/bridge-schema/checkpoint.params.json",
+  "title": "checkpoint request params (AGPLAY-3.5)",
+  "type": "object",
+  "properties": {
+    "name": {
+      "description": "The copy's name (AGPLAY-3.5)",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    }
+  },
+  "required": [
+    "name"
+  ]
+}

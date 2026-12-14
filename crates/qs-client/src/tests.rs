@@ -2358,6 +2358,21 @@ fn hit(armor: i32, blood: i32, from: [f32; 3], origin: [f32; 3], angles: [f32; 3
     }
 }
 
+// spec AGPLAY-3.3: each `svc_damage` read is counted, one that the armour took all of too,
+// and the count is kept with the view
+#[test]
+fn each_damage_read_is_counted() {
+    let mut view = ViewState::default();
+    assert_eq!(view.damage_read(), 0);
+    let settings = ViewSettings::default();
+    let hurt = hit(0, 10, [0.0; 3], [64.0, 0.0, 0.0], [0.0; 3]);
+    view.damage(1.0, &hurt, Dialect::Quake, &settings);
+    let armour = hit(10, 0, [0.0; 3], [64.0, 0.0, 0.0], [0.0; 3]);
+    view.damage(1.5, &armour, Dialect::Quake, &settings);
+    assert_eq!(view.damage_read(), 2);
+    assert_eq!(view.clone().damage_read(), 2);
+}
+
 // spec VIEW-1.1: the roll is the sideways speed over 200 times 2 degrees, capped at 2
 // spec VIEW-1.2: the bob follows the cycle and the speed, between -7 and 4
 #[test]

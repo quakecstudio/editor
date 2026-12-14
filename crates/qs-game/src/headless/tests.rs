@@ -290,8 +290,8 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
         .concat()
     }
 
-    /// An install of `game` with the floor as `maps/floor.bsp` and the test progs, removed
-    /// when dropped.
+    /// An install of `game` with the floor as `maps/floor.bsp` and `maps/floor2.bsp` and the
+    /// test progs, removed when dropped.
     struct Install(PathBuf);
 
     impl Install {
@@ -329,10 +329,13 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
                 .flat_map(|v| v.to_be_bytes())
                 .collect();
             write(&format!("id1/{}", qs_vfs::FS_POP_PATH), &pop);
-            write(
-                &format!("{base}/maps/floor.bsp"),
-                &floor_file(FLOOR, qs_bsp::BspFormat::from(game)),
-            );
+            // AGPLAY-3.6: a second level, for a copy put back from another.
+            for map in ["floor", "floor2"] {
+                write(
+                    &format!("{base}/maps/{map}.bsp"),
+                    &floor_file(FLOOR, qs_bsp::BspFormat::from(game)),
+                );
+            }
             write(
                 &format!("{folder}/{progs_name}"),
                 &progs(definitions, spec.setup),
@@ -1120,4 +1123,6 @@ void() monster_thing = {
             assert_eq!(close["entities"].as_array().unwrap().len(), 1, "{name}");
         }
     }
+
+    mod until;
 }

@@ -22,7 +22,7 @@ pub(crate) const DEFAULT_RADIUS: f64 = 1024.0;
 
 /// Whether the player plays (AGPLAY-2.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PlayerStatus {
+pub(super) enum PlayerStatus {
     /// The level plays and the player's health is above 0.
     Alive,
     /// The player's health is 0 or less.
@@ -125,37 +125,51 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 impl Game {
+    /// Whether the player plays (AGPLAY-2.3), as `client` read the last frame.
+    pub(super) fn player_status(&self, client: &Client) -> PlayerStatus {
+        if self.server == Server::Inactive {
+            return PlayerStatus::NoLevel;
+        }
+        if !client.signed_on() || !self.world.is_spawned(ClientId::FIRST) {
+            return PlayerStatus::Loading;
+        }
+        let health = match client.reading() {
+            PlayerReading::Quake(bar) => bar.health,
+            PlayerReading::Hexen2(bar) => bar.health,
+        };
+        match client.intermission_kind() {
+            Some(IntermissionKind::LevelEnd) => PlayerStatus::Intermission,
+            Some(IntermissionKind::Finale) => PlayerStatus::Finale,
+            None if health <= 0 => PlayerStatus::Dead,
+            None => PlayerStatus::Alive,
+        }
+    }
+
+    /// The player's origin on the server (AGPLAY-2.5), `None` with no player edict in use.
+    pub(super) fn player_origin(&self, progs: &Progs<'_>) -> Option<[f32; 3]> {
+        vector(self.world.edict_field(progs, PLAYER_EDICT, "origin").as_ref())
+    }
+
     /// The state digest (AGPLAY-2.1 to AGPLAY-2.6), reading `client` as it read the last
     /// frame's messages, listing the entities it was sent within `radius` of the player.
     pub(super) fn digest(&self, progs: &Progs<'_>, client: &Client, radius: f64) -> Value {
-        if self.server == Server::Inactive {
-            return json!({
-                "level": Value::Null,
-                "player": PlayerStatus::NoLevel.name(),
-            });
-        }
+        let status = self.player_status(client);
         let level = json!({
             "map": self.world.map(),
             "title": String::from_utf8_lossy(client.levelname()),
             "time": self.world.time(),
         });
-        if !client.signed_on() || !self.world.is_spawned(ClientId::FIRST) {
-            return json!({
-                "level": level,
-                "player": PlayerStatus::Loading.name(),
-            });
+        match status {
+            PlayerStatus::NoLevel => {
+                return json!({ "level": Value::Null, "player": status.name() });
+            }
+            PlayerStatus::Loading => return json!({ "level": level, "player": status.name() }),
+            PlayerStatus::Alive
+            | PlayerStatus::Dead
+            | PlayerStatus::Intermission
+            | PlayerStatus::Finale => {}
         }
         let reading = client.reading();
-        let health = match &reading {
-            PlayerReading::Quake(bar) => bar.health,
-            PlayerReading::Hexen2(bar) => bar.health,
-        };
-        let status = match client.intermission_kind() {
-            Some(IntermissionKind::LevelEnd) => PlayerStatus::Intermission,
-            Some(IntermissionKind::Finale) => PlayerStatus::Finale,
-            None if health <= 0 => PlayerStatus::Dead,
-            None => PlayerStatus::Alive,
-        };
         let player = |name: &str| self.world.edict_field(progs, PLAYER_EDICT, name);
         let origin = vector(player("origin").as_ref());
         let entities =

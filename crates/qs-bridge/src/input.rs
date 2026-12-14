@@ -123,5 +123,144 @@ pub struct PlayerInput {
     pub inventory: Option<InventoryKey>,
 }
 
+/// The most conditions one `advance` waits on (AGPLAY-3.1, `AGPLAY_MOST_CONDITIONS`).
+pub const MOST_CONDITIONS: usize = 16;
+
+/// What `near` measures the player's distance to (AGPLAY-3.4).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum NearTo {
+    /// A point in the map.
+    Point {
+        /// Its place.
+        point: [f32; 3],
+    },
+    /// An edict's box, `absmin` to `absmax`.
+    Edict {
+        /// Its number.
+        edict: usize,
+    },
+}
+
+/// The value `field` waits for a field to hold (AGPLAY-3.4).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum FieldValue {
+    /// A float's value, or an entity's number.
+    Number(f64),
+    /// A vector's.
+    Vector([f64; 3]),
+    /// A string's text, or the name of a function or a field.
+    Text(String),
+}
+
+/// A condition that ends an `advance` on the frame it first holds (AGPLAY-3.1 to AGPLAY-3.4),
+/// named by its `on`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "on", rename_all = "snake_case")]
+pub enum Until {
+    /// The player is dead: the digest's `dead`.
+    Death,
+    /// The player's client read a `svc_damage`.
+    Damage,
+    /// A level was loaded.
+    LevelChange,
+    /// A level's end or the game's shows: the digest's `intermission` or `finale`.
+    LevelEnd,
+    /// The player is within `distance` of a point or an edict's box.
+    Near {
+        /// What the distance is measured to.
+        #[serde(flatten)]
+        to: NearTo,
+        /// The distance, in map units, from 0 up.
+        distance: f32,
+    },
+    /// An edict is not in use.
+    Removed {
+        /// Its number.
+        edict: usize,
+    },
+    /// An edict in use has a field holding a value.
+    Field {
+        /// Its number.
+        edict: usize,
+        /// The field's name.
+        field: String,
+        /// The value.
+        value: FieldValue,
+    },
+}
+
+impl Until {
+    /// Its `on`, which an `advance` it ends answers as its `end` (AGPLAY-3.2).
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Death => "death",
+            Self::Damage => "damage",
+            Self::LevelChange => "level_change",
+            Self::LevelEnd => "level_end",
+            Self::Near { .. } => "near",
+            Self::Removed { .. } => "removed",
+            Self::Field { .. } => "field",
+        }
+    }
+
+    /// Why it cannot be waited on (AGPLAY-3.1, AGPLAY-3.4): a distance that is not a number
+    /// from 0 up, or a point or value that is not finite.
+    ///
+    /// # Errors
+    ///
+    /// The member that is wrong, said for the agent.
+    pub fn check(&self) -> Result<(), String> {
+        match self {
+            Self::Near { distance, .. } if !(distance.is_finite() && *distance >= 0.0) => {
+                Err("near's distance is a number from 0 up".to_owned())
+            }
+            Self::Near {
+                to: NearTo::Point { point },
+                ..
+            } if !point.iter().all(|axis| axis.is_finite()) => {
+                Err("near's point is three finite numbers".to_owned())
+            }
+            Self::Field {
+                value: FieldValue::Number(n),
+                ..
+            } if !n.is_finite() => Err("field's value is a finite number".to_owned()),
+            Self::Field {
+                value: FieldValue::Vector(v),
+                ..
+            } if !v.iter().all(|axis| axis.is_finite()) => {
+                Err("field's value is three finite numbers".to_owned())
+            }
+            Self::Death
+            | Self::Damage
+            | Self::LevelChange
+            | Self::LevelEnd
+            | Self::Near { .. }
+            | Self::Removed { .. }
+            | Self::Field { .. } => Ok(()),
+        }
+    }
+
+    /// The conditions `until` lists (AGPLAY-3.1): 1 to [`MOST_CONDITIONS`] of them, each one
+    /// that can be waited on.
+    ///
+    /// # Errors
+    ///
+    /// Why `until` is not such a list, said for the agent.
+    pub fn list(until: &serde_json::Value) -> Result<Vec<Self>, String> {
+        let list: Vec<Self> = serde_json::from_value(until.clone())
+            .map_err(|error| format!("until does not read: {error}"))?;
+        if !(1..=MOST_CONDITIONS).contains(&list.len()) {
+            return Err(format!("until lists 1 to {MOST_CONDITIONS} conditions"));
+        }
+        for condition in &list {
+            condition.check()?;
+        }
+        Ok(list)
+    }
+}
+
 #[cfg(test)]
 mod tests;

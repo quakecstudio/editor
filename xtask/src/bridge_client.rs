@@ -140,7 +140,7 @@ pub(crate) fn socket_path() -> PathBuf {
     }
 }
 
-/// BRIDGE-2.14: the commands a headless host offers, and those it leaves out.
+/// BRIDGE-2.16: the commands a headless host offers, and those it leaves out.
 fn capabilities(client: &Client) -> Result<(), String> {
     for command in [
         "pause",

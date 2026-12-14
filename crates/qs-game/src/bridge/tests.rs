@@ -160,7 +160,7 @@ fn the_bridge_closes_with_the_client() {
     assert!(!bridge.poll(&mut Fake));
 }
 
-// spec BRIDGE-2.15: initialize with another major closes the connection
+// spec BRIDGE-2.17: initialize with another major closes the connection
 #[test]
 fn another_major_closes_the_bridge() {
     let (mut bridge, mut client) = pair();
@@ -351,12 +351,12 @@ fn a_quake_world_model_not_found_stops_the_host_as_quakes() {
 #[test]
 fn state_is_sent_once_the_client_has_read() {
     let (mut game, _session) = game_with("");
-    let client = Client::new(qs_client::MissionPacks::Standard);
+    let mut client = Client::new(qs_client::MissionPacks::Standard);
     let (mut bridge, mut ide) = pair();
     send(
         &mut ide,
         &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                 "params": { "protocolVersion": "1.6", "client": { "name": "t" } } }),
+                 "params": { "protocolVersion": "1.7", "client": { "name": "t" } } }),
     );
     bridge.handle_next(&mut game);
     assert_eq!(receive(&ide)["id"], 1);
@@ -369,7 +369,7 @@ fn state_is_sent_once_the_client_has_read() {
         game.take_responses().is_empty(),
         "nothing is answered before the read"
     );
-    game.answer_play(&client);
+    game.answer_play(&mut client);
     assert!(bridge.serve(&mut game, &client).unwrap());
     let answer = receive(&ide);
     assert_eq!(answer["id"], 2);

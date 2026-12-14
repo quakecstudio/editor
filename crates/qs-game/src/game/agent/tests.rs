@@ -48,7 +48,7 @@ fn advance(game: &mut Game, id: i64, frames: u32) -> Answer {
 /// The answer to request `id` among the responses `game` made later, the digest read from a
 /// client that has read nothing (AGPLAY-2.2).
 fn answered(game: &mut Game, id: i64) -> Option<Value> {
-    game.answer_play(&Client::new(MissionPacks::Standard));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
     game.take_responses()
         .into_iter()
         .find(|(answered, _)| *answered == Id::Number(id))
@@ -392,7 +392,7 @@ fn with_progs_that_do_not_read_an_advance_keeps_its_end() {
         Answer::Later
     ));
     game.progs.clear();
-    game.answer_play(&Client::new(MissionPacks::Standard));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
     let responses = game.take_responses();
     let outcome = |id: i64| {
         responses

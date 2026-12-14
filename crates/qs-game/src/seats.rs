@@ -249,6 +249,7 @@ impl core::fmt::Display for SeatError {
 
 /// A local player after the first, and the client that reads its slot's messages: a new one on
 /// each level, which reads the serverinfo and the signon its slot was sent first.
+#[derive(Clone)]
 pub(crate) struct Seat {
     player: LocalPlayer,
     client: Client,

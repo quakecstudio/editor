@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! An agent's play of the running game (`docs/spec/agent-play.md`, AGPLAY-1, AGPLAY-2):
+//! An agent's play of the running game (`docs/spec/agent-play.md`, AGPLAY-1 to AGPLAY-3):
 //! `input` holds and releases the player's buttons as their keys' `+` and `-` commands do and
-//! turns the view, `advance` runs whole host frames on a stopped clock, and `state` and each
-//! `advance` answer with the state digest.
+//! turns the view, `advance` runs whole host frames on a stopped clock until its conditions
+//! hold, `state` and each `advance` answer with the state digest, and `checkpoint` and
+//! `restore` keep a copy of the game and put it back.
 //!
-//! Implements AGPLAY-1 and AGPLAY-2.
+//! Implements AGPLAY-1, AGPLAY-2 and AGPLAY-3.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use qc_progs::Game as GameKind;
 use qs_bridge::{
-    ErrorCode, Id, MOST_ADVANCE_FRAMES, PlayerButton, PlayerInput, RpcError, ViewTurn,
+    ErrorCode, Id, MOST_ADVANCE_FRAMES, PlayerButton, PlayerInput, RpcError, Until, ViewTurn,
 };
-use qs_client::Client;
 use serde_json::{Value, json};
 
 use super::{Game, Reason, Server, State};
+use checkpoint::Checkpoint;
+pub(crate) use checkpoint::{PlayerCopy, PlayerSide};
 
-/// How an `advance` ended (AGPLAY-1.6).
+/// How an `advance` ended (AGPLAY-1.6, AGPLAY-3.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AdvanceEnd {
     /// Every frame asked for ran.
@@ -29,53 +31,74 @@ pub(crate) enum AdvanceEnd {
     Breakpoint,
     /// The server stopped, so no level runs (PHYS-13.14).
     NoLevel,
+    /// The condition at this place in `until` held (AGPLAY-3.2).
+    Met(usize),
 }
 
-impl AdvanceEnd {
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Done => "done",
-            Self::Error => "error",
-            Self::Breakpoint => "breakpoint",
-            Self::NoLevel => "no_level",
-        }
-    }
-}
-
-/// An `advance` running: its request, the frames it asked for and those run.
+/// An `advance` running: its request, the frames it asked for, those run and those its
+/// conditions were checked after, and the conditions (AGPLAY-3.1).
 #[derive(Clone, Debug)]
 pub(crate) struct Advance {
     id: Id,
     asked: u32,
     ran: u32,
+    checked: u32,
+    until: Vec<Until>,
 }
 
-/// A request answered with the state digest once the client has read the frame's messages
-/// (AGPLAY-2.1, AGPLAY-2.2).
+/// What the last check after a frame's read saw (AGPLAY-3.3): the `svc_damage` messages the
+/// player's client had read and the levels loaded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Seen {
+    damage: u32,
+    levels: u32,
+}
+
+/// A request answered once the client has read the frame's messages (AGPLAY-2.1, AGPLAY-2.2,
+/// AGPLAY-3.7).
 #[derive(Clone, Debug)]
 enum Waiting {
     /// `state`, listing the entities within `radius`.
     State { id: Id, radius: f64 },
     /// An `advance` that ended, with its answer but the digest.
     Advance { id: Id, ended: Value },
-}
-
-impl Waiting {
-    const fn id(&self) -> &Id {
-        match self {
-            Self::State { id, .. } | Self::Advance { id, .. } => id,
-        }
-    }
+    /// `checkpoint` of `name`.
+    Checkpoint { id: Id, name: String },
+    /// `restore` of `name`; `asked_at` is the levels loaded when the copy's level was asked
+    /// for, while it loads.
+    Restore {
+        id: Id,
+        name: String,
+        asked_at: Option<u32>,
+    },
 }
 
 /// What the agent asked of the player: the buttons it holds, the turn the next move makes, the
-/// `advance` running and the requests waiting for the digest.
-#[derive(Clone, Debug, Default)]
+/// `advance` running, the requests waiting for the client's read, the copies kept and the
+/// levels loaded under them.
+#[derive(Default)]
 pub(crate) struct AgentPlay {
     held: BTreeSet<PlayerButton>,
     turn: Option<ViewTurn>,
     advance: Option<Advance>,
     waiting: Vec<Waiting>,
+    checkpoints: BTreeMap<String, Checkpoint>,
+    /// The levels loaded since the game started (AGPLAY-3.3).
+    levels: u32,
+    seen: Seen,
+}
+
+impl AgentPlay {
+    /// A level was loaded, and the copies and what was asked go on to it (AGPLAY-1.5,
+    /// AGPLAY-3.3, AGPLAY-3.8).
+    pub(crate) const fn level_loaded(&mut self) {
+        self.levels = self.levels.wrapping_add(1);
+    }
+
+    /// The copies are dropped: the progs they ran were replaced (AGPLAY-3.8).
+    pub(crate) fn drop_checkpoints(&mut self) {
+        self.checkpoints.clear();
+    }
 }
 
 impl Game {
@@ -169,8 +192,9 @@ impl Game {
         self.agent.turn.take()
     }
 
-    /// `advance` (AGPLAY-1.5): the game paused if it ran, then `frames` host frames run as if
-    /// it ran, the answer coming once they have.
+    /// `advance` (AGPLAY-1.5, AGPLAY-3.1): the game paused if it ran, then `frames` host frames
+    /// run as if it ran, until one of the conditions `until` lists holds, the answer coming
+    /// once they have.
     pub(super) fn ask_advance(&mut self, id: &Id, params: &Value) -> Result<(), RpcError> {
         self.require_between_frames()?;
         if self.server == Server::Inactive || self.loading.holds() {
@@ -193,6 +217,11 @@ impl Game {
                     format!("frames is a whole number from 1 to {MOST_ADVANCE_FRAMES}"),
                 )
             })?;
+        let until = match params.get("until") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(until) => Until::list(until)
+                .map_err(|why| RpcError::new(ErrorCode::InvalidParams, why))?,
+        };
         if self.state == State::Running {
             self.state = State::Paused;
             self.state_changed(Some(Reason::Pause), None);
@@ -206,6 +235,8 @@ impl Game {
             id: id.clone(),
             asked,
             ran: 0,
+            checked: 0,
+            until,
         });
         Ok(())
     }
@@ -215,17 +246,20 @@ impl Game {
         self.agent.advance.is_some()
     }
 
-    /// Counts a host frame of the running `advance` that ended as `end`, answering it once
-    /// every frame asked for ran or a frame stopped (AGPLAY-1.6).
+    /// Counts a host frame of the running `advance` that ended as `end`, answering it at once
+    /// when the frame stopped (AGPLAY-1.6); a frame that ran is checked once the client has
+    /// read it (AGPLAY-3.2).
     pub(crate) fn advanced(&mut self, end: AdvanceEnd) {
         let Some(advance) = self.agent.advance.as_mut() else {
             return;
         };
         advance.ran = advance.ran.saturating_add(1);
-        if end == AdvanceEnd::Done && advance.ran < advance.asked {
-            return;
+        match end {
+            AdvanceEnd::Done => {}
+            AdvanceEnd::Error | AdvanceEnd::Breakpoint | AdvanceEnd::NoLevel | AdvanceEnd::Met(_) => {
+                self.end_advance(end);
+            }
         }
-        self.end_advance(end);
     }
 
     /// Ends the running `advance` as `end`, with the frames it ran; it is answered with the
@@ -234,11 +268,21 @@ impl Game {
         let Some(advance) = self.agent.advance.take() else {
             return;
         };
-        let ended = json!({
+        let name = match end {
+            AdvanceEnd::Done => "done",
+            AdvanceEnd::Error => "error",
+            AdvanceEnd::Breakpoint => "breakpoint",
+            AdvanceEnd::NoLevel => "no_level",
+            AdvanceEnd::Met(at) => advance.until.get(at).map_or("done", Until::name),
+        };
+        let mut ended = json!({
             "frames": advance.ran,
-            "end": end.name(),
+            "end": name,
             "time": self.world.time(),
         });
+        if let (AdvanceEnd::Met(at), Some(ended)) = (end, ended.as_object_mut()) {
+            ended.insert("met".to_owned(), json!(at));
+        }
         self.agent.waiting.push(Waiting::Advance {
             id: advance.id,
             ended,
@@ -264,46 +308,87 @@ impl Game {
         Ok(())
     }
 
-    /// Answers the requests waiting for the digest (AGPLAY-2.1, AGPLAY-2.2), `client` having
-    /// read the last frame's messages: the hosts call it as the bridge is served.
-    pub(crate) fn answer_play(&mut self, client: &Client) {
-        if self.agent.waiting.is_empty() {
+    /// What the hosts do once the player's client has read the frame (AGPLAY-2.1, AGPLAY-3.2,
+    /// AGPLAY-3.7): the running `advance`'s conditions checked, then the copies made and put
+    /// back and the digests answered, in the order they were asked, with `side` the host's
+    /// half of the game.
+    pub(crate) fn answer_play(&mut self, side: &mut impl PlayerSide) {
+        self.check_advance(side);
+        let waiting = core::mem::take(&mut self.agent.waiting);
+        let mut left = waiting.into_iter();
+        while let Some(waiting) = left.next() {
+            let answered = match waiting {
+                Waiting::State { id, radius } => {
+                    let digest = self.with_progs(|game, progs| {
+                        game.digest(progs, side.client(), radius)
+                    });
+                    (id, digest)
+                }
+                Waiting::Advance { id, mut ended } => {
+                    // AGPLAY-2.2: progs that do not read leave the frames and the end.
+                    let digest = self.with_progs(|game, progs| {
+                        game.digest(progs, side.client(), digest::DEFAULT_RADIUS)
+                    });
+                    if let (Ok(state), Some(fields)) = (digest, ended.as_object_mut()) {
+                        fields.insert("state".to_owned(), state);
+                    }
+                    (id, Ok(ended))
+                }
+                Waiting::Checkpoint { id, name } => {
+                    let kept = self.keep_checkpoint(name, side);
+                    (id, kept)
+                }
+                Waiting::Restore { id, name, asked_at } => {
+                    match self.restore_checkpoint(&name, asked_at, side) {
+                        checkpoint::Restored::Done(outcome) => (id, outcome),
+                        // AGPLAY-3.6: the copy's level loads first; the rest waits behind it.
+                        checkpoint::Restored::Loading(asked_at) => {
+                            self.agent.waiting.push(Waiting::Restore { id, name, asked_at });
+                            self.agent.waiting.extend(left);
+                            break;
+                        }
+                    }
+                }
+            };
+            self.responses.push(answered);
+        }
+        self.agent.seen = Seen {
+            damage: side.client().damage_read(),
+            levels: self.agent.levels,
+        };
+    }
+
+    /// AGPLAY-3.2: the running `advance` after a frame its conditions were not checked after,
+    /// ended as the first condition that holds, or as done once its frames have run.
+    fn check_advance(&mut self, side: &impl PlayerSide) {
+        let Some(advance) = &self.agent.advance else {
+            return;
+        };
+        if advance.ran <= advance.checked {
             return;
         }
-        let waiting = core::mem::take(&mut self.agent.waiting);
-        let answered = self.with_progs(|game, progs| {
-            waiting
-                .iter()
-                .map(|waiting| match waiting {
-                    Waiting::State { radius, .. } => game.digest(progs, client, *radius),
-                    Waiting::Advance { ended, .. } => {
-                        let mut ended = ended.clone();
-                        let state = game.digest(progs, client, digest::DEFAULT_RADIUS);
-                        if let Some(ended) = ended.as_object_mut() {
-                            ended.insert("state".to_owned(), state);
-                        }
-                        ended
-                    }
-                })
-                .collect::<Vec<_>>()
-        });
-        match answered {
-            Ok(answered) => {
-                let ids = waiting.iter().map(|waiting| waiting.id().clone());
-                self.responses.extend(ids.zip(answered.into_iter().map(Ok)));
-            }
-            // An advance keeps its frames and end without the digest; a `state` has nothing.
-            Err(error) => {
-                self.responses
-                    .extend(waiting.into_iter().map(|waiting| match waiting {
-                        Waiting::State { id, .. } => (id, Err(error.clone())),
-                        Waiting::Advance { id, ended } => (id, Ok(ended)),
-                    }));
-            }
+        let until = advance.until.clone();
+        let met = self
+            .with_progs(|game, progs| game.met(progs, side.client(), &until))
+            .unwrap_or_else(|error| {
+                tracing::warn!(error = %error.message, "the conditions were not checked");
+                None
+            });
+        let Some(advance) = self.agent.advance.as_mut() else {
+            return;
+        };
+        advance.checked = advance.ran;
+        let done = advance.ran >= advance.asked;
+        match met {
+            Some(at) => self.end_advance(AdvanceEnd::Met(at)),
+            None if done => self.end_advance(AdvanceEnd::Done),
+            None => {}
         }
     }
 }
 
+mod checkpoint;
 mod digest;
 #[cfg(test)]
 mod tests;
+mod until;

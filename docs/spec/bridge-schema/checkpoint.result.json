@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quakecstudio.com/spec/bridge-schema/checkpoint.result.json",
+  "title": "checkpoint response result (AGPLAY-3.5)",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "map": {
+      "description": "The level the copy is of",
+      "type": "string"
+    },
+    "time": {
+      "description": "The server's time",
+      "type": "number"
+    }
+  },
+  "required": [
+    "name",
+    "map",
+    "time"
+  ]
+}

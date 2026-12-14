@@ -7,7 +7,7 @@
 //! and level changes load the next map as the window does. The server's and the client's
 //! random sources start at the engine's fixed state (MOVE-6.1), so a run is the same each
 //! time. With a GPU device, `screenshot` draws the client's view offscreen at the window's
-//! first size; with none, the host does not offer it (BRIDGE-2.14).
+//! first size; with none, the host does not offer it (BRIDGE-2.16).
 
 use std::time::{Duration, Instant};
 
@@ -29,7 +29,7 @@ use crate::audio::Audio;
 use crate::bridge::Bridge;
 use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos};
-use crate::game::{AdvanceEnd, Eye, Game, PendingSwap, Screen, Server};
+use crate::game::{AdvanceEnd, Eye, Game, PendingSwap, PlayerCopy, PlayerSide, Screen, Server};
 use crate::keys::focus;
 use crate::load::{Acted, ClientLink, Describer, Loaded, Rand, WorldMesh};
 use crate::map_bsp::MapBsp;
@@ -132,6 +132,8 @@ impl Args {
                     // does a demo being recorded or played.
                     world.input = old.input;
                     world.demos = old.demos;
+                    // AGPLAY-3.3: the frame that loaded a level is checked as it ends.
+                    world.answer_play();
                     return Pass::Ran;
                 }
                 Acted::Quit => return Pass::Quit,
@@ -140,8 +142,9 @@ impl Args {
         }
         // The client's clock stands while the server's does, as the window's.
         world.read_messages(if ran { FRAME } else { 0.0 }, realtime, offscreen.as_ref());
-        // AGPLAY-2.1, AGPLAY-2.2: the digests are answered once the client has read the frame.
-        world.game.answer_play(&world.client);
+        // AGPLAY-2.1, AGPLAY-3.2: once the client has read the frame, the advance's conditions
+        // are checked, the copies made and the digests answered.
+        world.answer_play();
         // QW-18.4: a `snap` reads the frame drawn offscreen, as `screenshot` does.
         if world.remote_shot.is_asked() {
             world.remote_screenshot(offscreen.as_mut());
@@ -648,7 +651,60 @@ struct Headless {
     remote_shot: RemoteShot,
 }
 
+/// The headless host's half of the game an agent plays (AGPLAY-3.5): its player's client, the
+/// keys the console holds, the client's random source and the other local players' seats.
+struct Side<'a> {
+    client: &'a mut Client,
+    input: &'a mut Input,
+    rand: &'a mut Rand,
+    seats: &'a mut Vec<Seat>,
+    demo: bool,
+}
+
+impl PlayerSide for Side<'_> {
+    fn client(&self) -> &Client {
+        self.client
+    }
+
+    fn plays_demo(&self) -> bool {
+        self.demo
+    }
+
+    fn copy(&self) -> PlayerCopy {
+        PlayerCopy {
+            client: self.client.clone(),
+            input: self.input.clone(),
+            rand: self.rand.clone(),
+            seats: self
+                .seats
+                .iter()
+                .map(|seat| (seat.clone(), Input::default()))
+                .collect(),
+        }
+    }
+
+    fn put_back(&mut self, copy: PlayerCopy) {
+        *self.client = copy.client;
+        *self.input = copy.input;
+        *self.rand = copy.rand;
+        *self.seats = copy.seats.into_iter().map(|(seat, _)| seat).collect();
+    }
+}
+
 impl Headless {
+    /// What an agent's play does once the player's client has read the frame (AGPLAY-2.1,
+    /// AGPLAY-3.2, AGPLAY-3.7).
+    fn answer_play(&mut self) {
+        let mut side = Side {
+            client: &mut self.client,
+            input: &mut self.input,
+            rand: &mut self.rand,
+            seats: &mut self.seats,
+            demo: self.demos.playing(),
+        };
+        self.game.answer_play(&mut side);
+    }
+
     /// The game of `loaded`, its map's renderer given to `drawer`'s device when there is one.
     fn new(loaded: Loaded, drawer: Option<&Drawer>) -> Self {
         let Loaded {

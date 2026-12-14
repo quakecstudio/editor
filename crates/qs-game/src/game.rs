@@ -35,7 +35,7 @@ mod debug;
 mod reload;
 mod swap;
 
-pub(crate) use agent::AdvanceEnd;
+pub(crate) use agent::{AdvanceEnd, PlayerCopy, PlayerSide};
 use agent::AgentPlay;
 pub(crate) use swap::PendingSwap;
 
@@ -46,7 +46,7 @@ use debug::{Breakpoint, Loading, Snapshot, Step, Stopped};
 const SCREEN_CENTRE: f32 = 0.5;
 
 /// The commands the game accepts.
-const COMMANDS: [&str; 20] = [
+const COMMANDS: [&str; 22] = [
     "reload",
     "breakpoint/set",
     "breakpoint/clear",
@@ -67,6 +67,8 @@ const COMMANDS: [&str; 20] = [
     "input",
     "advance",
     "state",
+    "checkpoint",
+    "restore",
 ];
 
 /// `player/spawn_at`'s `room` that looks for room for the player (BRIDGE-4.19).
@@ -470,6 +472,8 @@ impl Game {
         self.stopped |= old.stopped;
         // AGPLAY-1.4, AGPLAY-1.5: the agent's buttons stay held, and its advance counts on.
         self.agent = core::mem::take(&mut old.agent);
+        // AGPLAY-3.3: `level_change` holds on the frame the level loaded.
+        self.agent.level_loaded();
         // AGPLAY-1.5: a load a spawn function stopped ends the advance as a stop at a
         // breakpoint, since only a step or resume the agent sends lets it go on.
         if self.loading.holds() {
@@ -1618,6 +1622,18 @@ impl Host for Game {
         }
         if method == "state" {
             return match self.ask_state(id, params) {
+                Ok(()) => Answer::Later,
+                Err(error) => Answer::Now(Err(error)),
+            };
+        }
+        if method == "checkpoint" {
+            return match self.ask_checkpoint(id, params) {
+                Ok(()) => Answer::Later,
+                Err(error) => Answer::Now(Err(error)),
+            };
+        }
+        if method == "restore" {
+            return match self.ask_restore(id, params) {
                 Ok(()) => Answer::Later,
                 Err(error) => Answer::Now(Err(error)),
             };

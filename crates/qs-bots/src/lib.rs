@@ -72,6 +72,11 @@ pub struct Bots {
     seed: u64,
 }
 
+/// The bots' minds as an agent's checkpoint keeps them (AGPLAY-3.5), without the map's graph,
+/// which is the level's.
+#[derive(Clone, Debug)]
+pub struct BotMinds(BTreeMap<ClientId, Mind>);
+
 impl Default for Bots {
     fn default() -> Self {
         Self::new(None)
@@ -140,6 +145,17 @@ impl Bots {
     #[must_use]
     pub fn skill(&self, id: ClientId) -> Option<BotSkill> {
         self.minds.get(&id).map(Mind::skill)
+    }
+
+    /// A copy of their minds (AGPLAY-3.5).
+    #[must_use]
+    pub fn minds(&self) -> BotMinds {
+        BotMinds(self.minds.clone())
+    }
+
+    /// Their minds put back from a copy (AGPLAY-3.6): each bot thinks on from where it was.
+    pub fn set_minds(&mut self, minds: BotMinds) {
+        self.minds = minds.0;
     }
 
     /// How many bots have a mind.

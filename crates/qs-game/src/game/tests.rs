@@ -295,7 +295,7 @@ pub(crate) fn float_field(
         .map_or(Value::Null, |f| f["value"]["value"].clone())
 }
 
-// spec BRIDGE-2.14: the game offers every command it implements, and no other
+// spec BRIDGE-2.16: the game offers every command it implements, and no other
 #[test]
 fn the_game_offers_its_commands() {
     let (mut game, mut session) = game();
@@ -972,7 +972,7 @@ fn the_next_level_carries_what_the_last_one_owed() {
     assert_eq!(responses[0].0, Id::Number(7));
 }
 
-// spec BRIDGE-2.14: a headless host with a GPU device draws offscreen, so it offers screenshot
+// spec BRIDGE-2.16: a headless host with a GPU device draws offscreen, so it offers screenshot
 // as the window does; a frame it could not draw answers each waiting screenshot with an error
 #[test]
 fn an_offscreen_host_offers_screenshot_and_reports_a_failed_frame() {
@@ -1007,7 +1007,7 @@ fn an_offscreen_host_offers_screenshot_and_reports_a_failed_frame() {
     }
 }
 
-// spec BRIDGE-2.14: a headless host with no GPU device draws nothing, so it leaves screenshot
+// spec BRIDGE-2.16: a headless host with no GPU device draws nothing, so it leaves screenshot
 // out of its capabilities and the session refuses one as unsupported; the rest are as the
 // window's
 #[test]
@@ -1854,7 +1854,7 @@ fn a_breakpoint_in_a_spawn_function_stops_the_next_level() {
         "the load stopped in the spawn function"
     );
     assert!(!next.advancing(), "the advance ended at the held load");
-    next.answer_play(&qs_client::Client::new(qs_client::MissionPacks::Standard));
+    next.answer_play(&mut qs_client::Client::new(qs_client::MissionPacks::Standard));
     let ended = next
         .take_responses()
         .into_iter()
