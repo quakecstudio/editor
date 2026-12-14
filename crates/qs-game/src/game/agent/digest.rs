@@ -9,14 +9,11 @@
 
 use qc_progs::Progs;
 use qs_client::{BarReading, Client, Hexen2Reading, IntermissionKind, PlayerReading, SentEntity};
-use qs_sim::{ClientId, QcValue};
+use qs_sim::{CLIENT_EDICT, ClientId, QcValue};
 use serde_json::{Map, Value, json};
 
 use super::super::{Game, Server};
 use super::until::{box_distance, vector};
-
-/// The edict of the player an agent plays: the first client's (AGPLAY-2.5).
-const PLAYER_EDICT: usize = 1;
 
 /// How far from the player `state` lists the entities when not told (AGPLAY-2.6).
 pub(crate) const DEFAULT_RADIUS: f64 = 1024.0;
@@ -136,7 +133,7 @@ impl Game {
     pub(super) fn player_origin(&self, progs: &Progs<'_>) -> Option<[f32; 3]> {
         vector(
             self.world
-                .edict_field(progs, PLAYER_EDICT, "origin")
+                .edict_field(progs, CLIENT_EDICT, "origin")
                 .as_ref(),
         )
     }
@@ -161,7 +158,7 @@ impl Game {
             | PlayerStatus::Finale => {}
         }
         let reading = client.reading();
-        let player = |name: &str| self.world.edict_field(progs, PLAYER_EDICT, name);
+        let player = |name: &str| self.world.edict_field(progs, CLIENT_EDICT, name);
         let origin = vector(player("origin").as_ref());
         let entities =
             origin.map_or_else(Vec::new, |origin| self.near(progs, client, origin, radius));
@@ -172,7 +169,7 @@ impl Game {
             "origin": origin,
             "velocity": vector(player("velocity").as_ref()),
             "angles": client.viewangles(),
-            "on_ground": self.world.on_ground(PLAYER_EDICT),
+            "on_ground": self.world.on_ground(CLIENT_EDICT),
             "water_level": float(player("waterlevel").as_ref()),
             "entities": entities,
         })
@@ -190,7 +187,7 @@ impl Game {
         let mut near: Vec<(f32, SentEntity)> = client
             .sent_entities()
             .into_iter()
-            .filter(|sent| sent.number != PLAYER_EDICT)
+            .filter(|sent| sent.number != CLIENT_EDICT)
             .map(|sent| (box_distance(origin, sent.origin, sent.origin), sent))
             .filter(|(away, _)| f64::from(*away) <= radius)
             .collect();

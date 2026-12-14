@@ -27,8 +27,6 @@ const JUMP_NEAR: f32 = 64.0;
 const GAP: f32 = 40.0;
 /// `waterlevel` 2, waist deep, from which a walker swims up (BOT-4.4).
 const WAIST_DEEP: f32 = 2.0;
-/// Where a walker that has not yet been checked was.
-const NOWHERE: [f32; 3] = [0.0, 0.0, 0.0];
 
 /// Whether a stride jumps (BOT-4.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,7 +80,9 @@ pub enum Progress {
 pub struct Walk {
     route: Vec<[f32; 3]>,
     next: usize,
-    moved: (f64, [f32; 3]),
+    /// When and where it was last checked; `None` before its first check, which only notes
+    /// them.
+    moved: Option<(f64, [f32; 3])>,
 }
 
 impl Default for Walk {
@@ -98,7 +98,7 @@ impl Walk {
         Self {
             route,
             next: 0,
-            moved: (0.0, NOWHERE),
+            moved: None,
         }
     }
 
@@ -140,13 +140,20 @@ impl Walk {
     }
 
     /// Whether `me` is stuck at `time` (BOT-4.1): checked every [`STUCK_TIME`], it moved less
-    /// than [`STUCK_DISTANCE`] since the last check, with a route to walk.
+    /// than [`STUCK_DISTANCE`] since the last check, with a route to walk. The first check only
+    /// notes where it stands, so a walker is never measured from a place it never was.
     pub fn progress(&mut self, time: f64, me: &Body) -> Progress {
-        if time - self.moved.0 < STUCK_TIME {
+        let since = self.moved.map_or(0.0, |(when, _)| when);
+        if time - since < STUCK_TIME {
             return Progress::Moving;
         }
-        let stuck = distance(self.moved.1, me.origin) < STUCK_DISTANCE && !self.route.is_empty();
-        self.moved = (time, me.origin);
+        let Some((_, at)) = self.moved else {
+            // The first check only notes where it starts from.
+            self.moved = Some((time, me.origin));
+            return Progress::Moving;
+        };
+        let stuck = distance(at, me.origin) < STUCK_DISTANCE && !self.route.is_empty();
+        self.moved = Some((time, me.origin));
         if stuck {
             Progress::Stuck
         } else {

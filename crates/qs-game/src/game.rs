@@ -419,10 +419,13 @@ impl Game {
     }
 
     /// The compiled map `bsp` the level runs: a game with room for bots, or one whose graph
-    /// an agent's walk made, has the bots' graph of it made (BOT-9.1, AGPLAY-4.2).
+    /// an agent's walk made or is making, has the bots' graph of it made (BOT-9.1, AGPLAY-4.2).
     pub(crate) fn set_map_bsp(&mut self, bsp: Vec<u8>) {
         self.map_bsp = bsp;
-        if self.world.maxplayers().is_multiplayer() || self.bots.graph().is_some() {
+        if self.world.maxplayers().is_multiplayer()
+            || self.bots.graph().is_some()
+            || self.bot_graph.is_some()
+        {
             self.make_bot_graph();
         }
     }

@@ -179,7 +179,8 @@ pub(crate) fn middle(body: &Body) -> [f32; 3] {
 
 /// Where `body` stands in its graph's heights (BOT-10.7): its feet, `absmin` and the margin
 /// `SV_LinkEdict` took off it, and [`STANDING`] above them, a Quake player's origin.
-pub(crate) fn standing(body: &Body) -> [f32; 3] {
+#[must_use]
+pub fn standing(body: &Body) -> [f32; 3] {
     let [x, y, _] = body.origin;
     [x, y, body.absmin[2] + LINK_MARGIN + STANDING]
 }

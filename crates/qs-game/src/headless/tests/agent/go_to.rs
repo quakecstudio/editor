@@ -462,6 +462,70 @@ fn the_graph_is_made_again_from_the_next_map() {
     }
 }
 
+// spec AGPLAY-4.2: a map given while the graph is made is made again, so the walk routes on
+// it; spec AGPLAY-4.4: a level loaded while the graph is made ends the walk after no frame with
+// `level_change`, in each game
+#[test]
+fn a_walk_waiting_for_its_graph_follows_the_level() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let asked = host
+            .world
+            .game
+            .call(&Id::Number(1), "go_to", &json!({ "point": FAR }));
+        assert!(matches!(asked, Answer::Later));
+        let mut no_lift = course();
+        no_lift
+            .entities
+            .retain(|entity| entity.value(b"classname") != Some(b"func_plat".as_slice()));
+        host.world.game.set_map_bsp(compiled(game, &no_lift));
+        host.world.game.wait_for_bot_graph();
+        host.frame();
+        let responses = host.world.game.take_responses();
+        let ended = responses[0].1.as_ref().unwrap();
+        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+
+        let mut host = on_course(spec);
+        let asked = host
+            .world
+            .game
+            .call(&Id::Number(2), "go_to", &json!({ "point": FAR }));
+        assert!(matches!(asked, Answer::Later));
+        host.call("console", &json!({ "command": "map course" }));
+        let ended = (0..72)
+            .find_map(|_| {
+                host.frame();
+                host.world.game.take_responses().into_iter().next()
+            })
+            .unwrap()
+            .1
+            .unwrap();
+        assert_eq!(ended["end"], "level_change", "{game:?}: {ended}");
+        assert_eq!(ended["frames"], 0);
+    }
+}
+
+// spec AGPLAY-4.3, AGPLAY-4.4: a walk that ends before its first frame, at the place already,
+// runs no frame and lets go the buttons held before it, in each game
+#[test]
+fn a_walk_at_its_place_already_runs_no_frame() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        host.call("input", &json!({ "buttons": ["forward"] }));
+        let at = host.origin();
+        let (ended, _) = walked(&mut host, &json!({ "point": at }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        assert_eq!(ended["frames"], 0);
+        host.call("advance", &json!({ "frames": 36 }));
+        assert!(
+            distance(at, host.origin()) < 1.0,
+            "{game:?}: forward was still held"
+        );
+    }
+}
+
 // spec AGPLAY-4.2: with no place of the graph within AGPLAY_PLACE_REACH of the place, or no route
 // from where the player stands to it, `go_to` is answered after no frame with `no_route`; spec AGPLAY-4.4: every button is let go as a walk ends, in
 // each game
@@ -471,7 +535,10 @@ fn a_walk_with_no_route_runs_no_frame() {
         let game = spec.game;
         let mut host = on_course(spec);
         let (ended, _) = walked(&mut host, &json!({ "point": [-448.0, 0.0, 300.0] }));
-        assert_eq!(ended["end"], "no_route", "{game:?}: high in the air: {ended}");
+        assert_eq!(
+            ended["end"], "no_route",
+            "{game:?}: high in the air: {ended}"
+        );
         let (ended, _) = walked(&mut host, &json!({ "point": PIT }));
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
         let (rested, _) = host.call("advance", &json!({ "frames": 144 }));
@@ -488,8 +555,9 @@ fn a_walk_with_no_route_runs_no_frame() {
     }
 }
 
-// spec AGPLAY-4.1: a second walk, an advance, or a walk while a checkpoint waits is refused with
-// -32602 while a walk runs, in each game
+// spec AGPLAY-4.1: a second walk or an advance while a walk runs, and a walk while a checkpoint
+// waits, are refused with -32602; spec AGPLAY-3.8: so is a checkpoint while a walk waits for its
+// graph, in each game
 #[test]
 fn a_walk_is_refused_while_another_runs() {
     for spec in COURSES {
@@ -508,6 +576,12 @@ fn a_walk_is_refused_while_another_runs() {
             };
             assert_eq!(refused.code, ErrorCode::InvalidParams, "{method}");
         }
+        let Answer::Now(Err(refused)) =
+            game.call(&Id::Number(5), "checkpoint", &json!({ "name": "a" }))
+        else {
+            panic!("checkpoint was not refused while a walk waits for its graph");
+        };
+        assert_eq!(refused.code, ErrorCode::InvalidParams);
         let mut copying = on_course(spec);
         let game = &mut copying.world.game;
         assert!(matches!(

@@ -226,7 +226,8 @@ checkpoint keeps the whole game to go back to.
   in each game (SCN-2.5).
 - **AGPLAY-3.8** The copies are kept, across levels, until the game stops or a `reload` replaces
   the progs, which drops them all, since a copy's world runs the progs it was made with.
-  `checkpoint` or `restore` with no level running, while an `advance` runs, while a stop in a
+  `checkpoint` or `restore` with no level running, while an `advance` or a walk (AGPLAY-4)
+  runs or waits for its graph, while a stop in a
   spawn function holds the level's load (WORLD-9.7) or while a demo plays, `restore` of a name
   not kept, `checkpoint` of a new name with `AGPLAY_MOST_CHECKPOINTS` copies kept or asked for,
   and an `advance` asked for while a `checkpoint` or `restore` waits to be carried out are
@@ -267,9 +268,10 @@ through each game's own client and networking; it never moves the player itself.
   frame). It pauses a running game as `advance` does (AGPLAY-1.5).
 - **AGPLAY-4.2** The walk goes along the bots' graph of the level's map (BOT-2.1): a game with
   room for bots has it made as the level loads (BOT-9.1); another has it made the first time a
-  walk asks for it, beside the game, and keeps it, made again when `map/swap` puts in a new map.
-  While it is made no frame runs; a map the graph cannot be made of answers `go_to` with
-  `-32603` (internal error). An edict's place is the middle of its box across, 24 units above
+  walk asks for it, beside the game, and keeps it, made again when `map/swap` puts in a new map,
+  even while it is being made, and the walk waits for the new map's. While it is made no frame
+  runs; a map the graph cannot be made of answers `go_to` with `-32603` (internal error), and a
+  level loaded while it is made answers it after no frame with `end` `level_change`. An edict's place is the middle of its box across, 24 units above
   the bottom of its box, where a player's origin is when it stands where the edict stands
   (BOT-10.7). The route is the shortest from the graph's place nearest where the player stands
   to its place nearest the place gone to (BOT-2.3), which is within `AGPLAY_PLACE_REACH` of
@@ -281,7 +283,8 @@ through each game's own client and networking; it never moves the player itself.
   face the place, level (AGPLAY-1.3), and holds `forward` and `speed`, `jump` for a ledge or a
   gap, `moveup` waist deep in water below the place, and nothing while it waits on a lift going
   up; every other button is let go (AGPLAY-1.2). The first stride is made as the walk starts,
-  before its first frame.
+  before its first frame; a walk that would end then (AGPLAY-4.4), at its place already or a foe
+  in sight, ends after no frame.
 - **AGPLAY-4.4** The walk ends, after a frame's read, on the first of these that holds, in this
   order: a level was loaded (`level_change`); the player's client read a `svc_damage`
   (`damage`, AGPLAY-3.3); a foe is in the player's sight as a bot's sight sees one (BOT-3.2): a
@@ -290,7 +293,10 @@ through each game's own client and networking; it never moves the player itself.
   box clear (`foe`); every place of the route was come to (`arrived`); the player moved less
   than 32 units in the last two seconds (`stuck`, BOT-4.1); every frame asked for ran (`done`).
   A frame that stops ends it as `advance` ends (`error`, `breakpoint`, `no_level`,
-  AGPLAY-1.6). Every button is let go as it ends.
+  AGPLAY-1.6). Every button is let go as it ends; when it ends in a frame stopped at a
+  statement, or under a load a stop in a spawn function holds, they are let go once that has
+  ended, before any other `input` is held, so the console runs nothing in the middle of a
+  frame.
 - **AGPLAY-4.5** `go_to` is answered once the walk ends with the frames run, the `end`, the
   server's `time` and the state digest (AGPLAY-2.2), as `advance` is; the game stays paused.
 - **AGPLAY-4.6** `game.go_to` is a command of the registry, for the CLI and MCP, taking the

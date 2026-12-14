@@ -33,7 +33,7 @@ pub use aim::Aim;
 #[cfg(test)]
 pub(crate) use goals::follow_need;
 pub use goals::{choose, weigh};
-pub use mind::{Mind, Mode, View};
+pub use mind::{Mind, Mode, View, standing};
 pub use qs_map_gen::playable::Graph;
 pub use rng::BotRng;
 pub use walk::{Leap, Progress, Stride, Swim, Walk};

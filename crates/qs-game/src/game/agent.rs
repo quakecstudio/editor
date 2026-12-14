@@ -90,9 +90,23 @@ pub(crate) struct AgentPlay {
     checkpoints: BTreeMap<String, Checkpoint>,
     /// A `go_to` waiting for the bots' graph (AGPLAY-4.2).
     routing: Option<go_to::Routing>,
+    /// Whether a walk that ended still owes letting go of its buttons (AGPLAY-4.4).
+    let_go: LetGo,
     /// The levels loaded since the game started (AGPLAY-3.3).
     levels: u32,
     seen: Seen,
+}
+
+/// Whether the buttons a walk held are let go yet (AGPLAY-4.4): a walk that ends in a frame
+/// stopped at a statement, or under a load a spawn function holds, lets them go once the frame
+/// has ended, as the console runs nothing in the middle of one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum LetGo {
+    /// Nothing is owed.
+    #[default]
+    Settled,
+    /// The walk's buttons are let go between the next frames.
+    Owed,
 }
 
 impl AgentPlay {
@@ -148,6 +162,14 @@ impl Game {
         params: &Value,
     ) -> Result<Value, RpcError> {
         self.require_between_frames()?;
+        // AGPLAY-4.4: an ended walk's buttons are let go before these are held.
+        match self.agent.let_go {
+            LetGo::Owed if !self.loading.holds() => {
+                self.agent.let_go = LetGo::Settled;
+                self.hold(progs, &BTreeSet::new());
+            }
+            LetGo::Owed | LetGo::Settled => {}
+        }
         let invalid = |message: String| RpcError::new(ErrorCode::InvalidParams, message);
         let input: PlayerInput = serde_json::from_value(params.clone())
             .map_err(|error| invalid(format!("input does not read: {error}")))?;
@@ -223,6 +245,22 @@ impl Game {
         self.run_lines(progs, lines);
     }
 
+    /// The buttons an ended walk held let go, once between frames with no load held
+    /// (AGPLAY-4.4).
+    pub(super) fn settle_let_go(&mut self) {
+        match self.agent.let_go {
+            LetGo::Settled => return,
+            LetGo::Owed => {}
+        }
+        if self.require_between_frames().is_err() || self.loading.holds() {
+            return;
+        }
+        self.agent.let_go = LetGo::Settled;
+        if let Err(error) = self.with_progs(|game, progs| game.hold(progs, &BTreeSet::new())) {
+            tracing::warn!(error = %error.message, "the walk's buttons were not let go");
+        }
+    }
+
     /// The turn `input` asked for since the last call, for the next move (AGPLAY-1.3).
     pub(crate) const fn take_turn(&mut self) -> Option<ViewTurn> {
         self.agent.turn.take()
@@ -233,6 +271,7 @@ impl Game {
     /// once they have.
     pub(super) fn ask_advance(&mut self, id: &Id, params: &Value) -> Result<(), RpcError> {
         self.require_between_frames()?;
+        self.settle_let_go();
         if self.server == Server::Inactive || self.loading.holds() {
             return Err(RpcError::new(ErrorCode::InvalidParams, "no level runs"));
         }
@@ -325,10 +364,9 @@ impl Game {
             AdvanceEnd::Walked(end) => end.name(),
         };
         // AGPLAY-4.4: a walk lets go every button as it ends.
-        if advance.walk.is_some()
-            && let Err(error) = self.with_progs(|game, progs| game.hold(progs, &BTreeSet::new()))
-        {
-            tracing::warn!(error = %error.message, "the walk's buttons were not let go");
+        if advance.walk.is_some() {
+            self.agent.let_go = LetGo::Owed;
+            self.settle_let_go();
         }
         let mut ended = json!({
             "frames": advance.ran,
@@ -368,6 +406,7 @@ impl Game {
     /// back and the digests answered, in the order they were asked, with `side` the host's
     /// half of the game.
     pub(crate) fn answer_play(&mut self, side: &mut impl PlayerSide) {
+        self.settle_let_go();
         self.check_advance(side);
         self.start_walk(side.client());
         let waiting = core::mem::take(&mut self.agent.waiting);
@@ -454,6 +493,11 @@ impl Game {
             self.end_advance(end);
         }
     }
+}
+
+/// `-32602` (invalid params) saying `why`.
+fn refused(why: &str) -> RpcError {
+    RpcError::new(ErrorCode::InvalidParams, why)
 }
 
 mod checkpoint;
