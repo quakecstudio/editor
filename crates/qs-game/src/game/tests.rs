@@ -22,7 +22,7 @@ use qc_edict::system::{SYSTEM_FIELDS, SYSTEM_GLOBALS, SystemDefs};
 use qc_progs::Progs;
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::Etype;
-use qs_bridge::{ErrorCode, Host as _, Id, Message, RpcError, Session, check_schema};
+use qs_bridge::{Answer, ErrorCode, Host as _, Id, Message, RpcError, Session, check_schema};
 use qs_bsp::{
     BSP_HEADER_LUMPS, BSP_HEADNODE_SLOTS, BSP_NUM_AMBIENTS, Bsp, BspVersion, ClipNode, Leaf, Lump,
     Model, Node, Plane,
@@ -198,7 +198,7 @@ pub(crate) fn floor(entities: &'static [u8]) -> Bsp<'static> {
 }
 
 /// The map's entities after the worldspawn: a crate at edict 2.
-const CRATE: &str = "{\n\"classname\" \"item_crate\"\n\"origin\" \"0 0 40\"\n}\n";
+pub(crate) const CRATE: &str = "{\n\"classname\" \"item_crate\"\n\"origin\" \"0 0 40\"\n}\n";
 
 /// The game of the test progs on the floor with `entities`, its player in the game, and an
 /// initialized session.
@@ -274,7 +274,12 @@ fn code(outcome: Result<Value, RpcError>) -> ErrorCode {
     outcome.expect_err("an error").code
 }
 
-fn float_field(game: &mut Game, session: &mut Session, edict: usize, name: &str) -> Value {
+pub(crate) fn float_field(
+    game: &mut Game,
+    session: &mut Session,
+    edict: usize,
+    name: &str,
+) -> Value {
     let result = call(
         game,
         session,
@@ -1788,6 +1793,8 @@ fn a_swap_that_cannot_be_made_is_refused() {
 // spec WORLD-9.7: a level started from a game with a breakpoint in a spawn function spawns with
 // it and pauses there, raising breakpoint/hit; resuming spawns on, settles the level and lets
 // the player in; a game with no breakpoint starts its next level unwatched
+// spec AGPLAY-1.5: an advance running into the level change ends there as a stop at a
+// breakpoint, since only a step or resume lets the load go on
 #[test]
 fn a_breakpoint_in_a_spawn_function_stops_the_next_level() {
     let dog = "{\n\"classname\" \"monster_dog\"\n\"origin\" \"0 0 40\"\n}\n";
@@ -1836,11 +1843,25 @@ fn a_breakpoint_in_a_spawn_function_stops_the_next_level() {
     let mut next = Game::new(world, bytes.clone(), Reporting::Bridge);
     next.set_lines(lines);
     next.hold_load(held, level, "progs.dat");
+    assert!(matches!(
+        game.call(&Id::Number(9), "advance", &json!({ "frames": 720 })),
+        Answer::Later
+    ));
     next.carry_from(game);
     assert_eq!(
         next.state,
         super::State::Paused,
         "the load stopped in the spawn function"
+    );
+    assert!(!next.advancing(), "the advance ended at the held load");
+    let ended = next
+        .take_responses()
+        .into_iter()
+        .find(|(id, _)| *id == Id::Number(9))
+        .map(|(_, outcome)| outcome.unwrap());
+    assert_eq!(
+        ended,
+        Some(json!({ "frames": 0, "end": "breakpoint", "time": next.world().time() }))
     );
     let hits = events_named(&mut next, "breakpoint/hit");
     assert_eq!(hits.len(), 1);

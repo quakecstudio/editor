@@ -9,13 +9,16 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use eframe::egui::{Context, Ui};
+use eframe::egui::{Context, Id, Ui, UiBuilder};
 use eframe::egui_wgpu::RenderState;
 use qs_engine::{Client, EmbeddedHost, LaunchError, LaunchSpec};
 use qs_game::{Args, GameView, Running};
 use qs_layout::GamePlace;
 
 use crate::shell::CentreTab;
+
+/// The id of the area an `advance`'s frames are run over while the app waits for its answer.
+const ADVANCE_FRAMES: &str = "qs-game-advance";
 
 /// The game that runs in this window, where it is drawn and what it is drawn with: shared by
 /// the shell, which draws it and says where the layout puts the game, and the preview's
@@ -128,12 +131,28 @@ impl GameSlot {
         self.ui(&mut hidden);
     }
 
-    /// Lets the game answer its bridge between two frames.
+    /// Lets the game answer its bridge between two frames. AGPLAY-1.5: while an `advance` runs,
+    /// each call runs one of its host frames, drawn nowhere and given no keys or clicks, since
+    /// the client waiting for its answer holds this thread and no frame is drawn until it comes.
     fn serve(&self) {
         if let Ok(mut slot) = self.game.try_borrow_mut()
             && let Some(game) = slot.as_mut()
         {
             game.serve();
+            if game.advancing()
+                && let Some(ctx) = &*self.ctx.borrow()
+            {
+                let mut hidden = Ui::new(
+                    ctx.clone(),
+                    Id::unique(ADVANCE_FRAMES),
+                    UiBuilder::new()
+                        .max_rect(ctx.content_rect())
+                        .invisible()
+                        .disabled(),
+                );
+                // A game that stopped is dropped by the next frame the window draws.
+                _ = game.ui(&mut hidden);
+            }
         }
     }
 

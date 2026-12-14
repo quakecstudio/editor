@@ -35,7 +35,8 @@ mod debug;
 mod reload;
 mod swap;
 
-use agent::{AdvanceEnd, AgentPlay};
+pub(crate) use agent::AdvanceEnd;
+use agent::AgentPlay;
 pub(crate) use swap::PendingSwap;
 
 pub(crate) use debug::HeldSpawn;
@@ -468,6 +469,11 @@ impl Game {
         self.stopped |= old.stopped;
         // AGPLAY-1.4, AGPLAY-1.5: the agent's buttons stay held, and its advance counts on.
         self.agent = core::mem::take(&mut old.agent);
+        // AGPLAY-1.5: a load a spawn function stopped ends the advance as a stop at a
+        // breakpoint, since only a step or resume the agent sends lets it go on.
+        if self.loading.holds() {
+            self.end_advance(AdvanceEnd::Breakpoint);
+        }
         // The breakpoints stay set on the next level, which runs the same progs.
         self.lines = old.lines;
         self.next_breakpoint = old.next_breakpoint;

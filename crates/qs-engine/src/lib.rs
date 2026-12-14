@@ -9,11 +9,13 @@ mod launch;
 mod run_root;
 
 pub use client::{
-    BridgeEvent, Client, ClientError, EntityTarget, InspectWhat, InventoryKey, PlayerButton,
-    PlayerInput, StepKind, ViewTurn, WindowPlacement,
+    BridgeEvent, Client, ClientError, EntityTarget, InspectWhat, StepKind, WindowPlacement,
 };
 pub use launch::{EmbeddedHost, LaunchError, LaunchSpec, Running, locate_host};
-pub use qs_bridge::{Applied, BreakpointId, ErrorCode, base64_decode};
+pub use qs_bridge::{
+    Applied, BreakpointId, ErrorCode, InventoryKey, MOST_ADVANCE_FRAMES, PlayerButton, PlayerInput,
+    ViewTurn, base64_decode,
+};
 pub use run_root::{Buildable, BuiltOn, Flavour, RunRoot, RunRootError, prepare_run_root};
 
 #[cfg(test)]

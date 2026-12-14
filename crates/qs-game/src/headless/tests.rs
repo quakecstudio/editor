@@ -124,6 +124,9 @@ mod agent {
     use crate::load::{ClientLink, Startup};
     use crate::screenshot::Drawer;
 
+    /// The frames a demo's map takes to load before its messages are read.
+    const DEMO_LOAD_FRAMES: u8 = 3;
+
     /// The floor's height: the player's hull stands on it 24 higher, at z = -6.
     const FLOOR: f32 = -30.0;
 
@@ -622,5 +625,26 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
         host.call("input", &json!({ "buttons": [] }));
         host.call("advance", &json!({ "frames": 1 }));
         assert!(!host.world.input.held(Button::Crouch));
+    }
+
+    // spec AGPLAY-1.5: while a demo plays each host frame of an advance is the demo's, the
+    // server standing still (CLIENT-10.6), and the advance is answered once they ran
+    #[test]
+    fn an_advance_runs_the_frames_of_a_demo_playing() {
+        let mut host = settled(GameKind::Quake);
+        host.call("console", &json!({ "command": "record agent" }));
+        host.call("input", &json!({ "buttons": ["forward"] }));
+        host.call("advance", &json!({ "frames": 72 }));
+        host.call("console", &json!({ "command": "stop" }));
+        // The demo's map loads once the game runs again.
+        host.call("resume", &json!({}));
+        host.call("console", &json!({ "command": "playdemo agent" }));
+        for _ in 0..DEMO_LOAD_FRAMES {
+            host.frame();
+        }
+        assert!(host.world.demos.playing(), "the demo plays");
+        let (ran, _) = host.call("advance", &json!({ "frames": 3 }));
+        assert_eq!(ran["frames"], 3);
+        assert_eq!(ran["end"], "done");
     }
 }

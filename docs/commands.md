@@ -1475,7 +1475,7 @@ Parameters:
 {
   "$defs": {
     "InventoryKey": {
-      "description": "Hexen II's inventory keys (AGPLAY-1.4).",
+      "description": "Hexen II's inventory keys (AGPLAY-1.4, H2-23.8).",
       "oneOf": [
         {
           "const": "left",
@@ -1549,7 +1549,7 @@ Parameters:
         },
         {
           "const": "crouch",
-          "description": "Hexen II's `+crouch`.",
+          "description": "Hexen II's `+crouch` (H2-17.7).",
           "type": "string"
         }
       ]
@@ -1617,7 +1617,8 @@ Parameters:
       "default": null,
       "description": "The host frames to run, 1/72 of a second each, from 1 to 720; 1 when absent.",
       "format": "uint32",
-      "minimum": 0,
+      "maximum": 720,
+      "minimum": 1,
       "type": [
         "integer",
         "null"

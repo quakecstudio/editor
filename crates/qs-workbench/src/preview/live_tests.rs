@@ -1289,7 +1289,8 @@ fn world() -> String {
 }
 
 // spec AGPLAY-1.9: game.act sends input then advance, frames 1 when absent, and answers
-// advance's answer; a paused game stays paused between calls, as nothing it sends resumes it
+// advance's answer; a paused game stays paused between calls, as nothing it sends resumes it;
+// a call it refuses, frames outside 1 to 720 among them, sends nothing
 #[test]
 fn game_act_plays_frames_and_keeps_a_paused_game_paused() {
     let (mut preview, seen) = playing_test();
@@ -1320,10 +1321,20 @@ fn game_act_plays_frames_and_keeps_a_paused_game_paused() {
         json!({ "buttons": ["forward", "jump"], "turn": { "by": [0.0, 45.0] } })
     );
     assert_eq!(sent[3].1, json!({ "impulse": 2 }));
-    assert!(
-        session
-            .execute(GAME_ACT, json!({ "buttons": ["fly"] }))
-            .is_err(),
-        "a button no game has is refused before anything is sent"
+    drop(sent);
+    for refused in [
+        json!({ "buttons": ["fly"] }),
+        json!({ "buttons": ["attack"], "frames": 0 }),
+        json!({ "buttons": ["attack"], "impulse": 7, "frames": 721 }),
+    ] {
+        assert!(
+            session.execute(GAME_ACT, refused.clone()).is_err(),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        5,
+        "a refused call sends nothing, so the buttons stay as they were"
     );
 }

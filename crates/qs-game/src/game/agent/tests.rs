@@ -9,14 +9,16 @@
     reason = "test code: a failed unwrap, index or panic is a failed test"
 )]
 
-use qs_bridge::{Answer, ErrorCode, Host as _, Id, Message, RpcError, Session, check_schema};
+use qs_bridge::{
+    Answer, ErrorCode, Host as _, Id, MOST_ADVANCE_FRAMES, Message, RpcError, Session, ViewTurn,
+    check_schema,
+};
 use qs_sim::ClientCommand;
 use qs_sim::input::Button;
 use serde_json::{Value, json};
 
-use super::MOST_FRAMES;
 use crate::game::Game;
-use crate::game::tests::game_with;
+use crate::game::tests::{CRATE, float_field, game_with};
 
 /// `method` with `params` through the session, answered now; a result is checked against its
 /// schema.
@@ -130,7 +132,6 @@ fn an_impulse_is_the_impulse_command() {
 // spec AGPLAY-1.3: a turn waits for the next move, taken once
 #[test]
 fn a_turn_waits_for_the_next_move() {
-    use super::Turn;
     let (mut game, mut session) = game_with("");
     call(
         &mut game,
@@ -139,10 +140,7 @@ fn a_turn_waits_for_the_next_move() {
         &json!({ "turn": { "to": [10, 90] } }),
     )
     .unwrap();
-    let turn = game.take_turn().unwrap();
-    assert_eq!(turn, Turn::To([10.0, 90.0]));
-    assert_eq!(turn.applied([0.0, 45.0]), [10.0, 90.0]);
-    assert_eq!(Turn::By([5.0, -45.0]).applied([0.0, 45.0]), [5.0, 0.0]);
+    assert_eq!(game.take_turn(), Some(ViewTurn::To([10.0, 90.0])));
     assert_eq!(game.take_turn(), None);
 }
 
@@ -190,7 +188,7 @@ fn an_advance_that_cannot_run_is_refused() {
         panic!("a second advance is refused");
     };
     assert_eq!(second.code, ErrorCode::InvalidParams);
-    for frames in [0, MOST_FRAMES + 1] {
+    for frames in [0, MOST_ADVANCE_FRAMES + 1] {
         let refused = call(
             &mut game,
             &mut session,
@@ -302,4 +300,29 @@ fn input_and_advance_wait_for_a_stopped_frame_to_end() {
     };
     assert_eq!(stopped.code, ErrorCode::StoppedInFrame);
     assert!(game.world_mut().take_client_commands().is_empty());
+}
+
+// spec AGPLAY-1.10: a field set while paused applies when an advance starts, before its first
+// frame, as resume applies it; the game stays paused
+#[test]
+fn an_edit_held_while_paused_applies_when_an_advance_starts() {
+    let (mut game, mut session) = game_with(CRATE);
+    call(&mut game, &mut session, "pause", &json!({})).unwrap();
+    let count = json!({ "edict": 2, "field": "count", "value": { "type": "float", "value": 7 } });
+    let Answer::Now(Ok(held)) = game.call(&Id::Number(2), "field/set", &count) else {
+        panic!("field/set is answered now");
+    };
+    assert_eq!(held["applied"], "on_resume");
+    assert_eq!(
+        float_field(&mut game, &mut session, 2, "count"),
+        3.0,
+        "the crate's own count, the edit held"
+    );
+    assert!(matches!(advance(&mut game, 3, 1), Answer::Later));
+    assert_eq!(
+        float_field(&mut game, &mut session, 2, "count"),
+        7.0,
+        "applied before the first frame"
+    );
+    assert!(game.paused(), "still paused");
 }

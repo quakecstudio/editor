@@ -29,7 +29,7 @@ use crate::audio::Audio;
 use crate::bridge::Bridge;
 use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos};
-use crate::game::{Eye, Game, PendingSwap, Screen, Server};
+use crate::game::{AdvanceEnd, Eye, Game, PendingSwap, Screen, Server};
 use crate::keys::focus;
 use crate::load::{Acted, ClientLink, Describer, Loaded, Rand, WorldMesh};
 use crate::map_bsp::MapBsp;
@@ -108,9 +108,11 @@ impl Args {
         } else {
             frametime_f32(FRAME)
         });
-        // CLIENT-10.6: while a demo plays the server stands still.
+        // CLIENT-10.6: while a demo plays the server stands still; AGPLAY-1.5: the frame
+        // counts toward an advance as the demo's.
         let ran = if world.demos.playing() {
             Demos::console_frame(&mut world.game, &mut world.client);
+            world.game.advanced(AdvanceEnd::Done);
             true
         } else {
             world.game.frame(FRAME)

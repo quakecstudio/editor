@@ -38,7 +38,7 @@ use crate::bridge::Bridge;
 use crate::clock::{ClockSettings, FramePace, HostClock};
 use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos, Started};
-use crate::game::{Eye, Game, HostAction, PendingSwap, Placement, Screen, Server};
+use crate::game::{AdvanceEnd, Eye, Game, HostAction, PendingSwap, Placement, Screen, Server};
 use crate::keys::{
     MouseLook, configuration, focus, keynum, modifier_keys, mouse_key, mouse_motion, runs_binding,
     wheel_key,
@@ -392,32 +392,51 @@ impl Viewer {
             Click::None
         };
         self.hold_pointer(ui, click);
-        // The bridge's commands run between two server frames (BRIDGE-4.3); AGPLAY-1.2: the
-        // buttons its `input` held reach this frame's move, as a key's `+` command does.
+        // The bridge's commands run between two server frames (BRIDGE-4.3).
         self.serve_bridge(ui);
-        self.client_commands();
-        if let Some(swap) = self.game.take_swap() {
-            self.draw_swap(swap);
-        }
-        if self.fly {
-            self.fly_around(ui, seconds);
-        } else {
-            self.steer(seconds);
-        }
         // VIEW-7.7: with the plaque drawn and its level not yet loaded the old level runs no
         // frame and no command, as `Host_Changelevel_f` spawns the server with none between;
         // the rest of the command buffer runs on the new level.
         let plaque_waits = self.loading.waits();
+        // AGPLAY-1.2: the buttons the bridge's `input` held reach this frame's move, as a key's
+        // `+` command does.
+        if !plaque_waits {
+            self.client_commands();
+        }
+        if let Some(swap) = self.game.take_swap() {
+            self.draw_swap(swap);
+        }
+        // AGPLAY-1.5: an advance runs whole host frames of 1/72 of a second, one a window
+        // frame, whatever the wall clock says.
+        let advancing = self.game.advancing();
+        let seconds = if advancing {
+            frametime_f32(FRAME)
+        } else {
+            seconds
+        };
+        if self.fly {
+            // AGPLAY-1.3: the player makes no move while the free camera flies, so a turn
+            // asked for then is dropped rather than made later.
+            _ = self.game.take_turn();
+            self.fly_around(ui, seconds);
+        } else {
+            self.steer(seconds);
+        }
         // CLIENT-11: the host's frame, none while it is too soon for one.
         let host_frame = if plaque_waits {
             None
+        } else if advancing {
+            Some(FRAME)
         } else {
             self.filter_time(seconds)
         };
         // CLIENT-10.6: while a demo plays the server stands still, and the client's frame is
-        // the host's.
+        // the host's; AGPLAY-1.5: it counts toward an advance as the demo's.
         let frametime = if self.demos.playing() {
             Demos::console_frame(&mut self.game, &mut self.client);
+            if host_frame.is_some() {
+                self.game.advanced(AdvanceEnd::Done);
+            }
             host_frame.unwrap_or(0.0)
         } else {
             host_frame.map_or(0.0, |frametime| {
@@ -2132,6 +2151,14 @@ impl GameView {
     pub fn serve(&mut self) -> Running {
         self.viewer.serve_between_frames();
         self.running()
+    }
+
+    /// Whether an `advance` runs (AGPLAY-1.5): its frames are the host's to run, and an app
+    /// whose thread waits for the answer runs them drawn nowhere, as it would not draw a frame
+    /// until the answer comes.
+    #[must_use]
+    pub const fn advancing(&self) -> bool {
+        self.viewer.game.advancing()
     }
 
     /// Shows the other local players' windows on a frame the app does not draw the game's

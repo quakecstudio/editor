@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::{
-    BridgeEvent, Client, ClientError, InspectWhat, InventoryKey, PlayerButton, PlayerInput,
-    ViewTurn, base64_decode,
+    BridgeEvent, Client, ClientError, InspectWhat, InventoryKey, MOST_ADVANCE_FRAMES, PlayerButton,
+    PlayerInput, ViewTurn, base64_decode,
 };
 use qs_sim::{ADDBOT_NO_ROOM, BotSkill};
 use schemars::JsonSchema;
@@ -139,10 +139,29 @@ pub(crate) struct GameActParams {
     pub inventory: Option<InventoryKey>,
     /// The host frames to run, 1/72 of a second each, from 1 to 720; 1 when absent.
     #[serde(default)]
+    #[schemars(range(min = 1, max = MOST_ADVANCE_FRAMES))]
     pub frames: Option<u32>,
 }
 
 impl GameActParams {
+    /// The frames to run: `frames`, 1 when absent (AGPLAY-1.9).
+    ///
+    /// # Errors
+    ///
+    /// [`PreviewError::BadValue`] for a number outside 1 to [`MOST_ADVANCE_FRAMES`], before
+    /// anything is sent, so a refused call changes nothing.
+    fn frames(&self) -> Result<u32, PreviewError> {
+        let frames = self.frames.unwrap_or(1);
+        if (1..=MOST_ADVANCE_FRAMES).contains(&frames) {
+            Ok(frames)
+        } else {
+            Err(PreviewError::BadValue {
+                field: "frames".to_owned(),
+                kind: format!("whole number from 1 to {MOST_ADVANCE_FRAMES}"),
+            })
+        }
+    }
+
     /// What the player's `input` asks.
     fn input(&self) -> PlayerInput {
         PlayerInput {
@@ -520,7 +539,8 @@ impl<C: HasPreview + 'static> Command<C> for GameAct {
         params: GameActParams,
     ) -> Result<Outcome<Value, C>, PreviewError> {
         let (_, preview) = context.workbench_and_preview();
-        let answer = preview.act(&params.input(), params.frames.unwrap_or(1))?;
+        let frames = params.frames()?;
+        let answer = preview.act(&params.input(), frames)?;
         Ok(Outcome::outside_history(answer))
     }
 }
