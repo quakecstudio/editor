@@ -148,12 +148,16 @@ impl Game {
     }
 
     /// `restore` (AGPLAY-3.6): the copy is put back once the client has read the frame.
-    pub(in super::super) fn ask_restore(&mut self, id: &Id, params: &Value) -> Result<(), RpcError> {
+    pub(in super::super) fn ask_restore(
+        &mut self,
+        id: &Id,
+        params: &Value,
+    ) -> Result<(), RpcError> {
         self.require_copyable()?;
         let name = name_param(params)?;
-        let pending = self.agent.waiting.iter().any(|waiting| {
-            matches!(waiting, Waiting::Checkpoint { name: asked, .. } if *asked == name)
-        });
+        let pending = self.agent.waiting.iter().any(
+            |waiting| matches!(waiting, Waiting::Checkpoint { name: asked, .. } if *asked == name),
+        );
         if !pending && !self.agent.checkpoints.contains_key(&name) {
             return Err(refused(&format!("no checkpoint is named {name}")));
         }
@@ -224,7 +228,9 @@ impl Game {
                         self.state_changed(Some(Reason::Pause), None);
                     }
                     self.world.console(&format!("map {map}\n"));
-                    if let Err(error) = self.with_progs(|game, progs| game.world.execute_console(progs)) {
+                    if let Err(error) =
+                        self.with_progs(|game, progs| game.world.execute_console(progs))
+                    {
                         return Restored::Done(Err(error));
                     }
                     self.report_console();
@@ -246,8 +252,10 @@ impl Game {
             self.state = State::Paused;
             self.state_changed(Some(Reason::Pause), None);
         }
-        Restored::Done(self.with_progs(|game, progs| {
-            game.digest(progs, side.client(), digest::DEFAULT_RADIUS)
-        }))
+        Restored::Done(
+            self.with_progs(|game, progs| {
+                game.digest(progs, side.client(), digest::DEFAULT_RADIUS)
+            }),
+        )
     }
 }

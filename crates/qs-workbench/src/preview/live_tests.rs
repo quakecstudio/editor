@@ -26,7 +26,9 @@ use qs_map_light::Sidecars;
 use serde_json::{Value, json};
 
 use crate::full_build::tests::{Scratch, compiled_room};
-use crate::preview::engine::{GAME_ACT, GAME_STATE, register_engine};
+use crate::preview::engine::{
+    GAME_ACT, GAME_CHECKPOINT, GAME_RESTORE, GAME_STATE, register_engine,
+};
 use crate::preview::{HasPreview, PreviewConfig, PreviewError};
 use crate::vm_run::tests::{system_defs, system_defs_of};
 use crate::{Config, HasWorkbench, PlayState, Preview, Workbench};
@@ -69,6 +71,8 @@ impl Host for Recording {
             "input",
             "advance",
             "state",
+            "checkpoint",
+            "restore",
         ])
     }
 
@@ -95,8 +99,9 @@ impl Host for Recording {
                 "time": 1.5,
                 "state": { "level": null, "player": "no_level" },
             }),
-            "state" => json!({ "level": null, "player": "no_level" }),
+            "state" | "restore" => json!({ "level": null, "player": "no_level" }),
             "input" => json!({ "time": 1.5 }),
+            "checkpoint" => json!({ "name": params["name"], "map": "start", "time": 1.5 }),
             _ => json!({}),
         }))
     }
@@ -1348,6 +1353,91 @@ fn game_act_plays_frames_and_keeps_a_paused_game_paused() {
         seen.lock().unwrap().len(),
         5,
         "a refused call sends nothing, so the buttons stay as they were"
+    );
+}
+
+// spec AGPLAY-3.9: game.act passes until on to advance and with no frames runs up to 720;
+// an until it cannot wait on is refused before anything is sent: an empty list, more than 16
+// conditions, an unknown condition, a negative distance
+#[test]
+fn game_act_passes_until_on() {
+    let (preview, seen) = playing_test();
+    let mut registry = Registry::new();
+    register_engine(&mut registry).unwrap();
+    let context = Context {
+        workbench: Workbench::new(FsLoader, Config::default()),
+        preview,
+    };
+    let mut session = Session::new(context, registry);
+    let until = json!([{ "on": "death" }, { "on": "near", "edict": 4, "distance": 32.0 }]);
+    let ended = session
+        .execute(GAME_ACT, json!({ "buttons": ["forward"], "until": until }))
+        .unwrap();
+    assert_eq!(ended["frames"], 720, "720 frames with until and none asked");
+    let waited = json!([{ "on": "level_end" }]);
+    session
+        .execute(GAME_ACT, json!({ "frames": 50, "until": waited }))
+        .unwrap();
+    let sent = seen.lock().unwrap().len();
+    let many = vec![json!({ "on": "damage" }); 17];
+    for refused in [
+        json!({ "until": [] }),
+        json!({ "until": many }),
+        json!({ "until": [{ "on": "fly" }] }),
+        json!({ "until": [{ "on": "near", "point": [0, 0, 0], "distance": -1 }] }),
+    ] {
+        assert!(
+            session.execute(GAME_ACT, refused.clone()).is_err(),
+            "{refused}"
+        );
+    }
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), sent, "a refused call sends nothing");
+    let advances: Vec<&Value> = seen
+        .iter()
+        .filter(|(method, _)| method == "advance")
+        .map(|(_, params)| params)
+        .collect();
+    assert_eq!(
+        advances,
+        [
+            &json!({ "frames": 720, "until": until }),
+            &json!({ "frames": 50, "until": waited }),
+        ]
+    );
+}
+
+// spec AGPLAY-3.9: game.checkpoint and game.restore send their bridge commands with the name
+// and answer their answers
+#[test]
+fn game_checkpoint_and_restore_send_the_name() {
+    let (preview, seen) = playing_test();
+    let mut registry = Registry::new();
+    register_engine(&mut registry).unwrap();
+    let context = Context {
+        workbench: Workbench::new(FsLoader, Config::default()),
+        preview,
+    };
+    let mut session = Session::new(context, registry);
+    let kept = session
+        .execute(GAME_CHECKPOINT, json!({ "name": "before the door" }))
+        .unwrap();
+    assert_eq!(kept["name"], "before the door");
+    let restored = session
+        .execute(GAME_RESTORE, json!({ "name": "before the door" }))
+        .unwrap();
+    assert_eq!(restored["player"], "no_level");
+    assert!(session.execute(GAME_RESTORE, json!({})).is_err());
+    let sent = seen.lock().unwrap();
+    assert_eq!(
+        *sent,
+        [
+            (
+                "checkpoint".to_owned(),
+                json!({ "name": "before the door" })
+            ),
+            ("restore".to_owned(), json!({ "name": "before the door" })),
+        ]
     );
 }
 

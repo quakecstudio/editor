@@ -162,13 +162,13 @@ fn in_use(host: &Host, edict: &Value) -> bool {
 }
 
 /// The float field `name` of edict `edict`.
-fn float_field(host: &Host, edict: &Value, name: &str) -> Option<f32> {
+fn float_field(host: &Host, edict: &Value, name: &str) -> f32 {
     let edict = usize::try_from(edict.as_u64().unwrap()).unwrap();
     let game = &host.world.game;
     let progs = qc_progs::Progs::read_with(game.progs(), game.read_options()).unwrap();
     match game.world().edict_field(&progs, edict, name) {
-        Some(qs_sim::QcValue::Float(f)) => Some(f),
-        _ => None,
+        Some(qs_sim::QcValue::Float(f)) => f,
+        other => panic!("{name} is {other:?}"),
     }
 }
 
@@ -249,7 +249,10 @@ fn until_near_stops_on_the_frame_the_player_comes_within_the_distance() {
     let to_point = Case {
         prepare: |host| {
             let [x, y, z] = host.origin();
-            host.call("input", &json!({ "buttons": ["forward"], "turn": { "to": [0, 0] } }));
+            host.call(
+                "input",
+                &json!({ "buttons": ["forward"], "turn": { "to": [0, 0] } }),
+            );
             json!({ "on": "near", "point": [x + 100.0, y, z], "distance": 8 })
         },
         holds: |host, condition| {
@@ -260,7 +263,10 @@ fn until_near_stops_on_the_frame_the_player_comes_within_the_distance() {
         prepare: |host| {
             let [x, y, z] = host.origin();
             let edict = spawned(host, "monster_thing", [x + 150.0, y, z]);
-            host.call("input", &json!({ "buttons": ["forward"], "turn": { "to": [0, 0] } }));
+            host.call(
+                "input",
+                &json!({ "buttons": ["forward"], "turn": { "to": [0, 0] } }),
+            );
             json!({ "on": "near", "edict": edict, "distance": 40 })
         },
         holds: |host, condition| {
@@ -298,7 +304,7 @@ fn until_removed_and_field_stop_on_the_frame_they_first_hold() {
             let edict = spawned(host, "flipper", [0.0, 0.0, 64.0]);
             json!({ "on": "field", "edict": edict, "field": "frame", "value": 3 })
         },
-        holds: |host, condition| float_field(host, &condition["edict"], "frame") == Some(3.0),
+        holds: |host, condition| float_field(host, &condition["edict"], "frame") == 3.0,
     };
     for (name, spec) in GAMES {
         first_holds(name, spec, &removed);
@@ -335,7 +341,10 @@ fn the_first_condition_listed_ends_the_advance_and_none_runs_every_frame() {
         spawned(&mut host, "doom", [0.0; 3]);
         let until = json!([{ "on": "death" }]);
         let (ended, _) = host.call("advance", &json!({ "frames": frames, "until": until }));
-        assert_eq!(ended["end"], "death", "{name}: the last frame asked for: {ended}");
+        assert_eq!(
+            ended["end"], "death",
+            "{name}: the last frame asked for: {ended}"
+        );
         assert_eq!(ended["frames"], frames);
     }
 }
@@ -346,7 +355,10 @@ fn played(host: &mut Host) -> (Vec<[f32; 3]>, Vec<Value>) {
     let mut digests = Vec::new();
     let script = [
         (json!({ "buttons": ["forward"] }), 20),
-        (json!({ "buttons": ["forward", "moveleft"], "turn": { "by": [0, 30] } }), 15),
+        (
+            json!({ "buttons": ["forward", "moveleft"], "turn": { "by": [0, 30] } }),
+            15,
+        ),
         (json!({ "buttons": ["jump"] }), 10),
         (json!({ "buttons": [] }), 12),
     ];
@@ -380,7 +392,10 @@ fn a_restored_checkpoint_runs_the_next_frames_as_the_game_did() {
         assert_eq!(first.0, second.0, "{name}: the origins");
         assert_eq!(first.1, second.1, "{name}: the digests");
         let (again, _) = host.call("restore", &json!({ "name": "start" }));
-        assert_eq!(again, at_checkpoint, "{name}: a copy is kept after it is put back");
+        assert_eq!(
+            again, at_checkpoint,
+            "{name}: a copy is kept after it is put back"
+        );
     }
 }
 
@@ -412,7 +427,12 @@ fn a_reload_drops_the_checkpoints() {
     host.call("checkpoint", &json!({ "name": "a" }));
     host.call("reload", &json!({}));
     let id = qs_bridge::Id::Number(999);
-    let answer = qs_bridge::Host::call(&mut host.world.game, &id, "restore", &json!({ "name": "a" }));
+    let answer = qs_bridge::Host::call(
+        &mut host.world.game,
+        &id,
+        "restore",
+        &json!({ "name": "a" }),
+    );
     let qs_bridge::Answer::Now(Err(error)) = answer else {
         panic!("{name}: restore of a dropped copy was not refused");
     };

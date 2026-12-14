@@ -90,7 +90,8 @@ impl Game {
                 let away = match to {
                     NearTo::Point { point } => box_distance(origin, *point, *point),
                     NearTo::Edict { edict } => {
-                        let corner = |name| vector(self.world.edict_field(progs, *edict, name).as_ref());
+                        let corner =
+                            |name| vector(self.world.edict_field(progs, *edict, name).as_ref());
                         match (corner("absmin"), corner("absmax")) {
                             (Some(min), Some(max)) => box_distance(origin, min, max),
                             _ => return false,

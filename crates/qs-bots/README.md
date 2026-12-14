@@ -20,7 +20,9 @@ server stays id-exact.
 - `Bots::new(graph)`, `with_weapons` and `with_seed`, then `Bots::drive(world, progs,
   frametime)` before each server frame: a `Mind` for each bot the server brought in, none for
   each it dropped, and each bot's move from its mind (BOT-9.1). `Bots` is a
-  `qs_sim::scenario::Driver`, so a scenario plays its bots.
+  `qs_sim::scenario::Driver`, so a scenario plays its bots. `Bots::minds` copies every bot's
+  mind as `BotMinds` and `Bots::set_minds` puts them back, for an agent's checkpoint of the
+  running game (AGPLAY-3.5).
 - `Mind::decide(view, graph, weapons)`: one bot's move from what it sees (`View`): the foe it
   fights (BOT-3), the goal it needs most weighed by the route's length (`choose`, over
   `item_need` and `follow_need` inside the crate, BOT-4), its aim at its skill (`Aim`, BOT-5), the weapon it holds

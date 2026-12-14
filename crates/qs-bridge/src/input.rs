@@ -207,32 +207,21 @@ impl Until {
     }
 
     /// Why it cannot be waited on (AGPLAY-3.1, AGPLAY-3.4): a distance that is not a number
-    /// from 0 up, or a point or value that is not finite.
+    /// from 0 up, or a point that is not finite, as a number past `f32`'s range reads; a
+    /// field's value is an `f64`, which JSON's numbers always fit.
     ///
     /// # Errors
     ///
-    /// The member that is wrong, said for the agent.
-    pub fn check(&self) -> Result<(), String> {
+    /// The [`UntilError`] of the member that is wrong.
+    pub fn check(&self) -> Result<(), UntilError> {
         match self {
             Self::Near { distance, .. } if !(distance.is_finite() && *distance >= 0.0) => {
-                Err("near's distance is a number from 0 up".to_owned())
+                Err(UntilError::Distance)
             }
             Self::Near {
                 to: NearTo::Point { point },
                 ..
-            } if !point.iter().all(|axis| axis.is_finite()) => {
-                Err("near's point is three finite numbers".to_owned())
-            }
-            Self::Field {
-                value: FieldValue::Number(n),
-                ..
-            } if !n.is_finite() => Err("field's value is a finite number".to_owned()),
-            Self::Field {
-                value: FieldValue::Vector(v),
-                ..
-            } if !v.iter().all(|axis| axis.is_finite()) => {
-                Err("field's value is three finite numbers".to_owned())
-            }
+            } if !point.iter().all(|axis| axis.is_finite()) => Err(UntilError::Point),
             Self::Death
             | Self::Damage
             | Self::LevelChange
@@ -248,12 +237,12 @@ impl Until {
     ///
     /// # Errors
     ///
-    /// Why `until` is not such a list, said for the agent.
-    pub fn list(until: &serde_json::Value) -> Result<Vec<Self>, String> {
+    /// The [`UntilError`] saying why `until` is not such a list.
+    pub fn list(until: &serde_json::Value) -> Result<Vec<Self>, UntilError> {
         let list: Vec<Self> = serde_json::from_value(until.clone())
-            .map_err(|error| format!("until does not read: {error}"))?;
+            .map_err(|error| UntilError::Unreadable(error.to_string()))?;
         if !(1..=MOST_CONDITIONS).contains(&list.len()) {
-            return Err(format!("until lists 1 to {MOST_CONDITIONS} conditions"));
+            return Err(UntilError::Count);
         }
         for condition in &list {
             condition.check()?;
@@ -261,6 +250,32 @@ impl Until {
         Ok(list)
     }
 }
+
+/// Why an `until` cannot be waited on (AGPLAY-3.1, AGPLAY-3.4); its text is said to the agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UntilError {
+    /// It is not a list of conditions, or a condition does not read: serde's reason.
+    Unreadable(String),
+    /// It lists none, or more than [`MOST_CONDITIONS`].
+    Count,
+    /// A `near`'s distance is not a number from 0 up.
+    Distance,
+    /// A `near`'s point is not three finite numbers.
+    Point,
+}
+
+impl std::fmt::Display for UntilError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreadable(why) => write!(f, "until does not read: {why}"),
+            Self::Count => write!(f, "until lists 1 to {MOST_CONDITIONS} conditions"),
+            Self::Distance => f.write_str("near's distance is a number from 0 up"),
+            Self::Point => f.write_str("near's point is three finite numbers"),
+        }
+    }
+}
+
+impl std::error::Error for UntilError {}
 
 #[cfg(test)]
 mod tests;

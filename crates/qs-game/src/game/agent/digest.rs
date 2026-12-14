@@ -147,7 +147,11 @@ impl Game {
 
     /// The player's origin on the server (AGPLAY-2.5), `None` with no player edict in use.
     pub(super) fn player_origin(&self, progs: &Progs<'_>) -> Option<[f32; 3]> {
-        vector(self.world.edict_field(progs, PLAYER_EDICT, "origin").as_ref())
+        vector(
+            self.world
+                .edict_field(progs, PLAYER_EDICT, "origin")
+                .as_ref(),
+        )
     }
 
     /// The state digest (AGPLAY-2.1 to AGPLAY-2.6), reading `client` as it read the last

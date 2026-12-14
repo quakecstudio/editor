@@ -1864,7 +1864,11 @@ impl PlayerSide for Side<'_> {
         *self.rand = copy.rand;
         for (seat, input) in copy.seats {
             let player = seat.player();
-            if let Some(view) = self.seats.iter_mut().find(|view| view.seat().player() == player) {
+            if let Some(view) = self
+                .seats
+                .iter_mut()
+                .find(|view| view.seat().player() == player)
+            {
                 view.put_back((seat, input));
             }
         }

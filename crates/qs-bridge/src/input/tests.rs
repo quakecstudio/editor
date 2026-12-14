@@ -8,7 +8,8 @@
 use serde_json::{Value, json};
 
 use super::{
-    FieldValue, InventoryKey, MOST_CONDITIONS, NearTo, PlayerButton, PlayerInput, Until, ViewTurn,
+    FieldValue, InventoryKey, MOST_CONDITIONS, NearTo, PlayerButton, PlayerInput, Until,
+    UntilError, ViewTurn,
 };
 use crate::check_schema;
 
@@ -171,8 +172,8 @@ fn until_reads_each_condition() {
     );
     for condition in &list {
         assert_eq!(
-            serde_json::to_value(condition).unwrap()["on"],
-            condition.name()
+            serde_json::to_value(condition).unwrap().get("on"),
+            Some(&json!(condition.name()))
         );
     }
 }
@@ -182,11 +183,19 @@ fn until_reads_each_condition() {
 #[test]
 fn until_refuses_what_cannot_be_waited_on() {
     let refused = |until: Value| Until::list(&until).unwrap_err();
-    assert!(refused(json!([])).contains("1 to 16"));
-    let many: Vec<Value> = (0..=MOST_CONDITIONS).map(|_| json!({ "on": "death" })).collect();
-    assert!(refused(Value::Array(many)).contains("1 to 16"));
-    let most: Vec<Value> = (0..MOST_CONDITIONS).map(|_| json!({ "on": "death" })).collect();
-    assert_eq!(Until::list(&Value::Array(most)).unwrap().len(), MOST_CONDITIONS);
+    assert_eq!(refused(json!([])), UntilError::Count);
+    assert!(refused(json!([])).to_string().contains("1 to 16"));
+    let many: Vec<Value> = (0..=MOST_CONDITIONS)
+        .map(|_| json!({ "on": "death" }))
+        .collect();
+    assert_eq!(refused(Value::Array(many)), UntilError::Count);
+    let most: Vec<Value> = (0..MOST_CONDITIONS)
+        .map(|_| json!({ "on": "death" }))
+        .collect();
+    assert_eq!(
+        Until::list(&Value::Array(most)).unwrap().len(),
+        MOST_CONDITIONS
+    );
     for wrong in [
         json!({ "on": "death" }),
         json!([{ "on": "sleep" }]),
@@ -200,9 +209,26 @@ fn until_refuses_what_cannot_be_waited_on() {
         json!([{ "on": "field", "edict": 3, "field": "x", "value": { "a": 1 } }]),
         json!([{ "on": "field", "edict": 3, "field": "x", "value": true }]),
     ] {
-        assert!(refused(wrong.clone()).starts_with("until does not read"), "{wrong}");
+        assert!(
+            matches!(refused(wrong.clone()), UntilError::Unreadable(_)),
+            "{wrong}"
+        );
     }
-    assert!(
-        refused(json!([{ "on": "near", "edict": 3, "distance": -1 }])).contains("from 0 up")
-    );
+    for (wrong, error) in [
+        (
+            json!([{ "on": "near", "edict": 3, "distance": -1 }]),
+            UntilError::Distance,
+        ),
+        (
+            json!([{ "on": "near", "edict": 3, "distance": 1e39 }]),
+            UntilError::Distance,
+        ),
+        (
+            json!([{ "on": "near", "point": [0, 1e39, 0], "distance": 1 }]),
+            UntilError::Point,
+        ),
+    ] {
+        assert_eq!(refused(wrong.clone()), error, "{wrong}");
+    }
+    assert!(UntilError::Distance.to_string().contains("from 0 up"));
 }

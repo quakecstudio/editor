@@ -31,7 +31,9 @@ file.update
 files.changed
 game.act
 game.add_bot
+game.checkpoint
 game.remove_bot
+game.restore
 game.state
 git.blame
 git.branches

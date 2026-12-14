@@ -1854,7 +1854,9 @@ fn a_breakpoint_in_a_spawn_function_stops_the_next_level() {
         "the load stopped in the spawn function"
     );
     assert!(!next.advancing(), "the advance ended at the held load");
-    next.answer_play(&mut qs_client::Client::new(qs_client::MissionPacks::Standard));
+    next.answer_play(&mut qs_client::Client::new(
+        qs_client::MissionPacks::Standard,
+    ));
     let ended = next
         .take_responses()
         .into_iter()

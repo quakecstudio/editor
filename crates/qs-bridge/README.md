@@ -23,3 +23,6 @@ P3-02) serves it; the IDE's bridge client (`qs-engine`, P3-06) speaks it.
   close the connection.
 - `event(method, params)`: an event's notification (BRIDGE-3).
 - `ErrorCode` and `RpcError`: the errors of BRIDGE-7.
+- `PlayerInput`, `PlayerButton`, `ViewTurn` and `InventoryKey`: an agent's `input`
+  (AGPLAY-1); `Until`, `NearTo` and `FieldValue`: the conditions an `advance` waits on, read
+  with `Until::list` (AGPLAY-3.1 to AGPLAY-3.4).

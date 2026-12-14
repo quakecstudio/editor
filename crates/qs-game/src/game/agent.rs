@@ -220,7 +220,7 @@ impl Game {
         let until = match params.get("until") {
             None | Some(Value::Null) => Vec::new(),
             Some(until) => Until::list(until)
-                .map_err(|why| RpcError::new(ErrorCode::InvalidParams, why))?,
+                .map_err(|why| RpcError::new(ErrorCode::InvalidParams, why.to_string()))?,
         };
         if self.state == State::Running {
             self.state = State::Paused;
@@ -256,7 +256,10 @@ impl Game {
         advance.ran = advance.ran.saturating_add(1);
         match end {
             AdvanceEnd::Done => {}
-            AdvanceEnd::Error | AdvanceEnd::Breakpoint | AdvanceEnd::NoLevel | AdvanceEnd::Met(_) => {
+            AdvanceEnd::Error
+            | AdvanceEnd::Breakpoint
+            | AdvanceEnd::NoLevel
+            | AdvanceEnd::Met(_) => {
                 self.end_advance(end);
             }
         }
@@ -319,9 +322,8 @@ impl Game {
         while let Some(waiting) = left.next() {
             let answered = match waiting {
                 Waiting::State { id, radius } => {
-                    let digest = self.with_progs(|game, progs| {
-                        game.digest(progs, side.client(), radius)
-                    });
+                    let digest =
+                        self.with_progs(|game, progs| game.digest(progs, side.client(), radius));
                     (id, digest)
                 }
                 Waiting::Advance { id, mut ended } => {
@@ -343,7 +345,9 @@ impl Game {
                         checkpoint::Restored::Done(outcome) => (id, outcome),
                         // AGPLAY-3.6: the copy's level loads first; the rest waits behind it.
                         checkpoint::Restored::Loading(asked_at) => {
-                            self.agent.waiting.push(Waiting::Restore { id, name, asked_at });
+                            self.agent
+                                .waiting
+                                .push(Waiting::Restore { id, name, asked_at });
                             self.agent.waiting.extend(left);
                             break;
                         }

@@ -35,8 +35,8 @@ mod debug;
 mod reload;
 mod swap;
 
-pub(crate) use agent::{AdvanceEnd, PlayerCopy, PlayerSide};
 use agent::AgentPlay;
+pub(crate) use agent::{AdvanceEnd, PlayerCopy, PlayerSide};
 pub(crate) use swap::PendingSwap;
 
 pub(crate) use debug::HeldSpawn;
