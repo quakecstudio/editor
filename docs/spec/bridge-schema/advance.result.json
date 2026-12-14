@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quakecstudio.com/spec/bridge-schema/advance.result.json",
+  "title": "advance response result (AGPLAY-1)",
+  "type": "object",
+  "properties": {
+    "frames": {
+      "description": "The host frames that ran",
+      "type": "integer",
+      "minimum": 0
+    },
+    "end": {
+      "description": "Why it ended (AGPLAY-1.6)",
+      "enum": [
+        "done",
+        "error",
+        "breakpoint",
+        "no_level"
+      ]
+    },
+    "time": {
+      "type": "number"
+    }
+  },
+  "required": [
+    "frames",
+    "end",
+    "time"
+  ]
+}

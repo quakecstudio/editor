@@ -3,7 +3,7 @@
 //! The bridge client (BRIDGE-1 to BRIDGE-7): requests framed and numbered, each answered by
 //! the response with its id; the host's events kept, in order, as they come between them; and
 //! one method per command, refused before it is sent when the host's capabilities leave it
-//! out (BRIDGE-2.10).
+//! out (BRIDGE-2.12).
 
 use qc_edict::EdictNumber;
 use std::collections::{BTreeMap, VecDeque};
@@ -20,6 +20,8 @@ use qs_bridge::{
     Applied, BRIDGE_PROTOCOL_VERSION, BreakpointId, ErrorCode, Id, Message, is_flagged, read_frame,
     write_frame,
 };
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// An event the host sent (BRIDGE-3.1): its method and parameters.
@@ -45,7 +47,7 @@ pub enum ClientError {
         /// Its message, for the person.
         message: String,
     },
-    /// The host's capabilities leave the command out (BRIDGE-2.10).
+    /// The host's capabilities leave the command out (BRIDGE-2.12).
     Unsupported(String),
     /// No answer came within the time given.
     Timeout,
@@ -147,6 +149,73 @@ pub enum InspectWhat {
     Stack,
     /// The edicts in use.
     Entities,
+}
+
+/// A button the player holds (AGPLAY-1.2), named as its `+` and `-` commands name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PlayerButton {
+    /// `+forward`.
+    Forward,
+    /// `+back`.
+    Back,
+    /// `+moveleft`, a step to the left.
+    MoveLeft,
+    /// `+moveright`.
+    MoveRight,
+    /// `+moveup`, up in water.
+    MoveUp,
+    /// `+movedown`.
+    MoveDown,
+    /// `+jump`.
+    Jump,
+    /// `+attack`, firing the weapon.
+    Attack,
+    /// `+use`.
+    Use,
+    /// `+speed`, running.
+    Speed,
+    /// Hexen II's `+crouch`.
+    Crouch,
+}
+
+/// How the player's view turns before the next move (AGPLAY-1.3), pitch then yaw in degrees.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ViewTurn {
+    /// By so much from where it looks.
+    By([f32; 2]),
+    /// To these angles.
+    To([f32; 2]),
+}
+
+/// Hexen II's inventory keys (AGPLAY-1.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum InventoryKey {
+    /// `invleft`.
+    Left,
+    /// `invright`.
+    Right,
+    /// `invuse`.
+    Use,
+}
+
+/// What `input` asks of the player (AGPLAY-1.2 to AGPLAY-1.4); each part absent asks nothing.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct PlayerInput {
+    /// The buttons held from now on, every other let go.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub buttons: Option<Vec<PlayerButton>>,
+    /// The view's turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<ViewTurn>,
+    /// An impulse, from 1 to 255.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub impulse: Option<u8>,
+    /// Hexen II's inventory key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inventory: Option<InventoryKey>,
 }
 
 /// How long a pumped client waits for a message after each pump of its host (ADR-0028).
@@ -272,7 +341,7 @@ impl Client {
         Ok(result)
     }
 
-    /// Whether the host offers `method` (BRIDGE-2.10): every command a capability does not
+    /// Whether the host offers `method` (BRIDGE-2.12): every command a capability does not
     /// flag, and each flagged one the host said it has.
     #[must_use]
     pub fn offers(&self, method: &str) -> bool {
@@ -727,6 +796,27 @@ impl Client {
     /// The request's [`ClientError`].
     pub fn evaluate(&mut self, expression: &str) -> Result<Value, ClientError> {
         self.request("evaluate", json!({ "expression": expression }))
+    }
+
+    /// `input` (AGPLAY-1.2 to AGPLAY-1.4): the player's buttons held, its view turned, an
+    /// impulse or Hexen II's inventory key; the server's time.
+    ///
+    /// # Errors
+    ///
+    /// The request's [`ClientError`].
+    pub fn input(&mut self, input: &PlayerInput) -> Result<Value, ClientError> {
+        let params = serde_json::to_value(input).map_err(|_| ClientError::Unreadable("input"))?;
+        self.request("input", params)
+    }
+
+    /// `advance` (AGPLAY-1.5, AGPLAY-1.6): `frames` whole host frames run on the stopped clock;
+    /// the frames run, how it ended and the server's time.
+    ///
+    /// # Errors
+    ///
+    /// The request's [`ClientError`].
+    pub fn advance(&mut self, frames: u32) -> Result<Value, ClientError> {
+        self.request("advance", json!({ "frames": frames }))
     }
 
     /// `shutdown` (BRIDGE-2.5): the host stops its game and answers.

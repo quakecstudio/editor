@@ -392,8 +392,10 @@ impl Viewer {
             Click::None
         };
         self.hold_pointer(ui, click);
-        // The bridge's commands run between two server frames (BRIDGE-4.3).
+        // The bridge's commands run between two server frames (BRIDGE-4.3); AGPLAY-1.2: the
+        // buttons its `input` held reach this frame's move, as a key's `+` command does.
         self.serve_bridge(ui);
+        self.client_commands();
         if let Some(swap) = self.game.take_swap() {
             self.draw_swap(swap);
         }
@@ -1081,6 +1083,12 @@ impl Viewer {
         if pitch.to_bits() != self.last_set[0].to_bits()
             || yaw.to_bits() != self.last_set[1].to_bits()
         {
+            self.camera.pitch = Degrees::new(pitch);
+            self.camera.yaw = Degrees::new(yaw);
+        }
+        // AGPLAY-1.3: the bridge's `input` turns the view before the move.
+        if let Some(turn) = self.game.take_turn() {
+            let [pitch, yaw] = turn.applied([self.camera.pitch.get(), self.camera.yaw.get()]);
             self.camera.pitch = Degrees::new(pitch);
             self.camera.yaw = Degrees::new(yaw);
         }

@@ -29,6 +29,7 @@ file.revert
 file.save
 file.update
 files.changed
+game.act
 game.add_bot
 game.remove_bot
 git.blame

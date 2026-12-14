@@ -85,3 +85,542 @@ fn escape_outside_the_menus_toggles_as_togglemenu_does() {
     overlay.toggle_menu(Connection::Connected);
     assert_eq!(overlay.dest, KeyDest::Menu, "the main menu opens");
 }
+
+/// The agent's play through the headless host's own loop (AGPLAY-1).
+mod agent {
+    #![expect(
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::arithmetic_side_effects,
+        reason = "test code: a bad index, an overflow or a panic is a failed test"
+    )]
+    #![expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss,
+        reason = "test code: id's move is reckoned in doubles and kept in floats, as the server \
+                  keeps it, and a frame count is small"
+    )]
+    #![expect(
+        clippy::float_cmp,
+        reason = "test code: whether the player moved at all is an exact comparison"
+    )]
+
+    use std::fmt::Write as _;
+    use std::path::PathBuf;
+
+    use qc_edict::system::SystemDefs;
+    use qc_progs::{Definitions, Game as GameKind};
+    use qc_sema::{Db, FileId, ModuleInput};
+    use qc_types::Etype;
+    use qs_bridge::{Answer, Host as _, Id};
+    use qs_sim::input::Button;
+    use qs_vfs::testing::hexen2_demo_pak;
+    use serde_json::{Value, json};
+
+    use super::super::{Headless, Pass};
+    use crate::args::{Args, engine_style};
+    use crate::game::tests::floor_file;
+    use crate::load::{ClientLink, Startup};
+    use crate::screenshot::Drawer;
+
+    /// The floor's height: the player's hull stands on it 24 higher, at z = -6.
+    const FLOOR: f32 = -30.0;
+
+    /// The test progs' entry points: the player walks, as id's `PutClientInServer` sets
+    /// `MOVETYPE_WALK` and `SOLID_SLIDEBOX` with the player's hull.
+    const PLAYER: &str = "\
+void(entity e, vector o) setorigin = #2;
+void(entity e, vector min, vector max) setsize = #4;
+void() PutClientInServer = {
+    self.classname = \"player\";
+    self.health = 100;
+    self.solid = 3;
+    self.movetype = 3;
+    self.flags = 8;
+    self.view_ofs = '0 0 22';
+    setsize(self, '-16 -16 -24', '16 16 32');
+    setorigin(self, '0 0 0');
+};
+";
+
+    /// `worldspawn`: Quake's and QuakeWorld's precache the player's model, which their
+    /// baselines name (NET-2.1); Hexen II's baselines name none.
+    const WORLDSPAWN: &str = "\
+string(string s) precache_model = #20;
+void() worldspawn = { precache_model(\"progs/player.mdl\"); };
+";
+
+    /// The progs of `definitions` with [`PLAYER`]'s functions and an empty one for every other
+    /// entry point.
+    fn progs(definitions: Definitions) -> Vec<u8> {
+        let defs = SystemDefs::of(definitions);
+        let mut bodies = PLAYER.to_owned();
+        match definitions.game() {
+            GameKind::Hexen2 => bodies.push_str("void() worldspawn = {};\n"),
+            GameKind::Quake | GameKind::QuakeWorld => bodies.push_str(WORLDSPAWN),
+        }
+        for var in defs.globals() {
+            if var.etype == Etype::Function
+                && !["worldspawn", "PutClientInServer"].contains(&var.name)
+            {
+                writeln!(bodies, "void() {} = {{}};", var.name).unwrap();
+            }
+        }
+        let files = [("defs.qc", defs.defs_source()), ("bodies.qc", bodies)];
+        let names = files.each_ref().map(|(name, _)| (*name).to_owned());
+        let mut db = Db::new();
+        let mut input = ModuleInput::default();
+        for (i, (name, text)) in files.into_iter().enumerate() {
+            db.set_file(FileId::new(i), PathBuf::from(name), text.into_bytes());
+            input.compiled.push(FileId::new(i));
+        }
+        let compiled =
+            qc_codegen::compile_module(&mut db, &input, |id| names[id.index()].clone()).unwrap();
+        let mut bytes = qc_progs::write(&compiled.progs).unwrap();
+        // PROGS-15.8, H2-1.1: the header's CRC names the definitions, which the compiler reckons
+        // from progdefs.h's text and Raven's tools from their own.
+        bytes[4..8].copy_from_slice(&definitions.header_crc().to_le_bytes());
+        bytes
+    }
+
+    /// A model of one triangle, for the player's.
+    fn player_model() -> Vec<u8> {
+        use qs_mdl::mdl::make::{Pose, PoseEntry, Shape};
+        use qs_mdl::mdl::write::ModelSkin;
+        use qs_mdl::mdl::{StVert, Triangle};
+        let corner = |s, t| StVert { onseam: 0, s, t };
+        Shape {
+            skin_width: 4,
+            skin_height: 4,
+            skins: vec![ModelSkin::Single(vec![0; 16])],
+            stverts: vec![corner(0, 0), corner(3, 0), corner(0, 3)],
+            triangles: vec![Triangle::id(1, [0, 1, 2])],
+            poses: vec![PoseEntry::Single(Pose {
+                name: b"stand".to_vec(),
+                positions: vec![[0.0, 0.0, 0.0], [16.0, 0.0, 0.0], [0.0, 0.0, 32.0]],
+            })],
+            eye_position: [0.0, 0.0, 22.0],
+            flags: 0,
+            synctype: 0,
+        }
+        .build()
+        .unwrap()
+        .to_bytes()
+        .unwrap()
+    }
+
+    /// SPR-1: a sprite of one frame of one pixel.
+    fn sprite() -> Vec<u8> {
+        let int = |v: i32| v.to_le_bytes();
+        let float = |v: f32| v.to_le_bytes();
+        [
+            b"IDSP".as_slice(),
+            &int(1),
+            &int(0),
+            &float(1.0),
+            &int(1),
+            &int(1),
+            &int(1),
+            &float(0.0),
+            &int(0),
+            &int(0),
+            &int(0),
+            &int(0),
+            &int(1),
+            &int(1),
+            &[0],
+        ]
+        .concat()
+    }
+
+    /// An install of `game` with the floor as `maps/floor.bsp` and the test progs, removed
+    /// when dropped.
+    struct Install(PathBuf);
+
+    impl Install {
+        fn new(game: GameKind) -> Self {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // The search path finds its folders by name from the root, so not through macOS's
+            // `/var` link.
+            let root = std::env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(format!("qs-game-agent-{}-{n}", std::process::id()));
+            let _gone = std::fs::remove_dir_all(&root);
+            let (folder, progs_name, definitions) = match game {
+                GameKind::Quake => ("id1", "progs.dat", Definitions::Quake),
+                GameKind::QuakeWorld => ("qw", "qwprogs.dat", Definitions::QuakeWorld),
+                GameKind::Hexen2 => ("data1", "progs.dat", Definitions::Hexen2V111),
+            };
+            let write = |path: &str, bytes: &[u8]| {
+                let path = root.join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, bytes).unwrap();
+            };
+            let base = match game {
+                GameKind::Hexen2 => "data1",
+                GameKind::Quake | GameKind::QuakeWorld => "id1",
+            };
+            write(&format!("{base}/gfx/palette.lmp"), &[0; 768]);
+            // FS-4.2: a registered game, which reads loose files in folders.
+            let pop: Vec<u8> = qs_vfs::FS_POP_TABLE
+                .iter()
+                .flat_map(|v| v.to_be_bytes())
+                .collect();
+            write(&format!("id1/{}", qs_vfs::FS_POP_PATH), &pop);
+            write(
+                &format!("{base}/maps/floor.bsp"),
+                &floor_file(FLOOR, qs_bsp::BspFormat::from(game)),
+            );
+            write(&format!("{folder}/{progs_name}"), &progs(definitions));
+            // NET-2.1, QW-14.2, CLIENT-6.2: the models the server and the clients look for.
+            let models = ["progs/player.mdl", "progs/eyes.mdl"];
+            for name in models.iter().chain(&qs_client::CLIENT_BEAM_MODELS) {
+                write(&format!("{base}/{name}"), &player_model());
+            }
+            write(&format!("{base}/progs/s_explod.spr"), &sprite());
+            // WAD2-1: a WAD of no lumps, its directory right after the header.
+            write(
+                &format!("{base}/gfx.wad"),
+                &[
+                    b"WAD2".as_slice(),
+                    &0_i32.to_le_bytes(),
+                    &12_i32.to_le_bytes(),
+                ]
+                .concat(),
+            );
+            if game == GameKind::Hexen2 {
+                write("data1/strings.txt", b"\n");
+                // H2-27: the console's characters, 256 by 128 pixels with no header.
+                write("data1/gfx/menu/conchars.lmp", &vec![0; 256 * 128]);
+                // The console's background and the tile beside a small view: one pixel each.
+                let pixel = [&1_i32.to_le_bytes()[..], &1_i32.to_le_bytes(), &[0]].concat();
+                for name in ["conback", "backtile"] {
+                    write(&format!("data1/gfx/menu/{name}.lmp"), &pixel);
+                }
+                // H2-8.5: the demo's pak0.pak, which makes the folder an install.
+                write("data1/pak0.pak", &hexen2_demo_pak::<&[u8]>(&[]));
+            }
+            Self(root)
+        }
+
+        fn args(&self, game: GameKind) -> Args {
+            let definition = match game {
+                GameKind::Quake => "quake",
+                GameKind::QuakeWorld => "quakeworld",
+                GameKind::Hexen2 => "hexen2",
+            };
+            let base = self.0.to_str().unwrap().to_owned();
+            let line = [
+                "quakec-engine",
+                "-basedir",
+                &base,
+                "--definition",
+                definition,
+                "--headless",
+                "-bridge",
+                "unused.sock",
+                "floor",
+            ]
+            .map(str::to_owned);
+            <Args as clap::Parser>::try_parse_from(engine_style(line)).unwrap()
+        }
+    }
+
+    impl Drop for Install {
+        fn drop(&mut self) {
+            let _gone = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The headless host of `game` on the floor, its client signed on, and its command line.
+    pub(super) struct Host {
+        _install: Install,
+        args: Args,
+        world: Headless,
+        offscreen: Option<Drawer>,
+        next_id: i64,
+        /// The host's time, a frame of 1/72 of a second each.
+        realtime: f64,
+    }
+
+    impl Host {
+        pub(super) fn new(game: GameKind) -> Self {
+            let install = Install::new(game);
+            let args = install.args(game);
+            let loaded = args.first_map(Startup::Bare).unwrap();
+            let mut world = Headless::new(loaded, None);
+            world.seat_players(Vec::new(), ClientLink::Connected);
+            let mut host = Self {
+                _install: install,
+                args,
+                world,
+                offscreen: None,
+                next_id: 0,
+                realtime: 0.0,
+            };
+            let mut frames = 0;
+            while !host.world.client.signed_on() {
+                if frames == 719 {
+                    let printed: Vec<String> = host
+                        .world
+                        .game
+                        .take_events()
+                        .iter()
+                        .filter(|e| e.0 == "console/line")
+                        .map(|e| e.1["text"].to_string())
+                        .collect();
+                    panic!(
+                        "not signed on: {:?} {printed:?}",
+                        host.world.client.missing_model()
+                    );
+                }
+                host.frame();
+                frames += 1;
+            }
+            host
+        }
+
+        /// One host frame after the bridge, as the loop runs it.
+        pub(super) fn frame(&mut self) {
+            self.realtime += super::FRAME;
+            let pass = self
+                .args
+                .host_frame(&mut self.world, &mut self.offscreen, self.realtime);
+            assert_eq!(pass, Pass::Ran);
+        }
+
+        /// The bridge command `method` with `params`, answered now or after the frames it
+        /// waits for, each frame's player origin kept.
+        pub(super) fn call(&mut self, method: &str, params: &Value) -> (Value, Vec<[f32; 3]>) {
+            self.next_id += 1;
+            let id = Id::Number(self.next_id);
+            match self.world.game.call(&id, method, params) {
+                Answer::Now(outcome) => (outcome.unwrap(), Vec::new()),
+                Answer::Later => {
+                    let mut origins = Vec::new();
+                    loop {
+                        self.frame();
+                        origins.push(self.origin());
+                        let responses = self.world.game.take_responses();
+                        if let Some((_, outcome)) = responses.into_iter().find(|(r, _)| *r == id) {
+                            return (outcome.unwrap(), origins);
+                        }
+                        assert!(origins.len() < 2000, "{method} was never answered");
+                    }
+                }
+            }
+        }
+
+        /// The player's origin on the server.
+        pub(super) fn origin(&self) -> [f32; 3] {
+            self.vector("origin")
+        }
+
+        pub(super) fn vector(&self, name: &str) -> [f32; 3] {
+            let game = &self.world.game;
+            let progs = qc_progs::Progs::read_with(game.progs(), game.read_options()).unwrap();
+            let fields = game.world().edict_fields(&progs, 1).unwrap();
+            let field = fields.iter().find(|f| f.name == name).unwrap();
+            match field.value {
+                qs_sim::QcValue::Vector(v) => v,
+                ref other => panic!("{name} is {other:?}"),
+            }
+        }
+    }
+
+    /// A frame of the host and of id's server, `Host_FilterTime`'s shortest.
+    const FRAME: f64 = 1.0 / 72.0;
+    /// `cl_forwardspeed`, `sv_accelerate`, `sv_friction` and `sv_stopspeed`'s defaults, the same
+    /// in the three games.
+    const FORWARD_SPEED: f32 = 200.0;
+    const ACCELERATE: f32 = 10.0;
+    const FRICTION: f32 = 4.0;
+    const STOP_SPEED: f32 = 100.0;
+
+    /// A player's speed along its view after a move of `seconds` wishing for `wishspeed` along
+    /// it, from `speed`, on the ground: id's `SV_UserFriction` then `SV_Accelerate`
+    /// (`WinQuake/sv_user.c`), and QuakeWorld's `PM_Friction` then `PM_Accelerate`
+    /// (`QW/client/pmove.c`), which agree on a flat floor with no edge.
+    fn ground_move(speed: f32, wishspeed: f32, seconds: f64) -> f32 {
+        let mut speed = speed;
+        if speed != 0.0 {
+            let control = speed.max(STOP_SPEED);
+            let newspeed =
+                (f64::from(speed) - seconds * f64::from(control) * f64::from(FRICTION)) as f32;
+            speed *= newspeed.max(0.0) / speed;
+        }
+        let addspeed = wishspeed - speed;
+        if addspeed > 0.0 {
+            let accelspeed =
+                ((f64::from(ACCELERATE) * seconds * f64::from(wishspeed)) as f32).min(addspeed);
+            speed += accelspeed;
+        }
+        speed
+    }
+
+    /// The host settled on the floor and paused, its player standing still.
+    fn settled(game: GameKind) -> Host {
+        let mut host = Host::new(game);
+        let (result, _) = host.call("advance", &json!({ "frames": 72 }));
+        assert_eq!(result["end"], "done");
+        assert!(host.world.game.paused());
+        host
+    }
+
+    // spec AGPLAY-1.2, AGPLAY-1.5, AGPLAY-1.7: a held forward button moves the player each frame
+    // as id's CL_BaseMove makes the move, 0.5 of cl_forwardspeed in the frame it is pressed and
+    // all of it after, and SV_ClientThink and the walk carry it, in Quake and Hexen II
+    #[test]
+    fn a_held_forward_button_walks_as_ids_server_moves_it() {
+        for game in [GameKind::Quake, GameKind::Hexen2] {
+            let mut host = settled(game);
+            let start = host.origin();
+            host.call("input", &json!({ "buttons": ["forward"] }));
+            let (result, origins) = host.call("advance", &json!({ "frames": 36 }));
+            assert_eq!(result["frames"], 36);
+            assert_eq!(origins.len(), 36, "{game:?}");
+            let (mut speed, mut x) = (0.0_f32, start[0]);
+            for (frame, origin) in origins.iter().enumerate() {
+                let held = if frame == 0 { 0.5 } else { 1.0 };
+                speed = ground_move(speed, FORWARD_SPEED * held, FRAME);
+                x += speed * FRAME as f32;
+                assert!(
+                    (origin[0] - x).abs() < 1e-3,
+                    "{game:?} frame {frame}: {origin:?} for {x}"
+                );
+                assert_eq!(origin[1..], start[1..], "{game:?}: straight ahead");
+            }
+        }
+    }
+
+    // spec AGPLAY-1.2, AGPLAY-1.7: in QuakeWorld the move reaches the server only in the
+    // client's own packets, each a move of the milliseconds since the last, as CL_SendCmd's
+    // `cmd->msec`; the server moves the player as id's pmove does for each
+    #[test]
+    fn a_quake_world_move_is_read_off_the_clients_packets() {
+        let mut host = settled(GameKind::QuakeWorld);
+        let start = host.origin();
+        host.call("input", &json!({ "buttons": ["forward"] }));
+        let (_, origins) = host.call("advance", &json!({ "frames": 36 }));
+        let mut moved = Vec::new();
+        let mut last = (start, 0_usize);
+        for (frame, origin) in origins.iter().enumerate() {
+            if *origin != last.0 {
+                moved.push((frame - last.1, origin[0] - last.0[0]));
+                last = (*origin, frame);
+            }
+        }
+        assert!(moved.len() >= 6, "the packets moved it: {moved:?}");
+        let mut speed = 0.0_f32;
+        // The first packet's move is from before the press; each later one's is the frames
+        // since the last, in whole milliseconds.
+        for (packet, (frames, distance)) in moved.iter().enumerate().skip(1) {
+            let msec = (*frames as f64 * FRAME * 1000.0) as u8;
+            let seconds = f64::from(msec) * 0.001;
+            if packet == 1 {
+                speed = distance / seconds as f32;
+                continue;
+            }
+            speed = ground_move(speed, FORWARD_SPEED, seconds);
+            let expected = speed * seconds as f32;
+            assert!(
+                (distance - expected).abs() < 1e-3,
+                "packet {packet}: {distance} for {expected}"
+            );
+        }
+        assert!(
+            (speed - FORWARD_SPEED).abs() < 1e-3,
+            "at full speed: {speed}"
+        );
+    }
+
+    /// The origins a script of `input` and `advance` calls gives from the settled start.
+    fn played(game: GameKind) -> Vec<[f32; 3]> {
+        let mut host = settled(game);
+        let script = [
+            (
+                json!({ "buttons": ["forward", "speed"], "turn": { "by": [0, 30] } }),
+                20,
+            ),
+            (json!({ "buttons": ["forward", "jump"] }), 1),
+            (
+                json!({ "buttons": ["moveleft"], "turn": { "to": [10, -45] } }),
+                30,
+            ),
+            (json!({ "buttons": [], "impulse": 1 }), 15),
+        ];
+        let mut origins = Vec::new();
+        for (input, frames) in script {
+            host.call("input", &input);
+            let (_, moved) = host.call("advance", &json!({ "frames": frames }));
+            origins.extend(moved);
+        }
+        origins
+    }
+
+    // spec AGPLAY-1.8, SCN-2.5: the same input and advance calls from the same start give the
+    // same origins frame for frame, in each game
+    #[test]
+    fn the_same_calls_play_the_same_frames() {
+        for game in [GameKind::Quake, GameKind::QuakeWorld, GameKind::Hexen2] {
+            let first = played(game);
+            assert_eq!(first.len(), 66);
+            assert!(first.windows(2).any(|w| w[0] != w[1]), "{game:?} moved");
+            assert_eq!(first, played(game), "{game:?}");
+        }
+    }
+
+    // spec AGPLAY-1.3: a turn to a yaw sends the next move that way, and a turn by an angle
+    // turns from where the view looks
+    #[test]
+    fn a_turn_sends_the_move_its_way() {
+        let mut host = settled(GameKind::Quake);
+        let start = host.origin();
+        let input = json!({ "buttons": ["forward"], "turn": { "to": [0, 90] } });
+        host.call("input", &input);
+        host.call("advance", &json!({ "frames": 10 }));
+        let north = host.origin();
+        assert!((north[0] - start[0]).abs() < 1e-3, "{north:?}");
+        assert!(north[1] > start[1] + 1.0, "{north:?}");
+        host.call("input", &json!({ "turn": { "by": [0, 90] } }));
+        host.call("advance", &json!({ "frames": 72 }));
+        let west = host.origin();
+        assert!(west[0] < north[0] - 1.0, "{west:?}");
+        assert_eq!(host.world.client.viewangles()[1], 180.0);
+    }
+
+    // spec AGPLAY-1.5: the clock stays stopped after an advance: frames the loop runs then move
+    // nothing
+    #[test]
+    fn the_clock_stays_stopped_after_an_advance() {
+        let mut host = settled(GameKind::Quake);
+        host.call("input", &json!({ "buttons": ["forward"] }));
+        host.call("advance", &json!({ "frames": 5 }));
+        let stopped = host.origin();
+        let time = host.world.game.world().time();
+        for _ in 0..10 {
+            host.frame();
+        }
+        assert_eq!(host.origin(), stopped);
+        assert_eq!(host.world.game.world().time(), time);
+        assert!(host.world.game.paused());
+    }
+
+    // spec AGPLAY-1.2, AGPLAY-1.4: Hexen II's crouch is a button held as `+crouch` holds it, and
+    // its inventory keys are `invleft`, `invright` and `invuse`
+    #[test]
+    fn hexen2_crouches_and_moves_through_its_inventory() {
+        let mut host = settled(GameKind::Hexen2);
+        let params = json!({ "buttons": ["crouch"], "inventory": "right" });
+        let (result, _) = host.call("input", &params);
+        assert!(result["time"].is_number());
+        host.call("advance", &json!({ "frames": 1 }));
+        assert!(host.world.input.held(Button::Crouch));
+        host.call("input", &json!({ "buttons": [] }));
+        host.call("advance", &json!({ "frames": 1 }));
+        assert!(!host.world.input.held(Button::Crouch));
+    }
+}

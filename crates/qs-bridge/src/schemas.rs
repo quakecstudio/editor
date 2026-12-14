@@ -5,6 +5,14 @@
 /// Every schema, by its name without `.json`.
 pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     (
+        "advance.params",
+        include_str!("../../../docs/spec/bridge-schema/advance.params.json"),
+    ),
+    (
+        "advance.result",
+        include_str!("../../../docs/spec/bridge-schema/advance.result.json"),
+    ),
+    (
         "breakpoint.clear.params",
         include_str!("../../../docs/spec/bridge-schema/breakpoint.clear.params.json"),
     ),
@@ -115,6 +123,14 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     (
         "initialize.result",
         include_str!("../../../docs/spec/bridge-schema/initialize.result.json"),
+    ),
+    (
+        "input.params",
+        include_str!("../../../docs/spec/bridge-schema/input.params.json"),
+    ),
+    (
+        "input.result",
+        include_str!("../../../docs/spec/bridge-schema/input.result.json"),
     ),
     (
         "inspect.params",

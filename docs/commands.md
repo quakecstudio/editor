@@ -44,6 +44,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`file.save`](#filesave) | Writes a file's current text, as the editor has it, to disk. |
 | [`file.update`](#fileupdate) | Takes the whole text of a file as an editor has it, unsaved, and checks the project again. |
 | [`files.changed`](#fileschanged) | Takes files another program changed: the open map is read again when it has no unsaved edits, else kept for map.resolve_disk_change; changed QuakeC is read again with the entity definitions derived from it. |
+| [`game.act`](#gameact) | Plays the running game as its player: holds the buttons given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen II's inventory key, then runs that many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, how they ended (done, error, breakpoint or no_level) and the server's time. The game stays paused between calls until preview.resume. |
 | [`game.add_bot`](#gameadd_bot) | Brings a bot into the running game, which needs room for another player: a coop or deathmatch game, as preview.play's game or preview.set_game starts one. Answers what the console printed. |
 | [`game.remove_bot`](#gameremove_bot) | Drops a bot from the running game, the one named or the last brought in, and answers what the console printed. |
 | [`git.blame`](#gitblame) | Says who last changed each line of a file, and in which commit. |
@@ -1458,6 +1459,207 @@ Parameters:
     "paths"
   ],
   "title": "FilesChangedParams",
+  "type": "object"
+}
+```
+
+## `game.act`
+
+Plays the running game as its player: holds the buttons given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen II's inventory key, then runs that many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, how they ended (done, error, breakpoint or no_level) and the server's time. The game stays paused between calls until preview.resume.
+
+Needs the game running: press Play (preview.play).
+
+Parameters:
+
+```json
+{
+  "$defs": {
+    "InventoryKey": {
+      "description": "Hexen II's inventory keys (AGPLAY-1.4).",
+      "oneOf": [
+        {
+          "const": "left",
+          "description": "`invleft`.",
+          "type": "string"
+        },
+        {
+          "const": "right",
+          "description": "`invright`.",
+          "type": "string"
+        },
+        {
+          "const": "use",
+          "description": "`invuse`.",
+          "type": "string"
+        }
+      ]
+    },
+    "PlayerButton": {
+      "description": "A button the player holds (AGPLAY-1.2), named as its `+` and `-` commands name it.",
+      "oneOf": [
+        {
+          "const": "forward",
+          "description": "`+forward`.",
+          "type": "string"
+        },
+        {
+          "const": "back",
+          "description": "`+back`.",
+          "type": "string"
+        },
+        {
+          "const": "moveleft",
+          "description": "`+moveleft`, a step to the left.",
+          "type": "string"
+        },
+        {
+          "const": "moveright",
+          "description": "`+moveright`.",
+          "type": "string"
+        },
+        {
+          "const": "moveup",
+          "description": "`+moveup`, up in water.",
+          "type": "string"
+        },
+        {
+          "const": "movedown",
+          "description": "`+movedown`.",
+          "type": "string"
+        },
+        {
+          "const": "jump",
+          "description": "`+jump`.",
+          "type": "string"
+        },
+        {
+          "const": "attack",
+          "description": "`+attack`, firing the weapon.",
+          "type": "string"
+        },
+        {
+          "const": "use",
+          "description": "`+use`.",
+          "type": "string"
+        },
+        {
+          "const": "speed",
+          "description": "`+speed`, running.",
+          "type": "string"
+        },
+        {
+          "const": "crouch",
+          "description": "Hexen II's `+crouch`.",
+          "type": "string"
+        }
+      ]
+    },
+    "ViewTurn": {
+      "description": "How the player's view turns before the next move (AGPLAY-1.3), pitch then yaw in degrees.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "By so much from where it looks.",
+          "properties": {
+            "by": {
+              "items": {
+                "format": "float",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "by"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "To these angles.",
+          "properties": {
+            "to": {
+              "items": {
+                "format": "float",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "to"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The parameters of `game.act` (AGPLAY-1.9).",
+  "properties": {
+    "buttons": {
+      "default": null,
+      "description": "The buttons held from now on, every other let go; the buttons stay as they are when\nabsent.",
+      "items": {
+        "$ref": "#/$defs/PlayerButton"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "frames": {
+      "default": null,
+      "description": "The host frames to run, 1/72 of a second each, from 1 to 720; 1 when absent.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "impulse": {
+      "default": null,
+      "description": "An impulse to send, from 1 to 255, such as a weapon's number; none is sent when absent.",
+      "format": "uint8",
+      "maximum": 255,
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "inventory": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/InventoryKey"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Hexen II's inventory key, `left`, `right` or `use`; none is pressed when absent."
+    },
+    "turn": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ViewTurn"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "How the view turns before the first frame's move: `{\"by\": [pitch, yaw]}` from where it\nlooks or `{\"to\": [pitch, yaw]}`, in degrees; the view stays as it is when absent."
+    }
+  },
+  "title": "GameActParams",
   "type": "object"
 }
 ```

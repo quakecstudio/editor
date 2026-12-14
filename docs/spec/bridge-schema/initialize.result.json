@@ -28,8 +28,11 @@
     },
     "capabilities": {
       "type": "object",
-      "description": "Each capability-flagged command, true when the host accepts it (BRIDGE-2.6)",
+      "description": "Each capability-flagged command, true when the host accepts it (BRIDGE-2.12)",
       "properties": {
+        "advance": {
+          "type": "boolean"
+        },
         "breakpoint/clear": {
           "type": "boolean"
         },
@@ -52,6 +55,9 @@
           "type": "boolean"
         },
         "field/set": {
+          "type": "boolean"
+        },
+        "input": {
           "type": "boolean"
         },
         "map/swap": {

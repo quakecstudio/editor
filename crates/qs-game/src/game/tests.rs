@@ -290,7 +290,7 @@ fn float_field(game: &mut Game, session: &mut Session, edict: usize, name: &str)
         .map_or(Value::Null, |f| f["value"]["value"].clone())
 }
 
-// spec BRIDGE-2.10: the game offers every command it implements, and no other
+// spec BRIDGE-2.12: the game offers every command it implements, and no other
 #[test]
 fn the_game_offers_its_commands() {
     let (mut game, mut session) = game();
@@ -967,7 +967,7 @@ fn the_next_level_carries_what_the_last_one_owed() {
     assert_eq!(responses[0].0, Id::Number(7));
 }
 
-// spec BRIDGE-2.10: a headless host with a GPU device draws offscreen, so it offers screenshot
+// spec BRIDGE-2.12: a headless host with a GPU device draws offscreen, so it offers screenshot
 // as the window does; a frame it could not draw answers each waiting screenshot with an error
 #[test]
 fn an_offscreen_host_offers_screenshot_and_reports_a_failed_frame() {
@@ -1002,7 +1002,7 @@ fn an_offscreen_host_offers_screenshot_and_reports_a_failed_frame() {
     }
 }
 
-// spec BRIDGE-2.10: a headless host with no GPU device draws nothing, so it leaves screenshot
+// spec BRIDGE-2.12: a headless host with no GPU device draws nothing, so it leaves screenshot
 // out of its capabilities and the session refuses one as unsupported; the rest are as the
 // window's
 #[test]
@@ -1629,7 +1629,7 @@ fn window_place_refuses_a_bad_frame() {
 }
 
 /// A BSP file of a floor at z = `height`, solid below; for the player's hull, 24 higher.
-fn floor_file(height: f32) -> Vec<u8> {
+pub(crate) fn floor_file(height: f32, game: qs_bsp::BspFormat) -> Vec<u8> {
     use qs_bsp::write::{
         BspFile, BspFormat, DiskClipNode, DiskLeaf, DiskModel, DiskNode, DiskPlane,
     };
@@ -1681,7 +1681,7 @@ fn floor_file(height: f32) -> Vec<u8> {
             firstface: 0,
             numfaces: 0,
         }],
-        game: qs_bsp::BspFormat::Quake,
+        game,
     }
     .to_bytes(BspFormat::Bsp29)
     .unwrap()
@@ -1690,7 +1690,7 @@ fn floor_file(height: f32) -> Vec<u8> {
 /// The game, with `maps/new.bsp` on its search path: the floor 30 lower.
 fn game_to_swap() -> (Game, Session) {
     let (mut game, session) = game();
-    let bytes = floor_file(-30.0);
+    let bytes = floor_file(-30.0, qs_bsp::BspFormat::Quake);
     game.set_files(Rc::new(move |name: &str| {
         (name == "maps/new.bsp").then(|| bytes.clone())
     }));
@@ -2330,7 +2330,7 @@ fn bots_wait_for_a_held_load() {
 #[test]
 fn a_swap_makes_the_bots_graph_again() {
     let mut game = game_with_room_for_bots();
-    let bytes = floor_file(-30.0);
+    let bytes = floor_file(-30.0, qs_bsp::BspFormat::Quake);
     game.set_files(Rc::new(move |name: &str| {
         (name == "maps/new.bsp").then(|| bytes.clone())
     }));

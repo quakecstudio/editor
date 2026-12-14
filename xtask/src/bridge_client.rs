@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use qs_engine::{
     Applied, Client, ClientError, EntityTarget, ErrorCode, Flavour, InspectWhat, LaunchSpec,
-    StepKind, prepare_run_root,
+    PlayerButton, PlayerInput, StepKind, prepare_run_root,
 };
 use qs_map_edit::{EntityIndex, LiveChange};
 use qs_vfs::{LoadedFile, StdFs, Vfs};
@@ -140,7 +140,7 @@ pub(crate) fn socket_path() -> PathBuf {
     }
 }
 
-/// BRIDGE-2.10: the commands a headless host offers, and those it leaves out.
+/// BRIDGE-2.12: the commands a headless host offers, and those it leaves out.
 fn capabilities(client: &Client) -> Result<(), String> {
     for command in [
         "pause",
@@ -155,6 +155,8 @@ fn capabilities(client: &Client) -> Result<(), String> {
         "console",
         "reload",
         "screenshot",
+        "input",
+        "advance",
     ] {
         expect(
             client.offers(command),
@@ -304,6 +306,9 @@ fn suite(
 
     console_moves_the_player(client)?;
     steps.push("+forward at the console moves the player".to_owned());
+
+    input_and_advance_move_the_player(client)?;
+    steps.push("input and advance move the player on the stopped clock".to_owned());
 
     // BRIDGE-4.5: a breakpoint at a line no statement is on is refused.
     let missing = client.request("breakpoint/set", json!({ "file": "nosuch.qc", "line": 1 }));
@@ -597,6 +602,9 @@ fn paused_health(client: &mut Client, monster: u32) -> Result<(), String> {
 
 /// How many frames the player walks for.
 const WALK_FRAMES: u8 = 20;
+
+/// How many walks of [`WALK_FRAMES`] with no button the player has to land and stop in.
+const SETTLE_WALKS: u8 = 20;
 /// The least the player walks in them, in map units, on the floor: a fraction of what
 /// `cl_forwardspeed` covers, since the walk starts from rest.
 const WALKED: f64 = 16.0;
@@ -685,6 +693,47 @@ fn console_moves_the_player(client: &mut Client) -> Result<(), String> {
     expect(
         walked > WALKED,
         "+forward at the console moves the player across the floor",
+    )
+}
+
+/// AGPLAY-1.2, AGPLAY-1.5, AGPLAY-1.6: `forward` held through `input` moves the player in an
+/// `advance` of [`WALK_FRAMES`], which is answered once they ran, and with no button held the
+/// player stands.
+fn input_and_advance_move_the_player(client: &mut Client) -> Result<(), String> {
+    let walk = |client: &mut Client, buttons: Vec<PlayerButton>| -> Result<f64, String> {
+        let before = player_origin(client)?;
+        let input = PlayerInput {
+            buttons: Some(buttons),
+            ..PlayerInput::default()
+        };
+        client.input(&input).map_err(|e| format!("input: {e}"))?;
+        let ran = client
+            .advance(u32::from(WALK_FRAMES))
+            .map_err(|e| format!("advance: {e}"))?;
+        expect(
+            ran.get("frames") == Some(&json!(WALK_FRAMES)) && text(&ran, "end") == "done",
+            "advance answers once every frame asked for ran",
+        )?;
+        let after = player_origin(client)?;
+        let (x, y) = (after[0] - before[0], after[1] - before[1]);
+        Ok(x.hypot(y))
+    };
+    // The walk at the console before can leave the player falling from a ledge: it lands
+    // first, then with no button it stands, so what moves it below is the button.
+    let mut standing = walk(client, Vec::new())?;
+    for _ in 0..SETTLE_WALKS {
+        if standing < 1.0 {
+            break;
+        }
+        standing = walk(client, Vec::new())?;
+    }
+    let walked = walk(client, vec![PlayerButton::Forward])?;
+    walk(client, Vec::new())?;
+    client.resume().map_err(|e| format!("resume: {e}"))?;
+    expect(standing < 1.0, "with no button held the player stands")?;
+    expect(
+        walked > WALKED,
+        "forward held through input moves the player",
     )
 }
 

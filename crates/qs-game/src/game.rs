@@ -30,10 +30,12 @@ use crate::screenshot::Frame;
 use crate::seats::{LocalPlayer, Loopback, SeatError};
 use crate::values::{from_json, named_json, to_json};
 
+mod agent;
 mod debug;
 mod reload;
 mod swap;
 
+use agent::{AdvanceEnd, AgentPlay};
 pub(crate) use swap::PendingSwap;
 
 pub(crate) use debug::HeldSpawn;
@@ -43,7 +45,7 @@ use debug::{Breakpoint, Loading, Snapshot, Step, Stopped};
 const SCREEN_CENTRE: f32 = 0.5;
 
 /// The commands the game accepts.
-const COMMANDS: [&str; 17] = [
+const COMMANDS: [&str; 19] = [
     "reload",
     "breakpoint/set",
     "breakpoint/clear",
@@ -61,6 +63,8 @@ const COMMANDS: [&str; 17] = [
     "screenshot",
     "window/place",
     "map/swap",
+    "input",
+    "advance",
 ];
 
 /// `player/spawn_at`'s `room` that looks for room for the player (BRIDGE-4.19).
@@ -346,6 +350,8 @@ pub(crate) struct Game {
     /// waiting for this level's held load to end.
     local_players: Vec<LocalPlayer>,
     local_players_waiting: Vec<LocalPlayer>,
+    /// What an agent asked of the player (AGPLAY-1).
+    agent: AgentPlay,
 }
 
 impl Game {
@@ -388,6 +394,7 @@ impl Game {
             bots_waiting: Vec::new(),
             local_players: Vec::new(),
             local_players_waiting: Vec::new(),
+            agent: AgentPlay::default(),
         }
     }
 
@@ -459,6 +466,8 @@ impl Game {
             }
         }
         self.stopped |= old.stopped;
+        // AGPLAY-1.4, AGPLAY-1.5: the agent's buttons stay held, and its advance counts on.
+        self.agent = core::mem::take(&mut old.agent);
         // The breakpoints stay set on the next level, which runs the same progs.
         self.lines = old.lines;
         self.next_breakpoint = old.next_breakpoint;
@@ -850,21 +859,26 @@ impl Game {
                 tracing::warn!("the progs did not read for the console");
             }
             self.report_console();
+            // AGPLAY-1.6: an advance with no level to run is answered.
+            self.advanced(AdvanceEnd::NoLevel);
             return false;
         }
         if self.stands() {
             return false;
         }
         let ran = self.with_progs(|game, progs| game.run_frame(progs, frametime));
-        match ran {
+        let (end, ran) = match ran {
             // A frame stopped at a statement has not run yet: the client's clock stands.
-            Ok(FrameEnd::Stopped) => false,
-            Ok(_) => true,
+            Ok(FrameEnd::Stopped) => (AdvanceEnd::Breakpoint, false),
+            Ok(FrameEnd::Ran) => (AdvanceEnd::Done, true),
+            Ok(FrameEnd::Failed) => (AdvanceEnd::Error, true),
             Err(error) => {
                 self.fail(None, &WorldError::Progs(error.message));
-                true
+                (AdvanceEnd::Error, true)
             }
-        }
+        };
+        self.advanced(end);
+        ran
     }
 
     /// A menu's setting, `Cvar_SetValue` (MENU); a failure stops the game as a frame's does
@@ -1474,6 +1488,7 @@ impl Game {
             }
             "pick" => self.pick(progs, params),
             "map/swap" => self.map_swap(progs, params),
+            "input" => self.input(progs, params),
             _ => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("{method} is not a command"),
@@ -1481,10 +1496,11 @@ impl Game {
         }
     }
 
-    /// Whether the game stands still: paused, or its load held, so the server runs no frame
-    /// and a QuakeWorld client's clock stands with it (QW-21.12).
+    /// Whether the game stands still: paused with no `advance` running (AGPLAY-1.5), or its
+    /// load held, so the server runs no frame and a QuakeWorld client's clock stands with it
+    /// (QW-21.12).
     pub(crate) fn stands(&self) -> bool {
-        self.state == State::Paused || self.loading.holds()
+        (self.state == State::Paused && !self.advancing()) || self.loading.holds()
     }
 
     /// Whether the game is paused, when a click in its window picks rather than captures
@@ -1592,6 +1608,12 @@ impl Host for Game {
         }
         if method == "map/swap" && self.screen.draws() {
             return self.ask_swap(id, params);
+        }
+        if method == "advance" {
+            return match self.ask_advance(id, params) {
+                Ok(()) => Answer::Later,
+                Err(error) => Answer::Now(Err(error)),
+            };
         }
         if method == "screenshot" && self.screen.draws() {
             let size = |name: &str| {

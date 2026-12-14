@@ -7,7 +7,7 @@
 //! and level changes load the next map as the window does. The server's and the client's
 //! random sources start at the engine's fixed state (MOVE-6.1), so a run is the same each
 //! time. With a GPU device, `screenshot` draws the client's view offscreen at the window's
-//! first size; with none, the host does not offer it (BRIDGE-2.10).
+//! first size; with none, the host does not offer it (BRIDGE-2.12).
 
 use std::time::{Duration, Instant};
 
@@ -72,73 +72,100 @@ impl Args {
             if !bridge.serve(&mut world.game, &world.client)? {
                 return Ok(());
             }
-            if let Some(swap) = world.game.take_swap() {
-                world.draw_swap(offscreen.as_ref(), swap);
-            }
-            // Paused, no time passes for the keys that turn the view; the move is still made,
-            // so an impulse typed while paused is in the frame a step runs (PHYS-9.8).
-            world.steer(if world.game.paused() {
-                0.0
-            } else {
-                frametime_f32(FRAME)
-            });
-            // CLIENT-10.6: while a demo plays the server stands still.
-            let ran = if world.demos.playing() {
-                Demos::console_frame(&mut world.game, &mut world.client);
-                true
-            } else {
-                world.game.frame(FRAME)
-            };
-            // The progs' `localcmd` and `stuffcmd` reach the client's commands too.
-            world.client_commands(self);
-            if let Some(action) = world.game.host_action() {
-                let demos = (&mut world.demos, &mut world.client);
-                match self.act(&mut world.game, action, demos) {
-                    Acted::Load(loaded) => {
-                        let link = loaded.client_link;
-                        let next = Headless::new(*loaded, offscreen.as_ref());
-                        let old = core::mem::replace(&mut world, next);
-                        world.game.carry_from(old.game);
-                        world.seat_players(old.seats, link);
-                        // A button held stays held into the next level, as the window's,
-                        // and so does a demo being recorded or played.
-                        world.input = old.input;
-                        world.demos = old.demos;
-                        continue;
-                    }
-                    Acted::Quit => return Ok(()),
-                    Acted::Stay => {}
-                }
-            }
-            // The client's clock stands while the server's does, as the window's.
-            world.read_messages(
-                if ran { FRAME } else { 0.0 },
-                started.elapsed().as_secs_f64(),
-                offscreen.as_ref(),
-            );
-            // QW-18.4: a `snap` reads the frame drawn offscreen, as `screenshot` does.
-            if world.remote_shot.is_asked() {
-                world.remote_screenshot(offscreen.as_mut());
-            }
-            if world.game.wants_screenshot() {
-                match offscreen.as_mut().map(|drawer| world.draw(drawer)) {
-                    Some(Ok(frame)) => world.game.screenshot_taken(&frame),
-                    Some(Err(why)) => world.game.screenshot_failed(&why.to_string()),
-                    None => world.game.screenshot_failed("no GPU device"),
-                }
-            }
-            // A renderer replaced by a level change or a swap is freed even with no frame drawn.
-            if let Some(drawer) = offscreen.as_ref()
-                && let Err(error) = drawer.free_dropped()
-            {
-                tracing::warn!(%error, "freeing the GPU memory of what was dropped");
+            let realtime = started.elapsed().as_secs_f64();
+            if self.host_frame(&mut world, &mut offscreen, realtime) == Pass::Quit {
+                return Ok(());
             }
             next = next.checked_add(frame).unwrap_or(next);
-            if let Some(wait) = next.checked_duration_since(Instant::now()) {
+            // AGPLAY-1.5: an advance runs its frames as fast as they run, on the stopped clock.
+            if world.game.advancing() {
+                next = Instant::now();
+            } else if let Some(wait) = next.checked_duration_since(Instant::now()) {
                 std::thread::sleep(wait);
             }
         }
     }
+
+    /// One host frame of `world` after the bridge was served, `realtime` seconds after the
+    /// host started: the move, the server frame, a level the progs asked for and the client's
+    /// read of what its server sent, then the screenshots asked for.
+    fn host_frame(
+        &self,
+        world: &mut Headless,
+        offscreen: &mut Option<Drawer>,
+        realtime: f64,
+    ) -> Pass {
+        if let Some(swap) = world.game.take_swap() {
+            world.draw_swap(offscreen.as_ref(), swap);
+        }
+        // AGPLAY-1.2: the buttons the bridge's `input` held reach the move this frame makes, as
+        // a key's `+` command does in the window.
+        world.client_commands(self);
+        // Paused, no time passes for the keys that turn the view; the move is still made, so an
+        // impulse typed while paused is in the frame a step runs (PHYS-9.8).
+        world.steer(if world.game.stands() {
+            0.0
+        } else {
+            frametime_f32(FRAME)
+        });
+        // CLIENT-10.6: while a demo plays the server stands still.
+        let ran = if world.demos.playing() {
+            Demos::console_frame(&mut world.game, &mut world.client);
+            true
+        } else {
+            world.game.frame(FRAME)
+        };
+        // The progs' `localcmd` and `stuffcmd` reach the client's commands too.
+        world.client_commands(self);
+        if let Some(action) = world.game.host_action() {
+            let demos = (&mut world.demos, &mut world.client);
+            match self.act(&mut world.game, action, demos) {
+                Acted::Load(loaded) => {
+                    let link = loaded.client_link;
+                    let next = Headless::new(*loaded, offscreen.as_ref());
+                    let old = core::mem::replace(world, next);
+                    world.game.carry_from(old.game);
+                    world.seat_players(old.seats, link);
+                    // A button held stays held into the next level, as the window's, and so
+                    // does a demo being recorded or played.
+                    world.input = old.input;
+                    world.demos = old.demos;
+                    return Pass::Ran;
+                }
+                Acted::Quit => return Pass::Quit,
+                Acted::Stay => {}
+            }
+        }
+        // The client's clock stands while the server's does, as the window's.
+        world.read_messages(if ran { FRAME } else { 0.0 }, realtime, offscreen.as_ref());
+        // QW-18.4: a `snap` reads the frame drawn offscreen, as `screenshot` does.
+        if world.remote_shot.is_asked() {
+            world.remote_screenshot(offscreen.as_mut());
+        }
+        if world.game.wants_screenshot() {
+            match offscreen.as_mut().map(|drawer| world.draw(drawer)) {
+                Some(Ok(frame)) => world.game.screenshot_taken(&frame),
+                Some(Err(why)) => world.game.screenshot_failed(&why.to_string()),
+                None => world.game.screenshot_failed("no GPU device"),
+            }
+        }
+        // A renderer replaced by a level change or a swap is freed even with no frame drawn.
+        if let Some(drawer) = offscreen.as_ref()
+            && let Err(error) = drawer.free_dropped()
+        {
+            tracing::warn!(%error, "freeing the GPU memory of what was dropped");
+        }
+        Pass::Ran
+    }
+}
+
+/// Whether the host goes on after a host frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pass {
+    /// It ran; the next frame comes.
+    Ran,
+    /// The game asked the host to quit.
+    Quit,
 }
 
 /// The frames of id's `timerefresh` (`R_TimeRefresh_f`, WinQuake/r_misc.c at
@@ -691,9 +718,14 @@ impl Headless {
     /// down and the mouse still: the buttons the console holds turn the client's view and
     /// make the command for the next server frame.
     fn steer(&mut self, seconds: f32) {
+        let [pitch, yaw, _] = self.client.viewangles();
+        // AGPLAY-1.3: the bridge's `input` turns the view before the move.
+        let [pitch, yaw] = self
+            .game
+            .take_turn()
+            .map_or([pitch, yaw], |turn| turn.applied([pitch, yaw]));
         let world = self.game.world();
         let settings = MoveSettings::read(&|name| world.setting(name).unwrap_or(0.0));
-        let [pitch, yaw, _] = self.client.viewangles();
         let mut angles = [pitch, yaw, 0.0];
         let (mut cmd, drift) = self.input.frame(&settings, seconds, &mut angles, [0.0; 2]);
         // H2-17.6: the inventory slot the status bar chose rides with the move.

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quakecstudio.com/spec/bridge-schema/advance.params.json",
+  "title": "advance request params (AGPLAY-1)",
+  "type": "object",
+  "properties": {
+    "frames": {
+      "description": "The whole host frames to run on the stopped clock (AGPLAY-1.5)",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 720
+    }
+  },
+  "required": [
+    "frames"
+  ]
+}

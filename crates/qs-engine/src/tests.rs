@@ -532,7 +532,7 @@ fn serve(path: &Path) {
     });
 }
 
-// BRIDGE-2.1, BRIDGE-2.10: the client initializes, then sends a command the host offers and
+// BRIDGE-2.1, BRIDGE-2.12: the client initializes, then sends a command the host offers and
 // refuses, unsent, one it does not; a host's error comes back with its code
 #[test]
 fn the_client_speaks_the_bridge() {
@@ -987,4 +987,44 @@ fn a_mod_named_like_an_install_folder_is_refused() {
     fs::create_dir_all(&kept).unwrap();
     assert!(prepare_run_root(&kept, Flavour::Original, &base, "mymod", None).is_ok());
     assert!(prepare_run_root(&project, Flavour::Original, &base, "other", None).is_ok());
+}
+
+// spec AGPLAY-1.2, AGPLAY-1.3, AGPLAY-1.4: what the client sends as `input` is what its schema
+// takes, each part left out when it asks nothing
+#[test]
+fn player_input_is_sent_as_its_schema_says() {
+    use crate::{InventoryKey, PlayerButton, PlayerInput, ViewTurn};
+    let every = PlayerInput {
+        buttons: Some(vec![
+            PlayerButton::Forward,
+            PlayerButton::MoveLeft,
+            PlayerButton::MoveDown,
+            PlayerButton::Crouch,
+        ]),
+        turn: Some(ViewTurn::By([0.0, 90.0])),
+        impulse: Some(7),
+        inventory: Some(InventoryKey::Use),
+    };
+    let sent = serde_json::to_value(&every).unwrap();
+    assert_eq!(
+        sent,
+        json!({
+            "buttons": ["forward", "moveleft", "movedown", "crouch"],
+            "turn": { "by": [0.0, 90.0] },
+            "impulse": 7,
+            "inventory": "use",
+        })
+    );
+    qs_bridge::check_schema("input.params", &sent).unwrap();
+    let to = PlayerInput {
+        turn: Some(ViewTurn::To([10.0, -45.0])),
+        ..PlayerInput::default()
+    };
+    let sent = serde_json::to_value(&to).unwrap();
+    assert_eq!(sent, json!({ "turn": { "to": [10.0, -45.0] } }));
+    qs_bridge::check_schema("input.params", &sent).unwrap();
+    assert_eq!(
+        serde_json::to_value(PlayerInput::default()).unwrap(),
+        json!({})
+    );
 }

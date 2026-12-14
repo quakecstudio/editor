@@ -53,6 +53,9 @@ raw-window-handle = { workspace = true }
 qc-codegen = { workspace = true }
 qc-sema = { workspace = true }
 qc-types = { workspace = true }
+# Hexen II's demo pak, which its search path takes for an install, for the agent's play in
+# each game (AGPLAY-1).
+qs-vfs = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true
