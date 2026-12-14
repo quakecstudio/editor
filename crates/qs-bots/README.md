@@ -22,7 +22,11 @@ server stays id-exact.
   each it dropped, and each bot's move from its mind (BOT-9.1). `Bots` is a
   `qs_sim::scenario::Driver`, so a scenario plays its bots. `Bots::minds` copies every bot's
   mind as `BotMinds` and `Bots::set_minds` puts them back, for an agent's checkpoint of the
-  running game (AGPLAY-3.5).
+  running game (AGPLAY-3.5). `Bots::graph` lends the graph out, for an agent's walk.
+- `Walk`: a route walked as a bot walks it (BOT-4.1, BOT-4.4): the places come to, whether it is
+  stuck, and each `Stride` toward the next place, running, jumping (`Leap`), swimming up
+  (`Swim`) or waiting on a lift. A bot's `Mind` walks with it, and so does an agent's `go_to`
+  (AGPLAY-4.3). `Mode::of` and `Mode::foes_seen` give the foes a player sees (BOT-3.2).
 - `Mind::decide(view, graph, weapons)`: one bot's move from what it sees (`View`): the foe it
   fights (BOT-3), the goal it needs most weighed by the route's length (`choose`, over
   `item_need` and `follow_need` inside the crate, BOT-4), its aim at its skill (`Aim`, BOT-5), the weapon it holds

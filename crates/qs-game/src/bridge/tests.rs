@@ -160,7 +160,7 @@ fn the_bridge_closes_with_the_client() {
     assert!(!bridge.poll(&mut Fake));
 }
 
-// spec BRIDGE-2.17: initialize with another major closes the connection
+// spec BRIDGE-2.19: initialize with another major closes the connection
 #[test]
 fn another_major_closes_the_bridge() {
     let (mut bridge, mut client) = pair();
@@ -356,7 +356,7 @@ fn state_is_sent_once_the_client_has_read() {
     send(
         &mut ide,
         &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                 "params": { "protocolVersion": "1.7", "client": { "name": "t" } } }),
+                 "params": { "protocolVersion": "1.8", "client": { "name": "t" } } }),
     );
     bridge.handle_next(&mut game);
     assert_eq!(receive(&ide)["id"], 1);

@@ -28,7 +28,7 @@
     },
     "capabilities": {
       "type": "object",
-      "description": "Each capability-flagged command, true when the host accepts it (BRIDGE-2.16)",
+      "description": "Each capability-flagged command, true when the host accepts it (BRIDGE-2.18)",
       "properties": {
         "advance": {
           "type": "boolean"
@@ -58,6 +58,9 @@
           "type": "boolean"
         },
         "field/set": {
+          "type": "boolean"
+        },
+        "go_to": {
           "type": "boolean"
         },
         "input": {

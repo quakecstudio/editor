@@ -1153,7 +1153,7 @@ fn a_bot_chooses_again_every_four_seconds() {
 fn the_bots_take_a_table_a_graph_and_a_seed() {
     let bots = Bots::default();
     assert_eq!(bots.weapons(), &Weapons::id());
-    assert!(!bots.has_graph());
+    assert!(bots.graph().is_none());
     assert!(bots.is_empty());
     assert_eq!(bots.len(), 0);
     let mut own = Bots::new(None)
@@ -1168,7 +1168,7 @@ fn the_bots_take_a_table_a_graph_and_a_seed() {
         )
         .unwrap(),
     );
-    assert!(own.has_graph());
+    assert!(own.graph().is_some());
     let error = Bots::graph_of(b"no", BspFormat::Quake, quake(Deathmatch::Off)).unwrap_err();
     assert!(
         error.to_string().starts_with("the map did not read"),

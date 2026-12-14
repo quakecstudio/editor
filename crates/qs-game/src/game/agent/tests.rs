@@ -679,3 +679,47 @@ fn a_restore_keeps_the_breakpoints() {
     }
     assert_eq!(events_named(&mut game, "breakpoint/hit").len(), 1);
 }
+
+// spec AGPLAY-4.1: go_to with both a point and an edict, neither, an edict not in use, a point
+// that is not three finite numbers or frames out of range is refused with -32602, with no
+// level too, and while a frame is stopped at a statement with -32008; nothing runs
+#[test]
+fn a_walk_that_cannot_start_is_refused() {
+    let (mut game, _session) = game_with("");
+    for params in [
+        json!({}),
+        json!({ "point": [0, 0, 0], "edict": 1 }),
+        json!({ "edict": 900 }),
+        json!({ "edict": -1 }),
+        json!({ "point": [0, 0] }),
+        json!({ "point": [0, 0, "up"] }),
+        json!({ "point": [1e39, 0, 0] }),
+        json!({ "point": [0, 0, 0], "frames": 0 }),
+        json!({ "point": [0, 0, 0], "frames": MOST_ADVANCE_FRAMES + 1 }),
+        json!({ "point": [0, 0, 0], "frames": 1.5 }),
+    ] {
+        let answer = game.call(&Id::Number(1), "go_to", &params);
+        assert_eq!(refusal(answer), ErrorCode::InvalidParams, "{params}");
+    }
+    assert!(!game.paused(), "a refused walk does not pause the game");
+    assert!(game.world_mut().take_client_commands().is_empty());
+
+    let (mut stopped, _) = game_with("");
+    stopped.call(&Id::Number(2), "pause", &json!({}));
+    stopped.call(&Id::Number(3), "step", &json!({ "kind": "statement" }));
+    let walk = stopped.call(&Id::Number(4), "go_to", &json!({ "point": [0, 0, 0] }));
+    assert_eq!(refusal(walk), ErrorCode::StoppedInFrame);
+
+    let (mut idle, _) = game_with("");
+    idle.shut_down_server();
+    let walk = idle.call(&Id::Number(5), "go_to", &json!({ "point": [0, 0, 0] }));
+    assert_eq!(refusal(walk), ErrorCode::InvalidParams);
+}
+
+// spec AGPLAY-4.2: a game with no map to make the bots' graph of answers go_to with -32603
+#[test]
+fn a_walk_with_no_graph_to_make_is_an_internal_error() {
+    let (mut game, _session) = game_with("");
+    let walk = game.call(&Id::Number(1), "go_to", &json!({ "point": [0, 0, 0] }));
+    assert_eq!(refusal(walk), ErrorCode::InternalError);
+}

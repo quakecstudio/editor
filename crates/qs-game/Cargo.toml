@@ -56,6 +56,10 @@ qc-types = { workspace = true }
 # Hexen II's demo pak, which its search path takes for an install, for the agent's play in
 # each game (AGPLAY-1).
 qs-vfs = { workspace = true, features = ["testing"] }
+# A course of a gap, a pool and a lift compiled for each game, which an agent's walk crosses
+# (AGPLAY-4).
+qs-map = { workspace = true }
+qs-map-bsp = { workspace = true }
 
 [lints]
 workspace = true

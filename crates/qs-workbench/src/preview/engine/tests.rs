@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use super::{
     BotSkillParam, ENGINE_CONSOLE, ENGINE_INSPECT, ENGINE_SCREENSHOT, EngineInspectParams,
-    GAME_ACT, GAME_ADD_BOT, GAME_CHECKPOINT, GAME_REMOVE_BOT, GAME_RESTORE, GAME_STATE,
+    GAME_ACT, GAME_ADD_BOT, GAME_CHECKPOINT, GAME_GO_TO, GAME_REMOVE_BOT, GAME_RESTORE, GAME_STATE,
     GameAddBotParams, GameRemoveBotParams, Inspected, NO_ROOM_REMEDY, ShotSize, console_output,
     next_screenshot_path, register_engine, screenshot_to,
 };
@@ -273,6 +273,7 @@ fn the_engine_commands_need_a_running_game() {
         (GAME_STATE, json!({ "radius": 512 })),
         (GAME_CHECKPOINT, json!({ "name": "a" })),
         (GAME_RESTORE, json!({ "name": "a" })),
+        (GAME_GO_TO, json!({ "point": [0, 0, 0] })),
     ] {
         let error = session.execute(id, params).unwrap_err();
         assert!(

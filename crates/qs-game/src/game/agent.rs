@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 use super::{Game, Reason, Server, State};
 use checkpoint::{Checkpoint, LevelAsked};
 pub(crate) use checkpoint::{PlayerCopy, PlayerSide};
+use go_to::WalkEnd;
+use qs_bots::Walk;
 
 /// How an `advance` ended (AGPLAY-1.6, AGPLAY-3.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,10 +35,13 @@ pub(crate) enum AdvanceEnd {
     NoLevel,
     /// The condition at this place in `until` held (AGPLAY-3.2).
     Met(usize),
+    /// A walk ended before its frames ran (AGPLAY-4.4).
+    Walked(WalkEnd),
 }
 
 /// An `advance` running: its request, the frames it asked for, those run and those its
-/// conditions were checked after, and the conditions (AGPLAY-3.1).
+/// conditions were checked after, the conditions (AGPLAY-3.1), and for a `go_to` the walk
+/// (AGPLAY-4.3).
 #[derive(Clone, Debug)]
 pub(crate) struct Advance {
     id: Id,
@@ -44,6 +49,7 @@ pub(crate) struct Advance {
     ran: u32,
     checked: u32,
     until: Vec<Until>,
+    walk: Option<Walk>,
 }
 
 /// What the last check after a frame's read saw (AGPLAY-3.3): the `svc_damage` messages the
@@ -82,6 +88,8 @@ pub(crate) struct AgentPlay {
     advance: Option<Advance>,
     waiting: Vec<Waiting>,
     checkpoints: BTreeMap<String, Checkpoint>,
+    /// A `go_to` waiting for the bots' graph (AGPLAY-4.2).
+    routing: Option<go_to::Routing>,
     /// The levels loaded since the game started (AGPLAY-3.3).
     levels: u32,
     seen: Seen,
@@ -97,6 +105,14 @@ impl AgentPlay {
     /// The copies are dropped: the progs they ran were replaced (AGPLAY-3.8).
     pub(crate) fn drop_checkpoints(&mut self) {
         self.checkpoints.clear();
+    }
+
+    /// Whether a `checkpoint` or `restore` waits to be carried out (AGPLAY-3.8, AGPLAY-4.1).
+    fn copying(&self) -> bool {
+        self.waiting.iter().any(|waiting| match waiting {
+            Waiting::Checkpoint { .. } | Waiting::Restore { .. } => true,
+            Waiting::State { .. } | Waiting::Advance { .. } => false,
+        })
     }
 }
 
@@ -160,13 +176,7 @@ impl Game {
         };
         let mut lines = Vec::new();
         if let Some(held) = held {
-            for button in self.agent.held.difference(&held) {
-                lines.push(format!("-{}", button.word()));
-            }
-            for button in held.difference(&self.agent.held) {
-                lines.push(format!("+{}", button.word()));
-            }
-            self.agent.held = held;
+            lines = self.hold_lines(&held);
         }
         if let Some(impulse) = input.impulse {
             lines.push(format!("impulse {impulse}"));
@@ -177,13 +187,40 @@ impl Game {
         if let Some(turn) = input.turn {
             self.agent.turn = Some(turn);
         }
-        if !lines.is_empty() {
-            lines.push(String::new());
-            self.world.console(&lines.join("\n"));
-            self.world.execute_console(progs);
-            self.report_console();
-        }
+        self.run_lines(progs, lines);
         Ok(self.time())
+    }
+
+    /// The console lines that hold `held` from now on and let go every other button: each
+    /// button newly held its `+` command and each let go its `-` command (AGPLAY-1.2).
+    fn hold_lines(&mut self, held: &BTreeSet<PlayerButton>) -> Vec<String> {
+        let mut lines = Vec::new();
+        for button in self.agent.held.difference(held) {
+            lines.push(format!("-{}", button.word()));
+        }
+        for button in held.difference(&self.agent.held) {
+            lines.push(format!("+{}", button.word()));
+        }
+        self.agent.held.clone_from(held);
+        lines
+    }
+
+    /// `lines` run at the console now, as a key's bound line runs, so the client's commands
+    /// meet them before the next move (AGPLAY-1.2).
+    fn run_lines(&mut self, progs: &qc_progs::Progs<'_>, mut lines: Vec<String>) {
+        if lines.is_empty() {
+            return;
+        }
+        lines.push(String::new());
+        self.world.console(&lines.join("\n"));
+        self.world.execute_console(progs);
+        self.report_console();
+    }
+
+    /// `held` held from now on and every other button let go (AGPLAY-1.2, AGPLAY-4.3).
+    fn hold(&mut self, progs: &qc_progs::Progs<'_>, held: &BTreeSet<PlayerButton>) {
+        let lines = self.hold_lines(held);
+        self.run_lines(progs, lines);
     }
 
     /// The turn `input` asked for since the last call, for the next move (AGPLAY-1.3).
@@ -199,18 +236,14 @@ impl Game {
         if self.server == Server::Inactive || self.loading.holds() {
             return Err(RpcError::new(ErrorCode::InvalidParams, "no level runs"));
         }
-        if self.agent.advance.is_some() {
+        if self.agent.advance.is_some() || self.agent.routing.is_some() {
             return Err(RpcError::new(
                 ErrorCode::InvalidParams,
-                "an advance is running",
+                "an advance or a walk is running",
             ));
         }
         // AGPLAY-3.8: a copy asked for is made, or put back, before frames run.
-        let copying = self.agent.waiting.iter().any(|waiting| match waiting {
-            Waiting::Checkpoint { .. } | Waiting::Restore { .. } => true,
-            Waiting::State { .. } | Waiting::Advance { .. } => false,
-        });
-        if copying {
+        if self.agent.copying() {
             return Err(RpcError::new(
                 ErrorCode::InvalidParams,
                 "a checkpoint or restore is waiting",
@@ -247,6 +280,7 @@ impl Game {
             ran: 0,
             checked: 0,
             until,
+            walk: None,
         });
         Ok(())
     }
@@ -269,7 +303,8 @@ impl Game {
             AdvanceEnd::Error
             | AdvanceEnd::Breakpoint
             | AdvanceEnd::NoLevel
-            | AdvanceEnd::Met(_) => {
+            | AdvanceEnd::Met(_)
+            | AdvanceEnd::Walked(_) => {
                 self.end_advance(end);
             }
         }
@@ -287,7 +322,14 @@ impl Game {
             AdvanceEnd::Breakpoint => "breakpoint",
             AdvanceEnd::NoLevel => "no_level",
             AdvanceEnd::Met(at) => advance.until.get(at).map_or("done", Until::name),
+            AdvanceEnd::Walked(end) => end.name(),
         };
+        // AGPLAY-4.4: a walk lets go every button as it ends.
+        if advance.walk.is_some()
+            && let Err(error) = self.with_progs(|game, progs| game.hold(progs, &BTreeSet::new()))
+        {
+            tracing::warn!(error = %error.message, "the walk's buttons were not let go");
+        }
         let mut ended = json!({
             "frames": advance.ran,
             "end": name,
@@ -327,6 +369,7 @@ impl Game {
     /// half of the game.
     pub(crate) fn answer_play(&mut self, side: &mut impl PlayerSide) {
         self.check_advance(side);
+        self.start_walk(side.client());
         let waiting = core::mem::take(&mut self.agent.waiting);
         let mut left = waiting.into_iter();
         while let Some(waiting) = left.next() {
@@ -383,28 +426,39 @@ impl Game {
         if advance.ran <= advance.checked {
             return;
         }
+        let (ran, asked) = (advance.ran, advance.asked);
+        let walks = advance.walk.is_some();
         let until = advance.until.clone();
-        let met = self
-            .with_progs(|game, progs| game.met(progs, side.client(), &until))
+        let ended = self
+            .with_progs(|game, progs| {
+                if walks {
+                    // AGPLAY-4.3, AGPLAY-4.4.
+                    game.walk_frame(progs, side.client(), ran, asked)
+                } else {
+                    match game.met(progs, side.client(), &until) {
+                        Some(at) => Some(AdvanceEnd::Met(at)),
+                        None if ran >= asked => Some(AdvanceEnd::Done),
+                        None => None,
+                    }
+                }
+            })
             .unwrap_or_else(|error| {
                 tracing::warn!(error = %error.message, "the conditions were not checked");
-                None
+                (ran >= asked).then_some(AdvanceEnd::Done)
             });
         let Some(advance) = self.agent.advance.as_mut() else {
             return;
         };
         advance.checked = advance.ran;
-        let done = advance.ran >= advance.asked;
-        match met {
-            Some(at) => self.end_advance(AdvanceEnd::Met(at)),
-            None if done => self.end_advance(AdvanceEnd::Done),
-            None => {}
+        if let Some(end) = ended {
+            self.end_advance(end);
         }
     }
 }
 
 mod checkpoint;
 mod digest;
+mod go_to;
 #[cfg(test)]
 mod tests;
 mod until;

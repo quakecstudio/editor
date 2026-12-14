@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quakecstudio.com/spec/bridge-schema/go_to.result.json",
+  "title": "go_to response result (AGPLAY-4.5)",
+  "type": "object",
+  "properties": {
+    "frames": {
+      "description": "The host frames that ran",
+      "type": "integer",
+      "minimum": 0
+    },
+    "end": {
+      "description": "Why the walk ended (AGPLAY-4.2, AGPLAY-4.4)",
+      "enum": [
+        "no_route",
+        "level_change",
+        "damage",
+        "foe",
+        "arrived",
+        "stuck",
+        "done",
+        "error",
+        "breakpoint",
+        "no_level"
+      ]
+    },
+    "time": {
+      "type": "number"
+    },
+    "state": {
+      "description": "The state digest after the last frame, absent when the progs do not read (AGPLAY-2.2)",
+      "$ref": "https://quakecstudio.com/spec/bridge-schema/state.result.json"
+    }
+  },
+  "required": [
+    "frames",
+    "end",
+    "time"
+  ]
+}

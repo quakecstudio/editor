@@ -13,7 +13,7 @@ slice of a frozen clock; godot-mcp's `step_until` steps until a condition holds,
 `save_checkpoint` and `load_checkpoint` rewind. Implemented by `qs-game` (the host's `input`,
 `advance`, `state`, `checkpoint` and `restore`), `qs-client` (what the status bar shows, the
 entities the client was sent and the damage it read), `qs-sim` (the world's fields), `qs-bridge`
-(the commands, BRIDGE-2.16, and the conditions), `qs-engine` (the bridge client) and
+(the commands, BRIDGE-2.18, and the conditions), `qs-engine` (the bridge client) and
 `qs-workbench` (`game.act`, `game.state`, `game.checkpoint` and `game.restore`).
 
 The buttons are id's, from `WinQuake/cl_input.c` at
@@ -32,7 +32,7 @@ its hands on the keys and the clock in its control.
 ### Behaviour
 
 - **AGPLAY-1.1** `input` and `advance` are bridge commands, each flagged by a capability
-  (BRIDGE-2.16). While a frame is stopped at a statement each is answered with `-32008` (stopped
+  (BRIDGE-2.18). While a frame is stopped at a statement each is answered with `-32008` (stopped
   in frame), as the other commands that change the world are (BRIDGE-4.6).
 - **AGPLAY-1.2** `input` with `buttons` holds those buttons from then on and lets go every other:
   `forward`, `back`, `moveleft`, `moveright`, `moveup`, `movedown`, `jump`, `attack`, `use` and
@@ -109,7 +109,7 @@ from the server what the client does not hold, so an agent's reading agrees with
 
 ### Behaviour
 
-- **AGPLAY-2.1** `state` is a bridge command, flagged by a capability (BRIDGE-2.16), that takes
+- **AGPLAY-2.1** `state` is a bridge command, flagged by a capability (BRIDGE-2.18), that takes
   an optional `radius`, a number above 0, `AGPLAY_RADIUS` when absent, and answers with the
   digest; any other `radius` is answered with `-32602` (invalid params). It is answered once the
   player's client has read the frame's messages, in the window and headless alike, and the answer
@@ -201,7 +201,7 @@ checkpoint keeps the whole game to go back to.
   function or field it holds. An edict is its number on the level that runs, so after a level
   change it names the new level's.
 - **AGPLAY-3.5** `checkpoint` and `restore` are bridge commands, each flagged by a capability
-  (BRIDGE-2.16), that take a `name`, a string of 1 to `AGPLAY_NAME_BYTES` bytes. `checkpoint`
+  (BRIDGE-2.18), that take a `name`, a string of 1 to `AGPLAY_NAME_BYTES` bytes. `checkpoint`
   keeps a copy of the running game under it: the world with every entity, its globals, its
   random source, the console and the server's links to its clients with the messages on their
   way, as the debugger copies it before a frame (WORLD-9.2); the player's client and each other
@@ -244,3 +244,61 @@ checkpoint keeps the whole game to go back to.
 | `AGPLAY_MOST_CONDITIONS` | 16 | this design: more than an agent waits on at once, and few enough to check every frame |
 | `AGPLAY_MOST_CHECKPOINTS` | 32 | this design: a copy holds a whole world; enough for an agent's places on a level and the levels before it |
 | `AGPLAY_NAME_BYTES` | 64 | this design: a name an agent writes, not a document |
+
+## AGPLAY-4 Walking to a place
+
+**Source:** this design, over BOT-2 (the bots' graph and routes), BOT-3.2 (what a bot sees),
+BOT-4.1 and BOT-4.4 (how a bot walks its route) and AGPLAY-1 (the player's buttons). The prior
+art is Claude Plays Pokemon's `navigate_to`: code walks the path and the model chooses where.
+
+Steering a level one button at a time costs an agent hundreds of calls a room. `go_to` walks the
+player there as a bot walks, holding the player's own buttons, so its moves reach the server
+through each game's own client and networking; it never moves the player itself.
+
+### Behaviour
+
+- **AGPLAY-4.1** `go_to` is a bridge command flagged by a capability (BRIDGE-2.18) that takes
+  either a `point`, three numbers, or an `edict` in use, and `frames`, a whole number from 1 to
+  `AGPLAY_MOST_FRAMES`, `AGPLAY_MOST_FRAMES` when absent. Both a point and an edict, neither,
+  an edict not in use, a point that is not finite, `frames` out of range, no level running, a
+  stop in a spawn function holding the load (WORLD-9.7), an `advance` or a walk running, and a
+  `checkpoint` or `restore` waiting are answered with `-32602` (invalid params) and nothing
+  changes; while a frame is stopped at a statement it is answered with `-32008` (stopped in
+  frame). It pauses a running game as `advance` does (AGPLAY-1.5).
+- **AGPLAY-4.2** The walk goes along the bots' graph of the level's map (BOT-2.1): a game with
+  room for bots has it made as the level loads (BOT-9.1); another has it made the first time a
+  walk asks for it, beside the game, and keeps it, made again when `map/swap` puts in a new map.
+  While it is made no frame runs; a map the graph cannot be made of answers `go_to` with
+  `-32603` (internal error). An edict's place is the middle of its box across, 24 units above
+  the bottom of its box, where a player's origin is when it stands where the edict stands
+  (BOT-10.7). The route is the shortest from the graph's place nearest where the player stands
+  to its place nearest the place gone to (BOT-2.3), which is within `AGPLAY_PLACE_REACH` of
+  it; with no such place, or no route, `go_to` is answered at once, after no frame, with `end`
+  `no_route`.
+- **AGPLAY-4.3** Each frame of the walk is a frame of an `advance` (AGPLAY-1.5): once the player's
+  client has read it (AGPLAY-3.7), the walk takes the places of its route the player has come
+  to and makes its stride toward the next as a bot does (BOT-4.4): it turns the player's view to
+  face the place, level (AGPLAY-1.3), and holds `forward` and `speed`, `jump` for a ledge or a
+  gap, `moveup` waist deep in water below the place, and nothing while it waits on a lift going
+  up; every other button is let go (AGPLAY-1.2). The first stride is made as the walk starts,
+  before its first frame.
+- **AGPLAY-4.4** The walk ends, after a frame's read, on the first of these that holds, in this
+  order: a level was loaded (`level_change`); the player's client read a `svc_damage`
+  (`damage`, AGPLAY-3.3); a foe is in the player's sight as a bot's sight sees one (BOT-3.2): a
+  monster in coop or single player, another player in deathmatch, alive, within 2048 units and
+  90 degrees of where the player looks, and the line from the player's eye to the middle of its
+  box clear (`foe`); every place of the route was come to (`arrived`); the player moved less
+  than 32 units in the last two seconds (`stuck`, BOT-4.1); every frame asked for ran (`done`).
+  A frame that stops ends it as `advance` ends (`error`, `breakpoint`, `no_level`,
+  AGPLAY-1.6). Every button is let go as it ends.
+- **AGPLAY-4.5** `go_to` is answered once the walk ends with the frames run, the `end`, the
+  server's `time` and the state digest (AGPLAY-2.2), as `advance` is; the game stays paused.
+- **AGPLAY-4.6** `game.go_to` is a command of the registry, for the CLI and MCP, taking the
+  `point` or the `edict` and `frames`; it sends `go_to` and answers its answer. With no game
+  running it is refused as every game command is (its precondition).
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `AGPLAY_PLACE_REACH` | 64 | this design: four of the graph's 16-unit steps, so a point given on the floor, below where a player's origin is, or beside a wall still has a place; a place farther off is somewhere else |

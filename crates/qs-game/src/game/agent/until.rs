@@ -6,7 +6,7 @@
 //! Implements AGPLAY-3.3 and AGPLAY-3.4.
 
 use qc_progs::Progs;
-use qs_bridge::{FieldValue, NearTo, Until};
+use qs_bridge::{FieldValue, Place, Until};
 use qs_client::Client;
 use qs_sim::QcValue;
 
@@ -89,8 +89,8 @@ impl Game {
                     return false;
                 };
                 let away = match to {
-                    NearTo::Point { point } => box_distance(origin, *point, *point),
-                    NearTo::Edict { edict } => {
+                    Place::Point { point } => box_distance(origin, *point, *point),
+                    Place::Edict { edict } => {
                         let corner =
                             |name| vector(self.world.edict_field(progs, *edict, name).as_ref());
                         match (corner("absmin"), corner("absmax")) {

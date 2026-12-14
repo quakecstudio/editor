@@ -1469,9 +1469,7 @@ impl Args {
         };
         let mut game = Game::new(world, progs_bytes.clone(), reporting);
         // BOT-9.1: a game with room for bots has their graph made beside it.
-        if maxplayers.is_multiplayer() {
-            game.make_bot_graph(bytes.clone());
-        }
+        game.set_map_bsp(bytes.clone());
         // INPUT-3.7: what the startup configuration printed, shown as the map starts.
         game.report_console();
         // BSP-19.4: what `Mod_LoadEntities` printed, only while it looked for a `.ent`.

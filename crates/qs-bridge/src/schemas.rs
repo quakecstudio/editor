@@ -125,6 +125,14 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
         include_str!("../../../docs/spec/bridge-schema/field.set.result.json"),
     ),
     (
+        "go_to.params",
+        include_str!("../../../docs/spec/bridge-schema/go_to.params.json"),
+    ),
+    (
+        "go_to.result",
+        include_str!("../../../docs/spec/bridge-schema/go_to.result.json"),
+    ),
+    (
         "initialize.params",
         include_str!("../../../docs/spec/bridge-schema/initialize.params.json"),
     ),

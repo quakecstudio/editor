@@ -126,16 +126,18 @@ pub struct PlayerInput {
 /// The most conditions one `advance` waits on (AGPLAY-3.1, `AGPLAY_MOST_CONDITIONS`).
 pub const MOST_CONDITIONS: usize = 16;
 
-/// What `near` measures the player's distance to (AGPLAY-3.4).
+/// A place in the level: what `near` measures the player's distance to (AGPLAY-3.4) and
+/// `go_to` walks to (AGPLAY-4.1).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
-pub enum NearTo {
+pub enum Place {
     /// A point in the map.
     Point {
         /// Its place.
         point: [f32; 3],
     },
-    /// An edict's box, `absmin` to `absmax`.
+    /// An edict: its box, `absmin` to `absmax`, for `near`; where a player stands on it for
+    /// `go_to` (AGPLAY-4.2).
     Edict {
         /// Its number.
         edict: usize,
@@ -171,7 +173,7 @@ pub enum Until {
     Near {
         /// What the distance is measured to.
         #[serde(flatten)]
-        to: NearTo,
+        to: Place,
         /// The distance, in map units, from 0 up.
         distance: f32,
     },
@@ -219,7 +221,7 @@ impl Until {
                 Err(UntilError::Distance)
             }
             Self::Near {
-                to: NearTo::Point { point },
+                to: Place::Point { point },
                 ..
             } if !point.iter().all(|axis| axis.is_finite()) => Err(UntilError::Point),
             Self::Death

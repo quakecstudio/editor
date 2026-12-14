@@ -8,8 +8,8 @@
 use serde_json::{Value, json};
 
 use super::{
-    FieldValue, InventoryKey, MOST_CONDITIONS, NearTo, PlayerButton, PlayerInput, Until,
-    UntilError, ViewTurn,
+    FieldValue, InventoryKey, MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, UntilError,
+    ViewTurn,
 };
 use crate::check_schema;
 
@@ -127,13 +127,13 @@ fn until_reads_each_condition() {
             Until::LevelChange,
             Until::LevelEnd,
             Until::Near {
-                to: NearTo::Point {
+                to: Place::Point {
                     point: [1.0, 2.0, 3.0]
                 },
                 distance: 64.0
             },
             Until::Near {
-                to: NearTo::Edict { edict: 7 },
+                to: Place::Edict { edict: 7 },
                 distance: 0.0
             },
             Until::Removed { edict: 9 },
