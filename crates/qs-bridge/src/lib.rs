@@ -15,7 +15,10 @@ mod session;
 
 pub use base64::{base64, base64_decode};
 pub use framing::{FrameError, read_frame, write_frame};
-pub use input::{InventoryKey, MOST_ADVANCE_FRAMES, PlayerButton, PlayerInput, ViewTurn};
+pub use input::{
+    FieldValue, InventoryKey, MOST_ADVANCE_FRAMES, MOST_CONDITIONS, NearTo, PlayerButton,
+    PlayerInput, Until, UntilError, ViewTurn,
+};
 pub use message::{Applied, BreakpointId, ErrorCode, Id, Message, RpcError};
 pub use session::{
     Answer, BRIDGE_PROTOCOL_VERSION, Capabilities, Host, HostInfo, Reply, Session, check_schema,

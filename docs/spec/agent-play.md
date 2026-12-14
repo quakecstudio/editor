@@ -9,10 +9,12 @@ stopped clock. It is this project's design, not engine behaviour. The prior art 
 that let models play games: Claude Plays Pokemon and Exo's Game Boy agent hold buttons for a
 number of frames of a frozen game, ViZDoom's `make_action(buttons, tics)` in its synchronous
 `PLAYER` mode runs the tics asked for and stops, and godot-mcp rides input inside a stepped
-slice of a frozen clock. Implemented by `qs-game` (the host's `input`, `advance` and `state`),
-`qs-client` (what the status bar shows and the entities the client was sent), `qs-bridge` (the
-commands, BRIDGE-2.14), `qs-engine` (the bridge client) and `qs-workbench` (`game.act` and
-`game.state`).
+slice of a frozen clock; godot-mcp's `step_until` steps until a condition holds, and Exo's
+`save_checkpoint` and `load_checkpoint` rewind. Implemented by `qs-game` (the host's `input`,
+`advance`, `state`, `checkpoint` and `restore`), `qs-client` (what the status bar shows, the
+entities the client was sent and the damage it read), `qs-sim` (the world's fields), `qs-bridge`
+(the commands, BRIDGE-2.16, and the conditions), `qs-engine` (the bridge client) and
+`qs-workbench` (`game.act`, `game.state`, `game.checkpoint` and `game.restore`).
 
 The buttons are id's, from `WinQuake/cl_input.c` at
 id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d (`CL_InitInput`, INPUT-2.1), and
@@ -30,7 +32,7 @@ its hands on the keys and the clock in its control.
 ### Behaviour
 
 - **AGPLAY-1.1** `input` and `advance` are bridge commands, each flagged by a capability
-  (BRIDGE-2.14). While a frame is stopped at a statement each is answered with `-32008` (stopped
+  (BRIDGE-2.16). While a frame is stopped at a statement each is answered with `-32008` (stopped
   in frame), as the other commands that change the world are (BRIDGE-4.6).
 - **AGPLAY-1.2** `input` with `buttons` holds those buttons from then on and lets go every other:
   `forward`, `back`, `moveleft`, `moveright`, `moveup`, `movedown`, `jump`, `attack`, `use` and
@@ -107,7 +109,7 @@ from the server what the client does not hold, so an agent's reading agrees with
 
 ### Behaviour
 
-- **AGPLAY-2.1** `state` is a bridge command, flagged by a capability (BRIDGE-2.14), that takes
+- **AGPLAY-2.1** `state` is a bridge command, flagged by a capability (BRIDGE-2.16), that takes
   an optional `radius`, a number above 0, `AGPLAY_RADIUS` when absent, and answers with the
   digest; any other `radius` is answered with `-32602` (invalid params). It is answered once the
   player's client has read the frame's messages, in the window and headless alike, and the answer
@@ -157,3 +159,88 @@ from the server what the client does not hold, so an agent's reading agrees with
 | Name | Value | Source |
 | --- | --- | --- |
 | `AGPLAY_RADIUS` | 1024 | this design: the rooms around the player, so the list stays short; `radius` asks for more or less |
+
+## AGPLAY-3 Waiting and checkpoints
+
+**Source:** this design, over AGPLAY-1 and AGPLAY-2, VIEW-4.1 (`svc_damage`, `V_ParseDamage`),
+WORLD-9 (the world copied before a frame) and QW-22 (QuakeWorld's level change).
+
+Stepping a fixed number of frames wastes calls while a lift rises or a door opens, and an agent
+that dies has to start the level again. `until` runs frames until something happens, and a
+checkpoint keeps the whole game to go back to.
+
+### Behaviour
+
+- **AGPLAY-3.1** `advance` takes `until`, a list of 1 to `AGPLAY_MOST_CONDITIONS` conditions,
+  each an object whose `on` names it: `death`, `damage`, `level_change`, `level_end`, `near`,
+  `removed` and `field`. Its frames then run, the buttons held, until one of them holds or the
+  frames asked for have run, whichever comes first. `until` that is not such a list, or a
+  condition whose members are missing or wrong, is answered with `-32602` (invalid params) and
+  nothing runs.
+- **AGPLAY-3.2** The conditions are checked after each frame of the `advance`, once the player's
+  client has read it, as the digest is read (AGPLAY-2.1), in the order `until` lists them. The
+  first that holds ends the `advance` on that frame, the frame counted, even when it is the last
+  frame asked for: its answer's `end` is that condition's `on` and `met` its place in the list,
+  from 0. When none holds the `advance` ends as AGPLAY-1.6 says, and a frame that stops with a
+  run error or at a breakpoint, or under which the server stops, ends it as there, the
+  conditions unchecked.
+- **AGPLAY-3.3** `death` holds when the digest's `player` is `dead` (AGPLAY-2.3), and
+  `level_end` when it is `intermission` or `finale`. `damage` holds when the player's client
+  read a `svc_damage` in the frame, the message that flashes the screen as `V_ParseDamage`
+  reads it (VIEW-4.1), in each game, so damage the armour takes all of holds too.
+  `level_change` holds on the frame a level is loaded under the `advance`, whatever loads it:
+  a `changelevel`, a `restart`, `map` or a `load`; the digest it is answered with is then the
+  new level's, `loading` until the client has signed on to it.
+- **AGPLAY-3.4** `near` holds when the player's origin on the server (AGPLAY-2.5) is within
+  `distance` map units, a number from 0 up, of `point`, three numbers, or of edict `edict`'s box,
+  its nearest point between its `absmin` and `absmax`, which the player's origin inside it is
+  at 0 from; an `edict` not in use never holds. `removed` holds when edict `edict` is not in use:
+  free, or past the edicts. `field` holds when edict `edict` is in use and its field `field`, a
+  progs' field or a system one, holds `value`: a number is a float's value rounded to a float, or
+  an entity's number, three numbers a vector's, and a string a string's text or the name of the
+  function or field it holds. An edict is its number on the level that runs, so after a level
+  change it names the new level's.
+- **AGPLAY-3.5** `checkpoint` and `restore` are bridge commands, each flagged by a capability
+  (BRIDGE-2.16), that take a `name`, a string of 1 to `AGPLAY_NAME_BYTES` bytes. `checkpoint`
+  keeps a copy of the running game under it: the world with every entity, its globals, its
+  random source, the console and the server's links to its clients with the messages on their
+  way, as the debugger copies it before a frame (WORLD-9.2); the player's client and each other
+  local player's, the QuakeWorld client's own link and prediction included; the buttons held;
+  and the bots' minds. A copy of the same name is replaced. It is answered with the copy's
+  `name`, its `map` and the server's `time`.
+- **AGPLAY-3.6** `restore` puts the copy named back in place of the running game, pauses the
+  game as `advance` does (AGPLAY-1.5) and answers with the digest (AGPLAY-2), read from the
+  client put back. A copy of another level than the one running has that level loaded first, as
+  `map` loads it, and is put back in its place once it has; a level that has not loaded in the
+  host frame after it was asked for, or loaded another map, did not load, and the `restore` is
+  answered with `-32603` (internal error). The edits held while paused (BRIDGE-4.4) and the
+  debugger's copy of the frame are dropped; the breakpoints stay as they were last set. In the
+  window, the local players' windows are the copy's players': one opened for a player who has
+  none, and one closed for a player the copy has not.
+- **AGPLAY-3.7** Both are carried out between two frames, after the player's client has read
+  the frame that ran when they were asked, as `state` is answered (AGPLAY-2.1), and what
+  AGPLAY-3.8 refuses is checked again then, as that frame can stop at a statement or stop the
+  level. A copy put back
+  runs the next frames as the game ran from it: the same `input` and `advance` calls after
+  `restore` give the same origins and digests, frame for frame, as they gave after `checkpoint`,
+  in each game (SCN-2.5).
+- **AGPLAY-3.8** The copies are kept, across levels, until the game stops or a `reload` replaces
+  the progs, which drops them all, since a copy's world runs the progs it was made with.
+  `checkpoint` or `restore` with no level running, while an `advance` runs, while a stop in a
+  spawn function holds the level's load (WORLD-9.7) or while a demo plays, `restore` of a name
+  not kept, `checkpoint` of a new name with `AGPLAY_MOST_CHECKPOINTS` copies kept or asked for,
+  and an `advance` asked for while a `checkpoint` or `restore` waits to be carried out are
+  answered with `-32602` (invalid params) and nothing changes; while a frame is stopped at a
+  statement each is answered with `-32008` (stopped in frame), as `input` is (AGPLAY-1.1).
+- **AGPLAY-3.9** `game.act` takes `until` too and passes it on; with `until` and no `frames` it
+  runs at most `AGPLAY_MOST_FRAMES`. `game.checkpoint` and `game.restore` are commands of the
+  registry, for the CLI and MCP: each takes the `name`, sends its bridge command and answers its
+  answer; with no game running each is refused as every game command is (its precondition).
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `AGPLAY_MOST_CONDITIONS` | 16 | this design: more than an agent waits on at once, and few enough to check every frame |
+| `AGPLAY_MOST_CHECKPOINTS` | 32 | this design: a copy holds a whole world; enough for an agent's places on a level and the levels before it |
+| `AGPLAY_NAME_BYTES` | 64 | this design: a name an agent writes, not a document |

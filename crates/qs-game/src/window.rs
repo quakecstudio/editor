@@ -38,7 +38,10 @@ use crate::bridge::Bridge;
 use crate::clock::{ClockSettings, FramePace, HostClock};
 use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos, Started};
-use crate::game::{AdvanceEnd, Eye, Game, HostAction, PendingSwap, Placement, Screen, Server};
+use crate::game::{
+    AdvanceEnd, Eye, Game, HostAction, PendingSwap, Placement, PlayerCopy, PlayerSide, Screen,
+    Server,
+};
 use crate::keys::{
     MouseLook, configuration, focus, keynum, modifier_keys, mouse_key, mouse_motion, runs_binding,
     wheel_key,
@@ -193,6 +196,22 @@ impl Args {
 }
 
 impl Viewer {
+    /// What an agent's play does once the player's client has read the frame (AGPLAY-2.1,
+    /// AGPLAY-3.2, AGPLAY-3.7).
+    fn answer_play(&mut self) {
+        let font = self.client.console_font();
+        let mut side = Side {
+            client: &mut self.client,
+            input: &mut self.input,
+            rand: &mut self.rand,
+            seats: &mut self.seats,
+            demo: self.demos.playing(),
+            text_size: text_size(self.mesh.look),
+            font,
+        };
+        self.game.answer_play(&mut side);
+    }
+
     /// The game of `loaded` drawn on `state`'s device in `shell`, served to `bridge`'s client.
     fn new(
         args: Args,
@@ -492,6 +511,8 @@ impl Viewer {
                 {
                     Acted::Load(loaded) => {
                         self.change_level(*loaded);
+                        // AGPLAY-3.3: the frame that loaded a level is checked as it ends.
+                        self.answer_play();
                         if to_game {
                             self.dest = KeyDest::Game;
                         }
@@ -572,9 +593,10 @@ impl Viewer {
             }
             Err(error) => tracing::warn!(%error, "client"),
         }
-        // AGPLAY-2.1, AGPLAY-2.2: the digests are answered once the client has read the
-        // frame, which the next frame's bridge sends.
-        self.game.answer_play(&self.client);
+        // AGPLAY-2.1, AGPLAY-3.2: once the client has read the frame, the advance's conditions
+        // are checked, the copies made and the digests answered, which the next frame's
+        // bridge sends.
+        self.answer_play();
         // L-86: each other local player's client reads what its own slot was sent.
         let realtime = self.started.elapsed().as_secs_f64();
         for view in &mut self.seats {
@@ -1807,6 +1829,56 @@ impl Viewer {
                 self.bridge = None;
                 false
             }
+        }
+    }
+}
+
+/// The window's half of the game an agent plays (AGPLAY-3.5): its player's client, the keys
+/// its bindings hold, the client's random source and the other local players' windows.
+struct Side<'a> {
+    client: &'a mut Client,
+    input: &'a mut Input,
+    rand: &'a mut Rand,
+    seats: &'a mut Vec<SeatView>,
+    demo: bool,
+    /// The console's text size and font a seat's window opened for a copy lays out with.
+    text_size: usize,
+    font: qs_client::ConsoleFont,
+}
+
+impl PlayerSide for Side<'_> {
+    fn client(&self) -> &Client {
+        self.client
+    }
+
+    fn plays_demo(&self) -> bool {
+        self.demo
+    }
+
+    fn copy(&self) -> PlayerCopy {
+        PlayerCopy {
+            client: self.client.clone(),
+            input: self.input.clone(),
+            rand: self.rand.clone(),
+            seats: self.seats.iter().map(SeatView::copy).collect(),
+        }
+    }
+
+    fn put_back(&mut self, copy: PlayerCopy) {
+        *self.client = copy.client;
+        *self.input = copy.input;
+        *self.rand = copy.rand;
+        // AGPLAY-3.6: the windows are the copy's local players': a player's window kept by
+        // its number, one opened for a player who has none, and the others closed.
+        let mut views = core::mem::take(self.seats);
+        for (seat, input) in copy.seats {
+            let player = seat.player();
+            let mut view = match views.iter().position(|view| view.seat().player() == player) {
+                Some(at) => views.swap_remove(at),
+                None => SeatView::new(seat.clone(), self.text_size, self.font),
+            };
+            view.put_back((seat, input));
+            self.seats.push(view);
         }
     }
 }

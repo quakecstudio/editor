@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quakecstudio.com/spec/bridge-schema/restore.result.json",
+  "title": "restore response result: the state digest after the copy is put back (AGPLAY-3.6)",
+  "$ref": "https://quakecstudio.com/spec/bridge-schema/state.result.json"
+}

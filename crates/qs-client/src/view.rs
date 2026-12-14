@@ -680,6 +680,8 @@ pub struct ViewState {
     bob: f32,
     /// The global `right` that `V_CalcRoll` last wrote (VIEW-6.8).
     right: [f32; 3],
+    /// The `svc_damage` messages read, wrapping, for an agent waiting for damage (AGPLAY-3.3).
+    damage_read: u32,
 }
 
 impl Default for ViewState {
@@ -702,6 +704,7 @@ impl Default for ViewState {
             bobtime: 0.0,
             bob: 0.0,
             right: [0.0; AXES],
+            damage_read: 0,
         }
     }
 }
@@ -901,6 +904,12 @@ pub fn gamma_table(gamma: f32) -> [u8; GAMMA_ENTRIES] {
 }
 
 impl ViewState {
+    /// The `svc_damage` messages read so far, wrapping (AGPLAY-3.3).
+    #[must_use]
+    pub const fn damage_read(&self) -> u32 {
+        self.damage_read
+    }
+
     /// The state a new level starts with, `CL_ClearState`'s `memset (&cl, 0, sizeof(cl))`:
     /// `cl`'s fields cleared, `view.c`'s globals and statics kept (VIEW-4.9).
     #[must_use]
@@ -1021,6 +1030,7 @@ impl ViewState {
     /// against the view entity's origin and angles (QuakeWorld's `cl.simorg` and
     /// `cl.simangles`).
     pub fn damage(&mut self, time: f32, hit: &Hit, dialect: Dialect, settings: &ViewSettings) {
+        self.damage_read = self.damage_read.wrapping_add(1);
         let Hit {
             armor,
             blood,

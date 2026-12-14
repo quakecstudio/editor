@@ -90,6 +90,17 @@ impl SeatView {
         self.seat = seat;
     }
 
+    /// Its seat and the keys it holds, as a checkpoint copies them (AGPLAY-3.5).
+    pub(super) fn copy(&self) -> (Seat, Input) {
+        (self.seat.clone(), self.input.clone())
+    }
+
+    /// Its seat and keys put back from a copy (AGPLAY-3.6).
+    pub(super) fn put_back(&mut self, (seat, input): (Seat, Input)) {
+        self.seat = seat;
+        self.input = input;
+    }
+
     /// The player's seat on a level that kept its client (QW-22.4), as [`Seat::keep`].
     pub(super) fn kept(&mut self, first: &Client) {
         self.seat.keep(first);

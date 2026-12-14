@@ -71,7 +71,10 @@ and fields migrated by name and type, WORLD-10), `pause`, `resume`, `step` (a fr
 `console`, `input` (buttons held, a turn, an impulse, as the player's keys give them) and
 `advance` (whole host frames run on the stopped clock, as fast as they go headless; AGPLAY-1)
 and `state` (the state digest an agent reads: the level, the status bar's numbers, the player
-and the entities near it; AGPLAY-2),
+and the entities near it; AGPLAY-2), `advance`'s `until` (frames that stop when the player
+dies, is hurt, a level changes or ends, the player is near a point or an edict, an edict is
+removed or a field holds a value) and `checkpoint` and `restore` (a named copy of the running
+game kept and put back; AGPLAY-3),
 and sends `progs/loaded`, `map/loaded`, `edict/spawned`, `edict/changed`,
 `edict/removed`, `qc/error`, `breakpoint/hit`, `state/changed` and `console/line`. The QuakeC
 debugger stops a frame before a statement and goes on by replaying the frame from a copy of

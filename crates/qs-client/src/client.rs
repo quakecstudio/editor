@@ -969,8 +969,9 @@ impl Default for LerpSettings {
     }
 }
 
-/// The client's state, `client_state_t` and the arrays beside it (CLIENT-1 to CLIENT-7).
-#[derive(Debug)]
+/// The client's state, `client_state_t` and the arrays beside it (CLIENT-1 to CLIENT-7). A
+/// clone is the client as an agent's checkpoint keeps it (AGPLAY-3.5).
+#[derive(Clone, Debug)]
 pub struct Client {
     game: MissionPacks,
     lerp: LerpSettings,
@@ -1675,6 +1676,13 @@ impl Client {
             GameState::QuakeWorld(qw) => qw.stage() == quakeworld::Stage::Active,
             GameState::Quake | GameState::Hexen2(_) => self.signon == CLIENT_SIGNONS,
         }
+    }
+
+    /// The `svc_damage` messages it has read, wrapping: the view's count, which a new level
+    /// keeps (AGPLAY-3.3).
+    #[must_use]
+    pub const fn damage_read(&self) -> u32 {
+        self.view.damage_read()
     }
 
     /// `cl.stats`.

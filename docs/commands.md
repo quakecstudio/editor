@@ -44,10 +44,12 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`file.save`](#filesave) | Writes a file's current text, as the editor has it, to disk. |
 | [`file.update`](#fileupdate) | Takes the whole text of a file as an editor has it, unsaved, and checks the project again. |
 | [`files.changed`](#fileschanged) | Takes files another program changed: the open map is read again when it has no unsaved edits, else kept for map.resolve_disk_change; changed QuakeC is read again with the entity definitions derived from it. |
-| [`game.act`](#gameact) | Plays the running game as its player: holds the buttons given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen II's inventory key, then runs that many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, how they ended (done, error, breakpoint or no_level), the server's time and the state digest after the last frame, as game.state answers it. The game stays paused between calls until preview.resume. |
+| [`game.act`](#gameact) | Plays the running game as its player: holds the buttons given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen II's inventory key, then runs that many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, how they ended (done, error, breakpoint, no_level, or the until condition that held first, its place in met), the server's time and the state digest after the last frame, as game.state answers it. With until the frames stop on the first frame one of its conditions holds: death, damage, level_change, level_end, near a point or an edict, an edict removed, or an edict's field holding a value. The game stays paused between calls until preview.resume. |
 | [`game.add_bot`](#gameadd_bot) | Brings a bot into the running game, which needs room for another player: a coop or deathmatch game, as preview.play's game or preview.set_game starts one. Answers what the console printed. |
+| [`game.checkpoint`](#gamecheckpoint) | Keeps a copy of the running game under a name: the world, the player's client and input, the bots and the buttons game.act holds, as they are between frames, to put back with game.restore; edits made while paused are not kept, and a restore drops them. A copy is kept until the game stops or its progs are reloaded; up to 32 at once. Answers the name, the map and the server's time. |
 | [`game.remove_bot`](#gameremove_bot) | Drops a bot from the running game, the one named or the last brought in, and answers what the console printed. |
-| [`game.state`](#gamestate) | Reads the running game's state as its player sees it: the level (map, title, time); the player alive, dead, intermission, finale or no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory); the player's origin, velocity, view angles, footing and water level; and the entities the player's client was sent within the radius, nearest first, each with its edict, classname, health, origin, model and distance. |
+| [`game.restore`](#gamerestore) | Puts back the copy of the game game.checkpoint kept under the name, its level loaded first when another is running, and leaves the game paused; the same game.act calls from it then run as they did from the checkpoint. The copy stays kept. Answers the state digest, as game.state answers it. |
+| [`game.state`](#gamestate) | Reads the running game's state as its player sees it: the level (map, title, time); the player alive, dead, intermission, finale, loading or no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory); the player's origin, velocity, view angles, footing and water level; and the entities the player's client was sent within the radius, nearest first, each with its edict, classname, health, origin, model and distance. |
 | [`git.blame`](#gitblame) | Says who last changed each line of a file, and in which commit. |
 | [`git.branches`](#gitbranches) | Lists the repository's local branches, the checked-out one marked. |
 | [`git.commit`](#gitcommit) | Commits what is staged with a message; the new commit's id. |
@@ -1466,7 +1468,7 @@ Parameters:
 
 ## `game.act`
 
-Plays the running game as its player: holds the buttons given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen II's inventory key, then runs that many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, how they ended (done, error, breakpoint or no_level), the server's time and the state digest after the last frame, as game.state answers it. The game stays paused between calls until preview.resume.
+Plays the running game as its player: holds the buttons given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen II's inventory key, then runs that many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, how they ended (done, error, breakpoint, no_level, or the until condition that held first, its place in met), the server's time and the state digest after the last frame, as game.state answers it. With until the frames stop on the first frame one of its conditions holds: death, damage, level_change, level_end, near a point or an edict, an edict removed, or an edict's field holding a value. The game stays paused between calls until preview.resume.
 
 Needs the game running: press Play (preview.play).
 
@@ -1475,6 +1477,30 @@ Parameters:
 ```json
 {
   "$defs": {
+    "FieldValue": {
+      "anyOf": [
+        {
+          "description": "A float's value, or an entity's number.",
+          "format": "double",
+          "type": "number"
+        },
+        {
+          "description": "A vector's.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        {
+          "description": "A string's text, or the name of a function or a field.",
+          "type": "string"
+        }
+      ],
+      "description": "The value `field` waits for a field to hold (AGPLAY-3.4)."
+    },
     "InventoryKey": {
       "description": "Hexen II's inventory keys (AGPLAY-1.4, H2-23.8).",
       "oneOf": [
@@ -1555,6 +1581,168 @@ Parameters:
         }
       ]
     },
+    "Until": {
+      "description": "A condition that ends an `advance` on the frame it first holds (AGPLAY-3.1 to AGPLAY-3.4),\nnamed by its `on`.",
+      "oneOf": [
+        {
+          "description": "The player is dead: the digest's `dead`.",
+          "properties": {
+            "on": {
+              "const": "death",
+              "type": "string"
+            }
+          },
+          "required": [
+            "on"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The player's client read a `svc_damage`.",
+          "properties": {
+            "on": {
+              "const": "damage",
+              "type": "string"
+            }
+          },
+          "required": [
+            "on"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A level was loaded.",
+          "properties": {
+            "on": {
+              "const": "level_change",
+              "type": "string"
+            }
+          },
+          "required": [
+            "on"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A level's end or the game's shows: the digest's `intermission` or `finale`.",
+          "properties": {
+            "on": {
+              "const": "level_end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "on"
+          ],
+          "type": "object"
+        },
+        {
+          "anyOf": [
+            {
+              "description": "A point in the map.",
+              "properties": {
+                "point": {
+                  "description": "Its place.",
+                  "items": {
+                    "format": "float",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An edict's box, `absmin` to `absmax`.",
+              "properties": {
+                "edict": {
+                  "description": "Its number.",
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "edict"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "The player is within `distance` of a point or an edict's box.",
+          "properties": {
+            "distance": {
+              "description": "The distance, in map units, from 0 up.",
+              "format": "float",
+              "type": "number"
+            },
+            "on": {
+              "const": "near",
+              "type": "string"
+            }
+          },
+          "required": [
+            "on",
+            "distance"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An edict is not in use.",
+          "properties": {
+            "edict": {
+              "description": "Its number.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "on": {
+              "const": "removed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "on",
+            "edict"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An edict in use has a field holding a value.",
+          "properties": {
+            "edict": {
+              "description": "Its number.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "field": {
+              "description": "The field's name.",
+              "type": "string"
+            },
+            "on": {
+              "const": "field",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/FieldValue",
+              "description": "The value."
+            }
+          },
+          "required": [
+            "on",
+            "edict",
+            "field",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ViewTurn": {
       "description": "How the player's view turns before the next move (AGPLAY-1.3), pitch then yaw in degrees.",
       "oneOf": [
@@ -1616,7 +1804,7 @@ Parameters:
     },
     "frames": {
       "default": null,
-      "description": "The host frames to run, 1/72 of a second each, from 1 to 720; 1 when absent.",
+      "description": "The host frames to run, 1/72 of a second each, from 1 to 720; 1 when absent, or 720\nwith `until`.",
       "format": "uint32",
       "maximum": 720,
       "minimum": 1,
@@ -1659,6 +1847,19 @@ Parameters:
       ],
       "default": null,
       "description": "How the view turns before the first frame's move: `{\"by\": [pitch, yaw]}` from where it\nlooks or `{\"to\": [pitch, yaw]}`, in degrees; the view stays as it is when absent."
+    },
+    "until": {
+      "default": null,
+      "description": "From 1 to 16 conditions, each an object named by its `on`, that end the frames early on\nthe frame the first of them holds: `death`, `damage`, `level_change`, `level_end`,\n`near` (a `point` or an `edict`, and a `distance`), `removed` (an `edict`) or `field`\n(an `edict`, a `field` and the `value` it holds); none when absent.",
+      "items": {
+        "$ref": "#/$defs/Until"
+      },
+      "maxItems": 16,
+      "minItems": 1,
+      "type": [
+        "array",
+        "null"
+      ]
     }
   },
   "title": "GameActParams",
@@ -1733,6 +1934,33 @@ Parameters:
 }
 ```
 
+## `game.checkpoint`
+
+Keeps a copy of the running game under a name: the world, the player's client and input, the bots and the buttons game.act holds, as they are between frames, to put back with game.restore; edits made while paused are not kept, and a restore drops them. A copy is kept until the game stops or its progs are reloaded; up to 32 at once. Answers the name, the map and the server's time.
+
+Needs the game running: press Play (preview.play).
+
+Parameters:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The parameters of `game.checkpoint` and `game.restore` (AGPLAY-3.9).",
+  "properties": {
+    "name": {
+      "description": "The copy's name, from 1 to 64 bytes; a copy kept under it before is replaced.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "title": "GameCheckpointParams",
+  "type": "object"
+}
+```
+
 ## `game.remove_bot`
 
 Drops a bot from the running game, the one named or the last brought in, and answers what the console printed.
@@ -1761,9 +1989,36 @@ Parameters:
 }
 ```
 
+## `game.restore`
+
+Puts back the copy of the game game.checkpoint kept under the name, its level loaded first when another is running, and leaves the game paused; the same game.act calls from it then run as they did from the checkpoint. The copy stays kept. Answers the state digest, as game.state answers it.
+
+Needs the game running: press Play (preview.play).
+
+Parameters:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The parameters of `game.checkpoint` and `game.restore` (AGPLAY-3.9).",
+  "properties": {
+    "name": {
+      "description": "The copy's name, from 1 to 64 bytes; a copy kept under it before is replaced.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "title": "GameCheckpointParams",
+  "type": "object"
+}
+```
+
 ## `game.state`
 
-Reads the running game's state as its player sees it: the level (map, title, time); the player alive, dead, intermission, finale or no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory); the player's origin, velocity, view angles, footing and water level; and the entities the player's client was sent within the radius, nearest first, each with its edict, classname, health, origin, model and distance.
+Reads the running game's state as its player sees it: the level (map, title, time); the player alive, dead, intermission, finale, loading or no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory); the player's origin, velocity, view angles, footing and water level; and the entities the player's client was sent within the radius, nearest first, each with its edict, classname, health, origin, model and distance.
 
 Needs the game running: press Play (preview.play).
 

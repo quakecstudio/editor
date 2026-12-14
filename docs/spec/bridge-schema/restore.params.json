@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quakecstudio.com/spec/bridge-schema/restore.params.json",
+  "title": "restore request params (AGPLAY-3.6)",
+  "type": "object",
+  "properties": {
+    "name": {
+      "description": "The name of the copy to put back (AGPLAY-3.6)",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    }
+  },
+  "required": [
+    "name"
+  ]
+}

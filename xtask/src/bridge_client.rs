@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use qs_engine::{
     Applied, Client, ClientError, EntityTarget, ErrorCode, Flavour, InspectWhat, LaunchSpec,
-    PlayerButton, PlayerInput, StepKind, prepare_run_root,
+    NearTo, PlayerButton, PlayerInput, StepKind, Until, prepare_run_root,
 };
 use qs_map_edit::{EntityIndex, LiveChange};
 use qs_vfs::{LoadedFile, StdFs, Vfs};
@@ -140,7 +140,7 @@ pub(crate) fn socket_path() -> PathBuf {
     }
 }
 
-/// BRIDGE-2.14: the commands a headless host offers, and those it leaves out.
+/// BRIDGE-2.16: the commands a headless host offers, and those it leaves out.
 fn capabilities(client: &Client) -> Result<(), String> {
     for command in [
         "pause",
@@ -158,6 +158,8 @@ fn capabilities(client: &Client) -> Result<(), String> {
         "input",
         "advance",
         "state",
+        "checkpoint",
+        "restore",
     ] {
         expect(
             client.offers(command),
@@ -310,6 +312,9 @@ fn suite(
 
     input_and_advance_move_the_player(client)?;
     steps.push("input and advance move the player on the stopped clock".to_owned());
+
+    until_and_checkpoints(client)?;
+    steps.push("advance until a condition, checkpoint and restore".to_owned());
 
     // BRIDGE-4.5: a breakpoint at a line no statement is on is refused.
     let missing = client.request("breakpoint/set", json!({ "file": "nosuch.qc", "line": 1 }));
@@ -610,6 +615,9 @@ const SETTLE_WALKS: u8 = 20;
 /// `cl_forwardspeed` covers, since the walk starts from rest.
 const WALKED: f64 = 16.0;
 
+/// How near, in map units, the player stays to where it stood over one frame's walk.
+const NEAR_ENOUGH: f32 = 64.0;
+
 /// The player's origin, as `inspect` reads it from its edict.
 pub(crate) fn player_origin(client: &mut Client) -> Result<[f64; 3], String> {
     let entities = client
@@ -709,7 +717,7 @@ fn input_and_advance_move_the_player(client: &mut Client) -> Result<(), String> 
         };
         client.input(&input).map_err(|e| format!("input: {e}"))?;
         let ran = client
-            .advance(u32::from(WALK_FRAMES))
+            .advance(u32::from(WALK_FRAMES), &[])
             .map_err(|e| format!("advance: {e}"))?;
         expect(
             ran.get("frames") == Some(&json!(WALK_FRAMES)) && text(&ran, "end") == "done",
@@ -747,6 +755,64 @@ fn input_and_advance_move_the_player(client: &mut Client) -> Result<(), String> 
         walked > WALKED,
         "forward held through input moves the player",
     )
+}
+
+/// AGPLAY-3.2, AGPLAY-3.5, AGPLAY-3.6: the game kept, an `advance` held forward until the
+/// player is near where it stood, which ends on its first frame, and the copy put back answers
+/// the player where it was kept.
+fn until_and_checkpoints(client: &mut Client) -> Result<(), String> {
+    client.pause().map_err(|e| format!("pause: {e}"))?;
+    let kept = client
+        .checkpoint("start")
+        .map_err(|e| format!("checkpoint: {e}"))?;
+    expect(
+        text(&kept, "name") == "start",
+        "checkpoint answers its name",
+    )?;
+    let origin = player_origin(client)?;
+    let forward = PlayerInput {
+        buttons: Some(vec![PlayerButton::Forward]),
+        ..PlayerInput::default()
+    };
+    client.input(&forward).map_err(|e| format!("input: {e}"))?;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the server's origin is f32s the digest widened"
+    )]
+    let point = [origin[0], origin[1], origin[2]].map(|axis| axis as f32);
+    let near = Until::Near {
+        to: NearTo::Point { point },
+        distance: NEAR_ENOUGH,
+    };
+    let ran = client
+        .advance(u32::from(WALK_FRAMES), &[near])
+        .map_err(|e| format!("advance until: {e}"))?;
+    expect(
+        ran.get("frames") == Some(&json!(1)) && text(&ran, "end") == "near",
+        "an advance until near ends on the first frame the player is near",
+    )?;
+    client
+        .advance(u32::from(WALK_FRAMES), &[])
+        .map_err(|e| format!("advance: {e}"))?;
+    let restored = client
+        .restore("start")
+        .map_err(|e| format!("restore: {e}"))?;
+    let read: Option<Vec<f64>> = restored
+        .get("origin")
+        .and_then(Value::as_array)
+        .map(|axes| axes.iter().filter_map(Value::as_f64).collect());
+    expect(
+        read.as_deref() == Some(origin.as_slice()),
+        "restore puts the player back where it was kept",
+    )?;
+    client
+        .input(&PlayerInput {
+            buttons: Some(Vec::new()),
+            ..PlayerInput::default()
+        })
+        .map_err(|e| format!("input: {e}"))?;
+    client.resume().map_err(|e| format!("resume: {e}"))?;
+    Ok(())
 }
 
 /// P4-28: the exported mod's progs reloaded over the map plays: the reload loses nothing of

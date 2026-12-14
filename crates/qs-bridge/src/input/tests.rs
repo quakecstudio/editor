@@ -7,7 +7,10 @@
 
 use serde_json::{Value, json};
 
-use super::{InventoryKey, PlayerButton, PlayerInput, ViewTurn};
+use super::{
+    FieldValue, InventoryKey, MOST_CONDITIONS, NearTo, PlayerButton, PlayerInput, Until,
+    UntilError, ViewTurn,
+};
 use crate::check_schema;
 
 /// Every button.
@@ -97,4 +100,135 @@ fn player_input_is_sent_as_its_schema_says() {
         serde_json::from_value::<PlayerInput>(nothing).unwrap(),
         PlayerInput::default()
     );
+}
+
+// spec AGPLAY-3.1: `until` lists conditions named by `on`, each read with its members, and
+// each named in an advance's `end` by its `on`
+#[test]
+fn until_reads_each_condition() {
+    let until = json!([
+        { "on": "death" },
+        { "on": "damage" },
+        { "on": "level_change" },
+        { "on": "level_end" },
+        { "on": "near", "point": [1, 2, 3], "distance": 64 },
+        { "on": "near", "edict": 7, "distance": 0 },
+        { "on": "removed", "edict": 9 },
+        { "on": "field", "edict": 9, "field": "state", "value": 1 },
+        { "on": "field", "edict": 9, "field": "origin", "value": [0, 0, 8] },
+        { "on": "field", "edict": 9, "field": "think", "value": "door_go_up" },
+    ]);
+    let list = Until::list(&until).unwrap();
+    assert_eq!(
+        list,
+        [
+            Until::Death,
+            Until::Damage,
+            Until::LevelChange,
+            Until::LevelEnd,
+            Until::Near {
+                to: NearTo::Point {
+                    point: [1.0, 2.0, 3.0]
+                },
+                distance: 64.0
+            },
+            Until::Near {
+                to: NearTo::Edict { edict: 7 },
+                distance: 0.0
+            },
+            Until::Removed { edict: 9 },
+            Until::Field {
+                edict: 9,
+                field: "state".to_owned(),
+                value: FieldValue::Number(1.0)
+            },
+            Until::Field {
+                edict: 9,
+                field: "origin".to_owned(),
+                value: FieldValue::Vector([0.0, 0.0, 8.0])
+            },
+            Until::Field {
+                edict: 9,
+                field: "think".to_owned(),
+                value: FieldValue::Text("door_go_up".to_owned())
+            },
+        ]
+    );
+    let names: Vec<&str> = list.iter().map(Until::name).collect();
+    assert_eq!(
+        names,
+        [
+            "death",
+            "damage",
+            "level_change",
+            "level_end",
+            "near",
+            "near",
+            "removed",
+            "field",
+            "field",
+            "field"
+        ]
+    );
+    for condition in &list {
+        assert_eq!(
+            serde_json::to_value(condition).unwrap().get("on"),
+            Some(&json!(condition.name()))
+        );
+    }
+}
+
+// spec AGPLAY-3.1: an `until` that is not a list of 1 to 16 conditions, or one whose members
+// are missing or wrong, is refused
+#[test]
+fn until_refuses_what_cannot_be_waited_on() {
+    let refused = |until: Value| Until::list(&until).unwrap_err();
+    assert_eq!(refused(json!([])), UntilError::Count);
+    assert!(refused(json!([])).to_string().contains("1 to 16"));
+    let many: Vec<Value> = (0..=MOST_CONDITIONS)
+        .map(|_| json!({ "on": "death" }))
+        .collect();
+    assert_eq!(refused(Value::Array(many)), UntilError::Count);
+    let most: Vec<Value> = (0..MOST_CONDITIONS)
+        .map(|_| json!({ "on": "death" }))
+        .collect();
+    assert_eq!(
+        Until::list(&Value::Array(most)).unwrap().len(),
+        MOST_CONDITIONS
+    );
+    for wrong in [
+        json!({ "on": "death" }),
+        json!([{ "on": "sleep" }]),
+        json!([{ "distance": 4 }]),
+        json!([{ "on": "near", "distance": 4 }]),
+        json!([{ "on": "near", "point": [1, 2], "distance": 4 }]),
+        json!([{ "on": "near", "edict": 3 }]),
+        json!([{ "on": "removed" }]),
+        json!([{ "on": "removed", "edict": -1 }]),
+        json!([{ "on": "field", "edict": 3, "value": 1 }]),
+        json!([{ "on": "field", "edict": 3, "field": "x", "value": { "a": 1 } }]),
+        json!([{ "on": "field", "edict": 3, "field": "x", "value": true }]),
+    ] {
+        assert!(
+            matches!(refused(wrong.clone()), UntilError::Unreadable(_)),
+            "{wrong}"
+        );
+    }
+    for (wrong, error) in [
+        (
+            json!([{ "on": "near", "edict": 3, "distance": -1 }]),
+            UntilError::Distance,
+        ),
+        (
+            json!([{ "on": "near", "edict": 3, "distance": 1e39 }]),
+            UntilError::Distance,
+        ),
+        (
+            json!([{ "on": "near", "point": [0, 1e39, 0], "distance": 1 }]),
+            UntilError::Point,
+        ),
+    ] {
+        assert_eq!(refused(wrong.clone()), error, "{wrong}");
+    }
+    assert!(UntilError::Distance.to_string().contains("from 0 up"));
 }

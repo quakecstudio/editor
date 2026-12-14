@@ -63,6 +63,8 @@ impl Game {
         self.lines = lines;
         let cleared = self.rebind_breakpoints(&new);
         self.snapshot = None;
+        // AGPLAY-3.8: a copy's world runs the progs it was made with.
+        self.agent.drop_checkpoints();
         self.progs = bytes;
         self.progs_path.clone_from(&path);
         self.progs_loaded(&path);

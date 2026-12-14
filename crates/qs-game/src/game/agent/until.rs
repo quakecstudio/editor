@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The conditions an `advance` waits on (`docs/spec/agent-play.md`, AGPLAY-3.3, AGPLAY-3.4),
+//! checked once the player's client has read the frame.
+//!
+//! Implements AGPLAY-3.3 and AGPLAY-3.4.
+
+use qc_progs::Progs;
+use qs_bridge::{FieldValue, NearTo, Until};
+use qs_client::Client;
+use qs_sim::QcValue;
+
+use super::super::{Game, f64_to_f32};
+use super::digest::PlayerStatus;
+
+/// The distance from `point` to the box `min` to `max`: 0 inside it, and to a point the
+/// box of that point alone.
+pub(super) fn box_distance(point: [f32; 3], min: [f32; 3], max: [f32; 3]) -> f32 {
+    let mut squared = 0.0;
+    for ((p, lo), hi) in point.into_iter().zip(min).zip(max) {
+        let away = (lo - p).max(p - hi).max(0.0);
+        squared += away * away;
+    }
+    f32::sqrt(squared)
+}
+
+/// Whether `field` holds `value` (AGPLAY-3.4): a float, rounded to a float, or an entity's
+/// number; a vector's three; a string's text, or a function's or a field's name.
+#[expect(
+    clippy::float_cmp,
+    reason = "spec AGPLAY-3.4: a field holds the value exactly, as QuakeC's == compares"
+)]
+fn holds(field: &QcValue, value: &FieldValue) -> bool {
+    match (field, value) {
+        (QcValue::Float(f), FieldValue::Number(n)) => *f == f64_to_f32(*n),
+        (QcValue::Entity(e), FieldValue::Number(n)) => {
+            u32::try_from(*e).is_ok_and(|e| f64::from(e) == *n)
+        }
+        (QcValue::Vector(v), FieldValue::Vector(w)) => {
+            v.iter().zip(w).all(|(a, b)| *a == f64_to_f32(*b))
+        }
+        (QcValue::String(text), FieldValue::Text(t)) => text.as_slice() == t.as_bytes(),
+        (QcValue::Function(name) | QcValue::Field(name), FieldValue::Text(t)) => name == t,
+        (
+            QcValue::Float(_)
+            | QcValue::Vector(_)
+            | QcValue::String(_)
+            | QcValue::Entity(_)
+            | QcValue::Field(_)
+            | QcValue::Function(_)
+            | QcValue::Void,
+            FieldValue::Number(_) | FieldValue::Vector(_) | FieldValue::Text(_),
+        ) => false,
+    }
+}
+
+/// The vector `value` holds, `None` for another type.
+pub(super) const fn vector(value: Option<&QcValue>) -> Option<[f32; 3]> {
+    match value {
+        Some(QcValue::Vector(v)) => Some(*v),
+        _ => None,
+    }
+}
+
+impl Game {
+    /// The place in `until` of the first condition that holds now, `client` having read the
+    /// frame (AGPLAY-3.2).
+    pub(super) fn met(&self, progs: &Progs<'_>, client: &Client, until: &[Until]) -> Option<usize> {
+        until
+            .iter()
+            .position(|condition| self.holds_now(progs, client, condition))
+    }
+
+    /// Whether `condition` holds (AGPLAY-3.3, AGPLAY-3.4).
+    fn holds_now(&self, progs: &Progs<'_>, client: &Client, condition: &Until) -> bool {
+        let seen = self.agent.seen;
+        let level_changed = self.agent.levels != seen.levels;
+        match condition {
+            Until::Death => self.player_status(client) == PlayerStatus::Dead,
+            Until::LevelEnd => matches!(
+                self.player_status(client),
+                PlayerStatus::Intermission | PlayerStatus::Finale
+            ),
+            Until::LevelChange => level_changed,
+            // A new level's client counts afresh, so only one level's count is compared.
+            Until::Damage => !level_changed && client.damage_read() != seen.damage,
+            Until::Near { to, distance } => {
+                let Some(origin) = self.player_origin(progs) else {
+                    return false;
+                };
+                let away = match to {
+                    NearTo::Point { point } => box_distance(origin, *point, *point),
+                    NearTo::Edict { edict } => {
+                        let corner =
+                            |name| vector(self.world.edict_field(progs, *edict, name).as_ref());
+                        match (corner("absmin"), corner("absmax")) {
+                            (Some(min), Some(max)) => box_distance(origin, min, max),
+                            _ => return false,
+                        }
+                    }
+                };
+                away <= *distance
+            }
+            Until::Removed { edict } => !self.world.in_use(*edict),
+            Until::Field {
+                edict,
+                field,
+                value,
+            } => self
+                .world
+                .edict_field(progs, *edict, field)
+                .is_some_and(|held| holds(&held, value)),
+        }
+    }
+}

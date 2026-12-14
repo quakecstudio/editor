@@ -28,7 +28,7 @@
     },
     "capabilities": {
       "type": "object",
-      "description": "Each capability-flagged command, true when the host accepts it (BRIDGE-2.14)",
+      "description": "Each capability-flagged command, true when the host accepts it (BRIDGE-2.16)",
       "properties": {
         "advance": {
           "type": "boolean"
@@ -37,6 +37,9 @@
           "type": "boolean"
         },
         "breakpoint/set": {
+          "type": "boolean"
+        },
+        "checkpoint": {
           "type": "boolean"
         },
         "console": {
@@ -73,6 +76,9 @@
           "type": "boolean"
         },
         "reload": {
+          "type": "boolean"
+        },
+        "restore": {
           "type": "boolean"
         },
         "resume": {

@@ -3,7 +3,7 @@
 //! The bridge client (BRIDGE-1 to BRIDGE-7): requests framed and numbered, each answered by
 //! the response with its id; the host's events kept, in order, as they come between them; and
 //! one method per command, refused before it is sent when the host's capabilities leave it
-//! out (BRIDGE-2.14).
+//! out (BRIDGE-2.16).
 
 use qc_edict::EdictNumber;
 use std::collections::{BTreeMap, VecDeque};
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use interprocess::local_socket::traits::Stream as _;
 use interprocess::local_socket::{GenericFilePath, Stream, ToFsName as _};
 use qs_bridge::{
-    Applied, BRIDGE_PROTOCOL_VERSION, BreakpointId, ErrorCode, Id, Message, PlayerInput,
+    Applied, BRIDGE_PROTOCOL_VERSION, BreakpointId, ErrorCode, Id, Message, PlayerInput, Until,
     is_flagged, read_frame, write_frame,
 };
 use serde_json::{Value, json};
@@ -45,7 +45,7 @@ pub enum ClientError {
         /// Its message, for the person.
         message: String,
     },
-    /// The host's capabilities leave the command out (BRIDGE-2.14).
+    /// The host's capabilities leave the command out (BRIDGE-2.16).
     Unsupported(String),
     /// No answer came within the time given.
     Timeout,
@@ -272,7 +272,7 @@ impl Client {
         Ok(result)
     }
 
-    /// Whether the host offers `method` (BRIDGE-2.14): every command a capability does not
+    /// Whether the host offers `method` (BRIDGE-2.16): every command a capability does not
     /// flag, and each flagged one the host said it has.
     #[must_use]
     pub fn offers(&self, method: &str) -> bool {
@@ -740,14 +740,41 @@ impl Client {
         self.request("input", params)
     }
 
-    /// `advance` (AGPLAY-1.5, AGPLAY-1.6, AGPLAY-2.2): `frames` whole host frames run on the
-    /// stopped clock; the frames run, how it ended, the server's time and the state digest.
+    /// `advance` (AGPLAY-1.5, AGPLAY-1.6, AGPLAY-2.2, AGPLAY-3.2): `frames` whole host frames
+    /// run on the stopped clock, ending early on the frame the first of `until` holds, none when
+    /// empty; the frames run, how it ended, the condition met, the server's time and the state
+    /// digest.
     ///
     /// # Errors
     ///
     /// The request's [`ClientError`].
-    pub fn advance(&mut self, frames: u32) -> Result<Value, ClientError> {
-        self.request("advance", json!({ "frames": frames }))
+    pub fn advance(&mut self, frames: u32, until: &[Until]) -> Result<Value, ClientError> {
+        let params = if until.is_empty() {
+            json!({ "frames": frames })
+        } else {
+            let until =
+                serde_json::to_value(until).map_err(|_| ClientError::Unreadable("until"))?;
+            json!({ "frames": frames, "until": until })
+        };
+        self.request("advance", params)
+    }
+
+    /// `checkpoint` (AGPLAY-3.5): the running game kept as `name`; its name, map and time.
+    ///
+    /// # Errors
+    ///
+    /// The request's [`ClientError`].
+    pub fn checkpoint(&mut self, name: &str) -> Result<Value, ClientError> {
+        self.request("checkpoint", json!({ "name": name }))
+    }
+
+    /// `restore` (AGPLAY-3.6): the game kept as `name` put back, paused; the state digest.
+    ///
+    /// # Errors
+    ///
+    /// The request's [`ClientError`].
+    pub fn restore(&mut self, name: &str) -> Result<Value, ClientError> {
+        self.request("restore", json!({ "name": name }))
     }
 
     /// `state` (AGPLAY-2.1): the state digest, the entities within `radius` of the player, the

@@ -634,6 +634,7 @@ impl Models for Describer {
 const WORLD_MODEL: usize = 1;
 
 /// `rand ()` for the client: a linear congruential generator over C's `RAND_MAX`.
+#[derive(Clone)]
 pub(crate) struct Rand(u32);
 
 impl Rand {

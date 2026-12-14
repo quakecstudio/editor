@@ -29,6 +29,14 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
         include_str!("../../../docs/spec/bridge-schema/breakpoint.set.result.json"),
     ),
     (
+        "checkpoint.params",
+        include_str!("../../../docs/spec/bridge-schema/checkpoint.params.json"),
+    ),
+    (
+        "checkpoint.result",
+        include_str!("../../../docs/spec/bridge-schema/checkpoint.result.json"),
+    ),
+    (
         "console.params",
         include_str!("../../../docs/spec/bridge-schema/console.params.json"),
     ),
@@ -175,6 +183,14 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     (
         "reload.result",
         include_str!("../../../docs/spec/bridge-schema/reload.result.json"),
+    ),
+    (
+        "restore.params",
+        include_str!("../../../docs/spec/bridge-schema/restore.params.json"),
+    ),
+    (
+        "restore.result",
+        include_str!("../../../docs/spec/bridge-schema/restore.result.json"),
     ),
     (
         "resume.params",

@@ -18,8 +18,8 @@ use qs_sim::ClientCommand;
 use qs_sim::input::Button;
 use serde_json::{Value, json};
 
-use crate::game::tests::{CRATE, float_field, game_with};
-use crate::game::{Game, Server};
+use crate::game::tests::{CRATE, events_named, float_field, game_with, source_line};
+use crate::game::{Game, PlayerCopy, PlayerSide, Server};
 
 /// `method` with `params` through the session, answered now; a result is checked against its
 /// schema.
@@ -48,7 +48,7 @@ fn advance(game: &mut Game, id: i64, frames: u32) -> Answer {
 /// The answer to request `id` among the responses `game` made later, the digest read from a
 /// client that has read nothing (AGPLAY-2.2).
 fn answered(game: &mut Game, id: i64) -> Option<Value> {
-    game.answer_play(&Client::new(MissionPacks::Standard));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
     game.take_responses()
         .into_iter()
         .find(|(answered, _)| *answered == Id::Number(id))
@@ -392,7 +392,7 @@ fn with_progs_that_do_not_read_an_advance_keeps_its_end() {
         Answer::Later
     ));
     game.progs.clear();
-    game.answer_play(&Client::new(MissionPacks::Standard));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
     let responses = game.take_responses();
     let outcome = |id: i64| {
         responses
@@ -407,4 +407,275 @@ fn with_progs_that_do_not_read_an_advance_keeps_its_end() {
     assert_eq!(ended["end"], "done");
     assert!(ended.get("state").is_none());
     assert_eq!(outcome(6).unwrap_err().code, ErrorCode::InternalError);
+}
+
+/// A `checkpoint` or `restore` of `name` asked of `game` directly.
+fn ask(game: &mut Game, id: i64, method: &str, name: &str) -> Answer {
+    game.call(&Id::Number(id), method, &json!({ "name": name }))
+}
+
+/// The error `answer` refused at once with.
+fn refusal(answer: Answer) -> ErrorCode {
+    let Answer::Now(Err(error)) = answer else {
+        panic!("not refused at once");
+    };
+    error.code
+}
+
+/// The host's half of a game whose client plays a demo (CLIENT-10.6).
+struct Demo(Client);
+
+impl PlayerSide for Demo {
+    fn client(&self) -> &Client {
+        &self.0
+    }
+
+    fn plays_demo(&self) -> bool {
+        true
+    }
+
+    fn copy(&self) -> PlayerCopy {
+        self.0.copy()
+    }
+
+    fn put_back(&mut self, copy: PlayerCopy) {
+        self.0.put_back(copy);
+    }
+}
+
+// spec AGPLAY-3.5, AGPLAY-3.8: a name missing, empty or longer than 64 bytes, a copy asked for
+// while an advance runs, with no level, and a 33rd name are refused with -32602, a frame
+// stopped at a statement with -32008; a name kept before may be kept again
+#[test]
+fn a_checkpoint_that_cannot_be_made_is_refused() {
+    let (mut game, _session) = game_with("");
+    for params in [
+        json!({}),
+        json!({ "name": "" }),
+        json!({ "name": "n".repeat(65) }),
+    ] {
+        let answer = game.call(&Id::Number(1), "checkpoint", &params);
+        assert_eq!(refusal(answer), ErrorCode::InvalidParams, "{params}");
+    }
+    assert!(matches!(
+        ask(&mut game, 2, "checkpoint", &"n".repeat(64)),
+        Answer::Later
+    ));
+    for n in 0..31 {
+        assert!(matches!(
+            ask(&mut game, 3, "checkpoint", &n.to_string()),
+            Answer::Later
+        ));
+    }
+    assert_eq!(
+        refusal(ask(&mut game, 3, "checkpoint", "queued too many")),
+        ErrorCode::InvalidParams,
+        "the copies asked for and not yet made count"
+    );
+    assert!(
+        matches!(ask(&mut game, 3, "checkpoint", "0"), Answer::Later),
+        "a name asked for already is kept again in its place"
+    );
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    for (_, outcome) in game.take_responses() {
+        check_schema("checkpoint.result", &outcome.unwrap()).unwrap();
+    }
+    assert_eq!(
+        refusal(ask(&mut game, 4, "checkpoint", "one too many")),
+        ErrorCode::InvalidParams
+    );
+    assert!(matches!(
+        ask(&mut game, 5, "checkpoint", "0"),
+        Answer::Later
+    ));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    game.take_responses();
+
+    assert!(matches!(advance(&mut game, 6, 2), Answer::Later));
+    for method in ["checkpoint", "restore"] {
+        assert_eq!(
+            refusal(ask(&mut game, 7, method, "0")),
+            ErrorCode::InvalidParams,
+            "{method} under an advance"
+        );
+    }
+
+    let (mut stopped, _) = game_with("");
+    stopped.call(&Id::Number(8), "pause", &json!({}));
+    stopped.call(&Id::Number(9), "step", &json!({ "kind": "statement" }));
+    assert_eq!(
+        refusal(ask(&mut stopped, 10, "checkpoint", "a")),
+        ErrorCode::StoppedInFrame
+    );
+
+    let (mut idle, _) = game_with("");
+    idle.shut_down_server();
+    assert_eq!(
+        refusal(ask(&mut idle, 11, "checkpoint", "a")),
+        ErrorCode::InvalidParams
+    );
+}
+
+// spec AGPLAY-3.6, AGPLAY-3.8: a name no copy is kept under is refused with -32602, one asked
+// for before in the same frames is put back after it is made, and a demo playing refuses both
+#[test]
+fn a_restore_needs_a_copy_kept_under_its_name() {
+    let (mut game, _session) = game_with("");
+    assert_eq!(
+        refusal(ask(&mut game, 1, "restore", "nowhere")),
+        ErrorCode::InvalidParams
+    );
+    assert!(matches!(
+        ask(&mut game, 2, "checkpoint", "here"),
+        Answer::Later
+    ));
+    assert!(matches!(
+        ask(&mut game, 3, "restore", "here"),
+        Answer::Later
+    ));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    let responses = game.take_responses();
+    assert_eq!(responses.len(), 2);
+    for (_, outcome) in &responses {
+        assert!(outcome.is_ok(), "{outcome:?}");
+    }
+    check_schema("restore.result", responses[1].1.as_ref().unwrap()).unwrap();
+    assert!(game.paused(), "a restore leaves the game paused");
+
+    assert!(matches!(
+        ask(&mut game, 4, "checkpoint", "demo"),
+        Answer::Later
+    ));
+    assert!(matches!(
+        ask(&mut game, 5, "restore", "here"),
+        Answer::Later
+    ));
+    game.answer_play(&mut Demo(Client::new(MissionPacks::Standard)));
+    for (_, outcome) in game.take_responses() {
+        assert_eq!(outcome.unwrap_err().code, ErrorCode::InvalidParams);
+    }
+    assert_eq!(
+        refusal(ask(&mut game, 6, "restore", "demo")),
+        ErrorCode::InvalidParams,
+        "the copy a demo refused was not kept"
+    );
+}
+
+// spec AGPLAY-3.6: a restore puts back the world as it was kept, an edict spawned after it
+// gone, and drops the edits held for the world that ran
+#[test]
+fn a_restore_puts_the_world_back() {
+    let (mut game, _session) = game_with("");
+    assert!(matches!(
+        ask(&mut game, 1, "checkpoint", "before"),
+        Answer::Later
+    ));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    game.take_responses();
+    let Answer::Now(Ok(spawned)) = game.call(
+        &Id::Number(2),
+        "entity/spawn",
+        &json!({ "classname": "item_crate" }),
+    ) else {
+        panic!("the crate spawns");
+    };
+    let edict = usize::try_from(spawned["edict"].as_u64().unwrap()).unwrap();
+    assert!(game.world().in_use(edict));
+    game.call(&Id::Number(3), "pause", &json!({}));
+    let set = json!({ "edict": edict, "field": "count", "value": { "type": "float", "value": 7 } });
+    assert!(matches!(
+        game.call(&Id::Number(4), "field/set", &set),
+        Answer::Now(Ok(_))
+    ));
+    assert!(!game.held.is_empty(), "the edit is held while paused");
+    assert!(matches!(
+        ask(&mut game, 5, "restore", "before"),
+        Answer::Later
+    ));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    game.take_responses();
+    assert!(!game.world().in_use(edict), "the spawned edict is gone");
+    assert!(game.held.is_empty(), "the held edit is dropped");
+}
+
+// spec AGPLAY-3.7, AGPLAY-3.8: what refuses a copy is checked again when it is made or put back:
+// a frame stopped at a statement since it was asked refuses each with -32008
+#[test]
+fn a_copy_is_refused_when_a_frame_stopped_since_it_was_asked() {
+    let (mut game, _session) = game_with("");
+    assert!(matches!(
+        ask(&mut game, 1, "checkpoint", "kept"),
+        Answer::Later
+    ));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    game.take_responses();
+    assert!(matches!(
+        ask(&mut game, 2, "checkpoint", "late"),
+        Answer::Later
+    ));
+    assert!(matches!(
+        ask(&mut game, 3, "restore", "kept"),
+        Answer::Later
+    ));
+    game.call(&Id::Number(4), "pause", &json!({}));
+    game.call(&Id::Number(5), "step", &json!({ "kind": "statement" }));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    for (id, outcome) in game.take_responses() {
+        assert_eq!(
+            outcome.unwrap_err().code,
+            ErrorCode::StoppedInFrame,
+            "{id:?}"
+        );
+    }
+}
+
+// spec AGPLAY-3.8: an advance asked for while a checkpoint or a restore waits is refused with
+// -32602, so frames never run under a copy being made or put back
+#[test]
+fn an_advance_waits_for_no_copy() {
+    let (mut game, _session) = game_with("");
+    assert!(matches!(
+        ask(&mut game, 1, "checkpoint", "a"),
+        Answer::Later
+    ));
+    assert_eq!(refusal(advance(&mut game, 2, 1)), ErrorCode::InvalidParams);
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    game.take_responses();
+    assert!(matches!(ask(&mut game, 3, "restore", "a"), Answer::Later));
+    assert_eq!(refusal(advance(&mut game, 4, 1)), ErrorCode::InvalidParams);
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    game.take_responses();
+    assert!(matches!(advance(&mut game, 5, 1), Answer::Later));
+}
+
+// spec AGPLAY-3.6: the breakpoints stay as they were last set: one set after the copy was made
+// still stops the frame once the copy is put back
+#[test]
+fn a_restore_keeps_the_breakpoints() {
+    let dog = "{\n\"classname\" \"monster_dog\"\n\"origin\" \"0 0 40\"\n}\n";
+    let (mut game, _session) = game_with(dog);
+    assert!(matches!(
+        ask(&mut game, 1, "checkpoint", "before"),
+        Answer::Later
+    ));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    game.take_responses();
+    let line = source_line("    self.health = 50;");
+    let set = json!({ "file": "t.qc", "line": line });
+    assert!(matches!(
+        game.call(&Id::Number(2), "breakpoint/set", &set),
+        Answer::Now(Ok(_))
+    ));
+    assert!(matches!(
+        ask(&mut game, 3, "restore", "before"),
+        Answer::Later
+    ));
+    game.answer_play(&mut Client::new(MissionPacks::Standard));
+    game.take_responses();
+    game.take_events();
+    game.call(&Id::Number(4), "resume", &json!({}));
+    for _ in 0..5 {
+        game.frame(0.1);
+    }
+    assert_eq!(events_named(&mut game, "breakpoint/hit").len(), 1);
 }

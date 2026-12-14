@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::{
-    BridgeEvent, Client, ClientError, InspectWhat, InventoryKey, MOST_ADVANCE_FRAMES, PlayerButton,
-    PlayerInput, ViewTurn, base64_decode,
+    BridgeEvent, Client, ClientError, InspectWhat, InventoryKey, MOST_ADVANCE_FRAMES,
+    MOST_CONDITIONS, PlayerButton, PlayerInput, Until, ViewTurn, base64_decode,
 };
 use qs_sim::{ADDBOT_NO_ROOM, BotSkill};
 use schemars::JsonSchema;
@@ -43,6 +43,12 @@ pub(crate) const GAME_ACT: &str = "game.act";
 
 /// The id of the command that reads the running game's state digest.
 pub(crate) const GAME_STATE: &str = "game.state";
+
+/// The id of the command that keeps a named copy of the running game.
+pub(crate) const GAME_CHECKPOINT: &str = "game.checkpoint";
+
+/// The id of the command that puts a kept copy of the game back.
+pub(crate) const GAME_RESTORE: &str = "game.restore";
 
 /// How long `engine.console` waits for the first line a command prints.
 pub(crate) const CONSOLE_WAIT: Duration = Duration::from_secs(2);
@@ -140,10 +146,26 @@ pub(crate) struct GameActParams {
     /// Hexen II's inventory key, `left`, `right` or `use`; none is pressed when absent.
     #[serde(default)]
     pub inventory: Option<InventoryKey>,
-    /// The host frames to run, 1/72 of a second each, from 1 to 720; 1 when absent.
+    /// The host frames to run, 1/72 of a second each, from 1 to 720; 1 when absent, or 720
+    /// with `until`.
     #[serde(default)]
     #[schemars(range(min = 1, max = MOST_ADVANCE_FRAMES))]
     pub frames: Option<u32>,
+    /// From 1 to 16 conditions, each an object named by its `on`, that end the frames early on
+    /// the frame the first of them holds: `death`, `damage`, `level_change`, `level_end`,
+    /// `near` (a `point` or an `edict`, and a `distance`), `removed` (an `edict`) or `field`
+    /// (an `edict`, a `field` and the `value` it holds); none when absent.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = MOST_CONDITIONS))]
+    pub until: Option<Vec<Until>>,
+}
+
+/// The parameters of `game.checkpoint` and `game.restore` (AGPLAY-3.9).
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GameCheckpointParams {
+    /// The copy's name, from 1 to 64 bytes; a copy kept under it before is replaced.
+    pub name: String,
 }
 
 /// The parameters of `game.state` (AGPLAY-2.7).
@@ -175,14 +197,20 @@ impl GameStateParams {
 }
 
 impl GameActParams {
-    /// The frames to run: `frames`, 1 when absent (AGPLAY-1.9).
+    /// The frames to run: `frames`; when absent 1, or [`MOST_ADVANCE_FRAMES`] with `until`
+    /// (AGPLAY-1.9, AGPLAY-3.9).
     ///
     /// # Errors
     ///
     /// [`PreviewError::BadValue`] for a number outside 1 to [`MOST_ADVANCE_FRAMES`], before
     /// anything is sent, so a refused call changes nothing.
     fn frames(&self) -> Result<u32, PreviewError> {
-        let frames = self.frames.unwrap_or(1);
+        let absent = if self.until.is_some() {
+            MOST_ADVANCE_FRAMES
+        } else {
+            1
+        };
+        let frames = self.frames.unwrap_or(absent);
         if (1..=MOST_ADVANCE_FRAMES).contains(&frames) {
             Ok(frames)
         } else {
@@ -191,6 +219,31 @@ impl GameActParams {
                 kind: format!("whole number from 1 to {MOST_ADVANCE_FRAMES}"),
             })
         }
+    }
+
+    /// The conditions to wait on (AGPLAY-3.1, AGPLAY-3.9), none when absent.
+    ///
+    /// # Errors
+    ///
+    /// [`PreviewError::BadValue`] for an empty list, more than [`MOST_CONDITIONS`], or a
+    /// condition that cannot be waited on, before anything is sent.
+    fn until(&self) -> Result<&[Until], PreviewError> {
+        let Some(until) = &self.until else {
+            return Ok(&[]);
+        };
+        if !(1..=MOST_CONDITIONS).contains(&until.len()) {
+            return Err(PreviewError::BadValue {
+                field: "until".to_owned(),
+                kind: format!("list of 1 to {MOST_CONDITIONS} conditions"),
+            });
+        }
+        for condition in until {
+            condition.check().map_err(|why| PreviewError::BadValue {
+                field: "until".to_owned(),
+                kind: why.to_string(),
+            })?;
+        }
+        Ok(until)
     }
 
     /// What the player's `input` asks.
@@ -556,9 +609,12 @@ impl<C: HasPreview + 'static> Command<C> for GameAct {
         given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, \
         and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen \
         II's inventory key, then runs that many frames of 1/72 s on the stopped clock and \
-        answers once they have run: the frames run, how they ended (done, error, breakpoint or \
-        no_level), the server's time and the state digest after the last frame, as game.state \
-        answers it. The game stays paused between calls until preview.resume.";
+        answers once they have run: the frames run, how they ended (done, error, breakpoint, \
+        no_level, or the until condition that held first, its place in met), the server's \
+        time and the state digest after the last frame, as game.state answers it. With until \
+        the frames stop on the first frame one of its conditions holds: death, damage, \
+        level_change, level_end, near a point or an edict, an edict removed, or an edict's \
+        field holding a value. The game stays paused between calls until preview.resume.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameActParams;
     type Output = Value;
@@ -571,7 +627,7 @@ impl<C: HasPreview + 'static> Command<C> for GameAct {
     ) -> Result<Outcome<Value, C>, PreviewError> {
         let (_, preview) = context.workbench_and_preview();
         let frames = params.frames()?;
-        let answer = preview.act(&params.input(), frames)?;
+        let answer = preview.act(&params.input(), frames, params.until()?)?;
         Ok(Outcome::outside_history(answer))
     }
 }
@@ -582,8 +638,8 @@ struct GameStateCommand;
 impl<C: HasPreview + 'static> Command<C> for GameStateCommand {
     const ID: &'static str = GAME_STATE;
     const SUMMARY: &'static str = "Reads the running game's state as its player sees it: the \
-        level (map, title, time); the player alive, dead, intermission, finale or no_level; \
-        what the status bar shows (health, armour, ammunition, weapon, ammunition counts and \
+        level (map, title, time); the player alive, dead, intermission, finale, loading or \
+        no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and \
         items, or Hexen II's class, health, armour class, mana, level and inventory); the \
         player's origin, velocity, view angles, footing and water level; and the entities the \
         player's client was sent within the radius, nearest first, each with its edict, \
@@ -601,6 +657,55 @@ impl<C: HasPreview + 'static> Command<C> for GameStateCommand {
         let (_, preview) = context.workbench_and_preview();
         let radius = params.radius()?;
         Ok(Outcome::outside_history(preview.game_state(radius)?))
+    }
+}
+
+/// `game.checkpoint`: keeps a named copy of the running game (AGPLAY-3.9).
+struct GameCheckpoint;
+
+impl<C: HasPreview + 'static> Command<C> for GameCheckpoint {
+    const ID: &'static str = GAME_CHECKPOINT;
+    const SUMMARY: &'static str = "Keeps a copy of the running game under a name: the world, \
+        the player's client and input, the bots and the buttons game.act holds, as they are \
+        between frames, to put back with game.restore; edits made while paused are not kept, \
+        and a restore drops them. A copy is kept until the game stops or its progs are \
+        reloaded; up to 32 at once. Answers the name, the map and the server's time.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
+    type Params = GameCheckpointParams;
+    type Output = Value;
+    type Error = PreviewError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        params: GameCheckpointParams,
+    ) -> Result<Outcome<Value, C>, PreviewError> {
+        let (_, preview) = context.workbench_and_preview();
+        Ok(Outcome::outside_history(preview.checkpoint(&params.name)?))
+    }
+}
+
+/// `game.restore`: puts a kept copy of the game back (AGPLAY-3.9).
+struct GameRestore;
+
+impl<C: HasPreview + 'static> Command<C> for GameRestore {
+    const ID: &'static str = GAME_RESTORE;
+    const SUMMARY: &'static str = "Puts back the copy of the game game.checkpoint kept under \
+        the name, its level loaded first when another is running, and leaves the game paused; \
+        the same game.act calls from it then run as they did from the checkpoint. The copy \
+        stays kept. Answers the state digest, as game.state answers it.";
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
+    type Params = GameCheckpointParams;
+    type Output = Value;
+    type Error = PreviewError;
+
+    fn run(
+        &self,
+        context: &mut C,
+        params: GameCheckpointParams,
+    ) -> Result<Outcome<Value, C>, PreviewError> {
+        let (_, preview) = context.workbench_and_preview();
+        Ok(Outcome::outside_history(preview.restore(&params.name)?))
     }
 }
 
@@ -633,7 +738,7 @@ impl<C: HasPreview + 'static> Command<C> for GameRemoveBot {
 }
 
 /// Registers `engine.inspect`, `engine.console`, `engine.screenshot`, `game.add_bot`,
-/// `game.remove_bot`, `game.act` and `game.state`.
+/// `game.remove_bot`, `game.act`, `game.state`, `game.checkpoint` and `game.restore`.
 ///
 /// # Errors
 ///
@@ -647,7 +752,9 @@ pub(crate) fn register_engine<C: HasPreview + 'static>(
     registry.register(GameAddBot)?;
     registry.register(GameRemoveBot)?;
     registry.register(GameAct)?;
-    registry.register(GameStateCommand)
+    registry.register(GameStateCommand)?;
+    registry.register(GameCheckpoint)?;
+    registry.register(GameRestore)
 }
 
 #[cfg(test)]

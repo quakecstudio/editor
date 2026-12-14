@@ -124,9 +124,14 @@ an edit, so both commands run outside the edit history
   console (BOT-9.3), and a scenario on a game with room for bots plays them with `qs-bots`
   (BOT-9.2). `game.act` plays the running game as its player (AGPLAY-1.9): it sends the bridge's
   `input`, the buttons held, a turn, an impulse, then `advance`, the frames to run on the
-  stopped clock, and answers when they have run, with the state digest after them; `game.state`
-  answers the digest alone (AGPLAY-2.7): the level, whether the player plays, what its status
-  bar shows, where it is and the entities near it.
+  stopped clock, and answers when they have run, with the state digest after them; with `until`
+  the frames stop on the first frame one of its conditions holds (AGPLAY-3.9): the player dies
+  or is hurt, the level changes or ends, the player is near a point or an edict, an edict is
+  removed or one of its fields holds a value. `game.state` answers the digest alone
+  (AGPLAY-2.7): the level, whether the player plays, what its status bar shows, where it is and
+  the entities near it. `game.checkpoint` keeps a named copy of the running game and
+  `game.restore` puts it back, paused, so an agent can try a stretch of play again from the same
+  point (AGPLAY-3.9).
 - Checkpoints (`checkpoints`, P4-05, AGT-4): `checkpoint.create` records every file of the
   project as git objects on a private ref (`qs-checkpoint`), `checkpoint.list` lists them, and
   `checkpoint.restore` puts every file back, deletions included, dropping the editor's

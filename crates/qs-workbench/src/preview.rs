@@ -17,8 +17,8 @@ use qc_progs::Game;
 use qc_project::Loader;
 use qs_engine::{
     Applied, Client, ClientError, EmbeddedHost, EntityTarget, ErrorCode, Flavour, InspectWhat,
-    LaunchError, LaunchSpec, PlayerInput, RunRootError, StepKind, WindowPlacement, locate_host,
-    prepare_run_root,
+    LaunchError, LaunchSpec, PlayerInput, RunRootError, StepKind, Until, WindowPlacement,
+    locate_host, prepare_run_root,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1187,18 +1187,24 @@ impl Preview {
         Ok(())
     }
 
-    /// Plays the game as its player (AGPLAY-1.9): sends `input`, then `advance` of `frames`,
-    /// and answers `advance`'s answer, the state digest in it (AGPLAY-2.7). `advance` pauses a running game, which stays paused
+    /// Plays the game as its player (AGPLAY-1.9): sends `input`, then `advance` of `frames`
+    /// ending on the first of `until` that holds (AGPLAY-3.9), and answers `advance`'s answer,
+    /// the state digest in it (AGPLAY-2.7). `advance` pauses a running game, which stays paused
     /// until [`Self::resume`]; the play state follows the host's `state/changed` events, read
     /// by [`Self::poll`], as a stop at a breakpoint under the frames is one of them.
     ///
     /// # Errors
     ///
     /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
-    pub fn act(&mut self, input: &PlayerInput, frames: u32) -> Result<Value, PreviewError> {
+    pub fn act(
+        &mut self,
+        input: &PlayerInput,
+        frames: u32,
+        until: &[Until],
+    ) -> Result<Value, PreviewError> {
         let client = self.live_client()?;
         client.input(input)?;
-        let answer = client.advance(frames)?;
+        let answer = client.advance(frames, until)?;
         // L-147: what the toolbar said of the last action is not this one's.
         self.status = None;
         Ok(answer)
@@ -1212,6 +1218,27 @@ impl Preview {
     /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
     pub fn game_state(&mut self, radius: Option<f64>) -> Result<Value, PreviewError> {
         Ok(self.live_client()?.state(radius)?)
+    }
+
+    /// Keeps a copy of the running game as `name` (AGPLAY-3.9): its name, map and time.
+    ///
+    /// # Errors
+    ///
+    /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
+    pub fn checkpoint(&mut self, name: &str) -> Result<Value, PreviewError> {
+        Ok(self.live_client()?.checkpoint(name)?)
+    }
+
+    /// Puts back the copy kept as `name` (AGPLAY-3.9), the game paused: the state digest.
+    ///
+    /// # Errors
+    ///
+    /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
+    pub fn restore(&mut self, name: &str) -> Result<Value, PreviewError> {
+        let answer = self.live_client()?.restore(name)?;
+        // L-147: what the toolbar said of the last action is not this one's.
+        self.status = None;
+        Ok(answer)
     }
 
     /// Starts the map again, as id's console command `restart` does.
