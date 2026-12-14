@@ -23,7 +23,7 @@ server stays id-exact.
   `qs_sim::scenario::Driver`, so a scenario plays its bots. `Bots::minds` copies every bot's
   mind as `BotMinds` and `Bots::set_minds` puts them back, for an agent's checkpoint of the
   running game (AGPLAY-3.5). `Bots::graph` lends the graph out, for an agent's walk.
-- `Walk`: a route walked as a bot walks it (BOT-4.1, BOT-4.4): the places come to, whether it is
+- `Walk`: a route walked as a bot walks it (BOT-4.1, BOT-4.8): the places come to, whether it is
   stuck, and each `Stride` toward the next place, running, jumping (`Leap`), swimming up
   (`Swim`) or waiting on a lift. A bot's `Mind` walks with it, and so does an agent's `go_to`
   (AGPLAY-4.3). `Mode::of` and `Mode::foes_seen` give the foes a player sees (BOT-3.2), and

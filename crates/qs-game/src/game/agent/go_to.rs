@@ -224,7 +224,14 @@ impl Game {
                         .point(to)
                         .is_some_and(|point| box_distance(routing.to, point, point) <= PLACE_REACH)
                 })?;
-                graph.route(from, to)
+                // AGPLAY-4.8: around the moves walks were stuck on.
+                let avoid: Vec<_> = self
+                    .agent
+                    .avoided
+                    .iter()
+                    .filter_map(|&(a, b)| Some((graph.nearest(a)?, graph.nearest(b)?)))
+                    .collect();
+                graph.route_avoiding(from, to, &avoid)
             });
         let Some(route) = route else {
             self.walk_ended_at_once(routing.id, WalkEnd::NoRoute);
@@ -304,10 +311,15 @@ impl Game {
         let walk = self.agent.advance.as_mut()?.walk.as_mut()?;
         walk.advance(me);
         if walk.is_done() {
+            self.agent.avoided.clear();
             return Some(WalkEnd::Arrived);
         }
         match walk.progress(time, me) {
-            Progress::Stuck => Some(WalkEnd::Stuck),
+            Progress::Stuck => {
+                let stuck_on = walk.move_made();
+                self.agent.avoided.extend(stuck_on);
+                Some(WalkEnd::Stuck)
+            }
             Progress::Moving => None,
         }
     }
@@ -353,6 +365,9 @@ impl Game {
                 match swim {
                     Swim::Up => {
                         held.insert(PlayerButton::MoveUp);
+                    }
+                    Swim::Down => {
+                        held.insert(PlayerButton::MoveDown);
                     }
                     Swim::Level => {}
                 }

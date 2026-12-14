@@ -145,7 +145,7 @@ pub struct Mind {
     skill: BotSkill,
     aim: Aim,
     rng: BotRng,
-    /// The route it walks, and the place of it it goes to next (BOT-4.4).
+    /// The route it walks, and the place of it it goes to next (BOT-4.8).
     walk: Walk,
     goal: Option<Goal>,
     /// When it chose.
@@ -337,7 +337,7 @@ impl Mind {
     }
 
     /// Walks its route, choosing a goal and a route to it when it needs one (BOT-4.1,
-    /// BOT-4.4).
+    /// BOT-4.8).
     fn walk(
         &mut self,
         view: &View<'_>,
@@ -501,7 +501,7 @@ impl Mind {
     }
 
     /// The speeds, jump and swim of its move toward the next place of its route, from where it
-    /// looks at `yaw` (BOT-4.4, BOT-7.1).
+    /// looks at `yaw` (BOT-4.8, BOT-7.1).
     fn steer(&mut self, me: &Body, yaw: f32, cmd: &mut UserCmd) {
         let Some(Stride::Run {
             toward,
@@ -519,6 +519,7 @@ impl Mind {
         }
         match swim {
             Swim::Up => cmd.up = SWIM_UP,
+            Swim::Down => cmd.up = -SWIM_UP,
             Swim::Level => {}
         }
     }

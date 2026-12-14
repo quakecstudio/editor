@@ -10,8 +10,9 @@
 //! PHYS-8.3), and fall, which is one way; ride a lift (`func_plat`) up from its bottom, which
 //! carries the player up at once, and walk off its edge at its top, where it stays up under the
 //! player; are sent by a teleporter to its destination (`teleport_touch`), one way; swim in any
-//! direction in a liquid, and climb out over a rim at most [`crate::CLIMB_OUT`] above its
-//! surface (`CheckWaterJump`). The generator's moves stop there, so a level made to pass them
+//! direction in a liquid, out of which they fall back, and climb out over a rim at most
+//! [`crate::CLIMB_OUT`] above its surface whose wall reaches down to a swimmer's waist under it,
+//! as a bridge with water under it does not (`CheckWaterJump`). The generator's moves stop there, so a level made to pass them
 //! holds no trap a jump would hide; a player's also jump onto a ledge up to [`JUMP`] higher,
 //! measured from id's `PlayerJump` in `qs-sim`. Lava kills before a player climbs out
 //! (`client.qc`, `WaterMove`): a player who reaches it is dead, not trapped.
@@ -134,6 +135,12 @@ const FEET: f32 = 24.0;
 const HALF: f32 = 16.0;
 const HEAD: f32 = 32.0;
 const WAIST: f32 = 4.0;
+/// How far ahead `CheckWaterJump` looks for a wall, and how high above the origin it looks
+/// for one and for room over it (`start_z = start_z + 8;`, `end = start + v_forward*24;`,
+/// `start_z = start_z + self.maxs_z - 8;`; QW-10.11).
+const WATER_JUMP_AHEAD: f32 = 24.0;
+const WATER_JUMP_WAIST: f32 = 8.0;
+const WATER_JUMP_HEAD: f32 = 32.0;
 /// How high the player's eye is above its origin (`view_ofs`, `PutClientInServer`).
 const EYE: f32 = 22.0;
 /// How far `PlaceItem` raises an item before dropping it, and how far `droptofloor` drops it
@@ -1646,7 +1653,10 @@ impl<'a> Ground<'a> {
     /// Where a running jump from `at` along `step`, a pace or a diagonal one, lands across a gap: up to [`JUMP`] high, on
     /// ground across a gap whose sides, as the player's box meets them, are at most [`LEAP`]
     /// less the box's width apart, and not more than [`LEAP`] below; none for the generator's
-    /// moves, which take no jump.
+    /// moves, which take no jump. It lands only past what a walker along `step` does not pass,
+    /// a gap, a ledge or a wall, up to the first ground past it about as high as it began or
+    /// higher, and in a liquid or on ground below before that: over level ground a player runs,
+    /// and a jump there would carry it on past the place it is for.
     fn leaps(&self, held: Held, at: [f32; 3], [dx, dy]: [f32; 2]) -> Vec<Landing> {
         let mut landed = Vec::new();
         let Some(jump) = self.moves.jump() else {
@@ -1664,13 +1674,30 @@ impl<'a> Ground<'a> {
         let pace = dx.hypot(dy);
         let mut over = [at[0], at[1], top];
         let mut across = pace;
+        // Where a walker along `step` has come to, while the ground under the leap is level.
+        let mut walker = Some(at);
         while across <= LEAP - HALF - HALF {
             over = [over[0] + dx, over[1] + dy, top];
             if self.blocked(held, over) {
                 break;
             }
-            if self.floor_above(held, over, lowest) {
-                landed.push(self.fall(held, over));
+            walker = walker.and_then(|from| {
+                let walked = self.paced(held, from, [dx, dy], CLIMB)?.at;
+                let level = (walked[0] - (from[0] + dx)).abs() <= FINE
+                    && (walked[1] - (from[1] + dy)).abs() <= FINE
+                    && walked[2] >= from[2] - CLIMB;
+                level.then_some(walked)
+            });
+            if walker.is_none() && self.floor_above(held, over, lowest) {
+                let landing = self.fall(held, over);
+                let across_the_gap = landing.at[2] >= at[2] - CLIMB && !self.swimming(landing.at);
+                landed.push(landing);
+                // The first ground across the gap, about as high as the leap began or higher,
+                // ends the leap: on from there the player runs. Ground below, as a pit's
+                // bottom, is fallen to, and the leap goes on over it.
+                if across_the_gap {
+                    break;
+                }
             }
             across += pace;
         }
@@ -1698,6 +1725,48 @@ impl<'a> Ground<'a> {
         z
     }
 
+    /// Whether a swimmer at `at` jumps out of the water along `step` (`CheckWaterJump`,
+    /// QW-10.11): swum up to the highest it is waist deep and pressed to what is ahead, a wall
+    /// is 24 ahead at 8 above its origin, and nothing is in the 24 ahead at 32 above it. A wall
+    /// with water under it, as a bridge's side, meets neither the trace nor the point.
+    fn jumps_out(&self, held: Held, at: [f32; 3], step: [f32; 2]) -> bool {
+        let length = step[0].hypot(step[1]);
+        if length <= 0.0 {
+            return false;
+        }
+        let ahead = [step[0] / length, step[1] / length];
+        let z = self.surface(at) - FINE - WAIST;
+        let mut pressed = [at[0], at[1], z];
+        let mut swum = 0.0;
+        while swum < PACE {
+            let next = [
+                pressed[0] + ahead[0] * FINE,
+                pressed[1] + ahead[1] * FINE,
+                z,
+            ];
+            if self.blocked(held, next) {
+                break;
+            }
+            pressed = next;
+            swum += FINE;
+        }
+        let point = |along: f32, up: f32| {
+            [
+                pressed[0] + ahead[0] * along,
+                pressed[1] + ahead[1] * along,
+                z + up,
+            ]
+        };
+        let wall = self.contents(point(WATER_JUMP_AHEAD, WATER_JUMP_WAIST)) == CONTENTS_SOLID;
+        let mut along = 0.0;
+        let mut open = true;
+        while open && along <= WATER_JUMP_AHEAD {
+            open = self.contents(point(along, WATER_JUMP_HEAD)) != CONTENTS_SOLID;
+            along += FINE;
+        }
+        wall && open
+    }
+
     /// The lift whose top `at` stands on, if any.
     fn riding(&self, at: [f32; 3]) -> Option<&Lift> {
         self.lifts.iter().find(|lift| lift.at_top(at))
@@ -1717,24 +1786,31 @@ impl<'a> Ground<'a> {
         let flat = [[PACE, 0.0], [-PACE, 0.0], [0.0, PACE], [0.0, -PACE]];
         if self.swimming(at) {
             // A swimmer climbs out onto ground whose top is at most CLIMB_OUT above the
-            // surface: a box standing there has its origin FEET above that.
+            // surface, where it jumps out of the water (`CheckWaterJump`): a box standing there
+            // has its origin FEET above that. Anywhere else it steps out as a walker does.
             #[expect(
                 clippy::cast_possible_truncation,
                 reason = "the game holds heights in single precision"
             )]
             let reach = self.surface(at) + crate::CLIMB_OUT as f32 + FEET - at[2];
             for step in flat {
-                next.extend(self.paced(held, at, step, reach.max(0.0)));
-                // A stroke at the swimmer's own depth, as along a flooded tunnel.
+                let climb = if self.jumps_out(held, at, step) {
+                    reach.max(CLIMB)
+                } else {
+                    CLIMB
+                };
+                next.extend(self.paced(held, at, step, climb));
+                // A stroke at the swimmer's own depth, as along a flooded tunnel; out of the
+                // liquid, the player falls back to where it rests.
                 let level = [at[0] + step[0], at[1] + step[1], at[2]];
                 if !self.blocked(held, level) {
-                    next.push(Landing::still(level));
+                    next.push(self.fall(held, level));
                 }
             }
             for dz in [PACE, -PACE] {
                 let to = [at[0], at[1], at[2] + dz];
                 if !self.blocked(held, to) {
-                    next.push(Landing::still(to));
+                    next.push(self.fall(held, to));
                 }
             }
         } else if let Some(lift) = self.riding(at) {

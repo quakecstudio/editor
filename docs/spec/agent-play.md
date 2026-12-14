@@ -249,7 +249,7 @@ checkpoint keeps the whole game to go back to.
 ## AGPLAY-4 Walking to a place
 
 **Source:** this design, over BOT-2 (the bots' graph and routes), BOT-3.2 (what a bot sees),
-BOT-4.1 and BOT-4.4 (how a bot walks its route) and AGPLAY-1 (the player's buttons). The prior
+BOT-4.1 and BOT-4.8 (how a bot walks its route) and AGPLAY-1 (the player's buttons). The prior
 art is Claude Plays Pokemon's `navigate_to`: code walks the path and the model chooses where.
 
 Steering a level one button at a time costs an agent hundreds of calls a room. `go_to` walks the
@@ -279,7 +279,7 @@ through each game's own client and networking; it never moves the player itself.
   `no_route`.
 - **AGPLAY-4.3** Each frame of the walk is a frame of an `advance` (AGPLAY-1.5): once the player's
   client has read it (AGPLAY-3.7), the walk takes the places of its route the player has come
-  to and makes its stride toward the next as a bot does (BOT-4.4): it turns the player's view to
+  to and makes its stride toward the next as a bot does (BOT-4.8): it turns the player's view to
   face the place, level (AGPLAY-1.3), and holds `forward` and `speed`, `jump` for a ledge or a
   gap, `moveup` waist deep in water below the place, and nothing while it waits on a lift going
   up; every other button is let go (AGPLAY-1.2). The first stride is made as the walk starts,
@@ -307,6 +307,10 @@ through each game's own client and networking; it never moves the player itself.
   it: the client sends a move on its own frames, which in QuakeWorld are fewer than the host's
   (QW-14.9), so a button let go for one host frame alone may reach no move, and the next press
   would be read as held.
+- **AGPLAY-4.8** A walk that ends `stuck` notes the move of its route it was making, from the
+  place it came to last to the place it walked to next; until a walk next ends `arrived`, a level
+  loads or a checkpoint is restored, the routes of later walks make none of the moves noted, so a
+  door that stays shut, or a corner a walk is caught on, is gone round where the graph allows.
 
 ### Constants
 

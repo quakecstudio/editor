@@ -286,6 +286,7 @@ impl Game {
         self.world.set_debugger(debugger);
         self.agent.held = checkpoint.held.clone();
         self.agent.visited = checkpoint.visited.clone();
+        self.agent.avoided.clear();
         self.agent.turn = None;
         self.bots.set_minds(checkpoint.bots.clone());
         self.local_players = checkpoint.local_players.clone();

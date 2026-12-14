@@ -34,6 +34,8 @@ use crate::water_escape::JUMPS;
 
 /// The level's name: its exit loads it again.
 const LEVEL: &str = "gen";
+/// The generated level each game plays.
+const SEED: u64 = 4;
 /// The most commands the script runs before it gives up.
 const MOST_MOVES: usize = 400;
 
@@ -571,7 +573,7 @@ fn plays_to_the_exit(played: Played, seed: u64) {
 // spec AGPLAY-5.5: it fights the foes the view names, which are in sight
 #[test]
 fn an_agent_finishes_a_generated_level_in_quake() {
-    plays_to_the_exit(GAMES[0], 3);
+    plays_to_the_exit(GAMES[0], SEED);
 }
 
 // spec AGPLAY-5.2: the same, in QuakeWorld
@@ -579,12 +581,12 @@ fn an_agent_finishes_a_generated_level_in_quake() {
 // host runs frames
 #[test]
 fn an_agent_finishes_a_generated_level_in_quakeworld() {
-    plays_to_the_exit(GAMES[1], 3);
+    plays_to_the_exit(GAMES[1], SEED);
 }
 
 // spec AGPLAY-5.2: the same, in Hexen II
 // spec H2-17.9: its shots go where it turns, the move's angles rounded to the nearest step
 #[test]
 fn an_agent_finishes_a_generated_level_in_hexen_ii() {
-    plays_to_the_exit(GAMES[2], 3);
+    plays_to_the_exit(GAMES[2], SEED);
 }

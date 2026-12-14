@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A route walked place by place (BOT-4.1, BOT-4.4): the places come to, the stride toward the
+//! A route walked place by place (BOT-4.1, BOT-4.8): the places come to, the stride toward the
 //! next and whether the walker is stuck. A bot's mind walks its route with it, and an agent's
 //! `go_to` the player's (AGPLAY-4).
 //!
-//! Implements BOT-4.4, and BOT-4.1's check for a walker that has not moved.
+//! Implements BOT-4.8, and BOT-4.1's check for a walker that has not moved.
 
 use qs_sim::Body;
 
@@ -15,20 +15,31 @@ use crate::mind::{FL_ONGROUND, apart, distance, has_flag, standing};
 const STUCK_TIME: f64 = 2.0;
 /// How far a walker moves in [`STUCK_TIME`] not to be stuck (BOT-4.1).
 const STUCK_DISTANCE: f32 = 32.0;
-/// How near across, and how far below or a step above, a place is come to (BOT-4.4).
+/// How near across, and how far below or a step above, a place is come to (BOT-4.8).
 pub(crate) const REACHED_ACROSS: f32 = 24.0;
 pub(crate) const REACHED_HEIGHT: f32 = 48.0;
 /// The highest step a player walks up (`STEPSIZE`, PHYS-6).
 pub(crate) const STEP: f32 = 18.0;
-/// The highest ledge a jump reaches, and how near across a walker jumps for one (BOT-4.4).
+/// The highest ledge a jump reaches, and how near across a walker jumps for one (BOT-4.8).
 const JUMP_HEIGHT: f32 = 48.0;
 const JUMP_NEAR: f32 = 64.0;
-/// A move of the graph longer than a pace or two across is a leap across a gap (BOT-4.4).
+/// A move of the graph longer than a pace or two across is a leap across a gap (BOT-4.8).
 const GAP: f32 = 40.0;
-/// `waterlevel` 2, waist deep, from which a walker swims up (BOT-4.4).
+/// `waterlevel` 2, waist deep, from which a walker swims up (BOT-4.8).
 const WAIST_DEEP: f32 = 2.0;
+/// How fast a walker runs toward a gap's far side before it jumps it, and how far back from
+/// the near side it goes to run up when slower (BOT-4.8): a player runs at `sv_maxspeed`, 320,
+/// and reaches this in less than a pace.
+const LEAP_SPEED: f32 = 200.0;
+const RUN_UP: f32 = 64.0;
+/// A walker on the ground running slower than this for [`STALL_STRIDES`] strides in a row is
+/// caught on a corner, and turns [`SIDESTEP`] degrees aside, to the left and the right in turn,
+/// for as many strides (BOT-4.8).
+const STALL_SPEED: f32 = 10.0;
+const STALL_STRIDES: u8 = 4;
+const SIDESTEP: f32 = 45.0;
 
-/// Whether a stride jumps (BOT-4.4).
+/// Whether a stride jumps (BOT-4.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Leap {
     /// It runs.
@@ -37,16 +48,18 @@ pub enum Leap {
     Jump,
 }
 
-/// Whether a stride swims up (BOT-4.4).
+/// Whether a stride swims up (BOT-4.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Swim {
     /// It does not.
     Level,
     /// Waist deep with the next place above, it swims up.
     Up,
+    /// Waist deep with the next place below, it swims down, as under a bridge (BOT-4.8).
+    Down,
 }
 
-/// A walker's move toward the next place of its route (BOT-4.4).
+/// A walker's move toward the next place of its route (BOT-4.8).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Stride {
     /// On a lift going up, under the next place, it waits.
@@ -85,10 +98,47 @@ enum Held {
     FlownFor(usize),
     /// The jump is held for a place of a route walked before.
     JumpBefore,
+    /// The jump is let go, and the walker goes back from the gap before this place of the
+    /// route, to run up to it (BOT-4.8).
+    RunUp(usize),
+}
+
+/// Whether a walker's run moves it (BOT-4.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stall {
+    /// It moves, or has been still for this many strides.
+    Still(u8),
+    /// Caught on a corner, it runs aside for this many strides more, by [`SIDESTEP`] to `side`.
+    Aside { strides: u8, side: Side },
+}
+
+/// The side a walker caught on a corner turns to (BOT-4.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    /// The turn to it, in degrees of yaw.
+    const fn turn(self) -> f32 {
+        match self {
+            Self::Left => SIDESTEP,
+            Self::Right => -SIDESTEP,
+        }
+    }
+
+    /// The other side.
+    const fn other(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
 }
 
 /// A route and the place of it walked to next, with where and when the walker was last checked
-/// for moving (BOT-4.4, BOT-4.6), and what it holds of the jump (BOT-4.7).
+/// for moving (BOT-4.8, BOT-4.6), and what it holds of the jump (BOT-4.7).
 #[derive(Clone, Debug)]
 pub struct Walk {
     route: Vec<[f32; 3]>,
@@ -97,6 +147,9 @@ pub struct Walk {
     /// them.
     moved: Option<(f64, [f32; 3])>,
     held: Held,
+    stall: Stall,
+    /// The side it turns to when it is next caught on a corner.
+    aside: Side,
 }
 
 impl Default for Walk {
@@ -114,6 +167,8 @@ impl Walk {
             next: 0,
             moved: None,
             held: Held::Nothing,
+            stall: Stall::Still(0),
+            aside: Side::Left,
         }
     }
 
@@ -122,7 +177,7 @@ impl Walk {
         self.route = route;
         self.next = 0;
         self.held = match self.held {
-            Held::Nothing => Held::Nothing,
+            Held::Nothing | Held::RunUp(_) => Held::Nothing,
             Held::JumpFor(_) | Held::FlownFor(_) | Held::JumpBefore => Held::JumpBefore,
         };
     }
@@ -139,13 +194,21 @@ impl Walk {
         self.route.get(self.next).copied()
     }
 
+    /// The move of the route being made: the place come to last and the place walked to next;
+    /// `None` before the first place is come to and after the last.
+    #[must_use]
+    pub fn move_made(&self) -> Option<([f32; 3], [f32; 3])> {
+        let before = self.route.get(self.next.checked_sub(1)?)?;
+        Some((*before, self.next_place()?))
+    }
+
     /// Whether every place of the route was come to, or it has none.
     #[must_use]
     pub fn is_done(&self) -> bool {
         self.next >= self.route.len()
     }
 
-    /// Takes the places of the route `me` has come to (BOT-4.4): within [`REACHED_ACROSS`]
+    /// Takes the places of the route `me` has come to (BOT-4.8): within [`REACHED_ACROSS`]
     /// across, and no more than a step above where it stands nor [`REACHED_HEIGHT`] below.
     pub fn advance(&mut self, me: &Body) {
         while let Some(point) = self.next_place() {
@@ -180,7 +243,7 @@ impl Walk {
         }
     }
 
-    /// The stride `me` makes toward the next place (BOT-4.4), `None` once every place
+    /// The stride `me` makes toward the next place (BOT-4.8), `None` once every place
     /// was come to: it waits under the place on a lift going up; it jumps for a ledge above a
     /// step within a jump's height and reach, or across a gap the graph leapt, letting the
     /// jump held for another place go first (BOT-4.7); waist deep it swims up to a place above.
@@ -188,33 +251,114 @@ impl Walk {
     pub fn stride(&mut self, me: &Body) -> Option<Stride> {
         let point = self.next_place()?;
         let (across, up) = apart(standing(me), point);
-        if up > JUMP_HEIGHT && across <= REACHED_ACROSS {
+        let swimming = me.waterlevel >= WAIST_DEEP;
+        if up > JUMP_HEIGHT && across <= REACHED_ACROSS && !swimming {
             return Some(Stride::Wait);
         }
         let ledge = up > STEP && up <= JUMP_HEIGHT && across <= JUMP_NEAR;
-        let gap = self
+        let before = self
             .next
             .checked_sub(1)
             .and_then(|before| self.route.get(before))
-            .is_some_and(|&from| apart(from, point).0 > GAP);
+            .copied();
+        // A gap the graph leapt is jumped from its near side, at a run (BOT-4.8).
+        let gap = before
+            .filter(|&from| apart(from, point).0 > GAP)
+            .map(|from| Gap::of(from, point, me));
+        if let Some(gap) = &gap
+            && !ledge
+            && let Some(back) = self.run_up(me, gap)
+        {
+            let [_, yaw] = angles_to(me.origin, back);
+            return Some(Stride::Run {
+                toward: back,
+                yaw,
+                leap: Leap::Run,
+                swim: Swim::Level,
+            });
+        }
+        let gap = gap.is_some_and(|gap| gap.along >= -REACHED_ACROSS);
         let leap = if ledge || gap {
             self.press_jump(me)
         } else {
             self.held = Held::Nothing;
             Leap::Run
         };
-        let swim = if me.waterlevel >= WAIST_DEEP && up > 0.0 {
-            Swim::Up
-        } else {
-            Swim::Level
+        let swim = match (swimming, up) {
+            (true, up) if up > 0.0 => Swim::Up,
+            (true, up) if up < 0.0 => Swim::Down,
+            _ => Swim::Level,
         };
-        let [_, yaw] = angles_to(me.origin, point);
+        // A place all but overhead is faced along the move to it from the place before, as a
+        // swimmer faces the rim it climbs out over (`CheckWaterJump` looks ahead of the view).
+        let heading = before
+            .filter(|&from| across <= REACHED_ACROSS && apart(from, point).0 > 0.0)
+            .unwrap_or(me.origin);
+        let [_, yaw] = angles_to(heading, point);
         Some(Stride::Run {
             toward: point,
-            yaw,
+            yaw: yaw + self.aside(me, swimming),
             leap,
             swim,
         })
+    }
+
+    /// How far aside a run turns (BOT-4.8): 0 while the walker moves; once it has been still on
+    /// the ground for [`STALL_STRIDES`] strides, [`SIDESTEP`] to one side for as many.
+    fn aside(&mut self, me: &Body, swimming: bool) -> f32 {
+        let still = has_flag(me, FL_ONGROUND)
+            && !swimming
+            && me.velocity[0].hypot(me.velocity[1]) < STALL_SPEED;
+        let (stall, turn) = match self.stall {
+            Stall::Aside { strides, side } => {
+                let stall = match strides.checked_sub(1) {
+                    Some(more @ 1..) => Stall::Aside {
+                        strides: more,
+                        side,
+                    },
+                    Some(0) | None => Stall::Still(0),
+                };
+                (stall, side.turn())
+            }
+            Stall::Still(strides) if still && strides.saturating_add(1) >= STALL_STRIDES => {
+                let side = self.aside;
+                self.aside = side.other();
+                (
+                    Stall::Aside {
+                        strides: STALL_STRIDES,
+                        side,
+                    },
+                    0.0,
+                )
+            }
+            Stall::Still(strides) if still => (Stall::Still(strides.saturating_add(1)), 0.0),
+            Stall::Still(_) => (Stall::Still(0), 0.0),
+        };
+        self.stall = stall;
+        turn
+    }
+
+    /// Where a walker short of speed at `gap` goes back to, to run up to it (BOT-4.8): on its
+    /// near side, within a step of its height, on the ground with nothing held, it goes back
+    /// [`RUN_UP`], then runs at it.
+    fn run_up(&mut self, me: &Body, gap: &Gap) -> Option<[f32; 3]> {
+        match self.held {
+            Held::RunUp(place) if place == self.next && gap.along > -RUN_UP => Some(gap.back),
+            Held::RunUp(_) => {
+                self.held = Held::Nothing;
+                None
+            }
+            Held::Nothing
+                if has_flag(me, FL_ONGROUND)
+                    && gap.rise.abs() <= STEP
+                    && gap.along >= -REACHED_ACROSS
+                    && gap.speed < LEAP_SPEED =>
+            {
+                self.held = Held::RunUp(self.next);
+                Some(gap.back)
+            }
+            Held::Nothing | Held::JumpFor(_) | Held::FlownFor(_) | Held::JumpBefore => None,
+        }
     }
 
     /// The jump toward the next place (BOT-4.7): pressed on the ground when nothing is held,
@@ -235,10 +379,40 @@ impl Walk {
                 Leap::Jump
             }
             Held::Nothing => Leap::Run,
-            Held::JumpFor(_) | Held::FlownFor(_) | Held::JumpBefore => {
+            Held::JumpFor(_) | Held::FlownFor(_) | Held::JumpBefore | Held::RunUp(_) => {
                 self.held = Held::Nothing;
                 Leap::Run
             }
+        }
+    }
+}
+
+/// A walker before a gap the graph leapt from `from` to the next place (BOT-4.8).
+struct Gap {
+    /// How far past `from` the walker is toward the place, across: below 0 short of it.
+    along: f32,
+    /// How fast it runs toward the place, across.
+    speed: f32,
+    /// How far above the walker's feet the near side is: about 0 while it stands on that side.
+    rise: f32,
+    /// Where it runs up from: [`RUN_UP`] back from `from`.
+    back: [f32; 3],
+}
+
+impl Gap {
+    fn of(from: [f32; 3], point: [f32; 3], me: &Body) -> Self {
+        let (across, _) = apart(from, point);
+        let way = [(point[0] - from[0]) / across, (point[1] - from[1]) / across];
+        let at = standing(me);
+        Self {
+            rise: from[2] - at[2],
+            along: (at[0] - from[0]) * way[0] + (at[1] - from[1]) * way[1],
+            speed: me.velocity[0] * way[0] + me.velocity[1] * way[1],
+            back: [
+                from[0] - way[0] * RUN_UP,
+                from[1] - way[1] * RUN_UP,
+                from[2],
+            ],
         }
     }
 }

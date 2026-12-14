@@ -137,6 +137,23 @@ impl Graph {
     /// one search, which ends once every place of `to` is reached.
     #[must_use]
     pub fn routes(&self, from: Place, to: &[Place]) -> Vec<Option<Route>> {
+        self.search(from, to, &[])
+    }
+
+    /// The shortest route from `from` to `to` that makes none of the moves of `avoid`, each a
+    /// place and the place it moves to (BOT-2.3, AGPLAY-4.8).
+    #[must_use]
+    pub fn route_avoiding(
+        &self,
+        from: Place,
+        to: Place,
+        avoid: &[(Place, Place)],
+    ) -> Option<Route> {
+        self.search(from, &[to], avoid).into_iter().next().flatten()
+    }
+
+    /// The shortest routes from `from` to each of `to`, by no move of `avoid`.
+    fn search(&self, from: Place, to: &[Place], avoid: &[(Place, Place)]) -> Vec<Option<Route>> {
         let count = self.places.len();
         let mut best = vec![f32::INFINITY; count];
         let mut came: Vec<Option<u32>> = vec![None; count];
@@ -157,6 +174,9 @@ impl Graph {
                 break;
             }
             for &(next, length) in self.moves.get(here).into_iter().flatten() {
+                if avoid.contains(&(Place(n), Place(next))) {
+                    continue;
+                }
                 let further = so_far + length;
                 let there = usize::try_from(next).unwrap_or(usize::MAX);
                 if let Some(slot) = best.get_mut(there)
@@ -382,6 +402,41 @@ mod tests {
 
     // spec BOT-2.3: the shortest route by length, not by moves; none against a move's way; one
     // search answers every place sought; of two as short, the one found first
+    // spec AGPLAY-4.8: a route makes none of the moves to avoid, going round where the graph
+    // allows, and is none where it does not
+    #[test]
+    fn a_route_goes_round_the_moves_avoided() {
+        let g = graph(
+            &[
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [20.0, 0.0, 0.0],
+                [10.0, 0.0, 100.0],
+            ],
+            &[(0, 1), (1, 2), (0, 3), (3, 2)],
+        );
+        let round = g
+            .route_avoiding(Place(0), Place(2), &[(Place(1), Place(2))])
+            .unwrap();
+        assert_eq!(
+            round.points(),
+            [[0.0, 0.0, 0.0], [10.0, 0.0, 100.0], [20.0, 0.0, 0.0]]
+        );
+        assert_eq!(
+            g.route_avoiding(Place(0), Place(2), &[(Place(2), Place(1))]),
+            g.route(Place(0), Place(2)),
+            "a move is avoided only in its own direction"
+        );
+        assert!(
+            g.route_avoiding(
+                Place(0),
+                Place(2),
+                &[(Place(1), Place(2)), (Place(3), Place(2))]
+            )
+            .is_none()
+        );
+    }
+
     #[test]
     fn the_shortest_routes() {
         // 0 -> 1 -> 2 is 20; 0 -> 2 straight is 30 but goes up a long way round (3).

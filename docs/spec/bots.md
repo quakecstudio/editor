@@ -129,20 +129,15 @@ opens them.
   or `item_artifact_envirosuit`), 60. Anything else, nothing.
 - **BOT-4.3** In coop, a bot that is more than 256 units from its nearest friend needs to go to
   that friend, 100, plus 1 for each unit past 256, so that it follows the player.
-- **BOT-4.4** A bot walks its route a place at a time: it moves toward the next place of its
-  route, and takes the one after once it is within 24 units of it across and at most 48 below it or 18,
-  a step, above it.
-  It jumps when the next place is more than 18 and at most 48 above it and within 64 across, or
-  when the move to it from the place before is more than 40 across, a leap over a gap; it waits when the next place is more than 48 above
-  it and within 24 across, as on a lift going up; it swims up when it is in water and the next
-  place is above it.
+- **BOT-4.4** **Withdrawn** 2026-12-14: a bot in water waited under a place it had to swim
+  up to, and jumped gaps from a standstill; replaced by BOT-4.8.
 - **BOT-4.5** An item a bot comes within 48 units of across, and 48 up or down, is passed over
   as a goal for ten seconds, so that one it cannot take, as a weapon it holds in coop, does
   not hold it there.
 - **BOT-4.6** An item a bot goes for and is stuck short of, when it has moved less than 32
   units in two seconds (BOT-4.1), is passed over as a goal for ten seconds, as one it reached
   is (BOT-4.5), so that one it cannot reach, as behind a window, does not hold it there.
-- **BOT-4.7** A bot's jump (BOT-4.4) is pressed for one place of its route at a time, and only
+- **BOT-4.7** A bot's jump (BOT-4.8) is pressed for one place of its route at a time, and only
   while `flags` has `FL_ONGROUND`, 512; it is held for that place in the air. It is let go when
   the place it jumps for changes, to the next place or to a new route, and when the bot lands
   short of the place, so a later stride presses it anew and a jump that fell short is jumped
@@ -150,12 +145,21 @@ opens them.
   jump, "`if ( !(self.flags & FL_JUMPRELEASED) ) return; // don't pogo stick`", and
   QuakeWorld's `JumpButton` not while it was held the command before (QW-10.7), so a jump held
   from one leap into the next is no jump.
-- **BOT-4.7** A bot holds its jump (BOT-4.4) only while `flags` has `FL_ONGROUND`, 512, and lets
-  it go in the air, so that the jump for one leap is not still held when it lands short of the
-  next: id's `PlayerJump` (`client.qc`) jumps only when the button was let go since the last jump,
-  "`if ( !(self.flags & FL_JUMPRELEASED) ) return; // don't pogo stick`", and QuakeWorld's
-  `JumpButton` not while it was held the command before (QW-10.7), so a jump held from one leap
-  into the next is no jump. The player an agent walks (AGPLAY-4.3) presses it so too.
+- **BOT-4.8** A bot walks its route a place at a time: it moves toward the next place of its
+  route, and takes the one after once it is within 24 units of it across and at most 48 below it
+  or 18, a step, above it. It jumps when the next place is more than 18 and at most 48 above it
+  and within 64 across. When the move to the next place from the place before is more than 40
+  across, a leap over a gap, it jumps once within 24 of the place before, across along the move,
+  or past it; there, on the ground within 18 of the height of the place before, with no jump held
+  and running slower than 200 units a second
+  toward the next place, it goes back 64 from the place before along the move and runs up from
+  there. Out of water it waits when the next place is more than 48 above it and within 24 across,
+  as on a lift going up; waist deep (`waterlevel` 2) or deeper it swims up toward a place above it
+  and down toward one below. A place within 24 across is faced along the move to it from the place
+  before, as a swimmer faces the rim it climbs out over (`CheckWaterJump` looks ahead of the
+  view, QW-10.11). Still on the ground and out of water, slower than 10 units a second for 4
+  strides in a row, it runs 45 degrees aside for 4 strides, to the left and the next time to the
+  right, as off a corner it is caught on.
 
 ## BOT-5 Aim
 
@@ -305,7 +309,7 @@ Hexen II's `FL_CLIENT` 8, `FL_MONSTER` 32, `SOLID_TRIGGER` 1 and `DEAD_NO` 0 are
   a Quake map read as Hexen II's, fails, and its bots would stand where they are (BOT-7.2). Its
   entities are the ones the world's spawn keeps (`World::inhibit`, BOT-2.1): Hexen II's by its
   own flags (H2-13.8), Quake's and QuakeWorld's by theirs.
-- **BOT-10.7** A bot measures where it stands against its graph (BOT-4.1 to BOT-4.4) from its
+- **BOT-10.7** A bot measures where it stands against its graph (BOT-4.1 to BOT-4.8) from its
   feet: its `absmin` height and the 1 `SV_LinkEdict` takes off it ("`ent->v.absmin[2] -= 1;`"),
   and 24 above them, where a Quake player's origin is and the graph's places are. A Hexen II
   player's box starts at its origin, "`setsize (self, '-16 -16 0', '16 16 56');`"

@@ -99,6 +99,9 @@ pub(crate) struct AgentPlay {
     sights: Option<view::Sights>,
     /// The cubes the player has been in on the level (AGPLAY-5.3).
     visited: view::Visited,
+    /// The moves of the graph walks were stuck on since one last arrived, which routes leave
+    /// out (AGPLAY-4.8): each the place come from and the place walked to.
+    avoided: Vec<([f32; 3], [f32; 3])>,
 }
 
 /// Whether the buttons a walk held are let go yet (AGPLAY-4.4): a walk that ends in a frame
@@ -129,6 +132,7 @@ impl AgentPlay {
     pub(crate) fn level_loaded(&mut self) {
         self.levels = self.levels.wrapping_add(1);
         self.visited.forget();
+        self.avoided.clear();
     }
 
     /// The bots' graph was made, of the map the level runs now: the sights are made of it

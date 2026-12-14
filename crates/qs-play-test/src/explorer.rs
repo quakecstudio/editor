@@ -27,6 +27,20 @@ const SHOT_FRAMES: u32 = 24;
 const MOST_SHOTS: usize = 40;
 /// The frames waited while a level loads.
 const LOAD_FRAMES: u32 = 36;
+/// The turns, pitch and yaw in degrees, a shot that missed tries next from where the foe is,
+/// around it in turn: a step of the angle a client sends (PHYS-9.6, H2-17.9) and a little, so
+/// each reaches the server as another step.
+const AIMS: [[f64; 2]; 9] = [
+    [1.5, 0.0],
+    [-1.5, 0.0],
+    [0.0, 1.5],
+    [0.0, -1.5],
+    [1.5, 1.5],
+    [1.5, -1.5],
+    [-1.5, 1.5],
+    [-1.5, -1.5],
+    [0.0, 0.0],
+];
 /// Mouse look, which a player who aims with the mouse holds down: without it the client
 /// drifts the pitch the explorer turns to back toward level while it stands (VIEW-2.2).
 const MOUSE_LOOK: &str = "+mlook";
@@ -115,6 +129,14 @@ impl Standing {
     }
 }
 
+/// Whether the level was played yet: one loading after it was is the next, the level's end
+/// even when the move that left it ended before the change was read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Level {
+    Awaited,
+    Played,
+}
+
 /// A level played to its end.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finished {
@@ -157,15 +179,19 @@ impl Explorer {
     /// errors of the commands.
     pub fn play(&mut self, play: &mut Play) -> Result<Finished, PlayError> {
         self.call(play, CONSOLE, json!({ "command": MOUSE_LOOK }))?;
+        let mut level = Level::Awaited;
         while self.moves < self.most_moves {
             let state = self.call(play, STATE, json!({ "radius": RADIUS }))?;
-            let end = match Standing::of(&state) {
-                Standing::Ended => End::Level,
-                Standing::Dead => return Err(PlayError::Died(state)),
-                Standing::Loading => {
+            let end = match (Standing::of(&state), level) {
+                (Standing::Ended, _) | (Standing::Loading, Level::Played) => End::Level,
+                (Standing::Dead, _) => return Err(PlayError::Died(state)),
+                (Standing::Loading, Level::Awaited) => {
                     End::of(&self.call(play, ACT, json!({ "frames": LOAD_FRAMES }))?)
                 }
-                Standing::Alive => self.step(play, &state)?,
+                (Standing::Alive, _) => {
+                    level = Level::Played;
+                    self.step(play, &state)?
+                }
             };
             if end == End::Level {
                 return Ok(Finished { moves: self.moves });
@@ -223,10 +249,15 @@ impl Explorer {
     }
 
     /// Shoots `foe`, in sight in `state`, until it dies, goes or is out of sight, turning to
-    /// face it before each shot.
+    /// face it before each shot: a shot that missed is tried next a step beside it ([`AIMS`]),
+    /// and once every aim missed the player walks toward it as it shoots.
     fn fight(&mut self, play: &mut Play, monster: u64, state: &Value) -> Result<End, PlayError> {
         let mut state = state.clone();
+        let mut aim = AIMS.iter().cycle();
+        let mut off = [0.0, 0.0];
+        let mut missed = 0_usize;
         for _ in 0..MOST_SHOTS {
+            let health = Self::entity(&state, monster).map(|entity| at(entity, "health").clone());
             let (Some(me), Some(it)) = (
                 vector(at(&state, "origin")),
                 Self::entity(&state, monster).and_then(|entity| vector(at(entity, "origin"))),
@@ -234,13 +265,20 @@ impl Explorer {
                 return Ok(End::Other);
             };
             let [dx, dy, dz] = [it[0] - me[0], it[1] - me[1], it[2] - me[2] - EYE];
-            let yaw = dy.atan2(dx).to_degrees();
-            let pitch = -dz.atan2(dx.hypot(dy)).to_degrees();
+            let yaw = dy.atan2(dx).to_degrees() + off[1];
+            let pitch = -dz.atan2(dx.hypot(dy)).to_degrees() + off[0];
+            // A foe every aim missed is too far for the angles a client sends: the player
+            // closes in on it as it shoots.
+            let buttons = if missed >= AIMS.len() {
+                &["attack", "forward"][..]
+            } else {
+                &["attack"][..]
+            };
             let shot = self.call(
                 play,
                 ACT,
                 json!({
-                    "buttons": ["attack"],
+                    "buttons": buttons,
                     "turn": { "to": [pitch, yaw] },
                     "frames": SHOT_FRAMES,
                     "until": [
@@ -262,6 +300,16 @@ impl Explorer {
             state = at(&shot, "state").clone();
             if !Self::foes(&state).contains(&monster) {
                 return Ok(End::Other);
+            }
+            // The answer lists the entities within its own radius, which a foe in sight may
+            // be beyond: the state is read again as far as the script reads it.
+            if Self::entity(&state, monster).is_none() {
+                state = self.call(play, STATE, json!({ "radius": RADIUS }))?;
+            }
+            // A shot that left the foe as it was missed: the next aims a step beside it.
+            if Self::entity(&state, monster).map(|entity| at(entity, "health").clone()) == health {
+                off = aim.next().copied().unwrap_or_default();
+                missed = missed.saturating_add(1);
             }
         }
         Ok(End::Other)
