@@ -246,11 +246,18 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
             static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             // The search path finds its folders by name from the root, so not through macOS's
-            // `/var` link.
-            let root = std::env::temp_dir()
-                .canonicalize()
-                .unwrap()
-                .join(format!("qs-game-agent-{}-{n}", std::process::id()));
+            // `/var` link. Windows' canonical form is a verbatim `\\?\` path, in which `/` does
+            // not separate, and the host joins the game directory and a demo's name with `/`
+            // as id's `sprintf ("%s/%s", com_gamedir, name)` does: the prefix is taken off.
+            let canonical = std::env::temp_dir().canonicalize().unwrap();
+            let root = PathBuf::from(
+                canonical
+                    .to_str()
+                    .unwrap()
+                    .strip_prefix(r"\\?\")
+                    .unwrap_or(canonical.to_str().unwrap()),
+            )
+            .join(format!("qs-game-agent-{}-{n}", std::process::id()));
             let _gone = std::fs::remove_dir_all(&root);
             let (folder, progs_name, definitions) = match game {
                 GameKind::Quake => ("id1", "progs.dat", Definitions::Quake),
