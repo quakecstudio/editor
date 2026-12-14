@@ -270,6 +270,47 @@ pub const HUD_ITEMS: [&str; 6] = [
     "sb_quad",
 ];
 
+/// `IT_AXE`, the weapon the bar draws no picture for.
+const IT_AXE: i32 = 4096;
+/// The name a reading gives the axe.
+const AXE: &str = "axe";
+
+/// What the status bar shows of the player (HUD-1.2, HUD-1.4, AGPLAY-2.4): the numbers it draws
+/// and the weapon, ammunition and items it marks, read as `Sbar_Draw` reads them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BarReading {
+    /// The health number, `STAT_HEALTH`.
+    pub health: i32,
+    /// The armour number: `STAT_ARMOR`, or 666 under the pentagram of protection.
+    pub armor: i32,
+    /// The ammunition number, `STAT_AMMO`, the active weapon's.
+    pub ammo: i32,
+    /// The active weapon, `STAT_ACTIVEWEAPON`, by the name of the picture the bar marks it
+    /// with (`shotgun`, `rlaunch`, Hipnotic's `laser`, Rogue's `r_lava`), `axe` for the axe;
+    /// `None` for a weapon the bar has no picture for.
+    pub weapon: Option<&'static str>,
+    /// The shells, nails, rockets and cells the inventory row counts.
+    pub ammo_counts: [i32; AMMO_KINDS_USIZE],
+    /// The items the bar draws, by their pictures' names: the keys, the powerups, the sigils
+    /// and the mission packs' own.
+    pub items: Vec<String>,
+}
+
+/// What the player's status bar shows of the player (AGPLAY-2.4), in the game's own bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlayerReading {
+    /// Quake's and QuakeWorld's bar.
+    Quake(BarReading),
+    /// Hexen II's.
+    Hexen2(Hexen2Reading),
+}
+
+/// [`AMMO_KINDS`] as a count of slots.
+const AMMO_KINDS_USIZE: usize = 4;
+/// The names a reading gives Hipnotic's weapons, by [`HIPNOTIC_WEAPON_BITS`]: the pictures'
+/// of its own two and the proximity gun, and the grenade launcher's plain one.
+const HIPNOTIC_WEAPON_NAMES: [&str; 4] = ["laser", "mjolnir", "rlaunch", "prox"];
+
 /// One thing to draw on the screen, in the bar's 320 by 200 coordinates (HUD-1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HudItem {
@@ -668,12 +709,88 @@ fn three(num: i32) -> [Option<u8>; THREE_COLUMNS] {
 }
 
 impl HudInput<'_> {
+    /// What the bar shows of the player (AGPLAY-2.4), the numbers [`Self::status_bar`] draws.
+    #[must_use]
+    pub fn reading(&self) -> BarReading {
+        let stats = self.stats;
+        let rogue = self.game.has(MissionPack::Rogue);
+        let hipnotic = self.game.has(MissionPack::Hipnotic);
+        let active = stats[stat::ACTIVEWEAPON];
+        let bit_of = |bit: u32| 1_i32.wrapping_shl(bit);
+        let plain = (0..)
+            .zip(HUD_WEAPONS)
+            .find(|(bit, _)| active == IT_SHOTGUN.wrapping_shl(*bit))
+            .map(|(_, name)| name);
+        let pack = if rogue && active >= RIT_LAVA_NAILGUN {
+            (0..)
+                .zip(ROGUE_WEAPONS)
+                .find(|(bit, _)| active == RIT_LAVA_NAILGUN.wrapping_shl(*bit))
+                .map(|(_, name)| name)
+        } else if hipnotic {
+            HIPNOTIC_WEAPON_BITS
+                .iter()
+                .zip(HIPNOTIC_WEAPON_NAMES)
+                .find(|(bit, _)| active == bit_of(**bit))
+                .map(|(_, name)| name)
+        } else {
+            None
+        };
+        let weapon = pack.or(plain).or_else(|| (active == IT_AXE).then_some(AXE));
+        let mut items = Vec::new();
+        for (bit, name) in (ITEM_FIRST_BIT..).zip(HUD_ITEMS) {
+            if self.items & bit_of(bit) != 0 {
+                items.push(name.to_owned());
+            }
+        }
+        let packs: &[(u32, &[&str; 2])] = match (hipnotic, rogue) {
+            (true, true) => &[
+                (HIPNOTIC_ITEM_FIRST_BIT, &HIPNOTIC_ITEMS),
+                (ROGUE_ITEM_FIRST_BIT, &ROGUE_ITEMS),
+            ],
+            (true, false) => &[(HIPNOTIC_ITEM_FIRST_BIT, &HIPNOTIC_ITEMS)],
+            (false, true) => &[(ROGUE_ITEM_FIRST_BIT, &ROGUE_ITEMS)],
+            (false, false) => &[],
+        };
+        for (first, names) in packs {
+            for (bit, name) in (*first..).zip(*names) {
+                if self.items & bit_of(bit) != 0 {
+                    items.push((*name).to_owned());
+                }
+            }
+        }
+        if !rogue {
+            for i in 0..SIGILS {
+                if self.items & bit_of(SIGIL_FIRST_BIT.saturating_add(i)) != 0 {
+                    items.push(format!("sb_sigil{}", i.saturating_add(1)));
+                }
+            }
+        }
+        BarReading {
+            health: stats[stat::HEALTH],
+            armor: if self.items & IT_INVULNERABILITY != 0 {
+                INVULNERABLE_ARMOR
+            } else {
+                stats[stat::ARMOR]
+            },
+            ammo: stats[stat::AMMO],
+            weapon,
+            ammo_counts: [
+                stats[stat::SHELLS],
+                stats[stat::NAILS],
+                stats[stat::ROCKETS],
+                stats[stat::CELLS],
+            ],
+            items,
+        }
+    }
+
     /// `Sbar_Draw` (HUD-1.1 to HUD-1.6) and the scoreboards it draws (HUD-2.1, HUD-2.2): the
     /// status bar's items, in drawing order; `screen_height` places the frag list's blocks.
     #[must_use]
     pub fn status_bar(&self, screen_height: i32) -> Vec<Placed> {
         let mut out = Vec::new();
         let stats = self.stats;
+        let reading = self.reading();
         if self.lines > HUD_SBAR_HEIGHT {
             self.inventory(&mut out);
             if self.maxclients != 1 {
@@ -700,13 +817,13 @@ impl HudInput<'_> {
                     &mut out,
                     ARMOR_X,
                     0,
-                    INVULNERABLE_ARMOR,
+                    reading.armor,
                     NUMBER_DIGITS,
                     NumberColor::Red,
                 );
                 Anchor::Bar.pic(&mut out, "disc", 0, 0);
             } else {
-                let armor = stats[stat::ARMOR];
+                let armor = reading.armor;
                 Anchor::Bar.number(
                     &mut out,
                     ARMOR_X,
@@ -730,7 +847,7 @@ impl HudInput<'_> {
                 }
             }
             self.face(&mut out);
-            let health = stats[stat::HEALTH];
+            let health = reading.health;
             Anchor::Bar.number(
                 &mut out,
                 HEALTH_X,
@@ -763,7 +880,7 @@ impl HudInput<'_> {
             if let Some((_, name)) = ammo_pic {
                 Anchor::Bar.pic(&mut out, name, AMMO_PIC_X, 0);
             }
-            let ammo = stats[stat::AMMO];
+            let ammo = reading.ammo;
             Anchor::Bar.number(
                 &mut out,
                 AMMO_X,
@@ -1521,8 +1638,8 @@ mod quakeworld;
 
 pub use self::hexen2::{
     Armor, BAR_BUMP_HEIGHT, BAR_TOP_HEIGHT, BAR_TOTAL_HEIGHT, BarOutcome, BarState, BarValues,
-    Hexen2Bar, Hexen2Screen, INVENTORY_SLOTS, InfoStrings, Inventory, Lasted, Printed, PuzzleNames,
-    Showing, Story, TextBreaks,
+    Hexen2Bar, Hexen2Reading, Hexen2Screen, INVENTORY_SLOTS, InfoStrings, Inventory, Lasted,
+    Printed, PuzzleNames, Showing, Story, TextBreaks,
 };
 pub use self::quakeworld::{
     Autocam, BarPlayer, Board, HudSwap, PingRequest, QuakeWorldBar, Rows, Sbar,

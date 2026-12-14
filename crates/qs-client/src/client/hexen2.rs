@@ -233,6 +233,11 @@ pub(super) const NO_MENUS: i32 = 1 << 1;
 /// The intermission the menu starts, "`mission pack, displayed before first map`" (H2-27.6).
 pub(super) const MENU_INTERMISSION: i32 = 12;
 
+/// The intermissions that end the game, `CL_SetupIntermission`'s "`6 + 386 to 8 + 386 for
+/// the finale`" (`gfx/end-1.lmp` to `gfx/end-3.lmp`), the bundle's own finale and the mission
+/// pack's end (`gfx/mpend.lmp`) (AGPLAY-2.3).
+pub(super) const FINALES: core::ops::RangeInclusive<i32> = 6..=10;
+
 /// The intermission the bundle shows for the first, "finale for the bundle (oem) version".
 const OEM_INTERMISSION: i32 = 9;
 

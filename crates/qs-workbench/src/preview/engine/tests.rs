@@ -22,8 +22,9 @@ use serde_json::{Value, json};
 
 use super::{
     BotSkillParam, ENGINE_CONSOLE, ENGINE_INSPECT, ENGINE_SCREENSHOT, EngineInspectParams,
-    GAME_ACT, GAME_ADD_BOT, GAME_REMOVE_BOT, GameAddBotParams, GameRemoveBotParams, Inspected,
-    NO_ROOM_REMEDY, ShotSize, console_output, next_screenshot_path, register_engine, screenshot_to,
+    GAME_ACT, GAME_ADD_BOT, GAME_REMOVE_BOT, GAME_STATE, GameAddBotParams, GameRemoveBotParams,
+    Inspected, NO_ROOM_REMEDY, ShotSize, console_output, next_screenshot_path, register_engine,
+    screenshot_to,
 };
 use crate::ids::Edict;
 use crate::preview::{HasPreview, Preview, PreviewConfig, PreviewError, register_preview};
@@ -244,8 +245,9 @@ impl HasPreview for Context {
     }
 }
 
-// spec AGPLAY-1.9: game.act, as every engine command, runs through the registry and needs a
-// running game (P4-03); a screenshot with no path needs a project to put it in
+// spec AGPLAY-1.9, AGPLAY-2.7: game.act and game.state, as every engine command, run through
+// the registry and need a running game (P4-03); a screenshot with no path needs a project to
+// put it in
 #[test]
 fn the_engine_commands_need_a_running_game() {
     let mut registry = Registry::new();
@@ -268,6 +270,7 @@ fn the_engine_commands_need_a_running_game() {
         (GAME_ADD_BOT, json!({ "skill": "hard", "name": "Moss" })),
         (GAME_REMOVE_BOT, json!({})),
         (GAME_ACT, json!({ "buttons": ["forward"], "frames": 10 })),
+        (GAME_STATE, json!({ "radius": 512 })),
     ] {
         let error = session.execute(id, params).unwrap_err();
         assert!(

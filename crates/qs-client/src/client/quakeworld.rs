@@ -45,9 +45,9 @@ use qs_sim::{ParseRules, next_line, tokenize};
 
 use super::{
     BaselineForm, CLIENT_BEAM_MODELS, CONSOLE_MARK, Client, DIVIDER_LENGTH, DIVIDER_MIDDLE, Event,
-    GameState, INTERMISSION_FINALE, INTERMISSION_LEVEL_END, ParseError, SHORT_BITS,
+    GameState, INTERMISSION_FINALE, INTERMISSION_LEVEL_END, ModelIndex, ParseError, SHORT_BITS,
     SOUND_ATTENUATION_STEP, SOUND_CHANNEL_MASK, SOUND_CHANNEL_SHIFT, SOUND_VOLUME_FULL, Score,
-    SoundRef, SoundStart, stat,
+    SentEntity, SoundRef, SoundStart, stat,
 };
 use crate::entity::Baseline;
 use crate::hud::{Board, NET_GRAPH_SIZE};
@@ -585,6 +585,29 @@ pub struct QuakeWorld {
 }
 
 impl QuakeWorld {
+    /// The players and the entities of the packet last read (AGPLAY-2.6): each player of
+    /// `cl.frames[cl.parsecount]` whose state that packet held, numbered from 1, and its packet
+    /// entities.
+    pub(in crate::client) fn sent_entities(&self) -> Vec<SentEntity> {
+        let Some(frame) = self.frame(self.parsecount) else {
+            return Vec::new();
+        };
+        let players = (1..)
+            .zip(&frame.playerstate)
+            .filter(|(_, state)| state.messagenum == self.parsecount && state.modelindex != 0)
+            .map(|(number, state)| SentEntity {
+                number,
+                origin: state.origin,
+                model: ModelIndex::new(state.modelindex),
+            });
+        let entities = frame.packet_entities.iter().map(|state| SentEntity {
+            number: state.number,
+            origin: state.origin,
+            model: ModelIndex::new(state.modelindex),
+        });
+        players.chain(entities).collect()
+    }
+
     /// A client that has read nothing, for a map whose `checksum2` is `map_check`, with
     /// `qport` its `cls.qport` (QW-21.1).
     fn new(map_check: u32, qport: u16) -> Self {

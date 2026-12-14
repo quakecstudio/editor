@@ -70,6 +70,7 @@ GAME_TYPES = {
     ("qs-client", "ViewGame"): "look",
     ("qs-client", "ConsoleFont"): "look",
     ("qs-client", "BarLayout"): "look",
+    ("qs-client", "PlayerReading"): "look",
     ("qs-client", "MissionPacks"): "look",
     ("qs-client", "MissionPack"): "look",
     ("qs-client", "StyleRates"): "look",

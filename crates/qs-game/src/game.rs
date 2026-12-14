@@ -46,7 +46,7 @@ use debug::{Breakpoint, Loading, Snapshot, Step, Stopped};
 const SCREEN_CENTRE: f32 = 0.5;
 
 /// The commands the game accepts.
-const COMMANDS: [&str; 19] = [
+const COMMANDS: [&str; 20] = [
     "reload",
     "breakpoint/set",
     "breakpoint/clear",
@@ -66,6 +66,7 @@ const COMMANDS: [&str; 19] = [
     "map/swap",
     "input",
     "advance",
+    "state",
 ];
 
 /// `player/spawn_at`'s `room` that looks for room for the player (BRIDGE-4.19).
@@ -1614,6 +1615,12 @@ impl Host for Game {
         }
         if method == "map/swap" && self.screen.draws() {
             return self.ask_swap(id, params);
+        }
+        if method == "state" {
+            return match self.ask_state(id, params) {
+                Ok(()) => Answer::Later,
+                Err(error) => Answer::Now(Err(error)),
+            };
         }
         if method == "advance" {
             return match self.ask_advance(id, params) {

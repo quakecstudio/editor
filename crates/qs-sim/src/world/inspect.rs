@@ -6,10 +6,12 @@
 use qc_edict::EdictNumber;
 use qc_progs::{Def, Progs};
 use qc_types::{DefType, EntityRef, Etype, Slot};
+use qc_vm::convert::float_to_int;
 
 use super::World;
 use super::save::known;
 use super::state::{RawState, State, read_globals, read_state, typed_value};
+use crate::builtins::FL_ONGROUND;
 use crate::messages::ServerCounts;
 use crate::offsets::{FieldOffset, GlobalOffset};
 
@@ -47,6 +49,13 @@ impl World {
     pub fn in_use(&self, n: usize) -> bool {
         let edicts = self.machine.edicts();
         n < edicts.num_edicts() && edicts.is_free(EdictNumber::new(n)) == Some(false)
+    }
+
+    /// Whether edict `n` stands on the ground: `FL_ONGROUND` in its `flags`, which the
+    /// movement sets and clears (AGPLAY-2.5).
+    #[must_use]
+    pub fn on_ground(&self, n: usize) -> bool {
+        float_to_int(self.field(n, "flags").as_f32()) & FL_ONGROUND != 0
     }
 
     /// What the last server frame gave QuakeSpasm's developer statistics (VIEW-7.11).

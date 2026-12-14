@@ -63,7 +63,7 @@ use crate::devstats::{DevStat, DevStats};
 use crate::entity::{Baseline, Entity};
 use crate::hud::{
     CenterMode, CenterPrint, CenterWrap, HUD_GAME_DEATHMATCH, HudInput, HudItem, Layout, Placed,
-    Sbar,
+    PlayerReading, Sbar,
 };
 use crate::message::Reader;
 use crate::models::{FrameInfo, ModelInfo, ModelKind, Models, Random, flags};
@@ -208,6 +208,27 @@ const SOUND_CHANNEL_MASK: i32 = (1 << SOUND_CHANNEL_SHIFT) - 1;
 const PARTICLE_DIRECTION_STEP: f64 = 1.0 / 16.0;
 /// The count byte that means an explosion, `if (msgcount == 255) count = 1024;`.
 const PARTICLE_EXPLOSION_MARKER: i32 = 255;
+/// An entity a message sent the client (AGPLAY-2.6).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SentEntity {
+    /// Its number, the edict's on the server.
+    pub number: usize,
+    /// Where the message put it.
+    pub origin: [f32; 3],
+    /// Its model ([`Client::model_name`]).
+    pub model: ModelIndex,
+}
+
+/// Which intermission `cl.intermission` shows (AGPLAY-2.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntermissionKind {
+    /// A level's end: Quake's `svc_intermission`, and Hexen II's screens but its finales.
+    LevelEnd,
+    /// The game's end: Quake's `svc_finale` and `svc_cutscene`, and Hexen II's intermissions
+    /// 6 to 10, its end screens, the bundle's finale and the mission pack's end.
+    Finale,
+}
+
 /// `cl.intermission` for `svc_intermission`, the level's end.
 const INTERMISSION_LEVEL_END: i32 = 1;
 /// `cl.intermission` for `svc_finale` (CLIENT-1.4).
@@ -1338,6 +1359,62 @@ impl Client {
         })
     }
 
+    /// The entities the latest message sent the client, with a model (AGPLAY-2.6): Quake's and
+    /// Hexen II's updated by it, the world left out, and QuakeWorld's players and packet
+    /// entities of the packet last read.
+    #[must_use]
+    pub fn sent_entities(&self) -> Vec<SentEntity> {
+        match &self.state {
+            GameState::QuakeWorld(quake_world) => quake_world.sent_entities(),
+            GameState::Quake | GameState::Hexen2(_) => (0..)
+                .zip(&self.entities)
+                .skip(1)
+                .filter(|(_, entity)| {
+                    entity.model != 0 && entity.msgtime.to_bits() == self.mtime[0].to_bits()
+                })
+                .map(|(number, entity)| SentEntity {
+                    number,
+                    origin: entity.msg_origins[0],
+                    model: ModelIndex::new(entity.model),
+                })
+                .collect(),
+        }
+    }
+
+    /// What Quake's status bar reads, with `lines` of it shown.
+    fn bar_input(&self, lines: i32) -> HudInput<'_> {
+        HudInput {
+            time: self.time,
+            items: self.items,
+            item_gettime: &self.item_gettime,
+            stats: &self.stats,
+            faceanimtime: self.view.faceanimtime,
+            maxclients: self.maxclients,
+            gametype: self.gametype,
+            scores: &self.scores,
+            viewentity: self.viewentity,
+            levelname: &self.levelname,
+            intermission: self.intermission,
+            completed_time: self.completed_time,
+            showscores: self.showscores,
+            lines,
+            game: self.game,
+            teamplay: self.teamplay,
+        }
+    }
+
+    /// What the status bar shows of the player (AGPLAY-2.4): Hexen II's top bar's numbers, or
+    /// Quake's and QuakeWorld's, which read the same stats.
+    #[must_use]
+    pub fn reading(&self) -> PlayerReading {
+        match &self.state {
+            GameState::Hexen2(hexen2) => PlayerReading::Hexen2(hexen2.bar_reading()),
+            GameState::Quake | GameState::QuakeWorld(_) => {
+                PlayerReading::Quake(self.bar_input(0).reading())
+            }
+        }
+    }
+
     /// The status bar, the overlays and the centre print for this frame (HUD-1 to HUD-6),
     /// laid out on `screen`, the 2D layer's width and height in pixels it is drawn on, as
     /// `SCR_UpdateScreen` picks them by the intermission and whether `dest`, where the keys
@@ -1366,24 +1443,7 @@ impl Client {
             None if self.gametype == HUD_GAME_DEATHMATCH => BarLayout::Across,
             None => BarLayout::Centred,
         };
-        let input = HudInput {
-            time: self.time,
-            items: self.items,
-            item_gettime: &self.item_gettime,
-            stats: &self.stats,
-            faceanimtime: self.view.faceanimtime,
-            maxclients: self.maxclients,
-            gametype: self.gametype,
-            scores: &self.scores,
-            viewentity: self.viewentity,
-            levelname: &self.levelname,
-            intermission: self.intermission,
-            completed_time: self.completed_time,
-            showscores: self.showscores,
-            lines: view_size.bar_lines(),
-            game: self.game,
-            teamplay: self.teamplay,
-        };
+        let input = self.bar_input(view_size.bar_lines());
         let center = || {
             self.center.place(
                 (self.time, self.center_mode()),
@@ -1664,6 +1724,21 @@ impl Client {
     #[must_use]
     pub const fn intermission(&self) -> i32 {
         self.intermission
+    }
+
+    /// Which intermission shows, `None` while the level plays (AGPLAY-2.3).
+    #[must_use]
+    pub fn intermission_kind(&self) -> Option<IntermissionKind> {
+        match (&self.state, self.intermission) {
+            (_, 0) => None,
+            (GameState::Hexen2(_), number) if hexen2::FINALES.contains(&number) => {
+                Some(IntermissionKind::Finale)
+            }
+            (GameState::Hexen2(_), _) | (_, INTERMISSION_LEVEL_END) => {
+                Some(IntermissionKind::LevelEnd)
+            }
+            (GameState::Quake | GameState::QuakeWorld(_), _) => Some(IntermissionKind::Finale),
+        }
     }
 
     /// `cl.completed_time`.

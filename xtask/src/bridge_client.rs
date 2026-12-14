@@ -140,7 +140,7 @@ pub(crate) fn socket_path() -> PathBuf {
     }
 }
 
-/// BRIDGE-2.12: the commands a headless host offers, and those it leaves out.
+/// BRIDGE-2.14: the commands a headless host offers, and those it leaves out.
 fn capabilities(client: &Client) -> Result<(), String> {
     for command in [
         "pause",
@@ -157,6 +157,7 @@ fn capabilities(client: &Client) -> Result<(), String> {
         "screenshot",
         "input",
         "advance",
+        "state",
     ] {
         expect(
             client.offers(command),
@@ -698,7 +699,7 @@ fn console_moves_the_player(client: &mut Client) -> Result<(), String> {
 
 /// AGPLAY-1.2, AGPLAY-1.5, AGPLAY-1.6: `forward` held through `input` moves the player in an
 /// `advance` of [`WALK_FRAMES`], which is answered once they ran, and with no button held the
-/// player stands.
+/// player stands; then `state` reads the player where it stands (AGPLAY-2.1).
 fn input_and_advance_move_the_player(client: &mut Client) -> Result<(), String> {
     let walk = |client: &mut Client, buttons: Vec<PlayerButton>| -> Result<f64, String> {
         let before = player_origin(client)?;
@@ -729,6 +730,17 @@ fn input_and_advance_move_the_player(client: &mut Client) -> Result<(), String> 
     }
     let walked = walk(client, vec![PlayerButton::Forward])?;
     walk(client, Vec::new())?;
+    // AGPLAY-2.1, AGPLAY-2.5: the digest's origin is the player's on the server.
+    let digest = client.state(None).map_err(|e| format!("state: {e}"))?;
+    let origin = player_origin(client)?;
+    let read: Option<Vec<f64>> = digest
+        .get("origin")
+        .and_then(Value::as_array)
+        .map(|axes| axes.iter().filter_map(Value::as_f64).collect());
+    expect(
+        text(&digest, "player") == "alive" && read.as_deref() == Some(origin.as_slice()),
+        "state reads the player alive where the server has it",
+    )?;
     client.resume().map_err(|e| format!("resume: {e}"))?;
     expect(standing < 1.0, "with no button held the player stands")?;
     expect(

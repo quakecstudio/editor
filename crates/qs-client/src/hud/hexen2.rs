@@ -132,6 +132,63 @@ pub struct BarValues {
     pub counts: [f32; INVENTORY_SLOTS],
 }
 
+/// What Hexen II's bar shows of the player (H2-23.2, AGPLAY-2.4): the numbers its top bar
+/// draws.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hexen2Reading {
+    /// `cl_playerclass.integer`, from 1.
+    pub class: i32,
+    /// The health number, -99 at the least.
+    pub health: i32,
+    /// The armour class, `CalcAC`'s.
+    pub armor_class: i32,
+    /// The blue and the green mana.
+    pub mana: [i32; 2],
+    /// The player's level.
+    pub level: i32,
+    /// Each artifact's count, `cnt_torch` to `cnt_invincibility`.
+    pub counts: [i32; INVENTORY_SLOTS],
+}
+
+/// The artifacts' names, `cnt_torch` to `cnt_invincibility` without `cnt_`, in the order of
+/// `svc_update_inv`'s fields (H2-18.10).
+const ARTIFACT_NAMES: [&str; INVENTORY_SLOTS] = [
+    "torch",
+    "h_boost",
+    "sh_boost",
+    "mana_boost",
+    "teleport",
+    "tome",
+    "summon",
+    "invisibility",
+    "glyph",
+    "haste",
+    "blast",
+    "polymorph",
+    "flight",
+    "cubeofforce",
+    "invincibility",
+];
+
+impl Hexen2Reading {
+    /// The class's name as the lower bar writes it, `None` for a number outside 1 to 5.
+    #[must_use]
+    pub fn class_name(&self) -> Option<&'static str> {
+        usize::try_from(self.class.saturating_sub(1))
+            .ok()
+            .and_then(|i| CLASS_NAMES.get(i))
+            .copied()
+    }
+
+    /// Each artifact the player carries, by name, with its count.
+    pub fn inventory(&self) -> impl Iterator<Item = (&'static str, i32)> + '_ {
+        ARTIFACT_NAMES
+            .into_iter()
+            .zip(self.counts)
+            .filter(|&(_, count)| count > 0)
+    }
+}
+
 /// The four armour pieces' points.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Armor {
@@ -336,6 +393,24 @@ impl Drawn {
 }
 
 impl BarValues {
+    /// What the top bar shows for `class` with the mission pack or without
+    /// ([`Hexen2Reading`]).
+    #[must_use]
+    pub fn reading(&self, class: i32, mission_pack: MissionPack) -> Hexen2Reading {
+        Hexen2Reading {
+            class,
+            health: if self.health < int_to_float(LEAST_HEALTH) {
+                LEAST_HEALTH
+            } else {
+                float_to_int(self.health)
+            },
+            armor_class: self.armor_class(class, mission_pack),
+            mana: [self.mana(self.bluemana), self.mana(self.greenmana)],
+            level: float_to_int(self.level),
+            counts: self.counts.map(float_to_int),
+        }
+    }
+
     /// `CalcAC` for `class`, `cl_playerclass.integer`: each piece's class bonus and its points
     /// over 5, added in float and cut to an `int` each time; a class outside 1 to 5 the
     /// Crusader's, "`playerClass = 1; // Default to paladin`".
@@ -511,12 +586,8 @@ impl Hexen2Bar<'_> {
                 out.pic([x, MANA_COVER_Y], format!("gfx/{vial}manacov.lmp"));
             }
         }
-        let health = if v.health < int_to_float(LEAST_HEALTH) {
-            LEAST_HEALTH
-        } else {
-            float_to_int(v.health)
-        };
-        out.num(HEALTH_NUM, health, HEALTH_DIGITS);
+        let reading = v.reading(self.class, self.mission_pack);
+        out.num(HEALTH_NUM, reading.health, HEALTH_DIGITS);
         state.set_chain(v.health, v.max_health, (Chain::Eased, self.frametime));
         let chain = float_to_int(state.chain());
         let links = CHAIN_LEFT.saturating_add(chain & CHAIN_LINK_MASK);
@@ -525,8 +596,7 @@ impl Hexen2Bar<'_> {
         for (path, at) in CHAIN_COVERS {
             out.pic(at, path);
         }
-        let armor_class = v.armor_class(self.class, self.mission_pack);
-        out.num(ARMOR_CLASS_NUM, armor_class, ARMOR_CLASS_DIGITS);
+        out.num(ARMOR_CLASS_NUM, reading.armor_class, ARMOR_CLASS_DIGITS);
         if state.height() > BAR_TOP_HEIGHT {
             self.lower_bar(&mut out);
         }

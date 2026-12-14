@@ -20,6 +20,7 @@ use qs_client::{Client, Models};
 
 use super::Bridge;
 use crate::game::Game;
+use crate::game::tests::game_with;
 
 struct Fake;
 
@@ -159,7 +160,7 @@ fn the_bridge_closes_with_the_client() {
     assert!(!bridge.poll(&mut Fake));
 }
 
-// spec BRIDGE-2.13: initialize with another major closes the connection
+// spec BRIDGE-2.15: initialize with another major closes the connection
 #[test]
 fn another_major_closes_the_bridge() {
     let (mut bridge, mut client) = pair();
@@ -343,4 +344,29 @@ fn a_quake_world_model_not_found_stops_the_host_as_quakes() {
         while let Ok(Some(_)) = read_frame(&mut reader) {}
     });
     assert!(initialized.serve(&mut game, &client).unwrap());
+}
+
+// spec AGPLAY-2.1: `state` is answered as the bridge is served, once the player's client has
+// read the frame's messages, with the digest read from it
+#[test]
+fn state_is_answered_when_the_bridge_is_served() {
+    let (mut game, _session) = game_with("");
+    let client = Client::new(qs_client::MissionPacks::Standard);
+    let (mut bridge, mut ide) = pair();
+    send(
+        &mut ide,
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                 "params": { "protocolVersion": "1.6", "client": { "name": "t" } } }),
+    );
+    bridge.handle_next(&mut game);
+    assert_eq!(receive(&ide)["id"], 1);
+    send(
+        &mut ide,
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "state", "params": { "radius": 64 } }),
+    );
+    bridge.handle_next(&mut game);
+    assert!(bridge.serve(&mut game, &client).unwrap());
+    let answer = receive(&ide);
+    assert_eq!(answer["id"], 2);
+    assert_eq!(answer["result"]["level"]["map"], game.world().map());
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://quakecstudio.com/spec/bridge-schema/advance.result.json",
-  "title": "advance response result (AGPLAY-1)",
+  "title": "advance response result (AGPLAY-1, AGPLAY-2)",
   "type": "object",
   "properties": {
     "frames": {
@@ -20,11 +20,16 @@
     },
     "time": {
       "type": "number"
+    },
+    "state": {
+      "description": "The state digest after the last frame (AGPLAY-2.2)",
+      "$ref": "https://quakecstudio.com/spec/bridge-schema/state.result.json"
     }
   },
   "required": [
     "frames",
     "end",
-    "time"
+    "time",
+    "state"
   ]
 }

@@ -222,6 +222,7 @@ impl Bridge {
             return Ok(self.open && !game.stopped());
         }
         let open = self.poll(game);
+        game.answer_play(client);
         for (id, outcome) in game.take_responses() {
             self.respond(id, outcome);
         }

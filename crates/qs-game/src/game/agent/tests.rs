@@ -13,12 +13,13 @@ use qs_bridge::{
     Answer, ErrorCode, Host as _, Id, MOST_ADVANCE_FRAMES, Message, RpcError, Session, ViewTurn,
     check_schema,
 };
+use qs_client::{Client, MissionPacks};
 use qs_sim::ClientCommand;
 use qs_sim::input::Button;
 use serde_json::{Value, json};
 
-use crate::game::Game;
 use crate::game::tests::{CRATE, float_field, game_with};
+use crate::game::{Game, Server};
 
 /// `method` with `params` through the session, answered now; a result is checked against its
 /// schema.
@@ -44,8 +45,10 @@ fn advance(game: &mut Game, id: i64, frames: u32) -> Answer {
     game.call(&Id::Number(id), "advance", &json!({ "frames": frames }))
 }
 
-/// The answer to request `id` among the responses `game` made later.
+/// The answer to request `id` among the responses `game` made later, the digest read from a
+/// client that has read nothing (AGPLAY-2.2).
 fn answered(game: &mut Game, id: i64) -> Option<Value> {
+    game.answer_play(&Client::new(MissionPacks::Standard));
     game.take_responses()
         .into_iter()
         .find(|(answered, _)| *answered == Id::Number(id))
@@ -325,4 +328,54 @@ fn an_edit_held_while_paused_applies_when_an_advance_starts() {
         "applied before the first frame"
     );
     assert!(game.paused(), "still paused");
+}
+
+// spec AGPLAY-2.1: `state` takes a radius above 0, refusing another at once; a good one is
+// answered once the client has read the frame's messages, checked against its schema
+#[test]
+fn state_takes_a_radius_above_zero_and_answers_later() {
+    let (mut game, _session) = game_with("");
+    for radius in [json!(0), json!(-5), json!("far"), json!(true)] {
+        let Answer::Now(Err(refused)) =
+            game.call(&Id::Number(1), "state", &json!({ "radius": radius }))
+        else {
+            panic!("radius {radius} is refused at once");
+        };
+        assert_eq!(refused.code, ErrorCode::InvalidParams);
+    }
+    for params in [json!({}), json!({ "radius": 64.5 })] {
+        assert!(matches!(
+            game.call(&Id::Number(2), "state", &params),
+            Answer::Later
+        ));
+        let state = answered(&mut game, 2).unwrap();
+        check_schema("state.result", &state).unwrap();
+        assert_eq!(state["level"]["map"], game.world().map());
+        assert!(answered(&mut game, 2).is_none(), "answered once");
+    }
+}
+
+// spec AGPLAY-2.3: with no level running the digest says so and nothing more
+#[test]
+fn with_no_level_the_digest_says_no_level() {
+    let (mut game, _session) = game_with("");
+    game.server = Server::Inactive;
+    assert!(matches!(
+        game.call(&Id::Number(3), "state", &json!({})),
+        Answer::Later
+    ));
+    let state = answered(&mut game, 3).unwrap();
+    check_schema("state.result", &state).unwrap();
+    assert_eq!(state, json!({ "level": null, "player": "no_level" }));
+}
+
+// spec AGPLAY-2.2: an advance's answer holds the digest after its last frame
+#[test]
+fn an_advance_answers_with_the_digest() {
+    let (mut game, _session) = game_with("");
+    assert!(matches!(advance(&mut game, 5, 1), Answer::Later));
+    game.frame(1.0 / 72.0);
+    let ended = answered(&mut game, 5).unwrap();
+    check_schema("advance.result", &ended).unwrap();
+    assert_eq!(ended["state"]["level"]["time"], ended["time"]);
 }

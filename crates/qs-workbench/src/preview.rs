@@ -1188,7 +1188,7 @@ impl Preview {
     }
 
     /// Plays the game as its player (AGPLAY-1.9): sends `input`, then `advance` of `frames`,
-    /// and answers `advance`'s answer. `advance` pauses a running game, which stays paused
+    /// and answers `advance`'s answer, the state digest in it (AGPLAY-2.7). `advance` pauses a running game, which stays paused
     /// until [`Self::resume`]; the play state follows the host's `state/changed` events, read
     /// by [`Self::poll`], as a stop at a breakpoint under the frames is one of them.
     ///
@@ -1202,6 +1202,16 @@ impl Preview {
         // L-147: what the toolbar said of the last action is not this one's.
         self.status = None;
         Ok(answer)
+    }
+
+    /// The running game's state digest (AGPLAY-2.7), the entities within `radius` of the
+    /// player, the host's own radius when `None`.
+    ///
+    /// # Errors
+    ///
+    /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
+    pub fn game_state(&mut self, radius: Option<f64>) -> Result<Value, PreviewError> {
+        Ok(self.live_client()?.state(radius)?)
     }
 
     /// Starts the map again, as id's console command `restart` does.

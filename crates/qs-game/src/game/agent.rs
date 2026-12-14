@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! An agent's play of the running game (`docs/spec/agent-play.md`, AGPLAY-1): `input` holds and
-//! releases the player's buttons as their keys' `+` and `-` commands do and turns the view, and
-//! `advance` runs whole host frames on a stopped clock.
+//! An agent's play of the running game (`docs/spec/agent-play.md`, AGPLAY-1, AGPLAY-2):
+//! `input` holds and releases the player's buttons as their keys' `+` and `-` commands do and
+//! turns the view, `advance` runs whole host frames on a stopped clock, and `state` and each
+//! `advance` answer with the state digest.
 //!
-//! Implements AGPLAY-1.
+//! Implements AGPLAY-1 and AGPLAY-2.
 
 use std::collections::BTreeSet;
 
@@ -12,6 +13,7 @@ use qc_progs::Game as GameKind;
 use qs_bridge::{
     ErrorCode, Id, MOST_ADVANCE_FRAMES, PlayerButton, PlayerInput, RpcError, ViewTurn,
 };
+use qs_client::Client;
 use serde_json::{Value, json};
 
 use super::{Game, Reason, Server, State};
@@ -48,13 +50,32 @@ pub(crate) struct Advance {
     ran: u32,
 }
 
-/// What the agent asked of the player: the buttons it holds, the turn the next move makes and
-/// the `advance` running.
+/// A request answered with the state digest once the client has read the frame's messages
+/// (AGPLAY-2.1, AGPLAY-2.2).
+#[derive(Clone, Debug)]
+enum Waiting {
+    /// `state`, listing the entities within `radius`.
+    State { id: Id, radius: f64 },
+    /// An `advance` that ended, with its answer but the digest.
+    Advance { id: Id, ended: Value },
+}
+
+impl Waiting {
+    const fn id(&self) -> &Id {
+        match self {
+            Self::State { id, .. } | Self::Advance { id, .. } => id,
+        }
+    }
+}
+
+/// What the agent asked of the player: the buttons it holds, the turn the next move makes, the
+/// `advance` running and the requests waiting for the digest.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AgentPlay {
     held: BTreeSet<PlayerButton>,
     turn: Option<ViewTurn>,
     advance: Option<Advance>,
+    waiting: Vec<Waiting>,
 }
 
 impl Game {
@@ -207,19 +228,75 @@ impl Game {
         self.end_advance(end);
     }
 
-    /// Answers the running `advance` as ended by `end`, with the frames it ran.
+    /// Ends the running `advance` as `end`, with the frames it ran; it is answered with the
+    /// digest once the client has read the frame's messages (AGPLAY-2.2).
     pub(super) fn end_advance(&mut self, end: AdvanceEnd) {
         let Some(advance) = self.agent.advance.take() else {
             return;
         };
-        let result = json!({
+        let ended = json!({
             "frames": advance.ran,
             "end": end.name(),
             "time": self.world.time(),
         });
-        self.responses.push((advance.id, Ok(result)));
+        self.agent.waiting.push(Waiting::Advance {
+            id: advance.id,
+            ended,
+        });
+    }
+
+    /// `state` (AGPLAY-2.1): answered with the digest once the client has read the frame's
+    /// messages, listing the entities within `radius`, [`digest::DEFAULT_RADIUS`] when absent.
+    pub(super) fn ask_state(&mut self, id: &Id, params: &Value) -> Result<(), RpcError> {
+        let radius = match params.get("radius") {
+            None | Some(Value::Null) => digest::DEFAULT_RADIUS,
+            Some(radius) => radius
+                .as_f64()
+                .filter(|r| r.is_finite() && *r > 0.0)
+                .ok_or_else(|| {
+                    RpcError::new(ErrorCode::InvalidParams, "radius is a number above 0")
+                })?,
+        };
+        self.agent.waiting.push(Waiting::State {
+            id: id.clone(),
+            radius,
+        });
+        Ok(())
+    }
+
+    /// Answers the requests waiting for the digest (AGPLAY-2.1, AGPLAY-2.2), `client` having
+    /// read the last frame's messages: the hosts call it as the bridge is served.
+    pub(crate) fn answer_play(&mut self, client: &Client) {
+        if self.agent.waiting.is_empty() {
+            return;
+        }
+        let waiting = core::mem::take(&mut self.agent.waiting);
+        let answered = self.with_progs(|game, progs| {
+            waiting
+                .iter()
+                .map(|waiting| match waiting {
+                    Waiting::State { radius, .. } => game.digest(progs, client, *radius),
+                    Waiting::Advance { ended, .. } => {
+                        let mut ended = ended.clone();
+                        let state = game.digest(progs, client, digest::DEFAULT_RADIUS);
+                        if let Some(ended) = ended.as_object_mut() {
+                            ended.insert("state".to_owned(), state);
+                        }
+                        ended
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
+        let ids = waiting.iter().map(|waiting| waiting.id().clone());
+        match answered {
+            Ok(answered) => self.responses.extend(ids.zip(answered.into_iter().map(Ok))),
+            Err(error) => self
+                .responses
+                .extend(ids.map(|id| (id, Err(error.clone())))),
+        }
     }
 }
 
+mod digest;
 #[cfg(test)]
 mod tests;

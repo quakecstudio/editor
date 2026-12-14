@@ -44,9 +44,10 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`file.save`](#filesave) | Writes a file's current text, as the editor has it, to disk. |
 | [`file.update`](#fileupdate) | Takes the whole text of a file as an editor has it, unsaved, and checks the project again. |
 | [`files.changed`](#fileschanged) | Takes files another program changed: the open map is read again when it has no unsaved edits, else kept for map.resolve_disk_change; changed QuakeC is read again with the entity definitions derived from it. |
-| [`game.act`](#gameact) | Plays the running game as its player: holds the buttons given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen II's inventory key, then runs that many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, how they ended (done, error, breakpoint or no_level) and the server's time. The game stays paused between calls until preview.resume. |
+| [`game.act`](#gameact) | Plays the running game as its player: holds the buttons given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen II's inventory key, then runs that many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, how they ended (done, error, breakpoint or no_level), the server's time and the state digest after the last frame, as game.state answers it. The game stays paused between calls until preview.resume. |
 | [`game.add_bot`](#gameadd_bot) | Brings a bot into the running game, which needs room for another player: a coop or deathmatch game, as preview.play's game or preview.set_game starts one. Answers what the console printed. |
 | [`game.remove_bot`](#gameremove_bot) | Drops a bot from the running game, the one named or the last brought in, and answers what the console printed. |
+| [`game.state`](#gamestate) | Reads the running game's state as its player sees it: the level (map, title, time); the player alive, dead, intermission, finale or no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory); the player's origin, velocity, view angles, footing and water level; and the entities the player's client was sent within the radius, nearest first, each with its edict, classname, health, origin, model and distance. |
 | [`git.blame`](#gitblame) | Says who last changed each line of a file, and in which commit. |
 | [`git.branches`](#gitbranches) | Lists the repository's local branches, the checked-out one marked. |
 | [`git.commit`](#gitcommit) | Commits what is staged with a message; the new commit's id. |
@@ -1465,7 +1466,7 @@ Parameters:
 
 ## `game.act`
 
-Plays the running game as its player: holds the buttons given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen II's inventory key, then runs that many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, how they ended (done, error, breakpoint or no_level) and the server's time. The game stays paused between calls until preview.resume.
+Plays the running game as its player: holds the buttons given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen II's inventory key, then runs that many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, how they ended (done, error, breakpoint or no_level), the server's time and the state digest after the last frame, as game.state answers it. The game stays paused between calls until preview.resume.
 
 Needs the game running: press Play (preview.play).
 
@@ -1756,6 +1757,35 @@ Parameters:
     }
   },
   "title": "GameRemoveBotParams",
+  "type": "object"
+}
+```
+
+## `game.state`
+
+Reads the running game's state as its player sees it: the level (map, title, time); the player alive, dead, intermission, finale or no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory); the player's origin, velocity, view angles, footing and water level; and the entities the player's client was sent within the radius, nearest first, each with its edict, classname, health, origin, model and distance.
+
+Needs the game running: press Play (preview.play).
+
+Parameters:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The parameters of `game.state` (AGPLAY-2.7).",
+  "properties": {
+    "radius": {
+      "default": null,
+      "description": "How far from the player, in map units, the entities are listed: a number above 0; the\nhost's own 1024 when absent.",
+      "format": "double",
+      "type": [
+        "number",
+        "null"
+      ]
+    }
+  },
+  "title": "GameStateParams",
   "type": "object"
 }
 ```
