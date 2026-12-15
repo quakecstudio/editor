@@ -206,7 +206,7 @@ impl GameGoToParams {
     fn place(&self) -> Result<Place, PreviewError> {
         let bad = || PreviewError::BadValue {
             field: "point".to_owned(),
-            kind: "three finite numbers, or an edict in its place".to_owned(),
+            kind: "list of three finite numbers, or an edict in its place".to_owned(),
         };
         match (self.point, self.edict) {
             (Some(point), None) if point.iter().all(|axis| axis.is_finite()) => {

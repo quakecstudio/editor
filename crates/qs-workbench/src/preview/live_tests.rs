@@ -1484,6 +1484,13 @@ fn game_go_to_sends_the_place() {
             "{params}"
         );
     }
+    let neither = session.execute(GAME_GO_TO, json!({})).unwrap_err();
+    assert!(
+        neither
+            .to_string()
+            .contains("point takes a list of three finite numbers, or an edict in its place"),
+        "{neither}"
+    );
     let sent = seen.lock().unwrap();
     assert_eq!(
         *sent,
