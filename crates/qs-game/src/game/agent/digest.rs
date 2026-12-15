@@ -246,9 +246,14 @@ impl Game {
             .map(|line| json!({ "shown": line.shown.name(), "text": line.plain() }))
             .collect();
         self.agent.heard = read;
-        // AGPLAY-2.14.
+        // AGPLAY-2.14: a client made afresh has read fewer hits than were given.
+        let since = if client.damage_read() < self.agent.hurt {
+            0
+        } else {
+            self.agent.hurt
+        };
         let hurt: Vec<Value> = client
-            .hits_since(self.agent.hurt)
+            .hits_since(since)
             .into_iter()
             .map(|hit| {
                 let away = origin.map(|origin| {

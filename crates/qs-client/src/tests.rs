@@ -4472,8 +4472,37 @@ fn the_lines_heard_since_a_count() {
     );
 }
 
+// spec AGPLAY-2.12: a new level keeps the lines read and their count, so a line printed as a
+// level loads is still given after it
+#[test]
+fn a_new_level_keeps_the_lines_heard() {
+    let mut client = connected();
+    let (_, given) = client.heard_since(0);
+    let mut m = msg();
+    m.write_byte(8);
+    m.write_string(b"before");
+    client
+        .frame(1.0, &[m.take()], &mut TestModels, &mut Fixed(vec![]))
+        .unwrap();
+    client
+        .frame(
+            2.0,
+            &[serverinfo(&MODELS, &[])],
+            &mut TestModels,
+            &mut Fixed(vec![]),
+        )
+        .unwrap();
+    let (lines, read) = client.heard_since(given);
+    assert_eq!(lines[0].text, b"before", "{lines:?}");
+    assert_eq!(
+        read,
+        given + u64::try_from(lines.len()).unwrap(),
+        "the count runs on"
+    );
+}
+
 // spec AGPLAY-2.14: the hits read after a count are given oldest first, of the last HITS_KEPT,
-// with each one's bytes and point; a count already read gives none
+// with each one's bytes and point; a count already read gives none; a new level keeps them
 #[test]
 fn the_hits_read_since_a_count() {
     use crate::{Damage, HITS_KEPT};
@@ -4508,6 +4537,13 @@ fn the_hits_read_since_a_count() {
     let last = view.hits_since(view.damage_read().wrapping_sub(1));
     assert_eq!(last.len(), 1);
     assert_eq!(last[0].from[0], 15.0);
+    let cleared = view.cleared();
+    assert_eq!(
+        cleared.damage_read(),
+        view.damage_read(),
+        "a new level keeps the count"
+    );
+    assert_eq!(cleared.hits_since(0), all, "and the hits");
 }
 
 // spec AGPLAY-2.12: a line is read as plain text: a console print's colour mark dropped, the top

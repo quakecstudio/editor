@@ -1276,6 +1276,8 @@ impl Client {
         // `sb_showscores` and `sb_showteamscores` are `sbar.c`'s, not `cl`'s.
         let scores = (self.showscores, self.showteamscores);
         let dev_warnings = core::mem::take(&mut self.dev_warnings);
+        // AGPLAY-2.12: the lines read are the client's run's, which an agent reads across levels.
+        let heard = core::mem::take(&mut self.heard);
         // CLIENT-10.6: that a demo plays is the client's whole run's, `cls.demoplayback`; the
         // angles of its messages are the cleared state's, `cl.mviewangles`.
         let playback = self.playback.map(|playback| demo::Playback {
@@ -1297,6 +1299,7 @@ impl Client {
         self.teamplay = teamplay;
         (self.showscores, self.showteamscores) = scores;
         self.dev_warnings = dev_warnings;
+        self.heard = heard;
         self.particles.clear();
     }
 

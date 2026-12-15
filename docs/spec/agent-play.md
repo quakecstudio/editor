@@ -203,7 +203,9 @@ from the server what the client does not hold, so an agent's reading agrees with
   left end, middle and right end of the line a level's name is printed under), as `-`; and
   every other byte below a space but a line's end dropped. A player reads a hint, a locked door's "You need the gold key" or a secret's message on the screen; an agent
   reads them here. A digest that is only `level` and `player` (AGPLAY-2.3) gives no lines, and
-  they are given by the next that does.
+  they are given by the next that does. A new level clears neither the lines nor their count,
+  which are the client's run's, not `CL_ClearState`'s level state: a line read as a level loads,
+  before the next digest, is given by it.
 
 - **AGPLAY-2.13** Each entity listed has `frame`, the frame its client was sent with it, which
   it is drawn with. A brush model's frame 1 draws its alternate textures: id's `button_wait` sets
@@ -221,6 +223,7 @@ from the server what the client does not hold, so an agent's reading agrees with
   `dmg_inflictor`, and `ED_Free` (`pr_edict.c`) has set a freed edict's origin to `vec3_origin`,
   so a missile removed as it hits (a rocket, a nail, a grenade, whose box is a point) is `from`
   `[0, 0, 0]`, the world's origin. A hit from such a point says only that the player was hit.
+  A new level clears neither the hits nor their count, as AGPLAY-2.12's lines.
 - **AGPLAY-2.15** Each entity listed whose `takedamage` is above 0 (`DAMAGE_YES` or
   `DAMAGE_AIM`) has `shot` as a foe has it (AGPLAY-5.6) and `aim` (AGPLAY-5.7), to the middle of
   its box (AGPLAY-2.10); another has neither. A shootable button, a box that explodes or a

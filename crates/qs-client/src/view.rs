@@ -938,7 +938,8 @@ impl ViewState {
     }
 
     /// The state a new level starts with, `CL_ClearState`'s `memset (&cl, 0, sizeof(cl))`:
-    /// `cl`'s fields cleared, `view.c`'s globals and statics kept (VIEW-4.9).
+    /// `cl`'s fields cleared, `view.c`'s globals and statics kept (VIEW-4.9), and the hits an
+    /// agent reads (AGPLAY-2.14) kept.
     #[must_use]
     pub fn cleared(&self) -> Self {
         Self {
@@ -950,6 +951,9 @@ impl ViewState {
             empty: self.empty,
             bobtime: self.bobtime,
             bob: self.bob,
+            // AGPLAY-2.14: the hits read are the client's run's, which an agent reads across levels.
+            damage_read: self.damage_read,
+            hits: self.hits.clone(),
             ..Self::default()
         }
     }
