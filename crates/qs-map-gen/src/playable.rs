@@ -880,9 +880,19 @@ pub struct Ground<'a> {
     wanted: Vec<Wanted>,
     /// The entities not judged, by place in the lump, with their classnames.
     unjudged: Vec<(usize, String)>,
+    /// What each entity not judged that names a `target` fires, as though it fired once a
+    /// player sees it; kept apart until [`Ground::fire_unjudged`].
+    unjudged_firings: Vec<Firing>,
 }
 
 impl<'a> Ground<'a> {
+    /// Takes each entity not judged that names a `target` to fire it once a player sees it, as a
+    /// monster with a `target` is (BOT-2.4): a door only it opens, through any relays, opens
+    /// then. The check itself never does, so what it finds stays what it follows.
+    pub fn fire_unjudged(&mut self) {
+        self.firings.append(&mut self.unjudged_firings);
+    }
+
     /// The ground of `bsp`, from its entity lump as a single player game at `skill` spawns it,
     /// for a player with `moves`.
     ///
@@ -955,6 +965,7 @@ impl<'a> Ground<'a> {
             exits: Vec::new(),
             wanted: Vec::new(),
             unjudged: Vec::new(),
+            unjudged_firings: Vec::new(),
         };
         // The doors, linked, each group a bit, and the names that fire them.
         let mut chains = Chains::default();
@@ -1432,6 +1443,12 @@ impl<'a> Ground<'a> {
             }
             if Class::of(class) == Class::Unjudged {
                 ground.unjudged.push((place, r.classname.clone()));
+                if r.text(b"target").is_some() {
+                    ground.unjudged_firings.push(Firing {
+                        at: Where::Seen(volume.map_or_else(|| r.origin(), |v| v.middle())),
+                        opens: fires(r),
+                    });
+                }
             }
         }
         for (bit, volume) in shot {

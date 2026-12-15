@@ -94,7 +94,11 @@ opens them.
   so a route goes round a pool of slime or lava when the way round is less than that many
   times as long; a move onto the brink of a place that hurts, a place with a move into one,
   counts 4 times its distance, so a route keeps back from the edge where it can. No leap lands
-  on a place that hurts: the player steps or falls in.
+  on a place that hurts: the player steps or falls in. An entity of a class the playability
+  check does not follow (L-77's classes not judged, as Hipnotic's `trigger_damagethreshold`)
+  that names a `target` is taken to fire it once a player sees it, as a monster with a `target`
+  is, so a door only it opens, through any relays, opens in the graph; the check itself takes
+  no such entity to fire, and lists it.
 
 ## BOT-3 What a bot sees
 

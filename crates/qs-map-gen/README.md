@@ -6,7 +6,8 @@ monsters and weapons, and no trap a player cannot leave. One seed gives one leve
 playability check (`playable`, L-77) tells whether any compiled map can be finished, and its
 graph (`playable::Graph`, `Ground::graph` and `Ground::path`, BOT-2 of
 [`bots.md`](../../docs/spec/bots.md)) is the places a player reaches and the moves between
-them, which the bots of `qs-bots` route along.
+them, which the bots of `qs-bots` route along, with `Ground::fire_unjudged` taking an entity the
+check does not follow to fire its target once seen.
 
 - **The plan** (`layout`): rooms on a grid of columns, each on a storey 128 apart, joined into
   a path from the start to the exit. The path hooks back onto an atrium's balcony, a place

@@ -128,6 +128,34 @@ fn compiled(map: &[u8]) -> Vec<u8> {
         .bsp
 }
 
+// spec BOT-2.4: the bots' graph takes an entity of a class the playability check does not follow
+// to fire its target once seen, so a route from the start passes a door only it opens
+#[test]
+fn a_route_passes_a_door_an_unjudged_entity_opens() {
+    let mut file = MapFile::parse(&lift_and_door()).unwrap();
+    for door in &mut file.entities {
+        if door.classname() == Some(&b"func_door"[..]) {
+            door.set(b"targetname", b"gate").unwrap();
+        }
+    }
+    file.push_entity(entity(
+        "trigger_damagethreshold",
+        &[("target", "gate")],
+        vec![cuboid([-300.0, -128.0, 0.0], [-280.0, 128.0, 64.0])],
+    ));
+    let graph = Bots::graph_of(
+        &compiled(&file.to_bytes()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
+    let (start, beyond) = (
+        graph.nearest([-400.0, 0.0, 24.0]).unwrap(),
+        graph.nearest([100.0, 0.0, 24.0]).unwrap(),
+    );
+    assert!(graph.route(start, beyond).is_some());
+}
+
 // spec BOT-2.4, BOT-2.3: the route from the start passes the door, rides the lift and ends on
 // the high floor; no route leads back down the lift's shaft to the start from the high floor
 // other than the fall, and a route to the start itself is the start alone

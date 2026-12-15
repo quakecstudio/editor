@@ -632,6 +632,51 @@ fn a_spawn_already_reached_adds_nothing_to_the_graph() {
     assert!(end[0] < 0.0, "as near as the start's side reaches: {end:?}");
 }
 
+// spec BOT-2.4: a door fired, through a relay, only by an entity of a class the check does not
+// follow stays shut for the check, which lists the class, and opens for the graph once the
+// entity not judged is taken to fire its target when seen
+#[test]
+fn a_door_only_an_unjudged_entity_fires_opens_for_the_graph() {
+    let (wall, door) = walled(&[("targetname", "gate")]);
+    let relay = entity(
+        "trigger_relay",
+        &[
+            ("targetname", "pass"),
+            ("target", "gate"),
+            ("origin", "0 0 300"),
+        ],
+        Vec::new(),
+    );
+    let threshold = entity(
+        "trigger_damagethreshold",
+        &[("target", "pass")],
+        vec![cuboid([-300.0, -WIDE, 0.0], [-280.0, WIDE, 64.0])],
+    );
+    let map = Room {
+        world: wall,
+        entities: vec![door, relay, threshold],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let found = ground.playability(lump).unwrap();
+    assert_eq!(found.exit, ExitReach::NotReached);
+    assert_eq!(found.not_judged.len(), 1, "{:?}", found.not_judged);
+    let start = ground.spawns()[0];
+    let past = |ground: &Ground<'_>| {
+        let graph = ground.graph(&[start]).unwrap();
+        (0..graph.len())
+            .filter_map(|n| graph.point(graph.place(n)?))
+            .any(|[x, _, _]| x > 16.0)
+    };
+    assert!(!past(&ground), "the door is shut");
+    let mut ground = ground;
+    ground.fire_unjudged();
+    assert!(past(&ground), "the door opens");
+}
+
 /// The room with a pool of slime 8 deep across its middle, x -32 to 32, from its south wall to
 /// `north`; dry floor beside it from there to the north wall when `north` is short of it.
 fn slimed(north: f64) -> Ground<'static> {

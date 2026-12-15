@@ -138,7 +138,8 @@ impl Bots {
     pub fn graph_of(bsp: &[u8], format: BspFormat, inhibit: Inhibit) -> Result<Graph, BotError> {
         let bsp = Bsp::read_format(bsp, BspLoader::default(), format, &[])
             .map_err(|e| BotError::Bsp(e.to_string()))?;
-        let ground = Ground::in_game(&bsp, Moves::Player, inhibit).map_err(BotError::Ground)?;
+        let mut ground = Ground::in_game(&bsp, Moves::Player, inhibit).map_err(BotError::Ground)?;
+        ground.fire_unjudged();
         ground.graph(ground.spawns()).ok_or(BotError::TooLarge)
     }
 
