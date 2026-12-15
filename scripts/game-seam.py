@@ -55,6 +55,7 @@ GAME_TYPES = {
     ("qs-engine", "Flavour"): "choice",
     ("qs-workbench", "GameName"): "choice",
     ("qs-workbench", "StatedGame"): "choice",
+    ("qs-play-test", "Game"): "choice",
     ("qs-map-gen", "Roster"): "rule",
     ("qs-sim", "Inhibit"): "rule",
     ("qs-sim", "ParseRules"): "rule",
@@ -231,7 +232,9 @@ def variants(root):
         if not (root / "crates" / crate).is_dir():
             continue
         bodies = {}
-        for source in sorted((root / "crates" / crate / "src").rglob("*.rs")):
+        crate_dir = root / "crates" / crate
+        sources = [path for top in ("src", "examples") for path in (crate_dir / top).rglob("*.rs")]
+        for source in sorted(sources):
             body = re.search(rf"\benum {name}\b[^{{]*\{{\n(.*?)\n\}}", source.read_text(encoding="utf-8"), re.S)
             if body:
                 bodies[source.relative_to(root).as_posix()] = body.group(1)

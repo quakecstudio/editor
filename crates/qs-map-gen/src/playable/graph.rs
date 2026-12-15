@@ -87,12 +87,7 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
 /// Whether the line from `a` to `b` meets the box `min` to `max`, its faces included.
 fn line_meets_box(a: [f32; 3], b: [f32; 3], min: [f32; 3], max: [f32; 3]) -> bool {
     let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
-    for axis in 0..3 {
-        let (Some(&from), Some(&to), Some(&low), Some(&high)) =
-            (a.get(axis), b.get(axis), min.get(axis), max.get(axis))
-        else {
-            return false;
-        };
+    for (((from, to), low), high) in a.into_iter().zip(b).zip(min).zip(max) {
         let along = to - from;
         if along == 0.0 {
             if from < low || from > high {

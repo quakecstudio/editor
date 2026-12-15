@@ -53,6 +53,16 @@ impl Game {
         }
     }
 
+    /// The console commands that make the level one player's: QuakeWorld's server plays
+    /// deathmatch unless told otherwise (`deathmatch` is 1 in `sv_main.c`), where a monster is
+    /// no foe (AGPLAY-5.5), so it is set to 0 and the level loaded again.
+    fn single_player(self, map: &str) -> Vec<String> {
+        match self {
+            Self::QuakeWorld => vec!["deathmatch 0".to_owned(), format!("map {map}")],
+            Self::Quake | Self::Hexen2 => Vec::new(),
+        }
+    }
+
     /// The module's options: Hexen II's progs are built for its formats (FTE-24.4).
     const fn options(self) -> &'static str {
         match self {
@@ -156,13 +166,9 @@ fn played(args: &Args) -> Result<Finished, String> {
     let mut play = Play::open(project, config).map_err(|e| e.to_string())?;
     play.call(PLAY, json!({ "map": args.map }))
         .map_err(|e| e.to_string())?;
-    if matches!(args.game, Game::QuakeWorld) {
-        // QuakeWorld's server plays deathmatch unless told otherwise (`deathmatch` is 1 in
-        // `sv_main.c`), where a monster is no foe (AGPLAY-5.5).
-        for command in ["deathmatch 0".to_owned(), format!("map {}", args.map)] {
-            play.call(CONSOLE, json!({ "command": command }))
-                .map_err(|e| e.to_string())?;
-        }
+    for command in args.game.single_player(&args.map) {
+        play.call(CONSOLE, json!({ "command": command }))
+            .map_err(|e| e.to_string())?;
     }
     Explorer::new(MOST_MOVES)
         .play(&mut play)
