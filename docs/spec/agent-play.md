@@ -408,8 +408,10 @@ through each game's own client and networking; it never moves the player itself.
   coop or single player, another player in deathmatch, alive, within 2048 units and 90 degrees of
   where the player looks, and the line from the player's eye to the middle of its box clear, that
   the player sees by looking round (AGPLAY-2.9), that no digest has listed on the level
-  (AGPLAY-4.13), that was not in sight after the frame before, or before the first frame (`foe`),
-  so a foe already in sight, however far, does not stop a walk away from it; every place of the
+  (AGPLAY-4.13) or that is within `AGPLAY_KNOWN_FOE_NEAR` of the player's origin, the nearest
+  point of its box, and that was not so after the frame before, or before the first frame
+  (`foe`), so a foe already in sight, however far, does not stop a walk away from it, a known one
+  going in and out of sight far off stops none, and one coming back near does; every place of the
   route was come to, or the player's box touches the box of the edict gone to (`arrived`); the
   player moved less than 32 units in the last two seconds (`stuck`, BOT-4.1); every frame asked
   for ran (`done`). A frame that stops ends it as `advance` ends (`error`, `breakpoint`,
@@ -461,6 +463,7 @@ through each game's own client and networking; it never moves the player itself.
 | --- | --- | --- |
 | `AGPLAY_STUCK_REACH` | 16 | this design: half a player's width (`VEC_HULL_MIN` to `VEC_HULL_MAX`, 32 units across), so a box about where a player was stuck on the world is as wide as the player |
 | `AGPLAY_LANDING_DEPTH` | 4096 | this design: deeper than any fall a level holds below a jump the graph makes, and the world's size in id's maps |
+| `AGPLAY_KNOWN_FOE_NEAR` | 256 | this design: a monster this near reaches the player within a second or so (a knight runs at about 300 units a second), so a walk stops to fight it before it strikes, while one listed farther off ends no walk as it weaves in and out of sight |
 | `AGPLAY_PLACE_REACH` | 64 | this design: four of the graph's 16-unit steps, so a point given on the floor, below where a player's origin is, or beside a wall still has a place; a place farther off is somewhere else |
 
 ## AGPLAY-5 What the player sees

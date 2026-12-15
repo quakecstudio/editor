@@ -204,6 +204,9 @@ const COURSES: [HostSpec; 3] = [
 /// The far end of its high floor past the lift.
 const FAR: [f32; 3] = [1216.0, 0.0, 152.0];
 
+/// How near a listed foe comes to end a walk again (`AGPLAY_KNOWN_FOE_NEAR`, AGPLAY-4.10).
+const KNOWN_FOE_NEAR: f64 = 256.0;
+
 /// The bottom of the pit, from which no route leads out.
 const PIT: [f32; 3] = [48.0, 0.0, -168.0];
 
@@ -926,11 +929,12 @@ fn a_walk_starts_where_a_falling_player_lands() {
     }
 }
 
-// spec AGPLAY-4.10: a foe a digest has listed ends no walk as it comes back into sight: the
-// monster in the pit is listed while the player stands beside it, and once the player is back
-// at the start, where the floor hides it, the walk past it goes on to the far point, in each game
+// spec AGPLAY-4.10: a foe a digest has listed ends a walk as it comes back into sight only
+// within AGPLAY_KNOWN_FOE_NEAR: the monster in the pit is listed while the player stands beside
+// it, and once the player is back at the start, where the floor hides it, the walk past it ends
+// on it as the pit's edge shows it, near, in each game
 #[test]
-fn a_foe_listed_before_ends_no_walk_as_it_comes_back() {
+fn a_foe_listed_before_ends_a_walk_as_it_comes_back_near() {
     for spec in COURSES {
         let game = spec.game;
         let mut host = on_course(spec);
@@ -948,7 +952,11 @@ fn a_foe_listed_before_ends_no_walk_as_it_comes_back() {
         );
         to(&mut host, [-448.0, 0.0, 24.0]);
         let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
-        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        assert_eq!(ended["end"], "foe", "{game:?}: {ended}");
+        let near = ended["state"]["view"]["foes"][0]["distance"]
+            .as_f64()
+            .unwrap();
+        assert!(near <= KNOWN_FOE_NEAR, "{game:?}: {ended}");
     }
 }
 
@@ -995,10 +1003,14 @@ fn a_walk_ends_when_the_player_stops_playing() {
     }
 }
 
-// spec AGPLAY-4.10: a foe in sight when the walk begins does not end it, however near: the walk
-// goes on toward the far point until the monster in its way stops it, in each game
+// spec AGPLAY-4.10: a foe in sight when the walk begins, far off, does not end it until it comes
+// within AGPLAY_KNOWN_FOE_NEAR: the walk toward the far point goes on to the monster in its way
+// and ends on it there, at that distance and not before, in each game
 #[test]
-fn a_foe_in_sight_at_the_start_does_not_end_a_walk() {
+fn a_foe_in_sight_at_the_start_ends_a_walk_only_once_near() {
+    // How far a walk goes in two frames, at 320 units a second and 72 frames a second:
+    // QuakeWorld's server sends its client a foe's place every other frame or so.
+    const FRAME_STRIDE: f64 = 10.0;
     for spec in COURSES {
         let mut host = on_course(spec);
         let foe = spawned(&mut host, "monster_thing", [224.0, 0.0, 24.0]);
@@ -1007,13 +1019,19 @@ fn a_foe_in_sight_at_the_start_does_not_end_a_walk() {
         let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
         let foes = &ended["state"]["view"]["foes"];
         assert_eq!(foes[0]["edict"], foe, "{:?}: {ended}", spec.game);
-        assert_eq!(ended["end"], "stuck", "{:?}: {ended}", spec.game);
+        assert_eq!(ended["end"], "foe", "{:?}: {ended}", spec.game);
+        let near = foes[0]["distance"].as_f64().unwrap();
+        assert!(
+            (KNOWN_FOE_NEAR - FRAME_STRIDE..=KNOWN_FOE_NEAR).contains(&near),
+            "{:?}: {ended}",
+            spec.game
+        );
     }
 }
 
 // spec AGPLAY-4.12: a walk's answer gives its route's length, no shorter than the straight
 // distance from where it started, and how far from the place it ended: near once arrived, far
-// once stuck on a monster in the way; one with no route gives none, in each game
+// once stopped by a monster in the way coming near; one with no route gives none, in each game
 #[test]
 fn a_walk_says_how_long_its_route_was_and_how_near_it_got() {
     for spec in COURSES {
@@ -1039,7 +1057,7 @@ fn a_walk_says_how_long_its_route_was_and_how_near_it_got() {
         spawned(&mut host, "monster_thing", [224.0, 0.0, 24.0]);
         host.call("advance", &json!({ "frames": SENDS }));
         let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
-        assert_eq!(ended["end"], "stuck", "{game:?}: {ended}");
+        assert_eq!(ended["end"], "foe", "{game:?}: {ended}");
         assert!(
             ended["route"]["left"].as_f64().unwrap() > 512.0,
             "{game:?}: {ended}"

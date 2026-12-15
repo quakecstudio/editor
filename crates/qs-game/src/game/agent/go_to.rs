@@ -41,6 +41,10 @@ const PLACE_REACH: f32 = 64.0;
 /// left out of later routes, `AGPLAY_STUCK_REACH` (AGPLAY-4.8): half a player's width.
 const STUCK_REACH: f32 = 16.0;
 
+/// How near the player a foe a digest has listed comes, in sight, to end a walk again,
+/// `AGPLAY_KNOWN_FOE_NEAR` (AGPLAY-4.10): from its origin to the nearest point of the foe's box.
+const KNOWN_FOE_NEAR: f32 = 256.0;
+
 /// The world's edict, whose box is the whole map: what a walk is stuck on when no edict is.
 const WORLD: usize = 0;
 
@@ -626,10 +630,19 @@ impl Game {
         let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
         match seen {
             Ok(seen) => {
-                // AGPLAY-4.10: a foe a digest has listed is known, however often it comes back.
+                // AGPLAY-4.10: a foe a digest has listed is known, however often it comes back,
+                // until it comes near.
+                let near = |foe: &usize| {
+                    bodies
+                        .iter()
+                        .find(|body| body.number == *foe)
+                        .is_some_and(|body| {
+                            box_distance(me.origin, body.absmin, body.absmax) <= KNOWN_FOE_NEAR
+                        })
+                };
                 let seen = seen
                     .into_iter()
-                    .filter(|foe| !listed.contains(foe))
+                    .filter(|foe| !listed.contains(foe) || near(foe))
                     .collect();
                 if walking.came_into_sight(seen) {
                     return Some(WalkEnd::Foe);
