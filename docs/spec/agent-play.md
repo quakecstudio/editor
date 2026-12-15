@@ -439,12 +439,26 @@ through each game's own client and networking; it never moves the player itself.
   `-32602` (invalid params) before any frame. What has been listed is kept with a checkpoint,
   put back with it, and forgotten when a level loads. A player knows only what it has seen, so a
   walk to an edict never leads to a key, a door or an exit the player has not found.
+- **AGPLAY-4.14** An end of AGPLAY-4.10 other than `level_change` that holds after a frame in
+  which the player is in the air, neither on the ground nor in water (`waterlevel` 0), does not
+  end the walk then: the first such end is kept, the walk going on with its stride, and the walk
+  ends with it after the first frame in which the player has landed, unless a `level_change`
+  ends it first. A frame that stops (AGPLAY-1.6) ends it at once as before. A walk that ends with
+  the player falling leaves it to land wherever its leap carries it, and the next walk to start
+  from a place it was never at.
+- **AGPLAY-4.15** A walk asked for while the player is in the air, neither on the ground nor in
+  water, starts its route (AGPLAY-4.9) from the graph's place nearest where the player will
+  land: the point where it stands moved down by how far a line traced straight down from its
+  origin, through `AGPLAY_LANDING_DEPTH` units, passing through the player and meeting the
+  world, a brush model or another edict, finds the floor below the bottom of its box. With no
+  floor met, or a trace that fails, it starts from where the player stands, as on the ground.
 
 ### Constants
 
 | Name | Value | Source |
 | --- | --- | --- |
 | `AGPLAY_STUCK_REACH` | 16 | this design: half a player's width (`VEC_HULL_MIN` to `VEC_HULL_MAX`, 32 units across), so a box about where a player was stuck on the world is as wide as the player |
+| `AGPLAY_LANDING_DEPTH` | 4096 | this design: deeper than any fall a level holds below a jump the graph makes, and the world's size in id's maps |
 | `AGPLAY_PLACE_REACH` | 64 | this design: four of the graph's 16-unit steps, so a point given on the floor, below where a player's origin is, or beside a wall still has a place; a place farther off is somewhere else |
 
 ## AGPLAY-5 What the player sees

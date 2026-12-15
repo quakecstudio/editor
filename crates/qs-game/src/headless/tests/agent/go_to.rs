@@ -703,22 +703,67 @@ fn a_walk_ends_on_the_first_of_its_ends() {
     }
 }
 
+// spec AGPLAY-4.14: the monster in the pit comes into sight as the player leaps it, and the
+// walk ends `foe` once the player has landed on the far side, not in the air over the pit, in
+// each game
+#[test]
+fn a_walk_ends_once_the_player_lands() {
+    for spec in COURSES {
+        let game = spec.game;
+        let ended = ended_as(
+            spec,
+            |host| {
+                spawned(host, "monster_thing", PIT);
+            },
+            &json!({ "point": FAR }),
+        );
+        assert_eq!(ended["end"], "foe", "{game:?}: {ended}");
+        assert_eq!(ended["state"]["on_ground"], true, "{game:?}: {ended}");
+        let x = ended["state"]["origin"][0].as_f64().unwrap();
+        assert!(x > 96.0, "{game:?}: it ended over the pit: {ended}");
+    }
+}
+
+// spec AGPLAY-4.15: a player falling into the pit walks from where it lands, the pit's
+// bottom, so a walk back to the start, which no route leads out of the pit to, has none, though
+// the start's floor is nearer the player as it falls than the pit's bottom, in each game
+#[test]
+fn a_walk_starts_where_a_falling_player_lands() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let over = json!({ "origin": [48.0, 0.0, 120.0], "angles": [0, 0, 0] });
+        host.call("player/spawn_at", &over);
+        host.call("advance", &json!({ "frames": SENDS }));
+        assert!(host.origin()[2] > 64.0, "{game:?}: the player landed");
+        let (ended, _) = walked(&mut host, &json!({ "point": [-448.0, 0.0, 24.0] }));
+        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+    }
+}
+
 // spec AGPLAY-4.10: a foe a digest has listed ends no walk as it comes back into sight: the
-// monster in the pit ends the first walk and is listed in its answer, and once the player is
-// back at the start, where the floor hides it, the next walk past it goes on, in each game
+// monster in the pit is listed while the player stands beside it, and once the player is back
+// at the start, where the floor hides it, the walk past it goes on to the far point, in each game
 #[test]
 fn a_foe_listed_before_ends_no_walk_as_it_comes_back() {
     for spec in COURSES {
         let game = spec.game;
         let mut host = on_course(spec);
         let foe = spawned(&mut host, "monster_thing", PIT);
-        let (first, _) = walked(&mut host, &json!({ "point": FAR }));
-        assert_eq!(first["end"], "foe", "{game:?}: {first}");
-        assert_eq!(first["state"]["view"]["foes"][0]["edict"], foe, "{game:?}");
-        let (back, _) = walked(&mut host, &json!({ "point": [-448.0, 0.0, 24.0] }));
-        assert_eq!(back["end"], "arrived", "{game:?}: {back}");
-        let (again, _) = walked(&mut host, &json!({ "point": FAR }));
-        assert_eq!(again["end"], "arrived", "{game:?}: {again}");
+        let to = |host: &mut Host, origin: [f32; 3]| {
+            let at = json!({ "origin": origin, "angles": [0, 0, 0] });
+            host.call("player/spawn_at", &at);
+            host.call("advance", &json!({ "frames": SENDS }));
+        };
+        to(&mut host, [16.0, 64.0, -168.0]);
+        let beside = super::view::state(&mut host, None);
+        assert_eq!(
+            beside["view"]["foes"][0]["edict"], foe,
+            "{game:?}: {beside}"
+        );
+        to(&mut host, [-448.0, 0.0, 24.0]);
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
     }
 }
 

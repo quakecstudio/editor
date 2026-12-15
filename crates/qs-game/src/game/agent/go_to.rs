@@ -29,6 +29,10 @@ use super::{Advance, AdvanceEnd, Waiting, refused};
 /// `client.qc` (AGPLAY-4.7).
 const FL_JUMPRELEASED: i32 = 4096;
 
+/// How far below a player in the air a walk looks for where it lands (AGPLAY-4.15,
+/// `AGPLAY_LANDING_DEPTH`): farther than any fall the graph's moves make.
+const LANDING_DEPTH: f32 = 4096.0;
+
 /// How far from the place gone to the graph's place nearest it may be, `AGPLAY_PLACE_REACH`
 /// (AGPLAY-4.9).
 const PLACE_REACH: f32 = 64.0;
@@ -186,6 +190,9 @@ pub(super) struct Walking {
     /// (AGPLAY-4.12).
     length: f32,
     straight: f32,
+    /// The end that held while the player was in the air, which ends the walk once it lands
+    /// (AGPLAY-4.14).
+    held: Option<WalkEnd>,
 }
 
 impl Walking {
@@ -202,6 +209,7 @@ impl Walking {
             in_sight: None,
             length,
             straight: to.distance(from),
+            held: None,
         }
     }
 
@@ -469,22 +477,24 @@ impl Game {
                     .collect()
             })
             .unwrap_or_default();
-        let route = player
-            .as_ref()
-            .zip(self.bots.graph())
-            .and_then(|(me, graph)| {
-                let from = graph.nearest(standing(me))?;
-                // AGPLAY-4.8: around where walks were stuck.
-                let avoid: Vec<_> = self
-                    .agent
-                    .avoided
-                    .iter()
-                    .flat_map(|stuck| graph.moves_through(stuck.min, stuck.max, stuck.heading))
-                    .collect();
-                in_line
-                    .iter()
-                    .find_map(|&to| graph.route_avoiding(from, to, &avoid, routing.wading))
-            });
+        // AGPLAY-4.15: a player in the air walks from where it lands.
+        let start = player.as_ref().map(|me| {
+            self.with_progs(|game, progs| game.landing(progs, me))
+                .unwrap_or_else(|_| standing(me))
+        });
+        let route = start.zip(self.bots.graph()).and_then(|(start, graph)| {
+            let from = graph.nearest(start)?;
+            // AGPLAY-4.8: around where walks were stuck.
+            let avoid: Vec<_> = self
+                .agent
+                .avoided
+                .iter()
+                .flat_map(|stuck| graph.moves_through(stuck.min, stuck.max, stuck.heading))
+                .collect();
+            in_line
+                .iter()
+                .find_map(|&to| graph.route_avoiding(from, to, &avoid, routing.wading))
+        });
         let Some(route) = route else {
             self.walk_ended_at_once(routing.id, WalkEnd::NoRoute);
             return;
@@ -536,6 +546,7 @@ impl Game {
             return Some(AdvanceEnd::Stopped(stop));
         }
         let ended = self.walk_ended(progs, client);
+        let ended = self.landed_end(progs, ended);
         let ended = match ended {
             Some(end) => Some(AdvanceEnd::Walked(end)),
             None if ran >= asked => Some(AdvanceEnd::Done),
@@ -546,6 +557,55 @@ impl Game {
             self.hold(progs, &held);
         }
         ended
+    }
+
+    /// Where `me` stands in the graph's heights once it lands (AGPLAY-4.15): where it stands, on
+    /// the ground or in water; in the air, that height moved down to where a line straight down
+    /// from its origin meets the world, a brush model or a body.
+    fn landing(&mut self, progs: &Progs<'_>, me: &Body) -> [f32; 3] {
+        let [x, y, z] = standing(me);
+        if !self.in_air(progs, me.number) {
+            return [x, y, z];
+        }
+        let [ox, oy, oz] = me.origin;
+        let [_, _, bottom] = me.absmin;
+        let below = [ox, oy, oz - LANDING_DEPTH];
+        match self
+            .world
+            .trace_line_past(progs, me.origin, below, me.number)
+        {
+            Ok(hit) => hit
+                .point
+                .map_or([x, y, z], |[_, _, floor]| [x, y, z - (bottom - floor)]),
+            Err(error) => {
+                tracing::warn!(%error, "the player's landing was not traced");
+                [x, y, z]
+            }
+        }
+    }
+
+    /// Whether edict `number` is in the air (AGPLAY-4.14): neither on the ground nor in water.
+    fn in_air(&self, progs: &Progs<'_>, number: usize) -> bool {
+        let waterlevel = float(self.world.edict_field(progs, number, "waterlevel").as_ref());
+        !self.world.on_ground(number) && waterlevel.is_none_or(|level| level <= 0.0)
+    }
+
+    /// The end a walk ends with after a frame (AGPLAY-4.14): `ended`, the end that holds now,
+    /// kept while the player is in the air, neither on the ground nor in water, and the first
+    /// kept once it lands; a level loaded ends it at once.
+    fn landed_end(&mut self, progs: &Progs<'_>, ended: Option<WalkEnd>) -> Option<WalkEnd> {
+        if ended == Some(WalkEnd::LevelChange) {
+            return ended;
+        }
+        let in_air = self.in_air(progs, CLIENT_EDICT);
+        let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
+        if in_air {
+            if let Some(end) = ended {
+                walking.held.get_or_insert(end);
+            }
+            return None;
+        }
+        walking.held.take().or(ended)
     }
 
     /// Which of AGPLAY-4.10's ends holds now, in its order.
