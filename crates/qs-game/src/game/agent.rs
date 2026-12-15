@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use super::{Game, GraphMaking, Reason, Server, State};
 use checkpoint::{Checkpoint, LevelAsked};
 pub(crate) use checkpoint::{PlayerCopy, PlayerSide};
+use digest::PlayerStatus;
 use go_to::{WalkEnd, Walking};
 
 /// How an `advance` ended (AGPLAY-1.6, AGPLAY-3.2).
@@ -36,6 +37,8 @@ pub(crate) enum AdvanceEnd {
     Met(usize),
     /// A walk ended before its frames ran (AGPLAY-4.10).
     Walked(WalkEnd),
+    /// The player died under an `advance` with no condition that held (AGPLAY-3.10).
+    Died,
 }
 
 /// An `advance` running: its request, the frames it asked for, those run and those its
@@ -51,12 +54,13 @@ pub(crate) struct Advance {
     walk: Option<Walking>,
 }
 
-/// What the last check after a frame's read saw (AGPLAY-3.3): the `svc_damage` messages the
-/// player's client had read and the levels loaded.
+/// What the last check after a frame's read saw (AGPLAY-3.3, AGPLAY-3.10): the `svc_damage`
+/// messages the player's client had read, the levels loaded and whether the player played.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Seen {
     damage: u32,
     levels: u32,
+    status: Option<PlayerStatus>,
 }
 
 /// A request answered once the client has read the frame's messages (AGPLAY-2.1, AGPLAY-2.2,
@@ -374,7 +378,8 @@ impl Game {
             | AdvanceEnd::Breakpoint
             | AdvanceEnd::NoLevel
             | AdvanceEnd::Met(_)
-            | AdvanceEnd::Walked(_) => {
+            | AdvanceEnd::Walked(_)
+            | AdvanceEnd::Died => {
                 self.end_advance(end);
             }
         }
@@ -393,9 +398,10 @@ impl Game {
             AdvanceEnd::NoLevel => "no_level",
             AdvanceEnd::Met(at) => advance.until.get(at).map_or("done", Until::name),
             AdvanceEnd::Walked(end) => end.name(),
+            AdvanceEnd::Died => Until::Death.name(),
         };
-        // AGPLAY-4.10: a walk lets go every button as it ends.
-        if advance.walk.is_some() {
+        // AGPLAY-4.10: a walk lets go every button as it ends; AGPLAY-3.10: so does a death.
+        if advance.walk.is_some() || end == AdvanceEnd::Died {
             self.agent.let_go = LetGo::Owed;
             self.settle_let_go();
         }
@@ -515,6 +521,7 @@ impl Game {
         self.agent.seen = Seen {
             damage: side.client().damage_read(),
             levels: self.agent.levels,
+            status: Some(self.player_status(side.client())),
         };
     }
 
@@ -536,8 +543,12 @@ impl Game {
                     // AGPLAY-4.3, AGPLAY-4.10.
                     game.walk_frame(progs, side.client(), ran, asked)
                 } else {
+                    let died = game.agent.seen.status == Some(PlayerStatus::Alive)
+                        && game.player_status(side.client()) == PlayerStatus::Dead;
                     match game.met(progs, side.client(), &until) {
                         Some(at) => Some(AdvanceEnd::Met(at)),
+                        // AGPLAY-3.10.
+                        None if died => Some(AdvanceEnd::Died),
                         None if ran >= asked => Some(AdvanceEnd::Done),
                         None => None,
                     }

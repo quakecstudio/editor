@@ -272,6 +272,13 @@ checkpoint keeps the whole game to go back to.
   runs at most `AGPLAY_MOST_FRAMES`. `game.checkpoint` and `game.restore` are commands of the
   registry, for the CLI and MCP: each takes the `name`, sends its bridge command and answers its
   answer; with no game running each is refused as every game command is (its precondition).
+- **AGPLAY-3.10** An `advance` whose conditions hold on none of its frames (AGPLAY-3.2), and one
+  with no `until`, ends with `end` `death` on the frame after which the digest's `player` is
+  `dead` (AGPLAY-2.3) when it was `alive` after the frame before, the frame counted, with no
+  `met`; every button held is let go as it ends, as a walk's are (AGPLAY-4.10). A player's
+  button pressed while dead respawns it, which in single player restarts the level (`respawn`,
+  `client.qc`: `localcmd ("restart\n")`), so an agent learns of the death before any held button
+  does that. An `advance` that starts with the player dead runs its frames.
 
 ### Constants
 
@@ -355,10 +362,11 @@ through each game's own client and networking; it never moves the player itself.
   `no_route`.
 - **AGPLAY-4.10** The walk ends, after a frame's read, on the first of these that holds, in this
   order: a level was loaded (`level_change`); the player's client read a `svc_damage` (`damage`,
-  AGPLAY-3.3); a foe is in the player's sight as a bot's sight sees one (BOT-3.2): a monster in
-  coop or single player, another player in deathmatch, alive, within 2048 units and 90 degrees
-  of where the player looks, and the line from the player's eye to the middle of its box clear
-  (`foe`); every place of the route was come to, or the player's box touches the box of the
+  AGPLAY-3.3); a foe comes into the player's sight, as a bot's sight sees one (BOT-3.2): a
+  monster in coop or single player, another player in deathmatch, alive, within 2048 units and
+  90 degrees of where the player looks, and the line from the player's eye to the middle of its
+  box clear, that was not in sight after the frame before, or before the first frame (`foe`), so
+  a foe already in sight, however far, does not stop a walk away from it; every place of the route was come to, or the player's box touches the box of the
   edict gone to (`arrived`); the player moved less than 32 units in the last two seconds
   (`stuck`, BOT-4.1); every frame asked for ran (`done`). A frame that stops ends it as
   `advance` ends (`error`, `breakpoint`, `no_level`, AGPLAY-1.6). Every button is let go as it
@@ -420,10 +428,13 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
   radius and in sight: the line from the player's eye to it meets nothing, or stops within
   `AGPLAY_SURFACE_REACH` units of it. Each has its `kind`, `point` and `distance`; nearest
   first, then by point.
-- **AGPLAY-5.5** `foes` lists, by edict number in edict order, the foes the player sees as a walk
-  sees one (AGPLAY-4.10, BOT-3.2): a monster in coop or single player, another player in
-  deathmatch, alive, within 2048 units and 90 degrees of where the player looks, and the line
-  from its eye to the middle of the foe's box clear; so the `foe` that ended a walk is named.
+- **AGPLAY-5.5** `foes` lists, in edict order, the foes the player sees as a walk sees one
+  (AGPLAY-4.10, BOT-3.2): a monster in coop or single player, another player in deathmatch,
+  alive, within 2048 units and 90 degrees of where the player looks, and the line from its eye
+  to the middle of the foe's box clear. Each has its `edict`, `classname`, `health`, the
+  `middle` of its box in the world (`absmin` to `absmax`) and its `distance`, from the player's
+  origin to the nearest point of that box, whatever the digest's radius; so the `foe` that ended
+  a walk is named and found, as far off as it is seen.
 
 ### Constants
 

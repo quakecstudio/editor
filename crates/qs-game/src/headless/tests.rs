@@ -1042,7 +1042,10 @@ void() monster_thing = {
         for (name, spec) in DIGEST_GAMES {
             let mut host = settled_as(spec);
             host.call("console", &json!({ "command": "kill" }));
-            let dead = advanced_state(&mut host, 10);
+            // AGPLAY-3.10: the death ends the advance.
+            let (ended, _) = host.call("advance", &json!({ "frames": 10 }));
+            assert_eq!(ended["end"], "death", "{name}: {ended}");
+            let dead = &ended["state"];
             assert_eq!(dead["player"], "dead", "{name}: {dead}");
 
             let mut host = settled_as(spec);

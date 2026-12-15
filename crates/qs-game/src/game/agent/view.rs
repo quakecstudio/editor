@@ -15,7 +15,7 @@ use qs_sim::{CLIENT_EDICT, World};
 use serde_json::{Value, json};
 
 use super::super::Game;
-use super::until::vector;
+use super::until::{box_distance, vector};
 
 /// The side of a cube the level is cut into (AGPLAY-5.2, `AGPLAY_VIEW_CELL`).
 pub(crate) const VIEW_CELL: f32 = 128.0;
@@ -318,13 +318,31 @@ impl Game {
             .get_or_insert_with(|| Sights::of(graph, &self.map_bsp, format));
         let mut view = sights.view(&mut self.world, progs, &self.agent.visited, radius);
         let bodies = self.world.bodies(progs);
-        let foes = match bodies.iter().find(|body| body.number == CLIENT_EDICT) {
+        let foes: Vec<Value> = match bodies.iter().find(|body| body.number == CLIENT_EDICT) {
             Some(me) => Mode::of(&self.world)
                 .foes_seen(&mut self.world, progs, me, &bodies)
                 .unwrap_or_else(|error| {
                     tracing::warn!(%error, "the player's sight was not traced");
                     Vec::new()
-                }),
+                })
+                .into_iter()
+                .filter_map(|number| bodies.iter().find(|body| body.number == number))
+                .map(|foe| {
+                    let middle: Vec<f32> = foe
+                        .absmin
+                        .iter()
+                        .zip(foe.absmax)
+                        .map(|(low, high)| (low + high) / 2.0)
+                        .collect();
+                    json!({
+                        "edict": foe.number,
+                        "classname": String::from_utf8_lossy(&foe.classname),
+                        "health": foe.health,
+                        "middle": middle,
+                        "distance": box_distance(me.origin, foe.absmin, foe.absmax),
+                    })
+                })
+                .collect(),
             None => Vec::new(),
         };
         if let Some(object) = view.as_object_mut() {

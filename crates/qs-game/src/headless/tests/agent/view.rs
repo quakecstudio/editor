@@ -360,14 +360,21 @@ fn the_surfaces_in_sight_are_listed_by_kind() {
     }
 }
 
-// spec AGPLAY-5.5: the foes in sight are named by edict: a monster ahead in the first room while
+// spec AGPLAY-5.5: the foes in sight are named by edict, with their places whatever the radius: a monster ahead in the first room while
 // the door is closed, and the one behind it too once it is gone; in deathmatch, which
 // QuakeWorld's server plays unless told otherwise, a monster is no foe, in each game
 #[test]
 fn the_foes_in_sight_are_named() {
     for spec in GAMES {
         let mut host = in_rooms(spec);
-        let foes = |digest: &Value| digest["view"]["foes"].clone();
+        let foes = |digest: &Value| -> Value {
+            digest["view"]["foes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|foe| foe["edict"].clone())
+                .collect()
+        };
         if spec.game == GameKind::QuakeWorld {
             spawned(&mut host, "monster_thing", [-128.0, 64.0, 24.0]);
             assert_eq!(foes(&state(&mut host, None)), json!([]), "deathmatch");
@@ -382,6 +389,30 @@ fn the_foes_in_sight_are_named() {
         advanced_state(&mut host, 216);
         let open = state(&mut host, None);
         assert_eq!(foes(&open), json!([near, far]), "{:?}: {open}", spec.game);
+        // The far one is listed with its place, whatever the radius asked for.
+        let narrow = state(&mut host, Some(64.0));
+        let seen = &narrow["view"]["foes"][1];
+        assert_eq!(
+            seen["classname"], "monster_thing",
+            "{:?}: {seen}",
+            spec.game
+        );
+        // Past the wall, in the second room; a monster may have stepped since it spawned.
+        assert!(
+            seen["middle"][0].as_f64().unwrap() > WALL,
+            "{:?}: {seen}",
+            spec.game
+        );
+        assert!(
+            seen["distance"].as_f64().unwrap() > 64.0,
+            "{:?}: {seen}",
+            spec.game
+        );
+        assert!(
+            seen["health"].as_f64().unwrap() > 0.0,
+            "{:?}: {seen}",
+            spec.game
+        );
     }
 }
 

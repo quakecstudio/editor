@@ -549,8 +549,9 @@ fn ended_as(spec: HostSpec, prepare: fn(&mut Host), params: &Value) -> Value {
 type Ending = (&'static str, fn(&mut Host), Value);
 
 // spec AGPLAY-4.10: a walk ends with `done` once its frames ran, `damage` when the client reads a
-// svc_damage, `foe` with a monster in sight, `level_change` when a level loads and `stuck` when
-// the player moves less than 32 units in two seconds, in each game
+// svc_damage, `foe` when a monster in the pit, hidden by the start's floor, comes into sight,
+// `level_change` when a level loads and `stuck` when the player moves less than 32 units in two
+// seconds, in each game
 #[test]
 fn a_walk_ends_on_the_first_of_its_ends() {
     let far = json!({ "point": FAR });
@@ -566,7 +567,7 @@ fn a_walk_ends_on_the_first_of_its_ends() {
         (
             "foe",
             |host| {
-                spawned(host, "monster_thing", [224.0, 0.0, 24.0]);
+                spawned(host, "monster_thing", PIT);
             },
             far.clone(),
         ),
@@ -590,6 +591,20 @@ fn a_walk_ends_on_the_first_of_its_ends() {
             let ended = ended_as(spec, *prepare, params);
             assert_eq!(ended["end"], *end, "{:?}: {ended}", spec.game);
         }
+    }
+}
+
+// spec AGPLAY-4.10: a foe in sight when the walk begins does not end it, however near: the walk
+// goes on toward the far point until the monster in its way stops it, in each game
+#[test]
+fn a_foe_in_sight_at_the_start_does_not_end_a_walk() {
+    for spec in COURSES {
+        let mut host = on_course(spec);
+        let foe = spawned(&mut host, "monster_thing", [224.0, 0.0, 24.0]);
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        let foes = &ended["state"]["view"]["foes"];
+        assert_eq!(foes[0]["edict"], foe, "{:?}: {ended}", spec.game);
+        assert_eq!(ended["end"], "stuck", "{:?}: {ended}", spec.game);
     }
 }
 

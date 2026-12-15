@@ -280,11 +280,18 @@
               }
             },
             "foes": {
-              "description": "The edicts of the foes in the player's sight, in edict order (AGPLAY-5.5)",
+              "description": "The foes in the player's sight, in edict order (AGPLAY-5.5)",
               "type": "array",
               "items": {
-                "type": "integer",
-                "minimum": 1
+                "type": "object",
+                "properties": {
+                  "edict": { "type": "integer", "minimum": 1 },
+                  "classname": { "type": "string" },
+                  "health": { "type": "number" },
+                  "middle": { "$ref": "#/$defs/vector" },
+                  "distance": { "type": "number", "minimum": 0 }
+                },
+                "required": ["edict", "classname", "health", "middle", "distance"]
               }
             }
           },

@@ -125,7 +125,8 @@ fn first_holds(name: &str, spec: HostSpec, case: &Case) -> u64 {
         !(case.holds)(&mut again, &condition),
         "{name}: {condition} held a frame early: {before}"
     );
-    let on = advanced_state(&mut again, 1);
+    // The frame a death holds on ends an advance with no `until` too (AGPLAY-3.10).
+    let (on, _) = again.call("advance", &json!({ "frames": 1 }));
     assert!(
         (case.holds)(&mut again, &condition),
         "{name}: {condition} did not hold: {on}"
@@ -185,6 +186,35 @@ fn until_death_stops_on_the_frame_the_player_dies() {
     };
     for (name, spec) in GAMES {
         first_holds(name, spec, &case);
+    }
+}
+
+// spec AGPLAY-3.10: an advance with no `until` ends `death` on the frame the player dies, and the
+// button held is let go, so it does not go on into a respawn, in Quake, QuakeWorld and Hexen II
+#[test]
+fn an_advance_ends_when_the_player_dies() {
+    for (name, spec) in GAMES {
+        let mut host = settled_as(spec);
+        spawned(&mut host, "doom", [0.0; 3]);
+        host.call("input", &json!({ "buttons": ["jump"] }));
+        let (ended, _) = host.call("advance", &json!({ "frames": MOST_FRAMES }));
+        assert_eq!(ended["end"], "death", "{name}: {ended}");
+        assert_eq!(ended.get("met"), None, "{name}: {ended}");
+        assert!(
+            ended["frames"].as_u64().unwrap() < u64::from(MOST_FRAMES),
+            "{name}"
+        );
+        assert_eq!(ended["state"]["player"], "dead", "{name}: {ended}");
+        // QuakeWorld's server reads the client's moves some frames late.
+        advanced_state(&mut host, 20);
+        assert_eq!(
+            float_field(&host, &json!(1), "button2"),
+            0.0,
+            "{name}: jump still held"
+        );
+        // Dead from the start, a second advance runs its frames.
+        let (rest, _) = host.call("advance", &json!({ "frames": 10 }));
+        assert_eq!(rest["end"], "done", "{name}: {rest}");
     }
 }
 

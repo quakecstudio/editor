@@ -147,12 +147,30 @@ impl Goal {
 pub(super) struct Walking {
     route: Walk,
     to: Goal,
+    /// The foes in the player's sight after the last frame checked, `None` before the first
+    /// check: a foe ends the walk only as it comes into sight (AGPLAY-4.10).
+    in_sight: Option<Vec<usize>>,
 }
 
 impl Walking {
     /// A walk along `route` to `to`.
     pub(super) const fn new(route: Walk, to: Goal) -> Self {
-        Self { route, to }
+        Self {
+            route,
+            to,
+            in_sight: None,
+        }
+    }
+
+    /// Whether a foe of `seen`, those in sight now, came into sight since the last check, which
+    /// `seen` then replaces; the first check, before the walk's first frame, notes them.
+    fn came_into_sight(&mut self, seen: Vec<usize>) -> bool {
+        let came = self
+            .in_sight
+            .as_ref()
+            .is_some_and(|before| seen.iter().any(|foe| !before.contains(foe)));
+        self.in_sight = Some(seen);
+        came
     }
 }
 
@@ -456,13 +474,17 @@ impl Game {
         let bodies = self.world.bodies(progs);
         let me = bodies.iter().find(|body| body.number == CLIENT_EDICT)?;
         let mode = Mode::of(&self.world);
-        match mode.foes_seen(&mut self.world, progs, me, &bodies) {
-            Ok(seen) if !seen.is_empty() => return Some(WalkEnd::Foe),
-            Ok(_) => {}
+        let seen = mode.foes_seen(&mut self.world, progs, me, &bodies);
+        let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
+        match seen {
+            Ok(seen) => {
+                if walking.came_into_sight(seen) {
+                    return Some(WalkEnd::Foe);
+                }
+            }
             Err(error) => tracing::warn!(%error, "the player's sight was not traced"),
         }
         let time = self.world.time();
-        let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
         let walk = &mut walking.route;
         walk.advance(me);
         if walk.is_done() || walking.to.touched_by(me) {
