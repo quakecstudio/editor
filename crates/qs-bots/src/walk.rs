@@ -297,17 +297,17 @@ impl Walk {
         let [_, yaw] = angles_to(heading, point);
         Some(Stride::Run {
             toward: point,
-            yaw: yaw + self.aside(me, swimming),
+            yaw: yaw + self.aside(me),
             leap,
             swim,
         })
     }
 
     /// How far aside a run turns (BOT-4.8): 0 while the walker moves; once it has been still on
-    /// the ground for [`STALL_STRIDES`] strides, [`SIDESTEP`] to one side for as many.
-    fn aside(&mut self, me: &Body, swimming: bool) -> f32 {
+    /// the ground out of the water for [`STALL_STRIDES`] strides, [`SIDESTEP`] to one side for as many.
+    fn aside(&mut self, me: &Body) -> f32 {
         let still = has_flag(me, FL_ONGROUND)
-            && !swimming
+            && me.waterlevel < WAIST_DEEP
             && me.velocity[0].hypot(me.velocity[1]) < STALL_SPEED;
         let (stall, turn) = match self.stall {
             Stall::Aside { strides, side } => {
@@ -343,7 +343,11 @@ impl Walk {
     /// [`RUN_UP`], then runs at it.
     fn run_up(&mut self, me: &Body, gap: &Gap) -> Option<[f32; 3]> {
         match self.held {
-            Held::RunUp(place) if place == self.next && gap.along > -RUN_UP => Some(gap.back),
+            Held::RunUp(place)
+                if place == self.next && gap.along > -RUN_UP && gap.rise.abs() <= STEP =>
+            {
+                Some(gap.back)
+            }
             Held::RunUp(_) => {
                 self.held = Held::Nothing;
                 None

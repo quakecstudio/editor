@@ -498,6 +498,18 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
             self.vector("origin")
         }
 
+        /// The player's float field `name` on the server.
+        pub(super) fn float(&self, name: &str) -> f32 {
+            let game = &self.world.game;
+            let progs = qc_progs::Progs::read_with(game.progs(), game.read_options()).unwrap();
+            let fields = game.world().edict_fields(&progs, 1).unwrap();
+            let field = fields.iter().find(|f| f.name == name).unwrap();
+            match field.value {
+                qs_sim::QcValue::Float(f) => f,
+                ref other => panic!("{name} is {other:?}"),
+            }
+        }
+
         pub(super) fn vector(&self, name: &str) -> [f32; 3] {
             let game = &self.world.game;
             let progs = qc_progs::Progs::read_with(game.progs(), game.read_options()).unwrap();

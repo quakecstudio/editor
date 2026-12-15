@@ -151,8 +151,9 @@ const FAR: [f32; 3] = [1216.0, 0.0, 152.0];
 /// The bottom of the pit, from which no route leads out.
 const PIT: [f32; 3] = [48.0, 0.0, -168.0];
 
-/// The top of the pool's water.
-const WATER_TOP: f32 = -8.0;
+/// The `waterlevel` at which the player swims rather than walks, `waterlevel >= 2` in
+/// `SV_ClientThink` and `PlayerMove` (PHYS-9.1, QW-10.1, H2-17.1).
+const SWIMMING: f32 = 2.0;
 
 pub(super) fn surface(texture: &str) -> Surface {
     Surface {
@@ -273,8 +274,8 @@ fn on_course(spec: HostSpec) -> Host {
 }
 
 /// `go_to` with `params` in `host`, the graph waited for: its answer, checked against its
-/// schema, and the player's origin after each frame.
-fn walked(host: &mut Host, params: &Value) -> (Value, Vec<[f32; 3]>) {
+/// schema, and the player's origin and `waterlevel` after each frame.
+fn walked(host: &mut Host, params: &Value) -> (Value, Vec<([f32; 3], f32)>) {
     let id = Id::Number(7000);
     let asked = host.world.game.call(&id, "go_to", params);
     assert!(matches!(asked, Answer::Later), "{params}");
@@ -282,7 +283,7 @@ fn walked(host: &mut Host, params: &Value) -> (Value, Vec<[f32; 3]>) {
     let mut origins = Vec::new();
     while origins.len() < 2000 {
         host.frame();
-        origins.push(host.origin());
+        origins.push((host.origin(), host.float("waterlevel")));
         let responses = host.world.game.take_responses();
         if let Some((_, outcome)) = responses.into_iter().find(|(answered, _)| *answered == id) {
             let ended = outcome.unwrap();
@@ -329,18 +330,15 @@ fn the_player_walks_to_a_far_point_across_a_jump_water_and_a_lift() {
             origins.len()
         );
         assert!(ended["time"].is_number() && ended["state"]["player"] == "alive");
-        let lowest = origins.iter().map(|o| o[2]).fold(f32::INFINITY, f32::min);
-        assert!(
-            lowest < WATER_TOP - 16.0,
-            "{game:?}: it never swam: {lowest}"
-        );
+        let deepest = origins.iter().map(|o| o.1).fold(0.0, f32::max);
+        assert!(deepest >= SWIMMING, "{game:?}: it never swam: {deepest}");
         let [x, _, z] = host.origin();
         assert!(x > 1100.0 && z > 150.0, "{game:?}: {:?}", host.origin());
         assert!(host.world.game.paused(), "{game:?}");
         assert!(
             origins
                 .iter()
-                .all(|o| o[0] < 0.0 || o[0] > 96.0 || o[2] > -64.0),
+                .all(|(o, _)| o[0] < 0.0 || o[0] > 96.0 || o[2] > -64.0),
             "{game:?}: it fell into the pit"
         );
     }

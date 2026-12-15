@@ -1,6 +1,6 @@
 [package]
 name = "qs-play-test"
-description = "The QuakeC Studio play test: a script that plays a level by discovery through the workbench's game commands, on a game run in its own process"
+description = "The QuakeC Studio play test: a script that plays a level by discovery through the workbench's game commands, on a game run headless in the caller's process"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

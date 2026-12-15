@@ -11,7 +11,7 @@
 //! its own window (ADR-0028), headless; [`Explorer`] is the script. The cross-crate test plays
 //! generated levels with it, and `cargo xtask agent-play` LibreQuake's first level.
 //!
-//! This is a test-layer crate: never part of the shipped app.
+//! It is never part of the shipped app: only the cross-crate tests and `cargo xtask` use it.
 
 mod explorer;
 mod host;

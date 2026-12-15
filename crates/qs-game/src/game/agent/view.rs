@@ -24,6 +24,9 @@ pub(crate) const VIEW_CELL: f32 = 128.0;
 /// `AGPLAY_SURFACE_REACH`).
 pub(crate) const SURFACE_REACH: f32 = 8.0;
 
+/// How far a cube's middle is from its lowest corner along each axis, in cubes (AGPLAY-5.2).
+const TO_MIDDLE: f32 = 0.5;
+
 /// The first byte of a turbulent texture's name (AGPLAY-5.4).
 const TURBULENT: u8 = b'*';
 
@@ -47,7 +50,7 @@ impl Cell {
         reason = "AGPLAY-5.2: a level's cubes are numbered far inside f32's whole numbers"
     )]
     fn middle(self) -> [f32; 3] {
-        self.0.map(|n| (n as f32 + 0.5) * VIEW_CELL)
+        self.0.map(|n| (n as f32 + TO_MIDDLE) * VIEW_CELL)
     }
 }
 
@@ -276,7 +279,7 @@ fn mean(points: &[[f32; 3]]) -> Option<[f32; 3]> {
         return None;
     }
     let count = points.len() as f32;
-    let sum = points.iter().fold([0.0_f32; 3], |sum, point| {
+    let sum = points.iter().fold([0.0_f32, 0.0, 0.0], |sum, point| {
         [sum[0] + point[0], sum[1] + point[1], sum[2] + point[2]]
     });
     Some(sum.map(|axis| axis / count))
