@@ -170,6 +170,9 @@ const PLAT_LIP: f32 = 8.0;
 /// How far above its origin an `info_teleport_destination` puts a player (`triggers.qc`:
 /// `self.origin = self.origin + '0 0 27'`).
 const DESTINATION_LIFT: f32 = 27.0;
+/// How far across, each way, the ground under a place still bears the player: a walker comes
+/// near a place, not onto it, so the edge of a ledge the box only just overhangs is not one.
+const FOOTING: f32 = 8.0;
 /// How many times a fall's last fine step is halved to find the floor: to a 64th of a unit.
 const REST_HALVINGS: u32 = 7;
 /// The height of a cell of the search, in units.
@@ -1687,6 +1690,51 @@ impl<'a> Ground<'a> {
             .unwrap_or(at)
     }
 
+    /// The way a player standing at `at` slips off the edge of a ledge, if any: the first of
+    /// the four along the axes in which, with its box moved `FOOTING` that way, nothing is under
+    /// it within a step down, as on a slope, and it meets no wall. A walker comes near a place
+    /// and not onto it, so a ledge the box overhangs by less than that does not bear it.
+    fn slips_toward(&self, held: Held, [x, y, z]: [f32; 3]) -> Option<[f32; 2]> {
+        [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]]
+            .into_iter()
+            .find(|[dx, dy]| !self.blocked(held, [x + dx * FOOTING, y + dy * FOOTING, z - CLIMB]))
+    }
+
+    /// Whether a player standing at `at` is at the edge of a drop (BOT-2.4): out of a liquid,
+    /// with its box moved a pace across one of the four ways along the axes, nothing is under it
+    /// within a step down and it meets no wall.
+    fn at_a_drop(&self, held: Held, [x, y, z]: [f32; 3]) -> bool {
+        !self.swimming([x, y, z])
+            && [[PACE, 0.0], [-PACE, 0.0], [0.0, PACE], [0.0, -PACE]]
+                .into_iter()
+                .any(|[dx, dy]| !self.blocked(held, [x + dx, y + dy, z - CLIMB]))
+    }
+
+    /// Where a player that lands as `landing` comes to stand: there, on a lift at its top or
+    /// where it does not slip off a ledge (`Ground::slips_toward`); else it falls from a pace that way and stands where that
+    /// lands when it slips no further; `None` when it does.
+    fn footing(&self, held: Held, landing: Landing) -> Option<Landing> {
+        // A lift at its top bears a player at its edge as the ground beside it does.
+        if self.riding(landing.at).is_some() {
+            return Some(landing);
+        }
+        let Some([dx, dy]) = self.slips_toward(held, landing.at) else {
+            return Some(landing);
+        };
+        let [x, y, z] = landing.at;
+        let past = [x + dx * PACE, y + dy * PACE, z];
+        if self.blocked(held, past) {
+            return None;
+        }
+        let slipped = self.fall(held, past);
+        (self.swimming(slipped.at) || self.slips_toward(held, slipped.at).is_none()).then(|| {
+            Landing {
+                at: slipped.at,
+                crossed: landing.crossed.with(slipped.crossed),
+            }
+        })
+    }
+
     /// A fall from `top`: where it comes to rest, and the triggers the player falls through on
     /// the way; a teleporter on the way, the highest, sends the player on (`teleport_touch`).
     fn fall(&self, held: Held, top: [f32; 3]) -> Landing {
@@ -1778,14 +1826,17 @@ impl<'a> Ground<'a> {
             if walker.is_none() && self.floor_above(held, over, lowest) {
                 let landing = self.fall(held, over);
                 let across_the_gap = landing.at[2] >= at[2] - CLIMB && !self.swimming(landing.at);
+                // The edge of the ground across the gap, which the box only just overhangs,
+                // does not bear the player (BOT-2.4): the leap carries it on past.
+                let on_edge = across_the_gap && self.slips_toward(held, landing.at).is_some();
                 // No one leaps into slime or lava (BOT-2.4): the player steps or falls in.
-                if !self.hurts(landing.at) {
+                if !self.hurts(landing.at) && !on_edge {
                     landed.push(landing);
                 }
                 // The first ground across the gap, about as high as the leap began or higher,
                 // ends the leap: on from there the player runs. Ground below, as a pit's
                 // bottom, is fallen to, and the leap goes on over it.
-                if across_the_gap {
+                if across_the_gap && !on_edge {
                     break;
                 }
             }
@@ -1954,6 +2005,28 @@ impl<'a> Ground<'a> {
                     next.extend(self.paced(held, at, step, jump));
                 }
             }
+            // Across a corner, as a running player cuts it: a diagonal leap wherever either of
+            // the paces it is between leaves level ground.
+            for dx in [PACE, -PACE] {
+                for dy in [PACE, -PACE] {
+                    let corner =
+                        level_steps.contains(&[dx, 0.0]) && level_steps.contains(&[0.0, dy]);
+                    if !corner {
+                        next.extend(self.leaps(held, at, [dx, dy]));
+                    }
+                }
+            }
+            // A walker slips off the edge of a ledge it barely stands on (BOT-2.4).
+            next = next
+                .into_iter()
+                .filter_map(|landing| {
+                    if self.swimming(landing.at) {
+                        Some(landing)
+                    } else {
+                        self.footing(held, landing)
+                    }
+                })
+                .collect();
             // On a train, it carries the player round its corners (`train_next`).
             for train in &self.trains {
                 let Some(on) = train.boarded(at, held) else {
@@ -1968,17 +2041,6 @@ impl<'a> Ground<'a> {
                         self.on_lattice(held, [at[0] + sx - ox, at[1] + sy - oy, top + sz - oz]);
                     if !self.blocked(held, to) {
                         next.push(Landing::still(to));
-                    }
-                }
-            }
-            // Across a corner, as a running player cuts it: a diagonal leap wherever either of
-            // the paces it is between leaves level ground.
-            for dx in [PACE, -PACE] {
-                for dy in [PACE, -PACE] {
-                    let corner =
-                        level_steps.contains(&[dx, 0.0]) && level_steps.contains(&[0.0, dy]);
-                    if !corner {
-                        next.extend(self.leaps(held, at, [dx, dy]));
                     }
                 }
             }

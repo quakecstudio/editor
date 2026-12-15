@@ -15,9 +15,10 @@ const HEIGHT_WEIGHT: f32 = 2.0;
 /// (BOT-2.4): a route wades through slime or lava only when no way round is within 64 times
 /// as far, as a person keeps out of it unless it is the only way.
 const HURT_WEIGHT: f32 = 64.0;
-/// How many times a move onto the brink of such a place, one with a move into it, counts against
-/// its length (BOT-2.4): a route keeps a place back from the edge of a pool of slime or lava
-/// where it can, as a walker off its line by a little falls in from the brink itself.
+/// How many times a move onto the brink of such a place, one with a move into it, or onto the
+/// edge of a drop, counts against its length (BOT-2.4): a route keeps a place back from the edge
+/// of a pool of slime or lava, or of a ledge, where it can, as a walker off its line by a little,
+/// or carried on by its speed at a turn, falls in or off from the brink itself.
 const BRINK_WEIGHT: f32 = 4.0;
 /// How wide a square of the index that finds the place nearest a point is, in map units.
 const BUCKET: f32 = 64.0;
@@ -375,6 +376,7 @@ impl Ground<'_> {
     pub fn graph(&self, starts: &[[f32; 3]]) -> Option<Graph> {
         let mut graph = Graph::default();
         let mut cells: HashMap<Cell, u32> = HashMap::new();
+        let mut drops: HashSet<u32> = HashSet::new();
         for &start in starts {
             // A start a search already reached adds nothing: what it reaches was searched. The
             // places are a pace apart from the first start, so one within a pace across and a
@@ -391,10 +393,13 @@ impl Ground<'_> {
             }
             let explored = self.explore(start, Search::Merged)?;
             let mut ids = Vec::with_capacity(explored.nodes.len());
-            for &(_, at) in &explored.nodes {
+            for &((_, held), at) in &explored.nodes {
                 let n = graph.place_of(&mut cells, at)?;
                 if self.hurts(at) {
                     graph.hurting.insert(n);
+                }
+                if self.at_a_drop(held, at) {
+                    drops.insert(n);
                 }
                 ids.push(n);
             }
@@ -434,6 +439,7 @@ impl Ground<'_> {
                     && out.iter().any(|(next, _)| graph.hurting.contains(next))
             })
             .map(|(n, _)| n)
+            .chain(drops)
             .collect();
         for out in &mut graph.moves {
             for (next, length) in out.iter_mut() {

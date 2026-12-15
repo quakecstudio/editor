@@ -15,7 +15,8 @@ use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 
 use super::{
-    ExitReach, Explored, FINE, Ground, JUMP, Moves, PlayError, Playability, Search, Skill, Sought,
+    ExitReach, Explored, FINE, Graph, Ground, JUMP, Moves, PlayError, Playability, Search, Skill,
+    Sought,
 };
 
 /// The room's half length, half width and height.
@@ -841,6 +842,63 @@ fn a_teleporter_lands_on_the_lattice_of_every_place() {
     assert!(
         length <= 384.0 + pace,
         "the route is {length} long: {points:?}"
+    );
+}
+
+/// The room's ground with its floor ending at x `edge` and a pit 128 deep east of it, and the
+/// graph of every place reached from its start.
+fn edged(edge: f64) -> (Graph, Vec<[f32; 3]>) {
+    let bottom = -HIGH;
+    let map = Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, bottom], [edge, WIDE, 0.0]),
+            cuboid([edge, -WIDE, bottom], [LONG, WIDE, -128.0]),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let graph = ground.graph(ground.spawns()).unwrap();
+    let places = (0..graph.len())
+        .filter_map(|n| graph.point(graph.place(n)?))
+        .collect();
+    (graph, places)
+}
+
+// spec BOT-2.4: a place where the player's box overhangs a ledge by less than its footing,
+// 8, is none: by a floor ending at x 4, the place at x 0 is kept and the one at x 16, 4 over
+// the floor, is not, while one at x 16 by a floor ending at x 12, 12 over it, is
+#[test]
+fn a_place_on_the_very_edge_of_a_ledge_is_none() {
+    let on_top = |places: &[[f32; 3]], x: f32| {
+        places
+            .iter()
+            .any(|&[px, py, pz]| (px - x).abs() < FINE && py.abs() < FINE && pz > 0.0)
+    };
+    let (_, places) = edged(4.0);
+    assert!(on_top(&places, 0.0));
+    assert!(!on_top(&places, 16.0));
+    let (_, places) = edged(12.0);
+    assert!(on_top(&places, 16.0));
+}
+
+// spec BOT-2.4: a move onto the edge of a drop counts four times its length, so a route along
+// a ledge keeps a pace back from its edge: from the edge's place at y -96 to the one at y 96,
+// the places between are a pace back from it
+#[test]
+fn a_route_keeps_back_from_the_edge_of_a_drop() {
+    let (graph, _) = edged(12.0);
+    let (from, to) = ([16.0, -96.0, 24.0], [16.0, 96.0, 24.0]);
+    let route = graph
+        .route(graph.nearest(from).unwrap(), graph.nearest(to).unwrap())
+        .unwrap();
+    let points = route.points();
+    let inner = &points[2..points.len() - 2];
+    assert!(
+        inner.iter().all(|&[x, _, _]| x <= 0.0),
+        "the route runs along the edge: {points:?}"
     );
 }
 

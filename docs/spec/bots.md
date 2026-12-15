@@ -88,7 +88,12 @@ opens them.
   player makes it in some state. Every place is on one lattice, a pace (16 units) apart across
   from the map's origin: a spawn, a teleporter's destination and a train's stop put the player
   at the nearest point of it, of the four around, that the player's box fits at that height, so
-  a pace links each place to its neighbours, whichever way the search came to them. A spawn a
+  a pace links each place to its neighbours, whichever way the search came to them. A place on
+  the ground bears the player only where, with its box moved 8 units across either way along
+  either axis, something is under it within a step (18) down or it meets a wall, or on a lift at
+  its top: a walker comes near a place and not onto it, so the edge of a ledge the box overhangs
+  by less than that is none. A move that lands there slips off it, falling from a pace that way,
+  and lands where that stands; a leap goes on past it to the ground beyond. A spawn a
   search already reached adds nothing. A move is one
   way: a fall or a teleporter is not walked back. A place hurts when a player standing there
   has slime or lava 1 unit above its feet, its `watertype` (PHYS-8.4), which id's `WaterMove`
@@ -96,8 +101,11 @@ opens them.
   `10*self.waterlevel` in lava (`client.qc`, `qcc/v101qc`); a move's length is the straight
   distance between its places, 64 times that when the place it goes to hurts,
   so a route goes round a pool of slime or lava when the way round is less than that many
-  times as long; a move onto the brink of a place that hurts, a place with a move into one,
-  counts 4 times its distance, so a route keeps back from the edge where it can. No leap lands
+  times as long; a move onto the brink of a place that hurts, a place with a move into one, or
+  onto the edge of a drop, a place out of a liquid where the box moved a pace (16) across one
+  way along an axis has nothing under it within a step down and meets no wall, counts 4 times
+  its distance, so a route keeps back from the edge where it can, as a walker carried on by its
+  speed at a turn would go over it. No leap lands
   on a place that hurts: the player steps or falls in. An entity of a class the playability
   check does not follow (L-77's classes not judged, as Hipnotic's `trigger_damagethreshold`)
   that names a `target` is taken to fire it once a player sees it, as a monster with a `target`
