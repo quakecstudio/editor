@@ -1973,9 +1973,14 @@ impl<'a> Ground<'a> {
                     CLIMB
                 };
                 next.extend(self.paced(held, at, step, climb));
-                // A stroke at the swimmer's own depth, as along a flooded tunnel; out of the
-                // liquid, the player falls back to where it rests.
-                let level = [at[0] + step[0], at[1] + step[1], at[2]];
+                // A stroke at the swimmer's own depth, as along a flooded tunnel, or where its
+                // box does not fit there at the highest depth within a step below that it does,
+                // as it swims down along a ceiling that slopes or steps down ahead (BOT-2.4).
+                // Out of the liquid, the player falls back to where it rests.
+                let mut level = [at[0] + step[0], at[1] + step[1], at[2]];
+                while self.blocked(held, level) && level[2] > at[2] - CLIMB {
+                    level[2] -= FINE;
+                }
                 if !self.blocked(held, level) {
                     next.push(self.fall(held, level));
                 }

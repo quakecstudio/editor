@@ -999,3 +999,49 @@ fn a_route_goes_round_slime_it_can() {
     assert!(!ground.hurts([0.0, 0.0, 32.0]), "feet a unit over it");
     assert!(!ground.hurts([-200.0, 0.0, 24.0]), "on the floor");
 }
+
+/// The room with a flooded pit across it, x -128 to 128 and its floor at -192, its water up to
+/// -8, and a wall across the pit at x -16 to 16 down to `lintel`, so the only way east is the
+/// tunnel under the wall.
+fn flooded_tunnel(lintel: f64) -> Room {
+    let water = Brush::cuboid(
+        [-128.0, -WIDE, -192.0],
+        [128.0, WIDE, -8.0],
+        &Surface {
+            texture: b"*water1".to_vec(),
+            ..rock()
+        },
+    )
+    .unwrap();
+    Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, -HIGH], [-128.0, WIDE, 0.0]),
+            cuboid([128.0, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+            cuboid([-128.0, -WIDE, -HIGH], [128.0, WIDE, -192.0]),
+        ],
+        world: vec![cuboid([-16.0, -WIDE, lintel], [16.0, WIDE, HIGH]), water],
+        ..Room::default()
+    }
+}
+
+// spec BOT-2.4: a swimmer strokes to the highest depth within a step below its own that its box
+// fits, so a flooded tunnel only 4 units more than a box high, whose depth no swimmer's place
+// is at, is swum; one less than a box high is not
+#[test]
+fn a_tunnel_barely_a_box_high_is_swum() {
+    // The player's box is 56 high: 24 under its origin and 32 over it.
+    assert_eq!(
+        flooded_tunnel(-192.0 + 60.0)
+            .checked(Moves::Player)
+            .unwrap()
+            .exit,
+        ExitReach::Reached
+    );
+    assert_eq!(
+        flooded_tunnel(-192.0 + 54.0)
+            .checked(Moves::Player)
+            .unwrap()
+            .exit,
+        ExitReach::NotReached
+    );
+}

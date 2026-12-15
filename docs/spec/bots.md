@@ -96,7 +96,10 @@ opens them.
   and lands where that stands; a leap goes on past it to the ground beyond. A fall over a
   plat (`func_plat`) lands on it at its bottom, where it waits (`plats.qc`: `setorigin (self,
   self.pos2)`) and goes back after a ride (`plat_hit_top`), once one waiting at its top has
-  been fired, and not in its shaft below. A spawn a
+  been fired, and not in its shaft below. A swimmer strokes a pace across at its own depth,
+  or, where its box does not fit there, at the highest depth within a step (18) below that it
+  fits, as it swims down along a ceiling that slopes or steps down ahead (`SV_FlyMove`, "slides
+  along multiple planes"), so a flooded tunnel barely a box high is swum. A spawn a
   search already reached adds nothing. A move is one
   way: a fall or a teleporter is not walked back. A place hurts when a player standing there
   has slime or lava 1 unit above its feet, its `watertype` (PHYS-8.4), which id's `WaterMove`
