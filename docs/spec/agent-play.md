@@ -330,6 +330,12 @@ through each game's own client and networking; it never moves the player itself.
   ends; when it ends in a frame stopped at a statement, or under a load a stop in a spawn
   function holds, they are let go once that has ended, before any other `input` is held, so the
   console runs nothing in the middle of a frame.
+- **AGPLAY-4.11** `go_to` takes `wading`, `through` (the default, when it is absent or null) or
+  `dry`; another value is refused with `-32602` (invalid params) before any frame. A dry route
+  makes no move onto a place that hurts a player standing there (BOT-2.4: slime or lava), so a
+  place reached only through one has no route (`no_route`, AGPLAY-4.9); a route through goes
+  through what hurts where that is shorter for its weight. `game.go_to` sends `wading` only when
+  it is `dry`.
 
 ### Constants
 

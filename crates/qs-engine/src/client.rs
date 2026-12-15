@@ -18,7 +18,7 @@ use interprocess::local_socket::traits::Stream as _;
 use interprocess::local_socket::{GenericFilePath, Stream, ToFsName as _};
 use qs_bridge::{
     Applied, BRIDGE_PROTOCOL_VERSION, BreakpointId, ErrorCode, Id, Message, Place, PlayerInput,
-    Until, is_flagged, read_frame, write_frame,
+    Until, Wading, is_flagged, read_frame, write_frame,
 };
 use serde_json::{Value, json};
 
@@ -777,17 +777,30 @@ impl Client {
         self.request("restore", json!({ "name": name }))
     }
 
-    /// `go_to` (AGPLAY-4.1 to AGPLAY-4.5): the player walked along the bots' route to `to`,
-    /// for at most `frames` host frames, the host's own most when `None`; the frames run, how
-    /// the walk ended, the server's time and the state digest.
+    /// `go_to` (AGPLAY-4.1 to AGPLAY-4.11): the player walked along the bots' route to `to`,
+    /// wading as `wading` lets it, for at most `frames` host frames, the host's own most when
+    /// `None`; the frames run, how the walk ended, the server's time and the state digest.
     ///
     /// # Errors
     ///
     /// The request's [`ClientError`].
-    pub fn go_to(&mut self, to: Place, frames: Option<u32>) -> Result<Value, ClientError> {
+    pub fn go_to(
+        &mut self,
+        to: Place,
+        frames: Option<u32>,
+        wading: Wading,
+    ) -> Result<Value, ClientError> {
         let mut params = serde_json::to_value(to).map_err(|_| ClientError::Unreadable("to"))?;
-        if let (Some(frames), Some(object)) = (frames, params.as_object_mut()) {
-            object.insert("frames".to_owned(), json!(frames));
+        if let Some(object) = params.as_object_mut() {
+            if let Some(frames) = frames {
+                object.insert("frames".to_owned(), json!(frames));
+            }
+            match wading {
+                Wading::Through => {}
+                Wading::Dry => {
+                    object.insert("wading".to_owned(), json!(wading));
+                }
+            }
         }
         self.request("go_to", params)
     }

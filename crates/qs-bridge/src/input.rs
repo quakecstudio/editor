@@ -144,6 +144,17 @@ pub enum Place {
     },
 }
 
+/// Whether a walk's route may go through slime and lava (AGPLAY-4.11): `go_to`'s `wading`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Wading {
+    /// Through them where no dry way is shorter by far, as a bot goes.
+    #[default]
+    Through,
+    /// Keeping out of them: a place only through them has no route.
+    Dry,
+}
+
 /// The value `field` waits for a field to hold (AGPLAY-3.4).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]

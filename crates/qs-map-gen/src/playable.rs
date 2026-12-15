@@ -61,7 +61,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 mod graph;
-pub use graph::{Graph, Place, Route};
+pub use graph::{Graph, Place, Route, Wading};
 
 /// The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the
 /// game keeps (EDICT-8.4).

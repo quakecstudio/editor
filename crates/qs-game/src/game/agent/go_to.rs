@@ -9,8 +9,10 @@
 use std::collections::BTreeSet;
 
 use qc_progs::Progs;
-use qs_bots::{Leap, Mode, Progress, Stride, Swim, Walk, standing};
-use qs_bridge::{ErrorCode, Id, MOST_ADVANCE_FRAMES, PlayerButton, RpcError, ViewTurn};
+use qs_bots::{Leap, Mode, Progress, Stride, Swim, Wading, Walk, standing};
+use qs_bridge::{
+    self as bridge, ErrorCode, Id, MOST_ADVANCE_FRAMES, PlayerButton, RpcError, ViewTurn,
+};
 use qs_client::Client;
 use qs_sim::{Body, CLIENT_EDICT};
 use serde_json::{Value, json};
@@ -76,6 +78,8 @@ impl WalkEnd {
 pub(super) struct Routing {
     id: Id,
     to: Goal,
+    /// Whether the route may go through slime and lava (AGPLAY-4.11).
+    wading: Wading,
     asked: u32,
     /// The levels loaded when it was asked for (AGPLAY-3.3).
     levels: u32,
@@ -248,6 +252,14 @@ impl Game {
         let to = self
             .with_progs(|game, progs| game.walk_target(progs, params))
             .and_then(|to| to)?;
+        let wading = match params.get("wading") {
+            None | Some(Value::Null) => Wading::Through,
+            Some(wading) => match serde_json::from_value(wading.clone()) {
+                Ok(bridge::Wading::Through) => Wading::Through,
+                Ok(bridge::Wading::Dry) => Wading::Dry,
+                Err(_) => return Err(refused("wading is through or dry")),
+            },
+        };
         // A graph made since the last frame is taken first, so it is not made twice.
         match (self.take_bot_graph(), self.bots.graph().is_some()) {
             (GraphMaking::Busy, _) | (GraphMaking::Idle | GraphMaking::Failed, true) => {}
@@ -272,6 +284,7 @@ impl Game {
         self.agent.routing = Some(Routing {
             id: id.clone(),
             to,
+            wading,
             asked,
             levels: self.agent.levels,
         });
@@ -370,7 +383,7 @@ impl Game {
                     .iter()
                     .flat_map(|stuck| graph.moves_through(stuck.min, stuck.max, stuck.heading))
                     .collect();
-                graph.route_avoiding(from, to, &avoid)
+                graph.route_avoiding(from, to, &avoid, routing.wading)
             });
         let Some(route) = route else {
             self.walk_ended_at_once(routing.id, WalkEnd::NoRoute);

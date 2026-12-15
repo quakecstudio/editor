@@ -17,8 +17,8 @@ use qc_progs::Game;
 use qc_project::Loader;
 use qs_engine::{
     Applied, Client, ClientError, EmbeddedHost, EntityTarget, ErrorCode, Flavour, InspectWhat,
-    LaunchError, LaunchSpec, Place, PlayerInput, RunRootError, StepKind, Until, WindowPlacement,
-    locate_host, prepare_run_root,
+    LaunchError, LaunchSpec, Place, PlayerInput, RunRootError, StepKind, Until, Wading,
+    WindowPlacement, locate_host, prepare_run_root,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1226,8 +1226,13 @@ impl Preview {
     /// # Errors
     ///
     /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
-    pub fn go_to(&mut self, to: Place, frames: Option<u32>) -> Result<Value, PreviewError> {
-        let answer = self.live_client()?.go_to(to, frames)?;
+    pub fn go_to(
+        &mut self,
+        to: Place,
+        frames: Option<u32>,
+        wading: Wading,
+    ) -> Result<Value, PreviewError> {
+        let answer = self.live_client()?.go_to(to, frames, wading)?;
         // L-147: what the toolbar said of the last action is not this one's.
         self.status = None;
         Ok(answer)

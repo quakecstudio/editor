@@ -13,7 +13,7 @@ use std::time::Duration;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::{
     BridgeEvent, Client, ClientError, InspectWhat, InventoryKey, MOST_ADVANCE_FRAMES,
-    MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, ViewTurn, base64_decode,
+    MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, ViewTurn, Wading, base64_decode,
 };
 use qs_sim::{ADDBOT_NO_ROOM, BotSkill};
 use schemars::JsonSchema;
@@ -187,6 +187,10 @@ pub(crate) struct GameGoToParams {
     #[serde(default)]
     #[schemars(range(min = 1, max = MOST_ADVANCE_FRAMES))]
     pub frames: Option<u32>,
+    /// Whether the route may go through slime and lava: `through` (the default), as a bot
+    /// goes where no dry way is shorter by far, or `dry`, keeping out of them.
+    #[serde(default)]
+    pub wading: Wading,
 }
 
 impl GameGoToParams {
@@ -787,8 +791,9 @@ impl<C: HasPreview + 'static> Command<C> for GameGoTo {
         sight (foe), the place reached or the edict touched (arrived), no progress in two seconds \
         (stuck), or every frame run (done); with no route it runs no frame (no_route). The \
         next walks' routes go round the door or wall a walk was stuck on, the way it was going, \
-        until a walk to an edict arrives, a level loads or a checkpoint is restored. Answers as game.act does: the frames run, the end, the server's time and \
-        the state digest.";
+        until a walk to an edict arrives, a level loads or a checkpoint is restored. With \
+        wading dry the route keeps out of slime and lava. Answers as game.act does: the frames \
+        run, the end, the server's time and the state digest.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameGoToParams;
     type Output = Value;
@@ -802,7 +807,11 @@ impl<C: HasPreview + 'static> Command<C> for GameGoTo {
         let to = params.place()?;
         let frames = params.frames()?;
         let (_, preview) = context.workbench_and_preview();
-        Ok(Outcome::outside_history(preview.go_to(to, frames)?))
+        Ok(Outcome::outside_history(preview.go_to(
+            to,
+            frames,
+            params.wading,
+        )?))
     }
 }
 

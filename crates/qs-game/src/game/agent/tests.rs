@@ -718,6 +718,26 @@ fn a_walk_that_cannot_start_is_refused() {
     assert_eq!(refusal(walk), ErrorCode::InvalidParams);
 }
 
+// spec AGPLAY-4.11: go_to with wading neither through nor dry is refused with -32602 and nothing
+// runs; through and dry are taken
+#[test]
+fn a_walk_wades_through_or_keeps_dry() {
+    let (mut game, _session) = game_with("");
+    for wading in [json!("swim"), json!(true), json!(1)] {
+        let params = json!({ "point": [0, 0, 0], "wading": wading });
+        let answer = game.call(&Id::Number(1), "go_to", &params);
+        assert_eq!(refusal(answer), ErrorCode::InvalidParams, "{params}");
+    }
+    assert!(!game.paused(), "a refused walk does not pause the game");
+    for wading in ["through", "dry"] {
+        let (mut game, _session) = game_with("");
+        let params = json!({ "point": [0, 0, 0], "wading": wading });
+        // With no map to make a graph of, a walk taken is answered with an internal error.
+        let answer = game.call(&Id::Number(1), "go_to", &params);
+        assert_eq!(refusal(answer), ErrorCode::InternalError, "{params}");
+    }
+}
+
 // spec AGPLAY-4.9: a game with no map to make the bots' graph of answers go_to with -32603
 #[test]
 fn a_walk_with_no_graph_to_make_is_an_internal_error() {

@@ -22,6 +22,17 @@ const BRINK_WEIGHT: f32 = 4.0;
 /// How wide a square of the index that finds the place nearest a point is, in map units.
 const BUCKET: f32 = 64.0;
 
+/// Whether a route may go through places that hurt a player standing there (BOT-2.4,
+/// AGPLAY-4.11).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Wading {
+    /// Through them, at their weight, as a bot goes.
+    #[default]
+    Through,
+    /// Keeping out of them: no move into one.
+    Dry,
+}
+
 /// A place of a [`Graph`], by its index in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Place(u32);
@@ -179,19 +190,24 @@ impl Graph {
     /// one search, which ends once every place of `to` is reached.
     #[must_use]
     pub fn routes(&self, from: Place, to: &[Place]) -> Vec<Option<Route>> {
-        self.search(from, to, &[])
+        self.search(from, to, &[], Wading::Through)
     }
 
     /// The shortest route from `from` to `to` that makes none of the moves of `avoid`, each a
-    /// place and the place it moves to (BOT-2.3, AGPLAY-4.8).
+    /// place and the place it moves to (BOT-2.3, AGPLAY-4.8), and wading as `wading` lets it
+    /// (AGPLAY-4.11).
     #[must_use]
     pub fn route_avoiding(
         &self,
         from: Place,
         to: Place,
         avoid: &[(Place, Place)],
+        wading: Wading,
     ) -> Option<Route> {
-        self.search(from, &[to], avoid).into_iter().next().flatten()
+        self.search(from, &[to], avoid, wading)
+            .into_iter()
+            .next()
+            .flatten()
     }
 
     /// The moves that pass through the box `min` to `max` heading the way of `heading`, a
@@ -222,8 +238,15 @@ impl Graph {
         through
     }
 
-    /// The shortest routes from `from` to each of `to`, by no move of `avoid`.
-    fn search(&self, from: Place, to: &[Place], avoid: &[(Place, Place)]) -> Vec<Option<Route>> {
+    /// The shortest routes from `from` to each of `to`, by no move of `avoid`, wading as
+    /// `wading` lets them.
+    fn search(
+        &self,
+        from: Place,
+        to: &[Place],
+        avoid: &[(Place, Place)],
+        wading: Wading,
+    ) -> Vec<Option<Route>> {
         let count = self.places.len();
         let mut best = vec![f32::INFINITY; count];
         let mut came: Vec<Option<u32>> = vec![None; count];
@@ -246,6 +269,10 @@ impl Graph {
             for &(next, length) in self.moves.get(here).into_iter().flatten() {
                 if avoid.contains(&(Place(n), Place(next))) {
                     continue;
+                }
+                match wading {
+                    Wading::Dry if self.hurting.contains(&next) => continue,
+                    Wading::Dry | Wading::Through => {}
                 }
                 let further = so_far + length;
                 let there = usize::try_from(next).unwrap_or(usize::MAX);
@@ -415,7 +442,7 @@ mod tests {
         reason = "test code: a failed unwrap or index is a failed test"
     )]
 
-    use super::{Graph, Place, bucket, distance, nearer};
+    use super::{Graph, Place, Wading, bucket, distance, nearer};
 
     /// A graph of `points` and one way `moves`, each its length.
     fn graph(points: &[[f32; 3]], moves: &[(u32, u32)]) -> Graph {
@@ -509,14 +536,14 @@ mod tests {
             &[(0, 1), (1, 2), (0, 3), (3, 2)],
         );
         let round = g
-            .route_avoiding(Place(0), Place(2), &[(Place(1), Place(2))])
+            .route_avoiding(Place(0), Place(2), &[(Place(1), Place(2))], Wading::Through)
             .unwrap();
         assert_eq!(
             round.points(),
             [[0.0, 0.0, 0.0], [10.0, 0.0, 100.0], [20.0, 0.0, 0.0]]
         );
         assert_eq!(
-            g.route_avoiding(Place(0), Place(2), &[(Place(2), Place(1))]),
+            g.route_avoiding(Place(0), Place(2), &[(Place(2), Place(1))], Wading::Through),
             g.route(Place(0), Place(2)),
             "a move is avoided only in its own direction"
         );
@@ -524,9 +551,47 @@ mod tests {
             g.route_avoiding(
                 Place(0),
                 Place(2),
-                &[(Place(1), Place(2)), (Place(3), Place(2))]
+                &[(Place(1), Place(2)), (Place(3), Place(2))],
+                Wading::Through
             )
             .is_none()
+        );
+    }
+
+    // spec AGPLAY-4.11: a dry route makes no move into a place that hurts, going round where the
+    // graph allows and none where it does not; one wading goes through it, the shorter way
+    #[test]
+    fn a_dry_route_keeps_out_of_what_hurts() {
+        let mut g = graph(
+            &[
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [20.0, 0.0, 0.0],
+                [10.0, 0.0, 100.0],
+            ],
+            &[(0, 1), (1, 2), (0, 3), (3, 2)],
+        );
+        g.hurting.insert(1);
+        let dry = g
+            .route_avoiding(Place(0), Place(2), &[], Wading::Dry)
+            .unwrap();
+        assert_eq!(
+            dry.points(),
+            [[0.0, 0.0, 0.0], [10.0, 0.0, 100.0], [20.0, 0.0, 0.0]]
+        );
+        let wading = g
+            .route_avoiding(Place(0), Place(2), &[], Wading::Through)
+            .unwrap();
+        assert_eq!(wading.points()[1], [10.0, 0.0, 0.0]);
+        g.hurting.insert(3);
+        assert!(
+            g.route_avoiding(Place(0), Place(2), &[], Wading::Dry)
+                .is_none()
+        );
+        assert!(
+            g.route_avoiding(Place(0), Place(1), &[], Wading::Dry)
+                .is_none(),
+            "a place that hurts is not gone to dry"
         );
     }
 

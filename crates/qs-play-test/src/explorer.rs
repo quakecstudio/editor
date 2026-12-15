@@ -8,6 +8,7 @@
 
 use serde_json::{Value, json};
 
+use qs_engine::Wading;
 use qs_workbench::CONSOLE;
 
 use crate::{Play, PlayError};
@@ -90,11 +91,11 @@ impl Target {
         }
     }
 
-    /// `game.go_to`'s parameters for it.
-    fn params(&self) -> Value {
+    /// `game.go_to`'s parameters for it, wading as given (AGPLAY-4.11).
+    fn params(&self, wading: Wading) -> Value {
         match self {
-            Self::Edict(edict) => json!({ "edict": edict }),
-            Self::Point(point) => json!({ "point": point }),
+            Self::Edict(edict) => json!({ "edict": edict, "wading": wading }),
+            Self::Point(point) => json!({ "point": point, "wading": wading }),
         }
     }
 }
@@ -469,9 +470,13 @@ impl Explorer {
     }
 
     /// Walks to `target`, which is not gone to again unless a threat broke the walk off; hurt
-    /// by what it does not see, turns to look for it.
+    /// by what it does not see, turns to look for it. It keeps out of slime and lava, and goes
+    /// through them only where no dry route leads (AGPLAY-4.11).
     fn go(&mut self, play: &mut Play, target: Target) -> Result<End, PlayError> {
-        let walked = self.call(play, GO_TO, target.params())?;
+        let mut walked = self.call(play, GO_TO, target.params(Wading::Dry))?;
+        if at(&walked, "end") == "no_route" {
+            walked = self.call(play, GO_TO, target.params(Wading::Through))?;
+        }
         let end = End::of(&walked);
         tracing::info!(
             moves = self.moves,
