@@ -2228,12 +2228,13 @@ impl GameView {
         self.running()
     }
 
-    /// Whether an `advance` runs (AGPLAY-1.5): its frames are the host's to run, and an app
-    /// whose thread waits for the answer runs them drawn nowhere, as it would not draw a frame
-    /// until the answer comes.
+    /// Whether a request waits on a host frame for its answer (AGPLAY-1.5, AGPLAY-1.11): an
+    /// `advance` running, or a `state`, a copy or a walk answered once the client has read a
+    /// frame. An app whose thread waits for the answer runs them drawn nowhere, as it would not
+    /// draw a frame until the answer comes.
     #[must_use]
-    pub const fn advancing(&self) -> bool {
-        self.viewer.game.advancing()
+    pub const fn answer_pending(&self) -> bool {
+        self.viewer.game.answer_pending()
     }
 
     /// Shows the other local players' windows on a frame the app does not draw the game's

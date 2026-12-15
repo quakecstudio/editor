@@ -429,3 +429,24 @@ fn the_entities_listed_are_those_in_sight() {
         );
     }
 }
+
+// spec AGPLAY-1.11: an answer is pending from the moment a `state` is asked until a host frame has
+// answered it, the graph its view needs made first, in each game
+#[test]
+fn an_answer_is_pending_until_a_frame_answers_the_state() {
+    for spec in GAMES {
+        let mut host = in_rooms(spec);
+        assert!(!host.world.game.answer_pending(), "{:?}", spec.game);
+        let id = qs_bridge::Id::Number(8100);
+        let asked = qs_bridge::Host::call(&mut host.world.game, &id, "state", &json!({}));
+        assert!(matches!(asked, qs_bridge::Answer::Later));
+        assert!(host.world.game.answer_pending(), "{:?}", spec.game);
+        for _ in 0..4 {
+            host.world.answer_play();
+            host.world.game.wait_for_bot_graph();
+        }
+        assert!(!host.world.game.answer_pending(), "{:?}", spec.game);
+        let answered = host.world.game.take_responses();
+        assert!(answered.iter().any(|(answered, _)| *answered == id));
+    }
+}

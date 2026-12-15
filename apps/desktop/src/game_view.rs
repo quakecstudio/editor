@@ -139,7 +139,7 @@ impl GameSlot {
             && let Some(game) = slot.as_mut()
         {
             game.serve();
-            if game.advancing()
+            if game.answer_pending()
                 && let Some(ctx) = &*self.ctx.borrow()
             {
                 let mut hidden = Ui::new(

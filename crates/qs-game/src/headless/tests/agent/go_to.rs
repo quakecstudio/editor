@@ -366,6 +366,8 @@ fn walked(host: &mut Host, params: &Value) -> (Value, Vec<([f32; 3], f32)>) {
     let id = Id::Number(7000);
     let asked = host.world.game.call(&id, "go_to", params);
     assert!(matches!(asked, Answer::Later), "{params}");
+    // AGPLAY-1.11: the walk's answer is pending from when it is asked until it is answered.
+    assert!(host.world.game.answer_pending(), "{params}");
     host.world.game.wait_for_bot_graph();
     let mut origins = Vec::new();
     while origins.len() < 2000 {
@@ -375,6 +377,7 @@ fn walked(host: &mut Host, params: &Value) -> (Value, Vec<([f32; 3], f32)>) {
         if let Some((_, outcome)) = responses.into_iter().find(|(answered, _)| *answered == id) {
             let ended = outcome.unwrap();
             check_schema("go_to.result", &ended).unwrap();
+            assert!(!host.world.game.answer_pending(), "{ended}");
             return (ended, origins);
         }
     }
@@ -399,6 +402,7 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
         .sqrt()
 }
 
+// spec AGPLAY-1.11: the walk's answer is pending from when it is asked until it is answered
 // spec AGPLAY-4.7: no move reaches the game with jump held while FL_JUMPRELEASED is clear
 // spec AGPLAY-4.9, AGPLAY-4.3, AGPLAY-4.5: the player walks the bots' route to a far point
 // across a gap it jumps, a pool it swims and a lift it waits on and rides, holding its own

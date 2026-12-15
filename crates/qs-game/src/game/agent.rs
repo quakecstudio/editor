@@ -353,6 +353,13 @@ impl Game {
         self.agent.advance.is_some()
     }
 
+    /// Whether a request waits on a host frame for its answer (AGPLAY-1.11): an `advance`
+    /// running, a request answered once the client has read a frame, or a walk waiting for the
+    /// bots' graph.
+    pub(crate) const fn answer_pending(&self) -> bool {
+        self.advancing() || !self.agent.waiting.is_empty() || self.agent.routing.is_some()
+    }
+
     /// Counts a host frame of the running `advance` that ended as `end`, answering it at once
     /// when the frame stopped (AGPLAY-1.6); a frame that ran is checked once the client has
     /// read it (AGPLAY-3.2).

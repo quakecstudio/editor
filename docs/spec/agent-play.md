@@ -90,6 +90,13 @@ its hands on the keys and the clock in its control.
 - **AGPLAY-1.10** The `field/set` and `entity/edit` edits held while the game is paused
   (BRIDGE-4.4) apply when an `advance` starts, before its first frame, as `resume` applies them,
   so the frames play with them and the game stays paused.
+- **AGPLAY-1.11** A game in the IDE's own Game tab, whose thread waits for an answer and draws
+  nothing meanwhile, runs a frame drawn nowhere each time the waiting client lets it answer
+  while a request's answer is pending on a frame: an `advance` running (AGPLAY-1.5), a
+  `state`, `checkpoint` or `restore` answered once the client has read a frame (AGPLAY-2.1,
+  AGPLAY-3.7), or a `go_to` waiting for the bots' graph (AGPLAY-4.9). A paused game's frame
+  runs no server frame, so the clock stays stopped; without it, those answers would wait for a
+  frame the waiting thread never draws.
 
 ### Constants
 
