@@ -49,36 +49,34 @@ to each cube of 128 units, each `visited` or not; `surfaces` of teleport, lava, 
 and `foes` in sight. It is `null` while the routes are made, which takes a while on a large
 level the first time; `game.state` waits for them.
 
-## How the script plays
+## How an agent plays
 
-`qs-play-test`'s `Explorer` is the reference: an agent does at least what it does. Each move:
+The agent decides every move itself, as a player would: it fights, takes weapons, health,
+armour and ammunition, changes weapon, backs off or hides when hurt, presses buttons, shoots
+what looks shootable, opens doors, finds keys and the doors they open, rides lifts and finds
+the exit. Nothing plays the game for it; `game.go_to` only walks a route, as a player's legs
+do.
 
-1. Read `game.state`. A level loading after the player was alive, or an intermission, ends the
-   level. Out of a fight, out of slime and lava, with half its health and where its last walk
-   arrived, the player saves every ten moves (`game.checkpoint`); a dead player puts the game
-   back to that save (`game.restore`) and goes another way, up to twenty times a level, and with
-   no save the round fails.
-2. A foe in `view.foes`, or a monster that hurt the player: turn to it and fire, aiming around
-   it after a miss, then close in.
-3. An item or weapon sent and not taken: `game.go_to` its edict.
-4. A door or button sent and not tried: walk to it. A door that stays shut may want a key; it is
-   tried again once something else was taken.
-5. A teleport surface in sight: walk onto it.
-6. Otherwise the nearest place in `view.places` not visited, keeping out of places that `hurts`:
-   walk there. When none is left, as in a pit or under a lift no route leads out of, the game is
-   put back to the save as after a death; with no save, the round is lost.
+What it may know is what the player knows:
 
-A walk that ends `stuck` leaves the move it was stuck on out of the next routes until a walk to
-an edict arrives (AGPLAY-4.8), so a locked door is gone round, not pushed at.
+- `game.state` lists the entities the player could see by looking round (AGPLAY-2.9), not
+  everything the server sends: a monster behind a closed door is not there until the door
+  opens. Its `view` lists the places and the slime, lava, water and teleport surfaces in sight
+  (AGPLAY-5), and `bar` what the status bar shows.
+- `engine.screenshot` shows the frame the player sees, for what the digest does not say: a
+  button's face, a sign, a crack in a wall, a ledge.
+- A `game.go_to` goes only to a place or an edict the agent has seen. With `"wading": "dry"`
+  it keeps out of slime and lava (AGPLAY-4.11); a walk through them is the agent's choice.
+- Never the `.map`, the BSP's entity lump, `map.playability` or the level's source on disk, and
+  never a cheat (`god`, `notarget`, `noclip`, `give`, `impulse 9`).
 
-The cross-crate test (`crates/qs-tests/tests/it/agent_play.rs`) plays a generated level in
-Quake, QuakeWorld and Hexen II with the script, and
-`cargo xtask agent-play <game root> <codebase> [--map <name>] [--game <game>]` plays a real one;
-the Test Assets job plays LibreQuake's `lq_e0m1`.
+`game.checkpoint` and `game.restore` let the agent go back after a mistake; each run records how
+many times it went back, and after what.
 
 ## What a round records
 
 Each run goes in [`docs/play-tests/`](../play-tests/), one file a round, named by its date. For
 each level: the game and engine settings, the project and the commit, the map, how it ended
-(exit reached alive, died, lost, out of moves), the moves and frames it took, and what went
-wrong on the way. A bug found is filed through `plan/` (`/plan-change`), and the run names it.
+(exit reached alive, died, gave up), the calls and frames it took, the times it went back to a
+checkpoint and why, the kills, items and secrets the intermission showed, and what went wrong
+on the way. Rounds are run by an agent in a session, not in CI. A bug found is filed through `plan/` (`/plan-change`), and the run names it.

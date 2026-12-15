@@ -117,7 +117,6 @@ README says more.
 | L6 | `qs-models` | The agent's model providers: Anthropic, OpenAI-compatible endpoints and Ollama, with API keys kept in the OS keychain |
 | L7 | `qs-editor-view` | The code editor widget: virtualised lines with a per-line layout cache, selections and multiple carets, IME composition and AccessKit text runs, on egui |
 | L7 | `qs-game` | The preview host's game: its loop on qs-sim, qs-client, qs-render and qs-sound, its window and its bridge server, as a library the host and the IDE both run |
-| L7 | `qs-play-test` | The QuakeC Studio play test: a script that plays a level by discovery through the workbench's game commands, on a game run headless in the caller's process |
 | L7 | `qs-render` | The wgpu renderer: a BSP's world surfaces with their textures and lightmaps, drawn through egui_wgpu paint callbacks |
 | apps | `quakec-engine` | The preview host: the game in its own window, our engine on qs-sim, qs-render and qs-sound, with the IDE bridge server |
 | apps | `quakec-ide` | QuakeC Studio's command line: build and check a QuakeC project, and run any command of the IDE by its id |

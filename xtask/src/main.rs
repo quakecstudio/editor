@@ -80,7 +80,6 @@
 )]
 
 mod adr;
-mod agent_play;
 mod attribution;
 mod bench;
 mod bridge_client;
@@ -150,8 +149,6 @@ enum Task {
     Ci(ci::Args),
     /// ADRs follow the template and are indexed.
     Adr,
-    /// The play test's script plays a level by discovery, as an agent does over MCP.
-    AgentPlay(agent_play::Args),
     /// Every asset is listed in ATTRIBUTION.md.
     Attribution,
     /// Fetch or precache the test assets.
@@ -262,7 +259,6 @@ fn run(root: &Path, task: &Task, ci_steps: &[ci::Step]) -> bool {
     let (name, result) = match task {
         Task::Ci(args) => ("ci", ci::main(root, args, ci_steps)),
         Task::Assets(args) => ("assets", corpus::assets_main(root, args)),
-        Task::AgentPlay(args) => ("agent-play", agent_play::main(root, args)),
         Task::Bench(args) => ("bench", bench::main(root, args)),
         Task::BridgeClient(args) => ("bridge-client", bridge_client::main(root, args)),
         Task::CodegenCorpus(args) => ("codegen-corpus", codegen_corpus::main(root, args)),
