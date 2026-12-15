@@ -179,7 +179,7 @@ fn in_rooms(spec: HostSpec) -> Host {
 
 /// The `state` answer, with its radius when given, checked against its schema, the graph
 /// waited for.
-fn state(host: &mut Host, radius: Option<f64>) -> Value {
+pub(super) fn state(host: &mut Host, radius: Option<f64>) -> Value {
     let params = radius.map_or_else(|| json!({}), |radius| json!({ "radius": radius }));
     let id = qs_bridge::Id::Number(8000);
     let asked = qs_bridge::Host::call(&mut host.world.game, &id, "state", &params);

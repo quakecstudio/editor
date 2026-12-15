@@ -80,7 +80,8 @@ What it may know is what the player knows:
   (AGPLAY-5), and `bar` what the status bar shows.
 - `engine.screenshot` shows the frame the player sees, for what the digest does not say: a
   button's face, a sign, a crack in a wall, a ledge.
-- A `game.go_to` goes only to a place or an edict the agent has seen. With `"wading": "dry"`
+- A `game.go_to` goes only to a place or an edict the agent has seen; an edict no
+  `game.state` has listed on the level is refused (AGPLAY-4.13). With `"wading": "dry"`
   it keeps out of slime and lava (AGPLAY-4.11); a walk through them is the agent's choice.
 - Never the `.map`, the BSP's entity lump, `map.playability` or the level's source on disk, and
   never a cheat (`god`, `notarget`, `noclip`, `give`, `impulse 9`).

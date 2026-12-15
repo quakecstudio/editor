@@ -376,6 +376,8 @@ impl Game {
                         None
                     }
                 };
+                // AGPLAY-4.13.
+                self.agent.listed.insert(foe.number);
                 foes.push(json!({
                     "edict": foe.number,
                     "classname": String::from_utf8_lossy(&foe.classname),

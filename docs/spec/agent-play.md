@@ -415,6 +415,11 @@ through each game's own client and networking; it never moves the player itself.
   player's origin is as the walk ends, `left` (`null` with no player). A person sees a long way
   round and how near they got; a `length` far above `straight` says the route goes round, and a
   `left` far above the place's reach says the walk stopped short.
+- **AGPLAY-4.13** `go_to` takes an `edict` only when a digest has listed it on the level, in its
+  `entities` (AGPLAY-2.9) or its view's `foes` (AGPLAY-5.5); another edict is refused with
+  `-32602` (invalid params) before any frame. What has been listed is kept with a checkpoint,
+  put back with it, and forgotten when a level loads. A player knows only what it has seen, so a
+  walk to an edict never leads to a key, a door or an exit the player has not found.
 
 ### Constants
 

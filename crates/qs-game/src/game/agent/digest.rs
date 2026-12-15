@@ -309,6 +309,10 @@ impl Game {
             }
         }
         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.number.cmp(&b.1.number)));
+        // AGPLAY-4.13.
+        self.agent
+            .listed
+            .extend(near.iter().map(|(_, sent, _)| sent.number));
         near.into_iter()
             .map(|(away, sent, [min, max])| {
                 let mut entity = Map::new();

@@ -354,6 +354,13 @@ impl Game {
                     .and_then(|n| usize::try_from(n).ok())
                     .filter(|&n| self.world.in_use(n))
                     .ok_or_else(|| refused("edict is the number of an edict in use"))?;
+                // AGPLAY-4.13.
+                if !self.agent.listed.contains(&edict) {
+                    return Err(refused(
+                        "edict has not been seen on this level: go_to takes an edict game.state \
+                         has listed in entities or view.foes",
+                    ));
+                }
                 self.world
                     .bodies(progs)
                     .iter()

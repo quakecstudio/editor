@@ -14,9 +14,10 @@ use super::{Host, HostSpec, settled_as};
 /// The course's QuakeC, after `$jump`: the player put at its start, and a lift that rises 128
 /// at 128 units a second when a player touches it at the bottom, waits three seconds at the top
 /// and comes back down, as id's `func_plat` moves (`plats.qc`) with no trigger field of its
-/// own. `item_thing` is an item to walk to, `monster_thing` a monster that can be hurt, `wall`
-/// a box that fills the corridor, `slab` one 192 thick, `pain` hurts the player every quarter second from 0.3
-/// seconds after it spawns, `ambush` hurts it once then and is a monster from then on,
+/// own. `item_thing` is an item to walk to, `monster_thing` a monster that can be hurt, `wall` a
+/// box that fills the corridor and `slab` one 192 thick, the item and the slab with a model so
+/// the client is sent them; `pain` hurts the player every quarter second from 0.3 seconds after
+/// it spawns, `ambush` hurts it once then and is a monster from then on,
 /// `changer` loads the course again then, `doom` kills the player then with no damage sent, and
 /// `ender` writes the game's `svc_intermission` (`$intermission`) then.
 macro_rules! course_setup {
@@ -34,6 +35,7 @@ entity the_player;
 void() setup = { the_player = self; setorigin(self, '-448 0 24'); };
 void() item_thing = {
     self.solid = 1;
+    setmodel(self, \"progs/player.mdl\");
     setsize(self, '-16 -16 0', '16 16 32');
     setorigin(self, self.origin);
 };
@@ -52,6 +54,7 @@ void() wall = {
 };
 void() slab = {
     self.solid = 2;
+    setmodel(self, \"progs/player.mdl\");
     setsize(self, '-96 -128 0', '96 128 256');
     setorigin(self, self.origin);
 };
@@ -407,6 +410,23 @@ pub(super) fn spawned(host: &mut Host, classname: &str, origin: [f32; 3]) -> u64
     result["edict"].as_u64().unwrap()
 }
 
+/// Frames enough for a spawned edict to reach the client, which QuakeWorld's server sends
+/// fewer packets than the host runs frames.
+const SENDS: u32 = 10;
+
+/// Edict `edict` listed by a digest of `host` once the client has been sent it and the graph
+/// a view is made of waited for, so a walk may go to it (AGPLAY-4.13).
+fn listed(host: &mut Host, edict: u64) {
+    let (ended, _) = host.call("advance", &json!({ "frames": SENDS }));
+    assert_eq!(ended["end"], "done", "{ended}");
+    let state = super::view::state(host, Some(4096.0));
+    let entities = state["entities"].as_array().unwrap();
+    assert!(
+        entities.iter().any(|entity| entity["edict"] == edict),
+        "edict {edict} is not in sight: {state}"
+    );
+}
+
 /// The distance from `a` to `b`.
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     a.iter()
@@ -490,6 +510,7 @@ fn the_player_walks_to_an_edict() {
         let game = spec.game;
         let mut host = on_course(spec);
         let item = spawned(&mut host, "item_thing", [1216.0, 64.0, 129.0]);
+        listed(&mut host, item);
         let (ended, _) = walked(&mut host, &json!({ "edict": item }));
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
         let place = [1216.0, 64.0, 129.0 + 1.0 + 24.0];
@@ -511,6 +532,7 @@ fn the_player_walks_to_a_wide_edict() {
         let game = spec.game;
         let mut host = on_course(spec);
         let slab = spawned(&mut host, "slab", [-200.0, 0.0, 0.0]);
+        listed(&mut host, slab);
         let (ended, _) = walked(&mut host, &json!({ "edict": slab }));
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
         let [x, _, _] = host.origin();
@@ -519,6 +541,49 @@ fn the_player_walks_to_a_wide_edict() {
             "{game:?}: {:?}",
             host.origin()
         );
+    }
+}
+
+// spec AGPLAY-4.13: a walk to an edict no digest has listed is refused with -32602 before any
+// frame, taken once a state lists it, refused again after a checkpoint from before it was listed
+// is put back and after the level loads again, in each game
+#[test]
+fn a_walk_goes_only_to_an_edict_the_player_has_seen() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let item = spawned(&mut host, "item_thing", [160.0, 64.0, 1.0]);
+        let refused = |host: &mut Host| {
+            let id = Id::Number(7002);
+            let asked = host
+                .world
+                .game
+                .call(&id, "go_to", &json!({ "edict": item }));
+            let Answer::Now(Err(refused)) = asked else {
+                panic!("{game:?}: a walk to an unseen edict was not refused");
+            };
+            assert_eq!(refused.code, ErrorCode::InvalidParams, "{game:?}");
+        };
+        refused(&mut host);
+        host.call("checkpoint", &json!({ "name": "unseen" }));
+        listed(&mut host, item);
+        let (ended, _) = walked(&mut host, &json!({ "edict": item }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        host.call("restore", &json!({ "name": "unseen" }));
+        refused(&mut host);
+        listed(&mut host, item);
+        host.call("console", &json!({ "command": "map course" }));
+        super::advanced_state(&mut host, 72);
+        let item = spawned(&mut host, "item_thing", [160.0, 64.0, 1.0]);
+        let id = Id::Number(7003);
+        let asked = host
+            .world
+            .game
+            .call(&id, "go_to", &json!({ "edict": item }));
+        let Answer::Now(Err(refused)) = asked else {
+            panic!("{game:?}: a walk to an edict listed before the load was taken");
+        };
+        assert_eq!(refused.code, ErrorCode::InvalidParams, "{game:?}");
     }
 }
 
@@ -543,6 +608,7 @@ fn a_move_stuck_on_stays_out_until_an_edict_is_reached() {
         assert_eq!(ends(&mut host, &back), "arrived", "{game:?}");
         assert_eq!(ends(&mut host, &far), "no_route", "{game:?}");
         let item = spawned(&mut host, "item_thing", [160.0, 64.0, 1.0]);
+        listed(&mut host, item);
         assert_eq!(
             ends(&mut host, &json!({ "edict": item })),
             "arrived",
@@ -809,8 +875,8 @@ fn a_walk_at_its_place_already_runs_no_frame() {
 }
 
 // spec AGPLAY-4.9: with no place of the graph within AGPLAY_PLACE_REACH of the place, or no route
-// from where the player stands to it, `go_to` is answered after no frame with `no_route`; spec AGPLAY-4.10: every button is let go as a walk ends, in
-// each game
+// from where the player stands to it, `go_to` is answered after no frame with `no_route`;
+// spec AGPLAY-4.10: every button is let go as a walk ends, in each game
 #[test]
 fn a_walk_with_no_route_runs_no_frame() {
     for spec in COURSES {

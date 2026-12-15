@@ -81,6 +81,8 @@ pub(super) struct Checkpoint {
     held: BTreeSet<PlayerButton>,
     /// The cubes visited on the level (AGPLAY-5.3).
     visited: Visited,
+    /// The edicts listed on the level (AGPLAY-4.13).
+    listed: BTreeSet<usize>,
     bots: BotMinds,
     local_players: Vec<LocalPlayer>,
     player: PlayerCopy,
@@ -225,6 +227,7 @@ impl Game {
             world: self.world.clone(),
             held: self.agent.held.clone(),
             visited: self.agent.visited.clone(),
+            listed: self.agent.listed.clone(),
             bots: self.bots.minds(),
             local_players: self.local_players.clone(),
             player: side.copy(),
@@ -286,6 +289,7 @@ impl Game {
         self.world.set_debugger(debugger);
         self.agent.held = checkpoint.held.clone();
         self.agent.visited = checkpoint.visited.clone();
+        self.agent.listed = checkpoint.listed.clone();
         self.agent.avoided.clear();
         self.agent.turn = None;
         self.bots.set_minds(checkpoint.bots.clone());

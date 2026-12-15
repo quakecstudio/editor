@@ -103,6 +103,8 @@ pub(crate) struct AgentPlay {
     sights: Option<view::Sights>,
     /// The cubes the player has been in on the level (AGPLAY-5.3).
     visited: view::Visited,
+    /// The edicts a digest has listed on the level, which a walk may go to (AGPLAY-4.13).
+    listed: BTreeSet<usize>,
     /// Where walks were stuck since one last arrived at an edict, and the way each was going,
     /// which routes go round (AGPLAY-4.8).
     avoided: Vec<go_to::Stuck>,
@@ -141,6 +143,7 @@ impl AgentPlay {
     pub(crate) fn level_loaded(&mut self) {
         self.levels = self.levels.wrapping_add(1);
         self.visited.forget();
+        self.listed.clear();
         self.avoided.clear();
     }
 

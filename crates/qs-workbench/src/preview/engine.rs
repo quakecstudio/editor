@@ -180,8 +180,8 @@ pub(crate) struct GameGoToParams {
     /// to when absent.
     #[serde(default)]
     pub point: Option<[f32; 3]>,
-    /// The edict to walk to, where a player stands on it; give this or `point`, which is walked
-    /// to when absent.
+    /// The edict to walk to, where a player stands on it, one `game.state` has listed on the
+    /// level; give this or `point`, which is walked to when absent.
     #[serde(default)]
     pub edict: Option<Edict>,
     /// The most whole host frames the walk runs, from 1 to 720; 720 when absent.
@@ -795,7 +795,8 @@ impl<C: HasPreview + 'static> Command<C> for GameGoTo {
         sight (foe), the place reached or the edict touched (arrived), no progress in two seconds \
         (stuck), or every frame run (done); with no route it runs no frame (no_route). The \
         next walks' routes go round the door or wall a walk was stuck on, the way it was going, \
-        until a walk to an edict arrives, a level loads or a checkpoint is restored. With \
+        until a walk to an edict arrives, a level loads or a checkpoint is restored. An edict \
+        is taken only once the state has listed it on the level, in entities or view.foes. With \
         wading dry the route keeps out of slime and lava. Answers as game.act does: the frames \
         run, the end, the server's time and the state digest, and with a route its length, the \
         straight distance to the place and how far from it the walk ended.";

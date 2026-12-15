@@ -1035,8 +1035,8 @@ void() monster_thing = {
 
     // spec AGPLAY-2.2, AGPLAY-2.3, AGPLAY-3.10: the digest an advance ends with says dead once
     // the player is killed, intermission once a trigger_changelevel sends the level's end, and
-    // finale once the game's end is sent, the advance ending `death`, `level_end` and `level_end`, in Quake, the rerelease, each mission pack, QuakeWorld and
-    // Hexen II
+    // finale once the game's end is sent, the advance ending `death`, `level_end` and
+    // `level_end`, in Quake, the rerelease, each mission pack, QuakeWorld and Hexen II
     #[test]
     fn the_digest_says_dead_intermission_and_finale() {
         for (name, spec) in DIGEST_GAMES {
