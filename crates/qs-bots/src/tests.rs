@@ -958,7 +958,7 @@ fn a_leap_overshot_is_come_to() {
     );
     let aloft = Body {
         flags: CLIENT,
-        ..past.clone()
+        ..past
     };
     assert_eq!(taken(&leap, &aloft), Some([200.0, 0.0, 24.0]), "in the air");
     let pace = vec![[0.0, 0.0, 24.0], [32.0, 0.0, 24.0], [32.0, 200.0, 24.0]];
