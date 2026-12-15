@@ -890,6 +890,43 @@ fn a_walk_ends_once_the_player_lands() {
     }
 }
 
+// spec AGPLAY-4.14: a walk whose frames run out with the player still in the air after the
+// monster spawned in the pit came into sight ends `foe`, not `done`, in each game
+#[test]
+fn a_walk_out_of_frames_in_the_air_ends_with_the_end_kept() {
+    let leapt = |host: &mut Host, frames: &mut u32, foe: &mut bool| {
+        *frames += 1;
+        let [x, _, z] = host.origin();
+        if !*foe && x > 0.0 && z > 40.0 {
+            spawned(host, "monster_thing", PIT);
+            *foe = true;
+        }
+    };
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let (mut frames, mut foe) = (0, false);
+        let mut at_spawn = None;
+        walked_with(&mut host, &json!({ "point": FAR }), |host| {
+            leapt(host, &mut frames, &mut foe);
+            if foe && at_spawn.is_none() {
+                at_spawn = Some(frames);
+            }
+        });
+        let asked = at_spawn.unwrap() + SENDS;
+        let mut host = on_course(spec);
+        let (mut frames, mut foe) = (0, false);
+        let (ended, _) = walked_with(
+            &mut host,
+            &json!({ "point": FAR, "frames": asked }),
+            |host| leapt(host, &mut frames, &mut foe),
+        );
+        assert_eq!(ended["frames"], asked, "{game:?}: {ended}");
+        assert_eq!(ended["state"]["on_ground"], false, "{game:?}: {ended}");
+        assert_eq!(ended["end"], "foe", "{game:?}: {ended}");
+    }
+}
+
 // spec AGPLAY-4.16: a player swimming in the pool, 31 above the graph's place under the water,
 // dives to it, holding `movedown`, rather than taking it from where it swims, in each game
 #[test]

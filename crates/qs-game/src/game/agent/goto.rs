@@ -555,7 +555,12 @@ impl Game {
         let ended = self.landed_end(progs, ended);
         let ended = match ended {
             Some(end) => Some(AdvanceEnd::Walked(end)),
-            None if ran >= asked => Some(AdvanceEnd::Done),
+            // AGPLAY-4.14: the end kept in the air is the walk's when its frames run out.
+            None if ran >= asked => Some(
+                self.walking()
+                    .and_then(|walking| walking.held.take())
+                    .map_or(AdvanceEnd::Done, AdvanceEnd::Walked),
+            ),
             None => None,
         };
         if ended.is_none() {
@@ -614,11 +619,20 @@ impl Game {
         walking.held.take().or(ended)
     }
 
+    /// The walk going on, if the advance is one.
+    fn walking(&mut self) -> Option<&mut Walking> {
+        self.agent.advance.as_mut()?.walk.as_mut()
+    }
+
     /// Which of AGPLAY-4.10's ends holds now, in its order.
     fn walk_ended(&mut self, progs: &Progs<'_>, client: &Client) -> Option<WalkEnd> {
         let seen = self.agent.seen;
         if self.agent.levels != seen.levels {
             return Some(WalkEnd::LevelChange);
+        }
+        // AGPLAY-4.14: with an end kept, no other is looked for, nor what one changes made.
+        if self.walking().is_some_and(|walking| walking.held.is_some()) {
+            return None;
         }
         if client.damage_read() != seen.damage {
             return Some(WalkEnd::Damage);

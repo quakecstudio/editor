@@ -446,7 +446,9 @@ through each game's own client and networking; it never moves the player itself.
   which the player is in the air, neither on the ground nor in water (`waterlevel` 0), does not
   end the walk then: the first such end is kept, the walk going on with its stride, and the walk
   ends with it after the first frame in which the player has landed, unless a `level_change`
-  ends it first. A frame that stops (AGPLAY-1.6) ends it at once as before. A walk that ends with
+  ends it first, or after the walk's last frame if the player is still in the air, instead of
+  `done`. While an end is kept no other is looked for, so no later end changes what the walk
+  goes round or remembers (AGPLAY-4.8). A frame that stops (AGPLAY-1.6) ends it at once as before. A walk that ends with
   the player falling leaves it to land wherever its leap carries it, and the next walk to start
   from a place it was never at.
 - **AGPLAY-4.15** A walk asked for while the player is in the air, neither on the ground nor in
