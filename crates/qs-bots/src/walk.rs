@@ -113,6 +113,9 @@ enum Held {
     /// The jump is let go, and the walker goes back from the gap before this place of the
     /// route, to run up to it (BOT-4.8).
     RunUp(usize),
+    /// The walker going back to run up to this place of the route was still, as against a wall
+    /// behind it: it leaps from where it stands (BOT-4.8).
+    RunUpBlocked(usize),
 }
 
 /// Whether a walker's run moves it (BOT-4.8).
@@ -189,7 +192,7 @@ impl Walk {
         self.route = route;
         self.next = 0;
         self.held = match self.held {
-            Held::Nothing | Held::RunUp(_) => Held::Nothing,
+            Held::Nothing | Held::RunUp(_) | Held::RunUpBlocked(_) => Held::Nothing,
             Held::JumpFor(_) | Held::FlownFor(_) | Held::JumpBefore => Held::JumpBefore,
         };
     }
@@ -350,9 +353,7 @@ impl Walk {
     /// How far aside a run turns (BOT-4.8): 0 while the walker moves; once it has been still on
     /// the ground out of the water for [`STALL_STRIDES`] strides, [`SIDESTEP`] to one side for as many.
     fn aside(&mut self, me: &Body) -> f32 {
-        let still = has_flag(me, FL_ONGROUND)
-            && me.waterlevel < WAIST_DEEP
-            && me.velocity[0].hypot(me.velocity[1]) < STALL_SPEED;
+        let still = Self::still(me);
         let (stall, turn) = match self.stall {
             Stall::Aside { strides, side } => {
                 let stall = match strides.checked_sub(1) {
@@ -382,17 +383,38 @@ impl Walk {
         turn
     }
 
+    /// Whether a walker runs slower than [`STALL_SPEED`] on the ground out of the water
+    /// (BOT-4.8).
+    fn still(me: &Body) -> bool {
+        has_flag(me, FL_ONGROUND)
+            && me.waterlevel < WAIST_DEEP
+            && me.velocity[0].hypot(me.velocity[1]) < STALL_SPEED
+    }
+
     /// Where a walker short of speed at `gap` goes back to, to run up to it (BOT-4.8): on its
     /// near side, within a step of its height, on the ground with nothing held, it goes back
-    /// [`RUN_UP`], then runs at it.
+    /// [`RUN_UP`], then runs at it. Still for [`STALL_STRIDES`] strides on the way back, as
+    /// against a wall behind it, it gives the run-up up and leaps from where it stands.
     fn run_up(&mut self, me: &Body, gap: &Gap) -> Option<[f32; 3]> {
         match self.held {
             Held::RunUp(place)
                 if place == self.next && gap.along > -RUN_UP && gap.rise.abs() <= STEP =>
             {
-                Some(gap.back)
+                let strides = match self.stall {
+                    Stall::Still(strides) if Self::still(me) => strides.saturating_add(1),
+                    Stall::Still(_) | Stall::Aside { .. } => 0,
+                };
+                if strides >= STALL_STRIDES {
+                    self.stall = Stall::Still(0);
+                    self.held = Held::RunUpBlocked(place);
+                    None
+                } else {
+                    self.stall = Stall::Still(strides);
+                    Some(gap.back)
+                }
             }
-            Held::RunUp(_) => {
+            Held::RunUpBlocked(place) if place == self.next => None,
+            Held::RunUp(_) | Held::RunUpBlocked(_) => {
                 self.held = Held::Nothing;
                 None
             }
@@ -426,8 +448,16 @@ impl Walk {
                 self.held = Held::JumpFor(self.next);
                 Leap::Jump
             }
+            Held::RunUpBlocked(place) if place == self.next && grounded => {
+                self.held = Held::JumpFor(place);
+                Leap::Jump
+            }
             Held::Nothing => Leap::Run,
-            Held::JumpFor(_) | Held::FlownFor(_) | Held::JumpBefore | Held::RunUp(_) => {
+            Held::JumpFor(_)
+            | Held::FlownFor(_)
+            | Held::JumpBefore
+            | Held::RunUp(_)
+            | Held::RunUpBlocked(_) => {
                 self.held = Held::Nothing;
                 Leap::Run
             }

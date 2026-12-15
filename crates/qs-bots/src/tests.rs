@@ -1096,6 +1096,29 @@ fn a_bot_runs_up_to_a_gap() {
     assert_eq!(stride(&mut walk, &fast).1, Leap::Jump, "200 jumps");
 }
 
+// spec BOT-4.8: a bot going back to run up to a gap that stays still on the ground for four
+// strides, as against a wall behind it, gives up the run-up and leaps from where it stands
+#[test]
+fn a_run_up_blocked_behind_leaps_from_where_it_stands() {
+    let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [90.0, 0.0, 24.0]]);
+    let standing = body(2, [0.0, 0.0, 24.0]);
+    walk.advance(&standing);
+    let mut strides = Vec::new();
+    for _ in 0..6 {
+        match walk.stride(&standing) {
+            Some(Stride::Run { toward, leap, .. }) => strides.push((toward, leap)),
+            Some(Stride::Wait) | None => panic!("no stride"),
+        }
+    }
+    let back = ([-64.0, 0.0, 24.0], Leap::Run);
+    assert_eq!(
+        strides[..4],
+        [back; 4],
+        "back, until still for four strides"
+    );
+    assert_eq!(strides[4], ([90.0, 0.0, 24.0], Leap::Jump), "then leaps");
+}
+
 // spec BOT-4.8: a gap as long as the graph's leap needs 288 toward its far side, and one of
 // 180, three quarters of it, 240: slower, a bot at its near side goes back and runs up
 #[test]

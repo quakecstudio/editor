@@ -195,7 +195,8 @@ opens them.
   place slower than it must, it goes back 64 from the place before along the move and runs up from
   there: it must run 200 units a second, or for a longer leap the share of 320 (`sv_maxspeed`, at
   which `LEAP`, 240, the widest gap a running jump clears, was measured) that the move across is of
-  240, up to 288. Out of water it waits when the next place is more than 48 above it and within 24
+  240, up to 288. Still on the ground for 4 strides on its way back, as against a wall behind it,
+  it gives the run-up up and jumps from where it stands. Out of water it waits when the next place is more than 48 above it and within 24
   across, as on a lift going up; waist deep (`waterlevel` 2) or deeper it swims up toward a place
   above it and down toward one below. A place within 24 across is faced along the move to it from
   the place before, as a swimmer faces the rim it climbs out over (`CheckWaterJump` looks ahead of
