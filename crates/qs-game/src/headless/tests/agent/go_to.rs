@@ -394,6 +394,32 @@ fn the_player_walks_to_a_wide_edict() {
 /// half widths, 16 each, and the unit each box is widened by, with room for a stride.
 const TOUCHING: f32 = 48.0;
 
+// spec AGPLAY-4.8: where a walk was stuck, a wall across the only corridor, every move through it
+// stays out of the routes, while the way back is open and after a walk to a point before it
+// arrives, so the far point has no route; a walk to an edict that arrives lets them back in, in
+// each game
+#[test]
+fn a_move_stuck_on_stays_out_until_an_edict_is_reached() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        spawned(&mut host, "wall", [224.0, 0.0, 1.0]);
+        let far = json!({ "point": FAR });
+        let ends = |host: &mut Host, params: &Value| walked(host, params).0["end"].clone();
+        assert_eq!(ends(&mut host, &far), "stuck", "{game:?}");
+        let back = json!({ "point": [128.0, -64.0, 24.0] });
+        assert_eq!(ends(&mut host, &back), "arrived", "{game:?}");
+        assert_eq!(ends(&mut host, &far), "no_route", "{game:?}");
+        let item = spawned(&mut host, "item_thing", [160.0, 64.0, 1.0]);
+        assert_eq!(
+            ends(&mut host, &json!({ "edict": item })),
+            "arrived",
+            "{game:?}"
+        );
+        assert_eq!(ends(&mut host, &far), "stuck", "{game:?}");
+    }
+}
+
 /// The end of a walk to the far point in a host of `spec` set up by `prepare`.
 fn ended_as(spec: HostSpec, prepare: fn(&mut Host), params: &Value) -> Value {
     let mut host = on_course(spec);

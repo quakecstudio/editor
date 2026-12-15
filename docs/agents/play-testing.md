@@ -68,8 +68,8 @@ level the first time; `game.state` waits for them.
    walk there. When none is left, as in a pit or under a lift no route leads out of, the game is
    put back to the save as after a death; with no save, the round is lost.
 
-A walk that ends `stuck` leaves the move it was stuck on out of the next routes until one
-arrives (AGPLAY-4.8), so a locked door is gone round, not pushed at.
+A walk that ends `stuck` leaves the move it was stuck on out of the next routes until a walk to
+an edict arrives (AGPLAY-4.8), so a locked door is gone round, not pushed at.
 
 The cross-crate test (`crates/qs-tests/tests/it/agent_play.rs`) plays a generated level in
 Quake, QuakeWorld and Hexen II with the script, and

@@ -293,10 +293,17 @@ through each game's own client and networking; it never moves the player itself.
   it: the client sends a move on its own frames, which in QuakeWorld are fewer than the host's
   (QW-14.9), so a button let go for one host frame alone may reach no move, and the next press
   would be read as held.
-- **AGPLAY-4.8** A walk that ends `stuck` notes the move of its route it was making, from the
-  place it came to last to the place it walked to next; until a walk next ends `arrived`, a level
-  loads or a checkpoint is restored, the routes of later walks make none of the moves noted, so a
-  door that stays shut, or a corner a walk is caught on, is gone round where the graph allows.
+- **AGPLAY-4.8** A walk that ends `stuck` notes a box and the way the move of its route it was
+  making goes, from the place it came to last to the place it walked to next. The box is that of
+  the nearest edict ahead of the player whose `solid` is `SOLID_BBOX` or `SOLID_BSP` and whose
+  box touches the player's, widened by the player's own box about its origin, so it holds every
+  origin from which a player would touch it; with none, it is `AGPLAY_STUCK_REACH` each way from
+  where the player stands. Until a walk to an edict next ends `arrived` (the button, door or item
+  reached may open what it was stuck on), a level loads or a checkpoint is restored, the routes
+  of later walks make none of the moves of the graph whose line meets a box noted going its way,
+  less than a right angle from it. So a door that stays shut, or a corner a walk is caught on, is
+  gone round where the graph allows, by none of the moves through it, while the way back stays
+  open; a place only through it has no route.
 
 - **AGPLAY-4.9** The walk goes along the bots' graph of the level's map (BOT-2.4): a game with
   room for bots has it made as the level loads (BOT-9.1); another has it made the first time a
@@ -328,6 +335,7 @@ through each game's own client and networking; it never moves the player itself.
 
 | Name | Value | Source |
 | --- | --- | --- |
+| `AGPLAY_STUCK_REACH` | 16 | this design: half a player's width (`VEC_HULL_MIN` to `VEC_HULL_MAX`, 32 units across), so a box about where a player was stuck on the world is as wide as the player |
 | `AGPLAY_PLACE_REACH` | 64 | this design: four of the graph's 16-unit steps, so a point given on the floor, below where a player's origin is, or beside a wall still has a place; a place farther off is somewhere else |
 
 ## AGPLAY-5 What the player sees

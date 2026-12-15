@@ -28,6 +28,17 @@ const JUMP_FIELD: &str = "button2";
 /// (AGPLAY-4.9).
 const PLACE_REACH: f32 = 64.0;
 
+/// How far each way from where a walk was stuck on the world a move of the graph passes to be
+/// left out of later routes, `AGPLAY_STUCK_REACH` (AGPLAY-4.8): half a player's width.
+const STUCK_REACH: f32 = 16.0;
+
+/// The world's edict, whose box is the whole map: what a walk is stuck on when no edict is.
+const WORLD: usize = 0;
+
+/// The `solid` of what stops a player: `SOLID_BBOX` and `SOLID_BSP` (`defs.qc`), a box or a
+/// brush model; not a monster's or a player's `SOLID_SLIDEBOX` (AGPLAY-4.8).
+const STOPS: [f32; 2] = [2.0, 4.0];
+
 /// How a walk ended before its frames ran (AGPLAY-4.9, AGPLAY-4.10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WalkEnd {
@@ -85,6 +96,15 @@ pub(super) enum Goal {
 }
 
 impl Goal {
+    /// The goal of walking to `body`'s box.
+    fn box_of(body: &Body) -> Self {
+        Self::Edict {
+            at: standing_on(body),
+            min: body.absmin,
+            max: body.absmax,
+        }
+    }
+
     /// Where the walk aims: the point, or where a player stands on the edict.
     const fn at(self) -> [f32; 3] {
         match self {
@@ -141,6 +161,62 @@ fn standing_on(body: &Body) -> [f32; 3] {
     };
     let [_, _, height] = standing(body);
     [middle(0), middle(1), height]
+}
+
+/// Where a walk was stuck (AGPLAY-4.8): a box of places a player's origin may be at, and the
+/// way the move it was making goes.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Stuck {
+    min: [f32; 3],
+    max: [f32; 3],
+    heading: [f32; 3],
+}
+
+/// The box a walk was stuck at going `heading` (AGPLAY-4.8), in places a player's origin may
+/// be: the box of the nearest edict that stops a player, touching `me` and ahead of it, widened
+/// by `me`'s own box; else `AGPLAY_STUCK_REACH` each way from where `me` stands.
+fn stuck_box(me: &Body, bodies: &[Body], heading: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let reach = |a: [f32; 3], sign: f32| a.map(|c| c + sign * STUCK_REACH);
+    let middle = |body: &Body| {
+        [0, 1, 2].map(|axis| {
+            let low = body.absmin.get(axis).copied().unwrap_or_default();
+            let high = body.absmax.get(axis).copied().unwrap_or_default();
+            (low + high) / 2.0
+        })
+    };
+    let here = middle(me);
+    let ahead = |body: &Body| {
+        let there = middle(body);
+        let way = [0, 1, 2].map(|axis| {
+            there.get(axis).copied().unwrap_or_default()
+                - here.get(axis).copied().unwrap_or_default()
+        });
+        way.iter().zip(heading).map(|(w, h)| w * h).sum::<f32>()
+    };
+    let blocker = bodies
+        .iter()
+        .filter(|body| body.number != CLIENT_EDICT && body.number != WORLD)
+        .filter(|body| STOPS.contains(&body.solid))
+        .filter(|body| Goal::box_of(body).touched_by(me))
+        .filter(|body| ahead(body) > 0.0)
+        .min_by(|a, b| ahead(a).total_cmp(&ahead(b)));
+    match blocker {
+        // A player's origin is in the edict's box widened by the player's own box about it.
+        Some(body) => (
+            [0, 1, 2].map(|axis| {
+                let at = |v: [f32; 3]| v.get(axis).copied().unwrap_or_default();
+                at(body.absmin) - (at(me.absmax) - at(me.origin))
+            }),
+            [0, 1, 2].map(|axis| {
+                let at = |v: [f32; 3]| v.get(axis).copied().unwrap_or_default();
+                at(body.absmax) - (at(me.absmin) - at(me.origin))
+            }),
+        ),
+        None => {
+            let at = standing(me);
+            (reach(at, -1.0), reach(at, 1.0))
+        }
+    }
 }
 
 impl Game {
@@ -228,11 +304,7 @@ impl Game {
                     .bodies(progs)
                     .iter()
                     .find(|body| body.number == edict)
-                    .map(|body| Goal::Edict {
-                        at: standing_on(body),
-                        min: body.absmin,
-                        max: body.absmax,
-                    })
+                    .map(Goal::box_of)
                     .ok_or_else(|| refused("edict is the number of an edict in use"))
             }
             (Some(_), Some(_)) | (None, None) => Err(refused("go_to takes a point or an edict")),
@@ -291,12 +363,12 @@ impl Game {
                         .point(to)
                         .is_some_and(|point| goal.distance(point) <= PLACE_REACH)
                 })?;
-                // AGPLAY-4.8: around the moves walks were stuck on.
+                // AGPLAY-4.8: around where walks were stuck.
                 let avoid: Vec<_> = self
                     .agent
                     .avoided
                     .iter()
-                    .filter_map(|&(a, b)| Some((graph.nearest(a)?, graph.nearest(b)?)))
+                    .flat_map(|stuck| graph.moves_through(stuck.min, stuck.max, stuck.heading))
                     .collect();
                 graph.route_avoiding(from, to, &avoid)
             });
@@ -379,12 +451,20 @@ impl Game {
         let walk = &mut walking.route;
         walk.advance(me);
         if walk.is_done() || walking.to.touched_by(me) {
-            self.agent.avoided.clear();
+            // AGPLAY-4.8: an edict reached may have opened what a walk was stuck on.
+            match walking.to {
+                Goal::Edict { .. } => self.agent.avoided.clear(),
+                Goal::Point(_) => {}
+            }
             return Some(WalkEnd::Arrived);
         }
         match walk.progress(time, me) {
             Progress::Stuck => {
-                let stuck_on = walk.move_made();
+                let stuck_on = walk.move_made().map(|(a, b)| {
+                    let heading = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                    let (min, max) = stuck_box(me, &bodies, heading);
+                    Stuck { min, max, heading }
+                });
                 self.agent.avoided.extend(stuck_on);
                 Some(WalkEnd::Stuck)
             }

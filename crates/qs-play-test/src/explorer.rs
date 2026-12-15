@@ -326,9 +326,9 @@ impl Explorer {
                 self.tried.retain(|target| !target.is_edict());
                 return Ok(End::Other);
             }
-            // Nothing left it can reach: caught where no route leads out, as in a pit or on a
-            // lift, a person reloads.
-            if self.back_to_save(play, "no way on")? {
+            // Nothing left it can reach: caught where a walk since the save led, as into a pit
+            // or under a lift no route leads out of, a person reloads.
+            if self.last_target.is_some() && self.back_to_save(play, "no way on")? {
                 return Ok(End::Other);
             }
             return Err(PlayError::Lost(state.clone()));

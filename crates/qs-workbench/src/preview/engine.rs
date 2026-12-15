@@ -784,10 +784,10 @@ impl<C: HasPreview + 'static> Command<C> for GameGoTo {
         the bots take, holding the player's own buttons: it runs, jumps gaps and ledges, swims \
         and waits on lifts, for at most the frames given, and pauses the game first. The walk \
         stops at the first of: a level loaded (level_change), damage taken (damage), a foe in \
-        sight (foe), the place reached (arrived), no progress in two seconds (stuck), or every \
-        frame run (done); with no route it runs no frame (no_route). A move a walk was stuck on \
-        is left out of the next walks' routes until one arrives, a level loads or a checkpoint \
-        is restored. Answers as game.act does: the frames run, the end, the server's time and \
+        sight (foe), the place reached or the edict touched (arrived), no progress in two seconds \
+        (stuck), or every frame run (done); with no route it runs no frame (no_route). The \
+        next walks' routes go round the door or wall a walk was stuck on, the way it was going, \
+        until a walk to an edict arrives, a level loads or a checkpoint is restored. Answers as game.act does: the frames run, the end, the server's time and \
         the state digest.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameGoToParams;

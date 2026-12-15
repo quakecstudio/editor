@@ -84,6 +84,37 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     (dx * dx + dy * dy + dz * dz).sqrt()
 }
 
+/// Whether the line from `a` to `b` meets the box `min` to `max`, its faces included.
+fn line_meets_box(a: [f32; 3], b: [f32; 3], min: [f32; 3], max: [f32; 3]) -> bool {
+    let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
+    for axis in 0..3 {
+        let (Some(&from), Some(&to), Some(&low), Some(&high)) =
+            (a.get(axis), b.get(axis), min.get(axis), max.get(axis))
+        else {
+            return false;
+        };
+        let along = to - from;
+        if along == 0.0 {
+            if from < low || from > high {
+                return false;
+            }
+            continue;
+        }
+        let (near, far) = ((low - from) / along, (high - from) / along);
+        enter = enter.max(near.min(far));
+        leave = leave.min(near.max(far));
+        if enter > leave {
+            return false;
+        }
+    }
+    true
+}
+
+/// The dot product of `a` and `b`.
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
 impl Graph {
     /// How many places it has.
     #[must_use]
@@ -166,6 +197,34 @@ impl Graph {
         avoid: &[(Place, Place)],
     ) -> Option<Route> {
         self.search(from, &[to], avoid).into_iter().next().flatten()
+    }
+
+    /// The moves that pass through the box `min` to `max` heading the way of `heading`, a
+    /// move whose direction makes less than a right angle with it (AGPLAY-4.8): every way
+    /// through where a walk was stuck going that way, and none back from it.
+    #[must_use]
+    pub fn moves_through(
+        &self,
+        min: [f32; 3],
+        max: [f32; 3],
+        heading: [f32; 3],
+    ) -> Vec<(Place, Place)> {
+        let mut through = Vec::new();
+        for (from, (&a, moves)) in self.places.iter().zip(&self.moves).enumerate() {
+            let Ok(from) = u32::try_from(from) else {
+                continue;
+            };
+            for &(to, _) in moves {
+                let Some(&b) = self.places.get(usize::try_from(to).unwrap_or(usize::MAX)) else {
+                    continue;
+                };
+                let way = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                if dot(way, heading) > 0.0 && line_meets_box(a, b, min, max) {
+                    through.push((Place(from), Place(to)));
+                }
+            }
+        }
+        through
     }
 
     /// The shortest routes from `from` to each of `to`, by no move of `avoid`.
@@ -474,6 +533,42 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    // spec AGPLAY-4.8: the moves through a box stuck at are those whose line meets it the way
+    // the walk was going, through it or ending in it, and none going back or passing by
+    #[test]
+    fn the_moves_through_a_box_go_its_way() {
+        let g = graph(
+            &[
+                [0.0, 0.0, 0.0],
+                [100.0, 0.0, 0.0],
+                [0.0, 20.0, 0.0],
+                [100.0, 20.0, 0.0],
+                [0.0, 200.0, 0.0],
+                [100.0, 200.0, 0.0],
+                [0.0, 30.0, 0.0],
+            ],
+            &[(0, 1), (1, 0), (2, 3), (4, 5), (0, 6)],
+        );
+        let wall = ([40.0, -30.0, -10.0], [60.0, 30.0, 10.0]);
+        let mut through = g.moves_through(wall.0, wall.1, [1.0, 0.0, 0.0]);
+        through.sort();
+        assert_eq!(through, [(Place(0), Place(1)), (Place(2), Place(3))]);
+        let mut back = g.moves_through(wall.0, wall.1, [-1.0, 0.0, 0.0]);
+        back.sort();
+        assert_eq!(back, [(Place(1), Place(0))]);
+        assert_eq!(
+            g.moves_through([90.0, -5.0, -5.0], [120.0, 5.0, 5.0], [1.0, 0.0, 0.0]),
+            [(Place(0), Place(1))],
+            "a move ending in the box"
+        );
+        assert!(
+            g.moves_through([110.0, -5.0, -5.0], [120.0, 5.0, 5.0], [1.0, 0.0, 0.0])
+                .is_empty(),
+            "the box past a move's end"
+        );
+        assert!(g.moves_through(wall.0, wall.1, [0.0, 0.0, 0.0]).is_empty());
     }
 
     #[test]

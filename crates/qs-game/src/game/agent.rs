@@ -98,9 +98,9 @@ pub(crate) struct AgentPlay {
     sights: Option<view::Sights>,
     /// The cubes the player has been in on the level (AGPLAY-5.3).
     visited: view::Visited,
-    /// The moves of the graph walks were stuck on since one last arrived, which routes leave
-    /// out (AGPLAY-4.8): each the place come from and the place walked to.
-    avoided: Vec<([f32; 3], [f32; 3])>,
+    /// Where walks were stuck since one last arrived at an edict, and the way each was going,
+    /// which routes go round (AGPLAY-4.8).
+    avoided: Vec<go_to::Stuck>,
 }
 
 /// Whether the buttons a walk held are let go yet (AGPLAY-4.10): a walk that ends in a frame
