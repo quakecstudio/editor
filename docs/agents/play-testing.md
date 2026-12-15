@@ -32,8 +32,12 @@ quakec-ide mcp <project> --write <scratch> --game <install>
   `deathmatch 0` and `map <name>` to the console (`console`) after it.
 - `console` with `+mlook` holds mouse look, so a pitch the agent turns to stays (VIEW-2.2).
 
-The clock stops while the agent thinks: the game runs only the frames a call asks for, at
-1/72 s each, so a round is as fast as the agent and the same calls give the same game.
+After `preview.play` the game runs in real time, as it does for a person who has not touched
+the keys yet, until the agent's first `game.act`, `game.go_to` or `preview.pause`; `game.state`
+reads the game without stopping it. A round sends `preview.pause` before its first
+`game.state`. From then on the clock stops while the agent thinks: the game runs only the
+frames a call asks for, at 1/72 s each, so a round is as fast as the agent and the same calls
+give the same game.
 
 ## The calls
 
@@ -41,12 +45,23 @@ The clock stops while the agent thinks: the game runs only the frames a call ask
 | --- | --- | --- |
 | `game.state` with a `radius` | The state digest: the player, what the status bar shows, the entities the client was sent, and the `view` | `player` (alive, dead, intermission, loading), `bar`, `entities`, `view.places`, `view.surfaces`, `view.foes` |
 | `game.go_to` with a `point` or an `edict` | Walks the player there along the bots' routes, holding its own buttons | `end`: `arrived`, `foe`, `damage`, `stuck`, `level_change`, `done` or `no_route`; and the digest after it |
-| `game.act` with `input`, `frames` and `until` | Holds buttons, turns, fires, for some frames or until a condition holds | `end` and `met`; the digest |
+| `game.act` with `buttons`, `turn`, `impulse`, `frames` and `until` | Holds buttons, turns, fires, for some frames or until a condition holds | `end` (`done`, `death`, or the condition) and `met`; the digest |
 | `game.checkpoint`, `game.restore` | Keeps a copy of the game and puts it back | Used to retry a fight or a jump without dying for good |
+
+`game.act` holds the buttons it is given and lets go the rest, but a call with no `buttons`
+keeps those held before: after an act that held `attack`, one that only sends an `impulse`
+goes on firing, and the weapon changes once the gun stops. Send `"buttons": []` to let go.
+
+Besides the player, the digest says what the player read on the screen since the last digest
+(`heard`: centre prints such as a locked door's message or a level's hint, and console
+prints), the hits taken since then and where each came from (`hurt`), and each entity's
+`frame`, which a pressed button sets to 1.
 
 The `view` (AGPLAY-5) is what the player sees from its eye: `places` on the level's routes, one
 to each cube of 128 units, each `visited` or not; `surfaces` of teleport, lava, slime and water;
-and `foes` in sight. It is `null` while the routes are made, which takes a while on a large
+and `foes` in sight, each with its place and `shot`: `blocked` when a ledge or a body is in
+the way of the gun, which fires from 16 units above the player's origin, below the eye at 22,
+so a foe seen over a ledge is not hit until the player moves. It is `null` while the routes are made, which takes a while on a large
 level the first time; `game.state` waits for them.
 
 ## How an agent plays
