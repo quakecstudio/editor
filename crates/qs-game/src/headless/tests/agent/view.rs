@@ -430,6 +430,44 @@ fn the_entities_listed_are_those_in_sight() {
     }
 }
 
+// spec AGPLAY-2.11: a door with no model drawn, solid as Hipnotic's func_togglewall is, is seen
+// through: the monster behind it is listed while it stands, and the door is not, in each game
+#[test]
+fn a_wall_with_no_model_is_seen_through() {
+    let unseen: &'static str = Box::leak(
+        SETUP
+            .replace(
+                "setmodel(self, self.model);\n",
+                "setmodel(self, self.model);\n    self.model = \"\";\n",
+            )
+            .into_boxed_str(),
+    );
+    assert_ne!(unseen, SETUP);
+    for spec in GAMES {
+        let mut host = in_rooms(HostSpec {
+            setup: unseen,
+            ..spec
+        });
+        host.call("console", &json!({ "command": "deathmatch 0" }));
+        let far = spawned(&mut host, "monster_thing", [256.0, 0.0, 24.0]);
+        advanced_state(&mut host, 5);
+        let seen = state(&mut host, None);
+        let entities = seen["entities"].as_array().unwrap();
+        assert!(
+            entities.iter().any(|entity| entity["edict"] == json!(far)),
+            "{:?}: {seen}",
+            spec.game
+        );
+        assert!(
+            !entities
+                .iter()
+                .any(|entity| entity["classname"] == "door_thing"),
+            "{:?}: {seen}",
+            spec.game
+        );
+    }
+}
+
 // spec AGPLAY-1.11: an answer is pending from the moment a `state` is asked until a host frame has
 // answered it, the graph its view needs made first, in each game
 #[test]

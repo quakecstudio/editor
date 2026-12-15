@@ -42,6 +42,10 @@ pub enum EditError {
 /// for room for the player (BRIDGE-4.19).
 const ROOM_SEARCH: u8 = 64;
 
+/// How many brush models with no model drawn a sight line goes on through before it stops at
+/// the next (AGPLAY-2.11): a wall seen through is rare, a row of them rarer.
+const SIGHT_THROUGH: u8 = 8;
+
 impl core::fmt::Display for EditError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -390,7 +394,9 @@ impl World {
 
     /// `traceline (start, end, TRUE, player)`: the line from `start` to `end` through the
     /// world and its brush models alone (`MOVE_NOMONSTERS`, WORLD-8.4), the player passed
-    /// through: what an eye at `start` sees, past monsters and items (AGPLAY-5.2).
+    /// through: what an eye at `start` sees, past monsters and items (AGPLAY-5.2). A brush
+    /// model with no model drawn, as Hipnotic's `func_togglewall`, is seen through: the line
+    /// goes on past it, up to `SIGHT_THROUGH` of them (AGPLAY-2.11).
     ///
     /// # Errors
     ///
@@ -401,7 +407,28 @@ impl World {
         start: [f32; 3],
         end: [f32; 3],
     ) -> Result<LineHit, super::WorldError> {
-        self.line(progs, (start, end), MoveKind::NoMonsters, CLIENT)
+        let mut from = start;
+        let mut pass = CLIENT;
+        let mut hit = LineHit::default();
+        for _ in 0..=SIGHT_THROUGH {
+            let call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+            let trace = call
+                .trace((from, POINT, POINT, end), MoveKind::NoMonsters, pass)
+                .map_err(super::WorldError::Frame)?;
+            let edict = trace.ent.filter(|&n| n != 0);
+            hit = LineHit {
+                edict: edict.map(EdictNumber::new),
+                point: (trace.fraction < 1.0).then_some(trace.endpos),
+            };
+            match edict {
+                Some(n) if hit.point.is_some() && !call.has_model(n) => {
+                    from = trace.endpos;
+                    pass = n;
+                }
+                _ => break,
+            }
+        }
+        Ok(hit)
     }
 
     /// The line from `start` to `end` as a `kind` move traces it, edict `pass` passed through.
@@ -443,7 +470,7 @@ impl Spawner<'_, '_> {
 }
 
 /// What a line traced through the world hits, for the bridge's `pick` (BRIDGE-4.9).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LineHit {
     /// The edict hit, `None` for the world or nothing.
     pub edict: Option<EdictNumber>,

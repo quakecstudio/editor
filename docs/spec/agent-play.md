@@ -179,6 +179,13 @@ from the server what the client does not hold, so an agent's reading agrees with
   player's origin to the nearest point of that box, which the radius and the order are measured
   by. A door or a button is a brush model whose `origin` is `0 0 0` until it moves, so its
   client origin says nothing of where it is; its box does.
+- **AGPLAY-2.11** A sight line (AGPLAY-2.9, AGPLAY-5.2) goes on through a brush model the
+  player is never shown: one whose `modelindex` is 0 or whose `model` text is empty, which
+  `SV_WriteEntitiesToClient` does not send (NET-3.2). It goes on from where it met it, that edict
+  passed through, through up to `AGPLAY_SIGHT_THROUGH` of them, and stops at the next. Hipnotic's
+  `func_togglewall` is such a wall: `hip_part.qc` runs `setmodel (self, self.model);` then
+  `self.solid = SOLID_BSP; self.model = string_null;` ("Creates a invisible wall"); it blocks
+  the player, and the player sees what stands behind it.
 
 ### Constants
 
@@ -186,6 +193,7 @@ from the server what the client does not hold, so an agent's reading agrees with
 | --- | --- | --- |
 | `AGPLAY_RADIUS` | 1024 | this design: the rooms around the player, so the list stays short; `radius` asks for more or less |
 | `AGPLAY_CORNER_IN` | 1 | this design: a box's corner on the face of a wall or a floor is moved off it, so the line to it does not end in the wall |
+| `AGPLAY_SIGHT_THROUGH` | 8 | this design: a wall seen through is rare and a row of them rarer; the limit keeps a sight line's traces few |
 
 ## AGPLAY-3 Waiting and checkpoints
 
