@@ -369,7 +369,8 @@ impl Ground<'_> {
 
     /// The graph of every place reached from each of `starts` (BOT-2.4), a place a cell
     /// whatever has been opened there, and a move from one to another wherever a player makes
-    /// it in some state; `None` when a search passes `super::MOST_PLACES`.
+    /// it in some state, a place searched with all that any way to it opened; `None` when a
+    /// search passes `super::MOST_PLACES`.
     #[must_use]
     pub fn graph(&self, starts: &[[f32; 3]]) -> Option<Graph> {
         let mut graph = Graph::default();
@@ -387,7 +388,7 @@ impl Ground<'_> {
             }) {
                 continue;
             }
-            let explored = self.explore(start, Search::Covering)?;
+            let explored = self.explore(start, Search::Merged)?;
             let mut ids = Vec::with_capacity(explored.nodes.len());
             for &(_, at) in &explored.nodes {
                 let n = graph.place_of(&mut cells, at)?;

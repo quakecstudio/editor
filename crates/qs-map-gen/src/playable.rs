@@ -385,6 +385,11 @@ enum Search {
     /// found this way is a place no state leads out of: one that holds only for a player who
     /// comes there before opening what leads out is not found.
     Covering,
+    /// One state at a place, all that has been opened by any way there, searched again each
+    /// time that grows: every place reached and every move made in some state, as the bots'
+    /// graph needs, with at most a state per place for each door, where the states of
+    /// [`Search::Covering`] grow as the doors' combinations do.
+    Merged,
 }
 
 /// Where a player sets a firing off.
@@ -646,7 +651,7 @@ impl Queue {
     fn push(&mut self, id: u32, node: Node, search: Search) {
         let rank = match search {
             Search::Whole => 0,
-            Search::Covering => node.1.0.count_ones(),
+            Search::Covering | Search::Merged => node.1.0.count_ones(),
         };
         self.by_opened.entry(rank).or_default().push_back(id);
     }
@@ -2014,13 +2019,23 @@ impl<'a> Ground<'a> {
             }
             for Landing { at: to, crossed } in self.moves(held, at) {
                 let mut next: Node = (cell(to), held.with(opened_at(to)).with(crossed));
-                if search == Search::Covering {
-                    let there = held_at.entry(next.0).or_default();
-                    // A state the place already has one covering is taken as that one.
-                    if let Some(&covering) = there.iter().find(|h| h.covers(next.1)) {
-                        next.1 = covering;
-                    } else {
-                        there.push(next.1);
+                match search {
+                    Search::Whole => {}
+                    Search::Covering => {
+                        let there = held_at.entry(next.0).or_default();
+                        // A state the place already has one covering is taken as that one.
+                        if let Some(&covering) = there.iter().find(|h| h.covers(next.1)) {
+                            next.1 = covering;
+                        } else {
+                            there.push(next.1);
+                        }
+                    }
+                    Search::Merged => {
+                        let there = held_at.entry(next.0).or_default();
+                        let merged = there.iter().fold(next.1, |all, h| all.with(*h));
+                        there.clear();
+                        there.push(merged);
+                        next.1 = merged;
                     }
                 }
                 let next_id = match ids.entry(next) {

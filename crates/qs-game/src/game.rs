@@ -360,6 +360,9 @@ pub(crate) struct Game {
     /// The bots' minds (BOT-9.1), and the graph being made for them beside the game.
     bots: Bots,
     bot_graph: Option<Receiver<Result<Graph, BotError>>>,
+    /// Why the bots' graph of the level's map was not made, once making it failed: it is not
+    /// made again for that map (AGPLAY-5.1).
+    bot_graph_failed: Option<BotError>,
     /// The compiled map the level runs, which the bots' graph is made of when a game with no
     /// bots first needs it for an agent's walk (AGPLAY-4.9).
     map_bsp: Vec<u8>,
@@ -410,6 +413,7 @@ impl Game {
             swap: None,
             bots: Bots::default().with_weapons(weapons),
             bot_graph: None,
+            bot_graph_failed: None,
             map_bsp: Vec::new(),
             bots_waiting: Vec::new(),
             local_players: Vec::new(),
@@ -422,6 +426,7 @@ impl Game {
     /// an agent's walk made or is making, has the bots' graph of it made (BOT-9.1, AGPLAY-4.9).
     pub(crate) fn set_map_bsp(&mut self, bsp: Vec<u8>) {
         self.map_bsp = bsp;
+        self.bot_graph_failed = None;
         if self.world.maxplayers().is_multiplayer()
             || self.bots.graph().is_some()
             || self.bot_graph.is_some()
@@ -460,6 +465,8 @@ impl Game {
             Ok(Err(error)) => {
                 tracing::warn!(%error, "the bots have no graph and stand where they are");
                 self.bot_graph = None;
+                self.bots.drop_graph();
+                self.bot_graph_failed = Some(error);
                 GraphMaking::Failed
             }
             Err(TryRecvError::Empty) => GraphMaking::Busy,
@@ -480,7 +487,11 @@ impl Game {
                     self.bots.set_graph(graph);
                     self.agent.graph_made();
                 }
-                Ok(Err(error)) => tracing::warn!(%error, "the bots have no graph"),
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "the bots have no graph");
+                    self.bots.drop_graph();
+                    self.bot_graph_failed = Some(error);
+                }
                 Err(_) => {}
             }
         }

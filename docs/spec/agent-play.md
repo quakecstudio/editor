@@ -484,7 +484,9 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
   of `places`, `surfaces` and `foes`. `state`, and a `restore` that put its copy back (AGPLAY-3.6), have
   the graph made as a walk does when the game has none, and are answered once it is made or
   could not be, what was asked after them waiting behind them; a `restore` refused is answered
-  as before.
+  as before. A map whose graph could not be made has none made again until a map loads, so the
+  next `state` is answered at once with a `null` view, and a walk is answered with `-32603`
+  (internal error, AGPLAY-4.9) without waiting on one.
 - **AGPLAY-5.2** The level is cut into cubes of `AGPLAY_VIEW_CELL` units on a side, from the
   map's origin. A cube holding a place of the graph is seen by the place of the graph in it
   nearest its middle, among those that do not hurt a player standing there (BOT-2.4) when it

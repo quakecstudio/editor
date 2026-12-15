@@ -14,7 +14,9 @@
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 
-use super::{ExitReach, FINE, Ground, JUMP, Moves, PlayError, Playability, Skill, Sought};
+use super::{
+    ExitReach, Explored, FINE, Ground, JUMP, Moves, PlayError, Playability, Search, Skill, Sought,
+};
 
 /// The room's half length, half width and height.
 const LONG: f64 = 512.0;
@@ -728,6 +730,59 @@ fn a_door_only_an_unjudged_entity_fires_opens_for_the_graph() {
     let mut ground = ground;
     ground.fire_unjudged();
     assert!(past(&ground), "the door opens");
+}
+
+// spec BOT-2.4: the graph's search takes a place once for all that any way there opened: in a
+// room of six triggers, each firing a door of its own, it reaches the places a search of every
+// covering state does, and each state it takes at a place opens all the ones before it there
+#[test]
+fn the_graph_searches_a_place_once_for_all_opened_there() {
+    let mut entities = Vec::new();
+    for n in 0..6_u8 {
+        let x = -300.0 + 100.0 * f64::from(n);
+        let y = if n % 2 == 0 { -64.0 } else { 64.0 };
+        let name = format!("d{n}");
+        entities.push(entity(
+            "trigger_once",
+            &[("target", &name)],
+            vec![cuboid([x, y - 16.0, 0.0], [x + 16.0, y + 16.0, 64.0])],
+        ));
+        let mut door = entity(
+            "func_door",
+            &[("targetname", &name)],
+            vec![cuboid([x, 120.0, 200.0], [x + 16.0, 128.0, 216.0])],
+        );
+        door.set(b"angle", b"-1").unwrap();
+        entities.push(door);
+    }
+    let map = Room {
+        entities,
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let start = ground.spawns()[0];
+    let covering = ground.explore(start, Search::Covering).unwrap();
+    let merged = ground.explore(start, Search::Merged).unwrap();
+    let cells = |explored: &Explored| {
+        explored
+            .nodes
+            .iter()
+            .map(|((at, _), _)| *at)
+            .collect::<std::collections::HashSet<_>>()
+    };
+    assert_eq!(cells(&merged), cells(&covering));
+    let mut last: std::collections::HashMap<_, super::Held> = std::collections::HashMap::new();
+    for ((at, held), _) in &merged.nodes {
+        if let Some(before) = last.insert(*at, *held) {
+            assert!(
+                held.covers(before),
+                "a state at a place opens less than one before it"
+            );
+        }
+    }
 }
 
 /// The room with a pool of slime 8 deep across its middle, x -32 to 32, from its south wall to

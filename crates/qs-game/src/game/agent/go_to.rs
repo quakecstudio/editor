@@ -344,6 +344,8 @@ impl Game {
         // A graph made since the last frame is taken first, so it is not made twice.
         match (self.take_bot_graph(), self.bots.graph().is_some()) {
             (GraphMaking::Busy, _) | (GraphMaking::Idle | GraphMaking::Failed, true) => {}
+            (GraphMaking::Idle | GraphMaking::Failed, false) if self.bot_graph_failed.is_some() => {
+            }
             (GraphMaking::Idle | GraphMaking::Failed, false) => {
                 if self.map_bsp.is_empty() {
                     return Err(RpcError::new(

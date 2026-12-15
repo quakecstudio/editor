@@ -468,6 +468,7 @@ impl Game {
         // AGPLAY-5.1: a view waited for needs the bots' graph, made as a walk has it made.
         if making != GraphMaking::Busy
             && self.bots.graph().is_none()
+            && self.bot_graph_failed.is_none()
             && !self.map_bsp.is_empty()
             && self.agent.waiting.iter().any(Waiting::shows_view)
         {

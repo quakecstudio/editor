@@ -289,6 +289,52 @@ fn state_makes_the_graph_and_answers_its_view() {
     }
 }
 
+// spec AGPLAY-5.1: a map whose graph could not be made has `state` answered with a null view,
+// the next `state` answered on the frame it is asked, the graph not made again, and a walk
+// refused with -32603 without waiting on one, in each game
+#[test]
+fn a_graph_that_failed_is_not_made_again() {
+    for spec in GAMES {
+        let game = spec.game;
+        let mut host = in_rooms(spec);
+        host.world.game.wait_for_bot_graph();
+        host.world.game.set_map_bsp(vec![0; 4]);
+        let failed = state(&mut host, None);
+        assert_eq!(failed["view"], Value::Null, "{game:?}: {failed}");
+        let id = qs_bridge::Id::Number(8001);
+        let asked = qs_bridge::Host::call(&mut host.world.game, &id, "state", &json!({}));
+        assert!(matches!(asked, qs_bridge::Answer::Later));
+        host.world.answer_play();
+        let responses = host.world.game.take_responses();
+        assert!(
+            responses.iter().any(|(answered, _)| *answered == id),
+            "{game:?}: the state waits on a graph made again"
+        );
+        let walk = qs_bridge::Id::Number(8002);
+        let point = json!({ "point": [0.0, 0.0, 24.0] });
+        let asked = qs_bridge::Host::call(&mut host.world.game, &walk, "go_to", &point);
+        assert!(matches!(asked, qs_bridge::Answer::Later));
+        let mut ended = None;
+        for _ in 0..4 {
+            host.frame();
+            let responses = host.world.game.take_responses();
+            ended = responses
+                .into_iter()
+                .find(|(answered, _)| *answered == walk);
+            if ended.is_some() {
+                break;
+            }
+        }
+        let (_, ended) = ended.unwrap_or_else(|| panic!("{game:?}: the walk waits"));
+        let refused = ended.unwrap_err();
+        assert_eq!(
+            refused.code,
+            qs_bridge::ErrorCode::InternalError,
+            "{game:?}"
+        );
+    }
+}
+
 // spec AGPLAY-5.2: the places in sight are the first room's while the door is closed and the
 // second room's once it is gone, nearest first, within the radius, one to a cube, seen from the
 // eye over the curb and not in the pillar's shadow, in each game

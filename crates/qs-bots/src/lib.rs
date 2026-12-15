@@ -123,6 +123,12 @@ impl Bots {
         self.graph = Some(graph);
     }
 
+    /// The bots have no graph from now on, their map giving none: they stand where they are
+    /// (BOT-7.2), rather than route along the last map's.
+    pub fn drop_graph(&mut self) {
+        self.graph = None;
+    }
+
     /// The graph they route along, `None` until one is set (BOT-2).
     #[must_use]
     pub const fn graph(&self) -> Option<&Graph> {
