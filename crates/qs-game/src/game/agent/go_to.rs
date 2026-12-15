@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use qc_progs::Progs;
 use qc_vm::convert::float_to_int;
-use qs_bots::{Leap, Progress, Stride, Swim, Wading, Walk, standing};
+use qs_bots::{Leap, Place, Progress, Stride, Swim, Wading, Walk, standing};
 use qs_bridge::{
     self as bridge, ErrorCode, Id, MOST_ADVANCE_FRAMES, PlayerButton, RpcError, ViewTurn,
 };
@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use super::super::{Game, GraphMaking, Reason, Server, State, f64_to_f32};
 use super::digest::float;
 use super::until::box_distance;
+use super::view;
 use super::{Advance, AdvanceEnd, Waiting, refused};
 
 /// `FL_JUMPRELEASED`, the bit of the player's `flags` the game sets once it has read a move
@@ -93,8 +94,9 @@ pub(super) struct Routing {
 pub(super) enum Goal {
     /// A point.
     Point([f32; 3]),
-    /// An edict: where a player stands on it, and its box, `absmin` to `absmax`.
+    /// An edict: its number, where a player stands on it, and its box, `absmin` to `absmax`.
     Edict {
+        number: usize,
         at: [f32; 3],
         min: [f32; 3],
         max: [f32; 3],
@@ -105,10 +107,40 @@ impl Goal {
     /// The goal of walking to `body`'s box.
     fn box_of(body: &Body) -> Self {
         Self::Edict {
+            number: body.number,
             at: standing_on(body),
             min: body.absmin,
             max: body.absmax,
         }
+    }
+
+    /// Whether a sight line from `from` reaches it (AGPLAY-4.9): one to the point meets nothing
+    /// or stops within `AGPLAY_SURFACE_REACH` of it, one to the middle of the edict's box meets
+    /// nothing or that edict.
+    fn in_line(
+        self,
+        world: &mut qs_sim::World,
+        progs: &Progs<'_>,
+        from: [f32; 3],
+    ) -> Result<bool, qs_sim::WorldError> {
+        let (to, edict) = match self {
+            Self::Point(at) => (at, None),
+            Self::Edict {
+                number, min, max, ..
+            } => (
+                std::array::from_fn(|axis| {
+                    let (low, high) = (min.get(axis).copied(), max.get(axis).copied());
+                    low.zip(high).map_or(0.0, |(low, high)| (low + high) / 2.0)
+                }),
+                Some(number),
+            ),
+        };
+        let hit = world.sight_line(progs, from, to)?;
+        Ok(match (hit.point, edict) {
+            (None, _) => true,
+            (Some(_), Some(number)) => hit.edict.is_some_and(|hit| hit.index() == number),
+            (Some(stop), None) => box_distance(stop, to, to) <= view::SURFACE_REACH,
+        })
     }
 
     /// Where the walk aims: the point, or where a player stands on the edict.
@@ -413,17 +445,35 @@ impl Game {
             .unwrap_or_default()
             .into_iter()
             .find(|body| body.number == CLIENT_EDICT);
+        let goal = routing.to;
+        // AGPLAY-4.9: the places within reach of the goal, nearest first, and of those the ones
+        // in line with it, so a place behind a wall is not gone to.
+        let near: Vec<(Place, [f32; 3])> = self.bots.graph().map_or_else(Vec::new, |graph| {
+            graph
+                .nearest_kept(goal.at(), |point| goal.distance(point) <= PLACE_REACH)
+                .into_iter()
+                .filter_map(|place| Some((place, graph.point(place)?)))
+                .collect()
+        });
+        let in_line: Vec<Place> = self
+            .with_progs(|game, progs| {
+                near.iter()
+                    .filter(|(_, point)| {
+                        goal.in_line(&mut game.world, progs, *point)
+                            .unwrap_or_else(|error| {
+                                tracing::warn!(%error, "the walk's goal was not traced");
+                                false
+                            })
+                    })
+                    .map(|(place, _)| *place)
+                    .collect()
+            })
+            .unwrap_or_default();
         let route = player
             .as_ref()
             .zip(self.bots.graph())
             .and_then(|(me, graph)| {
                 let from = graph.nearest(standing(me))?;
-                let goal = routing.to;
-                let to = graph.nearest(goal.at()).filter(|&to| {
-                    graph
-                        .point(to)
-                        .is_some_and(|point| goal.distance(point) <= PLACE_REACH)
-                })?;
                 // AGPLAY-4.8: around where walks were stuck.
                 let avoid: Vec<_> = self
                     .agent
@@ -431,7 +481,9 @@ impl Game {
                     .iter()
                     .flat_map(|stuck| graph.moves_through(stuck.min, stuck.max, stuck.heading))
                     .collect();
-                graph.route_avoiding(from, to, &avoid, routing.wading)
+                in_line
+                    .iter()
+                    .find_map(|&to| graph.route_avoiding(from, to, &avoid, routing.wading))
             });
         let Some(route) = route else {
             self.walk_ended_at_once(routing.id, WalkEnd::NoRoute);

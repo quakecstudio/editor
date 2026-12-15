@@ -400,11 +400,14 @@ through each game's own client and networking; it never moves the player itself.
   level loaded while it is made answers it after no frame with `end` `level_change`. An edict's
   place is the middle of its box across, 24 units above the bottom of its box, where a player's
   origin is when it stands where the edict stands (BOT-10.7). The route is the shortest from the
-  graph's place nearest where the player stands to its place nearest the place gone to
-  (BOT-2.3), which is within `AGPLAY_PLACE_REACH` of it, or of an edict's box (its `absmin` to
-  `absmax`), so a door wider or taller than a player is reached from the floor before it; with
-  no such place, or no route, `go_to` is answered at once, after no frame, with `end`
-  `no_route`.
+  graph's place nearest where the player stands to its place nearest the place gone to (BOT-2.3),
+  which is within `AGPLAY_PLACE_REACH` of it, or of an edict's box (its `absmin` to `absmax`), so
+  a door wider or taller than a player is reached from the floor before it, and in line with it: a
+  sight line (AGPLAY-2.9) from the place to the point meets nothing or stops within
+  `AGPLAY_SURFACE_REACH` of it, and one to the middle of the edict's box meets nothing or that
+  edict. Of those, the route goes to the nearest (BOT-2.2) that it leads to, so a place beside a
+  wall is not gone to for a point behind it. With no such place, or no route, `go_to` is answered
+  at once, after no frame, with `end` `no_route`.
 - **AGPLAY-4.10** The walk ends, after a frame's read, on the first of these that holds, in this
   order: a level was loaded (`level_change`); the player's client read a `svc_damage` (`damage`,
   AGPLAY-3.3); a foe comes into the player's sight, as `foes` lists one (AGPLAY-5.5): a monster in

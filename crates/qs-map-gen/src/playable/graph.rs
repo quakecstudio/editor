@@ -162,12 +162,7 @@ impl Graph {
     pub fn nearest(&self, at: [f32; 3]) -> Option<Place> {
         let weighed = |n: u32| {
             let point = self.places.get(usize::try_from(n).ok()?)?;
-            let [dx, dy, dz] = [
-                point[0] - at[0],
-                point[1] - at[1],
-                (point[2] - at[2]) * HEIGHT_WEIGHT,
-            ];
-            Some((dx * dx + dy * dy + dz * dz, n))
+            Some((weighed_distance(*point, at), n))
         };
         let [x, y] = bucket(at);
         let mut best: Option<(f32, u32)> = None;
@@ -184,6 +179,20 @@ impl Graph {
             }
         }
         best.map(|(_, n)| Place(n))
+    }
+
+    /// The places whose points `keep` keeps, nearest `at` first as [`Graph::nearest`] weighs
+    /// them (BOT-2.2), then by index.
+    #[must_use]
+    pub fn nearest_kept(&self, at: [f32; 3], mut keep: impl FnMut([f32; 3]) -> bool) -> Vec<Place> {
+        let mut kept: Vec<(f32, u32)> = (0..u32::try_from(self.places.len()).unwrap_or(u32::MAX))
+            .filter_map(|n| {
+                let point = *self.places.get(usize::try_from(n).ok()?)?;
+                keep(point).then(|| (weighed_distance(point, at), n))
+            })
+            .collect();
+        kept.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        kept.into_iter().map(|(_, n)| Place(n)).collect()
     }
 
     /// The shortest route from `from` to each of `to` (BOT-2.3), `None` for one not reached:
@@ -331,6 +340,17 @@ impl Graph {
 }
 
 /// The nearer of two weighed places.
+/// The square of how far `point` is from `at`, a height apart counting `HEIGHT_WEIGHT` times
+/// (BOT-2.2).
+fn weighed_distance(point: [f32; 3], at: [f32; 3]) -> f32 {
+    let [dx, dy, dz] = [
+        point[0] - at[0],
+        point[1] - at[1],
+        (point[2] - at[2]) * HEIGHT_WEIGHT,
+    ];
+    dx * dx + dy * dy + dz * dz
+}
+
 fn nearer(best: Option<(f32, u32)>, next: Option<(f32, u32)>) -> Option<(f32, u32)> {
     match (best, next) {
         (Some(b), Some(n)) if n.0 < b.0 => Some(n),
@@ -473,6 +493,24 @@ mod tests {
         assert_eq!(bucket([0.0, 63.9, 0.0]), [0, 0]);
         assert_eq!(bucket([64.0, -0.1, 0.0]), [1, -1]);
         assert_eq!(bucket([-130.0, 200.0, 0.0]), [-3, 3]);
+    }
+
+    // spec BOT-2.2, AGPLAY-4.9: the places kept, nearest first, a height counting twice, the
+    // first of two as near first
+    #[test]
+    fn the_places_kept_nearest_first() {
+        let g = graph(
+            &[
+                [30.0, 0.0, 0.0],
+                [0.0, 0.0, 20.0],
+                [-30.0, 0.0, 0.0],
+                [500.0, 0.0, 0.0],
+            ],
+            &[],
+        );
+        let kept = g.nearest_kept([0.0, 0.0, 0.0], |point| point[0] < 100.0);
+        assert_eq!(kept, [Place(0), Place(2), Place(1)]);
+        assert!(g.nearest_kept([0.0; 3], |_| false).is_empty());
     }
 
     // spec BOT-2.2: the nearest place among the squares around a point, a height counting

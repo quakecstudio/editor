@@ -351,6 +351,35 @@ fn leaps() -> MapFile {
     file
 }
 
+/// Two rooms with no way between them: the start's, from x -512 to 0, and one past a wall 16
+/// thick, from x 16 to 512, each 256 wide and 256 high.
+fn halves() -> MapFile {
+    let (west, east, wide, high, wall) = (-512.0, 512.0, 128.0, 256.0, 16.0);
+    let brushes = vec![
+        cuboid(
+            [west - wall, -wide - wall, -wall],
+            [east + wall, wide + wall, 0.0],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, high],
+            [east + wall, wide + wall, high + wall],
+        ),
+        cuboid([west - wall, -wide - wall, 0.0], [west, wide + wall, high]),
+        cuboid([east, -wide - wall, 0.0], [east + wall, wide + wall, high]),
+        cuboid([west, -wide - wall, 0.0], [east, -wide, high]),
+        cuboid([west, wide, 0.0], [east, wide + wall, high]),
+        cuboid([0.0, -wide, 0.0], [wall, wide, high]),
+    ];
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file
+}
+
 /// A settled host of `spec` with the course in place of the floor, the player at its start.
 fn on_course(spec: HostSpec) -> Host {
     on_map(spec, "course", &course())
@@ -922,6 +951,22 @@ fn a_walk_with_no_route_runs_no_frame() {
         assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
         assert_eq!(ended["frames"], 0);
         assert!(origins.len() <= 1, "{game:?}");
+    }
+}
+
+// spec AGPLAY-4.9: a point past a wall, though places of the start's room are within
+// AGPLAY_PLACE_REACH of it, has no place in line with it, so `go_to` is answered after no frame
+// with `no_route`, while a point on the start's side of the wall is walked to, in each game
+#[test]
+fn a_place_behind_a_wall_is_not_gone_to() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "halves", &halves());
+        let (ended, origins) = walked(&mut host, &json!({ "point": [20.0, 0.0, 24.0] }));
+        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+        assert!(origins.len() <= 1, "{game:?}");
+        let (ended, _) = walked(&mut host, &json!({ "point": [-24.0, 0.0, 24.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
     }
 }
 
