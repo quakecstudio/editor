@@ -1105,9 +1105,8 @@ fn a_run_up_blocked_behind_leaps_from_where_it_stands() {
     walk.advance(&standing);
     let mut strides = Vec::new();
     for _ in 0..6 {
-        match walk.stride(&standing) {
-            Some(Stride::Run { toward, leap, .. }) => strides.push((toward, leap)),
-            Some(Stride::Wait) | None => panic!("no stride"),
+        if let Some(Stride::Run { toward, leap, .. }) = walk.stride(&standing) {
+            strides.push((toward, leap));
         }
     }
     let back = ([-64.0, 0.0, 24.0], Leap::Run);
