@@ -447,6 +447,43 @@ fn ledged(height: f64) -> MapFile {
     file
 }
 
+/// A room cut across by a pit from x -192 to 192, wider than any leap, with a beam 48 wide
+/// along its middle, y -24 to 24, across it: the only way over.
+fn beamed() -> MapFile {
+    let (west, east, wide, high, wall, bottom) = (-512.0, 512.0, 256.0, 256.0, 16.0, -256.0);
+    let brushes = vec![
+        cuboid(
+            [west - wall, -wide - wall, bottom - wall],
+            [east + wall, wide + wall, bottom],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, high],
+            [east + wall, wide + wall, high + wall],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, bottom],
+            [west, wide + wall, high],
+        ),
+        cuboid(
+            [east, -wide - wall, bottom],
+            [east + wall, wide + wall, high],
+        ),
+        cuboid([west, -wide - wall, bottom], [east, -wide, high]),
+        cuboid([west, wide, bottom], [east, wide + wall, high]),
+        cuboid([west, -wide, bottom], [-192.0, wide, 0.0]),
+        cuboid([192.0, -wide, bottom], [east, wide, 0.0]),
+        cuboid([-192.0, -24.0, bottom], [192.0, 24.0, 0.0]),
+    ];
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file
+}
+
 /// A settled host of `spec` with the course in place of the floor, the player at its start.
 fn on_course(spec: HostSpec) -> Host {
     on_map(spec, "course", &course())
@@ -1124,6 +1161,23 @@ fn a_wide_chasm_is_leapt_from_its_edge() {
             .map(|(origin, _)| origin[2])
             .fold(f32::INFINITY, f32::min);
         assert!(lowest > -40.0, "{game:?}: it fell into the chasm: {ended}");
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
+// spec BOT-4.8: a walker going to a point off the end of a beam as wide as a place's footing
+// keeps to the line of the route along it and crosses it without falling, in each game
+#[test]
+fn a_narrow_beam_is_walked_along_its_line() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "beamed", &beamed());
+        let (ended, origins) = walked(&mut host, &json!({ "point": [448.0, -224.0, 24.0] }));
+        let lowest = origins
+            .iter()
+            .map(|(origin, _)| origin[2])
+            .fold(f32::INFINITY, f32::min);
+        assert!(lowest > -40.0, "{game:?}: it fell off the beam: {ended}");
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
     }
 }

@@ -37,6 +37,9 @@ const LEAP_SPEED: f32 = 200.0;
 const RUN_SPEED: f32 = 320.0;
 const MOST_LEAP_SPEED: f32 = 288.0;
 const RUN_UP: f32 = 64.0;
+/// How far ahead along the move from the place before a walker aims, from the point of the move
+/// beside it, so it closes on the move's line as it goes (BOT-4.8).
+const LOOK_AHEAD: f32 = 32.0;
 /// A walker on the ground running slower than this for [`STALL_STRIDES`] strides in a row is
 /// caught on a corner, and turns [`SIDESTEP`] degrees aside, to the left and the right in turn,
 /// for as many strides (BOT-4.8).
@@ -302,10 +305,13 @@ impl Walk {
         };
         // A place all but overhead is faced along the move to it from the place before, as a
         // swimmer faces the rim it climbs out over (`CheckWaterJump` looks ahead of the view).
-        let heading = before
-            .filter(|&from| across <= REACHED_ACROSS && apart(from, point).0 > 0.0)
-            .unwrap_or(me.origin);
-        let [_, yaw] = angles_to(heading, point);
+        // Farther off, a walk keeps to the move's line, as along a beam: it aims a little ahead
+        // of the point of the move beside it.
+        let [_, yaw] = match before.filter(|&from| apart(from, point).0 > 0.0) {
+            Some(from) if across <= REACHED_ACROSS => angles_to(from, point),
+            Some(from) if !gap => angles_to(me.origin, on_line(from, point, me.origin)),
+            Some(_) | None => angles_to(me.origin, point),
+        };
         Some(Stride::Run {
             toward: point,
             yaw: yaw + self.aside(me),
@@ -400,6 +406,16 @@ impl Walk {
             }
         }
     }
+}
+
+/// The point [`LOOK_AHEAD`] along the move from `from` to `to` past the point of it beside
+/// `at`, across, and no farther than `to` (BOT-4.8).
+fn on_line(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> [f32; 3] {
+    let (length, _) = apart(from, to);
+    let way = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
+    let beside = (at[0] - from[0]) * way[0] + (at[1] - from[1]) * way[1];
+    let along = (beside + LOOK_AHEAD).clamp(0.0, length);
+    [from[0] + way[0] * along, from[1] + way[1] * along, to[2]]
 }
 
 /// A walker before a gap the graph leapt from `from` to the next place (BOT-4.8).

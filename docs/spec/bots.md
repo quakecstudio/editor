@@ -185,6 +185,8 @@ opens them.
   going up; waist deep (`waterlevel` 2) or deeper it swims up toward a place above it and down
   toward one below. A place within 24 across is faced along the move to it from the place before, as
   a swimmer faces the rim it climbs out over (`CheckWaterJump` looks ahead of the view, QW-10.11).
+  Farther off, unless it jumps a gap, it keeps to the move's line, as along a beam: it runs at the
+  point of the move 32 units past the one beside it, and at most the place.
   Still on the ground and out of water, slower than 10 units a second for 4 strides in a row, it
   runs 45 degrees aside for 4 strides, to the left and the next time to the right, as off a corner
   it is caught on.
