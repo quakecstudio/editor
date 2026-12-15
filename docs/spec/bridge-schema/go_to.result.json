@@ -18,6 +18,8 @@
         "foe",
         "arrived",
         "stuck",
+        "death",
+        "level_end",
         "done",
         "error",
         "breakpoint",

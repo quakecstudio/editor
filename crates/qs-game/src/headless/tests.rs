@@ -1033,9 +1033,9 @@ void() monster_thing = {
         ended["state"].clone()
     }
 
-    // spec AGPLAY-2.2, AGPLAY-2.3: the digest an advance ends with says dead once the player
-    // is killed, intermission once a trigger_changelevel sends the level's end, and finale once
-    // the game's end is sent, in Quake, the rerelease, each mission pack, QuakeWorld and
+    // spec AGPLAY-2.2, AGPLAY-2.3, AGPLAY-3.10: the digest an advance ends with says dead once
+    // the player is killed, intermission once a trigger_changelevel sends the level's end, and
+    // finale once the game's end is sent, the advance ending `death`, `level_end` and `level_end`, in Quake, the rerelease, each mission pack, QuakeWorld and
     // Hexen II
     #[test]
     fn the_digest_says_dead_intermission_and_finale() {
@@ -1053,12 +1053,17 @@ void() monster_thing = {
                 "entity/spawn",
                 &json!({ "classname": "trigger_changelevel" }),
             );
-            let ended = advanced_state(&mut host, 10);
+            // AGPLAY-3.10: the level's end ends the advance.
+            let (ended, _) = host.call("advance", &json!({ "frames": 10 }));
+            assert_eq!(ended["end"], "level_end", "{name}: {ended}");
+            let ended = &ended["state"];
             assert_eq!(ended["player"], "intermission", "{name}: {ended}");
 
             let mut host = settled_as(spec);
             host.call("entity/spawn", &json!({ "classname": "trigger_finale" }));
-            let finale = advanced_state(&mut host, 10);
+            let (ended, _) = host.call("advance", &json!({ "frames": 10 }));
+            assert_eq!(ended["end"], "level_end", "{name}: {ended}");
+            let finale = &ended["state"];
             assert_eq!(finale["player"], "finale", "{name}: {finale}");
         }
     }

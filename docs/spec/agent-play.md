@@ -298,13 +298,17 @@ checkpoint keeps the whole game to go back to.
   runs at most `AGPLAY_MOST_FRAMES`. `game.checkpoint` and `game.restore` are commands of the
   registry, for the CLI and MCP: each takes the `name`, sends its bridge command and answers its
   answer; with no game running each is refused as every game command is (its precondition).
-- **AGPLAY-3.10** An `advance` whose conditions hold on none of its frames (AGPLAY-3.2), and one
-  with no `until`, ends with `end` `death` on the frame after which the digest's `player` is
-  `dead` (AGPLAY-2.3) when it was `alive` after the frame before, the frame counted, with no
-  `met`; every button held is let go as it ends, as a walk's are (AGPLAY-4.10). A player's
-  button pressed while dead respawns it, which in single player restarts the level (`respawn`,
-  `client.qc`: `localcmd ("restart\n")`), so an agent learns of the death before any held button
-  does that. An `advance` that starts with the player dead runs its frames.
+- **AGPLAY-3.10** An `advance` whose conditions hold on none of its frames (AGPLAY-3.2), one
+  with no `until`, and a walk (AGPLAY-4.3) end on the frame after which the player stops
+  playing: the digest's `player` (AGPLAY-2.3) is `dead`, `intermission` or `finale` when it was
+  `alive` after the frame before. The `end` is `death` for `dead` and `level_end` for the other
+  two, as the conditions of those names are called (AGPLAY-3.3); the frame is counted, with no
+  `met`, and every button held is let go as it ends, as a walk's are (AGPLAY-4.10). A walk checks
+  this before any of AGPLAY-4.10's ends. A player's button pressed while dead respawns it, which
+  in single player restarts the level (`respawn`, `client.qc`: `localcmd ("restart\n")`), so an
+  agent learns of the death before any held button does that; a walk across a level's exit would
+  otherwise run on with the player moved to the intermission's camera. An `advance` that starts
+  with the player not playing runs its frames.
 
 ### Constants
 

@@ -472,6 +472,10 @@ impl Game {
         ran: u32,
         asked: u32,
     ) -> Option<AdvanceEnd> {
+        // AGPLAY-3.10: a stop of play ends a walk before any of AGPLAY-4.10's ends.
+        if let Some(stop) = self.stopped_playing(client) {
+            return Some(AdvanceEnd::Stopped(stop));
+        }
         let ended = self.walk_ended(progs, client);
         let ended = match ended {
             Some(end) => Some(AdvanceEnd::Walked(end)),

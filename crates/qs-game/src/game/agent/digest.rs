@@ -56,6 +56,25 @@ impl PlayerStatus {
     }
 }
 
+/// How the player stopped playing under an `advance` (AGPLAY-3.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stop {
+    /// It died.
+    Death,
+    /// A level's or the game's end shows.
+    LevelEnd,
+}
+
+impl Stop {
+    /// The `end` it gives, named as the condition that waits for it (AGPLAY-3.3).
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            Self::Death => "death",
+            Self::LevelEnd => "level_end",
+        }
+    }
+}
+
 /// What a bar reading says, as the digest's `bar` (AGPLAY-2.4).
 trait BarJson {
     fn to_json(&self) -> Value;
@@ -150,6 +169,19 @@ impl Game {
             Some(IntermissionKind::Finale) => PlayerStatus::Finale,
             None if health <= 0 => PlayerStatus::Dead,
             None => PlayerStatus::Alive,
+        }
+    }
+
+    /// How the player stopped playing (AGPLAY-3.10): dead, or at a level's or the game's end,
+    /// after the frame before it played; `None` when it plays on or did not play.
+    pub(super) fn stopped_playing(&self, client: &Client) -> Option<Stop> {
+        if self.agent.seen.status != Some(PlayerStatus::Alive) {
+            return None;
+        }
+        match self.player_status(client) {
+            PlayerStatus::Dead => Some(Stop::Death),
+            PlayerStatus::Intermission | PlayerStatus::Finale => Some(Stop::LevelEnd),
+            PlayerStatus::Alive | PlayerStatus::Loading | PlayerStatus::NoLevel => None,
         }
     }
 

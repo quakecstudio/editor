@@ -16,14 +16,18 @@ use super::{Host, HostSpec, settled_as};
 /// and comes back down, as id's `func_plat` moves (`plats.qc`) with no trigger field of its
 /// own. `item_thing` is an item to walk to, `monster_thing` a monster that can be hurt, `wall`
 /// a box that fills the corridor, `slab` one 192 thick, `pain` hurts the player every quarter second from 0.3
-/// seconds after it spawns, `ambush` hurts it once then and is a monster from then on, and
-/// `changer` loads the course again then.
+/// seconds after it spawns, `ambush` hurts it once then and is a monster from then on,
+/// `changer` loads the course again then, `doom` kills the player then with no damage sent, and
+/// `ender` writes the game's `svc_intermission` (`$intermission`) then.
 macro_rules! course_setup {
-    ($jump:expr) => {
+    ($jump:expr, $intermission:literal) => {
         concat!(
             $jump,
             "void(entity e, string m) setmodel = #3;
 void(string s) localcmd = #46;
+void(float to, float f) WriteByte = #52;
+void(float to, float f) WriteCoord = #56;
+void(float to, float f) WriteAngle = #57;
 .vector pos1, pos2;
 .float state;
 entity the_player;
@@ -70,6 +74,12 @@ void() ambush_think = {
 void() ambush = { self.think = ambush_think; self.nextthink = time + 0.3; };
 void() changer_think = { localcmd(\"map course\\n\"); };
 void() changer = { self.think = changer_think; self.nextthink = time + 0.3; };
+void() doom_think = { the_player.health = 0; };
+void() doom = { self.think = doom_think; self.nextthink = time + 0.3; };
+void() ender_think = { ",
+            $intermission,
+            " };
+void() ender = { self.think = ender_think; self.nextthink = time + 0.3; };
 void() plat_go_down;
 void() plat_hit_top = {
     self.velocity = '0 0 0';
@@ -168,17 +178,21 @@ const COURSES: [HostSpec; 3] = [
     HostSpec {
         game: GameKind::Quake,
         pack: None,
-        setup: course_setup!(jump!()),
+        setup: course_setup!(jump!(), "WriteByte(2, 30);"),
     },
     HostSpec {
         game: GameKind::QuakeWorld,
         pack: None,
-        setup: course_setup!(released!()),
+        setup: course_setup!(
+            released!(),
+            "WriteByte(2, 30); WriteCoord(2, 0); WriteCoord(2, 0); WriteCoord(2, 0);
+    WriteAngle(2, 0); WriteAngle(2, 0); WriteAngle(2, 0);"
+        ),
     },
     HostSpec {
         game: GameKind::Hexen2,
         pack: None,
-        setup: course_setup!(jump!()),
+        setup: course_setup!(jump!(), "WriteByte(2, 30); WriteByte(2, 1);"),
     },
 ];
 
@@ -590,6 +604,49 @@ fn a_walk_ends_on_the_first_of_its_ends() {
         for (end, prepare, params) in &cases {
             let ended = ended_as(spec, *prepare, params);
             assert_eq!(ended["end"], *end, "{:?}: {ended}", spec.game);
+        }
+    }
+}
+
+// spec AGPLAY-3.10: a walk ends with `death` when the player dies with no damage sent, and
+// with `level_end` when the level's end shows, the player having walked on toward the far point
+// until then, in each game
+#[test]
+fn a_walk_ends_when_the_player_stops_playing() {
+    let cases: [Ending; 2] = [
+        (
+            "death",
+            |host| {
+                spawned(host, "doom", [-448.0, 0.0, 64.0]);
+            },
+            json!({ "point": FAR }),
+        ),
+        (
+            "level_end",
+            |host| {
+                spawned(host, "ender", [-448.0, 0.0, 64.0]);
+            },
+            json!({ "point": FAR }),
+        ),
+    ];
+    for spec in COURSES {
+        for (end, prepare, params) in &cases {
+            let mut host = on_course(spec);
+            prepare(&mut host);
+            let (ended, origins) = walked(&mut host, params);
+            assert_eq!(ended["end"], *end, "{:?}: {ended}", spec.game);
+            assert!(
+                ended["frames"].as_u64().unwrap() > 1,
+                "{:?}: {ended}",
+                spec.game
+            );
+            assert!(
+                origins.len() < 72,
+                "{:?}: ran on {}",
+                spec.game,
+                origins.len()
+            );
+            assert!(ended["route"].is_object(), "{:?}: {ended}", spec.game);
         }
     }
 }

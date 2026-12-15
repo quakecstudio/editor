@@ -678,8 +678,9 @@ impl<C: HasPreview + 'static> Command<C> for GameAct {
         II's crouch) and lets go the rest (with no buttons given the held ones stay held, and [] \
         lets all go), turns the view, sends an impulse or Hexen II's inventory key, then runs that \
         many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, \
-        how they ended (done, error, breakpoint, no_level, death when the player died and the \
-        buttons were let go, or the until condition that held first, its place in met), the \
+        how they ended (done, error, breakpoint, no_level, death when the player died or \
+        level_end when the level's end showed, the buttons let go, or the until condition that \
+        held first, its place in met), the \
         server's time and the state digest after the last frame, as game.state answers it. With \
         until the frames stop on the first frame one of its conditions holds: death, damage, \
         level_change, level_end, near a point or an edict, an edict removed, or an edict's field \
@@ -789,7 +790,8 @@ impl<C: HasPreview + 'static> Command<C> for GameGoTo {
     const SUMMARY: &'static str = "Walks the player to a point or an edict along the route \
         the bots take, holding the player's own buttons: it runs, jumps gaps and ledges, swims \
         and waits on lifts, for at most the frames given, and pauses the game first. The walk \
-        stops at the first of: a level loaded (level_change), damage taken (damage), a foe in \
+        stops at the first of: the player died (death) or the level's end showed (level_end), \
+        a level loaded (level_change), damage taken (damage), a foe in \
         sight (foe), the place reached or the edict touched (arrived), no progress in two seconds \
         (stuck), or every frame run (done); with no route it runs no frame (no_route). The \
         next walks' routes go round the door or wall a walk was stuck on, the way it was going, \
