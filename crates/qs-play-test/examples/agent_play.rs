@@ -5,7 +5,7 @@
 //! ```text
 //! cargo run --release -p qs-play-test --example agent_play -- <game root> <codebase>
 //!     [--map <name>] [--game quake|quakeworld|hexen2] [--dialect <dialect>] [--src <progs.src>]
-//!     [--project <folder>]
+//!     [--base <add-on>] [--project <folder>]
 //! ```
 //!
 //! `cargo xtask agent-play` builds and runs it. The codebase is copied into the project folder
@@ -111,6 +111,10 @@ struct Args {
     /// The codebase's `progs.src`, relative to it.
     #[arg(long, default_value = "progs.src")]
     src: String,
+    /// The add-on of the install the mod is played over, its folder's name (PRJ-2.14):
+    /// `hipnotic`, `rogue` or a mod's own folder.
+    #[arg(long)]
+    base: Option<String>,
     /// The folder the codebase is copied into and played from; emptied first.
     #[arg(long, default_value = "target/agent-play")]
     project: PathBuf,
@@ -142,9 +146,13 @@ fn played(args: &Args) -> Result<Finished, String> {
     copy_tree(&args.codebase, project)?;
     let file = project.join(PROJECT_FILE);
     if !file.exists() {
+        let base = args
+            .base
+            .as_ref()
+            .map_or_else(String::new, |base| format!("base = \"{base}\"\n"));
         let text = format!(
-            "[project]\nname = \"agent-play\"\ngame = \"{}\"\ndialect = \"{}\"\n\n[[module]]\n\
-             kind = \"ssqc\"\nsrc = \"{}\"\n{}",
+            "[project]\nname = \"agent-play\"\ngame = \"{}\"\ndialect = \"{}\"\n{base}\n\
+             [[module]]\nkind = \"ssqc\"\nsrc = \"{}\"\n{}",
             args.game.name(),
             qc_project::Dialect::from(args.dialect).as_str(),
             args.src,
