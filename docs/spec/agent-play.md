@@ -202,10 +202,18 @@ from the server what the client does not hold, so an agent's reading agrees with
   it back to 0 (`buttons.qc`), so an agent sees a shot or touched button light up as a player
   does.
 
+- **AGPLAY-2.14** The digest of AGPLAY-2.5 to AGPLAY-2.11 has `hurt`: the `svc_damage` messages
+  the player's client read since the last digest given, oldest first, of the last
+  `AGPLAY_HITS_KEPT` it read: each with its `armor` and `blood` bytes, its `from` point (VIEW-4.1)
+  and the `distance` from the player's origin to it. A player sees the screen flash red and the
+  view kick away from where a shot came; an agent reads where it came from here, so it can turn
+  to a foe it has not seen.
+
 ### Constants
 
 | Name | Value | Source |
 | --- | --- | --- |
+| `AGPLAY_HITS_KEPT` | 16 | this design: more hits than a fight's few seconds deal, and few enough to read |
 | `AGPLAY_HEARD_KEPT` | 32 | this design: more lines than a few frames print, and few enough that an agent away for long reads the last of them |
 | `AGPLAY_RADIUS` | 1024 | this design: the rooms around the player, so the list stays short; `radius` asks for more or less |
 | `AGPLAY_CORNER_IN` | 1 | this design: a box's corner on the face of a wall or a floor is moved off it, so the line to it does not end in the wall |

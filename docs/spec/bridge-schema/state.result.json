@@ -180,6 +180,20 @@
         "required": ["shown", "text"]
       }
     },
+    "hurt": {
+      "description": "The svc_damage messages the player's client read since the last digest, oldest first (AGPLAY-2.14)",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "armor": { "type": "integer" },
+          "blood": { "type": "integer" },
+          "from": { "$ref": "#/$defs/vector" },
+          "distance": { "type": ["number", "null"], "minimum": 0 }
+        },
+        "required": ["armor", "blood", "from", "distance"]
+      }
+    },
     "entities": {
       "description": "The entities the client was last sent near the player that the player could see, nearest first (AGPLAY-2.6, AGPLAY-2.9)",
       "type": "array",

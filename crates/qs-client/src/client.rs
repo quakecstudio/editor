@@ -1753,6 +1753,13 @@ impl Client {
         self.view.damage_read()
     }
 
+    /// The `svc_damage` messages read since the count [`Self::damage_read`] was `since`, of the
+    /// last [`crate::HITS_KEPT`] (AGPLAY-2.14).
+    #[must_use]
+    pub fn hits_since(&self, since: u32) -> Vec<crate::Damage> {
+        self.view.hits_since(since)
+    }
+
     /// The lines printed to the console or centred on the screen after the first `since` the
     /// client has read, of the last [`HEARD_KEPT`], and how many it has read in all
     /// (AGPLAY-2.12).

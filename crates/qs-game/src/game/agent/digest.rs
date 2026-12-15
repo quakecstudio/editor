@@ -220,10 +220,29 @@ impl Game {
             })
             .collect();
         self.agent.heard = read;
+        // AGPLAY-2.14.
+        let hurt: Vec<Value> = client
+            .hits_since(self.agent.hurt)
+            .into_iter()
+            .map(|hit| {
+                let away = origin.map(|origin| {
+                    let d: Vec<f32> = origin.iter().zip(hit.from).map(|(a, b)| b - a).collect();
+                    d.iter().map(|axis| axis * axis).sum::<f32>().sqrt()
+                });
+                json!({
+                    "armor": hit.armor,
+                    "blood": hit.blood,
+                    "from": hit.from,
+                    "distance": away,
+                })
+            })
+            .collect();
+        self.agent.hurt = client.damage_read();
         json!({
             "level": level,
             "player": status.name(),
             "heard": heard,
+            "hurt": hurt,
             "bar": reading.to_json(),
             "origin": origin,
             "velocity": velocity,

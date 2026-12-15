@@ -107,6 +107,9 @@ pub(crate) struct AgentPlay {
     avoided: Vec<go_to::Stuck>,
     /// How many lines the player's client had read when a digest last gave them (AGPLAY-2.12).
     heard: u64,
+    /// How many `svc_damage` the player's client had read when a digest last gave them
+    /// (AGPLAY-2.14).
+    hurt: u32,
 }
 
 /// Whether the buttons a walk held are let go yet (AGPLAY-4.10): a walk that ends in a frame

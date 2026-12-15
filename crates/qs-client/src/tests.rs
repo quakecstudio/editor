@@ -4471,3 +4471,41 @@ fn the_lines_heard_since_a_count() {
         (HEARD_KEPT - 1).to_string().as_bytes()
     );
 }
+
+// spec AGPLAY-2.14: the hits read after a count are given oldest first, of the last HITS_KEPT,
+// with each one's bytes and point; a count already read gives none
+#[test]
+fn the_hits_read_since_a_count() {
+    use crate::{Damage, HITS_KEPT};
+    let mut view = ViewState::default();
+    let settings = ViewSettings::default();
+    assert!(view.hits_since(0).is_empty());
+    view.damage(
+        1.0,
+        &hit(2, 8, [5.0, 6.0, 7.0], [0.0; 3], [0.0; 3]),
+        Dialect::Quake,
+        &settings,
+    );
+    let first = Damage {
+        armor: 2,
+        blood: 8,
+        from: [5.0, 6.0, 7.0],
+    };
+    assert_eq!(view.hits_since(0), vec![first]);
+    assert!(view.hits_since(1).is_empty());
+    for n in 0..HITS_KEPT {
+        let from = [f32::from(u16::try_from(n).unwrap()), 0.0, 0.0];
+        view.damage(
+            2.0,
+            &hit(0, 1, from, [0.0; 3], [0.0; 3]),
+            Dialect::Quake,
+            &settings,
+        );
+    }
+    let all = view.hits_since(0);
+    assert_eq!(all.len(), HITS_KEPT);
+    assert_eq!(all[0].from, [0.0; 3], "the oldest kept, the first gone");
+    let last = view.hits_since(view.damage_read().wrapping_sub(1));
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].from[0], 15.0);
+}

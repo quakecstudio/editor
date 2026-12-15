@@ -238,6 +238,28 @@ fn a_centre_print_is_heard_once() {
     }
 }
 
+// spec AGPLAY-2.14: the damage read is in the digest's hurt once, with the damage its health
+// took and the point it came from, the entity that dealt it, in Quake, QuakeWorld and Hexen II
+#[test]
+fn damage_is_heard_with_where_it_came_from() {
+    for (name, spec) in GAMES {
+        let mut host = settled_as(spec);
+        assert_eq!(state(&mut host)["hurt"], json!([]), "{name}");
+        spawned(&mut host, "pain", [64.0, 32.0, 24.0]);
+        let until = json!([{ "on": "damage" }]);
+        let (ended, _) = host.call("advance", &json!({ "frames": MOST_FRAMES, "until": until }));
+        let hurt = &ended["state"]["hurt"];
+        assert_eq!(hurt.as_array().map(Vec::len), Some(1), "{name}: {ended}");
+        assert_eq!(hurt[0]["from"], json!([64.0, 32.0, 24.0]), "{name}: {hurt}");
+        assert_eq!(hurt[0]["blood"], 10, "{name}: {hurt}");
+        assert!(
+            hurt[0]["distance"].as_f64().unwrap() > 0.0,
+            "{name}: {hurt}"
+        );
+        assert_eq!(state(&mut host)["hurt"], json!([]), "{name}");
+    }
+}
+
 // spec AGPLAY-3.3: an advance until `damage` ends on the frame the player's client reads a
 // svc_damage, in each game
 #[test]
