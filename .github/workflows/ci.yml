@@ -992,6 +992,13 @@ jobs:
             cargo xtask scenario "xtask/fixtures/scenarios/$scenario.scenario" --repeat 2 -- \
               -basedir "$QS_TEST_ASSETS/librequake-lite"
           done
+      # L-203 (AGPLAY-5): the play test's script plays LibreQuake's first level by discovery,
+      # from what the player sees, to its exit with the player alive.
+      - name: Play lq_e0m1 by discovery
+        if: env.CI_PATH == 'full' && github.event_name != 'push' && runner.os == 'Linux'
+        run: |
+          cargo xtask agent-play "$QS_TEST_ASSETS/librequake-lite" \
+            "$QS_TEST_ASSETS/codebase/librequake" --map lq_e0m1
       - uses: actions/cache/save@v6.1.0
         if: env.CI_PATH == 'full' && github.ref == 'refs/heads/main' && steps.downloads-cache.outputs.cache-hit != 'true'
         with:

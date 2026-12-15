@@ -92,6 +92,14 @@ impl SurfaceKind {
     }
 }
 
+/// Whether a place hurts a player standing there (BOT-2.4); a cube is seen by a dry place in it
+/// before one that hurts (AGPLAY-5.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Footing {
+    Dry,
+    Hurts,
+}
+
 /// A cube's point that stands for it: a place of the graph, or a surface's middle.
 #[derive(Clone, Copy, Debug)]
 struct Seen<K> {
@@ -103,20 +111,27 @@ struct Seen<K> {
 /// for it (AGPLAY-5.2, AGPLAY-5.4), made once the graph is.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Sights {
-    places: Vec<Seen<()>>,
+    places: Vec<Seen<Footing>>,
     surfaces: Vec<Seen<SurfaceKind>>,
 }
 
 impl Sights {
     /// The sights of `graph`, and of the world's faces in `bsp`, a map of `format`.
     pub(crate) fn of(graph: &Graph, bsp: &[u8], format: BspFormat) -> Self {
-        let mut places: Vec<(Cell, f32, [f32; 3])> = Vec::new();
-        for n in 0..graph.len() {
-            if let Some(point) = graph.place(n).and_then(|place| graph.point(place)) {
+        let mut places: Vec<((Cell, Footing), f32, [f32; 3])> = Vec::new();
+        for place in (0..graph.len()).filter_map(|n| graph.place(n)) {
+            if let Some(point) = graph.point(place) {
                 let cell = Cell::of(point);
-                places.push((cell, distance(point, cell.middle()), point));
+                let footing = if graph.hurts(place) {
+                    Footing::Hurts
+                } else {
+                    Footing::Dry
+                };
+                places.push(((cell, footing), distance(point, cell.middle()), point));
             }
         }
+        let mut places = nearest_middles(places);
+        places.dedup_by_key(|((cell, _), _)| *cell);
         let mut surfaces: Vec<((SurfaceKind, Cell), f32, [f32; 3])> = Vec::new();
         if let Ok(map) = Bsp::read_format(bsp, BspLoader::default(), format, &[]) {
             let world = map.models.first();
@@ -139,9 +154,9 @@ impl Sights {
             }
         }
         Self {
-            places: nearest_middles(places)
+            places: places
                 .into_iter()
-                .map(|(_, point)| Seen { what: (), point })
+                .map(|((_, what), point)| Seen { what, point })
                 .collect(),
             surfaces: nearest_middles(surfaces)
                 .into_iter()
@@ -186,7 +201,7 @@ impl Sights {
                 places.push((
                     distance(origin, seen.point),
                     seen.point,
-                    json!({ "visited": visited }),
+                    json!({ "visited": visited, "hurts": seen.what == Footing::Hurts }),
                 ));
             }
         }

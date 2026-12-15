@@ -128,7 +128,7 @@ fn compiled(map: &[u8]) -> Vec<u8> {
         .bsp
 }
 
-// spec BOT-2.1, BOT-2.3: the route from the start passes the door, rides the lift and ends on
+// spec BOT-2.4, BOT-2.3: the route from the start passes the door, rides the lift and ends on
 // the high floor; no route leads back down the lift's shaft to the start from the high floor
 // other than the fall, and a route to the start itself is the start alone
 #[test]
@@ -181,7 +181,7 @@ fn a_points_place_is_the_nearest() {
     assert!(!graph.is_empty());
 }
 
-// spec BOT-2.1: a spawn that is not reached adds its own places; none for a map with no
+// spec BOT-2.4: a spawn that is not reached adds its own places; none for a map with no
 // spawns, and an unreadable map is an error
 #[test]
 fn the_graph_starts_from_the_spawns() {

@@ -5,12 +5,20 @@
 //! player has opened, and each move between two places, weighted by how far it goes.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use super::{CLIMB, Cell, Ground, PACE, Search, cell};
 
 /// How many times a height apart counts against a distance across (BOT-2.2).
 const HEIGHT_WEIGHT: f32 = 2.0;
+/// How many times a move into a place that hurts the player counts against its length
+/// (BOT-2.4): a route wades through slime or lava only when no way round is within 64 times
+/// as far, as a person keeps out of it unless it is the only way.
+const HURT_WEIGHT: f32 = 64.0;
+/// How many times a move onto the brink of such a place, one with a move into it, counts against
+/// its length (BOT-2.4): a route keeps a place back from the edge of a pool of slime or lava
+/// where it can, as a walker off its line by a little falls in from the brink itself.
+const BRINK_WEIGHT: f32 = 4.0;
 /// How wide a square of the index that finds the place nearest a point is, in map units.
 const BUCKET: f32 = 64.0;
 
@@ -47,7 +55,7 @@ impl Route {
     }
 }
 
-/// The places a player reaches and the moves between them (BOT-2.1).
+/// The places a player reaches and the moves between them (BOT-2.4).
 #[derive(Clone, Debug, Default)]
 pub struct Graph {
     /// Each place's point, a player's origin there.
@@ -56,6 +64,8 @@ pub struct Graph {
     moves: Vec<Vec<(u32, f32)>>,
     /// The places by the square of [`BUCKET`] their point is over.
     buckets: HashMap<[i32; 2], Vec<u32>>,
+    /// The places that hurt a player standing there (BOT-2.4).
+    hurting: HashSet<u32>,
 }
 
 /// The square of the index `at` is over.
@@ -101,6 +111,12 @@ impl Graph {
     #[must_use]
     pub fn point(&self, place: Place) -> Option<[f32; 3]> {
         self.places.get(place.index()).copied()
+    }
+
+    /// Whether `place` hurts a player standing there: its feet in slime or lava (BOT-2.4).
+    #[must_use]
+    pub fn hurts(&self, place: Place) -> bool {
+        self.hurting.contains(&place.0)
     }
 
     /// The place nearest `at` (BOT-2.2): among those over the squares around it, else among
@@ -250,7 +266,7 @@ impl Ground<'_> {
         &self.spawns
     }
 
-    /// The graph of every place reached from each of `starts` (BOT-2.1), a place a cell
+    /// The graph of every place reached from each of `starts` (BOT-2.4), a place a cell
     /// whatever has been opened there, and a move from one to another wherever a player makes
     /// it in some state; `None` when a search passes `super::MOST_PLACES`.
     #[must_use]
@@ -273,7 +289,11 @@ impl Ground<'_> {
             let explored = self.explore(start, Search::Covering)?;
             let mut ids = Vec::with_capacity(explored.nodes.len());
             for &(_, at) in &explored.nodes {
-                ids.push(graph.place_of(&mut cells, at)?);
+                let n = graph.place_of(&mut cells, at)?;
+                if self.hurts(at) {
+                    graph.hurting.insert(n);
+                }
+                ids.push(n);
             }
             for &(to, from) in &explored.moves {
                 let (Some(&to), Some(&from)) = (
@@ -291,12 +311,31 @@ impl Ground<'_> {
                 ) else {
                     continue;
                 };
-                let length = distance(*a, *b);
+                let length = if graph.hurting.contains(&to) {
+                    distance(*a, *b) * HURT_WEIGHT
+                } else {
+                    distance(*a, *b)
+                };
                 let Some(out) = graph.moves.get_mut(usize::try_from(from).ok()?) else {
                     continue;
                 };
                 if !out.iter().any(|&(next, _)| next == to) {
                     out.push((to, length));
+                }
+            }
+        }
+        let brinks: HashSet<u32> = (0..u32::try_from(graph.moves.len()).ok()?)
+            .zip(&graph.moves)
+            .filter(|(n, out)| {
+                !graph.hurting.contains(n)
+                    && out.iter().any(|(next, _)| graph.hurting.contains(next))
+            })
+            .map(|(n, _)| n)
+            .collect();
+        for out in &mut graph.moves {
+            for (next, length) in out.iter_mut() {
+                if brinks.contains(next) {
+                    *length *= BRINK_WEIGHT;
                 }
             }
         }
@@ -346,7 +385,7 @@ mod tests {
         graph
     }
 
-    // spec BOT-2.1: a move's length is the straight distance; a point's square is 64 across
+    // spec BOT-2.4: a move's length is the straight distance; a point's square is 64 across
     #[test]
     fn lengths_and_squares() {
         assert_eq!(distance([1.0, 2.0, 3.0], [4.0, 6.0, 15.0]), 13.0);

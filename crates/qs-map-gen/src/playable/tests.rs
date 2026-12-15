@@ -593,7 +593,7 @@ fn a_monster_named_only_for_removal_dies_on_sight() {
     assert_eq!(found.exit, ExitReach::Reached);
 }
 
-// spec BOT-2.1: a spawn a search already reached adds nothing, and one past a wall adds the
+// spec BOT-2.4: a spawn a search already reached adds nothing, and one past a wall adds the
 // places beyond it; the spawns are each start of the three kinds
 #[test]
 fn a_spawn_already_reached_adds_nothing_to_the_graph() {
@@ -630,4 +630,68 @@ fn a_spawn_already_reached_adds_nothing_to_the_graph() {
     let short = ground.path(start, far).unwrap();
     let end = short.points().last().unwrap();
     assert!(end[0] < 0.0, "as near as the start's side reaches: {end:?}");
+}
+
+/// The room with a pool of slime 8 deep across its middle, x -32 to 32, from its south wall to
+/// `north`; dry floor beside it from there to the north wall when `north` is short of it.
+fn slimed(north: f64) -> Ground<'static> {
+    let bottom = -HIGH;
+    let mut floor = vec![
+        cuboid([-LONG, -WIDE, bottom], [-32.0, WIDE, 0.0]),
+        cuboid([32.0, -WIDE, bottom], [LONG, WIDE, 0.0]),
+        cuboid([-32.0, -WIDE, bottom], [32.0, north, -8.0]),
+        Brush::cuboid(
+            [-32.0, -WIDE, -8.0],
+            [32.0, north, 0.0],
+            &Surface {
+                texture: b"*slime".to_vec(),
+                ..rock()
+            },
+        )
+        .unwrap(),
+    ];
+    if north < WIDE {
+        floor.push(cuboid([-32.0, north, bottom], [32.0, WIDE, 0.0]));
+    }
+    let map = Room {
+        floor,
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bytes: &'static [u8] = Box::leak(compiled.bsp.into_boxed_slice());
+    let bsp: &'static Bsp<'static> =
+        Box::leak(Box::new(Bsp::read(bytes, BspLoader::default()).unwrap()));
+    Ground::new(bsp, Moves::Player, Skill::Normal).unwrap()
+}
+
+/// How many of the places a route from the start to the room's east end passes hurt.
+fn hurt_on_the_way(ground: &Ground<'_>) -> usize {
+    let start = ground.spawns()[0];
+    let graph = ground.graph(&[start]).unwrap();
+    let (from, to) = (
+        graph.nearest(start).unwrap(),
+        graph.nearest([300.0, 0.0, 24.0]).unwrap(),
+    );
+    let route = graph.route(from, to).unwrap();
+    route
+        .points()
+        .iter()
+        .filter(|&&point| graph.hurts(graph.nearest(point).unwrap()))
+        .count()
+}
+
+// spec BOT-2.4: a place whose feet are in slime hurts, and a route goes round the pool by the
+// dry floor beside it; with no way round, it wades through
+#[test]
+fn a_route_goes_round_slime_it_can() {
+    assert_eq!(hurt_on_the_way(&slimed(64.0)), 0, "round by the dry floor");
+    assert!(
+        hurt_on_the_way(&slimed(WIDE)) > 0,
+        "through, with no way round"
+    );
+    let ground = slimed(WIDE);
+    assert!(ground.hurts([0.0, 0.0, 16.0]), "feet in the slime");
+    assert!(!ground.hurts([0.0, 0.0, 32.0]), "feet a unit over it");
+    assert!(!ground.hurts([-200.0, 0.0, 24.0]), "on the floor");
 }

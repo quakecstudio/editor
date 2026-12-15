@@ -566,6 +566,12 @@ fn plays_to_the_exit(played: Played, seed: u64) {
         played.game,
         finished.unwrap_err()
     );
+    assert_eq!(
+        finished.unwrap().restores,
+        0,
+        "{:?} seed {seed}: the player died on the way",
+        played.game
+    );
 }
 
 // spec AGPLAY-5.2: an agent that goes only where the view and the entities sent show it finishes

@@ -1072,6 +1072,8 @@ void() monster_thing = {
             assert_eq!(still["velocity"], json!([0.0, 0.0, 0.0]), "{game:?}");
             assert_eq!(still["on_ground"], true, "{game:?}");
             assert_eq!(still["water_level"], 0.0, "{game:?}");
+            // spec AGPLAY-2.8: out of a liquid, its liquid is null
+            assert_eq!(still["liquid"], Value::Null, "{game:?}");
             let input = json!({ "buttons": ["forward"], "turn": { "to": [0, 90] } });
             host.call("input", &input);
             let moving = advanced_state(&mut host, 10);

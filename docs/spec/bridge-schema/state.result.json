@@ -159,6 +159,15 @@
         "null"
       ]
     },
+    "liquid": {
+      "description": "The liquid the player's feet are in, its watertype (AGPLAY-2.8)",
+      "enum": [
+        "water",
+        "slime",
+        "lava",
+        null
+      ]
+    },
     "entities": {
       "description": "The entities the client was last sent near the player, nearest first (AGPLAY-2.6)",
       "type": "array",
@@ -221,12 +230,17 @@
                   },
                   "visited": {
                     "type": "boolean"
+                  },
+                  "hurts": {
+                    "description": "Whether a player standing there is in slime or lava (BOT-2.4)",
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "point",
                   "distance",
-                  "visited"
+                  "visited",
+                  "hurts"
                 ]
               }
             },

@@ -71,13 +71,8 @@ opens them.
 
 ### Behaviour
 
-- **BOT-2.1** A map's graph is every place a player reaches from its spawns, each
-  `info_player_start`, `info_player_coop` and `info_player_deathmatch` the game keeps at its
-  skill and deathmatch setting (EDICT-8.4), a place a cell of the playability check's search
-  whatever the player has opened there; and a move from one place to another wherever a
-  player makes it in some state, its length the straight distance between them. A spawn a
-  search already reached adds nothing. A move is one way: a fall or a teleporter is not walked
-  back.
+- **BOT-2.1** **Withdrawn** 2026-12-14: a move's length was always the straight distance, so
+  routes waded through slime and lava; replaced by BOT-2.4.
 - **BOT-2.2** The place of a point is the graph's place nearest it, a height apart counting
   twice: first among the places over the 64-unit squares around the point, else among all.
 - **BOT-2.3** A route from one place to others is the shortest along the moves, by the sum of
@@ -86,6 +81,20 @@ opens them.
   place alone, of length 0. A path from one point to another is the route along the graph
   reached from the first, from its place to the place nearest the second, which is on the
   first's side of a wall when nothing leads past it.
+- **BOT-2.4** A map's graph is every place a player reaches from its spawns, each
+  `info_player_start`, `info_player_coop` and `info_player_deathmatch` the game keeps at its
+  skill and deathmatch setting (EDICT-8.4), a place a cell of the playability check's search
+  whatever the player has opened there; and a move from one place to another wherever a
+  player makes it in some state. A spawn a search already reached adds nothing. A move is one
+  way: a fall or a teleporter is not walked back. A place hurts when a player standing there
+  has slime or lava 1 unit above its feet, its `watertype` (PHYS-8.4), which id's `WaterMove`
+  hurts every second, `T_Damage (self, world, world, 4*self.waterlevel)` in slime and
+  `10*self.waterlevel` in lava (`client.qc`, `qcc/v101qc`); a move's length is the straight
+  distance between its places, 64 times that when the place it goes to hurts,
+  so a route goes round a pool of slime or lava when the way round is less than that many
+  times as long; a move onto the brink of a place that hurts, a place with a move into one,
+  counts 4 times its distance, so a route keeps back from the edge where it can. No leap lands
+  on a place that hurts: the player steps or falls in.
 
 ## BOT-3 What a bot sees
 
@@ -307,7 +316,7 @@ Hexen II's `FL_CLIENT` 8, `FL_MONSTER` 32, `SOLID_TRIGGER` 1 and `DEAD_NO` 0 are
 - **BOT-10.6** The graph is read from the map in its game's format (`World::bsp_format`):
   Hexen II's models have eight hull head nodes (H2-10.1), so a Hexen II map read as Quake's, or
   a Quake map read as Hexen II's, fails, and its bots would stand where they are (BOT-7.2). Its
-  entities are the ones the world's spawn keeps (`World::inhibit`, BOT-2.1): Hexen II's by its
+  entities are the ones the world's spawn keeps (`World::inhibit`, BOT-2.4): Hexen II's by its
   own flags (H2-13.8), Quake's and QuakeWorld's by theirs.
 - **BOT-10.7** A bot measures where it stands against its graph (BOT-4.1 to BOT-4.8) from its
   feet: its `absmin` height and the 1 `SV_LinkEdict` takes off it ("`ent->v.absmin[2] -= 1;`"),

@@ -708,8 +708,8 @@ impl<C: HasPreview + 'static> Command<C> for GameStateCommand {
         player's client was sent within the radius, nearest first, each with its edict, \
         classname, health, origin, model and distance; and what the player sees, to explore by: \
         the places of the level's routes in sight within the radius, one to each cube of 128 \
-        units, each visited or not, and the teleport, lava, slime and water surfaces in sight \
-        (null while the routes are made).";
+        units, each visited or not and whether it is in slime or lava, and the teleport, lava, \
+        slime and water surfaces in sight (null while the routes are made).";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameStateParams;
     type Output = Value;
@@ -785,8 +785,10 @@ impl<C: HasPreview + 'static> Command<C> for GameGoTo {
         and waits on lifts, for at most the frames given, and pauses the game first. The walk \
         stops at the first of: a level loaded (level_change), damage taken (damage), a foe in \
         sight (foe), the place reached (arrived), no progress in two seconds (stuck), or every \
-        frame run (done); with no route it runs no frame (no_route). Answers as game.act does: \
-        the frames run, the end, the server's time and the state digest.";
+        frame run (done); with no route it runs no frame (no_route). A move a walk was stuck on \
+        is left out of the next walks' routes until one arrives, a level loads or a checkpoint \
+        is restored. Answers as game.act does: the frames run, the end, the server's time and \
+        the state digest.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameGoToParams;
     type Output = Value;

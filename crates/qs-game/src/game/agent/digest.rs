@@ -108,6 +108,23 @@ pub(super) const fn float(value: Option<&QcValue>) -> Option<f32> {
     }
 }
 
+/// The liquids by `watertype`, `CONTENTS_WATER`, `CONTENTS_SLIME` and `CONTENTS_LAVA`
+/// (BSP-12.2), as the digest names them (AGPLAY-2.8).
+const LIQUIDS: [(f32, &str); 3] = [(-3.0, "water"), (-4.0, "slime"), (-5.0, "lava")];
+
+/// The liquid of a `watertype`, `None` out of one (AGPLAY-2.8).
+#[expect(
+    clippy::float_cmp,
+    reason = "AGPLAY-2.8: watertype holds a contents number, a whole float"
+)]
+fn liquid(watertype: Option<f32>) -> Option<&'static str> {
+    let watertype = watertype?;
+    LIQUIDS
+        .iter()
+        .find(|(contents, _)| *contents == watertype)
+        .map(|(_, name)| *name)
+}
+
 impl Game {
     /// Whether the player plays (AGPLAY-2.3), as `client` read the last frame.
     pub(super) fn player_status(&self, client: &Client) -> PlayerStatus {
@@ -172,6 +189,7 @@ impl Game {
             "angles": client.viewangles(),
             "on_ground": self.world.on_ground(CLIENT_EDICT),
             "water_level": float(player("waterlevel").as_ref()),
+            "liquid": liquid(float(player("watertype").as_ref())),
             "entities": entities,
             "view": view,
         })
@@ -214,5 +232,22 @@ impl Game {
                 Value::Object(entity)
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::liquid;
+
+    // spec AGPLAY-2.8: a watertype of water, slime or lava names its liquid; empty, solid,
+    // sky and none name none
+    #[test]
+    fn a_watertype_names_its_liquid() {
+        assert_eq!(liquid(Some(-3.0)), Some("water"));
+        assert_eq!(liquid(Some(-4.0)), Some("slime"));
+        assert_eq!(liquid(Some(-5.0)), Some("lava"));
+        for none in [Some(-1.0), Some(-2.0), Some(-6.0), Some(0.0), None] {
+            assert_eq!(liquid(none), None, "{none:?}");
+        }
     }
 }

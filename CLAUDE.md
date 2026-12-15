@@ -130,6 +130,7 @@ cargo xtask compiler-diff --functions <codebase> --shard k/n  # every n-th group
 cargo xtask bridge-client <game root>      # qs-engine's client against the real preview host, headless (LibreQuake in CI)
 cargo xtask hexen2-play <install> [--progs <progs.dat>]  # Hexen II in the preview host, headless: a new game with each class, demo1's exit, then ravdm1 in deathmatch with two players and two bots and demo1 in coop with a bot (L-91, L-126; game data, local)
 cargo xtask scenario <file> [--repeat n] [-- <engine words>]  # a scenario in qs-sim, n times, each result the same (SCN-2.5)
+cargo xtask agent-play <game root> <codebase> [--map <name>] [--game <game>] [--dialect <dialect>]  # the play test's script plays a level by discovery to its exit, alive (L-203; lq_e0m1 in Test Assets)
 cargo xtask offline <id 1.01 codebase> [--game <dir>]  # the app makes no network request with no provider (Linux: unshare, strace; P4-16)
 cargo xtask hexen2 <data dir>             # each Hexen II progs*.dat loads, is refused as Quake's, and lays out its system definitions (L-91)
 cargo xtask sim-diff [--game quakeworld|hexen2] <route> [--map <name>]... [-- <engine words>]  # qs-sim against id's server, qwsv or uHexen2's, frame by frame (DIFF-16, QW-8.5)

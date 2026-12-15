@@ -118,9 +118,10 @@ pub const LEAP: f32 = 240.0;
 /// id or LibreQuake map would pass.
 pub(crate) const MOST_PLACES: usize = 4_000_000;
 
-/// `CONTENTS_WATER` and `CONTENTS_LAVA` (BSP-10.2): the liquids are water, slime and lava, -3
+/// `CONTENTS_WATER` and `CONTENTS_LAVA` (BSP-12.2): the liquids are water, slime and lava, -3
 /// to -5.
 const WATER: i32 = -3;
+const SLIME: i32 = -4;
 const LAVA: i32 = -5;
 const LIQUIDS: std::ops::RangeInclusive<i32> = LAVA..=WATER;
 /// How far apart a walk's paces are, the height a pace climbs (`STEPSIZE`, PHYS-8.3), and how
@@ -1548,6 +1549,17 @@ impl<'a> Ground<'a> {
         LIQUIDS.contains(&self.contents([at[0], at[1], at[2] + WAIST]))
     }
 
+    /// Whether a player whose origin is at `at` is hurt where it stands: the contents 1 above
+    /// its feet, its `watertype` (PHYS-8.4), are slime or lava, which `WaterMove` hurts
+    /// (`client.qc`: `T_Damage (self, world, world, 10*self.waterlevel)` in lava,
+    /// `4*self.waterlevel` in slime) (BOT-2.4).
+    pub(crate) fn hurts(&self, at: [f32; 3]) -> bool {
+        matches!(
+            self.contents([at[0], at[1], at[2] - FEET + 1.0]),
+            SLIME | LAVA
+        )
+    }
+
     /// Whether any of the player's box at `at` is in lava, from the feet up.
     fn in_lava(&self, at: [f32; 3]) -> bool {
         let mut z = at[2] - FEET + 1.0;
@@ -1691,7 +1703,10 @@ impl<'a> Ground<'a> {
             if walker.is_none() && self.floor_above(held, over, lowest) {
                 let landing = self.fall(held, over);
                 let across_the_gap = landing.at[2] >= at[2] - CLIMB && !self.swimming(landing.at);
-                landed.push(landing);
+                // No one leaps into slime or lava (BOT-2.4): the player steps or falls in.
+                if !self.hurts(landing.at) {
+                    landed.push(landing);
+                }
                 // The first ground across the gap, about as high as the leap began or higher,
                 // ends the leap: on from there the player runs. Ground below, as a pit's
                 // bottom, is fallen to, and the leap goes on over it.

@@ -153,6 +153,11 @@ from the server what the client does not hold, so an agent's reading agrees with
   optional `radius`, sends `state` and answers the digest; with no game running it is refused as
   every game command is (its precondition). `game.act`'s answer holds the digest as `advance`'s
   does.
+- **AGPLAY-2.8** The digest's `liquid` is the liquid the player's feet are in, by its edict's
+  `watertype` (PHYS-8.4): `water` for `CONTENTS_WATER` (-3), `slime` for `CONTENTS_SLIME` (-4),
+  `lava` for `CONTENTS_LAVA` (-5), and `null` for any other, as out of a liquid; so an agent
+  knows the damage it takes there is the liquid's (BOT-2.4), as a player sees the screen
+  tinted.
 
 ### Constants
 
@@ -266,7 +271,7 @@ through each game's own client and networking; it never moves the player itself.
   `checkpoint` or `restore` waiting are answered with `-32602` (invalid params) and nothing
   changes; while a frame is stopped at a statement it is answered with `-32008` (stopped in
   frame). It pauses a running game as `advance` does (AGPLAY-1.5).
-- **AGPLAY-4.2** The walk goes along the bots' graph of the level's map (BOT-2.1): a game with
+- **AGPLAY-4.2** The walk goes along the bots' graph of the level's map (BOT-2.4): a game with
   room for bots has it made as the level loads (BOT-9.1); another has it made the first time a
   walk asks for it, beside the game, and keeps it, made again when `map/swap` puts in a new map,
   even while it is being made, and the walk waits for the new map's. While it is made no frame
@@ -342,12 +347,13 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
   as before.
 - **AGPLAY-5.2** The level is cut into cubes of `AGPLAY_VIEW_CELL` units on a side, from the
   map's origin. A cube holding a place of the graph is seen by the place of the graph in it
-  nearest its middle. `places` lists the cubes whose place is within the digest's radius of the
+  nearest its middle, among those that do not hurt a player standing there (BOT-2.4) when it
+  has any, else among those that do. `places` lists the cubes whose place is within the digest's radius of the
   player's origin and in sight: the line from the player's eye, its origin raised by its
   `view_ofs`, to the place raised by the same, meets nothing in the world or its brush models
   (`MOVE_NOMONSTERS`, WORLD-8.4), so a closed door hides what is behind it. Each has its
-  `point`, its `distance` from the player's origin and whether it is `visited`; nearest first,
-  then by point.
+  `point`, its `distance` from the player's origin, whether it is `visited` and whether it
+  `hurts` (BOT-2.4); nearest first, then by point.
 - **AGPLAY-5.3** A cube is visited once the player's origin was in it after a frame's read
   while the graph was made, from the frame the graph came on. What was visited is kept with a
   checkpoint and put back by its restore (AGPLAY-3.6), and forgotten when a level loads.

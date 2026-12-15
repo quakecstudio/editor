@@ -32,6 +32,7 @@ Creating new GitHub repositories (such as `quakecstudio/tree-sitter-quakec`) is 
 | `.claude/agents/implementer.md`, `reviewer.md` | Role definitions from when issues were delegated to subagents; not used while the no-subagents rule stands |
 | `.claude/skills/work-issue/scripts/start.sh` | Sets the issue's Status on the project board to In Progress when work starts; closing it moves it to Done |
 | `.claude/skills/work-issue/scripts/land.sh` | Waits for CI and squash-merges the PR (or, with the merge queue on, queues it and waits for the merge); first refuses a body with a closing keyword in a negated sentence (`check-pr-body.sh`) |
+| [`play-testing.md`](play-testing.md) | How a play test round plays the game over MCP by discovery, and what it records in [`docs/play-tests/`](../play-tests/) |
 
 `status.py` sorts issues into tracks by who may work them: `build`, `review` (readiness and gates), `human` (`needs:human` or `escalated`), and `agents` (`build` and `review`). The coordinator works the `agents` track: `build` issues itself, and for `review` issues it asks Justin how the review is done, so a readiness review is never done by the session that wrote the code.
 

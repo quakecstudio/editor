@@ -129,7 +129,7 @@ impl Bots {
         self.graph.as_ref()
     }
 
-    /// The graph of the compiled map `bsp` of `format` (BOT-2.1, BOT-10.6), with the entities a
+    /// The graph of the compiled map `bsp` of `format` (BOT-2.4, BOT-10.6), with the entities a
     /// game that frees those `inhibit` names keeps, from its spawns, with a player's moves.
     ///
     /// # Errors

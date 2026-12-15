@@ -17,5 +17,12 @@ qs-workbench = { workspace = true }
 serde_json = { workspace = true, features = ["std"] }
 tracing = { workspace = true }
 
+[dev-dependencies]
+# The example's command line.
+clap = { workspace = true, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+qc-project = { workspace = true }
+# The script's moves, written to stderr as it plays.
+tracing-subscriber = { workspace = true, features = ["fmt", "std"] }
+
 [lints]
 workspace = true

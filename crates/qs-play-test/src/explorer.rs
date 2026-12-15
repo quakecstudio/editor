@@ -15,6 +15,16 @@ use crate::{Play, PlayError};
 const STATE: &str = "game.state";
 const GO_TO: &str = "game.go_to";
 const ACT: &str = "game.act";
+const CHECKPOINT: &str = "game.checkpoint";
+const RESTORE: &str = "game.restore";
+/// The name of the copy of the game the script goes back to when the player dies.
+const SAVE: &str = "play-test";
+/// The fewest moves between two saves, and the least health a save is made with: a player
+/// saves when out of a fight and well, as a person quick-saves.
+const SAVE_EVERY: usize = 10;
+const SAVE_HEALTH: f64 = 50.0;
+/// The most times the game is put back to its save in a level before the death stands.
+const MOST_RESTORES: usize = 20;
 
 /// How far `game.state` looks: farther than a level reaches.
 const RADIUS: f64 = 16384.0;
@@ -49,7 +59,9 @@ const MOUSE_LOOK: &str = "+mlook";
 const MOST_RETRIES: usize = 3;
 /// The prefixes of the classes taken and tried.
 const ITEMS: [&str; 2] = ["item_", "weapon_"];
-const OPENERS: [&str; 2] = ["func_door", "func_button"];
+/// id's `func_door` and `func_door_secret` name themselves `door` once spawned
+/// (`doors.qc`: `self.classname = "door";`), as do the mods built on them.
+const OPENERS: [&str; 3] = ["door", "func_door", "func_button"];
 /// How the player turns to look for what hurt it, and how many times.
 const TURN: [f64; 2] = [0.0, 90.0];
 const TURNS: usize = 3;
@@ -142,6 +154,8 @@ enum Level {
 pub struct Finished {
     /// The moves it took.
     pub moves: usize,
+    /// How many times the player died and the game was put back to its last save.
+    pub restores: usize,
 }
 
 /// The script, and what it has found of the level.
@@ -151,9 +165,16 @@ pub struct Explorer {
     frontier: Vec<Value>,
     /// What it went to, which it does not go to again.
     tried: Vec<Target>,
+    /// The doors and buttons it has been sent, which it remembers once out of sight.
+    openers: Vec<u64>,
     retries: usize,
     moves: usize,
     most_moves: usize,
+    /// The move the game was last saved at, `None` before the first save.
+    saved_at: Option<usize>,
+    /// What it went to since the last save, not gone to again after a death puts it back.
+    since_save: Vec<Target>,
+    restores: usize,
 }
 
 impl Explorer {
@@ -163,9 +184,13 @@ impl Explorer {
         Self {
             frontier: Vec::new(),
             tried: Vec::new(),
+            openers: Vec::new(),
             retries: 0,
             moves: 0,
             most_moves,
+            saved_at: None,
+            since_save: Vec::new(),
+            restores: 0,
         }
     }
 
@@ -184,20 +209,62 @@ impl Explorer {
             let state = self.call(play, STATE, json!({ "radius": RADIUS }))?;
             let end = match (Standing::of(&state), level) {
                 (Standing::Ended, _) | (Standing::Loading, Level::Played) => End::Level,
-                (Standing::Dead, _) => return Err(PlayError::Died(state)),
+                (Standing::Dead, _) => self.died(play, state)?,
                 (Standing::Loading, Level::Awaited) => {
                     End::of(&self.call(play, ACT, json!({ "frames": LOAD_FRAMES }))?)
                 }
                 (Standing::Alive, _) => {
                     level = Level::Played;
-                    self.step(play, &state)?
+                    self.save(play, &state)?;
+                    match self.step(play, &state) {
+                        Err(PlayError::Died(state)) => self.died(play, state)?,
+                        other => other?,
+                    }
                 }
             };
             if end == End::Level {
-                return Ok(Finished { moves: self.moves });
+                return Ok(Finished {
+                    moves: self.moves,
+                    restores: self.restores,
+                });
             }
         }
         Err(PlayError::OutOfMoves(self.moves))
+    }
+
+    /// Saves the game when the player in `state` is out of a fight, out of slime and lava and
+    /// well, and the last save is [`SAVE_EVERY`] moves old.
+    fn save(&mut self, play: &mut Play, state: &Value) -> Result<(), PlayError> {
+        let well = at(at(state, "bar"), "health")
+            .as_f64()
+            .is_some_and(|health| health >= SAVE_HEALTH);
+        let due = self
+            .saved_at
+            .is_none_or(|at| self.moves >= at.saturating_add(SAVE_EVERY));
+        if well && due && Self::foe(state).is_none() && !Self::burning(state) {
+            self.call(play, CHECKPOINT, json!({ "name": SAVE }))?;
+            self.saved_at = Some(self.moves);
+            self.since_save.clear();
+        }
+        Ok(())
+    }
+
+    /// The player died in `state`: the game is put back to its last save, and what was gone to
+    /// since is not gone to again, as a person reloads and tries another way; the death stands
+    /// with no save, or once it was put back [`MOST_RESTORES`] times.
+    fn died(&mut self, play: &mut Play, state: Value) -> Result<End, PlayError> {
+        if self.saved_at.is_none() || self.restores >= MOST_RESTORES {
+            return Err(PlayError::Died(state));
+        }
+        tracing::info!(
+            moves = self.moves,
+            restores = self.restores,
+            "died: back to the save"
+        );
+        self.call(play, RESTORE, json!({ "name": SAVE }))?;
+        self.restores = self.restores.saturating_add(1);
+        self.tried.append(&mut self.since_save);
+        Ok(End::Other)
     }
 
     /// One move from `state`.
@@ -211,7 +278,13 @@ impl Explorer {
             .or_else(|| self.seen(state, &OPENERS));
         let target = target
             .or_else(|| self.teleport(state))
-            .or_else(|| self.nearest(state));
+            .or_else(|| self.nearest(state))
+            .or_else(|| {
+                self.openers
+                    .iter()
+                    .map(|&edict| Target::Edict(edict))
+                    .find(|target| !self.was_tried(target))
+            });
         let Some(target) = target else {
             if self.retries < MOST_RETRIES && self.tried.iter().any(Target::is_edict) {
                 self.retries = self.retries.saturating_add(1);
@@ -228,13 +301,34 @@ impl Explorer {
     fn go(&mut self, play: &mut Play, target: Target) -> Result<End, PlayError> {
         let walked = self.call(play, GO_TO, target.params())?;
         let end = End::of(&walked);
-        if end != End::Threat {
+        tracing::info!(
+            moves = self.moves,
+            ?target,
+            end = %at(&walked, "end"),
+            health = %at(at(at(&walked, "state"), "bar"), "health"),
+            origin = %at(at(&walked, "state"), "origin"),
+            "walked"
+        );
+        let state = at(&walked, "state");
+        self.since_save.push(target.clone());
+        if end != End::Threat || (Self::foe(state).is_none() && Self::burning(state)) {
             self.tried.push(target);
         }
-        tracing::info!(moves = self.moves, end = ?end, answer = %at(&walked, "end"), "walked");
         match end {
+            // Hurt by the slime or lava it stands in, it gives up where it was going, as a
+            // person would, and climbs out to the nearest dry place in sight.
+            End::Threat if Self::foe(state).is_none() && Self::burning(state) => {
+                let dry = at(at(state, "view"), "places")
+                    .as_array()
+                    .and_then(|places| places.iter().find(|place| at(place, "hurts") == false))
+                    .map(|place| Target::Point(at(place, "point").clone()));
+                match dry {
+                    Some(dry) => self.go(play, dry),
+                    None => Ok(End::Other),
+                }
+            }
             End::Threat => {
-                let mut state = at(&walked, "state").clone();
+                let mut state = state.clone();
                 for _ in 0..TURNS {
                     if Self::foe(&state).is_some() {
                         break;
@@ -290,7 +384,13 @@ impl Explorer {
                 }),
             )?;
             let end = End::of(&shot);
-            tracing::info!(moves = self.moves, monster, end = ?end, "shot");
+            tracing::info!(
+                moves = self.moves,
+                monster,
+                end = %at(&shot, "end"),
+                health = %at(at(at(&shot, "state"), "bar"), "health"),
+                "shot"
+            );
             match end {
                 End::Level => return Ok(end),
                 End::Death => return Err(PlayError::Died(at(&shot, "state").clone())),
@@ -315,12 +415,22 @@ impl Explorer {
         Ok(End::Other)
     }
 
-    /// What the view shows: the places not visited join the frontier, those visited leave it.
+    /// What the view shows: the places not visited join the frontier, those visited leave it;
+    /// a place in slime or lava is never gone to for its own sake, as a person keeps out of it.
     fn look(&mut self, state: &Value) {
+        for entity in Self::entities(state) {
+            let class = at(entity, "classname").as_str().unwrap_or_default();
+            if let Some(edict) = at(entity, "edict").as_u64()
+                && OPENERS.iter().any(|prefix| class.starts_with(prefix))
+                && !self.openers.contains(&edict)
+            {
+                self.openers.push(edict);
+            }
+        }
         let places = at(at(state, "view"), "places")
             .as_array()
             .map_or(&[][..], Vec::as_slice);
-        for place in places {
+        for place in places.iter().filter(|place| at(place, "hurts") != true) {
             let point = at(place, "point");
             let known = self.frontier.contains(point);
             match (at(place, "visited").as_bool(), known) {
@@ -357,6 +467,11 @@ impl Explorer {
             .map_or_else(Vec::new, |foes| {
                 foes.iter().filter_map(Value::as_u64).collect()
             })
+    }
+
+    /// Whether the player stands in slime or lava in `state` (AGPLAY-2.8), which hurts it.
+    fn burning(state: &Value) -> bool {
+        matches!(at(state, "liquid").as_str(), Some("slime" | "lava"))
     }
 
     /// The first foe in sight in `state`.

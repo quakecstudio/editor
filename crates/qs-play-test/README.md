@@ -22,8 +22,9 @@ Two callers:
 
 - the cross-crate test `crates/qs-tests/tests/it/agent_play.rs`, which plays a generated level
   in Quake, QuakeWorld and Hexen II on QuakeC it compiles, in `cargo xtask ci`;
-- `cargo xtask agent-play <LibreQuake game root> <LibreQuake codebase>`, which plays
-  LibreQuake's first level, `lq_e0m1`, on LibreQuake's QuakeC, in the Test Assets job.
+- the example `agent_play`, which plays a real level on a codebase copied into a project of
+  its own; `cargo xtask agent-play <game root> <codebase>` builds it optimised and runs it, and
+  the Test Assets job plays LibreQuake's first level, `lq_e0m1`, on LibreQuake's QuakeC with it.
 
 [`docs/agents/play-testing.md`](../../docs/agents/play-testing.md) describes the play test
 rounds an agent runs by hand over MCP, by the same rules.

@@ -361,7 +361,7 @@ fn a_hexen2_maps_graph_reads_in_its_format() {
 /// Hexen II's `SPAWNFLAG_NOT_COOP` (H2-13.8), which Quake's rule does not read.
 const NOT_COOP: &str = "65536";
 
-// spec BOT-2.1, BOT-10.6: the graph keeps the entities the game keeps, by Hexen II's own flags
+// spec BOT-2.4, BOT-10.6: the graph keeps the entities the game keeps, by Hexen II's own flags
 // for a Hexen II game: a lift flagged not in coop is freed in coop, so the high floor has no
 // route from the start, while Quake's rule keeps it
 #[test]

@@ -4075,6 +4075,8 @@ dependencies = [
 name = "qs-play-test"
 version = "2026.12.1"
 dependencies = [
+ "clap",
+ "qc-project",
  "qs-commands",
  "qs-engine",
  "qs-game",
@@ -4082,6 +4084,7 @@ dependencies = [
  "qs-workbench",
  "serde_json",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

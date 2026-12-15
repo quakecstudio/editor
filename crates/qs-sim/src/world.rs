@@ -202,7 +202,7 @@ pub struct World {
     /// The map's entities waiting to spawn, from [`World::prepare`] until
     /// [`World::spawn_map`] (WORLD-9.7).
     pending_spawn: Option<PendingSpawn>,
-    /// What the map's spawn frees by the settings, kept for the bots' graph (BOT-2.1).
+    /// What the map's spawn frees by the settings, kept for the bots' graph (BOT-2.4).
     inhibit: Inhibit,
     /// The entity text the map spawned from: the lump's, or the `.ent` file's (BSP-19.1).
     map_text: Vec<u8>,
@@ -2091,7 +2091,7 @@ impl World {
     }
 
     /// What the map's spawn frees by the game's settings (EDICT-8.4, QW-7.2, H2-13.8), which the
-    /// bots' graph keeps to (BOT-2.1).
+    /// bots' graph keeps to (BOT-2.4).
     #[must_use]
     pub const fn inhibit(&self) -> Inhibit {
         self.inhibit
