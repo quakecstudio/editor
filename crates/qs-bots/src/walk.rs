@@ -220,7 +220,10 @@ impl Walk {
     /// across, and no more than a step above where it stands nor [`REACHED_HEIGHT`] below, or
     /// a step below waist deep, where a swimmer dives to a place under it. Out of the water and
     /// off the ground, not a ledge, a place whose move from the place before climbs more than a
-    /// step: a jump for one comes to it only once it lands, and not beside it at its height.
+    /// step: a jump for one comes to it only once it lands, and not beside it at its height. On
+    /// the ground past the far side of a leap, the leap's place is come to wherever the walker
+    /// is past it along the leap within [`REACHED_ACROSS`] of its line, as a leap carries a
+    /// walker on past where it lands.
     pub fn advance(&mut self, me: &Body) {
         let below = if me.waterlevel >= WAIST_DEEP {
             STEP
@@ -228,14 +231,20 @@ impl Walk {
             REACHED_HEIGHT
         };
         let aloft = !has_flag(me, FL_ONGROUND) && me.waterlevel <= 0.0;
+        let at = standing(me);
         while let Some(point) = self.next_place() {
-            let ledge = self
+            let before = self
                 .next
                 .checked_sub(1)
                 .and_then(|before| self.route.get(before))
-                .is_some_and(|from| point[2] - from[2] > STEP);
-            let (across, up) = apart(standing(me), point);
-            if across <= REACHED_ACROSS && (-below..=STEP).contains(&up) && !(aloft && ledge) {
+                .copied();
+            let ledge = before.is_some_and(|from| point[2] - from[2] > STEP);
+            let past = !aloft && before.is_some_and(|from| past_a_leap(from, point, at));
+            let (across, up) = apart(at, point);
+            if (across <= REACHED_ACROSS || past)
+                && (-below..=STEP).contains(&up)
+                && !(aloft && ledge)
+            {
                 self.next = self.next.saturating_add(1);
             } else {
                 break;
@@ -429,6 +438,20 @@ fn on_line(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> [f32; 3] {
     let beside = (at[0] - from[0]) * way[0] + (at[1] - from[1]) * way[1];
     let along = (beside + LOOK_AHEAD).clamp(0.0, length);
     [from[0] + way[0] * along, from[1] + way[1] * along, to[2]]
+}
+
+/// Whether `at` is past `to` along a leap from `from` across a gap, more than [`GAP`] long, and
+/// within [`REACHED_ACROSS`] of the leap's line (BOT-4.8).
+fn past_a_leap(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> bool {
+    let (length, _) = apart(from, to);
+    if length <= GAP {
+        return false;
+    }
+    let way = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
+    let [dx, dy] = [at[0] - from[0], at[1] - from[1]];
+    let along = dx * way[0] + dy * way[1];
+    let aside = (dx * way[1] - dy * way[0]).abs();
+    along >= length && aside <= REACHED_ACROSS
 }
 
 /// A walker before a gap the graph leapt from `from` to the next place (BOT-4.8).

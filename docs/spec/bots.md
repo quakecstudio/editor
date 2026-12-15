@@ -178,7 +178,9 @@ opens them.
   deep (`waterlevel` 2) or deeper, or 18, a step, above it, so a swimmer dives to a place under it
   rather than taking it from the surface; out of water and off the ground, not a place whose move
   from the place before climbs more than 18, a ledge, so a jump for a ledge comes to its place
-  only once it lands, and not beside the ledge's edge at its height. It jumps when the next place is more than 18 and at most
+  only once it lands, and not beside the ledge's edge at its height. On the ground past the far
+  side of a leap, more than 40 across, the leap's place is come to wherever the walker is past it
+  along the leap's line and within 24 of that line, as a leap carries a walker past where it lands. It jumps when the next place is more than 18 and at most
   48 above it and within 64 across, and the move to it from the place before, if any, climbs more
   than 18: up a slope, where each move climbs less, it runs. When the move to the next place from the place before is more
   than 40 across, a leap over a gap, it jumps once at the place before, across along the move, or

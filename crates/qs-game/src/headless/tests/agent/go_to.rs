@@ -451,9 +451,10 @@ fn ledged(height: f64) -> MapFile {
     file
 }
 
-/// A room cut across by a pit from x -192 to 192, wider than any leap, with a beam 48 wide
-/// along its middle, y -24 to 24, across it: the only way over.
-fn beamed() -> MapFile {
+/// A room cut across by a pit from x -`half` to `half`, with a beam 48 wide along its middle,
+/// y -24 to 24, across it: wider than any leap at 192, the beam the only way over; narrower,
+/// leapt from the beam's side to the far floor.
+fn beamed(half: f64) -> MapFile {
     let (west, east, wide, high, wall, bottom) = (-512.0, 512.0, 256.0, 256.0, 16.0, -256.0);
     let brushes = vec![
         cuboid(
@@ -474,9 +475,9 @@ fn beamed() -> MapFile {
         ),
         cuboid([west, -wide - wall, bottom], [east, -wide, high]),
         cuboid([west, wide, bottom], [east, wide + wall, high]),
-        cuboid([west, -wide, bottom], [-192.0, wide, 0.0]),
-        cuboid([192.0, -wide, bottom], [east, wide, 0.0]),
-        cuboid([-192.0, -24.0, bottom], [192.0, 24.0, 0.0]),
+        cuboid([west, -wide, bottom], [-half, wide, 0.0]),
+        cuboid([half, -wide, bottom], [east, wide, 0.0]),
+        cuboid([-half, -24.0, bottom], [half, 24.0, 0.0]),
     ];
     let mut file = MapFile::new();
     file.push_entity(entity("worldspawn", &[], brushes));
@@ -1241,7 +1242,7 @@ fn a_wide_chasm_is_leapt_from_its_edge() {
 fn a_narrow_beam_is_walked_along_its_line() {
     for spec in COURSES {
         let game = spec.game;
-        let mut host = on_map(spec, "beamed", &beamed());
+        let mut host = on_map(spec, "beamed", &beamed(192.0));
         let (ended, origins) = walked(&mut host, &json!({ "point": [448.0, -224.0, 24.0] }));
         let lowest = origins
             .iter()
@@ -1274,6 +1275,23 @@ fn a_ramp_is_run_up_not_jumped() {
                 "{game:?}: {z} over {slope} at x {x}"
             );
         }
+    }
+}
+
+// spec BOT-4.8: a walker that leaps from a beam's side to the far floor and lands past the
+// leap's place walks on, rather than turning back for the place into the pit, in each game
+#[test]
+fn a_leap_landed_past_its_place_walks_on() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "beamed", &beamed(128.0));
+        let (ended, origins) = walked(&mut host, &json!({ "point": [448.0, -224.0, 24.0] }));
+        let lowest = origins
+            .iter()
+            .map(|(origin, _)| origin[2])
+            .fold(f32::INFINITY, f32::min);
+        assert!(lowest > -40.0, "{game:?}: it fell into the pit: {ended}");
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
     }
 }
 

@@ -936,6 +936,40 @@ fn a_ledge_is_come_to_only_once_landed() {
     );
 }
 
+// spec BOT-4.8: on the ground past the far side of a leap, along its line, the leap's place is
+// come to, though more than 24 across from it; not beside the line, nor in the air, nor past a
+// move no longer than a gap
+#[test]
+fn a_leap_overshot_is_come_to() {
+    let leap = vec![[0.0, 0.0, 24.0], [200.0, 0.0, 24.0], [200.0, 200.0, 24.0]];
+    let taken = |route: &[[f32; 3]], me: &Body| {
+        let mut walk = Walk::new(route.to_vec());
+        walk.advance(&body(2, [0.0, 0.0, 24.0]));
+        walk.advance(me);
+        walk.next_place()
+    };
+    let past = body(2, [240.0, 10.0, 24.0]);
+    assert_eq!(taken(&leap, &past), Some([200.0, 200.0, 24.0]), "past it");
+    let aside = body(2, [240.0, 40.0, 24.0]);
+    assert_eq!(
+        taken(&leap, &aside),
+        Some([200.0, 0.0, 24.0]),
+        "beside the line"
+    );
+    let aloft = Body {
+        flags: CLIENT,
+        ..past.clone()
+    };
+    assert_eq!(taken(&leap, &aloft), Some([200.0, 0.0, 24.0]), "in the air");
+    let pace = vec![[0.0, 0.0, 24.0], [32.0, 0.0, 24.0], [32.0, 200.0, 24.0]];
+    let beyond = body(2, [72.0, 0.0, 24.0]);
+    assert_eq!(
+        taken(&pace, &beyond),
+        Some([32.0, 0.0, 24.0]),
+        "past a short move"
+    );
+}
+
 // spec BOT-4.8: waist deep in water, a bot under a place more than 48 above it swims up toward
 // it, not waiting as on a lift, facing along the move to it from the place before
 #[test]
