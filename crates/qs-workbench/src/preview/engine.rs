@@ -721,7 +721,8 @@ impl<C: HasPreview + 'static> Command<C> for GameStateCommand {
         the places of the level's routes in sight within the radius, one to each cube of 128 \
         units, each visited or not and whether it is in slime or lava, and the teleport, lava, \
         slime and water surfaces in sight, and the foes in sight, each with the shot and the \
-        aim (null while the routes are made).";
+        aim. This waits while the level's routes are made, up to ten minutes on a large map; \
+        the view is null when the map gives none.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameStateParams;
     type Output = Value;

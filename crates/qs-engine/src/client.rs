@@ -155,6 +155,15 @@ const PUMP_WAIT: Duration = Duration::from_millis(1);
 /// How long [`Client::request`] waits for its response.
 const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 
+/// The requests whose answer waits for the bots' graph of the level's map to be made
+/// (AGPLAY-5.1).
+const MAKE_GRAPH: [&str; 3] = ["state", "restore", "goto"];
+
+/// How many times [`ANSWER_WITHIN`] a request of [`MAKE_GRAPH`] waits (AGPLAY-5.1): ten
+/// minutes. The graph's search stops at 4,000,000 places and states, which r1m1 reached in 180
+/// seconds of a release build before its places shared one lattice; a debug build is slower.
+const GRAPH_WAITS: u32 = 20;
+
 /// The entity an edit or a removal names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntityTarget {
@@ -230,6 +239,17 @@ impl Client {
             pump: None,
             overdue: None,
             answer_within: ANSWER_WITHIN,
+        }
+    }
+
+    /// How long it waits for the answer to `method`: [`GRAPH_WAITS`] times as long for a request
+    /// that may make the bots' graph (AGPLAY-5.1).
+    #[must_use]
+    pub fn waits_for(&self, method: &str) -> Duration {
+        if MAKE_GRAPH.contains(&method) {
+            self.answer_within.saturating_mul(GRAPH_WAITS)
+        } else {
+            self.answer_within
         }
     }
 
@@ -318,7 +338,7 @@ impl Client {
             params,
         };
         write_frame(&mut self.write, &message.to_bytes()).map_err(ClientError::Io)?;
-        let deadline = deadline_after(self.answer_within);
+        let deadline = deadline_after(self.waits_for(method));
         loop {
             let message = match self.next_message(deadline) {
                 Ok(message) => message,

@@ -497,6 +497,8 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
   as before. A map whose graph could not be made has none made again until a map loads, so the
   next `state` is answered at once with a `null` view, and a walk is answered with `-32603`
   (internal error, AGPLAY-4.9) without waiting on one.
+  The bridge client waits `AGPLAY_GRAPH_WAITS` times as long as for another request for the
+  answer to a `state`, a `restore` or a `goto`, so a large map's graph is made before it gives up.
 - **AGPLAY-5.2** The level is cut into cubes of `AGPLAY_VIEW_CELL` units on a side, from the
   map's origin. A cube holding a place of the graph is seen by the place of the graph in it
   nearest its middle, among those that do not hurt a player standing there (BOT-2.4) when it
@@ -552,6 +554,7 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
 
 | Name | Value | Source |
 | --- | --- | --- |
+| `AGPLAY_GRAPH_WAITS` | 20 | this design: ten minutes of the client's 30 seconds; the graph's search stops at 4,000,000 places and states, which r1m1 reached in 180 seconds of a release build before its places shared one lattice |
 | `AGPLAY_VIEW_CELL` | 128 | this design: a little over a doorway's width and a room's height apart, so a room is a few places to go to and a corridor's turn is one |
 | `AGPLAY_SURFACE_REACH` | 8 | this design: a line that stops on the face itself, which a solid face's texture does, still sees it |
 | `AGPLAY_AIM_SEARCH` | 4 | this design: two of a Quake move's byte steps of 360/256 degrees, and one for the whole degree an angle is cut to first, so the nearest of the steps either side is among them |
