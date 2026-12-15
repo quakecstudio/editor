@@ -150,16 +150,37 @@ pub(super) struct Walking {
     /// The foes in the player's sight after the last frame checked, `None` before the first
     /// check: a foe ends the walk only as it comes into sight (AGPLAY-4.10).
     in_sight: Option<Vec<usize>>,
+    /// How long the route is and how far the goal was in a straight line as the walk started
+    /// (AGPLAY-4.12).
+    length: f32,
+    straight: f32,
 }
 
 impl Walking {
-    /// A walk along `route` to `to`.
-    pub(super) const fn new(route: Walk, to: Goal) -> Self {
+    /// A walk from `from` along the places `points` to `to`.
+    pub(super) fn new(from: [f32; 3], points: Vec<[f32; 3]>, to: Goal) -> Self {
+        let length = std::iter::once(from)
+            .chain(points.iter().copied())
+            .zip(points.iter().copied())
+            .map(|(a, b)| box_distance(a, b, b))
+            .sum();
         Self {
-            route,
+            route: Walk::new(points),
             to,
             in_sight: None,
+            length,
+            straight: to.distance(from),
         }
+    }
+
+    /// What the walk's answer says of its route, `me` where the player stands as it ends
+    /// (AGPLAY-4.12).
+    pub(super) fn answer(&self, me: Option<&Body>) -> Value {
+        json!({
+            "length": self.length,
+            "straight": self.straight,
+            "left": me.map(|me| self.to.distance(me.origin)),
+        })
     }
 
     /// Whether a foe of `seen`, those in sight now, came into sight since the last check, which
@@ -415,7 +436,9 @@ impl Game {
             ran: 0,
             checked: 0,
             until: Vec::new(),
-            walk: Some(Walking::new(Walk::new(route.points().to_vec()), routing.to)),
+            walk: player
+                .as_ref()
+                .map(|me| Walking::new(me.origin, route.points().to_vec(), routing.to)),
         });
         // AGPLAY-4.3: the first stride is made before the first frame; a walk that ends there,
         // as at the place already, ends after no frame.

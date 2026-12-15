@@ -776,7 +776,8 @@ fn a_walk_stopped_at_a_breakpoint_lets_go_once_the_frame_ends() {
         checked: 0,
         until: Vec::new(),
         walk: Some(Walking::new(
-            qs_bots::Walk::new(vec![[512.0, 0.0, 24.0]]),
+            [0.0; 3],
+            vec![[512.0, 0.0, 24.0]],
             Goal::Point([512.0, 0.0, 24.0]),
         )),
     });

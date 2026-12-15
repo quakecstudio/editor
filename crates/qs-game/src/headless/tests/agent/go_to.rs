@@ -608,6 +608,45 @@ fn a_foe_in_sight_at_the_start_does_not_end_a_walk() {
     }
 }
 
+// spec AGPLAY-4.12: a walk's answer gives its route's length, no shorter than the straight
+// distance from where it started, and how far from the place it ended: near once arrived, far
+// once stuck on a monster in the way; one with no route gives none, in each game
+#[test]
+fn a_walk_says_how_long_its_route_was_and_how_near_it_got() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let start = host.origin();
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        let route = &ended["route"];
+        let number = |key: &str| route[key].as_f64().unwrap() as f32;
+        let straight = start
+            .iter()
+            .zip(FAR)
+            .map(|(a, b)| (a - b) * (a - b))
+            .sum::<f32>()
+            .sqrt();
+        assert!(
+            (number("straight") - straight).abs() < 0.5,
+            "{game:?}: {ended}"
+        );
+        assert!(number("length") >= straight, "{game:?}: {ended}");
+        assert!(number("left") < 64.0, "{game:?}: {ended}");
+        let mut host = on_course(spec);
+        spawned(&mut host, "monster_thing", [224.0, 0.0, 24.0]);
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(ended["end"], "stuck", "{game:?}: {ended}");
+        assert!(
+            ended["route"]["left"].as_f64().unwrap() > 512.0,
+            "{game:?}: {ended}"
+        );
+        // Far outside the level, with no place of the graph near it.
+        let (ended, _) = walked(&mut host, &json!({ "point": [4096.0, 4096.0, 4096.0] }));
+        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+        assert!(ended.get("route").is_none(), "{game:?}: {ended}");
+    }
+}
+
 // spec AGPLAY-4.10: damage read on the frame a foe comes into sight ends the walk with `damage`,
 // in Quake and Hexen II; QuakeWorld's client reads the damage some frames after the server
 // deals it, from the server's next packet to it, so the two never hold on one frame there

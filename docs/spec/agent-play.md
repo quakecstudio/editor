@@ -403,6 +403,12 @@ through each game's own client and networking; it never moves the player itself.
   place reached only through one has no route (`no_route`, AGPLAY-4.9); a route through goes
   through what hurts where that is shorter for its weight. `game.go_to` sends `wading` only when
   it is `dry`.
+- **AGPLAY-4.12** The answer of a walk that had a route (AGPLAY-4.5) has `route`: its `length`,
+  from the player's origin as the walk started through each place of the route, the `straight`
+  distance from that origin to the place or the edict's box gone to, and how far from it the
+  player's origin is as the walk ends, `left` (`null` with no player). A person sees a long way
+  round and how near they got; a `length` far above `straight` says the route goes round, and a
+  `left` far above the place's reach says the walk stopped short.
 
 ### Constants
 

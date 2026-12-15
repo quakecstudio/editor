@@ -418,6 +418,15 @@ impl Game {
         if let (AdvanceEnd::Met(at), Some(ended)) = (end, ended.as_object_mut()) {
             ended.insert("met".to_owned(), json!(at));
         }
+        // AGPLAY-4.12.
+        if let (Some(walk), Some(ended)) = (&advance.walk, ended.as_object_mut()) {
+            let me = self
+                .with_progs(|game, progs| game.world.bodies(progs))
+                .unwrap_or_default()
+                .into_iter()
+                .find(|body| body.number == qs_sim::CLIENT_EDICT);
+            ended.insert("route".to_owned(), walk.answer(me.as_ref()));
+        }
         self.agent.waiting.push(Waiting::Advance {
             id: advance.id,
             ended,

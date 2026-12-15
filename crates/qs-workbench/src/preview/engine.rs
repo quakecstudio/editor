@@ -795,7 +795,8 @@ impl<C: HasPreview + 'static> Command<C> for GameGoTo {
         next walks' routes go round the door or wall a walk was stuck on, the way it was going, \
         until a walk to an edict arrives, a level loads or a checkpoint is restored. With \
         wading dry the route keeps out of slime and lava. Answers as game.act does: the frames \
-        run, the end, the server's time and the state digest.";
+        run, the end, the server's time and the state digest, and with a route its length, the \
+        straight distance to the place and how far from it the walk ended.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameGoToParams;
     type Output = Value;
