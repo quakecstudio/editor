@@ -30,6 +30,37 @@ const TO_MIDDLE: f32 = 0.5;
 /// The first byte of a turbulent texture's name (AGPLAY-5.4).
 const TURBULENT: u8 = b'*';
 
+/// How far above the player's origin its weapons fire from (AGPLAY-5.6, `AGPLAY_GUN_HEIGHT`).
+pub(crate) const GUN_HEIGHT: f32 = 16.0;
+
+/// Whether a shot from the player's gun would reach a foe it sees (AGPLAY-5.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shot {
+    /// The line from the gun meets the foe first, or nothing.
+    Clear,
+    /// The line from the gun meets something else first: a ledge, a wall or another body.
+    Blocked,
+}
+
+impl Shot {
+    /// The shot along the line `hit` traced to `foe`.
+    fn of(hit: &qs_sim::LineHit, foe: usize) -> Self {
+        if hit.point.is_none() || hit.edict.map(|e| e.index()) == Some(foe) {
+            Self::Clear
+        } else {
+            Self::Blocked
+        }
+    }
+
+    /// The name the digest gives it.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Clear => "clear",
+            Self::Blocked => "blocked",
+        }
+    }
+}
+
 /// A cube of the level, by its place along each axis from the map's origin (AGPLAY-5.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Cell([i32; 3]);
@@ -318,33 +349,43 @@ impl Game {
             .get_or_insert_with(|| Sights::of(graph, &self.map_bsp, format));
         let mut view = sights.view(&mut self.world, progs, &self.agent.visited, radius);
         let bodies = self.world.bodies(progs);
-        let foes: Vec<Value> = match bodies.iter().find(|body| body.number == CLIENT_EDICT) {
-            Some(me) => Mode::of(&self.world)
+        let mut foes: Vec<Value> = Vec::new();
+        if let Some(me) = bodies.iter().find(|body| body.number == CLIENT_EDICT) {
+            let seen = Mode::of(&self.world)
                 .foes_seen(&mut self.world, progs, me, &bodies)
                 .unwrap_or_else(|error| {
                     tracing::warn!(%error, "the player's sight was not traced");
                     Vec::new()
-                })
+                });
+            let gun = [me.origin[0], me.origin[1], me.origin[2] + GUN_HEIGHT];
+            for foe in seen
                 .into_iter()
                 .filter_map(|number| bodies.iter().find(|body| body.number == number))
-                .map(|foe| {
-                    let middle: Vec<f32> = foe
-                        .absmin
-                        .iter()
-                        .zip(foe.absmax)
-                        .map(|(low, high)| (low + high) / 2.0)
-                        .collect();
-                    json!({
-                        "edict": foe.number,
-                        "classname": String::from_utf8_lossy(&foe.classname),
-                        "health": foe.health,
-                        "middle": middle,
-                        "distance": box_distance(me.origin, foe.absmin, foe.absmax),
-                    })
-                })
-                .collect(),
-            None => Vec::new(),
-        };
+            {
+                let ([low_x, low_y, low_z], [high_x, high_y, high_z]) = (foe.absmin, foe.absmax);
+                let middle = [
+                    (low_x + high_x) / 2.0,
+                    (low_y + high_y) / 2.0,
+                    (low_z + high_z) / 2.0,
+                ];
+                // AGPLAY-5.6.
+                let shot = match self.world.trace_line_past(progs, gun, middle, me.number) {
+                    Ok(hit) => Some(Shot::of(&hit, foe.number).name()),
+                    Err(error) => {
+                        tracing::warn!(%error, "the player's shot was not traced");
+                        None
+                    }
+                };
+                foes.push(json!({
+                    "edict": foe.number,
+                    "classname": String::from_utf8_lossy(&foe.classname),
+                    "health": foe.health,
+                    "middle": middle,
+                    "distance": box_distance(me.origin, foe.absmin, foe.absmax),
+                    "shot": shot,
+                }));
+            }
+        }
         if let Some(object) = view.as_object_mut() {
             object.insert("foes".to_owned(), json!(foes));
         }

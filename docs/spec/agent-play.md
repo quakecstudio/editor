@@ -459,6 +459,16 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
   `middle` of its box in the world (`absmin` to `absmax`) and its `distance`, from the player's
   origin to the nearest point of that box, whatever the digest's radius; so the `foe` that ended
   a walk is named and found, as far off as it is seen.
+- **AGPLAY-5.6** Each foe of AGPLAY-5.5 has `shot`: `clear` when the line from the player's
+  gun, its origin raised `AGPLAY_GUN_HEIGHT`, to the middle of the foe's box, traced through
+  the world, its brush models and every body but the player's (`MOVE_NORMAL`, as BOT-1.6
+  traces), meets nothing or that foe first, and `blocked` when it meets anything else first;
+  `null` when the line could not be traced. A player sees a monster over a ledge from the
+  eye, 22 units up (`client.qc`'s `self.view_ofs = '0 0 22';`), while the gun fires from lower: the rerelease's `weapons.qc` launches
+  nails from `self.origin + '0 0 16'` and rockets from
+  `self.origin + v_forward*8 + '0 0 16'`, and the shotgun's pellets from
+  `src_z = self.absmin_z + self.size_z * 0.7;`, 15.2 units up for a player's box; so a foe
+  seen but `blocked` takes no shot until the player moves.
 
 ### Constants
 
@@ -466,3 +476,4 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
 | --- | --- | --- |
 | `AGPLAY_VIEW_CELL` | 128 | this design: a little over a doorway's width and a room's height apart, so a room is a few places to go to and a corridor's turn is one |
 | `AGPLAY_SURFACE_REACH` | 8 | this design: a line that stops on the face itself, which a solid face's texture does, still sees it |
+| `AGPLAY_GUN_HEIGHT` | 16 | the rerelease's `weapons.qc`: `launch_spike (self.origin + '0 0 16', dir);`, the height its nails and rockets leave from |

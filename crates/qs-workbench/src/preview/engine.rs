@@ -135,8 +135,9 @@ pub(crate) struct GameAddBotParams {
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GameActParams {
-    /// The buttons held from now on, every other let go; the buttons stay as they are when
-    /// absent.
+    /// The buttons held from now on, every other let go; `[]` lets every button go, and the
+    /// buttons held before stay held when absent, so a call that only turns or sends an
+    /// impulse after one that held `attack` goes on firing.
     #[serde(default)]
     pub buttons: Option<Vec<PlayerButton>>,
     /// How the view turns before the first frame's move: `{"by": [pitch, yaw]}` from where it
@@ -672,16 +673,17 @@ struct GameAct;
 
 impl<C: HasPreview + 'static> Command<C> for GameAct {
     const ID: &'static str = GAME_ACT;
-    const SUMMARY: &'static str = "Plays the running game as its player: holds the buttons \
-        given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, \
-        and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen \
-        II's inventory key, then runs that many frames of 1/72 s on the stopped clock and \
-        answers once they have run: the frames run, how they ended (done, error, breakpoint, \
-        no_level, or the until condition that held first, its place in met), the server's \
-        time and the state digest after the last frame, as game.state answers it. With until \
-        the frames stop on the first frame one of its conditions holds: death, damage, \
-        level_change, level_end, near a point or an edict, an edict removed, or an edict's \
-        field holding a value. The game stays paused between calls until preview.resume.";
+    const SUMMARY: &'static str = "Plays the running game as its player: holds the buttons given \
+        (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen \
+        II's crouch) and lets go the rest (with no buttons given the held ones stay held, and [] \
+        lets all go), turns the view, sends an impulse or Hexen II's inventory key, then runs that \
+        many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, \
+        how they ended (done, error, breakpoint, no_level, death when the player died and the \
+        buttons were let go, or the until condition that held first, its place in met), the \
+        server's time and the state digest after the last frame, as game.state answers it. With \
+        until the frames stop on the first frame one of its conditions holds: death, damage, \
+        level_change, level_end, near a point or an edict, an edict removed, or an edict's field \
+        holding a value. The game stays paused between calls until preview.resume.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameActParams;
     type Output = Value;

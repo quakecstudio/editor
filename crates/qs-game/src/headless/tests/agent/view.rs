@@ -33,6 +33,11 @@ void() monster_thing = {
     setmodel(self, \"progs/player.mdl\");
     setorigin(self, self.origin);
 };
+void() ledge = {
+    self.solid = 2;
+    setsize(self, '-8 -128 -24', '8 128 17');
+    setorigin(self, self.origin);
+};
 void() door_thing = {
     self.solid = 4;
     self.movetype = 7;
@@ -413,6 +418,33 @@ fn the_foes_in_sight_are_named() {
             "{:?}: {seen}",
             spec.game
         );
+    }
+}
+
+// spec AGPLAY-5.6: a foe in sight has a clear shot from the player's gun, 16 above its origin,
+// until a ledge rises between the gun's line and the eye's, which the player still sees over,
+// in each game
+#[test]
+fn a_foe_seen_over_a_ledge_is_out_of_the_guns_reach() {
+    for spec in GAMES {
+        let mut host = in_rooms(spec);
+        if spec.game == GameKind::QuakeWorld {
+            host.call("console", &json!({ "command": "deathmatch 0" }));
+            host.call("console", &json!({ "command": "map rooms" }));
+            advanced_state(&mut host, 72);
+        }
+        let foe = spawned(&mut host, "monster_thing", [-128.0, 0.0, 24.0]);
+        let shot = |host: &mut Host| -> Value {
+            let digest = state(host, None);
+            let foes = digest["view"]["foes"].as_array().unwrap().clone();
+            let seen = foes.iter().find(|seen| seen["edict"] == foe);
+            seen.map_or(Value::Null, |seen| seen["shot"].clone())
+        };
+        assert_eq!(shot(&mut host), "clear", "{:?}", spec.game);
+        // The player's eye is 46 up and its gun 40: at x -408 the eye's line to the foe is 43.25
+        // up and the gun's 38, so a ledge 41 high hides the foe from the gun alone.
+        spawned(&mut host, "ledge", [-400.0, 0.0, 24.0]);
+        assert_eq!(shot(&mut host), "blocked", "{:?}", spec.game);
     }
 }
 

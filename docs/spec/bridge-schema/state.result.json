@@ -320,9 +320,13 @@
                   "classname": { "type": "string" },
                   "health": { "type": "number" },
                   "middle": { "$ref": "#/$defs/vector" },
-                  "distance": { "type": "number", "minimum": 0 }
+                  "distance": { "type": "number", "minimum": 0 },
+                  "shot": {
+                    "description": "Whether a shot from the player's gun reaches it (AGPLAY-5.6)",
+                    "oneOf": [{ "enum": ["clear", "blocked"] }, { "type": "null" }]
+                  }
                 },
-                "required": ["edict", "classname", "health", "middle", "distance"]
+                "required": ["edict", "classname", "health", "middle", "distance", "shot"]
               }
             }
           },
