@@ -1108,6 +1108,7 @@ void() monster_thing = {
         }
     }
 
+    // spec AGPLAY-2.10: each distance is to the entity's box, no farther than its origin
     // spec AGPLAY-2.6: the digest lists the entities the client was last sent within the
     // radius of the player, the player left out, each with its edict, the server's classname
     // and health, and the client's origin and model, nearest first
@@ -1129,8 +1130,14 @@ void() monster_thing = {
                 assert_eq!(entity["health"], 30.0, "{name}");
                 assert_eq!(entity["model"], "progs/player.mdl", "{name}");
                 assert_eq!(entity["origin"], json!([x, 0.0, -6.0]), "{name}");
-                let away = ((x - player[0]).powi(2) + (-6.0 - player[2]).powi(2)).sqrt();
-                assert!((entity["distance"].as_f64().unwrap() - f64::from(away)).abs() < 1e-3);
+                // AGPLAY-2.10: the distance is to the monster's box, which each game's
+                // `setmodel` sizes its own way, at most 32 units across from its origin.
+                let away = f64::from(((x - player[0]).powi(2) + (-6.0 - player[2]).powi(2)).sqrt());
+                let distance = entity["distance"].as_f64().unwrap();
+                assert!(
+                    distance <= away + 1e-3 && distance >= away - 32.0,
+                    "{name}: {distance} from a box whose origin is {away} away"
+                );
                 assert_ne!(entity["edict"], 1, "{name}: the player is left out");
             }
             let close = host.call("state", &json!({ "radius": 200 })).0;

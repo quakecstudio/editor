@@ -388,6 +388,7 @@ fn the_foes_in_sight_are_named() {
 // spec AGPLAY-2.9: the entities listed are those the player's eye sees: the monster in the first
 // room and the closed door, not the monster behind the door, which the server sends the client
 // all the same, and that one too once the door is gone, in each game
+// spec AGPLAY-2.10: the door is listed with the middle of its box and its distance to the box
 #[test]
 fn the_entities_listed_are_those_in_sight() {
     for spec in GAMES {
@@ -408,15 +409,17 @@ fn the_entities_listed_are_those_in_sight() {
         let listed = edicts(&closed);
         assert!(listed.contains(&json!(near)), "{:?}: {closed}", spec.game);
         assert!(!listed.contains(&json!(far)), "{:?}: {closed}", spec.game);
-        assert!(
-            closed["entities"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|entity| entity["classname"] == "door_thing"),
-            "{:?}: {closed}",
-            spec.game
-        );
+        let door = closed["entities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entity| entity["classname"] == "door_thing")
+            .unwrap_or_else(|| panic!("{:?}: {closed}", spec.game));
+        // The door fills the doorway from x 0 to 16, y -64 to 64 and z 0 to 128; the player
+        // stands at x -448.
+        assert_eq!(door["middle"], json!([8.0, 0.0, 64.0]), "{:?}", spec.game);
+        let away = door["distance"].as_f64().unwrap();
+        assert!((away - 448.0).abs() < 1.0, "{:?}: {away}", spec.game);
         advanced_state(&mut host, 216);
         let open = state(&mut host, None);
         assert!(

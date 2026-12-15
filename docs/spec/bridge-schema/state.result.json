@@ -187,6 +187,10 @@
           "origin": {
             "$ref": "#/$defs/vector"
           },
+          "middle": {
+            "description": "The middle of its box, origin plus mins to origin plus maxs (AGPLAY-2.10)",
+            "$ref": "#/$defs/vector"
+          },
           "model": {
             "type": [
               "string",
@@ -194,6 +198,7 @@
             ]
           },
           "distance": {
+            "description": "From the player's origin to the nearest point of its box (AGPLAY-2.10)",
             "type": "number",
             "minimum": 0
           }
@@ -201,6 +206,7 @@
         "required": [
           "edict",
           "origin",
+          "middle",
           "model",
           "distance"
         ]

@@ -216,7 +216,8 @@ impl Game {
     }
 
     /// The entities the client was last sent within `radius` of `origin`, the player left
-    /// out, that the player's `eye` sees, nearest first (AGPLAY-2.6, AGPLAY-2.9).
+    /// out, that the player's `eye` sees, nearest first by the distance to their boxes
+    /// (AGPLAY-2.6, AGPLAY-2.9, AGPLAY-2.10).
     fn near(
         &mut self,
         progs: &Progs<'_>,
@@ -224,29 +225,27 @@ impl Game {
         (origin, eye): ([f32; 3], [f32; 3]),
         radius: f64,
     ) -> Vec<Value> {
-        let mut near: Vec<(f32, SentEntity)> = client
-            .sent_entities()
-            .into_iter()
-            .filter(|sent| sent.number != CLIENT_EDICT)
-            .map(|sent| (box_distance(origin, sent.origin, sent.origin), sent))
-            .filter(|(away, _)| f64::from(*away) <= radius)
-            .collect();
-        near.retain(|(_, sent)| {
+        let sent = client.sent_entities();
+        let mut near: Vec<(f32, SentEntity, [[f32; 3]; 2])> = Vec::new();
+        for sent in sent.into_iter().filter(|sent| sent.number != CLIENT_EDICT) {
             let field =
                 |name: &str| vector(self.world.edict_field(progs, sent.number, name).as_ref());
             // The model's own size, not `absmin` and `absmax`, which Hexen II widens round a
-            // brush model to hold it however it turns.
+            // brush model to hold it however it turns (AGPLAY-2.10).
             let (min, max) = match (field("origin"), field("mins"), field("maxs")) {
                 (Some([x, y, z]), Some([a, b, c]), Some([d, e, f])) => {
                     ([x + a, y + b, z + c], [x + d, y + e, z + f])
                 }
                 _ => (sent.origin, sent.origin),
             };
-            self.sees(progs, eye, sent.number, (min, max))
-        });
+            let away = box_distance(origin, min, max);
+            if f64::from(away) <= radius && self.sees(progs, eye, sent.number, (min, max)) {
+                near.push((away, sent, [min, max]));
+            }
+        }
         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.number.cmp(&b.1.number)));
         near.into_iter()
-            .map(|(away, sent)| {
+            .map(|(away, sent, [min, max])| {
                 let mut entity = Map::new();
                 entity.insert("edict".to_owned(), json!(sent.number));
                 if self.world.in_use(sent.number) {
@@ -260,6 +259,9 @@ impl Game {
                     }
                 }
                 entity.insert("origin".to_owned(), json!(sent.origin));
+                let [[x, y, z], [a, b, c]] = [min, max];
+                let middle = [(x + a) / 2.0, (y + b) / 2.0, (z + c) / 2.0];
+                entity.insert("middle".to_owned(), json!(middle));
                 entity.insert("model".to_owned(), json!(client.model_name(sent.model)));
                 entity.insert("distance".to_owned(), json!(away));
                 Value::Object(entity)

@@ -166,6 +166,12 @@ from the server what the client does not hold, so an agent's reading agrees with
   server sends a client the entities in the potentially visible set of where it stands, which
   holds rooms behind doors and round corners; an agent playing by discovery knows only what the
   player sees, so a monster behind a closed door is not listed until the door opens.
+- **AGPLAY-2.10** Each entity listed has `middle`, the middle of its box, the edict's `origin`
+  plus `mins` to `origin` plus `maxs` (the model's own size; Hexen II widens `absmin` and
+  `absmax` round a brush model to hold it however it turns), and its `distance` is from the
+  player's origin to the nearest point of that box, which the radius and the order are measured
+  by. A door or a button is a brush model whose `origin` is `0 0 0` until it moves, so its
+  client origin says nothing of where it is; its box does.
 
 ### Constants
 
