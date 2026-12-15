@@ -19,8 +19,7 @@ use serde_json::{Value, json};
 use super::{Game, GraphMaking, Reason, Server, State};
 use checkpoint::{Checkpoint, LevelAsked};
 pub(crate) use checkpoint::{PlayerCopy, PlayerSide};
-use go_to::WalkEnd;
-use qs_bots::Walk;
+use go_to::{WalkEnd, Walking};
 
 /// How an `advance` ended (AGPLAY-1.6, AGPLAY-3.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,7 +34,7 @@ pub(crate) enum AdvanceEnd {
     NoLevel,
     /// The condition at this place in `until` held (AGPLAY-3.2).
     Met(usize),
-    /// A walk ended before its frames ran (AGPLAY-4.4).
+    /// A walk ended before its frames ran (AGPLAY-4.10).
     Walked(WalkEnd),
 }
 
@@ -49,7 +48,7 @@ pub(crate) struct Advance {
     ran: u32,
     checked: u32,
     until: Vec<Until>,
-    walk: Option<Walk>,
+    walk: Option<Walking>,
 }
 
 /// What the last check after a frame's read saw (AGPLAY-3.3): the `svc_damage` messages the
@@ -88,9 +87,9 @@ pub(crate) struct AgentPlay {
     advance: Option<Advance>,
     waiting: Vec<Waiting>,
     checkpoints: BTreeMap<String, Checkpoint>,
-    /// A `go_to` waiting for the bots' graph (AGPLAY-4.2).
+    /// A `go_to` waiting for the bots' graph (AGPLAY-4.9).
     routing: Option<go_to::Routing>,
-    /// Whether a walk that ended still owes letting go of its buttons (AGPLAY-4.4).
+    /// Whether a walk that ended still owes letting go of its buttons (AGPLAY-4.10).
     let_go: LetGo,
     /// The levels loaded since the game started (AGPLAY-3.3).
     levels: u32,
@@ -104,7 +103,7 @@ pub(crate) struct AgentPlay {
     avoided: Vec<([f32; 3], [f32; 3])>,
 }
 
-/// Whether the buttons a walk held are let go yet (AGPLAY-4.4): a walk that ends in a frame
+/// Whether the buttons a walk held are let go yet (AGPLAY-4.10): a walk that ends in a frame
 /// stopped at a statement, or under a load a spawn function holds, lets them go once the frame
 /// has ended, as the console runs nothing in the middle of one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -187,7 +186,7 @@ impl Game {
         params: &Value,
     ) -> Result<Value, RpcError> {
         self.require_between_frames()?;
-        // AGPLAY-4.4: an ended walk's buttons are let go before these are held.
+        // AGPLAY-4.10: an ended walk's buttons are let go before these are held.
         match self.agent.let_go {
             LetGo::Owed if !self.loading.holds() => {
                 self.agent.let_go = LetGo::Settled;
@@ -271,7 +270,7 @@ impl Game {
     }
 
     /// The buttons an ended walk held let go, once between frames with no load held
-    /// (AGPLAY-4.4).
+    /// (AGPLAY-4.10).
     pub(super) fn settle_let_go(&mut self) {
         match self.agent.let_go {
             LetGo::Settled => return,
@@ -388,7 +387,7 @@ impl Game {
             AdvanceEnd::Met(at) => advance.until.get(at).map_or("done", Until::name),
             AdvanceEnd::Walked(end) => end.name(),
         };
-        // AGPLAY-4.4: a walk lets go every button as it ends.
+        // AGPLAY-4.10: a walk lets go every button as it ends.
         if advance.walk.is_some() {
             self.agent.let_go = LetGo::Owed;
             self.settle_let_go();
@@ -527,7 +526,7 @@ impl Game {
         let ended = self
             .with_progs(|game, progs| {
                 if walks {
-                    // AGPLAY-4.3, AGPLAY-4.4.
+                    // AGPLAY-4.3, AGPLAY-4.10.
                     game.walk_frame(progs, side.client(), ran, asked)
                 } else {
                     match game.met(progs, side.client(), &until) {

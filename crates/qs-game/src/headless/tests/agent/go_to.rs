@@ -15,7 +15,7 @@ use super::{Host, HostSpec, settled_as};
 /// at 128 units a second when a player touches it at the bottom, waits three seconds at the top
 /// and comes back down, as id's `func_plat` moves (`plats.qc`) with no trigger field of its
 /// own. `item_thing` is an item to walk to, `monster_thing` a monster that can be hurt, `wall`
-/// a box that fills the corridor, `pain` hurts the player every quarter second from 0.3
+/// a box that fills the corridor, `slab` one 192 thick, `pain` hurts the player every quarter second from 0.3
 /// seconds after it spawns, `ambush` hurts it once then and is a monster from then on, and
 /// `changer` loads the course again then.
 macro_rules! course_setup {
@@ -44,6 +44,11 @@ void() monster_thing = {
 void() wall = {
     self.solid = 2;
     setsize(self, '-8 -128 0', '8 128 256');
+    setorigin(self, self.origin);
+};
+void() slab = {
+    self.solid = 2;
+    setsize(self, '-96 -128 0', '96 128 256');
     setorigin(self, self.origin);
 };
 void() pain_think = {
@@ -266,7 +271,7 @@ fn on_course(spec: HostSpec) -> Host {
     )
     .unwrap();
     // QuakeWorld's server plays deathmatch unless told otherwise (`deathmatch` is 1 in
-    // `sv_main.c`), where a monster is no foe (AGPLAY-4.4).
+    // `sv_main.c`), where a monster is no foe (AGPLAY-4.10).
     host.call("console", &json!({ "command": "deathmatch 0" }));
     host.call("console", &json!({ "command": "map course" }));
     super::advanced_state(&mut host, 72);
@@ -312,7 +317,7 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
         .sqrt()
 }
 
-// spec AGPLAY-4.2, AGPLAY-4.3, AGPLAY-4.5: the player walks the bots' route to a far point
+// spec AGPLAY-4.9, AGPLAY-4.3, AGPLAY-4.5: the player walks the bots' route to a far point
 // across a gap it jumps, a pool it swims and a lift it waits on and rides, holding its own
 // buttons, and the walk is answered `arrived` with the frames, the time and the digest, the
 // game paused, in Quake, QuakeWorld and Hexen II
@@ -344,8 +349,9 @@ fn the_player_walks_to_a_far_point_across_a_jump_water_and_a_lift() {
     }
 }
 
-// spec AGPLAY-4.1, AGPLAY-4.2: an edict is walked to where a player stands on it, and a second
-// walk takes the graph the first made without waiting, in each game
+// spec AGPLAY-4.1, AGPLAY-4.9, AGPLAY-4.10: an edict is walked toward where a player stands on
+// it until the player touches it, and a second walk takes the graph the first made without
+// waiting, in each game
 #[test]
 fn the_player_walks_to_an_edict() {
     for spec in COURSES {
@@ -356,7 +362,7 @@ fn the_player_walks_to_an_edict() {
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
         let place = [1216.0, 64.0, 129.0 + 1.0 + 24.0];
         assert!(
-            distance(host.origin(), place) < 32.0,
+            distance(host.origin(), place) < TOUCHING,
             "{game:?}: {:?}",
             host.origin()
         );
@@ -364,6 +370,29 @@ fn the_player_walks_to_an_edict() {
         assert_eq!(back["end"], "arrived", "{game:?}: {back}");
     }
 }
+
+// spec AGPLAY-4.9, AGPLAY-4.10: an edict whose middle is farther than AGPLAY_PLACE_REACH from
+// any place, a slab across the corridor, is walked to until the player touches its box
+#[test]
+fn the_player_walks_to_a_wide_edict() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let slab = spawned(&mut host, "slab", [-200.0, 0.0, 0.0]);
+        let (ended, _) = walked(&mut host, &json!({ "edict": slab }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let [x, _, _] = host.origin();
+        assert!(
+            (-330.0..-296.0).contains(&x),
+            "{game:?}: {:?}",
+            host.origin()
+        );
+    }
+}
+
+/// How far a player's origin is from where it would stand on a 32-unit item it touches: their
+/// half widths, 16 each, and the unit each box is widened by, with room for a stride.
+const TOUCHING: f32 = 48.0;
 
 /// The end of a walk to the far point in a host of `spec` set up by `prepare`.
 fn ended_as(spec: HostSpec, prepare: fn(&mut Host), params: &Value) -> Value {
@@ -375,7 +404,7 @@ fn ended_as(spec: HostSpec, prepare: fn(&mut Host), params: &Value) -> Value {
 /// An end of a walk, what sets it up and the walk's parameters.
 type Ending = (&'static str, fn(&mut Host), Value);
 
-// spec AGPLAY-4.4: a walk ends with `done` once its frames ran, `damage` when the client reads a
+// spec AGPLAY-4.10: a walk ends with `done` once its frames ran, `damage` when the client reads a
 // svc_damage, `foe` with a monster in sight, `level_change` when a level loads and `stuck` when
 // the player moves less than 32 units in two seconds, in each game
 #[test]
@@ -420,7 +449,7 @@ fn a_walk_ends_on_the_first_of_its_ends() {
     }
 }
 
-// spec AGPLAY-4.4: damage read on the frame a foe comes into sight ends the walk with `damage`,
+// spec AGPLAY-4.10: damage read on the frame a foe comes into sight ends the walk with `damage`,
 // in Quake and Hexen II; QuakeWorld's client reads the damage some frames after the server
 // deals it, from the server's next packet to it, so the two never hold on one frame there
 #[test]
@@ -441,7 +470,7 @@ fn damage_comes_before_a_foe_seen_on_the_same_frame() {
     }
 }
 
-// spec AGPLAY-4.2: a graph a walk made is made again from the next compiled map the level
+// spec AGPLAY-4.9: a graph a walk made is made again from the next compiled map the level
 // runs, as map/swap gives it: with the lift gone, no route leads to the high floor, in each game
 #[test]
 fn the_graph_is_made_again_from_the_next_map() {
@@ -460,8 +489,8 @@ fn the_graph_is_made_again_from_the_next_map() {
     }
 }
 
-// spec AGPLAY-4.2: a map given while the graph is made is made again, so the walk routes on
-// it; spec AGPLAY-4.4: a level loaded while the graph is made ends the walk after no frame with
+// spec AGPLAY-4.9: a map given while the graph is made is made again, so the walk routes on
+// it; spec AGPLAY-4.10: a level loaded while the graph is made ends the walk after no frame with
 // `level_change`, in each game
 #[test]
 fn a_walk_waiting_for_its_graph_follows_the_level() {
@@ -504,7 +533,7 @@ fn a_walk_waiting_for_its_graph_follows_the_level() {
     }
 }
 
-// spec AGPLAY-4.3, AGPLAY-4.4: a walk that ends before its first frame, at the place already,
+// spec AGPLAY-4.3, AGPLAY-4.10: a walk that ends before its first frame, at the place already,
 // runs no frame and lets go the buttons held before it, in each game
 #[test]
 fn a_walk_at_its_place_already_runs_no_frame() {
@@ -524,8 +553,8 @@ fn a_walk_at_its_place_already_runs_no_frame() {
     }
 }
 
-// spec AGPLAY-4.2: with no place of the graph within AGPLAY_PLACE_REACH of the place, or no route
-// from where the player stands to it, `go_to` is answered after no frame with `no_route`; spec AGPLAY-4.4: every button is let go as a walk ends, in
+// spec AGPLAY-4.9: with no place of the graph within AGPLAY_PLACE_REACH of the place, or no route
+// from where the player stands to it, `go_to` is answered after no frame with `no_route`; spec AGPLAY-4.10: every button is let go as a walk ends, in
 // each game
 #[test]
 fn a_walk_with_no_route_runs_no_frame() {

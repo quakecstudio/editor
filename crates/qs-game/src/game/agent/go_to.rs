@@ -4,7 +4,7 @@
 //! bots' route there as a bot walks it, holding its own buttons, so its moves go through its
 //! client.
 //!
-//! Implements AGPLAY-4.1 to AGPLAY-4.5.
+//! Implements AGPLAY-4.1 to AGPLAY-4.10.
 
 use std::collections::BTreeSet;
 
@@ -25,10 +25,10 @@ use super::{Advance, AdvanceEnd, Waiting, refused};
 const JUMP_FIELD: &str = "button2";
 
 /// How far from the place gone to the graph's place nearest it may be, `AGPLAY_PLACE_REACH`
-/// (AGPLAY-4.2).
+/// (AGPLAY-4.9).
 const PLACE_REACH: f32 = 64.0;
 
-/// How a walk ended before its frames ran (AGPLAY-4.2, AGPLAY-4.4).
+/// How a walk ended before its frames ran (AGPLAY-4.9, AGPLAY-4.10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WalkEnd {
     /// No route leads there.
@@ -59,18 +59,78 @@ impl WalkEnd {
     }
 }
 
-/// A `go_to` waiting for the bots' graph before its walk starts (AGPLAY-4.2): its request, the
+/// A `go_to` waiting for the bots' graph before its walk starts (AGPLAY-4.9): its request, the
 /// place it goes to, the frames it asked for and the level it was asked on.
 #[derive(Clone, Debug)]
 pub(super) struct Routing {
     id: Id,
-    to: [f32; 3],
+    to: Goal,
     asked: u32,
     /// The levels loaded when it was asked for (AGPLAY-3.3).
     levels: u32,
 }
 
-/// Where a player stands on `body` (AGPLAY-4.2): the middle of its box across, at the height
+/// What a walk goes to (AGPLAY-4.9): a point, or an edict's box, which a place of the graph
+/// may be within reach of, so a wide door is reached from the floor before it.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Goal {
+    /// A point.
+    Point([f32; 3]),
+    /// An edict: where a player stands on it, and its box, `absmin` to `absmax`.
+    Edict {
+        at: [f32; 3],
+        min: [f32; 3],
+        max: [f32; 3],
+    },
+}
+
+impl Goal {
+    /// Where the walk aims: the point, or where a player stands on the edict.
+    const fn at(self) -> [f32; 3] {
+        match self {
+            Self::Point(at) | Self::Edict { at, .. } => at,
+        }
+    }
+
+    /// How far `point` is from it: from the point, or from the edict's box.
+    fn distance(self, point: [f32; 3]) -> f32 {
+        match self {
+            Self::Point(at) => box_distance(point, at, at),
+            Self::Edict { min, max, .. } => box_distance(point, min, max),
+        }
+    }
+
+    /// Whether `me`'s box touches the edict's (AGPLAY-4.10); a point is never touched.
+    fn touched_by(self, me: &Body) -> bool {
+        match self {
+            Self::Point(_) => false,
+            Self::Edict { min, max, .. } => me
+                .absmin
+                .iter()
+                .zip(&me.absmax)
+                .zip(min.iter().zip(&max))
+                .all(|((low, high), (their_low, their_high))| {
+                    low <= their_high && their_low <= high
+                }),
+        }
+    }
+}
+
+/// A walk's route and what it goes to (AGPLAY-4.3, AGPLAY-4.10).
+#[derive(Clone, Debug)]
+pub(super) struct Walking {
+    route: Walk,
+    to: Goal,
+}
+
+impl Walking {
+    /// A walk along `route` to `to`.
+    pub(super) const fn new(route: Walk, to: Goal) -> Self {
+        Self { route, to }
+    }
+}
+
+/// Where a player stands on `body` (AGPLAY-4.9): the middle of its box across, at the height
 /// a bot stands at on its feet (BOT-10.7), so a brush entity, whose origin is not where it is,
 /// is walked to where it is.
 fn standing_on(body: &Body) -> [f32; 3] {
@@ -142,9 +202,9 @@ impl Game {
         Ok(())
     }
 
-    /// The place `params` names (AGPLAY-4.1, AGPLAY-4.2): a finite `point`, or the standing
+    /// The place `params` names (AGPLAY-4.1, AGPLAY-4.9): a finite `point`, or the standing
     /// place of an `edict` in use.
-    fn walk_target(&self, progs: &Progs<'_>, params: &Value) -> Result<[f32; 3], RpcError> {
+    fn walk_target(&self, progs: &Progs<'_>, params: &Value) -> Result<Goal, RpcError> {
         match (params.get("point"), params.get("edict")) {
             (Some(point), None) => {
                 let axes: Vec<f32> = point.as_array().map_or_else(Vec::new, |axes| {
@@ -154,7 +214,9 @@ impl Game {
                         .filter(|axis| axis.is_finite())
                         .collect()
                 });
-                <[f32; 3]>::try_from(axes).map_err(|_| refused("point is three finite numbers"))
+                let at = <[f32; 3]>::try_from(axes)
+                    .map_err(|_| refused("point is three finite numbers"))?;
+                Ok(Goal::Point(at))
             }
             (None, Some(edict)) => {
                 let edict = edict
@@ -166,14 +228,18 @@ impl Game {
                     .bodies(progs)
                     .iter()
                     .find(|body| body.number == edict)
-                    .map(standing_on)
+                    .map(|body| Goal::Edict {
+                        at: standing_on(body),
+                        min: body.absmin,
+                        max: body.absmax,
+                    })
                     .ok_or_else(|| refused("edict is the number of an edict in use"))
             }
             (Some(_), Some(_)) | (None, None) => Err(refused("go_to takes a point or an edict")),
         }
     }
 
-    /// The walk waiting for the bots' graph started once it is made (AGPLAY-4.2): along the
+    /// The walk waiting for the bots' graph started once it is made (AGPLAY-4.9): along the
     /// route to its place, or answered with `no_route` when none leads there, or with an
     /// error when the map gives no graph.
     pub(super) fn start_walk(&mut self, client: &Client) {
@@ -184,7 +250,7 @@ impl Game {
         let Some(routing) = self.agent.routing.clone() else {
             return;
         };
-        // AGPLAY-4.4: a level loaded while the graph was made ends the walk before it starts;
+        // AGPLAY-4.10: a level loaded while the graph was made ends the walk before it starts;
         // the place was the level before's.
         if self.agent.levels != routing.levels {
             self.agent.routing = None;
@@ -219,10 +285,11 @@ impl Game {
             .zip(self.bots.graph())
             .and_then(|(me, graph)| {
                 let from = graph.nearest(standing(me))?;
-                let to = graph.nearest(routing.to).filter(|&to| {
+                let goal = routing.to;
+                let to = graph.nearest(goal.at()).filter(|&to| {
                     graph
                         .point(to)
-                        .is_some_and(|point| box_distance(routing.to, point, point) <= PLACE_REACH)
+                        .is_some_and(|point| goal.distance(point) <= PLACE_REACH)
                 })?;
                 // AGPLAY-4.8: around the moves walks were stuck on.
                 let avoid: Vec<_> = self
@@ -243,7 +310,7 @@ impl Game {
             ran: 0,
             checked: 0,
             until: Vec::new(),
-            walk: Some(Walk::new(route.points().to_vec())),
+            walk: Some(Walking::new(Walk::new(route.points().to_vec()), routing.to)),
         });
         // AGPLAY-4.3: the first stride is made before the first frame; a walk that ends there,
         // as at the place already, ends after no frame.
@@ -256,8 +323,8 @@ impl Game {
         }
     }
 
-    /// The walk of request `id` answered after no frame, ended by `end` (AGPLAY-4.2,
-    /// AGPLAY-4.4).
+    /// The walk of request `id` answered after no frame, ended by `end` (AGPLAY-4.9,
+    /// AGPLAY-4.10).
     fn walk_ended_at_once(&mut self, id: Id, end: WalkEnd) {
         let ended = json!({
             "frames": 0,
@@ -267,7 +334,7 @@ impl Game {
         self.agent.waiting.push(Waiting::Advance { id, ended });
     }
 
-    /// After a frame of the walk the client has read (AGPLAY-4.3, AGPLAY-4.4): how it ended,
+    /// After a frame of the walk the client has read (AGPLAY-4.3, AGPLAY-4.10): how it ended,
     /// or `None` with the next stride made, its buttons held and the view turned; `ran` of
     /// `asked` frames have run.
     pub(super) fn walk_frame(
@@ -290,7 +357,7 @@ impl Game {
         ended
     }
 
-    /// Which of AGPLAY-4.4's ends holds now, in its order.
+    /// Which of AGPLAY-4.10's ends holds now, in its order.
     fn walk_ended(&mut self, progs: &Progs<'_>, client: &Client) -> Option<WalkEnd> {
         let seen = self.agent.seen;
         if self.agent.levels != seen.levels {
@@ -308,9 +375,10 @@ impl Game {
             Err(error) => tracing::warn!(%error, "the player's sight was not traced"),
         }
         let time = self.world.time();
-        let walk = self.agent.advance.as_mut()?.walk.as_mut()?;
+        let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
+        let walk = &mut walking.route;
         walk.advance(me);
-        if walk.is_done() {
+        if walk.is_done() || walking.to.touched_by(me) {
             self.agent.avoided.clear();
             return Some(WalkEnd::Arrived);
         }
@@ -332,10 +400,10 @@ impl Game {
         let Some(me) = bodies.iter().find(|body| body.number == CLIENT_EDICT) else {
             return held;
         };
-        let Some(walk) = self.agent.advance.as_mut().and_then(|a| a.walk.as_mut()) else {
+        let Some(walking) = self.agent.advance.as_mut().and_then(|a| a.walk.as_mut()) else {
             return held;
         };
-        match walk.stride(me) {
+        match walking.route.stride(me) {
             None | Some(Stride::Wait) => {}
             Some(Stride::Run {
                 toward: _,

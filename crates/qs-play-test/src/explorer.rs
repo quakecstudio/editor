@@ -90,7 +90,7 @@ impl Target {
     }
 }
 
-/// How a `game.go_to` or a `game.act` ended (AGPLAY-3.1, AGPLAY-4.4), as far as the script
+/// How a `game.go_to` or a `game.act` ended (AGPLAY-3.1, AGPLAY-4.10), as far as the script
 /// cares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum End {
@@ -172,8 +172,10 @@ pub struct Explorer {
     most_moves: usize,
     /// The move the game was last saved at, `None` before the first save.
     saved_at: Option<usize>,
-    /// What it went to since the last save, not gone to again after a death puts it back.
-    since_save: Vec<Target>,
+    /// What it knew at the last save, its frontier and what it had gone to, put back with the
+    /// game; and where it went last since, not gone to again after a death puts it back.
+    at_save: (Vec<Value>, Vec<Target>),
+    last_target: Option<Target>,
     restores: usize,
 }
 
@@ -189,7 +191,8 @@ impl Explorer {
             moves: 0,
             most_moves,
             saved_at: None,
-            since_save: Vec::new(),
+            at_save: (Vec::new(), Vec::new()),
+            last_target: None,
             restores: 0,
         }
     }
@@ -244,14 +247,16 @@ impl Explorer {
         if well && due && Self::foe(state).is_none() && !Self::burning(state) {
             self.call(play, CHECKPOINT, json!({ "name": SAVE }))?;
             self.saved_at = Some(self.moves);
-            self.since_save.clear();
+            self.at_save = (self.frontier.clone(), self.tried.clone());
+            self.last_target = None;
         }
         Ok(())
     }
 
-    /// The player died in `state`: the game is put back to its last save, and what was gone to
-    /// since is not gone to again, as a person reloads and tries another way; the death stands
-    /// with no save, or once it was put back [`MOST_RESTORES`] times.
+    /// The player died in `state`: the game is put back to its last save, and what the script
+    /// knew then with it, but where it went last is not gone to again, as a person reloads and
+    /// tries another way; the death stands with no save, or once it was put back
+    /// [`MOST_RESTORES`] times.
     fn died(&mut self, play: &mut Play, state: Value) -> Result<End, PlayError> {
         if self.saved_at.is_none() || self.restores >= MOST_RESTORES {
             return Err(PlayError::Died(state));
@@ -263,7 +268,8 @@ impl Explorer {
         );
         self.call(play, RESTORE, json!({ "name": SAVE }))?;
         self.restores = self.restores.saturating_add(1);
-        self.tried.append(&mut self.since_save);
+        (self.frontier, self.tried) = self.at_save.clone();
+        self.tried.extend(self.last_target.take());
         Ok(End::Other)
     }
 
@@ -310,7 +316,7 @@ impl Explorer {
             "walked"
         );
         let state = at(&walked, "state");
-        self.since_save.push(target.clone());
+        self.last_target = Some(target.clone());
         if end != End::Threat || (Self::foe(state).is_none() && Self::burning(state)) {
             self.tried.push(target);
         }

@@ -18,6 +18,7 @@ use qs_sim::ClientCommand;
 use qs_sim::input::Button;
 use serde_json::{Value, json};
 
+use super::go_to::{Goal, Walking};
 use super::{Advance, LetGo};
 use crate::game::tests::{CRATE, events_named, float_field, game_with, source_line};
 use crate::game::{Game, PlayerCopy, PlayerSide, Server, State};
@@ -717,7 +718,7 @@ fn a_walk_that_cannot_start_is_refused() {
     assert_eq!(refusal(walk), ErrorCode::InvalidParams);
 }
 
-// spec AGPLAY-4.2: a game with no map to make the bots' graph of answers go_to with -32603
+// spec AGPLAY-4.9: a game with no map to make the bots' graph of answers go_to with -32603
 #[test]
 fn a_walk_with_no_graph_to_make_is_an_internal_error() {
     let (mut game, _session) = game_with("");
@@ -725,7 +726,7 @@ fn a_walk_with_no_graph_to_make_is_an_internal_error() {
     assert_eq!(refusal(walk), ErrorCode::InternalError);
 }
 
-// spec AGPLAY-4.4: a walk that stops at a breakpoint runs nothing at the console in the stopped
+// spec AGPLAY-4.10: a walk that stops at a breakpoint runs nothing at the console in the stopped
 // frame; its buttons are let go once the frame has ended
 #[test]
 fn a_walk_stopped_at_a_breakpoint_lets_go_once_the_frame_ends() {
@@ -754,7 +755,10 @@ fn a_walk_stopped_at_a_breakpoint_lets_go_once_the_frame_ends() {
         ran: 0,
         checked: 0,
         until: Vec::new(),
-        walk: Some(qs_bots::Walk::new(vec![[512.0, 0.0, 24.0]])),
+        walk: Some(Walking::new(
+            qs_bots::Walk::new(vec![[512.0, 0.0, 24.0]]),
+            Goal::Point([512.0, 0.0, 24.0]),
+        )),
     });
     for _ in 0..10 {
         game.frame(1.0 / 72.0);

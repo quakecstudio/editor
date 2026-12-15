@@ -115,7 +115,7 @@ impl Game {
             .swap_bsp(progs, bsp.bsp(), models)
             .map_err(|error| refusal(&error))?;
         self.report_changes(progs);
-        // BOT-9.1, AGPLAY-4.2: the bots, and an agent's walks, route along the new map's
+        // BOT-9.1, AGPLAY-4.9: the bots, and an agent's walks, route along the new map's
         // ground.
         self.set_map_bsp(bsp.bytes().to_vec());
         Ok(json!({ "swapped": swapped }))

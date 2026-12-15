@@ -45,7 +45,7 @@ use debug::{Breakpoint, Loading, Snapshot, Step, Stopped};
 /// A screen fraction's default, the middle.
 const SCREEN_CENTRE: f32 = 0.5;
 
-/// Whether the bots' graph is being made beside the game (BOT-9.1, AGPLAY-4.2).
+/// Whether the bots' graph is being made beside the game (BOT-9.1, AGPLAY-4.9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GraphMaking {
     /// It is not: made, or never asked for.
@@ -361,7 +361,7 @@ pub(crate) struct Game {
     bots: Bots,
     bot_graph: Option<Receiver<Result<Graph, BotError>>>,
     /// The compiled map the level runs, which the bots' graph is made of when a game with no
-    /// bots first needs it for an agent's walk (AGPLAY-4.2).
+    /// bots first needs it for an agent's walk (AGPLAY-4.9).
     map_bsp: Vec<u8>,
     /// The last level's bots, waiting for this level's held load to end (WORLD-9.7).
     bots_waiting: Vec<(ClientId, Vec<u8>, BotSkill)>,
@@ -419,7 +419,7 @@ impl Game {
     }
 
     /// The compiled map `bsp` the level runs: a game with room for bots, or one whose graph
-    /// an agent's walk made or is making, has the bots' graph of it made (BOT-9.1, AGPLAY-4.2).
+    /// an agent's walk made or is making, has the bots' graph of it made (BOT-9.1, AGPLAY-4.9).
     pub(crate) fn set_map_bsp(&mut self, bsp: Vec<u8>) {
         self.map_bsp = bsp;
         if self.world.maxplayers().is_multiplayer()
@@ -444,7 +444,7 @@ impl Game {
         self.bot_graph = Some(receive);
     }
 
-    /// The bots' graph once it is made (BOT-9.1, AGPLAY-4.2), and whether it is still being
+    /// The bots' graph once it is made (BOT-9.1, AGPLAY-4.9), and whether it is still being
     /// made.
     fn take_bot_graph(&mut self) -> GraphMaking {
         let Some(receive) = &self.bot_graph else {
@@ -471,7 +471,7 @@ impl Game {
     }
 
     /// Blocks until the bots' graph being made is made, so a test's walk starts on the host
-    /// frame after it asked, whatever the thread's speed (AGPLAY-4.2).
+    /// frame after it asked, whatever the thread's speed (AGPLAY-4.9).
     #[cfg(test)]
     pub(crate) fn wait_for_bot_graph(&mut self) {
         if let Some(receive) = self.bot_graph.take() {

@@ -271,37 +271,18 @@ through each game's own client and networking; it never moves the player itself.
   `checkpoint` or `restore` waiting are answered with `-32602` (invalid params) and nothing
   changes; while a frame is stopped at a statement it is answered with `-32008` (stopped in
   frame). It pauses a running game as `advance` does (AGPLAY-1.5).
-- **AGPLAY-4.2** The walk goes along the bots' graph of the level's map (BOT-2.4): a game with
-  room for bots has it made as the level loads (BOT-9.1); another has it made the first time a
-  walk asks for it, beside the game, and keeps it, made again when `map/swap` puts in a new map,
-  even while it is being made, and the walk waits for the new map's. While it is made no frame
-  runs; a map the graph cannot be made of answers `go_to` with `-32603` (internal error), and a
-  level loaded while it is made answers it after no frame with `end` `level_change`. An edict's place is the middle of its box across, 24 units above
-  the bottom of its box, where a player's origin is when it stands where the edict stands
-  (BOT-10.7). The route is the shortest from the graph's place nearest where the player stands
-  to its place nearest the place gone to (BOT-2.3), which is within `AGPLAY_PLACE_REACH` of
-  it; with no such place, or no route, `go_to` is answered at once, after no frame, with `end`
-  `no_route`.
+- **AGPLAY-4.2** **Withdrawn** 2026-12-14: an edict's place had to be within reach of its
+  middle, so a wide door had none; replaced by AGPLAY-4.9.
 - **AGPLAY-4.3** Each frame of the walk is a frame of an `advance` (AGPLAY-1.5): once the player's
   client has read it (AGPLAY-3.7), the walk takes the places of its route the player has come
   to and makes its stride toward the next as a bot does (BOT-4.8): it turns the player's view to
   face the place, level (AGPLAY-1.3), and holds `forward` and `speed`, `jump` for a ledge or a
   gap, `moveup` waist deep in water below the place, and nothing while it waits on a lift going
   up; every other button is let go (AGPLAY-1.2). The first stride is made as the walk starts,
-  before its first frame; a walk that would end then (AGPLAY-4.4), at its place already or a foe
+  before its first frame; a walk that would end then (AGPLAY-4.10), at its place already or a foe
   in sight, ends after no frame.
-- **AGPLAY-4.4** The walk ends, after a frame's read, on the first of these that holds, in this
-  order: a level was loaded (`level_change`); the player's client read a `svc_damage`
-  (`damage`, AGPLAY-3.3); a foe is in the player's sight as a bot's sight sees one (BOT-3.2): a
-  monster in coop or single player, another player in deathmatch, alive, within 2048 units and
-  90 degrees of where the player looks, and the line from the player's eye to the middle of its
-  box clear (`foe`); every place of the route was come to (`arrived`); the player moved less
-  than 32 units in the last two seconds (`stuck`, BOT-4.1); every frame asked for ran (`done`).
-  A frame that stops ends it as `advance` ends (`error`, `breakpoint`, `no_level`,
-  AGPLAY-1.6). Every button is let go as it ends; when it ends in a frame stopped at a
-  statement, or under a load a stop in a spawn function holds, they are let go once that has
-  ended, before any other `input` is held, so the console runs nothing in the middle of a
-  frame.
+- **AGPLAY-4.4** **Withdrawn** 2026-12-14: a walk to a solid edict arrived only at the graph's
+  place nearest it, which can be inside it; replaced by AGPLAY-4.10.
 - **AGPLAY-4.5** `go_to` is answered once the walk ends with the frames run, the `end`, the
   server's `time` and the state digest (AGPLAY-2.2), as `advance` is; the game stays paused.
 - **AGPLAY-4.6** `game.go_to` is a command of the registry, for the CLI and MCP, taking the
@@ -317,6 +298,32 @@ through each game's own client and networking; it never moves the player itself.
   loads or a checkpoint is restored, the routes of later walks make none of the moves noted, so a
   door that stays shut, or a corner a walk is caught on, is gone round where the graph allows.
 
+- **AGPLAY-4.9** The walk goes along the bots' graph of the level's map (BOT-2.4): a game with
+  room for bots has it made as the level loads (BOT-9.1); another has it made the first time a
+  walk asks for it, beside the game, and keeps it, made again when `map/swap` puts in a new map,
+  even while it is being made, and the walk waits for the new map's. While it is made no frame
+  runs; a map the graph cannot be made of answers `go_to` with `-32603` (internal error), and a
+  level loaded while it is made answers it after no frame with `end` `level_change`. An edict's
+  place is the middle of its box across, 24 units above the bottom of its box, where a player's
+  origin is when it stands where the edict stands (BOT-10.7). The route is the shortest from the
+  graph's place nearest where the player stands to its place nearest the place gone to
+  (BOT-2.3), which is within `AGPLAY_PLACE_REACH` of it, or of an edict's box (its `absmin` to
+  `absmax`), so a door wider or taller than a player is reached from the floor before it; with
+  no such place, or no route, `go_to` is answered at once, after no frame, with `end`
+  `no_route`.
+- **AGPLAY-4.10** The walk ends, after a frame's read, on the first of these that holds, in this
+  order: a level was loaded (`level_change`); the player's client read a `svc_damage` (`damage`,
+  AGPLAY-3.3); a foe is in the player's sight as a bot's sight sees one (BOT-3.2): a monster in
+  coop or single player, another player in deathmatch, alive, within 2048 units and 90 degrees
+  of where the player looks, and the line from the player's eye to the middle of its box clear
+  (`foe`); every place of the route was come to, or the player's box touches the box of the
+  edict gone to (`arrived`); the player moved less than 32 units in the last two seconds
+  (`stuck`, BOT-4.1); every frame asked for ran (`done`). A frame that stops ends it as
+  `advance` ends (`error`, `breakpoint`, `no_level`, AGPLAY-1.6). Every button is let go as it
+  ends; when it ends in a frame stopped at a statement, or under a load a stop in a spawn
+  function holds, they are let go once that has ended, before any other `input` is held, so the
+  console runs nothing in the middle of a frame.
+
 ### Constants
 
 | Name | Value | Source |
@@ -326,7 +333,7 @@ through each game's own client and networking; it never moves the player itself.
 ## AGPLAY-5 What the player sees
 
 **Source:** this design, over BOT-2 (the bots' graph), AGPLAY-2 (the state digest) and
-AGPLAY-4.2 (the graph a walk is made on). Decided by Justin on 2026-12-14: an agent plays a
+AGPLAY-4.9 (the graph a walk is made on). Decided by Justin on 2026-12-14: an agent plays a
 level by discovery, from what the player sees, never from the map's entities. The prior art is
 the frontier exploration of robot mapping (Yamauchi, 1997): go to the nearest edge between what
 has been seen and what has not.
@@ -340,7 +347,7 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
 
 - **AGPLAY-5.1** The digest of a level that plays, whose player is alive, dead, at an
   intermission or at the finale (AGPLAY-2.3), has a `view`: `null` while the bots' graph of
-  the level's map is being made, or when the map gives none (AGPLAY-4.2); otherwise an object
+  the level's map is being made, or when the map gives none (AGPLAY-4.9); otherwise an object
   of `places`, `surfaces` and `foes`. `state`, and a `restore` that put its copy back (AGPLAY-3.6), have
   the graph made as a walk does when the game has none, and are answered once it is made or
   could not be, what was asked after them waiting behind them; a `restore` refused is answered
@@ -365,7 +372,7 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
   `AGPLAY_SURFACE_REACH` units of it. Each has its `kind`, `point` and `distance`; nearest
   first, then by point.
 - **AGPLAY-5.5** `foes` lists, by edict number in edict order, the foes the player sees as a walk
-  sees one (AGPLAY-4.4, BOT-3.2): a monster in coop or single player, another player in
+  sees one (AGPLAY-4.10, BOT-3.2): a monster in coop or single player, another player in
   deathmatch, alive, within 2048 units and 90 degrees of where the player looks, and the line
   from its eye to the middle of the foe's box clear; so the `foe` that ended a walk is named.
 

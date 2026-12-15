@@ -137,7 +137,7 @@ pub enum Place {
         point: [f32; 3],
     },
     /// An edict: its box, `absmin` to `absmax`, for `near`; where a player stands on it for
-    /// `go_to` (AGPLAY-4.2).
+    /// `go_to` (AGPLAY-4.9).
     Edict {
         /// Its number.
         edict: usize,
