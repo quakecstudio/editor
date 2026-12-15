@@ -190,9 +190,11 @@ from the server what the client does not hold, so an agent's reading agrees with
 - **AGPLAY-2.12** The digest of AGPLAY-2.5 to AGPLAY-2.11 has `heard`: the lines the player's
   client read since the last digest given, oldest first, of the last `AGPLAY_HEARD_KEPT` it
   read, an empty one not counted: each with `shown`, `console` for a `svc_print` and `centre`
-  for a `svc_centerprint` or the finale's text (HUD-3), and its `text` with each byte's top bit
-  cleared. A player reads a
-  hint, a locked door's "You need the gold key" or a secret's message on the screen; an agent
+  for a `svc_centerprint` or the finale's text (HUD-3), and its `text` as a player reads it: a
+  console line's first byte of 1 or 2, which colours the rest and is not printed (CON-1.2),
+  dropped; each byte's top bit cleared; the console font's rule characters, 0x1D to 0x1F (the
+  left end, middle and right end of the line a level's name is printed under), as `-`; and
+  every other byte below a space but a line's end dropped. A player reads a hint, a locked door's "You need the gold key" or a secret's message on the screen; an agent
   reads them here. A digest that is only `level` and `player` (AGPLAY-2.3) gives no lines, and
   they are given by the next that does.
 

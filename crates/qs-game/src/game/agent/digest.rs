@@ -15,10 +15,6 @@ use serde_json::{Map, Value, json};
 use super::super::{Game, Server};
 use super::until::{box_distance, vector};
 
-/// The bits of a printed byte a line in the digest keeps (AGPLAY-2.12): the top bit, which a
-/// mod sets to set text apart, is cleared, so the line reads as plain text.
-const ASCII: u8 = 0x7F;
-
 /// How far from the player `state` lists the entities when not told (AGPLAY-2.6).
 pub(crate) const DEFAULT_RADIUS: f64 = 1024.0;
 
@@ -214,10 +210,7 @@ impl Game {
         let (lines, read) = client.heard_since(since);
         let heard: Vec<Value> = lines
             .into_iter()
-            .map(|line| {
-                let text: Vec<u8> = line.text.iter().map(|byte| byte & ASCII).collect();
-                json!({ "shown": line.shown.name(), "text": String::from_utf8_lossy(&text) })
-            })
+            .map(|line| json!({ "shown": line.shown.name(), "text": line.plain() }))
             .collect();
         self.agent.heard = read;
         // AGPLAY-2.14.

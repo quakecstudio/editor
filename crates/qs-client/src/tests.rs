@@ -4509,3 +4509,28 @@ fn the_hits_read_since_a_count() {
     assert_eq!(last.len(), 1);
     assert_eq!(last[0].from[0], 15.0);
 }
+
+// spec AGPLAY-2.12: a line is read as plain text: a console print's colour mark dropped, the top
+// bits cleared, a rule drawn as hyphens and other control bytes dropped; a centre print keeps a
+// first byte of 2 as any other control byte, dropped
+#[test]
+fn a_line_heard_reads_as_plain_text() {
+    use crate::{HeardLine, Shown};
+    let line = |shown, text: &[u8]| {
+        HeardLine {
+            shown,
+            text: text.to_vec(),
+        }
+        .plain()
+    };
+    assert_eq!(
+        line(Shown::Console, b"\x02The Pumping Station\n"),
+        "The Pumping Station\n"
+    );
+    assert_eq!(line(Shown::Console, b"\x01hi"), "hi");
+    assert_eq!(line(Shown::Console, b"\x1d\x1e\x1e\x1f\n"), "----\n");
+    assert_eq!(line(Shown::Console, &[b'A' | 0x80, b'\t', b'b']), "Ab");
+    assert_eq!(line(Shown::Centre, b"\x02x\x02"), "x");
+    assert_eq!(line(Shown::Console, b""), "");
+    assert_eq!(line(Shown::Console, b"a\x02"), "a");
+}

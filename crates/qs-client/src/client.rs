@@ -701,6 +701,41 @@ pub struct HeardLine {
     pub text: Vec<u8>,
 }
 
+/// The bits of a printed byte plain text keeps: the top bit, which draws a character in the
+/// other colour, is cleared (AGPLAY-2.12).
+const ASCII: u8 = 0x7F;
+
+/// The first bytes of a console print that colour the rest and are not printed (CON-1.2).
+const COLOUR_MARKS: [u8; 2] = [1, 2];
+
+/// The characters of the console font that draw a rule across a line: its left end, middle and
+/// right end (AGPLAY-2.12).
+const RULE: std::ops::RangeInclusive<u8> = 0x1D..=0x1F;
+
+impl HeardLine {
+    /// Its text as a player reads it (AGPLAY-2.12): a console print's first byte of 1 or 2
+    /// dropped (CON-1.2), each byte's top bit cleared, a rule's characters as `-`, and every
+    /// other byte below a space but a line's end dropped.
+    #[must_use]
+    pub fn plain(&self) -> String {
+        let text = match (self.shown, self.text.split_first()) {
+            (Shown::Console, Some((first, rest))) if COLOUR_MARKS.contains(first) => rest,
+            _ => self.text.as_slice(),
+        };
+        let plain: Vec<u8> = text
+            .iter()
+            .map(|byte| byte & ASCII)
+            .filter_map(|byte| match byte {
+                b'\n' => Some(byte),
+                _ if RULE.contains(&byte) => Some(b'-'),
+                _ if byte < b' ' => None,
+                _ => Some(byte),
+            })
+            .collect();
+        String::from_utf8_lossy(&plain).into_owned()
+    }
+}
+
 /// The last [`HEARD_KEPT`] lines the player read, and how many it has read in all.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Heard {
