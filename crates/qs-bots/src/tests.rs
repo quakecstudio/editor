@@ -897,34 +897,42 @@ fn a_swimmer_dives_to_a_place_below() {
     assert!(dry.is_done(), "48 below is come to out of the water");
 }
 
-// spec BOT-4.8: out of the water and off the ground, a place above the bot is not come to, as
-// a jump for a ledge short of its top; level with it, or on the ground a step under it, it is
+// spec BOT-4.8: out of the water and off the ground, a ledge's place, whose move climbs more
+// than a step, is not come to, below it or above it beside its edge; on the ground a step under
+// it, it is; and in the air a place whose move climbs less is come to as on the ground
 #[test]
-fn a_ledge_is_come_to_only_from_over_it() {
+fn a_ledge_is_come_to_only_once_landed() {
     let route = vec![[0.0, 0.0, 24.0], [16.0, 0.0, 62.0], [16.0, -64.0, 70.0]];
     let aloft = |z: f32| Body {
         flags: CLIENT,
         ..body(2, [4.0, 0.0, z])
     };
-    let mut rising = Walk::new(route.clone());
-    rising.advance(&aloft(50.0));
+    let mut jumping = Walk::new(route.clone());
+    for z in [50.0, 62.0, 80.0] {
+        jumping.advance(&aloft(z));
+        assert_eq!(
+            jumping.next_place(),
+            Some([16.0, 0.0, 62.0]),
+            "aloft at {z}"
+        );
+    }
+    let mut landed = Walk::new(route);
+    landed.advance(&body(2, [4.0, 0.0, 50.0]));
     assert_eq!(
-        rising.next_place(),
-        Some([16.0, 0.0, 62.0]),
-        "12 under it, aloft"
-    );
-    rising.advance(&aloft(62.0));
-    assert_eq!(
-        rising.next_place(),
-        Some([16.0, -64.0, 70.0]),
-        "level with it"
-    );
-    let mut grounded = Walk::new(route);
-    grounded.advance(&body(2, [4.0, 0.0, 50.0]));
-    assert_eq!(
-        grounded.next_place(),
+        landed.next_place(),
         Some([16.0, -64.0, 70.0]),
         "a step under it on the ground"
+    );
+    let mut level = Walk::new(vec![
+        [0.0, 0.0, 24.0],
+        [16.0, 0.0, 40.0],
+        [16.0, -64.0, 40.0],
+    ]);
+    level.advance(&aloft(30.0));
+    assert_eq!(
+        level.next_place(),
+        Some([16.0, -64.0, 40.0]),
+        "a climb of less than a step, aloft"
     );
 }
 
