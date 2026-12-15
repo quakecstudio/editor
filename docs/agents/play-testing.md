@@ -55,13 +55,17 @@ goes on firing, and the weapon changes once the gun stops. Send `"buttons": []` 
 Besides the player, the digest says what the player read on the screen since the last digest
 (`heard`: centre prints such as a locked door's message or a level's hint, and console
 prints), the hits taken since then and where each came from (`hurt`), and each entity's
-`frame`, which a pressed button sets to 1.
+`frame`, which a pressed button sets to 1. An entity that takes damage, as a foe, has `shot` and
+`aim` too.
 
 The `view` (AGPLAY-5) is what the player sees from its eye: `places` on the level's routes, one
 to each cube of 128 units, each `visited` or not; `surfaces` of teleport, lava, slime and water;
-and `foes` in sight, each with its place and `shot`: `blocked` when a ledge or a body is in
-the way of the gun, which fires from 16 units above the player's origin, below the eye at 22,
-so a foe seen over a ledge is not hit until the player moves. It is `null` while the routes are made, which takes a while on a large
+and `foes` in sight, each with its place, `shot` and `aim`. `shot` is `blocked` when a ledge or
+a body is in the way of the gun, which fires from 16 units above the player's origin, below the
+eye at 22, so a foe seen over a ledge is not hit until the player moves. `aim` is the
+`turn` `to` that points the gun at its middle: the move carries angles in steps (1.4 degrees in
+Quake), so aiming along the line from the eye lands low; turn to `aim` instead. A turn holds its
+pitch until the player walks forward again. It is `null` while the routes are made, which takes a while on a large
 level the first time; `game.state` waits for them.
 
 ## How an agent plays

@@ -1866,6 +1866,20 @@ fn the_command_sets_the_view_and_buttons() {
     assert_eq!(w.float(P, "impulse"), 5.0);
 }
 
+// spec PHYS-9.6, H2-17.9, QW-11.5: a move's angle arrives cut to whole degrees and then a byte's
+// step toward 0 in Quake, at the nearest byte's step in Hexen II, and cut to one of 65536 steps
+// in QuakeWorld, read back signed
+#[test]
+fn a_moves_angle_arrives_as_each_game_carries_it() {
+    use crate::client::move_angle;
+    use qc_progs::Game;
+    assert_eq!(move_angle(Game::Quake, -6.6), -5.625);
+    assert_eq!(move_angle(Game::Quake, 6.6), 5.625);
+    assert_eq!(move_angle(Game::Hexen2, 6.6), 7.031_25);
+    assert_eq!(move_angle(Game::QuakeWorld, 6.6), 6.597_29);
+    assert_eq!(move_angle(Game::QuakeWorld, 270.0), -90.0);
+}
+
 // spec PHYS-9.8: an impulse is read once, by the first frame after it arrives, though a move
 // with none arrives before that frame; a frame no move arrived before sets no impulse again,
 // and keeps the buttons and the movement

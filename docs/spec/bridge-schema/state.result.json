@@ -231,7 +231,12 @@
             "description": "From the player's origin to the nearest point of its box (AGPLAY-2.10)",
             "type": "number",
             "minimum": 0
-          }
+          },
+          "shot": {
+            "description": "For what takes damage, whether a shot from the player's gun reaches it (AGPLAY-2.15)",
+            "oneOf": [{ "enum": ["clear", "blocked"] }, { "type": "null" }]
+          },
+          "aim": { "$ref": "#/$defs/aim" }
         },
         "required": [
           "edict",
@@ -324,9 +329,10 @@
                   "shot": {
                     "description": "Whether a shot from the player's gun reaches it (AGPLAY-5.6)",
                     "oneOf": [{ "enum": ["clear", "blocked"] }, { "type": "null" }]
-                  }
+                  },
+                  "aim": { "$ref": "#/$defs/aim" }
                 },
-                "required": ["edict", "classname", "health", "middle", "distance", "shot"]
+                "required": ["edict", "classname", "health", "middle", "distance", "shot", "aim"]
               }
             }
           },
@@ -344,6 +350,13 @@
     "player"
   ],
   "$defs": {
+    "aim": {
+      "description": "The pitch and yaw, whole degrees, a turn to sets that point the player's gun nearest the middle of its box once a move carries them (AGPLAY-5.7)",
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 2,
+      "maxItems": 2
+    },
     "vector": {
       "type": "array",
       "items": {

@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 
 use super::super::{Game, Server};
 use super::until::{box_distance, vector};
+use super::view::GUN_HEIGHT;
 
 /// How far from the player `state` lists the entities when not told (AGPLAY-2.6).
 pub(crate) const DEFAULT_RADIUS: f64 = 1024.0;
@@ -291,6 +292,7 @@ impl Game {
         radius: f64,
     ) -> Vec<Value> {
         let sent = client.sent_entities();
+        let gun = [origin[0], origin[1], origin[2] + GUN_HEIGHT];
         let mut near: Vec<(f32, SentEntity, [[f32; 3]; 2])> = Vec::new();
         for sent in sent.into_iter().filter(|sent| sent.number != CLIENT_EDICT) {
             let field =
@@ -331,6 +333,13 @@ impl Game {
                 let [[x, y, z], [a, b, c]] = [min, max];
                 let middle = [(x + a) / 2.0, (y + b) / 2.0, (z + c) / 2.0];
                 entity.insert("middle".to_owned(), json!(middle));
+                // AGPLAY-2.15: what a shot does to it, for what takes damage.
+                let takedamage = self.world.edict_field(progs, sent.number, "takedamage");
+                if float(takedamage.as_ref()).is_some_and(|takes| takes > 0.0) {
+                    let (shot, aim) = self.gun_on(progs, (CLIENT_EDICT, gun), sent.number, middle);
+                    entity.insert("shot".to_owned(), json!(shot));
+                    entity.insert("aim".to_owned(), json!(aim));
+                }
                 entity.insert("model".to_owned(), json!(client.model_name(sent.model)));
                 entity.insert("frame".to_owned(), json!(sent.frame));
                 entity.insert("distance".to_owned(), json!(away));

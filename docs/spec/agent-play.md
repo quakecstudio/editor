@@ -97,6 +97,13 @@ its hands on the keys and the clock in its control.
   AGPLAY-3.7), or a `go_to` waiting for the bots' graph (AGPLAY-4.9). A paused game's frame
   runs no server frame, so the clock stays stopped; without it, those answers would wait for a
   frame the waiting thread never draws.
+- **AGPLAY-1.12** A `turn` stops the view's pitch drift (VIEW-2.1) as it turns the view, as a
+  look key does: id's `CL_AdjustAngles` (`cl_input.c`) calls `V_StopPitchDrift ();` once
+  `lookup` or `lookdown` moved the pitch, and `V_StopPitchDrift` (`view.c`) sets
+  `cl.nodrift = true;`. Without it a player on the ground whose freelook is off has its pitch
+  drift back toward `idealpitch` (VIEW-2.2) after the turn, and a shot aimed up lands low. The
+  drift starts again as it would after a look key: after the player has walked forward at
+  `cl_forwardspeed` for `v_centermove` seconds.
 
 ### Constants
 
@@ -209,7 +216,15 @@ from the server what the client does not hold, so an agent's reading agrees with
   `AGPLAY_HITS_KEPT` it read: each with its `armor` and `blood` bytes, its `from` point (VIEW-4.1)
   and the `distance` from the player's origin to it. A player sees the screen flash red and the
   view kick away from where a shot came; an agent reads where it came from here, so it can turn
-  to a foe it has not seen.
+  to a foe it has not seen. The point is id's: `SV_WriteClientdataToMessage` (`sv_main.c`) writes
+  `other->v.origin[i] + 0.5*(other->v.mins[i] + other->v.maxs[i])` for the edict in
+  `dmg_inflictor`, and `ED_Free` (`pr_edict.c`) has set a freed edict's origin to `vec3_origin`,
+  so a missile removed as it hits (a rocket, a nail, a grenade, whose box is a point) is `from`
+  `[0, 0, 0]`, the world's origin. A hit from such a point says only that the player was hit.
+- **AGPLAY-2.15** Each entity listed whose `takedamage` is above 0 (`DAMAGE_YES` or
+  `DAMAGE_AIM`) has `shot` as a foe has it (AGPLAY-5.6) and `aim` (AGPLAY-5.7), to the middle of
+  its box (AGPLAY-2.10); another has neither. A shootable button, a box that explodes or a
+  monster not yet a foe (one that has not seen the player) is aimed at as a foe is.
 
 ### Constants
 
@@ -486,6 +501,18 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
   `self.origin + v_forward*8 + '0 0 16'`, and the shotgun's pellets from
   `src_z = self.absmin_z + self.size_z * 0.7;`, 15.2 units up for a player's box; so a foe
   seen but `blocked` takes no shot until the player moves.
+- **AGPLAY-5.7** Each foe of AGPLAY-5.5 has `aim`: the pitch and yaw, in whole degrees, that a
+  `turn` `to` (AGPLAY-1.3) sets to point the player's gun, its origin raised
+  `AGPLAY_GUN_HEIGHT`, nearest the middle of the foe's box once the move carries them, the yaw
+  from 0 up to 360. Of the whole degrees within `AGPLAY_AIM_SEARCH` of the line's own angle, it
+  is the one whose angle as the server reads it is nearest the line's, the first of those
+  nearest from the lowest: the client keeps the yaw with `anglemod` (INPUT-2.3), and Quake's
+  move carries an angle as `MSG_WriteAngle` writes it, `MSG_WriteByte (sb, ((int)f*256/360) &
+  255);` (`common.c`): whole degrees cut toward 0, then a step of 360/256 cut toward 0
+  (PHYS-9.6); Hexen II's to the nearest step (H2-17.9); QuakeWorld's in 65536 steps (QW-11.5).
+  A line 6.6 degrees up in Quake arrives as 5.625, so a shot aimed along the line from the eye,
+  22 units above the origin (`client.qc`'s `self.view_ofs = '0 0 22';`), lands low twice over:
+  the gun is below the eye, and the move's angle is cut toward level.
 
 ### Constants
 
@@ -493,4 +520,5 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
 | --- | --- | --- |
 | `AGPLAY_VIEW_CELL` | 128 | this design: a little over a doorway's width and a room's height apart, so a room is a few places to go to and a corridor's turn is one |
 | `AGPLAY_SURFACE_REACH` | 8 | this design: a line that stops on the face itself, which a solid face's texture does, still sees it |
+| `AGPLAY_AIM_SEARCH` | 4 | this design: two of a Quake move's byte steps of 360/256 degrees, and one for the whole degree an angle is cut to first, so the nearest of the steps either side is among them |
 | `AGPLAY_GUN_HEIGHT` | 16 | the rerelease's `weapons.qc`: `launch_spike (self.origin + '0 0 16', dir);`, the height its nails and rockets leave from |

@@ -412,7 +412,7 @@ pub(super) fn spawned(host: &mut Host, classname: &str, origin: [f32; 3]) -> u64
 
 /// Frames enough for a spawned edict to reach the client, which QuakeWorld's server sends
 /// fewer packets than the host runs frames.
-const SENDS: u32 = 10;
+pub(super) const SENDS: u32 = 10;
 
 /// Edict `edict` listed by a digest of `host` once the client has been sent it and the graph
 /// a view is made of waited for, so a walk may go to it (AGPLAY-4.13).

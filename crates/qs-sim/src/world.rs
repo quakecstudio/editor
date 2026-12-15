@@ -41,7 +41,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use self::quakeworld::{KeptClients, Reconnect};
 use crate::ZERO;
 use crate::builtins::{self, ModelFiles, SimBuiltins, SimCall};
-use crate::client::UserCmd;
+use crate::client::{UserCmd, move_angle};
 use crate::clients::{ClientId, ConnectParms, Lifecycle, MaxPlayers, NUM_SPAWN_PARMS, SlotKind};
 use crate::console::{CommandLine, ConsoleKind};
 use crate::debug::Debugger;
@@ -2077,6 +2077,14 @@ impl World {
         if let Some(slot) = self.field_slot(name) {
             self.set_field(edict, slot, value);
         }
+    }
+
+    /// The view angles `angles` of a player's move as the server reads them into `v_angle`
+    /// (`SV_ReadClientMove`, PHYS-9.6, H2-17.9).
+    #[must_use]
+    pub fn move_angles(&self, angles: [f32; 3]) -> [f32; 3] {
+        let game = self.game();
+        angles.map(|f| move_angle(game, f))
     }
 
     /// The system definitions of the progs' game (QW-1.5).

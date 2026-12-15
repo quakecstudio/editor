@@ -141,7 +141,9 @@ pub(crate) struct GameActParams {
     #[serde(default)]
     pub buttons: Option<Vec<PlayerButton>>,
     /// How the view turns before the first frame's move: `{"by": [pitch, yaw]}` from where it
-    /// looks or `{"to": [pitch, yaw]}`, in degrees; the view stays as it is when absent.
+    /// looks or `{"to": [pitch, yaw]}`, in degrees; the view stays as it is when absent. A turn
+    /// holds its pitch until the player walks forward again; `game.state`'s `aim` is the `to`
+    /// that points the gun at what takes damage.
     #[serde(default)]
     pub turn: Option<ViewTurn>,
     /// An impulse to send, from 1 to 255, such as a weapon's number; none is sent when absent.
@@ -713,10 +715,13 @@ impl<C: HasPreview + 'static> Command<C> for GameStateCommand {
         items, or Hexen II's class, health, armour class, mana, level and inventory); the \
         player's origin, velocity, view angles, footing and water level; and the entities the \
         player's client was sent within the radius that the player could see, nearest first, \
-        each with its edict, classname, health, origin, model and distance; and what the player sees, to explore by: \
+        each with its edict, classname, health, origin, model and distance, and, for what \
+        takes damage, whether a shot from the gun reaches it and the turn that aims the gun at \
+        it; and what the player sees, to explore by: \
         the places of the level's routes in sight within the radius, one to each cube of 128 \
         units, each visited or not and whether it is in slime or lava, and the teleport, lava, \
-        slime and water surfaces in sight (null while the routes are made).";
+        slime and water surfaces in sight, and the foes in sight, each with the shot and the \
+        aim (null while the routes are made).";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameStateParams;
     type Output = Value;

@@ -780,10 +780,8 @@ impl Headless {
     fn steer(&mut self, seconds: f32) {
         let [pitch, yaw, _] = self.client.viewangles();
         // AGPLAY-1.3: the bridge's `input` turns the view before the move.
-        let [pitch, yaw] = self
-            .game
-            .take_turn()
-            .map_or([pitch, yaw], |turn| turn.applied([pitch, yaw]));
+        let turn = self.game.take_turn();
+        let [pitch, yaw] = turn.map_or([pitch, yaw], |turn| turn.applied([pitch, yaw]));
         let world = self.game.world();
         let settings = MoveSettings::read(&|name| world.setting(name).unwrap_or(0.0));
         let mut angles = [pitch, yaw, 0.0];
@@ -791,7 +789,8 @@ impl Headless {
         // H2-17.6: the inventory slot the status bar chose rides with the move.
         self.client.select_into(&mut cmd);
         self.client.set_viewangles(angles);
-        if drift.stop {
+        // AGPLAY-1.12: a turn stops the pitch drift, as a look key does.
+        if drift.stop || turn.is_some() {
             self.client.stop_pitch_drift();
         }
         if drift.start {

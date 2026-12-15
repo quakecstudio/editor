@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 
+use qc_builtins::math::anglemod;
 use qc_progs::Progs;
 use qs_bots::{Graph, Mode};
 use qs_bsp::{Bsp, BspFormat, BspLoader};
@@ -32,6 +33,45 @@ const TURBULENT: u8 = b'*';
 
 /// How far above the player's origin its weapons fire from (AGPLAY-5.6, `AGPLAY_GUN_HEIGHT`).
 pub(crate) const GUN_HEIGHT: f32 = 16.0;
+
+/// Degrees in a whole turn, which a yaw is given within (AGPLAY-5.7).
+const FULL_TURN: f32 = 360.0;
+
+/// Degrees in half a turn, the farthest two angles are apart (AGPLAY-5.7).
+const HALF_TURN: f32 = 180.0;
+
+/// How many whole degrees either side of an angle the turn that aims at it is looked for among
+/// (AGPLAY-5.7, `AGPLAY_AIM_SEARCH`): two of a move's byte steps, `360/256` degrees each, and one
+/// for the whole degree an angle is cut to first.
+const AIM_SEARCH: i16 = 4;
+
+/// An angle of the view a turn sets (AGPLAY-5.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Axis {
+    /// Up and down, which a move carries as it is set.
+    Pitch,
+    /// Round, which the client's `CL_AdjustAngles` keeps within a whole turn with `anglemod`
+    /// before a move carries it (INPUT-2.3).
+    Yaw,
+}
+
+impl Axis {
+    /// Whole degrees `turn` on this axis as a turn is given: a yaw within a whole turn.
+    fn given(self, turn: f32) -> f32 {
+        match self {
+            Self::Pitch => turn,
+            Self::Yaw => turn.rem_euclid(FULL_TURN),
+        }
+    }
+
+    /// The angle the client's move holds once a turn sets `turn` on this axis.
+    fn held(self, turn: f32) -> f32 {
+        match self {
+            Self::Pitch => turn,
+            Self::Yaw => anglemod(turn),
+        }
+    }
+}
 
 /// Whether a shot from the player's gun would reach a foe it sees (AGPLAY-5.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -332,6 +372,49 @@ fn mean(points: &[[f32; 3]]) -> Option<[f32; 3]> {
 }
 
 impl Game {
+    /// How the player's gun, edict `me` firing from `gun`, is laid on edict `target`, the
+    /// middle of whose box is `middle`: whether a shot reaches it (AGPLAY-5.6), and the pitch and
+    /// yaw a `turn` `to` sets that point the gun nearest its middle once a move carries them
+    /// (AGPLAY-5.7).
+    pub(super) fn gun_on(
+        &mut self,
+        progs: &Progs<'_>,
+        (me, gun): (usize, [f32; 3]),
+        target: usize,
+        middle: [f32; 3],
+    ) -> (Option<&'static str>, [f32; 2]) {
+        let shot = match self.world.trace_line_past(progs, gun, middle, me) {
+            Ok(hit) => Some(Shot::of(&hit, target).name()),
+            Err(error) => {
+                tracing::warn!(%error, "the player's shot was not traced");
+                None
+            }
+        };
+        let [x, y, z] = [middle[0] - gun[0], middle[1] - gun[1], middle[2] - gun[2]];
+        let pitch = -z.atan2(x.hypot(y)).to_degrees();
+        let yaw = y.atan2(x).to_degrees();
+        let aim = [
+            self.turn_toward(pitch, Axis::Pitch),
+            self.turn_toward(yaw, Axis::Yaw),
+        ];
+        (shot, aim)
+    }
+
+    /// The whole degrees a `turn` `to` sets on `axis` that a move carries nearest `angle`
+    /// (AGPLAY-5.7): the server reads a move's angles in steps (`SV_ReadClientMove`), so the
+    /// angle a turn asks for is not always the one the gun points along.
+    fn turn_toward(&self, angle: f32, axis: Axis) -> f32 {
+        let off = |turn: f32| {
+            let [carried, _, _] = self.world.move_angles([axis.held(turn), 0.0, 0.0]);
+            ((carried - angle + HALF_TURN).rem_euclid(FULL_TURN) - HALF_TURN).abs()
+        };
+        let whole = angle.round();
+        (-AIM_SEARCH..=AIM_SEARCH)
+            .map(|step| axis.given(whole + f32::from(step)))
+            .min_by(|a, b| off(*a).total_cmp(&off(*b)))
+            .unwrap_or(whole)
+    }
+
     /// The view of the digest within `radius` (AGPLAY-5.1): `null` while the graph is made or
     /// when the map gives none, the sights made of the graph the first time they are asked for,
     /// and the foes in sight (AGPLAY-5.5).
@@ -368,14 +451,7 @@ impl Game {
                     (low_y + high_y) / 2.0,
                     (low_z + high_z) / 2.0,
                 ];
-                // AGPLAY-5.6.
-                let shot = match self.world.trace_line_past(progs, gun, middle, me.number) {
-                    Ok(hit) => Some(Shot::of(&hit, foe.number).name()),
-                    Err(error) => {
-                        tracing::warn!(%error, "the player's shot was not traced");
-                        None
-                    }
-                };
+                let (shot, aim) = self.gun_on(progs, (me.number, gun), foe.number, middle);
                 // AGPLAY-4.13.
                 self.agent.listed.insert(foe.number);
                 foes.push(json!({
@@ -385,6 +461,7 @@ impl Game {
                     "middle": middle,
                     "distance": box_distance(me.origin, foe.absmin, foe.absmax),
                     "shot": shot,
+                    "aim": aim,
                 }));
             }
         }

@@ -15,15 +15,41 @@ use qs_map::{Brush, MapFile};
 use qs_wad::write::WadBuilder;
 use serde_json::{Value, json};
 
-use super::go_to::{cuboid, entity, spawned, surface};
+use super::go_to::{SENDS, cuboid, entity, spawned, surface};
 use super::{Host, HostSpec, advanced_state, settled_as};
 
-/// The player put in the first room, a monster, and the door, which takes itself away 2 seconds
-/// after it spawns.
-const SETUP: &str = "\
+/// The player put in the first room, with `$player` run as it is, a monster, a ledge, a mark that
+/// takes damage and is no foe, and the door, which takes itself away 2 seconds after it spawns;
+/// each frame the player holds attack, a line from its gun, 16 above its origin, along its
+/// `v_angle` counts in `struck` whether it meets something that takes damage, as id's
+/// `FireBullets` (`weapons.qc`) traces a shot.
+macro_rules! rooms_setup {
+    ($player:literal) => {
+        concat!(
+            "\
 void(entity e, string m) setmodel = #3;
 void(entity e) remove = #15;
-void() setup = { setorigin(self, '-448 0 24'); };
+void(vector ang) makevectors = #1;
+void(vector v1, vector v2, float nomonsters, entity forent) traceline = #16;
+.float struck;
+void() PlayerPostThink = {
+    if (!self.button0)
+        return;
+    makevectors(self.v_angle);
+    traceline(self.origin + '0 0 16', self.origin + '0 0 16' + v_forward * 2048, 0, self);
+    if (trace_ent.takedamage)
+        self.struck = self.struck + 1;
+};
+void() mark = {
+    self.solid = 2;
+    self.takedamage = 1;
+    setmodel(self, \"progs/player.mdl\");
+    setsize(self, '-2 -2 -2', '2 2 2');
+    setorigin(self, self.origin);
+};
+void() setup = { setorigin(self, '-448 0 24'); ",
+            $player,
+            " };
 void() door_gone = { remove(self); };
 void() monster_thing = {
     self.solid = 2;
@@ -35,6 +61,7 @@ void() monster_thing = {
 };
 void() ledge = {
     self.solid = 2;
+    setmodel(self, \"progs/player.mdl\");
     setsize(self, '-8 -128 -24', '8 128 17');
     setorigin(self, self.origin);
 };
@@ -45,7 +72,13 @@ void() door_thing = {
     self.think = door_gone;
     self.nextthink = self.ltime + 2;
 };
-";
+"
+        )
+    };
+}
+
+/// The rooms' QuakeC in Quake and QuakeWorld.
+const SETUP: &str = rooms_setup!("");
 
 const GAMES: [HostSpec; 3] = [
     HostSpec {
@@ -61,7 +94,9 @@ const GAMES: [HostSpec; 3] = [
     HostSpec {
         game: GameKind::Hexen2,
         pack: None,
-        setup: SETUP,
+        // Hexen II's `PutClientInServer` (`client.hc`) gives the player `self.hasted = 1;`, its
+        // speed, which the pitch drift's `(cl.v.hasted*cl_forwardspeed.value)-10` reads (H2-25.3).
+        setup: rooms_setup!("self.hasted = 1;"),
     },
 ];
 
@@ -445,6 +480,84 @@ fn a_foe_seen_over_a_ledge_is_out_of_the_guns_reach() {
         // up and the gun's 38, so a ledge 41 high hides the foe from the gun alone.
         spawned(&mut host, "ledge", [-400.0, 0.0, 24.0]);
         assert_eq!(shot(&mut host), "blocked", "{:?}", spec.game);
+    }
+}
+
+// spec AGPLAY-2.15: an entity listed that takes damage and is no foe has `shot` and `aim`, and
+// one that takes none has neither, in each game
+#[test]
+fn what_takes_damage_is_listed_with_the_guns_lay() {
+    for spec in GAMES {
+        let game = spec.game;
+        let mut host = in_rooms(spec);
+        let mark = spawned(&mut host, "mark", [-200.0, -40.0, 60.0]);
+        let ledge = spawned(&mut host, "ledge", [-100.0, 100.0, 24.0]);
+        advanced_state(&mut host, SENDS);
+        let digest = state(&mut host, None);
+        let listed = |edict: u64| {
+            digest["entities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entity| entity["edict"] == edict)
+                .cloned()
+                .unwrap_or_else(|| panic!("{game:?}: {edict} not listed: {digest}"))
+        };
+        let shot_at = listed(mark);
+        assert_eq!(shot_at["shot"], "clear", "{game:?}: {shot_at}");
+        assert_eq!(shot_at["aim"].as_array().unwrap().len(), 2, "{game:?}");
+        let other = listed(ledge);
+        assert!(
+            other.get("shot").is_none() && other.get("aim").is_none(),
+            "{other}"
+        );
+    }
+}
+
+// spec AGPLAY-5.7, AGPLAY-1.12: a mark 4 units across, 80 ahead, above and to the side, is
+// struck by the gun turned to its `aim`, the pitch held, and missed by the gun turned along the
+// line from the eye to its middle, 6 units above the gun's, in each game
+#[test]
+fn the_gun_turned_to_the_aim_strikes_the_mark() {
+    for spec in GAMES {
+        let game = spec.game;
+        let mut host = in_rooms(spec);
+        let middle = [-368.0_f32, -10.0, 60.0];
+        let mark = spawned(&mut host, "mark", middle);
+        advanced_state(&mut host, SENDS);
+        let digest = state(&mut host, None);
+        let entities = digest["entities"].as_array().unwrap();
+        let listed = entities
+            .iter()
+            .find(|entity| entity["edict"] == mark)
+            .unwrap();
+        let aim = listed["aim"].clone();
+        let fire = |host: &mut Host, to: Value| {
+            host.call(
+                "input",
+                &json!({ "buttons": ["attack"], "turn": { "to": to } }),
+            );
+            host.call("advance", &json!({ "frames": SENDS }));
+            host.call("input", &json!({ "buttons": [] }));
+            host.call("advance", &json!({ "frames": SENDS }));
+            host.float("struck")
+        };
+        let [x, y, z] = host.origin();
+        let eye = [x, y, z + 22.0];
+        let [dx, dy, dz] = [middle[0] - eye[0], middle[1] - eye[1], middle[2] - eye[2]];
+        let from_eye = json!([
+            -dz.atan2(dx.hypot(dy)).to_degrees(),
+            dy.atan2(dx).to_degrees()
+        ]);
+        assert_eq!(
+            fire(&mut host, from_eye),
+            0.0,
+            "{game:?}: the eye's line struck it"
+        );
+        assert!(fire(&mut host, aim.clone()) > 0.0, "{game:?}: {aim} missed");
+        // AGPLAY-1.12: the pitch the turn set holds, frames after it.
+        let held = f64::from(host.world.client.viewangles()[0]);
+        assert_eq!(Some(held), aim[0].as_f64(), "{game:?}: the pitch drifted");
     }
 }
 
