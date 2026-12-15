@@ -37,6 +37,10 @@ const LEAP_SPEED: f32 = 200.0;
 const RUN_SPEED: f32 = 320.0;
 const MOST_LEAP_SPEED: f32 = 288.0;
 const RUN_UP: f32 = 64.0;
+/// `sv_gravity`'s default (`sv_phys.c`: `{"sv_gravity","800",false,true}`): a leap whose far
+/// side a walker running off the edge at [`LEAP_SPEED`] reaches while it falls that far is no
+/// gap, but a drop it runs off (BOT-4.8).
+const GRAVITY: f32 = 800.0;
 /// How far ahead along the move from the place before a walker aims, from the point of the move
 /// beside it, so it closes on the move's line as it goes (BOT-4.8).
 const LOOK_AHEAD: f32 = 32.0;
@@ -297,9 +301,10 @@ impl Walk {
             && up > STEP
             && up <= JUMP_HEIGHT
             && across <= JUMP_NEAR;
-        // A gap the graph leapt is jumped from its near side, at a run (BOT-4.8).
+        // A gap the graph leapt is jumped from its near side, at a run, unless its far side is
+        // so far below that running off the edge carries the walker across it (BOT-4.8).
         let gap = before
-            .filter(|&from| apart(from, point).0 > GAP)
+            .filter(|&from| apart(from, point).0 > GAP && !run_off(from, point))
             .map(|from| Gap::of(from, point, me));
         if let Some(gap) = &gap
             && !ledge
@@ -438,6 +443,14 @@ fn on_line(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> [f32; 3] {
     let beside = (at[0] - from[0]) * way[0] + (at[1] - from[1]) * way[1];
     let along = (beside + LOOK_AHEAD).clamp(0.0, length);
     [from[0] + way[0] * along, from[1] + way[1] * along, to[2]]
+}
+
+/// Whether a walker running off the edge at `from` at [`LEAP_SPEED`] comes across to `to`'s
+/// place in the time it falls to `to`'s height (BOT-4.8): a drop, not a gap to jump.
+fn run_off(from: [f32; 3], to: [f32; 3]) -> bool {
+    let (across, up) = apart(from, to);
+    let fall = (-up).max(0.0);
+    across <= LEAP_SPEED * (fall * 2.0 / GRAVITY).sqrt()
 }
 
 /// Whether `at` is past `to` along a leap from `from` across a gap, more than [`GAP`] long, and

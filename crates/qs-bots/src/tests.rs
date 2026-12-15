@@ -1000,6 +1000,33 @@ fn a_swimmer_climbs_out_facing_the_rim() {
     );
 }
 
+// spec BOT-4.8: a leap whose far side is so far below that running off the edge at 200 crosses
+// it while falling there (sv_gravity 800) is run off, with no run-up and no jump, even from a
+// standstill; one a unit longer across is a gap, run up to
+#[test]
+fn a_deep_drop_is_run_off_not_leapt() {
+    // Falling 208 takes sqrt(2 * 208 / 800) seconds, in which 200 a second goes 144.2 across.
+    let stride = |across: f32| {
+        let standing = body(2, [0.0, 0.0, 24.0]);
+        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [across, 0.0, -184.0]]);
+        walk.advance(&standing);
+        match walk.stride(&standing) {
+            Some(Stride::Run { toward, leap, .. }) => Some((toward, leap)),
+            Some(Stride::Wait) | None => None,
+        }
+    };
+    assert_eq!(
+        stride(144.0),
+        Some(([144.0, 0.0, -184.0], Leap::Run)),
+        "run off"
+    );
+    assert_eq!(
+        stride(145.0),
+        Some(([-64.0, 0.0, 24.0], Leap::Run)),
+        "a gap: back to run up"
+    );
+}
+
 // spec BOT-4.8: at a short gap's near side, slower than 200 toward its far side, a bot goes back
 // 64 from the near side and runs up from there; it jumps the gap only at the near side or past it
 #[test]
