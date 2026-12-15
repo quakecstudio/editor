@@ -785,6 +785,65 @@ fn the_graph_searches_a_place_once_for_all_opened_there() {
     }
 }
 
+// spec BOT-2.4: every place is on one lattice a pace apart from the map's origin, so a
+// teleporter whose destination is off it, and a spawn off it, put the player on it, and a pace
+// links the places past the teleporter to their neighbours: a route along the east half is as
+// long as its straight line
+#[test]
+fn a_teleporter_lands_on_the_lattice_of_every_place() {
+    let entities = vec![
+        entity(
+            "trigger_teleport",
+            &[("target", "dest")],
+            vec![cuboid([-300.0, -WIDE, 0.0], [-280.0, WIDE, 128.0])],
+        ),
+        entity(
+            "info_teleport_destination",
+            &[("targetname", "dest"), ("origin", "300 4 0")],
+            Vec::new(),
+        ),
+    ];
+    let map = Room {
+        world: split(),
+        entities,
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let graph = ground.graph(ground.spawns()).unwrap();
+    let pace = super::PACE;
+    let on_lattice = |[x, y, _]: [f32; 3]| (x / pace).fract() == 0.0 && (y / pace).fract() == 0.0;
+    let places = (0..graph.len()).filter_map(|n| graph.point(graph.place(n)?));
+    for point in places {
+        assert!(on_lattice(point), "a place off the lattice at {point:?}");
+    }
+    let spawned = ground.explore([-396.0, 4.0, 24.0], Search::Merged).unwrap();
+    for &(_, point) in &spawned.nodes {
+        assert!(on_lattice(point), "a place off the lattice at {point:?}");
+    }
+    let (from, to) = ([64.0, 0.0, 24.0], [448.0, 0.0, 24.0]);
+    let route = graph
+        .route(graph.nearest(from).unwrap(), graph.nearest(to).unwrap())
+        .unwrap();
+    let points = route.points();
+    let (first, last) = (points.first().unwrap(), points.last().unwrap());
+    assert!((first[0] - from[0]).abs() <= pace, "it starts at {first:?}");
+    assert!((last[0] - to[0]).abs() <= pace, "it ends at {last:?}");
+    let length: f32 = points
+        .windows(2)
+        .map(|pair| {
+            let ([ax, ay, az], [bx, by, bz]) = (pair[0], pair[1]);
+            ((bx - ax).powi(2) + (by - ay).powi(2) + (bz - az).powi(2)).sqrt()
+        })
+        .sum();
+    assert!(
+        length <= 384.0 + pace,
+        "the route is {length} long: {points:?}"
+    );
+}
+
 /// The room with a pool of slime 8 deep across its middle, x -32 to 32, from its south wall to
 /// `north`; dry floor beside it from there to the north wall when `north` is short of it.
 fn slimed(north: f64) -> Ground<'static> {

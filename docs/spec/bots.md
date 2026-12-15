@@ -85,7 +85,11 @@ opens them.
   `info_player_start`, `info_player_coop` and `info_player_deathmatch` the game keeps at its
   skill and deathmatch setting (EDICT-8.4), a place a cell of the playability check's search
   whatever the player has opened there; and a move from one place to another wherever a
-  player makes it in some state. A spawn a search already reached adds nothing. A move is one
+  player makes it in some state. Every place is on one lattice, a pace (16 units) apart across
+  from the map's origin: a spawn, a teleporter's destination and a train's stop put the player
+  at the nearest point of it, of the four around, that the player's box fits at that height, so
+  a pace links each place to its neighbours, whichever way the search came to them. A spawn a
+  search already reached adds nothing. A move is one
   way: a fall or a teleporter is not walked back. A place hurts when a player standing there
   has slime or lava 1 unit above its feet, its `watertype` (PHYS-8.4), which id's `WaterMove`
   hurts every second, `T_Damage (self, world, world, 4*self.waterlevel)` in slime and

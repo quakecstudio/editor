@@ -1665,6 +1665,28 @@ impl<'a> Ground<'a> {
         [x, y, z]
     }
 
+    /// Where a player put at `at` by something other than a pace, a spawn, a teleporter or a
+    /// train, is searched from: the nearest point of the lattice a pace apart from the map's
+    /// origin, across, that the player's box fits at that height, so that every place is on one
+    /// lattice and a pace links it to its neighbours; `at` itself when none of the four around
+    /// it fits.
+    fn on_lattice(&self, held: Held, at: [f32; 3]) -> [f32; 3] {
+        let [x, y, z] = at;
+        let (low_x, low_y) = ((x / PACE).floor() * PACE, (y / PACE).floor() * PACE);
+        let mut corners = [
+            [low_x, low_y, z],
+            [low_x + PACE, low_y, z],
+            [low_x, low_y + PACE, z],
+            [low_x + PACE, low_y + PACE, z],
+        ];
+        let across = |corner: &[f32; 3]| (corner[0] - x).hypot(corner[1] - y);
+        corners.sort_by(|a, b| across(a).total_cmp(&across(b)));
+        corners
+            .into_iter()
+            .find(|&corner| !self.blocked(held, corner))
+            .unwrap_or(at)
+    }
+
     /// A fall from `top`: where it comes to rest, and the triggers the player falls through on
     /// the way; a teleporter on the way, the highest, sends the player on (`teleport_touch`).
     fn fall(&self, held: Held, top: [f32; 3]) -> Landing {
@@ -1688,7 +1710,7 @@ impl<'a> Ground<'a> {
                     .unwrap_or(core::cmp::Ordering::Equal)
             });
         let at = match teleport {
-            Some(teleport) if top[2] > z => self.rest(held, teleport.to),
+            Some(teleport) if top[2] > z => self.rest(held, self.on_lattice(held, teleport.to)),
             Some(_) | None => [x, y, z],
         };
         Landing { at, crossed }
@@ -1850,7 +1872,7 @@ impl<'a> Ground<'a> {
             .iter()
             .find(|t| t.works(held) && t.volume.touched(at, 0.0))
         {
-            return vec![self.fall(held, teleport.to)];
+            return vec![self.fall(held, self.on_lattice(held, teleport.to))];
         }
         let mut next = Vec::new();
         let flat = [[PACE, 0.0], [-PACE, 0.0], [0.0, PACE], [0.0, -PACE]];
@@ -1942,7 +1964,8 @@ impl<'a> Ground<'a> {
                 };
                 let top = train.volume.max[2] - SPREAD + oz + FEET;
                 for &[sx, sy, sz] in &train.stops {
-                    let to = [at[0] + sx - ox, at[1] + sy - oy, top + sz - oz];
+                    let to =
+                        self.on_lattice(held, [at[0] + sx - ox, at[1] + sy - oy, top + sz - oz]);
                     if !self.blocked(held, to) {
                         next.push(Landing::still(to));
                     }
@@ -1990,7 +2013,8 @@ impl<'a> Ground<'a> {
         let mut opened: HashMap<Cell, Held> = HashMap::new();
         let mut opened_at =
             |at: [f32; 3]| *opened.entry(cell(at)).or_insert_with(|| self.opened_at(at));
-        let Landing { at: first, crossed } = self.fall(Held::default(), start);
+        let Landing { at: first, crossed } =
+            self.fall(Held::default(), self.on_lattice(Held::default(), start));
         let start: Node = (cell(first), opened_at(first).with(crossed));
         let mut ids: HashMap<Node, u32> = HashMap::from([(start, 0)]);
         let mut explored = Explored {
