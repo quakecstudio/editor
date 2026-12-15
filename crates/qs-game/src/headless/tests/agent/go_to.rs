@@ -7,6 +7,7 @@ use qc_progs::Game as GameKind;
 use qs_bridge::{Answer, ErrorCode, Host as _, Id, check_schema};
 use qs_bsp::BspFormat;
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
+use qs_map_gen::playable::{JUMP, QW_JUMP};
 use serde_json::{Value, json};
 
 use super::{Host, HostSpec, settled_as};
@@ -406,6 +407,35 @@ fn chasm() -> MapFile {
         cuboid([west, wide, bottom], [east, wide + wall, high]),
         floor(west, 0.0, 0.0),
         floor(216.0, east, 0.0),
+    ];
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file
+}
+
+/// A room with a ledge `height` high across its east half, from x 0, and the player's start in
+/// its west half.
+fn ledged(height: f64) -> MapFile {
+    let (west, east, wide, high, wall) = (-512.0, 512.0, 128.0, 256.0, 16.0);
+    let brushes = vec![
+        cuboid(
+            [west - wall, -wide - wall, -wall],
+            [east + wall, wide + wall, 0.0],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, high],
+            [east + wall, wide + wall, high + wall],
+        ),
+        cuboid([west - wall, -wide - wall, 0.0], [west, wide + wall, high]),
+        cuboid([east, -wide - wall, 0.0], [east + wall, wide + wall, high]),
+        cuboid([west, -wide - wall, 0.0], [east, -wide, high]),
+        cuboid([west, wide, 0.0], [east, wide + wall, high]),
+        cuboid([0.0, -wide, 0.0], [east, wide, height]),
     ];
     let mut file = MapFile::new();
     file.push_entity(entity("worldspawn", &[], brushes));
@@ -1095,6 +1125,54 @@ fn a_wide_chasm_is_leapt_from_its_edge() {
             .fold(f32::INFINITY, f32::min);
         assert!(lowest > -40.0, "{game:?}: it fell into the chasm: {ended}");
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
+/// The highest ledge the graph takes a jump to reach in `game` (`playable::JUMP`,
+/// `playable::QW_JUMP`).
+const fn highest_jump(game: GameKind) -> f32 {
+    match game {
+        GameKind::QuakeWorld => QW_JUMP,
+        GameKind::Quake | GameKind::Hexen2 => JUMP,
+    }
+}
+
+// spec BOT-4.8: a walk climbs a ledge as high as the graph takes a jump to reach with a jump,
+// and has no route onto one a unit higher, in each game
+#[test]
+fn a_walk_jumps_onto_the_highest_ledge() {
+    for spec in COURSES {
+        let game = spec.game;
+        let highest = highest_jump(game);
+        for (height, end) in [(highest, "arrived"), (highest + 1.0, "no_route")] {
+            let mut host = on_map(spec, "ledged", &ledged(f64::from(height)));
+            let point = json!({ "point": [200.0, 0.0, height + 24.0] });
+            let (ended, _) = walked(&mut host, &point);
+            assert_eq!(ended["end"], end, "{game:?}, {height} high: {ended}");
+        }
+    }
+}
+
+// No spec statement: L-77, a player running into a ledge with jump held gets onto one as high as
+// the graph takes a jump to reach, and not onto one a unit higher, in each game: the measure of
+// `playable::QW_JUMP` for QuakeWorld's own `JumpButton`
+#[test]
+fn a_jump_reaches_the_graphs_jump_and_no_higher() {
+    for spec in COURSES {
+        let game = spec.game;
+        let highest = highest_jump(game);
+        for (height, onto) in [(highest, true), (highest + 1.0, false)] {
+            let mut host = on_map(spec, "ledged", &ledged(f64::from(height)));
+            let at = json!({ "origin": [-40.0, 0.0, 24.0], "angles": [0, 0, 0] });
+            host.call("player/spawn_at", &at);
+            host.call("advance", &json!({ "frames": SENDS }));
+            host.call("input", &json!({ "buttons": ["forward"] }));
+            host.call("advance", &json!({ "frames": 5 }));
+            host.call("input", &json!({ "buttons": ["forward", "jump"] }));
+            host.call("advance", &json!({ "frames": 150 }));
+            let [x, _, _] = host.origin();
+            assert_eq!(x > 0.0, onto, "{game:?}: a ledge {height} high");
+        }
     }
 }
 

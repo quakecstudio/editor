@@ -60,6 +60,9 @@ qs-vfs = { workspace = true, features = ["testing"] }
 # (AGPLAY-4).
 qs-map = { workspace = true }
 qs-map-bsp = { workspace = true }
+# The jump the graph takes each game's player to have, which a walk and a player reach
+# (`playable::JUMP`, `playable::QW_JUMP`).
+qs-map-gen = { workspace = true }
 
 [lints]
 workspace = true

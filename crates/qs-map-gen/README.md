@@ -50,7 +50,9 @@ check does not follow to fire its target once seen.
   for doors, plats, trains, buttons, triggers, relays, counters, keys, secrets and items, and
   the engine for what a skill removes (EDICT-8.4). The player's moves are the generator's (no
   jump) or a player's, whose jump onto a ledge (`JUMP`, 43) and across a gap (`LEAP`, 240) are
-  measured from id's `PlayerJump` in `qs-sim` (`crates/qs-tests/tests/it/jump_ledge.rs`).
+  measured from id's `PlayerJump` in `qs-sim` (`crates/qs-tests/tests/it/jump_ledge.rs`); in
+  QuakeWorld, whose `JumpButton` climbs less, the ledge is `QW_JUMP`, 40, measured by a player
+  of `qs-game`'s QuakeWorld host.
   `map.playability` in `qs-workbench` runs it on the open map; `cargo xtask entity-corpus
   --playable` on a corpus's maps.
 - **The textures** (`theme`) are a theme's, chosen from the names the game has: themes for

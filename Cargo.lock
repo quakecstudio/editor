@@ -3886,6 +3886,7 @@ dependencies = [
  "qs-client",
  "qs-map",
  "qs-map-bsp",
+ "qs-map-gen",
  "qs-mdl",
  "qs-paths",
  "qs-render",

@@ -110,6 +110,11 @@ impl Skill {
 /// `qs-sim` against ledges of each height (the jump test of `qs-tests`).
 pub const JUMP: f32 = 43.0;
 
+/// How high a ledge a QuakeWorld player gets onto with a jump, in map units: `PM_PlayerMove`'s
+/// `JumpButton` run in `qs-sim` against ledges of each height (the QuakeWorld jump test of
+/// `qs-game`'s agent walks).
+pub const QW_JUMP: f32 = 40.0;
+
 /// How wide a gap a running jump clears, in map units, edge to edge: id's `PlayerJump` run in
 /// `qs-sim` by a player running at `sv_maxspeed` (the jump test of `qs-tests`).
 pub const LEAP: f32 = 240.0;
@@ -864,6 +869,8 @@ pub struct Ground<'a> {
     hulls: HullSet,
     bsp: &'a Bsp<'a>,
     moves: Moves,
+    /// How high a jump climbs, if the moves have one: [`JUMP`], or [`QW_JUMP`] in QuakeWorld.
+    jump: Option<f32>,
     doors: Vec<Door>,
     /// The brush models that are always solid.
     walls: Vec<usize>,
@@ -957,6 +964,10 @@ impl<'a> Ground<'a> {
             hulls: HullSet::new(bsp),
             bsp,
             moves,
+            jump: moves.jump().map(|jump| match inhibit {
+                Inhibit::QuakeWorld => QW_JUMP,
+                Inhibit::Quake { .. } | Inhibit::Hexen2 { .. } => jump,
+            }),
             doors: Vec::new(),
             walls: Vec::new(),
             firings: Vec::new(),
@@ -1708,7 +1719,7 @@ impl<'a> Ground<'a> {
     /// and a jump there would carry it on past the place it is for.
     fn leaps(&self, held: Held, at: [f32; 3], [dx, dy]: [f32; 2]) -> Vec<Landing> {
         let mut landed = Vec::new();
-        let Some(jump) = self.moves.jump() else {
+        let Some(jump) = self.jump else {
             return landed;
         };
         let mut top = at[2] + jump;
@@ -1912,7 +1923,7 @@ impl<'a> Ground<'a> {
                     next.extend(self.leaps(held, at, step));
                 }
                 next.extend(walked);
-                if let Some(jump) = self.moves.jump() {
+                if let Some(jump) = self.jump {
                     next.extend(self.paced(held, at, step, jump));
                 }
             }
