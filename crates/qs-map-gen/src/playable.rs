@@ -504,6 +504,10 @@ struct Lift {
     max: [f32; 2],
     top: f32,
     bottom: f32,
+    /// How far under its bottom a player is still on it: a door's height, as the check takes a
+    /// door that moves as open where it passes, so a player there stands on the floor under it;
+    /// 0 for a plat.
+    depth: f32,
 }
 
 impl Lift {
@@ -521,7 +525,7 @@ impl Lift {
     /// at most a step below its top, from where a player steps onto it.
     fn at_bottom(&self, at: [f32; 3]) -> bool {
         let on = self.bottom + FEET;
-        self.holds(at) && (on - CLIMB..=on + FINE).contains(&at[2])
+        self.holds(at) && (on - CLIMB - self.depth..=on + FINE).contains(&at[2])
     }
 }
 
@@ -1042,6 +1046,21 @@ impl<'a> Ground<'a> {
                 }
                 Some(_) | None => None,
             };
+            // A door that moves up or down carries a player standing on it, as a lift does:
+            // from the lower of its tops to the higher, once whatever opens it has.
+            if let [0.0, 0.0, up] = way.map(|w| w * (along - lip))
+                && up != 0.0
+            {
+                let drawn = volume.max[2] - SPREAD;
+                ground.lifts.push(Lift {
+                    opener,
+                    min: [volume.min[0] + SPREAD, volume.min[1] + SPREAD],
+                    max: [volume.max[0] - SPREAD, volume.max[1] - SPREAD],
+                    top: drawn.max(drawn + up),
+                    bottom: drawn.min(drawn + up),
+                    depth: volume.max[2] - volume.min[2],
+                });
+            }
             if let Some(model) = r.model {
                 let starts = if flags & DOOR_START_OPEN == 0 {
                     Starts::Shut
@@ -1307,6 +1326,7 @@ impl<'a> Ground<'a> {
                         max: [volume.max[0] - SPREAD, volume.max[1] - SPREAD],
                         top,
                         bottom: top - height,
+                        depth: 0.0,
                     });
                 }
                 ("trigger_teleport", Some(volume)) => {
@@ -1860,14 +1880,17 @@ impl<'a> Ground<'a> {
                     next.extend(self.paced(held, at, [dx, dy], CLIMB));
                 }
             }
-        } else if let Some(lift) = self
-            .lifts
-            .iter()
-            .find(|lift| lift.at_bottom(at) && lift.opener.is_none_or(|opener| held.has(opener)))
-        {
+        } else if let Some(up) = self.lifts.iter().find_map(|lift| {
+            let up = [at[0], at[1], lift.top + FEET];
+            (lift.at_bottom(at)
+                && lift.opener.is_none_or(|opener| held.has(opener))
+                && !self.blocked(held, up))
+            .then_some(up)
+        }) {
             // On a lift at its bottom: it takes the player up at once (`plat_center_touch`),
-            // so the player is taken to be carried up, and not to walk off it while it rises.
-            next.push(Landing::still([at[0], at[1], lift.top + FEET]));
+            // so the player is taken to be carried up, and not to walk off it while it rises;
+            // a door in a doorway, whose top is in the wall over it, carries no one.
+            next.push(Landing::still(up));
         } else {
             // The paces that land beside the player at about its height.
             let mut level_steps: Vec<[f32; 2]> = Vec::new();

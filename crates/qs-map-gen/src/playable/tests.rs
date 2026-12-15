@@ -182,6 +182,59 @@ fn a_key_behind_its_own_door_keeps_the_exit_out_of_reach() {
     assert_eq!(behind("-200").exit, ExitReach::Reached);
 }
 
+/// The room with a shelf 144 high from x 96 to 300 holding a health box, and before it a block
+/// 64 high from x 32 to 96, a `func_door` of `angle` with a `lip` of -16, which opens 80 up,
+/// its top level with the shelf, when `angle` is -1, and as far east when 0.
+fn shelf(angle: &str) -> Playability<usize> {
+    let shelf = cuboid([96.0, -WIDE, 0.0], [300.0, WIDE, 144.0]);
+    let door = entity(
+        "func_door",
+        &[("angle", angle), ("lip", "-16")],
+        vec![cuboid([32.0, -32.0, 0.0], [96.0, 32.0, 64.0])],
+    );
+    let health = entity("item_health", &[("origin", "200 0 160")], Vec::new());
+    Room {
+        world: vec![shelf],
+        entities: vec![door, health],
+        ..Room::default()
+    }
+    .checked(Moves::Player)
+    .unwrap()
+}
+
+// No spec statement: L-77, a door that opens upward carries a player standing on it up, as a
+// lift does, so the shelf it rises to is reached; one that opens sideways carries no one
+#[test]
+fn a_door_that_rises_is_a_lift() {
+    assert_eq!(shelf("-1").unreached, Vec::new());
+    assert_eq!(shelf("0").unreached.len(), 1);
+}
+
+// No spec statement: L-77, a door 64 deep that rises into the wall over its doorway carries no
+// one up into the wall: the player walks through it to the exit
+#[test]
+fn a_door_rising_into_a_wall_is_walked_through() {
+    let wall = vec![
+        cuboid([0.0, -WIDE, 0.0], [64.0, -32.0, HIGH]),
+        cuboid([0.0, 32.0, 0.0], [64.0, WIDE, HIGH]),
+        cuboid([0.0, -32.0, 128.0], [64.0, 32.0, HIGH]),
+    ];
+    let mut door = entity(
+        "func_door",
+        &[],
+        vec![cuboid([0.0, -32.0, 0.0], [64.0, 32.0, 128.0])],
+    );
+    door.set(b"angle", b"-1").unwrap();
+    let found = Room {
+        world: wall,
+        entities: vec![door],
+        ..Room::default()
+    }
+    .checked(Moves::Player)
+    .unwrap();
+    assert_eq!(found.exit, ExitReach::Reached);
+}
+
 // No spec statement: L-77, a door with a targetname opens once something fires it: a
 // trigger_once the player walks into, through a trigger_relay (triggers.qc)
 #[test]
