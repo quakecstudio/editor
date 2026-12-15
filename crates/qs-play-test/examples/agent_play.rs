@@ -179,7 +179,7 @@ fn main() -> ExitCode {
         Ok(Finished { moves, restores }) => {
             println!(
                 "ok    {}: finished with the player alive in {moves} moves, the game put back to \
-                 its save after {restores} deaths",
+                 its save {restores} times, after a death or where no route led on",
                 args.map
             );
             ExitCode::SUCCESS

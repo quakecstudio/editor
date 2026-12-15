@@ -54,15 +54,19 @@ level the first time; `game.state` waits for them.
 `qs-play-test`'s `Explorer` is the reference: an agent does at least what it does. Each move:
 
 1. Read `game.state`. A level loading after the player was alive, or an intermission, ends the
-   level. A dead player ends the round as a failure.
+   level. Out of a fight, out of slime and lava, with half its health and where its last walk
+   arrived, the player saves every ten moves (`game.checkpoint`); a dead player puts the game
+   back to that save (`game.restore`) and goes another way, up to twenty times a level, and with
+   no save the round fails.
 2. A foe in `view.foes`, or a monster that hurt the player: turn to it and fire, aiming around
    it after a miss, then close in.
 3. An item or weapon sent and not taken: `game.go_to` its edict.
 4. A door or button sent and not tried: walk to it. A door that stays shut may want a key; it is
    tried again once something else was taken.
 5. A teleport surface in sight: walk onto it.
-6. Otherwise the nearest place in `view.places` not visited: walk there. When none is left and
-   no level loaded, the round is lost.
+6. Otherwise the nearest place in `view.places` not visited, keeping out of places that `hurts`:
+   walk there. When none is left, as in a pit or under a lift no route leads out of, the game is
+   put back to the save as after a death; with no save, the round is lost.
 
 A walk that ends `stuck` leaves the move it was stuck on out of the next routes until one
 arrives (AGPLAY-4.8), so a locked door is gone round, not pushed at.

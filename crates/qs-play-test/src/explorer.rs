@@ -141,6 +141,14 @@ impl Standing {
     }
 }
 
+/// Whether the last walk arrived where it went: a save is made only where a walk arrived, so
+/// never in a pit or on a lift no route leads out of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Footing {
+    Arrived,
+    Unsure,
+}
+
 /// Whether the level was played yet: one loading after it was is the next, the level's end
 /// even when the move that left it ended before the change was read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,7 +162,8 @@ enum Level {
 pub struct Finished {
     /// The moves it took.
     pub moves: usize,
-    /// How many times the player died and the game was put back to its last save.
+    /// How many times the player died, or was caught where no route led out, and the game was
+    /// put back to its last save.
     pub restores: usize,
 }
 
@@ -176,6 +185,7 @@ pub struct Explorer {
     /// game; and where it went last since, not gone to again after a death puts it back.
     at_save: (Vec<Value>, Vec<Target>),
     last_target: Option<Target>,
+    footing: Footing,
     restores: usize,
 }
 
@@ -193,6 +203,7 @@ impl Explorer {
             saved_at: None,
             at_save: (Vec::new(), Vec::new()),
             last_target: None,
+            footing: Footing::Arrived,
             restores: 0,
         }
     }
@@ -236,7 +247,7 @@ impl Explorer {
     }
 
     /// Saves the game when the player in `state` is out of a fight, out of slime and lava and
-    /// well, and the last save is [`SAVE_EVERY`] moves old.
+    /// well, where its last walk arrived, and the last save is [`SAVE_EVERY`] moves old.
     fn save(&mut self, play: &mut Play, state: &Value) -> Result<(), PlayError> {
         let well = at(at(state, "bar"), "health")
             .as_f64()
@@ -244,7 +255,12 @@ impl Explorer {
         let due = self
             .saved_at
             .is_none_or(|at| self.moves >= at.saturating_add(SAVE_EVERY));
-        if well && due && Self::foe(state).is_none() && !Self::burning(state) {
+        if well
+            && due
+            && self.footing == Footing::Arrived
+            && Self::foe(state).is_none()
+            && !Self::burning(state)
+        {
             self.call(play, CHECKPOINT, json!({ "name": SAVE }))?;
             self.saved_at = Some(self.moves);
             self.at_save = (self.frontier.clone(), self.tried.clone());
@@ -258,19 +274,32 @@ impl Explorer {
     /// tries another way; the death stands with no save, or once it was put back
     /// [`MOST_RESTORES`] times.
     fn died(&mut self, play: &mut Play, state: Value) -> Result<End, PlayError> {
+        if self.back_to_save(play, "died")? {
+            Ok(End::Other)
+        } else {
+            Err(PlayError::Died(state))
+        }
+    }
+
+    /// Puts the game back to its last save, and what the script knew then with it, not going
+    /// again where it went last; `false` with no save, or once it was put back
+    /// [`MOST_RESTORES`] times.
+    fn back_to_save(&mut self, play: &mut Play, why: &str) -> Result<bool, PlayError> {
         if self.saved_at.is_none() || self.restores >= MOST_RESTORES {
-            return Err(PlayError::Died(state));
+            return Ok(false);
         }
         tracing::info!(
             moves = self.moves,
             restores = self.restores,
-            "died: back to the save"
+            why,
+            "back to the save"
         );
         self.call(play, RESTORE, json!({ "name": SAVE }))?;
         self.restores = self.restores.saturating_add(1);
         (self.frontier, self.tried) = self.at_save.clone();
         self.tried.extend(self.last_target.take());
-        Ok(End::Other)
+        self.footing = Footing::Arrived;
+        Ok(true)
     }
 
     /// One move from `state`.
@@ -297,6 +326,11 @@ impl Explorer {
                 self.tried.retain(|target| !target.is_edict());
                 return Ok(End::Other);
             }
+            // Nothing left it can reach: caught where no route leads out, as in a pit or on a
+            // lift, a person reloads.
+            if self.back_to_save(play, "no way on")? {
+                return Ok(End::Other);
+            }
             return Err(PlayError::Lost(state.clone()));
         };
         self.go(play, target)
@@ -316,7 +350,18 @@ impl Explorer {
             "walked"
         );
         let state = at(&walked, "state");
-        self.last_target = Some(target.clone());
+        // A walk that went nowhere is not where the player went last.
+        match at(&walked, "end").as_str() {
+            Some("no_route") => {}
+            Some("arrived") => {
+                self.footing = Footing::Arrived;
+                self.last_target = Some(target.clone());
+            }
+            _ => {
+                self.footing = Footing::Unsure;
+                self.last_target = Some(target.clone());
+            }
+        }
         if end != End::Threat || (Self::foe(state).is_none() && Self::burning(state)) {
             self.tried.push(target);
         }
