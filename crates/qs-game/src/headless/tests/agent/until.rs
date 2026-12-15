@@ -11,8 +11,8 @@ use super::{Host, HostSpec, advanced_state, settled_as, state};
 /// The QuakeC the conditions wait on: each entity's think comes 0.3 seconds after it spawns,
 /// so the condition first holds some frames into an `advance`. `pain` hurts the player every
 /// quarter second, `doom` kills it, `ender` writes the game's `svc_intermission`
-/// (`$intermission`), `changer` loads the floor again, `vanish` removes itself and `flipper`
-/// sets its `frame` to 3.
+/// (`$intermission`), `changer` loads the floor again, `vanish` removes itself, `flipper`
+/// sets its `frame` to 3 and `speaker` centre-prints to the player.
 macro_rules! until_setup {
     ($intermission:literal) => {
         concat!(
@@ -43,6 +43,9 @@ void() vanish_think = { remove(self); };
 void() vanish = { self.think = vanish_think; self.nextthink = time + 0.3; };
 void() flipper_think = { self.frame = 3; };
 void() flipper = { self.think = flipper_think; self.nextthink = time + 0.3; };
+void(entity client, string s) centerprint = #73;
+void() speaker_think = { centerprint(the_player, \"A rocket should fit\"); };
+void() speaker = { self.think = speaker_think; self.nextthink = time + 0.3; };
 void() monster_thing = {
     self.solid = 2;
     self.health = 30;
@@ -215,6 +218,23 @@ fn an_advance_ends_when_the_player_dies() {
         // Dead from the start, a second advance runs its frames.
         let (rest, _) = host.call("advance", &json!({ "frames": 10 }));
         assert_eq!(rest["end"], "done", "{name}: {rest}");
+    }
+}
+
+// spec AGPLAY-2.12: a centre print is in the digest's heard once, in the first digest after the
+// client read it, and not in the next, in Quake, QuakeWorld and Hexen II
+#[test]
+fn a_centre_print_is_heard_once() {
+    for (name, spec) in GAMES {
+        let mut host = settled_as(spec);
+        let quiet = state(&mut host);
+        assert_eq!(quiet["heard"], json!([]), "{name}: {quiet}");
+        spawned(&mut host, "speaker", [0.0; 3]);
+        let heard = advanced_state(&mut host, 72);
+        let line = json!({ "shown": "centre", "text": "A rocket should fit" });
+        assert_eq!(heard["heard"], json!([line]), "{name}: {heard}");
+        let again = state(&mut host);
+        assert_eq!(again["heard"], json!([]), "{name}: {again}");
     }
 }
 
@@ -440,7 +460,12 @@ fn a_checkpoint_of_another_level_loads_it_first() {
         host.call("console", &json!({ "command": "map floor2" }));
         let loaded = advanced_state(&mut host, 72);
         assert_eq!(loaded["level"]["map"], "floor2", "{name}: {loaded}");
-        let (restored, _) = host.call("restore", &json!({ "name": "floor" }));
+        let (mut restored, _) = host.call("restore", &json!({ "name": "floor" }));
+        // What was heard depends on when each digest was asked for, not on the game.
+        let mut at_checkpoint = at_checkpoint;
+        for digest in [&mut restored, &mut at_checkpoint] {
+            digest.as_object_mut().unwrap().remove("heard");
+        }
         assert_eq!(restored, at_checkpoint, "{name}");
         assert_eq!(host.world.game.world().map(), "floor", "{name}");
         let after = advanced_state(&mut host, 10);

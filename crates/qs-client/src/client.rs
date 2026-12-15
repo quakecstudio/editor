@@ -666,6 +666,67 @@ pub enum SoundRef {
     Name(&'static str),
 }
 
+/// How many of the last lines the player read [`Client::heard_since`] keeps (AGPLAY-2.12).
+pub const HEARD_KEPT: usize = 32;
+
+/// Where a line the player read was shown (AGPLAY-2.12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// Printed to the console and its notify lines (`svc_print`).
+    Console,
+    /// Centred on the screen (`svc_centerprint`, the finale's text).
+    Centre,
+}
+
+impl Shown {
+    /// Its name, as the digest gives it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Console => "console",
+            Self::Centre => "centre",
+        }
+    }
+}
+
+/// A line the player read: where it was shown and its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeardLine {
+    /// Where it was shown.
+    pub shown: Shown,
+    /// Its text as the message held it.
+    pub text: Vec<u8>,
+}
+
+/// The last [`HEARD_KEPT`] lines the player read, and how many it has read in all.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Heard {
+    lines: std::collections::VecDeque<HeardLine>,
+    read: u64,
+}
+
+impl Heard {
+    pub(crate) fn read(&mut self, shown: Shown, text: &[u8]) {
+        if text.is_empty() {
+            return;
+        }
+        if self.lines.len() >= HEARD_KEPT {
+            self.lines.pop_front();
+        }
+        self.lines.push_back(HeardLine {
+            shown,
+            text: text.to_vec(),
+        });
+        self.read = self.read.saturating_add(1);
+    }
+
+    pub(crate) fn since(&self, since: u64) -> (Vec<&HeardLine>, u64) {
+        let new = usize::try_from(self.read.saturating_sub(since)).unwrap_or(usize::MAX);
+        let skip = self.lines.len().saturating_sub(new);
+        (self.lines.iter().skip(skip).collect(), self.read)
+    }
+}
+
 /// What a message told the client that someone else acts on.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -1049,6 +1110,8 @@ pub struct Client {
     forwardmove: f32,
     /// The centre print (HUD-3).
     center: CenterPrint,
+    /// The last lines printed to the console or centred on the screen (AGPLAY-2.12).
+    heard: Heard,
     /// The 2D layout the host draws in (REND-13.10).
     layout: Layout,
     /// `+showscores` (HUD-1.1).
@@ -1145,6 +1208,7 @@ impl Client {
             gravity: PART_GRAVITY,
             forwardmove: 0.0,
             center: CenterPrint::default(),
+            heard: Heard::default(),
             layout: Layout::GlQuake,
             showscores: Scores::Hidden,
             showteamscores: Scores::Hidden,
@@ -1685,6 +1749,14 @@ impl Client {
         self.view.damage_read()
     }
 
+    /// The lines printed to the console or centred on the screen after the first `since` the
+    /// client has read, of the last [`HEARD_KEPT`], and how many it has read in all
+    /// (AGPLAY-2.12).
+    #[must_use]
+    pub fn heard_since(&self, since: u64) -> (Vec<&HeardLine>, u64) {
+        self.heard.since(since)
+    }
+
     /// `cl.stats`.
     #[must_use]
     pub const fn stats(&self) -> &[i32; CLIENT_MAX_STATS] {
@@ -2004,9 +2076,14 @@ impl Client {
         }
         self.update_palette();
         for event in events.iter() {
-            if let Event::CenterPrint(text) = event {
-                self.center
-                    .set(text, self.time, self.screen_settings.centertime);
+            match event {
+                Event::CenterPrint(text) => {
+                    self.center
+                        .set(text, self.time, self.screen_settings.centertime);
+                    self.heard.read(Shown::Centre, text);
+                }
+                Event::Print(text) => self.heard.read(Shown::Console, text),
+                _ => {}
             }
         }
         // `SCR_CheckDrawCenterString`: "`scr_centertime_off -= host_frametime;`" (HUD-3.2).

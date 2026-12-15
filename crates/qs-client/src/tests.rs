@@ -4436,3 +4436,38 @@ fn a_string_stops_at_a_nul_a_255_the_end_or_2047_bytes() {
     assert_eq!(r.byte(), i32::from(b'x'));
     assert_eq!(r.byte(), 0);
 }
+
+// spec AGPLAY-2.12: the lines read after the first `since` are given, oldest first, of the last
+// HEARD_KEPT, an empty one not kept; a count past what was read gives none, and the oldest go once more are read
+#[test]
+fn the_lines_heard_since_a_count() {
+    use crate::client::Heard;
+    use crate::{HEARD_KEPT, Shown};
+    let mut heard = Heard::default();
+    assert_eq!(heard.since(0), (Vec::new(), 0));
+    heard.read(Shown::Console, b"");
+    assert_eq!(heard.since(0), (Vec::new(), 0), "an empty line is no line");
+    heard.read(Shown::Console, b"one");
+    heard.read(Shown::Centre, b"two");
+    let (lines, read) = heard.since(1);
+    assert_eq!(read, 2);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(
+        (lines[0].shown, lines[0].text.as_slice()),
+        (Shown::Centre, b"two".as_slice())
+    );
+    assert!(heard.since(2).0.is_empty());
+    assert!(heard.since(9).0.is_empty());
+    for n in 0..HEARD_KEPT {
+        heard.read(Shown::Console, n.to_string().as_bytes());
+    }
+    let total = u64::try_from(HEARD_KEPT).unwrap() + 2;
+    let (lines, read) = heard.since(0);
+    assert_eq!(read, total);
+    assert_eq!(lines.len(), HEARD_KEPT);
+    assert_eq!(lines[0].text, b"0");
+    assert_eq!(
+        heard.since(total - 1).0[0].text,
+        (HEARD_KEPT - 1).to_string().as_bytes()
+    );
+}

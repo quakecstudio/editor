@@ -168,6 +168,18 @@
         null
       ]
     },
+    "heard": {
+      "description": "The lines the player's client read since the last digest, oldest first (AGPLAY-2.12)",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "shown": { "enum": ["console", "centre"] },
+          "text": { "type": "string" }
+        },
+        "required": ["shown", "text"]
+      }
+    },
     "entities": {
       "description": "The entities the client was last sent near the player that the player could see, nearest first (AGPLAY-2.6, AGPLAY-2.9)",
       "type": "array",

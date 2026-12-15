@@ -187,10 +187,20 @@ from the server what the client does not hold, so an agent's reading agrees with
   `self.solid = SOLID_BSP; self.model = string_null;` ("Creates a invisible wall"); it blocks
   the player, and the player sees what stands behind it.
 
+- **AGPLAY-2.12** The digest of AGPLAY-2.5 to AGPLAY-2.11 has `heard`: the lines the player's
+  client read since the last digest given, oldest first, of the last `AGPLAY_HEARD_KEPT` it
+  read, an empty one not counted: each with `shown`, `console` for a `svc_print` and `centre`
+  for a `svc_centerprint` or the finale's text (HUD-3), and its `text` with each byte's top bit
+  cleared. A player reads a
+  hint, a locked door's "You need the gold key" or a secret's message on the screen; an agent
+  reads them here. A digest that is only `level` and `player` (AGPLAY-2.3) gives no lines, and
+  they are given by the next that does.
+
 ### Constants
 
 | Name | Value | Source |
 | --- | --- | --- |
+| `AGPLAY_HEARD_KEPT` | 32 | this design: more lines than a few frames print, and few enough that an agent away for long reads the last of them |
 | `AGPLAY_RADIUS` | 1024 | this design: the rooms around the player, so the list stays short; `radius` asks for more or less |
 | `AGPLAY_CORNER_IN` | 1 | this design: a box's corner on the face of a wall or a floor is moved off it, so the line to it does not end in the wall |
 | `AGPLAY_SIGHT_THROUGH` | 8 | this design: a wall seen through is rare and a row of them rarer; the limit keeps a sight line's traces few |

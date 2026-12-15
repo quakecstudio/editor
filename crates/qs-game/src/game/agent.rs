@@ -105,6 +105,8 @@ pub(crate) struct AgentPlay {
     /// Where walks were stuck since one last arrived at an edict, and the way each was going,
     /// which routes go round (AGPLAY-4.8).
     avoided: Vec<go_to::Stuck>,
+    /// How many lines the player's client had read when a digest last gave them (AGPLAY-2.12).
+    heard: u64,
 }
 
 /// Whether the buttons a walk held are let go yet (AGPLAY-4.10): a walk that ends in a frame
