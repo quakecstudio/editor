@@ -1750,7 +1750,9 @@ impl<'a> Ground<'a> {
             return false;
         }
         let ahead = [step[0] / length, step[1] / length];
-        let z = self.surface(at) - FINE - WAIST;
+        // The highest a swimmer is waist deep: `waterlevel` 2 holds while the middle of its box,
+        // `WAIST` above its origin, is under the surface (PHYS-8.4).
+        let z = self.surface(at) - WAIST;
         let mut pressed = [at[0], at[1], z];
         let mut swum = 0.0;
         while swum < PACE {
