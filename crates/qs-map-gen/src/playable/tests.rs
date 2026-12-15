@@ -238,6 +238,48 @@ fn a_door_rising_into_a_wall_is_walked_through() {
     assert_eq!(found.exit, ExitReach::Reached);
 }
 
+// No spec statement: L-77, bars 64 deep and 80 high between two walls that rise into the open
+// space over them carry a player on them up, but one under them in the gap walks on: the route
+// east goes along the floor through the gap, never up over the bars' top
+#[test]
+fn bars_rising_into_open_space_are_walked_through() {
+    let wall = vec![
+        cuboid([0.0, -WIDE, 0.0], [64.0, -32.0, HIGH]),
+        cuboid([0.0, 32.0, 0.0], [64.0, WIDE, HIGH]),
+    ];
+    let mut door = entity(
+        "func_door",
+        &[],
+        vec![cuboid([0.0, -32.0, 0.0], [64.0, 32.0, 80.0])],
+    );
+    door.set(b"angle", b"-1").unwrap();
+    let map = Room {
+        world: wall,
+        entities: vec![door],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let start = ground.spawns()[0];
+    let graph = ground.graph(&[start]).unwrap();
+    let route = graph
+        .route(
+            graph.nearest(start).unwrap(),
+            graph.nearest([300.0, 0.0, 24.0]).unwrap(),
+        )
+        .unwrap();
+    let highest = route
+        .points()
+        .iter()
+        .map(|point| point[2])
+        .fold(f32::MIN, f32::max);
+    let points = route.points();
+    assert!(highest < 64.0, "{points:?}");
+    assert!(points.last().unwrap()[0] >= 288.0, "{points:?}");
+}
+
 // No spec statement: L-77, a door with a targetname opens once something fires it: a
 // trigger_once the player walks into, through a trigger_relay (triggers.qc)
 #[test]

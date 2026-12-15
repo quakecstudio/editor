@@ -523,7 +523,26 @@ struct Lift {
     depth: f32,
 }
 
+/// What a lift is built from, which says whether a player at its bottom can only be carried
+/// up or may walk on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Bears {
+    /// A `func_plat`: whoever stands on it at its bottom is taken up at once.
+    Plat,
+    /// A `func_door` that moves up or down, with depth: the place under it is its doorway too.
+    Door,
+}
+
 impl Lift {
+    /// What it is built from: a plat has no depth, a door has its height.
+    fn bears(&self) -> Bears {
+        if self.depth > 0.0 {
+            Bears::Door
+        } else {
+            Bears::Plat
+        }
+    }
+
     /// Whether a player's middle at `at` is over the lift.
     fn holds(&self, at: [f32; 3]) -> bool {
         (self.min[0]..=self.max[0]).contains(&at[0]) && (self.min[1]..=self.max[1]).contains(&at[1])
@@ -1940,6 +1959,19 @@ impl<'a> Ground<'a> {
         wall && open
     }
 
+    /// Where a lift of `bears` carries a player at its bottom at `at` holding `held`, if one
+    /// does: to its top, once whatever opens it has, where the player's box fits.
+    fn carried_up(&self, held: Held, at: [f32; 3], bears: Bears) -> Option<[f32; 3]> {
+        self.lifts.iter().find_map(|lift| {
+            let up = [at[0], at[1], lift.top + FEET];
+            (lift.bears() == bears
+                && lift.at_bottom(at)
+                && lift.opener.is_none_or(|opener| held.has(opener))
+                && !self.blocked(held, up))
+            .then_some(up)
+        })
+    }
+
     /// The lift whose top `at` stands on, if any.
     fn riding(&self, at: [f32; 3]) -> Option<&Lift> {
         self.lifts.iter().find(|lift| lift.at_top(at))
@@ -2004,18 +2036,16 @@ impl<'a> Ground<'a> {
                     next.extend(self.paced(held, at, [dx, dy], CLIMB));
                 }
             }
-        } else if let Some(up) = self.lifts.iter().find_map(|lift| {
-            let up = [at[0], at[1], lift.top + FEET];
-            (lift.at_bottom(at)
-                && lift.opener.is_none_or(|opener| held.has(opener))
-                && !self.blocked(held, up))
-            .then_some(up)
-        }) {
-            // On a lift at its bottom: it takes the player up at once (`plat_center_touch`),
-            // so the player is taken to be carried up, and not to walk off it while it rises;
-            // a door in a doorway, whose top is in the wall over it, carries no one.
+        } else if let Some(up) = self.carried_up(held, at, Bears::Plat) {
+            // On a plat at its bottom: it takes the player up at once (`plat_center_touch`),
+            // so the player is taken to be carried up, and not to walk off it while it rises.
             next.push(Landing::still(up));
         } else {
+            // On a door that moves up or down, at its lower top, the player is carried up as by
+            // a plat once it opens; but the door is taken as open where it passes, so the player
+            // may as well stand under it, in its doorway, and walk on. A door in a doorway,
+            // whose top is in the wall over it, carries no one.
+            next.extend(self.carried_up(held, at, Bears::Door).map(Landing::still));
             // The paces that land beside the player at about its height.
             let mut level_steps: Vec<[f32; 2]> = Vec::new();
             for step in flat {
