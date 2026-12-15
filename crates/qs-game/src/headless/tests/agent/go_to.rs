@@ -467,7 +467,7 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 // spec AGPLAY-1.11: the walk's answer is pending from when it is asked until it is answered
 // spec AGPLAY-4.7: no move reaches the game with jump held while FL_JUMPRELEASED is clear
-// spec AGPLAY-4.9, AGPLAY-4.3, AGPLAY-4.5: the player walks the bots' route to a far point
+// spec AGPLAY-4.9, AGPLAY-4.16, AGPLAY-4.5: the player walks the bots' route to a far point
 // across a gap it jumps, a pool it swims and a lift it waits on and rides, holding its own
 // buttons, and the walk is answered `arrived` with the frames, the time and the digest, the
 // game paused, in Quake, QuakeWorld and Hexen II
@@ -724,6 +724,23 @@ fn a_walk_ends_once_the_player_lands() {
     }
 }
 
+// spec AGPLAY-4.16: a player swimming in the pool, 31 above the graph's place under the water,
+// dives to it, holding `movedown`, rather than taking it from where it swims, in each game
+#[test]
+fn a_walk_dives_to_a_place_under_water() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let swimming = json!({ "origin": [576.0, 64.0, -30.0], "angles": [0, 0, 0] });
+        host.call("player/spawn_at", &swimming);
+        host.call("advance", &json!({ "frames": SENDS }));
+        let (ended, _) = walked(&mut host, &json!({ "point": [576.0, 64.0, -61.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let z = ended["state"]["origin"][2].as_f64().unwrap();
+        assert!(z < -43.0, "{game:?}: it stayed up at {z}: {ended}");
+    }
+}
+
 // spec AGPLAY-4.15: a player falling into the pit walks from where it lands, the pit's
 // bottom, so a walk back to the start, which no route leads out of the pit to, has none, though
 // the start's floor is nearer the player as it falls than the pit's bottom, in each game
@@ -950,7 +967,7 @@ fn a_walk_waiting_for_its_graph_follows_the_level() {
     }
 }
 
-// spec AGPLAY-4.3, AGPLAY-4.10: a walk that ends before its first frame, at the place already,
+// spec AGPLAY-4.16, AGPLAY-4.10: a walk that ends before its first frame, at the place already,
 // runs no frame and lets go the buttons held before it, in each game
 #[test]
 fn a_walk_at_its_place_already_runs_no_frame() {

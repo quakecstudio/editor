@@ -178,7 +178,7 @@ impl Goal {
     }
 }
 
-/// A walk's route and what it goes to (AGPLAY-4.3, AGPLAY-4.10).
+/// A walk's route and what it goes to (AGPLAY-4.16, AGPLAY-4.10).
 #[derive(Clone, Debug)]
 pub(super) struct Walking {
     route: Walk,
@@ -509,7 +509,7 @@ impl Game {
                 .as_ref()
                 .map(|me| Walking::new(me.origin, route.points().to_vec(), routing.to)),
         });
-        // AGPLAY-4.3: the first stride is made before the first frame; a walk that ends there,
+        // AGPLAY-4.16: the first stride is made before the first frame; a walk that ends there,
         // as at the place already, ends after no frame.
         match self.with_progs(|game, progs| game.walk_frame(progs, client, 0, 1)) {
             Ok(Some(end)) => self.end_advance(end),
@@ -531,7 +531,7 @@ impl Game {
         self.agent.waiting.push(Waiting::Advance { id, ended });
     }
 
-    /// After a frame of the walk the client has read (AGPLAY-4.3, AGPLAY-4.10): how it ended,
+    /// After a frame of the walk the client has read (AGPLAY-4.16, AGPLAY-4.10): how it ended,
     /// or `None` with the next stride made, its buttons held and the view turned; `ran` of
     /// `asked` frames have run.
     pub(super) fn walk_frame(
@@ -661,7 +661,7 @@ impl Game {
     }
 
     /// The buttons the walk holds for its next stride, the view turned to face its place
-    /// (AGPLAY-4.3).
+    /// (AGPLAY-4.16).
     fn stride(&mut self, progs: &Progs<'_>) -> BTreeSet<PlayerButton> {
         let mut held = BTreeSet::new();
         let bodies = self.world.bodies(progs);

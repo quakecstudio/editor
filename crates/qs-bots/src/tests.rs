@@ -845,6 +845,30 @@ fn a_bot_lets_go_of_its_jump_between_leaps() {
     );
 }
 
+// spec BOT-4.8: waist deep in water, a place 19 below is not come to but dived to, and one 18
+// below is; out of the water a place 48 below is come to
+#[test]
+fn a_swimmer_dives_to_a_place_below() {
+    let wet = Body {
+        waterlevel: 2.0,
+        ..body(2, [0.0, 0.0, 24.0])
+    };
+    let mut deep = Walk::new(vec![[0.0, 0.0, 5.0]]);
+    deep.advance(&wet);
+    assert!(!deep.is_done(), "19 below is not come to waist deep");
+    let swim = match deep.stride(&wet) {
+        Some(Stride::Run { swim, .. }) => Some(swim),
+        Some(Stride::Wait) | None => None,
+    };
+    assert_eq!(swim, Some(Swim::Down));
+    let mut near = Walk::new(vec![[0.0, 0.0, 6.0]]);
+    near.advance(&wet);
+    assert!(near.is_done(), "18 below is come to waist deep");
+    let mut dry = Walk::new(vec![[0.0, 0.0, -24.0]]);
+    dry.advance(&body(2, [0.0, 0.0, 24.0]));
+    assert!(dry.is_done(), "48 below is come to out of the water");
+}
+
 // spec BOT-4.8: waist deep in water, a bot under a place more than 48 above it swims up toward
 // it, not waiting as on a lift, facing along the move to it from the place before
 #[test]

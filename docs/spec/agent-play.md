@@ -314,7 +314,7 @@ checkpoint keeps the whole game to go back to.
   registry, for the CLI and MCP: each takes the `name`, sends its bridge command and answers its
   answer; with no game running each is refused as every game command is (its precondition).
 - **AGPLAY-3.10** An `advance` whose conditions hold on none of its frames (AGPLAY-3.2), one
-  with no `until`, and a walk (AGPLAY-4.3) end on the frame after which the player stops
+  with no `until`, and a walk (AGPLAY-4.16) end on the frame after which the player stops
   playing: the digest's `player` (AGPLAY-2.3) is `dead`, `intermission` or `finale` when it was
   `alive` after the frame before. The `end` is `death` for `dead` and `level_end` for the other
   two, as the conditions of those names are called (AGPLAY-3.3); the frame is counted, with no
@@ -355,14 +355,8 @@ through each game's own client and networking; it never moves the player itself.
   frame). It pauses a running game as `advance` does (AGPLAY-1.5).
 - **AGPLAY-4.2** **Withdrawn** 2026-12-14: an edict's place had to be within reach of its
   middle, so a wide door had none; replaced by AGPLAY-4.9.
-- **AGPLAY-4.3** Each frame of the walk is a frame of an `advance` (AGPLAY-1.5): once the player's
-  client has read it (AGPLAY-3.7), the walk takes the places of its route the player has come
-  to and makes its stride toward the next as a bot does (BOT-4.8): it turns the player's view to
-  face the place, level (AGPLAY-1.3), and holds `forward` and `speed`, `jump` for a ledge or a
-  gap, `moveup` waist deep in water below the place, and nothing while it waits on a lift going
-  up; every other button is let go (AGPLAY-1.2). The first stride is made as the walk starts,
-  before its first frame; a walk that would end then (AGPLAY-4.10), at its place already or a foe
-  in sight, ends after no frame.
+- **AGPLAY-4.3** **Withdrawn** 2026-12-15: it named only `moveup` in water, though a walk
+  dives to a place below it; replaced by AGPLAY-4.16.
 - **AGPLAY-4.4** **Withdrawn** 2026-12-14: a walk to a solid edict arrived only at the graph's
   place nearest it, which can be inside it; replaced by AGPLAY-4.10.
 - **AGPLAY-4.5** `go_to` is answered once the walk ends with the frames run, the `end`, the
@@ -452,6 +446,14 @@ through each game's own client and networking; it never moves the player itself.
   origin, through `AGPLAY_LANDING_DEPTH` units, passing through the player and meeting the
   world, a brush model or another edict, finds the floor below the bottom of its box. With no
   floor met, or a trace that fails, it starts from where the player stands, as on the ground.
+- **AGPLAY-4.16** Each frame of the walk is a frame of an `advance` (AGPLAY-1.5): once the player's
+  client has read it (AGPLAY-3.7), the walk takes the places of its route the player has come
+  to and makes its stride toward the next as a bot does (BOT-4.8): it turns the player's view to
+  face the place, level (AGPLAY-1.3), and holds `forward` and `speed`, `jump` for a ledge or a
+  gap, `moveup` waist deep in water below the place and `movedown` waist deep above it, and nothing while it waits on a lift going
+  up; every other button is let go (AGPLAY-1.2). The first stride is made as the walk starts,
+  before its first frame; a walk that would end then (AGPLAY-4.10), at its place already or a foe
+  in sight, ends after no frame.
 
 ### Constants
 

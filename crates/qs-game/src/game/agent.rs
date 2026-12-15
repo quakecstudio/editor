@@ -44,7 +44,7 @@ pub(crate) enum AdvanceEnd {
 
 /// An `advance` running: its request, the frames it asked for, those run and those its
 /// conditions were checked after, the conditions (AGPLAY-3.1), and for a `go_to` the walk
-/// (AGPLAY-4.3).
+/// (AGPLAY-4.16).
 #[derive(Clone, Debug)]
 pub(crate) struct Advance {
     id: Id,
@@ -276,7 +276,7 @@ impl Game {
         self.report_console();
     }
 
-    /// `held` held from now on and every other button let go (AGPLAY-1.2, AGPLAY-4.3).
+    /// `held` held from now on and every other button let go (AGPLAY-1.2, AGPLAY-4.16).
     fn hold(&mut self, progs: &qc_progs::Progs<'_>, held: &BTreeSet<PlayerButton>) {
         let lines = self.hold_lines(held);
         self.run_lines(progs, lines);
@@ -558,7 +558,7 @@ impl Game {
         let ended = self
             .with_progs(|game, progs| {
                 if walks {
-                    // AGPLAY-4.3, AGPLAY-4.10.
+                    // AGPLAY-4.16, AGPLAY-4.10.
                     game.walk_frame(progs, side.client(), ran, asked)
                 } else {
                     let stopped = game.stopped_playing(side.client());

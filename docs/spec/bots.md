@@ -155,8 +155,9 @@ opens them.
   QuakeWorld's `JumpButton` not while it was held the command before (QW-10.7), so a jump held
   from one leap into the next is no jump.
 - **BOT-4.8** A bot walks its route a place at a time: it moves toward the next place of its
-  route, and takes the one after once it is within 24 units of it across and at most 48 below it
-  or 18, a step, above it. It jumps when the next place is more than 18 and at most 48 above it
+  route, and takes the one after once it is within 24 units of it across and at most 48 below it,
+  18 waist deep (`waterlevel` 2) or deeper, or 18, a step, above it, so a swimmer dives to a place
+  under it rather than taking it from the surface. It jumps when the next place is more than 18 and at most 48 above it
   and within 64 across. When the move to the next place from the place before is more than 40
   across, a leap over a gap, it jumps once within 24 of the place before, across along the move,
   or past it; there, on the ground within 18 of the height of the place before, with no jump held
