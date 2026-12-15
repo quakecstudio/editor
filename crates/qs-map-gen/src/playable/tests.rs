@@ -555,6 +555,40 @@ fn a_plat_that_waits_is_a_floor() {
     assert_eq!(found.traps, Vec::new());
 }
 
+/// The room with a shaft 200 deep across it from x -64 to 64, the floor east of it a ledge 96
+/// high, and in the shaft a plat that reaches the ledge's height, with no `targetname`, so it
+/// waits at its bottom: a `height` of `height` down, 12 under the west floor when 108.
+fn shaft_plat(height: &str) -> ExitReach {
+    let bottom = -HIGH;
+    let floor = vec![
+        cuboid([-LONG, -WIDE, bottom], [-64.0, WIDE, 0.0]),
+        cuboid([64.0, -WIDE, bottom], [LONG, WIDE, 96.0]),
+        cuboid([-64.0, -WIDE, bottom], [64.0, WIDE, -200.0]),
+    ];
+    let plat = entity(
+        "func_plat",
+        &[("height", height)],
+        vec![cuboid([-64.0, -WIDE, -200.0], [64.0, WIDE, 96.0])],
+    );
+    Room {
+        floor,
+        entities: vec![plat],
+        ..Room::default()
+    }
+    .checked(Moves::Player)
+    .unwrap()
+    .exit
+}
+
+// spec BOT-2.4: a fall over a plat lands on it at its bottom, where it waits (plats.qc:
+// setorigin (self, self.pos2)), and not in its shaft, and its edge bears the player there
+#[test]
+fn a_plat_at_its_bottom_is_stepped_onto_and_ridden() {
+    assert_eq!(shaft_plat("108"), ExitReach::Reached);
+    // Its bottom 200 down, on the floor of its shaft, it is reached only by falling there.
+    assert_eq!(shaft_plat("296"), ExitReach::Reached);
+}
+
 /// The room with stairs of ten steps of 8 from x -320, each 32 deep, under a ceiling 80 above
 /// each step: room for a step of 8 at a step's edge, under the one before, and not for a whole
 /// climb of 18; and the floor past them at the stairs' top.

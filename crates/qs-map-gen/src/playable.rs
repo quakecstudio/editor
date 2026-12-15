@@ -1641,9 +1641,38 @@ impl<'a> Ground<'a> {
             && trace.fraction >= 1.0
     }
 
-    /// Where the box at `[x, y, z]` comes to rest falling from there: on a floor, or at the
-    /// first height in a liquid it falls into, since a swimmer is then held up.
-    fn rest(&self, held: Held, [x, y, mut z]: [f32; 3]) -> [f32; 3] {
+    /// Where the box at `[x, y, z]` comes to rest falling from there: on a floor, on a plat at
+    /// its bottom, or at the first height in a liquid it falls into, since a swimmer is then
+    /// held up.
+    fn rest(&self, held: Held, at: [f32; 3]) -> [f32; 3] {
+        let below = self.rest_in_world(held, at);
+        let [x, y, z] = at;
+        self.plats_down(held, at)
+            .map(|lift| lift.bottom + FEET)
+            .filter(|&on| (below[2]..=z + FINE).contains(&on))
+            .max_by(f32::total_cmp)
+            .map_or(below, |on| [x, y, on])
+    }
+
+    /// The plats that stand at their bottom under a player at `at` holding `held`: a plat waits
+    /// there (`plats.qc`: `setorigin (self, self.pos2)`), and goes back there after a ride
+    /// (`plat_hit_top`), once one waiting at its top has been fired; a door, a lift with depth,
+    /// is open where it passes.
+    fn plats_down(&self, held: Held, at: [f32; 3]) -> impl Iterator<Item = &Lift> {
+        self.lifts.iter().filter(move |lift| {
+            lift.depth == 0.0 && lift.holds(at) && lift.opener.is_none_or(|opener| held.has(opener))
+        })
+    }
+
+    /// Whether a player at `at` holding `held` stands on a plat at its bottom.
+    fn on_plat_down(&self, held: Held, at: [f32; 3]) -> bool {
+        self.plats_down(held, at)
+            .any(|lift| (at[2] - (lift.bottom + FEET)).abs() < FINE)
+    }
+
+    /// Where the box at `[x, y, z]` comes to rest falling from there through the world and its
+    /// doors: on a floor, or at the first height in a liquid it falls into.
+    fn rest_in_world(&self, held: Held, [x, y, mut z]: [f32; 3]) -> [f32; 3] {
         // A pace at a time, then finely: a floor in the player's hull is at least its height
         // thick, so a pace does not step over one.
         while !self.blocked(held, [x, y, z - PACE]) && !self.swimming([x, y, z - PACE]) {
@@ -1714,8 +1743,9 @@ impl<'a> Ground<'a> {
     /// where it does not slip off a ledge (`Ground::slips_toward`); else it falls from a pace that way and stands where that
     /// lands when it slips no further; `None` when it does.
     fn footing(&self, held: Held, landing: Landing) -> Option<Landing> {
-        // A lift at its top bears a player at its edge as the ground beside it does.
-        if self.riding(landing.at).is_some() {
+        // A lift at its top, or a plat at its bottom, bears a player at its edge as the ground
+        // beside it does.
+        if self.riding(landing.at).is_some() || self.on_plat_down(held, landing.at) {
             return Some(landing);
         }
         let Some([dx, dy]) = self.slips_toward(held, landing.at) else {
