@@ -9,7 +9,7 @@
 //! ```
 //!
 //! `cargo xtask agent-play` builds and runs it. The codebase is copied into the project folder
-//! (the codebase is only read), given a `quakec.toml` when it has none, opened in the workbench
+//! (the codebase is only read), given a `quakec.toml` of its own, opened in the workbench
 //! and played on the game root's data, headless in this process. The script explores what the
 //! player sees until a level loads after it with the player alive; it prints how the level ended
 //! and fails when the player died, nothing was left to explore or the moves ran out.
@@ -162,29 +162,29 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Copies the codebase into the project folder, with a project file, and plays the level.
+/// Copies the codebase into the project folder, with a project file of the options' game,
+/// dialect, source and add-on in place of any it has, and plays the level.
 fn played(args: &Args) -> Result<Finished, String> {
     let project = &args.project;
     if project.exists() {
         fs::remove_dir_all(project).map_err(|e| format!("{}: {e}", project.display()))?;
     }
     copy_tree(&args.codebase, project)?;
+    // The codebase's own project file, when it has one, may name other modules and games.
     let file = project.join(PROJECT_FILE);
-    if !file.exists() {
-        let base = args
-            .base
-            .as_ref()
-            .map_or_else(String::new, |base| format!("base = \"{base}\"\n"));
-        let text = format!(
-            "[project]\nname = \"agent-play\"\ngame = \"{}\"\ndialect = \"{}\"\n{base}\n\
-             [[module]]\nkind = \"ssqc\"\nsrc = \"{}\"\n{}",
-            args.game.name(),
-            qc_project::Dialect::from(args.dialect).as_str(),
-            args.src,
-            args.game.options()
-        );
-        fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
-    }
+    let base = args
+        .base
+        .as_ref()
+        .map_or_else(String::new, |base| format!("base = \"{base}\"\n"));
+    let text = format!(
+        "[project]\nname = \"agent-play\"\ngame = \"{}\"\ndialect = \"{}\"\n{base}\n\
+         [[module]]\nkind = \"ssqc\"\nsrc = \"{}\"\n{}",
+        args.game.name(),
+        qc_project::Dialect::from(args.dialect).as_str(),
+        args.src,
+        args.game.options()
+    );
+    fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
     let (game, hexen2_game) = match args.game {
         Game::Hexen2 => (None, Some(args.game_root.clone())),
         Game::Quake | Game::QuakeWorld => (Some(args.game_root.clone()), None),
