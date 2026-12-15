@@ -160,7 +160,7 @@ fn a_client_initializes_and_then_hears_events() {
     let (mut bridge, client) = pair();
     bridge.event("console/line", json!({ "text": "before", "level": "info" }));
     client.send(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                 "params": { "protocolVersion": "1.0", "client": { "name": "t" } } }));
+                 "params": { "protocolVersion": "2.0", "client": { "name": "t" } } }));
     settle(&mut bridge);
     let answer = client.receive();
     assert_eq!(answer["id"], 1);
@@ -250,7 +250,7 @@ fn initialize_waits_for_the_players_client_to_sign_on() {
     assert_eq!(Signon::of(&stopped, &signing), Signon::Done);
     let (mut initialized, client) = pair();
     client.send(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                 "params": { "protocolVersion": "1.0", "client": { "name": "t" } } }));
+                 "params": { "protocolVersion": "2.0", "client": { "name": "t" } } }));
     settle(&mut initialized);
     assert!(!initialized.holds(Signon::Going), "only initialize waits");
 }
@@ -363,7 +363,7 @@ fn a_quake_world_model_not_found_stops_the_host_as_quakes() {
     );
     let (mut initialized, ide) = pair();
     ide.send(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                 "params": { "protocolVersion": "1.0", "client": { "name": "t" } } }));
+                 "params": { "protocolVersion": "2.0", "client": { "name": "t" } } }));
     settle(&mut initialized);
     assert!(initialized.serve(&mut game, &client).unwrap());
 }
@@ -376,7 +376,7 @@ fn state_is_sent_once_the_client_has_read() {
     let mut client = Client::new(qs_client::MissionPacks::Standard);
     let (mut bridge, ide) = pair();
     ide.send(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                 "params": { "protocolVersion": "1.8", "client": { "name": "t" } } }));
+                 "params": { "protocolVersion": "2.0", "client": { "name": "t" } } }));
     bridge.handle_next(&mut game);
     assert_eq!(ide.receive()["id"], 1);
     ide.send(&json!({ "jsonrpc": "2.0", "id": 2, "method": "state", "params": { "radius": 64 } }));
