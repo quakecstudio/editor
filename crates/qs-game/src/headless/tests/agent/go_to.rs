@@ -6,6 +6,7 @@
 use qc_progs::Game as GameKind;
 use qs_bridge::{Answer, ErrorCode, Host as _, Id, check_schema};
 use qs_bsp::BspFormat;
+use qs_map::geometry::plane;
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_map_gen::playable::{JUMP, QW_JUMP};
 use serde_json::{Value, json};
@@ -473,6 +474,57 @@ fn beamed() -> MapFile {
         cuboid([west, -wide, bottom], [-192.0, wide, 0.0]),
         cuboid([192.0, -wide, bottom], [east, wide, 0.0]),
         cuboid([-192.0, -24.0, bottom], [192.0, 24.0, 0.0]),
+    ];
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file
+}
+
+/// How far a ramp of [`ramped`] rises along x for each unit across.
+const RAMP_SLOPE: f32 = 0.5;
+/// Where the ramp of [`ramped`] ends, at x, and its top and the plateau past it begin.
+const RAMP_END: f32 = 384.0;
+
+/// A room with a ramp 128 wide, y -64 to 64, rising [`RAMP_SLOPE`] a unit from the floor at x 0
+/// to a plateau 192 high from x 384 to the east wall, and the player's start west of it: each
+/// pace up the ramp climbs less than a step, and a place 40 ahead more than one.
+fn ramped() -> MapFile {
+    let (west, east, wide, high, wall) = (-512.0, 640.0, 256.0, 320.0, 16.0);
+    let top = f64::from(RAMP_END * RAMP_SLOPE);
+    let block = cuboid([0.0, -64.0, 0.0], [f64::from(RAMP_END), 64.0, top]);
+    let slant = plane([
+        [0.0, 0.0, 0.0],
+        [f64::from(RAMP_END), 0.0, top],
+        [0.0, 64.0, 0.0],
+    ])
+    .unwrap();
+    let (one, other) = block.split(slant, &surface("rock")).unwrap();
+    // The part under the slant: none of its corners over the ramp's foot is above the floor.
+    let ramp = [one, other]
+        .into_iter()
+        .flatten()
+        .find(|part| !part.vertices().iter().any(|v| v[0] < 1.0 && v[2] > 1.0))
+        .unwrap();
+    let brushes = vec![
+        cuboid(
+            [west - wall, -wide - wall, -wall],
+            [east + wall, wide + wall, 0.0],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, high],
+            [east + wall, wide + wall, high + wall],
+        ),
+        cuboid([west - wall, -wide - wall, 0.0], [west, wide + wall, high]),
+        cuboid([east, -wide - wall, 0.0], [east + wall, wide + wall, high]),
+        cuboid([west, -wide - wall, 0.0], [east, -wide, high]),
+        cuboid([west, wide, 0.0], [east, wide + wall, high]),
+        ramp,
+        cuboid([f64::from(RAMP_END), -64.0, 0.0], [east, 64.0, top]),
     ];
     let mut file = MapFile::new();
     file.push_entity(entity("worldspawn", &[], brushes));
@@ -1179,6 +1231,31 @@ fn a_narrow_beam_is_walked_along_its_line() {
             .fold(f32::INFINITY, f32::min);
         assert!(lowest > -40.0, "{game:?}: it fell off the beam: {ended}");
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
+// spec BOT-4.8: a walker jumps for a ledge only where the graph's move climbs more than a step:
+// up a ramp, where a place ahead is more than a step above it, it runs on the slope, in each game
+#[test]
+fn a_ramp_is_run_up_not_jumped() {
+    // How far above the slope a runner's origin rises at most, over the FEET it stands at, while
+    // it is over the slope; past the top, its speed carries it up off the plateau a moment, as
+    // the engine moves a runner off a slope, jump or none.
+    const OVER_THE_SLOPE: f32 = 16.0;
+    // Half the player's box across: it stands on the slope under the front of its box.
+    const HALF: f32 = 16.0;
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "ramped", &ramped());
+        let (ended, origins) = walked(&mut host, &json!({ "point": [560.0, 0.0, 216.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        for ([x, _, z], _) in origins.into_iter().filter(|([x, _, _], _)| *x < RAMP_END) {
+            let slope = (x + HALF).clamp(0.0, RAMP_END) * RAMP_SLOPE + 24.0;
+            assert!(
+                z <= slope + OVER_THE_SLOPE,
+                "{game:?}: {z} over {slope} at x {x}"
+            );
+        }
     }
 }
 

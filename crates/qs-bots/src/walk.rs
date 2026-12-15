@@ -269,12 +269,17 @@ impl Walk {
         if up > JUMP_HEIGHT && across <= REACHED_ACROSS && !swimming {
             return Some(Stride::Wait);
         }
-        let ledge = up > STEP && up <= JUMP_HEIGHT && across <= JUMP_NEAR;
         let before = self
             .next
             .checked_sub(1)
             .and_then(|before| self.route.get(before))
             .copied();
+        // A ledge is a move of the graph that climbs more than a step: up a slope, where each
+        // move climbs less, a place ahead is more than a step above the walker and no ledge.
+        let ledge = before.is_none_or(|from| point[2] - from[2] > STEP)
+            && up > STEP
+            && up <= JUMP_HEIGHT
+            && across <= JUMP_NEAR;
         // A gap the graph leapt is jumped from its near side, at a run (BOT-4.8).
         let gap = before
             .filter(|&from| apart(from, point).0 > GAP)
