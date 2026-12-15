@@ -40,6 +40,14 @@ void() PlayerPostThink = {
     if (trace_ent.takedamage)
         self.struck = self.struck + 1;
 };
+void() ghost = {
+    self.solid = 2;
+    self.health = 30;
+    self.takedamage = 1;
+    self.flags = 32;
+    setsize(self, '-16 -16 -24', '16 16 32');
+    setorigin(self, self.origin);
+};
 void() mark = {
     self.solid = 2;
     self.takedamage = 1;
@@ -424,6 +432,8 @@ fn the_foes_in_sight_are_named() {
         }
         let near = spawned(&mut host, "monster_thing", [-128.0, 64.0, 24.0]);
         let far = spawned(&mut host, "monster_thing", [256.0, 0.0, 24.0]);
+        // AGPLAY-5.5: in sight once the client has been sent them.
+        advanced_state(&mut host, SENDS);
         let closed = state(&mut host, None);
         assert_eq!(foes(&closed), json!([near]), "{:?}: {closed}", spec.game);
         advanced_state(&mut host, 216);
@@ -456,6 +466,33 @@ fn the_foes_in_sight_are_named() {
     }
 }
 
+// spec AGPLAY-5.5, AGPLAY-4.10: a monster with no model, which the client is never sent, is no
+// foe in sight, though a bot's sight line reaches it, while one with a model beside it is, in
+// each game
+#[test]
+fn a_foe_the_client_was_not_sent_is_not_in_sight() {
+    for spec in GAMES {
+        let game = spec.game;
+        let mut host = in_rooms(spec);
+        if game == GameKind::QuakeWorld {
+            host.call("console", &json!({ "command": "deathmatch 0" }));
+            host.call("console", &json!({ "command": "map rooms" }));
+            advanced_state(&mut host, 72);
+        }
+        let ghost = spawned(&mut host, "ghost", [-128.0, -64.0, 24.0]);
+        let seen = spawned(&mut host, "monster_thing", [-128.0, 64.0, 24.0]);
+        advanced_state(&mut host, SENDS);
+        let digest = state(&mut host, None);
+        let foes: Vec<Value> = digest["view"]["foes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|foe| foe["edict"].clone())
+            .collect();
+        assert_eq!(foes, [json!(seen)], "{game:?}: {ghost} is not sent");
+    }
+}
+
 // spec AGPLAY-5.6: a foe in sight has a clear shot from the player's gun, 16 above its origin,
 // until a ledge rises between the gun's line and the eye's, which the player still sees over,
 // in each game
@@ -469,6 +506,7 @@ fn a_foe_seen_over_a_ledge_is_out_of_the_guns_reach() {
             advanced_state(&mut host, 72);
         }
         let foe = spawned(&mut host, "monster_thing", [-128.0, 0.0, 24.0]);
+        advanced_state(&mut host, SENDS);
         let shot = |host: &mut Host| -> Value {
             let digest = state(host, None);
             let foes = digest["view"]["foes"].as_array().unwrap().clone();

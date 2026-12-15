@@ -796,8 +796,8 @@ impl<C: HasPreview + 'static> Command<C> for GameGoTo {
         the bots take, holding the player's own buttons: it runs, jumps gaps and ledges, swims \
         and waits on lifts, for at most the frames given, and pauses the game first. The walk \
         stops at the first of: the player died (death) or the level's end showed (level_end), \
-        a level loaded (level_change), damage taken (damage), a foe in \
-        sight (foe), the place reached or the edict touched (arrived), no progress in two seconds \
+        a level loaded (level_change), damage taken (damage), a foe the state has not \
+        listed coming into sight (foe), the place reached or the edict touched (arrived), no progress in two seconds \
         (stuck), or every frame run (done); with no route it runs no frame (no_route). The \
         next walks' routes go round the door or wall a walk was stuck on, the way it was going, \
         until a walk to an edict arrives, a level loads or a checkpoint is restored. An edict \

@@ -214,7 +214,7 @@ impl Game {
             | PlayerStatus::Intermission
             | PlayerStatus::Finale => {}
         }
-        let view = self.view(progs, radius);
+        let view = self.view(progs, client, radius);
         let reading = client.reading();
         let player = |name: &str| self.world.edict_field(progs, CLIENT_EDICT, name);
         let origin = vector(player("origin").as_ref());
@@ -295,16 +295,7 @@ impl Game {
         let gun = [origin[0], origin[1], origin[2] + GUN_HEIGHT];
         let mut near: Vec<(f32, SentEntity, [[f32; 3]; 2])> = Vec::new();
         for sent in sent.into_iter().filter(|sent| sent.number != CLIENT_EDICT) {
-            let field =
-                |name: &str| vector(self.world.edict_field(progs, sent.number, name).as_ref());
-            // The model's own size, not `absmin` and `absmax`, which Hexen II widens round a
-            // brush model to hold it however it turns (AGPLAY-2.10).
-            let (min, max) = match (field("origin"), field("mins"), field("maxs")) {
-                (Some([x, y, z]), Some([a, b, c]), Some([d, e, f])) => {
-                    ([x + a, y + b, z + c], [x + d, y + e, z + f])
-                }
-                _ => (sent.origin, sent.origin),
-            };
+            let (min, max) = self.sight_box(progs, &sent);
             let away = box_distance(origin, min, max);
             if f64::from(away) <= radius && self.sees(progs, eye, sent.number, (min, max)) {
                 near.push((away, sent, [min, max]));
@@ -346,6 +337,36 @@ impl Game {
                 Value::Object(entity)
             })
             .collect()
+    }
+
+    /// The box of an entity the client was sent, which the player sees and the digest measures
+    /// (AGPLAY-2.10): the model's own size, not `absmin` and `absmax`, which Hexen II widens round
+    /// a brush model to hold it however it turns; the point where it was sent without one.
+    fn sight_box(&self, progs: &Progs<'_>, sent: &SentEntity) -> ([f32; 3], [f32; 3]) {
+        let field = |name: &str| vector(self.world.edict_field(progs, sent.number, name).as_ref());
+        match (field("origin"), field("mins"), field("maxs")) {
+            (Some([x, y, z]), Some([a, b, c]), Some([d, e, f])) => {
+                ([x + a, y + b, z + c], [x + d, y + e, z + f])
+            }
+            _ => (sent.origin, sent.origin),
+        }
+    }
+
+    /// Whether the player, its eye at `eye`, sees edict `number` by looking round (AGPLAY-2.9):
+    /// the client was sent it and a sight line reaches its box.
+    pub(super) fn player_sees(
+        &mut self,
+        progs: &Progs<'_>,
+        client: &Client,
+        eye: [f32; 3],
+        number: usize,
+    ) -> bool {
+        let sent = client.sent_entities();
+        let Some(sent) = sent.iter().find(|sent| sent.number == number) else {
+            return false;
+        };
+        let bounds = self.sight_box(progs, sent);
+        self.sees(progs, eye, number, bounds)
     }
 
     /// Whether a line from `eye` to the middle of edict `number`'s box from `min` to `max`, or

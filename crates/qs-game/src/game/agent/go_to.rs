@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use qc_progs::Progs;
 use qc_vm::convert::float_to_int;
-use qs_bots::{Leap, Mode, Progress, Stride, Swim, Wading, Walk, standing};
+use qs_bots::{Leap, Progress, Stride, Swim, Wading, Walk, standing};
 use qs_bridge::{
     self as bridge, ErrorCode, Id, MOST_ADVANCE_FRAMES, PlayerButton, RpcError, ViewTurn,
 };
@@ -507,11 +507,16 @@ impl Game {
         }
         let bodies = self.world.bodies(progs);
         let me = bodies.iter().find(|body| body.number == CLIENT_EDICT)?;
-        let mode = Mode::of(&self.world);
-        let seen = mode.foes_seen(&mut self.world, progs, me, &bodies);
+        let seen = self.foes_in_sight(progs, client, me, &bodies);
+        let listed = &self.agent.listed;
         let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
         match seen {
             Ok(seen) => {
+                // AGPLAY-4.10: a foe a digest has listed is known, however often it comes back.
+                let seen = seen
+                    .into_iter()
+                    .filter(|foe| !listed.contains(foe))
+                    .collect();
                 if walking.came_into_sight(seen) {
                     return Some(WalkEnd::Foe);
                 }

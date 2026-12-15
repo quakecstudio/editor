@@ -674,6 +674,25 @@ fn a_walk_ends_on_the_first_of_its_ends() {
     }
 }
 
+// spec AGPLAY-4.10: a foe a digest has listed ends no walk as it comes back into sight: the
+// monster in the pit ends the first walk and is listed in its answer, and once the player is
+// back at the start, where the floor hides it, the next walk past it goes on, in each game
+#[test]
+fn a_foe_listed_before_ends_no_walk_as_it_comes_back() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let foe = spawned(&mut host, "monster_thing", PIT);
+        let (first, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(first["end"], "foe", "{game:?}: {first}");
+        assert_eq!(first["state"]["view"]["foes"][0]["edict"], foe, "{game:?}");
+        let (back, _) = walked(&mut host, &json!({ "point": [-448.0, 0.0, 24.0] }));
+        assert_eq!(back["end"], "arrived", "{game:?}: {back}");
+        let (again, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(again["end"], "arrived", "{game:?}: {again}");
+    }
+}
+
 // spec AGPLAY-3.10: a walk ends with `death` when the player dies with no damage sent, and
 // with `level_end` when the level's end shows, the player having walked on toward the far point
 // until then, in each game
@@ -724,6 +743,8 @@ fn a_foe_in_sight_at_the_start_does_not_end_a_walk() {
     for spec in COURSES {
         let mut host = on_course(spec);
         let foe = spawned(&mut host, "monster_thing", [224.0, 0.0, 24.0]);
+        // AGPLAY-5.5: in sight once the client has been sent it.
+        host.call("advance", &json!({ "frames": SENDS }));
         let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
         let foes = &ended["state"]["view"]["foes"];
         assert_eq!(foes[0]["edict"], foe, "{:?}: {ended}", spec.game);
@@ -757,6 +778,7 @@ fn a_walk_says_how_long_its_route_was_and_how_near_it_got() {
         assert!(number("left") < 64.0, "{game:?}: {ended}");
         let mut host = on_course(spec);
         spawned(&mut host, "monster_thing", [224.0, 0.0, 24.0]);
+        host.call("advance", &json!({ "frames": SENDS }));
         let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
         assert_eq!(ended["end"], "stuck", "{game:?}: {ended}");
         assert!(

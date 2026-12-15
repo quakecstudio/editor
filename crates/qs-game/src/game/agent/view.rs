@@ -12,7 +12,8 @@ use qc_builtins::math::anglemod;
 use qc_progs::Progs;
 use qs_bots::{Graph, Mode};
 use qs_bsp::{Bsp, BspFormat, BspLoader};
-use qs_sim::{CLIENT_EDICT, World};
+use qs_client::Client;
+use qs_sim::{Body, CLIENT_EDICT, World, WorldError};
 use serde_json::{Value, json};
 
 use super::super::Game;
@@ -372,6 +373,26 @@ fn mean(points: &[[f32; 3]]) -> Option<[f32; 3]> {
 }
 
 impl Game {
+    /// The foes the player sees (AGPLAY-5.5): those a bot in its place would see (BOT-3.2) that
+    /// the player also sees by looking round (AGPLAY-2.9), so `foes` lists none `entities` does
+    /// not, and a walk ends on no foe the player cannot see.
+    pub(super) fn foes_in_sight(
+        &mut self,
+        progs: &Progs<'_>,
+        client: &Client,
+        me: &Body,
+        bodies: &[Body],
+    ) -> Result<Vec<usize>, WorldError> {
+        let seen = Mode::of(&self.world).foes_seen(&mut self.world, progs, me, bodies)?;
+        let [x, y, z] = me.origin;
+        let [a, b, c] = me.view_ofs;
+        let eye = [x + a, y + b, z + c];
+        Ok(seen
+            .into_iter()
+            .filter(|&foe| self.player_sees(progs, client, eye, foe))
+            .collect())
+    }
+
     /// How the player's gun, edict `me` firing from `gun`, is laid on edict `target`, the
     /// middle of whose box is `middle`: whether a shot reaches it (AGPLAY-5.6), and the pitch and
     /// yaw a `turn` `to` sets that point the gun nearest its middle once a move carries them
@@ -418,7 +439,7 @@ impl Game {
     /// The view of the digest within `radius` (AGPLAY-5.1): `null` while the graph is made or
     /// when the map gives none, the sights made of the graph the first time they are asked for,
     /// and the foes in sight (AGPLAY-5.5).
-    pub(super) fn view(&mut self, progs: &Progs<'_>, radius: f64) -> Value {
+    pub(super) fn view(&mut self, progs: &Progs<'_>, client: &Client, radius: f64) -> Value {
         if self.bot_graph.is_some() {
             return Value::Null;
         }
@@ -434,8 +455,8 @@ impl Game {
         let bodies = self.world.bodies(progs);
         let mut foes: Vec<Value> = Vec::new();
         if let Some(me) = bodies.iter().find(|body| body.number == CLIENT_EDICT) {
-            let seen = Mode::of(&self.world)
-                .foes_seen(&mut self.world, progs, me, &bodies)
+            let seen = self
+                .foes_in_sight(progs, client, me, &bodies)
                 .unwrap_or_else(|error| {
                     tracing::warn!(%error, "the player's sight was not traced");
                     Vec::new()

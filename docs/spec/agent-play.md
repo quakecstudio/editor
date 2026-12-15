@@ -407,17 +407,18 @@ through each game's own client and networking; it never moves the player itself.
   `no_route`.
 - **AGPLAY-4.10** The walk ends, after a frame's read, on the first of these that holds, in this
   order: a level was loaded (`level_change`); the player's client read a `svc_damage` (`damage`,
-  AGPLAY-3.3); a foe comes into the player's sight, as a bot's sight sees one (BOT-3.2): a
-  monster in coop or single player, another player in deathmatch, alive, within 2048 units and
-  90 degrees of where the player looks, and the line from the player's eye to the middle of its
-  box clear, that was not in sight after the frame before, or before the first frame (`foe`), so
-  a foe already in sight, however far, does not stop a walk away from it; every place of the route was come to, or the player's box touches the box of the
-  edict gone to (`arrived`); the player moved less than 32 units in the last two seconds
-  (`stuck`, BOT-4.1); every frame asked for ran (`done`). A frame that stops ends it as
-  `advance` ends (`error`, `breakpoint`, `no_level`, AGPLAY-1.6). Every button is let go as it
-  ends; when it ends in a frame stopped at a statement, or under a load a stop in a spawn
-  function holds, they are let go once that has ended, before any other `input` is held, so the
-  console runs nothing in the middle of a frame.
+  AGPLAY-3.3); a foe comes into the player's sight, as `foes` lists one (AGPLAY-5.5): a monster in
+  coop or single player, another player in deathmatch, alive, within 2048 units and 90 degrees of
+  where the player looks, and the line from the player's eye to the middle of its box clear, that
+  the player sees by looking round (AGPLAY-2.9), that no digest has listed on the level
+  (AGPLAY-4.13), that was not in sight after the frame before, or before the first frame (`foe`),
+  so a foe already in sight, however far, does not stop a walk away from it; every place of the
+  route was come to, or the player's box touches the box of the edict gone to (`arrived`); the
+  player moved less than 32 units in the last two seconds (`stuck`, BOT-4.1); every frame asked
+  for ran (`done`). A frame that stops ends it as `advance` ends (`error`, `breakpoint`,
+  `no_level`, AGPLAY-1.6). Every button is let go as it ends; when it ends in a frame stopped at a
+  statement, or under a load a stop in a spawn function holds, they are let go once that has
+  ended, before any other `input` is held, so the console runs nothing in the middle of a frame.
 - **AGPLAY-4.11** `go_to` takes `wading`, `through` (the default, when it is absent or null) or
   `dry`; another value is refused with `-32602` (invalid params) before any frame. A dry route
   makes no move onto a place that hurts a player standing there (BOT-2.4: slime or lava), so a
@@ -487,7 +488,9 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
 - **AGPLAY-5.5** `foes` lists, in edict order, the foes the player sees as a walk sees one
   (AGPLAY-4.10, BOT-3.2): a monster in coop or single player, another player in deathmatch,
   alive, within 2048 units and 90 degrees of where the player looks, and the line from its eye
-  to the middle of the foe's box clear. Each has its `edict`, `classname`, `health`, the
+  to the middle of the foe's box clear, that the player also sees by looking round
+  (AGPLAY-2.9): its client was sent it and a sight line reaches its box. So `foes` lists no foe
+  that `entities` would not list within its radius. Each has its `edict`, `classname`, `health`, the
   `middle` of its box in the world (`absmin` to `absmax`) and its `distance`, from the player's
   origin to the nearest point of that box, whatever the digest's radius; so the `foe` that ended
   a walk is named and found, as far off as it is seen.
