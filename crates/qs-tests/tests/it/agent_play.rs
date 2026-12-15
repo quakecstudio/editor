@@ -24,7 +24,7 @@ use qc_progs::{Definitions, Game as GameKind};
 use qc_types::Etype;
 use qs_bsp::BspFormat;
 use qs_map_gen::{Classes, Request, Roster, Size};
-use qs_play_test::{Explorer, Play};
+use qs_play_test::{Explorer, Play, Rules};
 use qs_vfs::testing::hexen2_registered_paks;
 use qs_wad::write::WadBuilder;
 use qs_workbench::{CONSOLE, PLAY, PreviewConfig};
@@ -559,7 +559,7 @@ fn plays_to_the_exit(played: Played, seed: u64) {
             play.call(CONSOLE, json!({ "command": command })).unwrap();
         }
     }
-    let finished = Explorer::new(MOST_MOVES).play(&mut play);
+    let finished = Explorer::new(MOST_MOVES, Rules::Single).play(&mut play);
     assert!(
         finished.is_ok(),
         "{:?} seed {seed}: {}",

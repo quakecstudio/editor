@@ -5,7 +5,7 @@
 //! ```text
 //! cargo run --release -p qs-play-test --example agent_play -- <game root> <codebase>
 //!     [--map <name>] [--game quake|quakeworld|hexen2] [--dialect <dialect>] [--src <progs.src>]
-//!     [--base <add-on>] [--project <folder>]
+//!     [--base <add-on>] [--deathmatch <bots>] [--project <folder>]
 //! ```
 //!
 //! `cargo xtask agent-play` builds and runs it. The codebase is copied into the project folder
@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
-use qs_play_test::{Explorer, Finished, Play};
+use qs_play_test::{Explorer, Finished, Play, Rules};
 use qs_workbench::{CONSOLE, PLAY, PreviewConfig};
 use serde_json::json;
 
@@ -32,6 +32,8 @@ use serde_json::json;
 const PROJECT_FILE: &str = "quakec.toml";
 /// The most commands the script sends before it gives up: far more than a first level takes.
 const MOST_MOVES: usize = 4000;
+/// The frag limit a deathmatch is played to.
+const FRAG_LIMIT: u32 = 10;
 
 /// The game a level is played in.
 #[derive(clap::ValueEnum, Clone, Copy, Debug)]
@@ -50,6 +52,25 @@ impl Game {
             Self::Quake => "quake",
             Self::QuakeWorld => "quakeworld",
             Self::Hexen2 => "hexen2",
+        }
+    }
+
+    /// The console commands that start a deathmatch on `map` with `bots` bots, to
+    /// [`FRAG_LIMIT`]: QuakeWorld's server has the slots for them (`maxclients`); Quake's and
+    /// Hexen II's need `-listen` given to the engine, which the example does not give.
+    fn deathmatch(self, map: &str, bots: u8) -> Result<Vec<String>, String> {
+        match self {
+            Self::QuakeWorld => Ok([
+                "deathmatch 1".to_owned(),
+                format!("fraglimit {FRAG_LIMIT}"),
+                format!("map {map}"),
+            ]
+            .into_iter()
+            .chain((0..bots).map(|_| "addbot".to_owned()))
+            .collect()),
+            Self::Quake | Self::Hexen2 => {
+                Err("a deathmatch is played here in QuakeWorld alone".to_owned())
+            }
         }
     }
 
@@ -115,6 +136,10 @@ struct Args {
     /// `hipnotic`, `rogue` or a mod's own folder.
     #[arg(long)]
     base: Option<String>,
+    /// Plays a deathmatch with this many bots to the frag limit, rather than the level to its
+    /// exit.
+    #[arg(long)]
+    deathmatch: Option<u8>,
     /// The folder the codebase is copied into and played from; emptied first.
     #[arg(long, default_value = "target/agent-play")]
     project: PathBuf,
@@ -174,11 +199,15 @@ fn played(args: &Args) -> Result<Finished, String> {
     let mut play = Play::open(project, config).map_err(|e| e.to_string())?;
     play.call(PLAY, json!({ "map": args.map }))
         .map_err(|e| e.to_string())?;
-    for command in args.game.single_player(&args.map) {
+    let (commands, rules) = match args.deathmatch {
+        Some(bots) => (args.game.deathmatch(&args.map, bots)?, Rules::Deathmatch),
+        None => (args.game.single_player(&args.map), Rules::Single),
+    };
+    for command in commands {
         play.call(CONSOLE, json!({ "command": command }))
             .map_err(|e| e.to_string())?;
     }
-    Explorer::new(MOST_MOVES)
+    Explorer::new(MOST_MOVES, rules)
         .play(&mut play)
         .map_err(|e| e.to_string())
 }

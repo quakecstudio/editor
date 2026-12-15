@@ -22,7 +22,7 @@ use qs_commands::{CommandError, RegisterError};
 use qs_workbench::WorkbenchError;
 use serde_json::Value;
 
-pub use explorer::{Explorer, Finished};
+pub use explorer::{Explorer, Finished, Rules};
 pub use host::{Play, PlayContext};
 
 /// Why a play test did not finish its level.
