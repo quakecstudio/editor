@@ -810,7 +810,7 @@ fn a_bot_walks_jumps_waits_and_swims_along_its_route() {
 #[test]
 fn a_bot_runs_along_its_strides_heading() {
     let me = body(2, [0.0, 0.0, 24.0]);
-    let bodies = [me.clone()];
+    let bodies = [me];
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
     mind.follow(vec![[200.0, 0.0, 24.0]], 0.0);
     let cmds: Vec<UserCmd> = (0..5)
