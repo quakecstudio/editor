@@ -218,16 +218,22 @@ impl Walk {
 
     /// Takes the places of the route `me` has come to (BOT-4.8): within [`REACHED_ACROSS`]
     /// across, and no more than a step above where it stands nor [`REACHED_HEIGHT`] below, or
-    /// a step below waist deep, where a swimmer dives to a place under it.
+    /// a step below waist deep, where a swimmer dives to a place under it. Out of the water and
+    /// off the ground, no place above it: a jump for a ledge has come to it only once over it.
     pub fn advance(&mut self, me: &Body) {
         let below = if me.waterlevel >= WAIST_DEEP {
             STEP
         } else {
             REACHED_HEIGHT
         };
+        let above = if has_flag(me, FL_ONGROUND) || me.waterlevel > 0.0 {
+            STEP
+        } else {
+            0.0
+        };
         while let Some(point) = self.next_place() {
             let (across, up) = apart(standing(me), point);
-            if across <= REACHED_ACROSS && (-below..=STEP).contains(&up) {
+            if across <= REACHED_ACROSS && (-below..=above).contains(&up) {
                 self.next = self.next.saturating_add(1);
             } else {
                 break;

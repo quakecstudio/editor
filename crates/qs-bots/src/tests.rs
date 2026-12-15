@@ -897,6 +897,37 @@ fn a_swimmer_dives_to_a_place_below() {
     assert!(dry.is_done(), "48 below is come to out of the water");
 }
 
+// spec BOT-4.8: out of the water and off the ground, a place above the bot is not come to, as
+// a jump for a ledge short of its top; level with it, or on the ground a step under it, it is
+#[test]
+fn a_ledge_is_come_to_only_from_over_it() {
+    let route = vec![[0.0, 0.0, 24.0], [16.0, 0.0, 62.0], [16.0, -64.0, 70.0]];
+    let aloft = |z: f32| Body {
+        flags: CLIENT,
+        ..body(2, [4.0, 0.0, z])
+    };
+    let mut rising = Walk::new(route.clone());
+    rising.advance(&aloft(50.0));
+    assert_eq!(
+        rising.next_place(),
+        Some([16.0, 0.0, 62.0]),
+        "12 under it, aloft"
+    );
+    rising.advance(&aloft(62.0));
+    assert_eq!(
+        rising.next_place(),
+        Some([16.0, -64.0, 70.0]),
+        "level with it"
+    );
+    let mut grounded = Walk::new(route);
+    grounded.advance(&body(2, [4.0, 0.0, 50.0]));
+    assert_eq!(
+        grounded.next_place(),
+        Some([16.0, -64.0, 70.0]),
+        "a step under it on the ground"
+    );
+}
+
 // spec BOT-4.8: waist deep in water, a bot under a place more than 48 above it swims up toward
 // it, not waiting as on a lift, facing along the move to it from the place before
 #[test]

@@ -176,7 +176,8 @@ opens them.
 - **BOT-4.8** A bot walks its route a place at a time: it moves toward the next place of its route,
   and takes the one after once it is within 24 units of it across and at most 48 below it, 18 waist
   deep (`waterlevel` 2) or deeper, or 18, a step, above it, so a swimmer dives to a place under it
-  rather than taking it from the surface. It jumps when the next place is more than 18 and at most
+  rather than taking it from the surface; out of water and off the ground, not above it, so a jump
+  for a ledge comes to the ledge's place only once over it. It jumps when the next place is more than 18 and at most
   48 above it and within 64 across, and the move to it from the place before, if any, climbs more
   than 18: up a slope, where each move climbs less, it runs. When the move to the next place from the place before is more
   than 40 across, a leap over a gap, it jumps once at the place before, across along the move, or
