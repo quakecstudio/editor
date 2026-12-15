@@ -284,6 +284,7 @@ impl Game {
                 let middle = [(x + a) / 2.0, (y + b) / 2.0, (z + c) / 2.0];
                 entity.insert("middle".to_owned(), json!(middle));
                 entity.insert("model".to_owned(), json!(client.model_name(sent.model)));
+                entity.insert("frame".to_owned(), json!(sent.frame));
                 entity.insert("distance".to_owned(), json!(away));
                 Value::Object(entity)
             })

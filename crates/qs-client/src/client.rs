@@ -217,6 +217,9 @@ pub struct SentEntity {
     pub origin: [f32; 3],
     /// Its model ([`Client::model_name`]).
     pub model: ModelIndex,
+    /// The frame it is drawn with: a brush model's 1 is its alternate textures, as a pressed
+    /// button's (AGPLAY-2.13).
+    pub frame: i32,
 }
 
 /// Which intermission `cl.intermission` shows (AGPLAY-2.3).
@@ -1446,6 +1449,7 @@ impl Client {
                     number,
                     origin: entity.msg_origins[0],
                     model: ModelIndex::new(entity.model),
+                    frame: entity.frame,
                 })
                 .collect(),
         }

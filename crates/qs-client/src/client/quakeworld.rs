@@ -599,11 +599,13 @@ impl QuakeWorld {
                 number,
                 origin: state.origin,
                 model: ModelIndex::new(state.modelindex),
+                frame: state.frame,
             });
         let entities = frame.packet_entities.iter().map(|state| SentEntity {
             number: state.number,
             origin: state.origin,
             model: ModelIndex::new(state.modelindex),
+            frame: state.frame,
         });
         players.chain(entities).collect()
     }

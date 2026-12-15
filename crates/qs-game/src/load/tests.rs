@@ -18,7 +18,7 @@ use qs_bsp::{BSP_LIT_MAGIC, BSP_LIT_VERSION, ConsolePrint, LitChoice, PathId, en
 
 use qs_mdl::mdl::MdlRules;
 
-use super::{Describer, EntSearch, GameMusic, is_external_brush_model};
+use super::{Describer, EntSearch, GameMusic, LocFile, is_external_brush_model};
 use crate::args::{Args, engine_style};
 use crate::audio::{MusicFiles, MusicPlace, RootMusic};
 
@@ -842,4 +842,23 @@ fn a_hexen2_host_refuses_a_second_game_folder() {
         said.contains("Hexen II takes one -game folder, not portals and mine"),
         "{said}"
     );
+}
+
+// spec RRE-1.11: the line telling of keys with no text names how many, the first, the file, and
+// whether the file was found
+#[test]
+fn keys_with_no_text_are_told_of() {
+    let missing = LocFile::Missing.missing_keys_line(3, "$qc_need_gold_keycard");
+    for part in [
+        "3 ",
+        "$qc_need_gold_keycard",
+        RRE_LOC_FILE,
+        "no ",
+        "print as they are",
+    ] {
+        assert!(missing.contains(part), "{part}: {missing}");
+    }
+    let found = LocFile::Found.missing_keys_line(1, "$qc_x");
+    assert!(found.contains("have no text in"), "{found}");
+    assert!(!found.contains("was found"), "{found}");
 }

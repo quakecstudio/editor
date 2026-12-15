@@ -203,6 +203,10 @@
             "description": "The middle of its box, origin plus mins to origin plus maxs (AGPLAY-2.10)",
             "$ref": "#/$defs/vector"
           },
+          "frame": {
+            "description": "The frame the client draws it with; a brush model's 1 is its alternate textures (AGPLAY-2.13)",
+            "type": "integer"
+          },
           "model": {
             "type": [
               "string",
@@ -220,6 +224,7 @@
           "origin",
           "middle",
           "model",
+          "frame",
           "distance"
         ]
       }

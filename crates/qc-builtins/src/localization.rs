@@ -231,6 +231,26 @@ impl Localization {
         }
     }
 
+    /// The strings of a progs' string table `strings` that are keys this table has no text
+    /// for, in the order they are there: each a `$` and then letters, digits and underscores
+    /// only, as the rerelease's `$qc_` keys are, so a progs that prints no keys has none.
+    /// Implements RRE-1.11.
+    #[must_use]
+    pub fn missing_keys<'s>(&self, strings: &'s [u8]) -> Vec<&'s [u8]> {
+        strings
+            .split(|&byte| byte == 0)
+            .filter(|string| {
+                string.strip_prefix(b"$").is_some_and(|name| {
+                    !name.is_empty()
+                        && name
+                            .iter()
+                            .all(|&byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                })
+            })
+            .filter(|key| self.loc_get_raw_string(key).is_none())
+            .collect()
+    }
+
     /// `LOC_GetString (key)`: the value, or the key itself. Implements RRE-1.3.
     #[must_use]
     pub fn loc_get_string<'a>(&'a self, key: &'a [u8]) -> &'a [u8] {

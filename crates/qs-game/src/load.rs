@@ -737,6 +737,33 @@ fn start(entities: &[u8]) -> Option<Camera> {
     None
 }
 
+/// Whether the rerelease's localization file was found for a level (RRE-1.10, RRE-1.11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LocFile {
+    /// It was read.
+    Found,
+    /// None was found, so nothing is localized.
+    Missing,
+}
+
+impl LocFile {
+    /// The console line telling of `count` keys the progs prints with no text, `first` the first
+    /// of them (RRE-1.11).
+    fn missing_keys_line(self, count: usize, first: &str) -> String {
+        match self {
+            Self::Found => format!(
+                "{count} of the progs' localized strings, such as {first}, have no text in \
+                 {RRE_LOC_FILE}; they print as they are"
+            ),
+            Self::Missing => format!(
+                "{count} of the progs' strings, such as {first}, are localized strings, and no \
+                 {RRE_LOC_FILE} was found: they print as they are. The rerelease's own install \
+                 has the file"
+            ),
+        }
+    }
+}
+
 impl Args {
     /// The rerelease's strings (RRE-1.6): with `-kpf`, from the search path, else that archive
     /// (ADR-0008); without it, wherever QuakeSpasm's `LOC_LoadFile` finds them (RRE-1.10).
@@ -1319,9 +1346,21 @@ impl Args {
         };
         // H2-23.2: the status bar reads the same lines, `Host_GetString`'s.
         let bar_strings: Vec<Vec<u8>> = host_strings.lines().map(<[u8]>::to_vec).collect();
+        let found = match text {
+            Some(_) => LocFile::Found,
+            None => LocFile::Missing,
+        };
+        let localization = text.map_or_default(|text| Localization::loc_load_file(&text));
+        // RRE-1.11: a progs printing keys this localization has no text for is told of.
+        let missing = localization.missing_keys(progs.strings());
+        let untranslated = missing.first().map(|first| {
+            let line = found.missing_keys_line(missing.len(), &String::from_utf8_lossy(first));
+            tracing::warn!("{line}");
+            (ConsolePrint::Always, line)
+        });
         let options = LoadOptions {
             external_entities,
-            localization: text.map_or_default(|text| Localization::loc_load_file(&text)),
+            localization,
             host_strings,
             builtins,
             carried,
@@ -1472,6 +1511,9 @@ impl Args {
         game.set_map_bsp(bytes.clone());
         // INPUT-3.7: what the startup configuration printed, shown as the map starts.
         game.report_console();
+        if let Some(line) = untranslated {
+            game.console_print(line);
+        }
         // BSP-19.4: what `Mod_LoadEntities` printed, only while it looked for a `.ent`.
         if game
             .world()

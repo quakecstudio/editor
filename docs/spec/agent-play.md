@@ -196,6 +196,12 @@ from the server what the client does not hold, so an agent's reading agrees with
   reads them here. A digest that is only `level` and `player` (AGPLAY-2.3) gives no lines, and
   they are given by the next that does.
 
+- **AGPLAY-2.13** Each entity listed has `frame`, the frame its client was sent with it, which
+  it is drawn with. A brush model's frame 1 draws its alternate textures: id's `button_wait` sets
+  `self.frame = 1;` ("use alternate textures") as a button is pressed, and `button_return` sets
+  it back to 0 (`buttons.qc`), so an agent sees a shot or touched button light up as a player
+  does.
+
 ### Constants
 
 | Name | Value | Source |

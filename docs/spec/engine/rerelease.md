@@ -90,6 +90,13 @@ them up in `localization/loc_english.txt`, read from the game directory or from
   has no such member: "Couldn't load '<file>' from '<basedir>'", and nothing is localized.
   QuakeSpasm also tries the user directory (`host_parms->userdir`) after each; QuakeC Studio
   models no user directories (FS-5.4).
+- **RRE-1.11** QuakeC Studio's own addition, which QuakeSpasm does not make: as a level loads,
+  the progs' strings that are a `$` and then only letters, digits and underscores, as the
+  rerelease's `$qc_` keys are, and that the localization loaded (RRE-1.10) has no text for, are
+  counted; when there are any, the console prints, always, one line giving how many, the first
+  of them, and whether `localization/loc_english.txt` was found, and the log warns the same.
+  The rerelease's QuakeC run on an install without its file prints `$qc_need_gold_keycard` where
+  a player expects "You need the gold keycard", and the line tells the modder why.
 - **RRE-1.8** `COM_HashString` XORs each byte of the key as a `char`, `hash ^= *str++`, which
   x86 signs, so a byte from 0x80 up is XORed sign-extended (`0xFFFFFFE9` for 0xE9) before the
   multiply.

@@ -416,6 +416,33 @@ fn the_foes_in_sight_are_named() {
     }
 }
 
+// spec AGPLAY-2.13: each entity listed has the frame its client was sent: 0 as it spawned, and 1
+// once the server sets its frame to 1, as a pressed button's, in each game
+#[test]
+fn an_entity_is_listed_with_its_frame() {
+    for spec in GAMES {
+        let mut host = in_rooms(spec);
+        let near = spawned(&mut host, "monster_thing", [-128.0, 64.0, 24.0]);
+        let listed = |digest: &Value| {
+            digest["entities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entity| entity["edict"] == near)
+                .map(|entity| entity["frame"].clone())
+        };
+        let before = advanced_state(&mut host, 5);
+        assert_eq!(listed(&before), Some(json!(0)), "{:?}: {before}", spec.game);
+        let value = json!({ "type": "float", "value": 1.0 });
+        host.call(
+            "field/set",
+            &json!({ "edict": near, "field": "frame", "value": value }),
+        );
+        let after = advanced_state(&mut host, 5);
+        assert_eq!(listed(&after), Some(json!(1)), "{:?}: {after}", spec.game);
+    }
+}
+
 // spec AGPLAY-2.9: the entities listed are those the player's eye sees: the monster in the first
 // room and the closed door, not the monster behind the door, which the server sends the client
 // all the same, and that one too once the door is gone, in each game
