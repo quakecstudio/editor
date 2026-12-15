@@ -91,8 +91,9 @@ them up in `localization/loc_english.txt`, read from the game directory or from
   QuakeSpasm also tries the user directory (`host_parms->userdir`) after each; QuakeC Studio
   models no user directories (FS-5.4).
 - **RRE-1.11** QuakeC Studio's own addition, which QuakeSpasm does not make: as a level loads,
-  the progs' strings that are a `$` and then only letters, digits and underscores, as the
-  rerelease's `$qc_` keys are, and that the localization loaded (RRE-1.10) has no text for, are
+  the progs' strings that are a `$` and then an identifier, a letter or an underscore and then
+  only letters, digits and underscores, as the rerelease's `$qc_` keys are (not a price such as
+  `$5`), and that the localization loaded (RRE-1.10) has no text for, are
   counted; when there are any, the console prints, always, one line giving how many, the first
   of them, and whether `localization/loc_english.txt` was found, and the log warns the same.
   The rerelease's QuakeC run on an install without its file prints `$qc_need_gold_keycard` where

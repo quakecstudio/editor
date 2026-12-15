@@ -340,7 +340,6 @@ impl Graph {
     }
 }
 
-/// The nearer of two weighed places.
 /// The square of how far `point` is from `at`, a height apart counting `HEIGHT_WEIGHT` times
 /// (BOT-2.2).
 fn weighed_distance(point: [f32; 3], at: [f32; 3]) -> f32 {
@@ -352,6 +351,7 @@ fn weighed_distance(point: [f32; 3], at: [f32; 3]) -> f32 {
     dx * dx + dy * dy + dz * dz
 }
 
+/// The nearer of two weighed places.
 fn nearer(best: Option<(f32, u32)>, next: Option<(f32, u32)>) -> Option<(f32, u32)> {
     match (best, next) {
         (Some(b), Some(n)) if n.0 < b.0 => Some(n),

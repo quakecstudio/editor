@@ -263,7 +263,10 @@ impl Mind {
         // The move asked for is where it goes, from where it now looks (BOT-7.1): straight at
         // the foe it chases once it is close and level (BOT-6.4), else along its route.
         match chase.filter(|foe| graph.is_some() && is_close(me, foe)) {
-            Some(foe) => run_toward(me, yaw, foe.origin, &mut cmd),
+            Some(foe) => {
+                let [_, toward] = angles_to(me.origin, foe.origin);
+                run_along(yaw, toward, &mut cmd);
+            }
             None => self.steer(me, yaw, &mut cmd),
         }
         // Fire (BOT-5.3).
@@ -500,19 +503,19 @@ impl Mind {
         view.bodies.iter().find(|body| body.number == foe)
     }
 
-    /// The speeds, jump and swim of its move toward the next place of its route, from where it
-    /// looks at `yaw` (BOT-4.8, BOT-7.1).
+    /// The speeds, jump and swim of its stride toward the next place of its route, along the
+    /// stride's heading, from where it looks at `yaw` (BOT-4.8, BOT-7.1).
     fn steer(&mut self, me: &Body, yaw: f32, cmd: &mut UserCmd) {
         let Some(Stride::Run {
-            toward,
-            yaw: _,
+            toward: _,
+            yaw: heading,
             leap,
             swim,
         }) = self.walk.stride(me)
         else {
             return;
         };
-        run_toward(me, yaw, toward, cmd);
+        run_along(yaw, heading, cmd);
         match leap {
             Leap::Jump => cmd.buttons |= JUMP,
             Leap::Run => {}
@@ -532,11 +535,10 @@ fn is_close(me: &Body, foe: &Body) -> bool {
     across <= CLOSE_IN && up.abs() <= STEP
 }
 
-/// The forward and side speeds of a run from `me` toward `point`, from where it looks at `yaw`
-/// (BOT-7.1).
-fn run_toward(me: &Body, yaw: f32, point: [f32; 3], cmd: &mut UserCmd) {
-    let [_, toward] = angles_to(me.origin, point);
-    let off = angle_between(yaw, toward).to_radians();
+/// The forward and side speeds of a run along `heading`, from where it looks at `yaw`
+/// (BOT-7.1): its stride's heading along its route (BOT-4.8), or straight at a foe it chases.
+fn run_along(yaw: f32, heading: f32, cmd: &mut UserCmd) {
+    let off = angle_between(yaw, heading).to_radians();
     cmd.forward = RUN * off.cos();
     // `side` is to the right, a negative angle from the view.
     cmd.side = -RUN * off.sin();

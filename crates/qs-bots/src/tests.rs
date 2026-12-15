@@ -805,6 +805,21 @@ fn a_bot_walks_jumps_waits_and_swims_along_its_route() {
     );
 }
 
+// spec BOT-4.8: a bot still on the ground runs along its stride's heading, as an agent's walk
+// does: straight at its place for 4 strides, then 45 degrees aside
+#[test]
+fn a_bot_runs_along_its_strides_heading() {
+    let me = body(2, [0.0, 0.0, 24.0]);
+    let bodies = [me.clone()];
+    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+    mind.follow(vec![[200.0, 0.0, 24.0]], 0.0);
+    let cmds: Vec<UserCmd> = (0..5)
+        .map(|_| mind.decide(&view(&bodies[0], &bodies, &[], 0.0), None, &Weapons::id()))
+        .collect();
+    assert!(cmds[..4].iter().all(|cmd| cmd.side.abs() < 1.0), "{cmds:?}");
+    assert!(cmds[4].side.abs() > 200.0, "aside: {:?}", cmds[4]);
+}
+
 // spec BOT-4.7: the jump is pressed on the ground for one place and held in the air; it is let
 // go when the place changes, by coming to it or by a new route, and when the bot lands short
 #[test]

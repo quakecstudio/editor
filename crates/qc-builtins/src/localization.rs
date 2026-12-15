@@ -232,8 +232,9 @@ impl Localization {
     }
 
     /// The strings of a progs' string table `strings` that are keys this table has no text
-    /// for, in the order they are there: each a `$` and then letters, digits and underscores
-    /// only, as the rerelease's `$qc_` keys are, so a progs that prints no keys has none.
+    /// for, in the order they are there: each a `$` and then an identifier, a letter or an
+    /// underscore and then letters, digits and underscores only, as the rerelease's `$qc_` keys
+    /// are, so a progs that prints no keys, or only a price such as `$5`, has none.
     /// Implements RRE-1.11.
     #[must_use]
     pub fn missing_keys<'s>(&self, strings: &'s [u8]) -> Vec<&'s [u8]> {
@@ -241,7 +242,8 @@ impl Localization {
             .split(|&byte| byte == 0)
             .filter(|string| {
                 string.strip_prefix(b"$").is_some_and(|name| {
-                    !name.is_empty()
+                    name.first()
+                        .is_some_and(|&first| first.is_ascii_alphabetic() || first == b'_')
                         && name
                             .iter()
                             .all(|&byte| byte.is_ascii_alphanumeric() || byte == b'_')

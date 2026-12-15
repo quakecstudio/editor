@@ -307,11 +307,12 @@ fn rereview_an_empty_value_and_an_unclosed_quote() {
 }
 
 // spec RRE-1.11: the progs' strings that are keys with no text are found in order: a `$` and
-// an identifier, not a `$` alone, a price or a key the table holds; with no table, every key
+// an identifier, not a `$` alone, a price (`$5`, `$100`) or a key the table holds; with no
+// table, every key
 #[test]
 fn keys_with_no_text_are_found() {
     let table = Localization::loc_load_file(b"qc_found = \"Found\"\n");
-    let strings = b"\0$qc_need_gold_keycard\0$qc_found\0$\0$5 each\0plain\0$qc_b2\0";
+    let strings = b"\0$qc_need_gold_keycard\0$qc_found\0$\0$5 each\0$5\0$100\0plain\0$qc_b2\0";
     let missing: Vec<&[u8]> = vec![b"$qc_need_gold_keycard", b"$qc_b2"];
     assert_eq!(table.missing_keys(strings), missing);
     let none = Localization::default();
