@@ -380,6 +380,43 @@ fn halves() -> MapFile {
     file
 }
 
+/// A room cut across by a chasm 216 wide, as wide as the graph leaps from a place at its edge
+/// to one past it (`playable::LEAP`), with the player's start in the west half.
+fn chasm() -> MapFile {
+    let (west, east, wide, high, wall, bottom) = (-512.0, 512.0, 256.0, 256.0, 16.0, -256.0);
+    let floor = |from: f64, to: f64, top: f64| cuboid([from, -wide, bottom], [to, wide, top]);
+    let brushes = vec![
+        cuboid(
+            [west - wall, -wide - wall, bottom - wall],
+            [east + wall, wide + wall, bottom],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, high],
+            [east + wall, wide + wall, high + wall],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, bottom],
+            [west, wide + wall, high],
+        ),
+        cuboid(
+            [east, -wide - wall, bottom],
+            [east + wall, wide + wall, high],
+        ),
+        cuboid([west, -wide - wall, bottom], [east, -wide, high]),
+        cuboid([west, wide, bottom], [east, wide + wall, high]),
+        floor(west, 0.0, 0.0),
+        floor(216.0, east, 0.0),
+    ];
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file
+}
+
 /// A settled host of `spec` with the course in place of the floor, the player at its start.
 fn on_course(spec: HostSpec) -> Host {
     on_map(spec, "course", &course())
@@ -409,6 +446,15 @@ fn on_map(spec: HostSpec, name: &str, map: &MapFile) -> Host {
 /// `go_to` with `params` in `host`, the graph waited for: its answer, checked against its
 /// schema, and the player's origin and `waterlevel` after each frame.
 fn walked(host: &mut Host, params: &Value) -> (Value, Vec<([f32; 3], f32)>) {
+    walked_with(host, params, |_| {})
+}
+
+/// [`walked`], with `each` run on `host` after each frame the walk has not ended on.
+fn walked_with(
+    host: &mut Host,
+    params: &Value,
+    mut each: impl FnMut(&mut Host),
+) -> (Value, Vec<([f32; 3], f32)>) {
     let id = Id::Number(7000);
     let asked = host.world.game.call(&id, "go_to", params);
     assert!(matches!(asked, Answer::Later), "{params}");
@@ -426,6 +472,7 @@ fn walked(host: &mut Host, params: &Value) -> (Value, Vec<([f32; 3], f32)>) {
             assert!(!host.world.game.answer_pending(), "{ended}");
             return (ended, origins);
         }
+        each(host);
     }
     panic!("go_to was never answered");
 }
@@ -703,20 +750,22 @@ fn a_walk_ends_on_the_first_of_its_ends() {
     }
 }
 
-// spec AGPLAY-4.14: the monster in the pit comes into sight as the player leaps it, and the
-// walk ends `foe` once the player has landed on the far side, not in the air over the pit, in
-// each game
+// spec AGPLAY-4.14: a monster spawned in the pit as the player leaps it comes into sight in
+// the air, and the walk ends `foe` once the player has landed on the far side, not over the
+// pit, in each game
 #[test]
 fn a_walk_ends_once_the_player_lands() {
     for spec in COURSES {
         let game = spec.game;
-        let ended = ended_as(
-            spec,
-            |host| {
-                spawned(host, "monster_thing", PIT);
-            },
-            &json!({ "point": FAR }),
-        );
+        let mut host = on_course(spec);
+        let mut foe = None;
+        let (ended, _) = walked_with(&mut host, &json!({ "point": FAR }), |host| {
+            let [x, _, z] = host.origin();
+            if foe.is_none() && x > 0.0 && z > 40.0 {
+                foe = Some(spawned(host, "monster_thing", PIT));
+            }
+        });
+        assert!(foe.is_some(), "{game:?}: the player never leapt: {ended}");
         assert_eq!(ended["end"], "foe", "{game:?}: {ended}");
         assert_eq!(ended["state"]["on_ground"], true, "{game:?}: {ended}");
         let x = ended["state"]["origin"][0].as_f64().unwrap();
@@ -1028,6 +1077,23 @@ fn a_place_behind_a_wall_is_not_gone_to() {
         assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
         assert!(origins.len() <= 1, "{game:?}");
         let (ended, _) = walked(&mut host, &json!({ "point": [-24.0, 0.0, 24.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
+// spec BOT-4.8: a walk to a chasm as wide as the graph leaps jumps it from the place at its
+// edge, not before it, and clears it, in each game
+#[test]
+fn a_wide_chasm_is_leapt_from_its_edge() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "chasm", &chasm());
+        let (ended, origins) = walked(&mut host, &json!({ "point": [448.0, 224.0, 24.0] }));
+        let lowest = origins
+            .iter()
+            .map(|(origin, _)| origin[2])
+            .fold(f32::INFINITY, f32::min);
+        assert!(lowest > -40.0, "{game:?}: it fell into the chasm: {ended}");
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
     }
 }

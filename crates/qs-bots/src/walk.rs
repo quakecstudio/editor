@@ -6,6 +6,7 @@
 //!
 //! Implements BOT-4.8, and BOT-4.1's check for a walker that has not moved.
 
+use qs_map_gen::playable::LEAP;
 use qs_sim::Body;
 
 use crate::aim::angles_to;
@@ -28,9 +29,13 @@ const GAP: f32 = 40.0;
 /// `waterlevel` 2, waist deep, from which a walker swims up (BOT-4.8).
 const WAIST_DEEP: f32 = 2.0;
 /// How fast a walker runs toward a gap's far side before it jumps it, and how far back from
-/// the near side it goes to run up when slower (BOT-4.8): a player runs at `sv_maxspeed`, 320,
-/// and reaches this in less than a pace.
+/// the near side it goes to run up when slower (BOT-4.8): at least [`LEAP_SPEED`], and for a
+/// longer gap its share of [`RUN_SPEED`] as the graph's [`LEAP`] is of the move across it, up
+/// to [`MOST_LEAP_SPEED`]. A player runs at `sv_maxspeed`, 320, the speed [`LEAP`] was measured
+/// at, and reaches [`MOST_LEAP_SPEED`] in less than a pace.
 const LEAP_SPEED: f32 = 200.0;
+const RUN_SPEED: f32 = 320.0;
+const MOST_LEAP_SPEED: f32 = 288.0;
 const RUN_UP: f32 = 64.0;
 /// A walker on the ground running slower than this for [`STALL_STRIDES`] strides in a row is
 /// caught on a corner, and turns [`SIDESTEP`] degrees aside, to the left and the right in turn,
@@ -283,7 +288,7 @@ impl Walk {
                 swim: Swim::Level,
             });
         }
-        let gap = gap.is_some_and(|gap| gap.along >= -REACHED_ACROSS);
+        let gap = gap.is_some_and(|gap| gap.along >= 0.0);
         let leap = if ledge || gap {
             self.press_jump(me)
         } else {
@@ -362,7 +367,7 @@ impl Walk {
                 if has_flag(me, FL_ONGROUND)
                     && gap.rise.abs() <= STEP
                     && gap.along >= -REACHED_ACROSS
-                    && gap.speed < LEAP_SPEED =>
+                    && gap.speed < gap.needs =>
             {
                 self.held = Held::RunUp(self.next);
                 Some(gap.back)
@@ -401,8 +406,9 @@ impl Walk {
 struct Gap {
     /// How far past `from` the walker is toward the place, across: below 0 short of it.
     along: f32,
-    /// How fast it runs toward the place, across.
+    /// How fast it runs toward the place, across, and how fast it has to to leap the gap.
     speed: f32,
+    needs: f32,
     /// How far above the walker's feet the near side is: about 0 while it stands on that side.
     rise: f32,
     /// Where it runs up from: [`RUN_UP`] back from `from`.
@@ -418,6 +424,7 @@ impl Gap {
             rise: from[2] - at[2],
             along: (at[0] - from[0]) * way[0] + (at[1] - from[1]) * way[1],
             speed: me.velocity[0] * way[0] + me.velocity[1] * way[1],
+            needs: (across / LEAP * RUN_SPEED).clamp(LEAP_SPEED, MOST_LEAP_SPEED),
             back: [
                 from[0] - way[0] * RUN_UP,
                 from[1] - way[1] * RUN_UP,

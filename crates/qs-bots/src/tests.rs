@@ -899,8 +899,8 @@ fn a_swimmer_climbs_out_facing_the_rim() {
     );
 }
 
-// spec BOT-4.8: at a gap's near side, slower than 200 toward its far side, a bot goes back 64
-// from the near side and runs up from there; it jumps the gap only within 24 of the near side
+// spec BOT-4.8: at a short gap's near side, slower than 200 toward its far side, a bot goes back
+// 64 from the near side and runs up from there; it jumps the gap only at the near side or past it
 #[test]
 fn a_bot_runs_up_to_a_gap() {
     let stride = |walk: &mut Walk, me: &Body| {
@@ -940,11 +940,17 @@ fn a_bot_runs_up_to_a_gap() {
         Leap::Run,
         "not jumped 30 short"
     );
-    let edge = running(body(2, [-20.0, 0.0, 24.0]));
+    let near = running(body(2, [-1.0, 0.0, 24.0]));
+    assert_eq!(
+        stride(&mut walk, &near).1,
+        Leap::Run,
+        "not jumped 1 short of the place before"
+    );
+    let edge = running(body(2, [0.0, 0.0, 24.0]));
     assert_eq!(
         stride(&mut walk, &edge).1,
         Leap::Jump,
-        "jumped within 24, running"
+        "jumped at the place before, running"
     );
     let slow = Body {
         velocity: [199.0, 0.0, 0.0],
@@ -960,6 +966,30 @@ fn a_bot_runs_up_to_a_gap() {
     let mut walk = Walk::new(route);
     walk.advance(&fast);
     assert_eq!(stride(&mut walk, &fast).1, Leap::Jump, "200 jumps");
+}
+
+// spec BOT-4.8: a gap as long as the graph's leap needs 288 toward its far side, and one of
+// 180, three quarters of it, 240: slower, a bot at its near side goes back and runs up
+#[test]
+fn a_longer_gap_needs_a_faster_run() {
+    let leaps = |across: f32, speed: f32| {
+        let me = Body {
+            velocity: [speed, 0.0, 0.0],
+            ..body(2, [0.0, 0.0, 24.0])
+        };
+        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [across, 0.0, 24.0]]);
+        walk.advance(&me);
+        let leap = match walk.stride(&me) {
+            Some(Stride::Run { leap, .. }) => Some(leap),
+            Some(Stride::Wait) | None => None,
+        };
+        leap.unwrap()
+    };
+    assert_eq!(leaps(240.0, 287.0), Leap::Run, "287 is too slow for 240");
+    assert_eq!(leaps(240.0, 288.0), Leap::Jump, "288 leaps 240");
+    assert_eq!(leaps(400.0, 288.0), Leap::Jump, "288 is the most asked");
+    assert_eq!(leaps(180.0, 239.0), Leap::Run, "239 is too slow for 180");
+    assert_eq!(leaps(180.0, 240.0), Leap::Jump, "240 leaps 180");
 }
 
 // spec BOT-4.5: an item the bot came within 48 of is passed over as a goal for ten seconds

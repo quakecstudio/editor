@@ -154,22 +154,24 @@ opens them.
   jump, "`if ( !(self.flags & FL_JUMPRELEASED) ) return; // don't pogo stick`", and
   QuakeWorld's `JumpButton` not while it was held the command before (QW-10.7), so a jump held
   from one leap into the next is no jump.
-- **BOT-4.8** A bot walks its route a place at a time: it moves toward the next place of its
-  route, and takes the one after once it is within 24 units of it across and at most 48 below it,
-  18 waist deep (`waterlevel` 2) or deeper, or 18, a step, above it, so a swimmer dives to a place
-  under it rather than taking it from the surface. It jumps when the next place is more than 18 and at most 48 above it
-  and within 64 across. When the move to the next place from the place before is more than 40
-  across, a leap over a gap, it jumps once within 24 of the place before, across along the move,
-  or past it; there, on the ground within 18 of the height of the place before, with no jump held
-  and running slower than 200 units a second
-  toward the next place, it goes back 64 from the place before along the move and runs up from
-  there. Out of water it waits when the next place is more than 48 above it and within 24 across,
-  as on a lift going up; waist deep (`waterlevel` 2) or deeper it swims up toward a place above it
-  and down toward one below. A place within 24 across is faced along the move to it from the place
-  before, as a swimmer faces the rim it climbs out over (`CheckWaterJump` looks ahead of the
-  view, QW-10.11). Still on the ground and out of water, slower than 10 units a second for 4
-  strides in a row, it runs 45 degrees aside for 4 strides, to the left and the next time to the
-  right, as off a corner it is caught on.
+- **BOT-4.8** A bot walks its route a place at a time: it moves toward the next place of its route,
+  and takes the one after once it is within 24 units of it across and at most 48 below it, 18 waist
+  deep (`waterlevel` 2) or deeper, or 18, a step, above it, so a swimmer dives to a place under it
+  rather than taking it from the surface. It jumps when the next place is more than 18 and at most
+  48 above it and within 64 across. When the move to the next place from the place before is more
+  than 40 across, a leap over a gap, it jumps once at the place before, across along the move, or
+  past it, where the graph measured the leap from. Within 24 of the place before or past it, on the
+  ground within 18 of its height, with no jump held and running toward the next place slower than it
+  must, it goes back 64 from the place before along the move and runs up from there: it must run 200
+  units a second, or for a longer leap the share of 320 (`sv_maxspeed`, at which `LEAP`, 240, the
+  widest gap a running jump clears, was measured) that the move across is of 240, up to 288. Out of
+  water it waits when the next place is more than 48 above it and within 24 across, as on a lift
+  going up; waist deep (`waterlevel` 2) or deeper it swims up toward a place above it and down
+  toward one below. A place within 24 across is faced along the move to it from the place before, as
+  a swimmer faces the rim it climbs out over (`CheckWaterJump` looks ahead of the view, QW-10.11).
+  Still on the ground and out of water, slower than 10 units a second for 4 strides in a row, it
+  runs 45 degrees aside for 4 strides, to the left and the next time to the right, as off a corner
+  it is caught on.
 
 ## BOT-5 Aim
 
