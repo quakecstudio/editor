@@ -116,15 +116,47 @@ void() func_plat = {
 }
 
 /// Quake's and Hexen II's jump, which their QuakeC makes as id's `PlayerJump` does
-/// (`client.qc`): jump held on the ground leaves it upward at 270 units a second. QuakeWorld's
-/// player move jumps in the engine (QW-11).
+/// (`client.qc`, Hexen II's `client.hc`): jump held on the ground (`FL_ONGROUND`, 512) while
+/// `FL_JUMPRELEASED` (4096) is set clears it and `button2` and leaves the ground upward at 270
+/// units a second, and a move without jump sets it again.
 macro_rules! jump {
     () => {
         "\
+.float pogo;
 void() PlayerPreThink = {
-    if (self.button2 && (self.flags & 512)) {
-        self.flags = self.flags - 512;
+    if (!self.button2) {
+        self.flags = self.flags | 4096;
+        return;
+    }
+    if (!(self.flags & 4096))
+        self.pogo = self.pogo + 1;
+    if ((self.flags & 512) && (self.flags & 4096)) {
+        self.flags = self.flags - 512 - 4096;
+        self.button2 = 0;
         self.velocity_z = self.velocity_z + 270;
+    }
+};
+"
+    };
+}
+
+/// QuakeWorld's jump: its player move jumps in the engine (QW-11), and its QuakeC keeps
+/// `FL_JUMPRELEASED` as id's `PlayerPreThink` and `PlayerJump` do (`client.qc`), clearing it and
+/// `button2` as the player jumps.
+macro_rules! released {
+    () => {
+        "\
+.float pogo;
+void() PlayerPreThink = {
+    if (!self.button2) {
+        self.flags = self.flags | 4096;
+        return;
+    }
+    if (!(self.flags & 4096))
+        self.pogo = self.pogo + 1;
+    if ((self.flags & 512) && (self.flags & 4096)) {
+        self.flags = self.flags - 4096;
+        self.button2 = 0;
     }
 };
 "
@@ -141,7 +173,7 @@ const COURSES: [HostSpec; 3] = [
     HostSpec {
         game: GameKind::QuakeWorld,
         pack: None,
-        setup: course_setup!(""),
+        setup: course_setup!(released!()),
     },
     HostSpec {
         game: GameKind::Hexen2,
@@ -258,22 +290,72 @@ pub(super) fn compiled(game: GameKind, map: &MapFile) -> Vec<u8> {
         .bsp
 }
 
+/// A sealed run from x -512 to 1024 along a corridor 256 wide: the start's floor, then three pits
+/// 96 across with a floor 128 long between each and the next, so the player jumps again as soon
+/// as it lands, and the far floor.
+fn leaps() -> MapFile {
+    let (west, east, wide, high, wall) = (-512.0, 1024.0, 128.0, 256.0, 16.0);
+    let bottom = -256.0;
+    let floor = |from: f64, to: f64, top: f64| cuboid([from, -wide, bottom], [to, wide, top]);
+    let mut brushes = vec![
+        cuboid(
+            [west - wall, -wide - wall, bottom - wall],
+            [east + wall, wide + wall, bottom],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, high],
+            [east + wall, wide + wall, high + wall],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, bottom],
+            [west, wide + wall, high],
+        ),
+        cuboid(
+            [east, -wide - wall, bottom],
+            [east + wall, wide + wall, high],
+        ),
+        cuboid([west, -wide - wall, bottom], [east, -wide, high]),
+        cuboid([west, wide, bottom], [east, wide + wall, high]),
+        floor(west, 0.0, 0.0),
+    ];
+    for pit in 0..3_u8 {
+        let from = 224.0 * f64::from(pit);
+        brushes.push(floor(from, from + 96.0, -192.0));
+        let next = if pit == 2 { east } else { from + 224.0 };
+        brushes.push(floor(from + 96.0, next, 0.0));
+    }
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file
+}
+
 /// A settled host of `spec` with the course in place of the floor, the player at its start.
 fn on_course(spec: HostSpec) -> Host {
+    on_map(spec, "course", &course())
+}
+
+/// A settled host of `spec` with `map` compiled as `name` in place of the floor, the player at
+/// its start.
+fn on_map(spec: HostSpec, name: &str, map: &MapFile) -> Host {
     let mut host = settled_as(spec);
     let base = match spec.game {
         GameKind::Hexen2 => "data1",
         GameKind::Quake | GameKind::QuakeWorld => "id1",
     };
     std::fs::write(
-        host._install.0.join(format!("{base}/maps/course.bsp")),
-        compiled(spec.game, &course()),
+        host._install.0.join(format!("{base}/maps/{name}.bsp")),
+        compiled(spec.game, map),
     )
     .unwrap();
     // QuakeWorld's server plays deathmatch unless told otherwise (`deathmatch` is 1 in
     // `sv_main.c`), where a monster is no foe (AGPLAY-4.10).
     host.call("console", &json!({ "command": "deathmatch 0" }));
-    host.call("console", &json!({ "command": "map course" }));
+    host.call("console", &json!({ "command": format!("map {name}") }));
     super::advanced_state(&mut host, 72);
     host
 }
@@ -317,6 +399,7 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
         .sqrt()
 }
 
+// spec AGPLAY-4.7: no move reaches the game with jump held while FL_JUMPRELEASED is clear
 // spec AGPLAY-4.9, AGPLAY-4.3, AGPLAY-4.5: the player walks the bots' route to a far point
 // across a gap it jumps, a pool it swims and a lift it waits on and rides, holding its own
 // buttons, and the walk is answered `arrived` with the frames, the time and the digest, the
@@ -345,6 +428,37 @@ fn the_player_walks_to_a_far_point_across_a_jump_water_and_a_lift() {
                 .iter()
                 .all(|(o, _)| o[0] < 0.0 || o[0] > 96.0 || o[2] > -64.0),
             "{game:?}: it fell into the pit"
+        );
+        assert_eq!(
+            host.float("pogo"),
+            0.0,
+            "{game:?}: jump held while not let go"
+        );
+    }
+}
+
+// spec AGPLAY-4.7: the player jumps three pits in a row, each with a jump of its own as soon as it
+// lands, and no move reaches the game with jump held while FL_JUMPRELEASED is clear, though in
+// QuakeWorld the client sends fewer moves than the host runs frames, in Quake and QuakeWorld
+#[test]
+fn the_player_jumps_pit_after_pit() {
+    // Hexen II's jump carries the player past the end of a floor 128 long.
+    for spec in COURSES
+        .into_iter()
+        .filter(|spec| spec.game != GameKind::Hexen2)
+    {
+        let game = spec.game;
+        let mut host = on_map(spec, "leaps", &leaps());
+        let (ended, origins) = walked(&mut host, &json!({ "point": [960.0, 0.0, 24.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        assert!(
+            origins.iter().all(|(o, _)| o[2] > -64.0),
+            "{game:?}: it fell into a pit"
+        );
+        assert_eq!(
+            host.float("pogo"),
+            0.0,
+            "{game:?}: jump held while not let go"
         );
     }
 }

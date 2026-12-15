@@ -158,12 +158,21 @@ from the server what the client does not hold, so an agent's reading agrees with
   `lava` for `CONTENTS_LAVA` (-5), and `null` for any other, as out of a liquid; so an agent
   knows the damage it takes there is the liquid's (BOT-2.4), as a player sees the screen
   tinted.
+- **AGPLAY-2.9** Of the entities of AGPLAY-2.6, the digest lists only those the player could see
+  by looking round: a line from the player's eye (its `origin` plus `view_ofs`) to the middle of
+  the edict's box (`absmin` to `absmax`), or to one of its eight corners moved
+  `AGPLAY_CORNER_IN` toward the middle, traced through the world and its brush models alone
+  (`MOVE_NOMONSTERS`, as AGPLAY-5.2 traces), meets nothing, or meets that edict first. The
+  server sends a client the entities in the potentially visible set of where it stands, which
+  holds rooms behind doors and round corners; an agent playing by discovery knows only what the
+  player sees, so a monster behind a closed door is not listed until the door opens.
 
 ### Constants
 
 | Name | Value | Source |
 | --- | --- | --- |
 | `AGPLAY_RADIUS` | 1024 | this design: the rooms around the player, so the list stays short; `radius` asks for more or less |
+| `AGPLAY_CORNER_IN` | 1 | this design: a box's corner on the face of a wall or a floor is moved off it, so the line to it does not end in the wall |
 
 ## AGPLAY-3 Waiting and checkpoints
 
@@ -288,11 +297,16 @@ through each game's own client and networking; it never moves the player itself.
 - **AGPLAY-4.6** `game.go_to` is a command of the registry, for the CLI and MCP, taking the
   `point` or the `edict` and `frames`; it sends `go_to` and answers its answer. With no game
   running it is refused as every game command is (its precondition).
-- **AGPLAY-4.7** The walk presses `jump` as a bot does (BOT-4.7), but once it has let it go it
-  presses it again only when the player's `button2` is 0, the server having read a move without
-  it: the client sends a move on its own frames, which in QuakeWorld are fewer than the host's
-  (QW-14.9), so a button let go for one host frame alone may reach no move, and the next press
-  would be read as held.
+- **AGPLAY-4.7** Where a bot would press `jump` (BOT-4.7), the walk holds it only while the
+  player's `flags` has `FL_JUMPRELEASED` (4096) set, and lets it go while it is clear. The game
+  decides a jump by that flag, not by `button2`: id's `PlayerPreThink` (`client.qc`, Quake and
+  QuakeWorld) runs `if (self.button2) { PlayerJump (); } else self.flags = self.flags |
+  FL_JUMPRELEASED;`, and Hexen II's (`client.hc`) the same with `self.flags(+)FL_JUMPRELEASED`;
+  each `PlayerJump` returns at `if ( !(self.flags & FL_JUMPRELEASED) ) return; // don't pogo
+  stick`, then clears the flag and sets `self.button2 = 0;` as the player jumps, so `button2`
+  reads 0 straight after a jump while the button is still held. The client sends a move on its own frames, which in QuakeWorld are fewer
+  than the host's (QW-14.9), so a button let go for one host frame alone may reach no move;
+  waiting for the flag waits for a move without jump to have been read.
 - **AGPLAY-4.8** A walk that ends `stuck` notes a box and the way the move of its route it was
   making goes, from the place it came to last to the place it walked to next. The box is that of
   the nearest edict ahead of the player whose `solid` is `SOLID_BBOX` or `SOLID_BSP` and whose

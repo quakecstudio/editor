@@ -169,7 +169,7 @@
       ]
     },
     "entities": {
-      "description": "The entities the client was last sent near the player, nearest first (AGPLAY-2.6)",
+      "description": "The entities the client was last sent near the player that the player could see, nearest first (AGPLAY-2.6, AGPLAY-2.9)",
       "type": "array",
       "items": {
         "type": "object",

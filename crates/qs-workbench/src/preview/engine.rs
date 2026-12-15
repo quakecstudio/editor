@@ -709,8 +709,8 @@ impl<C: HasPreview + 'static> Command<C> for GameStateCommand {
         no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and \
         items, or Hexen II's class, health, armour class, mana, level and inventory); the \
         player's origin, velocity, view angles, footing and water level; and the entities the \
-        player's client was sent within the radius, nearest first, each with its edict, \
-        classname, health, origin, model and distance; and what the player sees, to explore by: \
+        player's client was sent within the radius that the player could see, nearest first, \
+        each with its edict, classname, health, origin, model and distance; and what the player sees, to explore by: \
         the places of the level's routes in sight within the radius, one to each cube of 128 \
         units, each visited or not and whether it is in slime or lava, and the teleport, lava, \
         slime and water surfaces in sight (null while the routes are made).";

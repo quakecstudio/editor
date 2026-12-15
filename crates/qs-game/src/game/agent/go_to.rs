@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 
 use qc_progs::Progs;
+use qc_vm::convert::float_to_int;
 use qs_bots::{Leap, Mode, Progress, Stride, Swim, Wading, Walk, standing};
 use qs_bridge::{
     self as bridge, ErrorCode, Id, MOST_ADVANCE_FRAMES, PlayerButton, RpcError, ViewTurn,
@@ -22,9 +23,10 @@ use super::digest::float;
 use super::until::box_distance;
 use super::{Advance, AdvanceEnd, Waiting, refused};
 
-/// The player's field the server keeps the jump of its last move read in, `button2`
-/// (AGPLAY-4.7).
-const JUMP_FIELD: &str = "button2";
+/// `FL_JUMPRELEASED`, the bit of the player's `flags` the game sets once it has read a move
+/// without jump and clears as the player jumps, in Quake's, QuakeWorld's and Hexen II's
+/// `client.qc` (AGPLAY-4.7).
+const FL_JUMPRELEASED: i32 = 4096;
 
 /// How far from the place gone to the graph's place nearest it may be, `AGPLAY_PLACE_REACH`
 /// (AGPLAY-4.9).
@@ -509,15 +511,14 @@ impl Game {
                 held.insert(PlayerButton::Speed);
                 match leap {
                     Leap::Jump => {
-                        // AGPLAY-4.7: a jump let go is pressed again once the server has read a
-                        // move without it.
-                        let read_up = float(
+                        // AGPLAY-4.7: jump is held while the game would let the player jump,
+                        // and let go once it has jumped until the game has read it let go.
+                        let flags = float(
                             self.world
-                                .edict_field(progs, CLIENT_EDICT, JUMP_FIELD)
+                                .edict_field(progs, CLIENT_EDICT, "flags")
                                 .as_ref(),
-                        )
-                        .is_none_or(|button| button <= 0.0);
-                        if read_up || self.agent.held.contains(&PlayerButton::Jump) {
+                        );
+                        if flags.is_some_and(|flags| float_to_int(flags) & FL_JUMPRELEASED != 0) {
                             held.insert(PlayerButton::Jump);
                         }
                     }

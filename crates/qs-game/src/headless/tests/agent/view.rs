@@ -384,3 +384,45 @@ fn the_foes_in_sight_are_named() {
         assert_eq!(foes(&open), json!([near, far]), "{:?}: {open}", spec.game);
     }
 }
+
+// spec AGPLAY-2.9: the entities listed are those the player's eye sees: the monster in the first
+// room and the closed door, not the monster behind the door, which the server sends the client
+// all the same, and that one too once the door is gone, in each game
+#[test]
+fn the_entities_listed_are_those_in_sight() {
+    for spec in GAMES {
+        let mut host = in_rooms(spec);
+        host.call("console", &json!({ "command": "deathmatch 0" }));
+        let near = spawned(&mut host, "monster_thing", [-128.0, 64.0, 24.0]);
+        let far = spawned(&mut host, "monster_thing", [256.0, 0.0, 24.0]);
+        advanced_state(&mut host, 5);
+        let edicts = |digest: &Value| -> Vec<Value> {
+            digest["entities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entity| entity["edict"].clone())
+                .collect()
+        };
+        let closed = state(&mut host, None);
+        let listed = edicts(&closed);
+        assert!(listed.contains(&json!(near)), "{:?}: {closed}", spec.game);
+        assert!(!listed.contains(&json!(far)), "{:?}: {closed}", spec.game);
+        assert!(
+            closed["entities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entity| entity["classname"] == "door_thing"),
+            "{:?}: {closed}",
+            spec.game
+        );
+        advanced_state(&mut host, 216);
+        let open = state(&mut host, None);
+        assert!(
+            edicts(&open).contains(&json!(far)),
+            "{:?}: {open}",
+            spec.game
+        );
+    }
+}

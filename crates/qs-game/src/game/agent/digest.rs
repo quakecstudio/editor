@@ -18,6 +18,13 @@ use super::until::{box_distance, vector};
 /// How far from the player `state` lists the entities when not told (AGPLAY-2.6).
 pub(crate) const DEFAULT_RADIUS: f64 = 1024.0;
 
+/// How far each corner of an entity's box is moved toward its middle before the line from the
+/// player's eye to it is traced (AGPLAY-2.9), so a corner on a wall's face is not inside it.
+const CORNER_IN: f32 = 1.0;
+
+/// The corners of a box.
+const CORNERS: usize = 8;
+
 /// Whether the player plays (AGPLAY-2.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PlayerStatus {
@@ -178,30 +185,43 @@ impl Game {
         let reading = client.reading();
         let player = |name: &str| self.world.edict_field(progs, CLIENT_EDICT, name);
         let origin = vector(player("origin").as_ref());
-        let entities =
-            origin.map_or_else(Vec::new, |origin| self.near(progs, client, origin, radius));
+        let eye = origin
+            .zip(vector(player("view_ofs").as_ref()))
+            .map(|(origin, view_ofs)| {
+                [
+                    origin[0] + view_ofs[0],
+                    origin[1] + view_ofs[1],
+                    origin[2] + view_ofs[2],
+                ]
+            });
+        let velocity = vector(player("velocity").as_ref());
+        let water_level = float(player("waterlevel").as_ref());
+        let liquid = liquid(float(player("watertype").as_ref()));
+        let entities = origin.zip(eye).map_or_else(Vec::new, |(origin, eye)| {
+            self.near(progs, client, (origin, eye), radius)
+        });
         json!({
             "level": level,
             "player": status.name(),
             "bar": reading.to_json(),
             "origin": origin,
-            "velocity": vector(player("velocity").as_ref()),
+            "velocity": velocity,
             "angles": client.viewangles(),
             "on_ground": self.world.on_ground(CLIENT_EDICT),
-            "water_level": float(player("waterlevel").as_ref()),
-            "liquid": liquid(float(player("watertype").as_ref())),
+            "water_level": water_level,
+            "liquid": liquid,
             "entities": entities,
             "view": view,
         })
     }
 
     /// The entities the client was last sent within `radius` of `origin`, the player left
-    /// out, nearest first (AGPLAY-2.6).
+    /// out, that the player's `eye` sees, nearest first (AGPLAY-2.6, AGPLAY-2.9).
     fn near(
-        &self,
+        &mut self,
         progs: &Progs<'_>,
         client: &Client,
-        origin: [f32; 3],
+        (origin, eye): ([f32; 3], [f32; 3]),
         radius: f64,
     ) -> Vec<Value> {
         let mut near: Vec<(f32, SentEntity)> = client
@@ -211,6 +231,19 @@ impl Game {
             .map(|sent| (box_distance(origin, sent.origin, sent.origin), sent))
             .filter(|(away, _)| f64::from(*away) <= radius)
             .collect();
+        near.retain(|(_, sent)| {
+            let field =
+                |name: &str| vector(self.world.edict_field(progs, sent.number, name).as_ref());
+            // The model's own size, not `absmin` and `absmax`, which Hexen II widens round a
+            // brush model to hold it however it turns.
+            let (min, max) = match (field("origin"), field("mins"), field("maxs")) {
+                (Some([x, y, z]), Some([a, b, c]), Some([d, e, f])) => {
+                    ([x + a, y + b, z + c], [x + d, y + e, z + f])
+                }
+                _ => (sent.origin, sent.origin),
+            };
+            self.sees(progs, eye, sent.number, (min, max))
+        });
         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.number.cmp(&b.1.number)));
         near.into_iter()
             .map(|(away, sent)| {
@@ -232,6 +265,40 @@ impl Game {
                 Value::Object(entity)
             })
             .collect()
+    }
+
+    /// Whether a line from `eye` to the middle of edict `number`'s box from `min` to `max`, or
+    /// to one of its corners moved `CORNER_IN` toward the middle, meets nothing on the way or
+    /// meets that edict first (AGPLAY-2.9).
+    fn sees(
+        &mut self,
+        progs: &Progs<'_>,
+        eye: [f32; 3],
+        number: usize,
+        (min, max): ([f32; 3], [f32; 3]),
+    ) -> bool {
+        let middle: [f32; 3] = std::array::from_fn(|axis| {
+            let (low, high) = (min.get(axis).copied(), max.get(axis).copied());
+            low.zip(high).map_or(0.0, |(low, high)| (low + high) / 2.0)
+        });
+        let corner = |bits: usize| -> [f32; 3] {
+            std::array::from_fn(|axis| {
+                let (low, high) = (min.get(axis).copied(), max.get(axis).copied());
+                let (low, high) = low.zip(high).unwrap_or_default();
+                let inward = CORNER_IN.min((high - low) / 2.0);
+                if (bits >> axis) & 1 == 0 {
+                    low + inward
+                } else {
+                    high - inward
+                }
+            })
+        };
+        let corners = (0..CORNERS).map(corner);
+        std::iter::once(middle).chain(corners).any(|point| {
+            self.world.sight_line(progs, eye, point).is_ok_and(|hit| {
+                hit.point.is_none() || hit.edict.is_some_and(|hit| hit.index() == number)
+            })
+        })
     }
 }
 
