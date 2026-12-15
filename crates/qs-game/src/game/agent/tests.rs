@@ -18,7 +18,7 @@ use qs_sim::ClientCommand;
 use qs_sim::input::Button;
 use serde_json::{Value, json};
 
-use super::go_to::{Goal, Walking};
+use super::goto::{Goal, Walking};
 use super::{Advance, LetGo};
 use crate::game::tests::{CRATE, events_named, float_field, game_with, source_line};
 use crate::game::{Game, PlayerCopy, PlayerSide, Server, State};
@@ -682,7 +682,7 @@ fn a_restore_keeps_the_breakpoints() {
     assert_eq!(events_named(&mut game, "breakpoint/hit").len(), 1);
 }
 
-// spec AGPLAY-4.1: go_to with both a point and an edict, neither, an edict not in use, a point
+// spec AGPLAY-4.17: goto with both a point and an edict, neither, an edict not in use, a point
 // that is not three finite numbers or frames out of range is refused with -32602, with no
 // level too, and while a frame is stopped at a statement with -32008; nothing runs
 #[test]
@@ -700,7 +700,7 @@ fn a_walk_that_cannot_start_is_refused() {
         json!({ "point": [0, 0, 0], "frames": MOST_ADVANCE_FRAMES + 1 }),
         json!({ "point": [0, 0, 0], "frames": 1.5 }),
     ] {
-        let answer = game.call(&Id::Number(1), "go_to", &params);
+        let answer = game.call(&Id::Number(1), "goto", &params);
         assert_eq!(refusal(answer), ErrorCode::InvalidParams, "{params}");
     }
     assert!(!game.paused(), "a refused walk does not pause the game");
@@ -709,23 +709,23 @@ fn a_walk_that_cannot_start_is_refused() {
     let (mut stopped, _) = game_with("");
     stopped.call(&Id::Number(2), "pause", &json!({}));
     stopped.call(&Id::Number(3), "step", &json!({ "kind": "statement" }));
-    let walk = stopped.call(&Id::Number(4), "go_to", &json!({ "point": [0, 0, 0] }));
+    let walk = stopped.call(&Id::Number(4), "goto", &json!({ "point": [0, 0, 0] }));
     assert_eq!(refusal(walk), ErrorCode::StoppedInFrame);
 
     let (mut idle, _) = game_with("");
     idle.shut_down_server();
-    let walk = idle.call(&Id::Number(5), "go_to", &json!({ "point": [0, 0, 0] }));
+    let walk = idle.call(&Id::Number(5), "goto", &json!({ "point": [0, 0, 0] }));
     assert_eq!(refusal(walk), ErrorCode::InvalidParams);
 }
 
-// spec AGPLAY-4.11: go_to with wading neither through nor dry is refused with -32602 and nothing
+// spec AGPLAY-4.11: goto with wading neither through nor dry is refused with -32602 and nothing
 // runs; through and dry are taken
 #[test]
 fn a_walk_wades_through_or_keeps_dry() {
     let (mut game, _session) = game_with("");
     for wading in [json!("swim"), json!(true), json!(1)] {
         let params = json!({ "point": [0, 0, 0], "wading": wading });
-        let answer = game.call(&Id::Number(1), "go_to", &params);
+        let answer = game.call(&Id::Number(1), "goto", &params);
         assert_eq!(refusal(answer), ErrorCode::InvalidParams, "{params}");
     }
     assert!(!game.paused(), "a refused walk does not pause the game");
@@ -733,16 +733,16 @@ fn a_walk_wades_through_or_keeps_dry() {
         let (mut game, _session) = game_with("");
         let params = json!({ "point": [0, 0, 0], "wading": wading });
         // With no map to make a graph of, a walk taken is answered with an internal error.
-        let answer = game.call(&Id::Number(1), "go_to", &params);
+        let answer = game.call(&Id::Number(1), "goto", &params);
         assert_eq!(refusal(answer), ErrorCode::InternalError, "{params}");
     }
 }
 
-// spec AGPLAY-4.9: a game with no map to make the bots' graph of answers go_to with -32603
+// spec AGPLAY-4.9: a game with no map to make the bots' graph of answers goto with -32603
 #[test]
 fn a_walk_with_no_graph_to_make_is_an_internal_error() {
     let (mut game, _session) = game_with("");
-    let walk = game.call(&Id::Number(1), "go_to", &json!({ "point": [0, 0, 0] }));
+    let walk = game.call(&Id::Number(1), "goto", &json!({ "point": [0, 0, 0] }));
     assert_eq!(refusal(walk), ErrorCode::InternalError);
 }
 

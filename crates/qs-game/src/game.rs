@@ -80,7 +80,7 @@ const COMMANDS: [&str; 23] = [
     "state",
     "checkpoint",
     "restore",
-    "go_to",
+    "goto",
 ];
 
 /// `player/spawn_at`'s `room` that looks for room for the player (BRIDGE-4.19).
@@ -1707,8 +1707,8 @@ impl Host for Game {
                 Err(error) => Answer::Now(Err(error)),
             };
         }
-        if method == "go_to" {
-            return match self.ask_go_to(id, params) {
+        if method == "goto" {
+            return match self.ask_goto(id, params) {
                 Ok(()) => Answer::Later,
                 Err(error) => Answer::Now(Err(error)),
             };

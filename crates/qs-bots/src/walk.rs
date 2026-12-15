@@ -2,7 +2,7 @@
 
 //! A route walked place by place (BOT-4.1, BOT-4.8): the places come to, the stride toward the
 //! next and whether the walker is stuck. A bot's mind walks its route with it, and an agent's
-//! `go_to` the player's (AGPLAY-4).
+//! `goto` the player's (AGPLAY-4).
 //!
 //! Implements BOT-4.8, and BOT-4.1's check for a walker that has not moved.
 

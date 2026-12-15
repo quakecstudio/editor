@@ -74,7 +74,7 @@ and `state` (the state digest an agent reads: the level, the status bar's number
 and the entities near it; AGPLAY-2), `advance`'s `until` (frames that stop when the player
 dies, is hurt, a level changes or ends, the player is near a point or an edict, an edict is
 removed or a field holds a value) and `checkpoint` and `restore` (a named copy of the running
-game kept and put back; AGPLAY-3), `go_to` (the player walked to a point or an edict along the
+game kept and put back; AGPLAY-3), `goto` (the player walked to a point or an edict along the
 bots' route, holding its buttons; AGPLAY-4), the digest's `view` (the places of the bots'
 route and the turbulent surfaces in the player's sight, and the places visited; AGPLAY-5),
 and sends `progs/loaded`, `map/loaded`, `edict/spawned`, `edict/changed`,

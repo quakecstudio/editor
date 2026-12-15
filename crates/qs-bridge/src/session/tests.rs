@@ -92,7 +92,7 @@ fn initialize_comes_first() {
 
 // spec BRIDGE-2.2: initialize is answered with the version, the host and its capabilities,
 // one boolean per flagged command, as the result's schema says
-// spec BRIDGE-2.18: the capabilities are the flagged commands, initialize, shutdown and
+// spec BRIDGE-2.20: the capabilities are the flagged commands, initialize, shutdown and
 // inspect among none of them
 #[test]
 fn initialize_answers_with_the_host_and_its_capabilities() {
@@ -120,7 +120,7 @@ fn initialize_answers_with_the_host_and_its_capabilities() {
     );
 }
 
-// spec BRIDGE-2.19: another major is -32001 and the connection closes; a higher minor is
+// spec BRIDGE-2.21: another major is -32001 and the connection closes; a higher minor is
 // accepted; params that fail initialize's schema are -32602
 #[test]
 fn the_major_version_must_match() {
@@ -138,7 +138,7 @@ fn the_major_version_must_match() {
     );
 }
 
-// spec BRIDGE-2.18: a command whose capability is off is -32005
+// spec BRIDGE-2.20: a command whose capability is off is -32005
 // spec BRIDGE-4.2: params that fail the command's schema are -32602 and nothing runs
 // spec BRIDGE-6.2: an unknown method is -32601
 #[test]

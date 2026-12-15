@@ -15,7 +15,7 @@ use qs_map::{Brush, MapFile};
 use qs_wad::write::WadBuilder;
 use serde_json::{Value, json};
 
-use super::go_to::{SENDS, cuboid, entity, spawned, surface};
+use super::goto::{SENDS, cuboid, entity, spawned, surface};
 use super::{Host, HostSpec, advanced_state, settled_as};
 
 /// The player put in the first room, with `$player` run as it is, a monster, a ledge, a mark that
@@ -312,7 +312,7 @@ fn a_graph_that_failed_is_not_made_again() {
         );
         let walk = qs_bridge::Id::Number(8002);
         let point = json!({ "point": [0.0, 0.0, 24.0] });
-        let asked = qs_bridge::Host::call(&mut host.world.game, &walk, "go_to", &point);
+        let asked = qs_bridge::Host::call(&mut host.world.game, &walk, "goto", &point);
         assert!(matches!(asked, qs_bridge::Answer::Later));
         let mut ended = None;
         for _ in 0..4 {
@@ -422,7 +422,7 @@ fn the_cubes_the_player_was_in_are_visited() {
             GameKind::QuakeWorld => assert!(visited.len() >= 2, "{first:?}"),
         }
         host.call("checkpoint", &json!({ "name": "start" }));
-        let (walked, _) = host.call("go_to", &json!({ "point": [-448.0, -192.0, 24.0] }));
+        let (walked, _) = host.call("goto", &json!({ "point": [-448.0, -192.0, 24.0] }));
         assert_eq!(walked["end"], "arrived", "{:?}: {walked}", spec.game);
         let after = places(&state(&mut host, None));
         let count = |found: &[Value]| found.iter().filter(|p| p["visited"] == true).count();
@@ -430,7 +430,7 @@ fn the_cubes_the_player_was_in_are_visited() {
         let (restored, _) = host.call("restore", &json!({ "name": "start" }));
         let back = places(&restored);
         assert_eq!(count(&back), count(&first), "{:?}: {back:?}", spec.game);
-        let (walked, _) = host.call("go_to", &json!({ "point": [-448.0, -192.0, 24.0] }));
+        let (walked, _) = host.call("goto", &json!({ "point": [-448.0, -192.0, 24.0] }));
         assert_eq!(walked["end"], "arrived", "{:?}: {walked}", spec.game);
         host.call("console", &json!({ "command": "map rooms" }));
         advanced_state(&mut host, 72);

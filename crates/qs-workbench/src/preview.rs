@@ -1220,19 +1220,19 @@ impl Preview {
         Ok(self.live_client()?.state(radius)?)
     }
 
-    /// Walks the player to `to` (AGPLAY-4.6) for at most `frames`, the host's own most when
-    /// `None`: `go_to`'s answer, the state digest in it. The game stays paused.
+    /// Walks the player to `to` (AGPLAY-4.19) for at most `frames`, the host's own most when
+    /// `None`: `goto`'s answer, the state digest in it. The game stays paused.
     ///
     /// # Errors
     ///
     /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
-    pub fn go_to(
+    pub fn goto(
         &mut self,
         to: Place,
         frames: Option<u32>,
         wading: Wading,
     ) -> Result<Value, PreviewError> {
-        let answer = self.live_client()?.go_to(to, frames, wading)?;
+        let answer = self.live_client()?.goto(to, frames, wading)?;
         // L-147: what the toolbar said of the last action is not this one's.
         self.status = None;
         Ok(answer)

@@ -51,7 +51,7 @@ pub(crate) const GAME_CHECKPOINT: &str = "game.checkpoint";
 pub(crate) const GAME_RESTORE: &str = "game.restore";
 
 /// The id of the command that walks the player to a place.
-pub(crate) const GAME_GO_TO: &str = "game.go_to";
+pub(crate) const GAME_GOTO: &str = "game.goto";
 
 /// How long `engine.console` waits for the first line a command prints.
 pub(crate) const CONSOLE_WAIT: Duration = Duration::from_secs(2);
@@ -174,10 +174,10 @@ pub(crate) struct GameCheckpointParams {
     pub name: String,
 }
 
-/// The parameters of `game.go_to` (AGPLAY-4.6).
+/// The parameters of `game.goto` (AGPLAY-4.19).
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct GameGoToParams {
+pub(crate) struct GameGotoParams {
     /// The point to walk to, `[x, y, z]` in map units; give this or `edict`, which is walked
     /// to when absent.
     #[serde(default)]
@@ -196,8 +196,8 @@ pub(crate) struct GameGoToParams {
     pub wading: Wading,
 }
 
-impl GameGoToParams {
-    /// The place to walk to (AGPLAY-4.1).
+impl GameGotoParams {
+    /// The place to walk to (AGPLAY-4.17).
     ///
     /// # Errors
     ///
@@ -219,7 +219,7 @@ impl GameGoToParams {
         }
     }
 
-    /// The most frames the walk runs, the host's own when absent (AGPLAY-4.1).
+    /// The most frames the walk runs, the host's own when absent (AGPLAY-4.17).
     ///
     /// # Errors
     ///
@@ -787,11 +787,11 @@ impl<C: HasPreview + 'static> Command<C> for GameRestore {
     }
 }
 
-/// `game.go_to`: walks the player to a place (AGPLAY-4.6).
-struct GameGoTo;
+/// `game.goto`: walks the player to a place (AGPLAY-4.19).
+struct GameGoto;
 
-impl<C: HasPreview + 'static> Command<C> for GameGoTo {
-    const ID: &'static str = GAME_GO_TO;
+impl<C: HasPreview + 'static> Command<C> for GameGoto {
+    const ID: &'static str = GAME_GOTO;
     const SUMMARY: &'static str = "Walks the player to a point or an edict along the route \
         the bots take, holding the player's own buttons: it runs, jumps gaps and ledges, swims \
         and waits on lifts, for at most the frames given, and pauses the game first. The walk \
@@ -806,19 +806,19 @@ impl<C: HasPreview + 'static> Command<C> for GameGoTo {
         run, the end, the server's time and the state digest, and with a route its length, the \
         straight distance to the place and how far from it the walk ended.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
-    type Params = GameGoToParams;
+    type Params = GameGotoParams;
     type Output = Value;
     type Error = PreviewError;
 
     fn run(
         &self,
         context: &mut C,
-        params: GameGoToParams,
+        params: GameGotoParams,
     ) -> Result<Outcome<Value, C>, PreviewError> {
         let to = params.place()?;
         let frames = params.frames()?;
         let (_, preview) = context.workbench_and_preview();
-        Ok(Outcome::outside_history(preview.go_to(
+        Ok(Outcome::outside_history(preview.goto(
             to,
             frames,
             params.wading,
@@ -872,7 +872,7 @@ pub(crate) fn register_engine<C: HasPreview + 'static>(
     registry.register(GameStateCommand)?;
     registry.register(GameCheckpoint)?;
     registry.register(GameRestore)?;
-    registry.register(GameGoTo)
+    registry.register(GameGoto)
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ view.
   plays the game with, frame by frame on a stopped clock, and the state digest `state` and
   `advance` answer with; AGPLAY-3's conditions an `advance` waits on, checked once the client
   has read each frame, and `checkpoint` and `restore`, a named copy of the world, the bots'
-  minds and the host's client kept and put back; AGPLAY-4's `go_to`, the player walked along
+  minds and the host's client kept and put back; AGPLAY-4's `goto`, the player walked along
   the bots' route holding its own buttons, the graph made on demand beside the game;
   AGPLAY-5's view in the digest, the places of the graph and the turbulent surfaces the player
   can see, and the cubes it has visited, so an agent plays by discovery; INPUT-4's host files; VIEWDIFF-1 and VIEWDIFF-2's view

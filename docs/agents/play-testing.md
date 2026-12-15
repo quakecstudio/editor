@@ -33,7 +33,7 @@ quakec-ide mcp <project> --write <scratch> --game <install>
 - `console` with `+mlook` holds mouse look, so a pitch the agent turns to stays (VIEW-2.2).
 
 After `preview.play` the game runs in real time, as it does for a person who has not touched
-the keys yet, until the agent's first `game.act`, `game.go_to` or `preview.pause`; `game.state`
+the keys yet, until the agent's first `game.act`, `game.goto` or `preview.pause`; `game.state`
 reads the game without stopping it. A round sends `preview.pause` before its first
 `game.state`. From then on the clock stops while the agent thinks: the game runs only the
 frames a call asks for, at 1/72 s each, so a round is as fast as the agent and the same calls
@@ -44,7 +44,7 @@ give the same game.
 | Call | What it does | What to read in the answer |
 | --- | --- | --- |
 | `game.state` with a `radius` | The state digest: the player, what the status bar shows, the entities the client was sent, and the `view` | `player` (alive, dead, intermission, loading), `bar`, `entities`, `view.places`, `view.surfaces`, `view.foes` |
-| `game.go_to` with a `point` or an `edict` | Walks the player there along the bots' routes, holding its own buttons | `end`: `arrived`, `foe` (one no digest has listed yet), `damage`, `stuck`, `level_change`, `done`, `no_route`, `death` or `level_end`; and the digest after it |
+| `game.goto` with a `point` or an `edict` | Walks the player there along the bots' routes, holding its own buttons | `end`: `arrived`, `foe` (one no digest has listed yet), `damage`, `stuck`, `level_change`, `done`, `no_route`, `death` or `level_end`; and the digest after it |
 | `game.act` with `buttons`, `turn`, `impulse`, `frames` and `until` | Holds buttons, turns, fires, for some frames or until a condition holds | `end` (`done`, `death`, `level_end`, or the condition) and `met`; the digest |
 | `game.checkpoint`, `game.restore` | Keeps a copy of the game and puts it back | Used to retry a fight or a jump without dying for good |
 
@@ -73,7 +73,7 @@ level the first time; `game.state` waits for them.
 The agent decides every move itself, as a player would: it fights, takes weapons, health,
 armour and ammunition, changes weapon, backs off or hides when hurt, presses buttons, shoots
 what looks shootable, opens doors, finds keys and the doors they open, rides lifts and finds
-the exit. Nothing plays the game for it; `game.go_to` only walks a route, as a player's legs
+the exit. Nothing plays the game for it; `game.goto` only walks a route, as a player's legs
 do.
 
 What it may know is what the player knows:
@@ -84,7 +84,7 @@ What it may know is what the player knows:
   (AGPLAY-5), and `bar` what the status bar shows.
 - `engine.screenshot` shows the frame the player sees, for what the digest does not say: a
   button's face, a sign, a crack in a wall, a ledge.
-- A `game.go_to` goes only to a place or an edict the agent has seen; an edict no
+- A `game.goto` goes only to a place or an edict the agent has seen; an edict no
   `game.state` has listed on the level is refused (AGPLAY-4.13). With `"wading": "dry"`
   it keeps out of slime and lava (AGPLAY-4.11); a walk through them is the agent's choice.
 - Never the `.map`, the BSP's entity lump, `map.playability` or the level's source on disk, and

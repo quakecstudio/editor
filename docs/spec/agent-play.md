@@ -11,9 +11,9 @@ number of frames of a frozen game, ViZDoom's `make_action(buttons, tics)` in its
 `PLAYER` mode runs the tics asked for and stops, and godot-mcp rides input inside a stepped
 slice of a frozen clock; godot-mcp's `step_until` steps until a condition holds, and Exo's
 `save_checkpoint` and `load_checkpoint` rewind. Implemented by `qs-game` (the host's `input`,
-`advance`, `state`, `checkpoint`, `restore`, `go_to` and the view), `qs-client` (what the status bar shows, the
+`advance`, `state`, `checkpoint`, `restore`, `goto` and the view), `qs-client` (what the status bar shows, the
 entities the client was sent and the damage it read), `qs-sim` (the world's fields), `qs-bridge`
-(the commands, BRIDGE-2.18, and the conditions), `qs-engine` (the bridge client) and
+(the commands, BRIDGE-2.20, and the conditions), `qs-engine` (the bridge client) and
 `qs-workbench` (`game.act`, `game.state`, `game.checkpoint` and `game.restore`).
 
 The buttons are id's, from `WinQuake/cl_input.c` at
@@ -94,7 +94,7 @@ its hands on the keys and the clock in its control.
   nothing meanwhile, runs a frame drawn nowhere each time the waiting client lets it answer
   while a request's answer is pending on a frame: an `advance` running (AGPLAY-1.5), a
   `state`, `checkpoint` or `restore` answered once the client has read a frame (AGPLAY-2.1,
-  AGPLAY-3.7), or a `go_to` waiting for the bots' graph (AGPLAY-4.9). A paused game's frame
+  AGPLAY-3.7), or a `goto` waiting for the bots' graph (AGPLAY-4.9). A paused game's frame
   runs no server frame, so the clock stays stopped; without it, those answers would wait for a
   frame the waiting thread never draws.
 - **AGPLAY-1.12** A `turn` stops the view's pitch drift (VIEW-2.1) as it turns the view, as a
@@ -339,13 +339,14 @@ checkpoint keeps the whole game to go back to.
 BOT-4.1 and BOT-4.8 (how a bot walks its route) and AGPLAY-1 (the player's buttons). The prior
 art is Claude Plays Pokemon's `navigate_to`: code walks the path and the model chooses where.
 
-Steering a level one button at a time costs an agent hundreds of calls a room. `go_to` walks the
+Steering a level one button at a time costs an agent hundreds of calls a room. `goto` walks the
 player there as a bot walks, holding the player's own buttons, so its moves reach the server
 through each game's own client and networking; it never moves the player itself.
 
 ### Behaviour
 
-- **AGPLAY-4.1** `go_to` is a bridge command flagged by a capability (BRIDGE-2.18) that takes
+- **AGPLAY-4.1** **Withdrawn** 2026-12-15: the command was named `go_to`; replaced by AGPLAY-4.17.
+- **AGPLAY-4.17** `goto` is a bridge command flagged by a capability (BRIDGE-2.20) that takes
   either a `point`, three numbers, or an `edict` in use, and `frames`, a whole number from 1 to
   `AGPLAY_MOST_FRAMES`, `AGPLAY_MOST_FRAMES` when absent. Both a point and an edict, neither,
   an edict not in use, a point that is not finite, `frames` out of range, no level running, a
@@ -359,10 +360,13 @@ through each game's own client and networking; it never moves the player itself.
   dives to a place below it; replaced by AGPLAY-4.16.
 - **AGPLAY-4.4** **Withdrawn** 2026-12-14: a walk to a solid edict arrived only at the graph's
   place nearest it, which can be inside it; replaced by AGPLAY-4.10.
-- **AGPLAY-4.5** `go_to` is answered once the walk ends with the frames run, the `end`, the
+- **AGPLAY-4.5** **Withdrawn** 2026-12-15: the command was named `go_to`; replaced by AGPLAY-4.18.
+- **AGPLAY-4.18** `goto` is answered once the walk ends with the frames run, the `end`, the
   server's `time` and the state digest (AGPLAY-2.2), as `advance` is; the game stays paused.
-- **AGPLAY-4.6** `game.go_to` is a command of the registry, for the CLI and MCP, taking the
-  `point` or the `edict` and `frames`; it sends `go_to` and answers its answer. With no game
+- **AGPLAY-4.6** **Withdrawn** 2026-12-15: the commands were named `game.go_to` and `go_to`;
+  replaced by AGPLAY-4.19.
+- **AGPLAY-4.19** `game.goto` is a command of the registry, for the CLI and MCP, taking the
+  `point` or the `edict` and `frames`; it sends `goto` and answers its answer. With no game
   running it is refused as every game command is (its precondition).
 - **AGPLAY-4.7** Where a bot would press `jump` (BOT-4.7), the walk holds it only while the
   player's `flags` has `FL_JUMPRELEASED` (4096) set, and lets it go while it is clear. The game
@@ -390,7 +394,7 @@ through each game's own client and networking; it never moves the player itself.
   room for bots has it made as the level loads (BOT-9.1); another has it made the first time a
   walk asks for it, beside the game, and keeps it, made again when `map/swap` puts in a new map,
   even while it is being made, and the walk waits for the new map's. While it is made no frame
-  runs; a map the graph cannot be made of answers `go_to` with `-32603` (internal error), and a
+  runs; a map the graph cannot be made of answers `goto` with `-32603` (internal error), and a
   level loaded while it is made answers it after no frame with `end` `level_change`. An edict's
   place is the middle of its box across, 24 units above the bottom of its box, where a player's
   origin is when it stands where the edict stands (BOT-10.7). The route is the shortest from the
@@ -400,7 +404,7 @@ through each game's own client and networking; it never moves the player itself.
   sight line (AGPLAY-2.9) from the place to the point meets nothing or stops within
   `AGPLAY_SURFACE_REACH` of it, and one to the middle of the edict's box meets nothing or that
   edict. Of those, the route goes to the nearest (BOT-2.2) that it leads to, so a place beside a
-  wall is not gone to for a point behind it. With no such place, or no route, `go_to` is answered
+  wall is not gone to for a point behind it. With no such place, or no route, `goto` is answered
   at once, after no frame, with `end` `no_route`.
 - **AGPLAY-4.10** The walk ends, after a frame's read, on the first of these that holds, in this
   order: a level was loaded (`level_change`); the player's client read a `svc_damage` (`damage`,
@@ -418,19 +422,19 @@ through each game's own client and networking; it never moves the player itself.
   `no_level`, AGPLAY-1.6). Every button is let go as it ends; when it ends in a frame stopped at a
   statement, or under a load a stop in a spawn function holds, they are let go once that has
   ended, before any other `input` is held, so the console runs nothing in the middle of a frame.
-- **AGPLAY-4.11** `go_to` takes `wading`, `through` (the default, when it is absent or null) or
+- **AGPLAY-4.11** `goto` takes `wading`, `through` (the default, when it is absent or null) or
   `dry`; another value is refused with `-32602` (invalid params) before any frame. A dry route
   makes no move onto a place that hurts a player standing there (BOT-2.4: slime or lava), so a
   place reached only through one has no route (`no_route`, AGPLAY-4.9); a route through goes
-  through what hurts where that is shorter for its weight. `game.go_to` sends `wading` only when
+  through what hurts where that is shorter for its weight. `game.goto` sends `wading` only when
   it is `dry`.
-- **AGPLAY-4.12** The answer of a walk that had a route (AGPLAY-4.5) has `route`: its `length`,
+- **AGPLAY-4.12** The answer of a walk that had a route (AGPLAY-4.18) has `route`: its `length`,
   from the player's origin as the walk started through each place of the route, the `straight`
   distance from that origin to the place or the edict's box gone to, and how far from it the
   player's origin is as the walk ends, `left` (`null` with no player). A person sees a long way
   round and how near they got; a `length` far above `straight` says the route goes round, and a
   `left` far above the place's reach says the walk stopped short.
-- **AGPLAY-4.13** `go_to` takes an `edict` only when a digest has listed it on the level, in its
+- **AGPLAY-4.13** `goto` takes an `edict` only when a digest has listed it on the level, in its
   `entities` (AGPLAY-2.9) or its view's `foes` (AGPLAY-5.5); another edict is refused with
   `-32602` (invalid params) before any frame. What has been listed is kept with a checkpoint,
   put back with it, and forgotten when a level loads. A player knows only what it has seen, so a

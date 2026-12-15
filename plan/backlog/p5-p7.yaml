@@ -6445,7 +6445,7 @@ groups:
 
       The walk holds the player's own buttons, as L-199's input does, so it reaches the server through each game's client and networking; it never moves the player itself.
     deliverable:
-    - '`game.go_to`: a point or an entity; the player walks the bots'' route to it by holding its buttons, and stops when it arrives, when no route leads there, when it is stuck, when it takes damage or a foe comes into sight, or after a frame limit; the answer says which, with the state digest'
+    - '`game.goto`: a point or an entity; the player walks the bots'' route to it by holding its buttons, and stops when it arrives, when no route leads there, when it is stuck, when it takes damage or a foe comes into sight, or after a frame limit; the answer says which, with the state digest'
     - 'the steering shared with the bots, not copied (qs-bots)'
     - 'docs/spec/agent-play.md, section AGPLAY-4, with tests citing it'
     acceptance:

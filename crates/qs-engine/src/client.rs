@@ -3,7 +3,7 @@
 //! The bridge client (BRIDGE-1 to BRIDGE-7): requests framed and numbered, each answered by
 //! the response with its id; the host's events kept, in order, as they come between them; and
 //! one method per command, refused before it is sent when the host's capabilities leave it
-//! out (BRIDGE-2.18).
+//! out (BRIDGE-2.20).
 
 use qc_edict::EdictNumber;
 use std::collections::{BTreeMap, VecDeque};
@@ -45,7 +45,7 @@ pub enum ClientError {
         /// Its message, for the person.
         message: String,
     },
-    /// The host's capabilities leave the command out (BRIDGE-2.18).
+    /// The host's capabilities leave the command out (BRIDGE-2.20).
     Unsupported(String),
     /// No answer came within the time given.
     Timeout,
@@ -272,7 +272,7 @@ impl Client {
         Ok(result)
     }
 
-    /// Whether the host offers `method` (BRIDGE-2.18): every command a capability does not
+    /// Whether the host offers `method` (BRIDGE-2.20): every command a capability does not
     /// flag, and each flagged one the host said it has.
     #[must_use]
     pub fn offers(&self, method: &str) -> bool {
@@ -777,14 +777,14 @@ impl Client {
         self.request("restore", json!({ "name": name }))
     }
 
-    /// `go_to` (AGPLAY-4.1 to AGPLAY-4.11): the player walked along the bots' route to `to`,
+    /// `goto` (AGPLAY-4): the player walked along the bots' route to `to`,
     /// wading as `wading` lets it, for at most `frames` host frames, the host's own most when
     /// `None`; the frames run, how the walk ended, the server's time and the state digest.
     ///
     /// # Errors
     ///
     /// The request's [`ClientError`].
-    pub fn go_to(
+    pub fn goto(
         &mut self,
         to: Place,
         frames: Option<u32>,
@@ -802,7 +802,7 @@ impl Client {
                 }
             }
         }
-        self.request("go_to", params)
+        self.request("goto", params)
     }
 
     /// `state` (AGPLAY-2.1): the state digest, the entities within `radius` of the player, the

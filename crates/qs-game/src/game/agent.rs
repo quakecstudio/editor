@@ -20,7 +20,7 @@ use super::{Game, GraphMaking, Reason, Server, State};
 use checkpoint::{Checkpoint, LevelAsked};
 pub(crate) use checkpoint::{PlayerCopy, PlayerSide};
 use digest::{PlayerStatus, Stop};
-use go_to::{WalkEnd, Walking};
+use goto::{WalkEnd, Walking};
 
 /// How an `advance` ended (AGPLAY-1.6, AGPLAY-3.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +43,7 @@ pub(crate) enum AdvanceEnd {
 }
 
 /// An `advance` running: its request, the frames it asked for, those run and those its
-/// conditions were checked after, the conditions (AGPLAY-3.1), and for a `go_to` the walk
+/// conditions were checked after, the conditions (AGPLAY-3.1), and for a `goto` the walk
 /// (AGPLAY-4.16).
 #[derive(Clone, Debug)]
 pub(crate) struct Advance {
@@ -92,8 +92,8 @@ pub(crate) struct AgentPlay {
     advance: Option<Advance>,
     waiting: Vec<Waiting>,
     checkpoints: BTreeMap<String, Checkpoint>,
-    /// A `go_to` waiting for the bots' graph (AGPLAY-4.9).
-    routing: Option<go_to::Routing>,
+    /// A `goto` waiting for the bots' graph (AGPLAY-4.9).
+    routing: Option<goto::Routing>,
     /// Whether a walk that ended still owes letting go of its buttons (AGPLAY-4.10).
     let_go: LetGo,
     /// The levels loaded since the game started (AGPLAY-3.3).
@@ -107,7 +107,7 @@ pub(crate) struct AgentPlay {
     listed: BTreeSet<usize>,
     /// Where walks were stuck since one last arrived at an edict, and the way each was going,
     /// which routes go round (AGPLAY-4.8).
-    avoided: Vec<go_to::Stuck>,
+    avoided: Vec<goto::Stuck>,
     /// How many lines the player's client had read when a digest last gave them (AGPLAY-2.12).
     heard: u64,
     /// How many `svc_damage` the player's client had read when a digest last gave them
@@ -158,7 +158,7 @@ impl AgentPlay {
         self.checkpoints.clear();
     }
 
-    /// Whether a `checkpoint` or `restore` waits to be carried out (AGPLAY-3.8, AGPLAY-4.1).
+    /// Whether a `checkpoint` or `restore` waits to be carried out (AGPLAY-3.8, AGPLAY-4.17).
     fn copying(&self) -> bool {
         self.waiting.iter().any(|waiting| match waiting {
             Waiting::Checkpoint { .. } | Waiting::Restore { .. } => true,
@@ -593,7 +593,7 @@ fn refused(why: &str) -> RpcError {
 
 mod checkpoint;
 mod digest;
-mod go_to;
+mod goto;
 #[cfg(test)]
 mod tests;
 mod until;

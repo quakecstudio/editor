@@ -127,7 +127,7 @@ pub struct PlayerInput {
 pub const MOST_CONDITIONS: usize = 16;
 
 /// A place in the level: what `near` measures the player's distance to (AGPLAY-3.4) and
-/// `go_to` walks to (AGPLAY-4.1).
+/// `goto` walks to (AGPLAY-4.17).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum Place {
@@ -137,14 +137,14 @@ pub enum Place {
         point: [f32; 3],
     },
     /// An edict: its box, `absmin` to `absmax`, for `near`; where a player stands on it for
-    /// `go_to` (AGPLAY-4.9).
+    /// `goto` (AGPLAY-4.9).
     Edict {
         /// Its number.
         edict: usize,
     },
 }
 
-/// Whether a walk's route may go through slime and lava (AGPLAY-4.11): `go_to`'s `wading`.
+/// Whether a walk's route may go through slime and lava (AGPLAY-4.11): `goto`'s `wading`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Wading {
