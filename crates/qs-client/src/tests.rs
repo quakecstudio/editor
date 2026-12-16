@@ -4538,8 +4538,10 @@ fn a_new_level_keeps_the_sounds_heard() {
         sounds[1].volumes.left > sounds[1].volumes.right,
         "to the left"
     );
+    assert_eq!(client.sounds_before_level(), 0);
     read(&mut client, serverinfo(&MODELS, &["c.wav"]));
     assert_eq!(client.sounds_since(0).0.len(), 2, "a new level keeps them");
+    assert_eq!(client.sounds_before_level(), 2, "which are not its own");
     for _ in 0..SOUNDS_KEPT {
         read(&mut client, sound_at(1, [100.0, 0.0, 0.0]));
     }

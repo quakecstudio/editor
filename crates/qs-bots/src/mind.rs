@@ -6,7 +6,7 @@
 
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
-use qs_map_gen::playable::{Graph, Place};
+use qs_map_gen::playable::{Graph, Place, Route};
 use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd, World, WorldError};
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
@@ -324,7 +324,7 @@ impl Mind {
     /// A dead bot's move (BOT-3.3): fire released, then pressed, in turn.
     fn respawn(&mut self, me: &Body) -> UserCmd {
         self.pressed = !self.pressed;
-        self.walk.follow(Vec::new());
+        self.walk = Walk::default();
         self.stale = true;
         self.foe = None;
         UserCmd {
@@ -396,7 +396,7 @@ impl Mind {
     /// Walks `route` from its start, as though it had chosen it.
     #[cfg(test)]
     pub(crate) fn follow(&mut self, route: Vec<[f32; 3]>, time: f64) {
-        self.walk.follow(route);
+        self.walk.follow(route, time);
         self.stale = false;
         self.chosen_at = time;
     }
@@ -437,23 +437,33 @@ impl Mind {
     /// Chooses a goal and its route (BOT-4.1 to BOT-4.3, BOT-4.5): the foe it chases, when it
     /// has a route to it (BOT-6.4).
     fn choose(&mut self, view: &View<'_>, graph: &Graph, weapons: &Weapons, chase: Option<&Body>) {
-        let me = view.me;
         self.chosen_at = view.time;
         self.stale = false;
-        self.walk.follow(Vec::new());
-        self.goal = None;
         self.chased = chase.map(|foe| foe.number);
-        let Some(from) = graph.nearest(standing(me)) else {
-            return;
-        };
+        let (goal, route) = self.pick_goal(view, graph, weapons, chase).unzip();
+        self.goal = goal;
+        // Followed once, with the route it walks from now on, which a plat it called is kept for.
+        let route = route.map_or_else(Vec::new, |route| route.points().to_vec());
+        self.walk.follow(route, view.time);
+        self.walk.start_clear(graph);
+    }
+
+    /// The goal it chooses and its route there, `None` when no place it tries has one.
+    fn pick_goal(
+        &mut self,
+        view: &View<'_>,
+        graph: &Graph,
+        weapons: &Weapons,
+        chase: Option<&Body>,
+    ) -> Option<(Goal, Route)> {
+        let me = view.me;
+        let from = graph.nearest(standing(me))?;
         if let Some(foe) = chase
             && let Some(route) = graph
                 .nearest(standing(foe))
                 .and_then(|place| graph.route(from, place))
         {
-            self.goal = Some(Goal::Foe(foe.number));
-            self.walk.follow(route.points().to_vec());
-            return;
+            return Some((Goal::Foe(foe.number), route));
         }
         let mut goals: Vec<(Goal, f32, Place)> = Vec::new();
         for body in view.bodies {
@@ -488,9 +498,7 @@ impl Mind {
         if let Some(best) = choose(&weighed)
             && let (Some(&(goal, _, _)), Some(Some(route))) = (goals.get(best), routes.get(best))
         {
-            self.goal = Some(goal);
-            self.walk.follow(route.points().to_vec());
-            return;
+            return Some((goal, route.clone()));
         }
         // Nothing to go to: a place at random.
         for _ in 0..WANDER_TRIES {
@@ -498,11 +506,10 @@ impl Mind {
                 break;
             };
             if let Some(route) = graph.route(from, place) {
-                self.goal = Some(Goal::Wander);
-                self.walk.follow(route.points().to_vec());
-                return;
+                return Some((Goal::Wander, route));
             }
         }
+        None
     }
 
     /// The foe it fights, when its weapon in hand strikes only within reach, so it chases it
@@ -513,6 +520,20 @@ impl Mind {
             .in_hand(view.me)
             .filter(|weapon| weapon.reach == Reach::Melee)?;
         view.bodies.iter().find(|body| body.number == foe)
+    }
+
+    /// Looks for floor behind it as it goes back to run up to a gap (BOT-4.8).
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::Frame`] when the trace stops the engine.
+    pub(crate) fn watch_behind(
+        &mut self,
+        world: &mut World,
+        progs: &Progs<'_>,
+        me: &Body,
+    ) -> Result<(), WorldError> {
+        self.walk.watch_behind(world, progs, me)
     }
 
     /// The speeds, jump and swim of its stride toward the next place of its route, along the

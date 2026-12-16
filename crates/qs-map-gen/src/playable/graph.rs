@@ -5,7 +5,7 @@
 //! player has opened, and each move between two places, weighted by how far it goes.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
 use super::{CLIMB, Cell, Ground, PACE, Search, cell};
 
@@ -318,6 +318,45 @@ impl Graph {
                 Some(Route { points, length })
             })
             .collect()
+    }
+
+    /// The points from `from` to the first place `there` takes, over the fewest moves that `keep`
+    /// keeps, each from one point to another, and none to a place that hurts (BOT-4.8); `None`
+    /// when they lead to none.
+    #[must_use]
+    pub fn way_over(
+        &self,
+        from: Place,
+        keep: impl Fn([f32; 3], [f32; 3]) -> bool,
+        there: impl Fn([f32; 3]) -> bool,
+    ) -> Option<Vec<[f32; 3]>> {
+        let mut came: HashMap<Place, Place> = HashMap::new();
+        let mut open = VecDeque::from([from]);
+        while let Some(place) = open.pop_front() {
+            let at = self.point(place)?;
+            if there(at) {
+                let mut points = vec![at];
+                let mut here = place;
+                while here != from {
+                    here = *came.get(&here)?;
+                    points.push(self.point(here)?);
+                }
+                points.reverse();
+                return Some(points);
+            }
+            for &(next, _) in self.moves.get(place.index()).into_iter().flatten() {
+                let next = Place(next);
+                if next != from
+                    && !came.contains_key(&next)
+                    && !self.hurts(next)
+                    && self.point(next).is_some_and(|to| keep(at, to))
+                {
+                    came.insert(next, place);
+                    open.push_back(next);
+                }
+            }
+        }
+        None
     }
 
     /// The shortest route from `from` to `to` (BOT-2.3).

@@ -1157,3 +1157,32 @@ fn a_tunnel_barely_a_box_high_is_swum() {
         ExitReach::NotReached
     );
 }
+
+// spec BOT-2.4: a gap too deep to climb out of is leapt from either side, where its edges are a
+// whole number of paces from the map's origin, as each level floor's last pace does not bear the
+// player, and where they are not
+#[test]
+fn a_gap_is_leapt_from_either_side() {
+    for edge in [64.0, 60.0] {
+        let map = Room {
+            floor: vec![
+                cuboid([-LONG, -WIDE, -HIGH], [-edge, WIDE, 0.0]),
+                cuboid([edge, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+                cuboid([-edge, -WIDE, -HIGH], [edge, WIDE, -HIGH + 16.0]),
+            ],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let (west, east) = ([-200.0, 0.0, 24.0], [200.0, 0.0, 24.0]);
+        for (from, to) in [(west, east), (east, west)] {
+            let route = ground.path(from, to).unwrap();
+            let on_the_floors = route.points().iter().all(|point| point[2] > 0.0);
+            assert!(on_the_floors, "{edge}: {:?}", route.points());
+            let (end, to) = (route.points().last().unwrap()[0], to[0]);
+            assert!((end - to).abs() <= 16.0, "{edge}: to {end}, not {to}");
+        }
+    }
+}

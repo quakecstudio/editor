@@ -297,8 +297,9 @@ impl Game {
         };
         self.agent.told.sounds = total;
         let (sounds, _) = client.sounds_since(since);
-        // AGPLAY-4.20.
-        for sound in &sounds {
+        // AGPLAY-4.20: the level's alone, whose edicts they name.
+        let (level, _) = client.sounds_since(since.max(client.sounds_before_level()));
+        for sound in level {
             if let (Some(me), Ok(edict)) = (origin, usize::try_from(sound.entity.get())) {
                 let at = Heard::at(me, sound.origin);
                 let told = self.agent.heard.entry(edict).or_insert(at);

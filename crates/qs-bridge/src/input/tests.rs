@@ -102,8 +102,8 @@ fn player_input_is_sent_as_its_schema_says() {
     );
 }
 
-// spec AGPLAY-3.1, AGPLAY-3.11: `until` lists conditions named by `on`, each read with its members, and
-// each named in an advance's `end` by its `on`
+// spec AGPLAY-3.1, AGPLAY-3.11: `until` lists conditions named by `on`, each read with its
+// members, and each named in an advance's `end` by its `on`
 #[test]
 fn until_reads_each_condition() {
     let until = json!([

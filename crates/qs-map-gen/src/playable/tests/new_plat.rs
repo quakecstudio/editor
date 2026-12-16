@@ -314,6 +314,43 @@ fn a_plat_past_the_most_doors_is_not_judged() {
     assert_eq!(found.not_judged[0].classname, "func_new_plat");
 }
 
+// spec BOT-2.5, BOT-2.6: what is fired by name past the doors a check follows is left as it spawns
+// and listed as not judged
+#[test]
+fn what_is_named_past_the_most_doors_is_not_judged() {
+    let slab = |x: f64| vec![cuboid([x, 100.0, 100.0], [x + 2.0, 102.0, 110.0])];
+    let judged = |classname: &str, doors: usize| {
+        let named = [("targetname", "fired"), ("target", "corner")];
+        let at = [("targetname", "corner"), ("origin", "0 0 100")];
+        let mut entities = vec![entity("info_teleport_destination", &at, Vec::new())];
+        let mut x = -400.0;
+        for _ in 0..doors {
+            entities.push(entity(
+                "func_new_plat",
+                &[("spawnflags", "16"), ("height", "-96")],
+                slab(x),
+            ));
+            x += 4.0;
+        }
+        entities.push(entity(classname, &named, slab(x)));
+        let found = Room {
+            entities,
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap();
+        found
+            .not_judged
+            .into_iter()
+            .map(|entity| entity.classname)
+            .collect::<Vec<_>>()
+    };
+    for classname in ["func_plat", "func_togglewall", "trigger_teleport"] {
+        assert_eq!(judged(classname, MOST_DOORS), [classname]);
+        assert_eq!(judged(classname, 0), Vec::<String>::new());
+    }
+}
+
 /// What fires the plat of [`plat`], and what is held while it is away.
 const FIRED: Held = Held(1);
 const AWAY: Held = Held(2);

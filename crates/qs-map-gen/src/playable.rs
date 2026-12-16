@@ -1261,7 +1261,21 @@ impl<'a> Ground<'a> {
         }
         for r in &read {
             let Some(model) = r.model else { continue };
-            let fired = r.text(b"targetname").filter(|_| next_bit < MOST_DOORS);
+            let name = r.text(b"targetname");
+            let (fired, past_the_doors) = if next_bit < MOST_DOORS {
+                (name, None)
+            } else {
+                (None, name)
+            };
+            match r.classname.as_str() {
+                "func_plat" | "func_togglewall" | "trigger_teleport"
+                    if past_the_doors.is_some() =>
+                {
+                    // What fires it is followed no more, so it is left as it spawns.
+                    ground.unjudged.push((r.place, r.classname.clone()));
+                }
+                _ => {}
+            }
             match r.classname.as_str() {
                 "func_plat" => {
                     // It waits at its top, solid there as it is drawn, until fired.
@@ -1837,6 +1851,16 @@ impl<'a> Ground<'a> {
                 .any(|[dx, dy]| !self.blocked(held, [x + dx, y + dy, z - CLIMB]))
     }
 
+    /// Where a player that lands as `landing` comes to be: there in a liquid, else where it
+    /// comes to stand (`Ground::footing`).
+    fn stands(&self, held: Held, landing: Landing) -> Option<Landing> {
+        if self.swimming(landing.at) {
+            Some(landing)
+        } else {
+            self.footing(held, landing)
+        }
+    }
+
     /// Where a player that lands as `landing` comes to stand: there, on a lift at its top or
     /// where it does not slip off a ledge (`Ground::slips_toward`); else it falls from a pace that way and stands where that
     /// lands when it slips no further; `None` when it does.
@@ -2146,7 +2170,11 @@ impl<'a> Ground<'a> {
                         && (y - (at[1] + step[1])).abs() <= FINE
                         && z >= at[2] - CLIMB
                 };
-                let is_level = walked.as_ref().is_some_and(level);
+                // A ledge's last pace, which does not bear the player, is its edge.
+                let is_level = walked
+                    .and_then(|landing| self.stands(held, landing))
+                    .as_ref()
+                    .is_some_and(level);
                 if is_level {
                     level_steps.push(step);
                 }
@@ -2172,13 +2200,7 @@ impl<'a> Ground<'a> {
             // A walker slips off the edge of a ledge it barely stands on (BOT-2.4).
             next = next
                 .into_iter()
-                .filter_map(|landing| {
-                    if self.swimming(landing.at) {
-                        Some(landing)
-                    } else {
-                        self.footing(held, landing)
-                    }
-                })
+                .filter_map(|landing| self.stands(held, landing))
                 .collect();
             // On a train, it carries the player round its corners (`train_next`).
             for train in &self.trains {

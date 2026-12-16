@@ -203,21 +203,26 @@ pub(super) struct Walking {
 }
 
 impl Walking {
-    /// A walk from `from` along the places `points` to `to`, after the walk of `before`.
-    pub(super) fn new(from: [f32; 3], points: Vec<[f32; 3]>, to: Goal, before: Walk) -> Self {
+    /// A walk from `from` along the places `points` to `to`, as `route` walks them.
+    pub(super) fn new(from: [f32; 3], points: &[[f32; 3]], to: Goal, route: Walk) -> Self {
         let length = std::iter::once(from)
             .chain(points.iter().copied())
             .zip(points.iter().copied())
             .map(|(a, b)| box_distance(a, b, b))
             .sum();
         Self {
-            route: Walk::after(before, points),
+            route,
             to,
             in_sight: None,
             length,
             straight: to.distance(from),
             held: None,
         }
+    }
+
+    /// The plat it called is of a level gone (BOT-4.8).
+    pub(super) fn forget_call(&mut self) {
+        self.route.forget_call();
     }
 
     /// The route as far as it was walked, for the walk asked for next (BOT-4.8).
@@ -551,6 +556,10 @@ impl Game {
             return;
         };
         let before = std::mem::take(&mut self.agent.walked);
+        let mut walk = Walk::after(before, route.points().to_vec(), self.world.time());
+        if let Some(graph) = self.bots.graph() {
+            walk.start_clear(graph);
+        }
         self.agent.advance = Some(Advance {
             id: routing.id,
             asked: routing.asked,
@@ -559,7 +568,7 @@ impl Game {
             until: Vec::new(),
             walk: player
                 .as_ref()
-                .map(|me| Walking::new(me.origin, route.points().to_vec(), routing.to, before)),
+                .map(|me| Walking::new(me.origin, route.points(), routing.to, walk)),
         });
         // AGPLAY-4.16: the first stride is made before the first frame; a walk that ends there,
         // as at the place already, ends after no frame.
@@ -754,6 +763,9 @@ impl Game {
         let Some(walking) = self.agent.advance.as_mut().and_then(|a| a.walk.as_mut()) else {
             return held;
         };
+        if let Err(error) = walking.route.watch_behind(&mut self.world, progs, me) {
+            tracing::warn!(%error, "the floor behind the player was not traced");
+        }
         match walking.route.stride(me) {
             None | Some(Stride::Wait) => {}
             Some(Stride::Run {

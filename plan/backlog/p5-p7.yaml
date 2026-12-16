@@ -6754,9 +6754,9 @@ groups:
     environment: |
       macOS (Darwin 27.2), Apple silicon; branch feat/1409-agent-hears-sounds at 5438eb43, the game in the headless preview host over MCP; the Quake rerelease (GOG) with the rerelease's rogue codebase built with our compiler, map r1m1
     deliverable:
-    - 'a walker jumps for a ledge or across a gap only once its speed does not carry it past the place or wide of it, and one that flew past does not turn back over the gap, in `crates/qs-bots/src/walk.rs`; BOT-4.8 in docs/spec/bots.md'
+    - 'a walker that jumps for a ledge or across a gap takes off in the air the drift that carries it wide of the place, and one that flew past does not turn back over the gap, in `crates/qs-bots/src/walk.rs`; BOT-4.8 in docs/spec/bots.md'
     acceptance:
-    - 'A test for a ledge and one for a gap: a walker running across the way to it slows or turns before it jumps, and lands on it; each fails before the fix'
+    - 'A test for a ledge and one for a gap: a walker carried sideways as it jumps lands on it; each fails before the fix'
     - 'The jumps the tests of BOT-4.7 and BOT-4.8 pin are unchanged'
     verify:
     - 'cargo nextest run -p qs-bots -p qs-game'

@@ -5,6 +5,7 @@
 //! seconds after it spawns.
 
 use qc_progs::Game as GameKind;
+use qs_bridge::{Answer, Host as _, Id};
 use serde_json::{Value, json};
 
 use super::goto::spawned;
@@ -207,4 +208,92 @@ fn a_foe_told_ends_no_walk_again_until_it_is_near() {
         host.call("restore", &json!({ "name": "unheard" }));
         assert_eq!(walks(&mut host, far), ["sound"], "{game:?}: restored");
     }
+}
+
+// spec AGPLAY-4.20: a sound of the level before, which the first digest on the next level gives, is
+// not one of the monster that has its edict there: that one's sound ends a walk, in each game
+#[test]
+fn a_sound_of_the_level_before_ends_no_walk_on_the_next() {
+    for spec in GAMES {
+        let game = spec.game;
+        let mut host = single_player(spec);
+        let before = spawned(&mut host, "waker", BEHIND_LEFT);
+        // The level loads a while after the sound in one advance, whose digest is the first since.
+        let id = Id::Number(7001);
+        let asked = host
+            .world
+            .game
+            .call(&id, "advance", &json!({ "frames": 3 * WAIT }));
+        assert!(matches!(asked, Answer::Later), "{game:?}");
+        for _ in 0..WAIT {
+            host.frame();
+        }
+        host.call("console", &json!({ "command": "map rooms" }));
+        let given = answered(&mut host, &id);
+        // QuakeWorld's client goes on to the next level (QW-22.4); the other games make a new one.
+        let sounds = given["sounds"].as_array().unwrap();
+        match game {
+            GameKind::QuakeWorld => {
+                assert_eq!(sounds.len(), 1, "{game:?}: {given}");
+                assert_eq!(sounds[0]["edict"], json!(before), "{game:?}: {given}");
+            }
+            GameKind::Quake | GameKind::Hexen2 => assert!(sounds.is_empty(), "{game:?}: {given}"),
+        }
+        // The graph a walk is made on, waited for.
+        state(&mut host, None);
+        let waker = spawned(&mut host, "waker", BEHIND_LEFT);
+        assert_eq!(waker, before, "{game:?}: the next level's has its edict");
+        // Sent and listed before it wakes, so that it ends no walk as it comes into sight.
+        advanced_state(&mut host, 18);
+        state(&mut host, None);
+        let (ended, _) = host.call("goto", &json!({ "point": [-64.0, 128.0, 24.0] }));
+        assert_eq!(ended["end"], "sound", "{game:?}: {ended}");
+    }
+}
+
+// spec AGPLAY-2.16: the first digest on a level gives every sound heard on it, however many were
+// given on the level before, in each game
+#[test]
+fn a_new_levels_sounds_are_all_given() {
+    for spec in GAMES {
+        let game = spec.game;
+        let mut host = single_player(spec);
+        spawned(&mut host, "waker", BEHIND_LEFT);
+        let first = advanced_state(&mut host, WAIT);
+        assert_eq!(first["sounds"].as_array().map(Vec::len), Some(1));
+        // A level with two wakers of its own by the time its first digest is made.
+        let id = Id::Number(7002);
+        host.call("console", &json!({ "command": "map rooms" }));
+        let asked = host
+            .world
+            .game
+            .call(&id, "advance", &json!({ "frames": 3 * WAIT }));
+        assert!(matches!(asked, Answer::Later), "{game:?}");
+        for _ in 0..WAIT {
+            host.frame();
+        }
+        for at in [BEHIND_LEFT, BEHIND_RIGHT] {
+            spawned(&mut host, "waker", at);
+        }
+        let given = answered(&mut host, &id);
+        assert_eq!(
+            given["sounds"].as_array().map(Vec::len),
+            Some(2),
+            "{game:?}: {given}"
+        );
+    }
+}
+
+/// The digest of the `advance` of `id` once it has run.
+fn answered(host: &mut Host, id: &Id) -> Value {
+    (0..4 * WAIT)
+        .find_map(|_| {
+            host.frame();
+            let responses = host.world.game.take_responses();
+            responses
+                .into_iter()
+                .find_map(|(answered, outcome)| (answered == *id).then(|| outcome.unwrap()))
+        })
+        .unwrap()["state"]
+        .take()
 }

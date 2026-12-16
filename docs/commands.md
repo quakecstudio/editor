@@ -1864,7 +1864,7 @@ Parameters:
     },
     "until": {
       "default": null,
-      "description": "From 1 to 16 conditions, each an object named by its `on`, that end the frames early on\nthe frame the first of them holds: `death`, `damage`, `sound` (one\nthe player hears from a foe), `level_change`, `level_end`, `near` (a `point` or an `edict`, and a `distance`), `removed` (an `edict`) or `field`\n(an `edict`, a `field` and the `value` it holds); none when absent.",
+      "description": "From 1 to 16 conditions, each an object named by its `on`, that end the frames early on\nthe frame the first of them holds: `death`, `damage`, `sound` (one the player hears from\na foe), `level_change`, `level_end`, `near` (a `point` or an `edict`, and a `distance`),\n`removed` (an `edict`) or `field` (an `edict`, a `field` and the `value` it holds); none\nwhen absent.",
       "items": {
         "$ref": "#/$defs/Until"
       },

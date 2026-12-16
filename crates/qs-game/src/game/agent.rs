@@ -163,6 +163,14 @@ impl AgentPlay {
         self.heard.clear();
         self.avoided.clear();
         self.walked = Walk::default();
+        // BOT-4.8: the walk going on ends, and is kept as the last, with no plat of the level's.
+        if let Some(walk) = self
+            .advance
+            .as_mut()
+            .and_then(|advance| advance.walk.as_mut())
+        {
+            walk.forget_call();
+        }
     }
 
     /// The bots' graph was made, of the map the level runs now: the sights are made of it
@@ -456,6 +464,12 @@ impl Game {
         if let Some(walk) = advance.walk {
             self.agent.walked = walk.walked();
         }
+    }
+
+    /// The level after this one is played by a client of its own, which counts what it reads from
+    /// the start: the next digest gives all of it (AGPLAY-2.12, AGPLAY-2.14, AGPLAY-2.16).
+    pub(crate) fn client_made(&mut self) {
+        self.agent.told = Told::default();
     }
 
     /// `state` (AGPLAY-2.1): answered with the digest once the client has read the frame's

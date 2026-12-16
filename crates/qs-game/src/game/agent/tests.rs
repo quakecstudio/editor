@@ -9,18 +9,18 @@
     reason = "test code: a failed unwrap, index or panic is a failed test"
 )]
 
-use qs_bots::Walk;
+use qs_bots::{Stride, Walk};
 use qs_bridge::{
     Answer, ErrorCode, Host as _, Id, MOST_ADVANCE_FRAMES, Message, RpcError, Session, ViewTurn,
     check_schema,
 };
 use qs_client::{Client, MissionPacks};
-use qs_sim::ClientCommand;
 use qs_sim::input::Button;
+use qs_sim::{Body, ClientCommand};
 use serde_json::{Value, json};
 
-use super::goto::{Goal, Walking};
-use super::{Advance, LetGo};
+use super::goto::{Goal, WalkEnd, Walking};
+use super::{Advance, AdvanceEnd, LetGo};
 use crate::game::tests::{CRATE, events_named, float_field, game_with, source_line};
 use crate::game::{Game, PlayerCopy, PlayerSide, Server, State};
 
@@ -778,7 +778,7 @@ fn a_walk_stopped_at_a_breakpoint_lets_go_once_the_frame_ends() {
         until: Vec::new(),
         walk: Some(Walking::new(
             [0.0; 3],
-            vec![[512.0, 0.0, 24.0]],
+            &[[512.0, 0.0, 24.0]],
             Goal::Point([512.0, 0.0, 24.0]),
             Walk::default(),
         )),
@@ -812,4 +812,62 @@ fn a_walk_stopped_at_a_breakpoint_lets_go_once_the_frame_ends() {
         game.world_mut().take_client_commands(),
         [ClientCommand::Release(Button::Forward, None)]
     );
+}
+
+// spec BOT-4.8: a walk that a level's load ends leaves the next no plat called on the level before,
+// whose time it was waited for by
+#[test]
+fn a_level_loaded_forgets_the_plat_called() {
+    let (mut game, _) = game_with(CRATE);
+    let body = game
+        .with_progs(|game, progs| game.world.bodies(progs))
+        .unwrap()
+        .remove(0);
+    let at = |origin: [f32; 3]| Body {
+        origin,
+        absmin: [origin[0] - 17.0, origin[1] - 17.0, origin[2] - 25.0],
+        flags: 512.0,
+        waterlevel: 0.0,
+        velocity: [0.0; 3],
+        ..body.clone()
+    };
+    let route = vec![
+        [0.0, 0.0, 24.0],
+        [160.0, 0.0, 24.0],
+        [160.0, 0.0, 38.0],
+        [160.0, 0.0, 338.0],
+    ];
+    let under = at([160.0, 0.0, 24.0]);
+    let strides = |walk: &mut Walk, times: &[f64]| {
+        walk.advance(&at([0.0, 0.0, 24.0]));
+        walk.advance(&under);
+        let mut last = None;
+        for &time in times {
+            walk.progress(time, &under);
+            last = walk.stride(&under);
+        }
+        last
+    };
+    let mut called = Walk::new(route.clone());
+    let clear = strides(&mut called, &[300.0, 300.4, 300.4, 300.4]);
+    assert!(matches!(clear, Some(Stride::Run { .. })), "{clear:?}");
+    game.agent.advance = Some(Advance {
+        id: Id::Number(9),
+        asked: 100,
+        ran: 0,
+        checked: 0,
+        until: Vec::new(),
+        walk: Some(Walking::new(
+            [0.0; 3],
+            &route,
+            Goal::Point(route[3]),
+            called,
+        )),
+    });
+    game.agent.level_loaded();
+    game.end_advance(AdvanceEnd::Walked(WalkEnd::LevelChange));
+    let before = std::mem::take(&mut game.agent.walked);
+    let mut next = Walk::after(before, route, 1.0);
+    let stands = strides(&mut next, &[1.0, 1.1, 1.2]);
+    assert_eq!(stands, Some(Stride::Wait), "it calls the plat anew");
 }

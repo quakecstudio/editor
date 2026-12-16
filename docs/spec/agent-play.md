@@ -238,7 +238,8 @@ from the server what the client does not hold, so an agent's reading agrees with
   of the player's own is as loud on both sides. One whose volumes are both 0 is not heard and not
   listed, and static and ambient sounds (SND-4) are not. A player turns toward a monster that
   wakes, walks or attacks behind it; an agent reads where it is here. A new level clears neither
-  the sounds nor their count, as AGPLAY-2.12's lines.
+  the sounds nor their count, as AGPLAY-2.12's lines. A level played by a client made for it
+  gives all that client has heard, read and been hurt by, whatever was given on the level before.
 - **AGPLAY-2.17** How much of `heard`, `hurt` and `sounds` a digest has given is kept with a
   checkpoint and put back by its restore (AGPLAY-3.6), so the digest a `restore` answers gives
   again only what no digest had given when the checkpoint was made.
@@ -494,7 +495,9 @@ through each game's own client and networking; it never moves the player itself.
   has told on the level (AGPLAY-2.16) is known: it ends a walk again only with a sound from within
   `AGPLAY_KNOWN_FOE_NEAR` of the player's origin when none told was from so near, so that the
   idle sounds of one monster do not end every walk. What was told is kept with a checkpoint, put
-  back with it, and forgotten when a level loads. It is checked after `foe`
+  back with it, and forgotten when a level loads: a sound of the level before, which the next
+  level's first digest gives in QuakeWorld, where the client goes on (QW-22.4), is not of the edict
+  that has its number there. It is checked after `foe`
   and before `arrived` in AGPLAY-4.10's order, and is kept in the air as AGPLAY-4.14 keeps an end.
 
 ### Constants

@@ -807,6 +807,8 @@ impl Heard {
 #[derive(Clone, Debug, Default)]
 struct Sounds {
     heard: Recent<HeardSound, SOUNDS_KEPT>,
+    /// How many were heard before the level.
+    before_level: u64,
     names: Vec<String>,
     listener: Listener,
 }
@@ -1360,7 +1362,8 @@ impl Client {
         // AGPLAY-2.12: the lines read are the client's run's, which an agent reads across levels.
         let heard = core::mem::take(&mut self.heard);
         // AGPLAY-2.16: so are the sounds heard; the listener is `S_Update`'s, not `cl`'s.
-        let sounds = core::mem::take(&mut self.sounds);
+        let mut sounds = core::mem::take(&mut self.sounds);
+        sounds.before_level = sounds.heard.count;
         // CLIENT-10.6: that a demo plays is the client's whole run's, `cls.demoplayback`; the
         // angles of its messages are the cleared state's, `cl.mviewangles`.
         let playback = self.playback.map(|playback| demo::Playback {
@@ -1895,6 +1898,13 @@ impl Client {
     #[must_use]
     pub fn sounds_since(&self, since: u64) -> (Vec<&HeardSound>, u64) {
         self.sounds.heard.since(since)
+    }
+
+    /// How many sounds the player had heard when the level began (AGPLAY-4.20): those after it
+    /// are the level's.
+    #[must_use]
+    pub const fn sounds_before_level(&self) -> u64 {
+        self.sounds.before_level
     }
 
     /// `cl.stats`.

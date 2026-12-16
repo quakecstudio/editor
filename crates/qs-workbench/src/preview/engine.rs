@@ -158,9 +158,10 @@ pub(crate) struct GameActParams {
     #[schemars(range(min = 1, max = MOST_ADVANCE_FRAMES))]
     pub frames: Option<u32>,
     /// From 1 to 16 conditions, each an object named by its `on`, that end the frames early on
-    /// the frame the first of them holds: `death`, `damage`, `sound` (one
-    /// the player hears from a foe), `level_change`, `level_end`, `near` (a `point` or an `edict`, and a `distance`), `removed` (an `edict`) or `field`
-    /// (an `edict`, a `field` and the `value` it holds); none when absent.
+    /// the frame the first of them holds: `death`, `damage`, `sound` (one the player hears from
+    /// a foe), `level_change`, `level_end`, `near` (a `point` or an `edict`, and a `distance`),
+    /// `removed` (an `edict`) or `field` (an `edict`, a `field` and the `value` it holds); none
+    /// when absent.
     #[serde(default)]
     #[schemars(length(min = 1, max = MOST_CONDITIONS))]
     pub until: Option<Vec<Until>>,
@@ -685,8 +686,9 @@ impl<C: HasPreview + 'static> Command<C> for GameAct {
         held first, its place in met), the \
         server's time and the state digest after the last frame, as game.state answers it. With \
         until the frames stop on the first frame one of its conditions holds: death, damage, \
-        sound (one the player hears start from a foe), level_change, level_end, near a point or an edict, an edict removed, or an edict's field \
-        holding a value. The game stays paused between calls until preview.resume.";
+        sound (one the player hears start from a foe), level_change, level_end, near a point or \
+        an edict, an edict removed, or an edict's field holding a value. The game stays paused \
+        between calls until preview.resume.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameActParams;
     type Output = Value;
@@ -718,10 +720,10 @@ impl<C: HasPreview + 'static> Command<C> for GameStateCommand {
         each with its edict, classname, health, origin, model and distance, and, for what \
         takes damage, whether a shot from the gun reaches it and the turn that aims the gun at \
         it; the sounds the player heard since the last answer, each with the edict it came from, \
-        where, how far and how loud on the left and the right; and what the player sees, to explore by: \
-        the places of the level's routes in sight within the radius, one to each cube of 128 \
-        units, each visited or not and whether it is in slime or lava, and the teleport, lava, \
-        slime and water surfaces in sight, and the foes in sight, each with the shot and the \
+        where, how far and how loud on the left and the right; and what the player sees, to \
+        explore by: the places of the level's routes in sight within the radius, one to each cube \
+        of 128 units, each visited or not and whether it is in slime or lava, and the teleport, \
+        lava, slime and water surfaces in sight, and the foes in sight, each with the shot and the \
         aim. This waits while the level's routes are made, up to ten minutes on a large map; \
         the view is null when the map gives none.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
@@ -799,8 +801,9 @@ impl<C: HasPreview + 'static> Command<C> for GameGoto {
         and waits on lifts, for at most the frames given, and pauses the game first. The walk \
         stops at the first of: the player died (death) or the level's end showed (level_end), \
         a level loaded (level_change), damage taken (damage), a foe the state has not \
-        listed coming into sight (foe), a sound heard from a foe out of sight (sound), the place reached or the edict touched (arrived), no progress in two seconds \
-        (stuck), or every frame run (done); with no route it runs no frame (no_route). The \
+        listed coming into sight (foe), a sound heard from a foe out of sight (sound), the place \
+        reached or the edict touched (arrived), no progress in two seconds (stuck), or every \
+        frame run (done); with no route it runs no frame (no_route). The \
         next walks' routes go round the door or wall a walk was stuck on, the way it was going, \
         until a walk to an edict arrives, a level loads or a checkpoint is restored. An edict \
         is taken only once the state has listed it on the level, in entities or view.foes. With \

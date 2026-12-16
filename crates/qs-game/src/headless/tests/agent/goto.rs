@@ -16,13 +16,14 @@ use super::{Host, HostSpec, settled_as};
 /// The course's QuakeC, after `$jump`: the player put at its start, and a lift that rises 128
 /// at 128 units a second when a player touches it at the bottom, waits three seconds at the top
 /// and comes back down, as id's `func_plat` moves (`plats.qc`) with no trigger field of its
-/// own. `item_thing` is an item to walk to, `monster_thing` a monster that can be hurt, `wall` a
-/// box that fills the corridor, `gate`, `veil` and `crate` one that moves away, stops being solid
-/// and is removed 12 seconds after it spawns, and `slab` one 192 thick, the item and the slab with a model so
-/// the client is sent them; `pain` hurts the player every quarter second from 0.3 seconds after
-/// it spawns, `ambush` hurts it once then and is a monster from then on,
-/// `changer` loads the course again then, `doom` kills the player then with no damage sent, and
-/// `ender` writes the game's `svc_intermission` (`$intermission`) then.
+/// own. `shove` adds its `origin` to the player's velocity, `item_thing` is an item to walk to,
+/// `monster_thing` a monster that can be hurt, `wall` a box that fills the corridor, `gate`, `veil`
+/// and `crate` one that moves away, stops being solid and is removed 12 seconds after it spawns,
+/// and `slab` one 192 thick, the item and the slab with a model so the client is sent them; `pain`
+/// hurts the player every quarter second from 0.3 seconds after it spawns, `ambush` hurts it once
+/// then and is a monster from then on, `changer` loads the course again then, `doom` kills the
+/// player then with no damage sent, and `ender` writes the game's `svc_intermission`
+/// (`$intermission`) then.
 macro_rules! course_setup {
     ($jump:expr, $intermission:literal) => {
         concat!(
@@ -37,6 +38,7 @@ void(float to, float f) WriteAngle = #57;
 .float state;
 entity the_player;
 void() setup = { the_player = self; setorigin(self, '-448 0 24'); };
+void() shove = { the_player.velocity = the_player.velocity + self.origin; };
 void() item_thing = {
     self.solid = 1;
     setmodel(self, \"progs/player.mdl\");
@@ -396,6 +398,12 @@ fn halves() -> MapFile {
 /// A room cut across by a chasm 216 wide, as wide as the graph leaps from a place at its edge
 /// to one past it (`playable::LEAP`), with the player's start in the west half.
 fn chasm() -> MapFile {
+    chasm_from(-512.0, [0.0, 216.0])
+}
+
+/// [`chasm`]'s room with its chasm from x `near` to `far`, the floor west of it reaching back to x
+/// `back`, with a pit behind it.
+fn chasm_from(back: f64, [near, far]: [f64; 2]) -> MapFile {
     let (west, east, wide, high, wall, bottom) = (-512.0, 512.0, 256.0, 256.0, 16.0, -256.0);
     let floor = |from: f64, to: f64, top: f64| cuboid([from, -wide, bottom], [to, wide, top]);
     let brushes = vec![
@@ -417,8 +425,8 @@ fn chasm() -> MapFile {
         ),
         cuboid([west, -wide - wall, bottom], [east, -wide, high]),
         cuboid([west, wide, bottom], [east, wide + wall, high]),
-        floor(west, 0.0, 0.0),
-        floor(216.0, east, 0.0),
+        floor(back, near, 0.0),
+        floor(far, east, 0.0),
     ];
     let mut file = MapFile::new();
     file.push_entity(entity("worldspawn", &[], brushes));
@@ -1295,6 +1303,55 @@ fn a_wide_chasm_is_leapt_from_its_edge() {
             .map(|(origin, _)| origin[2])
             .fold(f32::INFINITY, f32::min);
         assert!(lowest > -40.0, "{game:?}: it fell into the chasm: {ended}");
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
+// spec BOT-4.8: a walker carried sideways as it jumps, 150 a second across a gap to a floor 64 wide
+// or 320 up to a ledge 32 wide over a pit, takes the drift off in the air and lands on it, in each
+// game
+#[test]
+fn a_jump_with_a_drift_lands_on_its_place() {
+    for spec in COURSES {
+        let game = spec.game;
+        for (far, half, height, drift) in [(128.0, 32.0, 0.0, 150.0), (0.0, 16.0, 32.0, 320.0)] {
+            let mut map = chasm_from(-512.0, [0.0, 480.0]);
+            let pillar = cuboid([far, -half, -256.0], [480.0, half, height]);
+            map.entities[0].items.push(Item::Brush(pillar));
+            let mut host = on_map(spec, "drift", &map);
+            let mut drifts = false;
+            let point = json!({ "point": [far + 160.0, 0.0, height + 24.0] });
+            let (ended, origins) = walked_with(&mut host, &point, |host| {
+                let [x, _, z] = host.origin();
+                if !drifts && x > -100.0 && z > 26.0 {
+                    spawned(host, "shove", [0.0, drift, 0.0]);
+                    drifts = true;
+                }
+            });
+            assert!(drifts, "{game:?}: it never jumped: {ended}");
+            let lowest = origins
+                .iter()
+                .map(|(origin, _)| origin[2])
+                .fold(f32::INFINITY, f32::min);
+            assert!(lowest > 0.0, "{game:?}, {height} high: it fell: {ended}");
+            assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        }
+    }
+}
+
+// spec BOT-4.8: a walker on a floor 48 long with a pit behind it, too slow for the chasm before it,
+// does not go back off the floor to run up: it runs up from where the floor ends, in each game
+#[test]
+fn a_run_up_keeps_to_the_floor_behind() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "pillar", &chasm_from(-464.0, [-416.0, -256.0]));
+        let (ended, origins) = walked(&mut host, &json!({ "point": [448.0, 0.0, 24.0] }));
+        let lowest = origins
+            .iter()
+            .map(|(origin, _)| origin[2])
+            .fold(f32::INFINITY, f32::min);
+        assert!(lowest > -40.0, "{game:?}: it fell: {ended}");
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
     }
 }
